@@ -33,6 +33,13 @@ void LogicNode::UpdateBlade() {
       ended = core_.Call<&LogicCore::TickCalibration>(t);
       // The setup program's sign of life, the station and a hold while a step moves the wheels.
       ended = core_.Call<&LogicCore::TickSetup>(t) || ended;
+      // The heading, the distance and the time of the alignment; while it goes on, straight ahead once more.
+      ended = core_.Call<&LogicCore::TickAlign>(t) || ended;
+      if (core_.View().AlignActive()) {
+        geometry_msgs::msg::Twist ahead;
+        ahead.linear.x = kAlignMaxLinear;
+        SendDrive(mowbite_msgs::msg::DriveCommand::SOURCE_ALIGN, ahead);
+      }
     }
     // A lock the setup program closed ends drives and stops the blade like a missing safety measurement.
     lock_watch_->Poll();

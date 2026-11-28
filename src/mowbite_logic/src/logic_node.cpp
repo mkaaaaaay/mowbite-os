@@ -32,6 +32,10 @@ using mowbite_msgs::msg::ButtonEvent;
 static_assert(static_cast<int>(Button::kHome) == ButtonEvent::BUTTON_HOME);
 static_assert(static_cast<int>(Button::kStart) == ButtonEvent::BUTTON_START);
 static_assert(static_cast<int>(Button::kPower) == ButtonEvent::BUTTON_POWER);
+static_assert(kAlignMaxLinear == mowbite_msgs::msg::DriveCommand::ALIGN_MAX_LINEAR);
+static_assert(kAlignDistance == mowbite_msgs::msg::DriveCommand::ALIGN_DISTANCE);
+static_assert(kAlignMaxMove == mowbite_msgs::msg::DriveCommand::ALIGN_MAX_MOVE);
+static_assert(kAlignMargin == mowbite_msgs::msg::DriveCommand::ALIGN_MARGIN);
 static_assert(static_cast<int>(Press::kHeld) == ButtonEvent::PRESS_HELD);
 static_assert(static_cast<int>(Press::kShort) == ButtonEvent::PRESS_SHORT);
 
@@ -2117,7 +2121,15 @@ void LogicNode::Halt(const Effect& effect) {
 // Undocking (and docking that leaves the contacts): charging off, then the way out; after it the drive that waited,
 // or charging on again. Called with the mutex held.
 void LogicNode::Act(const Effect& effect) {
-  if (std::holds_alternative<ChargeOff>(effect)) {
+  if (const auto* aligned = std::get_if<AlignDone>(&effect)) {
+    // As if the user sent it now; its answer went out when the alignment began.
+    if (aligned->command == "calibration.start") {
+      const double t = MonotonicSeconds();
+      core_.Call<&LogicCore::CalibrationStart>(CalibrationProblemsLocked(t), aligned->params.value("client", ""), t);
+    } else {
+      core_.Call<&LogicCore::Command>(aligned->command, aligned->params, NodeProblemLocked(aligned->command));
+    }
+  } else if (std::holds_alternative<ChargeOff>(effect)) {
     SendCharge(false);
   } else if (std::holds_alternative<ChargeOn>(effect)) {
     SendCharge(true);

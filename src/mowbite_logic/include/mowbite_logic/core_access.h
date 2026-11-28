@@ -79,6 +79,7 @@ class CoreAccess : public CoreFacts {
   void CommandCancels();
   void RefuseStart(const Reason& why);
   void RefuseDrive(const Reason& why);
+  void RefuseCommand(const std::string& command, const Reason& why);
   void RunEnds(const std::string& code, const std::string& detail = "");
   void FinishRun();
   void SetRunPhase(RunPhase phase);

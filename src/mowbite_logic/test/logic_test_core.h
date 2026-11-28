@@ -72,6 +72,9 @@ class TestCore : public LogicCore {
   std::vector<RunChanged> TakeRuns() {
     return Take<RunChanged>();
   }
+  std::vector<AlignDone> TakeAligned() {
+    return Take<AlignDone>();
+  }
   std::vector<std::string> TakeNotices() {
     std::vector<std::string> lines;
     for (auto& notice : Take<Notice>()) lines.push_back(std::move(notice.line));

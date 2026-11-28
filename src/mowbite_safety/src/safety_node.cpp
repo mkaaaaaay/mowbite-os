@@ -57,6 +57,7 @@ static_assert(static_cast<uint8_t>(Source::kAlign) == DriveCommand::SOURCE_ALIGN
 static_assert(kAlignMaxLinear == DriveCommand::ALIGN_MAX_LINEAR);
 static_assert(kAlignDistance == DriveCommand::ALIGN_DISTANCE);
 static_assert(kAlignMaxMove == DriveCommand::ALIGN_MAX_MOVE);
+static_assert(kAlignMargin == DriveCommand::ALIGN_MARGIN);
 
 double MonotonicSeconds() {
   using namespace std::chrono;

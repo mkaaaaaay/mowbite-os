@@ -125,6 +125,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ReferenceCheck, heading)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Notice, line)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Checkpoint, text)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(RunChanged, run_id, phase, end_code, detail)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(AlignDone, command, params)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ScheduleRun, run_id, area_ids, pass_over, restart, has_angle, angle_offset_deg,
                                    dark_allowed, until_sunset, end_in_s)
 
@@ -175,6 +176,7 @@ static_assert(sizeof(ReferenceCheck) == 8);
 static_assert(sizeof(Notice) == 32);
 static_assert(sizeof(Checkpoint) == 32);
 static_assert(sizeof(RunChanged) == 104);
+static_assert(sizeof(AlignDone) == 48);
 static_assert(sizeof(ObstacleConfig) == 88);
 static_assert(sizeof(ObstacleTrackSample) == 96);
 static_assert(sizeof(ObstacleSample) == 32);
@@ -217,7 +219,7 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::StartRun, &L::DropTasks, &L::OnDockMarker, &L::OnDockPose,
       &L::SetShapeOutside, &L::OnSetupMotion, &L::TickSetup, &L::OnSetupBlade, &L::OnObstacleStatus,
       &L::SetObstacleMode, &L::OnCutAnswer, &L::RefuseDockCheck, &L::AgeDockPose, &L::AgeObstacles,
-      &L::SetDataRollback, &L::CalibrationStart, &L::OnSetupBladeWithHold);
+      &L::SetDataRollback, &L::CalibrationStart, &L::OnSetupBladeWithHold, &L::TickAlign);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};

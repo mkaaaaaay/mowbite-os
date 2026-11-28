@@ -118,7 +118,7 @@ const char* EffectName(const Effect& effect) {
                                            "ChargeOn",        "ReferenceCheck", "UndockPath",        "UndockOutcome",
                                            "CalibrationGoal", "MapEdit",        "Event",             "ReasonChange",
                                            "ActionsChanged",  "Notice",         "Checkpoint",        "RunChanged",
-                                           "ObstacleNote"};
+                                           "ObstacleNote",    "AlignDone"};
   static_assert(std::size(kNames) == std::variant_size_v<Effect>, "a name for every effect");
   return kNames[effect.index()];
 }
@@ -133,9 +133,9 @@ EffectPhase PhaseOf(const Effect& effect) {
                                      ObstacleNote>) {
           return EffectPhase::kRecord;
         } else {
-          static_assert(
-              kOneOf<T, ChargeOff, ChargeOn, ReferenceCheck, UndockPath, UndockOutcome, CalibrationGoal, MapEdit>,
-              "every effect has its phase");
+          static_assert(kOneOf<T, ChargeOff, ChargeOn, ReferenceCheck, UndockPath, UndockOutcome, CalibrationGoal,
+                               MapEdit, AlignDone>,
+                        "every effect has its phase");
           return EffectPhase::kAct;
         }
       },
@@ -303,6 +303,7 @@ void LogicCore::UpdateEmergency(bool report) {
     if (emergency && state_ == State::kDocking) EndDocking(why);
     if (emergency && state_ == State::kCalibrating) calibration_.EndCalibration(CoreAccess(*this), why, true);
     if (emergency && state_ == State::kSetup) setup_.BladeStopped();
+    if (emergency && state_ == State::kAligning) align_.Fail(CoreAccess(*this), why);
     // reason stays the bits of OpenMower; resetting is up to the user.
     json details = {{"emergency", emergency},
                     {"reason", reason_},
@@ -349,6 +350,7 @@ CommandOutcome LogicCore::Command(const std::string& name, const json& params, c
   if (!out.invalid.empty()) return out;
   client_ = params.is_object() ? params.value("client", "") : "";
   const std::ptrdiff_t events_before = EventCount();
+  if (AlignInstead(name, params, start, node_problem, events_before, &out)) return out;
   const Reason why = name == "mowing.start"
                          ? mowing_.RequestStart(CoreAccess(*this), std::move(start), node_problem, &out)
                          : RunCommand(*command, params, node_problem, &out);
@@ -613,7 +615,7 @@ void LogicCore::SetState(State state) {
   if (state == state_) return;
   if (state_ == State::kAreaRecording || state_ == State::kDriving || state_ == State::kMowing ||
       state_ == State::kUndocking || state_ == State::kDocking || state_ == State::kCalibrating ||
-      state_ == State::kSetup) {
+      state_ == State::kSetup || state_ == State::kAligning) {
     SetDue<StopRequest>(true);
   }
   // A session is one run of mowing; the job lasts until it is finished or reset.
@@ -635,6 +637,7 @@ void LogicCore::SetState(State state) {
   if (state == State::kDriving) details["sub_state"] = "DRIVING";
   if (state == State::kCalibrating) details["sub_state"] = "CALIBRATING";
   if (state == State::kSetup) details["sub_state"] = "SETUP";
+  if (state == State::kAligning) details["sub_state"] = "ALIGNING";
   AddEvent("STATE", std::move(details));
   SetDue<ActionsChanged>(true);
   // The run of the schedule ends once the mower is idle again after it left the station.
@@ -656,6 +659,7 @@ const char* LogicCore::StateName(State state) {
     case State::kDriving:
     case State::kCalibrating:
     case State::kSetup:
+    case State::kAligning:
     case State::kIdle:
     default: return "IDLE";
   }
@@ -678,6 +682,7 @@ RobotStateData LogicCore::RobotState() const {
   if (state_ == State::kDriving) s.sub_state = "DRIVING";
   if (state_ == State::kCalibrating) s.sub_state = "CALIBRATING";
   if (state_ == State::kSetup) s.sub_state = "SETUP";
+  if (state_ == State::kAligning) s.sub_state = "ALIGNING";
   s.emergency = emergency_;
   s.emergency_reason = reason_;
   s.is_charging = hw_.battery_ok && hw_.dock_contact;
@@ -711,7 +716,8 @@ std::vector<Action> LogicCore::Actions() const {
   const bool obstacle = (mowing_.pause() & kPauseObstacle) != 0;
   std::vector<Action> actions = {
       {"emergency.reset", "Unlatch emergency", true},
-      {"mowing.start", "Begin mowing", start.empty(), start.code},
+      // Without a heading mowing.start aligns the mower first, or tells why it cannot.
+      {"mowing.start", "Begin mowing", start.empty() || start.code == "NO_HEADING", start.code},
       {"recording.start", "Record an area", idle && !emergency_ && recording_.map_writable() && HoldProblem().empty()},
       {"mowing.reset_job", "Discard unfinished job", idle && mowing_.job().Unfinished()},
       {"mowing.pause", "Pause", mowing && !waits},
@@ -742,6 +748,7 @@ Reason LogicCore::Busy() const {
   const std::string state = state_ == State::kDriving       ? "driving"
                             : state_ == State::kCalibrating ? "calibrating"
                             : state_ == State::kSetup       ? "setup"
+                            : state_ == State::kAligning    ? "aligning"
                                                             : CurrentStateName();
   return Reason("BUSY", "The mower is busy: " + state).With("state", state);
 }
@@ -774,7 +781,7 @@ Reason LogicCore::PositionProblem() const {
     if (docked) why.message += " on the docking station";
     return why;
   }
-  if (!pose_->orientation_valid && !docked) {
+  if (!pose_->orientation_valid && !docked && !assume_heading_) {
     return Reason("NO_HEADING", "The heading is not aligned yet");
   }
   return {};

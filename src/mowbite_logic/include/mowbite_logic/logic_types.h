@@ -322,10 +322,15 @@ struct RunChanged {
   std::string end_code;
   std::string detail;
 };
+// The alignment found the heading: the node runs the command of the user it stood for again, as if it came now.
+struct AlignDone {
+  std::string command;
+  json params;
+};
 // The index of a type is its number in the journal: new ones only at the end.
 using Effect = std::variant<DriveCancel, StopRequest, CalibrationCancel, ChargeOff, ChargeOn, ReferenceCheck,
                             UndockPath, UndockOutcome, CalibrationGoal, MapEdit, Event, ReasonChange, ActionsChanged,
-                            Notice, Checkpoint, RunChanged, ObstacleNote>;
+                            Notice, Checkpoint, RunChanged, ObstacleNote, AlignDone>;
 
 // When the node carries an effect out in its step: what halts first, then (after os-session.json) what acts, among
 // it what starts a motion, and last what is written or published.
@@ -457,8 +462,8 @@ bool StartBlocksHold(int64_t next_start, int64_t now);
 // The app repeats teleop every 100 ms while the joystick is held and sends one zero when it is let go.
 constexpr double kTeleopQuietS = 1.0;
 
-// The state of the logic; PAUSED is MOWING with a pause.
-enum class State { kIdle, kAreaRecording, kDriving, kMowing, kUndocking, kDocking, kCalibrating, kSetup };
+// The state of the logic; PAUSED is MOWING with a pause. kAligning: IDLE, straight ahead until the heading comes.
+enum class State { kIdle, kAreaRecording, kDriving, kMowing, kUndocking, kDocking, kCalibrating, kSetup, kAligning };
 // Why mowing pauses; manual, emergency and fault wait for continue, GPS and an obstacle go on by themselves.
 constexpr int kPauseManual = 1 << 0;
 constexpr int kPauseEmergency = 1 << 1;

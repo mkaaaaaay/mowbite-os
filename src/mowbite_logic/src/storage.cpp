@@ -56,6 +56,9 @@ void LogicCore::AbandonStart(const std::string& file) {
       calibration_.RefuseCalibration(CoreAccess(*this), why);
       calibration_.EndCalibration(CoreAccess(*this), std::nullopt, true);
       return;
+    case State::kAligning:
+      align_.Fail(CoreAccess(*this), why);
+      return;
     case State::kSetup:
       setup_.EndSetup(CoreAccess(*this), why.message);
       return;

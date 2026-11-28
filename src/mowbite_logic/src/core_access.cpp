@@ -203,6 +203,10 @@ void CoreAccess::RefuseDrive(const Reason& why) {
   core_->RefuseDrive(why);
 }
 
+void CoreAccess::RefuseCommand(const std::string& command, const Reason& why) {
+  core_->RefuseCommand(command, why);
+}
+
 void CoreAccess::RunEnds(const std::string& code, const std::string& detail) {
   core_->RunEnds(code, detail);
 }

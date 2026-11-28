@@ -191,6 +191,11 @@ has one.
   aside); `robot.geometry.set` refuses such a body with `WHEELS_OUTSIDE`. Optional `robot_outline`: the contour from above as a
   flat list x0, y0, x1, y1, ... (at least 3 points); the planner then uses it instead of the rectangle (the Tron has
   one).
+  The body also sets the alignment: a start of mowing, docking or the calibration without a heading drives the
+  mower straight ahead first (sub state `ALIGNING`, the safety filter's source `SOURCE_ALIGN`, at most 0.2 m/s and
+  1 m), only RTK fixed (`dock_max_position_accuracy`) and where a circle of the farthest point of the body + 1.2 m
+  around the mower lies in one area and clear of obstacles; otherwise the start is refused with `NO_HEADING` and
+  `align` (`ACCURACY`, `BODY`, `ROOM`, `FAILED`). A mower whose heading comes only from driving needs nothing more.
   Optional `robot_shape`: how the mower looks from above, for the app to draw it and to mark a part in a step of the
   setup program. `robot_shape.parts` lists the ids in the order they are drawn, each part has `kind` (one of
   `x-setup.shape_kinds`: body, wheel, caster, bumper, button, sensor, handle), `points` as a flat list in base_link and

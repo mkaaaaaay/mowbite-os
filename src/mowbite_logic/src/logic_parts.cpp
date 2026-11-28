@@ -37,7 +37,24 @@ CommandOutcome LogicCore::CalibrationStart(const std::vector<Reason>& problems, 
   const std::ptrdiff_t events_before = EventCount();
   client_ = client;
   Reason why;
-  if (problems.empty()) {
+  // Without a heading the room for the lanes is not known either: it is checked again after the alignment. Another
+  // reason goes before the heading.
+  const auto of_heading = [](const Reason& r) { return r.code == "NO_HEADING" || r.code == "NO_ROOM"; };
+  const bool aligns =
+      AlignPart::Wanted(CoreFacts(*this)) &&
+      std::any_of(problems.begin(), problems.end(), [](const Reason& r) { return r.code == "NO_HEADING"; });
+  if (aligns) {
+    const auto other = std::find_if_not(problems.begin(), problems.end(), of_heading);
+    why = other != problems.end() ? *other : align_.RoomProblem(CoreFacts(*this));
+    if (why.empty()) {
+      align_.Begin(CoreAccess(*this), "calibration.start", {{"client", client}});
+      client_.clear();
+      out.accepted = true;
+      out.result = CommandAnswer({});
+      return out;
+    }
+    calibration_.RefuseCalibration(CoreAccess(*this), why);
+  } else if (problems.empty()) {
     why = calibration_.StartCalibration(CoreAccess(*this), now_s);
   } else {
     why = problems.front();
@@ -101,6 +118,7 @@ void LogicCore::OnCalibrationEnded(const CalibrationOutcome& outcome) {
 }
 
 bool LogicCore::AbortCalibration(const Reason& why) {
+  if (align_.Stop(CoreAccess(*this), why.message)) return true;
   return calibration_.AbortCalibration(CoreAccess(*this), why);
 }
 
@@ -358,6 +376,7 @@ void LogicCore::OnDockPose(const DockPoseSample& pose) {
 
 void LogicCore::SetTurningRadius(double radius) {
   docking_part_.SetTurningRadius(radius);
+  align_.SetBodyRadius(radius);
 }
 
 Reason LogicCore::ApproachProblem() const {

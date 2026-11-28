@@ -1458,10 +1458,12 @@ TEST_F(AlignTest, DrivesStraightForwardsSlowlyWithoutAHeading) {
   EXPECT_DOUBLE_EQ(d.out->linear, kAlignMaxLinear);
   EXPECT_DOUBLE_EQ(d.out->angular, 0.0);
   EXPECT_EQ(filter_.Owner(now_), Source::kAlign);
+  // A turn stops its own motion at once.
+  EXPECT_TRUE(Stops(Cmd(Source::kAlign, 0.2, 0.1)));
   for (const auto& [linear, angular] : {std::pair{0.1, 0.1}, std::pair{-0.1, 0.0}, std::pair{0.0, 0.2}}) {
     d = Cmd(Source::kAlign, linear, angular);
     EXPECT_EQ(d.refusal, "the alignment drives straight forwards only");
-    EXPECT_TRUE(Stops(d));
+    EXPECT_FALSE(Moves(d));
   }
   EXPECT_EQ(filter_.Latched(), 0u);
   // The follower still needs the heading.

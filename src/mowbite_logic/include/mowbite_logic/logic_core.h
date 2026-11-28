@@ -14,6 +14,7 @@
 
 #include "mowbite_api/catalog.h"
 #include "mowbite_logic/area_recorder.h"
+#include "mowbite_logic/align_part.h"
 #include "mowbite_logic/calibration_part.h"
 #include "mowbite_logic/core_access.h"
 #include "mowbite_logic/docking.h"
@@ -135,6 +136,14 @@ class LogicCore {
   bool TickSetup(double now_s);
   bool InSetup() const;
   bool SetupActive() const;
+
+  // ALIGNING (AlignPart): mowing.start, docking.start and calibration.start without a heading drive straight ahead
+  // first, on SOURCE_ALIGN while AlignActive; the node runs the command again on AlignDone. Every 100 ms; true when it
+  // ended now.
+  bool TickAlign(double now_s);
+  bool AlignActive() const;
+  // The refusal of a command of the user as its own path tells it (MOWING_REFUSED, DRIVE_REFUSED and the like).
+  void RefuseCommand(const std::string& command, const Reason& why);
   // The blade the step of setup/motion asks for (SetupMotion BLADE_*): it turns in SETUP without a safety measurement,
   // otherwise under the conditions of BladeWanted; a refusal holds it off until the step asks for another blade.
   void OnSetupBlade(const std::string& step, int blade);
@@ -451,6 +460,10 @@ class LogicCore {
   Reason RecordingCommand(const mowbite_api::Command& command, const json& params, CommandOutcome* out);
   // WRONG_STATE with state and sub_state of robot_state.
   Reason WrongState() const;
+  // mowing.start and docking.start that only lack the heading: ALIGNING instead, or the refusal of why not;
+  // mowing.abort and docking.abort end ALIGNING. True when out holds the answer.
+  bool AlignInstead(const std::string& name, const json& params, const StartRequest& start,
+                    const Reason& node_problem, std::ptrdiff_t events_before, CommandOutcome* out);
   // Returns the id of the event.
   std::string AddEvent(const std::string& type, json details);
   // 32 letters and digits from id_seed: the ids of jobs, sessions and events.
@@ -622,6 +635,9 @@ class LogicCore {
   // The reason of StartProblem() at the last actions, empty while a start would go.
   std::string last_start_reason_ = "-";
   SetupPart setup_;
+  AlignPart align_;
+  // While AlignInstead weighs a command as if the heading were known.
+  bool assume_heading_ = false;
   CalibrationPart calibration_;
   int64_t hold_until_ = 0;
   json data_rollback_;

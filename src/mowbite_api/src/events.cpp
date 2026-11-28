@@ -667,7 +667,17 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
         {{"de", {"Kein Ton", "Für diese Situation hat der Mäher keinen Ton.", "Eine Situation mit Ton wählen."}},
          {"en", {"No sound", "The mower has no sound for this situation.", "Choose a situation that has a sound."}}}}},
       {"NO_DOCK_CONTACT", {"No contact with the docking station", {}}},
-      {"NO_HEADING", {"The heading is not known yet", {}}},
+      {"NO_HEADING",
+       {"The heading is not known yet",
+        {Text("align",
+              "Set when a command that would align the mower first cannot: ACCURACY no RTK fixed position, BODY the "
+              "size of the body not loaded, ROOM too little room around it, FAILED it drove straight ahead and no "
+              "heading came; the user drives it 1 to 2 m straight ahead by hand",
+              false, {"ACCURACY", "BODY", "ROOM", "FAILED"}),
+         Number("needed", "m", "ROOM: the room needed all around the mower"),
+         Number("room", "m", "ROOM: the room there is, 0 when an obstacle is nearer"),
+         Number("driven", "m", "FAILED: how far it drove"), Number("accuracy", "m", "ACCURACY: the position now"),
+         Limit("m")}}},
       {"NO_JOB", {"There is no unfinished job", {}}},
       {"NO_MOWING_AREA", {"The map has no active mowing area", {}}},
       {"NO_OUTLINE", {"There is no outline yet", {}}},
@@ -1447,9 +1457,10 @@ const std::vector<EventEntry>& Events() {
       Event("STATE", "logic", "The state changed; a pause carries its reason",
             Rated(false, {Text("state", "The new state", true,
                                {"IDLE", "AREA_RECORDING", "MOWING", "PAUSED", "UNDOCKING", "DOCKING"}),
-                          Text("sub_state", "What IDLE does: a drive, a calibration drive or a step of the setup "
-                                            "program that moves the wheels",
-                               false, {"DRIVING", "CALIBRATING", "SETUP"})}),
+                          Text("sub_state", "What IDLE does: a drive, a calibration drive, a step of the setup "
+                                            "program that moves the wheels, or the alignment straight ahead for "
+                                            "the heading before a command",
+                               false, {"DRIVING", "CALIBRATING", "SETUP", "ALIGNING"})}),
             {R("MANUAL", "info", "user"), R("NO_POSITION", "warning", "auto"), R("POSE_LOST", "warning", "auto"),
              R("POSITION_ACCURACY", "warning", "auto"), R("HEADING", "warning", "auto"),
              R("NO_HEADING", "warning", "auto"), R("EMERGENCY", "error", "user"),

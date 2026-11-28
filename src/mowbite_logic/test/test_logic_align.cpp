@@ -1,0 +1,223 @@
+#include <gtest/gtest.h>
+
+#include <string>
+#include <vector>
+
+#include "logic_test_core.h"
+#include "mowbite_logic/logic_core.h"
+
+using namespace mowbite_logic;
+
+namespace {
+
+// A lawn of 10 x 6 m with a tree at 4..5 x 2..3 and the station at its west edge; the body reaches 0.6 m, so the
+// alignment needs 1.8 m all around the mower.
+const Ring kLawn{{0.0, 0.0}, {10.0, 0.0}, {10.0, 6.0}, {0.0, 6.0}};
+const Ring kTree{{4.0, 2.0}, {5.0, 2.0}, {5.0, 3.0}, {4.0, 3.0}};
+const DockPose kDock{0.5, 3.0, M_PI};
+
+HardwareSnapshot Healthy() {
+  HardwareSnapshot hw;
+  hw.telemetry_ok = true;
+  hw.battery_ok = true;
+  hw.battery_voltage = 24.5f;
+  hw.battery_percentage = 80;
+  return hw;
+}
+
+PoseSnapshot PoseAt(double x, double y, bool valid = false, float accuracy = 0.02f) {
+  PoseSnapshot pose;
+  pose.x = x;
+  pose.y = y;
+  pose.position_accuracy = accuracy;
+  pose.position_accuracy_at_heading = accuracy;
+  pose.orientation_accuracy = valid ? 0.01f : 999.0f;
+  pose.orientation_valid = valid;
+  return pose;
+}
+
+// IDLE on the lawn at (7.5, 3), RTK fixed, without a heading.
+TestCore Ready(PoseSnapshot pose = PoseAt(7.5, 3.0)) {
+  LogicConfig config;
+  config.dock_contact_x = -0.10;
+  TestCore core{config};
+  core.OnMapStatus(MapDatum::kMatch, "");
+  core.OnHardwareStatus(Healthy());
+  core.OnCapabilities(true);
+  core.SetTurningRadius(0.6);
+  core.OnPose(pose);
+  core.OnMowMap({{"lawn", "Lawn", true}}, Reason());
+  core.OnMapDock(kDock);
+  core.OnDrivableAreas({kLawn}, {kTree});
+  core.TakeEvents();
+  core.TakeNotices();
+  core.TakeActionsChanged();
+  return core;
+}
+
+const Event* Find(const std::vector<Event>& events, const std::string& type) {
+  for (const auto& event : events) {
+    if (event.type == type) return &event;
+  }
+  return nullptr;
+}
+
+const json kParams = {{"client", "app"}};
+
+}  // namespace
+
+TEST(Align, DockingWithoutAHeadingDrivesStraightAheadFirstAndThenGoesHome) {
+  TestCore core = Ready();
+  const CommandOutcome out = core.Command("docking.start", kParams);
+  ASSERT_TRUE(out.accepted) << out.why.message;
+  EXPECT_EQ(out.result["sub_state"], "ALIGNING");
+  EXPECT_TRUE(core.AlignActive());
+  EXPECT_EQ(core.RobotState().sub_state, "ALIGNING");
+  auto events = core.TakeEvents();
+  ASSERT_TRUE(Find(events, "STATE"));
+  EXPECT_EQ(Find(events, "STATE")->details["sub_state"], "ALIGNING");
+  EXPECT_FALSE(Find(events, "DRIVE_REFUSED"));
+  EXPECT_FALSE(core.TickAlign(10.0));
+  core.OnPose(PoseAt(7.8, 3.0));
+  EXPECT_FALSE(core.TickAlign(11.5));
+  core.OnPose(PoseAt(8.0, 3.0, true));
+  EXPECT_TRUE(core.TickAlign(12.5));
+  EXPECT_FALSE(core.AlignActive());
+  EXPECT_TRUE(core.TakeStopRequest());
+  const auto aligned = core.TakeAligned();
+  ASSERT_EQ(aligned.size(), 1u);
+  EXPECT_EQ(aligned[0].command, "docking.start");
+  EXPECT_EQ(aligned[0].params, kParams);
+  // The node sends it again: now it goes home.
+  EXPECT_TRUE(core.Command(aligned[0].command, aligned[0].params).accepted);
+  EXPECT_TRUE(Find(core.TakeEvents(), "DOCKING"));
+}
+
+TEST(Align, NoHeadingAfterItsDistanceOrTimeRefusesTheCommandWithFailed) {
+  for (const bool by_time : {false, true}) {
+    TestCore core = Ready();
+    ASSERT_TRUE(core.Command("docking.start", kParams).accepted);
+    core.TakeEvents();
+    EXPECT_FALSE(core.TickAlign(0.0));
+    if (by_time) {
+      EXPECT_FALSE(core.TickAlign(kAlignMaxMove - kAlignTimeReserve - 0.1));
+      EXPECT_TRUE(core.TickAlign(kAlignMaxMove - kAlignTimeReserve));
+    } else {
+      core.OnPose(PoseAt(7.5 + kAlignDistance, 3.0));
+      EXPECT_TRUE(core.TickAlign(3.0));
+    }
+    EXPECT_FALSE(core.AlignActive());
+    EXPECT_TRUE(core.TakeStopRequest());
+    EXPECT_TRUE(core.TakeAligned().empty());
+    const Event* refused = Find(core.TakeEvents(), "DRIVE_REFUSED");
+    ASSERT_TRUE(refused) << by_time;
+    EXPECT_EQ(refused->details["reason"], "NO_HEADING");
+    EXPECT_EQ(refused->details["align"], "FAILED");
+  }
+}
+
+TEST(Align, RefusedWithWhyAndWhatToDoWhereItCannotAlign) {
+  struct Case {
+    PoseSnapshot pose;
+    const char* align;
+  };
+  const Case cases[] = {{PoseAt(8.5, 3.0), "ROOM"}, {PoseAt(6.5, 2.5), "ROOM"}, {PoseAt(7.5, 3.0, false, 0.05f),
+                                                                                  "ACCURACY"}};
+  for (const auto& c : cases) {
+    TestCore core = Ready(c.pose);
+    const CommandOutcome out = core.Command("docking.start", kParams);
+    EXPECT_FALSE(out.accepted);
+    EXPECT_EQ(out.why.code, "NO_HEADING");
+    EXPECT_EQ(out.why.fields["align"], c.align);
+    EXPECT_NE(out.why.message.find("1 to 2 m straight ahead by hand"), std::string::npos) << out.why.message;
+    EXPECT_FALSE(core.AlignActive());
+    const Event* refused = Find(core.TakeEvents(), "DRIVE_REFUSED");
+    ASSERT_TRUE(refused) << c.align;
+    EXPECT_EQ(refused->details["align"], c.align);
+  }
+  TestCore unknown = Ready();
+  unknown.SetTurningRadius(0);
+  EXPECT_EQ(unknown.Command("docking.start", kParams).why.fields["align"], "BODY");
+  // Mowing says so the same way.
+  TestCore mowing = Ready(PoseAt(8.5, 3.0));
+  const CommandOutcome out = mowing.Command("mowing.start", kParams);
+  EXPECT_EQ(out.why.fields["align"], "ROOM");
+  const Event* refused = Find(mowing.TakeEvents(), "MOWING_REFUSED");
+  ASSERT_TRUE(refused);
+  EXPECT_EQ(refused->details["reason"], "NO_HEADING");
+}
+
+TEST(Align, AnotherReasonGoesBeforeTheHeading) {
+  TestCore core = Ready();
+  core.OnMowMap({}, Reason());
+  const CommandOutcome out = core.Command("mowing.start", kParams);
+  EXPECT_FALSE(out.accepted);
+  EXPECT_EQ(out.why.code, "NO_MOWING_AREA");
+  EXPECT_FALSE(core.AlignActive());
+  TestCore planner = Ready();
+  const CommandOutcome missing =
+      planner.Command("docking.start", kParams, Reason("PLANNER_MISSING", "The planner is not running"));
+  EXPECT_EQ(missing.why.code, "PLANNER_MISSING");
+  EXPECT_FALSE(planner.AlignActive());
+}
+
+TEST(Align, MowingStartStaysEnabledWithoutAHeading) {
+  TestCore core = Ready();
+  for (const auto& action : core.Actions()) {
+    if (action.id == "mowing.start") {
+      EXPECT_TRUE(action.enabled);
+      EXPECT_EQ(action.reason, "NO_HEADING");
+    }
+  }
+}
+
+TEST(Align, AnEmergencyEndsItAndAnAbortStopsItWithoutARefusal) {
+  TestCore core = Ready();
+  ASSERT_TRUE(core.Command("docking.start", kParams).accepted);
+  core.TakeEvents();
+  HardwareSnapshot hw = Healthy();
+  hw.emergency = true;
+  hw.emergency_reason = kEmergencyStop;
+  core.OnHardwareStatus(hw);
+  EXPECT_FALSE(core.AlignActive());
+  const Event* refused = Find(core.TakeEvents(), "DRIVE_REFUSED");
+  ASSERT_TRUE(refused);
+  EXPECT_EQ(refused->details["reason"], "EMERGENCY");
+
+  TestCore stopped = Ready();
+  ASSERT_TRUE(stopped.Command("mowing.start", kParams).accepted);
+  stopped.TakeEvents();
+  EXPECT_TRUE(stopped.Command("mowing.abort", kParams).accepted);
+  EXPECT_FALSE(stopped.AlignActive());
+  EXPECT_TRUE(stopped.TakeStopRequest());
+  const auto events = stopped.TakeEvents();
+  EXPECT_FALSE(Find(events, "MOWING_REFUSED"));
+  EXPECT_FALSE(stopped.TickAlign(1.0));
+  EXPECT_TRUE(stopped.TakeAligned().empty());
+}
+
+TEST(Align, CalibrationAlignsFirstWhenOnlyTheHeadingAndTheRoomAreMissing) {
+  TestCore core = Ready();
+  const std::vector<Reason> heading = {Reason("NO_HEADING", "The heading is not aligned yet"),
+                                       Reason("NO_ROOM", "No room for a calibration drive here")};
+  CommandOutcome out = core.CalibrationStart(heading, "app", 1.0);
+  ASSERT_TRUE(out.accepted) << out.why.message;
+  EXPECT_TRUE(core.AlignActive());
+  core.OnPose(PoseAt(7.7, 3.0, true));
+  EXPECT_TRUE(core.TickAlign(2.0));
+  const auto aligned = core.TakeAligned();
+  ASSERT_EQ(aligned.size(), 1u);
+  EXPECT_EQ(aligned[0].command, "calibration.start");
+  EXPECT_EQ(aligned[0].params["client"], "app");
+  // The calibration program stops it like a calibration drive.
+  TestCore aborted = Ready();
+  ASSERT_TRUE(aborted.CalibrationStart(heading, "app", 1.0).accepted);
+  EXPECT_TRUE(aborted.AbortCalibration(Reason("STOPPED", "Stopped by calibration.abort")));
+  EXPECT_FALSE(aborted.AlignActive());
+  // Another reason first.
+  TestCore low = Ready();
+  out = low.CalibrationStart({heading[0], Reason("BATTERY_LOW", "Battery 10 %")}, "app", 1.0);
+  EXPECT_FALSE(out.accepted);
+  EXPECT_EQ(out.why.code, "BATTERY_LOW");
+  EXPECT_FALSE(low.AlignActive());
+}
