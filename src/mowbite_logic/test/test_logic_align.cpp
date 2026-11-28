@@ -109,7 +109,8 @@ TEST(Align, NoHeadingAfterItsDistanceOrTimeRefusesTheCommandWithFailed) {
     EXPECT_FALSE(core.AlignActive());
     EXPECT_TRUE(core.TakeStopRequest());
     EXPECT_TRUE(core.TakeAligned().empty());
-    const Event* refused = Find(core.TakeEvents(), "DRIVE_REFUSED");
+    const auto refused_events = core.TakeEvents();
+    const Event* refused = Find(refused_events, "DRIVE_REFUSED");
     ASSERT_TRUE(refused) << by_time;
     EXPECT_EQ(refused->details["reason"], "NO_HEADING");
     EXPECT_EQ(refused->details["align"], "FAILED");
@@ -131,7 +132,8 @@ TEST(Align, RefusedWithWhyAndWhatToDoWhereItCannotAlign) {
     EXPECT_EQ(out.why.fields["align"], c.align);
     EXPECT_NE(out.why.message.find("1 to 2 m straight ahead by hand"), std::string::npos) << out.why.message;
     EXPECT_FALSE(core.AlignActive());
-    const Event* refused = Find(core.TakeEvents(), "DRIVE_REFUSED");
+    const auto refused_events = core.TakeEvents();
+    const Event* refused = Find(refused_events, "DRIVE_REFUSED");
     ASSERT_TRUE(refused) << c.align;
     EXPECT_EQ(refused->details["align"], c.align);
   }
@@ -142,7 +144,8 @@ TEST(Align, RefusedWithWhyAndWhatToDoWhereItCannotAlign) {
   TestCore mowing = Ready(PoseAt(8.5, 3.0));
   const CommandOutcome out = mowing.Command("mowing.start", kParams);
   EXPECT_EQ(out.why.fields["align"], "ROOM");
-  const Event* refused = Find(mowing.TakeEvents(), "MOWING_REFUSED");
+  const auto refused_events = mowing.TakeEvents();
+  const Event* refused = Find(refused_events, "MOWING_REFUSED");
   ASSERT_TRUE(refused);
   EXPECT_EQ(refused->details["reason"], "NO_HEADING");
 }
@@ -180,7 +183,8 @@ TEST(Align, AnEmergencyEndsItAndAnAbortStopsItWithoutARefusal) {
   hw.emergency_reason = kEmergencyStop;
   core.OnHardwareStatus(hw);
   EXPECT_FALSE(core.AlignActive());
-  const Event* refused = Find(core.TakeEvents(), "DRIVE_REFUSED");
+  const auto refused_events = core.TakeEvents();
+  const Event* refused = Find(refused_events, "DRIVE_REFUSED");
   ASSERT_TRUE(refused);
   EXPECT_EQ(refused->details["reason"], "EMERGENCY");
 
