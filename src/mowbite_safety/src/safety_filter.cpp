@@ -47,6 +47,7 @@ const char* SourceName(Source source) {
     case Source::kCalibration: return "calibration";
     case Source::kDock: return "dock follower";
     case Source::kSetup: return "setup";
+    case Source::kAlign: return "alignment";
   }
   return "unknown source";
 }
@@ -144,6 +145,10 @@ void SafetyFilter::SetMaxPositionAccuracy(double accuracy) {
   if (accuracy > 0 && std::isfinite(accuracy)) config_.max_position_accuracy = accuracy;
 }
 
+void SafetyFilter::SetBodyRadius(double radius) {
+  body_radius_ = std::isfinite(radius) && radius > 0 ? radius : 0;
+}
+
 bool SafetyFilter::Emergency(double now) const {
   return latched_ != 0 || !hw_s_ || now - *hw_s_ > config_.hw_timeout || hw_emergency_;
 }
@@ -204,6 +209,49 @@ bool SafetyFilter::DockOk(double now) const {
   return DockProblem(now).empty();
 }
 
+std::string SafetyFilter::AlignProblem(double now) const {
+  if (!capabilities_ || !safety_measured_) return "no safety measurement of this platform (hw/capabilities)";
+  if (lock_closed_) return kLockClosed;
+  if (!pose_ || now - pose_->s > config_.pose_timeout + kTimeEpsilon) return "no recent pose from the localization";
+  if (!(pose_->accuracy <= config_.dock_max_position_accuracy)) {
+    return Format("position accuracy %.3f m, %.3f m needed for the alignment", pose_->accuracy,
+                  config_.dock_max_position_accuracy);
+  }
+  if (!region_) return region_error_;
+  if (!map_fits_) return "the map does not fit the datum (map/status)";
+  if (!(body_radius_ > 0)) return "the size of the body is not known (robot.geometry)";
+  return "";
+}
+
+std::string SafetyFilter::AlignMoveProblem(double now) {
+  // AlignProblem found nothing, so pose_ and region_ are there.
+  const Pose& pose = *pose_;        // NOLINT(bugprone-unchecked-optional-access)
+  const Region& region = *region_;  // NOLINT(bugprone-unchecked-optional-access)
+  if (!align_start_) {
+    const std::string room = CircleProblem(region, pose.x, pose.y, body_radius_ + kAlignDistance + kAlignMargin);
+    if (!room.empty()) return "too little room for the alignment: " + room;
+    align_start_ = Point2{pose.x, pose.y};
+    align_start_s_ = now;
+    align_spent_ = false;
+  }
+  const double away = std::hypot(pose.x - align_start_->x, pose.y - align_start_->y);
+  if (away > kAlignDistance + kAlignMargin) {
+    const std::string fence =
+        Format("the alignment is %.2f m from its start, %.2f m at most", away, kAlignDistance + kAlignMargin);
+    Latch(kReasonFence, "autonomous drive with " + fence);
+    UpdateEmergency(now);
+    return fence;
+  }
+  if (now - align_start_s_ > kAlignMaxMove + kTimeEpsilon) align_spent_ = true;
+  if (align_spent_) return Format("the alignment drives %.0f s at most, it waits for a zero", kAlignMaxMove);
+  return "";
+}
+
+void SafetyFilter::EndAlign() {
+  align_start_.reset();
+  align_spent_ = false;
+}
+
 double SafetyFilter::OutsideDistance(double x, double y) const {
   double closest = std::numeric_limits<double>::infinity();
   for (const auto& ring : allowed_) {
@@ -237,10 +285,12 @@ std::string SafetyFilter::DockFenceProblem(double x, double y) const {
   return "";
 }
 
-std::string SafetyFilter::MoveProblem(Source source, double linear, double quiet, double now, bool* conflict) {
+std::string SafetyFilter::MoveProblem(Source source, double linear, double angular, double quiet, double now,
+                                      bool* conflict) {
   if (emergency_) return "emergency";
   // Backwards it would leave the strip it checked (G9: behind the mower is not watched everywhere).
   if (source == Source::kCalibration && linear < 0) return "the calibration drives forward only";
+  if (source == Source::kAlign && (linear < 0 || angular != 0)) return "the alignment drives straight forwards only";
   if (owner_ != Source::kStop && owner_ != source && now - owner_s_ <= config_.owner_timeout + kTimeEpsilon) {
     *conflict = true;
     return std::string("the ") + SourceName(owner_) + " drives";
@@ -270,6 +320,9 @@ std::string SafetyFilter::MoveProblem(Source source, double linear, double quiet
     if (!problem.empty()) return problem;
     // AutonomousProblem found nothing, so pose_ is there.
     fence = FenceProblem(pose_->x, pose_->y);  // NOLINT(bugprone-unchecked-optional-access)
+  } else if (source == Source::kAlign) {
+    std::string problem = AlignProblem(now);
+    return problem.empty() ? AlignMoveProblem(now) : problem;
   }
   if (fence.empty()) return "";
   Latch(kReasonFence, "autonomous drive with " + fence);
@@ -290,6 +343,7 @@ Decision SafetyFilter::OnCommand(Source source, double linear, double angular, d
   if (source == Source::kStop) {
     owner_ = Source::kStop;
     moving_.reset();
+    EndAlign();
     decision.out = Twist2{};
     return decision;
   }
@@ -301,6 +355,7 @@ Decision SafetyFilter::OnCommand(Source source, double linear, double angular, d
     // A zero arms its source; it stops whatever moves, and so does a command that is no number.
     if (valid) state.armed = true;
     if (valid && source == Source::kSetup) setup_spent_ = false;
+    if (valid && source == Source::kAlign) EndAlign();
     if (owner_ == source) owner_ = Source::kStop;
     moving_.reset();
     decision.out = Twist2{};
@@ -311,7 +366,7 @@ Decision SafetyFilter::OnCommand(Source source, double linear, double angular, d
     }
     return decision;
   }
-  const std::string problem = MoveProblem(source, linear, quiet, now, &decision.conflict);
+  const std::string problem = MoveProblem(source, linear, angular, quiet, now, &decision.conflict);
   if (!problem.empty()) {
     refused_++;
     last_refusal_ = std::string(SourceName(source)) + ": " + problem;
@@ -328,13 +383,16 @@ Decision SafetyFilter::OnCommand(Source source, double linear, double angular, d
     for (size_t i = 0; i < sources_.size(); i++) {
       if (i != static_cast<size_t>(source)) sources_[i].armed = false;
     }
+    if (source != Source::kAlign) EndAlign();
     owner_ = source;
   }
   const bool goes_on = moving_ == source;
   owner_s_ = now;
   moving_ = source;
   const bool follower = source == Source::kFollower || source == Source::kDock;
-  const double forward = source == Source::kDock ? std::min(max_linear_, kDockMaxForward) : max_linear_;
+  const double forward = source == Source::kDock    ? std::min(max_linear_, kDockMaxForward)
+                         : source == Source::kAlign ? std::min(max_linear_, kAlignMaxLinear)
+                                                    : max_linear_;
   const double reverse = follower ? std::min(max_linear_, kFollowerMaxReverse) : max_linear_;
   Twist2 out{std::clamp(linear, -reverse, forward), std::clamp(angular, -max_angular_, max_angular_)};
   if (source == Source::kSetup) {
@@ -363,7 +421,10 @@ std::optional<Twist2> SafetyFilter::Tick(double now) {
   if (!moving_) return std::nullopt;
   const bool setup = moving_ == Source::kSetup;
   if (setup && SetupMoveOver(now)) setup_spent_ = true;
-  if (emergency_ || !ImuFresh(now) || (setup && (setup_spent_ || !SetupProblem(now).empty()))) {
+  // The alignment stops here too when its pose goes, its time runs out or it leaves its circle (FENCE).
+  const bool align_stops = moving_ == Source::kAlign && align_start_ &&
+                           (!AlignProblem(now).empty() || !AlignMoveProblem(now).empty());
+  if (emergency_ || !ImuFresh(now) || (setup && (setup_spent_ || !SetupProblem(now).empty())) || align_stops) {
     moving_.reset();
     return Twist2{};
   }
@@ -454,6 +515,7 @@ Release SafetyFilter::OnRelease(double now) {
   tilt_since_.reset();
   owner_ = Source::kStop;
   moving_.reset();
+  EndAlign();
   DisarmAll();
   UpdateEmergency(now);
   return {true, "", ""};

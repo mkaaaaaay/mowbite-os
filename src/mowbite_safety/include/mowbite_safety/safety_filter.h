@@ -16,8 +16,16 @@ namespace mowbite_safety {
 // Sources of drive commands, numbered like DriveCommand; kStop is the logic stopping the mower. The calibration drive
 // moves autonomously like the follower, and forward only. kDock is the follower in the station frame, by the pose from
 // the dock marker. kSetup is a step of the setup program, jacked up or on the ground, within the limits of its
-// setup/motion.
-enum class Source : uint8_t { kStop = 0, kTeleop = 1, kFollower = 2, kCalibration = 3, kDock = 4, kSetup = 5 };
+// setup/motion. kAlign is the alignment drive of the logic, straight forwards while the heading is not known yet.
+enum class Source : uint8_t {
+  kStop = 0,
+  kTeleop = 1,
+  kFollower = 2,
+  kCalibration = 3,
+  kDock = 4,
+  kSetup = 5,
+  kAlign = 6
+};
 
 // The hard limits of a step of the setup program, whatever setup/motion says: m/s of the body and rad/s, with the
 // mower jacked up and on the ground. On the ground it drives without pose and fence, like the remote control. A move
@@ -29,6 +37,17 @@ constexpr double kSetupGroundMaxLinear = 0.3;
 constexpr double kSetupGroundMaxAngular = 0.4;
 constexpr double kSetupMaxMove = 10.0;
 constexpr double kSetupMotionTimeout = 0.6;
+
+// The alignment drive (G9: nothing watches behind the mower, and without a heading S2 cannot tell where ahead is):
+// straight forwards only, at most kAlignMaxLinear m/s, with a pose of dock_max_position_accuracy (RTK fixed) and the
+// body known. Its first move takes the pose as its start, and only if the circle of the body radius + kAlignDistance +
+// kAlignMargin around it lies inside one allowed area and clear of every obstacle. base_link farther than
+// kAlignDistance + kAlignMargin from the start latches FENCE. A move lasts kAlignMaxMove s at most, then it waits for
+// a zero; a zero of its own, a stop or another source that drives ends the start.
+constexpr double kAlignMaxLinear = 0.2;
+constexpr double kAlignDistance = 1.0;
+constexpr double kAlignMargin = 0.2;
+constexpr double kAlignMaxMove = 8.0;
 
 // The reason bits of hw/status the filter latches over hw/emergency.
 constexpr uint32_t kReasonTilt = 1u << 13;
@@ -106,7 +125,7 @@ struct Release {
 
 // S2 between all sources of drive commands and the driver: one source at a time, armed after every emergency, a
 // tilt limit for all of them, and for autonomous drives a recent accurate pose with a heading and the fence of the
-// map. Drives in the station frame (kDock) need neither map nor map pose: a recent accurate pose from the dock marker
+// map; the alignment drive goes without a heading within its circle (kAlign*). Drives in the station frame (kDock) need neither map nor map pose: a recent accurate pose from the dock marker
 // with a heading, the zone of the station in that frame, at most 0.17 m/s forwards. The follower reverses at most
 // 0.12 m/s in either frame. Time is passed in (monotonic s), nothing here talks to ROS.
 class SafetyFilter {
@@ -126,6 +145,8 @@ class SafetyFilter {
   void SetMap(const std::string& map_json);
   void SetMapFits(bool fits);
   void SetMaxPositionAccuracy(double accuracy);
+  // m from base_link to the farthest point of the body (robot.geometry); 0 or less: not known, kAlign does not pass.
+  void SetBodyRadius(double radius);
   // setup/motion: a step of the setup program moves (active) within these limits; raised: the mower is jacked up.
   void OnSetupMotion(bool active, bool raised, double max_linear, double max_angular, double now);
 
@@ -196,7 +217,7 @@ class SafetyFilter {
   // The same for (x, y) in the station frame.
   std::string DockFenceProblem(double x, double y) const;
   // Why a moving command of source may not pass, empty if it may; latches FENCE.
-  std::string MoveProblem(Source source, double linear, double quiet, double now, bool* conflict);
+  std::string MoveProblem(Source source, double linear, double angular, double quiet, double now, bool* conflict);
   void Latch(uint32_t bits, const std::string& reason);
   SourceState& State(Source source);
 
@@ -223,6 +244,16 @@ class SafetyFilter {
   bool setup_spent_ = false;
   // The move of kSetup that goes on lasts longer than kSetupMaxMove.
   bool SetupMoveOver(double now) const;
+  // Why kAlign may not move now (pose, body, map), empty if it may; the circle and the time are checked on the move.
+  std::string AlignProblem(double now) const;
+  // Why the move of kAlign may not go on from its start, empty if it may; latches FENCE out of its circle.
+  std::string AlignMoveProblem(double now);
+  void EndAlign();
+  double body_radius_ = 0;
+  // Where the drive of kAlign began and when, none between drives; spent: it ran kAlignMaxMove s, until a zero.
+  std::optional<Point2> align_start_;
+  double align_start_s_ = 0;
+  bool align_spent_ = false;
   // The zone of the station in the station frame.
   Ring dock_zone_;
   std::optional<Region> region_;
@@ -230,7 +261,7 @@ class SafetyFilter {
   std::vector<Ring> allowed_;
   std::string region_error_ = "no map yet";
   bool map_fits_ = false;
-  std::array<SourceState, 6> sources_;
+  std::array<SourceState, 7> sources_;
   Source owner_ = Source::kStop;
   double owner_s_ = 0;
   // The source whose moving command went out last, empty after a stop.

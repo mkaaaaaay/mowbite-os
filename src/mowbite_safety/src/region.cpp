@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
@@ -121,6 +122,37 @@ std::optional<Region> ParseRegion(const std::string& map_json, std::string* erro
   }
   if (error) error->clear();
   return region;
+}
+
+double BodyRadius(double front, double rear, double width, const std::vector<Point2>& outline) {
+  double radius = 0;
+  if (outline.size() >= 3) {
+    for (const Point2& p : outline) radius = std::max(radius, std::hypot(p.x, p.y));
+    return radius;
+  }
+  return std::max(std::hypot(front, width / 2.0), std::hypot(rear, width / 2.0));
+}
+
+std::string CircleProblem(const Region& region, double x, double y, double radius) {
+  char text[160];
+  for (const Ring& ring : region.obstacles) {
+    const double distance = DistanceToRing(ring, x, y);
+    if (InsideRing(ring, x, y) || distance < radius) {
+      std::snprintf(text, sizeof(text), "an obstacle within %.2f m of (%.2f, %.2f), %.2f m needed", distance, x, y,
+                    radius);
+      return text;
+    }
+  }
+  double room = 0;
+  for (const Ring& ring : region.allowed) {
+    if (!InsideRing(ring, x, y)) continue;
+    const double distance = DistanceToRing(ring, x, y);
+    if (distance >= radius) return "";
+    room = std::max(room, distance);
+  }
+  std::snprintf(text, sizeof(text), "%.2f m to the edge of the allowed areas from (%.2f, %.2f), %.2f m needed", room,
+                x, y, radius);
+  return text;
 }
 
 Ring StationZone(const Station& station, double behind, double ahead, double half_width) {

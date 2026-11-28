@@ -144,7 +144,7 @@ std::optional<Dimensions> ReadDimensions(const std::string& text) {
       }
     }
   }
-  d.body_radius = BodyRadius(*front, *rear, *width, outline);
+  d.body_radius = mowbite_safety::BodyRadius(*front, *rear, *width, outline);
   d.ticks_per_m = *ticks;
   d.track = *track;
   d.antenna_x = *ax;

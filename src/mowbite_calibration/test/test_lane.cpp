@@ -6,7 +6,6 @@
 
 #include "mowbite_calibration/lane.h"
 
-using mowbite_calibration::BodyRadius;
 using mowbite_calibration::ChooseLane;
 using mowbite_calibration::Lane;
 using mowbite_calibration::LaneConfig;
@@ -48,14 +47,6 @@ double FromLane(const Lane& lane, double px, double py) {
 }
 
 }  // namespace
-
-TEST(Lane, BodyRadiusFromTheRectangleOrTheOutline) {
-  EXPECT_NEAR(BodyRadius(0.60, 0.12, 0.45, {}), std::hypot(0.60, 0.225), 1e-12);
-  // A body reaching further behind than ahead.
-  EXPECT_NEAR(BodyRadius(0.2, 0.5, 0.4, {}), std::hypot(0.5, 0.2), 1e-12);
-  EXPECT_NEAR(BodyRadius(0.60, 0.12, 0.45, {{0.7, 0.1}, {0.7, -0.1}, {-0.1, -0.3}, {-0.1, 0.3}}), std::hypot(0.7, 0.1),
-              1e-12);
-}
 
 TEST(Lane, FullLaneStraightAheadOnAnOpenLawn) {
   const Region region = Map(Box(0, 0, 10, 6, "mow"));

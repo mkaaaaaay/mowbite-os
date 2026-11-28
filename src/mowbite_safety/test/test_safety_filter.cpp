@@ -1439,3 +1439,127 @@ TEST_F(FilterTest, TheSummaryClosingWithTheOldCountLatchesNothing) {
   filter_.OnSafetyLock(true, false, 2);
   EXPECT_EQ(filter_.Latched(), kReasonHighLevel);
 }
+
+// The alignment: without a heading, RTK fixed, at (7.5, 3) the circle of 0.6 + 1.0 + 0.2 m fits on the lawn.
+class AlignTest : public FilterTest {
+ protected:
+  AlignTest() {
+    filter_.SetBodyRadius(0.6);
+    heading_valid_ = false;
+    x_ = 7.5;
+    y_ = 3;
+    Run(now_ + 0.1);
+  }
+};
+
+TEST_F(AlignTest, DrivesStraightForwardsSlowlyWithoutAHeading) {
+  Decision d = Cmd(Source::kAlign, 0.3);
+  ASSERT_TRUE(Moves(d)) << d.refusal;
+  EXPECT_DOUBLE_EQ(d.out->linear, kAlignMaxLinear);
+  EXPECT_DOUBLE_EQ(d.out->angular, 0.0);
+  EXPECT_EQ(filter_.Owner(now_), Source::kAlign);
+  for (const auto& [linear, angular] : {std::pair{0.1, 0.1}, std::pair{-0.1, 0.0}, std::pair{0.0, 0.2}}) {
+    d = Cmd(Source::kAlign, linear, angular);
+    EXPECT_EQ(d.refusal, "the alignment drives straight forwards only");
+    EXPECT_TRUE(Stops(d));
+  }
+  EXPECT_EQ(filter_.Latched(), 0u);
+  // The follower still needs the heading.
+  EXPECT_TRUE(Stops(Cmd(Source::kStop, 0)));
+  Run(now_ + 1.1);
+  EXPECT_EQ(Cmd(Source::kFollower, 0.2).refusal, "the heading is not aligned");
+}
+
+TEST_F(AlignTest, NeedsRtkFixedTheBodyTheMapAndTheMeasurement) {
+  const auto refused = [this](const std::string& why) {
+    Run(now_ + 0.1);
+    EXPECT_EQ(Cmd(Source::kAlign, 0.2).refusal, why);
+    EXPECT_EQ(filter_.Latched(), 0u);
+    EXPECT_TRUE(Stops(Cmd(Source::kAlign, 0)));
+  };
+  accuracy_ = 0.05;
+  refused("position accuracy 0.050 m, 0.030 m needed for the alignment");
+  accuracy_ = 0.02;
+  filter_.SetBodyRadius(0);
+  refused("the size of the body is not known (robot.geometry)");
+  filter_.SetBodyRadius(std::nan(""));
+  refused("the size of the body is not known (robot.geometry)");
+  filter_.SetBodyRadius(0.6);
+  filter_.SetMapFits(false);
+  refused("the map does not fit the datum (map/status)");
+  filter_.SetMapFits(true);
+  filter_.OnCapabilities(false, 0.3, 0.3);
+  refused("no safety measurement of this platform (hw/capabilities)");
+  filter_.OnCapabilities(true, 0.3, 0.3);
+  filter_.OnSafetyLock(true, false, 0);
+  refused("the setup program closed the lock: a safety check failed");
+  filter_.OnSafetyLock(false, false, 0);
+  pose_ = false;
+  Run(now_ + 0.5);
+  refused("no recent pose from the localization");
+  pose_ = true;
+  Run(now_ + 0.1);
+  EXPECT_TRUE(Moves(Cmd(Source::kAlign, 0.2))) << filter_.LastRefusal();
+}
+
+TEST_F(AlignTest, StartsOnlyWithRoomAroundInOneAreaClearOfObstacles) {
+  x_ = 1.5;
+  Run(now_ + 0.1);
+  Decision d = Cmd(Source::kAlign, 0.2);
+  EXPECT_EQ(d.refusal,
+            "too little room for the alignment: 1.50 m to the edge of the allowed areas from (1.50, 3.00), 1.80 m "
+            "needed");
+  x_ = 6.2;
+  Run(now_ + 0.1);
+  d = Cmd(Source::kAlign, 0.2);
+  EXPECT_EQ(d.refusal.rfind("too little room for the alignment: an obstacle", 0), 0u) << d.refusal;
+  EXPECT_EQ(filter_.Latched(), 0u);
+  x_ = 7.5;
+  Run(now_ + 0.1);
+  EXPECT_TRUE(Moves(Cmd(Source::kAlign, 0.2))) << filter_.LastRefusal();
+}
+
+TEST_F(AlignTest, LeavingItsCircleLatchesFence) {
+  ASSERT_TRUE(Moves(Cmd(Source::kAlign, 0.2)));
+  x_ = 8.6;
+  ASSERT_TRUE(Hold(Source::kAlign, 0.2, now_ + 0.5)) << filter_.LastRefusal();
+  EXPECT_EQ(filter_.Latched(), 0u);
+  // Its start stays where it began: from here a new start would not fit.
+  x_ = 8.75;
+  const int stops = stops_;
+  Run(now_ + 0.04);
+  EXPECT_EQ(filter_.Latched(), kReasonFence);
+  EXPECT_EQ(stops_, stops + 1);
+  EXPECT_EQ(Cmd(Source::kAlign, 0.2).refusal, "emergency");
+}
+
+TEST_F(AlignTest, AMoveLastsEightSecondsAndAZeroBeginsANewStartWhereItIsChecked) {
+  ASSERT_TRUE(Hold(Source::kAlign, 0.2, now_ + kAlignMaxMove - 0.05)) << filter_.LastRefusal();
+  Run(now_ + 0.1);
+  EXPECT_GE(stops_, 1);
+  Decision d = Cmd(Source::kAlign, 0.2);
+  EXPECT_EQ(d.refusal, "the alignment drives 8 s at most, it waits for a zero");
+  // A zero ends the start, the next move takes a new one.
+  EXPECT_TRUE(Stops(Cmd(Source::kAlign, 0)));
+  EXPECT_TRUE(Moves(Cmd(Source::kAlign, 0.2))) << filter_.LastRefusal();
+  // A new start after a zero where the circle does not fit.
+  x_ = 8.6;
+  Run(now_ + 0.1);
+  EXPECT_TRUE(Stops(Cmd(Source::kAlign, 0)));
+  d = Cmd(Source::kAlign, 0.2);
+  EXPECT_EQ(d.refusal.rfind("too little room for the alignment", 0), 0u) << d.refusal;
+  EXPECT_EQ(filter_.Latched(), 0u);
+}
+
+TEST_F(AlignTest, StopsWhenThePoseGoesAndIsOneSourceAmongOthers) {
+  ASSERT_TRUE(Moves(Cmd(Source::kAlign, 0.2)));
+  pose_ = false;
+  EXPECT_FALSE(Hold(Source::kAlign, 0.2, now_ + 0.7));
+  EXPECT_EQ(filter_.LastRefusal(), "alignment: no recent pose from the localization");
+  pose_ = true;
+  Run(now_ + 0.1);
+  ASSERT_TRUE(Moves(Cmd(Source::kAlign, 0.2))) << filter_.LastRefusal();
+  const Decision d = Cmd(Source::kTeleop, 0.2);
+  EXPECT_TRUE(d.conflict);
+  EXPECT_EQ(d.refusal, "the alignment drives");
+}

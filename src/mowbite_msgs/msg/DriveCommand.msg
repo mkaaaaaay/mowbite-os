@@ -11,5 +11,11 @@ uint8 SOURCE_CALIBRATION=3
 uint8 SOURCE_DOCK=4
 # A step of the setup program that moves the wheels (setup/cmd_vel, setup/motion).
 uint8 SOURCE_SETUP=5
+# The alignment drive of the logic: straight forwards while the heading is not known yet, at most ALIGN_MAX_LINEAR m/s,
+# ALIGN_DISTANCE m from where it began and ALIGN_MAX_MOVE s; S2 checks its circle (mowbite_safety/safety_filter.h).
+uint8 SOURCE_ALIGN=6
+float64 ALIGN_MAX_LINEAR=0.2
+float64 ALIGN_DISTANCE=1.0
+float64 ALIGN_MAX_MOVE=8.0
 uint8 source
 geometry_msgs/Twist twist

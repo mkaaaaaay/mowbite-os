@@ -34,6 +34,14 @@ struct Region {
   std::optional<Station> station;
 };
 
+// The farthest point of the body from base_link: the outline (x ahead, y left) if it has 3 points or more, else the
+// rectangle front m ahead, rear m behind, width m wide.
+double BodyRadius(double front, double rear, double width, const std::vector<Point2>& outline);
+
+// Empty when the circle of radius m around (x, y) lies inside one of the allowed areas and clear of every obstacle,
+// else why not.
+std::string CircleProblem(const Region& region, double x, double y, double radius);
+
 // The region of map.json; nullopt and why in error when the text is no map or an entry is malformed, since a dropped
 // obstacle would widen the region.
 std::optional<Region> ParseRegion(const std::string& map_json, std::string* error);

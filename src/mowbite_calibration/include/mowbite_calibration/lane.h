@@ -52,10 +52,6 @@ LaneChoice ChooseLane(const mowbite_safety::Region& region, double x, double y, 
 // Whether exactly this lane fits; the program checks a goal again with it where the mower stands.
 bool LaneFits(const mowbite_safety::Region& region, const Lane& lane, double body_radius, const LaneConfig& config);
 
-// The farthest point of the body from base_link: the outline (x ahead, y left) if it has 3 points or more, else the
-// rectangle front m ahead, rear m behind, width m wide.
-double BodyRadius(double front, double rear, double width, const std::vector<mowbite_safety::Point2>& outline);
-
 }  // namespace mowbite_calibration
 
 #endif  // MOWBITE_CALIBRATION_LANE_H

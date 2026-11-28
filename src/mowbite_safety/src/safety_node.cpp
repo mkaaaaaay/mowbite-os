@@ -53,6 +53,10 @@ static_assert(static_cast<uint8_t>(Source::kFollower) == DriveCommand::SOURCE_FO
 static_assert(static_cast<uint8_t>(Source::kCalibration) == DriveCommand::SOURCE_CALIBRATION);
 static_assert(static_cast<uint8_t>(Source::kDock) == DriveCommand::SOURCE_DOCK);
 static_assert(static_cast<uint8_t>(Source::kSetup) == DriveCommand::SOURCE_SETUP);
+static_assert(static_cast<uint8_t>(Source::kAlign) == DriveCommand::SOURCE_ALIGN);
+static_assert(kAlignMaxLinear == DriveCommand::ALIGN_MAX_LINEAR);
+static_assert(kAlignDistance == DriveCommand::ALIGN_DISTANCE);
+static_assert(kAlignMaxMove == DriveCommand::ALIGN_MAX_MOVE);
 
 double MonotonicSeconds() {
   using namespace std::chrono;
@@ -199,13 +203,13 @@ class SafetyNode : public rclcpp::Node {
   }
 
   void OnDrive(const DriveCommand& msg) {
-    if (msg.source > DriveCommand::SOURCE_SETUP) {
+    if (msg.source > DriveCommand::SOURCE_ALIGN) {
       RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000, "Drive command of unknown source %u: stopped",
                             msg.source);
     }
     // An unknown source stops like the logic.
     const Source source =
-        msg.source > DriveCommand::SOURCE_SETUP ? Source::kStop : static_cast<Source>(msg.source);
+        msg.source > DriveCommand::SOURCE_ALIGN ? Source::kStop : static_cast<Source>(msg.source);
     Decision decision;
     std::optional<LatchRequest> latch;
     {
@@ -230,6 +234,7 @@ class SafetyNode : public rclcpp::Node {
     const nlohmann::json json = nlohmann::json::parse(text, nullptr, false);
     if (!json.is_object() || json.value("node", "") != "/mowbite_geometry" || !json.contains("params")) return;
     const nlohmann::json& params = json["params"];
+    if (params.is_object()) OnBody(params);
     if (!params.is_object() || !params.contains("imu_roll") || !params.contains("imu_pitch") ||
         !params["imu_roll"].is_number() || !params["imu_pitch"].is_number()) {
       return;
@@ -245,6 +250,31 @@ class SafetyNode : public rclcpp::Node {
     }
     RCLCPP_INFO(get_logger(), "The tilt counts from the IMU's mounting: roll %.2f deg, pitch %.2f deg",
                 roll * 180.0 / M_PI, pitch * 180.0 / M_PI);
+  }
+
+  // The body of robot.geometry for the circle of the alignment; without its numbers kAlign does not pass.
+  void OnBody(const nlohmann::json& params) {
+    const auto number = [&params](const char* key) {
+      const auto value = params.find(key);
+      return value != params.end() && value->is_number() ? value->get<double>() : std::nan("");
+    };
+    std::vector<Point2> outline;
+    const auto points = params.find("robot_outline");
+    if (points != params.end() && points->is_array()) {
+      for (const auto& point : *points) {
+        if (point.is_array() && point.size() == 2 && point[0].is_number() && point[1].is_number()) {
+          outline.push_back({point[0].get<double>(), point[1].get<double>()});
+        }
+      }
+    }
+    const double radius = BodyRadius(number("robot_front"), number("robot_rear"), number("robot_width"), outline);
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (radius == body_radius_ || (std::isnan(radius) && std::isnan(body_radius_))) return;
+      body_radius_ = radius;
+      filter_.Call<&SafetyFilter::SetBodyRadius>(std::isfinite(radius) ? radius : 0.0);
+    }
+    RCLCPP_INFO(get_logger(), "The alignment keeps the body of %.3f m radius in its circle", radius);
   }
 
   void OnImu(const sensor_msgs::msg::Imu& msg) {
@@ -449,6 +479,8 @@ class SafetyNode : public rclcpp::Node {
   std::unique_ptr<mowbite_hold::SafetyLockWatch> lock_watch_;
   std::optional<LockSeen> lock_seen_;
   // Level until the geometry is there.
+  // The last one of bridge/params, NaN before the first.
+  double body_radius_ = std::nan("");
   double imu_roll_ = 0.0;
   double imu_pitch_ = 0.0;
   rclcpp::TimerBase::SharedPtr timer_;

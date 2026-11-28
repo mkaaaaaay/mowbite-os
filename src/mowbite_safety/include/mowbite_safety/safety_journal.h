@@ -72,7 +72,7 @@ struct mowbite_journal::CoreTraits<mowbite_safety::SafetyFilter> {
   MOWBITE_JOURNAL_METHODS(&F::OnHardware, &F::OnCapabilities, &F::OnTilt, &F::OnPose, &F::SetMap, &F::SetMapFits,
                           &F::SetMaxPositionAccuracy, &F::OnCommand, &F::Tick, &F::TakeLatchRequest, &F::OnRelease,
                           &F::OnRestartHold, &F::OnDockPose, &F::OnReleaseAnswer, &F::OnSetupMotion,
-                          &F::OnSafetyLock);
+                          &F::OnSafetyLock, &F::SetBodyRadius);
   // The latched reason bits of S2.
   static uint32_t View(const F& core) {
     return core.Latched();

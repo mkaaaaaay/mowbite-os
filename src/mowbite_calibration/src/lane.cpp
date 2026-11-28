@@ -163,13 +163,4 @@ bool LaneFits(const Region& region, const Lane& lane, double body_radius, const 
          lane.length - kEpsilon;
 }
 
-double BodyRadius(double front, double rear, double width, const std::vector<Point2>& outline) {
-  double radius = 0;
-  if (outline.size() >= 3) {
-    for (const Point2& p : outline) radius = std::max(radius, std::hypot(p.x, p.y));
-    return radius;
-  }
-  return std::max(std::hypot(front, width / 2.0), std::hypot(rear, width / 2.0));
-}
-
 }  // namespace mowbite_calibration

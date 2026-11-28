@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <string>
 
 #include "mowbite_safety/region.h"
 
@@ -145,4 +146,30 @@ TEST(Region, PointsOnTheEdgeCountHalfOpen) {
 
 TEST(Region, ARingOfOnePointMeasuresToIt) {
   EXPECT_NEAR(DistanceToRing({{2, 2}, {2, 2}, {2, 2}, {2, 2}}, 2, 3), 1.0, 1e-9);
+}
+
+TEST(Region, BodyRadiusFromTheRectangleOrTheOutline) {
+  using mowbite_safety::BodyRadius;
+  EXPECT_NEAR(BodyRadius(0.60, 0.12, 0.45, {}), std::hypot(0.60, 0.225), 1e-12);
+  // A body reaching further behind than ahead.
+  EXPECT_NEAR(BodyRadius(0.2, 0.5, 0.4, {}), std::hypot(0.5, 0.2), 1e-12);
+  EXPECT_NEAR(BodyRadius(0.60, 0.12, 0.45, {{0.7, 0.1}, {0.7, -0.1}, {-0.1, -0.3}, {-0.1, 0.3}}), std::hypot(0.7, 0.1),
+              1e-12);
+}
+
+TEST(Region, ACircleFitsOnlyInsideOneAreaAndClearOfObstacles) {
+  using mowbite_safety::CircleProblem;
+  std::string error;
+  const auto region = ParseRegion(kMap, &error);
+  ASSERT_TRUE(region) << error;
+  // Lawn 0..10 x 0..6, obstacle 4..5 x 2..3.
+  EXPECT_EQ(CircleProblem(*region, 8.0, 3.0, 1.9), "");
+  EXPECT_NE(CircleProblem(*region, 8.0, 3.0, 2.1).find("to the edge"), std::string::npos);
+  EXPECT_NE(CircleProblem(*region, 1.5, 3.0, 1.6).find("to the edge"), std::string::npos);
+  EXPECT_NE(CircleProblem(*region, 6.5, 3.0, 1.6).find("an obstacle"), std::string::npos);
+  EXPECT_NE(CircleProblem(*region, 4.5, 2.5, 0.1).find("an obstacle"), std::string::npos);
+  // Across two areas counts as not inside one: the navigation strip 10..14 x 2..3 is too narrow by itself.
+  EXPECT_NE(CircleProblem(*region, 10.2, 2.5, 0.4).find("to the edge"), std::string::npos);
+  // Outside of every area.
+  EXPECT_NE(CircleProblem(*region, 16.0, 3.0, 0.1).find("0.00 m to the edge"), std::string::npos);
 }
