@@ -58,6 +58,15 @@ struct DockPoseSample {
   double speed = 0;
 };
 
+// What docking tells the dock estimate for its start (logic/dock_hint): base_link in the station frame by the map and
+// the recorded station. The heading with a good position; the position as accurate as docking needs (G24), with the
+// spread of the map and of the recording of the station (the same limit) together.
+struct DockStartHint {
+  std::optional<double> heading;
+  std::optional<Point2> position;
+  double position_accuracy = 0;
+};
+
 // s without a message of hw/dock_marker after which its source counts as unable to measure (it reports every 1 s).
 constexpr double kMarkerSilentS = 3.0;
 // s after which the last dock_pose no longer counts.

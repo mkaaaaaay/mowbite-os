@@ -134,7 +134,7 @@ TEST(DockEstimator, StartsAtRestFromTenImagesWithTheirDirection) {
   EXPECT_EQ(w.est.PositionAccuracy(w.t), kNoAccuracy);
   w.Run(0.1, 0.0, 0.0, true, 0.003, 1.0 * kDeg);
   ASSERT_EQ(w.last(), MarkerResult::kStarted);
-  EXPECT_FALSE(w.est.heading_from_hint());
+  EXPECT_EQ(w.est.start_heading(), StartHeading::kMarker);
   EXPECT_LT(w.PositionError(), 0.02);
   EXPECT_LT(std::abs(w.HeadingError()), 1.0 * kDeg);
   EXPECT_TRUE(w.est.Good(w.t));
@@ -290,10 +290,64 @@ TEST(DockEstimator, WithoutDirectionTheStartNeedsAFreshHint) {
   w.est.SetHint(WrapAngle(w.heading + 2.0 * kDeg), w.t);
   w.Run(0.1, 0.0, 0.0, true);
   ASSERT_TRUE(w.est.has_estimate());
-  EXPECT_TRUE(w.est.heading_from_hint());
+  EXPECT_EQ(w.est.start_heading(), StartHeading::kHint);
   EXPECT_NEAR(w.HeadingError(), 2.0 * kDeg, 1e-6);
   // The heading spread of the hint shows in the position: 0.97 m of lever times 5 degrees.
   EXPECT_NEAR(w.est.PositionAccuracy(w.t), 0.97 * 5.0 * kDeg, 0.01);
+}
+
+// Field 28.11.: at the approach point the marker 1.00 m off and 13 degrees beside the axis, without a direction of its
+// own, the heading of the map 13 degrees off. The bearing from the position by the map gives the heading.
+TEST(DockEstimator, WithoutDirectionTheBearingFromThePositionHintGivesTheHeading) {
+  DockWorld w;
+  w.yaw_valid = false;
+  w.heading = M_PI + 13.0 * kDeg;
+  w.Settle();
+  w.est.SetHint(M_PI, w.t);
+  w.est.SetPositionHint(w.x + 0.02, w.y - 0.02, std::hypot(0.03, 0.03), w.t);
+  w.Run(1.2, 0.0, 0.0, true, 0.002);
+  ASSERT_TRUE(w.est.has_estimate());
+  EXPECT_EQ(w.est.start_heading(), StartHeading::kBearing);
+  EXPECT_LT(std::abs(w.HeadingError()), 2.0 * kDeg);
+  EXPECT_LT(w.PositionError(), 0.03);
+  // The spread of the hint over the 0.975 m to the marker, about 2.5 degrees, below the 5 of the heading hint.
+  EXPECT_NEAR(std::sqrt(w.est.covariance()(2, 2)), std::hypot(0.03, 0.03) / 0.975, 0.2 * kDeg);
+}
+
+// Where the map puts the mower at a distance from the marker that the image does not confirm, where the hint is older
+// than the way since, or where it spreads more than the heading hint, the heading hint starts it.
+TEST(DockEstimator, TheBearingCountsOnlyWhereItFits) {
+  const auto start = [](double off_x, double accuracy, double moved) {
+    DockWorld w;
+    w.yaw_valid = false;
+    w.Settle();
+    w.est.SetPositionHint(w.x + off_x, w.y, accuracy, w.t);
+    if (moved > 0.0) {
+      w.Run(0.2, moved / 0.2, 0.0);
+      w.Run(1.2, 0.0, 0.0);
+    }
+    w.est.SetHint(w.heading, w.t);
+    w.Run(1.2, 0.0, 0.0, true, 0.002);
+    EXPECT_TRUE(w.est.has_estimate());
+    return w.est.start_heading();
+  };
+  EXPECT_EQ(start(0.0, 0.04, 0.0), StartHeading::kBearing);
+  EXPECT_EQ(start(-0.2, 0.04, 0.0), StartHeading::kHint) << "the image says 0.2 m closer";
+  EXPECT_EQ(start(0.0, 0.04, 0.1), StartHeading::kHint) << "moved after the hint";
+  EXPECT_EQ(start(0.0, 0.15, 0.0), StartHeading::kHint) << "8.8 degrees of spread against 5";
+  // Without the heading hint the bearing starts it alone; without either nothing does.
+  DockWorld w;
+  w.yaw_valid = false;
+  w.Settle();
+  w.est.SetPositionHint(w.x, w.y, 0.15, w.t);
+  w.Run(1.2, 0.0, 0.0, true, 0.002);
+  ASSERT_TRUE(w.est.has_estimate());
+  EXPECT_EQ(w.est.start_heading(), StartHeading::kBearing);
+  DockWorld none;
+  none.yaw_valid = false;
+  none.Settle();
+  none.Run(1.2, 0.0, 0.0, true, 0.002);
+  EXPECT_FALSE(none.est.has_estimate());
 }
 
 TEST(DockEstimator, TheHintIsCarriedByTheGyro) {

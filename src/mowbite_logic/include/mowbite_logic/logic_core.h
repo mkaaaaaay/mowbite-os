@@ -234,7 +234,7 @@ class LogicCore {
   // DOCKED, DOCKING_RETRY and DOCKING_FAILED of a docking carry guide: marker or position.
   // With dock_guide prefer or require (Guided) docking.start and going home use the marker as well: the approach over
   // the areas ends at most marker_range in front of the station, from kMarkerRequestDistance m before that point
-  // docking asks for the marker (with DockHeadingHint for the start of the estimate), and there each try chooses its
+  // docking asks for the marker (with StartHint for the start of the estimate), and there each try chooses its
   // way: a sight as above, where the marker may come without a direction of its own. While the map has a good position
   // the station by the marker has to fit the recorded one, at the gate also its heading (MARKER_MISMATCH): else the
   // marker guides nothing more and docking ends where the mower stands, never by the position. Where the source cannot
@@ -243,9 +243,9 @@ class LogicCore {
   bool MarkerSource() const;
   bool Guided() const;
   bool MarkerWanted() const;
-  // The heading of base_link in the station frame by the map and the recorded station, for the start of the estimate
-  // without the direction of the marker: while docking asks for the marker with a good position, not in docking.test.
-  std::optional<double> DockHeadingHint() const;
+  // base_link in the station frame by the map and the recorded station, for the start of the estimate without the
+  // direction of the marker: while docking asks for the marker, not in docking.test (DockStartHint).
+  std::optional<DockStartHint> StartHint() const;
   // The follower drives a leg in the station frame now: its commands go out as SOURCE_DOCK.
   bool DockFollowerActive() const;
   // hw/dock_marker and localization/dock_pose, which the node passes only while MarkerWanted.

@@ -5,6 +5,7 @@
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <memory>
 #include <mowbite_component/node_options.h>
+#include <mowbite_msgs/msg/dock_hint.hpp>
 #include <mowbite_msgs/msg/dock_marker.hpp>
 #include <mowbite_msgs/msg/gnss_fix.hpp>
 #include <mowbite_msgs/msg/gps_limits.hpp>
@@ -21,7 +22,6 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
 #include <sensor_msgs/msg/imu.hpp>
-#include <std_msgs/msg/float64.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/set_bool.hpp>
 #include <stdexcept>
@@ -48,6 +48,15 @@ using mowbite_msgs::msg::PositionJump;
 using GyroMsg = sensor_msgs::msg::Imu;
 using OdometryMsg = nav_msgs::msg::Odometry;
 using DockMarkerMsg = mowbite_msgs::msg::DockMarker;
+
+const char* StartHeadingName(StartHeading heading) {
+  switch (heading) {
+    case StartHeading::kHint: return "hint of the logic";
+    case StartHeading::kBearing: return "bearing of the marker from the position of the map";
+    case StartHeading::kMarker:
+    default: return "marker";
+  }
+}
 
 double MonotonicSeconds() {
   using namespace std::chrono;
@@ -81,7 +90,7 @@ double YawOf(const geometry_msgs::msg::Quaternion& q) {
 // from the platform file (antenna_height), the tilt that turns this lever from imu/data, the GNSS limits from
 // logic/gps_limits. On a platform with a dock marker (marker_range above 0) also the pose in the station frame
 // (DockEstimator) from hw/dock_marker on localization/dock_pose, on the same motions, with every gyro sample while
-// there is an estimate; logic/dock_heading_hint gives its start heading where the marker has no direction yet.
+// there is an estimate; logic/dock_hint gives its start heading where the marker has no direction yet.
 class LocalizationNode : public rclcpp::Node {
  public:
   explicit LocalizationNode(const rclcpp::NodeOptions& options)
@@ -247,11 +256,15 @@ class LocalizationNode : public rclcpp::Node {
     marker_sub_ = create_subscription<DockMarkerMsg>(
         "hw/dock_marker", rclcpp::QoS(rclcpp::KeepLast(10)).reliable().durability_volatile(),
         [this](const DockMarkerMsg::ConstSharedPtr& msg) { OnMarker(*msg); });
-    hint_sub_ = create_subscription<std_msgs::msg::Float64>(
-        "logic/dock_heading_hint", rclcpp::QoS(rclcpp::KeepLast(10)).reliable().durability_volatile(),
-        [this](const std_msgs::msg::Float64::ConstSharedPtr& msg) {
+    hint_sub_ = create_subscription<mowbite_msgs::msg::DockHint>(
+        "logic/dock_hint", rclcpp::QoS(rclcpp::KeepLast(10)).reliable().durability_volatile(),
+        [this](const mowbite_msgs::msg::DockHint::ConstSharedPtr& msg) {
           std::lock_guard<std::mutex> lock(mutex_);
-          dock_->Call<&DockEstimator::SetHint>(msg->data, MonotonicSeconds());
+          const double now = MonotonicSeconds();
+          if (msg->heading_valid) dock_->Call<&DockEstimator::SetHint>(msg->heading, now);
+          if (msg->position_valid) {
+            dock_->Call<&DockEstimator::SetPositionHint>(msg->x, msg->y, msg->position_accuracy, now);
+          }
         });
   }
 
@@ -271,7 +284,7 @@ class LocalizationNode : public rclcpp::Node {
     switch (dock_->Call<&DockEstimator::AddMarker>(image, now)) {
       case MarkerResult::kStarted:
         RCLCPP_INFO(get_logger(), "Dock pose set from the marker, heading from the %s",
-                    dock_->View().heading_from_hint() ? "hint of the logic" : "marker");
+                    StartHeadingName(dock_->View().start_heading()));
         break;
       case MarkerResult::kDropped:
         RCLCPP_WARN(get_logger(), "The dock marker contradicted the dock pose %d times in a row: dock pose dropped",
@@ -595,7 +608,7 @@ class LocalizationNode : public rclcpp::Node {
   bool dock_dropped_ = false;
   rclcpp::Publisher<PoseMsg>::SharedPtr dock_pub_;
   rclcpp::Subscription<DockMarkerMsg>::SharedPtr marker_sub_;
-  rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr hint_sub_;
+  rclcpp::Subscription<mowbite_msgs::msg::DockHint>::SharedPtr hint_sub_;
   std::unique_ptr<mowbite_watch::Attached> watch_;
 };
 

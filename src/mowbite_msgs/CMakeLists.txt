@@ -52,6 +52,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/DriveGate.msg"
   "msg/Camera.msg"
   "msg/DockMarker.msg"
+  "msg/DockHint.msg"
   "msg/ClockStatus.msg"
   "msg/RunStatus.msg"
   "msg/WeatherRequest.msg"

@@ -166,25 +166,35 @@ TEST(LogicMarkerGuide, TheApproachEndsWithinRange) {
   EXPECT_NEAR(Take(by_map, DockingLeg::Kind::kLine, LegFrame::kMap).poses.front().x, 1.0, 1e-9);
 }
 
-// From kMarkerRequestDistance before the approach point on, with the heading of the map as the hint; never the hint in
-// docking.test, nor without a good position.
+// From kMarkerRequestDistance before the approach point on, with the heading and the position of the map in the
+// station frame as the hint, the position only as accurate as docking needs; never a hint in docking.test, nor
+// without a good position.
 TEST(LogicMarkerGuide, AsksForTheMarkerNearTheApproachPoint) {
   TestCore core = Approaching();
   EXPECT_FALSE(core.MarkerWanted());
   core.OnPose(Map(3.0, 0.0, M_PI));
   EXPECT_FALSE(core.MarkerWanted());
-  core.OnPose(Map(2.7, 0.0, M_PI - 0.1));
+  core.OnPose(Map(2.7, 0.3, M_PI - 0.1));
   EXPECT_TRUE(core.MarkerWanted());
-  ASSERT_TRUE(core.DockHeadingHint());
-  EXPECT_NEAR(core.DockHeadingHint().value_or(0.0), -0.1, 1e-9);
+  auto hint = core.StartHint();
+  ASSERT_TRUE(hint && hint->heading && hint->position);
+  EXPECT_NEAR(hint->heading.value_or(0.0), -0.1, 1e-9);
+  EXPECT_NEAR(hint->position->x, -3.7, 1e-9);
+  EXPECT_NEAR(hint->position->y, -0.3, 1e-9);
+  EXPECT_NEAR(hint->position_accuracy, std::hypot(0.02, Tron().dock_max_position_accuracy), 1e-6);
   EXPECT_FALSE(core.DockFollowerActive());
+  // A position good for the map, not for docking: only the heading.
+  core.OnPose(Map(2.6, 0.0, M_PI, static_cast<float>(Tron().dock_max_position_accuracy + 0.01)));
+  hint = core.StartHint();
+  ASSERT_TRUE(hint && hint->heading);
+  EXPECT_FALSE(hint->position);
   core.OnPose(Map(2.6, 0.0, M_PI, 0.5f));
-  EXPECT_FALSE(core.DockHeadingHint());
+  EXPECT_FALSE(core.StartHint());
   EXPECT_TRUE(core.MarkerWanted());
   TestCore off = Approaching(Tron(DockGuide::kNone));
   off.OnPose(Map(0.0, 0.0, M_PI));
   EXPECT_FALSE(off.MarkerWanted());
-  EXPECT_FALSE(off.DockHeadingHint());
+  EXPECT_FALSE(off.StartHint());
 }
 
 // The approach by the map, the sight at the approach point (the marker without a direction of its own is enough here),
@@ -211,6 +221,29 @@ TEST(LogicMarkerGuide, DocksByTheMarker) {
   EXPECT_EQ(docked->details["guide"], "marker");
   EXPECT_FALSE(Find(events, "DOCKING_WITHOUT_MARKER"));
   EXPECT_FALSE(core.MarkerWanted());
+}
+
+// Field 28.11.: by the marker the mower stands beside the start of the line, the map at it. The try fails and counts,
+// the next one goes to the approach point by the map and asks for the marker again.
+TEST(LogicMarkerGuide, BesideTheStartTheNextTryBeginsAtTheApproachPoint) {
+  TestCore core = AtTheApproachPoint();
+  core.OnDockMarker(Message(100.4, kMeasuring, true, false));
+  core.OnDockPose(ByMarker(100.5, -0.2, 0.11));
+  EXPECT_FALSE(core.TakeDockingLeg());
+  auto events = core.TakeEvents();
+  const Event* retry = Find(events, "DOCKING_RETRY");
+  ASSERT_TRUE(retry);
+  EXPECT_EQ(retry->details["attempts"], 1);
+  EXPECT_NE(retry->details["message"].get<std::string>().find("0.11 m beside it"), std::string::npos)
+      << retry->details.dump();
+  EXPECT_FALSE(Find(events, "DOCKING_FAILED"));
+  EXPECT_EQ(core.RobotState().state, "DOCKING");
+  EXPECT_TRUE(core.MarkerWanted());
+  // The marker of the next try puts it at the start.
+  core.OnTick(101.0);
+  core.OnDockMarker(Message(101.4, kMeasuring, true, false));
+  core.OnDockPose(ByMarker(101.5, -0.2, 0.0));
+  Take(core, DockingLeg::Kind::kLine, LegFrame::kDock);
 }
 
 // The station by the marker 5 cm off the recorded one: within the limit; 20 cm: MARKER_MISMATCH, nothing drives, docking

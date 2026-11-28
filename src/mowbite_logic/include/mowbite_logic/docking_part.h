@@ -37,7 +37,7 @@ class DockingPart {
   bool MarkerSource(CoreFacts core) const;
   bool Guided(CoreFacts core) const;
   bool MarkerWanted(CoreFacts core) const;
-  std::optional<double> DockHeadingHint(CoreFacts core) const;
+  std::optional<DockStartHint> StartHint(CoreFacts core) const;
   bool DockFollowerActive(CoreFacts core) const;
   // Docking asks for the marker once the map puts the mower within kMarkerRequestDistance of the approach point.
   void WatchMarkerNear(CoreFacts core);

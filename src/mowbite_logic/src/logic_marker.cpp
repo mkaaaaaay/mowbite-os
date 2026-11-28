@@ -44,10 +44,23 @@ bool DockingPart::MarkerWanted(CoreFacts core) const {
   return core.state() == State::kDocking && (marker_docking_ || (marker_near_ && !try_by_position_));
 }
 
-std::optional<double> DockingPart::DockHeadingHint(CoreFacts core) const {
-  if (!MarkerWanted(core) || docking_test_ || !core.dock() || !core.PoseGood()) return std::nullopt;
-  // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
-  return std::remainder(core.pose()->heading - core.dock()->heading, 2 * M_PI);
+std::optional<DockStartHint> DockingPart::StartHint(CoreFacts core) const {
+  if (!MarkerWanted(core) || docking_test_ || !core.dock() || !core.pose()) return std::nullopt;
+  const PoseSnapshot& map = *core.pose();
+  const DockPose& station = *core.dock();
+  DockStartHint hint;
+  if (core.PoseGood()) hint.heading = std::remainder(map.heading - station.heading, 2 * M_PI);
+  const double limit = core.DockAccuracyLimit();
+  if (map.position_accuracy <= limit) {
+    const double c = std::cos(station.heading);
+    const double s = std::sin(station.heading);
+    const double dx = map.x - station.x;
+    const double dy = map.y - station.y;
+    hint.position = Point2{c * dx + s * dy, -s * dx + c * dy};
+    hint.position_accuracy = std::hypot(static_cast<double>(map.position_accuracy), limit);
+  }
+  if (!hint.heading && !hint.position) return std::nullopt;
+  return hint;
 }
 
 bool DockingPart::DockFollowerActive(CoreFacts core) const {
@@ -233,13 +246,18 @@ void DockingPart::NextMarkerTry(CoreAccess core) {
     if (test_run_ <= 1) test_start_along_ = std::max(marker_legs_.Along(p.x, p.y), 0.0);
   }
   DockingLeg leg = marker_legs_.FirstLeg(p.x, p.y, p.heading);
-  // In the station frame there is no way over the areas.
+  // In the station frame there is no way over the areas: the try fails, and the next one goes to the approach point by
+  // the map. In docking.test the start check above refused it already.
   if (leg.kind == DockingLeg::Kind::kApproach) {
-    const Reason why("dock_failed",
-                     "Docking failed: by the marker the mower stands neither on the line of the docking station nor "
-                     "at its start");
+    char text[240];
+    std::snprintf(text, sizeof(text),
+                  "Docking failed: by the marker the mower stands %.2f m from the start of the line of the docking "
+                  "station, %.2f m beside it, neither on the line nor at its start",
+                  std::hypot(marker_legs_.Along(p.x, p.y), marker_legs_.Across(p.x, p.y)),
+                  std::abs(marker_legs_.Across(p.x, p.y)));
+    const Reason why("dock_failed", text);
     core.Notify(why.message);
-    CountDockingFailure(core, why, true);
+    CountDockingFailure(core, why, docking_test_);
     return;
   }
   marker_started_ = true;

@@ -358,8 +358,8 @@ bool LogicCore::MarkerWanted() const {
   return docking_part_.MarkerWanted(CoreFacts(*this));
 }
 
-std::optional<double> LogicCore::DockHeadingHint() const {
-  return docking_part_.DockHeadingHint(CoreFacts(*this));
+std::optional<DockStartHint> LogicCore::StartHint() const {
+  return docking_part_.StartHint(CoreFacts(*this));
 }
 
 bool LogicCore::DockFollowerActive() const {

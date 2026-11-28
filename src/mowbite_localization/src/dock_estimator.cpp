@@ -79,6 +79,36 @@ void DockEstimator::SetHint(double heading, double t) {
   hint_time_ = t;
 }
 
+void DockEstimator::SetPositionHint(double x, double y, double accuracy, double t) {
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(t) || !std::isfinite(accuracy) || !(accuracy > 0.0)) {
+    return;
+  }
+  position_hint_ = Eigen::Vector2d(x, y);
+  position_hint_accuracy_ = accuracy;
+  position_hint_time_ = t;
+  position_hint_way_ = way_;
+}
+
+std::optional<std::pair<double, double>> DockEstimator::Bearing(const State& marker, const Eigen::Vector2d& lever,
+                                                                const Eigen::Matrix2d& lever_covariance,
+                                                                double t) const {
+  const double range = lever.norm();
+  // A hint from before the mower moved puts it at the wrong place.
+  if (!position_hint_ || t - position_hint_time_ > config_.hint_hold || way_ - position_hint_way_ > config_.good_way ||
+      !(range > 0.0)) {
+    return std::nullopt;
+  }
+  const Eigen::Vector2d to_marker = marker.head<2>() - *position_hint_;
+  const Eigen::Vector2d along = lever / range;
+  const Eigen::Vector2d across(-along(1), along(0));
+  const double hint_variance = position_hint_accuracy_ * position_hint_accuracy_;
+  // A distance by the map that the image does not confirm: the map or the station is off, the bearing tells nothing.
+  const double radial = std::sqrt(hint_variance + along.dot(lever_covariance * along));
+  if (std::abs(to_marker.norm() - range) > std::max(config_.min_outlier, 3.0 * radial)) return std::nullopt;
+  const double heading = WrapAngle(std::atan2(to_marker(1), to_marker(0)) - std::atan2(lever(1), lever(0)));
+  return std::make_pair(heading, (hint_variance + across.dot(lever_covariance * across)) / (range * range));
+}
+
 void DockEstimator::SetDockedHeading(double heading) {
   if (!std::isfinite(heading)) return;
   heading = WrapAngle(heading);
@@ -205,12 +235,24 @@ bool DockEstimator::TryStart(double t) {
     std::nth_element(variances.begin(), variances.begin() + count / 2, variances.end());
     heading = WrapAngle(first + headings[count / 2]);
     heading_variance = variances[count / 2];
-  } else if (hint_offset_ && t - hint_time_ <= config_.hint_hold) {
-    heading = WrapAngle(*hint_offset_ + gyro_heading_);
-    heading_variance = config_.hint_sigma * config_.hint_sigma;
   } else {
-    return false;
+    // The images of one place share their error: the bearing has the spread of one of them.
+    const auto bearing = Bearing(marker, lever, lever_covariance, t);
+    const bool hinted = hint_offset_ && t - hint_time_ <= config_.hint_hold;
+    const double hint_variance = config_.hint_sigma * config_.hint_sigma;
+    if (bearing && (!hinted || bearing->second < hint_variance)) {
+      heading = bearing->first;
+      heading_variance = bearing->second;
+      start_heading_ = StartHeading::kBearing;
+    } else if (hinted) {
+      heading = WrapAngle(*hint_offset_ + gyro_heading_);
+      heading_variance = hint_variance;
+      start_heading_ = StartHeading::kHint;
+    } else {
+      return false;
+    }
   }
+  if (all_yaw) start_heading_ = StartHeading::kMarker;
   // base_link = marker - R(heading) lever, and how that moves with the heading.
   const Eigen::Matrix2d rotation = Rotation(heading);
   const Eigen::Vector2d position = marker.head<2>() - rotation * lever;
@@ -223,7 +265,6 @@ bool DockEstimator::TryStart(double t) {
   covariance(2, 2) = heading_variance;
   filter_.Reset(State(position(0), position(1), heading), covariance);
   estimate_ = true;
-  from_hint_ = !all_yaw;
   yaw_used_ = all_yaw;
   fused_rest_ = still_since_;
   yaw_way_ = way_;
@@ -249,7 +290,7 @@ void DockEstimator::AtContacts(double t) {
 void DockEstimator::Drop() {
   contact_time_.reset();
   estimate_ = false;
-  from_hint_ = false;
+  start_heading_ = StartHeading::kMarker;
   outliers_ = 0;
   start_.clear();
   history_.Clear();

@@ -28,8 +28,8 @@ from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Twist
 from launch.actions import TimerAction
 from launch_ros.actions import Node
-from mowbite_msgs.msg import Camera, DockMarker, RobotPose
-from std_msgs.msg import Empty, Float64, String
+from mowbite_msgs.msg import Camera, DockHint, DockMarker, RobotPose
+from std_msgs.msg import Empty, String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sim_common import (LATCHED, SimProbe, TestShutdown, estimate_at, fake_tron, layers, pose_stamp,  # noqa: E402, F401
@@ -107,7 +107,7 @@ class Probe(SimProbe):
         self.node.create_subscription(DockMarker, "hw/dock_marker", self._marker, 50)
         self.cmd_pub = self.node.create_publisher(Twist, "hw/cmd_vel", 10)
         self.request_pub = self.node.create_publisher(Empty, "hw/dock_marker_request", 10)
-        self.hint_pub = self.node.create_publisher(Float64, "logic/dock_heading_hint", 10)
+        self.hint_pub = self.node.create_publisher(DockHint, "logic/dock_hint", 10)
         # The logic is not part of this launch: the probe sends the geometry of the mower.
         self.geometry = self.node.create_publisher(String, "bridge/params", LATCHED)
         self.geometry.publish(String(data=json.dumps(
@@ -153,13 +153,14 @@ class Probe(SimProbe):
             time.sleep(0.1)
 
     def _ask(self):
-        """A request, and with hint the true heading in the station frame HINT_ERROR off, every second."""
+        """A request, and with hint the true heading in the station frame HINT_ERROR off (no position), every
+        second."""
         while self.running:
             if self.asking:
                 self.request_pub.publish(Empty())
             truth = self.truth() if self.hint else None
             if truth:
-                self.hint_pub.publish(Float64(data=wrap(in_station(truth)[2] + HINT_ERROR)))
+                self.hint_pub.publish(DockHint(heading_valid=True, heading=wrap(in_station(truth)[2] + HINT_ERROR)))
             time.sleep(DockMarker.REQUEST_PERIOD_S)
 
     def station(self):

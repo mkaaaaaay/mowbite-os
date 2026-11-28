@@ -5,6 +5,7 @@
 #include <cmath>
 #include <deque>
 #include <optional>
+#include <utility>
 
 #include "mowbite_localization/estimator.h"
 #include "mowbite_localization/pose_filter.h"
@@ -21,8 +22,9 @@ struct DockConfig {
   // An image older than max_age s when it arrives is dropped.
   double max_age = 0.3;
   // The start, at rest, takes the last start_images images in a row that agree with each other: the heading from the
-  // median of their directions with the spread of one image if all have one, else from a hint of the logic at most
-  // hint_hold s old with hint_sigma rad, else there is no estimate.
+  // median of their directions with the spread of one image if all have one, else from the hints of the logic at most
+  // hint_hold s old: the bearing of the marker from the position hint or the heading hint with hint_sigma rad, the one
+  // with the smaller spread; else there is no estimate.
   int start_images = 10;
   double hint_hold = 3.0;
   double hint_sigma = 5.0 * M_PI / 180.0;
@@ -60,6 +62,13 @@ struct MarkerImage {
   std::array<double, 9> covariance{};
 };
 
+// Where the heading of the start came from.
+enum class StartHeading {
+  kMarker,   // the directions of the marker
+  kHint,     // the heading hint of the logic
+  kBearing,  // the bearing of the marker from the position hint of the logic
+};
+
 enum class MarkerResult {
   kNoFrame,     // the heading of the docked mower is not known yet
   kInvalid,     // not a number, or a variance that is not above 0
@@ -82,6 +91,10 @@ class DockEstimator {
   MarkerResult AddMarker(const MarkerImage& image, double t);
   // The heading of the logic in the station frame (rad) at t, for a start without the direction of the marker.
   void SetHint(double heading, double t);
+  // base_link in the station frame by the map and the recorded station at t, with the standard deviation accuracy (m)
+  // of both together, for a start without the direction of the marker: the heading from the bearing of the marker,
+  // where the distance to it agrees with the image and the mower drove at most good_way m since.
+  void SetPositionHint(double x, double y, double accuracy, double t);
   // The heading of the docked mower in the station frame: 0 with the contacts in front, pi with them behind. A new one
   // drops the estimate.
   void SetDockedHeading(double heading);
@@ -90,8 +103,7 @@ class DockEstimator {
   void AtContacts(double t);
 
   bool has_estimate() const { return estimate_; }
-  // The start took its heading from the hint.
-  bool heading_from_hint() const { return from_hint_; }
+  StartHeading start_heading() const { return start_heading_; }
   // Directions of the marker that corrected the heading since the start.
   int yaw_fixes() const { return yaw_fixes_; }
   Pose2 pose() const;
@@ -118,6 +130,10 @@ class DockEstimator {
   // Where the marker is in the station frame.
   State Marker() const;
   bool TryStart(double t);
+  // The heading of base_link and its variance by the bearing of the marker seen at lever (m in base_link, with the
+  // covariance of one image) from the position hint, none without a fresh hint or where the distances disagree.
+  std::optional<std::pair<double, double>> Bearing(const State& marker, const Eigen::Vector2d& lever,
+                                                   const Eigen::Matrix2d& lever_covariance, double t) const;
   bool YawMoved(const Moment& then) const;
   void FuseYaw(PoseFilter& filter, double innovation, double variance, const Moment& then);
   bool Outlier(const Covariance& p, const Eigen::Vector2d& innovation, const AntennaJacobian& jacobian,
@@ -128,7 +144,7 @@ class DockEstimator {
   PoseFilter filter_;
   std::optional<double> docked_heading_;
   bool estimate_ = false;
-  bool from_hint_ = false;
+  StartHeading start_heading_ = StartHeading::kMarker;
   // The gyro integrated since the start and the way driven either way, never corrected.
   double gyro_heading_ = 0.0;
   double way_ = 0.0;
@@ -136,6 +152,10 @@ class DockEstimator {
   std::deque<MarkerImage> start_;
   std::optional<double> hint_offset_;
   double hint_time_ = 0.0;
+  std::optional<Eigen::Vector2d> position_hint_;
+  double position_hint_accuracy_ = 0.0;
+  double position_hint_time_ = 0.0;
+  double position_hint_way_ = 0.0;
   int outliers_ = 0;
   // The rest (since when the mower stood) of the last image that went into the estimate.
   std::optional<double> fused_rest_;
