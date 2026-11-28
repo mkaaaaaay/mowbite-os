@@ -656,6 +656,8 @@ class Program {
   json& Measure();
   const json& MeasureRecord() const;
   json* CurrentRun();
+  // Operator errors the step may still have in the running measurement run; null without one.
+  json OperatorErrorsLeft(const Step& step) const;
   std::string BoardVersion(const std::string& board) const;
   bool MeasureClosed() const;
   // The new driver of a step driver_end with firmware: it starts with the measurement closed (FIRMWARE_INCOMPATIBLE)

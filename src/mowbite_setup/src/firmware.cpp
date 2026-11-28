@@ -4,6 +4,7 @@
 // enough runs passed in a row it writes measured_firmware for exactly this firmware on exactly this device.
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <set>
 
 #include "mowbite_api/catalog.h"
@@ -219,6 +220,19 @@ void Program::NoteMeasured(const Step& step, const std::string& state, const std
     return error["step"] == step.id && error["part"] == part;
   });
   if (same > kOperatorErrors) EndMeasureRun("aborted", "OPERATOR_ERRORS " + step.id, wall);
+}
+
+json Program::OperatorErrorsLeft(const Step& step) const {
+  if (!step.firmware) return nullptr;
+  const json& runs = MeasureRecord().value("runs", json::array());
+  if (runs.empty() || runs.back().value("result", "") != "running") return nullptr;
+  std::map<std::string, int> by_part;
+  int most = 0;
+  for (const json& error : runs.back().value("operator_errors", json::array())) {
+    if (error.value("step", "") != step.id) continue;
+    most = std::max(most, ++by_part[error["part"].dump()]);
+  }
+  return std::max(0, kOperatorErrors - most);
 }
 
 void Program::EndMeasureRun(const std::string& result, const std::string& reason, double wall) {

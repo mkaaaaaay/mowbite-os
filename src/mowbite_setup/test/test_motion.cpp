@@ -1799,15 +1799,19 @@ TEST(Firmware, ARealFailureNeedsTwoRunsAndTakesTheEntryBack) {
 
 TEST(Firmware, OperatorErrorsRepeatAndOnlyTooManyEndTheRun) {
   FwMower mower;
+  EXPECT_TRUE(mower.StepState("fw_link")["operator_errors_left"].is_null());
   for (int attempt = 1; attempt <= 3; ++attempt) {
     ASSERT_EQ(mower.Start("fw_link", kLinkConfirm), "") << attempt;
     mower.Run(2);
+    EXPECT_EQ(mower.StepState("fw_link")["operator_errors_left"], 3 - attempt) << attempt;
     ASSERT_FALSE(mower.program.Abort(json::object(), mower.now, kWall + mower.now));
     mower.Run(0.5);
     const json runs = mower.program.Export()["runs"];
     ASSERT_EQ(runs.size(), 1u);
     EXPECT_EQ(runs[0]["result"], attempt < 3 ? "running" : "aborted") << runs[0].dump();
+    if (attempt < 3) EXPECT_EQ(mower.StepState("fw_link")["operator_errors_left"], 2 - attempt) << attempt;
   }
+  EXPECT_TRUE(mower.StepState("fw_link")["operator_errors_left"].is_null());
   EXPECT_EQ(mower.program.Export()["runs"][0]["reason"], "OPERATOR_ERRORS fw_link");
   EXPECT_EQ(mower.Fw()["failed"], 0);
   EXPECT_EQ(mower.Fw()["needed"], 1);

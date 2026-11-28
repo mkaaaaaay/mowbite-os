@@ -1327,8 +1327,14 @@ Field SetupState() {
                         Nullable(Text("note", "The text of setup.skip")), Number("t", "unix s", "When"),
                         Integer("attempt", "The attempt it ended"),
                         Text("firmware", "Firmware of the boards then, empty while unknown")})),
-       Bool("restart", "The program restarts the OS for it by itself: a step inputs_assign for its result, a step "
-                       "blade at its first start while the driver does not allow the blade, a step summary")});
+       Bool("restart", "The program restarts the OS for it by itself: a step inputs_assign, summary or hardware for "
+                       "its result, a step blade at its first start while the driver does not allow the blade, the "
+                       "step firmware when its pass lets the OS write the firmware entry, a step of the firmware "
+                       "measurement whose run starts by allowing the blade"),
+       Nullable(Integer("operator_errors_left",
+                        "Steps of the firmware measurement during a run: how many more operator errors (stopped, "
+                        "not done, emergency and the like) one part of this step may have; at 0 the next one ends "
+                        "the run and it starts again. null otherwise"))});
   return Object(
       "setup", "The state of the setup program",
       {Integer("version", "Goes up with every change of a step; setup.start, answer, skip and reset need the one "
