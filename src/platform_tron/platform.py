@@ -58,8 +58,9 @@ def arguments():
         DeclareLaunchArgument("datum_height", default_value="0.0"),
         # on: the camera AI starts as well, only with hardware:=true; MOWBITE_VISION in /etc/mowbite/os.conf.
         DeclareLaunchArgument("vision", default_value=EnvironmentVariable("MOWBITE_VISION", default_value="off")),
-        # on: the live picture of the stereo camera starts as well, only with hardware:=true; MOWBITE_STEREO in os.conf.
-        DeclareLaunchArgument("stereo", default_value=EnvironmentVariable("MOWBITE_STEREO", default_value="off")),
+        # on (default): the live picture and the obstacles of the stereo camera, only with hardware:=true; MOWBITE_STEREO
+        # in os.conf.
+        DeclareLaunchArgument("stereo", default_value=EnvironmentVariable("MOWBITE_STEREO", default_value="on")),
         # on: the right side camera starts as well, only with hardware:=true; MOWBITE_RIGHT in os.conf.
         DeclareLaunchArgument("right", default_value=EnvironmentVariable("MOWBITE_RIGHT", default_value="off")),
         # vision: the camera AI on the right side camera; side: only its live picture. MOWBITE_RIGHT_NODE in os.conf.
