@@ -127,7 +127,8 @@ TEST(LogicMowing, StartRefusedWithAReasonAndAnEvent) {
     EXPECT_TRUE(Enabled(core, "mowing.start"));
     test.spoil(core);
     core.TakeEvents();
-    EXPECT_FALSE(Enabled(core, "mowing.start")) << test.why;
+    // Without a heading the start stays enabled: it aligns the mower first or tells why it cannot.
+    EXPECT_EQ(Enabled(core, "mowing.start"), std::string(test.why) == "NO_HEADING") << test.why;
     EXPECT_EQ(core.OnAction(kStart), ActionResult::kRejected) << test.why;
     EXPECT_FALSE(core.Mowing());
     const auto events = core.TakeEvents();
