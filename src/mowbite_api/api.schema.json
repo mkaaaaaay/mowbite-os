@@ -1743,6 +1743,16 @@
           "type": "number",
           "x-unit": "m"
         },
+        "align": {
+          "description": "Set when a command that would align the mower first cannot: ACCURACY no RTK fixed position, BODY the size of the body not loaded, ROOM too little room around it, FAILED it drove straight ahead and no heading came; the user drives it 1 to 2 m straight ahead by hand",
+          "enum": [
+            "ACCURACY",
+            "BODY",
+            "ROOM",
+            "FAILED"
+          ],
+          "type": "string"
+        },
         "battery_percentage": {
           "description": "Charge of the battery",
           "type": "integer",
@@ -1767,6 +1777,11 @@
         },
         "distance": {
           "description": "The distance the reason is about",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "driven": {
+          "description": "FAILED: how far it drove",
           "type": "number",
           "x-unit": "m"
         },
@@ -1804,6 +1819,11 @@
         "message": {
           "description": "English text for the log and for apps that do not know the reason",
           "type": "string"
+        },
+        "needed": {
+          "description": "ROOM: the room needed all around the mower",
+          "type": "number",
+          "x-unit": "m"
         },
         "rate": {
           "description": "How often it reports",
@@ -1845,6 +1865,11 @@
             "user"
           ],
           "type": "string"
+        },
+        "room": {
+          "description": "ROOM: the room there is, 0 when an obstacle is nearer",
+          "type": "number",
+          "x-unit": "m"
         },
         "seconds": {
           "description": "How long it lasted",
@@ -2621,9 +2646,19 @@
       "description": "Docking failed for good; the mower waits",
       "properties": {
         "accuracy": {
-          "description": "Expected error of the position",
+          "description": "ACCURACY: the position now",
           "type": "number",
           "x-unit": "m"
+        },
+        "align": {
+          "description": "Set when a command that would align the mower first cannot: ACCURACY no RTK fixed position, BODY the size of the body not loaded, ROOM too little room around it, FAILED it drove straight ahead and no heading came; the user drives it 1 to 2 m straight ahead by hand",
+          "enum": [
+            "ACCURACY",
+            "BODY",
+            "ROOM",
+            "FAILED"
+          ],
+          "type": "string"
         },
         "attempts": {
           "description": "Tries of docking so far",
@@ -2656,12 +2691,12 @@
             },
             "MARKER_MISMATCH": {
               "de": {
-                "fix": "Die Station neu aufnehmen oder die Kalibrierung der Kamera prüfen.",
+                "fix": "Die Station neu aufnehmen, mit genauer Position (RTK fixed). Hilft das nicht, die Kalibrierung der Kamera prüfen.",
                 "help": "Der Marker steht nicht dort, wo die Ladestation in der Karte aufgenommen ist. Der Mäher dockt dann weder nach der Kamera noch nach der Position an.",
                 "name": "Marker passt nicht zur Karte"
               },
               "en": {
-                "fix": "Record the station again or check the calibration of the camera.",
+                "fix": "Record the station again, with an exact position (RTK fixed). If that doesn't help, check the calibration of the camera.",
                 "help": "The marker is not where the docking station was recorded in the map. The mower then docks neither by camera nor by its position.",
                 "name": "Marker does not match the map"
               }
@@ -2908,6 +2943,11 @@
           "description": "With a cause of the planner, where the mower may drive straight to the station then: true when that way was not free, false when it drove it and failed",
           "type": "boolean"
         },
+        "driven": {
+          "description": "FAILED: how far it drove",
+          "type": "number",
+          "x-unit": "m"
+        },
         "guide": {
           "description": "What guided the mower onto the station: marker by the dock camera, position by the map",
           "enum": [
@@ -2932,6 +2972,11 @@
           "description": "English text for the log and for apps that do not know the reason",
           "type": "string"
         },
+        "needed": {
+          "description": "ROOM: the room needed all around the mower",
+          "type": "number",
+          "x-unit": "m"
+        },
         "reason": {
           "description": "Why: a fixed name in capitals, rated in x-reasons",
           "enum": [
@@ -2951,6 +2996,11 @@
             "user"
           ],
           "type": "string"
+        },
+        "room": {
+          "description": "ROOM: the room there is, 0 when an obstacle is nearer",
+          "type": "number",
+          "x-unit": "m"
         },
         "session_id": {
           "description": "The session of the logic since its start",
@@ -3040,12 +3090,12 @@
             },
             "MARKER_MISMATCH": {
               "de": {
-                "fix": "Die Station neu aufnehmen oder die Kalibrierung der Kamera prüfen.",
+                "fix": "Die Station neu aufnehmen, mit genauer Position (RTK fixed). Hilft das nicht, die Kalibrierung der Kamera prüfen.",
                 "help": "Der Marker steht nicht dort, wo die Ladestation in der Karte aufgenommen ist. Der Mäher dockt dann weder nach der Kamera noch nach der Position an.",
                 "name": "Marker passt nicht zur Karte"
               },
               "en": {
-                "fix": "Record the station again or check the calibration of the camera.",
+                "fix": "Record the station again, with an exact position (RTK fixed). If that doesn't help, check the calibration of the camera.",
                 "help": "The marker is not where the docking station was recorded in the map. The mower then docks neither by camera nor by its position.",
                 "name": "Marker does not match the map"
               }
@@ -3392,9 +3442,19 @@
       "description": "A run of a docking.test series (runs above 1) ended: ok on the contacts without a reason, else the reason and cause of the DOCKING_FAILED that ends the series, or STOPPED for a run ended on its way",
       "properties": {
         "accuracy": {
-          "description": "Expected error of the position",
+          "description": "ACCURACY: the position now",
           "type": "number",
           "x-unit": "m"
+        },
+        "align": {
+          "description": "Set when a command that would align the mower first cannot: ACCURACY no RTK fixed position, BODY the size of the body not loaded, ROOM too little room around it, FAILED it drove straight ahead and no heading came; the user drives it 1 to 2 m straight ahead by hand",
+          "enum": [
+            "ACCURACY",
+            "BODY",
+            "ROOM",
+            "FAILED"
+          ],
+          "type": "string"
         },
         "cause": {
           "description": "Why: the planner gave no way (with approach_failed, a reason in x-reasons), the dock camera did not guide the mower, or a docking test started where it cannot measure (with dock_failed, texts here)",
@@ -3423,12 +3483,12 @@
             },
             "MARKER_MISMATCH": {
               "de": {
-                "fix": "Die Station neu aufnehmen oder die Kalibrierung der Kamera prüfen.",
+                "fix": "Die Station neu aufnehmen, mit genauer Position (RTK fixed). Hilft das nicht, die Kalibrierung der Kamera prüfen.",
                 "help": "Der Marker steht nicht dort, wo die Ladestation in der Karte aufgenommen ist. Der Mäher dockt dann weder nach der Kamera noch nach der Position an.",
                 "name": "Marker passt nicht zur Karte"
               },
               "en": {
-                "fix": "Record the station again or check the calibration of the camera.",
+                "fix": "Record the station again, with an exact position (RTK fixed). If that doesn't help, check the calibration of the camera.",
                 "help": "The marker is not where the docking station was recorded in the map. The mower then docks neither by camera nor by its position.",
                 "name": "Marker does not match the map"
               }
@@ -3481,6 +3541,11 @@
           "type": "number",
           "x-unit": "A"
         },
+        "driven": {
+          "description": "FAILED: how far it drove",
+          "type": "number",
+          "x-unit": "m"
+        },
         "id": {
           "description": "Random id of the event, 32 letters and digits",
           "type": "string"
@@ -3496,6 +3561,11 @@
         "message": {
           "description": "English text for the log and for apps that do not know the reason",
           "type": "string"
+        },
+        "needed": {
+          "description": "ROOM: the room needed all around the mower",
+          "type": "number",
+          "x-unit": "m"
         },
         "of": {
           "description": "The runs of the series",
@@ -3525,6 +3595,11 @@
             "user"
           ],
           "type": "string"
+        },
+        "room": {
+          "description": "ROOM: the room there is, 0 when an obstacle is nearer",
+          "type": "number",
+          "x-unit": "m"
         },
         "run": {
           "description": "The run, from 1",
@@ -4110,6 +4185,16 @@
           "type": "number",
           "x-unit": "m"
         },
+        "align": {
+          "description": "Set when a command that would align the mower first cannot: ACCURACY no RTK fixed position, BODY the size of the body not loaded, ROOM too little room around it, FAILED it drove straight ahead and no heading came; the user drives it 1 to 2 m straight ahead by hand",
+          "enum": [
+            "ACCURACY",
+            "BODY",
+            "ROOM",
+            "FAILED"
+          ],
+          "type": "string"
+        },
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
           "pattern": "^[a-z][a-z0-9_-]{0,15}$",
@@ -4124,6 +4209,11 @@
         },
         "distance": {
           "description": "The distance the reason is about",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "driven": {
+          "description": "FAILED: how far it drove",
           "type": "number",
           "x-unit": "m"
         },
@@ -4146,6 +4236,11 @@
         "message": {
           "description": "English text for the log and for apps that do not know the reason",
           "type": "string"
+        },
+        "needed": {
+          "description": "ROOM: the room needed all around the mower",
+          "type": "number",
+          "x-unit": "m"
         },
         "reason": {
           "description": "Why: a fixed name in capitals, rated in x-reasons",
@@ -4183,6 +4278,11 @@
             "user"
           ],
           "type": "string"
+        },
+        "room": {
+          "description": "ROOM: the room there is, 0 when an obstacle is nearer",
+          "type": "number",
+          "x-unit": "m"
         },
         "seconds": {
           "description": "How long it lasted",
@@ -4917,6 +5017,16 @@
           "type": "number",
           "x-unit": "m"
         },
+        "align": {
+          "description": "Set when a command that would align the mower first cannot: ACCURACY no RTK fixed position, BODY the size of the body not loaded, ROOM too little room around it, FAILED it drove straight ahead and no heading came; the user drives it 1 to 2 m straight ahead by hand",
+          "enum": [
+            "ACCURACY",
+            "BODY",
+            "ROOM",
+            "FAILED"
+          ],
+          "type": "string"
+        },
         "backup_of": {
           "description": "When the backup that came back was made",
           "type": "integer",
@@ -4953,6 +5063,11 @@
           "type": "number",
           "x-unit": "m"
         },
+        "driven": {
+          "description": "FAILED: how far it drove",
+          "type": "number",
+          "x-unit": "m"
+        },
         "file": {
           "description": "The file in data_dir that cannot be written, as os-session.json",
           "type": "string"
@@ -4982,6 +5097,11 @@
         "message": {
           "description": "English text for the log and for apps that do not know the reason",
           "type": "string"
+        },
+        "needed": {
+          "description": "ROOM: the room needed all around the mower",
+          "type": "number",
+          "x-unit": "m"
         },
         "reason": {
           "description": "Why: a fixed name in capitals, rated in x-reasons",
@@ -5025,6 +5145,11 @@
             "user"
           ],
           "type": "string"
+        },
+        "room": {
+          "description": "ROOM: the room there is, 0 when an obstacle is nearer",
+          "type": "number",
+          "x-unit": "m"
         },
         "seconds": {
           "description": "How long it lasted",
@@ -5681,6 +5806,16 @@
           ],
           "type": "string"
         },
+        "align": {
+          "description": "Set when a command that would align the mower first cannot: ACCURACY no RTK fixed position, BODY the size of the body not loaded, ROOM too little room around it, FAILED it drove straight ahead and no heading came; the user drives it 1 to 2 m straight ahead by hand",
+          "enum": [
+            "ACCURACY",
+            "BODY",
+            "ROOM",
+            "FAILED"
+          ],
+          "type": "string"
+        },
         "area": {
           "description": "Area of the ring",
           "type": "number",
@@ -5714,6 +5849,11 @@
           "type": "number",
           "x-unit": "m"
         },
+        "driven": {
+          "description": "FAILED: how far it drove",
+          "type": "number",
+          "x-unit": "m"
+        },
         "file": {
           "description": "The file in data_dir that cannot be written, as os-session.json",
           "type": "string"
@@ -5733,6 +5873,11 @@
         "message": {
           "description": "English text for the log and for apps that do not know the reason",
           "type": "string"
+        },
+        "needed": {
+          "description": "ROOM: the room needed all around the mower",
+          "type": "number",
+          "x-unit": "m"
         },
         "points": {
           "description": "Points of the ring",
@@ -5770,6 +5915,11 @@
             "user"
           ],
           "type": "string"
+        },
+        "room": {
+          "description": "ROOM: the room there is, 0 when an obstacle is nearer",
+          "type": "number",
+          "x-unit": "m"
         },
         "session_id": {
           "description": "The session of the logic since its start",
@@ -6147,6 +6297,7 @@
             "NO_RESTART",
             "WRONG_DIRECTION",
             "WRONG_WHEEL",
+            "DATUM",
             "NOT_RELEASED",
             "NO_RETURN",
             "DRIVER_REFUSED",
@@ -6198,7 +6349,7 @@
           "type": "string"
         },
         "source": {
-          "description": "hw/status, hw/inputs, hw/capabilities, imu/data or gps/absolute_pose",
+          "description": "hw/status, hw/inputs, hw/capabilities, imu/data or gps/quality",
           "type": "string"
         },
         "speed": {
@@ -6286,6 +6437,16 @@
           "type": "number",
           "x-unit": "m"
         },
+        "align": {
+          "description": "Set when a command that would align the mower first cannot: ACCURACY no RTK fixed position, BODY the size of the body not loaded, ROOM too little room around it, FAILED it drove straight ahead and no heading came; the user drives it 1 to 2 m straight ahead by hand",
+          "enum": [
+            "ACCURACY",
+            "BODY",
+            "ROOM",
+            "FAILED"
+          ],
+          "type": "string"
+        },
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
           "pattern": "^[a-z][a-z0-9_-]{0,15}$",
@@ -6305,6 +6466,11 @@
             "pause"
           ],
           "type": "string"
+        },
+        "driven": {
+          "description": "FAILED: how far it drove",
+          "type": "number",
+          "x-unit": "m"
         },
         "id": {
           "description": "Random id of the event, 32 letters and digits",
@@ -6331,6 +6497,11 @@
         "message": {
           "description": "English text for the log and for apps that do not know the reason",
           "type": "string"
+        },
+        "needed": {
+          "description": "ROOM: the room needed all around the mower",
+          "type": "number",
+          "x-unit": "m"
         },
         "reason": {
           "description": "Why: a fixed name in capitals, rated in x-reasons",
@@ -6378,6 +6549,11 @@
           ],
           "type": "string"
         },
+        "room": {
+          "description": "ROOM: the room there is, 0 when an obstacle is nearer",
+          "type": "number",
+          "x-unit": "m"
+        },
         "seconds": {
           "description": "How long it lasted",
           "type": "number",
@@ -6416,11 +6592,12 @@
           "type": "string"
         },
         "sub_state": {
-          "description": "What IDLE does: a drive, a calibration drive or a step of the setup program that moves the wheels",
+          "description": "What IDLE does: a drive, a calibration drive, a step of the setup program that moves the wheels, or the alignment straight ahead for the heading before a command",
           "enum": [
             "DRIVING",
             "CALIBRATING",
-            "SETUP"
+            "SETUP",
+            "ALIGNING"
           ],
           "type": "string"
         },
@@ -11703,6 +11880,13 @@
                   "null"
                 ]
               },
+              "operator_errors_left": {
+                "description": "Steps of the firmware measurement during a run: how many more operator errors (stopped, not done, emergency and the like) one part of this step may have; at 0 the next one ends the run and it starts again. null otherwise",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "parts": {
                 "description": "Its parts, each with a tick of its own",
                 "items": {
@@ -11760,7 +11944,7 @@
                 ]
               },
               "restart": {
-                "description": "The program restarts the OS for it by itself: a step inputs_assign for its result, a step blade at its first start while the driver does not allow the blade, a step summary",
+                "description": "The program restarts the OS for it by itself: a step inputs_assign, summary or hardware for its result, a step blade at its first start while the driver does not allow the blade, the step firmware when its pass lets the OS write the firmware entry, a step of the firmware measurement whose run starts by allowing the blade",
                 "type": "boolean"
               },
               "result": {
@@ -11999,7 +12183,8 @@
               "mark",
               "texts",
               "result",
-              "restart"
+              "restart",
+              "operator_errors_left"
             ],
             "type": "object"
           },
@@ -18122,11 +18307,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:73",
+  "$id": "urn:mowbite-os:api:74",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 73,
+  "x-api": 74,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -20021,7 +20206,14 @@
       "NO_HEADING": {
         "class": "cause",
         "description": "The heading is not known yet",
-        "fields": {},
+        "fields": {
+          "accuracy": "m",
+          "align": "",
+          "driven": "m",
+          "limit": "m",
+          "needed": "m",
+          "room": "m"
+        },
         "resume": "user",
         "severity": "warning"
       },
@@ -20772,7 +20964,14 @@
       "NO_HEADING": {
         "class": "symptom",
         "description": "The heading is not known yet",
-        "fields": {},
+        "fields": {
+          "accuracy": "m",
+          "align": "",
+          "driven": "m",
+          "limit": "m",
+          "needed": "m",
+          "room": "m"
+        },
         "resume": "user",
         "severity": "error"
       },
@@ -20848,7 +21047,14 @@
       "NO_HEADING": {
         "class": "symptom",
         "description": "The heading is not known yet",
-        "fields": {},
+        "fields": {
+          "accuracy": "m",
+          "align": "",
+          "driven": "m",
+          "limit": "m",
+          "needed": "m",
+          "room": "m"
+        },
         "resume": "user",
         "severity": "error"
       },
@@ -21232,7 +21438,14 @@
       "NO_HEADING": {
         "class": "cause",
         "description": "The heading is not known yet",
-        "fields": {},
+        "fields": {
+          "accuracy": "m",
+          "align": "",
+          "driven": "m",
+          "limit": "m",
+          "needed": "m",
+          "room": "m"
+        },
         "resume": "user",
         "severity": "warning"
       },
@@ -21895,7 +22108,14 @@
       "NO_HEADING": {
         "class": "cause",
         "description": "The heading is not known yet",
-        "fields": {},
+        "fields": {
+          "accuracy": "m",
+          "align": "",
+          "driven": "m",
+          "limit": "m",
+          "needed": "m",
+          "room": "m"
+        },
         "resume": "user",
         "severity": "warning"
       },
@@ -22228,7 +22448,14 @@
       "NO_HEADING": {
         "class": "cause",
         "description": "The heading is not known yet",
-        "fields": {},
+        "fields": {
+          "accuracy": "m",
+          "align": "",
+          "driven": "m",
+          "limit": "m",
+          "needed": "m",
+          "room": "m"
+        },
         "resume": "user",
         "severity": "warning"
       },
@@ -23328,6 +23555,26 @@
           }
         }
       },
+      "DATUM": {
+        "class": "cause",
+        "closes": false,
+        "description": "The map did not take the datum the step measured (map/set_datum refused or no answer)",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "MowBite OS neu starten, dann wiederholen.",
+            "help": "Die Position war genau, aber der Mäher konnte den Bezugspunkt des Gartens nicht speichern.",
+            "name": "Bezugspunkt nicht gespeichert"
+          },
+          "en": {
+            "fix": "Restart MowBite OS, then repeat.",
+            "help": "The position was exact, but the mower couldn't store the reference point of the garden.",
+            "name": "Reference point not stored"
+          }
+        }
+      },
       "DRIVER_REFUSED": {
         "class": "symptom",
         "closes": false,
@@ -24356,7 +24603,14 @@
       "NO_HEADING": {
         "class": "symptom",
         "description": "The heading is not known yet",
-        "fields": {},
+        "fields": {
+          "accuracy": "m",
+          "align": "",
+          "driven": "m",
+          "limit": "m",
+          "needed": "m",
+          "room": "m"
+        },
         "resume": "auto",
         "severity": "warning"
       },
@@ -27840,7 +28094,7 @@
       },
       "position": {
         "auto": true,
-        "description": "The position holds for time: solution, accuracy and rate of gps/absolute_pose",
+        "description": "The position holds for time: solution, accuracy and rate of gps/quality, which needs no datum. Then the map takes the mean of the positions that held as the datum of the garden while it is empty and keeps a stored datum nearby",
         "kind": "measure",
         "params": {
           "accuracy": {
@@ -27894,6 +28148,7 @@
           "NO_DATA",
           "NO_RTK",
           "LIMIT",
+          "DATUM",
           "STOPPED",
           "INTERRUPTED"
         ],
@@ -27902,12 +28157,12 @@
         "texts": {
           "de": {
             "fix": "Freie Sicht zum Himmel schaffen und die Korrekturdaten prüfen, dann wiederholen.",
-            "help": "Der Mäher wartet unter freiem Himmel auf eine genaue Position und hält sie einige Sekunden.",
+            "help": "Der Mäher wartet unter freiem Himmel auf eine genaue Position und hält sie einige Sekunden. Ist die Karte noch leer, wird diese Stelle der Bezugspunkt des Gartens.",
             "name": "Genaue Position"
           },
           "en": {
             "fix": "Give it a free view of the sky and check the correction data, then try again.",
-            "help": "The mower waits under the open sky for an exact position and holds it for some seconds.",
+            "help": "The mower waits under the open sky for an exact position and holds it for some seconds. While the map is still empty, this spot becomes the reference point of the garden.",
             "name": "Exact position"
           }
         },
