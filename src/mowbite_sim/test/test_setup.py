@@ -25,9 +25,10 @@ import rclpy
 from diagnostic_msgs.msg import KeyValue
 from launch_ros.actions import Node
 from launch_ros.descriptions import ParameterValue
-from mowbite_msgs.msg import GnssFix, HardwareCapabilities, HardwareStatus, MapStatus, MqttPublish, NtripStatus
+from mowbite_msgs.msg import GnssFix, GnssQuality, HardwareCapabilities, HardwareStatus, MapStatus, MqttPublish
+from mowbite_msgs.msg import NtripStatus
 from mowbite_msgs.msg import RobotState, RpcError, RpcMethods, RpcRequest, RpcResponse
-from mowbite_msgs.srv import SetEmergency
+from mowbite_msgs.srv import SetDatum, SetEmergency
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu
 from std_msgs.msg import String
@@ -54,6 +55,8 @@ METHODS = ["setup.get", "setup.start", "setup.answer", "setup.skip", "setup.abor
            "setup.firmware.export", "setup.platforms", "setup.platform.set", "setup.ports", "setup.ports.listen",
            "setup.image"]
 G = 9.81
+# Where the mower stands in the garden: lat, lon (deg), height above the ellipsoid (m).
+GARDEN = (52.1, 9.2, 80.5)
 FIRMWARE = "main 1.2.3"
 # The emergency a press of an input brings where the step names none.
 EMERGENCY = {"stop": "STOP", "lift": "LIFT", "bumper": "COLLISION", "bumper_left": "COLLISION",
@@ -83,6 +86,7 @@ class Probe(SimProbe):
         self.caps_pub = self.node.create_publisher(HardwareCapabilities, "hw/capabilities", LATCHED)
         self.imu_pub = self.node.create_publisher(Imu, "imu/data", qos_profile_sensor_data)
         self.fix_pub = self.node.create_publisher(GnssFix, "gps/absolute_pose", 10)
+        self.quality_pub = self.node.create_publisher(GnssQuality, "gps/quality", 10)
         self.state_pub = self.node.create_publisher(RobotState, "bridge/robot_state", 10)
         self.map_pub = self.node.create_publisher(MapStatus, "map/status", LATCHED)
         self.ntrip_pub = self.node.create_publisher(NtripStatus, "gnss/ntrip_status", 10)
@@ -93,6 +97,7 @@ class Probe(SimProbe):
         self.node.create_subscription(RpcMethods, "bridge/rpc/methods", self._methods, HISTORY)
         self.node.create_subscription(MqttPublish, "bridge/publish", self._publish, 100)
         self.node.create_service(SetEmergency, "safety/release_emergency", self._release)
+        self.node.create_service(SetDatum, "map/set_datum", self._set_datum)
         # What the driver and the other nodes report, changed by the test.
         self.driver = True
         self.inputs = {}
@@ -104,6 +109,8 @@ class Probe(SimProbe):
         self.accel = (0.0, 0.0, G)
         self.turn = 0.0
         self.fix = None
+        # Every datum asked for, as (lat, lon, height).
+        self.datums = []
         self.ntrip = False
         self.state = "IDLE"
         self.sub = ""
@@ -144,6 +151,8 @@ class Probe(SimProbe):
             if count % 10 == 0:
                 if fix:
                     self.fix_pub.publish(GnssFix(solution=fix[0], accuracy=fix[1]))
+                    self.quality_pub.publish(GnssQuality(solution=fix[0], accuracy=fix[1], latitude=GARDEN[0],
+                                                         longitude=GARDEN[1], height=GARDEN[2]))
                 self.state_pub.publish(RobotState(current_state=state, current_sub_state=sub))
             if ntrip and count % 25 == 0:
                 self.ntrip_pub.publish(NtripStatus(state="connected", frames=5, last_frame_age=0.5))
@@ -159,6 +168,14 @@ class Probe(SimProbe):
                 self.reason = 0
             else:
                 response.code = "LATCH_CHANGED"
+        return response
+
+    def _set_datum(self, request, response):
+        """The map with nothing in it: it takes the datum."""
+        with self.lock:
+            self.datums.append((request.latitude, request.longitude, request.height))
+        response.success = True
+        response.state = "set"
         return response
 
     def put(self, **values):
@@ -381,6 +398,11 @@ class TestSetup(unittest.TestCase):
         self.assertAlmostEqual(values["rate"]["value"], 5.0, delta=1.0)
         entry = self.probe.step_when(step, lambda e: e["state"] != "running", hold)
         self.assertEqual(entry["state"], "ok", entry["result"])
+        with self.probe.lock:
+            datums = list(self.probe.datums)
+        self.assertEqual(len(datums), 1)
+        for got, want in zip(datums[0], GARDEN):
+            self.assertAlmostEqual(got, want, places=9)
 
     def do_geometry(self, step):
         keys = param(step, "keys", [])

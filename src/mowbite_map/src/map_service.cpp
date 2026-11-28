@@ -124,6 +124,11 @@ MapService::MapService(const Config& config)
                                                 "as without a datum"});
     }
   }
+
+  MapStore::LoadedDatum garden = store_.LoadGardenDatum();
+  garden_ = garden.datum;
+  garden_changed_ = garden_.has_value();
+  if (!garden.problem.empty()) notices_.push_back({Notice::Level::kError, "Garden datum problem: " + garden.problem});
   Refresh();
 }
 
