@@ -142,8 +142,9 @@ Duties:
 - Dock marker (optional): a process of its own that measures only while asked on `hw/dock_marker_request`, one
   image per message on `hw/dock_marker`, never an old or estimated pose; the times, states and reasons are in
   `DockMarker.msg`. What the mower drives with it and when it stops is up to the logic. The Tron's process is
-  `tron_rear` (`tron_vision`, section 8). The stamp is the time the image was taken, on the clock of the host: the
-  localization fuses each image at that moment and drops it when it arrives more than `marker_max_age` late.
+  `tron_rear` (`tron_vision`, section 8), on by default since docking needs it (`MOWBITE_REAR=off` stops it). The
+  stamp is the time the image was taken, on the clock of the host: the localization fuses each image at that moment
+  and drops it when it arrives more than `marker_max_age` late.
 - Sensors of its own for the app (temperatures, states of a board) go over `bridge/sensor_info` and
   `bridge/sensor_value` under ids in the words of the OS (`stereo_state`, not names of another system). The
   battery, charging, blade, drive and position values come from the logic out of `hw/status`; a driver does not send

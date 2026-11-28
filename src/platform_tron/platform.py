@@ -65,9 +65,9 @@ def arguments():
         # vision: the camera AI on the right side camera; side: only its live picture. MOWBITE_RIGHT_NODE in os.conf.
         DeclareLaunchArgument("right_node",
                               default_value=EnvironmentVariable("MOWBITE_RIGHT_NODE", default_value="vision")),
-        # on: the dock marker of the rear camera with its live picture starts as well, only with hardware:=true;
-        # MOWBITE_REAR in os.conf.
-        DeclareLaunchArgument("rear", default_value=EnvironmentVariable("MOWBITE_REAR", default_value="off")),
+        # on (default): the dock marker of the rear camera with its live picture, only with hardware:=true; docking
+        # needs it. MOWBITE_REAR in os.conf.
+        DeclareLaunchArgument("rear", default_value=EnvironmentVariable("MOWBITE_REAR", default_value="on")),
         # off: the side and rear cameras send no H.264, only JPEG pictures; MOWBITE_CAMERA_VIDEO in os.conf.
         DeclareLaunchArgument("camera_video",
                               default_value=EnvironmentVariable("MOWBITE_CAMERA_VIDEO", default_value="")),
