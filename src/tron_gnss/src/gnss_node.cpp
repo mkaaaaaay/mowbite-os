@@ -8,6 +8,7 @@
 #include <memory>
 #include <mowbite_component/node_options.h>
 #include <mowbite_msgs/msg/gnss_fix.hpp>
+#include <mowbite_msgs/msg/gnss_quality.hpp>
 #include <mowbite_msgs/msg/rtcm.hpp>
 #include <mowbite_msgs/msg/sensor_spec.hpp>
 #include <mowbite_msgs/msg/sensor_value.hpp>
@@ -38,6 +39,7 @@ double MonotonicSeconds() {
 const char kAgeSensor[] = "os_correction_age";
 
 using mowbite_msgs::msg::GnssFix;
+using mowbite_msgs::msg::GnssQuality;
 static_assert(static_cast<uint8_t>(tron::Solution::kNone) == GnssFix::NONE);
 static_assert(static_cast<uint8_t>(tron::Solution::kSingle) == GnssFix::SINGLE);
 static_assert(static_cast<uint8_t>(tron::Solution::kDgps) == GnssFix::DGPS);
@@ -86,14 +88,17 @@ class GnssNode : public rclcpp::Node {
     const std::string data_dir = declare_parameter("data_dir", std::string());
     if (!data_dir.empty()) access_file_ = (std::filesystem::path(data_dir) / "ntrip.yaml").string();
 
+    std::optional<tron::LocalFrame> frame;
     if (!std::isfinite(lat) || !std::isfinite(lon) || !std::isfinite(height) || std::abs(lat) > 90.0 ||
         std::abs(lon) > 180.0) {
-      RCLCPP_ERROR(get_logger(), "datum_lat, datum_long and datum_height are not set, no pose is published");
+      RCLCPP_WARN(get_logger(), "datum_lat, datum_long and datum_height are not set: gps/quality only, no pose");
     } else {
-      tracker_.emplace(config, tron::LocalFrame(lat, lon, height));
+      frame.emplace(lat, lon, height);
     }
+    tracker_.emplace(config, frame);
 
     pose_pub_ = create_publisher<GnssFix>("gps/absolute_pose", 10);
+    quality_pub_ = create_publisher<GnssQuality>("gps/quality", 10);
     // The app reads the datum from params/json, the bridge collects it from this latched topic.
     if (std::isfinite(lat) && std::isfinite(lon) && std::abs(lat) <= 90.0 && std::abs(lon) <= 180.0) {
       // The datum for the map, which belongs to it: the origin of the poses above, not a measured fix.
@@ -368,8 +373,21 @@ class GnssNode : public rclcpp::Node {
   }
 
   void Publish(const tron::GnssPose& pose) {
+    const auto stamp = now();
+    GnssQuality quality;
+    quality.header.stamp = stamp;
+    quality.header.frame_id = frame_id_;
+    quality.receiver_time_ms = pose.sensor_stamp_ms;
+    quality.solution = static_cast<uint8_t>(pose.solution);
+    quality.accuracy = static_cast<float>(pose.accuracy_m);
+    quality.latitude = pose.lat_deg;
+    quality.longitude = pose.lon_deg;
+    quality.height = pose.height_m;
+    quality.satellites = static_cast<uint8_t>(std::clamp(pose.satellites, 0, 255));
+    quality_pub_->publish(quality);
+    if (!pose.has_position) return;
     GnssFix msg;
-    msg.header.stamp = now();
+    msg.header.stamp = stamp;
     msg.header.frame_id = frame_id_;
     msg.receiver_time_ms = pose.sensor_stamp_ms;
     msg.solution = static_cast<uint8_t>(pose.solution);
@@ -407,6 +425,7 @@ class GnssNode : public rclcpp::Node {
   // Whether access_file_ was there at the last look, unknown before the first.
   std::optional<bool> host_required_;
   rclcpp::Publisher<GnssFix>::SharedPtr pose_pub_;
+  rclcpp::Publisher<GnssQuality>::SharedPtr quality_pub_;
   rclcpp::Publisher<sensor_msgs::msg::NavSatFix>::SharedPtr datum_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr params_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr gga_pub_;

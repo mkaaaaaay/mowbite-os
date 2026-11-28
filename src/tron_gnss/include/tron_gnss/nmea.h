@@ -27,6 +27,7 @@ struct GgaData {
   int satellites = 0;
   std::optional<double> hdop;
   std::optional<double> altitude_m;        // above mean sea level
+  std::optional<double> geoid_separation_m;  // mean sea level above the WGS84 ellipsoid (field 11)
   std::optional<double> correction_age_s;  // age of the differential corrections, empty without
 };
 

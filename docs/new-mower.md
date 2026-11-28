@@ -34,6 +34,7 @@ no parameter services. A driver on a serial port takes it from `mowbite_serial` 
 | subscribes, optional | `setup/firmware_measure` | `mowbite_msgs/FirmwareMeasure` |
 | publishes | `imu/data` | `sensor_msgs/Imu` |
 | publishes | `gps/absolute_pose` | `mowbite_msgs/GnssFix` |
+| publishes | `gps/quality` | `mowbite_msgs/GnssQuality` |
 | publishes, latched | `gps/datum` | `sensor_msgs/NavSatFix` |
 | publishes | `gnss/gga` | `std_msgs/String` (for the NTRIP caster) |
 | subscribes | `gnss/rtcm` | `mowbite_msgs/Rtcm` |
@@ -309,7 +310,9 @@ has one.
   station, with a safe clock, after 10 s of sound and light.
 - The datum of the garden: one place on the mower, `MOWBITE_DATUM_LAT`, `_LONG`, `_HEIGHT` (Tron `/etc/mowbite/os.conf`,
   NX60i the environment of the compose file), handed to the GNSS node as launch arguments `datum_*` after every
-  parameter file. Without a datum no pose is published.
+  parameter file. Without a datum no pose is published, but `gps/quality` is: every solution with its kind,
+  accuracy and coordinates (height above the WGS84 ellipsoid, as `datum_height`), judged as for a pose. The setup
+  checks the receiver by it and takes the datum of an empty map from it.
 
 ## 4. Platform package
 

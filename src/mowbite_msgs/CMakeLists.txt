@@ -11,6 +11,7 @@ find_package(action_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/GnssFix.msg"
+  "msg/GnssQuality.msg"
   "msg/RobotPose.msg"
   "msg/HardwareCapabilities.msg"
   "msg/HardwareInput.msg"

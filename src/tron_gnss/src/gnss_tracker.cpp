@@ -105,9 +105,17 @@ std::optional<GnssPose> GnssTracker::Update(const NmeaMessage& message, double n
       fixes_.clear();
       return std::nullopt;
   }
-  pose.position = frame_.ToEnu(*gga.lat_deg, *gga.lon_deg, gga.altitude_m.value_or(0.0));
   pose.sensor_stamp_ms = static_cast<uint32_t>(std::lround(gga.utc_s * 1000.0));
   pose.satellites = gga.satellites;
+  pose.lat_deg = *gga.lat_deg;
+  pose.lon_deg = *gga.lon_deg;
+  pose.height_m = gga.altitude_m.value_or(0.0) + gga.geoid_separation_m.value_or(0.0);
+  if (!frame_) {
+    fixes_.clear();
+    return pose;
+  }
+  pose.has_position = true;
+  pose.position = frame_->ToEnu(pose.lat_deg, pose.lon_deg, pose.height_m);
 
   if (config_.motion_from_fixes) {
     if (pose.solution == Solution::kRtkFixed) {

@@ -37,6 +37,7 @@ TEST(Nmea, DecodesTextbookGga) {
   EXPECT_EQ(g.satellites, 8);
   EXPECT_NEAR(*g.hdop, 0.9, 1e-9);
   EXPECT_NEAR(*g.altitude_m, 545.4, 1e-9);
+  EXPECT_NEAR(*g.geoid_separation_m, 46.9, 1e-9);
   EXPECT_EQ(parser.decoded(), 1u);
 }
 
@@ -97,6 +98,7 @@ TEST(Nmea, EmptyFieldsWithoutFix) {
   EXPECT_FALSE(out[0].gga.lon_deg.has_value());
   EXPECT_EQ(out[0].gga.quality, 0);
   EXPECT_FALSE(out[0].gga.altitude_m.has_value());
+  EXPECT_FALSE(out[0].gga.geoid_separation_m.has_value());
 }
 
 TEST(Nmea, RmcWithoutCourseAndNotValid) {

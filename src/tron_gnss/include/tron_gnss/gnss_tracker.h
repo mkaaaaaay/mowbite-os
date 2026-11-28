@@ -44,6 +44,12 @@ struct GnssPose {
   uint32_t sensor_stamp_ms = 0;  // UTC time of day of the fix
   Solution solution = Solution::kNone;
   double accuracy_m = 0;
+  double lat_deg = 0;
+  double lon_deg = 0;
+  // Above the WGS84 ellipsoid; mean sea level if the receiver gives no geoid separation.
+  double height_m = 0;
+  // Position and motion only with a datum.
+  bool has_position = false;
   Enu position;
   bool motion_valid = false;
   double motion_east_mps = 0;
@@ -56,10 +62,11 @@ struct GnssPose {
 
 // Combines position from GGA with a motion vector, from the speed and course of RMC or VTG or from the RTK fixed
 // positions (motion_from_fixes). One pose per usable GGA whose UTC time is later than the one of the GGA before, so a
-// receiver that hangs and repeats its last sentence gives no pose.
+// receiver that hangs and repeats its last sentence gives no pose. Without a frame (no datum yet) a pose has the
+// solution and the coordinates only.
 class GnssTracker {
  public:
-  GnssTracker(const GnssConfig& config, const LocalFrame& frame) : config_(config), frame_(frame) {
+  GnssTracker(const GnssConfig& config, const std::optional<LocalFrame>& frame) : config_(config), frame_(frame) {
   }
 
   // now_s is a monotonic clock, only differences are used.
@@ -108,7 +115,7 @@ class GnssTracker {
   void MotionFromFixes(GnssPose& pose);
 
   GnssConfig config_;
-  LocalFrame frame_;
+  std::optional<LocalFrame> frame_;
   std::optional<Motion> motion_;
   // RTK fixed positions within motion_max_window_s, oldest first.
   std::deque<Fix> fixes_;

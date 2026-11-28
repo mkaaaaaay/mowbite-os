@@ -98,6 +98,48 @@ TEST_F(TrackerTest, MotionMessagesAloneGiveNoPose) {
   EXPECT_FALSE(tracker.Update(Rmc(1.0, 90.0), 0));
 }
 
+TEST_F(TrackerTest, HeightIsAboveTheEllipsoid) {
+  NmeaMessage gga = Gga(4, 52.0, 9.0, 20.0, 43200.5);
+  gga.gga.geoid_separation_m = 41.0;
+  auto p = tracker.Update(gga, 0);
+  ASSERT_TRUE(p);
+  EXPECT_DOUBLE_EQ(p->height_m, 61.0);
+  EXPECT_NEAR(p->position.up, 1.0, 1e-3);
+}
+
+// No datum yet: every usable GGA still gives its solution and coordinates, judged as with a datum, but no position.
+TEST(TrackerWithoutDatum, GivesSolutionAndCoordinatesOnly) {
+  GnssTracker tracker(GnssConfig(), std::nullopt);
+  for (int i = 0; i < 5; i++) {
+    auto p = tracker.Update(Gga(4, 52.0 + i * 1e-5, 9.0), 0);
+    ASSERT_TRUE(p);
+    EXPECT_EQ(p->solution, Solution::kRtkFixed);
+    EXPECT_DOUBLE_EQ(p->accuracy_m, 0.02);
+    EXPECT_DOUBLE_EQ(p->lat_deg, 52.0 + i * 1e-5);
+    EXPECT_DOUBLE_EQ(p->lon_deg, 9.0);
+    EXPECT_DOUBLE_EQ(p->height_m, 60.0);
+    EXPECT_EQ(p->satellites, 18);
+    EXPECT_FALSE(p->has_position);
+    EXPECT_FALSE(p->motion_valid);
+  }
+  auto old = tracker.Update(Gga(4, 52.0, 9.0, 60.0, -1.0, 60.0), 0);
+  ASSERT_TRUE(old);
+  EXPECT_EQ(old->solution, Solution::kRtkFloat);
+  EXPECT_FALSE(tracker.Update(Gga(0, 52.0, 9.0), 0));
+}
+
+TEST(TrackerWithoutDatum, FixedBeforeNtripCountsAsFloat) {
+  GnssTracker tracker(GnssConfig(), std::nullopt);
+  tracker.SetHostCorrectionsRequired(true);
+  auto p = tracker.Update(Gga(4, 52.0, 9.0), 0);
+  ASSERT_TRUE(p);
+  EXPECT_EQ(p->solution, Solution::kRtkFloat);
+  tracker.SetHostCorrectionAge(0.5);
+  p = tracker.Update(Gga(4, 52.0, 9.0), 0);
+  ASSERT_TRUE(p);
+  EXPECT_EQ(p->solution, Solution::kRtkFixed);
+}
+
 TEST_F(TrackerTest, PositionIsEnuFromTheDatum) {
   auto p = tracker.Update(Gga(4, 52.0003, 9.0004, 61.0, 43200.5), 0);
   ASSERT_TRUE(p);
@@ -106,6 +148,7 @@ TEST_F(TrackerTest, PositionIsEnuFromTheDatum) {
   EXPECT_NEAR(p->position.up, 1.0, 1e-3);
   EXPECT_EQ(p->sensor_stamp_ms, 43200500u);
   EXPECT_EQ(p->satellites, 18);
+  EXPECT_TRUE(p->has_position);
 }
 
 TEST_F(TrackerTest, CourseNorthEastSouthWest) {
