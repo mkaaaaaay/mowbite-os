@@ -263,8 +263,9 @@ has one.
   by next to an edge. Every such turn goes out on `follower/spot_turn` (commanded, wheels,
   heading, how far base_link got) and the log sums them up per path. The calibration drive
   turns on the spot at `spin_rate` of `mowbite_calibration` (at most what the driver allows): raise it where
-  the wheels stand in their dead band at that rate, the drive ends with `NOT_TURNING` then (the gyro on average
-  below `turn_min_ratio` of the rate, 0.7). Its lines never go below `line_min_speed` while their end is ahead: take
+  the wheels stand in their dead band at that rate, the drive ends with `NOT_TURNING` then (the wheels on average
+  below `turn_min_ratio` of the rate, 0.7, or the gyro below `turn_still_ratio`, 0.15: stuck). Wheels that slip on
+  wet grass turn the mower slower than they turn; that ends nothing, the evaluation measures it. Its lines never go below `line_min_speed` while their end is ahead: take
   the slowest speed the wheels still turn at. `mowbite_safety` lets every moving command grow at
   most `ramp_linear` m/s² and `ramp_angular` rad/s² from the one before, whatever its source (0: no limit); less, a stop
   and an emergency go out at once. Measure how fast the wheels follow before raising any of them.

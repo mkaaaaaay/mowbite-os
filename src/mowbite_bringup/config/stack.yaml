@@ -219,8 +219,10 @@ mowbite_calibration:
     spin_rate: <platform>
     # m/s the lines of the drive never go below while their end is ahead: slower, the wheels stand still.
     line_min_speed: <platform>
-    # NOT_TURNING below this share of spin_rate on average: slipping wheels are no dead zone.
-    turn_min_ratio: 0.5
+    # NOT_TURNING: the wheels below turn_min_ratio of spin_rate on average (dead zone), or the gyro below
+    # turn_still_ratio of it (stuck). Wheels that slip on the grass turn the mower slower; that alone ends nothing.
+    turn_min_ratio: 0.7
+    turn_still_ratio: 0.15
 
 mowbite_follower:
   ros__parameters:

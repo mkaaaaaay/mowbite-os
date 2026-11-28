@@ -27,12 +27,15 @@ struct Mower {
   double heading = 0;
   double v = 0;
   double w = 0;
+  double wheel_w = 0;
   double antenna_x = 0.10;
   double antenna_y = 0.02;
   double track = 0.4;
   double dead_zone = 0;
   double v_scale = 1;
+  // The wheels turn at w_scale of the command; the mower turns at grip of what they turn (slip on the grass).
   double w_scale = 1;
+  double grip = 1;
   // Sideways (m/s, towards +y of the map) while it turns: the pivot wanders.
   double slip = 0;
   double gyro_sign = 1;
@@ -82,7 +85,8 @@ struct Mower {
     if (std::abs(left) < dead_zone) left = 0;
     if (std::abs(right) < dead_zone) right = 0;
     v = (left + right) / 2 * v_scale;
-    w = (right - left) / track * w_scale;
+    wheel_w = (right - left) / track * w_scale;
+    w = wheel_w * grip;
     heading = Wrap(heading + w * dt);
     turned += w * dt;
     x += v * std::cos(heading) * dt;
@@ -143,7 +147,7 @@ class ProgramTest : public ::testing::Test {
         program_.OnGnss({mower_.AntennaX(), mower_.AntennaY(), mower_.accuracy, mower_.fixed}, now_);
       }
       if (step_ % 5 == 0) {
-        if (mower_.wheels_on) program_.OnWheels(mower_.v, mower_.w, now_);
+        if (mower_.wheels_on) program_.OnWheels(mower_.v, mower_.wheel_w, now_);
         const bool was_running = program_.Running();
         if (auto cmd = program_.Tick(now_)) {
           mower_.Command(*cmd, now_);
@@ -480,6 +484,26 @@ TEST_F(ProgramTest, NotTurningInTheDeadZone) {
   mower_.w_scale = 0.5;
   StartOn(Lane{2, 3, 0.0, 3.0});
   EXPECT_EQ(EndsWith(400), "NOT_TURNING");
+}
+
+// Field 28.11. (wet grass, 4 degrees): the wheels turn at the rate, the mower at a third of it for seconds and at 0.69
+// of it over the drive. Slip ends nothing, here half of it; a mower that the wheels do not turn is stuck.
+TEST_F(ProgramTest, SlippingWheelsTurnOnStuckOnesEndIt) {
+  mower_.grip = 0.5;
+  StartOn(Lane{2, 3, 0.0, 3.0});
+  EXPECT_EQ(EndsWith(600), "DONE") << (program_.outcome() ? program_.outcome()->message : "");
+  Rebuild();
+  mower_ = Mower();
+  mower_.grip = 0.1;
+  StartOn(Lane{2, 3, 0.0, 3.0});
+  EXPECT_EQ(EndsWith(400), "NOT_TURNING");
+  ASSERT_TRUE(program_.outcome());
+  EXPECT_NE(program_.outcome()->message.find("the wheels slip"), std::string::npos) << program_.outcome()->message;
+  double wheels = -1;
+  for (const auto& [name, value] : program_.outcome()->numbers) {
+    if (name == "wheels") wheels = value;
+  }
+  EXPECT_NEAR(wheels, 0.3, 0.03);
 }
 
 TEST_F(ProgramTest, TurningInJerksCountsByItsAverage) {

@@ -116,6 +116,12 @@ void Program::OnImu(const ImuSample& sample, double now) {
 }
 
 void Program::OnWheels(double linear, double angular, double now) {
+  if (running_ && Turning(phase())) {
+    const double dt = wheels_s_ ? now - *wheels_s_ : 0;
+    if (dt > 0 && dt <= kMaxImuGap) wheel_turned_ += 0.5 * (wheel_angular_ + angular) * dt;
+    wheel_track_.emplace_back(now, wheel_turned_);
+    while (wheel_track_.front().first < now - config_.turn_mean_window - kTimeEpsilon) wheel_track_.pop_front();
+  }
   wheels_s_ = now;
   wheel_linear_ = linear;
   wheel_angular_ = angular;
@@ -312,6 +318,7 @@ void Program::Begin(size_t index, double now) {
   cmd_ = 0;
   slow_hold_ = fast_hold_ = lane_hold_ = stand_hold_ = Hold();
   turn_track_.clear();
+  wheel_track_.clear();
   full_rate_s_.reset();
   Step& step = steps_[index_];
   switch (step.phase) {
@@ -559,19 +566,32 @@ std::optional<Problem> Program::TurnChecks(double rate_cmd, double now) {
   } else if (!full_rate_s_) {
     full_rate_s_ = now;
   }
-  // The average over a window that the full rate filled and the IMU covered.
+  // The averages over a window that the full rate filled and the IMU and the wheels covered.
   const double window = config_.turn_mean_window;
+  const auto covered = [window](const std::deque<std::pair<double, double>>& track) {
+    return track.size() >= 2 && track.back().first - track.front().first >= 0.9 * window;
+  };
+  const auto mean = [direction](const std::deque<std::pair<double, double>>& track) {
+    return direction * (track.back().second - track.front().second) / (track.back().first - track.front().first);
+  };
   if (now - step_s_ + kTimeEpsilon >= config_.turn_check_after && full_rate_s_ &&
-      now - *full_rate_s_ + kTimeEpsilon >= window && turn_track_.size() >= 2 &&
-      turn_track_.back().first - turn_track_.front().first >= 0.9 * window) {
-    const double mean = direction * (turn_track_.back().second - turn_track_.front().second) /
-                        (turn_track_.back().first - turn_track_.front().first);
+      now - *full_rate_s_ + kTimeEpsilon >= window && covered(turn_track_) && covered(wheel_track_)) {
+    const double wheels = mean(wheel_track_);
     const double limit = config_.turn_min_ratio * std::abs(rate_cmd);
-    if (mean < limit) {
+    if (wheels < limit) {
       return Make("NOT_TURNING",
-                  Text("The mower turns at %.2f rad/s, at least %.2f rad/s expected: dead zone or slipping wheels",
-                       mean, limit),
-                  {{"rate", mean}, {"limit", limit}});
+                  Text("The wheels turn the mower at %.2f rad/s, at least %.2f rad/s expected: dead zone of the wheels",
+                       wheels, limit),
+                  {{"rate", wheels}, {"limit", limit}});
+    }
+    const double turning = mean(turn_track_);
+    const double still = config_.turn_still_ratio * std::abs(rate_cmd);
+    if (turning < still) {
+      return Make("NOT_TURNING",
+                  Text("The mower turns at %.2f rad/s while its wheels turn at %.2f rad/s, at least %.2f rad/s "
+                       "expected: stuck, or the wheels slip",
+                       turning, wheels, still),
+                  {{"rate", turning}, {"limit", still}, {"wheels", wheels}});
     }
   }
   const double allowed = config_.overspeed_ratio * CommandPeak(true, now) + config_.overspeed_floor;

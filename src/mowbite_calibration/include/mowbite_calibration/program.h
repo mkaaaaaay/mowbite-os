@@ -63,10 +63,12 @@ struct ProgramConfig {
   double stand_speed = 0.05;
   double stand_rate = 0.1;
   double gyro_offset_max = 0.05;
-  // NOT_TURNING: turn_check_after (s) into a turn, the gyro over the last turn_mean_window (s) at the full rate on
-  // average below turn_min_ratio of it; wheels near their dead zone turn in jerks, which the average takes.
+  // NOT_TURNING: turn_check_after (s) into a turn, over the last turn_mean_window (s) at the full rate on average the
+  // wheels below turn_min_ratio of it (dead zone; near it they turn in jerks, which the average takes), or the gyro
+  // below turn_still_ratio of it (stuck). Between the two the wheels slip on the grass, which the evaluation measures.
   double turn_check_after = 2.0;
   double turn_min_ratio = 0.7;
+  double turn_still_ratio = 0.15;
   double turn_mean_window = 1.5;
   // NOT_MOVING: move_check_after (s) into a line, the antenna slower than move_min_ratio of the commanded speed.
   double move_check_after = 3.0;
@@ -270,6 +272,9 @@ class Program {
   double turned_ = 0;
   // Time and turned_ of the IMU samples of the last turn_mean_window, and since when the turn has its full rate.
   std::deque<std::pair<double, double>> turn_track_;
+  // The same by the wheels.
+  double wheel_turned_ = 0;
+  std::deque<std::pair<double, double>> wheel_track_;
   std::optional<double> full_rate_s_;
 
   bool running_ = false;
