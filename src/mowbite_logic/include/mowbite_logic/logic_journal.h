@@ -14,8 +14,9 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Reason, code, message, fields)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Event, type, details, id)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Point2, x, y)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(DockPose, x, y, heading)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(RecorderConfig, min_point_distance, max_position_accuracy, min_area,
-                                                max_overhang, max_points, min_dock_distance, dock_backwards)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(RecorderConfig, min_point_distance, max_position_accuracy,
+                                                dock_position_accuracy, min_area, max_overhang, max_points,
+                                                min_dock_distance, dock_backwards)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(MapEdit, kind, type, outline, obstacles, outline_driven_reason,
                                                 obstacles_driven_reason, x, y, heading)
 // shape only from journals since it came; before it 0 on both sides of a comparison.
@@ -144,7 +145,7 @@ void to_json(Json& j, const Effect& effect) {
 
 static_assert(sizeof(Reason) == 80);
 static_assert(sizeof(Event) == 80);
-static_assert(sizeof(RecorderConfig) == 56);
+static_assert(sizeof(RecorderConfig) == 64);
 static_assert(sizeof(MapEdit) == 168);
 static_assert(sizeof(JobArea) == 80);
 static_assert(sizeof(UndockConfig) == 48);
@@ -158,7 +159,7 @@ static_assert(sizeof(JobProgress) == 160);
 static_assert(sizeof(HardwareSnapshot) == 72);
 static_assert(sizeof(PoseSnapshot) == 40);
 static_assert(sizeof(CalibrationConfig) == 32);
-static_assert(sizeof(LogicConfig) == 600);
+static_assert(sizeof(LogicConfig) == 608);
 static_assert(sizeof(MarkerConfig) == 64);
 static_assert(sizeof(DockMarkerSample) == 48);
 static_assert(sizeof(DockPoseSample) == 56);
