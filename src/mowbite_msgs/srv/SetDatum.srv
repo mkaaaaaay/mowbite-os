@@ -1,0 +1,14 @@
+# The datum the setup measured, for an empty map: the map keeps a stored one nearby and takes this one otherwise.
+# Degrees WGS84, height in m as GnssQuality has it.
+float64 latitude
+float64 longitude
+float64 height
+---
+# false: nothing changed, see code and message
+bool success
+# set: this datum is the one in use now; kept: the stored one stays (the map is not empty, or it lies close)
+string state
+# Why it was refused, or why the stored one stays
+string message
+# Why it was refused, empty if not: INVALID, HOLD or STORAGE
+string code

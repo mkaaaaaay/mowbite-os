@@ -91,6 +91,7 @@ bool operator==(const Status& a, const Status& b) {
 MapService::MapService(const Config& config)
     : store_(config.data_dir, config.max_bytes),
       tolerance_m_(config.datum_tolerance_m),
+      keep_m_(config.datum_keep_m),
       new_id_(config.new_id ? config.new_id : RandomId) {
   MapStore::Loaded loaded = store_.Load();
   if (loaded.map) {
@@ -144,6 +145,29 @@ void MapService::SetDatum(const Datum& datum) {
   }
   current_ = datum;
   Refresh();
+}
+
+MapService::GardenAnswer MapService::TakeGardenDatum(const Datum& measured) {
+  if (!IsValid(measured)) return {false, "", "Not a valid datum", "INVALID"};
+  if (hold_until_ > 0) return {false, "", "An update holds the mower", "HOLD"};
+  if (!map_.Empty()) {
+    return {true, "kept", "The map has areas or a docking station: the datum they were recorded in stays", ""};
+  }
+  if (garden_ && DistanceM(*garden_, measured) <= keep_m_) {
+    return {true, "kept", "The stored datum lies " + Apart(*garden_, measured) + " m away and stays", ""};
+  }
+  const std::string error = store_.SaveGardenDatum(measured);
+  if (!error.empty()) return {false, "", "Cannot store the datum: " + error, "STORAGE"};
+  notices_.push_back({Notice::Level::kInfo, "The datum of the garden is now " + Describe(measured)});
+  garden_ = measured;
+  garden_changed_ = true;
+  return {true, "set", "", ""};
+}
+
+bool MapService::TakeGardenChanged() {
+  const bool changed = garden_changed_;
+  garden_changed_ = false;
+  return changed;
 }
 
 bool MapService::TakeChanged() {

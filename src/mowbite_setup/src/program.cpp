@@ -23,6 +23,8 @@ constexpr double kGravityFilter = 0.2;
 constexpr double kTurnFloor = 0.05;
 // The rate of the positions is taken over this time (s).
 constexpr double kFixWindow = 5.0;
+// How long the step position waits for the answer of map/set_datum (s).
+constexpr double kDatumWait = 10.0;
 // IDLE off the contacts for this long after docking: the mower did not make it by itself.
 constexpr double kDockedWait = 3.0;
 // An emergency that is on this long (s) before its input shows was brought by something else.
@@ -244,7 +246,7 @@ bool Program::IsRun(const Step& step) const {
 }
 
 bool Program::SolutionOk(const Step& step) const {
-  return solution_ == 4 || (solution_ == 3 && step.Word("solution") == "float");
+  return quality_solution_ == 4 || (quality_solution_ == 3 && step.Word("solution") == "float");
 }
 
 bool Program::Signal(const std::string& role) const {
@@ -407,6 +409,40 @@ void Program::OnFix(int solution, double accuracy, double x, double y, double no
   while (!fixes_.empty() && now - fixes_.front() > kFixWindow) fixes_.pop_front();
 }
 
+void Program::OnQuality(int solution, double accuracy, double lat, double lon, double height, double now) {
+  quality_solution_ = solution;
+  quality_accuracy_ = accuracy;
+  qualities_.push_back(now);
+  while (!qualities_.empty() && now - qualities_.front() > kFixWindow) qualities_.pop_front();
+  if (!run_ || StepOf(*run_).check != "position" || run_->datum_asked >= 0) return;
+  Run& run = *run_;
+  const Step& step = StepOf(run);
+  if (!SolutionOk(step) || accuracy > step.Number("accuracy")) {
+    run.lat_sum = run.lon_sum = run.height_sum = 0;
+    run.good_count = 0;
+    return;
+  }
+  run.lat_sum += lat;
+  run.lon_sum += lon;
+  run.height_sum += height;
+  ++run.good_count;
+}
+
+std::optional<DatumRequest> Program::TakeDatum() {
+  std::optional<DatumRequest> due;
+  due.swap(datum_due_);
+  return due;
+}
+
+void Program::DatumAnswered(bool success, const std::string& message, double now, double wall) {
+  if (!run_ || StepOf(*run_).check != "position" || run_->datum_asked < 0) return;
+  if (!success) {
+    Fail("DATUM", "The map did not take the datum: " + message, {}, now, wall);
+    return;
+  }
+  Pass(StepOf(*run_), now, wall);
+}
+
 void Program::OnWorld(const World& world) {
   if (world.state != world_.state) {
     if (world.state == "UNDOCKING") {
@@ -444,9 +480,9 @@ void Program::TrackWorld(double now) {
   docking_idle_since_ = -1;
 }
 
-double Program::FixRate(double now) const {
+double Program::QualityRate(double now) const {
   int count = 0;
-  for (const double at : fixes_) {
+  for (const double at : qualities_) {
     if (now - at <= kFixWindow) ++count;
   }
   return count / kFixWindow;
@@ -1655,19 +1691,26 @@ void Program::TickImu(double now, double wall) {
 void Program::TickPosition(double now, double wall) {
   Run& run = *run_;
   const Step& step = StepOf(run);
-  const bool data = !fixes_.empty() && Fresh(fixes_.back(), now, kNoData);
+  if (run.datum_asked >= 0) {
+    if (now - run.datum_asked > kDatumWait) Fail("DATUM", "The map did not answer map/set_datum", {}, now, wall);
+    return;
+  }
+  const bool data = !qualities_.empty() && Fresh(qualities_.back(), now, kNoData);
   if (!data && now - run.began > kNoData) {
-    Fail("NO_DATA", "No gps/absolute_pose", {{"source", "gps/absolute_pose"}}, now, wall);
+    Fail("NO_DATA", "No gps/quality", {{"source", "gps/quality"}}, now, wall);
     return;
   }
   const bool solution = SolutionOk(step);
-  const bool accuracy = accuracy_ <= step.Number("accuracy");
-  const double rate = FixRate(now);
+  const bool accuracy = quality_accuracy_ <= step.Number("accuracy");
+  const double rate = QualityRate(now);
   const bool often = rate >= step.Number("rate");
   if (data && solution && accuracy && often) {
     if (run.good_since < 0) run.good_since = now;
-    if (now - run.good_since >= step.Number("time")) {
-      Pass(step, now, wall);
+    if (now - run.good_since >= step.Number("time") && run.good_count > 0) {
+      // The mean of the positions that held is the datum of an empty map; the map keeps one it already has.
+      datum_due_ = DatumRequest{run.lat_sum / run.good_count, run.lon_sum / run.good_count,
+                                run.height_sum / run.good_count};
+      run.datum_asked = now;
       return;
     }
   } else {
@@ -1678,7 +1721,7 @@ void Program::TickPosition(double now, double wall) {
     Fail("NO_RTK", "No position of the solution " + step.Word("solution") + " in time", {}, now, wall);
   } else if (!accuracy) {
     const json fields = {{"value_id", "accuracy"},
-                         {"value", Rounded(accuracy_, 1000)},
+                         {"value", Rounded(quality_accuracy_, 1000)},
                          {"limit", step.Number("accuracy")},
                          {"unit", "m"}};
     Fail("LIMIT", "The position is not accurate enough", fields, now, wall);
@@ -1943,11 +1986,11 @@ json Program::Values(const Step& step, double now, bool final) const {
     return values;
   }
   const char* const names[] = {"none", "single", "single", "float", "fixed", "none"};
-  const double rate = FixRate(now);
-  values.push_back(
-      Measured("position", "solution", names[std::clamp(solution_, 0, 5)], nullptr, nullptr, SolutionOk(step)));
-  values.push_back(Measured("position", "accuracy", Rounded(accuracy_, 1000), nullptr, step.Number("accuracy"),
-                            accuracy_ <= step.Number("accuracy")));
+  const double rate = QualityRate(now);
+  values.push_back(Measured("position", "solution", names[std::clamp(quality_solution_, 0, 5)], nullptr, nullptr,
+                            SolutionOk(step)));
+  values.push_back(Measured("position", "accuracy", Rounded(quality_accuracy_, 1000), nullptr,
+                            step.Number("accuracy"), quality_accuracy_ <= step.Number("accuracy")));
   values.push_back(Measured("position", "rate", Rounded(rate, 10), step.Number("rate"), nullptr,
                             rate >= step.Number("rate")));
   return values;
@@ -2065,8 +2108,8 @@ json Program::Blocked(const Step& step, double now) const {
   }
   if (IsAssign(step) && !learning_ && hardware_.emergency_reason != 0) add("EMERGENCY", "An emergency stands");
   if (step.check == "imu" && !Fresh(imu_at_, now, kFresh)) add("NO_DATA", "No imu/data");
-  if (step.check == "position" && (fixes_.empty() || !Fresh(fixes_.back(), now, kNoData))) {
-    add("NO_DATA", "No gps/absolute_pose");
+  if (step.check == "position" && (qualities_.empty() || !Fresh(qualities_.back(), now, kNoData))) {
+    add("NO_DATA", "No gps/quality");
   }
   return blocked;
 }

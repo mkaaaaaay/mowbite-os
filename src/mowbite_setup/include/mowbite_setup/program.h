@@ -57,6 +57,13 @@ struct Line {
   int delay_ms = 0;
 };
 
+// The datum of the garden the step position measured (degrees WGS84, m), for map/set_datum.
+struct DatumRequest {
+  double lat = 0;
+  double lon = 0;
+  double height = 0;
+};
+
 // A release of the emergency the node asks safety/release_emergency for.
 struct ReleaseRequest {
   uint32_t latch_count = 0;
@@ -188,6 +195,14 @@ class Program {
   void OnImu(const ImuSample& sample, double now);
   // solution as GnssFix has it (3 float, 4 fixed), accuracy in m, the antenna at x, y in the map frame (m).
   void OnFix(int solution, double accuracy, double x, double y, double now);
+  // gps/quality, which the step position judges: solution and accuracy as in OnFix, the antenna in degrees WGS84 and
+  // m, also before there is a datum.
+  void OnQuality(int solution, double accuracy, double lat, double lon, double height, double now);
+  // map/set_datum to call now, once: the step position held and asks the map to take the mean of its positions as
+  // the datum of an empty map. DatumAnswered: the answer; the step passes when the map took or kept a datum, fails with
+  // DATUM when it refused or did not answer within 10 s.
+  std::optional<DatumRequest> TakeDatum();
+  void DatumAnswered(bool success, const std::string& message, double now, double wall);
   void OnWorld(const World& world);
   // hw/wheel_odom as the speeds of the wheels (m/s, forwards positive).
   // stamp: of hw/wheel_odom (s on the clock of the driver), below 0 for none.
@@ -392,8 +407,14 @@ class Program {
     bool gravity_known = false;
     double yaw = 0;
     double last_imu = -1;
-    // position
+    // position: since when all held, the sums of the positions since then, and when map/set_datum went out (below 0:
+    // not yet).
     double good_since = -1;
+    double lat_sum = 0;
+    double lon_sum = 0;
+    double height_sum = 0;
+    int good_count = 0;
+    double datum_asked = -1;
     // inputs_assign: the stage and since when (below 0: from the next tick), the level of every line at rest, the
     // lines that left it with the level they went to and when the first did, what a try of the part showed more than
     // one line of, and the line ask names.
@@ -725,7 +746,7 @@ class Program {
   void TickPosition(double now, double wall);
   void TickWaiting(double wall);
   void TrackWorld(double now);
-  double FixRate(double now) const;
+  double QualityRate(double now) const;
   json BoardValues(const Run& run, const Step& step, double elapsed, bool final) const;
   std::optional<double> ImuValue(const Run& run, const std::string& move) const;
 
@@ -776,6 +797,11 @@ class Program {
   double fix_x_ = 0;
   double fix_y_ = 0;
   std::deque<double> fixes_;
+  // gps/quality as the step position judges it.
+  int quality_solution_ = 0;
+  double quality_accuracy_ = 0;
+  std::deque<double> qualities_;
+  std::optional<DatumRequest> datum_due_;
   World world_;
   // The mower left the station, mowed and is on its way back by itself: what dock_test and mow wait for.
   bool undocked_ = false;

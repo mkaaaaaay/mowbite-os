@@ -1,7 +1,25 @@
 #ifndef MOWBITE_GNSS_GEODESY_H
 #define MOWBITE_GNSS_GEODESY_H
 
+#include <cmath>
+
 namespace mowbite_gnss {
+
+// The origin of the local frame: degrees WGS84 and m.
+struct Datum {
+  double lat = 0;
+  double lon = 0;
+  double height = 0;
+
+  bool operator==(const Datum& other) const {
+    return lat == other.lat && lon == other.lon && height == other.height;
+  }
+};
+
+inline bool IsValid(const Datum& datum) {
+  return std::isfinite(datum.lat) && std::isfinite(datum.lon) && std::isfinite(datum.height) &&
+         std::abs(datum.lat) <= 90.0 && std::abs(datum.lon) <= 180.0;
+}
 
 struct Enu {
   double east = 0;
@@ -13,6 +31,8 @@ struct Enu {
 class LocalFrame {
  public:
   LocalFrame(double datum_lat_deg, double datum_lon_deg, double datum_height_m);
+  explicit LocalFrame(const Datum& datum) : LocalFrame(datum.lat, datum.lon, datum.height) {
+  }
 
   Enu ToEnu(double lat_deg, double lon_deg, double height_m) const;
 

@@ -308,6 +308,8 @@ mowbite_map:
     # as the same. The map is kept in data_dir, which the start sets for the nodes that keep files.
     max_map_bytes: 1500000
     datum_tolerance: 0.01
+    # The setup measures the datum of the garden while the map is empty; a stored one closer than this (m) stays.
+    datum_keep: 1000.0
 
 # The lights of a platform that starts mowbite_light.
 mowbite_light:

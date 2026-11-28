@@ -22,6 +22,7 @@ import fcntl
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import shutil
 import stat
@@ -35,8 +36,10 @@ HOLD_FILE = "hold.json"
 # For the logic and the bridge: a way back took the data since the update away and left it in a backup; with confirm
 # the logic mows only after the user confirmed the map (data.rollback.confirm).
 ROLLBACK_NOTE = "data_rollback.json"
+# The datum the map was recorded in, written by mowbite_map.
+MAP_DATUM_FILE = "map_datum.json"
 # What the mower mows by: their digests at the end of an update tell whether a way back loses a change of them.
-MAP_FILES = ("map.json", "map_datum.json", os.path.join("planner", "mowbite_planner_settings.json"))
+MAP_FILES = ("map.json", MAP_DATUM_FILE, os.path.join("planner", "mowbite_planner_settings.json"))
 # Without those digests a backup older than this (s) asks for the confirmation.
 CONFIRM_AGE = 3600
 # Written by the logic (mowbite_hold/restart.h): the restart hold and the session it is judged from outlive an update
@@ -218,6 +221,71 @@ def write_json(data_dir, name, value):
         os.fsync(f.fileno())
     os.replace(temp, path)
     sync_folder(data_dir)
+
+
+# The datum of the garden, kept by mowbite_map: the origin of the GNSS poses (schema as map_datum.json).
+GARDEN_DATUM_FILE = "datum.json"
+DATUM_KEYS = ("datum_lat", "datum_long", "datum_height")
+DATUM_SCHEMA = 1
+
+
+def valid_datum(values):
+    """{datum_lat, datum_long, datum_height} as floats from numbers or texts, None unless all three are finite and in
+    range."""
+    try:
+        datum = {key: float(values[key]) for key in DATUM_KEYS}
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not all(map(math.isfinite, datum.values())):
+        return None
+    if abs(datum["datum_lat"]) > 90 or abs(datum["datum_long"]) > 180:
+        return None
+    return datum
+
+
+def read_datum(path):
+    """The datum of a file in the schema of mowbite_map, None when it is missing; ValueError when it is unusable."""
+    try:
+        with open(path) as f:
+            content = json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        raise ValueError(f"{os.path.basename(path)} cannot be read: {error}")
+    datum = valid_datum(content) if isinstance(content, dict) and content.get("schema") == DATUM_SCHEMA else None
+    if datum is None:
+        raise ValueError(f"{os.path.basename(path)} holds no valid datum")
+    return datum
+
+
+def garden_datum(data_dir, given, logger):
+    """The datum the GNSS drivers start in: datum.json of mowbite_map. Without it the datum given (MOWBITE_DATUM_* of
+    os.conf or of the compose file), else the one the map was recorded in, is written there once. None without any:
+    the setup measures one for an empty map. Without data_dir the one given."""
+    given = valid_datum(given)
+    if not data_dir:
+        return given
+    path = os.path.join(data_dir, GARDEN_DATUM_FILE)
+    try:
+        stored = read_datum(path)
+    except ValueError as error:
+        logger.error(f"{error}: the GNSS starts without a datum")
+        return None
+    if stored is not None:
+        if given is not None and given != stored:
+            logger.warning(f"MOWBITE_DATUM_* differ from {GARDEN_DATUM_FILE}, which counts")
+        return stored
+    taken, source = given, "MOWBITE_DATUM_*"
+    if taken is None:
+        try:
+            taken, source = read_datum(os.path.join(data_dir, MAP_DATUM_FILE)), MAP_DATUM_FILE
+        except ValueError:
+            taken = None
+    if taken is None:
+        return None
+    write_json(data_dir, GARDEN_DATUM_FILE, {"schema": DATUM_SCHEMA, **taken})
+    logger.info(f"The datum of the garden comes from {source} into {GARDEN_DATUM_FILE}")
+    return taken
 
 
 def read_schema(data_dir):

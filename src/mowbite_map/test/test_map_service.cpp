@@ -1129,3 +1129,87 @@ TEST(MapServiceEdits, DrawnStaysWithItsRingAndRecordingNeverSetsIt) {
   }
   EXPECT_EQ(json::parse(service.map_text())["areas"][0]["properties"]["drawn"], true);
 }
+
+TEST(GardenDatum, AnEmptyMapTakesTheMeasuredDatumAndKeepsItAcrossARestart) {
+  TempDir dir;
+  {
+    MapService service(ConfigFor(dir));
+    EXPECT_FALSE(service.garden_datum());
+    EXPECT_FALSE(service.TakeGardenChanged());
+    const auto answer = service.TakeGardenDatum(kDatum);
+    EXPECT_TRUE(answer.success);
+    EXPECT_EQ(answer.state, "set");
+    ASSERT_TRUE(service.garden_datum());
+    EXPECT_EQ(service.garden_datum()->lat, kDatum.lat);
+    EXPECT_TRUE(service.TakeGardenChanged());
+    EXPECT_FALSE(service.TakeGardenChanged());
+    // The map stays without a datum of its own until it has something.
+    EXPECT_FALSE(fs::exists(dir.path() / "map_datum.json"));
+  }
+  const json file = json::parse(ReadAll(dir.path() / "datum.json"));
+  EXPECT_EQ(file["schema"], 1);
+  EXPECT_EQ(file["datum_lat"], 52.0);
+  EXPECT_EQ(file["datum_long"], 9.0);
+  EXPECT_EQ(file["datum_height"], 50.0);
+  EXPECT_FALSE(file.contains("map_sha256"));
+  MapService again(ConfigFor(dir));
+  ASSERT_TRUE(again.garden_datum());
+  EXPECT_EQ(again.garden_datum()->lon, kDatum.lon);
+  EXPECT_TRUE(again.TakeGardenChanged());
+}
+
+TEST(GardenDatum, AStoredDatumNearbyStaysAndOneFarAwayIsReplaced) {
+  TempDir dir;
+  MapService service(ConfigFor(dir));
+  ASSERT_TRUE(service.TakeGardenDatum(kDatum).success);
+  service.TakeGardenChanged();
+  const auto near = service.TakeGardenDatum(Moved(900));
+  EXPECT_TRUE(near.success);
+  EXPECT_EQ(near.state, "kept");
+  EXPECT_NE(near.message.find("900.00 m away"), std::string::npos) << near.message;
+  EXPECT_EQ(service.garden_datum()->lat, kDatum.lat);
+  EXPECT_FALSE(service.TakeGardenChanged());
+  const auto far = service.TakeGardenDatum(Moved(1100));
+  EXPECT_EQ(far.state, "set");
+  EXPECT_NEAR(service.garden_datum()->lat, Moved(1100).lat, 1e-12);
+  EXPECT_TRUE(service.TakeGardenChanged());
+}
+
+TEST(GardenDatum, NeverMovesUnderAMapWithSomethingInIt) {
+  TempDir dir;
+  MapService service = Started(ConfigFor(dir));
+  ASSERT_TRUE(service.SetDock({1, 2}, 0).ok);
+  service.TakeGardenChanged();
+  const auto answer = service.TakeGardenDatum(Moved(5000));
+  EXPECT_TRUE(answer.success);
+  EXPECT_EQ(answer.state, "kept");
+  EXPECT_NE(answer.message.find("datum they were recorded in stays"), std::string::npos) << answer.message;
+  EXPECT_FALSE(service.garden_datum());
+  EXPECT_FALSE(service.TakeGardenChanged());
+  EXPECT_FALSE(fs::exists(dir.path() / "datum.json"));
+}
+
+TEST(GardenDatum, RefusesAnInvalidDatumAndOneDuringAHold) {
+  TempDir dir;
+  MapService service(ConfigFor(dir));
+  mowbite_map::Datum bad = kDatum;
+  bad.lat = 91;
+  EXPECT_EQ(service.TakeGardenDatum(bad).code, "INVALID");
+  service.SetHold(2000000000);
+  const auto held = service.TakeGardenDatum(kDatum);
+  EXPECT_FALSE(held.success);
+  EXPECT_EQ(held.code, "HOLD");
+  service.SetHold(0);
+  EXPECT_TRUE(service.TakeGardenDatum(kDatum).success);
+}
+
+TEST(GardenDatum, ABrokenFileIsNamedAndCountsAsNone) {
+  TempDir dir;
+  {
+    std::ofstream out(dir.path() / "datum.json");
+    out << R"({"schema": 1, "datum_lat": "x"})";
+  }
+  MapService service(ConfigFor(dir));
+  EXPECT_FALSE(service.garden_datum());
+  EXPECT_TRUE(Mentions(service.TakeNotices(), Notice::Level::kError, "datum.json holds no valid datum"));
+}

@@ -719,7 +719,9 @@ const std::vector<SetupCheck>& SetupChecks() {
              "If a direction is wrong, the sensor is mounted another way than set: check its mounting in the "
              "settings of the platform."})},
       {"position", "measure", true, true,
-       "The position holds for time: solution, accuracy and rate of gps/absolute_pose",
+       "The position holds for time: solution, accuracy and rate of gps/quality, which needs no datum. Then the map "
+       "takes the mean of the positions that held as the datum of the garden while it is empty and keeps a stored "
+       "datum nearby",
        {Word("solution", "The solution it needs at least", {"fixed", "float"}, false, "fixed"),
         Amount("accuracy", "m", 0.005, 1, 0.05, "Accuracy at most"),
         Amount("rate", "Hz", 0.5, 20, 4, "Positions at least this often"),
@@ -728,12 +730,14 @@ const std::vector<SetupCheck>& SetupChecks() {
        {{"solution", "", "none, single, float or fixed", Named("Lösung", "Solution")},
         {"accuracy", "m", "Accuracy of the position", Named("Genauigkeit", "Accuracy")},
         {"rate", "Hz", "Rate of the positions", Named("Positionen je Sekunde", "Positions per second")}},
-       {"NO_DATA", "NO_RTK", "LIMIT", "STOPPED", "INTERRUPTED"},
+       {"NO_DATA", "NO_RTK", "LIMIT", "DATUM", "STOPPED", "INTERRUPTED"},
        Both({"Genaue Position",
-             "Der Mäher wartet unter freiem Himmel auf eine genaue Position und hält sie einige Sekunden.",
+             "Der Mäher wartet unter freiem Himmel auf eine genaue Position und hält sie einige Sekunden. Ist "
+             "die Karte noch leer, wird diese Stelle der Bezugspunkt des Gartens.",
              "Freie Sicht zum Himmel schaffen und die Korrekturdaten prüfen, dann wiederholen."},
             {"Exact position",
-             "The mower waits under the open sky for an exact position and holds it for some seconds.",
+             "The mower waits under the open sky for an exact position and holds it for some seconds. While the map "
+             "is still empty, this spot becomes the reference point of the garden.",
              "Give it a free view of the sky and check the correction data, then try again."})},
       {"done_when", "confirm", false, true,
        "Done as soon as the OS sees its condition, see conditions; the app opens the screen open names, by default "
@@ -1523,6 +1527,14 @@ EventEntry SetupStepEvent() {
                         "ändern, dann wiederholen."},
                        {"Wrong wheel", "Another wheel than the right one turned. The motors are swapped.",
                         "Swap the plugs of the motors or the sides in the settings of the platform, then repeat."})),
+           failed("DATUM", "The map did not take the datum the step measured (map/set_datum refused or no answer)",
+                  {},
+                  Both({"Bezugspunkt nicht gespeichert",
+                        "Die Position war genau, aber der Mäher konnte den Bezugspunkt des Gartens nicht speichern.",
+                        "MowBite OS neu starten, dann wiederholen."},
+                       {"Reference point not stored",
+                        "The position was exact, but the mower couldn't store the reference point of the garden.",
+                        "Restart MowBite OS, then repeat."})),
            failed("NOT_RELEASED", "The emergency the step brought did not end with the release of the program",
                   {Part()},
                   Both({"Freigabe gescheitert",
@@ -1585,7 +1597,7 @@ EventEntry SetupStepEvent() {
                        {"Does not stop", "The mower did not come to a standstill after the stop.",
                         "Don't let the mower drive. Check board, drive and the settings of the platform."})),
            failed("NO_DATA", "A source the step needs sent nothing",
-                  {Text("source", "hw/status, hw/inputs, hw/capabilities, imu/data or gps/absolute_pose", false),
+                  {Text("source", "hw/status, hw/inputs, hw/capabilities, imu/data or gps/quality", false),
                    Part()},
                   Both({"Keine Daten",
                         "Der Mäher bekommt für diesen Schritt keine Daten von Platine, Lagesensor oder GPS.",

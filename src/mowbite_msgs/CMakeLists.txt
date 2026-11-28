@@ -66,6 +66,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/ReplaceMap.srv"
   "srv/SetBlade.srv"
   "srv/SetCharge.srv"
+  "srv/SetDatum.srv"
   "srv/SetDock.srv"
   "srv/SetEmergency.srv"
   "srv/SetPose.srv"

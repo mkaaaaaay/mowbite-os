@@ -68,6 +68,11 @@ class GnssTracker {
  public:
   GnssTracker(const GnssConfig& config, const std::optional<LocalFrame>& frame) : config_(config), frame_(frame) {
   }
+  // A new datum: poses from the next GGA on are in it; the course from fixes starts anew.
+  void SetFrame(const LocalFrame& frame) {
+    frame_ = frame;
+    fixes_.clear();
+  }
 
   // now_s is a monotonic clock, only differences are used.
   std::optional<GnssPose> Update(const NmeaMessage& message, double now_s);

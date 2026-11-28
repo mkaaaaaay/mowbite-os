@@ -521,13 +521,15 @@ class Start:
     their order, setup_file and device the last of them: what the setup program found for this mower and its file kept
     by hand in data_dir (empty: it has none); a driver with files of its own reads these two after them, in this
     order. journal is the journal directory (empty: none), hold_file the hold of an update, which a driver reads
-    itself (empty without data_dir), data_store has the names of the other files in data_dir."""
+    itself (empty without data_dir), data_store has the names of the other files in data_dir. datum holds
+    datum_lat, datum_long and datum_height of the garden for the GNSS driver, empty while there is none."""
 
     Parts = Parts
     data_store = data_store
 
-    def __init__(self, arg, files, setup_file, device, data_dir, journal, logger):
+    def __init__(self, arg, files, setup_file, device, data_dir, journal, logger, datum=None):
         self.arg = arg
+        self.datum = datum or {}
         self.files = files
         self.setup_file = setup_file
         self.device = device
@@ -593,7 +595,12 @@ def launch_setup(context, platform, module, fixed):
     if (import_dir and data_dir and getattr(module, "OPENMOWER_IMPORT", False)
             and migrate.wanted(data_dir, device_name)):
         migrate.take(data_dir, import_dir, int(layers.parameters(files, "mowbite_map")["max_map_bytes"]), logger)
-    parts = module.parts(Start(arg, files, found, device, data_dir, journal, logger))
+    # The arguments (os.conf, compose file), else the datum kept by hand in the file of the driver.
+    given = {key: context.launch_configurations.get(key, "") for key in data_store.DATUM_KEYS}
+    if data_store.valid_datum(given) is None and device:
+        given = layers.parameters([device], module.DRIVER)
+    datum = data_store.garden_datum(data_dir, given, logger)
+    parts = module.parts(Start(arg, files, found, device, data_dir, journal, logger, datum))
     driver = []
     if parts.driver:
         # Should the container die, the driver stops the wheels after its own timeout and the blade lease runs out; a

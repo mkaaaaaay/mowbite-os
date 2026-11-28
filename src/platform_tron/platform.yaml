@@ -118,7 +118,7 @@ tron_gnss:
     # (motion_from_fixes and its limits in tron_gnss/gnss_tracker.h).
     # With data_dir/ntrip.yaml (the start sets data_dir) RTK fixed counts as float until the first NTRIP
     # corrections went to the receiver: before that a LoRa base with a reference of its own may give the fix (G24).
-    # The datum of the garden comes only from MOWBITE_DATUM_* in /etc/mowbite/os.conf: the start overrides files.
+    # The datum of the garden comes from datum.json of data_dir (the start overrides files) and from map/datum.
 
 tron_imu:
   ros__parameters:

@@ -69,9 +69,16 @@ struct Bench {
       if (solution >= 0) {
         program.OnFix(solution, accuracy, 0, 0, now - 0.05);
         program.OnFix(solution, accuracy, 0, 0, now);
+        for (const double at : {now - 0.05, now}) {
+          program.OnQuality(solution, accuracy, lat + (at == now ? lat_step : 0), 9.0, 50.0, at);
+        }
       }
       program.Tick(now, kWall + now);
       if (const auto release = program.TakeRelease()) releases.emplace_back(now, *release);
+      if (const auto datum = program.TakeDatum()) {
+        datums.push_back(*datum);
+        if (map_answers) program.DatumAnswered(map_takes, map_takes ? "" : "disk full", now, kWall + now);
+      }
       if (!node) continue;
       // What the node does after a tick: the record, the parameter file, then a restart.
       if (program.TakeChanged()) saved = program.Text();
@@ -159,6 +166,13 @@ struct Bench {
   bool imu_on = true;
   int solution = -1;
   double accuracy = 0.02;
+  // gps/quality: the latitude of the first of each pair, the second one this much further north.
+  double lat = 52.0;
+  double lat_step = 0;
+  // map/set_datum: what the step asked for, and whether the map answers and takes it.
+  std::vector<DatumRequest> datums;
+  bool map_answers = true;
+  bool map_takes = true;
   double now = 100;
 };
 
@@ -1021,6 +1035,47 @@ TEST(Program, ThePositionHasToHold) {
   ASSERT_EQ(bench.Refused(bench.Start("fix")), "");
   bench.Run(6.0);
   EXPECT_EQ(bench.StepState("fix")["result"]["reason"], "NO_DATA");
+}
+
+TEST(Program, ThePositionGivesTheMapTheMeanOfWhatHeld) {
+  Bench bench;
+  bench.solution = 4;
+  bench.lat_step = 2e-7;
+  bench.Run(1.0);
+  ASSERT_EQ(bench.Refused(bench.Start("fix")), "");
+  bench.Run(1.0);
+  // A float position in between starts the mean anew.
+  bench.solution = 3;
+  bench.lat = 51.0;
+  bench.Run(0.5);
+  bench.solution = 4;
+  bench.lat = 52.0;
+  bench.Run(2.5);
+  EXPECT_EQ(bench.StepState("fix")["state"], "ok");
+  ASSERT_EQ(bench.datums.size(), 1u);
+  EXPECT_NEAR(bench.datums[0].lat, 52.0 + 1e-7, 1e-9);
+  EXPECT_DOUBLE_EQ(bench.datums[0].lon, 9.0);
+  EXPECT_DOUBLE_EQ(bench.datums[0].height, 50.0);
+}
+
+TEST(Program, ThePositionFailsWhenTheMapRefusesOrSaysNothing) {
+  Bench bench;
+  bench.solution = 4;
+  bench.map_takes = false;
+  bench.Run(1.0);
+  ASSERT_EQ(bench.Refused(bench.Start("fix")), "");
+  bench.Run(2.5);
+  json result = bench.StepState("fix")["result"];
+  EXPECT_EQ(result["reason"], "DATUM");
+  EXPECT_NE(result["message"].get<std::string>().find("disk full"), std::string::npos) << result;
+  bench.map_answers = false;
+  ASSERT_EQ(bench.Refused(bench.Start("fix")), "");
+  bench.Run(2.5);
+  EXPECT_EQ(bench.StepState("fix")["state"], "running");
+  bench.Run(10.0);
+  result = bench.StepState("fix")["result"];
+  EXPECT_EQ(result["reason"], "DATUM");
+  EXPECT_EQ(bench.datums.size(), 2u);
 }
 
 TEST(Program, StepsTheOsSeesEndByThemselves) {

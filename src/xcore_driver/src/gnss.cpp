@@ -100,7 +100,13 @@ std::optional<GnssPose> GnssConverter::Convert(const GnssSolution& solution,
       pose.accuracy_m = board.value_or(config_.accuracy_single_m);
       break;
   }
-  pose.position = frame_.ToEnu(solution.lat_deg, solution.lon_deg, solution.height_m);
+  pose.lat_deg = solution.lat_deg;
+  pose.lon_deg = solution.lon_deg;
+  pose.height_m = solution.height_m;
+  if (frame_) {
+    pose.has_position = true;
+    pose.position = frame_->ToEnu(solution.lat_deg, solution.lon_deg, solution.height_m);
+  }
   pose.sensor_stamp_ms = static_cast<uint32_t>(solution.board_time_us / 1000);
   if (solution.motion_enu) {
     pose.motion_valid = true;

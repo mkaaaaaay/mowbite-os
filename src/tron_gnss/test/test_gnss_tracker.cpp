@@ -128,6 +128,17 @@ TEST(TrackerWithoutDatum, GivesSolutionAndCoordinatesOnly) {
   EXPECT_FALSE(tracker.Update(Gga(0, 52.0, 9.0), 0));
 }
 
+TEST(TrackerWithoutDatum, ADatumThatComesLaterGivesPositionsFromTheNextGga) {
+  GnssTracker tracker(GnssConfig(), std::nullopt);
+  ASSERT_TRUE(tracker.Update(Gga(4, 52.0003, 9.0004, 61.0, 43200.5), 0));
+  tracker.SetFrame(LocalFrame(52.0, 9.0, 60.0));
+  auto p = tracker.Update(Gga(4, 52.0003, 9.0004, 61.0, 43201.0), 0);
+  ASSERT_TRUE(p);
+  EXPECT_TRUE(p->has_position);
+  EXPECT_NEAR(p->position.north, 33.4, 0.1);
+  EXPECT_NEAR(p->position.up, 1.0, 1e-3);
+}
+
 TEST(TrackerWithoutDatum, FixedBeforeNtripCountsAsFloat) {
   GnssTracker tracker(GnssConfig(), std::nullopt);
   tracker.SetHostCorrectionsRequired(true);

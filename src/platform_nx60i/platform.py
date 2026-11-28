@@ -3,7 +3,6 @@ of its own, so that a crash of any other node leaves its watchdogs running (G25)
 on. A driver that ends outside the shutdown starts again at most DRIVER_RESTARTS times, each new one latched from its
 first frame (start_latched): a new driver would otherwise take the board without a latch (M4).
 """
-import math
 import os
 import sys
 
@@ -36,8 +35,7 @@ def arguments():
     return [
         DeclareLaunchArgument("driver_params", default_value=PathJoinSubstitution(
             [FindPackageShare("xcore_driver"), "config", "nx60i.yaml"])),
-        # The datum of the garden; empty: the one of the file of this mower in data_dir, without any no pose is
-        # published.
+        # MOWBITE_DATUM_* of the compose file, taken into datum.json of data_dir once while there is none there.
         DeclareLaunchArgument("datum_lat", default_value=""),
         DeclareLaunchArgument("datum_long", default_value=""),
         DeclareLaunchArgument("datum_height", default_value=""),
@@ -48,30 +46,14 @@ def arguments():
     ]
 
 
-# A number argument, None when empty; anything else that is no finite number ends the launch before a node starts.
-def number(value, name):
-    if value == "":
-        return None
-    try:
-        x = float(value)
-    except ValueError:
-        x = math.nan
-    if not math.isfinite(x):
-        raise RuntimeError(f"{name}:={value} is no number")
-    return x
-
-
 def parts(start):
     arg = start.arg
     # The driver's file, then what the setup program found for this mower (the table of its inputs) and its file kept
-    # by hand in data_dir (ticks_per_meter, wheel_distance, the values of the safety measurement, the datum), if there
+    # by hand in data_dir (ticks_per_meter, wheel_distance, the values of the safety measurement), if there
     # are any, then what is given here: the battery voltages of the logic and the arguments.
     driver_files = [arg("driver_params")] + [path for path in (start.setup_file, start.device) if path]
     overrides = {"hold_file": start.hold_file, **logic_params.battery_voltages(start.parameters("mowbite_logic"))}
-    for name in ("datum_lat", "datum_long", "datum_height"):
-        value = number(arg(name), name)
-        if value is not None:
-            overrides[name] = value
+    overrides.update(start.datum)
     for name in ("interface", "bind_ip"):
         if arg(name):
             overrides[name] = arg(name)

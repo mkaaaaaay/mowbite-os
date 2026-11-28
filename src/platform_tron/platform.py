@@ -52,7 +52,7 @@ def arguments():
         # false: neither tron_mcu nor the GNSS and IMU nodes, nothing is sent to a port of the mower. read: tron_mcu and
         # tron_imu only read, nothing is sent either.
         DeclareLaunchArgument("hardware", default_value="true", choices=["true", "false", "read"]),
-        # The datum of the garden stays out of the repo; without it tron_gnss publishes nothing.
+        # MOWBITE_DATUM_* of os.conf, taken into datum.json of data_dir once while there is none there.
         DeclareLaunchArgument("datum_lat", default_value="nan"),
         DeclareLaunchArgument("datum_long", default_value="nan"),
         DeclareLaunchArgument("datum_height", default_value="0.0"),
@@ -92,9 +92,7 @@ def parts(start):
 
     gnss = ComposableNode(
         package="tron_gnss", plugin="tron_gnss::GnssNode", name="tron_gnss",
-        parameters=[*files, {"port": arg("gnss_port"), "datum_lat": float(arg("datum_lat")),
-                             "datum_long": float(arg("datum_long")),
-                             "datum_height": float(arg("datum_height")), "data_dir": data_dir}])
+        parameters=[*files, {"port": arg("gnss_port"), **start.datum, "data_dir": data_dir}])
     imu = ComposableNode(
         package="tron_imu", plugin="tron_imu::ImuNode", name="tron_imu",
         parameters=[*files, {"port": arg("imu_port")}])

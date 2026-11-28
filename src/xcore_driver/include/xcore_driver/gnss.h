@@ -50,6 +50,12 @@ struct GnssPose {
   uint32_t sensor_stamp_ms = 0;  // board time, wraps after about 71 min
   mowbite_gnss::Solution solution = mowbite_gnss::Solution::kNone;
   double accuracy_m = 0;
+  // As the board reports them, height above mean sea level.
+  double lat_deg = 0;
+  double lon_deg = 0;
+  double height_m = 0;
+  // position only with a frame.
+  bool has_position = false;
   mowbite_gnss::Enu position;
   bool motion_valid = false;
   double motion_east_mps = 0;
@@ -58,9 +64,14 @@ struct GnssPose {
 };
 
 // Board solutions to poses in the local frame of the datum, with kind and accuracy as mowbite_msgs/GnssFix has them.
+// Without a frame (no datum yet) a pose has the kind, accuracy and coordinates only.
 class GnssConverter {
  public:
-  GnssConverter(const GnssConfig& config, const mowbite_gnss::LocalFrame& frame) : config_(config), frame_(frame) {
+  GnssConverter(const GnssConfig& config, const std::optional<mowbite_gnss::LocalFrame>& frame)
+      : config_(config), frame_(frame) {
+  }
+  void SetFrame(const mowbite_gnss::LocalFrame& frame) {
+    frame_ = frame;
   }
 
   // host_correction_age_s: s since the host last passed RTCM to the board, nullopt if it never did. nullopt for a
@@ -80,7 +91,7 @@ class GnssConverter {
 
  private:
   GnssConfig config_;
-  mowbite_gnss::LocalFrame frame_;
+  std::optional<mowbite_gnss::LocalFrame> frame_;
   std::optional<uint64_t> last_board_time_us_;
   uint64_t fixed_without_corrections_ = 0;
   std::optional<double> last_downgrade_age_;

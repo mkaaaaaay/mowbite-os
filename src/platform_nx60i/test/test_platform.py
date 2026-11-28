@@ -63,17 +63,28 @@ def test_the_file_of_the_mower_comes_after_the_one_of_the_driver(drivers, tmp_pa
     assert first[-1]["battery_empty_voltage"] == 24.9
 
 
-def test_arguments_go_to_the_driver(drivers):
+def test_arguments_go_to_the_driver(drivers, tmp_path):
     values = drivers(datum_lat="52.0", datum_long="9.0", datum_height="80", interface="lo", bind_ip="127.0.0.1",
                      announcement_port="4242")[0][-1]
     assert (values["datum_lat"], values["datum_long"], values["datum_height"]) == (52.0, 9.0, 80.0)
     assert (values["interface"], values["bind_ip"], values["announcement_port"]) == ("lo", "127.0.0.1", 4242)
+    # The datum went into datum.json, which counts from then on.
+    assert json.loads((tmp_path / "datum.json").read_text())["datum_lat"] == 52.0
+    assert drivers(datum_lat="53.0", datum_long="9.0", datum_height="80")[0][-1]["datum_lat"] == 52.0
+
+
+def test_the_datum_kept_by_hand_in_the_file_of_the_mower_is_taken_over(drivers, tmp_path):
+    (tmp_path / "nx60i.yaml").write_text("xcore_driver:\n  ros__parameters:\n    datum_lat: 51.5\n"
+                                         "    datum_long: 7.5\n    datum_height: 90.0\n")
+    values = drivers()[0][-1]
+    assert (values["datum_lat"], values["datum_long"], values["datum_height"]) == (51.5, 7.5, 90.0)
+    assert json.loads((tmp_path / "datum.json").read_text())["datum_long"] == 7.5
 
 
 @pytest.mark.parametrize("value", ["north", "nan", "inf"])
-def test_a_datum_that_is_no_number_ends_the_start(drivers, value):
-    with pytest.raises(RuntimeError):
-        drivers(datum_lat=value)
+def test_a_datum_that_is_no_number_gives_no_datum(drivers, tmp_path, value):
+    assert "datum_lat" not in drivers(datum_lat=value, datum_long="9.0", datum_height="80")[0][-1]
+    assert not (tmp_path / "datum.json").exists()
 
 
 def test_the_step_model_offers_the_nx60i_and_another_mower():

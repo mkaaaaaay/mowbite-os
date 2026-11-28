@@ -12,6 +12,7 @@
 #include <memory>
 #include <mowbite_component/node_options.h>
 #include <mowbite_msgs/msg/gnss_fix.hpp>
+#include <mowbite_msgs/msg/gnss_quality.hpp>
 #include <mowbite_msgs/msg/hardware_capabilities.hpp>
 #include <mowbite_msgs/msg/hardware_inputs.hpp>
 #include <mowbite_msgs/msg/hardware_status.hpp>
@@ -37,6 +38,7 @@
 #include <stdexcept>
 #include <thread>
 
+#include "mowbite_gnss/geodesy.h"
 #include "mowbite_gnss/gga.h"
 #include "xcore_driver/gnss.h"
 #include "xcore_driver/input_config.h"
@@ -55,6 +57,7 @@ namespace xcore_driver {
 namespace {
 
 using mowbite_msgs::msg::GnssFix;
+using mowbite_msgs::msg::GnssQuality;
 using mowbite_msgs::msg::HardwareStatus;
 using xcore::Bytes;
 using xcore::Section;
@@ -307,33 +310,63 @@ class XcoreNode : public rclcpp::Node {
     sensor_info_pub_->publish(spec);
     gnss_enabled_ = true;
 
-    if (!std::isfinite(lat) || !std::isfinite(lon) || !std::isfinite(height) || std::abs(lat) > 90.0 ||
-        std::abs(lon) > 180.0) {
-      RCLCPP_ERROR(get_logger(), "datum_lat, datum_long and datum_height are not set, no pose is published");
-      return;
-    }
-    gnss_.emplace(config, mowbite_gnss::LocalFrame(lat, lon, height));
     pose_pub_ = create_publisher<GnssFix>("gps/absolute_pose", 10);
-    // The datum for the map, which belongs to it: the origin of the poses above, not a measured fix.
+    quality_pub_ = create_publisher<GnssQuality>("gps/quality", 10);
     datum_pub_ = create_publisher<sensor_msgs::msg::NavSatFix>("gps/datum", LatchedQos());
-    sensor_msgs::msg::NavSatFix datum;
-    datum.header.stamp = now();
-    datum.header.frame_id = gnss_frame_id_;
-    datum.status.status = sensor_msgs::msg::NavSatStatus::STATUS_NO_FIX;
-    datum.latitude = lat;
-    datum.longitude = lon;
-    datum.altitude = height;
-    datum.position_covariance_type = sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_UNKNOWN;
-    datum_pub_->publish(datum);
-    // The app reads the datum from params/json, the bridge collects it from this latched topic.
     params_pub_ = create_publisher<std_msgs::msg::String>(
         "bridge/params", rclcpp::QoS(rclcpp::KeepLast(50)).reliable().transient_local());
-    char text[160];
+    gnss_.emplace(config, std::nullopt);
+    const mowbite_gnss::Datum start{lat, lon, height};
+    if (mowbite_gnss::IsValid(start)) {
+      gnss_->SetFrame(mowbite_gnss::LocalFrame(start));
+      AnnounceDatum(start);
+    } else {
+      RCLCPP_WARN(get_logger(), "No datum of the garden yet: gps/quality only, no pose");
+    }
+    // A datum the setup measured later, from mowbite_map; the output thread takes it before the next solution.
+    garden_sub_ = create_subscription<sensor_msgs::msg::NavSatFix>(
+        "map/datum", LatchedQos(), [this](const sensor_msgs::msg::NavSatFix::ConstSharedPtr& msg) {
+          std::lock_guard<std::mutex> lock(garden_mutex_);
+          garden_ = mowbite_gnss::Datum{msg->latitude, msg->longitude, msg->altitude};
+        });
+  }
+
+  // gps/datum, the origin of the poses (not a measured fix), and the datum for the app in params/json.
+  void AnnounceDatum(const mowbite_gnss::Datum& datum) {
+    datum_ = datum;
+    sensor_msgs::msg::NavSatFix msg;
+    msg.header.stamp = now();
+    msg.header.frame_id = gnss_frame_id_;
+    msg.status.status = sensor_msgs::msg::NavSatStatus::STATUS_NO_FIX;
+    msg.latitude = datum.lat;
+    msg.longitude = datum.lon;
+    msg.altitude = datum.height;
+    msg.position_covariance_type = sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_UNKNOWN;
+    datum_pub_->publish(msg);
+    char text[192];
     std::snprintf(text, sizeof(text), "{\"node\":\"%s\",\"params\":{\"datum_lat\":%.15g,\"datum_long\":%.15g}}",
-                  get_fully_qualified_name(), lat, lon);
-    std_msgs::msg::String msg;
-    msg.data = text;
-    params_pub_->publish(msg);
+                  get_fully_qualified_name(), datum.lat, datum.lon);
+    std_msgs::msg::String params;
+    params.data = text;
+    params_pub_->publish(params);
+  }
+
+  // In the output thread: a datum from map/datum that differs from the one in use becomes the frame.
+  void TakeGardenDatum() {
+    std::optional<mowbite_gnss::Datum> garden;
+    {
+      std::lock_guard<std::mutex> lock(garden_mutex_);
+      garden.swap(garden_);
+    }
+    if (!garden) return;
+    if (!mowbite_gnss::IsValid(*garden)) {
+      RCLCPP_ERROR(get_logger(), "Ignoring an invalid datum on map/datum");
+      return;
+    }
+    if (datum_ && *datum_ == *garden) return;
+    gnss_->SetFrame(mowbite_gnss::LocalFrame(*garden));
+    RCLCPP_INFO(get_logger(), "Poses now in the datum %.7f, %.7f of map/datum", garden->lat, garden->lon);
+    AnnounceDatum(*garden);
   }
 
   xcore::InputConfig LoadInputs() {
@@ -673,6 +706,7 @@ class XcoreNode : public rclcpp::Node {
       }
     }
     if (!gnss_) return;
+    TakeGardenDatum();
     auto pose = gnss_->Convert(*solution, reading.correction_age_s);
     if (gnss_->fixed_without_corrections() != reported_downgrades_) {
       reported_downgrades_ = gnss_->fixed_without_corrections();
@@ -694,6 +728,17 @@ class XcoreNode : public rclcpp::Node {
   }
 
   void PublishPose(const xcore::GnssPose& pose, int64_t stamp_ns) {
+    GnssQuality quality;
+    quality.header.stamp = Stamp(stamp_ns);
+    quality.header.frame_id = gnss_frame_id_;
+    quality.receiver_time_ms = pose.sensor_stamp_ms;
+    quality.solution = static_cast<uint8_t>(pose.solution);
+    quality.accuracy = static_cast<float>(pose.accuracy_m);
+    quality.latitude = pose.lat_deg;
+    quality.longitude = pose.lon_deg;
+    quality.height = pose.height_m;
+    quality_pub_->publish(quality);
+    if (!pose.has_position) return;
     GnssFix msg;
     msg.header.stamp = Stamp(stamp_ns);
     msg.header.frame_id = gnss_frame_id_;
@@ -1024,6 +1069,12 @@ class XcoreNode : public rclcpp::Node {
   rclcpp::Publisher<mowbite_msgs::msg::HardwareInputs>::SharedPtr inputs_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::HardwareCapabilities>::SharedPtr capabilities_pub_;
   rclcpp::Publisher<GnssFix>::SharedPtr pose_pub_;
+  rclcpp::Publisher<GnssQuality>::SharedPtr quality_pub_;
+  rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr garden_sub_;
+  std::mutex garden_mutex_;
+  std::optional<mowbite_gnss::Datum> garden_;
+  // The datum of the poses, used by the output thread only.
+  std::optional<mowbite_gnss::Datum> datum_;
   rclcpp::Publisher<sensor_msgs::msg::NavSatFix>::SharedPtr datum_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr params_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr gga_pub_;

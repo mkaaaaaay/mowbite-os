@@ -42,6 +42,9 @@ class MapStore {
   // map_datum.json next to the map: the datum the map was recorded in, tied to the map file by its SHA-256.
   LoadedDatum LoadDatum() const;
   std::string SaveDatum(const Datum& datum, const std::string& map_sha256);
+  // datum.json: the datum of the garden, the origin of the GNSS poses. map_sha256 stays empty.
+  LoadedDatum LoadGardenDatum() const;
+  std::string SaveGardenDatum(const Datum& datum);
 
   const std::string& dir() const {
     return dir_;
@@ -51,6 +54,9 @@ class MapStore {
   }
 
  private:
+  LoadedDatum ReadDatum(const char* name) const;
+  std::string WriteDatum(const char* name, const Datum& datum, const std::string& map_sha256);
+
   std::string dir_;
   size_t max_bytes_;
 };

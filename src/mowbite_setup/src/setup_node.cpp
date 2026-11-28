@@ -11,6 +11,8 @@
 #include <mowbite_msgs/msg/clock_status.hpp>
 #include <mowbite_msgs/msg/firmware_measure.hpp>
 #include <mowbite_msgs/msg/gnss_fix.hpp>
+#include <mowbite_msgs/msg/gnss_quality.hpp>
+#include <mowbite_msgs/srv/set_datum.hpp>
 #include <mowbite_msgs/msg/hardware_capabilities.hpp>
 #include <mowbite_msgs/msg/hardware_inputs.hpp>
 #include <mowbite_msgs/msg/hardware_status.hpp>
@@ -317,6 +319,13 @@ class SetupNode : public rclcpp::Node {
           std::lock_guard<std::mutex> lock(mutex_);
           program_->OnFix(msg->solution, msg->accuracy, msg->x, msg->y, MonotonicSeconds());
         });
+    quality_sub_ = create_subscription<mowbite_msgs::msg::GnssQuality>(
+        "gps/quality", 10, [this](mowbite_msgs::msg::GnssQuality::ConstSharedPtr msg) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          program_->OnQuality(msg->solution, msg->accuracy, msg->latitude, msg->longitude, msg->height,
+                              MonotonicSeconds());
+        });
+    datum_client_ = create_client<mowbite_msgs::srv::SetDatum>("map/set_datum");
     state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(
         "bridge/robot_state", 10, [this](mowbite_msgs::msg::RobotState::ConstSharedPtr msg) {
           // Driving by hand and calibrating are IDLE with a sub state: the program takes IDLE as standing.
@@ -607,6 +616,7 @@ class SetupNode : public rclcpp::Node {
     }
     program_->Tick(now, WallSeconds());
     if (const auto release = program_->TakeRelease()) SendRelease(*release);
+    if (const auto datum = program_->TakeDatum()) SendDatum(*datum);
     SendMeasure(now);
     Drive(now);
     Flush(now);
@@ -755,6 +765,26 @@ class SetupNode : public rclcpp::Node {
     msg.step = *step;
     motion_pub_->publish(msg);
     motion_sent_ = -1;
+  }
+
+  // The program waits for the answer; without the map it fails the step after its wait.
+  void SendDatum(const DatumRequest& datum) {
+    if (!datum_client_->service_is_ready()) {
+      RCLCPP_WARN(get_logger(), "map/set_datum is not available");
+      return;
+    }
+    auto request = std::make_shared<mowbite_msgs::srv::SetDatum::Request>();
+    request->latitude = datum.lat;
+    request->longitude = datum.lon;
+    request->height = datum.height;
+    datum_client_->async_send_request(
+        request, [this](rclcpp::Client<mowbite_msgs::srv::SetDatum>::SharedFuture future) {
+          const auto& response = future.get();
+          RCLCPP_INFO(get_logger(), "map/set_datum: %s %s", response->success ? response->state.c_str() : "refused",
+                      response->message.c_str());
+          std::lock_guard<std::mutex> lock(mutex_);
+          program_->DatumAnswered(response->success, response->message, MonotonicSeconds(), WallSeconds());
+        });
   }
 
   // The answer is only logged: whether the emergency ended shows in hw/status alone.
@@ -988,6 +1018,8 @@ class SetupNode : public rclcpp::Node {
   rclcpp::Subscription<HardwareStatus>::SharedPtr hw_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::HardwareInputs>::SharedPtr inputs_sub_;
   rclcpp::Client<SetEmergency>::SharedPtr release_client_;
+  rclcpp::Client<mowbite_msgs::srv::SetDatum>::SharedPtr datum_client_;
+  rclcpp::Subscription<mowbite_msgs::msg::GnssQuality>::SharedPtr quality_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::HardwareCapabilities>::SharedPtr caps_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_in_;
   rclcpp::Subscription<mowbite_msgs::msg::GnssFix>::SharedPtr gnss_sub_;

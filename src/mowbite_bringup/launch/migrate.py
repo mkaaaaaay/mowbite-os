@@ -28,15 +28,14 @@ import data_store  # noqa: E402
 NOTE = "migrate.json"
 MAP = "map.json"
 MAP_BACKUP = "map.json.bak"
-DATUM = "map_datum.json"
+DATUM = data_store.MAP_DATUM_FILE
 GEOMETRY = "geometry.json"
 NTRIP = "ntrip.yaml"
 REPORT = "report.json"
 MAP_SOURCE = "ros/map.json"
 PARAMS_SOURCE = "params/mower_params.yaml"
 PARAMS_MAX_BYTES = 256 * 1024
-# The version map_datum.json of mowbite_map reads.
-DATUM_SCHEMA = 1
+DATUM_SCHEMA = data_store.DATUM_SCHEMA
 STATE_WAIT = 5.0
 
 GEOMETRY_KEYS = {

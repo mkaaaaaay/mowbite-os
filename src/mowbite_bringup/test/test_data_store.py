@@ -559,3 +559,60 @@ def test_the_pinned_planner_matches_the_table():
     if data_store.importlib.util.find_spec("mowbite_planner") is None:
         pytest.skip("mowbite_planner is not installed")
     assert data_store.check_planner() == 0
+
+
+class Lines:
+    """A logger that keeps what it was told."""
+
+    def __init__(self):
+        self.lines = []
+
+    def info(self, text):
+        self.lines.append(("info", text))
+
+    def warning(self, text):
+        self.lines.append(("warning", text))
+
+    def error(self, text):
+        self.lines.append(("error", text))
+
+
+GIVEN = {"datum_lat": "52.5", "datum_long": "9.25", "datum_height": "80.0"}
+NONE_GIVEN = {"datum_lat": "nan", "datum_long": "nan", "datum_height": "0.0"}
+
+
+def test_the_datum_given_goes_into_datum_json_once(tmp_path):
+    logger = Lines()
+    datum = data_store.garden_datum(str(tmp_path), GIVEN, logger)
+    assert datum == {"datum_lat": 52.5, "datum_long": 9.25, "datum_height": 80.0}
+    assert json.loads(read(tmp_path / "datum.json")) == {"schema": 1, **datum}
+    # Stored, it counts over other arguments, with a warning.
+    other = {"datum_lat": "52.6", "datum_long": "9.25", "datum_height": "80.0"}
+    assert data_store.garden_datum(str(tmp_path), other, logger) == datum
+    assert logger.lines[-1][0] == "warning"
+    assert data_store.garden_datum(str(tmp_path), NONE_GIVEN, logger) == datum
+
+
+def test_without_arguments_the_datum_of_the_map_is_taken(tmp_path):
+    write(str(tmp_path / "map_datum.json"),
+          json.dumps({"schema": 1, "datum_lat": 52.0, "datum_long": 9.0, "datum_height": 50.0, "map_sha256": "a" * 64}))
+    datum = data_store.garden_datum(str(tmp_path), {"datum_lat": "", "datum_long": "", "datum_height": ""}, Lines())
+    assert datum == {"datum_lat": 52.0, "datum_long": 9.0, "datum_height": 50.0}
+    assert json.loads(read(tmp_path / "datum.json")) == {"schema": 1, **datum}
+
+
+def test_without_any_datum_nothing_is_written(tmp_path):
+    assert data_store.garden_datum(str(tmp_path), NONE_GIVEN, Lines()) is None
+    assert not os.path.exists(tmp_path / "datum.json")
+    assert data_store.garden_datum("", GIVEN, Lines())["datum_lat"] == 52.5
+    for bad in ({"datum_lat": "91", "datum_long": "9", "datum_height": "0"},
+                {"datum_lat": "52", "datum_long": "x", "datum_height": "0"}, {}):
+        assert data_store.valid_datum(bad) is None
+
+
+def test_a_broken_datum_json_is_left_alone(tmp_path):
+    write(str(tmp_path / "datum.json"), "{")
+    logger = Lines()
+    assert data_store.garden_datum(str(tmp_path), GIVEN, logger) is None
+    assert read(tmp_path / "datum.json") == "{"
+    assert logger.lines[-1][0] == "error"

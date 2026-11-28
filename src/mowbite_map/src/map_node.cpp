@@ -10,6 +10,7 @@
 #include <mowbite_msgs/msg/rpc_response.hpp>
 #include <mowbite_msgs/srv/add_area.hpp>
 #include <mowbite_msgs/srv/replace_map.hpp>
+#include <mowbite_msgs/srv/set_datum.hpp>
 #include <mowbite_msgs/srv/set_dock.hpp>
 #include <mowbite_msgs/srv/set_recorded_body.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -56,6 +57,8 @@ class MapNode : public rclcpp::Node {
     methods_pub_ = create_publisher<mowbite_msgs::msg::RpcMethods>("bridge/rpc/methods", LatchedQos(50));
     response_pub_ = create_publisher<mowbite_msgs::msg::RpcResponse>("bridge/rpc/response", 100);
     error_pub_ = create_publisher<mowbite_msgs::msg::RpcError>("bridge/rpc/error", 100);
+    // The datum of the garden (datum.json) for the GNSS drivers, which work in it once it is there.
+    garden_pub_ = create_publisher<sensor_msgs::msg::NavSatFix>("map/datum", LatchedQos(1));
     publish_pub_ = create_publisher<mowbite_msgs::msg::MqttPublish>("bridge/publish", 100);
 
     request_sub_ = create_subscription<mowbite_msgs::msg::RpcRequest>(
@@ -118,6 +121,18 @@ class MapNode : public rclcpp::Node {
           Flush();
         });
 
+    set_datum_srv_ = create_service<mowbite_msgs::srv::SetDatum>(
+        "map/set_datum", [this](const std::shared_ptr<mowbite_msgs::srv::SetDatum::Request> request,
+                                std::shared_ptr<mowbite_msgs::srv::SetDatum::Response> response) {
+          const MapService::GardenAnswer answer =
+              service_.TakeGardenDatum({request->latitude, request->longitude, request->height});
+          response->success = answer.success;
+          response->state = answer.state;
+          response->message = answer.message;
+          response->code = answer.code;
+          Flush();
+        });
+
     // map.replace for nodes of the stack (the planner), with a version check and an answer of its own.
     replace_srv_ = create_service<mowbite_msgs::srv::ReplaceMap>(
         "map/replace", [this](const std::shared_ptr<mowbite_msgs::srv::ReplaceMap::Request> request,
@@ -145,6 +160,7 @@ class MapNode : public rclcpp::Node {
     config.data_dir = declare_parameter("data_dir", ".");
     config.max_bytes = static_cast<size_t>(declare_parameter("max_map_bytes", static_cast<int64_t>(config.max_bytes)));
     config.datum_tolerance_m = declare_parameter("datum_tolerance", config.datum_tolerance_m);
+    config.datum_keep_m = declare_parameter("datum_keep", config.datum_keep_m);
     return config;
   }
 
@@ -181,6 +197,18 @@ class MapNode : public rclcpp::Node {
       map_pub_->publish(msg);
     }
     if (service_.TakeStatusChanged()) PublishStatus();
+    if (service_.TakeGardenChanged() && service_.garden_datum()) {
+      const Datum& datum = *service_.garden_datum();
+      sensor_msgs::msg::NavSatFix msg;
+      msg.header.stamp = now();
+      msg.header.frame_id = "map";
+      msg.status.status = sensor_msgs::msg::NavSatStatus::STATUS_NO_FIX;
+      msg.latitude = datum.lat;
+      msg.longitude = datum.lon;
+      msg.altitude = datum.height;
+      msg.position_covariance_type = sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_UNKNOWN;
+      garden_pub_->publish(msg);
+    }
     for (auto& event : service_.TakeEvents()) pending_events_.push_back(std::move(event));
     if (!pending_events_.empty() && publish_pub_->get_subscription_count() > 0) {
       for (const auto& event : pending_events_) {
@@ -214,6 +242,7 @@ class MapNode : public rclcpp::Node {
   rclcpp::Publisher<mowbite_msgs::msg::RpcResponse>::SharedPtr response_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::RpcError>::SharedPtr error_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::MqttPublish>::SharedPtr publish_pub_;
+  rclcpp::Publisher<sensor_msgs::msg::NavSatFix>::SharedPtr garden_pub_;
   rclcpp::Subscription<mowbite_msgs::msg::RpcRequest>::SharedPtr request_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::RpcMethods>::SharedPtr methods_sub_;
   rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr datum_sub_;
@@ -221,6 +250,7 @@ class MapNode : public rclcpp::Node {
   rclcpp::Service<mowbite_msgs::srv::AddArea>::SharedPtr add_area_srv_;
   rclcpp::Service<mowbite_msgs::srv::SetRecordedBody>::SharedPtr recorded_body_srv_;
   rclcpp::Service<mowbite_msgs::srv::SetDock>::SharedPtr set_dock_srv_;
+  rclcpp::Service<mowbite_msgs::srv::SetDatum>::SharedPtr set_datum_srv_;
   rclcpp::Service<mowbite_msgs::srv::ReplaceMap>::SharedPtr replace_srv_;
   rclcpp::TimerBase::SharedPtr timer_;
   std::unique_ptr<mowbite_watch::Attached> watch_;

@@ -84,6 +84,8 @@ class MapService {
     size_t max_bytes = 1500000;
     // Datums closer than this (m) count as the same; a new survey of the same spot is never exact.
     double datum_tolerance_m = 0.01;
+    // A stored datum of the garden this close (m) to a new measurement stays, so the frame does not move for nothing.
+    double datum_keep_m = 1000.0;
     // Makes the ids of new areas and docking stations; random 32 characters like OpenMower if empty.
     std::function<std::string()> new_id;
   };
@@ -119,6 +121,23 @@ class MapService {
 
   // The datum the GNSS driver works in. Checks the map against it, and ties a first map to it.
   void SetDatum(const Datum& datum);
+
+  struct GardenAnswer {
+    bool success = false;
+    // set or kept, as SetDatum.srv
+    std::string state;
+    std::string message;
+    std::string code;
+  };
+  // map/set_datum: the datum the setup measured becomes the datum of the garden (datum.json) while the map is empty
+  // and no stored one lies within datum_keep_m of it; refused while an update holds the mower.
+  GardenAnswer TakeGardenDatum(const Datum& measured);
+  // datum.json, the origin the GNSS drivers are to work in; nothing until one is stored.
+  const std::optional<Datum>& garden_datum() const {
+    return garden_;
+  }
+  // True once after the datum of the garden was stored.
+  bool TakeGardenChanged();
   // The hold of an update (logic/hold), until in unix s, 0 for none: map.replace and map/replace are refused with
   // kRpcHold and data {"reason": "HOLD", "until"} while it lasts.
   void SetHold(int64_t until) {
@@ -174,6 +193,9 @@ class MapService {
   // named while the map is unbound, so the user can compare before tying it to the datum in use.
   std::optional<Datum> lost_;
   std::optional<Datum> current_;
+  double keep_m_;
+  std::optional<Datum> garden_;
+  bool garden_changed_ = false;
   Status status_;
   // Whether map.json holds the current map; false when it came from the previous version.
   bool on_disk_ = false;

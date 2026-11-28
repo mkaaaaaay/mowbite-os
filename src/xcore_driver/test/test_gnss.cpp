@@ -223,3 +223,20 @@ TEST(RtcmQueue, FullQueueDropsTheNewest) {
   EXPECT_EQ(q.dropped_bytes(), 400u);
   EXPECT_EQ(q.size(), 0u);
 }
+
+// No datum yet: kind, accuracy and coordinates of every solution, no position, until a frame comes.
+TEST(Gnss, WithoutADatumOnlyKindAndCoordinatesUntilAFrameComes) {
+  GnssConverter c(GnssConfig{}, std::nullopt);
+  auto pose = c.Convert(*DecodeGnss(Solution("FIX", 0.014, 1000000)), 1.0);
+  ASSERT_TRUE(pose);
+  EXPECT_FALSE(pose->has_position);
+  EXPECT_EQ(pose->solution, mowbite_gnss::Solution::kRtkFixed);
+  EXPECT_DOUBLE_EQ(pose->lat_deg, 52.0001);
+  EXPECT_DOUBLE_EQ(pose->lon_deg, 9.0002);
+  EXPECT_DOUBLE_EQ(pose->height_m, 61.5);
+  c.SetFrame(mowbite_gnss::LocalFrame(52.0, 9.0, 60.0));
+  pose = c.Convert(*DecodeGnss(Solution("FIX", 0.014, 2000000)), 1.0);
+  ASSERT_TRUE(pose);
+  EXPECT_TRUE(pose->has_position);
+  EXPECT_NEAR(pose->position.north, 11.1, 0.1);
+}

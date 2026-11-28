@@ -88,40 +88,27 @@ class GnssNode : public rclcpp::Node {
     const std::string data_dir = declare_parameter("data_dir", std::string());
     if (!data_dir.empty()) access_file_ = (std::filesystem::path(data_dir) / "ntrip.yaml").string();
 
-    std::optional<tron::LocalFrame> frame;
-    if (!std::isfinite(lat) || !std::isfinite(lon) || !std::isfinite(height) || std::abs(lat) > 90.0 ||
-        std::abs(lon) > 180.0) {
-      RCLCPP_WARN(get_logger(), "datum_lat, datum_long and datum_height are not set: gps/quality only, no pose");
-    } else {
-      frame.emplace(lat, lon, height);
-    }
-    tracker_.emplace(config, frame);
-
     pose_pub_ = create_publisher<GnssFix>("gps/absolute_pose", 10);
     quality_pub_ = create_publisher<GnssQuality>("gps/quality", 10);
-    // The app reads the datum from params/json, the bridge collects it from this latched topic.
-    if (std::isfinite(lat) && std::isfinite(lon) && std::abs(lat) <= 90.0 && std::abs(lon) <= 180.0) {
-      // The datum for the map, which belongs to it: the origin of the poses above, not a measured fix.
-      datum_pub_ = create_publisher<sensor_msgs::msg::NavSatFix>(
-          "gps/datum", rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local());
-      sensor_msgs::msg::NavSatFix datum;
-      datum.header.stamp = now();
-      datum.header.frame_id = frame_id_;
-      datum.status.status = sensor_msgs::msg::NavSatStatus::STATUS_NO_FIX;
-      datum.latitude = lat;
-      datum.longitude = lon;
-      datum.altitude = height;
-      datum.position_covariance_type = sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_UNKNOWN;
-      datum_pub_->publish(datum);
-      params_pub_ = create_publisher<std_msgs::msg::String>(
-          "bridge/params", rclcpp::QoS(rclcpp::KeepLast(50)).reliable().transient_local());
-      char text[160];
-      std::snprintf(text, sizeof(text), "{\"node\":\"/tron_gnss\",\"params\":{\"datum_lat\":%.15g,\"datum_long\":%.15g}}",
-                    lat, lon);
-      std_msgs::msg::String msg;
-      msg.data = text;
-      params_pub_->publish(msg);
+    datum_pub_ = create_publisher<sensor_msgs::msg::NavSatFix>(
+        "gps/datum", rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local());
+    params_pub_ = create_publisher<std_msgs::msg::String>(
+        "bridge/params", rclcpp::QoS(rclcpp::KeepLast(50)).reliable().transient_local());
+    tracker_.emplace(config, std::nullopt);
+    const mowbite_gnss::Datum start{lat, lon, height};
+    if (mowbite_gnss::IsValid(start)) {
+      tracker_->SetFrame(tron::LocalFrame(start));
+      AnnounceDatum(start);
+    } else {
+      RCLCPP_WARN(get_logger(), "No datum of the garden yet: gps/quality only, no pose");
     }
+    // A datum the setup measured later, from mowbite_map; the port thread takes it before the next sentences.
+    garden_sub_ = create_subscription<sensor_msgs::msg::NavSatFix>(
+        "map/datum", rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local(),
+        [this](const sensor_msgs::msg::NavSatFix::ConstSharedPtr& msg) {
+          std::lock_guard<std::mutex> lock(garden_mutex_);
+          garden_ = mowbite_gnss::Datum{msg->latitude, msg->longitude, msg->altitude};
+        });
     gga_pub_ = create_publisher<std_msgs::msg::String>("gnss/gga", 10);
     rtcm_sub_ = create_subscription<mowbite_msgs::msg::Rtcm>(
         "gnss/rtcm", rclcpp::QoS(50).reliable(),
@@ -191,6 +178,44 @@ class GnssNode : public rclcpp::Node {
                              now - last_data);
       }
     }
+  }
+
+  // gps/datum, the origin of the poses (not a measured fix), and the datum for the app in params/json.
+  void AnnounceDatum(const mowbite_gnss::Datum& datum) {
+    datum_ = datum;
+    sensor_msgs::msg::NavSatFix msg;
+    msg.header.stamp = now();
+    msg.header.frame_id = frame_id_;
+    msg.status.status = sensor_msgs::msg::NavSatStatus::STATUS_NO_FIX;
+    msg.latitude = datum.lat;
+    msg.longitude = datum.lon;
+    msg.altitude = datum.height;
+    msg.position_covariance_type = sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_UNKNOWN;
+    datum_pub_->publish(msg);
+    char text[160];
+    std::snprintf(text, sizeof(text), "{\"node\":\"/tron_gnss\",\"params\":{\"datum_lat\":%.15g,\"datum_long\":%.15g}}",
+                  datum.lat, datum.lon);
+    std_msgs::msg::String params;
+    params.data = text;
+    params_pub_->publish(params);
+  }
+
+  // In the port thread: a datum from map/datum that differs from the one in use becomes the frame.
+  void TakeGardenDatum() {
+    std::optional<mowbite_gnss::Datum> garden;
+    {
+      std::lock_guard<std::mutex> lock(garden_mutex_);
+      garden.swap(garden_);
+    }
+    if (!garden) return;
+    if (!mowbite_gnss::IsValid(*garden)) {
+      RCLCPP_ERROR(get_logger(), "Ignoring an invalid datum on map/datum");
+      return;
+    }
+    if (datum_ && *datum_ == *garden) return;
+    tracker_->SetFrame(tron::LocalFrame(*garden));
+    RCLCPP_INFO(get_logger(), "Poses now in the datum %.7f, %.7f of map/datum", garden->lat, garden->lon);
+    AnnounceDatum(*garden);
   }
 
   // Whether NTRIP is set up decides which RTK fixed counts; looked at once a second from the port thread, which alone
@@ -305,6 +330,7 @@ class GnssNode : public rclcpp::Node {
       host_age = board_.host_correction_age(now);
     }
     if (!tracker_) return;
+    TakeGardenDatum();
     tracker_->SetHostCorrectionAge(host_age);
     for (const auto& message : messages) {
       auto pose = tracker_->Update(message, now);
@@ -410,6 +436,11 @@ class GnssNode : public rclcpp::Node {
   std::optional<tron::GnssTracker> tracker_;
   // Guards board_, queue_ and port_open_ between the RTCM callback and the port thread.
   std::mutex board_mutex_;
+  rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr garden_sub_;
+  std::mutex garden_mutex_;
+  std::optional<mowbite_gnss::Datum> garden_;
+  // The datum of the poses, used by the port thread only.
+  std::optional<mowbite_gnss::Datum> datum_;
   tron::BoardLink board_;
   std::vector<uint8_t> queue_;
   bool port_open_ = false;

@@ -36,6 +36,7 @@ no parameter services. A driver on a serial port takes it from `mowbite_serial` 
 | publishes | `gps/absolute_pose` | `mowbite_msgs/GnssFix` |
 | publishes | `gps/quality` | `mowbite_msgs/GnssQuality` |
 | publishes, latched | `gps/datum` | `sensor_msgs/NavSatFix` |
+| subscribes, latched | `map/datum` | `sensor_msgs/NavSatFix` |
 | publishes | `gnss/gga` | `std_msgs/String` (for the NTRIP caster) |
 | subscribes | `gnss/rtcm` | `mowbite_msgs/Rtcm` |
 | publishes, optional | `hw/dock_marker` | `mowbite_msgs/DockMarker` |
@@ -309,11 +310,15 @@ has one.
   default off; `schedule.get` then says so and `enabled` 1 is refused). Turn it on only after the way home, pushes,
   the incident log, the stop book and the safety measurement are done on this mower. A plan starts only from the
   station, with a safe clock, after 10 s of sound and light.
-- The datum of the garden: one place on the mower, `MOWBITE_DATUM_LAT`, `_LONG`, `_HEIGHT` (Tron `/etc/mowbite/os.conf`,
-  NX60i the environment of the compose file), handed to the GNSS node as launch arguments `datum_*` after every
-  parameter file. Without a datum no pose is published, but `gps/quality` is: every solution with its kind,
-  accuracy and coordinates (height above the WGS84 ellipsoid, as `datum_height`), judged as for a pose. The setup
-  checks the receiver by it and takes the datum of an empty map from it.
+- The datum of the garden: one place on the mower, `<data_dir>/datum.json`, kept by `mowbite_map`. The start hands
+  it to the GNSS node as parameters `datum_lat`, `datum_long`, `datum_height` after every parameter file
+  (`start.datum` in `parts()`); without the file it first takes `MOWBITE_DATUM_*` (Tron `/etc/mowbite/os.conf`, NX60i
+  the compose file), else the datum kept by hand in the file of the driver, else the one of `map_datum.json`, once.
+  Later datums come latched on `map/datum`: the node then publishes its poses in that one, and `gps/datum` again. The
+  setup step `fix` measures the datum while the map is empty (`map/set_datum`, the mean of the positions that held;
+  a stored datum within `datum_keep` stays). Without a datum no pose is published, but `gps/quality` is: every
+  solution with its kind, accuracy and coordinates (height above the WGS84 ellipsoid where the receiver tells the
+  geoid), judged as for a pose; the step `fix` judges the receiver by it.
 
 ## 4. Platform package
 
