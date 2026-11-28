@@ -184,6 +184,7 @@ class MapService {
 
   MapStore store_;
   double tolerance_m_;
+  double keep_m_;
   std::function<std::string()> new_id_;
   MapData map_;
   std::string text_;
@@ -193,7 +194,6 @@ class MapService {
   // named while the map is unbound, so the user can compare before tying it to the datum in use.
   std::optional<Datum> lost_;
   std::optional<Datum> current_;
-  double keep_m_;
   std::optional<Datum> garden_;
   bool garden_changed_ = false;
   Status status_;

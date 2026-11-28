@@ -39,6 +39,7 @@ Reason EmergencyWhy(int reason) {
 RecorderConfig RecorderConfigOf(const LogicConfig& config) {
   RecorderConfig recorder = config.recorder;
   recorder.max_position_accuracy = config.max_position_accuracy;
+  recorder.dock_position_accuracy = DockAccuracyLimit(config);
   recorder.dock_backwards = config.dock_contact_x < 0;
   return recorder;
 }
@@ -900,7 +901,7 @@ void LogicCore::SetGpsSettings(double max_position_accuracy, double gps_wait_tim
   config_.max_position_accuracy = max_position_accuracy;
   config_.gps_wait_time = gps_wait_time;
   config_.gps_timeout = gps_timeout;
-  recording_.recorder().SetMaxPositionAccuracy(max_position_accuracy);
+  recording_.recorder().SetMaxPositionAccuracy(max_position_accuracy, DockAccuracyLimit());
 }
 
 void LogicCore::OnTick(double now_s) {

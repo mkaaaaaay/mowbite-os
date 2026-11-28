@@ -92,6 +92,8 @@ struct RecorderConfig {
   double min_point_distance = 0.1;
   // Points only from a position at least this accurate (m), max_position_accuracy of OpenMower.
   double max_position_accuracy = 0.1;
+  // The points of the docking station only from a position at least this accurate (m): docking asks as much of it.
+  double dock_position_accuracy = 0.03;
   // A ring must enclose at least this (m²), so that points on a line are no area.
   double min_area = 0.05;
   // Closing a ring that crosses itself once cuts off the start before the crossing and the end past it, together up
@@ -154,8 +156,9 @@ class AreaRecorder {
   explicit AreaRecorder(const RecorderConfig& config);
 
   // From the next point on.
-  void SetMaxPositionAccuracy(double accuracy) {
+  void SetMaxPositionAccuracy(double accuracy, double dock_accuracy) {
     config_.max_position_accuracy = accuracy;
+    config_.dock_position_accuracy = dock_accuracy;
   }
 
   // Drops everything recorded and not saved; an edit on its way is still reported when it is answered.

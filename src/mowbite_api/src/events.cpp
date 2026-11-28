@@ -115,12 +115,14 @@ UserTexts MarkerTexts(const std::string& code) {
          {"Marker passt nicht zur Karte",
           "Der Marker steht nicht dort, wo die Ladestation in der Karte aufgenommen ist. Der Mäher dockt dann weder "
           "nach der Kamera noch nach der Position an.",
-          "Die Station neu aufnehmen oder die Kalibrierung der Kamera prüfen."}},
+          "Die Station neu aufnehmen, mit genauer Position (RTK fixed). Hilft das nicht, die Kalibrierung der Kamera "
+          "prüfen."}},
         {"en",
          {"Marker does not match the map",
           "The marker is not where the docking station was recorded in the map. The mower then docks neither by "
           "camera nor by its position.",
-          "Record the station again or check the calibration of the camera."}}}},
+          "Record the station again, with an exact position (RTK fixed). If that doesn't help, check the calibration "
+          "of the camera."}}}},
   };
   return texts.at(code);
 }

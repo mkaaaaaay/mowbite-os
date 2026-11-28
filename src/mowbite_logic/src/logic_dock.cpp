@@ -18,7 +18,7 @@ void LogicCore::OnDrivableAreas(std::vector<Ring> drivable, std::vector<Ring> ob
 }
 
 double LogicCore::DockAccuracyLimit() const {
-  return std::min(config_.dock_max_position_accuracy, config_.max_position_accuracy);
+  return mowbite_logic::DockAccuracyLimit(config_);
 }
 
 bool LogicCore::DockContact() const {

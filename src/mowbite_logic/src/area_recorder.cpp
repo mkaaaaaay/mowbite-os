@@ -408,12 +408,13 @@ AreaRecorder::Result AreaRecorder::RecordDock() {
   const std::string action = "record_dock";
   if (!map_writable_) return Refuse(action, map_reason_);
   if (!pose_) return Refuse(action, NoPosition());
-  if (!(pose_->accuracy <= config_.max_position_accuracy)) {
+  // As exact as docking needs it: a station recorded worse puts the marker beside it (MARKER_MISMATCH).
+  if (!(pose_->accuracy <= config_.dock_position_accuracy)) {
     return Refuse(action, Reason("POSITION_ACCURACY", "Position accuracy " + Metres(pose_->accuracy) +
                                                           " m, the docking station needs " +
-                                                          Metres(config_.max_position_accuracy) + " m or better")
+                                                          Metres(config_.dock_position_accuracy) + " m or better")
                               .With("accuracy", pose_->accuracy)
-                              .With("limit", config_.max_position_accuracy));
+                              .With("limit", config_.dock_position_accuracy));
   }
   if (!pose_->heading_valid) {
     return Refuse(action, Reason("NO_HEADING",

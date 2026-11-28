@@ -143,6 +143,11 @@ struct LogicConfig {
   uint64_t id_seed = 0;
 };
 
+// The accuracy docking and the recording of the docking station need (m).
+inline double DockAccuracyLimit(const LogicConfig& config) {
+  return std::min(config.dock_max_position_accuracy, config.max_position_accuracy);
+}
+
 // Why the battery voltages of the config do not fit (critical < empty < full), empty when they do.
 std::string BatteryVoltagesProblem(const LogicConfig& config);
 // Why a time, speed or clearance of the config is out of its range, empty when all fit. The clearances of driving

@@ -744,6 +744,23 @@ TEST(RecorderDock, NeedsAnAccuratePositionAndAWritableMap) {
   EXPECT_EQ(recorder.SubState(), "");
 }
 
+// Points good enough for an outline (0.1 m) put the station beside the marker: it needs what docking needs.
+TEST(RecorderDock, TakesItsPointsOnlyAsExactAsDockingNeeds) {
+  AreaRecorder recorder = Writable();
+  recorder.OnPose(0, 0, 0, 0.05f, true);
+  EXPECT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kRefused);
+  auto events = recorder.TakeEvents();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].details["reason"], "POSITION_ACCURACY");
+  EXPECT_DOUBLE_EQ(events[0].details["limit"].get<double>(), 0.03);
+  recorder.OnPose(0, 0, 0, 0.03f, true);
+  EXPECT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kDone);
+  recorder.SetMaxPositionAccuracy(0.1, 0.02);
+  recorder.SetDockContact(true);
+  recorder.OnPose(1, 0, 0, 0.03f, true);
+  EXPECT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kRefused);
+}
+
 TEST(RecorderDock, ARefusedSaveKeepsTheFirstPoint) {
   AreaRecorder recorder = Writable();
   recorder.OnPose(0, 0, 0, 0.02f, true);
