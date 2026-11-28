@@ -148,6 +148,8 @@ mowbite_logic:
     crash_record: /run/mowbite/crash
     # 6S Li-ion. empty is an assumption, 3.5 V per cell, until the discharge curve is measured.
     battery_empty_voltage: 21.0
+    # The blade turns only once the setup has released it on this mower (allow_blade of tron_mcu).
+    mow_with_blade: true
     battery_full_voltage: 25.2
     dock_charge_voltage: 28.0
     # The charging contacts lie 0.10 m behind base_link: the Tron backs onto the docking station and faces away from
@@ -229,7 +231,8 @@ mowbite_safety:
 
 mowbite_light:
   ros__parameters:
-    # output stays none until the lights are released on the mower.
+    # The lights of every Tron, released on the first one (08.11.).
+    output: spidev
     device: /dev/spidev3.0
     # 55 lit (2 x 14 front, 27 top) of the 60 the chain is driven with.
     leds: 55
@@ -244,7 +247,8 @@ mowbite_light:
 
 mowbite_sound:
   ros__parameters:
-    # output stays none until the speaker is released on the mower; the mixer stays as asound.state has it.
+    # The speaker of every Tron, released on the first one (08.11.); the mixer stays as asound.state has it.
+    output: alsa
     device: plughw:0,0
     # The vendor's announcements (en-US), newest version first.
     vendor_dirs:
@@ -308,12 +312,16 @@ tron_stereo:
     stream_while_mowing: true
     # Obstacles ahead (hw/obstacles at obstacle_rate 5/s): the camera runs on after its self-test and the model of
     # tron_vision looks at the left eye on NPU core 2. Without calibration_path (both eyes, from the calibration of this
-    # Tron) or mount (x, y, z in m and yaw, pitch, roll in rad of the left eye in base_link, measured on this Tron, in
-    # <data_dir>/tron.yaml) it reports NOT_SET_UP. obstacle_rate, range_max, score_threshold: the defaults of the node.
+    # Tron) or mount (x, y, z in m and yaw, pitch, roll in rad of the left eye in base_link) it reports NOT_SET_UP.
+    # obstacle_rate, range_max, score_threshold: the defaults of the node.
     obstacles: true
     camera_id: stereo
     calibration_path: /userdata/mowbite-vision/stereo-calibration.txt
     npu_core: 2
+    gain_wish_file: /run/mowbite-os/stereo-gain/wish
+    # Measured on the first Tron with a board at five places on the floor (18.11.), checked with a spirit level at 74
+    # and 115 cm before the bumper; a value of this mower goes to <data_dir>/tron.yaml.
+    mount: [0.4681, 0.0311, 0.1397, 0.00838, 0.02548, 0.00105]
     # Classes of the model by kind; any other class is an object. The classes of best_large_0208.
     kind_person: [person]
     kind_animal: [dog, cat, hedgehog, rabbit]
