@@ -2,7 +2,7 @@
   <img src="docs/logo.svg" alt="MowBite logo" width="96">
 </p>
 
-<h1 align="center">MowBite OS</h1>
+<h1 align="center">MowBite OS for the Airseekers Tron</h1>
 
 <p align="center">
   The software that runs a robot mower: positioning, mowing, docking and updates.<br>
