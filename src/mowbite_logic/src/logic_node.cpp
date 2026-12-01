@@ -99,6 +99,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
     RCLCPP_ERROR(get_logger(), "%s: recorded areas follow robot.geometry.set only until a restart", problem.c_str());
   }
   core_.Call<&LogicCore::SetTurningRadius>(geometry_.TurningRadius());
+  core_.Call<&LogicCore::SetBodyWidth>(geometry_.Value("robot_width"));
   // The blade: a lease of blade_lease (s), renewed every blade_renew (s) while the logic wants it to turn.
   blade_lease_s_ = declare_parameter("blade_lease", 1.0);
   blade_renew_s_ = declare_parameter("blade_renew", 0.5);
@@ -751,6 +752,8 @@ void LogicNode::PlanDrive(const mowbite_msgs::srv::DriveTo::Request& request,
   plan->use_goal_heading = request.use_heading;
   for (const auto& ring : drivable) plan->drivable_areas.push_back(ToPolygon(ring));
   for (const auto& ring : obstacles) plan->obstacles.push_back(ToPolygon(ring));
+  plan->temporary_obstacles = CirclePolygons();
+  plan->temporary_passing = CirclePolygons(true);
   plan->max_outside = transit_max_outside_;
   drive_ = Drive();
   drive_.purpose = Purpose::kDriveTo;
@@ -761,6 +764,8 @@ void LogicNode::PlanDrive(const mowbite_msgs::srv::DriveTo::Request& request,
   drive_.sent = MonotonicSeconds();
   drive_.allowed = plan->drivable_areas;
   drive_.obstacles = plan->obstacles;
+  const auto inner = CirclePolygons(true);
+  drive_.obstacles.insert(drive_.obstacles.end(), inner.begin(), inner.end());
   const uint64_t seq = drive_.seq;
   drive_.request_id =
       transit_client_
@@ -1812,6 +1817,7 @@ bool LogicNode::CommitGeometryLocked(Geometry changed, const GeometryChange& cha
   if (!SaveGeometry(changed, error)) return false;
   geometry_ = std::move(changed);
   core_.Call<&LogicCore::SetTurningRadius>(geometry_.TurningRadius());
+  core_.Call<&LogicCore::SetBodyWidth>(geometry_.Value("robot_width"));
   if (geometry_.RecordedBody() != body_before) SendRecordedBody();
   // Only a value that is another now is news; a key entered with the platform's own value is not.
   if (!change.changed.empty()) {

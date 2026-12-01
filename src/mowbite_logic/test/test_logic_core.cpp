@@ -593,6 +593,29 @@ bool HasEvent(const std::vector<Event>& events, const std::string& type) {
 
 }  // namespace
 
+TEST(LogicDrive, AHitLeavesACircleAndADriveBarredForgetsIt) {
+  TestCore core = ReadyToDrive();
+  core.SetTurningRadius(0.623);
+  core.SetBodyWidth(0.47);
+  ASSERT_TRUE(core.StartDrive(5, 2).empty());
+  PoseSnapshot pose = GoodPose();
+  for (pose.x = 1.0; pose.x < 1.5 + 1e-9; pose.x += 0.02) core.OnPose(pose);
+  HardwareSnapshot hw = Healthy();
+  hw.time_s = 49.9;
+  core.OnHardwareStatus(hw);
+  HardwareSnapshot bumped = Stopped(kEmergencyLatch | kEmergencyCollision);
+  bumped.time_s = 50.0;
+  core.OnHardwareStatus(bumped);
+  core.OnDriveEnded(false, Reason("EMERGENCY", ""));
+  core.OnTick(51.0);
+  ASSERT_EQ(core.Circles().size(), 1u);
+  hw.time_s = 60.0;
+  core.OnHardwareStatus(hw);
+  ASSERT_TRUE(core.StartDrive(5, 2).empty());
+  core.OnDriveEnded(false, Reason("TRANSIT_FAILED", "Transit planning failed").With("cause", "NO_WAY"));
+  EXPECT_TRUE(core.Circles().empty());
+}
+
 TEST(LogicDrive, StartsFromIdleAndShowsDriving) {
   TestCore core = ReadyToDrive();
   EXPECT_FALSE(core.FollowerActive());

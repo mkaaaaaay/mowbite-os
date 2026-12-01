@@ -102,7 +102,9 @@ TEST(Catalog, RateReasonAsTheTableBefore) {
                                                                {"AREA_SKIPPED START_UNREACHABLE", {"warning", "auto"}},
                                                                // New in api 68.
                                                                {"AREA_SKIPPED OBSTACLES_COVER_REST",
-                                                                {"warning", "auto"}}};
+                                                                {"warning", "auto"}},
+                                                               // New in api 74.
+                                                               {"STATE NO_WAY_AROUND", {"warning", "user"}}};
   for (const char* event : {"MOWING_REFUSED", "DRIVE_REFUSED", "RECORDING_REFUSED", "CALIBRATION_REFUSED",
                             "CALIBRATION_FAILED", "STATE", "DRIVE", "POSITION_JUMP", "AREA_SKIPPED", "UNDOCKING_FAILED",
                             "DOCKING_RETRY", "DOCKING_FAILED", "EMERGENCY_RESET_REFUSED", "NOT_AN_EVENT"}) {

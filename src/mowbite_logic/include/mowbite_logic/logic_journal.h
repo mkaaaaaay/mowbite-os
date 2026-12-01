@@ -87,7 +87,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(CalibrationConfig, max_position_accuracy, min
 // With defaults: driving around objects came later, journals from before stay readable.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ObstacleConfig, free_wait, near_wait, near_ahead, stale, avoid_wait,
                                                 avoid_still, avoid_sigma, avoid_clearance, avoid_pass_clearance,
-                                                avoid_keep, avoid_speed)
+                                                avoid_keep, avoid_speed, bump_gap, bump_travel, bump_angle,
+                                                bump_settle, bump_drift)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ObstacleTrackSample, id, kind, confirmed, in_view, ahead, zone, x, y,
                                                 radius, sigma)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ObstacleSample, sight, tracks)
@@ -160,7 +161,7 @@ static_assert(sizeof(JobProgress) == 160);
 static_assert(sizeof(HardwareSnapshot) == 72);
 static_assert(sizeof(PoseSnapshot) == 40);
 static_assert(sizeof(CalibrationConfig) == 32);
-static_assert(sizeof(LogicConfig) == 608);
+static_assert(sizeof(LogicConfig) == 648);
 static_assert(sizeof(MarkerConfig) == 64);
 static_assert(sizeof(DockMarkerSample) == 48);
 static_assert(sizeof(DockPoseSample) == 56);
@@ -177,7 +178,7 @@ static_assert(sizeof(Notice) == 32);
 static_assert(sizeof(Checkpoint) == 32);
 static_assert(sizeof(RunChanged) == 104);
 static_assert(sizeof(AlignDone) == 48);
-static_assert(sizeof(ObstacleConfig) == 88);
+static_assert(sizeof(ObstacleConfig) == 128);
 static_assert(sizeof(ObstacleTrackSample) == 96);
 static_assert(sizeof(ObstacleSample) == 32);
 static_assert(sizeof(ObstacleNote) == 120);
@@ -220,7 +221,7 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::SetShapeOutside, &L::OnSetupMotion, &L::TickSetup, &L::OnSetupBlade, &L::OnObstacleStatus,
       &L::SetObstacleMode, &L::OnCutAnswer, &L::RefuseDockCheck, &L::AgeDockPose, &L::AgeObstacles,
       &L::SetDataRollback, &L::CalibrationStart, &L::OnSetupBladeWithHold, &L::TickAlign,
-      &L::OnBladeAllowed);
+      &L::OnBladeAllowed, &L::SetBodyWidth);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};

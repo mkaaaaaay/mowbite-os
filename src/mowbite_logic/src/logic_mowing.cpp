@@ -183,7 +183,7 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
   const auto& pose_now = core.pose();
   JobStep step;
   if (core.state() != State::kMowing || core.emergency() || leg_ != Leg::kNone) return step;
-  if (core.obstacle_part().TakeCirclesGone()) recut_ = true;
+  if (core.obstacle_part().TakeCirclesChanged()) recut_ = true;
   // Objects alone that stood avoid_wait s in a hold: the mower drives around them where the planner cuts the plan.
   if (pause_ == kPauseObstacle && hold_on_lane_ && !avoid_failed_ && pose_now && job_.CurrentPath()) {
     std::vector<AvoidCircle> due = core.obstacle_part().AvoidDue(now_s);
@@ -301,9 +301,12 @@ JobStep MowingPart::CutStep(CoreAccess core, std::vector<AvoidCircle> added) {
 void MowingPart::DropCut(CoreAccess core, const std::string& why) {
   cut_.reset();
   detour_ = false;
+  const bool bumped = core.obstacle_part().HasBumped();
   core.obstacle_part().ClearCircles();
-  core.obstacle_part().TakeCirclesGone();
+  core.obstacle_part().TakeCirclesChanged();
   core.Notify("Mowing: " + why + ", stopping at the obstacles again");
+  // No sensor stops for what the bumper hit: the mower drives there again only once the user lets it.
+  if (bumped) Pause(core, kPauseFault, Reason("NO_WAY_AROUND", "No way around what the bumper hit"));
 }
 
 void MowingPart::OnCutAnswer(CoreAccess core, const CutAnswer& given) {
@@ -518,6 +521,13 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
   }
   // An approach the logic stopped itself tells nothing about the planner.
   if (approach && end != LegEnd::kCanceled) planner_silent_ = 0;
+  // The circles of the bumper may be what bars the way: they go with the cut.
+  if (approach && (end == LegEnd::kNoWay || end == LegEnd::kFailed) && WayBarred(reason) &&
+      core.obstacle_part().HasBumped()) {
+    approached_ = false;
+    DropCut(core, "no way with the obstacles the bumper found");
+    return;
+  }
   switch (end) {
     case LegEnd::kDone:
       gps_resumes_ = 0;
@@ -628,12 +638,12 @@ void MowingPart::Leave(CoreAccess core) {
   pause_ = 0;
   skip_path_ = skip_area_ = drive_on_ = false;
   skipped_.reset();
-  // Circles count within a session of mowing only: out of it objects hold the mower again.
+  // Circles of the sensors count within a session of mowing only: out of it objects hold the mower again.
   cut_.reset();
   cutting_added_.clear();
   recut_ = detour_ = hold_on_lane_ = avoid_failed_ = false;
   cut_retries_ = 0;
-  core.obstacle_part().ClearCircles();
+  core.obstacle_part().ClearSeen();
   spinup_since_.reset();
   gps_good_since_.reset();
   gps_resumes_ = 0;

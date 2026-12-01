@@ -419,6 +419,9 @@ constexpr double kSkippedPathPiece = 2.0;
 
 // Whether the planner gave no answer: PLANNER_TIMEOUT or PLANNER_MISSING.
 bool PlannerSilent(const Reason& why);
+// Whether the planner found no way with what it was to keep out of: NO_WAY, START_OUTSIDE or GOAL_OUTSIDE, as the code
+// or as the cause of a failed transit.
+bool WayBarred(const Reason& why);
 // A code of PlanCoverage for an area the planner cannot plan as it is: the job skips it (BODY_OUT, NO_PLAN,
 // START_UNREACHABLE); any other failure pauses.
 bool PlannerSkipsArea(const std::string& code);

@@ -2,6 +2,7 @@
 #define MOWBITE_LOGIC_OBSTACLE_PART_H
 
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <map>
 #include <set>
@@ -59,11 +60,24 @@ struct ObstacleConfig {
   double avoid_keep = 1800.0;
   // m/s at most on the way around them, with the blade on.
   double avoid_speed = 0.3;
+  // A hit of the bumper while the mower drove forwards by itself, with any obstacle_mode: a circle ahead of the nose
+  // as wide as the body, bump_gap (m) beyond where the body reaches when it turns on the spot, so that the mower can
+  // turn away from it: the planner checks that turn with its spin_margin (0.05 m), the rest is for the noise of the
+  // position. Forwards: the last bump_travel m of its trail lie within bump_angle (rad) of its heading. The
+  // circle is made bump_settle s after the hit from where the mower stands then, if that is no farther than bump_drift
+  // (m) from where it was hit.
+  double bump_gap = 0.08;
+  double bump_travel = 0.10;
+  double bump_angle = 0.44;
+  double bump_settle = 1.0;
+  double bump_drift = 0.10;
 };
 
-// A circle the mower keeps out of (obstacle_mode avoid), in the map frame.
+// A circle the mower keeps out of, in the map frame: around an object a sensor saw (obstacle_mode avoid) or ahead of
+// where the bumper hit.
 struct AvoidCircle {
-  // The track it was made for (its entry in the list), and the one that lies in it now: 0 once that ended out of view.
+  // The track it was made for (its entry in the list), 0 for one of the bumper; and the track that lies in it now: 0
+  // once that ended out of view.
   uint32_t track_id = 0;
   uint32_t follows = 0;
   double x = 0.0;
@@ -98,6 +112,8 @@ struct ObstacleNote {
 // wait for it. With obstacle_mode avoid, objects alone that hold the mower and stand become
 // circles to drive around (AvoidDue, Avoid); a confirmed object inside a circle holds the mower no more, a person or
 // animal there still does.
+// The bumper leaves circles of its own (OnBump, TakeBumped), whatever the mode: they stay until DropBumped, no track
+// and no time ends them, as the bumper found what no sensor stopped for.
 class ObstaclePart {
  public:
   explicit ObstaclePart(const ObstacleConfig& config = {}) : config_(config) {}
@@ -154,12 +170,36 @@ class ObstaclePart {
   const std::vector<AvoidCircle>& circles() const {
     return circles_;
   }
-  // Whether circles went since the last call.
-  bool TakeCirclesGone() {
-    return std::exchange(circles_gone_, false);
+  // Whether circles came or went since the last call.
+  bool TakeCirclesChanged() {
+    return std::exchange(circles_changed_, false);
   }
-  // The job ended: the circles go.
+  // No way with them: all circles go.
   void ClearCircles();
+  // The session of mowing ended: the circles of the sensors go, the ones of the bumper stay.
+  void ClearSeen();
+
+  // The body for the circles of the bumper: m it reaches from base_link when it turns on the spot, and its width.
+  void SetReach(double reach) {
+    reach_ = reach;
+  }
+  void SetWidth(double width) {
+    width_ = width;
+  }
+  // A pose of the mower with a good position and heading, for the direction it travels in; TrailLost without one or
+  // after a jump of the position.
+  void OnGoodPose(double x, double y, double heading);
+  void TrailLost();
+  // The bumper hit while the mower drove by itself in the map. False, and no circle comes: no good pose, the body not
+  // known, or the mower did not travel forwards (turning on the spot, backwards, the trail shorter than bump_travel).
+  bool OnBump(double now_s);
+  // The circle of a hit bump_settle s after it, once: it counts from here on. At most kBumpMax of them, the oldest
+  // goes.
+  std::optional<AvoidCircle> TakeBumped(double now_s);
+  bool HasBumped() const;
+  // The circles of the bumper go, and a hit without its circle yet: whether there was one.
+  bool DropBumped();
+  static constexpr size_t kBumpMax = 8;
 
  private:
   // The tracks that hold the mower: confirmed in the stop zone, unless waived and out of view.
@@ -172,6 +212,13 @@ class ObstaclePart {
   const AvoidCircle* CircleOf(const ObstacleTrackSample& track) const;
   void DropCircle(size_t index);
   void EndHold();
+  struct Stand {
+    double x = 0.0;
+    double y = 0.0;
+    double heading = 0.0;
+  };
+  // Whether the trail shows travel along the heading of here_.
+  bool TravelsForwards() const;
 
   ObstacleConfig config_;
   int setting_ = 0;
@@ -196,7 +243,18 @@ class ObstaclePart {
   std::map<uint32_t, Standing> standing_;
   bool avoid_refused_ = false;
   std::vector<AvoidCircle> circles_;
-  bool circles_gone_ = false;
+  bool circles_changed_ = false;
+  double reach_ = 0.0;
+  double width_ = 0.0;
+  // Where the mower is, and places it passed before, kTrailStep apart, the latest last.
+  std::optional<Stand> here_;
+  std::deque<Stand> trail_;
+  // The hit that waits for its circle: where and when.
+  struct Hit {
+    Stand at;
+    double time = 0.0;
+  };
+  std::optional<Hit> hit_;
   // Tracks already noted, by action.
   std::set<std::pair<uint32_t, std::string>> noted_;
   std::vector<ObstacleNote> notes_;

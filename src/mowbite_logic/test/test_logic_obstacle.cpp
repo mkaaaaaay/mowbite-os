@@ -336,12 +336,12 @@ TEST(ObstaclePart, ACircleGoesOnceItsPlaceIsSeenFree) {
   part.OnStatus(Seen({}), 3.2, true);
   ASSERT_EQ(part.circles().size(), 1u);
   EXPECT_EQ(part.circles()[0].follows, 0u);
-  EXPECT_FALSE(part.TakeCirclesGone());
+  EXPECT_FALSE(part.TakeCirclesChanged());
   // Found again and then seen free: it goes, and its entry loses it.
   part.OnStatus(Seen({At(3, "OBJECT", 5, 0, kNone)}), 3.3, true);
   part.OnStatus(Seen({}), 3.4, true);
   EXPECT_TRUE(part.circles().empty());
-  EXPECT_TRUE(part.TakeCirclesGone());
+  EXPECT_TRUE(part.TakeCirclesChanged());
   const auto notes = part.TakeNotes();
   ASSERT_EQ(notes.size(), 1u);
   EXPECT_EQ(notes[0].track_id, 1u);
@@ -367,7 +367,7 @@ TEST(ObstaclePart, ACircleGoesAfterHalfAnHourBelowAvoidAndWithTheJob) {
   part.Avoid(part.AvoidDue(3.0));
   part.ClearCircles();
   EXPECT_TRUE(part.circles().empty());
-  EXPECT_TRUE(part.TakeCirclesGone());
+  EXPECT_TRUE(part.TakeCirclesChanged());
 }
 
 TEST(ObstaclePart, WithoutAWayAroundTheHoldWaitsLikeStop) {
@@ -398,4 +398,182 @@ TEST(ObstaclePart, TheKeepOutRingHoldsTheCircle) {
       EXPECT_GT(std::hypot(a.x - 2.0, a.y + 1.0), r);
     }
   }
+}
+
+namespace {
+
+// The Tron: the bar in front reaches 0.623 m from base_link, the body is 0.47 m wide.
+ObstaclePart WithBody() {
+  ObstaclePart part;
+  part.SetReach(0.623);
+  part.SetWidth(0.47);
+  return part;
+}
+
+// Good poses 0.02 m apart along the heading (backwards: against it), ending at (x, y).
+void Drive(ObstaclePart& part, double x, double y, double heading, double length = 0.5, bool backwards = false) {
+  const double way = backwards ? -1.0 : 1.0;
+  for (double left = length; left > -1e-9; left -= 0.02) {
+    part.OnGoodPose(x - way * left * std::cos(heading), y - way * left * std::sin(heading), heading);
+  }
+}
+
+}  // namespace
+
+TEST(ObstacleBump, AHitDrivingForwardsLeavesACircleAheadOfTheNoseInAnyMode) {
+  for (const int mode : {0, 1, 2, 3}) {
+    ObstaclePart part = WithBody();
+    part.SetMode(mode, 3);
+    Drive(part, 2.0, 1.0, M_PI / 2);
+    ASSERT_TRUE(part.OnBump(10.0));
+    // Not before the mower stands.
+    EXPECT_FALSE(part.TakeBumped(10.9));
+    EXPECT_TRUE(part.circles().empty());
+    const auto circle = part.TakeBumped(11.0);
+    ASSERT_TRUE(circle);
+    EXPECT_FALSE(part.TakeBumped(11.1));
+    // As wide as the body, 0.08 m beyond where it reaches turning on the spot.
+    EXPECT_NEAR(circle->pass_r, 0.235, 1e-9);
+    EXPECT_NEAR(circle->r, 0.535, 1e-9);
+    EXPECT_NEAR(circle->x, 2.0, 1e-9);
+    EXPECT_NEAR(circle->y, 1.0 + 0.623 + 0.08 + 0.235, 1e-9);
+    EXPECT_EQ(circle->track_id, 0u);
+    EXPECT_DOUBLE_EQ(circle->since, 10.0);
+    ASSERT_EQ(part.circles().size(), 1u);
+    EXPECT_TRUE(part.HasBumped());
+    EXPECT_TRUE(part.TakeCirclesChanged());
+    // The body turns on the spot without touching the inner ring.
+    for (const auto& corner : KeepOutRing(*circle, true)) {
+      EXPECT_GT(std::hypot(corner.x - 2.0, corner.y - 1.0), 0.623 + 0.075);
+    }
+    EXPECT_TRUE(part.TakeNotes().empty());
+  }
+}
+
+TEST(ObstacleBump, NoCircleWithoutTravelForwardsOrWithoutTheBody) {
+  // Turned on the spot since it drove.
+  ObstaclePart part = WithBody();
+  Drive(part, 2.0, 1.0, 0.0);
+  part.OnGoodPose(2.0, 1.0, 0.6);
+  EXPECT_FALSE(part.OnBump(10.0));
+  EXPECT_FALSE(part.TakeBumped(11.0));
+  // A turn within the angle still counts as forwards.
+  part = WithBody();
+  Drive(part, 2.0, 1.0, 0.0);
+  part.OnGoodPose(2.0, 1.0, 0.3);
+  EXPECT_TRUE(part.OnBump(10.0));
+  // Backwards.
+  part = WithBody();
+  Drive(part, 2.0, 1.0, 0.0, 0.5, true);
+  EXPECT_FALSE(part.OnBump(10.0));
+  // Less than 0.10 m of trail.
+  part = WithBody();
+  Drive(part, 2.0, 1.0, 0.0, 0.08);
+  EXPECT_FALSE(part.OnBump(10.0));
+  // The trail ended: no pose, a bad one or a jump.
+  part = WithBody();
+  Drive(part, 2.0, 1.0, 0.0);
+  part.TrailLost();
+  EXPECT_FALSE(part.OnBump(10.0));
+  part.OnGoodPose(2.0, 1.0, 0.0);
+  EXPECT_FALSE(part.OnBump(10.0));
+  // The body is not known.
+  ObstaclePart bare;
+  Drive(bare, 2.0, 1.0, 0.0);
+  EXPECT_FALSE(bare.OnBump(10.0));
+  bare.SetReach(0.623);
+  EXPECT_FALSE(bare.OnBump(10.0));
+  bare.SetWidth(0.47);
+  EXPECT_TRUE(bare.OnBump(10.0));
+}
+
+TEST(ObstacleBump, TheCircleIsMadeWhereTheMowerCameToStand) {
+  ObstaclePart part = WithBody();
+  Drive(part, 2.0, 1.0, 0.0);
+  ASSERT_TRUE(part.OnBump(10.0));
+  // 0.04 m further on by the time it stands.
+  part.OnGoodPose(2.04, 1.0, 0.0);
+  auto circle = part.TakeBumped(11.0);
+  ASSERT_TRUE(circle);
+  EXPECT_NEAR(circle->x, 2.04 + 0.938, 1e-9);
+  // Carried away meanwhile, or no good pose any more: where it was hit.
+  part = WithBody();
+  Drive(part, 2.0, 1.0, 0.0);
+  ASSERT_TRUE(part.OnBump(10.0));
+  part.OnGoodPose(2.3, 1.0, 0.0);
+  circle = part.TakeBumped(11.0);
+  ASSERT_TRUE(circle);
+  EXPECT_NEAR(circle->x, 2.0 + 0.938, 1e-9);
+  part = WithBody();
+  Drive(part, 2.0, 1.0, 0.0);
+  ASSERT_TRUE(part.OnBump(10.0));
+  part.TrailLost();
+  circle = part.TakeBumped(11.0);
+  ASSERT_TRUE(circle);
+  EXPECT_NEAR(circle->x, 2.0 + 0.938, 1e-9);
+  EXPECT_NEAR(circle->y, 1.0, 1e-9);
+}
+
+TEST(ObstacleBump, ItsCirclesOutliveTheModeTheJobAndTheHalfHourAndGoWhenDropped) {
+  ObstaclePart part = Avoiding();
+  part.SetReach(0.623);
+  part.SetWidth(0.47);
+  Feed(part, Seen({At(1, "OBJECT", 5, 0)}), 0, 3.0);
+  part.Avoid(part.AvoidDue(3.0));
+  Drive(part, 2.0, 1.0, 0.0);
+  ASSERT_TRUE(part.OnBump(10.0));
+  ASSERT_TRUE(part.TakeBumped(11.0));
+  ASSERT_EQ(part.circles().size(), 2u);
+  part.TakeCirclesChanged();
+  part.TakeNotes();
+  // The end of a session of mowing takes the circles of the sensors only.
+  part.ClearSeen();
+  ASSERT_EQ(part.circles().size(), 1u);
+  EXPECT_EQ(part.circles()[0].track_id, 0u);
+  EXPECT_TRUE(part.TakeCirclesChanged());
+  part.SetMode(0, 3);
+  part.Tick(4000.0);
+  EXPECT_EQ(part.circles().size(), 1u);
+  EXPECT_FALSE(part.TakeCirclesChanged());
+  EXPECT_TRUE(part.DropBumped());
+  EXPECT_TRUE(part.circles().empty());
+  EXPECT_FALSE(part.HasBumped());
+  EXPECT_TRUE(part.TakeCirclesChanged());
+  EXPECT_FALSE(part.DropBumped());
+  // None of them was an entry of the list.
+  for (const auto& note : part.TakeNotes()) EXPECT_NE(note.track_id, 0u);
+  // A hit not made into a circle yet goes with them.
+  Drive(part, 2.0, 1.0, 0.0);
+  ASSERT_TRUE(part.OnBump(20.0));
+  part.DropBumped();
+  EXPECT_FALSE(part.TakeBumped(21.0));
+}
+
+TEST(ObstacleBump, NoTrackTakesItsCircleAndAnObjectInItHoldsNoMore) {
+  ObstaclePart part = WithBody();
+  part.SetMode(3, 3);
+  Drive(part, 2.0, 1.0, 0.0);
+  ASSERT_TRUE(part.OnBump(10.0));
+  const auto circle = part.TakeBumped(11.0);
+  ASSERT_TRUE(circle);
+  // An object seen in it and then seen gone: the bumper found what no sensor stopped for, the circle stays.
+  part.OnStatus(Seen({At(4, "OBJECT", circle->x, circle->y)}), 11.1, false);
+  EXPECT_FALSE(part.Holding());
+  part.OnStatus(Seen({}), 11.2, false);
+  ASSERT_EQ(part.circles().size(), 1u);
+  EXPECT_EQ(part.circles()[0].follows, 0u);
+  part.OnStatus(Seen({At(5, "PERSON", circle->x, circle->y)}), 11.3, false);
+  EXPECT_TRUE(part.Holding());
+}
+
+TEST(ObstacleBump, TheOldestGoesBeyondEight) {
+  ObstaclePart part = WithBody();
+  for (int i = 0; i < 9; ++i) {
+    Drive(part, 2.0, i, 0.0);
+    ASSERT_TRUE(part.OnBump(10.0 * i));
+    ASSERT_TRUE(part.TakeBumped(10.0 * i + 1.0));
+  }
+  ASSERT_EQ(part.circles().size(), 8u);
+  EXPECT_NEAR(part.circles().front().y, 1.0, 1e-9);
+  EXPECT_NEAR(part.circles().back().y, 8.0, 1e-9);
 }

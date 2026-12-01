@@ -683,6 +683,46 @@ TEST(Docking, TheEndOfTheLineWithoutAContactFailsTheTry) {
   EXPECT_TRUE(core.Idle());
 }
 
+TEST(Docking, AWayBarredForgetsTheCirclesOfTheBumperForTheNextTry) {
+  LogicConfig config = Tron();
+  config.dock.retry_count = 1;
+  TestCore core = Approaching(config);
+  core.SetBodyWidth(0.47);
+  for (double x = 2.5; x < 3.0 + 1e-9; x += 0.02) core.OnPose(PoseAt(x, 1.0));
+  core.OnHardwareStatus(At(Healthy(), 49.9));
+  HardwareSnapshot bumped = At(Healthy(), 50.0);
+  bumped.emergency = true;
+  bumped.emergency_reason = kEmergencyLatch | kEmergencyCollision;
+  core.OnHardwareStatus(bumped);
+  ASSERT_EQ(core.RobotState().state, "IDLE");
+  core.OnTick(51.0);
+  ASSERT_EQ(core.Circles().size(), 1u);
+  EXPECT_NEAR(core.Circles()[0].x, 3.0 + kTurningRadius + 0.08 + 0.235, 1e-9);
+  // Released, home again: the planner finds no way with the circle, the next try goes without it.
+  core.OnHardwareStatus(At(Healthy(), 60.0));
+  ASSERT_TRUE(core.StartDocking().empty());
+  Take(core, DockingLeg::Kind::kApproach);
+  core.TakeEvents();
+  core.OnDockingLegEnded(LegEnd::kFailed,
+                         Reason("TRANSIT_FAILED", "Transit planning failed").With("cause", "START_OUTSIDE"));
+  EXPECT_TRUE(core.Circles().empty());
+  EXPECT_EQ(Types(core.TakeEvents()), (std::vector<std::string>{"DOCKING_RETRY"}));
+  Take(core, DockingLeg::Kind::kApproach);
+  // A failure of another kind keeps them.
+  TestCore other = Approaching(config);
+  other.SetBodyWidth(0.47);
+  for (double x = 2.5; x < 3.0 + 1e-9; x += 0.02) other.OnPose(PoseAt(x, 1.0));
+  other.OnHardwareStatus(At(Healthy(), 49.9));
+  other.OnHardwareStatus(bumped);
+  other.OnTick(51.0);
+  other.OnHardwareStatus(At(Healthy(), 60.0));
+  ASSERT_TRUE(other.StartDocking().empty());
+  Take(other, DockingLeg::Kind::kApproach);
+  other.OnDockingLegEnded(LegEnd::kFailed,
+                          Reason("TRANSIT_FAILED", "Transit planning failed").With("cause", "SEARCH_LIMIT"));
+  EXPECT_EQ(other.Circles().size(), 1u);
+}
+
 TEST(Docking, AWayThatFailsIsTriedAgain) {
   LogicConfig config = Tron();
   config.dock.retry_count = 1;

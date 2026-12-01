@@ -1836,3 +1836,236 @@ TEST(LogicAvoid, PiecesThatDoNotFitThePlanCountAsNoCut) {
     EXPECT_TRUE(core.Circles().empty());
   }
 }
+
+namespace {
+
+HardwareSnapshot HealthyAt(double t, bool dock_contact = false) {
+  HardwareSnapshot hw = Healthy();
+  hw.dock_contact = dock_contact;
+  hw.time_s = t;
+  return hw;
+}
+
+HardwareSnapshot BumpedAt(double t) {
+  HardwareSnapshot hw = HealthyAt(t);
+  hw.emergency = true;
+  hw.emergency_reason = kEmergencyLatch | kEmergencyCollision;
+  return hw;
+}
+
+// 0.5 m of good poses along +x up to (x, 2).
+void DriveTo(TestCore& core, double x) {
+  for (double at = x - 0.5; at < x + 1e-9; at += 0.02) core.OnPose(PoseAt(at, 2));
+}
+
+// Mowing on the first lane at (2, 2) with the body of the Tron, the last report of the hardware 0.1 s before t.
+TestCore OnTheLane(double t = 50.0) {
+  TestCore core = Following();
+  core.SetTurningRadius(0.623);
+  core.SetBodyWidth(0.47);
+  DriveTo(core, 2.0);
+  core.OnJobProgress(2);
+  core.OnHardwareStatus(HealthyAt(t - 0.1));
+  core.TakeEvents();
+  core.TakeNotices();
+  return core;
+}
+
+// The bumper stops the mower at t; the circle is there 1 s later.
+void Bump(TestCore& core, double t) {
+  core.OnHardwareStatus(BumpedAt(t));
+  core.OnLegEnded(LegEnd::kEmergency, 2, Reason("EMERGENCY", ""));
+  core.OnTick(t + 1.0);
+}
+
+// Released at t, and the user lets it go on.
+void Continue(TestCore& core, double t) {
+  core.OnHardwareStatus(HealthyAt(t));
+  EXPECT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
+}
+
+}  // namespace
+
+TEST(LogicBump, AHitOnALaneLeavesACircleThePlanIsCutByAfterContinue) {
+  TestCore core = OnTheLane();
+  core.OnHardwareStatus(BumpedAt(50.0));
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+  core.OnLegEnded(LegEnd::kEmergency, 2, Reason("EMERGENCY", ""));
+  core.TakeEvents();
+  core.OnTick(50.9);
+  EXPECT_TRUE(core.Circles().empty());
+  EXPECT_EQ(Find(core.TakeEvents(), "OBSTACLE_BUMPED"), nullptr);
+  core.OnTick(51.0);
+  const auto events = core.TakeEvents();
+  const Event* bumped = Find(events, "OBSTACLE_BUMPED");
+  ASSERT_NE(bumped, nullptr);
+  EXPECT_NEAR(bumped->details.at("keep_out_x").get<double>(), 2.938, 1e-9);
+  EXPECT_NEAR(bumped->details.at("keep_out_y").get<double>(), 2.0, 1e-9);
+  EXPECT_NEAR(bumped->details.at("keep_out_r").get<double>(), 0.535, 1e-9);
+  ASSERT_EQ(core.Circles().size(), 1u);
+  core.OnTick(52.0);
+  EXPECT_EQ(Find(core.TakeEvents(), "OBSTACLE_BUMPED"), nullptr);
+  // Released: nothing by itself; continue cuts the plan by the circle and drives around it.
+  core.OnHardwareStatus(HealthyAt(60.0));
+  EXPECT_EQ(core.NextJobStep(60).kind, JobStep::Kind::kNone);
+  EXPECT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
+  const JobStep cut = core.NextJobStep(61);
+  ASSERT_EQ(cut.kind, JobStep::Kind::kCut);
+  ASSERT_EQ(cut.circles.size(), 1u);
+  EXPECT_NEAR(cut.circles[0].pass_r, 0.235, 1e-9);
+  EXPECT_EQ(cut.start_index, 2u);
+  // The rest of the lane lies in and behind the circle: the next path is what is left.
+  core.OnCutAnswer(Pieces({{1, 0, 4}}));
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+  const JobStep detour = core.NextJobStep(61.1);
+  ASSERT_EQ(detour.kind, JobStep::Kind::kDetour);
+  EXPECT_DOUBLE_EQ(detour.goal.x, 1.0);
+  EXPECT_EQ(core.Circles().size(), 1u);
+}
+
+TEST(LogicBump, TheStatusMayComeAfterTheDriveWasStopped) {
+  // The follower told of the emergency first.
+  TestCore core = OnTheLane();
+  core.OnLegEnded(LegEnd::kEmergency, 2, Reason("EMERGENCY", ""));
+  ASSERT_EQ(core.RobotState().state, "PAUSED");
+  core.OnHardwareStatus(BumpedAt(50.0));
+  core.OnTick(51.0);
+  EXPECT_EQ(core.Circles().size(), 1u);
+  // Half a second after the mower drove last it is no hit of a drive any more.
+  core = OnTheLane();
+  EXPECT_EQ(core.OnAction("mowing.pause"), ActionResult::kDone);
+  core.OnHardwareStatus(BumpedAt(50.5));
+  core.OnTick(51.5);
+  EXPECT_TRUE(core.Circles().empty());
+}
+
+TEST(LogicBump, NoCircleWhereTheMowerDidNotDriveByItself) {
+  // Standing in IDLE.
+  TestCore core = Ready();
+  core.SetTurningRadius(0.623);
+  core.SetBodyWidth(0.47);
+  DriveTo(core, 2.0);
+  core.OnHardwareStatus(HealthyAt(49.9));
+  core.OnHardwareStatus(BumpedAt(50.0));
+  core.OnTick(51.0);
+  EXPECT_TRUE(core.Circles().empty());
+  EXPECT_EQ(Find(core.TakeEvents(), "OBSTACLE_BUMPED"), nullptr);
+  // The first report after a start: latched before.
+  LogicConfig config;
+  TestCore fresh{config};
+  fresh.SetTurningRadius(0.623);
+  fresh.SetBodyWidth(0.47);
+  DriveTo(fresh, 2.0);
+  fresh.OnHardwareStatus(BumpedAt(50.0));
+  fresh.OnTick(51.0);
+  EXPECT_TRUE(fresh.Circles().empty());
+  // The bumper stays pressed, or another reason comes beside it: one hit.
+  core = OnTheLane();
+  Bump(core, 50.0);
+  auto more = BumpedAt(52.0);
+  more.emergency_reason |= kEmergencyLift;
+  core.OnHardwareStatus(more);
+  core.OnTick(53.0);
+  EXPECT_EQ(core.Circles().size(), 1u);
+}
+
+TEST(LogicBump, WithoutAGoodPoseOrForwardsNoCircleAndALineTellsWhy) {
+  // The position too coarse at the hit.
+  TestCore core = OnTheLane();
+  core.OnPose(PoseAt(2.0, 2, 0.5f));
+  core.OnHardwareStatus(BumpedAt(50.0));
+  core.OnTick(51.0);
+  EXPECT_TRUE(core.Circles().empty());
+  auto lines = core.TakeNotices();
+  EXPECT_TRUE(std::any_of(lines.begin(), lines.end(),
+                          [](const std::string& line) { return line.find("bumper") != std::string::npos; }));
+  // A jump of the position ends the trail.
+  core = OnTheLane();
+  core.OnPositionJump(2.0, 2.0, 0.4, false);
+  core.OnPose(PoseAt(2.0, 2));
+  core.OnHardwareStatus(BumpedAt(50.0));
+  core.OnTick(51.0);
+  EXPECT_TRUE(core.Circles().empty());
+  // Turned on the spot since it drove.
+  core = OnTheLane();
+  auto turned = PoseAt(2.0, 2);
+  turned.heading = 1.0;
+  core.OnPose(turned);
+  core.OnHardwareStatus(BumpedAt(50.0));
+  core.OnTick(51.0);
+  EXPECT_TRUE(core.Circles().empty());
+}
+
+TEST(LogicBump, TheCirclesStayAfterTheSessionAndGoOnTheStation) {
+  TestCore core = OnTheLane();
+  Bump(core, 50.0);
+  ASSERT_EQ(core.Circles().size(), 1u);
+  core.OnHardwareStatus(HealthyAt(60.0));
+  EXPECT_EQ(core.OnAction("mowing.abort"), ActionResult::kDone);
+  EXPECT_EQ(core.RobotState().state, "IDLE");
+  core.OnTick(4000.0);
+  EXPECT_EQ(core.Circles().size(), 1u);
+  core.TakeNotices();
+  core.OnHardwareStatus(HealthyAt(4001.0, true));
+  EXPECT_TRUE(core.Circles().empty());
+  const auto lines = core.TakeNotices();
+  EXPECT_TRUE(std::any_of(lines.begin(), lines.end(),
+                          [](const std::string& line) { return line.find("bumper") != std::string::npos; }));
+}
+
+TEST(LogicBump, WithoutACutOrAWayAroundTheCirclesGoAndTheMowerWaitsForTheUser) {
+  const auto no_way_around = [](TestCore& core) {
+    EXPECT_TRUE(core.Circles().empty());
+    EXPECT_EQ(core.RobotState().state, "PAUSED");
+    EXPECT_EQ(core.RobotState().pause_reason, "NO_WAY_AROUND");
+    EXPECT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
+    return core.NextJobStep(70);
+  };
+  // The planner cannot cut the plan.
+  TestCore core = OnTheLane();
+  Bump(core, 50.0);
+  Continue(core, 60.0);
+  ASSERT_EQ(core.NextJobStep(61).kind, JobStep::Kind::kCut);
+  CutAnswer failed;
+  failed.code = "NO_WAY";
+  core.OnCutAnswer(failed);
+  // Continue mows the plan as it is.
+  JobStep step = no_way_around(core);
+  EXPECT_EQ(step.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(step.start_index, 2u);
+  EXPECT_EQ(step.path.poses.size(), 5u);
+  // No way around the circle to the next piece.
+  core = OnTheLane();
+  Bump(core, 50.0);
+  Continue(core, 60.0);
+  ASSERT_EQ(core.NextJobStep(61).kind, JobStep::Kind::kCut);
+  // The rest of the lane lies in and behind the circle: the next path is what is left.
+  core.OnCutAnswer(Pieces({{1, 0, 4}}));
+  ASSERT_EQ(core.RobotState().state, "MOWING");
+  ASSERT_EQ(core.Circles().size(), 1u);
+  ASSERT_EQ(core.NextJobStep(61.1).kind, JobStep::Kind::kDetour);
+  core.OnLegEnded(LegEnd::kNoWay, 0, Reason("NO_WAY", "no way"));
+  // Continue asks for the way to the piece again, without the circle.
+  step = no_way_around(core);
+  EXPECT_EQ(step.kind, JobStep::Kind::kApproach);
+  EXPECT_DOUBLE_EQ(step.goal.x, 1.0);
+}
+
+TEST(LogicBump, AnApproachWithoutAWayForgetsTheCircles) {
+  TestCore core = OnTheLane();
+  Bump(core, 50.0);
+  Continue(core, 60.0);
+  ASSERT_EQ(core.NextJobStep(61).kind, JobStep::Kind::kCut);
+  core.OnCutAnswer(Pieces({{0, 2, 4}, {1, 0, 4}}));
+  ASSERT_EQ(core.NextJobStep(61.1).kind, JobStep::Kind::kDetour);
+  core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", ""));
+  ASSERT_EQ(core.NextJobStep(62).kind, JobStep::Kind::kFollow);
+  core.OnLegEnded(LegEnd::kDone, 4, Reason("DONE", ""));
+  // The next path starts 1 m back: an approach, past the circle kept.
+  ASSERT_EQ(core.NextJobStep(63).kind, JobStep::Kind::kApproach);
+  ASSERT_EQ(core.Circles().size(), 1u);
+  core.OnLegEnded(LegEnd::kNoWay, 0, Reason("NO_WAY", "no way"));
+  EXPECT_TRUE(core.Circles().empty());
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+  EXPECT_EQ(core.RobotState().pause_reason, "NO_WAY_AROUND");
+}

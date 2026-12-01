@@ -259,6 +259,8 @@ class LogicCore {
   // m from base_link to the farthest point of the body (Geometry::TurningRadius), once the dimensions are loaded and
   // after every change; until then no straight way counts as free.
   void SetTurningRadius(double radius);
+  // robot_width (m), with SetTurningRadius: the body for the circles of the bumper.
+  void SetBodyWidth(double width);
   // rain_mode, rain_check_seconds and the temperatures of the blade motor of params.set, for the next run.
   void SetHomeSettings(int rain_mode, double rain_check_seconds, double motor_hot_temperature,
                        double motor_cold_temperature);
@@ -420,8 +422,9 @@ class LogicCore {
   // A path given to the follower now has to follow logic/drive_gate: the hold is armed, and it is a leg of MOWING or
   // of DOCKING towards the station.
   bool GateWanted() const;
-  // The circles the mower keeps out of while mowing (obstacle_mode avoid): temporary obstacles of the planner and
-  // obstacles of the follower's geofence. m/s at most on a detour around them.
+  // The circles the mower keeps out of (obstacle_mode avoid while mowing, the ones of the bumper on every way in the
+  // map): temporary obstacles of the planner and obstacles of the follower's geofence. m/s at most on a detour around
+  // them.
   const std::vector<AvoidCircle>& Circles() const {
     return obstacle_part_.circles();
   }
@@ -570,6 +573,14 @@ class LogicCore {
   void ApplyObstacleHold();
   // The mower drives by itself now: a leg of the job or of docking towards the station.
   bool ObstacleDriving() const;
+  // The mower drives by itself over the map: a leg of the job, of docking in the map, or drive_to.
+  bool BumpDriving() const;
+  // A hit of the bumper within kBumpDroveS of such a drive is noted for its circle (ObstaclePart::OnBump).
+  void OnBumped(double now_s);
+  // The circle of a hit once the mower stands: OBSTACLE_BUMPED, and the job cuts its plan by it.
+  void SettleBump(double now_s);
+  // The circles of the bumper go, with a line why.
+  void ForgetBumped(const std::string& why);
   // Stops a drive or a leg on its way; a drive ends with the first reason given.
   void CancelDrive(const Reason& reason);
   void Unpause(int why);
@@ -609,6 +620,8 @@ class LogicCore {
   double last_x_ = 0;
   double last_y_ = 0;
   bool hw_seen_ = false;
+  // Monotonic s of the last report of the hardware while BumpDriving.
+  std::optional<double> bump_drove_at_;
   bool restart_hold_ = false;
   // The file of SetUnwritableFile.
   std::string unwritable_file_;

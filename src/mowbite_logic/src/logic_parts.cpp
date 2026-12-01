@@ -303,6 +303,7 @@ void LogicCore::AgeDockPose(double now_s) {
 
 void LogicCore::AgeObstacles(double now_s) {
   obstacle_part_.Tick(now_s);
+  SettleBump(now_s);
   ApplyObstacleHold();
 }
 
@@ -344,6 +345,8 @@ std::optional<DockingLeg> LogicCore::TakeDockingLeg() {
 }
 
 void LogicCore::OnDockingLegEnded(LegEnd end, const Reason& reason) {
+  // The next try plans without them.
+  if (end != LegEnd::kDone && WayBarred(reason)) ForgetBumped("no way with them");
   docking_part_.OnDockingLegEnded(CoreAccess(*this), end, reason);
 }
 
@@ -377,6 +380,7 @@ void LogicCore::OnDockPose(const DockPoseSample& pose) {
 
 void LogicCore::SetTurningRadius(double radius) {
   docking_part_.SetTurningRadius(radius);
+  obstacle_part_.SetReach(radius);
   align_.SetBodyRadius(radius);
 }
 
@@ -492,6 +496,41 @@ bool LogicCore::GateSlow() const {
 bool LogicCore::GateWanted() const {
   return obstacle_part_.Armed() &&
          (state_ == State::kMowing || (state_ == State::kDocking && docking_part_.TowardsStation()));
+}
+
+void LogicCore::SetBodyWidth(double width) {
+  obstacle_part_.SetWidth(width);
+}
+
+bool LogicCore::BumpDriving() const {
+  if (emergency_) return false;
+  if (state_ == State::kDriving) return true;
+  if (state_ == State::kDocking) return docking_part_.MapLegActive();
+  return state_ == State::kMowing && mowing_.pause() == 0 && !mowing_.stopping() && LegDrives();
+}
+
+void LogicCore::OnBumped(double now_s) {
+  // The follower or the blade may have told of the emergency before this report: the drive counts for a moment after.
+  constexpr double kBumpDroveS = 0.5;
+  if (!bump_drove_at_ || now_s - *bump_drove_at_ > kBumpDroveS) return;
+  if (!obstacle_part_.OnBump(now_s)) {
+    Notify("Obstacles: no circle for the hit of the bumper, the mower has no good position or did not drive forwards");
+  }
+}
+
+void LogicCore::SettleBump(double now_s) {
+  const auto circle = obstacle_part_.TakeBumped(now_s);
+  if (!circle) return;
+  const auto mm = [](double m) { return std::round(m * 1000.0) / 1000.0; };
+  AddEvent("OBSTACLE_BUMPED", {{"keep_out_x", mm(circle->x)},
+                               {"keep_out_y", mm(circle->y)},
+                               {"keep_out_r", mm(circle->r)},
+                               {"severity", "info"},
+                               {"resume", "auto"}});
+}
+
+void LogicCore::ForgetBumped(const std::string& why) {
+  if (obstacle_part_.DropBumped()) Notify("Obstacles: the circles of the bumper are forgotten, " + why);
 }
 
 bool LogicCore::ObstacleDriving() const {

@@ -103,7 +103,8 @@ class MowingPart {
   bool BladeReady(CoreAccess core, double now_s);
   // Asks the planner to cut the rest of the plan by the circles kept now and the ones added (from a hold).
   JobStep CutStep(CoreAccess core, std::vector<AvoidCircle> added);
-  // The circles cannot be kept out of: they go with the cut, and objects in the way hold the mower again.
+  // The circles cannot be kept out of: they go with the cut, and objects in the way hold the mower again. With circles
+  // of the bumper among them the job pauses for the user (NO_WAY_AROUND).
   void DropCut(CoreAccess core, const std::string& why);
   // The job onto the first piece of the cut not behind it; poses left out on the way make the next leg a detour. No
   // piece left: the rest of the area is left out.

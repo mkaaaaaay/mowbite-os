@@ -876,6 +876,17 @@ sight of the sensors, the list and the photos for the app) is in `mowbite_obstac
 sensor. `obstacle_mode` show lists them without any effect on driving and notes where the mower would have stopped;
 stop holds the mower (see the last points). The sensor stays an extra: the bumper and the lift stay the emergency stop.
 
+Every platform with a bumper gets one thing without any sensor and whatever `obstacle_mode` is: a hit of the bumper
+(`REASON_COLLISION` on `hw/status`) while the mower drives forwards by itself in the map (a lane, a way of the job, the
+way home, `drive_to`) leaves a circle ahead of the nose that the mower keeps out of like one of avoid (event
+`OBSTACLE_BUMPED`). The circle is as wide as the body (`robot_width`) and lies `0.08 m` beyond where the body reaches
+when it turns on the spot (the farthest point of `robot_outline`), so both have to be right; it is made 1 s after the
+hit, where the mower came to stand. No circle comes without a good position and heading, while turning on the spot,
+backwards, by hand, at the station, or right after a start. After the release and continue the plan is cut by it;
+the circles of the bumper stay until the mower is back on the station, at most 8, and go when the planner finds no way
+with them: docking tries again without them, mowing waits for the user with `NO_WAY_AROUND` and then goes on as
+planned. Nothing to set for a new mower; `test_bump_circle.py` shows it on the simulated Tron.
+
 - Name each sensor in `obstacle_sources` of `hw/capabilities` (a camera by its id of `hw/cameras`). Without a name the
   OS offers no `vision.obstacles.*` and keeps no list.
 - Each sensor sends `hw/obstacles` (`mowbite_msgs/Obstacles`) at a fixed rate of at least 4 Hz, also when it finds

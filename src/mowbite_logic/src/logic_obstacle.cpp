@@ -31,6 +31,14 @@ Reason ObstacleWhy(const std::string& worst_kind) {
 // Corners of KeepOutRing.
 constexpr int kKeepOutCorners = 24;
 
+// m between the places of the trail, and how many it keeps.
+constexpr double kTrailStep = 0.02;
+constexpr size_t kTrailPlaces = 32;
+
+bool Bumped(const AvoidCircle& circle) {
+  return circle.track_id == 0;
+}
+
 }  // namespace
 
 Ring KeepOutRing(const AvoidCircle& circle, bool inner) {
@@ -52,7 +60,7 @@ void ObstaclePart::SetMode(int setting, int mode_max) {
     waived_.clear();
     standing_.clear();
   }
-  if (mode() < kModeAvoid) ClearCircles();
+  if (mode() < kModeAvoid) ClearSeen();
 }
 
 int ObstaclePart::mode() const {
@@ -88,14 +96,86 @@ const AvoidCircle* ObstaclePart::CircleOf(const ObstacleTrackSample& track) cons
 }
 
 void ObstaclePart::DropCircle(size_t index) {
-  // Its entry in the list loses the circle.
-  notes_.push_back(ObstacleNote{circles_[index].track_id, "avoided", 0.0, 0.0, "", ""});
+  // Its entry in the list loses the circle; one of the bumper has none.
+  if (!Bumped(circles_[index])) notes_.push_back(ObstacleNote{circles_[index].track_id, "avoided", 0.0, 0.0, "", ""});
   circles_.erase(circles_.begin() + static_cast<std::ptrdiff_t>(index));
-  circles_gone_ = true;
+  circles_changed_ = true;
 }
 
 void ObstaclePart::ClearCircles() {
   while (!circles_.empty()) DropCircle(circles_.size() - 1);
+  hit_.reset();
+}
+
+void ObstaclePart::ClearSeen() {
+  for (size_t i = circles_.size(); i-- > 0;) {
+    if (!Bumped(circles_[i])) DropCircle(i);
+  }
+}
+
+bool ObstaclePart::HasBumped() const {
+  return std::any_of(circles_.begin(), circles_.end(), Bumped);
+}
+
+bool ObstaclePart::DropBumped() {
+  const bool had = HasBumped() || hit_;
+  for (size_t i = circles_.size(); i-- > 0;) {
+    if (Bumped(circles_[i])) DropCircle(i);
+  }
+  hit_.reset();
+  return had;
+}
+
+void ObstaclePart::OnGoodPose(double x, double y, double heading) {
+  here_ = Stand{x, y, heading};
+  if (!trail_.empty() && std::hypot(x - trail_.back().x, y - trail_.back().y) < kTrailStep) return;
+  trail_.push_back(*here_);
+  if (trail_.size() > kTrailPlaces) trail_.pop_front();
+}
+
+void ObstaclePart::TrailLost() {
+  here_.reset();
+  trail_.clear();
+}
+
+bool ObstaclePart::TravelsForwards() const {
+  if (!here_) return false;
+  // The nearest place far enough back: on an arc its direction stays close to the heading.
+  for (auto place = trail_.rbegin(); place != trail_.rend(); ++place) {
+    const double dx = here_->x - place->x;
+    const double dy = here_->y - place->y;
+    if (std::hypot(dx, dy) < config_.bump_travel) continue;
+    const double off = std::remainder(std::atan2(dy, dx) - here_->heading, 2.0 * M_PI);
+    return std::abs(off) <= config_.bump_angle;
+  }
+  return false;
+}
+
+bool ObstaclePart::OnBump(double now_s) {
+  if (!(reach_ > 0.0) || !(width_ > 0.0) || !TravelsForwards()) return false;
+  hit_ = Hit{*here_, now_s};
+  return true;
+}
+
+std::optional<AvoidCircle> ObstaclePart::TakeBumped(double now_s) {
+  if (!hit_ || now_s - hit_->time < config_.bump_settle) return std::nullopt;
+  const Hit hit = *std::exchange(hit_, std::nullopt);
+  // Where it stands now, unless it was moved since or has no good pose.
+  const bool near = here_ && std::hypot(here_->x - hit.at.x, here_->y - hit.at.y) <= config_.bump_drift;
+  const Stand& at = near ? *here_ : hit.at;
+  AvoidCircle circle;
+  circle.pass_r = width_ / 2.0;
+  circle.r = circle.pass_r + config_.avoid_clearance;
+  const double ahead = reach_ + config_.bump_gap + circle.pass_r;
+  circle.x = at.x + ahead * std::cos(at.heading);
+  circle.y = at.y + ahead * std::sin(at.heading);
+  circle.since = hit.time;
+  if (static_cast<size_t>(std::count_if(circles_.begin(), circles_.end(), Bumped)) >= kBumpMax) {
+    DropCircle(static_cast<size_t>(std::find_if(circles_.begin(), circles_.end(), Bumped) - circles_.begin()));
+  }
+  circles_.push_back(circle);
+  circles_changed_ = true;
+  return circle;
 }
 
 void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool driving) {
@@ -118,7 +198,7 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
   }
   for (const auto& track : sample.tracks) {
     for (auto& circle : circles_) {
-      if (circle.follows == 0 && Inside(track, circle)) circle.follows = track.id;
+      if (circle.follows == 0 && !Bumped(circle) && Inside(track, circle)) circle.follows = track.id;
     }
   }
   last_ = sample;
@@ -185,7 +265,7 @@ void ObstaclePart::EndHold() {
 
 void ObstaclePart::Tick(double now_s) {
   for (size_t i = circles_.size(); i-- > 0;) {
-    if (now_s - circles_[i].since >= config_.avoid_keep) DropCircle(i);
+    if (!Bumped(circles_[i]) && now_s - circles_[i].since >= config_.avoid_keep) DropCircle(i);
   }
   if (!last_at_ || now_s - *last_at_ <= config_.stale) return;
   fresh_ = false;

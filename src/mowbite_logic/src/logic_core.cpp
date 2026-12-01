@@ -21,6 +21,12 @@ bool PlannerSilent(const Reason& why) {
   return why.code == "PLANNER_TIMEOUT" || why.code == "PLANNER_MISSING";
 }
 
+bool WayBarred(const Reason& why) {
+  const auto cause = why.fields.find("cause");
+  const std::string code = cause != why.fields.end() && cause->is_string() ? cause->get<std::string>() : why.code;
+  return code == "NO_WAY" || code == "START_OUTSIDE" || code == "GOAL_OUTSIDE";
+}
+
 bool PlannerSkipsArea(const std::string& code) {
   return code == "BODY_OUT" || code == "NO_PLAN" || code == "START_UNREACHABLE";
 }
@@ -144,8 +150,15 @@ EffectPhase PhaseOf(const Effect& effect) {
 
 void LogicCore::OnHardwareStatus(const HardwareSnapshot& hw) {
   if (hw.hold != hw_.hold) SetDue<ActionsChanged>(true);
+  // Before this report ends the drive. The first report after a start is no hit: it was latched before.
+  if (BumpDriving()) bump_drove_at_ = hw.time_s;
+  const bool bumped = hw_seen_ && hw.telemetry_ok && (hw.emergency_reason & kEmergencyCollision) != 0 &&
+                      (hw_.emergency_reason & kEmergencyCollision) == 0;
   hw_ = hw;
   recording_.recorder().SetDockContact(DockContact());
+  if (bumped) OnBumped(hw.time_s);
+  // Back on the station the lawn counts as free again.
+  if (DockContact()) ForgetBumped("the mower is on the station");
   UpdateEmergency();
   if (state_ == State::kDocking) OnDockingContact();
   // Mowing never touches the station: a contact stops it for the user, the blade stays off until continue.
@@ -177,6 +190,11 @@ void LogicCore::OnPose(const PoseSnapshot& pose) {
   pose_ = pose;
   last_x_ = pose.x;
   last_y_ = pose.y;
+  if (PoseGood()) {
+    obstacle_part_.OnGoodPose(pose.x, pose.y, pose.heading);
+  } else {
+    obstacle_part_.TrailLost();
+  }
   if (state_ == State::kDocking) WatchMarkerNear();
   if (state_ != State::kAreaRecording) return;
   recording_.recorder().OnPose(pose.x, pose.y, pose.heading, pose.position_accuracy, pose.orientation_valid);
@@ -185,6 +203,7 @@ void LogicCore::OnPose(const PoseSnapshot& pose) {
 
 void LogicCore::OnPoseTimeout() {
   pose_.reset();
+  obstacle_part_.TrailLost();
   if (state_ == State::kDriving) CancelDrive(Reason("POSE_LOST", "No position from the localization"));
   if (state_ == State::kMowing) Pause(kPauseGps, Reason("NO_POSITION", "No position from the localization"));
   if (state_ == State::kUndocking) {
@@ -223,6 +242,7 @@ std::vector<Effect> LogicCore::TakeEffects() {
 void LogicCore::OnPositionJump(double to_x, double to_y, double distance_m, bool after_outliers) {
   last_x_ = to_x;
   last_y_ = to_y;
+  obstacle_part_.TrailLost();
   json details = json::object();
   PutReason(&details, "POSITION_JUMP",
             Reason(after_outliers ? "OUTLIERS" : "GAP",
@@ -591,6 +611,7 @@ void LogicCore::RefuseDrive(const Reason& why) {
 
 void LogicCore::OnDriveEnded(bool arrived, const Reason& reason) {
   if (state_ != State::kDriving) return;
+  if (!arrived && WayBarred(reason)) ForgetBumped("no way with them");
   json details = {{"phase", "end"}, {"arrived", arrived}};
   PutReason(&details, "DRIVE", reason);
   AddEvent("DRIVE", std::move(details));
@@ -929,6 +950,7 @@ void LogicCore::OnTick(double now_s) {
   }
   WatchAnnouncement();
   obstacle_part_.Tick(now_s);
+  SettleBump(now_s);
   ApplyObstacleHold();
   if (active && active->phase == RunPhase::kAnnouncing &&
       now_s >= active->announce_until) {
