@@ -83,9 +83,10 @@ TEST(Result, FieldsOfAnotherTypeCountAsMissing) {
   EXPECT_EQ(result["values"][0]["key"], nullptr);
   EXPECT_FALSE(result["station_again"].get<bool>());
   EXPECT_EQ(result["summary"], "3 of 6 values ok");
+  // A ready that is no bool counts as not ready: the values that are ok make it partial.
   evaluation["ready"] = "true";
   ASSERT_NO_THROW(result = Compose(Done(), evaluation));
-  EXPECT_EQ(result["status"], "failed");
+  EXPECT_EQ(result["status"], "partial");
 }
 
 TEST(Result, StatusWithoutEvaluationOrWithoutAWholeDrive) {

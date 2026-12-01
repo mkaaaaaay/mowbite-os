@@ -7,9 +7,7 @@
 #include <string>
 #include <utility>
 
-#include "mowbite_api/catalog.h"
 #include "mowbite_logic/align_part.h"
-#include "mowbite_logic/logic_core.h"
 #include "mowbite_logic/undocking.h"
 
 namespace mowbite_logic {
@@ -121,53 +119,6 @@ bool AlignPart::Stop(CoreAccess core, const std::string& message) {
   if (core.state() != State::kAligning) return false;
   core.SetState(State::kIdle);
   core.Notify("Aligning stopped: " + message);
-  return true;
-}
-
-bool LogicCore::TickAlign(double now_s) {
-  return align_.Tick(CoreAccess(*this), now_s);
-}
-
-bool LogicCore::AlignActive() const {
-  return state_ == State::kAligning && !emergency_;
-}
-
-void LogicCore::RefuseCommand(const std::string& command, const Reason& why) {
-  if (command == "mowing.start") {
-    RefuseStart(why);
-  } else if (command == "calibration.start") {
-    calibration_.RefuseCalibration(CoreAccess(*this), why);
-  } else {
-    RefuseDrive(why);
-  }
-}
-
-bool LogicCore::AlignInstead(const std::string& name, const json& params, const StartRequest& start,
-                             const Reason& node_problem, std::ptrdiff_t events_before, CommandOutcome* out) {
-  if (state_ == State::kAligning && (name == "mowing.abort" || name == "docking.abort")) {
-    align_.Stop(CoreAccess(*this), "by the app");
-    client_.clear();
-    out->accepted = true;
-    out->result = CommandAnswer({});
-    return true;
-  }
-  if ((name != "mowing.start" && name != "docking.start") || !AlignPart::Wanted(CoreFacts(*this))) return false;
-  assume_heading_ = true;
-  Reason why = name == "mowing.start" ? StartProblem(start.tasks) : DockingProblem();
-  assume_heading_ = false;
-  if (why.empty()) why = node_problem;
-  // Another reason against it goes before the heading; else the room for the alignment.
-  if (why.empty()) why = align_.RoomProblem(CoreFacts(*this));
-  if (why.empty()) {
-    align_.Begin(CoreAccess(*this), name, params);
-    client_.clear();
-    out->accepted = true;
-    out->result = CommandAnswer({});
-    return true;
-  }
-  RefuseCommand(name, why);
-  client_.clear();
-  Refuse(out, why, events_before, mowbite_api::FindCommand(name)->refused);
   return true;
 }
 

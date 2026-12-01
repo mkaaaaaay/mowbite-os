@@ -275,7 +275,8 @@ TEST(LogicMarkerGuide, AStationOutsideOfTheAreasIsReportedOnce) {
 TEST(LogicMarkerGuide, WithoutAnyMessageNoDockCameraRuns) {
   TestCore core = AtTheApproachPoint();
   core.OnTick(100.0 + kMarkerSilentS + 0.1);
-  const Event* retry = Find(core.TakeEvents(), "DOCKING_RETRY");
+  const auto events = core.TakeEvents();
+  const Event* retry = Find(events, "DOCKING_RETRY");
   ASSERT_TRUE(retry);
   EXPECT_EQ(retry->details["cause"], "MARKER_UNAVAILABLE");
   EXPECT_NE(retry->details["message"].get<std::string>().find("no dock camera runs"), std::string::npos)
