@@ -93,6 +93,24 @@ class PoseTest(unittest.TestCase):
         self.assertAlmostEqual(gy, ly, places=9)
 
 
+class MovingTest(unittest.TestCase):
+    def test_a_step_that_stands_is_not_moving_though_it_rounds_the_heading_anew(self):
+        yaw = next(y for y in (i * 1e-3 for i in range(1, 3000)) if math.atan2(math.sin(y), math.cos(y)) != y)
+        pose = ft.Pose(1.0, 2.0, yaw)
+        pose.step(0.01, 0.0, 0.0)
+        self.assertNotEqual(pose.yaw, yaw)
+        self.assertEqual((pose.x, pose.y), (1.0, 2.0))
+        self.assertFalse(pose.moving())
+
+    def test_driving_turning_and_drifting_are_moving(self):
+        for linear, angular, drift in ((0.2, 0.0, 0.0), (0.0, 0.1, 0.0), (-0.2, 0.0, 0.05)):
+            pose = ft.Pose()
+            pose.step(0.01, linear, angular, drift)
+            self.assertTrue(pose.moving(), (linear, angular, drift))
+        pose.step(0.01, 0.0, 0.0, 0.05)
+        self.assertFalse(pose.moving())
+
+
 class SlipAndNoiseTest(unittest.TestCase):
     def test_drift_turns_the_base_while_driving_straight(self):
         pose = ft.Pose()
@@ -718,6 +736,8 @@ class ProcessTest(unittest.TestCase):
         self.assertAlmostEqual(speeds[-1][0], 0.2, places=5)
         moved = self.state()
         self.assertGreater(math.hypot(moved["x"] - start["x"], moved["y"] - start["y"]), 0.12)
+        # While it drives the pose is of the step the state was taken in.
+        self.assertAlmostEqual(moved["moved"], moved["clock"], delta=0.05)
 
         # No host traffic: the speed reported goes to 0 within the timeout (0.6 s here, 2 s default).
         data = read_available(self.fds["mcu"], 1.2)
@@ -726,6 +746,11 @@ class ProcessTest(unittest.TestCase):
         time.sleep(0.5)
         later = self.state()
         self.assertEqual((halted["x"], halted["y"]), (later["x"], later["y"]))
+        # Standing: the state goes on, the time of the last move stays.
+        self.assertGreater(later["clock"], halted["clock"])
+        self.assertEqual(later["moved"], halted["moved"])
+        self.assertLess(halted["moved"], halted["clock"] - 0.3)
+        self.assertGreater(halted["moved"], moved["clock"])
 
         # Lift: SpeedData has no effect and the speed stays 0 until the lift is released and SpeedData comes again.
         self.set_flags(lift=1)

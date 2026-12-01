@@ -171,10 +171,12 @@ class TestHomeDriveOn(unittest.TestCase):
         self.assertIsNotNone(p.event(since, "STATE", 60, state="MOWING"), [e["type"] for e in p.events[since:]])
         near = BED_SOUTH[0][0]
         self.beside(SOUTH, 0.0, lambda x: near - STOP_BEFORE <= x <= near)
+        pressed = time.monotonic()
         p.flags(stop=1)
         self.assertIsNotNone(p.event(since, "STATE", 5, state="PAUSED", reason="EMERGENCY"), p.events[since:])
         still, poses = p.standing()
         self.assertTrue(still, poses)
+        print(f"standing {poses[0]['moved'] - pressed:.3f} s after STOP was pressed")
         p.flags()
         answer = p.rpc("emergency.reset", {"client": "test"})
         self.assertEqual((answer or {}).get("result", {}).get("released"), True, answer)

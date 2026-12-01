@@ -33,6 +33,7 @@ if(BUILD_TESTING)
 
   add_test(NAME test_config_consistency COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test/test_config_consistency.py)
   add_test(NAME test_fake_obstacles_scene COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test/test_fake_obstacles_scene.py)
+  add_test(NAME test_sim_common COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test/test_sim_common.py)
   add_journaled_launch_test(test/test_stack_smoke.py TIMEOUT 120)
   add_journaled_launch_test(test/test_bridge_mqtt5.py TIMEOUT 180)
   add_journaled_launch_test(test/test_mqtt_record.py TIMEOUT 240)

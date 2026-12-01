@@ -21,8 +21,9 @@ charge_current, battery_percentage, battery_voltage, battery_temperature, blade_
 stop_latches, mcu_quiet, setpoint_hold, stop_delay, cutter_ignores_stop, lift_latches, clear_releases_held, real_rates,
 swap_bumpers,
 firmware) is read every 10 ms, every received sub packet goes to a JSON lines log, and --state writes the true
-pose as JSON with the time.monotonic() it was taken (clock); a thread of its own does all of this file work, so a
-slow disk never holds the ptys (Files). The GNSS pty also plays the RTK board in front of the receiver (Board).
+pose as JSON with the time.monotonic() it was taken (clock) and of the last step that moved it (moved); a thread
+of its own does all of this file work, so a slow disk never holds the ptys (Files). The GNSS pty also plays the RTK
+board in front of the receiver (Board).
 gnss_rtcm true makes the fix depend on the RTCM the board passes: RTK fixed with the real age while corrections are
 at most 120 s old, otherwise single without age.
 gnss_noise is the standard deviation (m) of the antenna position, new each fix; gnss_drift adds an error of that
@@ -280,6 +281,10 @@ class Pose:
         self.x += linear * math.cos(mid) * dt
         self.y += linear * math.sin(mid) * dt
         self.yaw = math.atan2(math.sin(self.yaw + turn * dt), math.cos(self.yaw + turn * dt))
+
+    def moving(self):
+        """Whether the last step drove or turned. Not told by yaw: a step that stands may round it anew."""
+        return bool(self.linear or self.angular or self.slip)
 
     def antenna(self, ax, ay):
         c, s = math.cos(self.yaw), math.sin(self.yaw)
@@ -846,12 +851,13 @@ def send(fd, data):
                   flush=True)
 
 
-def state_text(now, pose, dock_ok=False, host_bytes=0, clock=None, cutter=0):
-    """clock: time.monotonic() of the pose, for readers in other processes; angular is the turn with the slip; cutter
-    the percent the blade turns at."""
+def state_text(now, pose, dock_ok=False, host_bytes=0, clock=None, cutter=0, moved=None):
+    """clock: time.monotonic() of the pose, for readers in other processes; moved: that of the last step that drove,
+    turned or put the mower elsewhere, so it stands where it is from then to clock; angular is the turn with the slip;
+    cutter the percent the blade turns at."""
     return json.dumps({"t": round(now, 3), "x": pose.x, "y": pose.y, "yaw": pose.yaw, "linear": pose.linear,
                        "angular": pose.angular + pose.slip, "dock_ok": dock_ok, "host_bytes": host_bytes, "clock": clock,
-                       "cutter": cutter})
+                       "cutter": cutter, "moved": moved})
 
 
 def write_state(path, text):
@@ -950,6 +956,8 @@ def main():
 
     t0 = time.monotonic()
     last = 0.0
+    # Where the step before left the mower and the clock of the last step that moved it, for the state.
+    stood_at, moved = None, t0
     next_sensor = next_status = next_motors = next_gnss = next_imu = next_state = next_port_check = 0.0
     gnss_error = DriftingError()
     try:
@@ -1006,6 +1014,8 @@ def main():
             dock_ok = bool(flags.get("dock", 0)) or bool(dock and dock.contact)
             if not dock_ok:
                 charging = False
+            if pose.moving() or (pose.x, pose.y) != stood_at:
+                stood_at, moved = (pose.x, pose.y), now + t0
             lever = antenna_lever(args.antenna_offset, args.antenna_height, pose, tilt, args.slope)
             antenna_history.push(now, (pose.antenna(*lever), pose.antenna_velocity(*lever)))
 
@@ -1093,7 +1103,7 @@ def main():
                                             (args.slope[0], args.slope[1]), args.gyro_scale))
             if args.state and now >= next_state:
                 next_state = now + 0.2
-                files.state(state_text(now, pose, dock_ok, host_bytes, now + t0, cutter_percent))
+                files.state(state_text(now, pose, dock_ok, host_bytes, now + t0, cutter_percent, moved))
 
             if now >= next_port_check:
                 next_port_check = now + 0.1

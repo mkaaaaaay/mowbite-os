@@ -935,8 +935,19 @@ class SimProbe:
         write_json(self.flags_file, {**self.faults, **values})
 
     def standing(self, tolerance=0.02):
-        """Whether the simulated mower moved less than tolerance m within a second, and the two states."""
+        """Whether the simulated mower moved less than tolerance m within a second from the call on, and the two
+        states. The state file is up to 0.2 s old: a state taken after the call whose pose has not changed since
+        before it (moved) is where the mower was at the call. Without one the state read first counts, with what the
+        mower drove from there up to the call."""
+        called = time.monotonic()
         a = self.truth()
+        if a and "moved" in a:
+            def taken_later():
+                state = self.truth()
+                return state if state and state["clock"] >= called else None
+            later = wait_until(taken_later, 1.0, poll=self.poll)
+            if later and later["moved"] <= called:
+                a = later
         time.sleep(1.0)
         b = self.truth()
         return math.hypot(a["x"] - b["x"], a["y"] - b["y"]) < tolerance, (a, b)
