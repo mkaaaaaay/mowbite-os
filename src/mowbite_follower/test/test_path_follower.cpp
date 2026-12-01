@@ -322,9 +322,36 @@ TEST(PathFollower, SpeedsUpAtTheAcceleration) {
   EXPECT_NEAR(last, 0.3, 1e-9);
 }
 
-// A step that comes late, or with a time that is none, speeds up by at most the 0.2 s a step counts as.
+// After a step that came late the mower may stand, its driver stops without commands: the ramp starts again from the
+// creep speed.
+TEST(PathFollower, AfterALateStepTheRampStartsAgain) {
+  for (const double late : {0.21, 0.6, 2.0}) {
+    PathFollower follower{FollowerConfig()};
+    ASSERT_EQ(follower.Start(Line(0, 0, 0, 10.0), {}, 0), "");
+    Robot robot;
+    double last = 0;
+    for (int i = 0; i < 100; i++) {
+      const auto cmd = follower.Step(robot.pose, kDt);
+      last = cmd.linear;
+      robot.Move(cmd, kDt);
+    }
+    ASSERT_NEAR(last, 0.3, 1e-9);
+    last = follower.Step(robot.pose, late).linear;
+    EXPECT_NEAR(last, 0.06, 1e-9) << late;
+    for (int i = 0; i < 20; i++) {
+      const auto cmd = follower.Step(robot.pose, kDt);
+      EXPECT_LE(cmd.linear - last, 0.1 * kDt + 1e-9) << late;
+      EXPECT_GE(cmd.linear, last - 1e-9) << late;
+      last = cmd.linear;
+      robot.Move(cmd, kDt);
+    }
+  }
+}
+
+// A step of the longest length that is not late, or with a time that is none, speeds up by at most that length and
+// does not slow down.
 TEST(PathFollower, ALateStepSpeedsUpNoFasterThanOneOfItsLength) {
-  for (const double late : {2.0, -1.0, std::numeric_limits<double>::quiet_NaN()}) {
+  for (const double late : {0.2, -1.0, std::numeric_limits<double>::quiet_NaN()}) {
     PathFollower follower{FollowerConfig()};
     ASSERT_EQ(follower.Start(Line(0, 0, 0, 10.0), {}, 0), "");
     Robot robot;

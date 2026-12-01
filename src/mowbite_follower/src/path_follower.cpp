@@ -21,6 +21,8 @@ constexpr double kStraightAngle = 2.0 * M_PI / 180.0;
 // a step of the heading counts as at most (a heading set anew is no turn).
 constexpr double kTurnFilterS = 0.15;
 constexpr double kMaxTurnRate = 2.0;
+// s a step counts as at most; a longer one came late.
+constexpr double kMaxStep = 0.2;
 
 std::string Format(const char* format, double a, double b = 0) {
   char text[200];
@@ -94,8 +96,10 @@ std::string PathFollower::Start(const std::vector<Pose2>& poses, const std::vect
 
 PathFollower::Command PathFollower::Step(const Pose2& pose, double dt, double wheel_turn, bool fresh_fix) {
   if (phase_ == Phase::kIdle || phase_ == Phase::kDone || phase_ == Phase::kFailed) return {};
-  // A late step counts as 0.2 s, one without a time (negative, not a number) as none.
-  step_dt_ = dt > 0 ? std::min(dt, 0.2) : 0.0;
+  // A late step counts as kMaxStep, one without a time (negative, not a number) as none.
+  step_dt_ = dt > 0 ? std::min(dt, kMaxStep) : 0.0;
+  // The driver stops the mower when the commands stay away: after a late step the ramp starts again like in Halted.
+  if (dt > kMaxStep) speed_ = 0;
   time_ += step_dt_;
   at_ = pose;
   wheel_turn_ = wheel_turn;
