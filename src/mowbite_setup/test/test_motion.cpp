@@ -175,6 +175,10 @@ struct Mower {
       }
     }
     program.Tick(now, kWall + now);
+    if (go_on && program.AsksGoOn()) {
+      ++go_ons;
+      EXPECT_EQ(GoOn("yes"), "");
+    }
     if (const auto release = program.TakeRelease()) {
       releases++;
       release_reasons.push_back(release->reason);
@@ -239,6 +243,41 @@ struct Mower {
 
   void Run(double seconds) {
     for (const double end = now + seconds - 1e-9; now < end;) Step();
+  }
+
+  // Runs until the step asks go_on, at most seconds.
+  bool RunToGoOn(double seconds) {
+    for (const double end = now + seconds; now < end && !program.AsksGoOn();) Step();
+    return program.AsksGoOn();
+  }
+
+  // setup.answer to go_on of the running step; the reason of its refusal, empty when taken.
+  std::string GoOn(const char* answer) {
+    const json params = {{"step", running_step}, {"version", program.version()}, {"values", {{"go_on", answer}}}};
+    const auto refusal = program.Answer(params, now, kWall + now);
+    return refusal ? refusal->reason : "";
+  }
+
+  // The question go_on in inputs[] of the step.
+  json GoOnInput(const char* step) {
+    const json state = StepState(step);
+    for (const auto& input : state["inputs"]) {
+      if (input["name"] == "go_on") return input;
+    }
+    return json();
+  }
+
+  // Runs seconds and tells whether every command was zero, the blade not asked for and the mower stood.
+  bool StandsFor(double seconds) {
+    bool stands = true;
+    for (const double end = now + seconds - 1e-9; now < end;) {
+      Step();
+      const auto command = program.CommandNow();
+      const auto motion = program.MotionNow();
+      stands = stands && (!command || (command->linear == 0 && command->angular == 0)) && wheel_left == 0 &&
+               wheel_right == 0 && (!motion || motion->blade == 0);
+    }
+    return stands;
   }
 
   // Runs until the step ended, at most seconds; its SETUP_STEP.
@@ -497,6 +536,9 @@ struct Mower {
   bool watchdog = true;
   bool swapped = false;
   bool keep = true;
+  // The answer yes to go_on as soon as the step asks; go_ons counts the questions answered so.
+  bool go_on = true;
+  int go_ons = 0;
   bool comes_back = true;
   double hold_without_host = 0.2;
   double watchdog_s = 0.5;
@@ -742,10 +784,38 @@ TEST(Motion, StopMovingStopsReleasesAndTurnsAgain) {
   ASSERT_FALSE(end.is_null());
   EXPECT_EQ(end["state"], "ok") << end.dump();
   EXPECT_GE(mower.releases, 2);
+  // Each press asked before the wheels turned again.
+  EXPECT_EQ(mower.go_ons, 2);
   EXPECT_EQ(mower.hardware.emergency_reason, 0u);
   const json stand = ValueOf(mower.StepState("stop_moving"), "stop");
   EXPECT_LE(stand["value"].get<double>(), 0.1);
   EXPECT_EQ(stand["ok"], true);
+}
+
+// The wheels turn again after the release only once the user said go on, after each press.
+TEST(Motion, StopMovingTurnsAgainOnlyAfterTheAnswerToGoOn) {
+  Mower mower;
+  mower.go_on = false;
+  ASSERT_EQ(mower.Start("stop_moving"), "");
+  mower.PressWhileTurning(1, &Hardware::stop, "STOP");
+  ASSERT_TRUE(mower.RunToGoOn(10)) << mower.StepState("stop_moving").dump();
+  EXPECT_EQ(mower.hardware.emergency_reason, 0u);
+  EXPECT_TRUE(mower.StandsFor(5));
+  ASSERT_TRUE(mower.program.running());
+  ASSERT_EQ(mower.GoOn("yes"), "");
+  bool turned = false;
+  for (const double end = mower.now + 3; mower.now < end && !turned;) {
+    mower.Step();
+    turned = std::abs(mower.wheel_left) > 0.01;
+  }
+  EXPECT_TRUE(turned);
+  mower.PressWhileTurning(2, &Hardware::bumper_left, "COLLISION", 0.1);
+  ASSERT_TRUE(mower.RunToGoOn(10)) << mower.StepState("stop_moving").dump();
+  EXPECT_TRUE(mower.StandsFor(2));
+  ASSERT_EQ(mower.GoOn("yes"), "");
+  const json end = mower.RunToEnd(20);
+  ASSERT_FALSE(end.is_null());
+  EXPECT_EQ(end["state"], "ok") << end.dump();
 }
 
 // Standing shows kStandHold (0.3 s) after the wheels stood: a stop_max shorter than that still passes a quick stop.
@@ -1018,8 +1088,95 @@ TEST(Ground, DrivesItsPartsInOneRunAndPasses) {
   // Both emergencies released by the program.
   EXPECT_EQ(mower.hardware.emergency_reason, 0u);
   EXPECT_EQ(mower.releases, 2);
+  // stop asked before the mower drove on; after bumper, the last part, nothing moves and nothing asks.
+  EXPECT_EQ(mower.go_ons, 1);
   mower.Run(0.1);
   EXPECT_EQ(mower.motion_ends, std::vector<std::string>{"ground"});
+}
+
+// After the press of a part the mower stands until the answer yes: the stop may have been pressed in earnest.
+TEST(Ground, AfterAPressItStandsUntilTheAnswerToGoOn) {
+  Mower mower(true, GroundList().c_str());
+  mower.PutOnGround();
+  mower.go_on = false;
+  ASSERT_EQ(mower.Start("ground", json::array({"area_clear"})), "");
+  EXPECT_EQ(mower.GoOnInput("ground")["ask"], false);
+  // An answer before the question is none.
+  mower.Run(1);
+  EXPECT_EQ(mower.GoOn("yes"), "WRONG_METHOD");
+  mower.PressOnGround(3, &Hardware::stop, Bit("STOP"));
+  ASSERT_TRUE(mower.RunToGoOn(10)) << mower.StepState("ground").dump();
+  EXPECT_EQ(mower.releases, 1);
+  EXPECT_EQ(mower.hardware.emergency_reason, 0u);
+  const json input = mower.GoOnInput("ground");
+  EXPECT_EQ(input["ask"], true);
+  EXPECT_EQ(input["values"][0]["id"], "yes");
+  EXPECT_EQ(input["texts"]["de"]["name"], "Weiter?");
+  EXPECT_FALSE(mower.StepState("ground")["ends_at"].is_null());
+  // Longer than any hold and without setup.keep: the step runs, nothing moves.
+  mower.keep = false;
+  const double x = mower.x;
+  EXPECT_TRUE(mower.StandsFor(10));
+  ASSERT_TRUE(mower.program.running());
+  ASSERT_TRUE(mower.program.CommandNow());
+  EXPECT_EQ(mower.x, x);
+  EXPECT_EQ(mower.StepState("ground")["progress"]["n"], 3);
+  EXPECT_EQ(mower.GoOn("maybe"), "INVALID_VALUE");
+  mower.keep = true;
+  ASSERT_EQ(mower.GoOn("yes"), "");
+  EXPECT_EQ(mower.GoOnInput("ground")["ask"], false);
+  mower.PressOnGround(4, &Hardware::bumper_left, Bit("COLLISION") | Bit("COLLISION_MULTIPLE"));
+  const json end = mower.RunToEnd(20);
+  ASSERT_FALSE(end.is_null());
+  EXPECT_EQ(end["state"], "ok") << end.dump();
+  EXPECT_EQ(mower.releases, 2);
+  EXPECT_EQ(mower.go_ons, 0);
+}
+
+// no, or no answer within kSetupPressedTime: the step is open again, nothing moved.
+TEST(Ground, NoOrNoAnswerToGoOnEndsTheStepOpen) {
+  for (const char* answer : {"no", ""}) {
+    Mower mower(true, GroundList().c_str());
+    mower.PutOnGround();
+    mower.go_on = false;
+    ASSERT_EQ(mower.Start("ground", json::array({"area_clear"})), "") << answer;
+    mower.PressOnGround(3, &Hardware::stop, Bit("STOP"));
+    ASSERT_TRUE(mower.RunToGoOn(10)) << answer;
+    const double x = mower.x;
+    if (*answer) {
+      ASSERT_EQ(mower.GoOn(answer), "");
+    }
+    const size_t before = mower.ends.size();
+    for (const double end = mower.now + mowbite_api::kSetupPressedTime + 1; mower.now < end;) {
+      if (mower.ends.size() > before) break;
+      EXPECT_TRUE(mower.StandsFor(0.1)) << answer;
+    }
+    ASSERT_GT(mower.ends.size(), before) << answer;
+    EXPECT_EQ(mower.ends.back()["reason"], "STOPPED") << mower.ends.back().dump();
+    EXPECT_EQ(mower.StepState("ground")["state"], "open") << answer;
+    EXPECT_EQ(mower.x, x) << answer;
+    mower.Run(0.1);
+    EXPECT_FALSE(mower.program.CommandNow());
+    EXPECT_EQ(mower.GoOn("yes"), "WRONG_METHOD") << answer;
+  }
+}
+
+// An emergency while the question waits ends the step as everywhere; a yes after it starts nothing.
+TEST(Ground, AnEmergencyWhileItAsksGoOnEndsTheStep) {
+  Mower mower(true, GroundList().c_str());
+  mower.PutOnGround();
+  mower.go_on = false;
+  ASSERT_EQ(mower.Start("ground", json::array({"area_clear"})), "");
+  mower.PressOnGround(3, &Hardware::stop, Bit("STOP"));
+  ASSERT_TRUE(mower.RunToGoOn(10));
+  mower.Run(2);
+  mower.hardware.stop = true;
+  mower.Latch(Bit("STOP"));
+  const json end = mower.RunToEnd(2);
+  ASSERT_FALSE(end.is_null());
+  EXPECT_EQ(end["reason"], "EMERGENCY") << end.dump();
+  EXPECT_EQ(mower.GoOn("yes"), "WRONG_METHOD");
+  EXPECT_TRUE(mower.StandsFor(1));
 }
 
 TEST(Ground, NeedsAFixAndWithTheLockClosedTheStepsJackedUp) {
@@ -1174,12 +1331,39 @@ TEST(Blade, StopsItsBladeInSixWaysAndPasses) {
   EXPECT_EQ(mower.hardware.emergency_reason, 0u);
   // silent, stop, lift, bumper: four emergencies released by the program.
   EXPECT_EQ(mower.releases, 4);
+  // stop and lift asked before the blade turned again; silent was no press, after bumper nothing turns.
+  EXPECT_EQ(mower.go_ons, 2);
   EXPECT_EQ(mower.silences, 1);
   // No wheel got a command.
   EXPECT_LT(mower.setpoint_at, 0);
   mower.Run(0.1);
   EXPECT_EQ(mower.motion_ends, std::vector<std::string>{"blade"});
   EXPECT_FALSE(mower.program.MotionNow());
+}
+
+// After the press of a part the blade stays off until the answer yes.
+TEST(Blade, AfterAPressTheBladeTurnsAgainOnlyOnTheAnswerToGoOn) {
+  BladeMower mower;
+  mower.go_on = false;
+  ASSERT_EQ(mower.Start("blade", kBladeConfirm), "");
+  // on_off, lease and silent go on by themselves: no press ended them.
+  mower.PressWhileBlade(4, &Hardware::stop, Bit("STOP"));
+  ASSERT_TRUE(mower.RunToGoOn(10)) << mower.StepState("blade").dump();
+  EXPECT_EQ(mower.hardware.emergency_reason, 0u);
+  mower.keep = false;
+  EXPECT_TRUE(mower.StandsFor(10));
+  EXPECT_LT(mower.rpm, 1);
+  ASSERT_TRUE(mower.program.running());
+  EXPECT_EQ(mower.StepState("blade")["progress"]["n"], 4);
+  mower.keep = true;
+  ASSERT_EQ(mower.GoOn("yes"), "");
+  mower.go_on = true;
+  mower.PressWhileBlade(5, &Hardware::lift, Bit("LIFT") | Bit("LIFT_MULTIPLE"));
+  mower.PressWhileBlade(6, &Hardware::bumper_left, Bit("COLLISION"));
+  const json end = mower.RunToEnd(20);
+  ASSERT_FALSE(end.is_null());
+  EXPECT_EQ(end["state"], "ok") << end.dump();
+  EXPECT_EQ(mower.go_ons, 1);
 }
 
 TEST(Blade, TheFirstStartAllowsTheBladeAndRestartsNotTheStep) {

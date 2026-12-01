@@ -23,8 +23,8 @@ from geometry_msgs.msg import TwistStamped
 from mowbite_msgs.msg import HardwareStatus, MqttPublish, RobotState, RpcError, RpcMethods, RpcRequest, RpcResponse
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from sim_common import (EXIT_CODES, HISTORY, Keeper, SimProbe, journal_dir, layers, sim_description,  # noqa: E402
-                        sim_files, wait_until, write_json)
+from sim_common import (EXIT_CODES, HISTORY, Keeper, SimProbe, answer_go_on, journal_dir, layers,  # noqa: E402
+                        sim_description, sim_files, wait_until, write_json)
 
 VARIANT = os.environ.get("MOWBITE_FW_VARIANT", "")
 WORK = tempfile.mkdtemp(prefix=f"mowbite_setup_firmware_{VARIANT or 'tron'}_")
@@ -210,10 +210,14 @@ class TestSetupFirmware(unittest.TestCase):
                     return
                 time.sleep(0.5)
                 self.press(part["role"], 0.5)
+                # The wheels turn again only after the answer to go_on.
+                if answer_go_on(self.probe, step) is None:
+                    return
 
     def blade(self, step):
         p = self.probe
-        for r in range(STEPS[step]["params"]["rounds"]):
+        rounds = STEPS[step]["params"]["rounds"]
+        for r in range(rounds):
             for part, flag in ((4, "stop"), (5, "lift"), (6, "bumper")):
                 entry = wait_until(lambda: (lambda e: e if e["state"] != "running" or (
                     e["progress"]["n"] == r * 6 + part and e["ends_at"] is not None) else None)(p.step(step)), 40)
@@ -221,6 +225,9 @@ class TestSetupFirmware(unittest.TestCase):
                     return
                 time.sleep(0.5)
                 self.press(flag, 0.5)
+                # The blade turns again only after the answer to go_on; after the last part of all nothing asks.
+                if (part < 6 or r + 1 < rounds) and answer_go_on(p, step) is None:
+                    return
 
     def run_step(self, step):
         """Starts the step, does by hand what it asks for and returns the entry it ended with; once more after the

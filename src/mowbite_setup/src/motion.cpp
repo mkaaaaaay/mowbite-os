@@ -286,6 +286,7 @@ void Program::EnterDrive(Drive drive, double now, double wall) {
     case Drive::kPause:
     case Drive::kAsk:
     case Drive::kAnswer:
+    case Drive::kGoOn:
       command = Command{0, 0};
       break;
   }
@@ -386,7 +387,8 @@ void Program::TickDrive(double now, double wall) {
   Run& run = *run_;
   const Step& step = StepOf(run);
   // While a question waits for its answer the motion stands: its own time bounds the wait, not setup.keep.
-  if (run.drive != Drive::kAsk && run.drive != Drive::kAnswer && now - run.keep > mowbite_api::kSetupKeepTimeout) {
+  const bool asks = run.drive == Drive::kAsk || run.drive == Drive::kAnswer || run.drive == Drive::kGoOn;
+  if (!asks && now - run.keep > mowbite_api::kSetupKeepTimeout) {
     DriveFail("RELEASED", "No setup.keep for " + std::to_string(now - run.keep) + " s", json::object(), now, wall);
     return;
   }
@@ -410,6 +412,8 @@ void Program::TickDrive(double now, double wall) {
   if (IsBlade(step)) {
     if (run.drive == Drive::kAsk) {
       TickPressed(now, wall);
+    } else if (run.drive == Drive::kGoOn) {
+      TickGoOn(now, wall);
     } else {
       TickBlade(now, wall);
     }
@@ -417,7 +421,7 @@ void Program::TickDrive(double now, double wall) {
   }
   // ground: its own stages; the release after a press goes on below.
   if (IsGround(step) && run.drive != Drive::kLatch && run.drive != Drive::kRelease && run.drive != Drive::kArm &&
-      run.drive != Drive::kAsk) {
+      run.drive != Drive::kAsk && run.drive != Drive::kGoOn) {
     TickGround(now, wall);
     return;
   }
@@ -577,9 +581,12 @@ void Program::TickDrive(double now, double wall) {
       if (Started()) {
         DriveFail("STARTED_AGAIN", "A wheel turned with zero asked for",
                   {{"speed", Rounded(std::max(std::abs(left_), std::abs(right_)), 1000)}}, now, wall);
-      } else if (elapsed >= step.Number("hold") && IsGround(step)) {
-        // No new command after a stop on the ground.
+      } else if (elapsed >= step.Number("hold") && IsGround(step) && run.part + 1 >= step.parts.size()) {
+        // No new command after a stop on the ground, and after the last part nothing moves any more.
         NextGroundPart(now, wall);
+      } else if (elapsed >= step.Number("hold") && (IsGround(step) || stop_moving)) {
+        // The emergency came from a press: whether it was the one of the step only the user knows.
+        AskGoOn(now, wall);
       } else if (elapsed >= step.Number("hold")) {
         EnterDrive(Drive::kRestart, now, wall);
       }
@@ -606,7 +613,59 @@ void Program::TickDrive(double now, double wall) {
     case Drive::kAsk:
       TickPressed(now, wall);
       return;
+    case Drive::kGoOn:
+      TickGoOn(now, wall);
+      return;
   }
+}
+
+bool Program::CanGoOn(const Step& step) {
+  return step.check == "stop_moving" || step.check == "ground" || step.check == "blade";
+}
+
+void Program::AskGoOn(double now, double wall) {
+  Run& run = *run_;
+  run.blade = 0;
+  EnterDrive(Drive::kGoOn, now, wall);
+  Changed();
+}
+
+void Program::TickGoOn(double now, double wall) {
+  const Run& run = *run_;
+  const Step& step = StepOf(run);
+  if (IsBlade(step) ? BladeTurns(step) : Started()) {
+    DriveFail("STARTED_AGAIN", IsBlade(step) ? "The blade turned before the answer to go_on"
+                                             : "A wheel turned before the answer to go_on",
+              json::object(), now, wall);
+  } else if (now - run.drive_began > mowbite_api::kSetupPressedTime) {
+    Fail("STOPPED", "No answer to go_on", json::object(), now, wall);
+  }
+}
+
+std::optional<Refusal> Program::AnswerGoOn(const Step& step, const json& params, double now, double wall) {
+  const std::string& name = mowbite_api::SetupGoOn().id;
+  const json none = json::object();
+  const json& values = params.contains("values") && params["values"].is_object() ? params["values"] : none;
+  const std::string answer =
+      values.size() == 1 && values.contains(name) && values[name].is_string() ? values[name].get<std::string>() : "";
+  if (!mowbite_api::FindSetupName(mowbite_api::SetupGoOnValues(), answer)) {
+    return Refuse("INVALID_VALUE", step.id + " takes " + name + " alone, yes or no", {{"name", name}});
+  }
+  if (answer == "no") {
+    Fail("STOPPED", "The answer to go_on was no", json::object(), now, wall);
+    return std::nullopt;
+  }
+  // The answer shows the user as setup.keep does.
+  run_->keep = now;
+  if (IsGround(step)) {
+    NextGroundPart(now, wall);
+  } else if (IsBlade(step)) {
+    NextBladePart(now, wall);
+  } else {
+    EnterDrive(Drive::kRestart, now, wall);
+  }
+  Changed();
+  return std::nullopt;
 }
 
 bool Program::TakeTrigger(const Part& part, double now) {

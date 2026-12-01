@@ -291,6 +291,10 @@ class Program {
   bool running() const {
     return run_.has_value();
   }
+  // The running step waits for the answer to go_on.
+  bool AsksGoOn() const {
+    return run_ && run_->drive == Drive::kGoOn;
+  }
   // The record changed since the last call: save Text() and send the state.
   bool TakeChanged();
   std::vector<Event> TakeEvents();
@@ -371,6 +375,8 @@ class Program {
     kAsk,
     // one_wheel without an answer after its turn: the wheel stands, the answer is taken within kSetupPressedTime.
     kAnswer,
+    // After the release of an emergency of a press: nothing moves until the answer yes to go_on.
+    kGoOn,
   };
   struct Run {
     size_t step = 0;
@@ -549,6 +555,14 @@ class Program {
   void AskPressed(const std::string& reason, json fields, double now, double wall);
   void TickPressed(double now, double wall);
   std::optional<Refusal> AnswerPressed(const Step& step, const json& params, double now, double wall);
+  // The step released the emergency of a press: it asks go_on with zero commands and the blade off. Yes goes on with
+  // what moves next, no or no answer within kSetupPressedTime ends the step open with STOPPED; a wheel or the blade
+  // that turns meanwhile fails it, any emergency ends it as everywhere.
+  void AskGoOn(double now, double wall);
+  void TickGoOn(double now, double wall);
+  std::optional<Refusal> AnswerGoOn(const Step& step, const json& params, double now, double wall);
+  // Whether a step of this check can ask go_on.
+  static bool CanGoOn(const Step& step);
   // Whether a step of this check can ask pressed.
   // An image as setup.get and setup.platforms show it: {name, sha256, bytes, type}, an accent without type; null
   // for a name that is empty or not in images.

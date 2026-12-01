@@ -238,7 +238,13 @@ void Program::TickBlade(double now, double wall) {
       if (BladeTurns(step)) {
         started_again("after the release");
       } else if (elapsed >= step.Number("hold")) {
-        NextBladePart(now, wall);
+        // After a press the blade turns again only on the user's word; after the last part of all it turns no more.
+        const bool last = run.part + 1 >= step.parts.size() && run.round + 1 >= Rounds(step);
+        if (press && !last) {
+          AskGoOn(now, wall);
+        } else {
+          NextBladePart(now, wall);
+        }
       }
       return;
     default:

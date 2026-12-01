@@ -206,7 +206,8 @@ std::string DriveRules() {
          "step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The "
          "mower is in the sub state SETUP meanwhile. setup.keep at least every " +
          Num(kSetupKeepTimeout) + " s keeps it going (else RELEASED), setup.abort and any emergency it did not ask "
-         "for stop it; a single move lasts " + Num(kSetupMoveTime) + " s at most; motion of the step names its bounds";
+         "for stop it; a single move lasts " + Num(kSetupMoveTime) + " s at most; motion of the step names its bounds. "
+         "After an emergency of a press that the step released itself nothing moves until the answer yes to go_on";
 }
 
 SetupParam Speed() {
@@ -595,6 +596,23 @@ const std::vector<SetupName>& SetupPressedValues() {
       {"yes", "The action was done: the sensor or its line is dead, the step fails with NOT_SEEN",
        Named("Ja, gemacht", "Yes, I did")},
       {"no", "The action was not done: the step ends open with NOT_DONE", Named("Nein, noch nicht", "No, not yet")},
+  };
+  return values;
+}
+
+const SetupName& SetupGoOn() {
+  static const SetupName question = {
+      "go_on", "Whether the step goes on after an emergency of a press that it released itself",
+      Both({"Weiter?",
+            "Der Stopp ist wieder gelöst. Der Mäher bewegt sich erst wieder, wenn du auf Weiter tippst.", ""},
+           {"Go on?", "The stop is released again. The mower moves again only when you tap Go on.", ""})};
+  return question;
+}
+
+const std::vector<SetupName>& SetupGoOnValues() {
+  static const std::vector<SetupName> values = {
+      {"yes", "The step goes on: the wheels or the blade may turn again", Named("Weiter", "Go on")},
+      {"no", "The step ends open with STOPPED", Named("Abbrechen", "Cancel")},
   };
   return values;
 }
@@ -1141,6 +1159,10 @@ Json SetupCatalog() {
                   {"texts", Texts(SetupPressed().texts)},
                   {"values", named(SetupPressedValues())},
                   {"time", kSetupPressedTime}};
+  Json go_on = {{"description", SetupGoOn().text},
+                {"texts", Texts(SetupGoOn().texts)},
+                {"values", named(SetupGoOnValues())},
+                {"time", kSetupPressedTime}};
   Json delay = {{"description", SetupDelay().text},
                 {"texts", Texts(SetupDelay().texts)},
                 {"prefix", kSetupDelayPrefix},
@@ -1184,7 +1206,8 @@ Json SetupCatalog() {
            "screen, points to confirm, reasons to skip, the question of a step inputs_assign and the delays it takes "
            "once it is ok, the ways to restart, the parts of a step wheels and its question, the parts of the steps "
            "ground and blade, the question pressed of a safety step that saw nothing (a check with safety closes the lock when "
-           "it fails with a reason that has closes in x-reasons of SETUP_STEP), and the limits; texts by language "
+           "it fails with a reason that has closes in x-reasons of SETUP_STEP), the question go_on after an emergency "
+           "of a press that a step released itself, and the limits; texts by language "
            "where the OS has them. The steps themselves come with setup.get"},
           {"stages", named(SetupStages())},
           {"checks", checks},
@@ -1202,6 +1225,7 @@ Json SetupCatalog() {
           {"blade_parts", named(SetupBladeParts())},
           {"wheel", wheel},
           {"pressed", pressed},
+          {"go_on", go_on},
           {"open", SetupOpens()},
           {"symbols", SetupSymbols()},
           {"states", SetupStates()},
@@ -1285,7 +1309,8 @@ Field SetupState() {
              Rows("values", "Values of a choice", {Text("id", "The value"), TextsField()}, false),
              Bool("ask", "A question of the running step that waits for its answer: accept while ask of the step is "
                          "set, wheel while the part one_wheel of a step wheels turns one wheel, pressed while a "
-                         "safety step saw nothing of the action of a part"),
+                         "safety step saw nothing of the action of a part, go_on while a step stop_moving, ground or "
+                         "blade waits to move again after an emergency of a press that it released"),
              Bool("advanced", "A setting beside the check, to be shown apart: the delays of a step inputs_assign"),
              {"value", Type::kAny, "", true, "The value given last, null before", {}, true, {}, ""}, TextsField()}),
        Rows("values", "What it measures, live while it runs and as it ended",
@@ -1649,7 +1674,8 @@ EventEntry SetupStepEvent() {
                         "Die Messung von vorn wiederholen."},
                        {"Firmware changed", "The firmware reported changed during the measurement.",
                         "Repeat the measurement from the start."})),
-           Reason("STOPPED", "info", "user", "Ended with setup.abort", {},
+           Reason("STOPPED", "info", "user",
+                  "Ended with setup.abort, or the answer to go_on was no or did not come", {},
                   Both({"Abgebrochen", "Der Schritt wurde abgebrochen.", "Den Schritt erneut starten."},
                        {"Stopped", "The step was stopped.", "Start the step again."})),
            Reason("INTERRUPTED", "info", "user", "The OS restarted while the step ran", {},

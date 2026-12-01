@@ -464,6 +464,18 @@ def recent_entries(path, size=65536):
 # --- small helpers
 
 
+def answer_go_on(probe, step, timeout=20.0):
+    """Waits until the running step asks go_on (setup.get of probe.step) and answers yes with probe.change; the
+    entry as it asked, None when the step ended or did not ask in time."""
+    asked = wait_until(lambda: (lambda e: e if e["state"] != "running" or any(
+        i["name"] == "go_on" and i["ask"] for i in e["inputs"]) else None)(probe.step(step)), timeout)
+    if asked is None or asked["state"] != "running":
+        return None
+    answer = probe.change("setup.answer", step, values={"go_on": "yes"})
+    assert answer and "result" in answer, f"setup.answer go_on: {answer}"
+    return asked
+
+
 def wait_until(getter, timeout, lock=None, poll=0.05):
     """The first true value of getter() within timeout s (under lock if given), else None."""
     end = time.time() + timeout

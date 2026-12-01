@@ -1110,6 +1110,7 @@ std::optional<Refusal> Program::Answer(const json& params, double now, double wa
   if (auto refusal = Common(params, &found)) return refusal;
   const Step& step = *found;
   if (IsRun(step) && run_->pressed_at >= 0) return AnswerPressed(step, params, now, wall);
+  if (IsRun(step) && AsksGoOn()) return AnswerGoOn(step, params, now, wall);
   // A step inputs_assign that runs takes the answer to its question, one that is ok the delays of its lines.
   if (IsAssign(step)) {
     return RecordOf(step).state == "ok" ? AnswerDelays(step, params, now, wall) : AnswerAssign(step, params);
@@ -2249,6 +2250,20 @@ json Program::State(double now, const std::map<std::string, std::pair<std::strin
                         {"texts", mowbite_api::Texts(question.texts)},
                         {"values", std::move(values)}});
     }
+    if (CanGoOn(step)) {
+      const mowbite_api::SetupName& question = mowbite_api::SetupGoOn();
+      json values = json::array();
+      for (const auto& value : mowbite_api::SetupGoOnValues()) {
+        values.push_back({{"id", value.id}, {"texts", mowbite_api::Texts(value.texts)}});
+      }
+      inputs.push_back({{"name", question.id},
+                        {"type", "choice"},
+                        {"ask", is_run && AsksGoOn()},
+                        {"advanced", false},
+                        {"value", nullptr},
+                        {"texts", mowbite_api::Texts(question.texts)},
+                        {"values", std::move(values)}});
+    }
     json ask;
     if (asks) {
       ask = {{"part", step.parts[run_->part].id}, {"line", run_->proposed}, {"active_high", run_->proposed_high}};
@@ -2308,6 +2323,7 @@ json Program::State(double now, const std::map<std::string, std::pair<std::strin
     }
     // The question pressed gives up after its own time.
     if (is_run && run_->pressed_at >= 0) ends_at = std::floor(run_->pressed_wall + mowbite_api::kSetupPressedTime);
+    if (is_run && AsksGoOn()) ends_at = std::floor(run_->drive_wall + mowbite_api::kSetupPressedTime);
     json picture = ImageOf(images, step.image, false);
     if (!picture.is_null()) picture["accent"] = ImageOf(images, step.accent, true);
     steps.push_back({{"id", step.id},

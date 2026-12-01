@@ -37,9 +37,9 @@ from mowbite_msgs.msg import (HardwareStatus, MqttPublish, ReasonChange, RobotSt
 from mowbite_msgs.srv import SetEmergency
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from sim_common import (EXIT_CODES, HISTORY, Keeper, SimProbe, fake_xcore, journal_dir, layers,  # noqa: E402,F401
-                        loopback_group, sim_description, sim_files, stall_thread, station_frame, thread_owner,
-                        wait_until, write_json)
+from sim_common import (EXIT_CODES, HISTORY, Keeper, SimProbe, answer_go_on, fake_xcore,  # noqa: E402,F401
+                        journal_dir, layers, loopback_group, sim_description, sim_files, stall_thread, station_frame,
+                        thread_owner, wait_until, write_json)
 
 PLATFORM = os.environ["MOWBITE_PLATFORM"]
 WORK = tempfile.mkdtemp(prefix=f"mowbite_setup_motion_{PLATFORM}_")
@@ -223,6 +223,22 @@ class TestSetupMotion(unittest.TestCase):
         self.assertEqual(self.probe.status.emergency_reason, 0)
         return entry
 
+    def go_on(self, step):
+        """The step asks go_on after the press it released: nothing turns until the answer yes."""
+        p = self.probe
+        asked = wait_until(lambda: (lambda e: e if e["state"] != "running" or any(
+            i["name"] == "go_on" and i["ask"] for i in e["inputs"]) else None)(p.step(step)), 20)
+        self.assertEqual((asked or {}).get("state"), "running", p.step(step))
+        self.assertEqual(p.status.emergency_reason, 0)
+        # Longer than the hold after a release: by itself it would have moved again.
+        end = time.time() + 3.0
+        while time.time() < end:
+            self.assertFalse(p.turning(), f"{step}: the wheels turn before the answer to go_on")
+            self.assertEqual(p.status.blade_motor.rpm, 0, f"{step}: the blade turns before the answer to go_on")
+            time.sleep(0.05)
+        self.assertEqual(p.step(step)["state"], "running", p.step(step))
+        self.assertIsNotNone(answer_go_on(p, step, 2), p.step(step))
+
     def test_01_the_os_comes_up_and_offers_the_steps(self):
         p = self.probe
         self.assertTrue(p.up(), "the OS does not come up")
@@ -267,6 +283,7 @@ class TestSetupMotion(unittest.TestCase):
             self.assertTrue(p.wait(lambda: p.status.emergency_reason != 0, 2), part)
             time.sleep(0.5)
             set_flags()
+            self.go_on("stop_moving")
         entry = self.passed("stop_moving", 20)
         for value in entry["values"]:
             self.assertLessEqual(value["value"], 1.0, value)
@@ -441,6 +458,7 @@ class TestSetupMotion(unittest.TestCase):
         self.assertEqual(refused["error"]["data"]["reason"], "CONFIRM_MISSING", refused)
         self.start("ground", confirm=["area_clear"])
         self.press_while(3, -1, "stop")
+        self.go_on("ground")
         self.press_while(4, -1 if STEPS["ground"]["params"]["bumper_direction"] == "backward" else 1, "bumper")
         entry = self.passed("ground", 30)
         for value in entry["values"]:
@@ -464,6 +482,9 @@ class TestSetupMotion(unittest.TestCase):
             self.assertTrue(p.wait(lambda: p.status.emergency_reason != 0, 4), flag)
             time.sleep(0.5)
             set_flags()
+            # After the last part nothing turns again and nothing asks.
+            if part < 6:
+                self.go_on("blade")
         entry = self.passed("blade", 40)
         for value in entry["values"]:
             self.assertTrue(value["ok"], value)

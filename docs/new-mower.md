@@ -486,7 +486,11 @@ the app has to call `setup.keep` at least every second. A stop or end of the dri
 new command has to turn the wheels again. When a part waits for an action of the user that does not come in time
 (`input`, `imu`, `stop_moving`), the step stands its wheels and asks `pressed`: yes fails it with `NOT_SEEN` (or
 `NO_EMERGENCY` for `tilt_stop`), which closes the lock of section 6; no or no answer within 30 s leaves it open with
-`NOT_DONE`. `stop_max` of `silence` comes from the board: the Tron stops 0.15 to 0.28 s
+`NOT_DONE`. After an emergency of a press that the step released itself (`stop_moving`, the parts `stop` and `bumper`
+of `ground`, the parts with a role of `blade`) nothing moves by itself: the step asks `go_on` with zero commands and
+the blade off, without `setup.keep`; yes goes on, no or no answer within 30 s ends it open with `STOPPED`, and any
+emergency meanwhile ends it. After the last part that moves nothing is asked. `stop_max` of `silence` comes from
+the board: the Tron stops 0.15 to 0.28 s
 after its last setpoint, the xCore 1.0 s after it last heard of the host (so 1.5 s there); `emergency` is what the
 driver shows after a silence (the Tron `HIGH_LEVEL`, the xCore `HIGH_LEVEL` and `TIMEOUT_HIGH_LEVEL`). `driver_end`
 is offered only while the start has at least two restarts of the driver left (`DRIVER_RESTARTS`, `driver_exit.json`).
