@@ -294,6 +294,7 @@ class LogicNode : public rclcpp::Node {
     std::shared_ptr<rmw_request_id_t> header;
     bool planning = false;
     bool no_way = false;  // the planner refused the way with NO_WAY or START_OUTSIDE
+    bool drive_on = false;  // the request had poses to drive on along (PlanTransit drive_on)
     int64_t request_id = 0;
     // MonotonicSeconds() when the request went out, like every time the node measures against a limit.
     double sent = 0;

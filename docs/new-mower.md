@@ -294,6 +294,12 @@ has one.
   the areas around the station are narrower, the mower waits for the planner there; for the straight way draw them
   wider or set `docking_approach_distance` larger. `direct_margin` is also how far base_link may get off the line
   before the drive ends, and has to be above 0.
+- The way home from a place no way leaves (by a corner of the outermost loop, an obstacle by the edge), where
+  turning away on the spot does not help either: the planner leads the mower on along the lane it was mowing first,
+  at most 3 m, to the first place a way leaves (`drive_on` of `PlanTransit`). The logic hands that lane over only for
+  the way home, with a good position on the lane, the plan of the map as it is, no emergency, no object holding the
+  mower, and not from an emergency on until the mower is 1 m away from where it ended; an answer that drives on
+  without that is not driven. Nothing to set for a new mower; `test_home_drive_on.py` drives it.
 - Recording areas: the planner drives the line of every ring that is not drawn. A ring driven forward with automatic
   points and closed by driving on past its start until the track crosses it flatly (at most 30 degrees), or by
   reaching its start within 0.3 m, keeps the body it was recorded with in `properties.recorded_body` (with `by`, the

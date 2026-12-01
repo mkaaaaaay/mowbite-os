@@ -802,6 +802,11 @@ void LogicNode::OnTransit(uint64_t seq, const PlanTransit::Response& response) {
     if (!response.success) {
       drive_.no_way = response.code == "NO_WAY" || response.code == "START_OUTSIDE";
       EndDrive(false, TransitFailed(response.code, response.message), FollowPath::Result::REASON_INVALID, 0);
+    } else if (!DriveOnAnswerFits(response.drive_on_length, drive_.drive_on && core_.View().DriveOnAllowed())) {
+      // Never driven: only the core allows a drive-on, by the poses of the request and still when the answer comes.
+      char text[96];
+      std::snprintf(text, sizeof(text), "a drive-on of %.2f m that is not allowed", response.drive_on_length);
+      EndDrive(false, TransitFailed("INTERNAL", text), FollowPath::Result::REASON_INVALID, 0);
     } else if (response.path.poses.empty()) {
       // Already there; the planner says so in its message.
       RespondDrive(drive_.header, true, "already there: " + response.message);
@@ -813,8 +818,13 @@ void LogicNode::OnTransit(uint64_t seq, const PlanTransit::Response& response) {
       goal.allowed_areas = drive_.allowed;
       goal.obstacles = drive_.obstacles;
       goal.max_speed = drive_.max_speed;
-      char text[64];
-      std::snprintf(text, sizeof(text), "driving %.1f m", response.path_length);
+      char text[96];
+      if (response.drive_on_length > 0) {
+        std::snprintf(text, sizeof(text), "driving %.1f m, the first %.2f m on along the lane", response.path_length,
+                      response.drive_on_length);
+      } else {
+        std::snprintf(text, sizeof(text), "driving %.1f m", response.path_length);
+      }
       SendFollow(goal, text);
     }
   }
@@ -1091,9 +1101,16 @@ Reason LogicNode::PlanWay(Purpose purpose, double x, double y, double heading, c
   plan->temporary_obstacles = CirclePolygons();
   // G46: stopped right ahead of an object the way may turn away keeping the body out of the inner circles.
   plan->temporary_passing = CirclePolygons(true);
+  // The way home alone may first go on along the lane the mower stands on, where the core allows it.
+  if (purpose == Purpose::kDock) {
+    for (const JobPose& pose : core_.View().DriveOnPoses()) {
+      plan->drive_on.push_back(PoseAt(pose.x, pose.y, pose.heading));
+    }
+  }
   plan->max_outside = transit_max_outside_;
   drive_ = Drive();
   drive_.purpose = purpose;
+  drive_.drive_on = !plan->drive_on.empty();
   drive_.max_speed = static_cast<float>(max_speed);
   drive_.seq = ++drive_seq_;
   drive_.active = true;
