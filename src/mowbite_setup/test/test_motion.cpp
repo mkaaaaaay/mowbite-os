@@ -1809,7 +1809,9 @@ TEST(Firmware, OperatorErrorsRepeatAndOnlyTooManyEndTheRun) {
     const json runs = mower.program.Export()["runs"];
     ASSERT_EQ(runs.size(), 1u);
     EXPECT_EQ(runs[0]["result"], attempt < 3 ? "running" : "aborted") << runs[0].dump();
-    if (attempt < 3) EXPECT_EQ(mower.StepState("fw_link")["operator_errors_left"], 2 - attempt) << attempt;
+    if (attempt < 3) {
+      EXPECT_EQ(mower.StepState("fw_link")["operator_errors_left"], 2 - attempt) << attempt;
+    }
   }
   EXPECT_TRUE(mower.StepState("fw_link")["operator_errors_left"].is_null());
   EXPECT_EQ(mower.program.Export()["runs"][0]["reason"], "OPERATOR_ERRORS fw_link");
