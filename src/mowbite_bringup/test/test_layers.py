@@ -129,6 +129,12 @@ def test_the_tron_names_its_three_ports():
     assert ports == {"/dev/ttyS9": "tron_mcu", "/dev/ttyS4": "tron_gnss", "/dev/ttyS1": "tron_imu"}
 
 
+def test_the_loop_along_the_recorded_line_is_on_for_the_tron_only():
+    loop = {platform: layers.parameters(layers.files(platform), "mowbite_planner")["recorded_loop"]
+            for platform in ("tron", "nx60i")}
+    assert loop == {"tron": True, "nx60i": False}
+
+
 def test_the_file_kept_by_hand_overrules_the_setup_program(tmp_path):
     found = write(tmp_path / "mower.setup.yaml", "driver:\n  ros__parameters:\n    inputs.lines: [\"A\"]\n"
                                                  "    inputs.learn: false\nlogic:\n  ros__parameters:\n    x: 1\n")
