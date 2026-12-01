@@ -74,7 +74,9 @@ def generate_launch_description():
                           "mqtt_port": LaunchConfiguration("mqtt_port"),
                           "data_dir": LaunchConfiguration("data_dir"),
                           "extra_config": LaunchConfiguration("extra_config"),
-                          "hardware": LaunchConfiguration("hardware")}.items())
+                          "hardware": LaunchConfiguration("hardware"),
+                          # The simulated Tron has no cameras; fake_dock_marker alone sends hw/dock_marker.
+                          "vision": "off", "stereo": "off", "right": "off", "rear": "off"}.items())
     return LaunchDescription([
         DeclareLaunchArgument("link", default_value="/tmp/mowbite_sim_mcu"),
         DeclareLaunchArgument("gnss_link", default_value="/tmp/mowbite_sim_gnss"),
