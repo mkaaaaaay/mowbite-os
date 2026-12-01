@@ -53,14 +53,15 @@ def test_the_driver_restarts_latched(start, monkeypatch, tmp_path, hardware):  #
 
 def test_stereo_starts_with_the_hardware_and_its_switch(executables):
     assert "tron_stereo_node" in executables(stereo="on")
-    assert "tron_stereo_node" not in executables()
+    assert "tron_stereo_node" in executables()
+    assert "tron_stereo_node" not in executables(stereo="off")
     assert "tron_vision_node" not in executables(stereo="on")
 
 
 def test_rear_starts_with_the_hardware_and_its_switch(executables):
     assert "tron_rear_node" in executables(rear="on")
     assert "tron_rear_node" in executables()
-    assert "tron_rear_node" not in executables(stereo="on", vision="on", right="on", rear="off")
+    assert "tron_rear_node" not in executables(stereo="off", vision="on", right="on", rear="off")
 
 
 def test_right_starts_with_the_hardware_and_its_switch(executables):
@@ -83,7 +84,7 @@ def test_right_node_side_starts_only_the_picture(executables):
 
 
 def test_another_right_node_starts_no_right_camera(executables):
-    started = executables(right="on", right_node="ai", rear="off")
+    started = executables(right="on", right_node="ai", rear="off", stereo="off")
     assert not {"tron_vision_node", "tron_side_node", "mowbite_camera_node"} & set(started)
 
 
@@ -143,8 +144,8 @@ def test_the_buttons_start_with_the_own_driver_only(executables):
 
 def test_another_value_starts_nothing(executables):
     assert not {"tron_stereo_node", "mowbite_camera_node"} & set(executables(stereo="yes", rear="off"))
-    assert not {"tron_side_node", "mowbite_camera_node"} & set(executables(right="yes", rear="off"))
-    assert not {"tron_rear_node", "mowbite_camera_node"} & set(executables(rear="1"))
+    assert not {"tron_side_node", "mowbite_camera_node"} & set(executables(right="yes", rear="off", stereo="off"))
+    assert not {"tron_rear_node", "mowbite_camera_node"} & set(executables(rear="1", stereo="off"))
 
 
 # The camera service comes with any camera process, each has a picture on hw/cameras, and only then.
@@ -154,7 +155,7 @@ def test_the_camera_service_starts_with_a_camera(executables, switches):
 
 
 def test_no_camera_service_without_a_camera(executables):
-    assert "mowbite_camera_node" not in executables(rear="off")
+    assert "mowbite_camera_node" not in executables(rear="off", stereo="off")
 
 
 # The check of the parameter files is asked for every node the launch can build, so none starts on a value left unset.
