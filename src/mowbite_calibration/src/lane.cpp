@@ -53,16 +53,17 @@ class Field {
     for (const Ring& ring : region.obstacles) obstacles_.push_back(BoxOf(ring, clearance));
   }
 
-  bool Free(double x, double y) const {
+  // kNone where base_link may be, else what is in the way.
+  Blocker At(double x, double y) const {
     for (size_t i = 0; i < obstacles_.size(); i++) {
       if (!obstacles_[i].Contains(x, y)) continue;
       const Ring& ring = region_.obstacles[i];
-      if (InsideRing(ring, x, y) || DistanceToRing(ring, x, y) < clearance_) return false;
+      if (InsideRing(ring, x, y) || DistanceToRing(ring, x, y) < clearance_) return Blocker::kObstacle;
     }
     for (size_t i = 0; i < allowed_.size(); i++) {
-      if (allowed_[i].Contains(x, y) && InsideRing(region_.allowed[i], x, y)) return true;
+      if (allowed_[i].Contains(x, y) && InsideRing(region_.allowed[i], x, y)) return Blocker::kNone;
     }
-    return false;
+    return Blocker::kEdge;
   }
 
  private:
@@ -74,9 +75,10 @@ class Field {
 
 // The longest lane up to config.length along heading from (x, y) whose strip is free: rows of points across it from
 // its back end forward, up to the last row before the first that is not free, and short of the station by its
-// clearance. Below 0 where not even a lane of length 0 fits.
+// clearance. Below 0 where not even a lane of length 0 fits. by: what ended it short of config.length.
 double FreeLength(const Field& field, const Region& region, double x, double y, double heading, double radius,
-                  const LaneConfig& config) {
+                  const LaneConfig& config, Blocker* by) {
+  *by = Blocker::kNone;
   const double ux = std::cos(heading);
   const double uy = std::sin(heading);
   // The strip runs from -radius behind base_link to end ahead of it, radius to each side.
@@ -89,8 +91,14 @@ double FreeLength(const Field& field, const Region& region, double x, double y, 
     if (side < config.station_clearance) {
       const double reach = std::sqrt(config.station_clearance * config.station_clearance - side * side);
       // Behind the back end the distance does not depend on the length.
-      if (along < -radius && std::hypot(-radius - along, side) < config.station_clearance) return -1;
-      if (along >= -radius) end_limit = std::min(end_limit, along - reach);
+      if (along < -radius && std::hypot(-radius - along, side) < config.station_clearance) {
+        *by = Blocker::kStation;
+        return -1;
+      }
+      if (along >= -radius && along - reach < end_limit) {
+        end_limit = along - reach;
+        *by = Blocker::kStation;
+      }
     }
   }
   if (end_limit < radius) return -1;
@@ -103,7 +111,11 @@ double FreeLength(const Field& field, const Region& region, double x, double y, 
     const double cy = y + s * uy;
     for (int j = 0; j <= across; j++) {
       const double t = -radius + 2.0 * radius * j / across;
-      if (!field.Free(cx - t * uy, cy + t * ux)) return last_free - radius;
+      const Blocker blocker = field.At(cx - t * uy, cy + t * ux);
+      if (blocker != Blocker::kNone) {
+        *by = blocker;
+        return last_free - radius;
+      }
     }
     last_free = s;
     if (s >= end_limit - kEpsilon) break;
@@ -117,6 +129,16 @@ double Floor(double length) {
 
 }  // namespace
 
+const char* BlockerName(Blocker blocker) {
+  switch (blocker) {
+    case Blocker::kStation: return "station";
+    case Blocker::kObstacle: return "obstacle";
+    case Blocker::kEdge: return "edge";
+    case Blocker::kNone:
+    default: return "";
+  }
+}
+
 LaneChoice ChooseLane(const Region& region, double x, double y, double heading, double body_radius,
                       const LaneConfig& config) {
   const double radius = body_radius + config.margin;
@@ -125,6 +147,7 @@ LaneChoice ChooseLane(const Region& region, double x, double y, double heading, 
   choice.strip_width = 2.0 * radius;
   double best = -1;
   double best_heading = heading;
+  Blocker best_by = Blocker::kNone;
   const int half = std::max(1, static_cast<int>(std::lround(M_PI / config.direction_step)));
   // Nearest first, left before right; the opposite direction once.
   for (int k = 0; k <= half; k++) {
@@ -132,20 +155,23 @@ LaneChoice ChooseLane(const Region& region, double x, double y, double heading, 
       if ((k == 0 || k == half) && side < 0) continue;
       const double direction = std::atan2(std::sin(heading + side * k * config.direction_step),
                                           std::cos(heading + side * k * config.direction_step));
-      const double length = FreeLength(field, region, x, y, direction, radius, config);
+      Blocker by = Blocker::kNone;
+      const double length = FreeLength(field, region, x, y, direction, radius, config, &by);
       if (length >= config.length - kEpsilon) {
         choice.lane = Lane{x, y, direction, config.length};
         choice.free_length = config.length;
         choice.strip_length = config.length + 2.0 * radius;
         return choice;
       }
-      if (length > best + kEpsilon) {
+      if (k == 0 || length > best + kEpsilon) {
         best = length;
         best_heading = direction;
+        best_by = by;
       }
     }
   }
   choice.free_length = std::max(0.0, Floor(best));
+  choice.blocked_by = best_by;
   if (best >= config.min_length - kEpsilon) {
     choice.lane = Lane{x, y, best_heading, std::max(config.min_length, Floor(best))};
     choice.strip_length = choice.lane->length + 2.0 * radius;
@@ -159,7 +185,8 @@ bool LaneFits(const Region& region, const Lane& lane, double body_radius, const 
   LaneConfig exact = config;
   exact.length = lane.length;
   const Field field(region, config.resolution);
-  return FreeLength(field, region, lane.x, lane.y, lane.heading, body_radius + config.margin, exact) >=
+  Blocker by = Blocker::kNone;
+  return FreeLength(field, region, lane.x, lane.y, lane.heading, body_radius + config.margin, exact, &by) >=
          lane.length - kEpsilon;
 }
 

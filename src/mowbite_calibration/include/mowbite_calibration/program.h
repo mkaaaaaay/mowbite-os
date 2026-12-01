@@ -142,6 +142,8 @@ struct Problem {
   std::string reason;
   std::string message;
   std::vector<std::pair<std::string, double>> numbers;
+  // Fixed words among its fields, as blocked_by of NO_ROOM.
+  std::vector<std::pair<std::string, std::string>> words = {};
 };
 
 // A phase began or ended, for the recording; round as in Program::round.

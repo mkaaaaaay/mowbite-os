@@ -31,6 +31,11 @@ struct Lane {
   double length = 0;
 };
 
+// What ends the strip short: the docking station (within station_clearance), an obstacle, the edge of the areas.
+enum class Blocker { kNone, kStation, kObstacle, kEdge };
+
+const char* BlockerName(Blocker blocker);
+
 struct LaneChoice {
   // None without room for min_length.
   std::optional<Lane> lane;
@@ -40,6 +45,8 @@ struct LaneChoice {
   // the one of min_length.
   double strip_length = 0;
   double strip_width = 0;
+  // What ended the longest strip short, kNone with a lane of the full length.
+  Blocker blocked_by = Blocker::kNone;
 };
 
 // A lane needs a strip around it: all of it in the allowed areas of the region, outside of its obstacles and at least

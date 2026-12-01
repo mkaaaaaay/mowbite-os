@@ -88,11 +88,12 @@ const char* FixName(uint8_t solution) {
   }
 }
 
-std::string Fields(const std::vector<std::pair<std::string, double>>& numbers) {
+std::string Fields(const Problem& problem) {
   json fields = json::object();
-  for (const auto& [name, value] : numbers) {
+  for (const auto& [name, value] : problem.numbers) {
     if (std::isfinite(value)) fields[name] = Round(value, 1000.0);
   }
+  for (const auto& [name, word] : problem.words) fields[name] = word;
   return fields.dump();
 }
 
@@ -100,7 +101,7 @@ mowbite_msgs::msg::CalibrationProblem ProblemMsg(const Problem& problem) {
   mowbite_msgs::msg::CalibrationProblem msg;
   msg.reason = problem.reason;
   msg.message = problem.message;
-  msg.fields = Fields(problem.numbers);
+  msg.fields = Fields(problem);
   return msg;
 }
 
@@ -398,15 +399,22 @@ class CalibrationNode : public rclcpp::Node {
     if (!pose_) return {{"NO_ROOM", "No position from the localization", {}}};
     if (lane_ && lane_->lane) return {};
     const double free = lane_ ? lane_->free_length : 0.0;
-    char text[200];
-    std::snprintf(text, sizeof(text), "No room for a calibration drive here: %.1f m free, %.1f m needed", free,
-                  lane_config_.min_length);
-    return {{"NO_ROOM",
-             text,
-             {{"free_length", free},
-              {"length", lane_config_.min_length},
-              {"strip_length", lane_ ? lane_->strip_length : 0.0},
-              {"strip_width", lane_ ? lane_->strip_width : 0.0}}}};
+    const Blocker by = lane_ ? lane_->blocked_by : Blocker::kEdge;
+    const char* remedy = by == Blocker::kStation    ? "the docking station is in the way: drive the mower away from it"
+                         : by == Blocker::kObstacle ? "an obstacle is in the way: drive the mower away from it"
+                                                    : "the area ends: drive the mower further into the area";
+    char text[240];
+    std::snprintf(text, sizeof(text), "No room for a calibration drive here: %.1f m free, %.1f m needed; %s", free,
+                  lane_config_.min_length, remedy);
+    Problem problem{"NO_ROOM",
+                    text,
+                    {{"free_length", free},
+                     {"length", lane_config_.min_length},
+                     {"strip_length", lane_ ? lane_->strip_length : 0.0},
+                     {"strip_width", lane_ ? lane_->strip_width : 0.0},
+                     {"station_clearance", lane_config_.station_clearance}}};
+    if (by != Blocker::kNone) problem.words.emplace_back("blocked_by", BlockerName(by));
+    return {problem};
   }
 
   void PublishStatus() {

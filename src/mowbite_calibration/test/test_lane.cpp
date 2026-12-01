@@ -97,6 +97,7 @@ TEST(Lane, NoRoomBelowTheShortestLane) {
   EXPECT_FALSE(choice.lane);
   EXPECT_GT(choice.free_length, 0.9);
   EXPECT_LT(choice.free_length, 2.0);
+  EXPECT_EQ(choice.blocked_by, mowbite_calibration::Blocker::kEdge);
   // What it would need: the strip of the shortest lane.
   EXPECT_NEAR(choice.strip_length, 2.0 + 2 * (kTron + 0.3), 1e-9);
   // The NX60i, smaller, fits here.
@@ -120,6 +121,18 @@ TEST(Lane, ObstaclesAndThinPolesBlock) {
   const Region off = Map(lawn + R"(, {"outline": [{"x": 3.9, "y": 2.9}, {"x": 4.1, "y": 2.9}, {"x": 4.1, "y": 3.1}],
                                       "properties": {"type": "obstacle", "active": false}})");
   EXPECT_TRUE(LaneFits(off, Lane{2, 3, 0.0, 3.0}, kTron, LaneConfig{}));
+}
+
+// Obstacles all around, 3 m apart: what ends every strip short is an obstacle.
+TEST(Lane, NoRoomBetweenObstaclesSaysSo) {
+  const Region cage = Map(Box(0, 0, 10, 8, "mow") + "," + Box(1.4, 1.4, 1.5, 4.6, "obstacle") + "," +
+                          Box(4.5, 1.4, 4.6, 4.6, "obstacle") + "," + Box(1.4, 1.4, 4.6, 1.5, "obstacle") + "," +
+                          Box(1.4, 4.5, 4.6, 4.6, "obstacle"));
+  const auto choice = ChooseLane(cage, 3, 3, 0.0, kTron, LaneConfig{});
+  EXPECT_FALSE(choice.lane);
+  EXPECT_EQ(choice.blocked_by, mowbite_calibration::Blocker::kObstacle);
+  const auto open = ChooseLane(Map(Box(0, 0, 10, 6, "mow")), 2, 3, 0.0, kTron, LaneConfig{});
+  EXPECT_EQ(open.blocked_by, mowbite_calibration::Blocker::kNone);
 }
 
 TEST(Lane, AcrossAdjacentAreasButNotOutOfThem) {
@@ -149,6 +162,8 @@ TEST(Lane, KeepsAwayFromTheStation) {
   const auto none = ChooseLane(beside, 2, 3, 0.0, kTron, LaneConfig{});
   EXPECT_FALSE(none.lane);
   EXPECT_DOUBLE_EQ(none.free_length, 0.0);
+  EXPECT_EQ(none.blocked_by, mowbite_calibration::Blocker::kStation);
+  EXPECT_STREQ(mowbite_calibration::BlockerName(none.blocked_by), "station");
   // An inactive station does not count.
   const Region off = Map(lawn, R"([{"position": {"x": 6.3, "y": 3}, "heading": 0, "properties": {"active": false}}])");
   EXPECT_TRUE(LaneFits(off, Lane{2, 3, 0.0, 3.0}, kTron, LaneConfig{}));
