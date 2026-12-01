@@ -548,6 +548,10 @@ void LogicCore::OnCapabilities(bool safety_measured, bool charge_stop) {
   Pause(kPauseFault, why);
 }
 
+void LogicCore::OnBladeAllowed(bool allowed) {
+  blade_allowed_ = allowed;
+}
+
 Reason LogicCore::DriveProblem() const {
   Reason why = Busy();
   if (why.empty()) why = HoldProblem();
@@ -800,6 +804,10 @@ Reason LogicCore::MowProblem(const std::vector<std::string>& tasks) const {
     const json& backup_of = data_rollback_.contains("backup_of") ? data_rollback_["backup_of"] : json();
     return Reason("DATA_ROLLBACK", "The data went back to an older backup: check the map and confirm it in the app")
         .With("backup_of", backup_of.is_number_integer() ? backup_of.get<int64_t>() : 0);
+  }
+  if (config_.mow_with_blade && !blade_allowed_) {
+    return Reason("BLADE_NOT_RELEASED", "The driver does not let the blade turn (hw/capabilities blade_allowed): "
+                                        "mowing with the blade does not start");
   }
   if (hw_.rain) return Reason("RAIN", "Rain detected");
   if (!hw_.battery_ok) return Reason("BATTERY_LOW", "No battery level from the driver");

@@ -52,8 +52,8 @@ LogicConfig Tron() {
 }
 
 // On the contacts with two areas, the datum and a safe clock at wall time unix_s for monotonic 0.
-TestCore Docked(double unix_s = kNoon) {
-  TestCore core{Tron()};
+TestCore Docked(double unix_s = kNoon, const LogicConfig& config = Tron()) {
+  TestCore core{config};
   core.OnMapStatus(MapDatum::kMatch, "");
   core.OnHardwareStatus(Healthy(true));
   core.OnCapabilities(true);
@@ -245,6 +245,22 @@ TEST(ScheduleStart, RefusalsInTheirOrderWithSourceSchedule) {
   // The node's problem last.
   TestCore day = Docked();
   EXPECT_EQ(refused(day, Reason("PLANNER_MISSING", "The planner is not running")).code, "PLANNER_MISSING");
+}
+
+// mow_with_blade and a driver that does not let the blade turn: the run is refused at once, nothing is announced.
+TEST(ScheduleStart, WithTheBladeNotAllowedNothingIsAnnounced) {
+  LogicConfig config = Tron();
+  config.mow_with_blade = true;
+  TestCore core = Docked(kNoon, config);
+  EXPECT_EQ(core.StartRun(Plan(), Reason(), 0).code, "BLADE_NOT_RELEASED");
+  const auto events = core.TakeEvents();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].type, "MOWING_REFUSED");
+  EXPECT_EQ(events[0].details["reason"], "BLADE_NOT_RELEASED");
+  EXPECT_EQ(events[0].details["source"], "schedule");
+  EXPECT_TRUE(core.TakeRuns().empty());
+  core.OnBladeAllowed(true);
+  EXPECT_TRUE(core.StartRun(Plan(), Reason(), 0).empty());
 }
 
 // A run of the schedule waives nothing: what holds the mower refuses it like rain, also after the announcement.

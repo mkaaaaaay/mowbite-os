@@ -248,6 +248,7 @@ TEST_F(CoreReplay, LogicCore) {
     pose.orientation_valid = true;
     logic.Call<&L::OnMapStatus>(MapDatum::kMatch, std::string());
     logic.Call<&L::OnCapabilities>(true, true);
+    logic.Call<&L::OnBladeAllowed>(true);
     logic.Call<&L::OnMowMap>(std::vector<JobArea>{{"front", "Front", true}, {"bed", "Bed", false}}, Reason());
     for (int i = 0; i < 100; ++i) {
       const double now = 0.1 * i;

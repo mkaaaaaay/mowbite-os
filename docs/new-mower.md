@@ -90,7 +90,8 @@ Duties:
   it as the last frame, and after the silence the stops wait 0.5 s while heartbeats go; otherwise `LAST_SETPOINT`.
 - Blade allowed: `blade_allowed` of `hw/capabilities` is true when hw/blade would take an on (`allow_blade` of the
   driver, false in read_only). The step `blade` writes `allow_blade` into the file of the setup program when it is
-  false.
+  false. While it is false or has not come yet, mowing with `mow_with_blade` does not start: `mowing.start` and the
+  schedule are refused with `BLADE_NOT_RELEASED`.
 - Release at the mower (optional, G37): a driver that sees every sample of its stop button may recognise the gesture
   itself (`tron_mcu/stop_release.h`: free 2 s, then a short press of 0.1 to 2 s) and report HELD, LONG and CANCELED
   on `hw/button`. It never releases by itself: the logic does, like `emergency.reset`, with the `latch_count` of LONG,

@@ -305,6 +305,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
           safety_told_.reset();
           lock_watch_->Poll();
           TellSafetyLocked();
+          core_.Call<&LogicCore::OnBladeAllowed>(static_cast<bool>(msg->blade_allowed));
           blade_lease_max_s_ = msg->blade_lease_max_s;
           blade_height_control_ = msg->blade_height_control;
           blade_height_min_mm_ = msg->blade_height_min_mm;

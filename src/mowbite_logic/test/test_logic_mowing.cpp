@@ -55,11 +55,13 @@ JobPath Lane(double x0) {
   return path;
 }
 
-TestCore Ready(LogicConfig config = LogicConfig{}) {
+// blade: what the driver said of its blade, nothing without a value.
+TestCore Ready(LogicConfig config = LogicConfig{}, std::optional<bool> blade = true) {
   TestCore core{config};
   core.OnMapStatus(MapDatum::kMatch, "");
   core.OnHardwareStatus(Healthy());
   core.OnCapabilities(true);
+  if (blade) core.OnBladeAllowed(*blade);
   core.OnPose(PoseAt(1, 2));
   core.OnMowMap(Garden(), Reason());
   core.TakeEvents();
@@ -139,6 +141,39 @@ TEST(LogicMowing, StartRefusedWithAReasonAndAnEvent) {
     EXPECT_TRUE(refused->details.contains("severity")) << test.why;
     EXPECT_FALSE(refused->details["message"].get<std::string>().empty()) << test.why;
   }
+}
+
+// mow_with_blade on a mower whose driver does not let the blade turn, or has not said so yet: nothing starts.
+TEST(LogicMowing, StartWithTheBladeNeedsTheDriverToAllowIt) {
+  LogicConfig config;
+  config.mow_with_blade = true;
+  for (const std::optional<bool> told : {std::optional<bool>(false), std::optional<bool>()}) {
+    TestCore core = Ready(config, told);
+    EXPECT_FALSE(Enabled(core, "mowing.start"));
+    EXPECT_EQ(core.OnAction(kStart), ActionResult::kRejected);
+    EXPECT_FALSE(core.Mowing());
+    EXPECT_EQ(core.RobotState().state, "IDLE");
+    const auto events = core.TakeEvents();
+    const Event* refused = Find(events, "MOWING_REFUSED");
+    ASSERT_TRUE(refused);
+    EXPECT_EQ(refused->details["reason"], "BLADE_NOT_RELEASED");
+    EXPECT_EQ(refused->details["resume"], "user");
+    EXPECT_EQ(refused->details["severity"], "warning");
+    core.TakeActionsChanged();
+    core.OnBladeAllowed(true);
+    EXPECT_TRUE(core.TakeActionsChanged());
+    EXPECT_TRUE(Enabled(core, "mowing.start"));
+    EXPECT_EQ(core.OnAction(kStart), ActionResult::kDone);
+    EXPECT_TRUE(core.Mowing());
+  }
+}
+
+// Without mow_with_blade the blade is never asked for: the mower drives its paths whatever the driver allows.
+TEST(LogicMowing, StartWithoutTheBladeAsksNoDriver) {
+  TestCore core = Ready(LogicConfig{}, false);
+  EXPECT_TRUE(Enabled(core, "mowing.start"));
+  EXPECT_EQ(core.OnAction(kStart), ActionResult::kDone);
+  EXPECT_TRUE(core.Mowing());
 }
 
 TEST(LogicMowing, StartOpensAJobAndASessionCarriedByEveryEvent) {

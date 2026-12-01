@@ -81,6 +81,9 @@ class LogicCore {
   // hw/capabilities: whether the platform has a safety measurement (without one only remote control, no driving) and
   // whether its driver can stop charging (charge_stop; without it undocking leaves out that step).
   void OnCapabilities(bool safety_measured, bool charge_stop = true);
+  // hw/capabilities: whether the driver lets the blade turn (blade_allowed). Without it, and until the driver said
+  // so, mowing with mow_with_blade does not start (BLADE_NOT_RELEASED).
+  void OnBladeAllowed(bool allowed);
   // Why a drive cannot start now (BUSY, EMERGENCY, NO_SAFETY_MEASUREMENT, position), empty if it can.
   Reason DriveProblem() const;
   // Starts a drive to (x, y): empty if it may start, else why not (event DRIVE_REFUSED). Shown as IDLE with the sub
@@ -610,6 +613,7 @@ class LogicCore {
   // The file of SetUnwritableFile.
   std::string unwritable_file_;
   bool safety_measured_ = false;
+  bool blade_allowed_ = false;
   // Until the driver says otherwise, undocking waits for charging to be off.
   bool charge_stop_ = true;
   // What the node has not taken yet, oldest first; flags (StopRequest, ChargeOff, ...) at most once.

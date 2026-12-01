@@ -83,6 +83,7 @@ LogicCore Mowing() {
   core.OnMapStatus(MapDatum::kMatch, "");
   core.OnHardwareStatus(Healthy());
   core.OnCapabilities(true);
+  core.OnBladeAllowed(true);
   core.OnPose(PoseAt(1, 1));
   core.OnMowMap({{"lawn", "Lawn", true}}, Reason());
   core.OnMapDock(kDock);

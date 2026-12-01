@@ -192,7 +192,8 @@ mowbite_logic:
     # got no answer, mowing ends, the job kept, and the mower goes home (DOCKING with the reason PLANNER_TIMEOUT).
     # Where it cannot go home it pauses as for a way or a plan that failed.
     plan_timeout: 30.0
-    # Mowing. The blade turns only with mow_with_blade here and where the driver allows it, and only on mow segments.
+    # Mowing. The blade turns only with mow_with_blade here and where the driver allows it, and only on mow segments;
+    # with mow_with_blade and a driver that does not allow it mowing does not start (BLADE_NOT_RELEASED).
     # It runs on a lease of blade_lease s, renewed every blade_renew s. mower_spinup_rpm 0: no wait for the blade;
     # BLADES events from blade_running_rpm on. gps_wait_time s of good position before mowing goes on.
     # Below battery_critical_voltage for battery_critical_time s mowing goes home at once. battery_hot_temperature (°C)
