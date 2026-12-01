@@ -488,7 +488,9 @@ class LogicCore {
   Reason UndockEndProblem(double x, double y) const;
   // DOCK_UNREACHABLE when the line onto the station begins outside of the drivable areas.
   Reason ApproachProblem() const;
-  double DockAccuracyLimit() const;
+  double DockAccuracyLimit() const {
+    return mowbite_logic::DockAccuracyLimit(config_);
+  }
   // The heading of the mower on the docking station.
   double DockedHeading() const;
   // The contacts lie behind base_link: the mower backs onto the station and leaves it forwards.

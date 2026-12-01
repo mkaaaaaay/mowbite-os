@@ -1,6 +1,5 @@
 #include "mowbite_logic/logic_core.h"
 
-#include <algorithm>
 #include <utility>
 
 namespace mowbite_logic {
@@ -16,10 +15,6 @@ void LogicCore::OnDrivableAreas(std::vector<Ring> drivable, std::vector<Ring> ob
   obstacles_ = std::move(obstacles);
   drivable_problem_ = problem;
   docking_part_.CheckDockInAreas(CoreAccess(*this));
-}
-
-double LogicCore::DockAccuracyLimit() const {
-  return mowbite_logic::DockAccuracyLimit(config_);
 }
 
 bool LogicCore::DockContact() const {
