@@ -304,7 +304,7 @@ class TestRecording(unittest.TestCase):
         self.assertIsNotNone(saved)
         self.assertNotIn("recorded_body", saved["properties"])
 
-    def test_07_reversing_gives_no_body(self):
+    def test_07_reversing_keeps_the_body(self):
         self.probe.act("recording.start")
         self.assertTrue(self.enabled("recording.ring_start"))
         self.probe.drive([(self.probe.x, self.probe.y), (15, 0)])
@@ -325,9 +325,8 @@ class TestRecording(unittest.TestCase):
         self.probe.act("recording.save:mow")
         recorded = self.probe.wait(lambda: self.probe.events_of("AREA_RECORDED")[recorded_since:])
         self.assertIsNotNone(recorded, "no AREA_RECORDED")
-        self.assertFalse(recorded[0]["driven"])
-        self.assertEqual(recorded[0]["driven_reason"], "REVERSED")
+        self.assertTrue(recorded[0]["driven"], recorded[0].get("driven_reason"))
         saved = self.probe.wait(lambda: next((a for a in self.probe.map["areas"] if a["id"] == recorded[0]["area_id"]),
                                              None))
         self.assertIsNotNone(saved)
-        self.assertNotIn("recorded_body", saved["properties"])
+        self.assertIn("recorded_body", saved["properties"])

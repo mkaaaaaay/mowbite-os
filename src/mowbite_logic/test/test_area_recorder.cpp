@@ -1088,7 +1088,7 @@ TEST(DrivenRing, AHalfTurnOnTheSpot) {
 }
 
 TEST(DrivenRing, AFlatCrossingOrAStartReachedClosesTheRing) {
-  // Without a crossing the closing edge counts up to 0.3 m, as a driven edge (Fund 20, 01.12.).
+  // Without a crossing the closing edge counts up to 0.3 m, as a driven edge.
   const Track track = Recorded(Rectangle(3, 2));
   ASSERT_LE(Distance(track.ring.back(), track.ring.front()), 0.3);
   EXPECT_EQ(DrivenProblem(track.ring, track.marks, false), "");
@@ -1101,7 +1101,7 @@ TEST(DrivenRing, AFlatCrossingOrAStartReachedClosesTheRing) {
   EXPECT_EQ(DrivenProblem(across.ring, across.marks, true), "CLOSING");
 }
 
-TEST(RecorderDriven, ReversingTakesPointsBackAndTheRingIsNotDriven) {
+TEST(RecorderDriven, ReversingTakesPointsBackAndTheRingStaysDriven) {
   AreaRecorder plain = Writable();
   plain.OnAction("recording.ring_start");
   Drive(plain, Lap(3, 2));
@@ -1129,8 +1129,8 @@ TEST(RecorderDriven, ReversingTakesPointsBackAndTheRingIsNotDriven) {
   EXPECT_NE(std::find_if(notices.begin(), notices.end(),
                          [](const std::string& line) { return line.find("while reversing") != std::string::npos; }),
             notices.end());
-  // The edge after the stretch backwards was never driven; with an offset the body would swing beyond the track.
-  EXPECT_EQ(DrivenReason(recorder), "REVERSED");
+  // Back on the line and forward again: the edge after it is short and keeps its direction.
+  EXPECT_EQ(DrivenReason(recorder), "");
   EXPECT_EQ(DrivenReason(plain), "");
 }
 
@@ -1144,7 +1144,7 @@ TEST(RecorderDriven, ReversingOnAnArcWithAnOffsetFails) {
     recorder.OnPose(2 - t, 0.3 * t * t, std::atan2(-0.6 * t, 1), 0.02f, true);
   }
   Drive(recorder, {{1, 0.3}, {3, 0.3}, {3, 2}, {0, 2}, {0, 0.15}, {0.6, -0.05}});
-  EXPECT_EQ(DrivenReason(recorder), "REVERSED");
+  EXPECT_EQ(DrivenReason(recorder), "GAP");
 }
 
 TEST(RecorderDriven, LessThanTwoStepsBackwardsChangeNothing) {
@@ -1243,7 +1243,7 @@ TEST(RecorderDriven, TheWheelsShowReversingFromTwoCentimetres) {
     int hints = 0;
     for (const auto& event : recorder.TakeEvents()) hints += event.details["reason"] == "REVERSING";
     EXPECT_EQ(hints, reversing ? 1 : 0) << travel.size();
-    EXPECT_EQ(DrivenReason(recorder), reversing ? "REVERSED" : "") << travel.size();
+    EXPECT_EQ(DrivenReason(recorder), "") << travel.size();
   }
 }
 
@@ -1298,7 +1298,10 @@ TEST(RecorderDriven, UnderTenCentimetresBackOnlyTheWheelsShowIt) {
     }
     const Point2 out{3 + 0.5 * std::cos(M_PI / 6), 0.91 + 0.5 * std::sin(M_PI / 6)};
     Drive(recorder, {{3, 0.91}, out, {out.x, 2}, {0, 2}, {0, 0.15}, {0.6, -0.05}});
-    EXPECT_EQ(DrivenReason(recorder), wheels ? "REVERSED" : "") << wheels;
+    int hints = 0;
+    for (const auto& event : recorder.TakeEvents()) hints += event.details["reason"] == "REVERSING";
+    EXPECT_EQ(hints, wheels ? 1 : 0);
+    EXPECT_EQ(DrivenReason(recorder), "") << wheels;
   }
 }
 
@@ -1443,7 +1446,7 @@ TEST(RecorderDriven, ABreakOrReversingOnTheEdgeIntoTheCrossingCounts) {
     if (k != 6) return;
     for (const double s : {0.49, 0.43}) reversed.OnPose(s * std::cos(a), 0.15 - s * std::sin(a), -a, 0.02f, true);
   });
-  EXPECT_EQ(DrivenReason(reversed), "REVERSED");
+  EXPECT_EQ(DrivenReason(reversed), "GAP");
 }
 
 TEST(RecorderDriven, BothEdgesAtTheCrossingCountWhole) {
@@ -1507,7 +1510,7 @@ TEST(RecorderDriven, LostWheelsLeaveReversingByThePoseAsItIs) {
 TEST(LogicRecording, TheWheelsTellTheDrivenTrack) {
   // Wheel travel with every pose; none; none for 0.6 s halfway; 5 cm back halfway while the pose stands; one value
   // that is no number halfway.
-  const std::vector<std::string> expected = {"", "INTERRUPTED", "INTERRUPTED", "REVERSED", "INTERRUPTED"};
+  const std::vector<std::string> expected = {"", "INTERRUPTED", "INTERRUPTED", "", "INTERRUPTED"};
   for (size_t c = 0; c < expected.size(); c++) {
     TestCore core{LogicConfig{}};
     core.OnHardwareStatus(Healthy());

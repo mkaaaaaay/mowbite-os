@@ -223,7 +223,7 @@ TEST(LogicMarkerGuide, DocksByTheMarker) {
   EXPECT_FALSE(core.MarkerWanted());
 }
 
-// Field 28.11.: by the marker the mower stands beside the start of the line, the map at it. The try fails and counts,
+// By the marker the mower stands beside the start of the line, the map at it. The try fails and counts,
 // the next one goes to the approach point by the map and asks for the marker again.
 TEST(LogicMarkerGuide, BesideTheStartTheNextTryBeginsAtTheApproachPoint) {
   TestCore core = AtTheApproachPoint();
@@ -246,7 +246,7 @@ TEST(LogicMarkerGuide, BesideTheStartTheNextTryBeginsAtTheApproachPoint) {
   Take(core, DockingLeg::Kind::kLine, LegFrame::kDock);
 }
 
-// Field 28.11.: the station 0.44 m outside of the area, docking failed with TRANSIT_FAILED. The map says so once,
+// The station 0.44 m outside of the area, docking failed with TRANSIT_FAILED. The map says so once,
 // when it happens, and again only after it fitted.
 TEST(LogicMarkerGuide, AStationOutsideOfTheAreasIsReportedOnce) {
   TestCore core{Tron()};
@@ -271,7 +271,7 @@ TEST(LogicMarkerGuide, AStationOutsideOfTheAreasIsReportedOnce) {
   EXPECT_EQ(outside->details["reason"], "APPROACH_OUTSIDE");
 }
 
-// Field 28.11.: the rear camera was off, nothing came on hw/dock_marker. The reason says no dock camera runs.
+// The rear camera was off, nothing came on hw/dock_marker. The reason says no dock camera runs.
 TEST(LogicMarkerGuide, WithoutAnyMessageNoDockCameraRuns) {
   TestCore core = AtTheApproachPoint();
   core.OnTick(100.0 + kMarkerSilentS + 0.1);

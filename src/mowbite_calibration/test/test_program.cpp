@@ -486,7 +486,7 @@ TEST_F(ProgramTest, NotTurningInTheDeadZone) {
   EXPECT_EQ(EndsWith(400), "NOT_TURNING");
 }
 
-// Field 28.11. (wet grass, 4 degrees): the wheels turn at the rate, the mower at a third of it for seconds and at 0.69
+// Wet grass, 4 degrees: the wheels turn at the rate, the mower at a third of it for seconds and at 0.69
 // of it over the drive. Slip ends nothing, here half of it; a mower that the wheels do not turn is stuck.
 TEST_F(ProgramTest, SlippingWheelsTurnOnStuckOnesEndIt) {
   mower_.grip = 0.5;

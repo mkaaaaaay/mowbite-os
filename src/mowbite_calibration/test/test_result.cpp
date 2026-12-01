@@ -114,7 +114,7 @@ TEST(Result, StatusWithoutEvaluationOrWithoutAWholeDrive) {
   EXPECT_EQ(ended["summary"], "The drive stopped: NO_RTK");
 }
 
-// Field 28.11.: ticks_per_m 928.1 +- 5.73 where 4.64 is needed, the distance between the wheels without ticks; the
+// ticks_per_m 928.1 +- 5.73 where 4.64 is needed, the distance between the wheels without ticks; the
 // values that are ok can be taken, one more round would likely make ticks_per_m ok.
 TEST(Result, NotReadyWithValuesThatAreOkIsPartial) {
   json evaluation = Evaluation();

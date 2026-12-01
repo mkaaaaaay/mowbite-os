@@ -296,7 +296,7 @@ TEST(DockEstimator, WithoutDirectionTheStartNeedsAFreshHint) {
   EXPECT_NEAR(w.est.PositionAccuracy(w.t), 0.97 * 5.0 * kDeg, 0.01);
 }
 
-// Field 28.11.: at the approach point the marker 1.00 m off and 13 degrees beside the axis, without a direction of its
+// At the approach point the marker 1.00 m off and 13 degrees beside the axis, without a direction of its
 // own, the heading of the map 13 degrees off. The bearing from the position by the map gives the heading.
 TEST(DockEstimator, WithoutDirectionTheBearingFromThePositionHintGivesTheHeading) {
   DockWorld w;

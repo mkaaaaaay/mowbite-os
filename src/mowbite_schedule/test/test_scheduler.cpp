@@ -142,7 +142,7 @@ TEST_F(SchedulerTest, T0_TheMapWaitingForItsConfirmationStartsNothing) {
   EXPECT_STREQ(scheduler_->UnavailableReason(), "platform_off");
 }
 
-// Fund 17 (01.12.): off in the platform file, the setup releases it once its lock is open and dock_test passed; the
+// Off in the platform file, the setup releases it once its lock is open and dock_test passed; the
 // user turns it on then, it never comes on by itself. The setup taking it back stops the starts.
 TEST_F(SchedulerTest, TheSetupReleasesTheSchedule) {
   ScheduleFile off = File();
