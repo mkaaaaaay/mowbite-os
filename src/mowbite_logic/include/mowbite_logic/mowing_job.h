@@ -44,6 +44,11 @@ constexpr double kDriveOnSeekM = 1.0;
 // where a number is missing: then nothing says it stands on that lane.
 std::vector<JobPose> LaneAhead(const JobPath& path, int index, double x, double y, double heading);
 
+// Whether a way with this drive_on_length of PlanTransit may be driven: a number from 0 to the 3 m of the planner,
+// above 0 only for a request that had poses to drive on along (asked).
+constexpr double kDriveOnAnswerMaxM = 3.0;
+bool DriveOnAnswerFits(double length, bool asked);
+
 // The route cut into the paths of mowing.plan, with the heading and segment type of every pose. Without headings in
 // the answer each pose faces the next one.
 std::vector<JobPath> JobPaths(const CoverageAnswer& answer);

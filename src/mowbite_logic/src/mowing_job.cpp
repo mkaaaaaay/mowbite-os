@@ -74,6 +74,11 @@ std::vector<JobPose> LaneAhead(const JobPath& path, int index, double x, double 
   return ahead;
 }
 
+bool DriveOnAnswerFits(double length, bool asked) {
+  if (!std::isfinite(length) || length < 0 || length > kDriveOnAnswerMaxM) return false;
+  return asked || length == 0;
+}
+
 std::vector<JobPath> JobPaths(const CoverageAnswer& answer) {
   const size_t n = answer.poses.size();
   // The type of the stretch from each pose to the next; where two segments meet, the later one.

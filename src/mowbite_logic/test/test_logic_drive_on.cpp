@@ -467,6 +467,18 @@ TEST(LaneAhead, NoneRightAtItsEndWithoutAPathOrWithoutNumbers) {
   EXPECT_TRUE(LaneAhead(broken, 1, 1.6, 2.0, 0.0).empty());
 }
 
+TEST(LaneAhead, AnAnswerDrivesOnOnlyWhereItWasAskedAndWithinTheLimit) {
+  EXPECT_TRUE(DriveOnAnswerFits(0.0, false));
+  EXPECT_TRUE(DriveOnAnswerFits(0.0, true));
+  EXPECT_TRUE(DriveOnAnswerFits(1.2, true));
+  EXPECT_TRUE(DriveOnAnswerFits(kDriveOnAnswerMaxM, true));
+  EXPECT_FALSE(DriveOnAnswerFits(0.01, false));
+  EXPECT_FALSE(DriveOnAnswerFits(kDriveOnAnswerMaxM + 0.01, true));
+  EXPECT_FALSE(DriveOnAnswerFits(-0.01, true));
+  EXPECT_FALSE(DriveOnAnswerFits(std::numeric_limits<double>::quiet_NaN(), true));
+  EXPECT_FALSE(DriveOnAnswerFits(std::numeric_limits<double>::infinity(), true));
+}
+
 TEST(DriveOnPoses, TheLaneAheadGoesWithTheWayHome) {
   TestCore core = OnTheLane();
   EXPECT_EQ(Xs(core.DriveOnPoses()).front(), 1.7);
