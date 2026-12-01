@@ -214,7 +214,7 @@ TEST(Catalog, DrivenReasonsInTheOrderOfTheCheck) {
       ASSERT_NE(text, texts->second.end()) << value << " " << language;
       EXPECT_FALSE(text->second.name.empty()) << value << " " << language;
       EXPECT_FALSE(text->second.fix.empty()) << value << " " << language;
-      const std::string edge = std::string(language) == "de" ? "ohne den genauen Rand" : "without the exact edge";
+      const std::string edge = std::string(language) == "de" ? "mit den jetzigen Maßen" : "with the body of now";
       EXPECT_NE(text->second.help.find(edge), std::string::npos) << value << " " << language;
     }
   }
