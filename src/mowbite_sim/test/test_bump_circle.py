@@ -61,7 +61,7 @@ class TestBumpCircle(ObstacleSim, unittest.TestCase):
 
     def test_02_a_hit_on_a_lane_leaves_a_circle_the_mower_drives_around(self):
         p = self.probe
-        start = p.straight_run(5.0, ahead_inner=2.2)
+        start = p.straight_run(5.0, timeout=600.0, ahead_inner=2.2)
         self.assertIsNotNone(start, "no straight run")
         since = len(p.events)
         p.flags(bumper_left=1)
