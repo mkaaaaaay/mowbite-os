@@ -155,7 +155,7 @@ def choose(service):
         return _path(SEED) if seed else _library(to)
     if service:
         unsettled = _unsettled()
-        _write(_path(UNSETTLED), f"{unsettled + 1}\n")
+        _count(unsettled + 1)
         if unsettled >= MAX_UNSETTLED:
             log(f"{unsettled} starts did not run {SETTLE} s: the seed runs")
             return _path(SEED)
@@ -163,9 +163,17 @@ def choose(service):
     return _library(current) or _path(SEED)
 
 
+def _count(unsettled):
+    """Without the count the host still starts; starts that do not settle then never lead to the seed."""
+    try:
+        _write(_path(UNSETTLED), f"{unsettled}\n")
+    except OSError as error:
+        log(f"the count {UNSETTLED} cannot be written: {error}")
+
+
 def settled():
     """The host ran SETTLE s: this start counts as good."""
-    _write(_path(UNSETTLED), "0\n")
+    _count(0)
 
 
 def confirmed():

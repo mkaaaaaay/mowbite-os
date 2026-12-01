@@ -146,6 +146,16 @@ class BootTest(unittest.TestCase):
         mowbite_boot.settled()
         self.assertEqual(mowbite_boot.choose(True), os.path.join(self.opt, A))
 
+    # /run that cannot be written costs the count, not the start.
+    def test_a_count_that_cannot_be_written_stops_no_start(self):
+        self.link("current", A)
+        run = self.root + mowbite_boot.RUN
+        os.makedirs(os.path.dirname(run))
+        open(run, "w").close()
+        for _ in range(mowbite_boot.MAX_UNSETTLED + 1):
+            self.assertEqual(mowbite_boot.choose(True), os.path.join(self.opt, A))
+        mowbite_boot.settled()
+
     def test_the_command_line_takes_what_is_confirmed(self):
         self.link("current", B)
         self.pending(to=B, **{"from": A}, tried=False)
