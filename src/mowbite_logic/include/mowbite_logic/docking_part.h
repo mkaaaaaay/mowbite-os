@@ -18,6 +18,9 @@ class DockingPart {
 
   void SetTurningRadius(double radius);
   Reason ApproachProblem(CoreFacts core) const;
+  // DOCK_OUTSIDE_AREAS once the station or the approach point lies outside of the drivable areas, again only after
+  // they fit or the other one is outside.
+  void CheckDockInAreas(CoreAccess core);
   Reason DockingProblem(CoreFacts core) const;
   Reason StartDocking(CoreAccess core);
   void BeginDocking(CoreAccess core);
@@ -80,6 +83,8 @@ class DockingPart {
   }
 
  private:
+  // The reason of the last DOCK_OUTSIDE_AREAS while it holds, empty while the station fits.
+  std::string dock_outside_;
   // Docking with the current settings onto the station of the map, the line within marker_range where Guided; in
   // docking.test onto the station of the marker.
   DockingSequence NewDocking(CoreFacts core) const;

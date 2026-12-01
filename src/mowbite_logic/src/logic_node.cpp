@@ -45,6 +45,17 @@ Reason FollowerMissing() {
   return Reason("FOLLOWER_MISSING", "The follower is not running");
 }
 
+// TRANSIT_FAILED with the code of the planner as cause and what the user can do about it.
+Reason TransitFailed(const std::string& code, const std::string& message) {
+  std::string remedy;
+  if (code == "NO_WAY") remedy = ": record the areas or a navigation area wider where it drives, obstacle areas off it";
+  if (code == "START_OUTSIDE") remedy = ": drive the mower into an area";
+  if (code == "GOAL_OUTSIDE") remedy = ": record the area or a navigation area up to the goal, around a docking station";
+  Reason why("TRANSIT_FAILED", "Transit planning failed: " + message + remedy);
+  if (!code.empty()) why.With("cause", code);
+  return why;
+}
+
 }  // namespace
 
 std::string ClientSuffix(const std::string& client) {
@@ -778,8 +789,7 @@ void LogicNode::OnTransit(uint64_t seq, const PlanTransit::Response& response) {
     drive_.planning = false;
     if (!response.success) {
       drive_.no_way = response.code == "NO_WAY" || response.code == "START_OUTSIDE";
-      EndDrive(false, Reason("TRANSIT_FAILED", "Transit planning failed: " + response.message),
-               FollowPath::Result::REASON_INVALID, 0);
+      EndDrive(false, TransitFailed(response.code, response.message), FollowPath::Result::REASON_INVALID, 0);
     } else if (response.path.poses.empty()) {
       // Already there; the planner says so in its message.
       RespondDrive(drive_.header, true, "already there: " + response.message);

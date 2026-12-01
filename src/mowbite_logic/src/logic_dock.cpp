@@ -15,6 +15,7 @@ void LogicCore::OnDrivableAreas(std::vector<Ring> drivable, std::vector<Ring> ob
   drivable_ = std::move(drivable);
   obstacles_ = std::move(obstacles);
   drivable_problem_ = problem;
+  docking_part_.CheckDockInAreas(CoreAccess(*this));
 }
 
 double LogicCore::DockAccuracyLimit() const {
@@ -27,6 +28,7 @@ bool LogicCore::DockContact() const {
 
 void LogicCore::OnMapDock(const std::optional<DockPose>& dock) {
   dock_ = dock;
+  docking_part_.CheckDockInAreas(CoreAccess(*this));
 }
 
 bool LogicCore::ContactsBack() const {

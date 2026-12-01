@@ -246,6 +246,31 @@ TEST(LogicMarkerGuide, BesideTheStartTheNextTryBeginsAtTheApproachPoint) {
   Take(core, DockingLeg::Kind::kLine, LegFrame::kDock);
 }
 
+// Field 28.11.: the station 0.44 m outside of the area, docking failed with TRANSIT_FAILED. The map says so once,
+// when it happens, and again only after it fitted.
+TEST(LogicMarkerGuide, AStationOutsideOfTheAreasIsReportedOnce) {
+  TestCore core{Tron()};
+  core.OnMapDock(kDock);
+  core.OnDrivableAreas({kLawn}, {});
+  auto events = core.TakeEvents();
+  const Event* outside = Find(events, "DOCK_OUTSIDE_AREAS");
+  ASSERT_TRUE(outside);
+  EXPECT_EQ(outside->details["reason"], "STATION_OUTSIDE");
+  EXPECT_EQ(outside->details["severity"], "warning");
+  core.OnDrivableAreas({kLawn}, {});
+  EXPECT_FALSE(Find(core.TakeEvents(), "DOCK_OUTSIDE_AREAS"));
+  const Ring station_too{{-1.5, -2.0}, {4.0, -2.0}, {4.0, 2.0}, {-1.5, 2.0}};
+  core.OnDrivableAreas({station_too}, {});
+  EXPECT_FALSE(Find(core.TakeEvents(), "DOCK_OUTSIDE_AREAS"));
+  // Only the station in a navigation area: the approach point 0.8 m in front of it lies outside.
+  const Ring nav{{-1.5, -0.5}, {-0.9, -0.5}, {-0.9, 0.5}, {-1.5, 0.5}};
+  core.OnDrivableAreas({nav}, {});
+  events = core.TakeEvents();
+  outside = Find(events, "DOCK_OUTSIDE_AREAS");
+  ASSERT_TRUE(outside);
+  EXPECT_EQ(outside->details["reason"], "APPROACH_OUTSIDE");
+}
+
 // Field 28.11.: the rear camera was off, nothing came on hw/dock_marker. The reason says no dock camera runs.
 TEST(LogicMarkerGuide, WithoutAnyMessageNoDockCameraRuns) {
   TestCore core = AtTheApproachPoint();

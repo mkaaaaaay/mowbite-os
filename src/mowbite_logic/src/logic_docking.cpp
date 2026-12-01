@@ -7,6 +7,7 @@
 
 #include "mowbite_logic/direct_route.h"
 #include "mowbite_logic/docking_part.h"
+#include "mowbite_logic/undocking.h"
 
 namespace mowbite_logic {
 
@@ -55,6 +56,31 @@ Reason DockingPart::StartDocking(CoreAccess core) {
   core.AddEvent("DOCKING", std::move(details));
   BeginDocking(core);
   return {};
+}
+
+void DockingPart::CheckDockInAreas(CoreAccess core) {
+  const auto& station = core.dock();
+  const auto& areas = core.drivable();
+  if (!station || areas.empty()) return;
+  const auto inside = [&areas](double x, double y) {
+    return std::any_of(areas.begin(), areas.end(), [&](const Ring& ring) { return InsideRing(ring, x, y); });
+  };
+  const Point2 approach = NewDocking(core).ApproachPoint();
+  Reason why;
+  if (!inside(station->x, station->y)) {
+    why = Reason("STATION_OUTSIDE", "The docking station lies outside of the drivable areas: record a navigation area "
+                                    "around it that touches the mowing area");
+  } else if (!Reachable(areas, core.obstacles(), approach.x, approach.y)) {
+    why = Reason("APPROACH_OUTSIDE", "The point in front of the docking station lies outside of the drivable areas: "
+                                     "record the mowing area or a navigation area up to and around the station");
+  }
+  if (why.code == dock_outside_) return;
+  dock_outside_ = why.code;
+  if (why.empty()) return;
+  json details = json::object();
+  PutReason(&details, "DOCK_OUTSIDE_AREAS", why);
+  core.AddEvent("DOCK_OUTSIDE_AREAS", std::move(details));
+  core.Notify(why.message);
 }
 
 void DockingPart::BeginDocking(CoreAccess core) {
