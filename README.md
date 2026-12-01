@@ -306,8 +306,8 @@ The packages in `src/`:
 - [MowBite Planner](https://github.com/mkaaaaaay/mowbite-planner): the mowing planner, it keeps the whole mower away
   from edges and obstacles, not just its middle.
 - [mowbite-releases](https://github.com/mkaaaaaay/mowbite-releases): the signed release files of MowBite OS.
-- [MowBite for Home Assistant](https://github.com/mkaaaaaay/mowbite-ha): Home Assistant integration for OpenMower
-  mowers, with the MowBite card and map.
+- [MowBite for Home Assistant](https://github.com/mkaaaaaay/mowbite-ha): Home Assistant integration for mowers that
+  run OpenMower or MowBite OS, with the MowBite card and map.
 - [MowBite Updater](https://github.com/mkaaaaaay/mowbite-updater): keeps OpenMower, MowBite and the planner up to
   date on OpenMower mowers.
 - [MowBite Discord](https://discord.gg/VpPFRx9Ce4): questions, test reports and news.
