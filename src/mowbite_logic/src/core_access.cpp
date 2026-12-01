@@ -187,6 +187,10 @@ void CoreAccess::Notify(std::string line) {
   core_->Notify(std::move(line));
 }
 
+void CoreAccess::LockDriveOn() {
+  core_->LockDriveOn();
+}
+
 void CoreAccess::SetState(State state) {
   core_->SetState(state);
 }

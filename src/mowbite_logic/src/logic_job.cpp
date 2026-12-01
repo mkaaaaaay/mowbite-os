@@ -42,13 +42,16 @@ void LogicCore::OnMowMap(std::vector<JobArea> areas, const Reason& problem) {
   const uint64_t shape_before = before ? before->shape : 0;
   job.SetAreas(std::move(areas));
   mow_map_problem_ = problem;
+  // The plan is for an area that is no longer where it was, no longer mowed or of another shape.
+  const JobArea* area = job.CurrentArea();
+  const bool outdated = job.HasPlan() && (!area || area->id != job.progress().area_id || !area->mowable ||
+                                          area->shape != shape_before);
+  // Out of MOWING the plan stays for the next start, which plans anew; none of its lanes is driven on.
+  if (outdated) mowing_.PlanOutdated();
   if (state_ != State::kMowing) return;
   if (!problem.empty()) Pause(kPauseFault, problem);
-  // The plan is for an area that is no longer where it was, no longer mowed or of another shape: it goes, continue
-  // plans anew.
-  const JobArea* area = job.CurrentArea();
-  if (job.HasPlan() &&
-      (!area || area->id != job.progress().area_id || !area->mowable || area->shape != shape_before)) {
+  if (outdated) {
+    // It goes, continue plans anew.
     Pause(kPauseFault, Reason("MAP_CHANGED", "The mowing areas changed while mowing: continue plans anew"));
     mowing_.DropPlan();
   }

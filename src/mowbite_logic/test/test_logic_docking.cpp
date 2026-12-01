@@ -700,12 +700,21 @@ TEST(Docking, AWayBarredForgetsTheCirclesOfTheBumperForTheNextTry) {
   EXPECT_NEAR(core.Circles()[0].x, 3.0 + kTurningRadius + 0.08 + 0.235, 1e-9);
   // Released, home again: the planner finds no way with the circle, the next try goes without it.
   core.OnHardwareStatus(At(Healthy(), 60.0));
+  // 1 m from where it was released a drive-on is allowed again, the circle keeps it off what was hit.
+  core.OnPose(PoseAt(3.0, 0.5));
+  ASSERT_FALSE(core.DriveOnAllowed());
+  core.OnPose(PoseAt(3.0, -0.1));
+  ASSERT_TRUE(core.DriveOnAllowed());
   ASSERT_TRUE(core.StartDocking().empty());
   Take(core, DockingLeg::Kind::kApproach);
   core.TakeEvents();
   core.OnDockingLegEnded(LegEnd::kFailed,
                          Reason("TRANSIT_FAILED", "Transit planning failed").With("cause", "START_OUTSIDE"));
   EXPECT_TRUE(core.Circles().empty());
+  // Without the circle nothing does: the try without it gets no drive-on, until 1 m from here.
+  EXPECT_FALSE(core.DriveOnAllowed());
+  ASSERT_TRUE(core.DriveOnLockNow().place);
+  EXPECT_DOUBLE_EQ(core.DriveOnLockNow().place->second, -0.1);
   EXPECT_EQ(Types(core.TakeEvents()), (std::vector<std::string>{"DOCKING_RETRY"}));
   Take(core, DockingLeg::Kind::kApproach);
   // A failure of another kind keeps them.
@@ -718,9 +727,11 @@ TEST(Docking, AWayBarredForgetsTheCirclesOfTheBumperForTheNextTry) {
   other.OnHardwareStatus(At(Healthy(), 60.0));
   ASSERT_TRUE(other.StartDocking().empty());
   Take(other, DockingLeg::Kind::kApproach);
+  other.OnPose(PoseAt(3.0, -0.1));
   other.OnDockingLegEnded(LegEnd::kFailed,
                           Reason("TRANSIT_FAILED", "Transit planning failed").With("cause", "SEARCH_LIMIT"));
   EXPECT_EQ(other.Circles().size(), 1u);
+  EXPECT_TRUE(other.DriveOnAllowed());
 }
 
 TEST(Docking, AWayThatFailsIsTriedAgain) {

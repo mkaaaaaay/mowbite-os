@@ -75,6 +75,7 @@ class CoreAccess : public CoreFacts {
   HomeWatch& home();
   std::string AddEvent(const std::string& type, json details);
   void Notify(std::string line);
+  void LockDriveOn();
   void SetState(State state);
   void CommandCancels();
   void RefuseStart(const Reason& why);

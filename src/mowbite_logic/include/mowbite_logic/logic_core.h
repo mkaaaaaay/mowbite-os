@@ -84,7 +84,7 @@ class LogicCore {
   // hw/capabilities: whether the driver lets the blade turn (blade_allowed). Without it, and until the driver said
   // so, mowing with mow_with_blade does not start (BLADE_NOT_RELEASED).
   void OnBladeAllowed(bool allowed);
-  // Whether a way of the planner may begin with a drive-on (PlanTransit allow_drive_on), which leaves a place the
+  // Whether a way of the planner may begin with a drive-on (PlanTransit drive_on), which leaves a place the
   // body does not fit in without the usual room: not in an emergency, not while an object holds the mower, and not
   // while the lock stands. Every emergency locks, whatever its reason, also the restart hold and one the first report
   // of the driver brings; missing telemetry only once the driver had sent some, so a start alone locks nothing. The
@@ -92,6 +92,11 @@ class LogicCore {
   // good positions only (the first one after it where there was none). A jump of the position moves that place to
   // the next good position.
   bool DriveOnAllowed() const;
+  // drive_on of PlanTransit for the way home: the lane the mower stands on from the first pose ahead of it
+  // (LaneAhead), empty unless DriveOnAllowed, the position is good and the plan of the lane is the one of the map as
+  // it is. The lock stands anew where the circles of the bumper went for want of a way around them: nothing else keeps
+  // a drive-on off what was hit.
+  std::vector<JobPose> DriveOnPoses() const;
   const DriveOnLock& DriveOnLockNow() const {
     return drive_on_lock_;
   }
@@ -593,8 +598,10 @@ class LogicCore {
   void OnBumped(double now_s);
   // The circle of a hit once the mower stands: OBSTACLE_BUMPED, and the job cuts its plan by it.
   void SettleBump(double now_s);
-  // The circles of the bumper go, with a line why.
-  void ForgetBumped(const std::string& why);
+  // The circles of the bumper go, with a line why: whether there were any.
+  bool ForgetBumped(const std::string& why);
+  // No way with them: they go, and the drive-on is locked from here as nothing keeps it off what was hit any more.
+  void GiveUpBumped();
   // Stops a drive or a leg on its way; a drive ends with the first reason given.
   void CancelDrive(const Reason& reason);
   void Unpause(int why);
@@ -606,6 +613,8 @@ class LogicCore {
   bool PoseGood() const;
   // The lock of the drive-on after every change of the emergency and of the pose.
   void WatchDriveOn();
+  // The lock stands from where the mower is now.
+  void LockDriveOn();
   void CheckpointNow();
   // STORAGE_NOT_WRITABLE with the file while one cannot be written, else empty.
   Reason StorageProblem() const;

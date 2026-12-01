@@ -64,7 +64,7 @@ struct PoseSnapshot {
   float position_accuracy_at_heading = 999;
 };
 
-// The lock of the drive-on of the planner (PlanTransit allow_drive_on) after an emergency: place is where base_link
+// The lock of the drive-on of the planner (PlanTransit drive_on) after an emergency: place is where base_link
 // stood when the emergency ended, none while it lasts or until a good position came. It ends kDriveOnFreeM m from
 // the place.
 constexpr double kDriveOnFreeM = 1.0;

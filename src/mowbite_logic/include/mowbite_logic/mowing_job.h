@@ -28,6 +28,22 @@ struct JobPath {
 // The perimeter, lanes and the turns between them are mowed; the blade is off on a transit.
 bool IsMowKind(uint8_t kind);
 
+// drive_on of PlanTransit: m of the lane handed to the planner at most, m between two of its poses at most, m ahead of
+// base_link the first one lies, m base_link may lie beside the lane and rad it may head off it, and m of the lane past
+// the pose the mower got to it is sought on. The planner takes 3 m and 0.25 m at most, from the mower on.
+constexpr double kDriveOnLengthM = 2.7;
+constexpr double kDriveOnStepM = 0.2;
+constexpr double kDriveOnFirstM = 0.1;
+constexpr double kDriveOnAsideM = 0.2;
+constexpr double kDriveOnAngle = 0.5;
+constexpr double kDriveOnSeekM = 1.0;
+
+// The lane ahead of a mower at (x, y, heading) that follows path and got to its pose index: from kDriveOnFirstM ahead
+// of where the mower lies on the path, every pose of the path and points of its stretches in between, to the end of
+// the path, of its mowed stretches or of kDriveOnLengthM. None for a mower beside the path or heading off it, and none
+// where a number is missing: then nothing says it stands on that lane.
+std::vector<JobPose> LaneAhead(const JobPath& path, int index, double x, double y, double heading);
+
 // The route cut into the paths of mowing.plan, with the heading and segment type of every pose. Without headings in
 // the answer each pose faces the next one.
 std::vector<JobPath> JobPaths(const CoverageAnswer& answer);

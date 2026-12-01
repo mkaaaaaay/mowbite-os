@@ -25,6 +25,13 @@ class MowingPart {
   void ApplySkips(CoreAccess core);
   // The plan, its cut and a plan or cut on its way go; the place stays for the next plan.
   void DropPlan();
+  // The map is no longer the one the plan was made of.
+  void PlanOutdated() {
+    plan_outdated_ = true;
+  }
+  // The lane a mower at (x, y, heading) stands on, ahead of it (LaneAhead): none without a plan of the map as it is,
+  // so none after a restart and none without a job.
+  std::vector<JobPose> LaneAhead(double x, double y, double heading) const;
   void Pause(CoreAccess core, int why, const Reason& reason);
   void Unpause(CoreAccess core, int why);
   JobStep NextJobStep(CoreAccess core, double now_s);
@@ -150,6 +157,8 @@ class MowingPart {
   // without a way leaves the objects to the hold until it ends.
   bool hold_on_lane_ = false;
   bool avoid_failed_ = false;
+  // The map changed since the plan was made while the plan stayed (out of MOWING): until the next plan.
+  bool plan_outdated_ = false;
   // Why the next skip of an area is made: MANUAL by the app, SCHEDULE for a pause of the schedule.
   Reason skip_why_;
   double last_checkpoint_s_ = 0;

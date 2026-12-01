@@ -583,6 +583,17 @@ bool LogicCore::DriveOnAllowed() const {
   return !drive_on_lock_.locked && !emergency_ && !obstacle_part_.Holding();
 }
 
+std::vector<JobPose> LogicCore::DriveOnPoses() const {
+  if (!DriveOnAllowed() || !PoseGood()) return {};
+  return mowing_.LaneAhead(pose_->x, pose_->y, pose_->heading);
+}
+
+void LogicCore::LockDriveOn() {
+  drive_on_lock_.locked = true;
+  drive_on_lock_.place.reset();
+  WatchDriveOn();
+}
+
 void LogicCore::RestoreDriveOnLock(bool with_place, double x, double y) {
   drive_on_lock_.locked = true;
   drive_on_lock_.place.reset();
@@ -645,7 +656,7 @@ void LogicCore::RefuseDrive(const Reason& why) {
 
 void LogicCore::OnDriveEnded(bool arrived, const Reason& reason) {
   if (state_ != State::kDriving) return;
-  if (!arrived && WayBarred(reason)) ForgetBumped("no way with them");
+  if (!arrived && WayBarred(reason)) GiveUpBumped();
   json details = {{"phase", "end"}, {"arrived", arrived}};
   PutReason(&details, "DRIVE", reason);
   AddEvent("DRIVE", std::move(details));

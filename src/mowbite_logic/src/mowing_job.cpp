@@ -2,17 +2,76 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace mowbite_logic {
 
 namespace {
 
 constexpr int kCheckpointVersion = 1;
+constexpr double kDriveOnNoStretchM = 1e-6;
 
 }  // namespace
 
 bool IsMowKind(uint8_t kind) {
   return kind == kSegmentPerimeter || kind == kSegmentLane || kind == kSegmentTurn;
+}
+
+std::vector<JobPose> LaneAhead(const JobPath& path, int index, double x, double y, double heading) {
+  const std::vector<JobPose>& poses = path.poses;
+  if (poses.size() < 2 || index < 0 || static_cast<size_t>(index) >= poses.size()) return {};
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(heading)) return {};
+  const auto length = [&poses](size_t i) {
+    return std::hypot(poses[i + 1].x - poses[i].x, poses[i + 1].y - poses[i].y);
+  };
+  // The stretch the mower lies on: the nearest one from the stretch that leads to its pose on.
+  size_t on = 0;
+  double along = 0;
+  double aside = std::numeric_limits<double>::infinity();
+  double sought = 0;
+  for (size_t i = index > 0 ? index - 1 : 0; i + 1 < poses.size() && sought <= kDriveOnSeekM; ++i) {
+    const double len = length(i);
+    if (!std::isfinite(len)) return {};
+    // A pose given twice is no stretch with a course.
+    if (len < kDriveOnNoStretchM) continue;
+    const double dx = poses[i + 1].x - poses[i].x;
+    const double dy = poses[i + 1].y - poses[i].y;
+    const double t = std::clamp(((x - poses[i].x) * dx + (y - poses[i].y) * dy) / (len * len), 0.0, 1.0);
+    const double d = std::hypot(poses[i].x + t * dx - x, poses[i].y + t * dy - y);
+    if (d < aside) {
+      aside = d;
+      on = i;
+      along = t * len;
+    }
+    if (static_cast<int>(i) >= index) sought += len;
+  }
+  if (!(aside <= kDriveOnAsideM)) return {};
+  std::vector<JobPose> ahead;
+  // m of the path from where the mower lies on it: to the start of the stretch, and to the next point to give.
+  double walked = -along;
+  double next = kDriveOnFirstM;
+  for (size_t i = on; i + 1 < poses.size() && IsMowKind(poses[i].kind); ++i) {
+    const double len = length(i);
+    if (!std::isfinite(len)) return {};
+    if (len < kDriveOnNoStretchM) continue;
+    const double course = std::atan2(poses[i + 1].y - poses[i].y, poses[i + 1].x - poses[i].x);
+    if (i == on && !(std::abs(std::remainder(course - heading, 2 * M_PI)) <= kDriveOnAngle)) return {};
+    // Points of the stretch, none within 2 cm of its end: the pose there follows.
+    for (; next < walked + len - 0.02; next += kDriveOnStepM) {
+      if (next > kDriveOnLengthM) return ahead;
+      const double t = (next - walked) / len;
+      ahead.push_back({poses[i].x + t * (poses[i + 1].x - poses[i].x), poses[i].y + t * (poses[i + 1].y - poses[i].y),
+                       course, poses[i].kind});
+    }
+    walked += len;
+    if (walked > kDriveOnLengthM) return ahead;
+    if (walked >= kDriveOnFirstM) {
+      if (!std::isfinite(poses[i + 1].heading)) return {};
+      ahead.push_back(poses[i + 1]);
+      next = walked + kDriveOnStepM;
+    }
+  }
+  return ahead;
 }
 
 std::vector<JobPath> JobPaths(const CoverageAnswer& answer) {

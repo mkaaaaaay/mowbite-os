@@ -2064,8 +2064,13 @@ TEST(LogicBump, AnApproachWithoutAWayForgetsTheCircles) {
   // The next path starts 1 m back: an approach, past the circle kept.
   ASSERT_EQ(core.NextJobStep(63).kind, JobStep::Kind::kApproach);
   ASSERT_EQ(core.Circles().size(), 1u);
+  // 1 m from where the emergency was released a drive-on is allowed again, the circle keeps it off what was hit.
+  core.OnPose(PoseAt(1.0, 4.0));
+  ASSERT_TRUE(core.DriveOnAllowed());
   core.OnLegEnded(LegEnd::kNoWay, 0, Reason("NO_WAY", "no way"));
   EXPECT_TRUE(core.Circles().empty());
   EXPECT_EQ(core.RobotState().state, "PAUSED");
   EXPECT_EQ(core.RobotState().pause_reason, "NO_WAY_AROUND");
+  // Without the circle nothing does: the lock stands anew from here.
+  EXPECT_FALSE(core.DriveOnAllowed());
 }

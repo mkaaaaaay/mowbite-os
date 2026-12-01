@@ -75,6 +75,7 @@ void MowingPart::PrepareStart(CoreAccess core) {
   job_.SetPassOver(request.pass_over);
   // Planned anew on every start, the map may have changed; the fingerprint keeps the place if the plan is the same.
   job_.Restore(job_.progress());
+  plan_outdated_ = false;
   leg_ = Leg::kNone;
   stopping_ = false;
   approached_ = false;
@@ -87,9 +88,16 @@ void MowingPart::PrepareStart(CoreAccess core) {
   gps_resumes_ = 0;
 }
 
+std::vector<JobPose> MowingPart::LaneAhead(double x, double y, double heading) const {
+  const JobPath* path = job_.CurrentPath();
+  if (!path || plan_outdated_) return {};
+  return mowbite_logic::LaneAhead(*path, job_.progress().index, x, y, heading);
+}
+
 void MowingPart::DropPlan() {
   if (leg_ == Leg::kPlanning || leg_ == Leg::kCutting) leg_ = Leg::kNone;
   job_.Restore(job_.progress());
+  plan_outdated_ = false;
   cut_.reset();
   cutting_added_.clear();
   recut_ = detour_ = false;
@@ -305,6 +313,7 @@ void MowingPart::DropCut(CoreAccess core, const std::string& why) {
   core.obstacle_part().ClearCircles();
   core.obstacle_part().TakeCirclesChanged();
   core.Notify("Mowing: " + why + ", stopping at the obstacles again");
+  if (bumped) core.LockDriveOn();
   // No sensor stops for what the bumper hit: the mower drives there again only once the user lets it.
   if (bumped) Pause(core, kPauseFault, Reason("NO_WAY_AROUND", "No way around what the bumper hit"));
 }
@@ -446,6 +455,7 @@ void MowingPart::OnJobPlanned(CoreAccess core, std::vector<JobPath> paths, const
   leg_ = Leg::kNone;
   planner_silent_ = 0;
   job_.SetPlan(std::move(paths), fingerprint);
+  plan_outdated_ = false;
   approached_ = false;
   // A new plan is cut by the circles kept before the first leg.
   cut_.reset();

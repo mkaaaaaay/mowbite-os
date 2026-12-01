@@ -346,7 +346,7 @@ std::optional<DockingLeg> LogicCore::TakeDockingLeg() {
 
 void LogicCore::OnDockingLegEnded(LegEnd end, const Reason& reason) {
   // The next try plans without them.
-  if (end != LegEnd::kDone && WayBarred(reason)) ForgetBumped("no way with them");
+  if (end != LegEnd::kDone && WayBarred(reason)) GiveUpBumped();
   docking_part_.OnDockingLegEnded(CoreAccess(*this), end, reason);
 }
 
@@ -529,8 +529,14 @@ void LogicCore::SettleBump(double now_s) {
                                {"resume", "auto"}});
 }
 
-void LogicCore::ForgetBumped(const std::string& why) {
-  if (obstacle_part_.DropBumped()) Notify("Obstacles: the circles of the bumper are forgotten, " + why);
+bool LogicCore::ForgetBumped(const std::string& why) {
+  if (!obstacle_part_.DropBumped()) return false;
+  Notify("Obstacles: the circles of the bumper are forgotten, " + why);
+  return true;
+}
+
+void LogicCore::GiveUpBumped() {
+  if (ForgetBumped("no way with them")) LockDriveOn();
 }
 
 bool LogicCore::ObstacleDriving() const {
