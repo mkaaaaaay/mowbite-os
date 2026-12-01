@@ -120,6 +120,12 @@ def tron_geometry(name):
         return yaml.safe_load(f)["mowbite_logic"]["ros__parameters"]["geometry"][name]
 
 
+def tron_outline():
+    """The corners (x, y) of the body of the Tron around base_link (m)."""
+    flat = tron_geometry("robot_outline")
+    return list(zip(flat[0::2], flat[1::2]))
+
+
 # fake_tron flags of a real Tron: RTK at 10 Hz with 2 mm per fix (measured 15.11. at rest: 1.0 mm east, 1.7 mm north,
 # no drift to be seen up to 95 s) and 3 mm drifting over 60 s for multipath (assumed), the fix 0.1 s late, wheels report
 # 6 % too little, a wheel below 0.05 m/s stands, the base turns on 0.395 m while the MCU counts 0.40 m, 0.01 rad of yaw
@@ -509,6 +515,19 @@ def distance_to(ring, x, y):
     return min(to_edge(ring[i - 1], ring[i]) for i in range(len(ring)))
 
 
+def outside(rings, x, y):
+    """m the point lies outside of all the rings, 0 inside of one."""
+    if any(inside(ring, x, y) for ring in rings):
+        return 0.0
+    return min(distance_to(ring, x, y) for ring in rings)
+
+
+def reach(rings, outline, t):
+    """m the corners of the outline of the body at the true pose t reach outside of all the rings."""
+    c, s = math.cos(t["yaw"]), math.sin(t["yaw"])
+    return max(outside(rings, t["x"] + px * c - py * s, t["y"] + px * s + py * c) for px, py in outline)
+
+
 def quantile(values, q):
     ordered = sorted(values)
     return ordered[min(len(ordered) - 1, int(q * len(ordered)))]
@@ -821,6 +840,11 @@ class SimProbe:
     def logged(self, text, timeout=10.0, since=0):
         """Whether a log line with that text came within timeout s, among the lines from index since on."""
         return self.wait(lambda: any(text in line for line in self.logs[since:]), timeout)
+
+    def log_lines(self, since, text):
+        """The log lines from line since on that hold text."""
+        with self.lock:
+            return [line for line in self.logs[since:] if text in line]
 
     def started(self, send, timeout=60.0):
         """send() starts mowing, a drive or docking; again on a refusal with a code of NOT_FOUND_YET until timeout s.

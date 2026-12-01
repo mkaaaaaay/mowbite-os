@@ -25,8 +25,8 @@ from rcl_interfaces.msg import Log
 from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from sim_common import LATCHED, REAL_FAULTS, ROSOUT, SimProbe, distance_to, inside, sim_description  # noqa: E402
-from sim_common import sim_files, tron_geometry, wrap  # noqa: E402
+from sim_common import LATCHED, REAL_FAULTS, ROSOUT, SimProbe, outside, reach, sim_description  # noqa: E402
+from sim_common import sim_files, tron_outline, wrap  # noqa: E402
 
 REAL = os.environ.get("MOWBITE_HOME_TURN_AWAY") == "real"
 WORK = tempfile.mkdtemp(prefix="mowbite_home_turn_away_")
@@ -46,6 +46,7 @@ TURN_FROM = 0.68
 # m the follower lets the body get further out of the areas in a turn on the spot.
 TURN_ROOM = 0.05
 DOCKED = [-1.0, 0.0, 0.0]
+AREAS = (YARD, LAWN)
 GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                      "outline": [{"x": x, "y": y} for x, y in YARD]},
                     {"id": "lawn",
@@ -54,7 +55,7 @@ GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"}
                      "outline": [{"x": x, "y": y} for x, y in LAWN]}],
           "docking_stations": [{"id": "dock", "position": {"x": -1.0, "y": 0.0}, "heading": math.pi}]}
 # The contour of the body around base_link (m).
-OUTLINE = list(zip(tron_geometry("robot_outline")[0::2], tron_geometry("robot_outline")[1::2]))
+OUTLINE = tron_outline()
 
 with open(CONFIG, "w") as f:
     f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n    allow_blade: true\n"
@@ -67,19 +68,6 @@ with open(CONFIG, "w") as f:
 
 def generate_test_description():
     return sim_description(WORK, 18850, extra_config=CONFIG)
-
-
-def outside(x, y):
-    """m the point lies outside of the yard and the lawn."""
-    if inside(YARD, x, y) or inside(LAWN, x, y):
-        return 0.0
-    return min(distance_to(YARD, x, y), distance_to(LAWN, x, y))
-
-
-def reach(t):
-    """m the corners of the body at the true pose t reach outside of the yard and the lawn."""
-    c, s = math.cos(t["yaw"]), math.sin(t["yaw"])
-    return max(outside(t["x"] + px * c - py * s, t["y"] + px * s + py * c) for px, py in OUTLINE)
 
 
 class Probe(SimProbe):
@@ -102,11 +90,6 @@ class Probe(SimProbe):
         self.replace_map = self.node.create_client(ReplaceMap, "map/replace")
         self.start()
         self.spawn(self._record)
-
-    def lines(self, since, text):
-        """The log lines from line since on that hold text."""
-        with self.lock:
-            return [line for line in self.logs[since:] if text in line]
 
 
 class TestHomeTurnAway(unittest.TestCase):
@@ -161,18 +144,18 @@ class TestHomeTurnAway(unittest.TestCase):
         docking = p.event(since, "DOCKING", 5)
         self.assertIsNotNone(docking, p.events[since:])
         self.assertEqual(docking["reason"], "MANUAL", docking)
-        self.assertTrue(p.wait(lambda: p.lines(lines, "driving "), 60), (p.truth(), p.events[since:]))
+        self.assertTrue(p.wait(lambda: p.log_lines(lines, "driving "), 60), (p.truth(), p.events[since:]))
         away = [float(m.group(1)) for m in (re.search(r"turned away by (-?[0-9.]+) deg", line)
-                                            for line in p.lines(lines, "transit ")) if m]
-        self.assertTrue(away, (p.truth(), p.lines(lines, "transit ")))
+                                            for line in p.log_lines(lines, "transit ")) if m]
+        self.assertTrue(away, (p.truth(), p.log_lines(lines, "transit ")))
         self.assertIsNotNone(p.event(since, "DOCKED", 300), p.events[since:])
         truth = p.truth()
         self.assertTrue(truth["dock_ok"], truth)
         types = [e["type"] for e in p.events[since:]]
         for absent in ("EMERGENCY", "OBSTACLE_BUMPED", "DOCKING_RETRY", "DOCKING_FAILED", "DOCKING_DIRECT"):
             self.assertNotIn(absent, types, p.events[since:])
-        self.assertEqual(p.lines(lines, "turning on the spot by"), [], "the follower refused a turn on the spot")
-        self.assertEqual(p.lines(lines, "on along the lane"), [])
+        self.assertEqual(p.log_lines(lines, "turning on the spot by"), [], "the follower refused a turn on the spot")
+        self.assertEqual(p.log_lines(lines, "on along the lane"), [])
         with p.lock:
             track = list(p.track[index:])
         # Where it stood while the way was planned, and the turn on that spot.
@@ -186,12 +169,13 @@ class TestHomeTurnAway(unittest.TestCase):
                 break
             turn.append(t)
         turned = max(abs(wrap(t["yaw"] - stood["yaw"])) for t in turn)
-        further = max(reach(t) for t in turn) - reach(stood)
-        out = max(outside(t["x"], t["y"]) for t in track)
+        further = max(reach(AREAS, OUTLINE, t) for t in turn) - reach(AREAS, OUTLINE, stood)
+        out = max(outside(AREAS, t["x"], t["y"]) for t in track)
+        over_home = max(reach(AREAS, OUTLINE, t) for t in track)
         print(f"turn-away{' (real)' if REAL else ''}: by {away[0]:.0f} deg at x {stood['x']:.2f}, turned "
-              f"{turned:.2f} rad on the spot, the body {reach(stood):.3f} m outside where it stood and "
-              f"{further:.3f} m further while it turned, {max(reach(t) for t in track):.3f} m on the whole way home, "
-              f"base_link {out:.3f} m outside at most")
+              f"{turned:.2f} rad on the spot, the body {reach(AREAS, OUTLINE, stood):.3f} m outside where it stood and "
+              f"{further:.3f} m further while it turned, {over_home:.3f} m on the whole way home, base_link "
+              f"{out:.3f} m outside at most")
         self.assertGreater(turned, 0.2, turn)
         self.assertLess(further, TURN_ROOM)
         self.assertLess(out, 0.05)

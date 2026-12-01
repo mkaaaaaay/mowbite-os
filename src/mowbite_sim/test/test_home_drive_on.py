@@ -25,8 +25,8 @@ from rcl_interfaces.msg import Log
 from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from sim_common import LATCHED, ROSOUT, SimProbe, distance_to, inside, sim_description, sim_files  # noqa: E402
-from sim_common import tron_geometry, wrap  # noqa: E402
+from sim_common import LATCHED, ROSOUT, SimProbe, outside, reach, sim_description, sim_files  # noqa: E402
+from sim_common import tron_outline, wrap  # noqa: E402
 
 WORK = tempfile.mkdtemp(prefix="mowbite_home_drive_on_")
 STATE, FLAGS, RX, DATA = sim_files(WORK)
@@ -48,6 +48,7 @@ STOP_BEFORE = 0.30
 ABORT_BEFORE = 0.25
 NO_WAY_FROM, NO_WAY_TO = 0.45, 0.40
 DOCKED = [-1.0, 0.0, 0.0]
+AREAS = (YARD, LAWN)
 GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                      "outline": [{"x": x, "y": y} for x, y in YARD]},
                     {"id": "lawn",
@@ -60,7 +61,7 @@ GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"}
                      "outline": [{"x": x, "y": y} for x, y in BED_NORTH]}],
           "docking_stations": [{"id": "dock", "position": {"x": -1.0, "y": 0.0}, "heading": math.pi}]}
 # The contour of the body around base_link (m).
-OUTLINE = list(zip(tron_geometry("robot_outline")[0::2], tron_geometry("robot_outline")[1::2]))
+OUTLINE = tron_outline()
 # What the follower strays from a way of the planner, which keeps the body 0.10 m off a bed (m).
 STRAY = 0.06
 
@@ -90,19 +91,6 @@ def off_the_bed(t, bed):
     return least
 
 
-def outside(x, y):
-    """m the point lies outside of the yard and the lawn."""
-    if inside(YARD, x, y) or inside(LAWN, x, y):
-        return 0.0
-    return min(distance_to(YARD, x, y), distance_to(LAWN, x, y))
-
-
-def reach(t):
-    """m the corners of the body at the true pose t reach outside of the yard and the lawn."""
-    c, s = math.cos(t["yaw"]), math.sin(t["yaw"])
-    return max(outside(t["x"] + px * c - py * s, t["y"] + px * s + py * c) for px, py in OUTLINE)
-
-
 class Probe(SimProbe):
     truth_tries = 5
 
@@ -128,10 +116,8 @@ class Probe(SimProbe):
 
     def driven_on(self, since):
         """m the ways logged from line since on first went on along the lane."""
-        with self.lock:
-            lines = list(self.logs[since:])
         return [float(m.group(1)) for m in (re.search(r"the first ([0-9.]+) m on along the lane", line)
-                                            for line in lines) if m]
+                                            for line in self.log_lines(since, "on along the lane")) if m]
 
 
 class TestHomeDriveOn(unittest.TestCase):
@@ -246,8 +232,8 @@ class TestHomeDriveOn(unittest.TestCase):
         off = max(abs(t["y"] - NORTH) for t in on)
         turned = max(abs(wrap(t["yaw"] - math.pi)) for t in on)
         nearest = min(off_the_bed(t, bed) for t in track for bed in (BED_SOUTH, BED_NORTH))
-        out = max(outside(t["x"], t["y"]) for t in track)
-        over, over_home = max(reach(t) for t in on), max(reach(t) for t in track)
+        out = max(outside(AREAS, t["x"], t["y"]) for t in track)
+        over, over_home = max(reach(AREAS, OUTLINE, t) for t in on), max(reach(AREAS, OUTLINE, t) for t in track)
         print(f"drive-on: {length:.2f} m from x {stood['x']:.2f}, {off:.3f} m and {turned:.2f} rad off the loop at "
               f"most, the body {nearest:.3f} m from a bed at the nearest, base_link {out:.3f} m outside at most, "
               f"the body {over:.3f} m outside on the drive-on and {over_home:.3f} m on the whole way home")
