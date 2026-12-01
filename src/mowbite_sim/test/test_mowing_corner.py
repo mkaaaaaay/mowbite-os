@@ -1,6 +1,7 @@
 """Mowing a lawn in the shape of an L in the simulation, without recorded_body: the outline is the line of base_link,
-so the body reaches over it, also at the corner that points inwards. The loop follows the line, the follower refuses
-no turn on the spot because of the room of the body, and the job completes.
+so the body reaches over it, also at the corner that points inwards. The area asks the planner for the loop on that
+line (recorded_loop, off by default): the loop follows the line, the follower refuses no turn on the spot because of
+the room of the body, and the job completes.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_mowing_corner.py
 """
@@ -28,8 +29,14 @@ CONFIG = os.path.join(WORK, "mowing_corner.yaml")
 # The corner that points inwards is at INNER; the mower starts at (0, 0) inside.
 INNER = (2.4, 2.2)
 LAWN = [(-0.6, -0.6), (4.6, -0.6), (4.6, 2.2), INNER, (2.4, 4.4), (-0.6, 4.4)]
+# How far inside the line the planner lays the loop, and how far the follower strays from it (m). Without
+# recorded_loop the loop lies half the width of the blade inside, 0.14 m.
+LOOP_MARGIN = 0.03
+STRAY = 0.07
 GARDEN = {
-    "areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn", "outline_count": 1},
+    "areas": [{"id": "lawn",
+               "properties": {"type": "mow", "name": "Lawn", "outline_count": 1,
+                              "planner": {"recorded_loop": True, "recorded_loop_margin": LOOP_MARGIN}},
                "outline": [{"x": x, "y": y} for x, y in LAWN]}],
     "docking_stations": [],
 }
@@ -110,7 +117,8 @@ class TestMowingCorner(unittest.TestCase):
         # The loop runs on the line: base_link comes close to the middle of every side and to the inner corner.
         sides = [((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) for a, b in zip(LAWN, LAWN[1:] + LAWN[:1])]
         far = {point: round(min(math.dist(point, t) for t in track), 2) for point in sides + [INNER]}
-        self.assertLess(max(far.values()), 0.15, f"{far}, spot turns {[(t.kind, round(t.turned, 2)) for t in turns]}")
+        self.assertLess(max(far.values()), LOOP_MARGIN + STRAY,
+                        f"{far}, spot turns {[(t.kind, round(t.turned, 2)) for t in turns]}")
         # Within the margin of the follower's geofence.
         worst = max(0.0 if inside(LAWN, x, y) else distance_to(LAWN, x, y) for x, y in track)
         self.assertLess(worst, 0.2, f"{worst:.2f} m outside")
