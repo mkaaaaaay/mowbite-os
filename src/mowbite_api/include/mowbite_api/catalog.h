@@ -239,7 +239,7 @@ const std::vector<std::string>& CalibrationKeys();
 bool AppliedTo(const Json& applied, const Json& result);
 // The calibration counts as taken (setup condition calibration): result (calibration.result) is done,
 // calibration_applied of the geometry params names it, and every key of CalibrationKeys() still has the value it had
-// then.
+// then, but for keys whose value the result skipped (not measured on this platform).
 bool CalibrationTaken(const Json& result, const Json& geometry_params);
 // A word of schedule.log: what it means, what its detail and more hold (empty: null).
 struct ScheduleLogWord {

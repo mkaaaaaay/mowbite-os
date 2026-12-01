@@ -191,6 +191,20 @@ std::string Recording::End(double wall_t, const std::string& why, const std::str
   return path_;
 }
 
+std::vector<std::string> Recordings(const std::string& folder, size_t max) {
+  std::vector<std::string> names;
+  std::error_code error;
+  for (const auto& item : fs::directory_iterator(folder, error)) {
+    const std::string name = item.path().filename().string();
+    if (IsRecording(name)) names.push_back(name);
+  }
+  // The names carry the UTC time of their start.
+  std::sort(names.begin(), names.end(), std::greater<>());
+  if (names.size() > max) names.resize(max);
+  for (auto& name : names) name = (fs::path(folder) / name).string();
+  return names;
+}
+
 std::vector<std::string> Prune(const std::string& folder, double wall_t, const RecordingLimits& limits,
                                const std::string& keep) {
   struct Entry {

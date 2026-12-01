@@ -63,6 +63,9 @@ class Recording {
 std::vector<std::string> Prune(const std::string& folder, double wall_t, const RecordingLimits& limits,
                                const std::string& keep = "");
 
+// The paths of the finished recordings in folder, newest first, at most max.
+std::vector<std::string> Recordings(const std::string& folder, size_t max);
+
 // Levels of nesting of a JSON value: 0 for a number or text, 1 for a flat object or list.
 int Depth(const json& value);
 

@@ -217,4 +217,21 @@ TEST(CalibrationTaken, ByTheNoteAndTheValues) {
   other["calibration_applied"] = nullptr;
   EXPECT_FALSE(CalibrationTaken(result, other));
   EXPECT_FALSE(CalibrationTaken(Json(), params));
+  EXPECT_FALSE(CalibrationTaken({{"id", "calib-1"}, {"status", "partial"}}, params));
+}
+
+// The Tron has no wheel ticks: the planner skips the distance between the wheels, which calibration.apply cannot
+// take; the other five are enough.
+TEST(CalibrationTaken, ASkippedValueIsNotAskedFor) {
+  Json values = Json::object();
+  for (const auto& key : CalibrationKeys()) {
+    if (key != "track") values[key] = 0.5;
+  }
+  Json params = values;
+  params["track"] = 0.4;
+  params["calibration_applied"] = {{"result_id", "calib-1"}, {"keys", Json::array()}, {"values", values}};
+  Json result = {{"id", "calib-1"}, {"status", "done"}, {"values", Json::array({{{"key", "track"}, {"ok", false}}})}};
+  EXPECT_FALSE(CalibrationTaken(result, params));
+  result["values"][0]["skipped"] = true;
+  EXPECT_TRUE(CalibrationTaken(result, params));
 }

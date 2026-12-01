@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -24,6 +25,13 @@ bool True(const json& object, const char* key) {
 std::string Text(const json& object, const char* key) {
   const auto it = object.find(key);
   return it != object.end() && it->is_string() ? it->get<std::string>() : "";
+}
+
+bool AnyOk(const json& evaluation) {
+  const auto values = evaluation.find("values");
+  if (values == evaluation.end() || !values->is_array()) return false;
+  return std::any_of(values->begin(), values->end(),
+                     [](const json& value) { return value.is_object() && True(value, "ok"); });
 }
 
 }  // namespace
@@ -48,10 +56,12 @@ json Compose(const Ending& ending, const json& evaluation, double station_limit)
     status = "failed";
   } else if (evaluation.is_null()) {
     status = "not_evaluated";
-  } else if (!evaluated || !True(evaluation, "ready")) {
+  } else if (!evaluated) {
     status = "failed";
-  } else {
+  } else if (True(evaluation, "ready")) {
     status = "done";
+  } else {
+    status = AnyOk(evaluation) ? "partial" : "failed";
   }
   result["status"] = status;
   result["reason"] = ending.reason;
@@ -103,7 +113,17 @@ std::string Summary(const json& result) {
       if (value.is_object() && True(value, "ok")) ok++;
     }
   }
-  return std::to_string(ok) + " of " + std::to_string(all) + " values ok";
+  std::string summary = std::to_string(ok) + " of " + std::to_string(all) + " values ok";
+  if (status != "partial") return summary;
+  summary += ", not yet all that are needed";
+  std::string more;
+  const auto round = result.find("one_more_round");
+  if (round != result.end() && round->is_array()) {
+    for (const auto& name : *round) {
+      if (name.is_string()) more += (more.empty() ? "" : ", ") + name.get<std::string>();
+    }
+  }
+  return more.empty() ? summary : summary + ": one more round would likely make " + more + " ok";
 }
 
 bool WriteWhole(const std::string& path, const std::string& text, std::string* why) {

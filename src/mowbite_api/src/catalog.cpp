@@ -940,7 +940,7 @@ const std::vector<Method>& Methods() {
       {"calibration.apply", "mowbite_logic",
        "Takes values of the last calibration into robot.geometry, all or nothing, as robot.geometry.set would (in IDLE "
        "without a sub state and without a hold: -32600 BUSY or HOLD; a range or rule broken: -32602 with its reason "
-       "and key). -32600 NO_RESULT without a result with status done, OUTDATED when robot.geometry changed since the "
+       "and key). -32600 NO_RESULT without a result with status done or partial, OUTDATED when robot.geometry changed since the "
        "drive (version not geometry_version of the result, or the one after its last calibration.apply); -32602 "
        "NOT_OK with key for a key without a value that is ok. keys [] takes none on purpose. GEOMETRY_CHANGED follows "
        "a change; a second call for the same result replaces applied",
@@ -1780,7 +1780,16 @@ bool CalibrationTaken(const Json& result, const Json& geometry_params) {
   if (applied == geometry_params.end() || !AppliedTo(*applied, result)) return false;
   const auto values = applied->find("values");
   if (values == applied->end() || !values->is_object()) return false;
+  // A value the platform cannot measure (skipped, as the distance between the wheels without ticks) is not asked for.
+  const auto skipped = [&](const std::string& key) {
+    const auto list = result.find("values");
+    if (list == result.end() || !list->is_array()) return false;
+    return std::any_of(list->begin(), list->end(), [&](const Json& value) {
+      return value.is_object() && value.value("key", Json()) == key && value.value("skipped", false) == true;
+    });
+  };
   return std::all_of(CalibrationKeys().begin(), CalibrationKeys().end(), [&](const std::string& key) {
+    if (skipped(key)) return true;
     const auto now = geometry_params.find(key);
     const auto then = values->find(key);
     return now != geometry_params.end() && then != values->end() && now->is_number() && then->is_number() &&

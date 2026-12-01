@@ -49,6 +49,8 @@ using mowbite_msgs::msg::GnssFix;
 // Calls of the planner from here carry ids with this prefix; the bridge keeps their answers from MQTT.
 constexpr const char* kCallPrefix = "os/calibration/";
 constexpr const char* kEvaluate = "planner.calib.evaluate";
+// Recordings sent for an evaluation: the planner adds the one before the newest where it ran with the same settings.
+constexpr size_t kEvaluateRecordings = 2;
 // The mounting of the IMU may be this far off as long as it is not measured (rad), as robot.geometry allows.
 constexpr double kMountAllowance = 0.087;
 // The lane is chosen again when the mower moved or turned this much, or the map or the dimensions changed.
@@ -465,8 +467,8 @@ class CalibrationNode : public rclcpp::Node {
         Finish(json(), "STOPPED", "Stopped while the planner evaluated the recording");
         return;
       }
-      if (now - evaluate_s_ > evaluate_timeout_) {
-        RCLCPP_WARN(get_logger(), "Calibration: the planner did not answer within %.0f s", evaluate_timeout_);
+      if (now - evaluate_s_ > evaluate_limit_) {
+        RCLCPP_WARN(get_logger(), "Calibration: the planner did not answer within %.0f s", evaluate_limit_);
         Finish(json(), "", "");
         return;
       }
@@ -547,6 +549,8 @@ class CalibrationNode : public rclcpp::Node {
     if (caps_->wheel_ticks_per_m > 0 && caps_->wheel_distance > 0) {
       head["basis"] = {{"ticks_per_m", caps_->wheel_ticks_per_m}, {"wheel_distance_m", caps_->wheel_distance}};
     }
+    // Without ticks of the wheels the planner leaves out what needs them (the distance between the wheels).
+    head["wheel_ticks"] = caps_->wheel_ticks;
     head["imu_frame"] = imu_frame_;
     head["platform"] = caps_->platform;
     head["imu"] = {{"roll", dimensions_->imu_roll}, {"pitch", dimensions_->imu_pitch}};
@@ -591,16 +595,21 @@ class CalibrationNode : public rclcpp::Node {
       Finish(json(), "", "");
       return;
     }
-    // planner.calib.evaluate {path} over the bridge; the answer comes on bridge/rpc/response or error.
+    // planner.calib.evaluate {paths} over the bridge: this drive and the one before, which the planner adds where it
+    // ran with the same settings. The answer comes on bridge/rpc/response or error.
+    std::vector<std::string> paths = Recordings(RecordingsDir(), kEvaluateRecordings);
+    if (std::find(paths.begin(), paths.end(), ending_.recording) == paths.end()) paths = {ending_.recording};
     call_id_ = std::string(kCallPrefix) + std::to_string(++calls_);
     mowbite_msgs::msg::RpcRequest request;
     request.method = kEvaluate;
-    request.params = json{{"path", ending_.recording}}.dump();
+    request.params = json{{"paths", paths}}.dump();
     request.id = call_id_;
     request_pub_->publish(request);
     evaluating_ = true;
     evaluate_s_ = now;
-    RCLCPP_INFO(get_logger(), "Calibration: the planner evaluates %s", ending_.recording.c_str());
+    evaluate_limit_ = evaluate_timeout_ * static_cast<double>(paths.size());
+    RCLCPP_INFO(get_logger(), "Calibration: the planner evaluates %s with %zu recording(s)", ending_.recording.c_str(),
+                paths.size());
   }
 
   // Called with the mutex held.
@@ -721,7 +730,9 @@ class CalibrationNode : public rclcpp::Node {
   bool recorded_ = false;
   std::string data_dir_;
   std::string software_;
+  // s the planner may take per recording, and for the evaluation running.
   double evaluate_timeout_ = 120.0;
+  double evaluate_limit_ = 120.0;
   std::string imu_frame_ = "base_link";
   std::optional<mowbite_msgs::msg::HardwareCapabilities> caps_;
   std::optional<Dimensions> dimensions_;

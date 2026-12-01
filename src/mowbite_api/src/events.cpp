@@ -1589,7 +1589,7 @@ const std::vector<EventEntry>& Events() {
              Number("expected_s", "s",
                     "Only at start: about how long the drive takes by its phases, without the evaluation")}),
       Event("CALIBRATED", "logic", "The calibration drive ended with its result",
-            {Text("status", "How far the evaluation got", true, {"done", "not_evaluated", "failed"}),
+            {Text("status", "How far the evaluation got", true, {"done", "partial", "not_evaluated", "failed"}),
              Text("summary", "English text of the result", true),
              Text("severity", "info when evaluated, else warning", true, {"info", "warning"})}),
       Event("CALIBRATION_FAILED", "logic", "The calibration drive stopped before its end", Rated(true),

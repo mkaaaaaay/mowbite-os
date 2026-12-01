@@ -103,6 +103,7 @@ TEST(Result, StatusWithoutEvaluationOrWithoutAWholeDrive) {
 
   json short_data = Evaluation();
   short_data["ready"] = false;
+  for (auto& value : short_data["values"]) value["ok"] = false;
   EXPECT_EQ(Compose(Done(), short_data)["status"], "failed");
 
   Ending stopped = Done();
@@ -110,6 +111,27 @@ TEST(Result, StatusWithoutEvaluationOrWithoutAWholeDrive) {
   const json ended = Compose(stopped, json());
   EXPECT_EQ(ended["status"], "failed");
   EXPECT_EQ(ended["summary"], "The drive stopped: NO_RTK");
+}
+
+// Field 28.11.: ticks_per_m 928.1 +- 5.73 where 4.64 is needed, the distance between the wheels without ticks; the
+// values that are ok can be taken, one more round would likely make ticks_per_m ok.
+TEST(Result, NotReadyWithValuesThatAreOkIsPartial) {
+  json evaluation = Evaluation();
+  evaluation["ready"] = false;
+  evaluation["values"][0]["ok"] = false;
+  evaluation["values"][1]["ok"] = false;
+  evaluation["values"][1]["skipped"] = true;
+  evaluation["one_more_round"] = json::array({"ticks_per_m"});
+  evaluation["based_on"]["recordings"] = 2;
+  const json result = Compose(Done(), evaluation);
+  EXPECT_EQ(result["status"], "partial");
+  EXPECT_EQ(result["one_more_round"], json::array({"ticks_per_m"}));
+  EXPECT_EQ(result["based_on"]["recordings"], 2);
+  EXPECT_EQ(result["values"][1]["skipped"], true);
+  EXPECT_EQ(result["summary"],
+            "3 of 6 values ok, not yet all that are needed: one more round would likely make ticks_per_m ok");
+  evaluation["one_more_round"] = json::array();
+  EXPECT_EQ(Compose(Done(), evaluation)["summary"], "3 of 6 values ok, not yet all that are needed");
 }
 
 TEST(Result, WrittenWhole) {

@@ -135,8 +135,8 @@ void LogicNode::OnCalibrationApply(const mowbite_msgs::msg::RpcRequest& request)
     std::lock_guard<std::mutex> lock(mutex_);
     if (RefuseGeometryNowLocked(request.id)) return;
     const json& result = calibration_result_;
-    if (!result.is_object() || result.value("status", "") != "done" || !result.contains("id") ||
-        !result["id"].is_string()) {
+    const std::string status = result.is_object() ? result.value("status", "") : "";
+    if ((status != "done" && status != "partial") || !result.contains("id") || !result["id"].is_string()) {
       PublishRpcError(request.id, RpcError::ERROR_INVALID_REQUEST, "No evaluated calibration to take values from",
                       json{{"reason", "NO_RESULT"}}.dump());
       return;
