@@ -806,7 +806,8 @@ json Program::FirmwareValues(const Step& step) const {
   const int passed = measure.value("passed", 0);
   const int needed = measure.value("needed", 1);
   json values = json::array();
-  values.push_back(Measured("firmware", "runs", passed, needed, nullptr, passed >= needed));
+  // A count of progress: fewer runs than needed is no fault of a value, the state of the step tells it.
+  values.push_back(Measured("firmware", "runs", passed, needed, nullptr, true));
   if (const Step* link = LinkStep()) {
     for (auto& value : LinkValues(run_link_, *link, true)) values.push_back(std::move(value));
   }

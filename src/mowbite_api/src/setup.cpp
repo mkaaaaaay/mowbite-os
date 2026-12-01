@@ -1036,12 +1036,12 @@ const std::vector<SetupCheck>& SetupChecks() {
        {"LIMIT", "RUN_AGAIN", "FIRMWARE_CHANGED", "NOT_APPLIED", "RESTART_FAILED", "NO_DATA", "STOPPED",
         "INTERRUPTED"},
        Both({"Firmware freigeben",
-             "Sind alle Messungen bestanden, gibt der Mäher genau diese Firmware auf genau diesem Gerät frei. Dafür "
-             "startet MowBite OS neu. Die Messung lässt sich als Datei teilen.",
+             "Sind alle Messungen bestanden, gibt der Mäher genau diese Firmware auf genau diesem Gerät frei. Die "
+             "Messung lässt sich als Datei teilen.",
              "Fehlt ein Lauf, die Messung von vorn wiederholen."},
             {"Release the firmware",
-             "Once every measurement passed, the mower releases exactly this firmware on exactly this device. MowBite "
-             "OS restarts for it. The measurement can be shared as a file.",
+             "Once every measurement passed, the mower releases exactly this firmware on exactly this device. The "
+             "measurement can be shared as a file.",
              "If a run is missing, repeat the measurement from the start."})},
       {"summary", "confirm", true, false,
        "Opens the lock of autonomous driving and mowing with one tap: blocked while a safety step of the list is not "

@@ -165,6 +165,19 @@ steps:
     params: {speed: 0.1, stop_max: 4.0, rounds: 3, spread_max: 0.3, emergency: [HIGH_LEVEL], last_setpoint: "yes"}
     confirm: [raised, hand_at_stop]
     symbol: board
+    texts:
+      de:
+        name: Stopp ohne Sollwert
+        help: >-
+          Die Räder drehen langsam, dann schweigt die Steuerung nach dem letzten Fahrbefehl, mehrmals hintereinander.
+          Die Platine muss die Räder nach ihrer eigenen Frist von selbst anhalten und darf nicht wieder anfahren.
+        fix: Hält die Platine nicht an, den Mäher nicht fahren lassen und die Einstellungen der Platine prüfen.
+      en:
+        name: Stop without setpoint
+        help: >-
+          The wheels turn slowly, then the control stays silent after the last drive command, several times. The
+          board has to stop the wheels by itself within its own limit and must not start again.
+        fix: If the board does not stop, don't let the mower drive; check the settings of the board.
   # Two rounds: the start gives the driver three restarts in a row.
   - id: fw_driver_end
     stage: firmware
@@ -197,6 +210,7 @@ steps:
     firmware: true
     check: firmware
     params: {node: tron_mcu, boards: [cutter, chassis]}
+    symbol: board
   - id: stop
     stage: inputs
     check: input
