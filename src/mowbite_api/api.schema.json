@@ -34,6 +34,7 @@
               "MAP_UNREADABLE",
               "PLANNER_MISSING",
               "FOLLOWER_MISSING",
+              "BLADE_NOT_RELEASED",
               "BATTERY_LOW",
               "NO_POSITION",
               "POSITION_ACCURACY",
@@ -926,11 +927,11 @@
           "type": "string"
         },
         "driven": {
-          "description": "The outline was driven forward without a break and carries recorded_body: the planner may drive its line without a margin",
+          "description": "The outline was driven forward and carries recorded_body, the body the planner drives its line with; without it the body of now",
           "type": "boolean"
         },
         "driven_reason": {
-          "description": "Only when driven is false: the first of these that applies; the area is mowed as usual, only without the exact edge",
+          "description": "Only when driven is false: the first of these that applies; the planner drives the line with the body of now. REVERSED is not given since api 74",
           "enum": [
             "MANUAL_POINT",
             "NO_HEADING",
@@ -945,97 +946,97 @@
           "x-texts": {
             "CLOSING": {
               "de": {
-                "fix": "Für den genauen Rand neu aufnehmen und am Ende über den Anfang hinaus weiterfahren, bis die Spur ihn kreuzt.",
-                "help": "Am Ende der Aufnahme ist der Mäher nicht in Fahrtrichtung über den Anfang der Linie gefahren. Das Stück zwischen Ende und Anfang wurde dann nie gefahren. Die Fläche wird normal gemäht, nur ohne den genauen Rand.",
+                "fix": "Neu aufnehmen und am Ende über den Anfang hinaus weiterfahren, bis die Spur ihn flach kreuzt.",
+                "help": "Am Ende der Aufnahme kreuzte die Spur den Anfang zu steil, oder sie endete mehr als 30 cm davor. Der Rand wird trotzdem auf der Linie gefahren, mit den jetzigen Maßen.",
                 "name": "Anfang nicht überfahren"
               },
               "en": {
-                "fix": "For the exact edge, record again and at the end drive on past the start until the track crosses it.",
-                "help": "At the end of the recording the mower didn't drive over the start of the line along its heading, so the piece between the end and the start was never driven. The area is mowed as usual, only without the exact edge.",
+                "fix": "Record again and at the end drive on past the start until the track crosses it at a flat angle.",
+                "help": "At the end of the recording the track crossed the start too steeply, or it ended more than 30 cm short. The edge is driven on the line all the same, with the body of now.",
                 "name": "Start not driven over"
               }
             },
             "DIRECTION": {
               "de": {
-                "fix": "Für den genauen Rand die Fläche durchgehend vorwärts neu aufnehmen.",
-                "help": "Ein Stück der Linie liegt nicht in Fahrtrichtung des Mähers, etwa nach Rückwärtsfahren oder einem seitlichen Versatz. Die Fläche wird normal gemäht, nur ohne den genauen Rand.",
+                "fix": "Die Fläche durchgehend vorwärts neu aufnehmen, damit die Maße an ihr bleiben.",
+                "help": "Ein Stück der Linie liegt nicht in Fahrtrichtung des Mähers, etwa nach Rückwärtsfahren oder einem seitlichen Versatz. Der Rand wird trotzdem auf der Linie gefahren, mit den jetzigen Maßen.",
                 "name": "Nicht in Fahrtrichtung"
               },
               "en": {
-                "fix": "For the exact edge, record the area again driving forward all the way.",
-                "help": "A piece of the line doesn't follow the heading of the mower, for example after reversing or a step sideways. The area is mowed as usual, only without the exact edge.",
+                "fix": "Record the area again driving forward all the way to keep the body with it.",
+                "help": "A piece of the line doesn't follow the heading of the mower, for example after reversing or a step sideways. The edge is driven on the line all the same, with the body of now.",
                 "name": "Not along the heading"
               }
             },
             "GAP": {
               "de": {
-                "fix": "Langsamer fahren und für den genauen Rand neu aufnehmen.",
-                "help": "Zwischen zwei Punkten oder vom letzten zum ersten Punkt liegen mehr als 30 cm. Die Fläche wird normal gemäht, nur ohne den genauen Rand.",
+                "fix": "Langsamer fahren und neu aufnehmen, damit die Maße an der Fläche bleiben.",
+                "help": "Zwischen zwei Punkten oder vom letzten zum ersten Punkt liegen mehr als 30 cm. Der Rand wird trotzdem auf der Linie gefahren, mit den jetzigen Maßen.",
                 "name": "Lücke in der Linie"
               },
               "en": {
-                "fix": "Drive more slowly and record again for the exact edge.",
-                "help": "Two points, or the last and the first point, are more than 30 cm apart. The area is mowed as usual, only without the exact edge.",
+                "fix": "Drive more slowly and record again to keep the body with the area.",
+                "help": "Two points, or the last and the first point, are more than 30 cm apart. The edge is driven on the line all the same, with the body of now.",
                 "name": "Gap in the line"
               }
             },
             "INTERRUPTED": {
               "de": {
-                "fix": "Für den genauen Rand die Fläche ohne Unterbrechung vorwärts neu aufnehmen.",
-                "help": "Die automatischen Punkte waren zwischendurch aus, Punkte wurden mit Rückgängig entfernt, oder die Position war ungenau, fehlte oder sprang. Die Fläche wird normal gemäht, nur ohne den genauen Rand.",
+                "fix": "Bei genauer Position neu aufnehmen, damit die Maße an der Fläche bleiben.",
+                "help": "Die Position war ungenau, fehlte oder sprang, oder die Räder meldeten keinen Weg. Der Rand wird trotzdem auf der Linie gefahren, mit den jetzigen Maßen.",
                 "name": "Aufnahme unterbrochen"
               },
               "en": {
-                "fix": "For the exact edge, record the area again driving forward without a break.",
-                "help": "Automatic points were off for a while, points were undone, or the position was inaccurate, missing or jumped. The area is mowed as usual, only without the exact edge.",
+                "fix": "Record again with an accurate position to keep the body with the area.",
+                "help": "The position was inaccurate, missing or jumped, or the wheels reported no travel. The edge is driven on the line all the same, with the body of now.",
                 "name": "Recording interrupted"
               }
             },
             "MANUAL_POINT": {
               "de": {
-                "fix": "Für den genauen Rand die Fläche mit automatischen Punkten vorwärts neu aufnehmen.",
-                "help": "Mindestens ein Punkt wurde von Hand gesetzt. Dann ist nicht belegt, dass der Mäher die Linie vorwärts gefahren ist. Die Fläche wird normal gemäht, nur ohne den genauen Rand.",
+                "fix": "Damit die Maße von jetzt an der Fläche bleiben, sie mit automatischen Punkten vorwärts neu aufnehmen.",
+                "help": "Mindestens ein Punkt wurde von Hand gesetzt. Dann ist nicht belegt, dass der Mäher die Linie vorwärts gefahren ist. Der Rand wird trotzdem auf der Linie gefahren, mit den jetzigen Maßen.",
                 "name": "Punkte von Hand"
               },
               "en": {
-                "fix": "For the exact edge, record the area again driving forward with automatic points.",
-                "help": "At least one point was set by hand, so nothing shows that the mower drove the line forward. The area is mowed as usual, only without the exact edge.",
+                "fix": "To keep today's body with the area, record it again driving forward with automatic points.",
+                "help": "At least one point was set by hand, so nothing shows that the mower drove the line forward. The edge is driven on the line all the same, with the body of now.",
                 "name": "Points set by hand"
               }
             },
             "NO_HEADING": {
               "de": {
-                "fix": "Erst einige Meter geradeaus fahren, dann für den genauen Rand neu aufnehmen.",
-                "help": "Beim Aufnehmen kannte der Mäher seine Fahrtrichtung noch nicht. Die Fläche wird normal gemäht, nur ohne den genauen Rand.",
+                "fix": "Erst einige Meter geradeaus fahren, dann neu aufnehmen, damit die Maße an der Fläche bleiben.",
+                "help": "Beim Aufnehmen kannte der Mäher seine Fahrtrichtung noch nicht. Der Rand wird trotzdem auf der Linie gefahren, mit den jetzigen Maßen.",
                 "name": "Richtung unbekannt"
               },
               "en": {
-                "fix": "Drive straight for a few metres first, then record again for the exact edge.",
-                "help": "The mower didn't know its heading yet while recording. The area is mowed as usual, only without the exact edge.",
+                "fix": "Drive straight for a few metres first, then record again to keep the body with the area.",
+                "help": "The mower didn't know its heading yet while recording. The edge is driven on the line all the same, with the body of now.",
                 "name": "Heading unknown"
               }
             },
             "REVERSED": {
               "de": {
-                "fix": "Für den genauen Rand die Fläche ohne Rückwärtsfahren neu aufnehmen.",
-                "help": "Beim Aufnehmen ist der Mäher rückwärts gefahren. Die Punkte davor wurden zurückgenommen, die Linie ist dort aber nicht in einem Zug vorwärts gefahren. Die Fläche wird normal gemäht, nur ohne den genauen Rand.",
+                "fix": "Die Fläche ohne Rückwärtsfahren neu aufnehmen, damit die Maße an ihr bleiben.",
+                "help": "Beim Aufnehmen ist der Mäher rückwärts gefahren. Die Punkte davor wurden zurückgenommen, die Linie ist dort aber nicht in einem Zug vorwärts gefahren. Der Rand wird trotzdem auf der Linie gefahren, mit den jetzigen Maßen.",
                 "name": "Rückwärts gefahren"
               },
               "en": {
-                "fix": "For the exact edge, record the area again without reversing.",
-                "help": "The mower reversed while recording. The points ahead of it were taken back, but the line wasn't driven forward in one go there. The area is mowed as usual, only without the exact edge.",
+                "fix": "Record the area again without reversing to keep the body with it.",
+                "help": "The mower reversed while recording. The points ahead of it were taken back, but the line wasn't driven forward in one go there. The edge is driven on the line all the same, with the body of now.",
                 "name": "Reversed"
               }
             },
             "SHARP_TURN": {
               "de": {
-                "fix": "Kehren als Bogen fahren und für den genauen Rand neu aufnehmen.",
-                "help": "Die Linie knickt an einer Stelle um mehr als 120 Grad. Dort ist nicht sicher, in welche Richtung sich der Mäher gedreht hat. Die Fläche wird normal gemäht, nur ohne den genauen Rand.",
+                "fix": "Kehren als Bogen fahren und neu aufnehmen, damit die Maße an der Fläche bleiben.",
+                "help": "Die Linie knickt an einer Stelle um mehr als 120 Grad. Dort ist nicht sicher, in welche Richtung sich der Mäher gedreht hat. Der Rand wird trotzdem auf der Linie gefahren, mit den jetzigen Maßen.",
                 "name": "Zu spitze Kehre"
               },
               "en": {
-                "fix": "Drive turns as a curve and record again for the exact edge.",
-                "help": "The line turns by more than 120 degrees at one spot, where it isn't certain which way the mower turned. The area is mowed as usual, only without the exact edge.",
+                "fix": "Drive turns as a curve and record again to keep the body with the area.",
+                "help": "The line turns by more than 120 degrees at one spot, where it isn't certain which way the mower turned. The edge is driven on the line all the same, with the body of now.",
                 "name": "Turn too sharp"
               }
             }
@@ -5254,6 +5255,7 @@
             "MAP_UNREADABLE",
             "PLANNER_MISSING",
             "FOLLOWER_MISSING",
+            "BLADE_NOT_RELEASED",
             "BATTERY_LOW",
             "NO_POSITION",
             "POSITION_ACCURACY",
@@ -22136,6 +22138,25 @@
         },
         "resume": "user",
         "severity": "warning"
+      },
+      "BLADE_NOT_RELEASED": {
+        "class": "cause",
+        "description": "mow_with_blade is set and the driver does not let the blade turn (hw/capabilities blade_allowed false, or not received yet)",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "In der Einrichtung den Schritt Messer abschließen.",
+            "help": "Das Mähen startet nicht, weil das Messer an diesem Mäher noch nicht freigegeben ist.",
+            "name": "Messer nicht freigegeben"
+          },
+          "en": {
+            "fix": "Finish the blade step of the setup.",
+            "help": "Mowing doesn't start because the blade isn't released on this mower yet.",
+            "name": "Blade not released"
+          }
+        }
       },
       "BUSY": {
         "class": "cause",
