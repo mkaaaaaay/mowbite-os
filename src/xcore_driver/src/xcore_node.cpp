@@ -211,7 +211,7 @@ class XcoreNode : public rclcpp::Node {
     } else {
       RCLCPP_INFO(get_logger(), "GNSS from %s, the board's GPS service is not passed on", gnss_source_.c_str());
     }
-    io.gnss = gnss_enabled_;
+    io.gnss = gnss_.has_value();
     io.watch.sign = [this] { io_watch_->Sign(); };
     io.watch.mark = [this](const char* where) { io_watch_->Mark(where); };
     io_.emplace(io, control, xcore::InputMapOf(inputs_));
@@ -308,7 +308,6 @@ class XcoreNode : public rclcpp::Node {
     spec.critical_low = none;
     spec.critical_high = max_correction_age_s_;
     sensor_info_pub_->publish(spec);
-    gnss_enabled_ = true;
 
     pose_pub_ = create_publisher<GnssFix>("gps/absolute_pose", 10);
     quality_pub_ = create_publisher<GnssQuality>("gps/quality", 10);
@@ -318,8 +317,7 @@ class XcoreNode : public rclcpp::Node {
     gnss_.emplace(config, std::nullopt);
     const mowbite_gnss::Datum start{lat, lon, height};
     if (mowbite_gnss::IsValid(start)) {
-      gnss_->SetFrame(mowbite_gnss::LocalFrame(start));
-      AnnounceDatum(start);
+      UseDatum(start);
     } else {
       RCLCPP_WARN(get_logger(), "No datum of the garden yet: gps/quality only, no pose");
     }
@@ -331,8 +329,9 @@ class XcoreNode : public rclcpp::Node {
         });
   }
 
-  // gps/datum, the origin of the poses (not a measured fix), and the datum for the app in params/json.
-  void AnnounceDatum(const mowbite_gnss::Datum& datum) {
+  // The frame of the poses; its origin on gps/datum (not a measured fix) and for the app in params/json.
+  void UseDatum(const mowbite_gnss::Datum& datum) {
+    gnss_->SetFrame(mowbite_gnss::LocalFrame(datum));
     datum_ = datum;
     sensor_msgs::msg::NavSatFix msg;
     msg.header.stamp = now();
@@ -364,9 +363,8 @@ class XcoreNode : public rclcpp::Node {
       return;
     }
     if (datum_ && *datum_ == *garden) return;
-    gnss_->SetFrame(mowbite_gnss::LocalFrame(*garden));
     RCLCPP_INFO(get_logger(), "Poses now in the datum %.7f, %.7f of map/datum", garden->lat, garden->lon);
-    AnnounceDatum(*garden);
+    UseDatum(*garden);
   }
 
   xcore::InputConfig LoadInputs() {
@@ -1023,7 +1021,6 @@ class XcoreNode : public rclcpp::Node {
   std::string gnss_source_;
   std::string gnss_frame_id_ = "map";
   // GNSS: the converter and what was reported of it belong to the output thread.
-  bool gnss_enabled_ = false;
   std::optional<xcore::GnssConverter> gnss_;
   double max_correction_age_s_ = 0;
   double last_gga_s_ = -1e9;

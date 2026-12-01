@@ -54,8 +54,8 @@ class MapStore {
   }
 
  private:
-  LoadedDatum ReadDatum(const char* name) const;
-  std::string WriteDatum(const char* name, const Datum& datum, const std::string& map_sha256);
+  LoadedDatum ReadDatum(const std::string& name) const;
+  std::string WriteDatum(const std::string& name, const Datum& datum, const std::string& map_sha256);
 
   std::string dir_;
   size_t max_bytes_;

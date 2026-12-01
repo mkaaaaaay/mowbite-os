@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <limits>
@@ -97,8 +96,7 @@ class GnssNode : public rclcpp::Node {
     tracker_.emplace(config, std::nullopt);
     const mowbite_gnss::Datum start{lat, lon, height};
     if (mowbite_gnss::IsValid(start)) {
-      tracker_->SetFrame(tron::LocalFrame(start));
-      AnnounceDatum(start);
+      UseDatum(start);
     } else {
       RCLCPP_WARN(get_logger(), "No datum of the garden yet: gps/quality only, no pose");
     }
@@ -180,8 +178,9 @@ class GnssNode : public rclcpp::Node {
     }
   }
 
-  // gps/datum, the origin of the poses (not a measured fix), and the datum for the app in params/json.
-  void AnnounceDatum(const mowbite_gnss::Datum& datum) {
+  // The frame of the poses; its origin on gps/datum (not a measured fix) and for the app in params/json.
+  void UseDatum(const mowbite_gnss::Datum& datum) {
+    tracker_->SetFrame(tron::LocalFrame(datum));
     datum_ = datum;
     sensor_msgs::msg::NavSatFix msg;
     msg.header.stamp = now();
@@ -213,15 +212,14 @@ class GnssNode : public rclcpp::Node {
       return;
     }
     if (datum_ && *datum_ == *garden) return;
-    tracker_->SetFrame(tron::LocalFrame(*garden));
     RCLCPP_INFO(get_logger(), "Poses now in the datum %.7f, %.7f of map/datum", garden->lat, garden->lon);
-    AnnounceDatum(*garden);
+    UseDatum(*garden);
   }
 
   // Whether NTRIP is set up decides which RTK fixed counts; looked at once a second from the port thread, which alone
   // uses the tracker.
   void CheckAccessFile() {
-    if (access_file_.empty() || !tracker_) return;
+    if (access_file_.empty()) return;
     std::error_code ec;
     const bool required = std::filesystem::exists(access_file_, ec);
     tracker_->SetHostCorrectionsRequired(required);
@@ -329,7 +327,6 @@ class GnssNode : public rclcpp::Node {
       std::lock_guard<std::mutex> lock(board_mutex_);
       host_age = board_.host_correction_age(now);
     }
-    if (!tracker_) return;
     TakeGardenDatum();
     tracker_->SetHostCorrectionAge(host_age);
     for (const auto& message : messages) {

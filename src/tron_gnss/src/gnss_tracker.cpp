@@ -110,10 +110,7 @@ std::optional<GnssPose> GnssTracker::Update(const NmeaMessage& message, double n
   pose.lat_deg = *gga.lat_deg;
   pose.lon_deg = *gga.lon_deg;
   pose.height_m = gga.altitude_m.value_or(0.0) + gga.geoid_separation_m.value_or(0.0);
-  if (!frame_) {
-    fixes_.clear();
-    return pose;
-  }
+  if (!frame_) return pose;
   pose.has_position = true;
   pose.position = frame_->ToEnu(pose.lat_deg, pose.lon_deg, pose.height_m);
 

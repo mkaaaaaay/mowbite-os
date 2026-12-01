@@ -197,7 +197,7 @@ class MapNode : public rclcpp::Node {
       map_pub_->publish(msg);
     }
     if (service_.TakeStatusChanged()) PublishStatus();
-    if (service_.TakeGardenChanged() && service_.garden_datum()) {
+    if (service_.TakeGardenChanged()) {
       const Datum& datum = *service_.garden_datum();
       sensor_msgs::msg::NavSatFix msg;
       msg.header.stamp = now();

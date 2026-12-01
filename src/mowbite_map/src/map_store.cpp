@@ -167,26 +167,25 @@ MapStore::LoadedDatum MapStore::LoadGardenDatum() const {
   return ReadDatum(kGardenFile);
 }
 
-MapStore::LoadedDatum MapStore::ReadDatum(const char* name) const {
-  const std::string file_name = name;
-  const fs::path path = fs::path(dir_) / file_name;
+MapStore::LoadedDatum MapStore::ReadDatum(const std::string& name) const {
+  const fs::path path = fs::path(dir_) / name;
   std::error_code ec;
   const auto size = fs::file_size(path, ec);
   if (ec) return {};
-  if (size > kDatumMaxBytes) return {std::nullopt, "", file_name + " is too large"};
+  if (size > kDatumMaxBytes) return {std::nullopt, "", name + " is too large"};
   std::ifstream file(path, std::ios::binary);
-  if (!file) return {std::nullopt, "", "cannot read " + file_name};
+  if (!file) return {std::nullopt, "", "cannot read " + name};
   const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
   const json parsed = json::parse(text, nullptr, false);
   if (parsed.is_discarded() || !parsed.is_object()) {
-    return {std::nullopt, "", file_name + " is not valid JSON"};
+    return {std::nullopt, "", name + " is not valid JSON"};
   }
   const auto schema = parsed.find("schema");
   if (schema == parsed.end() || !schema->is_number_integer()) {
-    return {std::nullopt, "", file_name + " has no schema"};
+    return {std::nullopt, "", name + " has no schema"};
   }
   if (schema->get<long long>() != kDatumSchema) {
-    return {std::nullopt, "", file_name + " has the schema " + std::to_string(schema->get<long long>()) +
+    return {std::nullopt, "", name + " has the schema " + std::to_string(schema->get<long long>()) +
                               ", this version reads " + std::to_string(kDatumSchema)};
   }
   Datum datum;
@@ -195,14 +194,14 @@ MapStore::LoadedDatum MapStore::ReadDatum(const char* name) const {
   for (const auto& [key, field] : fields) {
     const auto value = parsed.find(key);
     if (value == parsed.end() || !value->is_number()) {
-      return {std::nullopt, "", file_name + " holds no valid datum"};
+      return {std::nullopt, "", name + " holds no valid datum"};
     }
     *field = value->get<double>();
   }
-  if (!IsValid(datum)) return {std::nullopt, "", file_name + " holds no valid datum"};
+  if (!IsValid(datum)) return {std::nullopt, "", name + " holds no valid datum"};
   const auto sha = parsed.find("map_sha256");
   if (sha != parsed.end() && (!sha->is_string() || !IsSha256Hex(sha->get<std::string>()))) {
-    return {std::nullopt, "", file_name + " holds no valid map_sha256"};
+    return {std::nullopt, "", name + " holds no valid map_sha256"};
   }
   return {datum, sha != parsed.end() ? sha->get<std::string>() : "", ""};
 }
@@ -216,7 +215,7 @@ std::string MapStore::SaveGardenDatum(const Datum& datum) {
   return WriteDatum(kGardenFile, datum, "");
 }
 
-std::string MapStore::WriteDatum(const char* name, const Datum& datum, const std::string& map_sha256) {
+std::string MapStore::WriteDatum(const std::string& name, const Datum& datum, const std::string& map_sha256) {
   if (!IsValid(datum)) return "not a valid datum";
   std::error_code ec;
   fs::create_directories(dir_, ec);
@@ -228,7 +227,7 @@ std::string MapStore::WriteDatum(const char* name, const Datum& datum, const std
   j["datum_height"] = datum.height;
   if (!map_sha256.empty()) j["map_sha256"] = map_sha256;
   const fs::path path = fs::path(dir_) / name;
-  const fs::path temp_path = fs::path(dir_) / (std::string(name) + ".tmp");
+  const fs::path temp_path = fs::path(dir_) / (name + ".tmp");
   std::string error;
   if (!WriteSynced(temp_path.string(), j.dump(2) + "\n", error)) {
     fs::remove(temp_path, ec);

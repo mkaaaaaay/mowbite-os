@@ -280,7 +280,7 @@ def garden_datum(data_dir, given, logger):
         try:
             taken, source = read_datum(os.path.join(data_dir, MAP_DATUM_FILE)), MAP_DATUM_FILE
         except ValueError:
-            taken = None
+            pass
     if taken is None:
         return None
     write_json(data_dir, GARDEN_DATUM_FILE, {"schema": DATUM_SCHEMA, **taken})
