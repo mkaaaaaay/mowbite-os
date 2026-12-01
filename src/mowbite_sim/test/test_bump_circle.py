@@ -1,12 +1,13 @@
 """A hit of the bumper on a lane in the whole stack of sim.launch.py: the bumper of the simulated Tron stops the mower
 while it mows straight ahead, with obstacle_mode show (below avoid). The logic keeps a circle ahead of the nose and
-tells of it (OBSTACLE_BUMPED); after the release and continue the planner cuts the plan by the circle, the mower turns
-away on the spot and drives around it with the blade on. Checked on the true pose of fake_tron: the circle lies ahead
-of where the mower stood, as wide as the body and beyond where the body reaches turning on the spot; the body stays out
-of the inner circle from the hit on, and the mower mows on.
+tells of it (OBSTACLE_BUMPED, keep_out/json); after the release and continue the planner cuts the plan by the circle,
+the mower turns away on the spot and drives around it with the blade on. Checked on the true pose of fake_tron: the
+circle lies ahead of where the mower stood, as wide as the body and beyond where the body reaches turning on the spot;
+the body stays out of the inner circle from the hit on, and the mower mows on.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_bump_circle.py
 """
+import json
 import math
 import os
 import sys
@@ -79,6 +80,11 @@ class TestBumpCircle(ObstacleSim, unittest.TestCase):
         self.assertLess(ahead, AHEAD_MAX + POSE_ERROR, bumped)
         self.assertLess(abs(bearing), YAW_ERROR, bumped)
         self.assertAlmostEqual(bumped["keep_out_r"], HALF_WIDTH + CLEARANCE, delta=0.002)
+        # The map of the app shows it.
+        shown = p.wait(lambda: json.loads(p.latest.get("keep_out/json", "{}")).get("circles"), 3)
+        self.assertEqual([(c["x"], c["y"], c["r"], c["source"]) for c in shown or []],
+                         [(cx, cy, bumped["keep_out_r"], "bumper")], shown)
+        self.assertLess(abs(shown[0]["since"] - time.time()), 30, shown)
         # One hit, one circle, while the bumper stays pressed.
         time.sleep(2.0)
         self.assertEqual(len([e for e in p.events[since:] if e["type"] == "OBSTACLE_BUMPED"]), 1)

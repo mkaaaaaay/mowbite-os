@@ -51,6 +51,21 @@ Ring KeepOutRing(const AvoidCircle& circle, bool inner) {
   return ring;
 }
 
+json KeepOutMessage(const std::vector<AvoidCircle>& circles, double wall_offset) {
+  const auto mm = [](double m) { return std::round(m * 1000.0) / 1000.0; };
+  json list = json::array();
+  for (const AvoidCircle& circle : circles) {
+    json entry = {{"x", mm(circle.x)},
+                  {"y", mm(circle.y)},
+                  {"r", mm(circle.r)},
+                  {"source", Bumped(circle) ? "bumper" : "vision"},
+                  {"since", std::llround(circle.since + wall_offset)}};
+    if (!Bumped(circle)) entry["track_id"] = circle.track_id;
+    list.push_back(std::move(entry));
+  }
+  return {{"circles", std::move(list)}};
+}
+
 void ObstaclePart::SetMode(int setting, int mode_max) {
   setting_ = setting;
   mode_max_ = mode_max;

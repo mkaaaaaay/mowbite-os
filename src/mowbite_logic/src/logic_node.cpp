@@ -366,7 +366,10 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
   state_timer_ = create_wall_timer(std::chrono::seconds(1), [this] { OnStateTimer(); });
   sensor_timer_ = create_wall_timer(std::chrono::milliseconds(500), [this] { PublishReadings(); });
   // At most twice a second: a long outline is a large message. Retained, so a late app sees the lines too.
-  overlay_timer_ = create_wall_timer(std::chrono::milliseconds(500), [this] { PublishOverlay(); });
+  overlay_timer_ = create_wall_timer(std::chrono::milliseconds(500), [this] {
+    PublishOverlay();
+    PublishKeepOut();
+  });
   plan_timer_ = create_wall_timer(std::chrono::seconds(1), [this] {
     ExpirePlans();
     Step();
@@ -1878,6 +1881,23 @@ void LogicNode::PublishOverlay() {
   msg.topic = "map_overlay/json";
   msg.retain = true;
   publish_pub_->publish(msg);
+}
+
+void LogicNode::PublishKeepOut() {
+  // The first one replaces the circles kept from before a restart, so it waits for the bridge.
+  if (publish_pub_->get_subscription_count() == 0) return;
+  std::unique_lock<std::mutex> lock(mutex_);
+  const std::vector<AvoidCircle> circles = core_.View().Circles();
+  lock.unlock();
+  // Compared on the clock of the circles: a step of the wall clock alone sends nothing.
+  std::string same = KeepOutMessage(circles, 0.0).dump();
+  if (keep_out_sent_ == same) return;
+  mowbite_msgs::msg::MqttPublish msg;
+  msg.payload = KeepOutMessage(circles, static_cast<double>(WallSeconds()) - MonotonicSeconds()).dump();
+  msg.topic = "keep_out/json";
+  msg.retain = true;
+  publish_pub_->publish(msg);
+  keep_out_sent_ = std::move(same);
 }
 
 // Sends a change of the map the recording asks for; its answer goes back to the core. Called with the mutex held.

@@ -246,6 +246,7 @@ class LogicNode : public rclcpp::Node {
   static CoverageAnswer ToAnswer(const mowbite_planner_interfaces::srv::PlanCoverage::Response& r);
   void PublishReadings();
   void PublishOverlay();
+  void PublishKeepOut();
   void SendMapEdit(const MapEdit& edit);
   void SendDockCheck(double heading);
   void FinishDockCheck(bool ok, double x, double y, float accuracy, const std::string& message);
@@ -467,6 +468,8 @@ class LogicNode : public rclcpp::Node {
   int64_t release_request_id_ = 0;
   bool edit_is_dock_ = false;
   uint64_t edit_seq_ = 0;
+  // keep_out/json as it was sent last, with since on the clock of the circles; none before the first.
+  std::optional<std::string> keep_out_sent_;
   // The reference check on its way to the localization, and the drive request that waits for it and for undocking.
   std::optional<double> dock_check_sent_;
   int64_t dock_check_request_id_ = 0;

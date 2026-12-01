@@ -577,3 +577,11 @@ TEST(ObstacleBump, TheOldestGoesBeyondEight) {
   EXPECT_NEAR(part.circles().front().y, 1.0, 1e-9);
   EXPECT_NEAR(part.circles().back().y, 8.0, 1e-9);
 }
+
+TEST(ObstacleBump, TheMessageForTheMapTellsEveryCircleWithItsSource) {
+  const std::vector<AvoidCircle> circles{{0, 0, 2.0004, -1.0, 0.535, 0.235, 100.0}, {7, 7, 4.0, 3.0, 0.6, 0.4, 130.4}};
+  EXPECT_EQ(KeepOutMessage(circles, 1000.0),
+            json::parse(R"({"circles":[{"x":2.0,"y":-1.0,"r":0.535,"source":"bumper","since":1100},
+                           {"x":4.0,"y":3.0,"r":0.6,"source":"vision","since":1130,"track_id":7}]})"));
+  EXPECT_EQ(KeepOutMessage({}, 1000.0).dump(), R"({"circles":[]})");
+}

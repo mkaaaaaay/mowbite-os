@@ -666,6 +666,7 @@ class SimProbe:
         self.node = rclpy.create_node(name)
         self.state_file, self.flags_file, self.log_file = state, flags, log
         self.events = []
+        self.latest = {}
         self.logs = []
         self.track = []
         self.answers = {}
@@ -733,11 +734,12 @@ class SimProbe:
         return store
 
     def _publish(self, msg):
-        """bridge/publish: keeps the events."""
-        if msg.topic != "events/json":
-            return
+        """bridge/publish: keeps the events, and of every other topic the latest text."""
         with self.lock:
-            self.events.append(json.loads(msg.payload))
+            if msg.topic == "events/json":
+                self.events.append(json.loads(msg.payload))
+            else:
+                self.latest[msg.topic] = msg.payload
 
     def _log(self, msg):
         """/rosout: keeps the texts."""

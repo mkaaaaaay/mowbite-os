@@ -92,6 +92,11 @@ struct AvoidCircle {
 // The polygon around a circle of radius r (pass_r for the inner one): corners outside it, its edges touching it.
 Ring KeepOutRing(const AvoidCircle& circle, bool inner = false);
 
+// keep_out/json for the map of the app: {"circles": [{x, y, r, source, since}]} in the map frame (m), r the circle the
+// mower keeps out of; source bumper, or vision with the track_id of its entry in vision.obstacles.list; since in unix
+// s, wall_offset being the s from the clock of the circles to the wall clock.
+json KeepOutMessage(const std::vector<AvoidCircle>& circles, double wall_offset);
+
 // What the mower did about a track, for its entry in vision.obstacles.list.
 struct ObstacleNote {
   uint32_t track_id = 0;
