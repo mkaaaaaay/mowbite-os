@@ -389,6 +389,19 @@ class NetTest(Base):
         self.assertIsNone(self.available())
         self.assertNotIn(f"mowbite-os-{A}.tar.gz", os.listdir(self.paths.net))
 
+    # A kept bundle that no longer is the file of its entry, at the same size, comes down again.
+    def test_kept_bundle_damaged_comes_down_again(self):
+        self.index([self.publish(A, channel="stable")])
+        self.refresh()
+        kept = os.path.join(self.paths.net, f"mowbite-os-{A}.tar.gz")
+        with open(kept, "r+b") as f:
+            f.seek(os.path.getsize(kept) // 2)
+            f.write(b"\0" * 64)
+        self.fetched = []
+        self.assertEqual(self.refresh()["origin"]["result"], "ok")
+        self.assertIn(f"os-{A}/mowbite-os-{A}.tar.gz", self.fetched)
+        self.assertEqual(self.run_update("os")["result"], "installed")
+
     def test_larger_than_a_bundle_may_be(self):
         entry = self.publish(A, channel="stable")
         self.index([{**entry, "size": bundle.MAX_BUNDLE["os"] + 1}])

@@ -195,7 +195,8 @@ class Net:
 
     def _bundle(self, new, entry):
         kept = os.path.join(self.folder, entry["file"])
-        if os.path.isfile(kept) and os.path.isfile(kept + ".sig") and os.path.getsize(kept) == entry["size"]:
+        if (os.path.isfile(kept) and os.path.isfile(kept + ".sig") and os.path.getsize(kept) == entry["size"]
+                and _sha256(kept) == entry["sha256"]):
             return
         if entry["size"] > bundle.MAX_BUNDLE[entry["component"]]:
             raise Failed("too_large", f"{entry['file']} has {entry['size']} bytes, more than a bundle may")
