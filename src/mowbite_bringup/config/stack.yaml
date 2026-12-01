@@ -384,6 +384,11 @@ mowbite_planner:
     turn_types: [u_turn, bulb, detour]
     # MowBite OS drives every plan forwards, so none may hold a stretch to back up on.
     back_up_with_plan: false
+    # recorded_loop: the outermost loop of an area that was recorded runs along the recorded line, the middle of the
+    # mower recorded_loop_margin m inside it, and the body reaches over the line as it did while recording. Not on
+    # drawn areas. A platform turns it on, the settings of the planner and of an area go before both.
+    recorded_loop: false
+    recorded_loop_margin: 0.03
     # Nobody listens to ~/coverage_path, so do not publish every plan.
     publish_path: false
     # data_dir/planner: plans kept and maps before at most this many days and MB.
