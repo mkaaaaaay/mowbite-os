@@ -49,6 +49,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/ObstacleTrack.msg"
   "msg/ObstacleStatus.msg"
   "msg/ObstacleAction.msg"
+  "msg/ObstacleBearing.msg"
   "msg/DriveGate.msg"
   "msg/Camera.msg"
   "msg/DockMarker.msg"
