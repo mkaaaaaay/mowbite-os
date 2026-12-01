@@ -47,6 +47,7 @@ SideNode::SideNode(const rclcpp::NodeOptions& options) : SideNode(options, nullp
 SideNode::SideNode(const rclcpp::NodeOptions& options, std::unique_ptr<Camera> camera)
     : rclcpp::Node("tron_side", options) {
   PreviewLoopConfig config;
+  config.camera_id = declare_parameter("camera_id", config.camera_id);
   camera_id_ = config.camera_id;
   config.max_rss_bytes =
       static_cast<size_t>(declare_parameter("max_rss_mb", static_cast<int64_t>(config.max_rss_bytes >> 20))) << 20;
@@ -58,19 +59,20 @@ SideNode::SideNode(const rclcpp::NodeOptions& options, std::unique_ptr<Camera> c
   const std::string crash_dir = declare_parameter("crash_dir", std::string("/var/lib/mowbite-vision"));
 
   TronCameraConfig hardware;
-  hardware.sensor_name = declare_parameter("sensor_name", std::string(kRightSensorName));
-  hardware.capture_device = declare_parameter("capture_device", std::string(kRightCaptureDevice));
+  camera_entry_.id = camera_id_;
+  SideCamera(camera_id_, camera_entry_, hardware);
+  const bool left = camera_id_ == "oa_left";
+  hardware.sensor_name = declare_parameter("sensor_name", hardware.sensor_name);
+  hardware.capture_device = declare_parameter("capture_device", hardware.capture_device);
   hardware.vertical_blanking = static_cast<int>(declare_parameter("vertical_blanking", hardware.vertical_blanking));
   hardware.processes_using = mowbite_serial::ProcessesUsing;
 
-  video_ = std::make_unique<VideoOut>(*this, int64_t{8557});
+  // The ports of tron_vision on the same camera, only one of the two runs.
+  video_ = std::make_unique<VideoOut>(*this, int64_t{left ? 8556 : 8557});
   video_->Configure(hardware, config.video);
-  camera_entry_.id = camera_id_;
-  camera_entry_.name = "Right camera";
   // The name the start file gives stack.own_process, so the OS can tie an exit note to this camera.
-  camera_entry_.process = declare_parameter("process", std::string("right"));
+  camera_entry_.process = declare_parameter("process", std::string(left ? "vision" : "right"));
   camera_entry_.kind = mowbite_msgs::msg::Camera::KIND_OBSTACLE;
-  camera_entry_.position = mowbite_msgs::msg::Camera::POSITION_RIGHT;
   uint32_t jpeg_width = 0;
   uint32_t jpeg_height = 0;
   PreviewSize(hardware.width, hardware.height, config.preview.width, jpeg_width, jpeg_height);

@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLATFORM_FILE = os.path.join(HERE, "..", "platform.yaml")
 platform = stack.platform_module("tron", os.path.join(HERE, ".."))
 CAMERAS = {"vision": "on", "stereo": "on", "right": "on", "right_node": "vision", "rear": "on"}
-NO_CAMERA = {"stereo": "off", "right": "off", "rear": "off"}
+NO_CAMERA = {"vision": "off", "stereo": "off", "right": "off", "rear": "off"}
 
 
 @pytest.fixture
@@ -66,7 +66,7 @@ def test_rear_starts_with_the_hardware_and_its_switch(executables):
 
 
 def test_right_starts_with_the_hardware_and_its_switch(executables):
-    started = executables(right_node="vision")
+    started = executables(right_node="vision", vision="off")
     assert "tron_vision_node" in started and "tron_side_node" not in started
     assert "tron_vision_node" not in executables(right="off")
 
@@ -85,7 +85,7 @@ def test_right_node_side_starts_only_the_picture(executables):
 
 
 def test_another_right_node_starts_no_right_camera(executables):
-    started = executables(right_node="ai", rear="off", stereo="off")
+    started = executables(right_node="ai", rear="off", stereo="off", vision="off")
     assert not {"tron_vision_node", "tron_side_node", "mowbite_camera_node"} & set(started)
 
 
@@ -144,9 +144,9 @@ def test_the_buttons_start_with_the_own_driver_only(executables):
 
 
 def test_another_value_starts_nothing(executables):
-    assert not {"tron_stereo_node", "mowbite_camera_node"} & set(executables(stereo="yes", rear="off", right="off"))
-    assert not {"tron_side_node", "mowbite_camera_node"} & set(executables(right="yes", rear="off", stereo="off"))
-    assert not {"tron_rear_node", "mowbite_camera_node"} & set(executables(rear="1", stereo="off", right="off"))
+    assert not {"tron_stereo_node", "mowbite_camera_node"} & set(executables(stereo="yes", rear="off", right="off", vision="off"))
+    assert not {"tron_side_node", "mowbite_camera_node"} & set(executables(right="yes", rear="off", stereo="off", vision="off"))
+    assert not {"tron_rear_node", "mowbite_camera_node"} & set(executables(rear="1", stereo="off", right="off", vision="off"))
 
 
 # The camera service comes with any camera process, each has a picture on hw/cameras, and only then.
@@ -223,8 +223,8 @@ def vendor_ai(tmp_path, monkeypatch):
 # A new mower without the files: the right side camera shows its picture, no camera AI starts.
 def test_without_the_files_only_the_pictures_start(executables):
     started = executables()
-    assert {"tron_side_node", "tron_stereo_node", "tron_rear_node", "mowbite_camera_node"} <= set(started)
-    assert "tron_vision_node" not in started
+    assert {"tron_stereo_node", "tron_rear_node", "mowbite_camera_node"} <= set(started)
+    assert started.count("tron_side_node") == 2 and "tron_vision_node" not in started
 
 
 def test_the_vendor_files_start_the_camera_ai_on_both_sides(camera_params, vendor_ai):
@@ -238,7 +238,15 @@ def test_a_changed_vendor_file_is_not_taken(executables, vendor_ai):
     with open(vendor_ai["model_path"], "ab") as f:
         f.write(b"x")
     started = executables()
-    assert "tron_vision_node" not in started and "tron_side_node" in started
+    assert "tron_vision_node" not in started and started.count("tron_side_node") == 2
+
+
+# The picture of the left camera comes from a second tron_side under the process and the id of the left one.
+def test_the_left_picture_is_a_side_node_of_its_own(launched):
+    made = [k for k in launched().nodes if k["executable"] == "tron_side_node"]
+    assert sorted((k["namespace"], k["exec_name"]) for k in made) == [("/", "tron_side"), ("/left", "tron_side_left")]
+    left = next(k for k in made if k["namespace"] == "/left")["parameters"][-1]
+    assert left == {"process": "vision", "camera_id": "oa_left"}
 
 
 def test_the_switches_go_before_the_files(executables, vendor_ai):

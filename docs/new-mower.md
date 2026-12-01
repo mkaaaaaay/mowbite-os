@@ -743,8 +743,8 @@ example: `tron_vision` (camera AI on the left and, as a second instance, on the 
 picture), `tron_side` (only the live picture of the right side camera, with `right_node:=side`) and `tron_rear` (dock
 marker with a live picture) with their start in `platform.py` of the Tron and their parameters in its `platform.yaml`.
 All of them start by default. The camera AI needs files no image may carry: the launch takes the vendor's own where its
-system left them on the mower, each only with a known sha256 (`camera_ai`), and without them the right side camera
-shows its picture alone.
+system left them on the mower, each only with a known sha256 (`camera_ai`), and without them both side cameras
+show their picture alone (`tron_side`).
 
 The platform makes the pictures, the OS takes them to the app: `mowbite_camera` keeps the cameras of `hw/cameras`,
 answers `camera.list`, `camera.stream` and `camera.unlock` (all show up in `rpc.methods` with the first camera),

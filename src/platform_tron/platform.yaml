@@ -327,8 +327,8 @@ tron_stereo:
     kind_animal: [dog, cat, hedgehog, rabbit]
     kind_ignore: [manhole, dock]
 
-# tron_side, only the live picture of the right side camera (MOWBITE_RIGHT=on, MOWBITE_RIGHT_NODE=side), streaming only
-# while a viewer is there:
+# tron_side, only the live picture of a side camera where the camera AI does not run (the right one, and the left one
+# as a second instance in the namespace /left with camera_id oa_left), streaming only while a viewer is there:
 # sensor_name, capture_device, vertical_blanking, jpeg_max_rate, jpeg_max_kb, max_rss_mb and crash_dir have the defaults
 # of the node.
 
