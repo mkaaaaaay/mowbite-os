@@ -1,5 +1,6 @@
 // The calls of LogicCore that belong to one of its parts, and the refusal of a command they share with Command.
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -11,6 +12,20 @@
 #include "mowbite_logic/logic_core.h"
 
 namespace mowbite_logic {
+
+bool PlannerSilent(const Reason& why) {
+  return why.code == "PLANNER_TIMEOUT" || why.code == "PLANNER_MISSING";
+}
+
+bool WayBarred(const Reason& why) {
+  const auto cause = why.fields.find("cause");
+  const std::string code = cause != why.fields.end() && cause->is_string() ? cause->get<std::string>() : why.code;
+  return code == "NO_WAY" || code == "START_OUTSIDE" || code == "GOAL_OUTSIDE";
+}
+
+bool PlannerSkipsArea(const std::string& code) {
+  return code == "BODY_OUT" || code == "NO_PLAN" || code == "START_UNREACHABLE";
+}
 
 void LogicCore::OnCalibrationStatus(const CalibrationStatus& status, double now_s) {
   calibration_.OnCalibrationStatus(status, now_s);
@@ -542,6 +557,44 @@ void LogicCore::GiveUpBumped() {
 bool LogicCore::ObstacleDriving() const {
   return (state_ == State::kMowing && mowing_.LegDrives()) ||
          (state_ == State::kDocking && docking_part_.TowardsStation() && docking_part_.MapLegActive());
+}
+
+bool LogicCore::DriveOnAllowed() const {
+  return !drive_on_lock_.locked && !emergency_ && !obstacle_part_.Holding();
+}
+
+std::vector<JobPose> LogicCore::DriveOnPoses() const {
+  if (!DriveOnAllowed() || !PoseGood()) return {};
+  return mowing_.LaneAhead(pose_->x, pose_->y, pose_->heading);
+}
+
+void LogicCore::LockDriveOn() {
+  drive_on_lock_.locked = true;
+  drive_on_lock_.place.reset();
+  WatchDriveOn();
+}
+
+void LogicCore::RestoreDriveOnLock(bool with_place, double x, double y) {
+  drive_on_lock_.locked = true;
+  drive_on_lock_.place.reset();
+  if (with_place && std::isfinite(x) && std::isfinite(y)) drive_on_lock_.place = {x, y};
+  WatchDriveOn();
+}
+
+void LogicCore::WatchDriveOn() {
+  // Missing telemetry before the driver sent any is the start, not a stop that hit.
+  if (hw_.emergency || restart_hold_ || (telemetry_seen_ && !hw_.telemetry_ok)) {
+    drive_on_lock_.locked = true;
+    drive_on_lock_.place.reset();
+    return;
+  }
+  if (!drive_on_lock_.locked || pose_before_jump_ || !PoseGood()) return;
+  if (!drive_on_lock_.place) {
+    drive_on_lock_.place = {pose_->x, pose_->y};
+    return;
+  }
+  const double away = std::hypot(pose_->x - drive_on_lock_.place->first, pose_->y - drive_on_lock_.place->second);
+  if (away >= kDriveOnFreeM) drive_on_lock_ = DriveOnLock();
 }
 
 void LogicCore::ApplyObstacleHold() {
