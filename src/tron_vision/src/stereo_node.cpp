@@ -143,6 +143,13 @@ mowbite_msgs::msg::Obstacles ObstaclesMessage(const ObstacleReport& report, cons
     o.box_h = static_cast<float>(found.box.y2 - found.box.y1);
     msg.obstacles.push_back(o);
   }
+  for (const UnplacedSight& sight : report.unplaced) {
+    mowbite_msgs::msg::ObstacleBearing bearing;
+    bearing.kind = sight.kind == ObstacleKind::kAnimal ? Obstacle::KIND_ANIMAL : Obstacle::KIND_PERSON;
+    bearing.angle_left = static_cast<float>(sight.angle_left);
+    bearing.angle_right = static_cast<float>(sight.angle_right);
+    msg.unplaced.push_back(bearing);
+  }
   return msg;
 }
 
@@ -391,6 +398,13 @@ void StereoNode::PublishObstacles(const ObstacleReport& report, double now) {
   const rclcpp::Time stamp = this->now() - rclcpp::Duration::from_seconds(std::max(0.0, now - report.taken));
   obstacles_pub_->publish(ObstaclesMessage(report, camera_id_, stamp));
   const ObstacleStatus& core = obstacles_->Status();
+  // At most once a minute: how often the model saw a person or an animal the camera could not place.
+  if (core.unplaced > logged_unplaced_ && now - unplaced_logged_at_ >= 60.0) {
+    RCLCPP_WARN(get_logger(), "%lu persons or animals seen without a place so far, the last: %s",
+                static_cast<unsigned long>(core.unplaced), core.last.c_str());
+    logged_unplaced_ = core.unplaced;
+    unplaced_logged_at_ = now;
+  }
   if (report.reason == SightReason::kNone) {
     char rate[48];
     std::snprintf(rate, sizeof(rate), " (%.1f/s, %.0f ms)", core.rate, core.infer_ms);

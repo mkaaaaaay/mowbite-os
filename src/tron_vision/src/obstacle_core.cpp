@@ -13,6 +13,8 @@ namespace tron_vision {
 namespace {
 
 constexpr size_t kLastShown = 3;
+// hw/obstacles takes this many directions of things without a place.
+constexpr size_t kMaxUnplaced = 16;
 constexpr int kLowestQuality = 30;
 constexpr int kQualityStep = 15;
 
@@ -286,7 +288,18 @@ void ObstacleCore::Analyse(const std::vector<Detection>& detections, ObstacleRep
     if (found.kind == ObstacleKind::kIgnore) continue;
     found.class_name = name;
     found.score = box.score;
-    if (!Locate(box, pair, found)) continue;
+    const Placing placing = Locate(box, pair, found);
+    if (placing != Placing::kPlaced) {
+      // Neither the ground nor stereo places it: no obstacle, but a person or an animal is told by its directions.
+      if (placing == Placing::kNone && (found.kind == ObstacleKind::kPerson || found.kind == ObstacleKind::kAnimal)) {
+        if (report.unplaced.size() < kLastShown) {
+          text += (text.empty() ? "" : ", ") + name + " " + Fixed(box.score, "%.2f") + " without a place";
+        }
+        report.unplaced.push_back(DirectionsOf(box, found.kind, report.view));
+        status_.unplaced++;
+      }
+      continue;
+    }
     if (report.obstacles.size() < kLastShown) {
       text += (text.empty() ? "" : ", ") + name + " " + Fixed(box.score, "%.2f") + " at " +
               Fixed(std::hypot(found.spot.x, found.spot.y), "%.1f") + " m";
@@ -295,6 +308,20 @@ void ObstacleCore::Analyse(const std::vector<Detection>& detections, ObstacleRep
   }
   if (report.obstacles.size() > kLastShown) {
     text += " (+" + std::to_string(report.obstacles.size() - kLastShown) + ")";
+  }
+  if (report.unplaced.size() > kMaxUnplaced) {
+    // One sector per kind holds them all.
+    std::vector<UnplacedSight> merged;
+    for (const UnplacedSight& u : report.unplaced) {
+      const auto same = std::find_if(merged.begin(), merged.end(), [&u](const auto& m) { return m.kind == u.kind; });
+      if (same == merged.end()) {
+        merged.push_back(u);
+      } else {
+        same->angle_left = std::max(same->angle_left, u.angle_left);
+        same->angle_right = std::min(same->angle_right, u.angle_right);
+      }
+    }
+    report.unplaced = std::move(merged);
   }
   status_.last = text.empty() ? "none" : text;
   status_.analyses++;
@@ -306,7 +333,30 @@ void ObstacleCore::Analyse(const std::vector<Detection>& detections, ObstacleRep
   }
 }
 
-bool ObstacleCore::Locate(const Detection& d, const StereoPair& pair, FoundObstacle& found) const {
+UnplacedSight ObstacleCore::DirectionsOf(const Detection& d, ObstacleKind kind,
+                                         const mowbite_obstacles::View& view) const {
+  double left = -std::numeric_limits<double>::infinity();
+  double right = std::numeric_limits<double>::infinity();
+  const double x1 = d.x1, x2 = d.x2;
+  const double y = 0.5 * (d.y1 + d.y2);
+  for (const double x : {x1, 0.5 * (x1 + x2), x2}) {
+    Point2 ray;
+    if (!ToRay(calibration_.left, {x, y}, ray)) continue;
+    const mowbite_obstacles::Vec3 along = mowbite_obstacles::RayInBase(config_.mount, {ray.x, ray.y});
+    if (std::hypot(along.x, along.y) < 1e-6) continue;
+    const double angle = std::atan2(along.y, along.x);
+    left = std::max(left, angle);
+    right = std::min(right, angle);
+  }
+  if (left < right) {
+    left = view.angle_left;
+    right = view.angle_right;
+  }
+  return {kind, std::clamp(left, view.angle_right, view.angle_left),
+          std::clamp(right, view.angle_right, view.angle_left)};
+}
+
+ObstacleCore::Placing ObstacleCore::Locate(const Detection& d, const StereoPair& pair, FoundObstacle& found) const {
   using mowbite_obstacles::Footprint;
   using mowbite_obstacles::GroundResult;
   const FisheyeLens& lens = calibration_.left;
@@ -319,17 +369,20 @@ bool ObstacleCore::Locate(const Detection& d, const StereoPair& pair, FoundObsta
   Point2 bottom_left;
   Point2 bottom_right;
   Point2 top;
-  const bool have_rays = ToRay(lens, {middle, d.y2}, bottom) && ToRay(lens, {d.x1, d.y2}, bottom_left) &&
-                         ToRay(lens, {d.x2, d.y2}, bottom_right) && ToRay(lens, {middle, d.y1}, top);
+  // The middle of the lower edge gives the place. The lower corners give the width and the upper edge the height:
+  // where the lens model has no ray for them, the place stands without them.
+  const bool have_bottom = ToRay(lens, {middle, d.y2}, bottom);
+  const bool have_sides = ToRay(lens, {d.x1, d.y2}, bottom_left) && ToRay(lens, {d.x2, d.y2}, bottom_right);
+  const bool have_top = ToRay(lens, {middle, d.y1}, top);
   rays.bottom = {bottom.x, bottom.y};
-  rays.bottom_left = {bottom_left.x, bottom_left.y};
-  rays.bottom_right = {bottom_right.x, bottom_right.y};
-  rays.top = {top.x, top.y};
+  rays.bottom_left = have_sides ? mowbite_obstacles::Ray{bottom_left.x, bottom_left.y} : rays.bottom;
+  rays.bottom_right = have_sides ? mowbite_obstacles::Ray{bottom_right.x, bottom_right.y} : rays.bottom;
+  rays.top = have_top ? mowbite_obstacles::Ray{top.x, top.y} : rays.bottom;
   rays.cut_bottom = found.cut_bottom;
   const mowbite_obstacles::Errors errors{config_.box_edge_px / lens.fx, config_.pitch_sigma, config_.height_sigma};
   Footprint ground;
-  if (have_rays) ground = FootprintOf(config_.mount, ground_, rays, errors, config_.range_max);
-  const bool on_ground = have_rays && ground.result == GroundResult::kOk;
+  if (have_bottom) ground = FootprintOf(config_.mount, ground_, rays, errors, config_.range_max);
+  const bool on_ground = have_bottom && ground.result == GroundResult::kOk;
 
   bool stereo = false;
   double depth = 0.0;
@@ -364,17 +417,18 @@ bool ObstacleCore::Locate(const Detection& d, const StereoPair& pair, FoundObsta
     found.spot = stereo_spot;
     found.from = PositionFrom::kStereo;
   } else {
-    return false;
+    return have_bottom && ground.result == GroundResult::kTooFar ? Placing::kTooFar : Placing::kNone;
   }
   if (on_ground) {
-    found.radius = ground.radius;
-    found.height = ground.height;
+    // Without the corners: half the width of the box at the range of the footprint.
+    found.radius = have_sides ? ground.radius : 0.5 * (d.x2 - d.x1) * ground.range / lens.fx;
+    found.height = have_top ? ground.height : std::numeric_limits<double>::quiet_NaN();
   } else {
     found.radius = 0.5 * (d.x2 - d.x1) * depth / lens.fx;
     found.height = found.cut_bottom || cut_top ? std::numeric_limits<double>::quiet_NaN()
                                                : (d.y2 - d.y1) * depth / lens.fy;
   }
-  return true;
+  return Placing::kPlaced;
 }
 
 void ObstacleCore::MakePhoto(ObstacleReport& report) {

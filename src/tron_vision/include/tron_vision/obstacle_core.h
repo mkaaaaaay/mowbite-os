@@ -98,6 +98,14 @@ struct FoundObstacle {
   PixelBox box;
 };
 
+// A person or an animal the model sees without a place for it: the directions between which it lies, from the point
+// of the view in base_link (rad, counter-clockwise from x).
+struct UnplacedSight {
+  ObstacleKind kind = ObstacleKind::kPerson;
+  double angle_left = 0.0;
+  double angle_right = 0.0;
+};
+
 struct ObstacleReport {
   // When the frame was taken on the monotonic clock (s); without sight the time of the report.
   double taken = 0.0;
@@ -106,6 +114,8 @@ struct ObstacleReport {
   // The sector of the ground the camera sees; zero without a mount.
   mowbite_obstacles::View view;
   std::vector<FoundObstacle> obstacles;
+  // No obstacles: they stop nothing, but a track of their kind in their direction is not seen free.
+  std::vector<UnplacedSight> unplaced;
   // The left eye as JPEG, when one was wanted and something was found.
   std::vector<uint8_t> jpeg;
   uint32_t width = 0;
@@ -116,6 +126,8 @@ struct ObstacleStatus {
   double infer_ms = 0.0;
   double rate = 0.0;
   uint64_t analyses = 0;
+  // Persons and animals seen without a place so far.
+  uint64_t unplaced = 0;
   // A few words on the last analysis ("person 0.81 at 1.4 m" or "none").
   std::string last;
   int exit_code = kExitNone;
@@ -161,7 +173,12 @@ class ObstacleCore : public FrameSink {
 
   bool CheckWorker(double now);
   void Analyse(const std::vector<Detection>& detections, ObstacleReport& report);
-  bool Locate(const Detection& d, const StereoPair& pair, FoundObstacle& found) const;
+  // kTooFar: the ground under the box lies beyond range_max and stereo gives no depth.
+  enum class Placing { kPlaced, kNone, kTooFar };
+  Placing Locate(const Detection& d, const StereoPair& pair, FoundObstacle& found) const;
+  // The directions of a box by the rays of its sides and its middle at half its height, kept inside the view; the
+  // whole view where none of them has a ray.
+  UnplacedSight DirectionsOf(const Detection& d, ObstacleKind kind, const mowbite_obstacles::View& view) const;
   void MakePhoto(ObstacleReport& report);
   void NoSight(double now, SightReason reason, const std::string& detail, ObstacleReport& report);
   void StopWorker();

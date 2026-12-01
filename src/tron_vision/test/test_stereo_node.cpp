@@ -630,5 +630,23 @@ TEST(ObstaclesMessage, CarriesTheReport) {
   EXPECT_TRUE(dark.obstacles.empty());
 }
 
+// What is seen without a place goes out by its directions, as the tracker takes them: finite, left of right, inside
+// the view; never without sight.
+TEST(ObstaclesMessage, CarriesWhatHasNoPlace) {
+  ObstacleReport report;
+  report.view = {0.6, 0.03, 0.75, -0.75, 0.4, 3.0};
+  report.unplaced = {{ObstacleKind::kPerson, 0.3, 0.1}, {ObstacleKind::kAnimal, -0.2, -0.4}};
+  builtin_interfaces::msg::Time stamp;
+  const auto m = ObstaclesMessage(report, "stereo", stamp);
+  ASSERT_EQ(m.unplaced.size(), 2U);
+  EXPECT_EQ(m.unplaced[0].kind, mowbite_msgs::msg::Obstacle::KIND_PERSON);
+  EXPECT_FLOAT_EQ(m.unplaced[0].angle_left, 0.3F);
+  EXPECT_FLOAT_EQ(m.unplaced[0].angle_right, 0.1F);
+  EXPECT_EQ(m.unplaced[1].kind, mowbite_msgs::msg::Obstacle::KIND_ANIMAL);
+  EXPECT_FLOAT_EQ(m.unplaced[1].angle_right, -0.4F);
+  report.reason = SightReason::kTooDark;
+  EXPECT_TRUE(ObstaclesMessage(report, "stereo", stamp).unplaced.empty());
+}
+
 }  // namespace
 }  // namespace tron_vision

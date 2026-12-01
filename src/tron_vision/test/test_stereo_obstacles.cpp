@@ -567,6 +567,77 @@ TEST(ObstacleCore, TheSizeProbeLeavesTheGroundInCharge) {
   EXPECT_GT(with_size.obstacles[0].spot.x, block.near - 0.1);
 }
 
+// A person the model sees above the horizon, on a sky without texture: neither the ground nor stereo places it. It is
+// no obstacle, but it is told with its directions, so that a track there is not seen free.
+TEST(ObstacleCore, APersonWithoutAPlaceIsToldByItsDirections) {
+  CoreRig rig(HitFor({250.0, 20.0, 330.0, 90.0}, 0));
+  ASSERT_TRUE(rig.Core().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Analyse(report));
+  EXPECT_TRUE(report.obstacles.empty());
+  ASSERT_EQ(report.unplaced.size(), 1U);
+  const UnplacedSight& u = report.unplaced[0];
+  EXPECT_EQ(u.kind, ObstacleKind::kPerson);
+  // The box from 69 px left to 11 px right of the middle of the image.
+  EXPECT_GT(u.angle_left, 0.08);
+  EXPECT_LT(u.angle_left, 0.30);
+  EXPECT_LT(u.angle_right, 0.0);
+  EXPECT_GT(u.angle_right, -0.12);
+  EXPECT_GE(report.view.angle_left, u.angle_left);
+  EXPECT_LE(report.view.angle_right, u.angle_right);
+  EXPECT_EQ(rig.Core().Status().unplaced, 1U);
+  EXPECT_NE(rig.Core().Status().last.find("person 0.90 without a place"), std::string::npos);
+}
+
+TEST(ObstacleCore, AnAnimalWithoutAPlaceIsToldAnObjectIsNot) {
+  CoreRig rig(HitFor({250.0, 20.0, 330.0, 90.0}, 1) + HitFor({450.0, 20.0, 530.0, 90.0}, 4));
+  ASSERT_TRUE(rig.Core().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Analyse(report));
+  EXPECT_TRUE(report.obstacles.empty());
+  ASSERT_EQ(report.unplaced.size(), 1U);
+  EXPECT_EQ(report.unplaced[0].kind, ObstacleKind::kAnimal);
+  EXPECT_EQ(rig.Core().Status().unplaced, 1U);
+}
+
+// Beyond range_max it is no obstacle and keeps no track.
+TEST(ObstacleCore, APersonTooFarIsNotTold) {
+  Scene scene;
+  Point2 foot;
+  ASSERT_TRUE(scene.Project({scene.mount.x + 6.0, 0.0, scene.ground_z}, foot));
+  CoreRig rig(HitFor({foot.x - 30.0, foot.y - 100.0, foot.x + 30.0, foot.y}, 0));
+  ASSERT_TRUE(rig.Core().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Analyse(report));
+  EXPECT_TRUE(report.obstacles.empty());
+  EXPECT_TRUE(report.unplaced.empty());
+  EXPECT_EQ(rig.Core().Status().unplaced, 0U);
+}
+
+// A lens whose model folds back in the corners of the image: the lower left corner of the box has no ray, the
+// middle of its lower edge has one, and that is enough for the place on the ground.
+TEST(ObstacleCore, TheGroundPlacesABoxWhoseCornerHasNoRay) {
+  const FisheyeLens folding{446.43, 447.85, 318.99, 232.69, -0.2315, 0.0, 0.0, 0.0};
+  Point2 ray;
+  ASSERT_FALSE(ToRay(folding, {5.0, 440.0}, ray));
+  ASSERT_TRUE(ToRay(folding, {120.0, 440.0}, ray));
+  CoreRig rig(HitFor({5.0, 300.0, 235.0, 440.0}, 0));
+  rig.scene.calibration.left = folding;
+  rig.scene.calibration.right = folding;
+  rig.config.calibration_path = rig.tmp.Write(
+      "folding.txt", "size 640 480\nleft 446.43 447.85 318.99 232.69 -0.2315 0 0 0\n"
+                     "right 446.43 447.85 318.99 232.69 -0.2315 0 0 0\n"
+                     "rotation 0.99996 0.00309 0.00856 -0.00312 0.99999 0.00287 -0.00855 -0.00290 0.99996\n"
+                     "translation -0.06033 0.00015 0.00325\n");
+  ASSERT_TRUE(rig.Core().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Analyse(report));
+  ASSERT_EQ(report.obstacles.size(), 1U);
+  EXPECT_NE(report.obstacles[0].from, PositionFrom::kStereo);
+  EXPECT_GT(report.obstacles[0].radius, 0.0);
+  EXPECT_TRUE(report.unplaced.empty());
+}
+
 // A result of a frame the driver stamped long ago gives no sight; a stamp ahead counts from the submission.
 TEST(ObstacleCore, ResultsOfOldFramesAreDropped) {
   Scene scene;

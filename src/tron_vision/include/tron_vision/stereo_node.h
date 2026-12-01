@@ -93,6 +93,8 @@ class StereoNode : public rclcpp::Node {
   rclcpp::Publisher<mowbite_msgs::msg::ObstacleImage>::SharedPtr images_pub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr photos_sub_;
   std::string reported_obstacles_;
+  uint64_t logged_unplaced_ = 0;
+  double unplaced_logged_at_ = -60.0;
   // From the ROS thread to the loop thread.
   std::mutex mower_mutex_;
   MowerView mower_;
