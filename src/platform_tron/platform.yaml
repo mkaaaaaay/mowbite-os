@@ -356,3 +356,8 @@ mowbite_planner:
     # On 0.44 the inner wheel runs 0.06 m/s at the follower's turn_rate 0.25 rad/s, about its dead band (estimated);
     # where no arc fits the nose swings out about 56 cm. Assumption until driven in phase 6 and 7.
     turn_radius: 0.44
+    # The outermost loop of an area that was recorded runs along the recorded line, the middle of the mower
+    # recorded_loop_margin m inside it; the body reaches over the line as it did while recording. Not on drawn
+    # areas. The settings of the planner and of an area go before these.
+    recorded_loop: true
+    recorded_loop_margin: 0.03

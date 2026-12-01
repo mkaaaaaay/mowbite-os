@@ -311,10 +311,10 @@ has one.
   without wheel travel the ring has no body, and wheels more than 2 cm backwards give a hint. Backwards slower than 5
   mm/s does not add up, so the speed may swing around zero while the wheels stand (the Tron does); a driver reports no
   speed it does not measure. Two steps of 5 cm backwards in a row of `localization/pose` also take points back.
-  `recorded_loop` under `mowbite_planner` in the platform file (default off, `recorded_loop_margin` m inside the
-  line) lays the outermost loop of such an area along the recorded line instead of half the blade inside it. The body
-  then reaches over the line as it did while recording: turn it on only after measuring on the mower how far the
-  follower strays from a loop.
+  `recorded_loop` under `mowbite_planner` in the platform file (default off, on for the Tron; `recorded_loop_margin` m
+  inside the line) lays the outermost loop of such an area along the recorded line instead of half the blade inside it.
+  The body then reaches over the line as it did while recording: turn it on only after measuring on the mower how far
+  the follower strays from a loop.
 - Driver parameters (ports, baud rates, limits) in the file of the driver; values measured on one mower in
   `<data_dir>/<platform>.yaml` on that mower, which the start reads last, for the driver and for every node. No value
   in two files.
