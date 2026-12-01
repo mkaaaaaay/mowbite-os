@@ -299,7 +299,8 @@ has one.
   at most 3 m, to the first place a way leaves (`drive_on` of `PlanTransit`). The logic hands that lane over only for
   the way home, with a good position on the lane, the plan of the map as it is, no emergency, no object holding the
   mower, and not from an emergency on until the mower is 1 m away from where it ended; an answer that drives on
-  without that is not driven. Nothing to set for a new mower; `test_home_drive_on.py` drives it.
+  without that is not driven. Nothing to set for a new mower; `test_home_drive_on.py` drives it,
+  `test_home_turn_away.py` the way home that only the turn on the spot opens.
 - Recording areas: the planner drives the line of every ring that is not drawn. A ring driven forward with automatic
   points and closed by driving on past its start until the track crosses it flatly (at most 30 degrees), or by
   reaching its start within 0.3 m, keeps the body it was recorded with in `properties.recorded_body` (with `by`, the
