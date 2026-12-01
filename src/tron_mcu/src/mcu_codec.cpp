@@ -9,6 +9,9 @@ namespace tron {
 
 namespace {
 
+constexpr double kRadToDeg = 180.0 / M_PI;
+constexpr double kStandardGravity = 9.80665;
+
 void PutU16(std::vector<uint8_t>& out, uint16_t value) {
   out.push_back(static_cast<uint8_t>(value & 0xFF));
   out.push_back(static_cast<uint8_t>(value >> 8));
@@ -48,6 +51,12 @@ SubPacket Command(Module module, std::vector<uint8_t> payload) {
   return SubPacket{static_cast<uint8_t>(PacketType::kHostToMcu), static_cast<uint8_t>(module), std::move(payload)};
 }
 
+template <size_t N>
+bool AllFinite(const std::array<double, N>& values) {
+  return std::all_of(values.begin(), values.end(), [](double v) { return std::isfinite(v); });
+}
+
+// value has to be finite.
 int16_t ScaleToInt16(double value, double full_scale) {
   double counts = std::round(value * 32768.0 / full_scale);
   return static_cast<int16_t>(std::clamp(counts, -32768.0, 32767.0));
@@ -267,8 +276,11 @@ SubPacket PowerOffPacket() {
   return Command(Module::kSensor, std::move(payload));
 }
 
-ImuCounts ImuCountsFromSi(double pitch_deg, double roll_deg, double yaw_deg, const std::array<double, 3>& acc_g,
-                          const std::array<double, 3>& gyro_dps) {
+std::optional<ImuCounts> ImuCountsFromSi(double pitch_deg, double roll_deg, double yaw_deg,
+                                         const std::array<double, 3>& acc_g, const std::array<double, 3>& gyro_dps) {
+  if (!AllFinite(std::array{pitch_deg, roll_deg, yaw_deg}) || !AllFinite(acc_g) || !AllFinite(gyro_dps)) {
+    return std::nullopt;
+  }
   ImuCounts imu;
   imu.pitch = ScaleToInt16(pitch_deg, 180.0);
   imu.roll = ScaleToInt16(roll_deg, 180.0);
@@ -278,6 +290,26 @@ ImuCounts ImuCountsFromSi(double pitch_deg, double roll_deg, double yaw_deg, con
     imu.gyro[i] = ScaleToInt16(gyro_dps[i], 2000.0);
   }
   return imu;
+}
+
+std::optional<ImuCounts> ImuCountsFromSample(const std::optional<std::array<double, 4>>& orientation,
+                                             const std::array<double, 3>& acceleration, double pitch_offset_deg,
+                                             double roll_offset_deg) {
+  // An infinite part of the orientation can still give finite angles.
+  if (orientation && !AllFinite(*orientation)) return std::nullopt;
+  const auto& a = acceleration;
+  double roll, pitch, yaw = 0;
+  if (orientation) {
+    const auto& [x, y, z, w] = *orientation;
+    roll = std::atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y));
+    pitch = std::asin(std::clamp(2.0 * (w * y - z * x), -1.0, 1.0));
+    yaw = std::atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z));
+  } else {
+    roll = std::atan2(a[1], a[2]);
+    pitch = std::atan2(-a[0], std::sqrt(a[1] * a[1] + a[2] * a[2]));
+  }
+  return ImuCountsFromSi(pitch * kRadToDeg + pitch_offset_deg, roll * kRadToDeg + roll_offset_deg, yaw * kRadToDeg,
+                         {a[0] / kStandardGravity, a[1] / kStandardGravity, a[2] / kStandardGravity}, {0.0, 0.0, 0.0});
 }
 
 SubPacket ImuPacket(const ImuCounts& imu) {

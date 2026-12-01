@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
+#include <limits>
+#include <optional>
 
 #include "tron_mcu/mcu_codec.h"
 
@@ -221,7 +224,7 @@ TEST(Commands, Heartbeat) {
 }
 
 TEST(Commands, ImuScalingAndLayout) {
-  ImuCounts imu = ImuCountsFromSi(90.0, -180.0, 0.0, {0.0, 0.0, 1.0}, {0.0, 0.0, 4000.0});
+  ImuCounts imu = *ImuCountsFromSi(90.0, -180.0, 0.0, {0.0, 0.0, 1.0}, {0.0, 0.0, 4000.0});
   EXPECT_EQ(imu.pitch, 16384);
   EXPECT_EQ(imu.roll, -32768);
   EXPECT_EQ(imu.acc[2], 2048);
@@ -233,6 +236,49 @@ TEST(Commands, ImuScalingAndLayout) {
   EXPECT_EQ(packet.payload[1], 0x40);
   EXPECT_EQ(packet.payload[10], 0x00);
   EXPECT_EQ(packet.payload[11], 0x08);
+}
+
+TEST(Commands, ImuFromASampleWithOrientation) {
+  // 90 deg about x.
+  const double h = std::sqrt(0.5);
+  auto imu = ImuCountsFromSample({{h, 0.0, 0.0, h}}, {0.0, 9.80665, 0.0}, 1.0, -2.0);
+  ASSERT_TRUE(imu);
+  EXPECT_EQ(imu->roll, ImuCountsFromSi(0.0, 88.0, 0.0, {}, {})->roll);
+  EXPECT_EQ(imu->pitch, ImuCountsFromSi(1.0, 0.0, 0.0, {}, {})->pitch);
+  EXPECT_EQ(imu->acc[1], 2048);
+}
+
+TEST(Commands, ImuFromASampleWithoutOrientationTakesGravity) {
+  auto imu = ImuCountsFromSample(std::nullopt, {0.0, 9.80665, 9.80665}, 0.0, 0.0);
+  ASSERT_TRUE(imu);
+  EXPECT_EQ(imu->roll, 8192);
+  EXPECT_EQ(imu->yaw, 0);
+}
+
+TEST(Commands, AnImuValueThatIsNotFiniteGivesNoCounts) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  const std::array<double, 4> level{0.0, 0.0, 0.0, 1.0};
+  const std::array<double, 3> gravity{0.0, 0.0, 9.80665};
+  for (double bad : {nan, inf, -inf}) {
+    for (size_t i = 0; i < 4; ++i) {
+      auto q = level;
+      q[i] = bad;
+      EXPECT_FALSE(ImuCountsFromSample(q, gravity, 0.0, 0.0)) << "orientation " << i;
+    }
+    for (size_t i = 0; i < 3; ++i) {
+      auto a = gravity;
+      a[i] = bad;
+      EXPECT_FALSE(ImuCountsFromSample(level, a, 0.0, 0.0)) << "acceleration " << i;
+      EXPECT_FALSE(ImuCountsFromSample(std::nullopt, a, 0.0, 0.0)) << "acceleration " << i;
+    }
+    EXPECT_FALSE(ImuCountsFromSample(level, gravity, bad, 0.0));
+    EXPECT_FALSE(ImuCountsFromSample(level, gravity, 0.0, bad));
+    EXPECT_FALSE(ImuCountsFromSi(bad, 0.0, 0.0, {}, {}));
+    EXPECT_FALSE(ImuCountsFromSi(0.0, 0.0, 0.0, {0.0, bad, 0.0}, {}));
+    EXPECT_FALSE(ImuCountsFromSi(0.0, 0.0, 0.0, {}, {0.0, 0.0, bad}));
+  }
+  EXPECT_TRUE(ImuCountsFromSample(level, gravity, 0.0, 0.0));
 }
 
 TEST(Telemetry, BatteryFromCapture) {
