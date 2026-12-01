@@ -90,11 +90,17 @@ def off_the_bed(t, bed):
     return least
 
 
-def outside(t):
-    """m base_link at the true pose t lies outside of the yard and the lawn."""
-    if inside(YARD, t["x"], t["y"]) or inside(LAWN, t["x"], t["y"]):
+def outside(x, y):
+    """m the point lies outside of the yard and the lawn."""
+    if inside(YARD, x, y) or inside(LAWN, x, y):
         return 0.0
-    return min(distance_to(YARD, t["x"], t["y"]), distance_to(LAWN, t["x"], t["y"]))
+    return min(distance_to(YARD, x, y), distance_to(LAWN, x, y))
+
+
+def reach(t):
+    """m the corners of the body at the true pose t reach outside of the yard and the lawn."""
+    c, s = math.cos(t["yaw"]), math.sin(t["yaw"])
+    return max(outside(t["x"] + px * c - py * s, t["y"] + px * s + py * c) for px, py in OUTLINE)
 
 
 class Probe(SimProbe):
@@ -240,10 +246,14 @@ class TestHomeDriveOn(unittest.TestCase):
         off = max(abs(t["y"] - NORTH) for t in on)
         turned = max(abs(wrap(t["yaw"] - math.pi)) for t in on)
         nearest = min(off_the_bed(t, bed) for t in track for bed in (BED_SOUTH, BED_NORTH))
-        out = max(outside(t) for t in track)
+        out = max(outside(t["x"], t["y"]) for t in track)
+        over, over_home = max(reach(t) for t in on), max(reach(t) for t in track)
         print(f"drive-on: {length:.2f} m from x {stood['x']:.2f}, {off:.3f} m and {turned:.2f} rad off the loop at "
-              f"most, the body {nearest:.3f} m from a bed at the nearest, base_link {out:.3f} m outside at most")
+              f"most, the body {nearest:.3f} m from a bed at the nearest, base_link {out:.3f} m outside at most, "
+              f"the body {over:.3f} m outside on the drive-on and {over_home:.3f} m on the whole way home")
         self.assertLess(off, STRAY, on)
         self.assertLess(turned, 0.2, on)
         self.assertGreater(nearest, 0.10 - STRAY)
         self.assertLess(out, 0.05)
+        # On the loop half the body is over the line, less the margin.
+        self.assertLess(over, 0.235 - LOOP_MARGIN + STRAY)

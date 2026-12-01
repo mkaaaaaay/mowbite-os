@@ -114,8 +114,10 @@ class TestMowingCorner(unittest.TestCase):
         self.assertEqual(refused, [], "the follower refused turns on the spot")
         self.assertIsNotNone(done, [e["type"] for e in events])
         self.assertEqual([e for e in events if e["type"] == "AREA_SKIPPED"], [])
-        # The loop runs on the line: base_link comes close to the middle of every side and to the inner corner.
-        sides = [((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) for a, b in zip(LAWN, LAWN[1:] + LAWN[:1])]
+        # The loop runs on the line: base_link comes close to the inner corner and to the middle of every long side.
+        # Behind a corner that points outwards the planner rounds off and is back on the line only after about 1.5 m.
+        sides = [((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) for a, b in zip(LAWN, LAWN[1:] + LAWN[:1])
+                 if math.dist(a, b) > 4]
         far = {point: round(min(math.dist(point, t) for t in track), 2) for point in sides + [INNER]}
         self.assertLess(max(far.values()), LOOP_MARGIN + STRAY,
                         f"{far}, spot turns {[(t.kind, round(t.turned, 2)) for t in turns]}")
