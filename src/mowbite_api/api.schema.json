@@ -770,6 +770,9 @@
           "$ref": "#/$defs/event.DOCK_RECORDED"
         },
         {
+          "$ref": "#/$defs/event.DOCK_OUTSIDE_AREAS"
+        },
+        {
           "$ref": "#/$defs/event.AREA_RECORDED"
         },
         {
@@ -1422,6 +1425,7 @@
           "description": "How far the evaluation got",
           "enum": [
             "done",
+            "partial",
             "not_evaluated",
             "failed"
           ],
@@ -1570,6 +1574,15 @@
           "type": "number",
           "x-unit": "V"
         },
+        "blocked_by": {
+          "description": "What ends the longest strip short; the remedy is to drive the mower away from it",
+          "enum": [
+            "station",
+            "obstacle",
+            "edge"
+          ],
+          "type": "string"
+        },
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
           "pattern": "^[a-z][a-z0-9_-]{0,15}$",
@@ -1686,6 +1699,11 @@
           "description": "What it is busy with",
           "type": "string"
         },
+        "station_clearance": {
+          "description": "Distance the strip keeps from the docking station",
+          "type": "number",
+          "x-unit": "m"
+        },
         "strip_length": {
           "description": "Length of the strip",
           "type": "number",
@@ -1762,6 +1780,15 @@
           "description": "Voltage of the battery",
           "type": "number",
           "x-unit": "V"
+        },
+        "blocked_by": {
+          "description": "What ends the longest strip short; the remedy is to drive the mower away from it",
+          "enum": [
+            "station",
+            "obstacle",
+            "edge"
+          ],
+          "type": "string"
         },
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
@@ -1904,6 +1931,11 @@
         "state": {
           "description": "What it is busy with",
           "type": "string"
+        },
+        "station_clearance": {
+          "description": "Distance the strip keeps from the docking station",
+          "type": "number",
+          "x-unit": "m"
         },
         "strip_length": {
           "description": "Length of the strip",
@@ -3949,6 +3981,96 @@
       "type": "object",
       "x-emitter": "logic"
     },
+    "event.DOCK_OUTSIDE_AREAS": {
+      "additionalProperties": false,
+      "description": "The docking station or the point in front of it lies outside of the drivable areas: docking would find no way. Once when the map or the station change so",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "message": {
+          "description": "English text for the log and for apps that do not know the reason",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why: a fixed name in capitals, rated in x-reasons",
+          "enum": [
+            "STATION_OUTSIDE",
+            "APPROACH_OUTSIDE"
+          ],
+          "type": "string"
+        },
+        "resume": {
+          "description": "auto when it goes on by itself, user when it waits for the user",
+          "enum": [
+            "auto",
+            "user"
+          ],
+          "type": "string"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "How bad it is",
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "DOCK_OUTSIDE_AREAS",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "reason",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
     "event.DOCK_RECORDED": {
       "additionalProperties": false,
       "description": "The docking station was recorded",
@@ -4030,6 +4152,19 @@
         "arrived": {
           "description": "Whether the mower got there",
           "type": "boolean"
+        },
+        "cause": {
+          "description": "What the planner found: NO_WAY no way with the body in the areas, START_OUTSIDE the mower stands outside of them, GOAL_OUTSIDE the goal lies outside, NOT_READY, BAD_REQUEST, SEARCH_LIMIT, INTERNAL",
+          "enum": [
+            "NO_WAY",
+            "START_OUTSIDE",
+            "GOAL_OUTSIDE",
+            "NOT_READY",
+            "BAD_REQUEST",
+            "SEARCH_LIMIT",
+            "INTERNAL"
+          ],
+          "type": "string"
         },
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
@@ -7101,6 +7236,7 @@
               "DOCKING_FAILED",
               "CHARGING_LOST",
               "DOCK_RECORDED",
+              "DOCK_OUTSIDE_AREAS",
               "AREA_RECORDED",
               "RECORDED_BODY_KEPT",
               "GEOMETRY_CHANGED",
@@ -10327,7 +10463,7 @@
           "x-unit": "unix s"
         },
         "reason": {
-          "description": "Why not, else null: platform_off (not released for the platform), data_rollback (the data went back to an older backup and the map waits for data.rollback.confirm; schedule.set still takes changes)",
+          "description": "Why not, else null: platform_off (not released yet: the setup releases it once its lock is open and dock_test passed, the platform file can too), data_rollback (the data went back to an older backup and the map waits for data.rollback.confirm; schedule.set still takes changes)",
           "enum": [
             "platform_off",
             "data_rollback",
@@ -10799,7 +10935,7 @@
           "x-unit": "unix s"
         },
         "reason": {
-          "description": "Why not, else null: platform_off (not released for the platform), data_rollback (the data went back to an older backup and the map waits for data.rollback.confirm; schedule.set still takes changes)",
+          "description": "Why not, else null: platform_off (not released yet: the setup releases it once its lock is open and dock_test passed, the platform file can too), data_rollback (the data went back to an older backup and the map waits for data.rollback.confirm; schedule.set still takes changes)",
           "enum": [
             "platform_off",
             "data_rollback",
@@ -19009,7 +19145,7 @@
       "result": "#/$defs/calibration.abort.result"
     },
     "calibration.apply": {
-      "description": "Takes values of the last calibration into robot.geometry, all or nothing, as robot.geometry.set would (in IDLE without a sub state and without a hold: -32600 BUSY or HOLD; a range or rule broken: -32602 with its reason and key). -32600 NO_RESULT without a result with status done, OUTDATED when robot.geometry changed since the drive (version not geometry_version of the result, or the one after its last calibration.apply); -32602 NOT_OK with key for a key without a value that is ok. keys [] takes none on purpose. GEOMETRY_CHANGED follows a change; a second call for the same result replaces applied",
+      "description": "Takes values of the last calibration into robot.geometry, all or nothing, as robot.geometry.set would (in IDLE without a sub state and without a hold: -32600 BUSY or HOLD; a range or rule broken: -32602 with its reason and key). -32600 NO_RESULT without a result with status done or partial, OUTDATED when robot.geometry changed since the drive (version not geometry_version of the result, or the one after its last calibration.apply); -32602 NOT_OK with key for a key without a value that is ok. keys [] takes none on purpose. GEOMETRY_CHANGED follows a change; a second call for the same result replaces applied",
       "node": "mowbite_logic",
       "offered": "while the calibration program runs",
       "params": "#/$defs/calibration.apply.params",
@@ -20021,8 +20157,10 @@
         "class": "cause",
         "description": "No room for a calibration drive here",
         "fields": {
+          "blocked_by": "",
           "free_length": "m",
           "length": "m",
+          "station_clearance": "m",
           "strip_length": "m",
           "strip_width": "m"
         },
@@ -20235,8 +20373,10 @@
         "class": "cause",
         "description": "No room for a calibration drive here",
         "fields": {
+          "blocked_by": "",
           "free_length": "m",
           "length": "m",
+          "station_clearance": "m",
           "strip_length": "m",
           "strip_width": "m"
         },
@@ -21097,6 +21237,46 @@
         "severity": "error"
       }
     },
+    "DOCK_OUTSIDE_AREAS": {
+      "APPROACH_OUTSIDE": {
+        "class": "cause",
+        "description": "The point in front of the docking station lies outside of the areas the mower may drive in",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Die Mähfläche oder eine Navigationsfläche bis an die Ladestation und um sie herum aufnehmen.",
+            "help": "Der Punkt vor der Ladestation, von dem aus der Mäher andockt, liegt außerhalb der befahrbaren Flächen. So findet er keinen Weg zur Station.",
+            "name": "Anfahrt außerhalb der Flächen"
+          },
+          "en": {
+            "fix": "Record the mowing area or a navigation area up to and around the docking station.",
+            "help": "The point in front of the docking station, from which the mower docks, lies outside of the drivable areas. It finds no way to the station like that.",
+            "name": "Approach outside the areas"
+          }
+        }
+      },
+      "STATION_OUTSIDE": {
+        "class": "cause",
+        "description": "The docking station lies outside of the areas the mower may drive in",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Eine Navigationsfläche um die Ladestation aufnehmen, die an die Mähfläche grenzt.",
+            "help": "Die Ladestation liegt außerhalb der befahrbaren Flächen. So findet der Mäher keinen Weg auf die Station.",
+            "name": "Station außerhalb der Flächen"
+          },
+          "en": {
+            "fix": "Record a navigation area around the docking station that touches the mowing area.",
+            "help": "The docking station lies outside of the drivable areas. The mower finds no way onto it like that.",
+            "name": "Station outside the areas"
+          }
+        }
+      }
+    },
     "DRIVE": {
       "ALREADY_THERE": {
         "class": "cause",
@@ -21284,9 +21464,23 @@
       "TRANSIT_FAILED": {
         "class": "symptom",
         "description": "No way to the goal",
-        "fields": {},
+        "fields": {
+          "cause": ""
+        },
         "resume": "user",
-        "severity": "error"
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Die Mähfläche oder eine Navigationsfläche bis an das Ziel aufnehmen, beim Andocken bis an die Ladestation und um sie herum. Hindernisflächen nicht zu nah an den Weg legen.",
+            "help": "Der Planer findet keinen Weg zum Ziel, auf dem der ganze Mäher in den befahrbaren Flächen bleibt.",
+            "name": "Kein Weg zum Ziel"
+          },
+          "en": {
+            "fix": "Record the mowing area or a navigation area up to the goal, for docking up to and around the docking station. Keep obstacle areas off the way.",
+            "help": "The planner finds no way to the goal on which the whole mower stays in the drivable areas.",
+            "name": "No way to the goal"
+          }
+        }
       },
       "TURN_SLIDE": {
         "class": "cause",
@@ -27040,12 +27234,12 @@
         "texts": {
           "de": {
             "fix": "Fehlt ein Lauf, die Messung von vorn wiederholen.",
-            "help": "Sind alle Messungen bestanden, gibt der Mäher genau diese Firmware auf genau diesem Gerät frei. Dafür startet MowBite OS neu. Die Messung lässt sich als Datei teilen.",
+            "help": "Sind alle Messungen bestanden, gibt der Mäher genau diese Firmware auf genau diesem Gerät frei. Die Messung lässt sich als Datei teilen.",
             "name": "Firmware freigeben"
           },
           "en": {
             "fix": "If a run is missing, repeat the measurement from the start.",
-            "help": "Once every measurement passed, the mower releases exactly this firmware on exactly this device. MowBite OS restarts for it. The measurement can be shared as a file.",
+            "help": "Once every measurement passed, the mower releases exactly this firmware on exactly this device. The measurement can be shared as a file.",
             "name": "Release the firmware"
           }
         },
@@ -28746,17 +28940,17 @@
         }
       },
       "station": {
-        "description": "A docking station is in the map and the mower stands on its contacts",
+        "description": "A docking station is in the map, the mower stands on its contacts and its dock camera runs",
         "open": "dock",
         "order": 1,
         "texts": {
           "de": {
-            "fix": "Den Mäher gerade auf die Kontakte schieben, bis er lädt, dann die Station aufnehmen.",
+            "fix": "Den Mäher gerade auf die Kontakte schieben, bis er lädt, dann die Station aufnehmen. Hat der Mäher eine Dockkamera, muss sie laufen.",
             "help": "Den Mäher auf die Ladestation fahren und die Station aufnehmen. Der Haken kommt, sobald sie in der Karte steht und der Mäher auf den Kontakten ist.",
             "name": "Ladestation aufnehmen"
           },
           "en": {
-            "fix": "Push the mower straight onto the contacts until it charges, then record the station.",
+            "fix": "Push the mower straight onto the contacts until it charges, then record the station. A mower with a dock camera needs it running.",
             "help": "Drive the mower onto the docking station and record the station. The tick comes once it is in the map and the mower is on the contacts.",
             "name": "Record the docking station"
           }
