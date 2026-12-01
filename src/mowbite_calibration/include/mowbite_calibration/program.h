@@ -52,8 +52,8 @@ struct ProgramConfig {
   double pose_timeout = 0.5;
   double sensor_timeout = 0.5;
   double start_timeout = 3.0;
-  // LEFT_LANE: the antenna farther than lane_limit (m) from its line or past its end, or the pivot of a turn moved
-  // that far.
+  // LEFT_LANE: the antenna farther than lane_limit (m) from its line, past its end or behind its start, or the pivot
+  // of a turn moved that far.
   double lane_limit = 0.3;
   // POSITION_ACCURACY: the pose of the localization worse than pose_accuracy (m), at the start and while it runs.
   // POSITION_JUMP: the localization moved its estimate onto GPS again while it runs.

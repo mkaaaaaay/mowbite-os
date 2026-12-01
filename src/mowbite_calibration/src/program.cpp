@@ -641,6 +641,13 @@ std::optional<Problem> Program::LineChecks(double now) {
                   Text("The antenna is %.2f m along its line of %.2f m", along, lane_.length),
                   {{"distance", along - lane_.length}, {"limit", config_.lane_limit}});
     }
+    // Against the line the pose never ends it.
+    if (along < -config_.lane_limit) {
+      return Make("LEFT_LANE",
+                  Text("The antenna is %.2f m behind the start of its line, at most %.2f m", -along,
+                       config_.lane_limit),
+                  {{"distance", -along}, {"limit", config_.lane_limit}});
+    }
   }
   return std::nullopt;
 }
@@ -653,8 +660,10 @@ double Program::LineHeading() const {
 std::optional<Twist2> Program::TickAlign(double now) {
   const double dt = std::clamp(now - last_tick_s_, 0.0, 0.1);
   const double off = Wrap(lane_.heading - pose_.heading);
-  // Within the tolerance, or past the lane already: the lines steer the rest.
-  if (std::abs(off) <= config_.align_tolerance || off * align_sign_ < 0) return Next(now, true);
+  // Within the tolerance, or turned past the lane: the lines steer the rest. Half a turn from the lane the sign flips
+  // with the noise of the heading, which is no turn past it.
+  const bool past = off * align_sign_ < 0 && std::abs(off) < M_PI / 2;
+  if (std::abs(off) <= config_.align_tolerance || past) return Next(now, true);
   cmd_ = std::min(config_.spin_rate, cmd_ + config_.spin_accel * dt);
   const double rate = align_sign_ * cmd_;
   if (auto problem = TurnChecks(rate, now)) return Abort(*problem, now);

@@ -276,6 +276,19 @@ TEST_F(ProgramTest, AlignsToTheLaneFirst) {
   EXPECT_EQ(EndsWith(400), "DONE");
 }
 
+TEST_F(ProgramTest, AlignsFromFacingTheOtherWayWhateverTheNoiseOfTheHeading) {
+  // Half a turn from the lane the sign of what is left flips with the least noise: that is no turn past the lane.
+  mower_.heading = M_PI - 1e-4;
+  StartOn(Lane{2, 3, 0.0, 3.0});
+  RunUntilPhase(Phase::kAlign, 0, 5);
+  // From now on the localization reads just beyond the half turn.
+  mower_.heading_error = Wrap(M_PI - mower_.heading) + 1e-4;
+  RunUntilPhase(Phase::kStand, 0, 30);
+  EXPECT_LT(std::abs(Wrap(mower_.heading)), 5 * kDeg);
+  EXPECT_GT(std::abs(mower_.turned), 170 * kDeg);
+  EXPECT_EQ(EndsWith(400), "DONE");
+}
+
 TEST_F(ProgramTest, NoAlignWithinFiveDegrees) {
   mower_.heading = 4 * kDeg;
   StartOn(Lane{2, 3, 0.0, 3.0});
@@ -462,6 +475,19 @@ TEST_F(ProgramTest, LeftLaneOnALine) {
   ASSERT_FALSE(edges_.empty());
   EXPECT_EQ(edges_.back().phase, Phase::kLine);
   EXPECT_FALSE(edges_.back().start);
+}
+
+TEST_F(ProgramTest, LeftLaneWhenItDrivesAgainstTheLine) {
+  StartOn(Lane{2, 3, 0.0, 3.0});
+  RunUntilPhase(Phase::kLine, 1);
+  // The wheels turn the other way round: the line never ends by the pose, the antenna leaves it backwards.
+  const double began = mower_.x;
+  mower_.v_scale = -1;
+  EXPECT_EQ(EndsWith(30.0), "LEFT_LANE");
+  ASSERT_TRUE(program_.outcome());
+  EXPECT_NE(program_.outcome()->message.find("behind the start of its line"), std::string::npos)
+      << program_.outcome()->message;
+  EXPECT_LT(began - mower_.x, config_.lane_limit + 0.1);
 }
 
 TEST_F(ProgramTest, LeftLaneWhenThePivotWanders) {
