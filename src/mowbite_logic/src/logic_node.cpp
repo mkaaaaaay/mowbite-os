@@ -874,7 +874,7 @@ void LogicNode::SendFollow(const FollowPath::Goal& goal, const std::string& what
   drive_.follower_sign = MonotonicSeconds();
   drive_.follower_index = goal.start_index;
   FollowPath::Goal sent = Gated(goal);
-  // In the map the follower checks every turn on the spot against the body.
+  // In the map the follower checks its turns on the spot against the body, but not at corners of the path.
   if (sent.frame == FollowPath::Goal::FRAME_MAP) {
     Ring body;
     for (const auto& p : geometry_.BodyOutline()) body.push_back({p[0], p[1]});
@@ -1913,7 +1913,7 @@ void LogicNode::SendMapEdit(const MapEdit& edit) {
     for (const auto& p : ring) outline.points.push_back(ToPoint(p));
     request->obstacles.push_back(std::move(outline));
   }
-  // Only rings driven forward without a break carry the body they were recorded with.
+  // Only rings driven forward carry the body they were recorded with.
   const std::string body = RecordedBodyText();
   if (edit.outline_driven_reason.empty()) request->recorded_body = body;
   for (const auto& reason : edit.obstacles_driven_reason) {

@@ -1168,17 +1168,18 @@ ReasonEntry PlannerHome(const std::string& code) {
                       "Start mowing again later. If it stays so, restart MowBite OS."}}});
 }
 
-// AREA_RECORDED: why the outline does not count as driven forward without a break, with the texts of each value.
+// AREA_RECORDED: why the outline does not count as driven forward, with the texts of each value.
 Field DrivenReason() {
   // Every help ends in the same sentence.
   const auto texts = [](const char* de_name, const std::string& de_help, const char* de_fix, const char* en_name,
                         const std::string& en_help, const char* en_fix) {
-    return UserTexts{{"de", {de_name, de_help + " Die Fläche wird normal gemäht, nur ohne den genauen Rand.", de_fix}},
-                     {"en", {en_name, en_help + " The area is mowed as usual, only without the exact edge.", en_fix}}};
+    return UserTexts{
+        {"de", {de_name, de_help + " Der Rand wird trotzdem auf der Linie gefahren, mit den jetzigen Maßen.", de_fix}},
+        {"en", {en_name, en_help + " The edge is driven on the line all the same, with the body of now.", en_fix}}};
   };
   Field field = Text("driven_reason",
-                     "Only when driven is false: the first of these that applies; the area is mowed as usual, only "
-                     "without the exact edge",
+                     "Only when driven is false: the first of these that applies; the planner drives the line with the "
+                     "body of now. REVERSED is not given since api 74",
                      false,
                      {"MANUAL_POINT", "NO_HEADING", "INTERRUPTED", "REVERSED", "CLOSING", "GAP", "DIRECTION",
                       "SHARP_TURN"});
@@ -1187,62 +1188,59 @@ Field DrivenReason() {
        texts("Punkte von Hand",
              "Mindestens ein Punkt wurde von Hand gesetzt. Dann ist nicht belegt, dass der Mäher die Linie vorwärts "
              "gefahren ist.",
-             "Für den genauen Rand die Fläche mit automatischen Punkten vorwärts neu aufnehmen.", "Points set by hand",
+             "Damit die Maße von jetzt an der Fläche bleiben, sie mit automatischen Punkten vorwärts neu aufnehmen.",
+             "Points set by hand",
              "At least one point was set by hand, so nothing shows that the mower drove the line forward.",
-             "For the exact edge, record the area again driving forward with automatic points.")},
+             "To keep today's body with the area, record it again driving forward with automatic points.")},
       {"NO_HEADING",
        texts("Richtung unbekannt",
              "Beim Aufnehmen kannte der Mäher seine Fahrtrichtung noch nicht.",
-             "Erst einige Meter geradeaus fahren, dann für den genauen Rand neu aufnehmen.", "Heading unknown",
+             "Erst einige Meter geradeaus fahren, dann neu aufnehmen, damit die Maße an der Fläche bleiben.",
+             "Heading unknown",
              "The mower didn't know its heading yet while recording.",
-             "Drive straight for a few metres first, then record again for the exact edge.")},
+             "Drive straight for a few metres first, then record again to keep the body with the area.")},
       {"INTERRUPTED",
        texts("Aufnahme unterbrochen",
-             "Die automatischen Punkte waren zwischendurch aus, Punkte wurden mit Rückgängig entfernt, oder die "
-             "Position war ungenau, fehlte oder sprang.",
-             "Für den genauen Rand die Fläche ohne Unterbrechung vorwärts neu aufnehmen.", "Recording interrupted",
-             "Automatic points were off for a while, points were undone, or the position was inaccurate, missing or "
-             "jumped.",
-             "For the exact edge, record the area again driving forward without a break.")},
+             "Die Position war ungenau, fehlte oder sprang, oder die Räder meldeten keinen Weg.",
+             "Bei genauer Position neu aufnehmen, damit die Maße an der Fläche bleiben.", "Recording interrupted",
+             "The position was inaccurate, missing or jumped, or the wheels reported no travel.",
+             "Record again with an accurate position to keep the body with the area.")},
       {"REVERSED",
        texts("Rückwärts gefahren",
              "Beim Aufnehmen ist der Mäher rückwärts gefahren. Die Punkte davor wurden zurückgenommen, die Linie ist "
              "dort aber nicht in einem Zug vorwärts gefahren.",
-             "Für den genauen Rand die Fläche ohne Rückwärtsfahren neu aufnehmen.", "Reversed",
+             "Die Fläche ohne Rückwärtsfahren neu aufnehmen, damit die Maße an ihr bleiben.", "Reversed",
              "The mower reversed while recording. The points ahead of it were taken back, but the line wasn't driven "
              "forward in one go there.",
-             "For the exact edge, record the area again without reversing.")},
+             "Record the area again without reversing to keep the body with it.")},
       {"CLOSING",
        texts("Anfang nicht überfahren",
-             "Am Ende der Aufnahme ist der Mäher nicht in Fahrtrichtung über den Anfang der Linie gefahren. Das Stück "
-             "zwischen Ende und Anfang wurde dann nie gefahren.",
-             "Für den genauen Rand neu aufnehmen und am Ende über den Anfang hinaus weiterfahren, bis die Spur ihn "
-             "kreuzt.",
+             "Am Ende der Aufnahme kreuzte die Spur den Anfang zu steil, oder sie endete mehr als 30 cm davor.",
+             "Neu aufnehmen und am Ende über den Anfang hinaus weiterfahren, bis die Spur ihn flach kreuzt.",
              "Start not driven over",
-             "At the end of the recording the mower didn't drive over the start of the line along its heading, so the "
-             "piece between the end and the start was never driven.",
-             "For the exact edge, record again and at the end drive on past the start until the track crosses it.")},
+             "At the end of the recording the track crossed the start too steeply, or it ended more than 30 cm short.",
+             "Record again and at the end drive on past the start until the track crosses it at a flat angle.")},
       {"GAP",
        texts("Lücke in der Linie",
              "Zwischen zwei Punkten oder vom letzten zum ersten Punkt liegen mehr als 30 cm.",
-             "Langsamer fahren und für den genauen Rand neu aufnehmen.", "Gap in the line",
+             "Langsamer fahren und neu aufnehmen, damit die Maße an der Fläche bleiben.", "Gap in the line",
              "Two points, or the last and the first point, are more than 30 cm apart.",
-             "Drive more slowly and record again for the exact edge.")},
+             "Drive more slowly and record again to keep the body with the area.")},
       {"DIRECTION",
        texts("Nicht in Fahrtrichtung",
              "Ein Stück der Linie liegt nicht in Fahrtrichtung des Mähers, etwa nach Rückwärtsfahren oder einem "
              "seitlichen Versatz.",
-             "Für den genauen Rand die Fläche durchgehend vorwärts neu aufnehmen.", "Not along the heading",
+             "Die Fläche durchgehend vorwärts neu aufnehmen, damit die Maße an ihr bleiben.", "Not along the heading",
              "A piece of the line doesn't follow the heading of the mower, for example after reversing or a step "
              "sideways.",
-             "For the exact edge, record the area again driving forward all the way.")},
+             "Record the area again driving forward all the way to keep the body with it.")},
       {"SHARP_TURN",
        texts("Zu spitze Kehre",
              "Die Linie knickt an einer Stelle um mehr als 120 Grad. Dort ist nicht sicher, in welche Richtung sich "
              "der Mäher gedreht hat.",
-             "Kehren als Bogen fahren und für den genauen Rand neu aufnehmen.", "Turn too sharp",
+             "Kehren als Bogen fahren und neu aufnehmen, damit die Maße an der Fläche bleiben.", "Turn too sharp",
              "The line turns by more than 120 degrees at one spot, where it isn't certain which way the mower turned.",
-             "Drive turns as a curve and record again for the exact edge.")}};
+             "Drive turns as a curve and record again to keep the body with the area.")}};
   return field;
 }
 
@@ -1826,8 +1824,8 @@ const std::vector<EventEntry>& Events() {
              Integer("obstacles", "", "Obstacles in it", true), Integer("points", "", "Points of its outline", true),
              Number("area_m2", "m2", "Its area", true),
              Bool("driven",
-                  "The outline was driven forward without a break and carries recorded_body: the planner may drive "
-                  "its line without a margin"),
+                  "The outline was driven forward and carries recorded_body, the body the planner drives its line "
+                  "with; without it the body of now"),
              DrivenReason(), Integer("obstacles_driven", "", "Obstacles driven like that, with recorded_body", true)}),
       Event("RECORDED_BODY_KEPT", "logic",
             "The areas recorded on this mower could not take the body robot.geometry.set made; they keep the old one",

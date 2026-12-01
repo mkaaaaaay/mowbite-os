@@ -293,15 +293,16 @@ has one.
   the areas around the station are narrower, the mower waits for the planner there; for the straight way draw them
   wider or set `docking_approach_distance` larger. `direct_margin` is also how far base_link may get off the line
   before the drive ends, and has to be above 0.
-- Recording areas: every ring driven forward with automatic points, without a break and without reversing, and closed
-  by driving on past its start until the track crosses it flatly (at most 30 degrees), keeps the body it was recorded
-  with in `properties.recorded_body` (with `by`, the id in `<data_dir>/recorded_by`), and the planner may then drive
-  its line without a margin; robot.geometry.set of the body moves it on those areas. So measure the body before the
-  first recording. The recorder tells reversing by `hw/wheel_odom`, so its `twist.linear.x` needs the sign (negative
-  backwards) and has to come at least every 0.5 s: wheels more than 2 cm backwards, or no wheel travel, and the ring
-  has no body. Backwards slower than 5 mm/s does not add up, so the speed may swing around zero while the wheels
-  stand (the Tron does); a driver reports no speed it does not measure. Two steps of 5 cm backwards in a row of
-  `localization/pose` also take points back.
+- Recording areas: the planner drives the line of every ring that is not drawn. A ring driven forward with automatic
+  points and closed by driving on past its start until the track crosses it flatly (at most 30 degrees), or by
+  reaching its start within 0.3 m, keeps the body it was recorded with in `properties.recorded_body` (with `by`, the
+  id in `<data_dir>/recorded_by`); without it the planner takes the body of now. Pauses, an undo and reversing keep
+  the body where no gap above 0.3 m and no turn of the line away from the heading is left. robot.geometry.set of the
+  body moves it on those areas. So measure the body before the first recording. The recorder tells reversing by
+  `hw/wheel_odom`, so its `twist.linear.x` needs the sign (negative backwards) and has to come at least every 0.5 s:
+  without wheel travel the ring has no body, and wheels more than 2 cm backwards give a hint. Backwards slower than 5
+  mm/s does not add up, so the speed may swing around zero while the wheels stand (the Tron does); a driver reports no
+  speed it does not measure. Two steps of 5 cm backwards in a row of `localization/pose` also take points back.
 - Driver parameters (ports, baud rates, limits) in the file of the driver; values measured on one mower in
   `<data_dir>/<platform>.yaml` on that mower, which the start reads last, for the driver and for every node. No value
   in two files.

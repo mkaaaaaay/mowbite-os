@@ -196,7 +196,8 @@ TEST(Catalog, EntriesAreWellFormed) {
   for (const auto& field : RobotState()) EXPECT_FALSE(field.text.empty()) << field.name;
 }
 
-// The values of driven_reason in the order the recorder checks them, each with its texts.
+// The values of driven_reason in the order the recorder checks them (REVERSED only in older versions), each with its
+// texts.
 TEST(Catalog, DrivenReasonsInTheOrderOfTheCheck) {
   const EventEntry* recorded = FindEvent("AREA_RECORDED");
   ASSERT_NE(recorded, nullptr);
