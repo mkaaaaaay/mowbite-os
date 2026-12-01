@@ -227,6 +227,9 @@ struct McuControlStatus {
   bool moving = false;
   bool blade_on = false;
   BladeOffReason blade_off_reason = BladeOffReason::kNone;
+  // What kReasonMowerNotStopped stands for: the blade still turns after its run-down time, a wheel after the stop.
+  bool blade_turning = false;
+  bool wheels_turning = false;
   bool dock_contact = false;
   // The last sample, not debounced.
   bool dock_contact_raw = false;

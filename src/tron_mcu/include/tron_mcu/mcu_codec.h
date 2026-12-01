@@ -145,9 +145,16 @@ struct ImuCounts {
   std::array<int16_t, 3> gyro{};
 };
 
-// WIT scaling: angle +-180 deg, acceleration +-16 g, rate +-2000 deg/s onto int16, saturating.
-ImuCounts ImuCountsFromSi(double pitch_deg, double roll_deg, double yaw_deg, const std::array<double, 3>& acc_g,
-                          const std::array<double, 3>& gyro_dps);
+// WIT scaling: angle +-180 deg, acceleration +-16 g, rate +-2000 deg/s onto int16, saturating. Nothing for a value
+// that is not finite.
+std::optional<ImuCounts> ImuCountsFromSi(double pitch_deg, double roll_deg, double yaw_deg,
+                                         const std::array<double, 3>& acc_g, const std::array<double, 3>& gyro_dps);
+// The counts of a sample: the angles of orientation (x, y, z, w), or without it the tilt from gravity and yaw 0, the
+// offsets added, acceleration in m/s2. Like the vendor, the rate fields stay 0. Nothing for a value that is not
+// finite, so that such a sample is not forwarded and does not count as one.
+std::optional<ImuCounts> ImuCountsFromSample(const std::optional<std::array<double, 4>>& orientation,
+                                             const std::array<double, 3>& acceleration, double pitch_offset_deg,
+                                             double roll_offset_deg);
 SubPacket ImuPacket(const ImuCounts& imu);
 
 // --- MCU to host ---

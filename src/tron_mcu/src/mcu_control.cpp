@@ -935,6 +935,8 @@ McuControlStatus McuControl::Status(double now) const {
   status.moving = moving_;
   status.blade_on = blade_on_.has_value();
   status.blade_off_reason = blade_off_reason_;
+  status.blade_turning = blade_turning_;
+  status.wheels_turning = wheels_turning_;
   status.dock_contact = DockContact();
   status.dock_contact_raw = dock_raw_;
   status.firmware_incompatible = FirmwareIncompatible(now);

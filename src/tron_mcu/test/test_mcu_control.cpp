@@ -1172,6 +1172,8 @@ TEST_F(BladeStopTest, ABladeStillTurningLatchesAndIsSentOffAgain) {
   auto status = control_.Status(now_);
   EXPECT_TRUE(status.blocked);
   EXPECT_EQ(status.emergency_reason, kReasonLatch | kReasonMowerNotStopped);
+  EXPECT_TRUE(status.blade_turning);
+  EXPECT_FALSE(status.wheels_turning);
   Run(5.0);
   EXPECT_EQ(Times(IsBladeOff, 4.5).size(), 3u);
   EXPECT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kBlocked);
@@ -2742,6 +2744,8 @@ TEST_F(WheelStopTest, WheelsStillTurningAfterTheStopLatchAndTheStopsGoOutAgain) 
   Run(2.01);
   EXPECT_TRUE(control_.Status(now_).latched);
   EXPECT_TRUE(NotStopped());
+  EXPECT_TRUE(control_.Status(now_).wheels_turning);
+  EXPECT_FALSE(control_.Status(now_).blade_turning);
   Run(2.3);
   EXPECT_EQ(Times(IsZeroSpeed, 2.0).size(), 3u);
   // Still turning: once more after another wheel_stop_time_s, not with every report.

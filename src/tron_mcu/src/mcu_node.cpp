@@ -106,8 +106,6 @@ rclcpp::QoS LatchedQos() {
   return rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local();
 }
 
-constexpr double kRadToDeg = 180.0 / M_PI;
-constexpr double kStandardGravity = 9.80665;
 // Battery and motor reports not refreshed within this time are treated as absent.
 constexpr double kReportMaxAge = 3.0;
 // hold.json is looked at this often.
@@ -1072,8 +1070,16 @@ class McuNode : public rclcpp::Node {
         }
       }
       if (added & tron::kReasonMowerNotStopped) {
-        RCLCPP_ERROR(get_logger(), "Blade still at %d rpm after it was switched off: blocked, off sent again",
-                     motors_.cutter.rpm);
+        if (state.blade_turning) {
+          RCLCPP_ERROR(get_logger(), "Blade still at %d rpm after it was switched off: blocked, off sent again",
+                       motors_.cutter.rpm);
+        }
+        if (state.wheels_turning) {
+          RCLCPP_ERROR(get_logger(), "Wheels still turning after the stop: blocked, stop sent again");
+        }
+        if (!state.blade_turning && !state.wheels_turning) {
+          RCLCPP_ERROR(get_logger(), "Blade or wheels still turned after they were stopped: blocked");
+        }
       }
       msg.telemetry_ok = !state.telemetry_stale;
       msg.hold = state.held;
@@ -1175,24 +1181,19 @@ class McuNode : public rclcpp::Node {
   }
 
   void OnImu(const sensor_msgs::msg::Imu& msg) {
-    double roll, pitch, yaw = 0;
+    const auto& q = msg.orientation;
     const auto& a = msg.linear_acceleration;
-    if (msg.orientation_covariance[0] >= 0) {
-      const auto& q = msg.orientation;
-      roll = std::atan2(2.0 * (q.w * q.x + q.y * q.z), 1.0 - 2.0 * (q.x * q.x + q.y * q.y));
-      pitch = std::asin(std::clamp(2.0 * (q.w * q.y - q.z * q.x), -1.0, 1.0));
-      yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
-    } else {
-      // No orientation in the message: tilt from gravity.
-      roll = std::atan2(a.y, a.z);
-      pitch = std::atan2(-a.x, std::sqrt(a.y * a.y + a.z * a.z));
+    std::optional<std::array<double, 4>> orientation;
+    if (msg.orientation_covariance[0] >= 0) orientation = {q.x, q.y, q.z, q.w};
+    const auto counts =
+        tron::ImuCountsFromSample(orientation, {a.x, a.y, a.z}, imu_pitch_offset_deg_, imu_roll_offset_deg_);
+    if (!counts) {
+      RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 10000,
+                            "IMU sample with a value that is not finite: not forwarded, it does not count as a sample");
+      return;
     }
-    // Like the vendor, the rate fields stay 0.
-    auto counts = tron::ImuCountsFromSi(
-        pitch * kRadToDeg + imu_pitch_offset_deg_, roll * kRadToDeg + imu_roll_offset_deg_, yaw * kRadToDeg,
-        {a.x / kStandardGravity, a.y / kStandardGravity, a.z / kStandardGravity}, {0.0, 0.0, 0.0});
     std::lock_guard<std::mutex> lock(mutex_);
-    control_.Call<&C::OnImu>(counts, MonotonicSeconds());
+    control_.Call<&C::OnImu>(*counts, MonotonicSeconds());
     imu_seen_ = true;
   }
 
