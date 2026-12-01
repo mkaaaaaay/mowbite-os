@@ -7,8 +7,8 @@
     # Start, home and on held this long give HELD (tron_buttons), hw/capabilities reports it (tron_mcu); the vendor
     # also took 3 s.
     button_hold_s: 3.0
-    # The vendor's NPU runtime, model and class list for tron_vision and the obstacles of tron_stereo, copied by hand
-    # from its update; never in repo, bundle or image.
+    # The vendor's NPU runtime, model and class list for tron_vision and the obstacles of tron_stereo, never in repo,
+    # bundle or image. Without files here the launch takes the vendor's own on the mower (camera_ai of platform.py).
     library_path: /userdata/mowbite-vision/librknnrt.so
     model_path: /userdata/mowbite-vision/model.rknn
     labels_path: /userdata/mowbite-vision/labels.txt
