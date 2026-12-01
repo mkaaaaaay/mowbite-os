@@ -215,7 +215,9 @@ bool Estimator::Course(const GnssFix& fix, const Moment& then, double t) {
   // inconsistent course breaks the run.
   if (!fix.motion_valid || !(fix.motion_window >= 0.0) || !std::isfinite(fix.motion_window)) return false;
   const Eigen::Vector2d velocity(fix.motion_x, fix.motion_y);
-  const CourseHeading course = HeadingFromCourse(velocity, speed_, turn_rate_, Lever(then.tilt), config_.course);
+  // The antenna moved with the speed and the turn rate of the moment the course belongs to.
+  const CourseHeading course =
+      HeadingFromCourse(velocity, then.speed, then.turn_rate, Lever(then.tilt), config_.course);
   if (course.kind == CourseKind::kInconsistent) course_.Clear();
   if (course.kind != CourseKind::kUsable) return false;
   switch (track_.Check(velocity)) {
@@ -251,7 +253,7 @@ bool Estimator::Course(const GnssFix& fix, const Moment& then, double t) {
       return true;
     }
   }
-  if (!heading_valid_ || std::abs(turn_rate_) > config_.steady_turn_rate) return false;
+  if (!heading_valid_ || !SteadySince(then.time - 0.5 * fix.motion_window)) return false;
   const double difference = WrapAngle(*heading - then.state(2));
   if (std::abs(difference) > std::max(config_.heading_reset_angle, 3.0 * std::sqrt(heading_variance + variance))) {
     return false;
@@ -388,18 +390,29 @@ double Estimator::FixAge(double t) const {
   return gate_.initialized() && last_fix_ ? std::max(0.0, t - last_fix_->time) : kNoAccuracy;
 }
 
+bool Estimator::SteadySince(double t) {
+  if (std::abs(turn_rate_) > config_.steady_turn_rate) return false;
+  const auto [first, end] = history_.From(t);
+  return std::all_of(first, end,
+                     [&](const Moment& moment) { return std::abs(moment.turn_rate) <= config_.steady_turn_rate; });
+}
+
+Estimator::Moment Estimator::MomentNow(double t) const {
+  return Moment{t, filter_.state(), gyro_heading_, TiltAt(t), speed_, turn_rate_};
+}
+
 Estimator::Moment Estimator::MomentAt(double t) const {
-  if (config_.gnss_latency <= 0.0 || history_.empty()) return Moment{t, filter_.state(), gyro_heading_, TiltAt(t)};
+  if (config_.gnss_latency <= 0.0 || history_.empty()) return MomentNow(t);
   return *history_.At(t);
 }
 
 Estimator::Moment Estimator::CourseMomentAt(double t) const {
-  if (history_.empty()) return Moment{t, filter_.state(), gyro_heading_, TiltAt(t)};
+  if (history_.empty()) return MomentNow(t);
   return *history_.At(t);
 }
 
 void Estimator::Remember(double t) {
-  history_.Add(Moment{t, filter_.state(), gyro_heading_, TiltAt(t)}, t - config_.gnss_latency - kCourseWindowKeep);
+  history_.Add(MomentNow(t), t - config_.gnss_latency - kCourseWindowKeep);
 }
 
 void Estimator::ShiftHistory(const State& before) {

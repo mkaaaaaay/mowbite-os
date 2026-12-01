@@ -44,7 +44,8 @@ struct EstimatorConfig {
   double contradiction_chi2 = 13.8;
   int contradiction_reset = 5;
   // While the gyro turns faster than this (rad/s), GNSS corrects the heading neither by a fix nor by a single course: a
-  // fix later than gnss_latency lies behind the turn and would hold the heading back. Runs of courses still align an
+  // fix later than gnss_latency lies behind the turn and would hold the heading back. A single course does not either
+  // when the gyro turned faster anywhere since the start of its window. Runs of courses still align an
   // unknown or contradicted heading. Fixes do not correct the heading of a standing mower either (wheels below
   // min_speed): the errors of a position at rest would turn it over the lever of the antenna.
   double steady_turn_rate = 0.05;
@@ -165,14 +166,17 @@ class Estimator {
     Eigen::Vector2d antenna;
     double time;
   };
-  // The estimate, the heading of the gyro alone and the tilt at a moment.
+  // The estimate, the heading of the gyro alone, the tilt, the speed and the turn rate at a moment.
   struct Moment {
     double time;
     State state;
     double gyro_heading;
     Tilt tilt;
+    double speed;
+    double turn_rate;
   };
 
+  Moment MomentNow(double t) const;
   Moment MomentAt(double t) const;
   Tilt TiltAt(double t) const;
   // The horizontal lever of the antenna (m, frame of base_link turned by the heading) at that tilt.
@@ -192,6 +196,8 @@ class Estimator {
   void Fuse(const Eigen::Vector2d& antenna, double accuracy, const Moment& then, double t);
   // True when the course of a fix at t set the heading; then is the moment the course belongs to.
   bool Course(const GnssFix& fix, const Moment& then, double t);
+  // The gyro turned no faster than steady_turn_rate from t until now.
+  bool SteadySince(double t);
   // The moment of a course over a window: its middle, from the history whatever gnss_latency is.
   Moment CourseMomentAt(double t) const;
 

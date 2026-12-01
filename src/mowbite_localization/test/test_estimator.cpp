@@ -649,6 +649,36 @@ TEST(CourseWindow, InATurnTheChordCountsAtTheMiddleOfItsWindow) {
   EXPECT_GT(std::abs(lag.HeadingError()), 0.012) << lag.HeadingError();
 }
 
+// A course counts with the speed and the turn rate of its moment, and a single one corrects the heading only if the
+// mower turned nowhere from the start of its window on: after a curve the first courses still lie in it (chord of
+// 0.4 s, chord of 1 s on a lever of 0.3 m, momentary velocity 0.2 s late).
+TEST(CourseWindow, AfterACurveItsCoursesDoNotTurnTheHeading) {
+  struct Case {
+    double chord, delay, lever, turn;
+  };
+  for (const Case& c : {Case{0.4, 0.0, 0.07, 0.4}, Case{1.0, 0.0, 0.3, 0.17}, Case{0.0, 0.2, 0.07, 0.4}}) {
+    EstimatorConfig config;
+    config.gnss_latency = c.delay;
+    World w(config, Eigen::Vector2d(c.lever, 0.0));
+    w.gnss_delay = c.delay;
+    w.Ready();
+    w.chord = c.chord;
+    w.Run(3.0, 0.3, 0.0);
+    ASSERT_TRUE(w.est.heading_valid());
+    w.Run(4.0, 0.3, c.turn);
+    double worst = 0.0;
+    for (int i = 0; i < 100; ++i) {
+      w.Run(kStep, 0.3, 0.0);
+      worst = std::max(worst, std::abs(w.HeadingError()));
+    }
+    EXPECT_LT(worst, 0.02 * kDeg) << c.chord << " " << c.delay << " " << c.lever << ": " << worst / kDeg;
+    // On the straight the courses count again.
+    const double loose = w.est.HeadingAccuracy();
+    w.Run(4.0, 0.3, 0.0);
+    EXPECT_LT(w.est.HeadingAccuracy(), loose);
+  }
+}
+
 // L10: the antenna offset moves base_link behind the last fix.
 TEST(L10AntennaOffset, AChangeMovesBaseLinkBehindTheLastFix) {
   World w({}, Eigen::Vector2d(0.3, 0.0));
