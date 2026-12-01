@@ -156,7 +156,6 @@ TEST_F(SideNodeTest, ReportsTheCameraLatched) {
   EXPECT_EQ(node->ExitCode(), 0);
 }
 
-// A camera locked after a crash comes back over camera/<id>/unlock, without a restart of the process.
 // The left side camera without the camera AI: the same node under the id and the process of the left one.
 TEST_F(SideNodeTest, ShowsTheLeftCameraUnderItsId) {
   rclcpp::NodeOptions options = Options();
@@ -179,6 +178,7 @@ TEST_F(SideNodeTest, ShowsTheLeftCameraUnderItsId) {
   EXPECT_EQ(node->count_publishers("/camera/oa_left/jpeg"), 1U);
 }
 
+// A camera locked after a crash comes back over camera/<id>/unlock, without a restart of the process.
 TEST_F(SideNodeTest, UnlockOverTheServiceFreesTheCamera) {
   std::ofstream(Dir() + "/locked-oa_right") << "1700000000 Oops\n";
   auto node = std::make_shared<SideNode>(Options());
