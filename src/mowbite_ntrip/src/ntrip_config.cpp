@@ -1,6 +1,7 @@
 #include "mowbite_ntrip/ntrip_config.h"
 
 #include <fcntl.h>
+#include <pwd.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -197,6 +198,17 @@ std::string FormatNtripConfig(const NtripConfig& config) {
   return out.str();
 }
 
+std::string CannotRead(uid_t owner) {
+  const uid_t self = ::geteuid();
+  if (owner == self) return "cannot read";
+  const auto name = [](uid_t uid) {
+    const passwd* entry = ::getpwuid(uid);
+    return entry ? std::string(entry->pw_name) : "uid " + std::to_string(uid);
+  };
+  return "cannot read: it belongs to " + name(owner) + ", the OS runs as " + name(self) + " (chown " + name(self) +
+         " and chmod 600 it)";
+}
+
 AccessFile ReadAccessFile(const std::string& path) {
   AccessFile file;
   struct stat st;
@@ -209,7 +221,7 @@ AccessFile ReadAccessFile(const std::string& path) {
   }
   std::ifstream in(path);
   if (!in) {
-    file.error = "cannot read";
+    file.error = CannotRead(st.st_uid);
     return file;
   }
   std::stringstream text;

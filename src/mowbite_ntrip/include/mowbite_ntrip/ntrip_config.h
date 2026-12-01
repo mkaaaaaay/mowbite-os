@@ -59,6 +59,10 @@ struct AccessFile {
 };
 AccessFile ReadAccessFile(const std::string& path);
 
+// Why a file with this owner cannot be read: "cannot read", and where it belongs to another account than the one the
+// OS runs as, both names (a file put there by hand as root, say).
+std::string CannotRead(uid_t owner);
+
 // Writes config to path with mode 600 by ReplaceFile. error names the file and the cause, never a value.
 bool WriteAccessFile(const std::string& path, const NtripConfig& config, std::string& error);
 // Writes text to path: a new file beside it with mode from the start, synced, then renamed over the old one. error

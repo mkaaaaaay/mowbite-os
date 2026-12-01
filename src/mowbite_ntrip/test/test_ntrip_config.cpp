@@ -240,3 +240,11 @@ TEST_F(AccessFileTest, NeverWritesWhatReadsBackOtherwise) {
 
 }  // namespace
 }  // namespace mowbite_ntrip
+
+// Field 28.11.: the access file put there as root; the reason names both accounts instead of only "cannot read".
+TEST(NtripConfig, CannotReadNamesTheOwner) {
+  EXPECT_EQ(mowbite_ntrip::CannotRead(::geteuid()), "cannot read");
+  const std::string other = mowbite_ntrip::CannotRead(::geteuid() + 4242);
+  EXPECT_NE(other.find("it belongs to uid " + std::to_string(::geteuid() + 4242)), std::string::npos) << other;
+  EXPECT_NE(other.find("the OS runs as"), std::string::npos) << other;
+}

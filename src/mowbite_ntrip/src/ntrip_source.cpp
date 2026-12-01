@@ -88,7 +88,7 @@ SourceFile ReadSourceFile(const std::string& path) {
   }
   std::ifstream in(path);
   if (!in) {
-    file.error = "cannot read";
+    file.error = CannotRead(st.st_uid);
     return file;
   }
   std::stringstream text;
