@@ -7,8 +7,10 @@
     journal_max_days: 3.0
 tron_mcu:
   ros__parameters:
-    # fake_tron stands in for the safety measurement, so that the simulation drives on its own. Never on a device.
+    # fake_tron stands in for the safety measurement and the release of the blade by the setup, so that the simulation
+    # drives and mows on its own. Never on a device.
     safety_measurement_date: "simulation"
+    allow_blade: true
 
 mowbite_setup:
   ros__parameters:

@@ -45,7 +45,7 @@ GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"}
           "docking_stations": [{"id": "dock", "position": {"x": -1.0, "y": 0.0}, "heading": math.pi}]}
 
 with open(CONFIG, "w") as f:
-    f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n"
+    f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n    allow_blade: true\n"
             "mowbite_logic:\n  ros__parameters:\n    dock_guide: none\n"
             f"    contact_speed: {CONTACT_SPEED}\n    geometry:\n"
             f"      antenna_x: 0.098\n      antenna_y: 0.0\n      dock_contact_x: {CONTACT_X}\n"

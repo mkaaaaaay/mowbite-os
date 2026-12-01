@@ -42,7 +42,8 @@ GARDEN = {
 }
 
 with open(CONFIG, "w") as f:
-    f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n    stop_release: true\n"
+    f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n    allow_blade: true\n"
+            "    stop_release: true\n"
             "    stop_clear_period: 0.25\n"
             "mowbite_logic:\n  ros__parameters:\n    gps_wait_time: 2.0\n"
             # The antenna of fake_tron, as in sim.yaml, which this file replaces.

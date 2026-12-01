@@ -54,7 +54,7 @@ GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"}
           "docking_stations": [{"id": "dock", "position": {"x": -1.0, "y": 0.0}, "heading": math.pi}]}
 
 with open(CONFIG, "w") as f:
-    f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n"
+    f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n    allow_blade: true\n"
             # The antenna of fake_tron, as in sim.yaml, which this file replaces.
             "mowbite_logic:\n  ros__parameters:\n    dock_guide: none\n"
             f"    gps_wait_time: 2.0\n    plan_timeout: {PLAN_TIMEOUT}\n"
