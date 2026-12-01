@@ -697,7 +697,7 @@ class SimProbe:
         self.node = rclpy.create_node(name)
         self.state_file, self.flags_file, self.log_file = state, flags, log
         self.events = []
-        self.latest = {}
+        self.texts = {}
         self.logs = []
         self.track = []
         self.answers = {}
@@ -770,7 +770,7 @@ class SimProbe:
             if msg.topic == "events/json":
                 self.events.append(json.loads(msg.payload))
             else:
-                self.latest[msg.topic] = msg.payload
+                self.texts[msg.topic] = msg.payload
 
     def _log(self, msg):
         """/rosout: keeps the texts."""

@@ -81,7 +81,7 @@ class TestBumpCircle(ObstacleSim, unittest.TestCase):
         self.assertLess(abs(bearing), YAW_ERROR, bumped)
         self.assertAlmostEqual(bumped["keep_out_r"], HALF_WIDTH + CLEARANCE, delta=0.002)
         # The map of the app shows it.
-        shown = p.wait(lambda: json.loads(p.latest.get("keep_out/json", "{}")).get("circles"), 3)
+        shown = p.wait(lambda: json.loads(p.texts.get("keep_out/json", "{}")).get("circles"), 3)
         self.assertEqual([(c["x"], c["y"], c["r"], c["source"]) for c in shown or []],
                          [(cx, cy, bumped["keep_out_r"], "bumper")], shown)
         self.assertLess(abs(shown[0]["since"] - time.time()), 30, shown)
