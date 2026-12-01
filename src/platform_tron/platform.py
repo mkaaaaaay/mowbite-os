@@ -17,7 +17,7 @@ from launch_ros.descriptions import ComposableNode
 
 # The nodes of the Tron beside its driver and those of the stack, as the parameter files name them.
 NODES = ("tron_gnss", "tron_imu", "mowbite_light", "mowbite_sound", "tron_vision", "right/tron_vision", "tron_stereo",
-         "tron_side", "tron_rear", "mowbite_camera", "tron_buttons")
+         "tron_side", "left/tron_side", "tron_rear", "mowbite_camera", "tron_buttons")
 DRIVER = "tron_mcu"
 DRIVER_RESTARTS = 3
 # What setup.platforms tells of this mower, by language.
@@ -97,8 +97,9 @@ def arguments():
         DeclareLaunchArgument("datum_lat", default_value="nan"),
         DeclareLaunchArgument("datum_long", default_value="nan"),
         DeclareLaunchArgument("datum_height", default_value="0.0"),
-        # The camera AI on the left side camera, only with hardware:=true. auto (default): where its files are on the
-        # mower (camera_ai); on: also without them, it reports NOT_SET_UP then. MOWBITE_VISION in /etc/mowbite/os.conf.
+        # The left side camera, only with hardware:=true. auto (default): the camera AI where its files are on the mower
+        # (camera_ai), else only its live picture; on: the camera AI also without them, it reports NOT_SET_UP then;
+        # side: only the picture. MOWBITE_VISION in /etc/mowbite/os.conf.
         DeclareLaunchArgument("vision", default_value=EnvironmentVariable("MOWBITE_VISION", default_value="auto")),
         # on (default): the live picture and the obstacles of the stereo camera, only with hardware:=true; MOWBITE_STEREO
         # in os.conf.
@@ -161,11 +162,11 @@ def parts(start):
     ai = camera_ai(start)
     vision, right_node = arg("vision"), arg("right_node")
     if vision == "auto":
-        vision = "off" if ai is None else "on"
+        vision = "side" if ai is None else "on"
     if right_node == "auto":
         right_node = "side" if ai is None else "vision"
     ai = ai or {}
-    cameras = [*camera(start, vision, "vision", "tron_vision_node", "tron_vision", {**video, **ai}),
+    cameras = [*left_camera(start, vision, video, ai),
                # The obstacles of the stereo camera put the ground at -wheel_radius.
                *camera(start, arg("stereo"), "stereo", "tron_stereo_node", "tron_stereo",
                        {"wheel_radius": wheel_radius(), **ai}),
@@ -198,6 +199,13 @@ def camera(start, switch, process, executable, name, video=None, namespace="/"):
                             parameters=[*start.files, {"process": process, **(video or {})}], output="screen",
                             prefix=prefix, exec_name=label),
         process, **CAMERA_LIMITS)
+
+
+# The left side camera: the camera AI, or with side only its live picture as a tron_side in the namespace /left.
+def left_camera(start, switch, video, ai):
+    if switch == "side":
+        return camera(start, "on", "vision", "tron_side_node", "tron_side", {**video, "camera_id": "oa_left"}, "/left")
+    return camera(start, switch, "vision", "tron_vision_node", "tron_vision", {**video, **ai})
 
 
 # The right side camera under the switch right: the camera AI as a second tron_vision in the namespace /right (its

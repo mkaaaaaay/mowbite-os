@@ -10,10 +10,12 @@
 #include <mowbite_msgs/msg/sensor_spec.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_srvs/srv/trigger.hpp>
+#include <stdexcept>
 #include <string>
 
 #include "tron_vision/crash_guard.h"
 #include "tron_vision/frame_recorder.h"
+#include "tron_vision/tron_camera.h"
 
 // Parts the camera processes share.
 namespace tron_vision {
@@ -21,6 +23,22 @@ namespace tron_vision {
 // Set by the system after a kernel crash (mowbite-crash.service), and the id of this boot.
 constexpr char kCrashFlag[] = "/run/mowbite/crash";
 constexpr char kBootId[] = "/proc/sys/kernel/random/boot_id";
+
+// Name and position in hw/cameras and the hardware of the side camera with this id.
+inline void SideCamera(const std::string& id, mowbite_msgs::msg::Camera& entry, TronCameraConfig& camera) {
+  using mowbite_msgs::msg::Camera;
+  if (id == "oa_left") {
+    entry.name = "Left camera";
+    entry.position = Camera::POSITION_LEFT;
+  } else if (id == "oa_right") {
+    entry.name = "Right camera";
+    entry.position = Camera::POSITION_RIGHT;
+    camera.sensor_name = kRightSensorName;
+    camera.capture_device = kRightCaptureDevice;
+  } else {
+    throw std::invalid_argument("camera_id is '" + id + "', not oa_left or oa_right");
+  }
+}
 
 // Whether a camera can stream in its state, else the reason of hw/cameras (mowbite_msgs/Camera REASON_*).
 struct Availability {

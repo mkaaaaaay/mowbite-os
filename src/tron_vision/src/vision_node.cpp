@@ -24,22 +24,6 @@ bool Streams(VisionState state) {
   return state == VisionState::kStarting || state == VisionState::kRunning;
 }
 
-// Name and position in hw/cameras and the hardware of the side camera with this id.
-void SideCamera(const std::string& id, mowbite_msgs::msg::Camera& entry, TronCameraConfig& camera) {
-  using mowbite_msgs::msg::Camera;
-  if (id == "oa_left") {
-    entry.name = "Left camera";
-    entry.position = Camera::POSITION_LEFT;
-  } else if (id == "oa_right") {
-    entry.name = "Right camera";
-    entry.position = Camera::POSITION_RIGHT;
-    camera.sensor_name = kRightSensorName;
-    camera.capture_device = kRightCaptureDevice;
-  } else {
-    throw std::invalid_argument("camera_id is '" + id + "', not oa_left or oa_right");
-  }
-}
-
 // The words after "Camera AI" in the sensor names: "_right" gives " right", "" nothing.
 std::string SuffixWords(const std::string& suffix) {
   if (!std::regex_match(suffix, std::regex("(_[a-z0-9]+)*"))) {
