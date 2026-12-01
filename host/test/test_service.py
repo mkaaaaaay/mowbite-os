@@ -1190,6 +1190,22 @@ class BrokerTest(unittest.TestCase):
         watcher.stop()
         os_side.stop()
 
+    # A request of the host to the OS that came back to the host would count as one that reached the mower.
+    def test_the_hosts_own_request_does_not_come_back(self):
+        os_side, os_got, os_arrived = self.client("os", [("rpc/request", 1)])
+        host, got, arrived = self.client("host", [("rpc/request", 1)])
+        app, _, _ = self.client("app", [])
+
+        def call(m):
+            return json.loads(m.payload)["id"]
+        self.assertTrue(host.request(json.dumps({"jsonrpc": "2.0", "id": "own", "method": "system.hold"})))
+        self.assertTrue(self.wait_for(os_got, os_arrived, lambda m: call(m) == "own"))
+        app.publish("rpc/request", json.dumps({"jsonrpc": "2.0", "id": "app", "method": "host.status"}))
+        self.assertTrue(self.wait_for(got, arrived, lambda m: call(m) == "app"))
+        self.assertEqual([call(m) for m in got], ["app"])
+        for client in (app, host, os_side):
+            client.stop()
+
     def test_an_error_in_a_handler_does_not_end_the_loop(self):
         host, got, arrived = self.client("host", [("rpc/request", 1)])
         on_message = host._on_message

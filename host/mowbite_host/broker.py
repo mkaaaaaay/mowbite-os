@@ -9,6 +9,7 @@ import secrets
 import paho.mqtt.client as mqtt
 from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.properties import Properties
+from paho.mqtt.subscribeoptions import SubscribeOptions
 
 KEEPALIVE = 30
 
@@ -64,8 +65,10 @@ class Broker:
         if rc != 0:
             return
         self.connected = True
+        # noLocal: what this client sends does not come back to it, so its own request to the OS is none that
+        # reached the mower.
         for topic, qos in self.subscriptions:
-            client.subscribe(topic, qos)
+            client.subscribe(topic, options=SubscribeOptions(qos=qos, noLocal=True))
         self._on_connect()
 
     def _disconnected(self, client, userdata, rc, properties=None):
