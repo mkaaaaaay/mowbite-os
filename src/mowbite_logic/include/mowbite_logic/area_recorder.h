@@ -69,19 +69,18 @@ struct PointMark {
   bool heading_valid = false;
   // false: taken by collect_point
   bool automatic = false;
-  // No interruption since the point before: automatic points stayed on, no undo, no inaccurate or lost pose, no jump.
+  // No interruption since the point before: no inaccurate or lost pose, no jump, no loss of the wheels. A pause of
+  // the automatic points, an undo or reversing does not interrupt: gap and direction judge the edge after it.
   bool joined = false;
-  // The mower reversed since the point before, so the edge to it was not driven.
-  bool reversed = false;
 };
 
 // Why the track a ring was closed from is not the forward driven track of the body, empty if it is: MANUAL_POINT,
-// NO_HEADING, INTERRUPTED, REVERSED, CLOSING, GAP, DIRECTION or SHARP_TURN, the first of them in this order that
-// applies. crossed: the ring was closed where its line crossed itself, and track runs from the point before the
-// crossing to the first point past it, so that its first and last edges cross. Without a crossing track is the ring,
-// whose closing edge was never driven. marks has one entry per point of track; joined and reversed of the first point
-// belong to the edge before it and do not count. Only rings that pass get recorded_body, which lets the planner drive
-// the line without a margin.
+// NO_HEADING, INTERRUPTED, CLOSING, GAP, DIRECTION or SHARP_TURN, the first of them in this order that applies.
+// crossed: the ring was closed where its line crossed itself, and track runs from the point before the crossing to
+// the first point past it, so that its first and last edges cross. Without a crossing track is the ring, whose
+// closing edge counts up to the length of a driven edge. marks has one entry per point of track; joined of the first
+// point belongs to the edge before it and does not count. Only rings that pass get recorded_body, which carries the
+// body they were driven with to the planner.
 std::string DrivenProblem(const Ring& track, const std::vector<PointMark>& marks, bool crossed);
 
 // recording.undo without meters: the path (m) taken back from the end of the open ring.
@@ -269,8 +268,6 @@ class AreaRecorder {
   int backward_steps_ = 0;
   bool reversing_ = false;
   size_t reverse_taken_ = 0;
-  // Since the last point of the open ring.
-  bool reversed_ = false;
   // m the wheels went back since their furthest point forward or since they last showed reversing, and whether this
   // stretch backwards had its hint.
   double wheel_back_ = 0;

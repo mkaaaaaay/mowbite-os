@@ -112,14 +112,11 @@ std::string DrivenProblem(const Ring& track, const std::vector<PointMark>& marks
   for (size_t k = 1; k < n; k++) {
     if (!marks[k].joined) return "INTERRUPTED";
   }
-  for (size_t k = 1; k < n; k++) {
-    if (marks[k].reversed) return "REVERSED";
-  }
-  // Without a crossing the closing edge was never driven; past a steeper one the body at the crossing would turn
-  // beyond the track.
-  if (!crossed) return "CLOSING";
+  // Without a crossing the closing edge was not driven: it counts up to the length of a driven edge. Past a steeper
+  // crossing the body would turn beyond the track.
+  if (!crossed && Distance(track[n - 1], track[0]) > RecorderConfig::kMaxDrivenEdge) return "CLOSING";
   const double closing_turn = Wrap(Direction(track[0], track[1]) - Direction(track[n - 2], track[n - 1]));
-  if (std::fabs(closing_turn) > RecorderConfig::kMaxClosingTurn) return "CLOSING";
+  if (crossed && std::fabs(closing_turn) > RecorderConfig::kMaxClosingTurn) return "CLOSING";
   // Edge k runs from point k to point k + 1.
   for (size_t k = 0; k + 1 < n; k++) {
     if (Distance(track[k], track[k + 1]) > RecorderConfig::kMaxDrivenEdge) return "GAP";
@@ -286,7 +283,6 @@ AreaRecorder::Result AreaRecorder::Act(const std::string& id, double undo_meters
       marks_.clear();
       interrupted_ = false;
       EndReversing();
-      reversed_ = false;
       wheel_back_ = 0;
       reverse_hinted_ = false;
       wheel_points_ = 0;
@@ -308,7 +304,8 @@ AreaRecorder::Result AreaRecorder::Act(const std::string& id, double undo_meters
     case kAutoPointsDisable:
       auto_points_ = index == kAutoPointsEnable;
       collect_requested_ = false;
-      Interrupt();
+      // A pause: the next point joins where the gap and the direction allow it.
+      EndReversing();
       return Result::kDone;
     case kCollectPoint:
       if (!pose_) return Refuse(name, NoPosition());
@@ -332,7 +329,8 @@ void AreaRecorder::Undo(double meters) {
   }
   // Else the next pose puts a point where the mower stands; the user drives to the new end first.
   auto_points_ = false;
-  Interrupt();
+  // Taken back like reversing: the next point joins where the gap and the direction allow it.
+  EndReversing();
   collect_requested_ = false;
   full_reported_ = false;
   overlay_changed_ = true;
@@ -525,9 +523,7 @@ void AreaRecorder::AddPoint(double x, double y, const PointMark& mark) {
   current_.push_back({x, y});
   marks_.push_back(mark);
   marks_.back().joined = !interrupted_;
-  marks_.back().reversed = reversed_;
   interrupted_ = false;
-  reversed_ = false;
   overlay_changed_ = true;
 }
 
@@ -553,7 +549,6 @@ void AreaRecorder::HintReversing() {
 void AreaRecorder::EndReversing() {
   if (reversing_) {
     notices_.push_back("Took back " + std::to_string(reverse_taken_) + " points while reversing");
-    reversed_ = true;
   }
   reverse_anchor_.reset();
   backward_steps_ = 0;
@@ -662,7 +657,6 @@ void AreaRecorder::OnWheelTravel(double metres, double seconds) {
   if (metres > 0 && wheel_back_ == 0) reverse_hinted_ = false;
   if (wheel_back_ <= RecorderConfig::kReverseTravel) return;
   wheel_back_ = 0;
-  reversed_ = true;
   // Points by hand are never a driven track.
   if (auto_points_) HintReversing();
 }

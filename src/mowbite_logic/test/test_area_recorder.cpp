@@ -1024,26 +1024,22 @@ TEST(DrivenRing, FiveHundredEdgesWithTheNoiseOfRtk) {
   EXPECT_EQ(DrivenProblem(rectangle.ring, rectangle.marks, true), "");
 }
 
-TEST(DrivenRing, APointByHandOrWithoutHeadingOrAfterABreakOrReversing) {
-  for (const char* code : {"MANUAL_POINT", "NO_HEADING", "INTERRUPTED", "REVERSED"}) {
+TEST(DrivenRing, APointByHandOrWithoutHeadingOrAfterABreak) {
+  for (const char* code : {"MANUAL_POINT", "NO_HEADING", "INTERRUPTED"}) {
     Track track = Crossing(Recorded(Rectangle(3, 2)));
     PointMark& mark = track.marks[10];
     if (std::string(code) == "MANUAL_POINT") mark.automatic = false;
     if (std::string(code) == "NO_HEADING") mark.heading_valid = false;
     if (std::string(code) == "INTERRUPTED") mark.joined = false;
-    if (std::string(code) == "REVERSED") mark.reversed = true;
     EXPECT_EQ(DrivenProblem(track.ring, track.marks, true), code);
   }
-  // joined and reversed of the first point belong to the edge before the track, those of the last one count.
+  // joined of the first point belongs to the edge before the track, that of the last one counts.
   Track track = Crossing(Recorded(Rectangle(3, 2)));
   track.marks[0].joined = false;
-  track.marks[0].reversed = true;
   EXPECT_EQ(DrivenProblem(track.ring, track.marks, true), "");
   track.marks.back().joined = false;
   EXPECT_EQ(DrivenProblem(track.ring, track.marks, true), "INTERRUPTED");
   track.marks.back().joined = true;
-  track.marks.back().reversed = true;
-  EXPECT_EQ(DrivenProblem(track.ring, track.marks, true), "REVERSED");
   // The first reason in the order of the list; the heading of the first point counts.
   track.marks[5].joined = false;
   EXPECT_EQ(DrivenProblem(track.ring, track.marks, true), "INTERRUPTED");
@@ -1091,10 +1087,11 @@ TEST(DrivenRing, AHalfTurnOnTheSpot) {
   EXPECT_EQ(DrivenProblem(two.ring, two.marks, true), "");
 }
 
-TEST(DrivenRing, OnlyAFlatCrossingClosesTheRing) {
-  // Without a crossing the closing edge was never driven, even 5 cm along the heading.
+TEST(DrivenRing, AFlatCrossingOrAStartReachedClosesTheRing) {
+  // Without a crossing the closing edge counts up to 0.3 m, as a driven edge (Fund 20, 01.12.).
   const Track track = Recorded(Rectangle(3, 2));
-  EXPECT_EQ(DrivenProblem(track.ring, track.marks, false), "CLOSING");
+  ASSERT_LE(Distance(track.ring.back(), track.ring.front()), 0.3);
+  EXPECT_EQ(DrivenProblem(track.ring, track.marks, false), "");
   // Before GAP: 0.5 m short of the start.
   const Track short_of = Recorded({{1.5, 0}, {3, 0}, {3, 2}, {0, 2}, {0, 0}, {1, 0}});
   EXPECT_EQ(DrivenProblem(short_of.ring, short_of.marks, false), "CLOSING");
