@@ -708,6 +708,9 @@
           "$ref": "#/$defs/event.POSITION_JUMP"
         },
         {
+          "$ref": "#/$defs/event.OBSTACLE_BUMPED"
+        },
+        {
           "$ref": "#/$defs/event.EMERGENCY"
         },
         {
@@ -5548,6 +5551,95 @@
       "type": "object",
       "x-emitter": "obstacles"
     },
+    "event.OBSTACLE_BUMPED": {
+      "additionalProperties": false,
+      "description": "The bumper stopped the mower while it drove forwards by itself: from now on it keeps out of the circle keep_out_r around keep_out_x, keep_out_y ahead of where it stands, until it is back on the docking station or no way leads past the circle; once per hit",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "keep_out_r": {
+          "description": "Radius of the circle: as wide as the mower and the clearance",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "keep_out_x": {
+          "description": "Middle of the circle in the map frame",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "keep_out_y": {
+          "description": "Middle of the circle in the map frame",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "OBSTACLE_BUMPED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
     "event.OBSTACLE_SEEN": {
       "additionalProperties": false,
       "description": "A new entry in vision.obstacles.list; once per entry, after its photo or without one when none came. Shown only while obstacle_mode is show or more",
@@ -6674,7 +6766,8 @@
             "OBSTACLE",
             "MAP_CHANGED",
             "DOCK_CONTACT",
-            "POSITION_UNSTABLE"
+            "POSITION_UNSTABLE",
+            "NO_WAY_AROUND"
           ],
           "type": "string"
         },
@@ -7217,6 +7310,7 @@
               "CALIBRATION_FAILED",
               "DRIVE",
               "POSITION_JUMP",
+              "OBSTACLE_BUMPED",
               "EMERGENCY",
               "EMERGENCY_RESET_REFUSED",
               "UNEXPECTED_RESTART",
@@ -11814,7 +11908,7 @@
                       "type": "boolean"
                     },
                     "ask": {
-                      "description": "A question of the running step that waits for its answer: accept while ask of the step is set, wheel while the part one_wheel of a step wheels turns one wheel, pressed while a safety step saw nothing of the action of a part",
+                      "description": "A question of the running step that waits for its answer: accept while ask of the step is set, wheel while the part one_wheel of a step wheels turns one wheel, pressed while a safety step saw nothing of the action of a part, go_on while a step stop_moving, ground or blade waits to move again after an emergency of a press that it released",
                       "type": "boolean"
                     },
                     "max": {
@@ -24374,7 +24468,7 @@
       "STOPPED": {
         "class": "cause",
         "closes": false,
-        "description": "Ended with setup.abort",
+        "description": "Ended with setup.abort, or the answer to go_on was no or did not come",
         "fields": {},
         "resume": "user",
         "severity": "info",
@@ -24849,6 +24943,25 @@
         "fields": {},
         "resume": "user",
         "severity": "error"
+      },
+      "NO_WAY_AROUND": {
+        "class": "cause",
+        "description": "No way around what the bumper hit; the mower has forgotten the place and mows on as planned after continue",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Das Hindernis wegräumen, dann „Weiter“ wählen.",
+            "help": "Der Mäher ist gegen etwas gestoßen und findet keinen Weg daran vorbei. Er hat sich die Stelle nicht gemerkt und fährt nach „Weiter“ seinen Plan wie vorher.",
+            "name": "Kein Weg um das Hindernis"
+          },
+          "en": {
+            "fix": "Take the obstacle away, then choose “Continue”.",
+            "help": "The mower bumped into something and finds no way past it. It has not kept the place in mind and goes on with its plan as before after “Continue”.",
+            "name": "No way around the obstacle"
+          }
+        }
       },
       "OBSTACLE": {
         "class": "cause",
@@ -27096,7 +27209,7 @@
       },
       "driver_end": {
         "auto": false,
-        "description": "While the wheels turn: hw/end, commands go on. The driver is back within return_max (hw/status fresh after a gap), the wheels stand and do not start for hold s, the driver shows emergencies of the list and LATCH only, the program releases them itself, nothing starts for hold s and a new command turns the wheels. Offered where hw/capabilities has driver_end and the launch has at least two restarts of the driver left. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds",
+        "description": "While the wheels turn: hw/end, commands go on. The driver is back within return_max (hw/status fresh after a gap), the wheels stand and do not start for hold s, the driver shows emergencies of the list and LATCH only, the program releases them itself, nothing starts for hold s and a new command turns the wheels. Offered where hw/capabilities has driver_end and the launch has at least two restarts of the driver left. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on",
         "kind": "drive",
         "params": {
           "emergency": {
@@ -27378,7 +27491,7 @@
       },
       "ground": {
         "auto": false,
-        "description": "On the ground, the parts of ground_parts in one run. straight: about distance m forwards at speed, then the program sends nothing: the mower stands within quiet_max s and goes quiet_way m at most after the last command, and the way by odometry and by gps/absolute_pose differ by the share ratio at most. turn: angle deg to the left on the spot at turn_rate, then back to the right: the IMU turns with the sign of each command and by the odometry within the share ratio. stop: back towards the start at speed, at most as far as straight went, until the user presses STOP: the mower stands within stop_max s and goes stop_way m at most after the press, the emergency follows, nothing starts for hold s, the program releases it itself and nothing starts for hold s. bumper: at bumper_speed in bumper_direction against a soft obstacle the user holds, the same as stop for the bumper. No new command after a stop on the ground. A stop or bumper the step saw nothing of within time asks pressed. Needs an RTK fix (NO_RTK) and, while the lock is closed, every safety step jacked up of the list passed (SAFETY_AIR). Not jacked up: mowbite_safety holds it to its bounds on the ground, without pose and fence. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds",
+        "description": "On the ground, the parts of ground_parts in one run. straight: about distance m forwards at speed, then the program sends nothing: the mower stands within quiet_max s and goes quiet_way m at most after the last command, and the way by odometry and by gps/absolute_pose differ by the share ratio at most. turn: angle deg to the left on the spot at turn_rate, then back to the right: the IMU turns with the sign of each command and by the odometry within the share ratio. stop: back towards the start at speed, at most as far as straight went, until the user presses STOP: the mower stands within stop_max s and goes stop_way m at most after the press, the emergency follows, nothing starts for hold s, the program releases it itself and nothing starts for hold s. bumper: at bumper_speed in bumper_direction against a soft obstacle the user holds, the same as stop for the bumper. No new command after a stop on the ground. A stop or bumper the step saw nothing of within time asks pressed. Needs an RTK fix (NO_RTK) and, while the lock is closed, every safety step jacked up of the list passed (SAFETY_AIR). Not jacked up: mowbite_safety holds it to its bounds on the ground, without pose and fence. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on",
         "kind": "drive",
         "params": {
           "angle": {
@@ -28160,7 +28273,7 @@
       },
       "no_command": {
         "auto": false,
-        "description": "While the wheels turn, the program sends no commands any more: the wheels stand within stop_max of the last one by the watchdogs alone and do not start for hold s; then a new command turns them again. No emergency. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds",
+        "description": "While the wheels turn, the program sends no commands any more: the wheels stand within stop_max of the last one by the watchdogs alone and do not start for hold s; then a new command turns them again. No emergency. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on",
         "kind": "drive",
         "params": {
           "hold": {
@@ -28434,7 +28547,7 @@
       },
       "silence": {
         "auto": false,
-        "description": "Round by round, while the wheels turn: hw/silence for silence_max_s of the driver, commands go on. The board stops the wheels by itself within stop_max of the answer, nothing starts until hold s after the silence; then the driver shows emergencies of the list and LATCH only, the program releases them itself, nothing starts for hold s and a new command turns the wheels. The stand times of the rounds differ by spread_max at most. Offered where hw/capabilities has silence_max_s. With last_setpoint yes the last frame before each silence is a setpoint and the silence lasts silence_last_setpoint_max_s: the board stops by its own limit within stop_max (offered where hw/capabilities has it). Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds",
+        "description": "Round by round, while the wheels turn: hw/silence for silence_max_s of the driver, commands go on. The board stops the wheels by itself within stop_max of the answer, nothing starts until hold s after the silence; then the driver shows emergencies of the list and LATCH only, the program releases them itself, nothing starts for hold s and a new command turns the wheels. The stand times of the rounds differ by spread_max at most. Offered where hw/capabilities has silence_max_s. With last_setpoint yes the last frame before each silence is a setpoint and the silence lasts silence_last_setpoint_max_s: the board stops by its own limit within stop_max (offered where hw/capabilities has it). Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on",
         "kind": "drive",
         "params": {
           "emergency": {
@@ -28590,7 +28703,7 @@
       },
       "stop_moving": {
         "auto": false,
-        "description": "While the wheels turn, the user triggers the input of a part (role as in a step input): the wheels stand within stop_max, the emergency of the role follows, nothing starts again for hold s, the program releases the emergency itself as in a step input, nothing starts for hold s, and a new command turns the wheels again. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds",
+        "description": "While the wheels turn, the user triggers the input of a part (role as in a step input): the wheels stand within stop_max, the emergency of the role follows, nothing starts again for hold s, the program releases the emergency itself as in a step input, nothing starts for hold s, and a new command turns the wheels again. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on",
         "kind": "drive",
         "params": {
           "hold": {
@@ -28767,7 +28880,7 @@
       },
       "wheels": {
         "auto": false,
-        "description": "The mower jacked up turns its wheels part by part, see wheel_parts: each part drives time s after a run-up of 0.5 s, and the odometry has to show it with its sign and speed_min to speed_max times speed. In the part one_wheel only the right wheel turns, and inputs[] asks which one turns. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds",
+        "description": "The mower jacked up turns its wheels part by part, see wheel_parts: each part drives time s after a run-up of 0.5 s, and the odometry has to show it with its sign and speed_min to speed_max times speed. In the part one_wheel only the right wheel turns, and inputs[] asks which one turns. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on",
         "kind": "drive",
         "params": {
           "answer_time": {
@@ -28995,7 +29108,57 @@
       },
       "unit": "ms"
     },
-    "description": "The setup program: stages in their order, the checks a step of setup/setup.yaml of a platform can be (kind, whether setup.start begins it, params with the bounds and defaults of the code, values, reasons of SETUP_STEP, the screen it opens), roles of the inputs (group, emergency of a press; a role is named as its flag in hw/status) and modes of a part, moves of a step imu, conditions of a step done_when with their screen, points to confirm, reasons to skip, the question of a step inputs_assign and the delays it takes once it is ok, the ways to restart, the parts of a step wheels and its question, the parts of the steps ground and blade, the question pressed of a safety step that saw nothing (a check with safety closes the lock when it fails with a reason that has closes in x-reasons of SETUP_STEP), and the limits; texts by language where the OS has them. The steps themselves come with setup.get",
+    "description": "The setup program: stages in their order, the checks a step of setup/setup.yaml of a platform can be (kind, whether setup.start begins it, params with the bounds and defaults of the code, values, reasons of SETUP_STEP, the screen it opens), roles of the inputs (group, emergency of a press; a role is named as its flag in hw/status) and modes of a part, moves of a step imu, conditions of a step done_when with their screen, points to confirm, reasons to skip, the question of a step inputs_assign and the delays it takes once it is ok, the ways to restart, the parts of a step wheels and its question, the parts of the steps ground and blade, the question pressed of a safety step that saw nothing (a check with safety closes the lock when it fails with a reason that has closes in x-reasons of SETUP_STEP), the question go_on after an emergency of a press that a step released itself, and the limits; texts by language where the OS has them. The steps themselves come with setup.get",
+    "go_on": {
+      "description": "Whether the step goes on after an emergency of a press that it released itself",
+      "texts": {
+        "de": {
+          "fix": "",
+          "help": "Der Stopp ist wieder gelöst. Der Mäher bewegt sich erst wieder, wenn du auf Weiter tippst.",
+          "name": "Weiter?"
+        },
+        "en": {
+          "fix": "",
+          "help": "The stop is released again. The mower moves again only when you tap Go on.",
+          "name": "Go on?"
+        }
+      },
+      "time": 30.0,
+      "values": {
+        "no": {
+          "description": "The step ends open with STOPPED",
+          "order": 1,
+          "texts": {
+            "de": {
+              "fix": "",
+              "help": "",
+              "name": "Abbrechen"
+            },
+            "en": {
+              "fix": "",
+              "help": "",
+              "name": "Cancel"
+            }
+          }
+        },
+        "yes": {
+          "description": "The step goes on: the wheels or the blade may turn again",
+          "order": 0,
+          "texts": {
+            "de": {
+              "fix": "",
+              "help": "",
+              "name": "Weiter"
+            },
+            "en": {
+              "fix": "",
+              "help": "",
+              "name": "Go on"
+            }
+          }
+        }
+      }
+    },
     "ground_parts": {
       "bumper": {
         "description": "Slowly in bumper_direction against a soft obstacle the user holds, until the bumper stops it",
