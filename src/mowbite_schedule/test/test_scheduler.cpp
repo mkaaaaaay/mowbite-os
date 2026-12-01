@@ -142,6 +142,30 @@ TEST_F(SchedulerTest, T0_TheMapWaitingForItsConfirmationStartsNothing) {
   EXPECT_STREQ(scheduler_->UnavailableReason(), "platform_off");
 }
 
+// Fund 17 (01.12.): off in the platform file, the setup releases it once its lock is open and dock_test passed; the
+// user turns it on then, it never comes on by itself. The setup taking it back stops the starts.
+TEST_F(SchedulerTest, TheSetupReleasesTheSchedule) {
+  ScheduleFile off = File();
+  off.schedule.enabled = false;
+  Make(off, false);
+  Facts facts = Good(At(kMonday, "09:00"));
+  Tick(facts);
+  EXPECT_STREQ(scheduler_->UnavailableReason(), "platform_off");
+  ASSERT_TRUE(scheduler_->SetSchedule({{"enabled", 1}}, At(kMonday, "09:00")));
+  facts.setup_ready = true;
+  Tick(facts);
+  EXPECT_TRUE(scheduler_->available());
+  EXPECT_FALSE(scheduler_->NextStart()) << "released, but not on by itself";
+  EXPECT_FALSE(scheduler_->SetSchedule({{"enabled", 1}}, At(kMonday, "09:00")));
+  facts = Good(At(kMonday, "10:00"));
+  facts.setup_ready = true;
+  EXPECT_TRUE(Tick(facts).start);
+  Make(File(), false);
+  facts = Good(At(kMonday, "10:00"));
+  EXPECT_FALSE(Tick(facts).start);
+  EXPECT_STREQ(scheduler_->UnavailableReason(), "platform_off");
+}
+
 TEST_F(SchedulerTest, T1_MissedWhileTheOsWasOffIsNotMadeUp) {
   Make(File());
   EXPECT_FALSE(TickAt(kMonday, "12:00").start);

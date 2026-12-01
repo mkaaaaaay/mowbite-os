@@ -217,7 +217,9 @@ std::optional<Invalid> ApplySchedule(const json& change, bool available, int64_t
     }
   }
   if (change.contains("enabled") && next.enabled && !available) {
-    return Bad("enabled", "platform_off", "the schedule is not released for this platform");
+    return Bad("enabled", "platform_off",
+               "the schedule is not released yet: the setup releases it once its safety steps and the docking test "
+               "passed");
   }
   const bool moved = next.enabled != file->schedule.enabled || next.tz != file->schedule.tz ||
                      PlansToJson(next.plans) != PlansToJson(file->schedule.plans);

@@ -31,6 +31,7 @@
 #include <mowbite_msgs/srv/silence_driver.hpp>
 #include <mutex>
 #include <optional>
+#include <std_msgs/msg/bool.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
 #include <set>
@@ -310,6 +311,7 @@ class SetupNode : public rclcpp::Node {
           program_->OnLinkStats(counts, MonotonicSeconds());
         });
     measure_pub_ = create_publisher<mowbite_msgs::msg::FirmwareMeasure>("setup/firmware_measure", 10);
+    schedule_ready_pub_ = create_publisher<std_msgs::msg::Bool>("setup/schedule_ready", LatchedQos(1));
     motion_pub_ = create_publisher<mowbite_msgs::msg::SetupMotion>("setup/motion", 10);
     cmd_pub_ = create_publisher<geometry_msgs::msg::Twist>("setup/cmd_vel", 10);
     silence_client_ = create_client<SilenceDriver>("hw/silence");
@@ -626,6 +628,13 @@ class SetupNode : public rclcpp::Node {
       program_->SetDriverRestarts(RestartsLeft(now));
     }
     program_->Tick(now, WallSeconds());
+    const bool ready = program_->ScheduleReady();
+    if (!schedule_ready_ || *schedule_ready_ != ready) {
+      schedule_ready_ = ready;
+      std_msgs::msg::Bool msg;
+      msg.data = ready;
+      schedule_ready_pub_->publish(msg);
+    }
     if (const auto release = program_->TakeRelease()) SendRelease(*release);
     if (const auto datum = program_->TakeDatum()) SendDatum(*datum);
     SendMeasure(now);
@@ -1051,6 +1060,8 @@ class SetupNode : public rclcpp::Node {
   rclcpp::TimerBase::SharedPtr tick_timer_;
   rclcpp::TimerBase::SharedPtr choice_timer_;
   rclcpp::TimerBase::SharedPtr camera_timer_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr schedule_ready_pub_;
+  std::optional<bool> schedule_ready_;
   rclcpp::Publisher<mowbite_msgs::msg::RobotState>::SharedPtr robot_state_pub_;
   std::unique_ptr<mowbite_watch::Attached> watch_;
   // Last, so it ends first and writes what is queued while the node is whole.

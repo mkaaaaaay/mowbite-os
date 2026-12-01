@@ -286,6 +286,8 @@ class Program {
   int version() const {
     return version_;
   }
+  // The user may turn the schedule on (setup/schedule_ready): the lock is open and the step dock_test is ok.
+  bool ScheduleReady() const;
   bool running() const {
     return run_.has_value();
   }

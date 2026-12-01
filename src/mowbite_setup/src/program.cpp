@@ -882,6 +882,11 @@ void Program::CloseWithReset(double wall) {
   lock_due_ = true;
 }
 
+bool Program::ScheduleReady() const {
+  const auto dock_test = records_.find("dock_test");
+  return LockOpen() && dock_test != records_.end() && dock_test->second.state == "ok";
+}
+
 bool Program::LockOpen() const {
   return !capabilities_.safety_measurement_date.empty() && lock_.causes.empty();
 }

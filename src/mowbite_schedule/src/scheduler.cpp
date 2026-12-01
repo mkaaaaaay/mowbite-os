@@ -555,7 +555,7 @@ void Scheduler::OnDropAnswer(const std::string& run_id, bool accepted) {
 }
 
 std::optional<Invalid> Scheduler::SetSchedule(const json& change, int64_t now) {
-  std::optional<Invalid> bad = ApplySchedule(change, available_, now, &file_);
+  std::optional<Invalid> bad = ApplySchedule(change, Released(), now, &file_);
   if (bad) return bad;
   out_.file_changed = true;
   DropPaused();
@@ -572,8 +572,12 @@ Output Scheduler::TakeOutput() {
   return std::exchange(out_, Output());
 }
 
+bool Scheduler::Released() const {
+  return available_ || facts_.setup_ready;
+}
+
 const char* Scheduler::UnavailableReason() const {
-  if (!available_) return "platform_off";
+  if (!Released()) return "platform_off";
   if (facts_.data_rollback) return "data_rollback";
   return nullptr;
 }

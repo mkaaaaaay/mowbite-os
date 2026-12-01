@@ -133,6 +133,9 @@ class ScheduleNode : public rclcpp::Node {
     data_rollback_sub_ = create_subscription<std_msgs::msg::Bool>(
         "logic/data_rollback", LatchedQos(1),
         [this](const std_msgs::msg::Bool::ConstSharedPtr& msg) { data_rollback_ = msg->data; });
+    setup_ready_sub_ = create_subscription<std_msgs::msg::Bool>(
+        "setup/schedule_ready", LatchedQos(1),
+        [this](const std_msgs::msg::Bool::ConstSharedPtr& msg) { setup_ready_ = msg->data; });
     clock_sub_ = create_subscription<mowbite_msgs::msg::ClockStatus>(
         "time/clock", LatchedQos(1), [this](const mowbite_msgs::msg::ClockStatus::ConstSharedPtr& msg) {
           clock_ = ClockState{msg->ok, msg->reason};
@@ -254,6 +257,7 @@ class ScheduleNode : public rclcpp::Node {
     facts.rain_mode = rain_mode_;
     facts.hold = hold_until_ > facts.wall || (hw && hw->hold);
     facts.data_rollback = data_rollback_;
+    facts.setup_ready = setup_ready_;
     facts.latitude = latitude_;
     facts.longitude = longitude_;
     for (const auto& area : map_.MowAreas()) facts.areas.push_back(Area{area.id, area.mowable});
@@ -502,6 +506,7 @@ class ScheduleNode : public rclcpp::Node {
   int rain_mode_ = 0;
   int64_t hold_until_ = 0;
   bool data_rollback_ = false;
+  bool setup_ready_ = false;
   ClockState clock_{false, "never_synced"};
   std::optional<double> latitude_;
   std::optional<double> longitude_;
@@ -528,6 +533,7 @@ class ScheduleNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::HardwareCapabilities>::SharedPtr caps_sub_;
   rclcpp::Subscription<std_msgs::msg::Int64>::SharedPtr hold_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr data_rollback_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr setup_ready_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::ClockStatus>::SharedPtr clock_sub_;
   rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr datum_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr map_sub_;

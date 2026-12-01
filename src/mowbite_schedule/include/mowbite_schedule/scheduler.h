@@ -53,6 +53,7 @@ struct Facts {
   int rain_mode = 0;
   bool hold = false;  // system.hold or a driver holds
   bool data_rollback = false;  // the data went back to an older backup, the map waits for data.rollback.confirm
+  bool setup_ready = false;    // the setup releases the schedule: its lock is open and dock_test passed
   std::optional<double> latitude;
   std::optional<double> longitude;
   std::vector<Area> areas;  // of the map, in its order
@@ -167,7 +168,10 @@ class Scheduler {
   const ScheduleFile& file() const { return file_; }
   // Whether the schedule may start the mower now; else UnavailableReason says why.
   bool available() const { return UnavailableReason() == nullptr; }
-  // platform_off: not released for the platform; data_rollback: the map waits for its confirmation; else null.
+  // platform_off: neither the platform nor the setup (lock open, dock_test passed) releases it; data_rollback: the map
+  // waits for its confirmation; else null.
+  // The platform or the setup lets the schedule start the mower.
+  bool Released() const;
   const char* UnavailableReason() const;
   // The next start (unix s): now while a plan waits or starts; nothing without one, switched off or with an unsafe
   // clock.

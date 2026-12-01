@@ -247,7 +247,8 @@ Field ScheduleAnswer() {
       {Integer("schema", "Always 1"), Integer("version", "Goes up with every change; schedule.set may name it"),
        Bool("available", "Whether the schedule may start the mower now"),
        Nullable(Text("reason",
-                     "Why not, else null: platform_off (not released for the platform), data_rollback (the data went "
+                     "Why not, else null: platform_off (not released yet: the setup releases it once its lock is open and "
+                     "dock_test passed, the platform file can too), data_rollback (the data went "
                      "back to an older backup and the map waits for data.rollback.confirm; schedule.set still takes "
                      "changes)",
                      true, {"platform_off", "data_rollback"})),
