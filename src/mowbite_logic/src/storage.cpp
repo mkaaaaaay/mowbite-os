@@ -1,8 +1,33 @@
 #include "mowbite_logic/logic_core.h"
 
+#include <cmath>
+#include <string>
 #include <utility>
 
 namespace mowbite_logic {
+
+std::string DriveOnLockText(const DriveOnLock& lock) {
+  json record = {{"locked", lock.locked}};
+  if (lock.locked && lock.place) {
+    record["x"] = lock.place->first;
+    record["y"] = lock.place->second;
+  }
+  return record.dump();
+}
+
+DriveOnLock ParseDriveOnLock(const std::string& text) {
+  const json record = json::parse(text, nullptr, false);
+  DriveOnLock lock;
+  lock.locked = true;
+  if (!record.is_object() || !record.contains("locked") || !record["locked"].is_boolean()) return lock;
+  lock.locked = record["locked"].get<bool>();
+  if (!lock.locked) return lock;
+  const json x = record.value("x", json());
+  const json y = record.value("y", json());
+  if (!x.is_number() || !y.is_number()) return lock;
+  if (std::isfinite(x.get<double>()) && std::isfinite(y.get<double>())) lock.place = {x.get<double>(), y.get<double>()};
+  return lock;
+}
 
 Reason LogicCore::StorageProblem() const {
   if (unwritable_file_.empty()) return {};

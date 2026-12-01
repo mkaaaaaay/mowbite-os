@@ -155,6 +155,7 @@ void LogicCore::OnHardwareStatus(const HardwareSnapshot& hw) {
   const bool bumped = hw_seen_ && hw.telemetry_ok && (hw.emergency_reason & kEmergencyCollision) != 0 &&
                       (hw_.emergency_reason & kEmergencyCollision) == 0;
   hw_ = hw;
+  if (hw.telemetry_ok) telemetry_seen_ = true;
   recording_.recorder().SetDockContact(DockContact());
   if (bumped) OnBumped(hw.time_s);
   // Back on the station the lawn counts as free again.
@@ -195,6 +196,8 @@ void LogicCore::OnPose(const PoseSnapshot& pose) {
   } else {
     obstacle_part_.TrailLost();
   }
+  pose_before_jump_ = false;
+  WatchDriveOn();
   if (state_ == State::kDocking) WatchMarkerNear();
   if (state_ != State::kAreaRecording) return;
   recording_.recorder().OnPose(pose.x, pose.y, pose.heading, pose.position_accuracy, pose.orientation_valid);
@@ -249,6 +252,9 @@ void LogicCore::OnPositionJump(double to_x, double to_y, double distance_m, bool
                    after_outliers ? "Back on GPS after outliers" : "Back on GPS after a gap")
                 .With("distance", distance_m));
   AddEvent("POSITION_JUMP", std::move(details));
+  // The pose at hand is the estimate before the jump: the place is the next good one.
+  drive_on_lock_.place.reset();
+  pose_before_jump_ = true;
   if (state_ == State::kAreaRecording) {
     recording_.recorder().OnPositionJump();
     recording_.PullRecorder(CoreAccess(*this));
@@ -291,6 +297,7 @@ int LogicCore::EmergencyReason() const {
 
 void LogicCore::UpdateEmergency(bool report) {
   const bool emergency = hw_.emergency || !hw_.telemetry_ok || restart_hold_;
+  WatchDriveOn();
   // The driver sends no reason without an emergency; one that does not block is not shown either.
   reason_ = emergency ? EmergencyReason() : 0;
   constexpr int kBoardInputs = kEmergencyLatch | kEmergencyStop | kEmergencyLift | kEmergencyCollision;
@@ -570,6 +577,33 @@ void LogicCore::OnCapabilities(bool safety_measured, bool charge_stop) {
 
 void LogicCore::OnBladeAllowed(bool allowed) {
   blade_allowed_ = allowed;
+}
+
+bool LogicCore::DriveOnAllowed() const {
+  return !drive_on_lock_.locked && !emergency_ && !obstacle_part_.Holding();
+}
+
+void LogicCore::RestoreDriveOnLock(bool with_place, double x, double y) {
+  drive_on_lock_.locked = true;
+  drive_on_lock_.place.reset();
+  if (with_place && std::isfinite(x) && std::isfinite(y)) drive_on_lock_.place = {x, y};
+  WatchDriveOn();
+}
+
+void LogicCore::WatchDriveOn() {
+  // Missing telemetry before the driver sent any is the start, not a stop that hit.
+  if (hw_.emergency || restart_hold_ || (telemetry_seen_ && !hw_.telemetry_ok)) {
+    drive_on_lock_.locked = true;
+    drive_on_lock_.place.reset();
+    return;
+  }
+  if (!drive_on_lock_.locked || pose_before_jump_ || !PoseGood()) return;
+  if (!drive_on_lock_.place) {
+    drive_on_lock_.place = {pose_->x, pose_->y};
+    return;
+  }
+  const double away = std::hypot(pose_->x - drive_on_lock_.place->first, pose_->y - drive_on_lock_.place->second);
+  if (away >= kDriveOnFreeM) drive_on_lock_ = DriveOnLock();
 }
 
 Reason LogicCore::DriveProblem() const {

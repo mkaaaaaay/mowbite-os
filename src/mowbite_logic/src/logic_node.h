@@ -203,6 +203,8 @@ class LogicNode : public rclcpp::Node {
   void RestoreDataRollback();
   void OnDataRollbackConfirm(const mowbite_msgs::msg::RpcRequest& request);
   void PublishDataRollbackIfChanged();
+  void RestoreDriveOnLock();
+  void SaveDriveOnLockIfChanged();
   static bool Ours(const mowbite_api::Command& command);
   void PublishRpcMethods();
   void OnCalibrationStatus(const mowbite_msgs::msg::CalibrationStatus& msg);
@@ -387,6 +389,11 @@ class LogicNode : public rclcpp::Node {
   bool bridge_listens_ = false;
   std::string boot_id_;
   std::optional<RestartReport> restart_report_;
+  // The lock of the drive-on over a restart: drive-on-lock.json (empty without data_dir), its text last queued and
+  // whether its last write failed.
+  std::string drive_on_path_;
+  std::string drive_on_saved_;
+  std::atomic<bool> drive_on_failed_{false};
   // os-session.json and checkpoint.json after the start; null without data_dir and during the stop.
   std::unique_ptr<mowbite_hold::FileWriter> writer_;
   mowbite_hold::HoldTimer hold_;

@@ -84,6 +84,20 @@ class LogicCore {
   // hw/capabilities: whether the driver lets the blade turn (blade_allowed). Without it, and until the driver said
   // so, mowing with mow_with_blade does not start (BLADE_NOT_RELEASED).
   void OnBladeAllowed(bool allowed);
+  // Whether a way of the planner may begin with a drive-on (PlanTransit allow_drive_on), which leaves a place the
+  // body does not fit in without the usual room: not in an emergency, not while an object holds the mower, and not
+  // while the lock stands. Every emergency locks, whatever its reason, also the restart hold and one the first report
+  // of the driver brings; missing telemetry only once the driver had sent some, so a start alone locks nothing. The
+  // lock ends kDriveOnFreeM m in a straight line from where base_link stood when the emergency ended, measured with
+  // good positions only (the first one after it where there was none). A jump of the position moves that place to
+  // the next good position.
+  bool DriveOnAllowed() const;
+  const DriveOnLock& DriveOnLockNow() const {
+    return drive_on_lock_;
+  }
+  // The lock the node kept in data_dir over a restart: it stands again, with its place (with_place) unless that is no
+  // number or an emergency lasts.
+  void RestoreDriveOnLock(bool with_place, double x, double y);
   // Why a drive cannot start now (BUSY, EMERGENCY, NO_SAFETY_MEASUREMENT, position), empty if it can.
   Reason DriveProblem() const;
   // Starts a drive to (x, y): empty if it may start, else why not (event DRIVE_REFUSED). Shown as IDLE with the sub
@@ -590,6 +604,8 @@ class LogicCore {
   // with why as the reason of the event DOCKING.
   void EndJob(bool finished, bool home, const Reason& why = Reason());
   bool PoseGood() const;
+  // The lock of the drive-on after every change of the emergency and of the pose.
+  void WatchDriveOn();
   void CheckpointNow();
   // STORAGE_NOT_WRITABLE with the file while one cannot be written, else empty.
   Reason StorageProblem() const;
@@ -627,6 +643,11 @@ class LogicCore {
   std::string unwritable_file_;
   bool safety_measured_ = false;
   bool blade_allowed_ = false;
+  // The driver sent telemetry once since the start.
+  bool telemetry_seen_ = false;
+  DriveOnLock drive_on_lock_;
+  // pose_ is from before a jump of the position.
+  bool pose_before_jump_ = false;
   // Until the driver says otherwise, undocking waits for charging to be off.
   bool charge_stop_ = true;
   // What the node has not taken yet, oldest first; flags (StopRequest, ChargeOff, ...) at most once.

@@ -221,7 +221,7 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::SetShapeOutside, &L::OnSetupMotion, &L::TickSetup, &L::OnSetupBlade, &L::OnObstacleStatus,
       &L::SetObstacleMode, &L::OnCutAnswer, &L::RefuseDockCheck, &L::AgeDockPose, &L::AgeObstacles,
       &L::SetDataRollback, &L::CalibrationStart, &L::OnSetupBladeWithHold, &L::TickAlign,
-      &L::OnBladeAllowed, &L::SetBodyWidth);
+      &L::OnBladeAllowed, &L::SetBodyWidth, &L::RestoreDriveOnLock);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};

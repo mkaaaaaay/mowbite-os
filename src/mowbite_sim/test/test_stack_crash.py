@@ -6,6 +6,7 @@ after cmd_vel_timeout, the blade off once its lease ran out or the missing IMU l
 then starts the container again: the logic comes back idle with the restart hold (G35, OS_CRASH after MOWING), the
 bridge logs why, S2 latches UNEXPECTED_RESTART at the driver, a release at the driver alone does not lift it, only
 emergency.reset of the logic does. A crash in IDLE only tells, and after the fourth crash the container stays down.
+The hold locks the drive-on (drive-on-lock.json), with its place from the release on and over the restarts after it.
 With a disk that cannot be written (a folder where the file is written first): a start whose os-session.json does not
 get there is refused and nothing moves; a job goes on when the disk fails meanwhile; a restart hold that cannot be
 written holds in memory and is written once it can. The runs the kill left without their end come back as an incident
@@ -42,6 +43,7 @@ STATE, FLAGS, RX, DATA = sim_files(WORK)
 RESTART_HOLD = os.path.join(DATA, "restart-hold.json")
 SESSION = os.path.join(DATA, "os-session.json")
 HISTORY = os.path.join(DATA, "event_history")
+DRIVE_ON_LOCK = os.path.join(DATA, "drive-on-lock.json")
 UNEXPECTED_RESTART = HardwareStatus.REASON_UNEXPECTED_RESTART
 CONFIG = os.path.join(WORK, "crash.yaml")
 # The journal of ctest (MOWBITE_JOURNAL_DIR), else one of its own.
@@ -121,6 +123,15 @@ def history(type_):
     return out
 
 
+def drive_on_lock():
+    """drive-on-lock.json, None while it is not there or half written."""
+    try:
+        with open(DRIVE_ON_LOCK) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
 class TestStackCrash(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -187,6 +198,8 @@ class TestStackCrash(unittest.TestCase):
             session = json.load(f)
         self.assertEqual((session["state"], session["clean"]), ("MOWING", False), session)
         self.assertFalse(os.path.exists(RESTART_HOLD))
+        # A start alone locks no drive-on.
+        self.assertFalse((drive_on_lock() or {}).get("locked", False), drive_on_lock())
 
     def test_02b_a_job_goes_on_when_the_disk_fails_meanwhile(self):
         p = self.probe
@@ -299,6 +312,8 @@ class TestStackCrash(unittest.TestCase):
         self.assertTrue(p.wait(lambda: p.robot.emergency and p.robot.emergency_reason & UNEXPECTED_RESTART, 5),
                         p.robot)
         self.assertTrue(p.wait(lambda: p.hw.emergency_reason & UNEXPECTED_RESTART, 5), p.hw)
+        # The hold locks the drive-on, without a place while it lasts.
+        self.assertTrue(p.wait(lambda: drive_on_lock() == {"locked": True}, 5), drive_on_lock())
         speeds = [e for e in p.received(TestStackCrash.stop) if "speed" in e]
         self.assertTrue(all(e["hex"] == ZERO for e in speeds) and len(speeds) <= 3, speeds)
         self.assertFalse([e for e in p.received(t0) if e.get("cutter", 0) != 0], "the blade on again")
@@ -349,12 +364,21 @@ class TestStackCrash(unittest.TestCase):
         self.assertFalse([e for e in rx if e.get("cutter", 0) != 0], "the blade on again")
         still, poses = p.standing()
         self.assertTrue(still, poses)
+        # The lock of the drive-on has its place where the emergency ended, with a good position there.
+        good = p.pose.heading_valid and p.pose.position_accuracy < 0.1
+        self.assertTrue(p.wait(lambda: ("x" in (drive_on_lock() or {})) == good, 5), (drive_on_lock(), p.pose))
+        lock = drive_on_lock()
+        self.assertTrue(lock["locked"], lock)
+        if good:
+            self.assertLess(abs(lock["x"] - p.pose.x) + abs(lock["y"] - p.pose.y), 0.1, (lock, p.pose))
+        TestStackCrash.lock = lock
 
     def test_07_after_three_restarts_the_container_stays_down(self, proc_info):
         p = self.probe
         pid = container_pid(proc_info)
         for restart in range(2, RESTARTS + 1):
             since = len(p.events)
+            logs = len(p.logs)
             os.kill(pid, signal.SIGKILL)
             pid = restarted(proc_info, pid, RESTART_DELAY + 10)
             self.assertTrue(pid, f"no restart {restart}")
@@ -366,6 +390,10 @@ class TestStackCrash(unittest.TestCase):
             self.assertEqual((event["cause"], event["state_before"], event["hold"], event["severity"], event["resume"]),
                              ("OS_CRASH", "IDLE", False, "warning", "auto"), event)
             self.assertFalse(os.path.exists(RESTART_HOLD))
+            # The lock of the drive-on stands over the restart with its place.
+            self.assertTrue(p.logged("No drive-on until 1.0 m from", 10, logs),
+                            [line for line in p.logs[logs:] if "drive-on" in line])
+            self.assertEqual(drive_on_lock(), TestStackCrash.lock)
         t3 = p.sim_time()
         os.kill(pid, signal.SIGKILL)
         self.assertIsNone(restarted(proc_info, pid, RESTART_DELAY + 4), "a restart more than allowed")

@@ -108,6 +108,8 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
   follower_timeout_s_ = declare_parameter("follower_timeout", 2.0);
   blade_client_ = create_client<mowbite_msgs::srv::SetBlade>("hw/blade");
   RestoreCheckpoint();
+  // Before the restart hold, which drops the place of the lock.
+  RestoreDriveOnLock();
   // The kernel record of the platform ("<unix s> <reason>"), empty where it has none.
   JudgeRestart(declare_parameter("crash_record", std::string()));
   StartWriter();
@@ -378,6 +380,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
   PublishIdleIfChanged();
   PublishHoldIfChanged();
   PublishDataRollbackIfChanged();
+  SaveDriveOnLockIfChanged();
   watch_ = mowbite_watch::Attach(*this);
 }
 
@@ -1237,7 +1240,7 @@ bool LogicNode::WriteSession(bool clean) {
   return session_holds_;
 }
 
-// The writer of os-session.json and checkpoint.json, after the start has written its session.
+// The writer of os-session.json, checkpoint.json and drive-on-lock.json, after the start has written its session.
 void LogicNode::StartWriter() {
   if (data_dir_.empty()) return;
   writer_ = std::make_unique<mowbite_hold::FileWriter>(
@@ -1253,8 +1256,11 @@ void LogicNode::OnWritten(const mowbite_hold::FileWriter::Done& done) {
   const double ms = std::chrono::duration<double, std::milli>(done.took).count();
   if (done.path == session_path_) session_failed_ = !done.ok;
   if (done.path == restart_hold_path_) hold_failed_ = !done.ok;
+  if (done.path == drive_on_path_) drive_on_failed_ = !done.ok;
   if (!done.ok && (done.path == session_path_ || done.path == restart_hold_path_)) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Restart hold: %s", done.error.c_str());
+  } else if (!done.ok && done.path == drive_on_path_) {
+    RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Lock of the drive-on: %s", done.error.c_str());
   } else if (!done.ok) {
     RCLCPP_ERROR(get_logger(), "Checkpoint: %s", done.error.c_str());
   }
@@ -2204,6 +2210,7 @@ void LogicNode::Record(const std::vector<Effect>& effects) {
   PublishIdleIfChanged();
   PublishHoldIfChanged();
   PublishDataRollbackIfChanged();
+  SaveDriveOnLockIfChanged();
 }
 
 void LogicNode::PublishIdleIfChanged() {

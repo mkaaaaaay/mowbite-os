@@ -1,4 +1,5 @@
-// The hold of the updater at the node: system.hold, hold.json across a restart, its end and mowbite/hold.
+// The hold of the updater at the node: system.hold, hold.json across a restart, its end and mowbite/hold; the note of
+// a way back of the data and the lock of the drive-on across a restart.
 #include <string>
 
 #include "logic_node.h"
@@ -187,6 +188,47 @@ void LogicNode::RestoreDataRollback() {
     RCLCPP_WARN(get_logger(), "The data went back to an older backup and its map changed since the update: nothing "
                               "mows by itself until data.rollback.confirm");
   }
+}
+
+// The lock of the drive-on from before the restart; a file that cannot be read locks without a place.
+void LogicNode::RestoreDriveOnLock() {
+  if (data_dir_.empty()) return;
+  drive_on_path_ = data_dir_ + "/" + kDriveOnLockFile;
+  drive_on_saved_ = DriveOnLockText(DriveOnLock());
+  std::string text;
+  std::string error;
+  const mowbite_hold::FileRead read = mowbite_hold::ReadSmallFile(drive_on_path_, 4096, &text, &error);
+  if (read == mowbite_hold::FileRead::kMissing) return;
+  if (read != mowbite_hold::FileRead::kText) {
+    RCLCPP_ERROR(get_logger(), "%s cannot be read%s", drive_on_path_.c_str(),
+                 error.empty() ? "" : (": " + error).c_str());
+    text.clear();
+  }
+  const DriveOnLock lock = ParseDriveOnLock(text);
+  drive_on_saved_ = text;
+  if (!lock.locked) return;
+  core_.Call<&LogicCore::RestoreDriveOnLock>(lock.place.has_value(), lock.place ? lock.place->first : 0.0,
+                                             lock.place ? lock.place->second : 0.0);
+  if (lock.place) {
+    RCLCPP_INFO(get_logger(), "No drive-on until %.1f m from (%.2f, %.2f): locked by an emergency before the restart",
+                kDriveOnFreeM, lock.place->first, lock.place->second);
+  } else {
+    RCLCPP_INFO(get_logger(), "No drive-on until %.1f m from the first good position: locked before the restart",
+                kDriveOnFreeM);
+  }
+}
+
+// drive-on-lock.json follows the lock of the core; a write that failed is queued again. Without the mutex.
+void LogicNode::SaveDriveOnLockIfChanged() {
+  if (drive_on_path_.empty() || !writer_) return;
+  std::string text;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    text = DriveOnLockText(core_.View().DriveOnLockNow());
+    if (text == drive_on_saved_ && !drive_on_failed_.exchange(false)) return;
+    drive_on_saved_ = text;
+  }
+  writer_->Submit(drive_on_path_, text);
 }
 
 // data.rollback.confirm: the note goes first, then the lock; a note that cannot be removed keeps it.

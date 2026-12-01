@@ -64,6 +64,20 @@ struct PoseSnapshot {
   float position_accuracy_at_heading = 999;
 };
 
+// The lock of the drive-on of the planner (PlanTransit allow_drive_on) after an emergency: place is where base_link
+// stood when the emergency ended, none while it lasts or until a good position came. It ends kDriveOnFreeM m from
+// the place.
+constexpr double kDriveOnFreeM = 1.0;
+struct DriveOnLock {
+  bool locked = false;
+  std::optional<std::pair<double, double>> place;
+};
+// The lock as <data_dir>/drive-on-lock.json keeps it over a restart: {"locked", and with a place "x", "y"}. A text
+// that is no such record reads as locked without a place.
+constexpr char kDriveOnLockFile[] = "drive-on-lock.json";
+std::string DriveOnLockText(const DriveOnLock& lock);
+DriveOnLock ParseDriveOnLock(const std::string& text);
+
 // The calibration drive: before a start a position this accurate (m) with a heading and min_battery percent of
 // charge; the status of the program counts for status_timeout (s), and without a sign of the drive for timeout (s) the
 // logic ends it.
