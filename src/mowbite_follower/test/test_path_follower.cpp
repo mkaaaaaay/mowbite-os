@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "mowbite_follower/path_follower.h"
 #include "paths.h"
@@ -319,6 +320,25 @@ TEST(PathFollower, SpeedsUpAtTheAcceleration) {
     robot.Move(cmd, kDt);
   }
   EXPECT_NEAR(last, 0.3, 1e-9);
+}
+
+// A step that comes late, or with a time that is none, speeds up by at most the 0.2 s a step counts as.
+TEST(PathFollower, ALateStepSpeedsUpNoFasterThanOneOfItsLength) {
+  for (const double late : {2.0, -1.0, std::numeric_limits<double>::quiet_NaN()}) {
+    PathFollower follower{FollowerConfig()};
+    ASSERT_EQ(follower.Start(Line(0, 0, 0, 10.0), {}, 0), "");
+    Robot robot;
+    double last = 0;
+    for (int i = 0; i < 10; i++) {
+      const auto cmd = follower.Step(robot.pose, kDt);
+      last = cmd.linear;
+      robot.Move(cmd, kDt);
+    }
+    ASSERT_LT(last, 0.15);
+    const auto cmd = follower.Step(robot.pose, late);
+    EXPECT_LE(cmd.linear - last, 0.1 * 0.2 + 1e-9) << late;
+    EXPECT_GE(cmd.linear, last - 1e-9) << late;
+  }
 }
 
 TEST(PathFollower, PullsBackOntoTheLineFromAnOffset) {

@@ -94,7 +94,8 @@ std::string PathFollower::Start(const std::vector<Pose2>& poses, const std::vect
 
 PathFollower::Command PathFollower::Step(const Pose2& pose, double dt, double wheel_turn, bool fresh_fix) {
   if (phase_ == Phase::kIdle || phase_ == Phase::kDone || phase_ == Phase::kFailed) return {};
-  step_dt_ = std::clamp(dt, 0.0, 0.2);
+  // A late step counts as 0.2 s, one without a time (negative, not a number) as none.
+  step_dt_ = dt > 0 ? std::min(dt, 0.2) : 0.0;
   time_ += step_dt_;
   at_ = pose;
   wheel_turn_ = wheel_turn;
@@ -130,10 +131,10 @@ PathFollower::Command PathFollower::Step(const Pose2& pose, double dt, double wh
     if (auto turn = TurnTowards(travel.yaw, DesiredCourse(config_.steering, Foot(pose)))) return *turn;
     Enter(Phase::kFollowing);
   }
-  return Follow(pose, travel, dt);
+  return Follow(pose, travel);
 }
 
-PathFollower::Command PathFollower::Follow(const Pose2& pose, const Pose2& travel, double dt) {
+PathFollower::Command PathFollower::Follow(const Pose2& pose, const Pose2& travel) {
   const Projection foot = Foot(pose);
   segment_ = foot.segment;
   along_ = std::max(along_, foot.along);
@@ -156,7 +157,7 @@ PathFollower::Command PathFollower::Follow(const Pose2& pose, const Pose2& trave
       Enter(Phase::kCornerTurn);
       if (auto turn = TurnTowards(travel.yaw, DesiredCourse(config_.steering, Foot(pose)))) return *turn;
       Enter(Phase::kFollowing);
-      return Follow(pose, travel, dt);
+      return Follow(pose, travel);
     }
     const Pose2& goal = path_.pose(last);
     const double distance = std::hypot(pose.x - goal.x, pose.y - goal.y);
@@ -176,7 +177,7 @@ PathFollower::Command PathFollower::Follow(const Pose2& pose, const Pose2& trave
   }
 
   const double to_next = path_.s(foot.segment + 1) - foot.along;
-  double speed = std::min(plan_.At(foot.segment, to_next), speed_ + config_.speed.acceleration * dt);
+  double speed = std::min(plan_.At(foot.segment, to_next), speed_ + config_.speed.acceleration * step_dt_);
   speed = std::max(speed, plan_.Floor(foot.segment));
   double angular = 0;
   if (!config_.straight) {

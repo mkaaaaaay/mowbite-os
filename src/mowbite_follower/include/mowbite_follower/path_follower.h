@@ -172,7 +172,7 @@ class PathFollower {
   // m/s to hold the place of the turn while it turns at rate.
   double HoldSpeed(double rate);
   void Enter(Phase phase);
-  Command Follow(const Pose2& pose, const Pose2& travel, double dt);
+  Command Follow(const Pose2& pose, const Pose2& travel);
   Command FromTravel(double speed, double angular) const;
   // Fails the path if the mower stands while driven or makes no progress along it.
   bool CheckMoving(const Pose2& pose, const Projection& foot);
