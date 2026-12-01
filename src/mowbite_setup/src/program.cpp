@@ -1939,7 +1939,7 @@ bool Program::Met(const Step& step) const {
   }
   const std::string& condition = step.Word("condition");
   if (condition == "ntrip") return world_.ntrip;
-  if (condition == "station") return world_.docking_stations > 0 && hardware_.dock_contact;
+  if (condition == "station") return world_.docking_stations > 0 && hardware_.dock_contact && world_.dock_camera;
   if (condition == "area") return world_.areas > 0 && world_.mowing_allowed;
   if (condition == "dock_test" || condition == "mow") return reached_.count(condition) != 0;
   if (condition == "calibration") return world_.calibration;

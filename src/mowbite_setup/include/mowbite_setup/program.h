@@ -156,6 +156,8 @@ struct World {
   std::set<std::string> confirmed;
   // The calibration counts as taken (mowbite_api::CalibrationTaken).
   bool calibration = false;
+  // The camera of the dock marker runs (something publishes hw/dock_marker), or the platform has no marker.
+  bool dock_camera = true;
 };
 
 // A method that was not done: -32602 with field for a param at fault, else -32600 with the reason of SETUP_REFUSED.

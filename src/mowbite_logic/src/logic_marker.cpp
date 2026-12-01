@@ -92,7 +92,7 @@ void DockingPart::DockByPosition(CoreAccess core) {
   marker_docking_ = try_by_marker_ = false;
   try_by_position_ = true;
   docking_gps_wait_ = false;
-  const std::string text = "Docking by the position: the dock camera cannot measure the marker";
+  const std::string text = std::string("Docking by the position: ") + UnavailableText();
   json details = {{"cause", "MARKER_UNAVAILABLE"}, {"message", text}, {"severity", "warning"}, {"resume", "auto"}};
   const std::string detail = marker_.Detail();
   if (KnownDetail(detail)) details["detail"] = detail;
@@ -331,7 +331,7 @@ void DockingPart::TickMarkerDocking(CoreAccess core, double now_s) {
         DockByPosition(core);
         return;
       }
-      MarkerFailed(core, "MARKER_UNAVAILABLE", "the dock camera cannot measure the marker");
+      MarkerFailed(core, "MARKER_UNAVAILABLE", UnavailableText());
       return;
     case MarkerWatch::Verdict::kNoDirection:
       if (docking_test_) {
@@ -362,6 +362,11 @@ void DockingPart::TickMarkerDocking(CoreAccess core, double now_s) {
     case MarkerWatch::Verdict::kWaiting:
     default: return;
   }
+}
+
+const char* DockingPart::UnavailableText() const {
+  return marker_.heard() ? "the dock camera cannot measure the marker"
+                         : "no dock camera runs (nothing on hw/dock_marker): is the camera of the dock marker on?";
 }
 
 void DockingPart::MarkerFailed(CoreAccess core, const std::string& cause, const std::string& text) {

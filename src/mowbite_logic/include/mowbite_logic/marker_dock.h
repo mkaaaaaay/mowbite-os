@@ -115,6 +115,10 @@ class MarkerWatch {
   bool PoseGood(double now, double limit) const;
   // The latest message of the source says it cannot measure: FAULT, or OFF with a reason.
   bool SourceFault() const;
+  // A message of the source came since the last Reset: without one no dock camera runs.
+  bool heard() const {
+    return last_.has_value();
+  }
   const std::optional<DockPoseSample>& pose() const {
     return pose_;
   }

@@ -370,6 +370,17 @@ class SetupNode : public rclcpp::Node {
     request_sub_ = create_subscription<mowbite_msgs::msg::RpcRequest>(
         "bridge/rpc/request", 100, [this](mowbite_msgs::msg::RpcRequest::ConstSharedPtr msg) { OnRequest(*msg); });
     tick_timer_ = create_wall_timer(std::chrono::milliseconds(50), [this] { OnTick(); });
+    // A platform with a dock marker needs the camera that measures it (hw/dock_marker) before the station counts.
+    const bool marker = declare_parameter("marker_range", 0.0) > 0;
+    world_.dock_camera = !marker;
+    if (marker) {
+      camera_timer_ = create_wall_timer(std::chrono::seconds(1), [this] {
+        const bool there = count_publishers("hw/dock_marker") > 0;
+        if (world_.dock_camera == there) return;
+        world_.dock_camera = there;
+        program_->OnWorld(world_);
+      });
+    }
     if (choice_) {
       // Without the logic in the stage of the choice robot_state comes from here: SETUP, PLATFORM, no hardware.
       robot_state_pub_ = create_publisher<mowbite_msgs::msg::RobotState>("bridge/robot_state", 10);
@@ -1039,6 +1050,7 @@ class SetupNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::RpcRequest>::SharedPtr request_sub_;
   rclcpp::TimerBase::SharedPtr tick_timer_;
   rclcpp::TimerBase::SharedPtr choice_timer_;
+  rclcpp::TimerBase::SharedPtr camera_timer_;
   rclcpp::Publisher<mowbite_msgs::msg::RobotState>::SharedPtr robot_state_pub_;
   std::unique_ptr<mowbite_watch::Attached> watch_;
   // Last, so it ends first and writes what is queued while the node is whole.

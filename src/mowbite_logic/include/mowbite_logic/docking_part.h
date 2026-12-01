@@ -113,6 +113,8 @@ class DockingPart {
   void TickMarkerDocking(CoreAccess core, double now_s);
   Reason GateProblem(CoreAccess core);
   void MarkerFailed(CoreAccess core, const std::string& cause, const std::string& text);
+  // Why the marker is unavailable: no dock camera runs, or it cannot measure.
+  const char* UnavailableText() const;
   void EndMarkerDocking();
   // The limit for a pose from the dock marker at (x, y) in the station frame.
   double MarkerAccuracyLimit(CoreFacts core, double x, double y) const;

@@ -1091,7 +1091,14 @@ TEST(Program, StepsTheOsSeesEndByThemselves) {
   bench.program.OnWorld(world);
   bench.Run(0.1);
   EXPECT_EQ(bench.StepState("station")["state"], "open");
+  // Without the camera of the dock marker the station does not count (field 28.11.: rear camera off).
+  world.dock_camera = false;
+  bench.program.OnWorld(world);
   bench.hardware.dock_contact = true;
+  bench.Run(0.2);
+  EXPECT_EQ(bench.StepState("station")["state"], "open");
+  world.dock_camera = true;
+  bench.program.OnWorld(world);
   bench.Run(0.2);
   EXPECT_EQ(bench.StepState("station")["state"], "ok");
   world.areas = 1;

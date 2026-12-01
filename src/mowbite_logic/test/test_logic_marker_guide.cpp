@@ -246,6 +246,17 @@ TEST(LogicMarkerGuide, BesideTheStartTheNextTryBeginsAtTheApproachPoint) {
   Take(core, DockingLeg::Kind::kLine, LegFrame::kDock);
 }
 
+// Field 28.11.: the rear camera was off, nothing came on hw/dock_marker. The reason says no dock camera runs.
+TEST(LogicMarkerGuide, WithoutAnyMessageNoDockCameraRuns) {
+  TestCore core = AtTheApproachPoint();
+  core.OnTick(100.0 + kMarkerSilentS + 0.1);
+  const Event* retry = Find(core.TakeEvents(), "DOCKING_RETRY");
+  ASSERT_TRUE(retry);
+  EXPECT_EQ(retry->details["cause"], "MARKER_UNAVAILABLE");
+  EXPECT_NE(retry->details["message"].get<std::string>().find("no dock camera runs"), std::string::npos)
+      << retry->details.dump();
+}
+
 // The station by the marker 5 cm off the recorded one: within the limit; 20 cm: MARKER_MISMATCH, nothing drives, docking
 // ends at once.
 TEST(LogicMarkerGuide, TheMarkerHasToFitTheMap) {
@@ -341,6 +352,7 @@ TEST(LogicMarkerGuide, RequireFailsTheTryWhereTheCameraCannotMeasure) {
   const Event* retry = Find(events, "DOCKING_RETRY");
   ASSERT_TRUE(retry);
   EXPECT_EQ(retry->details["cause"], "MARKER_UNAVAILABLE");
+  EXPECT_NE(retry->details["message"].get<std::string>().find("cannot measure"), std::string::npos);
   EXPECT_EQ(retry->details["guide"], "marker");
   EXPECT_FALSE(core.TakeDockingLeg());
   EXPECT_TRUE(core.MarkerWanted());

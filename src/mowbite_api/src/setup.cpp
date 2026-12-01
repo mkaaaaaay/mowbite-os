@@ -366,13 +366,15 @@ const std::vector<SetupCondition>& SetupConditions() {
                                 "arrives.",
              "Check the access data, the mountpoint and the internet connection of the mower."})},
        "ntrip"},
-      {{"station", "A docking station is in the map and the mower stands on its contacts",
+      {{"station", "A docking station is in the map, the mower stands on its contacts and its dock camera runs",
         Both({"Ladestation aufnehmen", "Den Mäher auf die Ladestation fahren und die Station aufnehmen. Der Haken "
                                       "kommt, sobald sie in der Karte steht und der Mäher auf den Kontakten ist.",
-             "Den Mäher gerade auf die Kontakte schieben, bis er lädt, dann die Station aufnehmen."},
+             "Den Mäher gerade auf die Kontakte schieben, bis er lädt, dann die Station aufnehmen. Hat der Mäher "
+             "eine Dockkamera, muss sie laufen."},
             {"Record the docking station", "Drive the mower onto the docking station and record the station. The "
                                            "tick comes once it is in the map and the mower is on the contacts.",
-             "Push the mower straight onto the contacts until it charges, then record the station."})},
+             "Push the mower straight onto the contacts until it charges, then record the station. A mower with a "
+             "dock camera needs it running."})},
        "dock"},
       {{"area", "The map has an area and allows mowing",
         Both({"Mähfläche aufnehmen", "Eine Mähfläche aufnehmen. Der Haken kommt, sobald die Karte eine Fläche hat, "
