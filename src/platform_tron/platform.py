@@ -5,6 +5,8 @@ marker of the rear camera with its live picture, and with any of these the camer
 the shutdown starts again at most DRIVER_RESTARTS times, each new one latched from its first frame (start_latched):
 the MCU does not latch by itself when its host is gone.
 """
+import glob
+import hashlib
 import os
 
 import yaml
@@ -40,6 +42,45 @@ def wheel_radius():
         return float(yaml.safe_load(f)["mowbite_logic"]["ros__parameters"]["geometry"]["wheel_radius"])
 
 
+# The vendor's camera AI as its update left it on the mower: runtime, model and class list below a folder of
+# VENDOR_AI_DIRS, each taken only with this sha256 (v1.3.32). They stay where they are and never leave the mower.
+VENDOR_AI_DIRS = "/userdata/RobotData/upgrade/*/src/mower_perception"
+VENDOR_AI = {
+    "library_path": ("rknn2_runtime/librknn_api/aarch64/librknnrt.so",
+                     "1170e5f99f2db7ed4d3a4c2bdbed941b7363bd090e0c28b4e210f40614327911"),
+    "model_path": ("det_ros/model/best_large_0208.rknn",
+                   "17ebeaae4868bed0edad26718c20da19ce74ef73b4b5e16dd13ded2af4f6e762"),
+    "labels_path": ("det_ros/model/best_large_list.txt",
+                    "bfac1dab7bcc95a3b28bb2f47407c094d926cc07c0467de4270079017854a30a"),
+}
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def camera_ai(start):
+    """The files of the camera AI: {} where those of the parameter files are in place, else the vendor's own on this
+    mower as parameters, None without either."""
+    configured = start.parameters("tron_vision")
+    if all(os.path.isfile(str(configured.get(key, ""))) for key in VENDOR_AI):
+        return {}
+    for folder in sorted(glob.glob(VENDOR_AI_DIRS), reverse=True):
+        found = {key: os.path.join(folder, name) for key, (name, _) in VENDOR_AI.items()}
+        try:
+            if all(sha256(found[key]) == digest for key, (_, digest) in VENDOR_AI.items()):
+                start.logger.info(f"camera AI: the vendor's files in {folder}")
+                return found
+        except OSError:
+            pass
+        start.logger.warning(f"camera AI: {folder} has not the known files of the vendor")
+    return None
+
+
 # What every process around the cameras gets: the kernel ends it first when memory runs out, and it keeps CPU 4-7 free.
 CAMERA_LIMITS = {"oom_score_adj": 1000, "nice": 10, "cpus": "0-3"}
 
@@ -56,16 +97,18 @@ def arguments():
         DeclareLaunchArgument("datum_lat", default_value="nan"),
         DeclareLaunchArgument("datum_long", default_value="nan"),
         DeclareLaunchArgument("datum_height", default_value="0.0"),
-        # on: the camera AI starts as well, only with hardware:=true; MOWBITE_VISION in /etc/mowbite/os.conf.
-        DeclareLaunchArgument("vision", default_value=EnvironmentVariable("MOWBITE_VISION", default_value="off")),
+        # The camera AI on the left side camera, only with hardware:=true. auto (default): where its files are on the
+        # mower (camera_ai); on: also without them, it reports NOT_SET_UP then. MOWBITE_VISION in /etc/mowbite/os.conf.
+        DeclareLaunchArgument("vision", default_value=EnvironmentVariable("MOWBITE_VISION", default_value="auto")),
         # on (default): the live picture and the obstacles of the stereo camera, only with hardware:=true; MOWBITE_STEREO
         # in os.conf.
         DeclareLaunchArgument("stereo", default_value=EnvironmentVariable("MOWBITE_STEREO", default_value="on")),
-        # on: the right side camera starts as well, only with hardware:=true; MOWBITE_RIGHT in os.conf.
-        DeclareLaunchArgument("right", default_value=EnvironmentVariable("MOWBITE_RIGHT", default_value="off")),
-        # vision: the camera AI on the right side camera; side: only its live picture. MOWBITE_RIGHT_NODE in os.conf.
+        # on (default): the right side camera, only with hardware:=true; MOWBITE_RIGHT in os.conf.
+        DeclareLaunchArgument("right", default_value=EnvironmentVariable("MOWBITE_RIGHT", default_value="on")),
+        # vision: the camera AI on the right side camera; side: only its live picture; auto (default): the camera AI
+        # where its files are on the mower, else the picture. MOWBITE_RIGHT_NODE in os.conf.
         DeclareLaunchArgument("right_node",
-                              default_value=EnvironmentVariable("MOWBITE_RIGHT_NODE", default_value="vision")),
+                              default_value=EnvironmentVariable("MOWBITE_RIGHT_NODE", default_value="auto")),
         # on (default): the dock marker of the rear camera with its live picture, only with hardware:=true; docking
         # needs it. MOWBITE_REAR in os.conf.
         DeclareLaunchArgument("rear", default_value=EnvironmentVariable("MOWBITE_REAR", default_value="on")),
@@ -115,11 +158,18 @@ def parts(start):
         return start.Parts(driver=mcu, before=[imu])
     # Only here: with hardware:=read another host drives the blade, and blade_on of hw/status would always be false.
     video = camera_video(arg("camera_video"), logger)
-    cameras = [*camera(start, arg("vision"), "vision", "tron_vision_node", "tron_vision", video),
+    ai = camera_ai(start)
+    vision, right_node = arg("vision"), arg("right_node")
+    if vision == "auto":
+        vision = "off" if ai is None else "on"
+    if right_node == "auto":
+        right_node = "side" if ai is None else "vision"
+    ai = ai or {}
+    cameras = [*camera(start, vision, "vision", "tron_vision_node", "tron_vision", {**video, **ai}),
                # The obstacles of the stereo camera put the ground at -wheel_radius.
                *camera(start, arg("stereo"), "stereo", "tron_stereo_node", "tron_stereo",
-                       {"wheel_radius": wheel_radius()}),
-               *right_camera(start, arg("right"), arg("right_node"), video),
+                       {"wheel_radius": wheel_radius(), **ai}),
+               *right_camera(start, arg("right"), right_node, video, ai),
                *camera(start, arg("rear"), "rear", "tron_rear_node", "tron_rear", video)]
     # The camera service of the OS shows their pictures in the app; without a camera process it has none to show.
     if cameras:
@@ -152,13 +202,13 @@ def camera(start, switch, process, executable, name, video=None, namespace="/"):
 
 # The right side camera under the switch right: the camera AI as a second tron_vision in the namespace /right (its
 # values in the files under /right/tron_vision on top of those of both), or with right_node:=side only its live picture.
-def right_camera(start, switch, node, video):
+def right_camera(start, switch, node, video, ai):
     if node == "side":
         return camera(start, switch, "right", "tron_side_node", "tron_side", video)
     if node != "vision" and switch == "on":
         start.logger.warning(f"right_node:={node} is neither vision nor side: the right camera does not start")
         return []
-    return camera(start, switch, "right", "tron_vision_node", "tron_vision", video, "/right")
+    return camera(start, switch, "right", "tron_vision_node", "tron_vision", {**video, **ai}, "/right")
 
 
 # The H.264 stream of the side and rear cameras: off turns it off without a new bundle, unset keeps the files.
