@@ -46,7 +46,7 @@ def garden(lawn, dock_heading=math.pi):
 
 
 with open(CONFIG, "w") as f:
-    f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n"
+    f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n    allow_blade: true\n"
             # The antenna of fake_tron, as in sim.yaml, which this file replaces.
             "mowbite_logic:\n  ros__parameters:\n    dock_guide: none\n"
             "    geometry:\n      antenna_x: 0.098\n      antenna_y: 0.0\n"
@@ -135,6 +135,7 @@ class TestUndock(unittest.TestCase):
     def test_02_a_way_out_that_ends_outside_of_the_areas(self):
         p = self.probe
         p.replace(FAR_LAWN)
+        self.addCleanup(p.replace, LAWN)
         before = p.truth()
         since, _ = p.started(lambda: p.act(START))
         refused = p.event(since, "MOWING_REFUSED", 10)
@@ -145,7 +146,6 @@ class TestUndock(unittest.TestCase):
         time.sleep(1.0)
         self.assert_still(before)
         self.assertEqual(p.robot.current_state, "IDLE")
-        p.replace(LAWN)
 
     def test_03_start_on_the_station_undocks_then_mows(self):
         p = self.probe

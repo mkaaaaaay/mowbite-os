@@ -43,7 +43,7 @@ def garden(docks):
 
 
 with open(CONFIG, "w") as f:
-    f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n"
+    f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n    allow_blade: true\n"
             # The antenna of fake_tron, as in sim.yaml, which this file replaces.
             "mowbite_logic:\n  ros__parameters:\n    dock_guide: none\n"
             "    geometry:\n      antenna_x: 0.098\n      antenna_y: 0.0\n"
