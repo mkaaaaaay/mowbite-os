@@ -1088,7 +1088,11 @@ class DockProcessTest(unittest.TestCase):
 
     def test_placed_back_on_the_station_by_hand(self):
         write_flags(self.paths["flags"], {"place": [-1.0, 0.0, 0.0]})
-        back = self.state()
+        # A thread of its own reads the flags: under load not within the first wait.
+        for _ in range(10):
+            back = self.state()
+            if abs(back["x"] + 1.0) < 1e-6:
+                break
         self.assertAlmostEqual(back["x"], -1.0, places=6)
         self.assertAlmostEqual(back["y"], 0.0, places=6)
         self.assertTrue(back["dock_ok"])
