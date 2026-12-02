@@ -461,6 +461,13 @@ class CalibrationNode : public rclcpp::Node {
       std::optional<Twist2> out =
           goal_->is_canceling() ? program_.Stop("Stopped by the logic", now) : program_.Tick(now);
       if (out) Send(*out);
+      if (program_.retries() != retries_logged_) {
+        retries_logged_ = program_.retries();
+        if (retries_logged_ > 0) {
+          RCLCPP_WARN(get_logger(), "Calibration: the turn was stuck, set on again after a stand (%d of at most %d)",
+                      retries_logged_, program_.config().turn_retries);
+        }
+      }
       for (const auto& edge : program_.TakeEdges()) {
         if (recording_.open()) {
           Record("phase", {{"name", PhaseName(edge.phase)}, {"edge", edge.start ? "start" : "end"}});
@@ -759,6 +766,7 @@ class CalibrationNode : public rclcpp::Node {
   double feedback_s_ = 0;
   std::string call_id_;
   uint64_t calls_ = 0;
+  int retries_logged_ = 0;
   Ending ending_;
   json result_;
 

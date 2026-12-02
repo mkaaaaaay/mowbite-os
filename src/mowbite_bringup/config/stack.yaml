@@ -222,6 +222,7 @@ mowbite_calibration:
     line_min_speed: <platform>
     # NOT_TURNING: the wheels below turn_min_ratio of spin_rate on average (dead zone), or the gyro below
     # turn_still_ratio of it (stuck). Wheels that slip on the grass turn the mower slower; that alone ends nothing.
+    # A stuck turn is set on again once after a stand of 2 s, twice in a drive at most.
     turn_min_ratio: 0.7
     turn_still_ratio: 0.15
 
