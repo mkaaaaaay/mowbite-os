@@ -69,7 +69,7 @@ class ServiceTest : public ::testing::Test {
   }
 
   void Feed(double t, std::vector<Find> finds = {}) {
-    tracker.OnPose({t, 0.0, 0.0, 0.0, 0.0});
+    tracker.OnPose({t, 0.0, 0.0, 0.0, 0.0}, t);
     service->OnFrame(tracker, tracker.OnFrame(At(t, std::move(finds)), t), t);
   }
 

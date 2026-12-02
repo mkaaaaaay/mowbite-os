@@ -111,6 +111,20 @@ bool Inside(const ViewSector& view, double x, double y, double radius) {
 
 Tracker::Tracker(TrackerConfig config) : config_(config) {}
 
+bool Readable(const Frame& frame) {
+  const ViewSector& view = frame.view;
+  for (const double value : {view.x, view.y, view.angle_left, view.angle_right, view.range_min, view.range_max}) {
+    if (!std::isfinite(value)) return false;
+  }
+  if (view.range_min < 0.0 || view.range_max <= view.range_min) return false;
+  for (const Find& find : frame.finds) {
+    for (const double value : {find.x, find.y, find.score, find.radius, find.cov_xx, find.cov_xy, find.cov_yy}) {
+      if (!std::isfinite(value)) return false;
+    }
+  }
+  return true;
+}
+
 void Tracker::SetSources(const std::vector<std::string>& sources) {
   for (const std::string& source : sources) sensors_[source];
   for (auto it = sensors_.begin(); it != sensors_.end();) {
@@ -119,7 +133,7 @@ void Tracker::SetSources(const std::vector<std::string>& sources) {
   sources_ = sources;
 }
 
-void Tracker::OnPose(const Pose& pose) {
+void Tracker::OnPose(const Pose& pose, double now) {
   if (!std::isfinite(pose.stamp) || !std::isfinite(pose.x) || !std::isfinite(pose.y) || !std::isfinite(pose.heading) ||
       !std::isfinite(pose.accuracy) || !std::isfinite(pose.heading_accuracy)) {
     return;
@@ -130,6 +144,7 @@ void Tracker::OnPose(const Pose& pose) {
     else return;
   }
   poses_.push_back(pose);
+  pose_at_ = now;
   while (!poses_.empty() && poses_.front().stamp < pose.stamp - config_.pose_keep) poses_.pop_front();
 }
 
@@ -170,10 +185,10 @@ double Tracker::MinScore(Kind kind) const {
   return 0.0;
 }
 
-void Tracker::Update(Track& track, const Find& find, const Frame& frame, double fx, double fy, double cxx, double cxy,
-                     double cyy) {
+void Tracker::Update(Track& track, const Find& find, const Frame& frame, double now, double fx, double fy,
+                     double cxx, double cxy, double cyy) {
   const double speed = Living(track.kind) || Living(find.kind) ? config_.living_speed : config_.object_speed;
-  const double moved = speed * std::max(0.0, frame.stamp - track.last_seen);
+  const double moved = speed * std::max(0.0, now - track.seen_at);
   const Fused fused = Fuse({track.x, track.y, track.cov_xx + moved * moved, track.cov_xy, track.cov_yy + moved * moved},
                            {fx, fy, cxx, cxy, cyy}, std::numeric_limits<double>::infinity());
   track.x = fused.spot.x;
@@ -198,12 +213,21 @@ void Tracker::Update(Track& track, const Find& find, const Frame& frame, double 
     track.score = find.score;
   }
   track.last_seen = frame.stamp;
+  track.seen_at = now;
   track.free_since = -1.0;
   track.in_view = true;
   track.viewed_by = frame.source;
   track.window.push_back(true);
   while (static_cast<int>(track.window.size()) > config_.confirm_frames) track.window.pop_front();
   Shoot(track, find, frame);
+}
+
+void Tracker::Blind(Sensor& sensor, const std::string& source, const std::string& reason) {
+  sensor.sight = false;
+  sensor.reason = reason;
+  for (auto& [id, track] : tracks_) {
+    if (track.viewed_by == source) track.free_since = -1.0;
+  }
 }
 
 void Tracker::Shoot(Track& track, const Find& find, const Frame& frame) const {
@@ -219,17 +243,24 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
   if (sensor == sensors_.end()) return result;
   sensor->second.heard = true;
   sensor->second.last = now;
-  sensor->second.sight = frame.sight;
-  sensor->second.reason = frame.sight ? "" : frame.reason;
-  if (!frame.sight) return result;
+  if (!frame.sight) {
+    Blind(sensor->second, frame.source, frame.reason);
+    return result;
+  }
+  if (!Readable(frame)) {
+    Blind(sensor->second, frame.source, "NO_SIGNAL");
+    result.unreadable = true;
+    return result;
+  }
   Pose pose;
   if (!PoseAt(frame.stamp, &pose)) {
     // A frame that cannot be put into the map sees nothing.
-    sensor->second.sight = false;
-    sensor->second.reason = "NO_SIGNAL";
+    Blind(sensor->second, frame.source, "NO_SIGNAL");
     result.no_pose = true;
     return result;
   }
+  sensor->second.sight = true;
+  sensor->second.reason.clear();
   result.used = true;
   const double c = std::cos(pose.heading), s = std::sin(pose.heading);
   const double accuracy2 = pose.accuracy * pose.accuracy;
@@ -241,7 +272,10 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
   };
   std::vector<Find> reaching;
   reaching.reserve(frame.finds.size());
-  for (const Find& find : frame.finds) reaching.push_back(Reaching(find, frame.view));
+  for (Find find : frame.finds) {
+    find.radius = std::max(0.0, find.radius);
+    reaching.push_back(Reaching(find, frame.view));
+  }
   std::vector<Mapped> finds;
   for (const Find& find : reaching) {
     if (find.score < MinScore(find.kind)) continue;
@@ -267,7 +301,7 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
       if (!Compatible(track.kind, mapped.find->kind)) continue;
       if (std::find(matched.begin(), matched.end(), id) != matched.end()) continue;
       const double speed = Living(track.kind) || Living(mapped.find->kind) ? config_.living_speed : config_.object_speed;
-      const double moved = speed * std::max(0.0, frame.stamp - track.last_seen);
+      const double moved = speed * std::max(0.0, now - track.seen_at);
       const double spread = LargerSigma(track.cov_xx, track.cov_xy, track.cov_yy) + moved +
                             LargerSigma(mapped.cxx, mapped.cxy, mapped.cyy);
       const double gate = std::min(config_.match_max, config_.match_distance + 2.0 * spread);
@@ -285,6 +319,7 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
       track.kind = mapped.find->kind;
       track.first_seen = frame.stamp;
       track.last_seen = frame.stamp;
+      track.seen_at = now;
       track.x = mapped.x;
       track.y = mapped.y;
       track.cov_xx = mapped.cxx;
@@ -307,7 +342,7 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
       continue;
     }
     const bool was_confirmed = best->confirmed;
-    Update(*best, *mapped.find, frame, mapped.x, mapped.y, mapped.cxx, mapped.cxy, mapped.cyy);
+    Update(*best, *mapped.find, frame, now, mapped.x, mapped.y, mapped.cxx, mapped.cxy, mapped.cyy);
     matched.push_back(best->id);
     if (!was_confirmed && std::count(best->window.begin(), best->window.end(), true) >= config_.confirm_hits) {
       best->confirmed = true;
@@ -337,11 +372,13 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
     track.viewed_by = frame.source;
     track.window.push_back(false);
     while (static_cast<int>(track.window.size()) > config_.confirm_frames) track.window.pop_front();
-    if (track.free_since < 0.0) track.free_since = frame.stamp;
+    // Seen free counts over frames in a row: after a gap as long as a sensor without sight it starts over.
+    if (track.free_since < 0.0 || now - track.free_last > config_.stale) track.free_since = now;
+    track.free_last = now;
     const auto misses = std::count(track.window.begin(), track.window.end(), false);
     const bool hopeless = !track.confirmed && misses > config_.confirm_frames - config_.confirm_hits;
     const bool seen_free = track.confirmed && misses == static_cast<long>(track.window.size()) &&
-                           frame.stamp - track.free_since >= config_.free_seen;
+                           now - track.free_since >= config_.free_seen;
     if (hopeless || seen_free) {
       result.ended.push_back(track.id);
       it = tracks_.erase(it);
@@ -358,7 +395,7 @@ std::vector<uint32_t> Tracker::Tick(double now) {
     Track& track = it->second;
     const double limit = track.confirmed ? config_.track_timeout : config_.candidate_timeout;
     track.stopping = track.confirmed && !poses_.empty() && ViewFrom(track, poses_.back()).zone == Zone::kStop;
-    if (now - track.last_seen > limit && !track.stopping) {
+    if (now - track.seen_at > limit && !track.stopping) {
       ended.push_back(it->first);
       it = tracks_.erase(it);
     } else {
@@ -426,7 +463,7 @@ Status Tracker::StatusAt(double now) const {
     status.reason = "NOT_SET_UP";
   }
   // The zones need a recent pose.
-  if (status.sight && !sources_.empty() && (poses_.empty() || now - poses_.back().stamp > config_.stale)) {
+  if (status.sight && !sources_.empty() && (poses_.empty() || now - pose_at_ > config_.stale)) {
     status.sight = false;
     status.reason = "NO_SIGNAL";
   }

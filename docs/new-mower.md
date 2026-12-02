@@ -925,6 +925,11 @@ shows it on the simulated Tron.
   `sight` false with a reason while it cannot see (dark, blinded, covered, too hot, no frames, not set up), and the
   sector it sees on the ground from its mount and lens. A place outside the sector never counts as seen free, so the
   sector has to be honest: from where the lowest ray of the image meets the ground, not from the bumper.
+  A frame that sees and holds a number that is not finite (the place, score, radius or covariance of an obstacle, a
+  value of the sector) or a sector without `0 <= view_range_min < view_range_max` counts as without sight (NO_SIGNAL),
+  like one without a pose within `pose_gap` (0.25 s) of its stamp; `mowbite_obstacles` logs how many it left out. A
+  place counts as seen free only over frames in a row that see: a frame without sight or 1 s without a frame starts
+  that second over. Ages count by when a message arrived, the stamp only picks the pose.
 - Each obstacle in `base_link` on the ground: the middle of its footprint, its radius, its height (NaN unknown) and
   the covariance of x and y, which grows along the view with the distance for stereo depth. `kind` is PERSON, ANIMAL,
   OBJECT or UNKNOWN (geometry only); map the classes of the model to these in the file of the platform, an unknown

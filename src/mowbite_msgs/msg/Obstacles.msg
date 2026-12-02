@@ -1,6 +1,7 @@
 # hw/obstacles: what one obstacle sensor of the platform sees on the ground, at a fixed rate of at least 4 Hz, also
 # when it finds nothing. header.stamp is when the frame was taken, by the host clock; header.frame_id is base_link.
-# A sensor that has no message for a while counts as without sight.
+# A sensor that has no message for a while counts as without sight, and so does a message with sight in which a
+# number of the view or the place, score, radius or covariance of an obstacle is not finite.
 std_msgs/Header header
 # One of obstacle_sources of hw/capabilities, e.g. the camera id "stereo".
 string source

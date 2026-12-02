@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 #include <set>
 
 #include "mowbite_obstacles/tracker.h"
@@ -54,7 +55,7 @@ class TrackerTest : public ::testing::Test {
   // A frame with the pose of the mower at its stamp.
   FrameResult Feed(double stamp, std::vector<Find> finds = {}) {
     pose.stamp = stamp;
-    tracker.OnPose(pose);
+    tracker.OnPose(pose, pose.stamp);
     return tracker.OnFrame(At(stamp, std::move(finds)), stamp + 0.05);
   }
 
@@ -65,8 +66,8 @@ class TrackerTest : public ::testing::Test {
 TEST_F(TrackerTest, AFindGoesIntoTheMapWithThePoseOfItsFrame) {
   Tracker moving;
   moving.SetSources({"stereo"});
-  moving.OnPose({1.0, 10.0, 5.0, 90.0 * kDeg, 0.0});
-  moving.OnPose({1.2, 10.0, 5.2, 90.0 * kDeg, 0.0});
+  moving.OnPose({1.0, 10.0, 5.0, 90.0 * kDeg, 0.0}, 1.0);
+  moving.OnPose({1.2, 10.0, 5.2, 90.0 * kDeg, 0.0}, 1.2);
   moving.OnFrame(At(1.1, {Thing(Kind::kObject, 2.0, 0.5)}), 1.15);
   ASSERT_EQ(moving.tracks().size(), 1u);
   const Track& track = moving.tracks().begin()->second;
@@ -80,7 +81,7 @@ TEST_F(TrackerTest, AFindGoesIntoTheMapWithThePoseOfItsFrame) {
 TEST_F(TrackerTest, AFrameWithoutAPoseNearItsStampIsLeftOut) {
   Tracker lost;
   lost.SetSources({"stereo"});
-  lost.OnPose({1.0, 0.0, 0.0, 0.0, 0.0});
+  lost.OnPose({1.0, 0.0, 0.0, 0.0, 0.0}, 1.0);
   const FrameResult result = lost.OnFrame(At(2.0, {Thing(Kind::kObject, 2.0, 0.0)}), 2.0);
   EXPECT_TRUE(result.no_pose);
   EXPECT_TRUE(lost.tracks().empty());
@@ -116,7 +117,7 @@ TEST_F(TrackerTest, AFindCutAtTheBottomReachesToTheStartOfTheView) {
   whole.SetSources({"stereo"});
   whole.SetBody({0.605, 0.12, 0.235});
   for (double t : {1.0, 1.2}) {
-    whole.OnPose({t, 0.0, 0.0, 0.0, 0.0});
+    whole.OnPose({t, 0.0, 0.0, 0.0, 0.0}, t);
     whole.OnFrame(At(t, {Thing(Kind::kObject, 2.0, 0.0)}), t + 0.05);
   }
   EXPECT_FALSE(whole.StatusAt(1.3).stop);
@@ -135,7 +136,7 @@ TEST_F(TrackerTest, AThingIsSeenFreeBetweenFramesOfAnotherSensor) {
     rear.source = "rear";
     rear.view = {-0.12, 0.0, -150.0 * kDeg, 150.0 * kDeg, 0.4, 4.0};
     pose.stamp = t + 0.05;
-    tracker.OnPose(pose);
+    tracker.OnPose(pose, pose.stamp);
     tracker.OnFrame(rear, t + 0.06);
   }
   EXPECT_TRUE(ended);
@@ -227,8 +228,36 @@ TEST_F(TrackerTest, AThingEndsOnlyOnceItsPlaceIsSeenFreeLongEnough) {
   Feed(1.0, {Thing(Kind::kObject, 2.0, 0.0)});
   Feed(1.2, {Thing(Kind::kObject, 2.0, 0.0)});
   for (double t = 1.4; t < 2.3; t += 0.2) EXPECT_TRUE(Feed(t).ended.empty()) << t;
-  EXPECT_EQ(Feed(2.4).ended.size(), 1u);
+  Feed(2.4);
+  Feed(2.6);
   EXPECT_TRUE(tracker.tracks().empty());
+}
+
+TEST_F(TrackerTest, SeenFreeCountsOnlyFramesInARowThatSee) {
+  enum class Gap { kNoSight, kNoPose, kSilence };
+  for (const Gap gap : {Gap::kNoSight, Gap::kNoPose, Gap::kSilence}) {
+    tracker = Tracker();
+    tracker.SetSources({"stereo"});
+    tracker.SetBody({0.605, 0.12, 0.235});
+    Feed(1.0, {Thing(Kind::kObject, 2.0, 0.0)});
+    Feed(1.2, {Thing(Kind::kObject, 2.0, 0.0)});
+    // One frame misses it, then the sensor sees nothing for 5 s.
+    EXPECT_TRUE(Feed(1.4).ended.empty());
+    for (double t = 1.6; t < 6.5 && gap != Gap::kSilence; t += 0.2) {
+      Frame frame = At(t);
+      frame.sight = gap != Gap::kNoSight;
+      tracker.OnFrame(frame, t + 0.05);
+    }
+    // Two more misses are not a second of its place seen free.
+    EXPECT_TRUE(Feed(6.6).ended.empty()) << static_cast<int>(gap);
+    EXPECT_TRUE(Feed(6.8).ended.empty()) << static_cast<int>(gap);
+    EXPECT_TRUE(Feed(7.0).ended.empty()) << static_cast<int>(gap);
+    EXPECT_TRUE(Feed(7.2).ended.empty()) << static_cast<int>(gap);
+    EXPECT_TRUE(Feed(7.4).ended.empty()) << static_cast<int>(gap);
+    Feed(7.6);
+    Feed(7.8);
+    EXPECT_TRUE(tracker.tracks().empty()) << static_cast<int>(gap);
+  }
 }
 
 TEST_F(TrackerTest, AThingTooNearToSeeIsNotSeenFree) {
@@ -245,7 +274,7 @@ TEST_F(TrackerTest, AThingTooNearToSeeIsNotSeenFree) {
   // Once the mower left it behind, it does.
   Stand(-2.0, 0.0, 0.0);
   pose.stamp = 31.4;
-  tracker.OnPose(pose);
+  tracker.OnPose(pose, pose.stamp);
   EXPECT_EQ(tracker.Tick(31.4).size(), 1u);
 }
 
@@ -266,7 +295,7 @@ TEST_F(TrackerTest, EachTrackCarriesItsZone) {
   dog.y = 0.6;
   for (const double t : {1.0, 1.2}) {
     pose.stamp = t;
-    tracker.OnPose(pose);
+    tracker.OnPose(pose, pose.stamp);
     tracker.OnFrame(At(t, {ball, dog}), t);
   }
   const Status status = tracker.StatusAt(1.3);
@@ -320,7 +349,7 @@ TEST_F(TrackerTest, AnUnconfirmedThingNeverStops) {
 Status Confirmed(Tracker& tracker, const Find& find, Pose pose = {}) {
   for (const double t : {1.0, 1.2}) {
     pose.stamp = t;
-    tracker.OnPose(pose);
+    tracker.OnPose(pose, pose.stamp);
     tracker.OnFrame(At(t, {find}), t);
   }
   return tracker.StatusAt(1.3);
@@ -412,7 +441,7 @@ TEST_F(TrackerTest, TheZonesFollowTheHeadingOfTheMower) {
   ball.cov_xx = ball.cov_yy = 0.0;
   EXPECT_TRUE(Confirmed(turned, ball, {0.0, 4.0, 4.0, 90.0 * kDeg, 0.0}).stop);
   // Now it faces the other way: the ball lies behind it.
-  turned.OnPose({1.4, 4.0, 4.0, -90.0 * kDeg, 0.0});
+  turned.OnPose({1.4, 4.0, 4.0, -90.0 * kDeg, 0.0}, 1.4);
   EXPECT_FALSE(turned.StatusAt(1.5).stop);
 }
 
@@ -463,16 +492,16 @@ TEST_F(TrackerTest, AThingThatStopsLeavesTheZoneOnlyWellBeyondItsEdge) {
   tracker.Tick(1.3);
   // The pose wanders back by 5 cm: it still stops.
   pose = {1.4, -0.05, 0.0, 0.0, 0.0};
-  tracker.OnPose(pose);
+  tracker.OnPose(pose, pose.stamp);
   tracker.Tick(1.4);
   EXPECT_TRUE(tracker.StatusAt(1.4).stop);
   // Beyond the release it lets go, and needs the zone itself again to stop.
   pose = {1.5, -0.25, 0.0, 0.0, 0.0};
-  tracker.OnPose(pose);
+  tracker.OnPose(pose, pose.stamp);
   tracker.Tick(1.5);
   EXPECT_FALSE(tracker.StatusAt(1.5).stop);
   pose = {1.6, -0.05, 0.0, 0.0, 0.0};
-  tracker.OnPose(pose);
+  tracker.OnPose(pose, pose.stamp);
   tracker.Tick(1.6);
   EXPECT_FALSE(tracker.StatusAt(1.6).stop);
 }
@@ -484,16 +513,16 @@ TEST_F(TrackerTest, APersonThatStopsHoldsWhileInTheWayWithinTheSlowZone) {
   tracker.Tick(1.3);
   // Its place comes out 0.5 m farther (beyond the release of 0.2 m): it still stops.
   pose = {1.4, -0.5, 0.0, 0.0, 0.0};
-  tracker.OnPose(pose);
+  tracker.OnPose(pose, pose.stamp);
   tracker.Tick(1.4);
   EXPECT_TRUE(tracker.StatusAt(1.4).stop);
   // Beyond the slow zone it lets go, and needs the stop zone itself again to stop.
   pose = {1.5, -1.2, 0.0, 0.0, 0.0};
-  tracker.OnPose(pose);
+  tracker.OnPose(pose, pose.stamp);
   tracker.Tick(1.5);
   EXPECT_FALSE(tracker.StatusAt(1.5).stop);
   pose = {1.6, -0.5, 0.0, 0.0, 0.0};
-  tracker.OnPose(pose);
+  tracker.OnPose(pose, pose.stamp);
   tracker.Tick(1.6);
   const Status status = tracker.StatusAt(1.6);
   EXPECT_FALSE(status.stop);
@@ -507,7 +536,7 @@ TEST_F(TrackerTest, APersonThatStopsLetsGoOnceOutOfTheWay) {
   tracker.Tick(1.3);
   // The mower stands 1.5 m aside: the person is out of its corridor and out of reach around it.
   pose = {1.4, 0.0, -1.5, 0.0, 0.0};
-  tracker.OnPose(pose);
+  tracker.OnPose(pose, pose.stamp);
   tracker.Tick(1.4);
   EXPECT_FALSE(tracker.StatusAt(1.4).stop);
 }
@@ -515,7 +544,7 @@ TEST_F(TrackerTest, APersonThatStopsLetsGoOnceOutOfTheWay) {
 TEST(Body, WithoutItTheSensorsAreNotSetUp) {
   Tracker tracker;
   tracker.SetSources({"stereo"});
-  tracker.OnPose({1.0, 0.0, 0.0, 0.0, 0.0});
+  tracker.OnPose({1.0, 0.0, 0.0, 0.0, 0.0}, 1.0);
   tracker.OnFrame(At(1.0), 1.0);
   Status status = tracker.StatusAt(1.1);
   EXPECT_FALSE(status.sight);
@@ -530,7 +559,7 @@ TEST(Pose, TheErrorOfTheHeadingWidensAFindByItsDistance) {
   tracker.SetBody({0.605, 0.12, 0.235});
   Pose pose{1.0, 0.0, 0.0, 0.0, 0.0};
   pose.heading_accuracy = 0.1;
-  tracker.OnPose(pose);
+  tracker.OnPose(pose, pose.stamp);
   tracker.OnFrame(At(1.0, {Thing(Kind::kObject, 2.0, 0.0)}), 1.0);
   ASSERT_EQ(tracker.tracks().size(), 1u);
   const Track& track = tracker.tracks().begin()->second;
@@ -542,9 +571,142 @@ TEST(Pose, OneThatIsNotFiniteIsLeftOut) {
   Tracker tracker;
   tracker.SetSources({"stereo"});
   tracker.SetBody({0.605, 0.12, 0.235});
-  tracker.OnPose({1.0, 0.0, 0.0, 0.0, std::nan("")});
+  tracker.OnPose({1.0, 0.0, 0.0, 0.0, std::nan("")}, 1.0);
   EXPECT_TRUE(tracker.OnFrame(At(1.0, {Thing(Kind::kObject, 2.0, 0.0)}), 1.0).no_pose);
   EXPECT_TRUE(tracker.tracks().empty());
+}
+
+// The stamps run on a clock that is set while the mower works; ages count by when things arrived.
+class ClockTest : public TrackerTest {
+ protected:
+  // A frame and its pose that arrive at now with this stamp.
+  FrameResult FeedAt(double now, double stamp, std::vector<Find> finds = {}) {
+    pose.stamp = stamp;
+    tracker.OnPose(pose, now);
+    return tracker.OnFrame(At(stamp, std::move(finds)), now);
+  }
+};
+
+TEST_F(ClockTest, ASensorOrPoseThatStoppedIsOldWhateverTheStampsSay) {
+  for (const double offset : {3600.0, -3600.0}) {
+    tracker = Tracker();
+    tracker.SetSources({"stereo"});
+    tracker.SetBody({0.605, 0.12, 0.235});
+    FeedAt(10.0, 10.0 + offset);
+    EXPECT_TRUE(tracker.StatusAt(10.5).sight) << offset;
+    EXPECT_FALSE(tracker.StatusAt(11.5).sight) << offset;
+    // The frames go on, the poses stopped.
+    FeedAt(12.0, 12.0 + offset);
+    for (double t = 12.2; t < 14.0; t += 0.2) tracker.OnFrame(At(12.0 + offset), t);
+    const Status status = tracker.StatusAt(14.0);
+    EXPECT_FALSE(status.sight) << offset;
+    EXPECT_EQ(status.reason, "NO_SIGNAL") << offset;
+  }
+}
+
+TEST_F(ClockTest, TheStampsSetBackLeaveASilentSensorWithoutSight) {
+  FeedAt(100.0, 5000.0);
+  ASSERT_TRUE(tracker.StatusAt(100.1).sight);
+  // The clock of the stamps goes back a minute: poses come again, the sensor says nothing more.
+  for (double t = 100.2; t < 102.0; t += 0.2) {
+    pose.stamp = 4840.0 + t;
+    tracker.OnPose(pose, t);
+  }
+  const Status status = tracker.StatusAt(102.0);
+  EXPECT_FALSE(status.sight);
+  EXPECT_EQ(status.source, "stereo");
+}
+
+TEST_F(ClockTest, ATrackRunsOutOfTimeByArrival) {
+  FeedAt(1.0, 5001.0, {Thing(Kind::kObject, 3.0, 0.0)});
+  FeedAt(1.2, 5001.2, {Thing(Kind::kObject, 3.0, 0.0)});
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  EXPECT_TRUE(tracker.Tick(31.0).empty());
+  EXPECT_EQ(tracker.Tick(31.3).size(), 1u);
+}
+
+TEST_F(ClockTest, AJumpOfTheStampsSeesNothingFree) {
+  FeedAt(1.0, 1.0, {Thing(Kind::kObject, 2.0, 0.0)});
+  FeedAt(1.2, 1.2, {Thing(Kind::kObject, 2.0, 0.0)});
+  EXPECT_TRUE(FeedAt(1.4, 1.4).ended.empty());
+  EXPECT_TRUE(FeedAt(1.6, 1.6).ended.empty());
+  // The clock is set an hour ahead between two frames.
+  EXPECT_TRUE(FeedAt(1.8, 3601.8).ended.empty());
+  EXPECT_TRUE(FeedAt(2.0, 3602.0).ended.empty());
+  EXPECT_EQ(tracker.tracks().size(), 1u);
+  FeedAt(2.2, 3602.2);
+  FeedAt(2.4, 3602.4);
+  FeedAt(2.6, 3602.6);
+  EXPECT_TRUE(tracker.tracks().empty());
+}
+
+TEST_F(TrackerTest, AFrameWithAFindThatCannotBeReadSeesNothing) {
+  const double nan = std::nan("");
+  const double inf = std::numeric_limits<double>::infinity();
+  const auto spoil = [&](int which, Find* find) {
+    switch (which) {
+      case 0: find->x = nan; break;
+      case 1: find->y = inf; break;
+      case 2: find->score = nan; break;
+      case 3: find->radius = nan; break;
+      case 4: find->cov_xx = nan; break;
+      case 5: find->cov_xy = -inf; break;
+      default: find->cov_yy = nan; break;
+    }
+  };
+  for (int which = 0; which < 7; which++) {
+    tracker = Tracker();
+    tracker.SetSources({"stereo"});
+    tracker.SetBody({0.605, 0.12, 0.235});
+    Feed(1.0, {Thing(Kind::kPerson, 1.4, 0.0)});
+    Feed(1.2, {Thing(Kind::kPerson, 1.4, 0.0)});
+    ASSERT_EQ(tracker.tracks().size(), 1u);
+    // The person is there still, the sensor gives it a number nobody can use: 3 s of that free nothing.
+    for (double t = 1.4; t < 4.5; t += 0.2) {
+      Find find = Thing(Kind::kPerson, 1.4, 0.0);
+      spoil(which, &find);
+      const FrameResult result = Feed(t, {find});
+      EXPECT_TRUE(result.unreadable) << which;
+      EXPECT_FALSE(result.used) << which;
+    }
+    EXPECT_EQ(tracker.tracks().size(), 1u) << which;
+    const Status status = tracker.StatusAt(4.5);
+    EXPECT_FALSE(status.sight) << which;
+    EXPECT_EQ(status.reason, "NO_SIGNAL") << which;
+    EXPECT_TRUE(status.stop) << which;
+  }
+  // A height nobody knows is no fault.
+  Find cut = Thing(Kind::kPerson, 1.4, 0.0);
+  cut.height = nan;
+  EXPECT_TRUE(Feed(5.0, {cut}).used);
+}
+
+TEST_F(TrackerTest, AFrameWithAViewThatCannotBeReadSeesNothing) {
+  const double nan = std::nan("");
+  const double inf = std::numeric_limits<double>::infinity();
+  const ViewSector views[] = {{0.466, 0.0, 0.75, -0.75, 0.4, nan},  {0.466, 0.0, 0.75, -0.75, 0.4, inf},
+                              {0.466, 0.0, 0.75, -0.75, nan, 4.0},  {0.466, 0.0, 0.75, -0.75, -0.1, 4.0},
+                              {0.466, 0.0, 0.75, -0.75, 4.0, 0.4},  {0.466, 0.0, nan, -0.75, 0.4, 4.0},
+                              {0.466, 0.0, 0.75, inf, 0.4, 4.0},    {nan, 0.0, 0.75, -0.75, 0.4, 4.0},
+                              {0.466, nan, 0.75, -0.75, 0.4, 4.0}};
+  for (const ViewSector& view : views) {
+    tracker = Tracker();
+    tracker.SetSources({"stereo"});
+    tracker.SetBody({0.605, 0.12, 0.235});
+    // A thing 0.2 m ahead of the nose, nearer than the camera sees.
+    Feed(1.0, {Thing(Kind::kObject, 1.2, 0.0)});
+    Feed(1.2, {Thing(Kind::kObject, 1.2, 0.0)});
+    ASSERT_EQ(tracker.tracks().size(), 1u);
+    for (double t = 1.4; t < 4.5; t += 0.2) {
+      pose.stamp = t;
+      tracker.OnPose(pose, t);
+      Frame frame = At(t);
+      frame.view = view;
+      EXPECT_TRUE(tracker.OnFrame(frame, t + 0.05).unreadable);
+    }
+    EXPECT_EQ(tracker.tracks().size(), 1u);
+    EXPECT_FALSE(tracker.StatusAt(4.5).sight);
+  }
 }
 
 }  // namespace mowbite_obstacles

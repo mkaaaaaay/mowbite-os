@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <mowbite_component/node_options.h>
@@ -66,7 +65,7 @@ Frame ToFrame(const mowbite_msgs::msg::Obstacles& msg) {
     find.score = obstacle.score;
     find.x = obstacle.x;
     find.y = obstacle.y;
-    find.radius = std::max(0.0f, obstacle.radius);
+    find.radius = obstacle.radius;
     find.height = obstacle.height;
     find.cov_xx = obstacle.cov_xx;
     find.cov_xy = obstacle.cov_xy;
@@ -76,15 +75,6 @@ Frame ToFrame(const mowbite_msgs::msg::Obstacles& msg) {
     find.box_w = obstacle.box_w;
     find.box_h = obstacle.box_h;
     find.cut_bottom = obstacle.cut_bottom;
-    if (!std::isfinite(find.x) || !std::isfinite(find.y) || !std::isfinite(find.score)) continue;
-    // A find whose size or spread cannot be read leaves the frame without sight rather than smaller than it is.
-    if (!std::isfinite(obstacle.radius) || !std::isfinite(find.cov_xx) || !std::isfinite(find.cov_xy) ||
-        !std::isfinite(find.cov_yy)) {
-      frame.sight = false;
-      frame.reason = "NO_SIGNAL";
-      frame.finds.clear();
-      return frame;
-    }
     frame.finds.push_back(find);
   }
   return frame;
@@ -131,7 +121,8 @@ class ObstaclesNode : public rclcpp::Node {
           // Without its heading a pose would put the finds anywhere: frames then have no pose.
           if (!msg.heading_valid) return;
           tracker_.OnPose(
-              {Seconds(msg.header.stamp), msg.x, msg.y, msg.heading, msg.position_accuracy, msg.heading_accuracy});
+              {Seconds(msg.header.stamp), msg.x, msg.y, msg.heading, msg.position_accuracy, msg.heading_accuracy},
+              Steady());
         });
     params_sub_ = create_subscription<std_msgs::msg::String>(
         "bridge/params", LatchedQos(50), [this](const std_msgs::msg::String& msg) { OnParams(msg.data); });
@@ -175,7 +166,9 @@ class ObstaclesNode : public rclcpp::Node {
     return c;
   }
 
+  // The time of day for the list and its events; the tracker counts ages on Steady().
   double Now() { return now().seconds(); }
+  double Steady() { return steady_clock_.now().seconds(); }
 
   void OnCapabilities(const std::vector<std::string>& sources) {
     if (sources == tracker_.sources()) return;
@@ -248,20 +241,28 @@ class ObstaclesNode : public rclcpp::Node {
   }
 
   void OnObstacles(const mowbite_msgs::msg::Obstacles& msg) {
-    const double now = Now();
-    const FrameResult result = tracker_.OnFrame(ToFrame(msg), now);
-    if (result.no_pose) RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, 60000, "Frames of %s without a pose",
-                                             msg.source.c_str());
-    service_->OnFrame(tracker_, result, now);
+    const FrameResult result = tracker_.OnFrame(ToFrame(msg), Steady());
+    if (result.no_pose) {
+      no_pose_++;
+      RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, 60000, "Frames of %s without a pose (%llu left out so far)",
+                           msg.source.c_str(), static_cast<unsigned long long>(no_pose_));
+    }
+    if (result.unreadable) {
+      unreadable_++;
+      RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, 60000,
+                           "Frames of %s with numbers that cannot be read (%llu left out so far)", msg.source.c_str(),
+                           static_cast<unsigned long long>(unreadable_));
+    }
+    service_->OnFrame(tracker_, result, Now());
     service_->OnEnded(result.ended);
     Publish();
   }
 
   void OnStatus() {
-    const double now = Now();
+    const double now = Steady();
     service_->OnEnded(tracker_.Tick(now));
     const Status status = tracker_.StatusAt(now);
-    service_->SetSight(status.sight, status.reason, status.source, now);
+    service_->SetSight(status.sight, status.reason, status.source, Now());
     mowbite_msgs::msg::ObstacleStatus msg;
     msg.header.stamp = this->now();
     msg.header.frame_id = "map";
@@ -285,7 +286,7 @@ class ObstaclesNode : public rclcpp::Node {
       out.sigma = static_cast<float>(view.sigma);
       out.confirmed = track.confirmed;
       out.in_view = track.in_view;
-      out.age = static_cast<float>(now - track.last_seen);
+      out.age = static_cast<float>(now - track.seen_at);
       out.ahead = static_cast<float>(view.ahead);
       out.aside = static_cast<float>(view.aside);
       out.zone = view.zone == Zone::kStop   ? mowbite_msgs::msg::ObstacleTrack::ZONE_STOP
@@ -333,6 +334,9 @@ class ObstaclesNode : public rclcpp::Node {
 
   rclcpp::Clock steady_clock_{RCL_STEADY_TIME};
   Tracker tracker_;
+  // Frames left out since the start, for the log.
+  uint64_t no_pose_ = 0;
+  uint64_t unreadable_ = 0;
   std::unique_ptr<ObstacleService> service_;
   std::optional<bool> photos_wanted_;
   std::vector<Json> pending_events_;

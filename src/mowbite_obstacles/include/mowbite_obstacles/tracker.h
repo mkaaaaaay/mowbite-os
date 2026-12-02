@@ -1,6 +1,8 @@
 // The obstacles around the mower, without ROS: finds of the sensors put into the map with the pose of their frame,
-// tracks over frames, confirmation, the view and sight of each sensor, and the zones ahead of the mower. Times are s
-// of one clock (the stamps of the frames and of the poses); nothing here reads a clock.
+// tracks over frames, confirmation, the view and sight of each sensor, and the zones ahead of the mower. Nothing here
+// reads a clock. Ages count on the clock of `now`, when a frame or pose arrived (monotonic at the node); the stamps of
+// frames and poses only put a frame to its pose and give a track its times for the list, so a clock that is set does
+// not make anything fresh, old or free.
 #ifndef MOWBITE_OBSTACLES_TRACKER_H
 #define MOWBITE_OBSTACLES_TRACKER_H
 
@@ -58,6 +60,10 @@ struct Frame {
   ViewSector view;
   std::vector<Find> finds;
 };
+
+// Whether the numbers of a frame that sees can be used: place, score, size and spread of every find finite (its
+// height may be unknown), the sector finite with 0 <= range_min < range_max. A frame that fails sees nothing.
+bool Readable(const Frame& frame);
 
 struct Pose {
   double stamp = 0.0;
@@ -151,10 +157,15 @@ struct Track {
   bool in_view = false;
   // The sensor whose last frame had its place in view; a frame of another one that does not see it changes nothing.
   std::string viewed_by;
+  // The stamps of its first and last find.
   double first_seen = 0.0;
   double last_seen = 0.0;
-  // Since when its place has been in view without a find; negative while not.
+  // When its last find arrived.
+  double seen_at = 0.0;
+  // Since when its place has been in view without a find, frame after frame of its sensor with no more than stale
+  // between two, and when the last of them arrived; negative while not.
   double free_since = -1.0;
+  double free_last = -1.0;
   // It lay in the stop zone at the last Tick.
   bool stopping = false;
   // Finds (true) and misses over the last frames that had its place in view, newest last.
@@ -169,6 +180,8 @@ struct FrameResult {
   bool used = false;
   // No pose near the stamp of the frame.
   bool no_pose = false;
+  // It said it sees, with numbers that cannot be used (Readable).
+  bool unreadable = false;
   std::vector<uint32_t> confirmed;
   std::vector<uint32_t> ended;
 };
@@ -209,14 +222,14 @@ class Tracker {
     body_ = body;
     body_known_ = true;
   }
-  // A pose with a value that is not finite is left out.
-  void OnPose(const Pose& pose);
-  // now: when the frame arrived, for the sight of its sensor.
+  // A pose with a value that is not finite is left out. now: when it arrived.
+  void OnPose(const Pose& pose, double now);
+  // now: when the frame arrived. A frame without sight, without a pose or not readable leaves its sensor without sight
+  // (NO_SIGNAL for the last two) until the next one, and the tracks it had in view start their time seen free over.
   FrameResult OnFrame(const Frame& frame, double now);
   // Ends tracks that ran out of time and keeps which lie in the stop zone; returns the ids of those that ended.
   std::vector<uint32_t> Tick(double now);
-  // The sight of the sensors, the tracks and the zones at the latest pose; a frame without a pose near its stamp
-  // leaves its sensor without sight (NO_SIGNAL) until the next one.
+  // The sight of the sensors, the tracks and the zones at the latest pose.
   Status StatusAt(double now) const;
   const std::map<uint32_t, Track>& tracks() const { return tracks_; }
   const Track* TrackOf(uint32_t id) const;
@@ -234,8 +247,10 @@ class Tracker {
   // The track as seen from the pose, with its zone.
   TrackView ViewFrom(const Track& track, const Pose& pose) const;
   double MinScore(Kind kind) const;
-  void Update(Track& track, const Find& find, const Frame& frame, double fx, double fy, double cxx, double cxy,
-              double cyy);
+  void Update(Track& track, const Find& find, const Frame& frame, double now, double fx, double fy, double cxx,
+              double cxy, double cyy);
+  // The sensor saw nothing with this frame: none of its tracks is seen free meanwhile.
+  void Blind(Sensor& sensor, const std::string& source, const std::string& reason);
   void Shoot(Track& track, const Find& find, const Frame& frame) const;
 
   TrackerConfig config_;
@@ -244,6 +259,8 @@ class Tracker {
   std::vector<std::string> sources_;
   std::map<std::string, Sensor> sensors_;
   std::deque<Pose> poses_;
+  // When the latest pose arrived.
+  double pose_at_ = 0.0;
   std::map<uint32_t, Track> tracks_;
   uint32_t next_id_ = 1;
 };
