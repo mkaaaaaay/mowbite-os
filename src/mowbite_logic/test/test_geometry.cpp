@@ -89,7 +89,8 @@ TEST(Geometry, ParamsCarryEveryKeyAndTheVersion) {
   EXPECT_EQ(params["confirmed"], json::array());
   EXPECT_FALSE(params.contains("robot_shape"));
   EXPECT_TRUE(params["calibration_applied"].is_null());
-  EXPECT_EQ(params.size(), 21u);
+  EXPECT_EQ(params["calibration_fixed"], json::array());
+  EXPECT_EQ(params.size(), 22u);
 }
 
 TEST(Geometry, ThePlatformsFileHasToBeWholeAndKeepTheRules) {
@@ -780,6 +781,127 @@ TEST(GeometryEvent, WarnsWithTheReasonWhenTheBodyIsBelowThePlatformsValue) {
   EXPECT_EQ(details["message"],
             "The dimensions of the mower changed: robot_width, robot_rear. robot_width below the platform's value: "
             "check the measurement");
+}
+
+json TronWithFixed() {
+  json values = TronValues();
+  values["calibration_fixed"] = {"antenna_y"};
+  return values;
+}
+
+// calibration_fixed: the calibrated keys the calibration drive leaves as they are, the platform's list until the
+// user sets one.
+TEST(GeometryFixed, NoneWithoutAListOfThePlatform) {
+  const Geometry geometry = Tron();
+  const json fixed = geometry.Get()["calibration_fixed"];
+  EXPECT_EQ(fixed["value"], json::array());
+  EXPECT_EQ(fixed["default"], json::array());
+  EXPECT_EQ(fixed["stored"], false);
+  EXPECT_EQ(geometry.Params()["calibration_fixed"], json::array());
+  EXPECT_FALSE(json::parse(geometry.Text()).contains("calibration_fixed"));
+}
+
+TEST(GeometryFixed, ThePlatformsListCountsUntilTheUserSetsOne) {
+  Geometry geometry("tron", TronWithFixed());
+  EXPECT_EQ(geometry.Get()["calibration_fixed"],
+            (json{{"value", {"antenna_y"}}, {"default", {"antenna_y"}}, {"stored", false}}));
+  EXPECT_EQ(geometry.Params()["calibration_fixed"], json::array({"antenna_y"}));
+
+  // In the order of the keys, each once.
+  const GeometryChange change =
+      geometry.Set({{"version", 0}, {"calibration_fixed", {"track", "antenna_y", "track"}}}, 5.0);
+  ASSERT_TRUE(change.ok) << change.problem.message;
+  EXPECT_TRUE(change.stored);
+  EXPECT_EQ(change.changed, std::vector<std::string>{"calibration_fixed"});
+  EXPECT_EQ(geometry.version(), 1);
+  EXPECT_EQ(geometry.Get()["calibration_fixed"],
+            (json{{"value", {"antenna_y", "track"}}, {"default", {"antenna_y"}}, {"stored", true}}));
+  EXPECT_EQ(geometry.Params()["calibration_fixed"], (json{"antenna_y", "track"}));
+  EXPECT_EQ(json::parse(geometry.Text())["calibration_fixed"], (json{"antenna_y", "track"}));
+
+  // Through the file and back.
+  Geometry again("tron", TronWithFixed());
+  std::string why;
+  ASSERT_TRUE(again.Load(geometry.Text(), &why)) << why;
+  EXPECT_EQ(again.Get(), geometry.Get());
+  EXPECT_EQ(again.Text(), geometry.Text());
+
+  // None on purpose is a list of its own.
+  ASSERT_TRUE(geometry.Set({{"version", 1}, {"calibration_fixed", json::array()}}).ok);
+  EXPECT_EQ(geometry.version(), 2);
+  EXPECT_EQ(geometry.Get()["calibration_fixed"],
+            (json{{"value", json::array()}, {"default", {"antenna_y"}}, {"stored", true}}));
+  EXPECT_EQ(json::parse(geometry.Text())["calibration_fixed"], json::array());
+
+  // Back to the platform's.
+  const GeometryChange reset = geometry.Set({{"version", 2}, {"reset", {"calibration_fixed"}}});
+  ASSERT_TRUE(reset.ok) << reset.problem.message;
+  EXPECT_EQ(reset.changed, std::vector<std::string>{"calibration_fixed"});
+  EXPECT_EQ(geometry.version(), 3);
+  EXPECT_EQ(geometry.Get()["calibration_fixed"],
+            (json{{"value", {"antenna_y"}}, {"default", {"antenna_y"}}, {"stored", false}}));
+  EXPECT_FALSE(json::parse(geometry.Text()).contains("calibration_fixed"));
+}
+
+// Entering the list that counts already stores it, but is no news.
+TEST(GeometryFixed, TheSameListKeepsTheVersion) {
+  Geometry geometry("tron", TronWithFixed());
+  const GeometryChange change = geometry.Set({{"version", 0}, {"calibration_fixed", {"antenna_y"}}});
+  ASSERT_TRUE(change.ok);
+  EXPECT_TRUE(change.stored);
+  EXPECT_TRUE(change.changed.empty());
+  EXPECT_EQ(geometry.version(), 0);
+  EXPECT_EQ(geometry.Get()["calibration_fixed"]["stored"], true);
+  const GeometryChange again = geometry.Set({{"version", 0}, {"calibration_fixed", {"antenna_y"}}});
+  ASSERT_TRUE(again.ok);
+  EXPECT_FALSE(again.stored);
+}
+
+TEST(GeometryFixed, TogetherWithValuesAllOrNothing) {
+  Geometry geometry = Tron();
+  const GeometryChange change =
+      geometry.Set({{"version", 0}, {"settings", {{"antenna_y", 0.01}}}, {"calibration_fixed", {"antenna_y"}}}, 7.0);
+  ASSERT_TRUE(change.ok) << change.problem.message;
+  EXPECT_EQ(change.changed, (std::vector<std::string>{"antenna_y", "calibration_fixed"}));
+  EXPECT_EQ(geometry.version(), 1);
+  ExpectRefused(geometry, {{"version", 1}, {"settings", {{"track", 2.0}}}, {"calibration_fixed", json::array()}},
+                "OUT_OF_RANGE", "track");
+}
+
+TEST(GeometryFixed, OnlyKeysTheCalibrationMeasures) {
+  Geometry geometry = Tron();
+  for (const json& list : {json("antenna_y"), json{{"antenna_y", true}}, json{1}, json{"robot_width"},
+                           json{"antenna_z"}, json{"antenna_y", "wheel_radius"}, json()}) {
+    ExpectRefused(geometry, {{"version", 0}, {"calibration_fixed", list}}, "INVALID_VALUE", "calibration_fixed");
+  }
+  ExpectRefused(geometry, {{"version", 0}, {"calibration_fixed", {"track"}}, {"reset", {"calibration_fixed"}}},
+                "INVALID_REQUEST", "calibration_fixed");
+  json platform = TronValues();
+  platform["calibration_fixed"] = {"robot_width"};
+  EXPECT_THROW(Geometry("tron", platform), std::invalid_argument);
+  platform["calibration_fixed"] = "antenna_y";
+  EXPECT_THROW(Geometry("tron", platform), std::invalid_argument);
+}
+
+TEST(GeometryFixed, AFileWithAWrongListChangesNothing) {
+  Geometry geometry("tron", TronWithFixed());
+  const std::string text = geometry.Text();
+  std::string why;
+  EXPECT_FALSE(geometry.Load(R"({"calibration_fixed": ["robot_width"]})", &why));
+  EXPECT_NE(why.find("calibration_fixed"), std::string::npos) << why;
+  EXPECT_FALSE(geometry.Load(R"({"calibration_fixed": "antenna_y"})", &why));
+  EXPECT_EQ(geometry.Text(), text);
+  ASSERT_TRUE(geometry.Load(R"({"calibration_fixed": []})", &why)) << why;
+  EXPECT_EQ(geometry.Params()["calibration_fixed"], json::array());
+}
+
+// A value the calibration leaves alone is still the user's to set, and a calibration.apply notes it like the others.
+TEST(GeometryFixed, TheValueItselfStaysSettable) {
+  Geometry geometry("tron", TronWithFixed());
+  ASSERT_TRUE(geometry.Set({{"version", 0}, {"settings", {{"antenna_y", 0.02}}}}).ok);
+  EXPECT_DOUBLE_EQ(geometry.Value("antenna_y"), 0.02);
+  ASSERT_TRUE(geometry.ApplyCalibration("calib-1", {{"track", 0.401}}, 1.0).ok);
+  EXPECT_DOUBLE_EQ(geometry.calibration_applied()["values"]["antenna_y"].get<double>(), 0.02);
 }
 
 }  // namespace

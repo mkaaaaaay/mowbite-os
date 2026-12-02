@@ -4,9 +4,11 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <utility>
 #include <vector>
 
 namespace mowbite_calibration {
@@ -37,14 +39,27 @@ bool AnyOk(const json& evaluation) {
 
 }  // namespace
 
+// The values of the evaluation by name, sorted, each with its key of robot.geometry.
+constexpr std::array<std::pair<const char*, const char*>, 6> kValueKeys = {{{"antenna_offset_x", "antenna_x"},
+                                                                           {"antenna_offset_y", "antenna_y"},
+                                                                           {"imu_pitch", "imu_pitch"},
+                                                                           {"imu_roll", "imu_roll"},
+                                                                           {"ticks_per_m", "ticks_per_m"},
+                                                                           {"wheel_distance_m", "track"}}};
+
 std::string GeometryKey(const std::string& name) {
-  if (name == "ticks_per_m") return "ticks_per_m";
-  if (name == "wheel_distance_m") return "track";
-  if (name == "antenna_offset_x") return "antenna_x";
-  if (name == "antenna_offset_y") return "antenna_y";
-  if (name == "imu_roll") return "imu_roll";
-  if (name == "imu_pitch") return "imu_pitch";
+  for (const auto& [value, key] : kValueKeys) {
+    if (name == value) return key;
+  }
   return "";
+}
+
+json FixedNames(const std::vector<std::string>& keys) {
+  json names = json::array();
+  for (const auto& [value, key] : kValueKeys) {
+    if (std::find(keys.begin(), keys.end(), key) != keys.end()) names.push_back(value);
+  }
+  return names;
 }
 
 json Compose(const Ending& ending, const json& evaluation, double station_limit) {

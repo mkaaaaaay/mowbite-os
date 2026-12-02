@@ -191,7 +191,11 @@ has one.
   not cover the drive wheels from above (`wheel_radius` ahead and behind the axle, `track` / 2 ± `wheel_width` / 2
   aside); `robot.geometry.set` refuses such a body with `WHEELS_OUTSIDE`. Optional `robot_outline`: the contour from above as a
   flat list x0, y0, x1, y1, ... (at least 3 points); the planner then uses it instead of the rectangle (the Tron has
-  one).
+  one). Optional `calibration_fixed`: a list of calibrated keys (`ticks_per_m`, `track`, `antenna_x`,
+  `antenna_y`, `imu_roll`, `imu_pitch`) the calibration drive leaves as they are, for a value that is known by design
+  and that the drive cannot settle (the Tron: `antenna_y`, an antenna in the middle). Such a value is skipped in the
+  result, the calibration counts as done without it, and nothing measures it any more: fix only what a rule on the
+  mower confirms. The user changes the list with `robot.geometry.set`.
   The body also sets the alignment: a start of mowing, docking or the calibration without a heading drives the
   mower straight ahead first (sub state `ALIGNING`, the safety filter's source `SOURCE_ALIGN`, at most 0.2 m/s and
   1 m), only RTK fixed (`dock_max_position_accuracy`) and where a circle of the farthest point of the body + 1.2 m

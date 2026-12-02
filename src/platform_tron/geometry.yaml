@@ -30,6 +30,9 @@ mowbite_logic:
       # about 0.07, its calibration drive 0.063 +- 0.010 (28.11.); the CAD drawing has 0.098.
       antenna_x: 0.07
       antenna_y: 0.0
+      # The antenna sits in the middle by design, and the turns of a calibration drive do not settle a value this
+      # small: the drive leaves antenna_y as it is and does not ask for it. robot.geometry.set changes the list.
+      calibration_fixed: [antenna_y]
       # 0.395 m between the middles of the drive wheels (the MCU computes with 0.40 m); the calibration drive measures
       # the one that acts.
       track: 0.395

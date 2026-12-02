@@ -2,6 +2,7 @@
 #define MOWBITE_CALIBRATION_RESULT_H
 
 #include <string>
+#include <vector>
 
 #include "mowbite_calibration/recording.h"
 
@@ -10,6 +11,9 @@ namespace mowbite_calibration {
 // The key of robot.geometry a value of the evaluation goes to (ticks_per_m, wheel_distance_m -> track,
 // antenna_offset_x|y -> antenna_x|y, imu_roll, imu_pitch), empty for one that has none.
 std::string GeometryKey(const std::string& name);
+// The header's fixed of a recording: the names of the evaluation for the keys of robot.geometry.calibration_fixed,
+// sorted and each once. The evaluation leaves these values as they are and does not ask for them.
+json FixedNames(const std::vector<std::string>& keys);
 
 // How a calibration drive ended, for calibration.result.
 struct Ending {

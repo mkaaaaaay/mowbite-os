@@ -225,6 +225,28 @@ std::vector<ShapePart> ParseShape(const json& value) {
   return shape;
 }
 
+// calibration_fixed as a list of calibrated keys, each once and in their order; nullopt with why for another.
+std::optional<std::vector<std::string>> ParseFixed(const json& list, std::string* why) {
+  const std::string name = kCalibrationFixed;
+  if (!list.is_array()) {
+    *why = name + " must be a list of keys";
+    return std::nullopt;
+  }
+  const auto& calibrated = mowbite_api::CalibrationKeys();
+  for (const auto& item : list) {
+    if (!item.is_string() || std::find(calibrated.begin(), calibrated.end(), item.get<std::string>()) ==
+                                 calibrated.end()) {
+      *why = name + ": " + item.dump() + " is no key the calibration drive measures";
+      return std::nullopt;
+    }
+  }
+  std::vector<std::string> fixed;
+  for (const auto& key : calibrated) {
+    if (std::find(list.begin(), list.end(), json(key)) != list.end()) fixed.push_back(key);
+  }
+  return fixed;
+}
+
 GeometryProblem OutOfRange(const std::string& key, const std::string& message, double min, double max) {
   GeometryProblem problem = Problem("OUT_OF_RANGE", key, message);
   problem.data["min"] = min;
@@ -244,7 +266,7 @@ GeometryProblem OutsideBody(const std::string& key, double value, double min, do
 }  // namespace
 
 bool Geometry::Entries::operator==(const Entries& other) const {
-  return numbers == other.numbers && outline == other.outline;
+  return numbers == other.numbers && outline == other.outline && fixed == other.fixed;
 }
 
 Geometry::Geometry(std::string platform, const json& factory) : platform_(std::move(platform)) {
@@ -264,6 +286,12 @@ Geometry::Geometry(std::string platform, const json& factory) : platform_(std::m
       (key.name == "dock_footprint" ? factory_.dock_footprint : factory_.outline) = std::move(*points);
     }
   }
+  if (factory.contains(kCalibrationFixed)) {
+    std::string why;
+    auto fixed = ParseFixed(factory[kCalibrationFixed], &why);
+    if (!fixed) throw std::invalid_argument("The geometry of the platform: " + why);
+    factory_.fixed = std::move(*fixed);
+  }
   if (auto problem = Check(factory_)) {
     throw std::invalid_argument("The geometry of the platform: " + problem->message);
   }
@@ -274,6 +302,7 @@ Geometry::Values Geometry::Effective(const Entries& entries) const {
   Values values = factory_;
   for (const auto& [name, value] : entries.numbers) values.numbers[name] = value;
   if (entries.outline) values.outline = *entries.outline;
+  if (entries.fixed) values.fixed = *entries.fixed;
   return values;
 }
 
@@ -463,6 +492,11 @@ bool Geometry::Load(const std::string& text, std::string* why) {
   }
   json applied = parsed.value("calibration_applied", json());
   if (!applied.is_object() || !applied.value("result_id", json()).is_string()) applied = json();
+  if (parsed.contains(kCalibrationFixed)) {
+    std::string problem;
+    entries.fixed = ParseFixed(parsed[kCalibrationFixed], &problem);
+    if (!entries.fixed) return fail(problem);
+  }
   const Values values = Effective(entries);
   if (auto problem = Check(values)) return fail(problem->message);
   entries_ = std::move(entries);
@@ -488,6 +522,7 @@ std::string Geometry::Text() const {
   file["entries"] = std::move(entries);
   if (!confirmed_.empty()) file["confirmed"] = confirmed_;
   if (!calibration_applied_.is_null()) file["calibration_applied"] = calibration_applied_;
+  if (entries_.fixed) file[kCalibrationFixed] = *entries_.fixed;
   return file.dump(2) + "\n";
 }
 
@@ -528,6 +563,11 @@ json Geometry::Get() const {
   out["settings"] = std::move(settings);
   out["version"] = version_;
   out["platform"] = platform_;
+  json fixed = json::object();
+  fixed["value"] = now_.fixed;
+  fixed["default"] = factory_.fixed;
+  fixed["stored"] = entries_.fixed.has_value();
+  out[kCalibrationFixed] = std::move(fixed);
   return out;
 }
 
@@ -551,6 +591,7 @@ json Geometry::Params() const {
   out["stored"] = std::move(stored);
   out["confirmed"] = std::move(confirmed);
   out["calibration_applied"] = calibration_applied_;
+  out[kCalibrationFixed] = now_.fixed;
   return out;
 }
 
@@ -614,12 +655,14 @@ GeometryChange Geometry::Set(const json& request, double now) {
     return change;
   };
   const std::string usage =
-      "Expected {\"version\": N, \"settings\": {key: value}, \"reset\": [key], \"confirm\": [key]}";
+      "Expected {\"version\": N, \"settings\": {key: value}, \"reset\": [key], \"confirm\": [key], "
+      "\"calibration_fixed\": [key]}";
   if (!request.is_object() || !request.contains("version") || !request["version"].is_number_integer()) {
     return refuse(Problem("INVALID_REQUEST", "version", usage));
   }
   for (const auto& item : request.items()) {
-    if (item.key() != "version" && item.key() != "settings" && item.key() != "reset" && item.key() != "confirm") {
+    if (item.key() != "version" && item.key() != "settings" && item.key() != "reset" && item.key() != "confirm" &&
+        item.key() != kCalibrationFixed) {
       return refuse(Problem("INVALID_REQUEST", item.key(), item.key() + " is no field of the request. " + usage));
     }
   }
@@ -638,7 +681,8 @@ GeometryChange Geometry::Set(const json& request, double now) {
   if (!settings.is_object() || !reset.is_array() || !confirm.is_array()) {
     return refuse(Problem("INVALID_REQUEST", "", usage));
   }
-  if (settings.empty() && reset.empty() && confirm.empty()) {
+  const bool fixes = request.contains(kCalibrationFixed);
+  if (settings.empty() && reset.empty() && confirm.empty() && !fixes) {
     return refuse(Problem("INVALID_REQUEST", "", "Nothing to change. " + usage));
   }
 
@@ -663,6 +707,11 @@ GeometryChange Geometry::Set(const json& request, double now) {
   for (const auto& item : reset) {
     if (!item.is_string()) return refuse(Problem("INVALID_REQUEST", "reset", "reset lists names of keys. " + usage));
     const std::string name = item.get<std::string>();
+    if (name == kCalibrationFixed) {
+      if (fixes) return refuse(Problem("INVALID_REQUEST", name, name + " is both set and reset"));
+      entries.fixed.reset();
+      continue;
+    }
     const GeometryKey* key = settable(name, &problem);
     if (!key) return refuse(problem);
     reset_keys.insert(name);
@@ -701,6 +750,12 @@ GeometryChange Geometry::Set(const json& request, double now) {
     confirmed[name] = now;
   }
 
+  if (fixes) {
+    std::string why;
+    entries.fixed = ParseFixed(request[kCalibrationFixed], &why);
+    if (!entries.fixed) return refuse(Problem("INVALID_VALUE", kCalibrationFixed, why));
+  }
+
   const Values values = Effective(entries);
   if (auto wrong = Check(values)) return refuse(*wrong);
   change.ok = true;
@@ -714,6 +769,7 @@ GeometryChange Geometry::Set(const json& request, double now) {
                              : PointsOf(values, key.name) != PointsOf(now_, key.name);
     if (differs) change.changed.push_back(key.name);
   }
+  if (values.fixed != now_.fixed) change.changed.push_back(kCalibrationFixed);
   entries_ = std::move(entries);
   now_ = values;
   change.stored = true;

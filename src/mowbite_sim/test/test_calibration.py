@@ -189,6 +189,17 @@ class TestCalibration(unittest.TestCase):
         self.assertLess(abs(check["space"]["heading"]), math.radians(10.5))
         self.assertIn("calibration.result", p.methods.get("mowbite_calibration", []))
         self.assertIn("calibration.start", p.methods.get("mowbite_logic", []))
+        # The Tron leaves antenna_y to its file; for the whole drive the calibration measures it as well.
+        geometry = p.rpc("robot.geometry.get")[1]
+        self.assertEqual(geometry["calibration_fixed"],
+                         {"value": ["antenna_y"], "default": ["antenna_y"], "stored": False})
+        answer = p.rpc("robot.geometry.set", {"version": geometry["version"], "calibration_fixed": []})
+        self.assertEqual(answer[0], "ok", answer)
+        self.assertEqual(answer[1]["calibration_fixed"], {"value": [], "default": ["antenna_y"], "stored": True})
+        self.assertEqual(answer[1]["version"], geometry["version"] + 1)
+        refused = p.rpc("robot.geometry.set", {"version": answer[1]["version"], "calibration_fixed": ["robot_width"]})
+        self.assertEqual(refused[0], "error", refused)
+        self.assertEqual((refused[1][2]["reason"], refused[1][2]["key"]), ("INVALID_VALUE", "calibration_fixed"))
 
     def test_02_a_whole_drive(self):
         p = self.probe
@@ -235,6 +246,7 @@ class TestCalibration(unittest.TestCase):
         self.assertAlmostEqual(head["params"]["wheel_distance_m"], 0.395)
         self.assertEqual(head["params"]["antenna_offset_x"], 0.0)
         self.assertEqual(head["imu"], {"roll": 0.0, "pitch": 0.0})
+        self.assertEqual(head["fixed"], [])
         self.assertEqual((head["imu_frame"], head["platform"]), ("base_link", "airseekers_tron"))
         self.assertEqual(lines[-1]["k"], "end")
         self.assertEqual(lines[-1]["why"], "enough")
@@ -330,6 +342,11 @@ class TestCalibration(unittest.TestCase):
 
     def test_03_stopped_by_the_app(self):
         p = self.probe
+        # Back to the list of the Tron: the header of the next drive names the value as fixed.
+        version = p.rpc("robot.geometry.get")[1]["version"]
+        answer = p.rpc("robot.geometry.set", {"version": version, "reset": ["calibration_fixed"]})
+        self.assertEqual(answer[0], "ok", answer)
+        self.assertEqual(answer[1]["calibration_fixed"]["value"], ["antenna_y"])
         since = self.start()
         self.assertIsNotNone(p.event(since, "CALIBRATION", 30, phase="line"))
         time.sleep(2.0)
@@ -339,6 +356,8 @@ class TestCalibration(unittest.TestCase):
         self.assertEqual(failed["severity"], "info")
         self.assertEqual(p.rpc("calibration.abort"), ("ok", {"ok": False}))
         self.assertEqual(p.rpc("calibration.result")[1]["status"], "failed")
+        with gzip.open(recordings()[-1], "rt") as f:
+            self.assertEqual(json.loads(f.readline())["fixed"], ["antenna_offset_y"])
 
     def test_04_rtk_lost(self):
         p = self.probe

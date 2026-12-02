@@ -39,6 +39,9 @@ const std::vector<GeometryKey>& GeometryKeys();
 
 using Point = std::array<double, 2>;
 
+// The list of robot.geometry next to the keys: the calibrated keys the calibration drive leaves as they are.
+constexpr const char* kCalibrationFixed = "calibration_fixed";
+
 // Why a request or a file was refused. reason: INVALID_REQUEST, VERSION, UNKNOWN_KEY, NOT_SETTABLE, INVALID_VALUE,
 // OUT_OF_RANGE, OUTSIDE_BODY or WHEELS_OUTSIDE (the body does not cover the drive wheels from above); key: what it is about, if one; data: more fields for the answer (min, max, version).
 struct GeometryProblem {
@@ -82,14 +85,14 @@ class Geometry {
  public:
   // The platform's values: {"robot_width": 0.47, ...} with every number key of GeometryKeys(), and optionally
   // "robot_outline" and "dock_footprint": [[x, y], ...], and "robot_shape": [{"id", "kind", "points": [[x, y], ...],
-  // "closed"}] within the limits of the interface. Throws std::invalid_argument naming the problem if a number is
-  // missing, is none or the values break a rule.
+  // "closed"}] within the limits of the interface, and "calibration_fixed": [key] of calibrated keys. Throws
+  // std::invalid_argument naming the problem if a number is missing, is none or the values break a rule.
   Geometry(std::string platform, const json& factory);
 
   // The file written from Text(): {"version": N, "entries": {key: value}, "confirmed": {key: unix s},
-  // "calibration_applied": {...}}. False with the reason in why if it is no JSON object, has a key that is unknown or
-  // not settable, or its values break a rule; then nothing changes. A calibration_applied that is no object with a
-  // result_id counts as none.
+  // "calibration_applied": {...}, "calibration_fixed": [key]}. False with the reason in why if it is no JSON object,
+  // has a key that is unknown or not settable, or its values break a rule; then nothing changes. A
+  // calibration_applied that is no object with a result_id counts as none.
   bool Load(const std::string& text, std::string* why);
   std::string Text() const;
 
@@ -106,17 +109,20 @@ class Geometry {
   std::pair<double, double> Range(const GeometryKey& key) const;
 
   // robot.geometry.get: {"settings": {key: {value, default, stored, type, unit, min, max, settable, confirmed}},
-  // "version", "platform"}. confirmed: unix s the user confirmed the value of a settable key, null before.
+  // "version", "platform", "calibration_fixed": {value, default, stored}}. confirmed: unix s the user confirmed the
+  // value of a settable key, null before.
   json Get() const;
   // The "params" of the bridge/params entry: every key as it counts now (a list [] without one), version, and
-  // stored: the keys the user entered, confirmed: those the user confirmed, calibration_applied (null without one).
-  // Without robot_shape, which is for the app alone.
+  // stored: the keys the user entered, confirmed: those the user confirmed, calibration_applied (null without one),
+  // calibration_fixed. Without robot_shape, which is for the app alone.
   json Params() const;
 
-  // robot.geometry.set: {"version": N, "settings": {key: value}, "reset": [key], "confirm": [key]}. All or nothing: a
-  // version that is not the current one, a key that is unknown or not settable, a value of the wrong kind or one that
-  // breaks a rule changes nothing. Out-of-range values are refused, not cut to the bound. A key set or named in confirm
-  // counts as confirmed by the user at now (unix s), a key reset no longer.
+  // robot.geometry.set: {"version": N, "settings": {key: value}, "reset": [key], "confirm": [key],
+  // "calibration_fixed": [key]}. All or nothing: a version that is not the current one, a key that is unknown or not
+  // settable, a value of the wrong kind or one that breaks a rule changes nothing. Out-of-range values are refused,
+  // not cut to the bound. A key set or named in confirm counts as confirmed by the user at now (unix s), a key reset
+  // no longer. calibration_fixed takes the place of the list before, calibrated keys only; reset may name it for the
+  // platform's list. Another list counts as a change of a value.
   GeometryChange Set(const json& request, double now = 0.0);
   // calibration.apply: settings {key: value} of the result result_id as Set at the current version, then
   // calibration_applied {result_id, t, keys, geometry_version (after it), values of the calibrated keys}; settings {}
@@ -152,10 +158,13 @@ class Geometry {
     std::vector<Point> outline;
     // The platform's alone; empty: a box behind the charging contacts (StationKeepOut).
     std::vector<Point> dock_footprint;
+    // calibration_fixed, in the order of the keys.
+    std::vector<std::string> fixed;
   };
   struct Entries {
     std::map<std::string, double> numbers;
     std::optional<std::vector<Point>> outline;
+    std::optional<std::vector<std::string>> fixed;
     bool operator==(const Entries& other) const;
   };
 

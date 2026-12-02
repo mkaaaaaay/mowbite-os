@@ -1718,6 +1718,9 @@ Geometry LogicNode::FactoryGeometry() {
                      {"closed", declare_parameter(name + ".closed", true)}});
   }
   if (!shape.empty()) factory["robot_shape"] = std::move(shape);
+  // The calibrated keys the calibration drive leaves as the platform has them.
+  const auto fixed = declare_parameter(std::string("geometry.") + kCalibrationFixed, std::vector<std::string>());
+  if (!fixed.empty()) factory[kCalibrationFixed] = fixed;
   const std::string platform = declare_parameter("geometry.platform", std::string());
   if (platform.empty()) throw std::invalid_argument("platform is missing in the geometry file of the platform");
   return Geometry(platform, factory);

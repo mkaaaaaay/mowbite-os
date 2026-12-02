@@ -99,7 +99,13 @@ Field GeometryAnswer() {
                         "(number, points or shape), unit, min and max of a number, settable, and for a settable key "
                         "confirmed (unix s the user set or confirmed its value, null before)"),
                  Integer("version", "Goes up with every change; robot.geometry.set needs the one read last"),
-                 Text("platform", "The platform whose file gives the defaults")});
+                 Text("platform", "The platform whose file gives the defaults"),
+                 Object("calibration_fixed",
+                        "The keys of x-geometry with calibrated the calibration drive leaves as they are: its result "
+                        "has them skipped and does not ask for them",
+                        {List("value", "The list now", Type::kString),
+                         List("default", "The platform's list", Type::kString),
+                         Bool("stored", "Whether the user set the list")})});
 }
 
 // calibration_applied of the geometry, applied in calibration.result: the last calibration.apply.
@@ -891,6 +897,10 @@ const std::vector<Method>& Methods() {
                Object("settings", "Values by key of x-geometry", {}, false),
                List("reset", "Keys back to the platform's value", Type::kString, false),
                List("confirm", "Keys the user confirms as they are; a key of settings counts as confirmed as well",
+                    Type::kString, false),
+               List("calibration_fixed",
+                    "The new list of calibration_fixed, keys of x-geometry with calibrated only (else INVALID_VALUE "
+                    "with key calibration_fixed); reset may name calibration_fixed for the platform's list",
                     Type::kString, false)}),
        GeometryAnswer(), ""},
       {"system.hold", "mowbite_logic",

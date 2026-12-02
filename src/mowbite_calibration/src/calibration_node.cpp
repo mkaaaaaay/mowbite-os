@@ -117,6 +117,8 @@ struct Dimensions {
   int version = 0;
   // The last calibration.apply, null before one.
   json applied;
+  // calibration_fixed: the keys the evaluation leaves as they are.
+  std::vector<std::string> fixed;
 };
 
 std::optional<Dimensions> ReadDimensions(const std::string& text) {
@@ -159,6 +161,11 @@ std::optional<Dimensions> ReadDimensions(const std::string& text) {
   }
   d.version = p.contains("version") && p["version"].is_number_integer() ? p["version"].get<int>() : 0;
   if (p.contains("calibration_applied") && p["calibration_applied"].is_object()) d.applied = p["calibration_applied"];
+  if (p.contains("calibration_fixed") && p["calibration_fixed"].is_array()) {
+    for (const auto& key : p["calibration_fixed"]) {
+      if (key.is_string()) d.fixed.push_back(key.get<std::string>());
+    }
+  }
   return d;
 }
 
@@ -567,6 +574,8 @@ class CalibrationNode : public rclcpp::Node {
     head["imu_frame"] = imu_frame_;
     head["platform"] = caps_->platform;
     head["imu"] = {{"roll", dimensions_->imu_roll}, {"pitch", dimensions_->imu_pitch}};
+    // A copy of the setting for this drive: the planner skips these values and keeps drives with another list apart.
+    head["fixed"] = FixedNames(dimensions_->fixed);
     head["program"] = {{"rounds", config.rounds},
                        {"lane_length", Round(lane.length, 1e3)},
                        {"heading", Round(lane.heading, 1e5)},

@@ -59,6 +59,19 @@ TEST(Result, EveryValueGetsItsKeyOfTheGeometry) {
   EXPECT_EQ(GeometryKey("imu_yaw"), "");
 }
 
+// The header's fixed: the names of the evaluation for the keys of robot.geometry.calibration_fixed, sorted, each once.
+TEST(Result, FixedKeysByTheirNamesOfTheEvaluation) {
+  EXPECT_EQ(FixedNames({}), json::array());
+  EXPECT_EQ(FixedNames({"antenna_y"}), json::array({"antenna_offset_y"}));
+  EXPECT_EQ(FixedNames({"track", "antenna_y", "imu_roll", "track", "ticks_per_m", "antenna_x", "imu_pitch"}),
+            (json{"antenna_offset_x", "antenna_offset_y", "imu_pitch", "imu_roll", "ticks_per_m", "wheel_distance_m"}));
+  // A key the evaluation has no value for is none of its names.
+  EXPECT_EQ(FixedNames({"robot_width", "antenna_y"}), json::array({"antenna_offset_y"}));
+  for (const auto& name : FixedNames({"track", "antenna_x", "antenna_y", "imu_roll", "imu_pitch", "ticks_per_m"})) {
+    EXPECT_FALSE(GeometryKey(name.get<std::string>()).empty());
+  }
+}
+
 TEST(Result, TheStationStaysWithASmallOrRejectedChangeOfTheAntenna) {
   json evaluation = Evaluation();
   evaluation["values"][2] = Value("antenna_offset_x", 0.015, 0.0, true);

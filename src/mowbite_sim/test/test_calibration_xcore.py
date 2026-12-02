@@ -182,6 +182,7 @@ class TestCalibrationXcore(unittest.TestCase):
         self.assertEqual(head["basis"], {"ticks_per_m": 1815.1, "wheel_distance_m": 0.3014})
         self.assertEqual(head["params"]["ticks_per_m"], 1815.1)
         self.assertEqual(head["imu"], {"roll": 0.0, "pitch": 0.079})
+        self.assertEqual(head["fixed"], [])
         self.assertEqual((lines[-1]["k"], lines[-1]["why"]), ("end", "stop"))
         marks = [(m["name"], m["edge"]) for m in lines if m.get("k") == "phase"]
         self.assertIn(("line", "end"), marks)
