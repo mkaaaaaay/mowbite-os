@@ -306,8 +306,8 @@ class LogicCore {
   Reason DropTasks(const std::string& run_id, const std::vector<std::string>& area_ids);
   // The angle of the lanes the open job asks of the planner (the one of the plan that began it), none without.
   std::optional<double> PlanAngle() const;
-  // Why mowing of these areas (none for all) cannot start now, empty if it can.
-  Reason StartProblem(const std::vector<std::string>& tasks = {}) const;
+  // Why mowing of these areas (none for all) cannot start now, empty if it can; without need_heading as if aligned.
+  Reason StartProblem(const std::vector<std::string>& tasks = {}, bool need_heading = true) const;
   // A start refused by the node (planner or follower missing): event MOWING_REFUSED.
   void RefuseStart(const Reason& why);
   // emergency.reset did not release: EMERGENCY_RESET_REFUSED with the reason of the driver, of S2 or of the node;
@@ -504,10 +504,10 @@ class LogicCore {
   Reason Busy() const;
   Reason Unsafe() const;
   Reason AccuracyReason(float accuracy, double limit) const;
-  Reason PositionProblem() const;
+  Reason PositionProblem(bool need_heading = true) const;
   Reason DockProblem() const;
   // Of these areas, none for all.
-  Reason MowProblem(const std::vector<std::string>& tasks) const;
+  Reason MowProblem(const std::vector<std::string>& tasks, bool need_heading = true) const;
   Reason MoveProblem() const;
   // DOCK_UNREACHABLE when the way out from base_link at (x, y) on the station ends outside of the drivable areas.
   Reason UndockEndProblem(double x, double y) const;
@@ -685,8 +685,8 @@ class LogicCore {
   std::string last_start_reason_ = "-";
   SetupPart setup_;
   AlignPart align_;
-  // While AlignInstead or Actions weigh a start as if the heading were known.
-  mutable bool assume_heading_ = false;
+  // While AlignInstead weighs a command as if the heading were known.
+  bool assume_heading_ = false;
   CalibrationPart calibration_;
   int64_t hold_until_ = 0;
   json data_rollback_;

@@ -731,9 +731,7 @@ std::vector<Action> LogicCore::Actions() const {
   Reason start = StartProblem();
   // Without a heading mowing.start aligns the mower first; another reason against it counts as in AlignInstead.
   if (start.code == "NO_HEADING") {
-    assume_heading_ = true;
-    Reason other = StartProblem();
-    assume_heading_ = false;
+    Reason other = StartProblem({}, false);
     if (!other.empty()) start = std::move(other);
   }
   // Pause and continue take turns; continue waits for the emergency to be reset.
@@ -792,7 +790,7 @@ Reason LogicCore::AccuracyReason(float accuracy, double limit) const {
   return Reason("POSITION_ACCURACY", text).With("accuracy", accuracy).With("limit", limit);
 }
 
-Reason LogicCore::PositionProblem() const {
+Reason LogicCore::PositionProblem(bool need_heading) const {
   if (!pose_) return Reason("NO_POSITION", "No position from the localization");
   // On the docking station the reference check sets the heading, and it wants a better position; until then the
   // spread of the heading counts not.
@@ -805,19 +803,19 @@ Reason LogicCore::PositionProblem() const {
     if (docked) why.message += " on the docking station";
     return why;
   }
-  if (!pose_->orientation_valid && !docked && !assume_heading_) {
+  if (!pose_->orientation_valid && !docked && need_heading && !assume_heading_) {
     return Reason("NO_HEADING", "The heading is not aligned yet");
   }
   return {};
 }
 
-Reason LogicCore::StartProblem(const std::vector<std::string>& tasks) const {
+Reason LogicCore::StartProblem(const std::vector<std::string>& tasks, bool need_heading) const {
   Reason why = Busy();
   if (why.empty()) why = HoldProblem();
-  return why.empty() ? MowProblem(tasks) : why;
+  return why.empty() ? MowProblem(tasks, need_heading) : why;
 }
 
-Reason LogicCore::MowProblem(const std::vector<std::string>& tasks) const {
+Reason LogicCore::MowProblem(const std::vector<std::string>& tasks, bool need_heading) const {
   Reason why = Unsafe();
   if (!why.empty()) return why;
   if (DataRollbackOpen()) {
@@ -856,7 +854,7 @@ Reason LogicCore::MowProblem(const std::vector<std::string>& tasks) const {
         .With("temperature", static_cast<int>(hw_.blade.temperature))
         .With("limit", config_.motor_cold_temperature);
   }
-  why = PositionProblem();
+  why = PositionProblem(need_heading);
   if (!why.empty()) return why;
   if (!mow_map_problem_.empty()) return mow_map_problem_;
   if (!mowing_.job().HasMowableArea(tasks)) {
