@@ -80,6 +80,44 @@ Ring Opened(Ring ring) {
   return ring;
 }
 
+// rad the route may bend at a pose it is cut on, below what the follower turns on the spot for: one path ends and
+// the next starts there, and a bend would become a turn on the spot that is checked against the lines like any other.
+constexpr double kCutBend = 1.0 * M_PI / 180.0;
+// Poses a cut may move to either side to get off a bend.
+constexpr size_t kCutReach = 20;
+
+// rad the route bends at pose i; a pose at an end of the route or on its neighbour counts as bent.
+double BendAt(const std::vector<Point2>& poses, size_t i) {
+  if (i == 0 || i + 1 >= poses.size()) return M_PI;
+  const double ax = poses[i].x - poses[i - 1].x;
+  const double ay = poses[i].y - poses[i - 1].y;
+  const double bx = poses[i + 1].x - poses[i].x;
+  const double by = poses[i + 1].y - poses[i].y;
+  if (std::hypot(ax, ay) < 1e-9 || std::hypot(bx, by) < 1e-9) return M_PI;
+  return std::abs(std::atan2(ax * by - ay * bx, ax * bx + ay * by));
+}
+
+// Where two pieces share a pose the route bends at, the nearest pose without a bend takes its place, the one after it
+// before the one ahead of it, with both pieces still at least 3 and at most max_poses poses long.
+void MoveCutsOffBends(const std::vector<Point2>& poses, size_t max_poses, std::vector<Piece>* pieces) {
+  for (size_t k = 0; k + 1 < pieces->size(); ++k) {
+    Piece& before = (*pieces)[k];
+    Piece& after = (*pieces)[k + 1];
+    const size_t cut = before.last;
+    if (after.first != cut || BendAt(poses, cut) <= kCutBend) continue;
+    const auto fits = [&](size_t at) {
+      return at >= before.first + 2 && at + 2 <= after.last && at - before.first < max_poses &&
+             after.last - at < max_poses && BendAt(poses, at) <= kCutBend;
+    };
+    for (size_t reach = 1; reach <= kCutReach; ++reach) {
+      const size_t moved = fits(cut + reach) ? cut + reach : reach <= cut && fits(cut - reach) ? cut - reach : cut;
+      if (moved == cut) continue;
+      before.last = after.first = moved;
+      break;
+    }
+  }
+}
+
 }  // namespace
 
 std::vector<Piece> CutIntoPieces(const CoverageAnswer& answer, size_t max_poses) {
@@ -127,6 +165,7 @@ std::vector<Piece> CutIntoPieces(const CoverageAnswer& answer, size_t max_poses)
       pieces.push_back({run.is_outline, run.first + steps * k / parts, run.first + steps * (k + 1) / parts});
     }
   }
+  MoveCutsOffBends(answer.poses, std::max<size_t>(3, max_poses), &pieces);
   return pieces;
 }
 

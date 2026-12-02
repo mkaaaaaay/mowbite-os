@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "mowbite_logic/mowing_plan.h"
 
@@ -377,6 +379,92 @@ TEST(MowingPlanPieces, CutLongRunsIntoEqualPartsThatShareThePoseWhereOneEndsAndT
   EXPECT_EQ(pieces[1].last, pieces[2].first);
   EXPECT_EQ(pieces[2].last, 21u);
   for (const auto& piece : pieces) EXPECT_LE(piece.last - piece.first + 1, 10u);
+}
+
+// n poses 0.05 m apart along x that turn left by bend degrees at each pose of bends.
+CoverageAnswer BentRoute(size_t n, const std::vector<size_t>& bends, double bend) {
+  CoverageAnswer answer;
+  answer.success = true;
+  double x = 0;
+  double y = 0;
+  double heading = 0;
+  for (size_t i = 0; i < n; ++i) {
+    answer.poses.push_back({x, y});
+    if (std::find(bends.begin(), bends.end(), i) != bends.end()) heading += bend * M_PI / 180.0;
+    x += 0.05 * std::cos(heading);
+    y += 0.05 * std::sin(heading);
+  }
+  return answer;
+}
+
+// The loops end and the lanes begin on a pose where the route bends by 4 degrees: cut there, the follower would end
+// one path and start the next with a turn on the spot. The cut moves to the next pose.
+TEST(MowingPlanPieces, ACutMovesOffABendOfTheRoute) {
+  CoverageAnswer answer = BentRoute(100, {30}, 4.0);
+  answer.section_start = {0};
+  AddSegment(answer, kSegmentPerimeter, 0, 30);
+  AddSegment(answer, kSegmentLane, 30, 90);
+  const auto pieces = CutIntoPieces(answer);
+  ASSERT_EQ(pieces.size(), 2u);
+  EXPECT_TRUE(pieces[0].is_outline);
+  EXPECT_EQ(pieces[0].first, 0u);
+  EXPECT_EQ(pieces[0].last, 31u);
+  EXPECT_FALSE(pieces[1].is_outline);
+  EXPECT_EQ(pieces[1].first, 31u);
+  EXPECT_EQ(pieces[1].last, 90u);
+}
+
+// Bends on the poses after it too: back to the nearest straight one ahead of it.
+TEST(MowingPlanPieces, ACutMovesBackWhereTheRouteBendsOn) {
+  CoverageAnswer answer = BentRoute(100, {30, 31, 32, 33}, 4.0);
+  answer.section_start = {0};
+  AddSegment(answer, kSegmentPerimeter, 0, 30);
+  AddSegment(answer, kSegmentLane, 30, 90);
+  const auto pieces = CutIntoPieces(answer);
+  ASSERT_EQ(pieces.size(), 2u);
+  EXPECT_EQ(pieces[0].last, 29u);
+  EXPECT_EQ(pieces[1].first, 29u);
+}
+
+// Half a degree is no bend, and a route that bends everywhere within reach keeps its cut.
+TEST(MowingPlanPieces, ACutStaysWhereItIsStraightEnoughOrNothingBetterIsNear) {
+  CoverageAnswer slight = BentRoute(100, {30}, 0.5);
+  slight.section_start = {0};
+  AddSegment(slight, kSegmentPerimeter, 0, 30);
+  AddSegment(slight, kSegmentLane, 30, 90);
+  EXPECT_EQ(CutIntoPieces(slight)[0].last, 30u);
+  std::vector<size_t> all;
+  for (size_t i = 1; i < 99; ++i) all.push_back(i);
+  CoverageAnswer round = BentRoute(100, all, 3.0);
+  round.section_start = {0};
+  AddSegment(round, kSegmentPerimeter, 0, 30);
+  AddSegment(round, kSegmentLane, 30, 90);
+  EXPECT_EQ(CutIntoPieces(round)[0].last, 30u);
+}
+
+// The cuts of a long run move too, and no path gets longer than allowed or shorter than 3 poses for it.
+TEST(MowingPlanPieces, ACutOfALongRunMovesOffABendWithinTheLimits) {
+  CoverageAnswer answer = BentRoute(30, {7, 14}, 4.0);
+  answer.section_start = {0};
+  AddSegment(answer, kSegmentLane, 0, 21);
+  const auto pieces = CutIntoPieces(answer, 10);
+  ASSERT_EQ(pieces.size(), 3u);
+  EXPECT_EQ(pieces[0].last, 8u);
+  EXPECT_EQ(pieces[1].first, 8u);
+  // 15 would leave the middle path 8 poses and is free; 14 bends.
+  EXPECT_EQ(pieces[1].last, 15u);
+  EXPECT_EQ(pieces[2].first, 15u);
+  for (const auto& piece : pieces) {
+    EXPECT_LE(piece.last - piece.first + 1, 10u);
+    EXPECT_GE(piece.last - piece.first + 1, 3u);
+  }
+  // A limit that leaves no room: the cut stays.
+  CoverageAnswer tight = BentRoute(30, {9}, 4.0);
+  tight.section_start = {0};
+  AddSegment(tight, kSegmentLane, 0, 18);
+  const auto exact = CutIntoPieces(tight, 10);
+  ASSERT_EQ(exact.size(), 2u);
+  EXPECT_EQ(exact[0].last, 9u);
 }
 
 TEST(MowingPlanPieces, AnEmptyRouteHasNoPieces) {

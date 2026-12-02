@@ -1,6 +1,6 @@
 """The way home from the outermost loop in the simulation: the whole stack of sim.launch.py on a lawn with the loop on
-the recorded line and two drawn beds 0.4 m inside it. Beside a bed no way leaves the place the mower stands at, and it
-cannot turn away on the spot. After an emergency stop there the way home fails where the mower stands: nothing is
+the recorded line and two drawn beds with hard edges (drawn_edge hard) 0.4 m inside it. Beside a bed no way leaves
+the place the mower stands at, and it cannot turn away on the spot. After an emergency stop there the way home fails where the mower stands: nothing is
 driven on along the lane. Mowing goes on from there; sent home beside the next bed, more than a metre on, the way
 first goes on along the loop past the bed, then to the station, and the mower docks. Checked on the true pose of
 fake_tron: the body stays off the beds and base_link in the areas, and the first stretch runs along the loop.
@@ -55,9 +55,9 @@ GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"}
                      "properties": {"type": "mow", "name": "Lawn", "outline_count": 1,
                                     "planner": {"recorded_loop": True, "recorded_loop_margin": LOOP_MARGIN}},
                      "outline": [{"x": x, "y": y} for x, y in LAWN]},
-                    {"id": "bed_south", "properties": {"type": "obstacle", "drawn": True},
+                    {"id": "bed_south", "properties": {"type": "obstacle", "drawn": True, "drawn_edge": "hard"},
                      "outline": [{"x": x, "y": y} for x, y in BED_SOUTH]},
-                    {"id": "bed_north", "properties": {"type": "obstacle", "drawn": True},
+                    {"id": "bed_north", "properties": {"type": "obstacle", "drawn": True, "drawn_edge": "hard"},
                      "outline": [{"x": x, "y": y} for x, y in BED_NORTH]}],
           "docking_stations": [{"id": "dock", "position": {"x": -1.0, "y": 0.0}, "heading": math.pi}]}
 # The contour of the body around base_link (m).
