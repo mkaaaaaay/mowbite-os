@@ -158,7 +158,7 @@ ARG BUILD_JOBS=2
 
 # The MowBite Planner at a fixed commit of its branch os-pin: its two ROS 2 packages and the two of MowBite OS
 # (os/: the node and its service) with its licence text, the source removed after.
-ARG PLANNER_COMMIT=cd69e01295c4d4727c27455a2afd6836dbf1a051
+ARG PLANNER_COMMIT=c4655a47cba3652967a62f01e586fdc917869495
 RUN --mount=type=bind,from=planer,target=/src/planer \
     git init -q /tmp/planner && cd /tmp/planner \
  && git -c safe.directory='*' fetch -q --depth 1 /src/planer "$PLANNER_COMMIT" \

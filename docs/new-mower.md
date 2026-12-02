@@ -310,7 +310,13 @@ has one.
   mower, and not from an emergency on until the mower is 1 m away from where it ended; an answer that drives on
   without that is not driven. Nothing to set for a new mower; `test_home_drive_on.py` drives it,
   `test_home_turn_away.py` the way home that only the turn on the spot opens.
-- Recording areas: the planner drives the line of every ring that is not drawn. A ring driven forward with automatic
+- Lines of the map: every line is the line of the middle of the mower, recorded or drawn. For a ring drawn or changed
+  by hand (`properties.drawn`) that is `drawn_edge_default: centre` under `mowbite_planner` in `stack.yaml`; the app
+  sets `drawn_edge: hard` on an area or obstacle whose line is its real edge, the body then stays inside. On a line
+  of the middle the body reaches over it: about half its width on straight parts, more where the line turns sharply,
+  and into an obstacle as far as its margin leaves. An obstacle narrower than the body is always a real edge.
+- Recording areas: the planner drives the line of every ring that is not a real edge. A ring driven forward with
+  automatic
   points and closed by driving on past its start until the track crosses it flatly (at most 30 degrees), or by
   reaching its start within 0.3 m, keeps the body it was recorded with in `properties.recorded_body` (with `by`, the
   id in `<data_dir>/recorded_by`); without it the planner takes the body of now. Pauses, an undo and reversing keep
