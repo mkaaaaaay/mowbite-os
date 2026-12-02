@@ -70,6 +70,11 @@ struct ProgramConfig {
   double turn_min_ratio = 0.7;
   double turn_still_ratio = 0.15;
   double turn_mean_window = 1.5;
+  // A stuck turn is set on again once: one zero, turn_retry_pause (s) without commands, then the rest of it up its
+  // ramp, so the wheels never turn on the spot for longer than the window. Stuck again in the same turn, or after
+  // turn_retries of these in a drive, it ends with NOT_TURNING. Wheels in their dead zone end it at once.
+  double turn_retry_pause = 2.0;
+  int turn_retries = 2;
   // NOT_MOVING: move_check_after (s) into a line, the antenna slower than move_min_ratio of the commanded speed.
   double move_check_after = 3.0;
   double move_min_ratio = 0.5;
@@ -195,6 +200,8 @@ class Program {
   int round() const;
   // The share of the drive done, by the expected time of its phases (0 to 1).
   double Progress(double now) const;
+  // Turns of the drive that were stuck and set on again.
+  int retries() const { return retries_; }
   // How the last drive ended, none while it runs and before the first.
   const std::optional<Problem>& outcome() const;
   std::vector<PhaseEdge> TakeEdges();
@@ -229,7 +236,8 @@ class Program {
   std::vector<Step> Plan(const Lane& lane) const;
   std::optional<Problem> Common(double now);
   std::optional<Problem> StandChecks(double now);
-  std::optional<Problem> TurnChecks(double rate_cmd, double now);
+  // stuck: the problem is a mower that its turning wheels do not turn.
+  std::optional<Problem> TurnChecks(double rate_cmd, double now, bool* stuck = nullptr);
   std::optional<Problem> LineChecks(double now);
   // Mean of the accelerations between since and now, none with too few samples.
   std::optional<std::array<double, 3>> MeanGravity(double since, double now) const;
@@ -278,6 +286,12 @@ class Program {
   double wheel_turned_ = 0;
   std::deque<std::pair<double, double>> wheel_track_;
   std::optional<double> full_rate_s_;
+  // When the turn or its second try began, since when it stands between the two, whether it had its second try,
+  // and the second tries of the drive.
+  double turn_s_ = 0;
+  std::optional<double> turn_pause_s_;
+  bool turn_retried_ = false;
+  int retries_ = 0;
 
   bool running_ = false;
   Lane lane_;

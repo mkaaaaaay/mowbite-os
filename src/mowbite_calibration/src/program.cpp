@@ -274,6 +274,7 @@ bool Program::Start(const Lane& lane, double now) {
   commands_.clear();
   sign_hold_ = slow_hold_ = fast_hold_ = lane_hold_ = accuracy_hold_ = stand_hold_ = Hold();
   jump_.reset();
+  retries_ = 0;
   turned_ = 0;
   turn_fixes_.clear();
   pivot_.reset();
@@ -320,6 +321,9 @@ void Program::Begin(size_t index, double now) {
   turn_track_.clear();
   wheel_track_.clear();
   full_rate_s_.reset();
+  turn_s_ = now;
+  turn_pause_s_.reset();
+  turn_retried_ = false;
   Step& step = steps_[index_];
   switch (step.phase) {
     case Phase::kAlign: {
@@ -558,7 +562,7 @@ std::optional<double> Program::AntennaSpeed(double now) const {
   return std::hypot(last->x - first->x, last->y - first->y) / (last->t - first->t);
 }
 
-std::optional<Problem> Program::TurnChecks(double rate_cmd, double now) {
+std::optional<Problem> Program::TurnChecks(double rate_cmd, double now, bool* stuck) {
   const double gyro = imu_.gz - gyro_bias_;
   const double direction = rate_cmd >= 0 ? 1.0 : -1.0;
   if (std::abs(rate_cmd) < config_.spin_rate - kTimeEpsilon) {
@@ -574,7 +578,7 @@ std::optional<Problem> Program::TurnChecks(double rate_cmd, double now) {
   const auto mean = [direction](const std::deque<std::pair<double, double>>& track) {
     return direction * (track.back().second - track.front().second) / (track.back().first - track.front().first);
   };
-  if (now - step_s_ + kTimeEpsilon >= config_.turn_check_after && full_rate_s_ &&
+  if (now - turn_s_ + kTimeEpsilon >= config_.turn_check_after && full_rate_s_ &&
       now - *full_rate_s_ + kTimeEpsilon >= window && covered(turn_track_) && covered(wheel_track_)) {
     const double wheels = mean(wheel_track_);
     const double limit = config_.turn_min_ratio * std::abs(rate_cmd);
@@ -587,6 +591,7 @@ std::optional<Problem> Program::TurnChecks(double rate_cmd, double now) {
     const double turning = mean(turn_track_);
     const double still = config_.turn_still_ratio * std::abs(rate_cmd);
     if (turning < still) {
+      if (stuck) *stuck = true;
       return Make("NOT_TURNING",
                   Text("The mower turns at %.2f rad/s while its wheels turn at %.2f rad/s, at least %.2f rad/s "
                        "expected: stuck, or the wheels slip",
@@ -674,9 +679,26 @@ std::optional<Twist2> Program::TickSpin(double now) {
   const double dt = std::clamp(now - last_tick_s_, 0.0, 0.1);
   const double direction = steps_[index_].phase == Phase::kSpinLeft ? 1.0 : -1.0;
   if (direction * turned_ >= config_.spin_angle) return Next(now, true);
+  if (turn_pause_s_) {
+    // Standing between the two tries: no commands, as in a stand.
+    if (now - *turn_pause_s_ + kTimeEpsilon < config_.turn_retry_pause) return std::nullopt;
+    turn_pause_s_.reset();
+    turn_s_ = now;
+    turn_track_.clear();
+    wheel_track_.clear();
+    full_rate_s_.reset();
+  }
   cmd_ = std::min(config_.spin_rate, cmd_ + config_.spin_accel * dt);
   const double rate = direction * cmd_;
-  if (auto problem = TurnChecks(rate, now)) return Abort(*problem, now);
+  bool stuck = false;
+  if (auto problem = TurnChecks(rate, now, &stuck)) {
+    if (!stuck || turn_retried_ || retries_ >= config_.turn_retries) return Abort(*problem, now);
+    turn_retried_ = true;
+    retries_++;
+    turn_pause_s_ = now;
+    cmd_ = 0;
+    return Record(Twist2{}, now);
+  }
   return Record(Twist2{0.0, rate}, now);
 }
 

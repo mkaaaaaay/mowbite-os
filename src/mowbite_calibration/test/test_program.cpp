@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -530,6 +531,104 @@ TEST_F(ProgramTest, SlippingWheelsTurnOnStuckOnesEndIt) {
     if (name == "wheels") wheels = value;
   }
   EXPECT_NEAR(wheels, 0.3, 0.03);
+}
+
+// The wheels turn and the mower stands, as on wet grass (02.12.: about 1 s of it ended a drive). One zero, a stand
+// of turn_retry_pause without commands, then the rest of the turn up its ramp again.
+TEST_F(ProgramTest, AStuckTurnIsSetOnAgainOnce) {
+  StartOn(Lane{2, 3, 0.0, 3.0});
+  RunUntilPhase(Phase::kSpinLeft, 1);
+  const double spin_s = now_;
+  double zero_s = -1;
+  double again_s = -1;
+  double again_rate = -1;
+  double stuck_at_full = 0;
+  int commands_at_zero = 0;
+  const std::string end = EndsWith(400, [&] {
+    if (zero_s < 0 && now_ - spin_s > 6.0) {
+      mower_.grip = 0;
+      if (std::abs(last_cmd_.angular) >= config_.spin_rate - 1e-9) stuck_at_full += 0.05;
+      if (last_cmd_.angular == 0) {
+        zero_s = now_;
+        commands_at_zero = commands_;
+        mower_.grip = 1;
+      }
+    } else if (zero_s >= 0 && again_s < 0 && commands_ > commands_at_zero) {
+      again_s = now_;
+      again_rate = last_cmd_.angular;
+    }
+  });
+  EXPECT_EQ(end, "DONE") << (program_.outcome() ? program_.outcome()->message : "");
+  ASSERT_GE(zero_s, 0);
+  // The wheels turned on the spot no longer than the window of the check takes to fill.
+  EXPECT_LE(stuck_at_full, config_.turn_mean_window + 0.1);
+  EXPECT_NEAR(again_s - zero_s, config_.turn_retry_pause, 0.051);
+  EXPECT_GT(again_rate, 0);
+  EXPECT_LE(again_rate, config_.spin_accel * 0.1 + 1e-9);
+  // The turn went on to its angle: the drive ends facing the lane, and the phases are those of any drive.
+  EXPECT_NEAR(Wrap(mower_.heading), 0.0, 0.1);
+  const std::vector<std::string> starts = EdgeNames(true);
+  EXPECT_EQ(starts, EdgeNames(false));
+  EXPECT_EQ(std::count(starts.begin(), starts.end(), "spin_left1"), 1);
+}
+
+TEST_F(ProgramTest, StuckAgainInTheSameTurnEndsIt) {
+  StartOn(Lane{2, 3, 0.0, 3.0});
+  RunUntilPhase(Phase::kSpinLeft, 1);
+  const double spin_s = now_;
+  double zero_s = -1;
+  const std::string end = EndsWith(400, [&] {
+    if (now_ - spin_s > 6.0) mower_.grip = 0;
+    if (zero_s < 0 && mower_.grip == 0 && last_cmd_.angular == 0) zero_s = now_;
+  });
+  EXPECT_EQ(end, "NOT_TURNING");
+  ASSERT_GE(zero_s, 0);
+  // Not before the pause, the ramp and a window of the check at the full rate.
+  EXPECT_GE(ended_s_ - zero_s,
+            config_.turn_retry_pause + config_.spin_rate / config_.spin_accel + config_.turn_mean_window - 0.1);
+  EXPECT_NE(program_.outcome()->message.find("the wheels slip"), std::string::npos) << program_.outcome()->message;
+}
+
+TEST_F(ProgramTest, ADriveSetsItsTurnsOnAgainTwiceAtMost) {
+  StartOn(Lane{2, 3, 0.0, 3.0});
+  // Every turn sticks once, 6 s into it, until the program takes the command back.
+  int round = 0;
+  double spin_s = 0;
+  bool freed = false;
+  std::vector<int> zeros;
+  const std::string end = EndsWith(600, [&] {
+    const bool spinning = program_.phase() == Phase::kSpinLeft || program_.phase() == Phase::kSpinRight;
+    if (!program_.Running() || !spinning) {
+      mower_.grip = 1;
+      return;
+    }
+    if (program_.round() != round) {
+      round = program_.round();
+      spin_s = now_;
+      freed = false;
+    }
+    if (freed || now_ - spin_s <= 6.0) return;
+    mower_.grip = 0;
+    if (last_cmd_.angular == 0) {
+      zeros.push_back(round);
+      freed = true;
+      mower_.grip = 1;
+    }
+  });
+  EXPECT_EQ(end, "NOT_TURNING");
+  EXPECT_EQ(zeros, (std::vector<int>{1, 2}));
+  EXPECT_EQ(edges_.back().phase, Phase::kSpinLeft);
+  EXPECT_EQ(edges_.back().round, 3);
+}
+
+// Wheels in their dead zone do not turn at all: nothing to set on again.
+TEST_F(ProgramTest, NoSecondTryForWheelsInTheirDeadZone) {
+  mower_.dead_zone = 0.07;
+  StartOn(Lane{2, 3, 0.0, 3.0});
+  RunUntilPhase(Phase::kSpinLeft, 1);
+  const double spin_s = now_;
+  EXPECT_EQ(EndsWith(400), "NOT_TURNING");
+  EXPECT_LT(ended_s_ - spin_s, config_.spin_rate / config_.spin_accel + config_.turn_mean_window + 0.5);
 }
 
 TEST_F(ProgramTest, TurningInJerksCountsByItsAverage) {
