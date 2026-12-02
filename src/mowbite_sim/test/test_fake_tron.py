@@ -804,7 +804,8 @@ class ProcessTest(unittest.TestCase):
         clear = ft.encode([(ft.TO_MCU, 10, bytes(8))])
         flags = {"real_rates": 1, "firmware": ["0.6.38", "0.6.35"], "lift_latches": 1, "stop_latches": 1}
         self.set_flags(**flags)
-        got = frames(1.3)
+        # The status due from before the flags comes within 1 s, the next one 0.6 s after it.
+        got = frames(1.9)
         sensors = sum(1 for m, _ in got if m == 10)
         self.assertGreater(sensors, 100)
         self.assertEqual({p for m, p in got if m == 12}, {bytes([0, 6, 38, 0, 6, 35, 0, 0, 0])})
