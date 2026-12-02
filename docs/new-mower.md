@@ -954,6 +954,9 @@ shows it on the simulated Tron.
   A place out of view or without sight is never free; then the user can continue past what no sensor sees. Without
   sight nothing stops. Paths of these legs carry `gate`: the follower stands without a fresh `logic/drive_gate`
   (`gate_timeout` 0.5 s) and goes at most `speed_slow` while a person or animal is in the slow zone.
+  The drive that aligns the mower (ALIGNING) begins like a start of mowing: a thing in view that holds the mower
+  refuses it with OBSTACLE, one out of view is let go, and a thing that holds the mower while it drives ends it.
+  Without a heading the sensors place nothing new in the map, so this drive sees only what they placed before.
 - With avoid an object alone (no person, animal or thing of no kind) that held the mower for `obstacle_avoid_wait`
   (3 s) without moving more than `obstacle_avoid_still` becomes a circle: its radius, `obstacle_avoid_sigma` times its
   spread and `obstacle_avoid_clearance` (0.30 m, at least 0.1) between it and the body on the way around, with

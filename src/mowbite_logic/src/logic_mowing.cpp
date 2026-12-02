@@ -41,10 +41,7 @@ Reason MowingPart::RequestStart(CoreAccess core, StartRequest request, const Rea
                                 CommandOutcome* out) {
   Reason why = core.StartProblem(request.tasks);
   if (why.empty()) why = node_problem;
-  if (why.empty() && !core.obstacle_part().WaiveForStart(core.LeavesForwards())) {
-    why = core.obstacle_part().StartProblem(core.LeavesForwards())
-              .WithMessage("An obstacle in view, or one the sensors report no more, is in the way");
-  }
+  if (why.empty()) why = core.obstacle_part().LetGoForStart(core.LeavesForwards());
   if (!why.empty()) {
     core.RefuseStart(why);
     return why;

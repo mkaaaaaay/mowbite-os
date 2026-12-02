@@ -93,6 +93,8 @@ bool AlignPart::Tick(CoreAccess core, double now_s) {
     core.Notify("Aligned: " + command_ + " goes on");
     return true;
   }
+  // logic/drive_gate does not reach this drive: a thing that holds the mower ends it.
+  if (why.empty() && core.obstacle_part().Holding()) why = core.obstacle_part().Why();
   char text[160];
   if (why.empty() && !(pose->position_accuracy <= core.DockAccuracyLimit())) {
     std::snprintf(text, sizeof(text), "the position became worse than RTK fixed (%.3f m) while aligning",

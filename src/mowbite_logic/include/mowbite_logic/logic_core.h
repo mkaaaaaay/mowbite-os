@@ -489,6 +489,9 @@ class LogicCore {
   // mowing.abort and docking.abort end ALIGNING. True when out holds the answer.
   bool AlignInstead(const std::string& name, const json& params, const StartRequest& start,
                     const Reason& node_problem, std::ptrdiff_t events_before, CommandOutcome* out);
+  // Against an alignment now: its room, then what holds the mower as for a start of mowing that leads forwards
+  // (things out of view are let go).
+  Reason AlignProblem();
   // Returns the id of the event.
   std::string AddEvent(const std::string& type, json details);
   // 32 letters and digits from id_seed: the ids of jobs, sessions and events.

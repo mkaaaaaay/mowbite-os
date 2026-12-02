@@ -61,7 +61,7 @@ CommandOutcome LogicCore::CalibrationStart(const std::vector<Reason>& problems, 
       std::any_of(problems.begin(), problems.end(), [](const Reason& r) { return r.code == "NO_HEADING"; });
   if (aligns) {
     const auto other = std::find_if_not(problems.begin(), problems.end(), of_heading);
-    why = other != problems.end() ? *other : align_.RoomProblem(CoreFacts(*this));
+    why = other != problems.end() ? *other : AlignProblem();
     if (why.empty()) {
       align_.Begin(CoreAccess(*this), "calibration.start", {{"client", client}});
       client_.clear();
@@ -627,6 +627,11 @@ void LogicCore::RefuseCommand(const std::string& command, const Reason& why) {
   }
 }
 
+Reason LogicCore::AlignProblem() {
+  Reason why = align_.RoomProblem(CoreFacts(*this));
+  return why.empty() ? obstacle_part_.LetGoForStart(true) : why;
+}
+
 bool LogicCore::AlignInstead(const std::string& name, const json& params, const StartRequest& start,
                              const Reason& node_problem, std::ptrdiff_t events_before, CommandOutcome* out) {
   if (state_ == State::kAligning && (name == "mowing.abort" || name == "docking.abort")) {
@@ -641,8 +646,8 @@ bool LogicCore::AlignInstead(const std::string& name, const json& params, const 
   Reason why = name == "mowing.start" ? StartProblem(start.tasks) : DockingProblem();
   assume_heading_ = false;
   if (why.empty()) why = node_problem;
-  // Another reason against it goes before the heading; else the room for the alignment.
-  if (why.empty()) why = align_.RoomProblem(CoreFacts(*this));
+  // Another reason against it goes before the heading.
+  if (why.empty()) why = AlignProblem();
   if (why.empty()) {
     align_.Begin(CoreAccess(*this), name, params);
     client_.clear();

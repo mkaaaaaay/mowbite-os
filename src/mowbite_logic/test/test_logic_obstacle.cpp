@@ -204,6 +204,24 @@ TEST(ObstaclePart, AStaleStatusLetsNothingGo) {
   EXPECT_TRUE(part.Holding());
 }
 
+TEST(ObstaclePart, TheUserEndsAHoldNothingHoldsAnyMoreAlsoOnAStaleStatus) {
+  // The sensors failing holds the mower no more than it starts a hold: what the user lets go, goes.
+  ObstaclePart part = Armed();
+  part.OnStatus(Seen({Track(1, "OBJECT", kStop, 0.2, true)}), 0, true);
+  part.OnStatus(Seen({}), 0.1, true);
+  part.Tick(5);
+  ASSERT_TRUE(part.Holding());
+  EXPECT_TRUE(part.Waive());
+  EXPECT_FALSE(part.Holding());
+  ObstaclePart start = Armed();
+  start.OnStatus(Seen({Track(1, "PERSON", kStop, 0.2, true)}), 0, true);
+  start.OnStatus(Seen({}), 0.1, true);
+  start.Tick(5);
+  ASSERT_TRUE(start.Holding());
+  EXPECT_TRUE(start.WaiveForStart(false));
+  EXPECT_FALSE(start.Holding());
+}
+
 TEST(ObstaclePart, ACutIsDueStillOnlyAsItWasAsked) {
   ObstaclePart part = Avoiding();
   Feed(part, Seen({At(1, "OBJECT", 5, 0)}), 0, 3.0);

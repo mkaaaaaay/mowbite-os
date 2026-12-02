@@ -64,6 +64,14 @@ const Event* Find(const std::vector<Event>& events, const std::string& type) {
 
 const json kParams = {{"client", "app"}};
 
+// A thing in the stop zone ahead of the nose, as mowbite_obstacles reports it.
+ObstacleSample InTheWay(const char* kind, bool in_view) {
+  return {true, {{1, kind, true, in_view, 0.5, 2, 8.6, 3.0, 0.2, 0.05}}};
+}
+
+const std::vector<Reason> kNoHeading = {Reason("NO_HEADING", "The heading is not aligned yet"),
+                                        Reason("NO_ROOM", "No room for a calibration drive here")};
+
 }  // namespace
 
 TEST(Align, DockingWithoutAHeadingDrivesStraightAheadFirstAndThenGoesHome) {
@@ -235,4 +243,94 @@ TEST(Align, CalibrationAlignsFirstWhenOnlyTheHeadingAndTheRoomAreMissing) {
   EXPECT_FALSE(out.accepted);
   EXPECT_EQ(out.why.code, "BATTERY_LOW");
   EXPECT_FALSE(low.AlignActive());
+}
+
+TEST(Align, AThingInViewThatHoldsTheMowerRefusesTheAlignment) {
+  // The alignment drives forwards: an object counts as a person does.
+  for (const char* kind : {"PERSON", "OBJECT"}) {
+    for (const char* command : {"mowing.start", "docking.start"}) {
+      TestCore core = Ready();
+      core.SetObstacleMode(2, 2);
+      core.OnObstacleStatus(InTheWay(kind, true), 0);
+      core.TakeEvents();
+      const CommandOutcome out = core.Command(command, kParams);
+      EXPECT_FALSE(out.accepted) << command;
+      EXPECT_EQ(out.why.code, "OBSTACLE") << command;
+      EXPECT_EQ(out.why.fields.value("kind", ""), kind) << command;
+      EXPECT_FALSE(core.AlignActive()) << command;
+      const auto events = core.TakeEvents();
+      const Event* refused =
+          Find(events, std::string(command) == "mowing.start" ? "MOWING_REFUSED" : "DRIVE_REFUSED");
+      ASSERT_TRUE(refused) << command;
+      EXPECT_EQ(refused->details["reason"], "OBSTACLE");
+    }
+    TestCore core = Ready();
+    core.SetObstacleMode(2, 2);
+    core.OnObstacleStatus(InTheWay(kind, true), 0);
+    core.TakeEvents();
+    const CommandOutcome out = core.CalibrationStart(kNoHeading, "app", 1.0);
+    EXPECT_FALSE(out.accepted);
+    EXPECT_EQ(out.why.code, "OBSTACLE");
+    EXPECT_FALSE(core.AlignActive());
+    const auto events = core.TakeEvents();
+    const Event* refused = Find(events, "CALIBRATION_REFUSED");
+    ASSERT_TRUE(refused);
+    EXPECT_EQ(refused->details["reason"], "OBSTACLE");
+  }
+  // obstacle_mode show holds nothing.
+  TestCore shown = Ready();
+  shown.SetObstacleMode(1, 2);
+  shown.OnObstacleStatus(InTheWay("PERSON", true), 0);
+  EXPECT_TRUE(shown.Command("mowing.start", kParams).accepted);
+  EXPECT_TRUE(shown.AlignActive());
+}
+
+TEST(Align, AStaleStatusWithAThingInTheWayRefusesTheAlignment) {
+  TestCore core = Ready();
+  core.SetObstacleMode(2, 2);
+  core.OnObstacleStatus(InTheWay("PERSON", false), 0);
+  core.OnTick(5.0);
+  const CommandOutcome out = core.Command("mowing.start", kParams);
+  EXPECT_FALSE(out.accepted);
+  EXPECT_EQ(out.why.code, "OBSTACLE");
+  EXPECT_FALSE(core.AlignActive());
+}
+
+TEST(Align, LetsGoWhatLiesOutOfViewAndEndsOnceItIsSeenAgain) {
+  for (const char* command : {"mowing.start", "docking.start", "calibration.start"}) {
+    const bool calibration = std::string(command) == "calibration.start";
+    TestCore core = Ready();
+    core.SetObstacleMode(2, 2);
+    core.OnObstacleStatus(InTheWay("PERSON", false), 0);
+    const CommandOutcome out =
+        calibration ? core.CalibrationStart(kNoHeading, "app", 0.1) : core.Command(command, kParams);
+    ASSERT_TRUE(out.accepted) << command << " " << out.why.message;
+    ASSERT_TRUE(core.AlignActive()) << command;
+    core.TakeEvents();
+    core.OnObstacleStatus(InTheWay("PERSON", false), 0.2);
+    EXPECT_FALSE(core.TickAlign(0.2)) << command;
+    // A sensor sees it again: the mower stands.
+    core.OnObstacleStatus(InTheWay("PERSON", true), 0.3);
+    EXPECT_TRUE(core.TickAlign(0.3)) << command;
+    EXPECT_FALSE(core.AlignActive()) << command;
+    EXPECT_TRUE(core.TakeStopRequest()) << command;
+    EXPECT_TRUE(core.TakeAligned().empty()) << command;
+    const auto events = core.TakeEvents();
+    const Event* refused = Find(events, calibration ? "CALIBRATION_REFUSED"
+                                        : std::string(command) == "mowing.start" ? "MOWING_REFUSED" : "DRIVE_REFUSED");
+    ASSERT_TRUE(refused) << command;
+    EXPECT_EQ(refused->details["reason"], "OBSTACLE") << command;
+    EXPECT_EQ(refused->details.value("kind", ""), "PERSON") << command;
+  }
+}
+
+TEST(Align, TheHeadingThatCameGoesBeforeAThingInTheWay) {
+  // The command that waited weighs the hold itself.
+  TestCore core = Ready();
+  core.SetObstacleMode(2, 2);
+  ASSERT_TRUE(core.Command("docking.start", kParams).accepted);
+  core.OnObstacleStatus(InTheWay("PERSON", true), 0.1);
+  core.OnPose(PoseAt(7.8, 3.0, true));
+  EXPECT_TRUE(core.TickAlign(0.2));
+  EXPECT_EQ(core.TakeAligned().size(), 1u);
 }

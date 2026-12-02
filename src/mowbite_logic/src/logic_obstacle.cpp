@@ -294,7 +294,7 @@ Reason ObstaclePart::Why() const {
 bool ObstaclePart::Waive() {
   const auto holders = Holders(last_);
   const bool seen = std::any_of(holders.begin(), holders.end(), [](const auto* t) { return t->in_view; });
-  // A stale status tells nothing of where they are now.
+  // A stale status tells nothing of where they are now; without one of them there is nothing to ask it.
   if (!holders.empty() && (!fresh_ || seen)) return false;
   for (const auto* track : holders) waived_.insert(track->id);
   EndHold();
@@ -325,6 +325,11 @@ Reason ObstaclePart::StartProblem(bool objects) const {
     if (kind.empty() || Weight(track->kind) > Weight(kind)) kind = track->kind;
   }
   return kind.empty() ? Reason() : ObstacleWhy(kind);
+}
+
+Reason ObstaclePart::LetGoForStart(bool objects) {
+  if (WaiveForStart(objects)) return {};
+  return StartProblem(objects).WithMessage("An obstacle in view, or one the sensors report no more, is in the way");
 }
 
 std::vector<AvoidCircle> ObstaclePart::AvoidDue(double now_s) const {

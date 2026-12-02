@@ -21,7 +21,9 @@ constexpr double kAlignTimeReserve = 1.0;
 // docking.start, docking.test, calibration.start) found none, so the mower drives straight ahead until it comes and the
 // node runs the command again (AlignDone). Only RTK fixed, with the body known and a circle of the body radius +
 // kAlignDistance + kAlignMargin around the mower inside one drivable area and clear of the obstacles; otherwise the
-// command is refused with NO_HEADING and why (field align: ACCURACY, BODY, ROOM; FAILED when no heading came).
+// command is refused with NO_HEADING and why (field align: ACCURACY, BODY, ROOM; FAILED when no heading came). With
+// obstacle_mode stop a thing that holds the mower refuses or ends it with OBSTACLE, as the drive goes forwards
+// (LogicCore::AlignProblem, Tick); without a heading the sensors place nothing new, so only what they placed before.
 class AlignPart {
  public:
   // The command waits for an alignment: idle with a pose without a heading, off the station.
