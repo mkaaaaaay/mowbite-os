@@ -14,7 +14,7 @@ import tempfile
 import unittest
 
 import rclpy
-from mowbite_msgs.msg import MapStatus, MqttPublish, RobotPose, SpotTurn
+from mowbite_msgs.msg import MapStatus, MqttPublish, RobotPose
 from mowbite_msgs.srv import ReplaceMap, SetPose
 from rcl_interfaces.msg import Log
 from std_msgs.msg import String
@@ -57,21 +57,15 @@ class Probe(SimProbe):
         super().__init__("mowing_obstacle_probe", state=STATE, flags=FLAGS, log=RX)
         self.status = None
         self.pose = None
-        self.turns = []
         self.node.create_subscription(MapStatus, "map/status", self._set("status"), LATCHED)
         self.node.create_subscription(RobotPose, "localization/pose", self._set("pose"), 10)
         self.node.create_subscription(MqttPublish, "bridge/publish", self._publish, 100)
-        self.node.create_subscription(SpotTurn, "follower/spot_turn", self._turn, 50)
         self.node.create_subscription(Log, "/rosout", self._log, ROSOUT)
         self.action_pub = self.node.create_publisher(String, "bridge/action", 10)
         self.replace_map = self.node.create_client(ReplaceMap, "map/replace")
         self.set_pose = self.node.create_client(SetPose, "localization/set_pose")
         self.start()
         self.spawn(self._record)
-
-    def _turn(self, msg):
-        with self.lock:
-            self.turns.append(msg)
 
 
 class TestMowingObstacle(unittest.TestCase):

@@ -30,6 +30,12 @@ std::string Text(const json& object, const char* key) {
   return it != object.end() && it->is_string() ? it->get<std::string>() : "";
 }
 
+std::string Joined(const std::vector<std::string>& parts) {
+  std::string text;
+  for (const auto& part : parts) text += (text.empty() ? "" : ", ") + part;
+  return text;
+}
+
 bool AnyOk(const json& evaluation) {
   const auto values = evaluation.find("values");
   if (values == evaluation.end() || !values->is_array()) return false;
@@ -140,21 +146,19 @@ std::string Summary(const json& result) {
   if (status != "partial") return summary;
   summary += ", not yet all that are needed";
   // What one more round would likely make ok, then what stays not ok after it.
-  std::string more;
+  std::vector<std::string> more;
   const auto round = result.find("one_more_round");
   if (round != result.end() && round->is_array()) {
     for (const auto& name : *round) {
       if (!name.is_string()) continue;
-      more += (more.empty() ? "" : ", ") + name.get<std::string>();
-      open.erase(std::remove(open.begin(), open.end(), name.get<std::string>()), open.end());
+      more.push_back(name.get<std::string>());
+      open.erase(std::remove(open.begin(), open.end(), more.back()), open.end());
     }
   }
-  std::string rest;
-  for (const auto& name : open) rest += (rest.empty() ? "" : ", ") + name;
-  if (!rest.empty()) rest += open.size() == 1 ? " is not ok" : " are not ok";
-  if (!more.empty()) more = "one more round would likely make " + more + " ok";
-  if (more.empty() && rest.empty()) return summary;
-  return summary + ": " + more + (more.empty() || rest.empty() ? "" : ", ") + rest;
+  std::vector<std::string> parts;
+  if (!more.empty()) parts.push_back("one more round would likely make " + Joined(more) + " ok");
+  if (!open.empty()) parts.push_back(Joined(open) + (open.size() == 1 ? " is not ok" : " are not ok"));
+  return parts.empty() ? summary : summary + ": " + Joined(parts);
 }
 
 bool WriteWhole(const std::string& path, const std::string& text, std::string* why) {
