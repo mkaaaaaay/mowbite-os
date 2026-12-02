@@ -13,8 +13,6 @@ namespace tron_vision {
 namespace {
 
 constexpr size_t kLastShown = 3;
-// hw/obstacles takes this many directions of things without a place.
-constexpr size_t kMaxUnplaced = 16;
 constexpr int kLowestQuality = 30;
 constexpr int kQualityStep = 15;
 

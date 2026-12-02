@@ -106,6 +106,9 @@ struct UnplacedSight {
   double angle_right = 0.0;
 };
 
+// A report tells at most this many, more are merged into one per kind (UNPLACED_MAX of Obstacles.msg).
+constexpr size_t kMaxUnplaced = 16;
+
 struct ObstacleReport {
   // When the frame was taken on the monotonic clock (s); without sight the time of the report.
   double taken = 0.0;

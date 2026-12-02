@@ -15,6 +15,8 @@ namespace tron_vision {
 
 namespace {
 
+static_assert(kMaxUnplaced == mowbite_msgs::msg::Obstacles::UNPLACED_MAX);
+
 const char kStateSensor[] = "stereo_state";
 constexpr char kRecordDir[] = "/run/mowbite-os/stereo-record";
 const char kFpsSensor[] = "stereo_fps";
