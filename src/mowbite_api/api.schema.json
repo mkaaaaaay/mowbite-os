@@ -1871,6 +1871,16 @@
           "description": "The job of mowing it belongs to",
           "type": "string"
         },
+        "kind": {
+          "description": "What held it: a person or animal before an object",
+          "enum": [
+            "PERSON",
+            "ANIMAL",
+            "OBJECT",
+            "UNKNOWN"
+          ],
+          "type": "string"
+        },
         "length": {
           "description": "The length the drive needs",
           "type": "number",
@@ -1918,7 +1928,8 @@
             "NO_ROOM",
             "NO_RTK",
             "GNSS_RATE",
-            "SLOPE"
+            "SLOPE",
+            "OBSTACLE"
           ],
           "type": "string"
         },
@@ -4401,6 +4412,16 @@
           "description": "The job of mowing it belongs to",
           "type": "string"
         },
+        "kind": {
+          "description": "What held it: a person or animal before an object",
+          "enum": [
+            "PERSON",
+            "ANIMAL",
+            "OBJECT",
+            "UNKNOWN"
+          ],
+          "type": "string"
+        },
         "limit": {
           "description": "The limit the value went past, in the unit of the value",
           "type": "number"
@@ -4439,7 +4460,8 @@
             "DOCK_UNREACHABLE",
             "NO_DOCK_CONTACT",
             "REFERENCE_MISMATCH",
-            "MARKER_UNAVAILABLE"
+            "MARKER_UNAVAILABLE",
+            "OBSTACLE"
           ],
           "type": "string"
         },
@@ -18646,11 +18668,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:75",
+  "$id": "urn:mowbite-os:api:76",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 75,
+  "x-api": 76,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -19219,7 +19241,7 @@
     },
     "dock_footprint": {
       "calibrated": false,
-      "description": "Footprint of the docking station as points [x, y] in base_link of the docked mower (x to its front, y left), each at most 1.5 m away; [] for the planner's own",
+      "description": "Footprint of the docking station as points [x, y] in base_link of the docked mower (x to its front, y left), each at most 1.5 m away; [] for a box behind the charging contacts",
       "settable": false,
       "type": "points",
       "unit": "m"
@@ -20602,6 +20624,27 @@
         "resume": "user",
         "severity": "error"
       },
+      "OBSTACLE": {
+        "class": "cause",
+        "description": "An obstacle is in the way: the mower stands with the blade off until the way is seen free",
+        "fields": {
+          "kind": ""
+        },
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Das Hindernis wegnehmen. Sieht die Kamera es nicht mehr, kann der Mäher mit Fortsetzen weiter.",
+            "help": "Die Kamera sieht etwas im Weg. Der Mäher steht mit Messer aus und fährt weiter, sobald der Platz frei ist.",
+            "name": "Hindernis im Weg"
+          },
+          "en": {
+            "fix": "Take the obstacle away. If the camera no longer sees it, Resume lets the mower go on.",
+            "help": "The camera sees something in the way. The mower stands with the blade off and goes on once the place is free.",
+            "name": "Obstacle in the way"
+          }
+        }
+      },
       "ON_DOCK": {
         "class": "cause",
         "description": "The mower is on the docking station",
@@ -21866,6 +21909,27 @@
         "fields": {},
         "resume": "user",
         "severity": "error"
+      },
+      "OBSTACLE": {
+        "class": "cause",
+        "description": "An obstacle is in the way: the mower stands with the blade off until the way is seen free",
+        "fields": {
+          "kind": ""
+        },
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Das Hindernis wegnehmen. Sieht die Kamera es nicht mehr, kann der Mäher mit Fortsetzen weiter.",
+            "help": "Die Kamera sieht etwas im Weg. Der Mäher steht mit Messer aus und fährt weiter, sobald der Platz frei ist.",
+            "name": "Hindernis im Weg"
+          },
+          "en": {
+            "fix": "Take the obstacle away. If the camera no longer sees it, Resume lets the mower go on.",
+            "help": "The camera sees something in the way. The mower stands with the blade off and goes on once the place is free.",
+            "name": "Obstacle in the way"
+          }
+        }
       },
       "ON_DOCK": {
         "class": "cause",
