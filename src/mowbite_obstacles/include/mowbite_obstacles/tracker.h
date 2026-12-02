@@ -52,6 +52,16 @@ struct ViewSector {
 // Whether a disc in base_link lies wholly inside the sector.
 bool Inside(const ViewSector& view, double x, double y, double radius);
 
+// A person or animal a sensor sees without a place for it, as ObstacleBearing.msg has it: the directions it lies
+// between, from the point of the view.
+struct Bearing {
+  Kind kind = Kind::kPerson;
+  double angle_left = 0.0;
+  double angle_right = 0.0;
+};
+// A frame tells at most this many (UNPLACED_MAX of Obstacles.msg).
+constexpr size_t kMaxUnplaced = 16;
+
 struct Frame {
   std::string source;
   double stamp = 0.0;
@@ -59,10 +69,13 @@ struct Frame {
   std::string reason;
   ViewSector view;
   std::vector<Find> finds;
+  // A track in such a direction that a find of its kind could be is not seen free by this frame, and gets no find.
+  std::vector<Bearing> unplaced;
 };
 
 // Whether the numbers of a frame that sees can be used: place, score, size and spread of every find finite (its
-// height may be unknown), the sector finite with 0 <= range_min < range_max. A frame that fails sees nothing.
+// height may be unknown), the sector finite with 0 <= range_min < range_max, at most kMaxUnplaced directions without
+// a place, each finite and inside the sector. A frame that fails sees nothing.
 bool Readable(const Frame& frame);
 
 struct Pose {

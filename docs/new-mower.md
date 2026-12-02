@@ -938,6 +938,10 @@ shows it on the simulated Tron.
   class to OBJECT, and leave out what is no obstacle (the station, a drain cover, leaves). `cut_bottom` when the box
   touches the lower edge of the image, `position_from` and `agrees` when the position comes from the ground plane,
   from depth or both.
+- A person or animal the sensor sees without a place for it (a box without depth, without a ray to the ground) goes
+  into `unplaced` with the directions it lies between, inside the sector, at most `UNPLACED_MAX`: it stops nothing,
+  but a track in that direction that could be it is not seen free by that frame. Never send it as an obstacle with a
+  place made up or not finite.
 - `mowbite_obstacles::ground` (library without ROS) puts a box on the ground: rays of its lower edge, corners and upper
   edge from your lens model, the mount in six degrees of freedom, the ground at `-wheel_radius`; with stereo depth it
   fuses both and says whether they agree; `ViewOf` gives the sector. Measure the mount: one degree of pitch moves a

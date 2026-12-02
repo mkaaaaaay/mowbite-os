@@ -35,7 +35,9 @@ float32 view_range_min
 float32 view_range_max
 
 Obstacle[] obstacles
-# Persons and animals the sensor sees without a place for them, each by its directions inside the view; empty without
-# sight and for a sensor that does not tell. Something beyond view_range_max is not among them. A track of that kind
-# in such a direction is not seen free by this message.
+# Persons and animals the sensor sees without a place for them, each by its directions inside the view, at most
+# UNPLACED_MAX; empty without sight and for a sensor that does not tell. Something beyond view_range_max is not among
+# them. A track in such a direction that could be it is not seen free by this message. A message with more of them,
+# with a direction that is not finite or with one outside the view counts as without sight.
+uint8 UNPLACED_MAX=16
 ObstacleBearing[] unplaced

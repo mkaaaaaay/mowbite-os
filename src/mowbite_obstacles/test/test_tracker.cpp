@@ -709,4 +709,84 @@ TEST_F(TrackerTest, AFrameWithAViewThatCannotBeReadSeesNothing) {
   }
 }
 
+// A person 1.4 m ahead the sensor sees without a place for it (no depth), as a direction inside its view.
+Frame Unplaced(double stamp, Kind kind, double angle_left, double angle_right) {
+  Frame frame = At(stamp);
+  frame.unplaced.push_back({kind, angle_left, angle_right});
+  return frame;
+}
+
+TEST_F(TrackerTest, AThingSeenWithoutAPlaceInItsDirectionIsNotSeenFree) {
+  Feed(1.0, {Thing(Kind::kPerson, 1.4, 0.0)});
+  Feed(1.2, {Thing(Kind::kPerson, 1.4, 0.0)});
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  // The camera sees the person still, without a place for it: its track stays, however long.
+  for (double t = 1.4; t < 6.0; t += 0.2) {
+    pose.stamp = t;
+    tracker.OnPose(pose, t);
+    EXPECT_TRUE(tracker.OnFrame(Unplaced(t, Kind::kPerson, 5.0 * kDeg, -5.0 * kDeg), t + 0.05).ended.empty()) << t;
+  }
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  const Track& track = tracker.tracks().begin()->second;
+  EXPECT_LT(track.free_since, 0.0);
+  // No find: its place and the stamp of its last find are as they were.
+  EXPECT_NEAR(track.last_seen, 1.2, 1e-9);
+  EXPECT_TRUE(tracker.StatusAt(6.0).stop);
+  // Gone from the image, it is seen free after its second.
+  for (double t = 6.0; t < 7.5; t += 0.2) Feed(t);
+  EXPECT_TRUE(tracker.tracks().empty());
+}
+
+TEST_F(TrackerTest, ADirectionWithoutAPlaceKeepsOnlyWhatLiesInItAndCouldBeIt) {
+  // A person to the left, a ball to the right, both in view.
+  Feed(1.0, {Thing(Kind::kPerson, 2.0, 0.8), Thing(Kind::kObject, 2.0, -0.8)});
+  Feed(1.2, {Thing(Kind::kPerson, 2.0, 0.8), Thing(Kind::kObject, 2.0, -0.8)});
+  ASSERT_EQ(tracker.tracks().size(), 2u);
+  // A person without a place to the right, where the ball lay: the ball is seen free, the person to the left as well.
+  for (double t = 1.4; t < 3.0; t += 0.2) {
+    pose.stamp = t;
+    tracker.OnPose(pose, t);
+    tracker.OnFrame(Unplaced(t, Kind::kPerson, -20.0 * kDeg, -35.0 * kDeg), t + 0.05);
+  }
+  EXPECT_TRUE(tracker.tracks().empty());
+}
+
+TEST_F(TrackerTest, AnAnimalWithoutAPlaceKeepsAPersonInItsDirection) {
+  // What a find with a place could have been matched to is kept: a person seen as an animal for a while.
+  Feed(1.0, {Thing(Kind::kPerson, 1.4, 0.0)});
+  Feed(1.2, {Thing(Kind::kPerson, 1.4, 0.0)});
+  for (double t = 1.4; t < 4.0; t += 0.2) {
+    pose.stamp = t;
+    tracker.OnPose(pose, t);
+    tracker.OnFrame(Unplaced(t, Kind::kAnimal, 5.0 * kDeg, -5.0 * kDeg), t + 0.05);
+  }
+  EXPECT_EQ(tracker.tracks().size(), 1u);
+}
+
+TEST_F(TrackerTest, AFrameWithADirectionThatCannotBeReadSeesNothing) {
+  const double nan = std::nan("");
+  Frame odd = Unplaced(1.0, Kind::kPerson, nan, 0.0);
+  EXPECT_FALSE(Readable(odd));
+  odd = Unplaced(1.0, Kind::kPerson, 0.1, std::numeric_limits<double>::infinity());
+  EXPECT_FALSE(Readable(odd));
+  // Outside the view of its sensor (43 deg to each side).
+  EXPECT_FALSE(Readable(Unplaced(1.0, Kind::kPerson, 60.0 * kDeg, 30.0 * kDeg)));
+  EXPECT_FALSE(Readable(Unplaced(1.0, Kind::kPerson, -30.0 * kDeg, -60.0 * kDeg)));
+  // Left and right swapped: it would span the back.
+  EXPECT_FALSE(Readable(Unplaced(1.0, Kind::kPerson, -5.0 * kDeg, 5.0 * kDeg)));
+  EXPECT_TRUE(Readable(Unplaced(1.0, Kind::kPerson, 43.0 * kDeg, -43.0 * kDeg)));
+  // More than a sensor may tell.
+  Frame many = At(1.0);
+  for (size_t i = 0; i <= kMaxUnplaced; i++) many.unplaced.push_back({Kind::kPerson, 5.0 * kDeg, -5.0 * kDeg});
+  EXPECT_FALSE(Readable(many));
+  many.unplaced.pop_back();
+  EXPECT_TRUE(Readable(many));
+  Feed(1.0);
+  pose.stamp = 1.2;
+  tracker.OnPose(pose, 1.2);
+  const FrameResult result = tracker.OnFrame(odd, 1.25);
+  EXPECT_TRUE(result.unreadable);
+  EXPECT_FALSE(tracker.StatusAt(1.3).sight);
+}
+
 }  // namespace mowbite_obstacles

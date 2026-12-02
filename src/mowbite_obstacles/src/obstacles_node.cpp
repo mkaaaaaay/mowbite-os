@@ -49,6 +49,8 @@ double Seconds(const builtin_interfaces::msg::Time& stamp) {
 
 using mowbite_bridge::Dump;
 
+static_assert(kMaxUnplaced == mowbite_msgs::msg::Obstacles::UNPLACED_MAX);
+
 Frame ToFrame(const mowbite_msgs::msg::Obstacles& msg) {
   Frame frame;
   frame.source = msg.source;
@@ -76,6 +78,14 @@ Frame ToFrame(const mowbite_msgs::msg::Obstacles& msg) {
     find.box_h = obstacle.box_h;
     find.cut_bottom = obstacle.cut_bottom;
     frame.finds.push_back(find);
+  }
+  for (const auto& unplaced : msg.unplaced) {
+    Bearing bearing;
+    // As with a find: a kind the tracker does not know counts as a person.
+    if (!ParseKind(unplaced.kind, &bearing.kind)) bearing.kind = Kind::kPerson;
+    bearing.angle_left = unplaced.angle_left;
+    bearing.angle_right = unplaced.angle_right;
+    frame.unplaced.push_back(bearing);
   }
   return frame;
 }

@@ -18,6 +18,19 @@ double Turn(double angle) {
   return angle < 0.0 ? angle + kTwoPi : angle;
 }
 
+// What the angles of a message may be off by (rad): they come as float32.
+constexpr double kAngleSlack = 1e-3;
+
+// Whether a disc in base_link reaches into the directions of the bearing, seen from the point of the view.
+bool Toward(const ViewSector& view, const Bearing& bearing, double x, double y, double radius) {
+  const double dx = x - view.x, dy = y - view.y;
+  const double distance = std::hypot(dx, dy);
+  if (radius >= distance) return true;
+  const double half = 0.5 * Turn(bearing.angle_left - bearing.angle_right);
+  const double off = Turn(std::atan2(dy, dx) - bearing.angle_right - half + M_PI) - M_PI;
+  return std::abs(off) <= half + std::asin(radius / distance);
+}
+
 // 1 sigma along the larger axis of a covariance.
 double LargerSigma(double xx, double xy, double yy) {
   const double mean = 0.5 * (xx + yy);
@@ -121,6 +134,13 @@ bool Readable(const Frame& frame) {
     for (const double value : {find.x, find.y, find.score, find.radius, find.cov_xx, find.cov_xy, find.cov_yy}) {
       if (!std::isfinite(value)) return false;
     }
+  }
+  if (frame.unplaced.size() > kMaxUnplaced) return false;
+  const double span = Turn(view.angle_left - view.angle_right);
+  for (const Bearing& bearing : frame.unplaced) {
+    if (!std::isfinite(bearing.angle_left) || !std::isfinite(bearing.angle_right)) return false;
+    const double from = Turn(bearing.angle_right - view.angle_right + kAngleSlack);
+    if (from + Turn(bearing.angle_left - bearing.angle_right) > span + 2.0 * kAngleSlack) return false;
   }
   return true;
 }
@@ -370,6 +390,15 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
     }
     track.in_view = true;
     track.viewed_by = frame.source;
+    // Seen there without a place, as far as the sensor can tell: no find and no miss.
+    const double bx = c * dx + s * dy, by = -s * dx + c * dy;
+    if (std::any_of(frame.unplaced.begin(), frame.unplaced.end(), [&](const Bearing& bearing) {
+          return Compatible(track.kind, bearing.kind) && Toward(frame.view, bearing, bx, by, track.radius + spare);
+        })) {
+      track.free_since = -1.0;
+      ++it;
+      continue;
+    }
     track.window.push_back(false);
     while (static_cast<int>(track.window.size()) > config_.confirm_frames) track.window.pop_front();
     // Seen free counts over frames in a row: after a gap as long as a sensor without sight it starts over.
