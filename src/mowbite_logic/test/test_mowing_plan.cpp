@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <string>
@@ -381,8 +382,8 @@ TEST(MowingPlanPieces, CutLongRunsIntoEqualPartsThatShareThePoseWhereOneEndsAndT
   for (const auto& piece : pieces) EXPECT_LE(piece.last - piece.first + 1, 10u);
 }
 
-// n poses 0.05 m apart along x that turn left by bend degrees at each pose of bends.
-CoverageAnswer BentRoute(size_t n, const std::vector<size_t>& bends, double bend) {
+// n poses step m apart along x that turn left by bend degrees at each pose of bends.
+CoverageAnswer BentRoute(size_t n, const std::vector<size_t>& bends, double bend, double step = 0.05) {
   CoverageAnswer answer;
   answer.success = true;
   double x = 0;
@@ -391,14 +392,15 @@ CoverageAnswer BentRoute(size_t n, const std::vector<size_t>& bends, double bend
   for (size_t i = 0; i < n; ++i) {
     answer.poses.push_back({x, y});
     if (std::find(bends.begin(), bends.end(), i) != bends.end()) heading += bend * M_PI / 180.0;
-    x += 0.05 * std::cos(heading);
-    y += 0.05 * std::sin(heading);
+    x += step * std::cos(heading);
+    y += step * std::sin(heading);
   }
   return answer;
 }
 
 // The loops end and the lanes begin on a pose where the route bends by 4 degrees: cut there, the follower would end
-// one path and start the next with a turn on the spot. The cut moves to the next pose.
+// one path and start the next with a turn on the spot. Right after the bend the mower has not turned all of it yet,
+// so the cut moves to the pose ahead of it.
 TEST(MowingPlanPieces, ACutMovesOffABendOfTheRoute) {
   CoverageAnswer answer = BentRoute(100, {30}, 4.0);
   answer.section_start = {0};
@@ -408,10 +410,60 @@ TEST(MowingPlanPieces, ACutMovesOffABendOfTheRoute) {
   ASSERT_EQ(pieces.size(), 2u);
   EXPECT_TRUE(pieces[0].is_outline);
   EXPECT_EQ(pieces[0].first, 0u);
-  EXPECT_EQ(pieces[0].last, 31u);
+  EXPECT_EQ(pieces[0].last, 29u);
   EXPECT_FALSE(pieces[1].is_outline);
-  EXPECT_EQ(pieces[1].first, 31u);
+  EXPECT_EQ(pieces[1].first, 29u);
   EXPECT_EQ(pieces[1].last, 90u);
+}
+
+// Bends on the poses ahead of it: on to the first pose the route has come straight to for 0.2 m.
+TEST(MowingPlanPieces, ACutMovesOnToWhereTheRouteHasComeStraight) {
+  CoverageAnswer answer = BentRoute(100, {27, 28, 29, 30}, 4.0, 0.06);
+  answer.section_start = {0};
+  AddSegment(answer, kSegmentPerimeter, 0, 30);
+  AddSegment(answer, kSegmentLane, 30, 90);
+  const auto pieces = CutIntoPieces(answer);
+  ASSERT_EQ(pieces.size(), 2u);
+  // 31 to 33 lie within 0.18 m after the last bend
+  EXPECT_EQ(pieces[0].last, 34u);
+  EXPECT_EQ(pieces[1].first, 34u);
+}
+
+// The route as the planner gave it where the loop round a bed ended (sim garden of test_mowing_obstacle): step in m,
+// course of the step and heading of the pose it leads to in degrees. On the pose the loop ends on the route bends by
+// half a degree only, but the pose faces 3 degrees off the way it is reached, and the follower turns onto the heading
+// of the last pose of a path. The cut moves two poses back onto the straight.
+TEST(MowingPlanPieces, ACutMovesOffAPoseThatFacesOffTheWayItIsReached) {
+  const std::vector<std::array<double, 3>> steps = {
+      {0.099, 90.0, 90.0}, {0.099, 90.0, 90.0}, {0.099, 90.0, 90.0}, {0.099, 90.0, 90.0}, {0.099, 90.0, 90.0},
+      {0.099, 90.0, 90.0}, {0.016, 92.0, 95.0}, {0.054, 91.5, 88.0}, {0.054, 84.5, 81.0}, {0.036, 81.0, 81.0},
+      {0.005, 85.9, 90.7}, {0.005, 95.6, 100.4}, {0.005, 105.3, 110.1}, {0.005, 115.0, 119.8}, {0.005, 124.6, 129.5},
+      {0.005, 134.3, 139.2}, {0.005, 144.0, 148.9}, {0.005, 153.7, 158.6}, {0.005, 163.4, 168.3},
+      {0.005, 173.1, 177.9}, {0.095, 177.9, 177.9}, {0.095, 177.9, 177.9}, {0.095, 177.9, 177.9},
+      {0.095, 177.9, 177.9}};
+  CoverageAnswer answer;
+  answer.success = true;
+  answer.poses.push_back({3.541, 1.199});
+  answer.headings.push_back(M_PI / 2);
+  for (const auto& step : steps) {
+    const Point2 from = answer.poses.back();
+    const double course = step[1] * M_PI / 180.0;
+    answer.poses.push_back({from.x + step[0] * std::cos(course), from.y + step[0] * std::sin(course)});
+    answer.headings.push_back(step[2] * M_PI / 180.0);
+  }
+  answer.section_start = {0};
+  AddSegment(answer, kSegmentPerimeter, 0, 7);
+  AddSegment(answer, kSegmentTransit, 7, 21);
+  AddSegment(answer, kSegmentLane, 21, 24);
+  const auto pieces = CutIntoPieces(answer);
+  ASSERT_EQ(pieces.size(), 2u);
+  EXPECT_TRUE(pieces[0].is_outline);
+  EXPECT_EQ(pieces[0].last, 5u);
+  EXPECT_EQ(pieces[1].first, 5u);
+  // The same route without headings: the last pose of a path then faces the way it is reached, but 1.6 cm after the
+  // bend of 2 degrees on pose 6 the mower has not turned it yet.
+  answer.headings.clear();
+  EXPECT_EQ(CutIntoPieces(answer)[0].last, 5u);
 }
 
 // Bends on the poses after it too: back to the nearest straight one ahead of it.
@@ -449,11 +501,11 @@ TEST(MowingPlanPieces, ACutOfALongRunMovesOffABendWithinTheLimits) {
   AddSegment(answer, kSegmentLane, 0, 21);
   const auto pieces = CutIntoPieces(answer, 10);
   ASSERT_EQ(pieces.size(), 3u);
-  EXPECT_EQ(pieces[0].last, 8u);
-  EXPECT_EQ(pieces[1].first, 8u);
-  // 15 would leave the middle path 8 poses and is free; 14 bends.
-  EXPECT_EQ(pieces[1].last, 15u);
-  EXPECT_EQ(pieces[2].first, 15u);
+  EXPECT_EQ(pieces[0].last, 6u);
+  EXPECT_EQ(pieces[1].first, 6u);
+  // 13 leaves the middle path 8 poses; 14 bends and 15 comes right after the bend.
+  EXPECT_EQ(pieces[1].last, 13u);
+  EXPECT_EQ(pieces[2].first, 13u);
   for (const auto& piece : pieces) {
     EXPECT_LE(piece.last - piece.first + 1, 10u);
     EXPECT_GE(piece.last - piece.first + 1, 3u);

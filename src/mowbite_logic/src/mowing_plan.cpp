@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <optional>
 
 namespace mowbite_logic {
 
@@ -80,34 +81,54 @@ Ring Opened(Ring ring) {
   return ring;
 }
 
-// rad the route may bend at a pose it is cut on, below what the follower turns on the spot for: one path ends and
-// the next starts there, and a bend would become a turn on the spot that is checked against the lines like any other.
+// rad the route may turn at a pose it is cut on, half of what the follower turns on the spot for: one path ends and
+// the next starts there, and a turn on the spot is checked against the lines like any other.
 constexpr double kCutBend = 1.0 * M_PI / 180.0;
-// Poses a cut may move to either side to get off a bend.
+// m the route comes straight to a pose it is cut on: right after a bend the mower has not turned all of it yet.
+constexpr double kCutRunIn = 0.2;
+// Poses a cut may move to either side.
 constexpr size_t kCutReach = 20;
 
-// rad the route bends at pose i; a pose at an end of the route or on its neighbour counts as bent.
-double BendAt(const std::vector<Point2>& poses, size_t i) {
-  if (i == 0 || i + 1 >= poses.size()) return M_PI;
-  const double ax = poses[i].x - poses[i - 1].x;
-  const double ay = poses[i].y - poses[i - 1].y;
-  const double bx = poses[i + 1].x - poses[i].x;
-  const double by = poses[i + 1].y - poses[i].y;
-  if (std::hypot(ax, ay) < 1e-9 || std::hypot(bx, by) < 1e-9) return M_PI;
-  return std::abs(std::atan2(ax * by - ay * bx, ax * bx + ay * by));
+// Whether a path can end on pose i and the next one start there without a turn on the spot: the route reaches and
+// leaves the pose along its heading and has come straight for kCutRunIn since pose first or a later one.
+bool CutFits(const CoverageAnswer& answer, size_t first, size_t i) {
+  const auto& poses = answer.poses;
+  if (i == 0 || i + 1 >= poses.size()) return false;
+  // rad the step to pose `to` goes, nothing for two poses on one spot
+  const auto course = [&poses](size_t to) -> std::optional<double> {
+    const double dx = poses[to].x - poses[to - 1].x;
+    const double dy = poses[to].y - poses[to - 1].y;
+    if (std::hypot(dx, dy) < 1e-9) return std::nullopt;
+    return std::atan2(dy, dx);
+  };
+  const auto off = [](double a, double b) { return std::abs(std::remainder(a - b, 2 * M_PI)) > kCutBend; };
+  const auto in = course(i);
+  const auto out = course(i + 1);
+  if (!in || !out) return false;
+  // Without headings the last pose of a path faces the way it is reached (JobPaths).
+  const double heading = answer.headings.size() == poses.size() ? answer.headings[i] : *in;
+  if (off(heading, *in) || off(*out, heading)) return false;
+  double straight = std::hypot(poses[i].x - poses[i - 1].x, poses[i].y - poses[i - 1].y);
+  for (size_t to = i - 1; straight < kCutRunIn; --to) {
+    if (to <= first) return false;
+    const auto before = course(to);
+    if (!before || off(*before, *in)) return false;
+    straight += std::hypot(poses[to].x - poses[to - 1].x, poses[to].y - poses[to - 1].y);
+  }
+  return true;
 }
 
-// Where two pieces share a pose the route bends at, the nearest pose without a bend takes its place, the one after it
+// Where two pieces share a pose that does not fit a cut, the nearest one that does takes its place, the one after it
 // before the one ahead of it, with both pieces still at least 3 and at most max_poses poses long.
-void MoveCutsOffBends(const std::vector<Point2>& poses, size_t max_poses, std::vector<Piece>* pieces) {
+void MoveCuts(const CoverageAnswer& answer, size_t max_poses, std::vector<Piece>* pieces) {
   for (size_t k = 0; k + 1 < pieces->size(); ++k) {
     Piece& before = (*pieces)[k];
     Piece& after = (*pieces)[k + 1];
     const size_t cut = before.last;
-    if (after.first != cut || BendAt(poses, cut) <= kCutBend) continue;
+    if (after.first != cut || CutFits(answer, before.first, cut)) continue;
     const auto fits = [&](size_t at) {
       return at >= before.first + 2 && at + 2 <= after.last && at - before.first < max_poses &&
-             after.last - at < max_poses && BendAt(poses, at) <= kCutBend;
+             after.last - at < max_poses && CutFits(answer, before.first, at);
     };
     for (size_t reach = 1; reach <= kCutReach; ++reach) {
       const size_t moved = fits(cut + reach) ? cut + reach : reach <= cut && fits(cut - reach) ? cut - reach : cut;
@@ -165,7 +186,7 @@ std::vector<Piece> CutIntoPieces(const CoverageAnswer& answer, size_t max_poses)
       pieces.push_back({run.is_outline, run.first + steps * k / parts, run.first + steps * (k + 1) / parts});
     }
   }
-  MoveCutsOffBends(answer.poses, std::max<size_t>(3, max_poses), &pieces);
+  MoveCuts(answer, std::max<size_t>(3, max_poses), &pieces);
   return pieces;
 }
 
