@@ -1,0 +1,156 @@
+{
+ "profile": "mowbite-auth-1 box: K_call/K_result = HKDF-SHA256(K, empty salt, info 'mowbite-auth-1 call'/'mowbite-auth-1 result', 32); box = b64(nonce 12 | ChaCha20-Poly1305(key, nonce, compact JSON as UTF-8, aad 'mowbite-auth-1 <kind> <session> <n>')); mac = b64(HMAC-SHA256(K, 'mowbite-auth-1 grant <session> <grant>')). K is the one of the first vector in srp_vectors.json. Openers compare JSON values, not bytes.",
+ "ok": [
+  {
+   "name": "call ssh",
+   "K": "NTttMgsczrSSU9FQ5p6t-U_AdwKpF9EBPHKt4RS_xyo",
+   "K_call": "bC8v-nS_ASQZnU-8ZnipKTp_HfAX9k4eZgcNtPTWZ28",
+   "K_result": "z5DDmYKk3zuiaXOvPXfNJtK5Jts_YCxva0c13SlFpvU",
+   "session": "q7Hn2xW0aZ",
+   "kind": "call",
+   "n": 1,
+   "nonce": "-_YGC64zG-0ArbRg",
+   "plain": {
+    "method": "host.ssh",
+    "params": {
+     "enabled": true,
+     "password": "Pferd-Batterie 7"
+    }
+   },
+   "box": "-_YGC64zG-0ArbRg_UkzhGiFreRD8KUSji6XIpiGGdW5cDCuxrXKppH3rNCneMW2sSarfrydZcLlD-fG11yMe8pc6tkSydX33SnMoYpPdiFGoOGD1Sp-oSv-HCQNlJt0-9cJau2L731g"
+  },
+  {
+   "name": "result ssh",
+   "K": "NTttMgsczrSSU9FQ5p6t-U_AdwKpF9EBPHKt4RS_xyo",
+   "K_call": "bC8v-nS_ASQZnU-8ZnipKTp_HfAX9k4eZgcNtPTWZ28",
+   "K_result": "z5DDmYKk3zuiaXOvPXfNJtK5Jts_YCxva0c13SlFpvU",
+   "session": "q7Hn2xW0aZ",
+   "kind": "result",
+   "n": 1,
+   "nonce": "k0uerXdmAXQc3NLt",
+   "plain": {
+    "result": {
+     "enabled": true
+    }
+   },
+   "box": "k0uerXdmAXQc3NLtMr_8oJpdWdCcG3sgGb-SaPwdiyqHl8iaEJtJdIMJf_Fg1qR_7bWs8OkSyw"
+  },
+  {
+   "name": "call ntrip",
+   "K": "NTttMgsczrSSU9FQ5p6t-U_AdwKpF9EBPHKt4RS_xyo",
+   "K_call": "bC8v-nS_ASQZnU-8ZnipKTp_HfAX9k4eZgcNtPTWZ28",
+   "K_result": "z5DDmYKk3zuiaXOvPXfNJtK5Jts_YCxva0c13SlFpvU",
+   "session": "q7Hn2xW0aZ",
+   "kind": "call",
+   "n": 2,
+   "nonce": "OI-mbYd0hKPprEYX",
+   "plain": {
+    "method": "ntrip.set",
+    "params": {
+     "host": "caster.example",
+     "port": 2101,
+     "mount": "VRS_3_4G",
+     "user": "nutzer",
+     "password": "geheim äöü"
+    }
+   },
+   "box": "OI-mbYd0hKPprEYXNrNyR2qeVOzfU15sW-2-L3-htMNoNiY6ukjzElFcfmPbbhghST3awWsWGtPWrZafObNFzG6Z44z6LakD7TvP5CAMHRPgRTvzlc77hNO18evLSYEfq58zZfrQXUyXwmsuVTG9MXysnWxttMTRHmtY2WwIIEZ8bQT1lkp66_68GO_bFdVaqHY381xGJ8Dt8i4gKzwr"
+  },
+  {
+   "name": "result error",
+   "K": "NTttMgsczrSSU9FQ5p6t-U_AdwKpF9EBPHKt4RS_xyo",
+   "K_call": "bC8v-nS_ASQZnU-8ZnipKTp_HfAX9k4eZgcNtPTWZ28",
+   "K_result": "z5DDmYKk3zuiaXOvPXfNJtK5Jts_YCxva0c13SlFpvU",
+   "session": "q7Hn2xW0aZ",
+   "kind": "result",
+   "n": 2,
+   "nonce": "uVTh2WisVDVq0Pto",
+   "plain": {
+    "error": {
+     "code": -32602,
+     "message": "invalid",
+     "data": {
+      "reason": "INVALID"
+     }
+    }
+   },
+   "box": "uVTh2WisVDVq0PtoxWAh7vcoL6YbjtLJLX02cGtKAty8VlJ8pv7529uK1jT6Y7qeiX3a3Gc831SNbUgwsfej7XU1tmPd5bQqtbKaJCgAKCGKcod2AHy8uP2xMW4bIG9c8xka298"
+  }
+ ],
+ "grant": {
+  "K": "NTttMgsczrSSU9FQ5p6t-U_AdwKpF9EBPHKt4RS_xyo",
+  "session": "q7Hn2xW0aZ",
+  "grant": "eyJraW5kIjoiZGV2aWNlIiwibmFtZSI6IlRlbGVmb24gS8O8Y2hlIiwia2V5X2hhc2giOiIkNyQxJEFBQUFBQUFBQUFBQUFBQUEkQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE9PSJ9",
+  "mac": "-ugUro0NnwslOvUx5kPD3WZrx85N8iEEa0ghSz-gASE"
+ },
+ "refuse": [
+  {
+   "name": "n repeated as another number",
+   "K": "NTttMgsczrSSU9FQ5p6t-U_AdwKpF9EBPHKt4RS_xyo",
+   "key": "call",
+   "kind": "call",
+   "session": "q7Hn2xW0aZ",
+   "n": 2,
+   "box": "-_YGC64zG-0ArbRg_UkzhGiFreRD8KUSji6XIpiGGdW5cDCuxrXKppH3rNCneMW2sSarfrydZcLlD-fG11yMe8pc6tkSydX33SnMoYpPdiFGoOGD1Sp-oSv-HCQNlJt0-9cJau2L731g"
+  },
+  {
+   "name": "other session",
+   "K": "NTttMgsczrSSU9FQ5p6t-U_AdwKpF9EBPHKt4RS_xyo",
+   "key": "call",
+   "kind": "call",
+   "session": "q7Hn2xW0aY",
+   "n": 1,
+   "box": "-_YGC64zG-0ArbRg_UkzhGiFreRD8KUSji6XIpiGGdW5cDCuxrXKppH3rNCneMW2sSarfrydZcLlD-fG11yMe8pc6tkSydX33SnMoYpPdiFGoOGD1Sp-oSv-HCQNlJt0-9cJau2L731g"
+  },
+  {
+   "name": "result key on a call",
+   "K": "NTttMgsczrSSU9FQ5p6t-U_AdwKpF9EBPHKt4RS_xyo",
+   "key": "result",
+   "kind": "call",
+   "session": "q7Hn2xW0aZ",
+   "n": 1,
+   "box": "-_YGC64zG-0ArbRg_UkzhGiFreRD8KUSji6XIpiGGdW5cDCuxrXKppH3rNCneMW2sSarfrydZcLlD-fG11yMe8pc6tkSydX33SnMoYpPdiFGoOGD1Sp-oSv-HCQNlJt0-9cJau2L731g"
+  },
+  {
+   "name": "call read as result",
+   "K": "NTttMgsczrSSU9FQ5p6t-U_AdwKpF9EBPHKt4RS_xyo",
+   "key": "call",
+   "kind": "result",
+   "session": "q7Hn2xW0aZ",
+   "n": 1,
+   "box": "-_YGC64zG-0ArbRg_UkzhGiFreRD8KUSji6XIpiGGdW5cDCuxrXKppH3rNCneMW2sSarfrydZcLlD-fG11yMe8pc6tkSydX33SnMoYpPdiFGoOGD1Sp-oSv-HCQNlJt0-9cJau2L731g"
+  },
+  {
+   "name": "tag changed",
+   "K": "NTttMgsczrSSU9FQ5p6t-U_AdwKpF9EBPHKt4RS_xyo",
+   "key": "call",
+   "kind": "call",
+   "session": "q7Hn2xW0aZ",
+   "n": 1,
+   "box": "-_YGC64zG-0ArbRg_UkzhGiFreRD8KUSji6XIpiGGdW5cDCuxrXKppH3rNCneMW2sSarfrydZcLlD-fG11yMe8pc6tkSydX33SnMoYpPdiFGoOGD1Sp-oSv-HCQNlJt0-9cJau2L731h"
+  },
+  {
+   "name": "too short",
+   "K": "NTttMgsczrSSU9FQ5p6t-U_AdwKpF9EBPHKt4RS_xyo",
+   "key": "call",
+   "kind": "call",
+   "session": "q7Hn2xW0aZ",
+   "n": 1,
+   "box": "-_YGC64zG-0ArbRg_UkzhGiFreRD8KUSji6X"
+  },
+  {
+   "name": "grant changed",
+   "K": "NTttMgsczrSSU9FQ5p6t-U_AdwKpF9EBPHKt4RS_xyo",
+   "session": "q7Hn2xW0aZ",
+   "grant": "eyJraW5kIjoiZGV2aWNlIiwibmFtZSI6IlRlbGVmb24gS8O8Y2hlIiwia2V5X2hhc2giOiIkNyQxJEFBQUFBQUFBQUFBQUFBQUEkQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE9PSA9",
+   "mac": "-ugUro0NnwslOvUx5kPD3WZrx85N8iEEa0ghSz-gASE"
+  },
+  {
+   "name": "mac of another session",
+   "K": "NTttMgsczrSSU9FQ5p6t-U_AdwKpF9EBPHKt4RS_xyo",
+   "session": "q7Hn2xW0aZ",
+   "grant": "eyJraW5kIjoiZGV2aWNlIiwibmFtZSI6IlRlbGVmb24gS8O8Y2hlIiwia2V5X2hhc2giOiIkNyQxJEFBQUFBQUFBQUFBQUFBQUEkQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE9PSJ9",
+   "mac": "pO3tZhgCxgUM5eVcTKSJnLH9-weQjILB0W99qrv8yZI"
+  }
+ ]
+}
