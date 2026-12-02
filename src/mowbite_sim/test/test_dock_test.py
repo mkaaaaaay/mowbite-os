@@ -187,9 +187,9 @@ class TestDockTest(unittest.TestCase):
         logs, hidden = len(p.logs), time.time()
         p.flags(marker_hidden=True)
         self.assertTrue(p.logged("Docking waits for the marker", 10, logs), p.logs[logs:])
-        # The leg that ended sends a stop of its own, whether the last zero of the follower got through or not.
-        with p.lock:
-            self.assertTrue(any(t >= hidden for t in p.stops), p.stops)
+        # The leg that ended sends a stop of its own, whether the last zero of the follower got through or not. It
+        # comes through the safety node and may arrive after the log line.
+        self.assertTrue(p.wait(lambda: any(t >= hidden for t in p.stops), 2), p.stops)
         standing, states = p.standing()
         self.assertTrue(standing, states)
         time.sleep(3.0)
