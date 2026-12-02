@@ -728,13 +728,19 @@ std::vector<Action> LogicCore::Actions() const {
   const bool idle = state_ == State::kIdle;
   const bool recording = state_ == State::kAreaRecording;
   const bool mowing = state_ == State::kMowing;
-  const Reason start = StartProblem();
+  Reason start = StartProblem();
+  // Without a heading mowing.start aligns the mower first; another reason against it counts as in AlignInstead.
+  if (start.code == "NO_HEADING") {
+    assume_heading_ = true;
+    Reason other = StartProblem();
+    assume_heading_ = false;
+    if (!other.empty()) start = std::move(other);
+  }
   // Pause and continue take turns; continue waits for the emergency to be reset.
   const bool waits = (mowing_.pause() & kPauseWaitsForUser) != 0;
   const bool obstacle = (mowing_.pause() & kPauseObstacle) != 0;
   std::vector<Action> actions = {
       {"emergency.reset", "Unlatch emergency", true},
-      // Without a heading mowing.start aligns the mower first, or tells why it cannot.
       {"mowing.start", "Begin mowing", start.empty() || start.code == "NO_HEADING", start.code},
       {"recording.start", "Record an area", idle && !emergency_ && recording_.map_writable() && HoldProblem().empty()},
       {"mowing.reset_job", "Discard unfinished job", idle && mowing_.job().Unfinished()},

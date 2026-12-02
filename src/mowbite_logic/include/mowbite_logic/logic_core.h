@@ -685,8 +685,8 @@ class LogicCore {
   std::string last_start_reason_ = "-";
   SetupPart setup_;
   AlignPart align_;
-  // While AlignInstead weighs a command as if the heading were known.
-  bool assume_heading_ = false;
+  // While AlignInstead or Actions weigh a start as if the heading were known.
+  mutable bool assume_heading_ = false;
   CalibrationPart calibration_;
   int64_t hold_until_ = 0;
   json data_rollback_;

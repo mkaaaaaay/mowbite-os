@@ -174,6 +174,17 @@ TEST(Align, MowingStartStaysEnabledWithoutAHeading) {
   }
 }
 
+TEST(Align, MowingStartWithoutAHeadingShowsAnotherReasonAgainstIt) {
+  TestCore core = Ready();
+  core.OnMowMap({{"bed", "", false}}, Reason());
+  for (const auto& action : core.Actions()) {
+    if (action.id == "mowing.start") {
+      EXPECT_FALSE(action.enabled);
+      EXPECT_EQ(action.reason, "NO_MOWING_AREA");
+    }
+  }
+}
+
 TEST(Align, AnEmergencyEndsItAndAnAbortStopsItWithoutARefusal) {
   TestCore core = Ready();
   ASSERT_TRUE(core.Command("docking.start", kParams).accepted);
