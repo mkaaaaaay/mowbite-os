@@ -198,6 +198,18 @@ TEST_F(RecordingTest, PruneTakesNothingByAgeWithAClockBehindTheRecordings) {
   EXPECT_EQ(Prune(folder_, kNow, limits).size(), 1u);
 }
 
+// A drive that stopped early between two whole ones: the whole one before it still goes to the evaluation.
+TEST_F(RecordingTest, TheEvaluationGetsTheDrivesBeforeAStoppedOne) {
+  Old(kNow - 600.0, 10);
+  Old(kNow - 300.0, 10);
+  Old(kNow, 10);
+  EXPECT_EQ(Recordings(folder_, kEvaluateRecordings).size(), 3u);
+  for (int i = 1; i <= 3; i++) Old(kNow + 300.0 * i, 10);
+  const std::vector<std::string> newest = Recordings(folder_, kEvaluateRecordings);
+  ASSERT_EQ(newest.size(), 4u);
+  EXPECT_EQ(newest.front(), folder_ + "/calib-20261103T121500Z.jsonl.gz");
+}
+
 TEST_F(RecordingTest, OpenMakesRoomForTheNewOne) {
   RecordingLimits limits;
   limits.max_runs = 2;

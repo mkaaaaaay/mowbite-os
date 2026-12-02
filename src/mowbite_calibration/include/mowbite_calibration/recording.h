@@ -65,6 +65,9 @@ std::vector<std::string> Prune(const std::string& folder, double wall_t, const R
 
 // The paths of the finished recordings in folder, newest first, at most max.
 std::vector<std::string> Recordings(const std::string& folder, size_t max);
+// Recordings sent for an evaluation, as many as the planner evaluates together: it takes the newest and those before
+// it that ran with the same settings, so a drive that stopped early does not push a whole one out.
+constexpr size_t kEvaluateRecordings = 4;
 
 // Levels of nesting of a JSON value: 0 for a number or text, 1 for a flat object or list.
 int Depth(const json& value);
