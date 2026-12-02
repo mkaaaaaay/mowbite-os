@@ -1,7 +1,8 @@
 """SRP-6a as RFC 5054 names it, in the profile of the login: 2048-bit group, g 2, SHA-256, x from scrypt.
 
 Numbers on the wire are big-endian and padded to the size of N; the host takes A only in exactly that length and in
-1..N-1, the client B likewise, both stop at u = 0. A session takes one m1, right or wrong. Python's pow is not constant
+1..N-1, the client B likewise, both stop at u = 0. A verifier must lie in 2..N-1: v = 1 = g^0 would let in anyone
+who sends x = 0. A session takes one m1, right or wrong. Python's pow is not constant
 time; the secret exponents are fresh for every session, the verifier lives only on the host.
 """
 import hashlib
@@ -45,6 +46,13 @@ class Group:
             raise Refused("range")
         return n
 
+    def verifier_of(self, raw):
+        """A verifier off the wire: exactly the size of N, 2..N-1."""
+        v = self.element(raw)
+        if v == 1:
+            raise Refused("verifier")
+        return v
+
     def verifier(self, x):
         return pow(self.g, x, self.N)
 
@@ -80,7 +88,7 @@ class ServerSession:
     """The host's half: B to send, then one check of m1 that yields m2."""
 
     def __init__(self, group, A_raw, v, b):
-        if not 0 < v < group.N:
+        if not 1 < v < group.N:
             raise Refused("verifier")
         A = group.element(A_raw)
         B = group.public_b(v, b)
