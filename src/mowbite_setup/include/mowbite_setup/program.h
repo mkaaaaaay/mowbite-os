@@ -592,9 +592,11 @@ class Program {
   // What the answered choices with value_params write, {node: {key: value}}, a later step winning.
   json ChoiceParams() const;
   // The parameter file holds what ChoiceParams gives and nothing else of value_params; after a change the OS restarts
-  // with it. Also after an update that changed the values of an answer.
-  void TickChoiceParams(double now);
-  // An answer changed the dimensions: the safety steps and the summary count again, and an open lock closes.
+  // with it. Also after an update that changed the values of an answer. Dimensions that change in the file count as
+  // GeometryChanged.
+  void TickChoiceParams(double now, double wall);
+  // The dimensions changed, with an answer or in the parameter file: the safety steps and the summary count again,
+  // and an open lock closes.
   void GeometryChanged(double wall);
   void TickAssign(double now, double wall);
   void EnterAssign(Assign stage, double now);

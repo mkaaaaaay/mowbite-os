@@ -449,7 +449,9 @@ mower can differ in are taken, anything else refuses the list (`PLATFORM_CONFIG`
 `charge_confirm_timeout`, `charge_expected_below` and `antenna_height` of `mowbite_localization`. Never a bound of
 motion, of the blade or of the safety, and never what the board charges with: like the firmware of the xCore, which is
 built for one battery, the battery of a board is not chosen in the app. Changes an answer the dimensions, the safety
-steps count again and a lock that is open closes with `RESET` until they and the summary passed. A profile is an
+steps count again and a lock that is open closes with `RESET` until they and the summary passed; the same when the
+dimensions in the parameter file change without an answer (the choice skipped or reset, other `value_params` after
+an update). A profile is an
 assumption until the safety measurement of the mower: `NO_SAFETY_MEASUREMENT` holds as on every mower.
 
 `hardware` is for a platform whose launch has the argument `hardware` (`MOWBITE_HARDWARE`): after an installation the

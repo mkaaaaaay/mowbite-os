@@ -41,12 +41,18 @@ constexpr double kLayerRetry = 5.0;
 constexpr double kRestartLost = 120.0;
 constexpr double kDegrees = 180.0 / M_PI;
 
-// The dimensions of params of ChoiceParams: the keys geometry.* of mowbite_logic.
+// The dimensions among the parameters: the keys geometry.* of mowbite_logic.
+bool IsDimension(const std::string& node, const std::string& key) {
+  return node == "mowbite_logic" && key.rfind("geometry.", 0) == 0;
+}
+
+// The dimensions of params of ChoiceParams.
 json GeometryOf(const json& params) {
   json out = json::object();
-  if (!params.contains("mowbite_logic")) return out;
-  for (const auto& item : params["mowbite_logic"].items()) {
-    if (item.key().rfind("geometry.", 0) == 0) out[item.key()] = item.value();
+  for (const auto& node : params.items()) {
+    for (const auto& item : node.value().items()) {
+      if (IsDimension(node.key(), item.key())) out[item.key()] = item.value();
+    }
   }
   return out;
 }
@@ -1157,7 +1163,7 @@ json Program::ChoiceParams() const {
   return params;
 }
 
-void Program::TickChoiceParams(double now) {
+void Program::TickChoiceParams(double now, double wall) {
   if (!layer_set_ || !writable_ || layer_dirty_ || layer_pending_) return;
   if (layer_failed_ >= 0 && now - layer_failed_ < kLayerRetry) return;
   // The keys of value_params: those of the list, and those in the file an update took out of it (only value_params
@@ -1174,6 +1180,7 @@ void Program::TickChoiceParams(double now) {
   }
   const json wanted = ChoiceParams();
   bool changed = false;
+  bool dimensions = false;
   for (const auto& node : keys.items()) {
     for (const auto& param : node.value().items()) {
       const json want = wanted.value(node.key(), json::object()).value(param.key(), json());
@@ -1184,8 +1191,12 @@ void Program::TickChoiceParams(double now) {
         layer_.Set(node.key(), param.key(), want);
       }
       changed = true;
+      if (IsDimension(node.key(), param.key())) dimensions = true;
     }
   }
+  // The mower runs with other dimensions after this restart, whatever changed them: an answer, a choice skipped or
+  // reset, a list of an update.
+  if (dimensions) GeometryChanged(wall);
   if (changed) WantRestart();
 }
 
@@ -1425,7 +1436,7 @@ void Program::Tick(double now, double wall) {
     settings_due_ = EraseSettings();
   }
   TickLearning(now);
-  TickChoiceParams(now);
+  TickChoiceParams(now, wall);
   TickRelease(now);
   TickWaiting(wall);
 }

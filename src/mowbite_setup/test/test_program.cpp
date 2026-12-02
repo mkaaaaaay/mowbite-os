@@ -2453,3 +2453,65 @@ TEST(Choice, OtherDimensionsCloseTheLockAndOpenTheSafetySteps) {
   EXPECT_EQ(bench.StepState("stop")["state"], "open");
   EXPECT_EQ(bench.StepState("board")["state"], "ok");
 }
+
+namespace {
+
+// Model a chosen, the stop passed, the lock open.
+void PassWithModelA(ModelBench* bench) {
+  ASSERT_EQ(bench->Choose("a"), "");
+  bench->PassBoard();
+  ASSERT_EQ(bench->Refused(bench->Start("stop")), "");
+  bench->Run(0.2);
+  bench->Press(&Hardware::stop, 4, 0.1, 0.5);
+  bench->hardware.emergency_reason = 0;
+  bench->Run(0.3);
+  ASSERT_EQ(bench->StepState("stop")["state"], "ok");
+  bench->capabilities.safety_measurement_date = "2026-11-26";
+  bench->program.OnCapabilities(bench->capabilities);
+  ASSERT_EQ(bench->Safety()["open"], true);
+}
+
+}  // namespace
+
+TEST(Choice, DimensionsThatChangeWithoutAnAnswerCloseTheLockToo) {
+  {
+    // setup.skip of the choice takes its dimensions out of the parameter file.
+    ModelBench bench;
+    PassWithModelA(&bench);
+    ASSERT_FALSE(bench.program.Skip({{"step", "model"}, {"version", bench.program.version()}, {"reason", "later"}},
+                                    kWall + bench.now));
+    bench.Run(0.3);
+    ASSERT_EQ(bench.layer_text, "");
+    const json safety = bench.Safety();
+    EXPECT_EQ(safety["open"], false);
+    EXPECT_EQ(safety["why"], "RESET");
+    EXPECT_EQ(bench.StepState("stop")["state"], "open");
+    EXPECT_EQ(bench.StepState("board")["state"], "ok");
+  }
+  {
+    // An update gave the answer another width.
+    ModelBench bench;
+    PassWithModelA(&bench);
+    json list = json::parse(kModelList);
+    list["steps"][0]["value_params"]["a"]["mowbite_logic"]["geometry.robot_width"] = 0.65;
+    bench.Restart(list);
+    ASSERT_NE(bench.layer_text.find("geometry.robot_width: 0.65\n"), std::string::npos) << bench.layer_text;
+    const json safety = bench.Safety();
+    EXPECT_EQ(safety["open"], false);
+    EXPECT_EQ(safety["why"], "RESET");
+    EXPECT_EQ(bench.StepState("stop")["state"], "open");
+  }
+  {
+    // An update that changed another value of the answer, or none, keeps both.
+    ModelBench bench;
+    PassWithModelA(&bench);
+    json list = json::parse(kModelList);
+    bench.Restart(list);
+    EXPECT_EQ(bench.Safety()["open"], true);
+    list["steps"][0]["value_params"]["a"]["mowbite_logic"]["battery_empty_voltage"] = 24.5;
+    bench.Restart(list);
+    ASSERT_NE(bench.layer_text.find("battery_empty_voltage: 24.5\n"), std::string::npos) << bench.layer_text;
+    EXPECT_EQ(bench.Safety()["open"], true);
+    EXPECT_EQ(bench.StepState("stop")["state"], "ok");
+  }
+}
