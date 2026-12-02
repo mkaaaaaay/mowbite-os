@@ -39,6 +39,12 @@ bool Bumped(const AvoidCircle& circle) {
   return circle.track_id == 0;
 }
 
+// Whether the numbers of a track can be used.
+bool Finite(const ObstacleTrackSample& track) {
+  return std::isfinite(track.ahead) && std::isfinite(track.x) && std::isfinite(track.y) &&
+         std::isfinite(track.radius) && std::isfinite(track.sigma);
+}
+
 }  // namespace
 
 Ring KeepOutRing(const AvoidCircle& circle, bool inner) {
@@ -217,6 +223,8 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
     }
   }
   last_ = sample;
+  // A status with a track that cannot be read sees nothing free.
+  if (!std::all_of(sample.tracks.begin(), sample.tracks.end(), Finite)) last_.sight = false;
   last_at_ = now_s;
   fresh_ = true;
   // A waived thing counts again once a sensor sees it; forgotten tracks are forgotten here too.
@@ -251,7 +259,8 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
     free_since_.reset();
     std::map<uint32_t, Standing> standing;
     for (const auto* track : holders) {
-      if (track->ahead < config_.near_ahead) near_ = true;
+      // A distance that cannot be read counts as near.
+      if (!(track->ahead >= config_.near_ahead)) near_ = true;
       if (kind_.empty() || Weight(track->kind) > Weight(kind_)) kind_ = track->kind;
       // A thing that moved more than avoid_still stands anew from where it is now.
       const auto was = standing_.find(track->id);
@@ -263,7 +272,7 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
     return;
   }
   if (!hold_) return;
-  if (!sample.sight) {
+  if (!last_.sight) {
     free_since_.reset();
     return;
   }
@@ -337,8 +346,8 @@ std::vector<AvoidCircle> ObstaclePart::AvoidDue(double now_s) const {
   const auto holders = Holders(last_);
   std::vector<AvoidCircle> circles;
   for (const auto* track : holders) {
-    // Only objects; a person, an animal or a thing of no kind is waited for.
-    if (track->kind != "OBJECT") return {};
+    // Only objects; a person, an animal, a thing of no kind or one whose numbers cannot be read is waited for.
+    if (track->kind != "OBJECT" || !Finite(*track)) return {};
     const auto standing = standing_.find(track->id);
     if (standing == standing_.end() || now_s - standing->second.since < config_.avoid_wait) return {};
     // The way around keeps the clearance beyond the spread, a lane passing it the pass clearance with the spread in.

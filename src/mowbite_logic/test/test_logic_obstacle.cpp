@@ -292,6 +292,42 @@ TEST(ObstaclePart, AnObjectThatStandsThreeSecondsIsDrivenAround) {
   EXPECT_NEAR(due[0].pass_r, 0.1 + 0.1, 1e-9);
 }
 
+TEST(ObstaclePart, AnObjectWithASizeOrSpreadThatIsNotFiniteIsWaitedFor) {
+  for (int which = 0; which < 4; which++) {
+    ObstaclePart part = Avoiding();
+    ObstacleTrackSample thing = At(1, "OBJECT", 5, 0);
+    (which % 2 == 0 ? thing.radius : thing.sigma) = which < 2 ? std::nan("") : INFINITY;
+    Feed(part, Seen({thing}), 0, 60);
+    EXPECT_TRUE(part.Holding()) << which;
+    EXPECT_TRUE(part.AvoidDue(60).empty()) << which;
+  }
+}
+
+TEST(ObstaclePart, AStatusWithATrackThatCannotBeReadSeesNothingFree) {
+  ObstaclePart part = Armed();
+  part.OnStatus(Seen({Track(1, "OBJECT", kStop)}), 0, true);
+  ASSERT_TRUE(part.Holding());
+  // What held it is gone, but another track has no place: the wait does not run.
+  ObstacleTrackSample odd = At(2, "OBJECT", 9, 9, kNone);
+  odd.x = std::nan("");
+  Feed(part, Seen({odd}), 0.1, 60);
+  EXPECT_TRUE(part.Holding());
+  Feed(part, Seen({}), 60.1, 70.0);
+  EXPECT_TRUE(part.Holding());
+  Feed(part, Seen({}), 70.1, 70.4);
+  EXPECT_FALSE(part.Holding());
+}
+
+TEST(ObstaclePart, AThingWhoseDistanceCannotBeReadCountsAsRightAtTheNose) {
+  ObstaclePart part = Armed();
+  part.OnStatus(Seen({Track(1, "OBJECT", kStop, std::nan(""))}), 0, true);
+  ASSERT_TRUE(part.Holding());
+  Feed(part, Seen({}), 0.1, 29.9);
+  EXPECT_TRUE(part.Holding());
+  Feed(part, Seen({}), 30.0, 30.4);
+  EXPECT_FALSE(part.Holding());
+}
+
 TEST(ObstaclePart, APersonOrAnimalIsNeverDrivenAround) {
   for (const char* kind : {"PERSON", "ANIMAL", "UNKNOWN"}) {
     ObstaclePart part = Avoiding();

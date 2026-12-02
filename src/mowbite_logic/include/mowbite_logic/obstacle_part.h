@@ -34,7 +34,8 @@ struct ObstacleTrackSample {
   double sigma = 0.0;
 };
 
-// obstacles/status: whether every sensor sees, and the tracks.
+// obstacles/status: whether every sensor sees, and the tracks. A status with a track that holds a number that is not
+// finite counts as one without sight, and such a track is never driven around.
 struct ObstacleSample {
   bool sight = true;
   std::vector<ObstacleTrackSample> tracks;
