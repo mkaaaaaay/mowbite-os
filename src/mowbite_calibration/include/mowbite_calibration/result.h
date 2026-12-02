@@ -34,7 +34,8 @@ struct Ending {
 // docking station recorded with the old one has to be recorded again once it is taken.
 json Compose(const Ending& ending, const json& evaluation, double station_limit = 0.02);
 
-// "4 of 6 values ok" for CALIBRATED (with what one more round would add while partial), or why there are none.
+// "4 of 5 values ok" for CALIBRATED, values the platform cannot measure (skipped) not counted; while partial with
+// what one more round would add and what stays not ok. Or why there are none.
 std::string Summary(const json& result);
 
 // Writes text to path whole or not at all (next to it, synced, renamed, the folder synced); false with why.

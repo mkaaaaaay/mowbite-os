@@ -130,9 +130,36 @@ TEST(Result, NotReadyWithValuesThatAreOkIsPartial) {
   EXPECT_EQ(result["based_on"]["recordings"], 2);
   EXPECT_EQ(result["values"][1]["skipped"], true);
   EXPECT_EQ(result["summary"],
-            "3 of 6 values ok, not yet all that are needed: one more round would likely make ticks_per_m ok");
+            "3 of 5 values ok, not yet all that are needed: one more round would likely make ticks_per_m ok, "
+            "imu_pitch is not ok");
+}
+
+// A value the platform cannot measure is not counted, and without a round that would help the summary names what
+// is not ok: antenna_offset_y 0.010 +- 0.0248 where 0.0100 is needed, the same after every drive.
+TEST(Result, TheSummaryLeavesOutSkippedValuesAndNamesTheOnesNotOk) {
+  json evaluation = Evaluation();
+  evaluation["ready"] = false;
+  evaluation["values"][1]["ok"] = false;
+  evaluation["values"][1]["skipped"] = true;
+  evaluation["values"][3]["ok"] = false;
+  evaluation["values"][5]["ok"] = true;
   evaluation["one_more_round"] = json::array();
-  EXPECT_EQ(Compose(Done(), evaluation)["summary"], "3 of 6 values ok, not yet all that are needed");
+  json result = Compose(Done(), evaluation);
+  EXPECT_EQ(result["status"], "partial");
+  EXPECT_EQ(result["summary"], "4 of 5 values ok, not yet all that are needed: antenna_offset_y is not ok");
+  evaluation["values"][5]["ok"] = false;
+  EXPECT_EQ(Compose(Done(), evaluation)["summary"],
+            "3 of 5 values ok, not yet all that are needed: antenna_offset_y, imu_pitch are not ok");
+  // Ready without the skipped one: all that count are ok.
+  evaluation["ready"] = true;
+  evaluation["values"][3]["ok"] = true;
+  evaluation["values"][5]["ok"] = true;
+  result = Compose(Done(), evaluation);
+  EXPECT_EQ(result["status"], "done");
+  EXPECT_EQ(result["summary"], "5 of 5 values ok");
+  // A skipped that is no bool counts as measured.
+  evaluation["values"][1]["skipped"] = "yes";
+  EXPECT_EQ(Compose(Done(), evaluation)["summary"], "5 of 6 values ok");
 }
 
 TEST(Result, WrittenWhole) {

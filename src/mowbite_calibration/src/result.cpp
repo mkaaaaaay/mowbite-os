@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <vector>
 
 namespace mowbite_calibration {
 
@@ -105,25 +106,40 @@ std::string Summary(const json& result) {
   const std::string reason = Text(result, "reason");
   if (status == "failed" && reason != "DONE") return "The drive stopped: " + (reason.empty() ? "unknown" : reason);
   if (status == "failed") return "The evaluation found no usable values";
+  // A value the platform cannot measure (skipped) is not asked for.
   size_t ok = 0;
   size_t all = 0;
+  std::vector<std::string> open;
   if (result.contains("values") && result["values"].is_array()) {
     for (const auto& value : result["values"]) {
+      if (value.is_object() && True(value, "skipped")) continue;
       all++;
-      if (value.is_object() && True(value, "ok")) ok++;
+      if (value.is_object() && True(value, "ok")) {
+        ok++;
+      } else if (value.is_object() && !Text(value, "name").empty()) {
+        open.push_back(Text(value, "name"));
+      }
     }
   }
   std::string summary = std::to_string(ok) + " of " + std::to_string(all) + " values ok";
   if (status != "partial") return summary;
   summary += ", not yet all that are needed";
+  // What one more round would likely make ok, then what stays not ok after it.
   std::string more;
   const auto round = result.find("one_more_round");
   if (round != result.end() && round->is_array()) {
     for (const auto& name : *round) {
-      if (name.is_string()) more += (more.empty() ? "" : ", ") + name.get<std::string>();
+      if (!name.is_string()) continue;
+      more += (more.empty() ? "" : ", ") + name.get<std::string>();
+      open.erase(std::remove(open.begin(), open.end(), name.get<std::string>()), open.end());
     }
   }
-  return more.empty() ? summary : summary + ": one more round would likely make " + more + " ok";
+  std::string rest;
+  for (const auto& name : open) rest += (rest.empty() ? "" : ", ") + name;
+  if (!rest.empty()) rest += open.size() == 1 ? " is not ok" : " are not ok";
+  if (!more.empty()) more = "one more round would likely make " + more + " ok";
+  if (more.empty() && rest.empty()) return summary;
+  return summary + ": " + more + (more.empty() || rest.empty() ? "" : ", ") + rest;
 }
 
 bool WriteWhole(const std::string& path, const std::string& text, std::string* why) {
