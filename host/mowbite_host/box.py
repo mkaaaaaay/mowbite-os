@@ -22,6 +22,8 @@ from .srp import Refused
 PREFIX = "mowbite-auth-1 "
 NONCE = 12
 B64 = re.compile("[A-Za-z0-9_-]*")
+# The password line of the broker for a key of 32 random bytes: one round of PBKDF2-HMAC-SHA512, salt 12, hash 64.
+KEY_HASH = re.compile(r"\$7\$1\$[A-Za-z0-9+/]{16}\$[A-Za-z0-9+/]{86}==")
 
 Keys = collections.namedtuple("Keys", "call result")
 
@@ -74,3 +76,8 @@ def grant_mac(K, session, grant):
 def grant_ok(K, session, grant, mac):
     return isinstance(mac, str) and isinstance(grant, str) and hmac.compare_digest(
         mac.encode(), grant_mac(K, session, grant).encode())
+
+
+def check_key_hash(line):
+    if not isinstance(line, str) or not KEY_HASH.fullmatch(line):
+        raise Refused("key_hash")

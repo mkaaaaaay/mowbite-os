@@ -3,6 +3,7 @@
   python3 -I host/test/test_box.py   (needs python3-cryptography)
 """
 import base64
+import hashlib
 import json
 import os
 import sys
@@ -52,6 +53,25 @@ class Vectors(unittest.TestCase):
         K = unb64(g["K"])
         self.assertEqual(box.grant_mac(K, g["session"], g["grant"]), g["mac"])
         self.assertTrue(box.grant_ok(K, g["session"], g["grant"], g["mac"]))
+
+    def test_key_hash(self):
+        # The line was taken by eclipse-mosquitto 2.0.18 with the key as password, and refused with one more letter.
+        k = VECTORS["key_hash"]
+        self.assertEqual(len(k["key"]), 43)
+        salt = base64.b64decode(k["salt"])
+        digest = hashlib.pbkdf2_hmac("sha512", k["key"].encode(), salt, 1, 64)
+        self.assertEqual("$7$1$" + k["salt"] + "$" + base64.b64encode(digest).decode(), k["line"])
+        box.check_key_hash(k["line"])
+
+    def test_key_hash_refusals(self):
+        line = VECTORS["key_hash"]["line"]
+        _, _, _, salt, digest = line.split("$")
+        for name, bad in (("101 rounds", line.replace("$7$1$", "$7$101$")), ("6", line.replace("$7$", "$6$")),
+                          ("salt short", "$7$1$" + salt[1:] + "$" + digest), ("no padding", line[:-2]),
+                          ("urlsafe", line.replace("+", "-").replace("/", "_") if "+" in line or "/" in line else 3),
+                          ("colon", line + ":"), ("newline", line + "\n"), ("empty", ""), ("none", None)):
+            with self.subTest(name), self.assertRaises(srp.Refused):
+                box.check_key_hash(bad)
 
     def test_refusals(self):
         self.assertTrue(VECTORS["refuse"])
