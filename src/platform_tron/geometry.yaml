@@ -19,7 +19,7 @@ mowbite_logic:
       # it instead of the rectangle.
       robot_outline: [0.605, 0.15, 0.54, 0.235, -0.12, 0.235, -0.12, -0.235, 0.54, -0.235, 0.605, -0.15]
       # dock_footprint (the station from above in base_link of the docked mower, as x0, y0, ...) follows once measured;
-      # until then the planner takes its own.
+      # until then a box behind the charging contacts is kept out of (StationKeepOut of mowbite_logic).
       # Cutting width of the big deck: its radius 0.1225 m plus the blades, which stand at most 0.018 m over it, both
       # sides (measured by the user, 05.11.); the label allows 0.30 m.
       mower_width: 0.281

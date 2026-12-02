@@ -204,8 +204,12 @@ has one.
   none farther than 1.5 m from base_link. It is shown only: the body the mower plans with stays box or outline, and
   that has to cover every part (`test_config_consistency.py`). An outline of the user that leaves a part out is told
   with `SHAPE_OUTSIDE`.
-  Optional `dock_footprint`: the docking station from above in base_link of the docked mower, the same kind of list,
-  for the planner to keep its lanes and turns off it; the platform's alone, without it the planner takes its own.
+  Optional `dock_footprint`: the upright part of the docking station from above in base_link of the docked mower, the
+  same kind of list, without the plate the mower drives onto. No planned way touches it: mowbite_logic hands it to
+  the planner with every way, 0.10 m wider all round, and checks the way that comes back; the legs of docking and
+  undocking run along the line of the station and are not checked against it. The platform's alone; without it a
+  box counts that begins at the charging contacts, 0.6 m deep and 0.35 m to each side. Measure it once the station
+  is at hand: a footprint that is too small lets a turn beside the station reach it.
   `dock_contact_x` says where the charging contacts are: below 0 at the back (the mower backs onto the station and
   leaves it forwards), above 0 in front (forwards onto it, straight back off it, never faster than `docking_speed`;
   the safety filter cuts every reversing of the follower to 0.12 m/s), 0 none (no docking, `docking.start` is not

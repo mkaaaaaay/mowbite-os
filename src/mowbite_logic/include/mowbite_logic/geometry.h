@@ -140,13 +140,17 @@ class Geometry {
   // m from base_link to the farthest point of BodyOutline. The body stays within this circle when the mower turns on
   // the spot.
   double TurningRadius() const;
+  // The station seen from above in base_link of the docked mower (dock_footprint), empty where the platform has none.
+  const std::vector<Point>& DockFootprint() const {
+    return now_.dock_footprint;
+  }
 
  private:
   struct Values {
     std::map<std::string, double> numbers;
     // Empty: the rectangle of robot_width, robot_front and robot_rear.
     std::vector<Point> outline;
-    // The platform's alone; empty: the planner's own.
+    // The platform's alone; empty: a box behind the charging contacts (StationKeepOut).
     std::vector<Point> dock_footprint;
   };
   struct Entries {

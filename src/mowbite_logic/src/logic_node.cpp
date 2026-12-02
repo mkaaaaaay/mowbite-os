@@ -758,8 +758,6 @@ void LogicNode::PlanDrive(const mowbite_msgs::srv::DriveTo::Request& request,
   plan->use_goal_heading = request.use_heading;
   for (const auto& ring : drivable) plan->drivable_areas.push_back(ToPolygon(ring));
   for (const auto& ring : obstacles) plan->obstacles.push_back(ToPolygon(ring));
-  plan->temporary_obstacles = CirclePolygons();
-  plan->temporary_passing = CirclePolygons(true);
   plan->max_outside = transit_max_outside_;
   drive_ = Drive();
   drive_.purpose = Purpose::kDriveTo;
@@ -770,8 +768,7 @@ void LogicNode::PlanDrive(const mowbite_msgs::srv::DriveTo::Request& request,
   drive_.sent = MonotonicSeconds();
   drive_.allowed = plan->drivable_areas;
   drive_.obstacles = plan->obstacles;
-  const auto inner = CirclePolygons(true);
-  drive_.obstacles.insert(drive_.obstacles.end(), inner.begin(), inner.end());
+  AddKeepOuts(plan.get(), state.pose_heading);
   const uint64_t seq = drive_.seq;
   drive_.request_id =
       transit_client_
@@ -779,6 +776,47 @@ void LogicNode::PlanDrive(const mowbite_msgs::srv::DriveTo::Request& request,
                                [this, seq](rclcpp::Client<PlanTransit>::SharedFuture f) { OnTransit(seq, *f.get()); })
           .request_id;
   RCLCPP_INFO(get_logger(), "Drive to (%.2f, %.2f): planning the way", request.x, request.y);
+}
+
+Ring LogicNode::StationRing(double clearance) const {
+  const std::optional<DockPose> dock = planner_.Dock();
+  if (!dock) return {};
+  Ring footprint;
+  for (const auto& p : geometry_.DockFootprint()) footprint.push_back({p[0], p[1]});
+  const double contact_x = geometry_.Value("dock_contact_x");
+  return StationKeepOut(*dock, contact_x < 0, footprint, contact_x, clearance);
+}
+
+// What a way keeps out of besides the areas of the map, for the planner (temporary obstacles) and for the follower of
+// the current drive: the circles around objects and the docking station. heading: of the mower now. Called with the
+// mutex held.
+void LogicNode::AddKeepOuts(PlanTransit::Request* plan, double heading) {
+  plan->temporary_obstacles = CirclePolygons();
+  // G46: stopped right ahead of an object the way may turn away keeping the body out of the inner circles.
+  plan->temporary_passing = CirclePolygons(true);
+  // The follower stops where base_link enters the inner circles: lanes pass them closer than a way around.
+  drive_.obstacles.insert(drive_.obstacles.end(), plan->temporary_passing.begin(), plan->temporary_passing.end());
+  // G67: the areas around the docking station are drivable and the planner knows nothing of it. No way may touch the
+  // station and none passes it closer, so the same ring goes into both lists; the follower turns nowhere on the spot
+  // with the body in it.
+  drive_.station = StationRing();
+  drive_.start_heading = heading;
+  if (drive_.station.empty()) return;
+  const auto ring = ToPolygon(drive_.station);
+  plan->temporary_obstacles.insert(plan->temporary_obstacles.begin(), ring);
+  if (!plan->temporary_passing.empty()) plan->temporary_passing.insert(plan->temporary_passing.begin(), ring);
+  drive_.obstacles.push_back(ring);
+}
+
+std::string LogicNode::StationProblem(const PlanTransit::Response& response) const {
+  if (drive_.station.empty()) return "";
+  Ring body;
+  for (const auto& p : geometry_.BodyOutline()) body.push_back({p[0], p[1]});
+  std::vector<DockPose> way;
+  for (const auto& pose : response.path.poses) {
+    way.push_back({pose.pose.position.x, pose.pose.position.y, Yaw(pose.pose.orientation)});
+  }
+  return StationOnWay(drive_.station, body, drive_.start_heading, way);
 }
 
 // The drivable areas of the map for the core, which lets undocking end and docking begin only in one of them. Called
@@ -790,6 +828,10 @@ void LogicNode::UpdateDrivableAreas() {
   if (!problem.empty()) {
     drivable.clear();
     obstacles.clear();
+  } else if (Ring station = StationRing(0.0); !station.empty()) {
+    // G67: the ways the core checks itself keep their own clearances to it (the straight way to the point in front
+    // of the station, the drive that finds the heading).
+    obstacles.push_back(std::move(station));
   }
   core_.Call<&LogicCore::OnDrivableAreas>(std::move(drivable), std::move(obstacles), problem);
 }
@@ -807,6 +849,10 @@ void LogicNode::OnTransit(uint64_t seq, const PlanTransit::Response& response) {
       char text[96];
       std::snprintf(text, sizeof(text), "a drive-on of %.2f m that is not allowed", response.drive_on_length);
       EndDrive(false, TransitFailed("INTERNAL", text), FollowPath::Result::REASON_INVALID, 0);
+    } else if (const std::string station = StationProblem(response); !station.empty()) {
+      // G67, never driven: the way is checked here again, whatever the planner made of the station.
+      EndDrive(false, TransitFailed("INTERNAL", "a way into the docking station, " + station),
+               FollowPath::Result::REASON_INVALID, 0);
     } else if (response.path.poses.empty()) {
       // Already there; the planner says so in its message.
       RespondDrive(drive_.header, true, "already there: " + response.message);
@@ -1098,9 +1144,6 @@ Reason LogicNode::PlanWay(Purpose purpose, double x, double y, double heading, c
   plan->use_goal_heading = true;
   for (const auto& ring : drivable) plan->drivable_areas.push_back(ToPolygon(ring));
   for (const auto& ring : obstacles) plan->obstacles.push_back(ToPolygon(ring));
-  plan->temporary_obstacles = CirclePolygons();
-  // G46: stopped right ahead of an object the way may turn away keeping the body out of the inner circles.
-  plan->temporary_passing = CirclePolygons(true);
   // The way home alone may first go on along the lane the mower stands on, where the core allows it.
   if (purpose == Purpose::kDock) {
     for (const JobPose& pose : core_.View().DriveOnPoses()) {
@@ -1118,9 +1161,7 @@ Reason LogicNode::PlanWay(Purpose purpose, double x, double y, double heading, c
   drive_.sent = MonotonicSeconds();
   drive_.allowed = plan->drivable_areas;
   drive_.obstacles = plan->obstacles;
-  // The follower stops where base_link enters the inner circles: lanes pass them closer than a way around.
-  const auto inner = CirclePolygons(true);
-  drive_.obstacles.insert(drive_.obstacles.end(), inner.begin(), inner.end());
+  AddKeepOuts(plan.get(), state.pose_heading);
   const uint64_t seq = drive_.seq;
   drive_.request_id =
       transit_client_

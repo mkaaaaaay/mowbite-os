@@ -82,6 +82,7 @@
 #include "mowbite_logic/logic_messages.h"
 #include "mowbite_logic/logic_params.h"
 #include "mowbite_logic/mowing_plan.h"
+#include "mowbite_logic/station_keep_out.h"
 #include "mowbite_watch/attach.h"
 #include "mowbite_watch/tick_gap.h"
 
@@ -163,6 +164,13 @@ class LogicNode : public rclcpp::Node {
                  double max_speed = 0.0);
   // The circles kept out of while mowing, as polygons: on the way around, or the inner ones of lanes passing them.
   std::vector<geometry_msgs::msg::Polygon> CirclePolygons(bool inner = false) const;
+  // What no planned way may touch of the docking station of the map, clearance m around it; empty without a
+  // station. Called with the mutex held.
+  Ring StationRing(double clearance = kStationClearance) const;
+  void AddKeepOuts(PlanTransit::Request* plan, double heading);
+  // Why the way of the planner for the current drive must not be driven, empty if it may: the body would reach the
+  // station. Called with the mutex held.
+  std::string StationProblem(const PlanTransit::Response& response) const;
   void PumpDocking();
   void SendDockingLeg(const DockingLeg& leg);
   // Docking by the dock marker (logic_node_dock.cpp).
@@ -300,6 +308,9 @@ class LogicNode : public rclcpp::Node {
     double sent = 0;
     std::vector<geometry_msgs::msg::Polygon> allowed;
     std::vector<geometry_msgs::msg::Polygon> obstacles;
+    // The keep-out of the docking station the way was asked with, and the heading of the mower then.
+    Ring station;
+    double start_heading = 0;
     float max_speed = 0.0F;
     FollowHandle::SharedPtr handle;
     bool cancel_pending = false;
