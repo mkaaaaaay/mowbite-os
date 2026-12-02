@@ -152,5 +152,11 @@
    "grant": "eyJraW5kIjoiZGV2aWNlIiwibmFtZSI6IlRlbGVmb24gS8O8Y2hlIiwia2V5X2hhc2giOiIkNyQxJEFBQUFBQUFBQUFBQUFBQUEkQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE9PSJ9",
    "mac": "pO3tZhgCxgUM5eVcTKSJnLH9-weQjILB0W99qrv8yZI"
   }
- ]
+ ],
+ "key_hash": {
+  "key": "s-yCzrpTR4qHzqs2DTsiH0SHkIt4Ugjis5lG3kUnPIQ",
+  "salt": "qmUq5gBzgfhStbnm",
+  "line": "$7$1$qmUq5gBzgfhStbnm$4OFzkcV6KYSeWBp6MUz9+DGXuz0gXeJMwJSEtzqyhN6iJ8aNBeXUbhsZNfBz3GK/8kQpYAL6RrCnHckEFMyGXA==",
+  "about": "key = MQTT password of the device (32 random bytes, b64url); line = its broker line, PBKDF2-HMAC-SHA512, 1 round, salt 12, hash 64, standard base64; taken by eclipse-mosquitto 2.0.18"
+ }
 }
