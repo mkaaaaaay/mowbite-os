@@ -186,9 +186,23 @@ class Refusals(unittest.TestCase):
 
     def test_verifier_range(self):
         g = self.g
-        for v in (0, g.N, g.N + 1, -1):
+        for v in (0, 1, g.N, g.N + 1, -1):
             with self.subTest(v), self.assertRaises(srp.Refused):
                 g.server_session(g.pad(g.public_a(3)), v, 5)
+
+    def test_verifier_off_the_wire(self):
+        g = self.g
+        self.assertEqual(g.verifier_of(g.pad(self.v)), self.v)
+        for v in VECTORS["refuse_verifier"]:
+            with self.subTest(v["name"]), self.assertRaises(srp.Refused):
+                g.verifier_of(unb64(v["verifier"]))
+
+    def test_one_is_no_verifier(self):
+        # g^0 = 1: with v = 1 anyone would log in with x = 0.
+        g = self.g
+        a, b = 0x1234, 0x5678
+        with self.assertRaises(srp.Refused):
+            g.server_session(g.pad(g.public_a(a)), g.verifier(0), b)
 
     def test_kdf_bounds(self):
         for n, r, p in ((2 ** 13, 8, 1), (2 ** 17, 8, 1), (3 * 2 ** 14, 8, 1), (2 ** 15, 4, 1), (2 ** 15, 8, 2)):
