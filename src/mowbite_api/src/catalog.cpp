@@ -1830,7 +1830,7 @@ const std::vector<GeometryEntry>& GeometryKeys() {
       {"dock_contact_x", false, false, -1.5, 1.5, "m", false, "Charging contacts ahead of the drive axle"},
       {"dock_footprint", true, false, 0.0, 0.0, "m", false,
        "Footprint of the docking station as points [x, y] in base_link of the docked mower (x to its front, y left), "
-       "each at most 1.5 m away; [] for the planner's own"},
+       "each at most 1.5 m away; [] for a box behind the charging contacts"},
       {"ticks_per_m", false, true, 100.0, 10000.0, "1/m", false, "Wheel ticks per metre", false, true},
       {"imu_roll", false, true, -0.087, 0.087, "rad", true, "Roll of the IMU against the platform's value",
        false, true},

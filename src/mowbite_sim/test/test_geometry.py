@@ -123,7 +123,7 @@ class TestGeometry(unittest.TestCase):
         # The outline of the platform file, as pairs.
         self.assertEqual(len(OUTLINE), 6)
         self.assertEqual(params[G + "robot_outline"], OUTLINE)
-        # No footprint of the station on the Tron yet: the planner's own.
+        # No footprint of the station on the Tron yet: a box behind the charging contacts counts.
         self.assertEqual(params[G + "dock_footprint"], [])
         self.assertTrue(self.probe.logged("Dimensions of the mower from " + FILE + " (version 7)"))
         # The localization takes the antenna from it and tells the app.
