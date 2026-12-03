@@ -230,6 +230,12 @@ struct McuControlStatus {
   // What kReasonMowerNotStopped stands for: the blade still turns after its run-down time, a wheel after the stop.
   bool blade_turning = false;
   bool wheels_turning = false;
+  // Proof that the mower stands, for a stop that need not latch (hw/status wheels_at_rest, blade_at_rest); false
+  // without it. Wheels: no motion pending, no speed frame (motion or stop) and no wheel report at wheel_still_mps or
+  // more within wheel_stop_time_s, the last wheel report at most 0.5 s old. Blade: off and not asked for since
+  // blade_stop_time_s, no off frames left to send, the last rpm report at most 1 s old and below blade_still_rpm.
+  bool wheels_at_rest = false;
+  bool blade_at_rest = false;
   bool dock_contact = false;
   // The last sample, not debounced.
   bool dock_contact_raw = false;
@@ -390,6 +396,8 @@ class McuControl {
   bool DockContact() const;
   void DropBlade(BladeOffReason reason);
   bool TelemetryStale(double now) const;
+  bool WheelsAtRest(double now) const;
+  bool BladeAtRest(double now) const;
   bool ImuStale(double now) const;
   bool NoImuYet() const;
   bool ImuStarting(double now) const;
@@ -472,6 +480,12 @@ class McuControl {
   std::optional<double> wheel_fast_since_s_;
   // The wheels did not stop; only a report of standing wheels clears it.
   bool wheels_turning_ = false;
+  // For the rest flags: the last wheel report, the last one at wheel_still_mps or more, the last speed frame sent
+  // (motion or stop) and the last blade rpm report.
+  std::optional<double> wheel_report_s_;
+  std::optional<double> wheel_fast_s_;
+  std::optional<double> speed_frame_s_;
+  std::optional<double> blade_report_s_;
 
   // The last active setup/motion; empty after an inactive one.
   std::optional<double> setup_motion_s_;
