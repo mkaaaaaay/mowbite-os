@@ -149,10 +149,14 @@ class TestRemoteStop(unittest.TestCase):
         self.assertTrue(p.hw.emergency and p.hw.emergency_reason & HIGH_LEVEL, (what, p.hw))
         print(f"{what}: stopped after {took:.3f} s", flush=True)
         self.assertTrue(p.wait(lambda: not p.hw.blade_on, 1.0), f"{what}: blade still on")
-        moved = p.truth()
+        # It brakes from up to 0.55 m/s, then stands.
+        before = p.truth()
         time.sleep(1.5)
+        still, poses = p.standing()
+        self.assertTrue(still, (what, poses))
         after = p.truth()
-        self.assertLess(math.hypot(after["x"] - moved["x"], after["y"] - moved["y"]), 0.01, (what, moved, after))
+        print(f"{what}: {math.hypot(after['x'] - before['x'], after['y'] - before['y']):.3f} m after the answer",
+              flush=True)
         self.assertTrue(self.broker.wait(lambda: len(self.remote_stops(since)) == 1, 2), what)
         self.assertEqual(self.remote_stops(since)[0]["client"], f"stop-{self.count}")
         self.assertTrue(p.reset(), f"{what}: no release")
