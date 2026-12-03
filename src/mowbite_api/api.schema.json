@@ -711,6 +711,9 @@
           "$ref": "#/$defs/event.SHUTDOWN"
         },
         {
+          "$ref": "#/$defs/event.REMOTE_STOP"
+        },
+        {
           "$ref": "#/$defs/event.STATE"
         },
         {
@@ -6264,6 +6267,53 @@
       "type": "object",
       "x-emitter": "logic"
     },
+    "event.REMOTE_STOP": {
+      "additionalProperties": false,
+      "description": "A stop on mowbite/stop, which needs no login, latched the emergency (bit HIGH_LEVEL) while the mower moved, its blade ran or a job went on: once for each latch, further stops of the same latch give none. It goes only with emergency.reset or STOP held at the mower",
+      "properties": {
+        "client": {
+          "description": "The client id the stop carried, empty without a valid one",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always user",
+          "enum": [
+            "user"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always warning",
+          "enum": [
+            "warning"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "REMOTE_STOP",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "client",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "bridge"
+    },
     "event.SCHEDULE_START": {
       "additionalProperties": false,
       "description": "A plan of the schedule starts: the mower announces it for seconds, then checks again and leaves the docking station",
@@ -7355,6 +7405,7 @@
             "enum": [
               "BOOTED",
               "SHUTDOWN",
+              "REMOTE_STOP",
               "STATE",
               "MOWING_REFUSED",
               "DRIVE_REFUSED",
@@ -14305,6 +14356,42 @@
       ],
       "type": "object"
     },
+    "stop": {
+      "description": "mowbite/stop, writable without a login: stops the mower like STOP at the mower, unless it is proven at rest (standing, blade still, no job; then nothing is latched). Any text stops; one with a valid client gets the answer on mowbite/stop/response/<client>. Only emergency.reset or STOP held at the mower end the stop. Not a replacement for STOP at the mower: without broker, bridge or answer nothing is known to have stopped",
+      "properties": {
+        "client": {
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "client"
+      ],
+      "type": "object"
+    },
+    "stop_response": {
+      "additionalProperties": false,
+      "description": "mowbite/stop/response/<client>, live without retain: stopped once hw/status shows the latch, at_rest when the mower was proven at rest and nothing was latched. No answer within 2 s: the stop is not known to have arrived",
+      "properties": {
+        "at_rest": {
+          "const": true,
+          "description": "Only with stopped false",
+          "type": "boolean"
+        },
+        "stopped": {
+          "type": "boolean"
+        },
+        "t": {
+          "description": "Unix time of the answer in s",
+          "type": "number"
+        }
+      },
+      "required": [
+        "stopped",
+        "t"
+      ],
+      "type": "object"
+    },
     "system.api.params": {
       "additionalProperties": false,
       "description": "The params of system.api",
@@ -18668,11 +18755,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:76",
+  "$id": "urn:mowbite-os:api:77",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 76,
+  "x-api": 77,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
