@@ -213,9 +213,10 @@ mowbite_follower:
     # turned at 0.28 ± 0.16 rad/s, measured 15.11.).
     creep_speed: 0.06
     min_turn_rate: 0.45
-    # Below about 0.4 m the inner wheel would run under its dead band at turn_rate (the bulb turns of the planner,
-    # 0.13 m). Assumption until phase 6.
-    min_arc_radius: 0.3
+    # The user 03.12.: the bends of the lanes (about 0.22 m) are driven as arcs, with the inner wheel near its dead band
+    # at turn_rate; tighter ones, as the bulb turns (0.13 m) and the rounded corners around obstacles (0.14 m), turn
+    # on the spot: driven as arcs the Tron got up to 0.14 m off them. At 0.3 it stopped every 0.2 to 0.3 m.
+    min_arc_radius: 0.15
     # The user 16.11.
     max_turn_slide: 0.15
 
