@@ -87,8 +87,21 @@ double DistanceToRing(const Ring& ring, double x, double y) {
   return best;
 }
 
-Geofence::Geofence(std::vector<Ring> allowed, std::vector<Ring> obstacles, double margin)
-    : allowed_(std::move(allowed)), obstacles_(std::move(obstacles)), margin_(margin) {}
+Geofence::Geofence(std::vector<Ring> allowed, std::vector<Ring> obstacles, double margin, std::vector<Ring> lines,
+                   double line_allowance)
+    : allowed_(std::move(allowed)),
+      obstacles_(std::move(obstacles)),
+      margin_(margin),
+      lines_(std::move(lines)),
+      line_allowance_(line_allowance) {}
+
+double Geofence::LineDepth(double x, double y) const {
+  double depth = 0;
+  for (const auto& ring : lines_) {
+    if (InsideRing(ring, x, y)) depth = std::max(depth, DistanceToRing(ring, x, y));
+  }
+  return depth;
+}
 
 std::string Geofence::Problem() const {
   if (allowed_.empty()) return "no allowed area";
@@ -99,21 +112,32 @@ std::string Geofence::Problem() const {
   for (const auto& ring : allowed_) {
     if (!finite(ring)) return "a point of an allowed area is no number";
   }
-  for (const auto& ring : obstacles_) {
-    if (!finite(ring)) return "a point of an obstacle is no number";
+  for (const auto* list : {&obstacles_, &lines_}) {
+    for (const auto& ring : *list) {
+      if (!finite(ring)) return "a point of an obstacle is no number";
+    }
   }
   for (const auto& ring : allowed_) {
     if (OpenSize(ring) < 3) return "an allowed area has fewer than 3 points";
   }
-  for (const auto& ring : obstacles_) {
-    if (OpenSize(ring) < 3) return "an obstacle has fewer than 3 points";
+  for (const auto* list : {&obstacles_, &lines_}) {
+    for (const auto& ring : *list) {
+      if (OpenSize(ring) < 3) return "an obstacle has fewer than 3 points";
+    }
   }
+  if (!(line_allowance_ >= 0) || !std::isfinite(line_allowance_)) return "the line allowance is no number from 0";
   return "";
 }
 
 std::string Geofence::Check(double x, double y) const {
   for (const auto& ring : obstacles_) {
     if (InsideRing(ring, x, y)) return Format("the mower is in an obstacle at (%.2f, %.2f)", x, y);
+  }
+  if (const double depth = LineDepth(x, y); depth > line_allowance_) {
+    char text[160];
+    std::snprintf(text, sizeof(text), "the mower is %.2f m in an obstacle of the map at (%.2f, %.2f), at most %.2f m",
+                  depth, x, y, line_allowance_);
+    return text;
   }
   double closest = std::numeric_limits<double>::infinity();
   for (const auto& ring : allowed_) {
@@ -135,8 +159,10 @@ std::string Geofence::CheckTurn(const Pose2& at, double delta, const Ring& body,
   for (const auto& ring : allowed_) {
     if (InReach(ring, at.x, at.y, reach)) allowed.push_back(&ring);
   }
-  for (const auto& ring : obstacles_) {
-    if (InReach(ring, at.x, at.y, reach)) obstacles.push_back(&ring);
+  for (const auto* list : {&obstacles_, &lines_}) {
+    for (const auto& ring : *list) {
+      if (InReach(ring, at.x, at.y, reach)) obstacles.push_back(&ring);
+    }
   }
   const std::vector<Point2> edge = EdgePoints(body);
   // The most the body gets out of the allowed areas, at the start and over the whole turn, and into an obstacle.
@@ -181,6 +207,16 @@ std::string Geofence::CheckTurn(const Pose2& at, double delta, const Ring& body,
                   degrees, out - out_at_start);
   }
   return "";
+}
+
+double LineEscape::Step(double depth) {
+  if (first_) {
+    first_ = false;
+    if (way_out_ && depth > tolerance_ && depth <= max_escape_) escape_ = depth + noise_;
+  } else if (escape_ > 0) {
+    escape_ = depth <= tolerance_ ? 0.0 : std::min(escape_, depth + noise_);
+  }
+  return std::max(tolerance_, escape_);
 }
 
 GuardResult CheckGuard(const GuardConfig& config, const GuardInput& in, const Geofence& fence) {

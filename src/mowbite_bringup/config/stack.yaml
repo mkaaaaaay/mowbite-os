@@ -267,8 +267,8 @@ mowbite_follower:
     # the spot) and more than max_drive_angle degrees off the course, the mower turns on the spot.
     corner_angle: 15.0
     max_drive_angle: 45.0
-    # Arcs tighter than min_arc_radius m are taken as corners too: on them the inner wheel would run under its dead
-    # band at turn_rate.
+    # Arcs tighter than min_arc_radius m over 0.1 m of path are taken as corners too, as few as keep the path within
+    # 1 cm: on them the inner wheel would run under its dead band at turn_rate.
     min_arc_radius: <platform>
     # A path starts at most max_start_distance m from its first pose and ends within goal_tolerance m of its last.
     max_start_distance: 1.0
@@ -279,6 +279,10 @@ mowbite_follower:
     pose_timeout: 0.5
     max_cross_track: 0.5
     geofence_margin: 0.5
+    # The user 03.12.: base_link may get up to line_tolerance m into an obstacle of the map (whose edge is the line of
+    # the mower's middle) and steers back; a path may start up to max_line_escape m in one if it leads out of it.
+    line_tolerance: 0.1
+    max_line_escape: 0.25
     # m base_link may get from the place a turn on the spot began at, the path ends with TURN_SLIDE beyond (0: no such
     # limit).
     max_turn_slide: <platform>

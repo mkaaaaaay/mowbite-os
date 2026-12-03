@@ -13,6 +13,7 @@ using mowbite_follower::Geofence;
 using mowbite_follower::GuardConfig;
 using mowbite_follower::GuardInput;
 using mowbite_follower::InsideRing;
+using mowbite_follower::LineEscape;
 using mowbite_follower::Ring;
 using mowbite_follower::StopReason;
 using mowbite_follower::TurnFixFresh;
@@ -66,6 +67,48 @@ TEST(Geofence, MarginObstaclesAndProblems) {
   const Geofence two({kLawn, other}, {}, 0.5);
   EXPECT_EQ(two.Check(15, 3), "");
   EXPECT_NE(two.Check(11, 3), "");
+}
+
+// The user 03.12.: the edge of an obstacle of the map is the line of the mower's middle; base_link may get up to the
+// allowance into one. The circles of the camera and the station stay obstacles it must never enter.
+TEST(Geofence, ObstaclesOfTheMapAllowSomeDepth) {
+  const Ring bed = {{6, 2}, {7, 2}, {7, 3}, {6, 3}};
+  Geofence fence({kLawn}, {kTree}, 0.5, {bed}, 0.1);
+  EXPECT_EQ(fence.Problem(), "");
+  EXPECT_NEAR(fence.LineDepth(6.08, 2.5), 0.08, 1e-9);
+  EXPECT_EQ(fence.LineDepth(5.9, 2.5), 0.0);
+  EXPECT_EQ(fence.Check(6.08, 2.5), "");
+  EXPECT_EQ(fence.Check(6.12, 2.5), "the mower is 0.12 m in an obstacle of the map at (6.12, 2.50), at most 0.10 m");
+  EXPECT_NE(fence.Check(4.01, 2.5).find("in an obstacle"), std::string::npos);
+  fence.SetLineAllowance(0.15);
+  EXPECT_EQ(fence.Check(6.12, 2.5), "");
+  // Without an allowance it is an obstacle like the others.
+  EXPECT_NE(Geofence({kLawn}, {}, 0.5, {bed}).Check(6.01, 2.5), "");
+  const Ring broken = {{6, 2}, {7, std::nan("")}, {7, 3}, {6, 3}};
+  EXPECT_NE(Geofence({kLawn}, {}, 0.5, {broken}, 0.1).Problem(), "");
+  EXPECT_NE(Geofence({kLawn}, {}, 0.5, {bed}, std::nan("")).Problem(), "");
+}
+
+// Tron 1, 03.12.: stopped 0.14 m in a bed, every go on ended at once.
+TEST(LineEscape, AStartInAnObstacleOfTheMapGetsOutOfItNeverDeeper) {
+  LineEscape escape(0.1, 0.25, 0.02, true);
+  EXPECT_NEAR(escape.Step(0.14), 0.16, 1e-9);
+  EXPECT_NEAR(escape.Step(0.15), 0.16, 1e-9);
+  EXPECT_NEAR(escape.Step(0.12), 0.14, 1e-9);
+  // Deeper than it was by more than the noise: the geofence stops it.
+  EXPECT_NEAR(escape.Step(0.17), 0.14, 1e-9);
+  EXPECT_NEAR(escape.Step(0.08), 0.1, 1e-9);
+  // Out once: the tolerance again.
+  EXPECT_NEAR(escape.Step(0.13), 0.1, 1e-9);
+  // Too deep, or a path that does not begin outside: no such start.
+  LineEscape deep(0.1, 0.25, 0.02, true);
+  EXPECT_NEAR(deep.Step(0.3), 0.1, 1e-9);
+  LineEscape inward(0.1, 0.25, 0.02, false);
+  EXPECT_NEAR(inward.Step(0.14), 0.1, 1e-9);
+  // Within the tolerance at the start: nothing more.
+  LineEscape near(0.1, 0.25, 0.02, true);
+  EXPECT_NEAR(near.Step(0.05), 0.1, 1e-9);
+  EXPECT_NEAR(near.Step(0.14), 0.1, 1e-9);
 }
 
 TEST(Guard, HealthyPasses) {

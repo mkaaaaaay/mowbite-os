@@ -17,9 +17,13 @@ uint32 start_index
 geometry_msgs/Polygon[] allowed_areas
 # Where base_link must never be.
 geometry_msgs/Polygon[] obstacles
+# The obstacles of the map, whose edge is the line of the mower's middle (the user 02.12.): base_link may get up to the
+# follower's line_tolerance m into one and steers back (the user 03.12.). A path whose first pose lies outside of them
+# may also start with base_link deeper in one, up to max_line_escape m, as long as it gets no deeper.
+geometry_msgs/Polygon[] line_obstacles
 # The body seen from above in base_link (at least 3 points): before every turn on the spot but those at corners of the
 # path (checked by the planner) what it sweeps is checked against allowed_areas, counting only what the turn adds, and
-# obstacles, by at most the follower's turn_room_tolerance (else REASON_OUTSIDE before it turns). Empty: no such check.
+# obstacles and line_obstacles, by at most the follower's turn_room_tolerance (else REASON_OUTSIDE before it turns). Empty: no such check.
 geometry_msgs/Polygon body
 # m/s at most on this path, below the limits of the follower and the driver; 0: those limits.
 float32 max_speed

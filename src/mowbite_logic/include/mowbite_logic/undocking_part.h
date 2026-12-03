@@ -62,6 +62,10 @@ class UndockingPart {
   bool undock_stopping_ = false;
   std::optional<Reason> undock_failure_;
   Reason undock_stop_why_;
+  // The way out stopped on the course of the GNSS antenna, and it left once more after that already.
+  bool course_stopped_ = false;
+  bool course_retried_ = false;
+  std::optional<Reason> course_failure_;
 };
 
 }  // namespace mowbite_logic

@@ -39,6 +39,8 @@ constexpr double kMaxTurnHoldGain = 4.0;
 // s between two reports of hw/wheel_odom at most to count the turn in between, and without one until the wheels
 // count as not reporting.
 constexpr double kWheelGap = 0.2;
+// m the pose may move deeper into an obstacle of the map while the mower gets out of it.
+constexpr double kLineNoise = 0.02;
 
 double MonotonicSeconds() {
   using namespace std::chrono;
@@ -132,6 +134,8 @@ class FollowerNode : public rclcpp::Node {
     }
     geofence_margin_ = declare_parameter("geofence_margin", 0.5);
     turn_room_tolerance_ = declare_parameter("turn_room_tolerance", turn_room_tolerance_);
+    line_tolerance_ = declare_parameter("line_tolerance", line_tolerance_);
+    max_line_escape_ = declare_parameter("max_line_escape", max_line_escape_);
     const double rate = declare_parameter("control_rate", 20.0);
     // Every limit a number in its range: one that is no number would switch its check off.
     const auto above = [](std::initializer_list<double> values) {
@@ -142,12 +146,13 @@ class FollowerNode : public rclcpp::Node {
                 guard_config_.hw_timeout, guard_config_.max_cross_track, guard_config_.max_position_accuracy,
                 gate_timeout_, rate, c.phase_timeout, c.progress_timeout, c.max_start_distance, c.goal_tolerance}) ||
         !(geofence_margin_ >= 0) || !std::isfinite(geofence_margin_) || !(turn_room_tolerance_ >= 0) ||
-        !std::isfinite(turn_room_tolerance_)) {
+        !std::isfinite(turn_room_tolerance_) || !(line_tolerance_ >= 0) || !std::isfinite(line_tolerance_) ||
+        !(max_line_escape_ >= 0) || !std::isfinite(max_line_escape_)) {
       throw std::invalid_argument(
           "mowbite_follower: max_angular, max_linear, speed_fast, speed_slow, speed_turn, creep_speed, turn_rate, "
           "approach_distance, heading_gain, pose_timeout, hw_status_timeout, max_cross_track, max_position_accuracy, "
           "gate_timeout, control_rate, phase_timeout, progress_timeout, max_start_distance and goal_tolerance above 0, "
-          "geofence_margin and turn_room_tolerance from 0 needed");
+          "geofence_margin, turn_room_tolerance, line_tolerance and max_line_escape from 0 needed");
     }
     // The lock of the setup program, looked at with every step of a path; empty without data_dir.
     const std::string data_dir = declare_parameter("data_dir", std::string());
@@ -281,6 +286,8 @@ class FollowerNode : public rclcpp::Node {
     std::vector<Ring> obstacles;
     for (const auto& p : goal->allowed_areas) allowed.push_back(ToRing(p));
     for (const auto& p : goal->obstacles) obstacles.push_back(ToRing(p));
+    std::vector<Ring> lines;
+    for (const auto& p : goal->line_obstacles) lines.push_back(ToRing(p));
     const Ring body = ToRing(goal->body);
     if (!goal->body.points.empty() && body.size() < 3) problem = "a body needs at least 3 points";
     const auto finite = [](const Point2& p) { return std::isfinite(p.x) && std::isfinite(p.y); };
@@ -311,8 +318,14 @@ class FollowerNode : public rclcpp::Node {
     gate_ = goal->gate;
     speed_slow_ = config.speed.speed_slow;
     follower_ = std::make_unique<PathFollower>(config);
-    fence_ = Geofence(std::move(allowed), std::move(obstacles), geofence_margin_);
+    fence_ = Geofence(std::move(allowed), std::move(obstacles), geofence_margin_, std::move(lines), line_tolerance_);
     if (problem.empty()) problem = fence_.Problem();
+    // A start deeper in an obstacle of the map may get out of it only along a path that begins outside of them.
+    line_escape_ = LineEscape(line_tolerance_, max_line_escape_, kLineNoise,
+                              goal->start_index < poses.size() &&
+                                  fence_.LineDepth(poses[goal->start_index].x, poses[goal->start_index].y) <=
+                                      line_tolerance_);
+    line_first_ = true;
     // In the map only: in the station frame the guides and the marker lead the turns.
     if (body.size() >= 3 && !dock) {
       follower_->SetTurnRoom([fence = fence_, body, tolerance = turn_room_tolerance_](const Pose2& at, double delta) {
@@ -370,6 +383,16 @@ class FollowerNode : public rclcpp::Node {
     in.max_off_path = max_off_path_;
     // In the station frame a new sight of the marker moves the pose, not the mower.
     in.turn_slide = dock_frame_ ? 0.0 : follower_->TurnSlide(pose.pose);
+    // From the first fresh pose of the path on: started in an obstacle of the map, out of it along the path.
+    if (!line_first_ || in.pose_age <= guard_config.pose_timeout) {
+      const double depth = fence_.LineDepth(pose.pose.x, pose.pose.y);
+      const double allowance = line_escape_.Step(depth);
+      if (line_first_ && allowance > line_tolerance_) {
+        RCLCPP_INFO(get_logger(), "Starting %.2f m in an obstacle of the map: out of it along the path", depth);
+      }
+      line_first_ = false;
+      fence_.SetLineAllowance(allowance);
+    }
     const GuardResult guard = CheckGuard(guard_config, in, fence_);
     if (guard.reason != StopReason::kNone) {
       Finish(static_cast<uint8_t>(guard.reason), guard.message, follower_->index());
@@ -516,6 +539,11 @@ class FollowerNode : public rclcpp::Node {
   double geofence_margin_ = 0.5;
   // m the body may get out of its room turning on the spot (FollowPath body).
   double turn_room_tolerance_ = 0.05;
+  double line_tolerance_ = 0.1;
+  double max_line_escape_ = 0.25;
+  // Per path: getting out of an obstacle of the map after a start in it, and its first fresh pose is yet to come.
+  LineEscape line_escape_;
+  bool line_first_ = false;
   // max_cross_track of the active goal, 0 for none.
   double max_off_path_ = 0;
   // The active goal is in the station frame.

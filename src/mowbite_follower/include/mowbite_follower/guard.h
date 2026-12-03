@@ -21,14 +21,18 @@ bool InsideRing(const Ring& ring, double x, double y);
 double DistanceToRing(const Ring& ring, double x, double y);
 
 // Where base_link may be: in one of the allowed areas or at most margin (m) outside of all of them, never in an
-// obstacle.
+// obstacle, at most the line allowance (m) into an obstacle of the map, whose edge is the line of the mower's middle.
 class Geofence {
  public:
   Geofence() = default;
-  Geofence(std::vector<Ring> allowed, std::vector<Ring> obstacles, double margin);
+  Geofence(std::vector<Ring> allowed, std::vector<Ring> obstacles, double margin, std::vector<Ring> lines = {},
+           double line_allowance = 0);
 
   // Empty if the point may be there, else why not.
   std::string Check(double x, double y) const;
+  // m the point is in the deepest obstacle of the map it is in, 0 outside of them.
+  double LineDepth(double x, double y) const;
+  void SetLineAllowance(double allowance) { line_allowance_ = allowance; }
   // Empty if the body (base_link), turned on the spot at the place of at from its heading by delta rad, gets at most
   // tolerance m further out of the allowed areas than it is before the turn and at most tolerance m into an obstacle
   // all the way; else by how much more.
@@ -40,6 +44,28 @@ class Geofence {
   std::vector<Ring> allowed_;
   std::vector<Ring> obstacles_;
   double margin_ = 0;
+  std::vector<Ring> lines_;
+  double line_allowance_ = 0;
+};
+
+// The user 03.12.: a path whose first pose lies within tolerance (m) of the obstacles of the map may start with
+// base_link deeper in one, up to max_escape m, and get out of it never deeper than it was plus noise m, until it is
+// within tolerance again. Step gives the line allowance of the geofence for each step of the path from its first on.
+class LineEscape {
+ public:
+  LineEscape() = default;
+  LineEscape(double tolerance, double max_escape, double noise, bool way_out)
+      : tolerance_(tolerance), max_escape_(max_escape), noise_(noise), way_out_(way_out) {}
+  double Step(double depth);
+
+ private:
+  double tolerance_ = 0;
+  double max_escape_ = 0;
+  double noise_ = 0;
+  bool way_out_ = false;
+  bool first_ = true;
+  // m base_link may still be in, 0 without such a start or once out.
+  double escape_ = 0;
 };
 
 // Why the follower stops before the path is done. The numbers are the reasons of FollowPath.action.

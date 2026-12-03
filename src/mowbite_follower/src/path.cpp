@@ -11,6 +11,17 @@ namespace {
 // Poses closer than this (m) are merged, at the same position they are refused.
 constexpr double kMerge = 1e-3;
 constexpr double kSamePosition = 1e-9;
+// A bend is measured over at least this much path (m), so that how densely the planner set its poses does not count.
+constexpr double kBendSpan = 0.1;
+// A bend tighter than min_radius is driven over fewer corners, the path cut by at most this much (m).
+constexpr double kBendCut = 0.01;
+
+double DistanceToSegment(const Pose2& p, const Pose2& a, const Pose2& b) {
+  const double dx = b.x - a.x;
+  const double dy = b.y - a.y;
+  const double t = std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy), 0.0, 1.0);
+  return std::hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+}
 
 }  // namespace
 
@@ -53,6 +64,35 @@ std::string Path::Build(const std::vector<Pose2>& poses, const std::vector<Kind>
     *this = Path();
     return "the poses of the path lie on one point";
   }
+  Measure();
+  std::vector<bool> sharp;
+  std::vector<double> bend = FindCorners(corner_angle, min_radius, &sharp);
+  if (Thin(sharp)) {
+    Measure();
+    bend = FindCorners(corner_angle, min_radius, &sharp);
+  }
+  const size_t n = poses_.size();
+  heading_in_.assign(n, 0.0);
+  heading_out_.assign(n, 0.0);
+  heading_out_[0] = direction_[0];
+  heading_in_[n - 1] = direction_[n - 2];
+  for (size_t i = 1; i + 1 < n; i++) {
+    if (corner_[i]) {
+      heading_in_[i] = direction_[i - 1];
+      heading_out_[i] = direction_[i];
+    } else {
+      // Halfway between the two segments: on an arc of evenly spaced poses that is its tangent.
+      const double turn = NormalizeAngle(direction_[i] - direction_[i - 1]);
+      heading_in_[i] = heading_out_[i] = NormalizeAngle(direction_[i - 1] + 0.5 * turn);
+    }
+  }
+  // From the bends at both ends, so that a short segment between two small turns does not curve sharply.
+  curvature_.assign(n - 1, 0.0);
+  for (size_t i = 0; i + 1 < n; i++) curvature_[i] = 0.5 * (bend[i] + bend[i + 1]);
+  return "";
+}
+
+void Path::Measure() {
   const size_t n = poses_.size();
   s_.assign(n, 0.0);
   length_.assign(n - 1, 0.0);
@@ -64,30 +104,78 @@ std::string Path::Build(const std::vector<Pose2>& poses, const std::vector<Kind>
     direction_[i] = std::atan2(dy, dx);
     s_[i + 1] = s_[i] + length_[i];
   }
-  corner_.assign(n, false);
-  heading_in_.assign(n, 0.0);
-  heading_out_.assign(n, 0.0);
-  heading_out_[0] = direction_[0];
-  heading_in_[n - 1] = direction_[n - 2];
+}
+
+std::vector<double> Path::FindCorners(double corner_angle, double min_radius, std::vector<bool>* sharp) {
+  const size_t n = poses_.size();
+  std::vector<double> turn(n, 0.0);
+  sharp->assign(n, false);
   for (size_t i = 1; i + 1 < n; i++) {
-    const double turn = NormalizeAngle(direction_[i] - direction_[i - 1]);
-    // The radius of the bend over the shorter segment: no segment between two poses that are no corners is then
-    // tighter than min_radius, also where a short one meets a long one (after a turn on the spot of the planner).
-    const double around = std::min(length_[i - 1], length_[i]);
-    corner_[i] = std::abs(turn) > corner_angle || around < min_radius * std::abs(turn);
-    if (corner_[i]) {
-      heading_in_[i] = direction_[i - 1];
-      heading_out_[i] = direction_[i];
-    } else {
-      // Halfway between the two segments: on an arc of evenly spaced poses that is its tangent.
-      heading_in_[i] = heading_out_[i] = NormalizeAngle(direction_[i - 1] + 0.5 * turn);
+    turn[i] = NormalizeAngle(direction_[i] - direction_[i - 1]);
+    (*sharp)[i] = std::abs(turn[i]) > corner_angle;
+  }
+  corner_ = *sharp;
+  std::vector<double> bend(n, 0.0);
+  for (size_t i = 1; i + 1 < n; i++) {
+    if ((*sharp)[i]) continue;
+    // Poses a..b around i, widened on the side of the shorter outer segment until the middles of the outer segments
+    // lie kBendSpan apart along the path, never across a sharp corner or an end.
+    size_t a = i - 1;
+    size_t b = i + 1;
+    double bent = turn[i];
+    auto span = [&] { return 0.5 * (s_[b - 1] + s_[b] - s_[a] - s_[a + 1]); };
+    while (span() < kBendSpan) {
+      const bool back = a > 0 && !(*sharp)[a];
+      const bool ahead = b + 1 < n && !(*sharp)[b];
+      if (!back && !ahead) break;
+      if (back && (!ahead || length_[a] <= length_[b - 1])) {
+        bent += turn[a--];
+      } else {
+        bent += turn[b++];
+      }
     }
+    corner_[i] = span() < min_radius * std::abs(bent);
+    if (!corner_[i]) bend[i] = bent / span();
   }
-  curvature_.assign(n - 1, 0.0);
-  for (size_t i = 0; i + 1 < n; i++) {
-    curvature_[i] = NormalizeAngle(heading_in_[i + 1] - heading_out_[i]) / length_[i];
+  return bend;
+}
+
+bool Path::Thin(const std::vector<bool>& sharp) {
+  const size_t n = poses_.size();
+  auto droppable = [&](size_t i) {
+    return corner_[i] && !sharp[i] && kinds_[i] == kinds_[i - 1] && kinds_[i] == kinds_[i + 1];
+  };
+  std::vector<bool> keep(n, true);
+  bool thinned = false;
+  for (size_t k = 0; k + 1 < n;) {
+    // From pose k on: the furthest pose m that a straight line from k reaches with all droppable poses between
+    // within kBendCut.
+    size_t m = k + 1;
+    while (m + 1 < n && droppable(m)) {
+      bool near = true;
+      for (size_t q = k + 1; q <= m && near; q++) {
+        near = DistanceToSegment(poses_[q], poses_[k], poses_[m + 1]) <= kBendCut;
+      }
+      if (!near) break;
+      m++;
+    }
+    for (size_t q = k + 1; q < m; q++) keep[q] = false;
+    thinned = thinned || m > k + 1;
+    k = m;
   }
-  return "";
+  if (!thinned) return false;
+  size_t to = 0;
+  for (size_t i = 0; i < n; i++) {
+    if (!keep[i]) continue;
+    poses_[to] = poses_[i];
+    kinds_[to] = kinds_[i];
+    source_[to] = source_[i];
+    to++;
+  }
+  poses_.resize(to);
+  kinds_.resize(to);
+  source_.resize(to);
+  return true;
 }
 
 size_t Path::Merged(size_t given) const {

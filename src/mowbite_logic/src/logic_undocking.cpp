@@ -25,6 +25,7 @@ void UndockingPart::OnGnssFix(CoreAccess core, double x, double y) {
                            " deg off the line of the docking station, at most " +
                            Degrees(core.config().undock.course_limit) +
                            " deg allowed: the station may be turned, or its heading was recorded wrong";
+  course_stopped_ = true;
   StopUndocking(core, Reason("path_failed", text), Reason("STOPPED", text));
 }
 
@@ -126,6 +127,9 @@ void UndockingPart::StartUndocking(CoreAccess core, DockCheck purpose, double x,
   undock_y_ = y;
   undock_heading_ = core.DockedHeading();
   undock_fix_start_.reset();
+  course_stopped_ = false;
+  course_retried_ = false;
+  course_failure_.reset();
   core.effects().SetDue<ChargeOff>(core.charge_stop());
   core.effects().Drop<UndockPath>();
   undock_stopping_ = false;
@@ -194,6 +198,10 @@ void UndockingPart::OnUndockEnded(CoreAccess core, LegEnd end, const Reason& rea
   } else if (end == LegEnd::kGps) {
     const Reason failure("no_gps", "Undocking stopped: " + reason.message);
     EndUndocking(core, failure, failure);
+  } else if (course_retried_ && course_failure_) {
+    // The second way out did not get going, e.g. with the heading aligned to the course meanwhile: the course tells.
+    const Reason failure("path_failed", course_failure_->message + " (leaving once more: " + reason.message + ")");
+    EndUndocking(core, failure, failure);
   } else {
     const Reason failure("path_failed", "Undocking failed: " + reason.message);
     EndUndocking(core, failure, failure);
@@ -201,6 +209,24 @@ void UndockingPart::OnUndockEnded(CoreAccess core, LegEnd end, const Reason& rea
 }
 
 void UndockingPart::EndUndocking(CoreAccess core, const std::optional<Reason>& failure, const Reason& why) {
+  // The user 03.12.: where the course stopped the way out, the mower off the contacts leaves once more from where it
+  // stands, the course measured anew: a jump of the antenna passes then, a station turned against the map stops it
+  // again and ends undocking as before.
+  if (failure && course_stopped_ && !course_retried_ && core.pose() && !core.DockContact()) {
+    // A copy first: failure may be undock_failure_ itself.
+    const Reason first = *failure;
+    course_stopped_ = false;
+    course_retried_ = true;
+    course_failure_ = first;
+    undock_stopping_ = false;
+    undock_failure_.reset();
+    undock_stop_why_ = Reason();
+    undock_fix_start_.reset();
+    core.Notify(first.message + "; leaving once more from where the mower stands");
+    core.effects().Replace(PlanLeave(core.pose()->x, core.pose()->y, undock_heading_, !core.ContactsBack(),
+                                     core.config().undock, core.config().dock));
+    return;
+  }
   if (failure) {
     json details = json::object();
     PutReason(&details, "UNDOCKING_FAILED", *failure);
