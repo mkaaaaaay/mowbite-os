@@ -68,7 +68,11 @@ Duties:
   release, the user releases in the app.
 - `wheels_at_rest` and `blade_at_rest` of `hw/status` (optional) say that wheels and blade are proven to stand, from
   fresh reports and the stop times of the platform; a stop on `mowbite/stop` latches unless both are true. A driver
-  that leaves them false gets a latch for every such stop, also at rest on the station.
+  that leaves them false gets a latch for every such stop, also at rest on the station. `tron_mcu`: wheels at rest
+  with no drive command pending and neither a speed frame nor a wheel report at `wheel_still_speed` or more for
+  `wheel_stop_time`, the last wheel report at most 0.5 s old; blade at rest when off and not asked for since
+  `blade_stop_time`, no off frame left, a report at most 1 s old and below `blade_still_rpm`. A reconnect forgets the
+  reports, both stay false until new ones come.
 - Inputs one by one (optional): `hw/inputs` names every input with its role, the emergency it brings, whether it is
   switched, and `held` when the board keeps it switched until the release (then a release is the only way to see
   that the sensor is free). The setup program checks every line of a role with it, so a dead contact of a pair

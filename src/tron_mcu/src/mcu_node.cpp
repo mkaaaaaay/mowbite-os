@@ -1093,6 +1093,8 @@ class McuNode : public rclcpp::Node {
       msg.moving = state.moving;
       msg.blade_on = state.blade_on;
       msg.blade_off_reason = static_cast<uint8_t>(state.blade_off_reason);
+      msg.wheels_at_rest = state.wheels_at_rest;
+      msg.blade_at_rest = state.blade_at_rest;
       if (state.blade_on != blade_on_logged_) {
         blade_on_logged_ = state.blade_on;
         if (state.blade_on) {
