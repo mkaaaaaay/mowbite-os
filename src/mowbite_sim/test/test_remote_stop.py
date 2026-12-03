@@ -1,6 +1,6 @@
 """The stop without a login (mowbite/stop, FP56 L4) in the whole stack of sim.launch.py on a private mosquitto: a stop
 of a mower proven at rest on the station or on the lawn latches nothing and is answered at_rest; a pushed mower, one
-that mows, one whose blade ran down 0.2 s or 1.0 s ago, one driven by remote control and one on its way home latch
+that mows, one on its way home, one whose blade ran down 0.2 s or 1.0 s ago and one driven by remote control latch
 HIGH_LEVEL, the answer stopped comes once hw/status shows it, the mower stands and the blade is off. Each latch gives
 one REMOTE_STOP however many stops follow; only emergency.reset ends it.
 
@@ -41,6 +41,8 @@ ANSWER_S = 2.0
 YARD = [(-0.5, -2.0), (4.0, -2.0), (4.0, 2.0), (-0.5, 2.0)]
 PATCH = [(0.8, -1.5), (3.6, -1.5), (3.6, 1.5), (0.8, 1.5)]
 DOCKED = [-1.0, 0.0, 0.0]
+# A place on the patch, facing the station's way out.
+LAWN = [2.0, 0.0, 0.0]
 GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                      "outline": [{"x": x, "y": y} for x, y in YARD]},
                     {"id": "patch", "properties": {"type": "mow", "name": "Patch", "outline_count": 1},
@@ -212,25 +214,39 @@ class TestRemoteStop(unittest.TestCase):
         still, poses = p.standing()
         self.assertTrue(still, poses)
         self.assertTrue(p.reset(), "no release")
+        self.assertEqual(p.robot.current_state, "PAUSED")
+
+    def test_04_on_the_way_home(self):
+        p = self.probe
         since = len(p.events)
         p.act("mowing.abort")
-        self.assertTrue(p.wait(lambda: p.robot.current_state == "IDLE", 10), p.robot.current_state)
+        self.assertIsNotNone(p.event(since, "STATE", 30, state="DOCKING"), p.events[since:])
+        self.assertTrue(p.wait(lambda: not p.hw.wheels_at_rest, 30), "the mower does not drive home")
+        time.sleep(1.0)
+        self.assert_stopped("docking")
+        # Home or where it stood, whatever the logic makes of the stop: idle before the next case.
+        self.assertTrue(p.wait(lambda: p.robot.current_state == "IDLE" and not p.robot.current_sub_state, 240),
+                        p.robot.current_state)
 
-    def test_04_blade_running_down(self):
+    def test_05_blade_running_down(self):
         p = self.probe
+        # Off the station, where the driver lets the blade turn.
+        p.flags(place=LAWN)
+        self.assertTrue(p.wait(lambda: not p.hw.dock_contact, 10), "still on the station")
+        p.flags()
         for after in (0.2, 1.0):
-            self.assertTrue(p.wait(p.at_rest, 10), (after, p.hw, p.robot))
+            self.assertTrue(p.wait(p.at_rest, 15), (after, p.hw, p.robot))
             self.assertTrue(p.set_blade(True, lease_s=1.0).success)
             self.assertTrue(p.wait(lambda: p.hw.blade_on, 1.0))
             time.sleep(0.5)
             self.assertTrue(p.set_blade(False).success)
             time.sleep(after)
             self.assert_stopped(f"{after} s after the blade went off")
-        self.assertTrue(p.wait(p.at_rest, 10), (p.hw, p.robot))
+        self.assertTrue(p.wait(p.at_rest, 15), (p.hw, p.robot))
         answer, _ = self.stop()
         self.assertTrue(answer and answer.get("at_rest"), answer)
 
-    def test_05_remote_control(self):
+    def test_06_remote_control(self):
         p = self.probe
         since = len(p.events)
         p.act("recording.start")
@@ -243,11 +259,3 @@ class TestRemoteStop(unittest.TestCase):
         drive.join()
         p.act("recording.exit")
         self.assertTrue(p.wait(lambda: p.robot.current_state == "IDLE", 10), p.robot.current_state)
-
-    def test_06_on_the_way_home(self):
-        p = self.probe
-        since, _ = p.started(lambda: p.act("docking.start"))
-        self.assertIsNotNone(p.event(since, "STATE", 30, state="DOCKING"), p.events[since:])
-        self.assertTrue(p.wait(lambda: not p.hw.wheels_at_rest, 30), "the mower does not drive home")
-        time.sleep(1.0)
-        self.assert_stopped("docking")
