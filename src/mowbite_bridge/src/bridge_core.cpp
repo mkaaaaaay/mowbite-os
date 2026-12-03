@@ -271,7 +271,9 @@ void BridgeCore::Answer(const RpcCall& call, const Reply& to) {
       const bool open = !call.id.is_null() || to.topic != kResponseTopic;
       const std::string id = open ? Open(call.id, call.method, to) : "";
       const Json params = OwnParams(call.method, call.params);
-      out_.requests.push_back({call.method, params.is_null() ? "" : params.dump(), id});
+      // An empty list is JSON-RPC by position without arguments: no params for the node, as the app sends such calls.
+      const bool none = params.is_null() || (params.is_array() && params.empty());
+      out_.requests.push_back({call.method, none ? "" : params.dump(), id});
       return;
     }
     case Route::kHost: return;

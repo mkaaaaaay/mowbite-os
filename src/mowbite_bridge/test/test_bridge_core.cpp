@@ -319,6 +319,13 @@ TEST_F(Core, MethodsOfTheNodesAreForwardedAsTheyCame) {
   EXPECT_NE(out.requests[0].id.rfind(kInternalCall, 0), 0u);
   EXPECT_EQ(out.requests[1].params, "");
   EXPECT_EQ(out.requests[1].id, "");
+  // A call without arguments as the app sends it, and a list with one.
+  core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"docking.start","params":[],"id":"8"})", false);
+  core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"docking.start","params":[1],"id":"9"})", false);
+  out = core_.Take();
+  ASSERT_EQ(out.requests.size(), 2u);
+  EXPECT_EQ(out.requests[0].params, "");
+  EXPECT_EQ(out.requests[1].params, "[1]");
 
   // An id longer than kMaxIdBytes as JSON is refused; the node never sees the request.
   const std::string long_id(kMaxIdBytes, 'i');
