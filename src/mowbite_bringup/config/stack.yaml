@@ -267,8 +267,8 @@ mowbite_follower:
     # the spot) and more than max_drive_angle degrees off the course, the mower turns on the spot.
     corner_angle: 15.0
     max_drive_angle: 45.0
-    # Arcs tighter than min_arc_radius m are taken as corners too: on them the inner wheel would run under its dead
-    # band at turn_rate.
+    # Arcs tighter than min_arc_radius m over 0.1 m of path are taken as corners too, as few as keep the path within
+    # 1 cm: on them the inner wheel would run under its dead band at turn_rate.
     min_arc_radius: <platform>
     # A path starts at most max_start_distance m from its first pose and ends within goal_tolerance m of its last.
     max_start_distance: 1.0

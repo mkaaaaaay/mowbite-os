@@ -45,7 +45,8 @@ struct Projection {
 class Path {
  public:
   // Empty if the poses make a path, else why not. A corner is a pose where the direction of travel turns by more
-  // than corner_angle (rad), or bends tighter than min_radius (m); there the mower stops and turns on the spot.
+  // than corner_angle (rad), or bends tighter than min_radius (m) over at least 0.1 m of path; there the mower stops
+  // and turns on the spot. Within such a tight bend only the corners needed to stay within 1 cm of it are kept.
   std::string Build(const std::vector<Pose2>& poses, const std::vector<Kind>& kinds, double corner_angle,
                     double min_radius = 0.0);
 
@@ -71,6 +72,16 @@ class Path {
   Projection Project(double x, double y, size_t first, size_t last) const;
 
  private:
+  // s_, length_ and direction_ from poses_.
+  void Measure();
+  // corner_, and where the turn at a single pose is over corner_angle in sharp. A bend is measured over at least
+  // 0.1 m of path; returns its curvature at each pose that is no corner (1/m, 0 on corners and ends).
+  std::vector<double> FindCorners(double corner_angle, double min_radius, std::vector<bool>* sharp);
+  // Drops corners of bends tighter than min_radius where a straight line between the poses kept passes within 1 cm of
+  // them, so that the mower turns on the spot fewer times; the kind of a pose and of its neighbours must be the same.
+  // Whether a pose was dropped.
+  bool Thin(const std::vector<bool>& sharp);
+
   std::vector<Pose2> poses_;
   std::vector<Kind> kinds_;
   std::vector<size_t> source_;

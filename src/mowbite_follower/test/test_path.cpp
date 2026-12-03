@@ -21,6 +21,15 @@ Path Built(const std::vector<Pose2>& poses) {
   return path;
 }
 
+int Corners(const Path& path) {
+  int corners = 0;
+  for (size_t i = 0; i < path.size(); i++) corners += path.corner(i) ? 1 : 0;
+  return corners;
+}
+
+// m from p to the path.
+double Off(const Path& path, const Pose2& p) { return path.Project(p.x, p.y, 0, path.size() - 2).distance; }
+
 }  // namespace
 
 TEST(Path, NormalizeAngleIsHalfOpen) {
@@ -97,23 +106,63 @@ TEST(Path, CornersOverFifteenDegrees) {
   }
 }
 
-// F4: an arc tighter than min_radius is a row of corners, one of the turn radius 0.44 is not.
+// F4: an arc tighter than min_radius is driven over corners, as few as keep the path within 1 cm of its poses; one of
+// the turn radius 0.44 has none.
 TEST(Path, ArcsTighterThanTheMinimumRadiusAreCorners) {
   std::vector<Pose2> poses = Line(0, 0, 0, 1.0);
   Append(poses, Arc(poses.back(), 0.13, -M_PI));
   Append(poses, Line(poses.back().x, poses.back().y, poses.back().yaw, 1.0), true);
   Path path;
   ASSERT_EQ(path.Build(poses, {}, kCorner, 0.3), "");
-  int corners = 0;
-  for (size_t i = 0; i < path.size(); i++) corners += path.corner(i) ? 1 : 0;
-  EXPECT_GE(corners, 17);
+  EXPECT_GE(Corners(path), 3);
+  EXPECT_LE(Corners(path), 6);
   EXPECT_FALSE(path.corner(5));
+  for (const Pose2& p : poses) EXPECT_LE(Off(path, p), 0.01 + 1e-9);
   ASSERT_EQ(path.Build(poses, {}, kCorner, 0.0), "");
-  for (size_t i = 0; i < path.size(); i++) EXPECT_FALSE(path.corner(i)) << i;
+  EXPECT_EQ(path.size(), poses.size());
+  EXPECT_EQ(Corners(path), 0);
   std::vector<Pose2> wide = Line(0, 0, 0, 1.0);
   Append(wide, Arc(wide.back(), 0.44, M_PI));
   ASSERT_EQ(path.Build(wide, {}, kCorner, 0.3), "");
-  for (size_t i = 0; i < path.size(); i++) EXPECT_FALSE(path.corner(i)) << i;
+  EXPECT_EQ(Corners(path), 0);
+}
+
+// Tron 1, 03.12.: the planner rounds the bends of its lanes with arcs of about 0.22 m, 3 to 4 cm between the poses,
+// and each of those poses was a corner. Over 0.1 m of path a bend of 30 deg is wider than min_radius and driven as an
+// arc; one of 90 deg keeps a few corners, within 1 cm of its poses.
+TEST(Path, BendsOfTheLanesTurnOnTheSpotRarely) {
+  for (const double degrees : {30.0, 90.0}) {
+    SCOPED_TRACE(degrees);
+    std::vector<Pose2> poses = Line(0, 0, 0, 1.0);
+    Append(poses, Arc(poses.back(), 0.22, degrees * kDeg, 0.035));
+    Append(poses, Line(poses.back().x, poses.back().y, poses.back().yaw, 1.0), true);
+    Path path;
+    ASSERT_EQ(path.Build(poses, {}, kCorner, 0.3), "");
+    EXPECT_LE(Corners(path), degrees > 45.0 ? 3 : 0);
+    for (size_t i = 0; i + 1 < path.size(); i++) EXPECT_LE(std::abs(path.curvature(i)), 1.0 / 0.3 + 1e-9) << i;
+    for (const Pose2& p : poses) EXPECT_LE(Off(path, p), 0.01 + 1e-9);
+    // Where a pose was dropped the given index maps to the pose before it.
+    for (size_t i = 0; i < poses.size(); i++) EXPECT_LE(path.source(path.Merged(i)), i);
+  }
+}
+
+// Tron 1, 03.12.: a gentle bend with poses alternately 1 and 7 cm apart. Over the 1 cm segment alone the radius
+// was below min_radius and every second pose a corner, 20 to 36 stops a minute.
+TEST(Path, ShortSegmentsOnAGentleBendAreNoCorners) {
+  std::vector<Pose2> poses = Line(0, 0, 0, 1.0);
+  const Pose2 start = poses.back();
+  const double r = 1.0;
+  double along = 0;
+  for (int i = 0; along < 1.5; i++) {
+    along += i % 2 == 0 ? 0.01 : 0.07;
+    const double yaw = along / r;
+    poses.push_back({start.x + r * std::sin(yaw), start.y + r * (1.0 - std::cos(yaw)), yaw});
+  }
+  Path path;
+  ASSERT_EQ(path.Build(poses, {}, kCorner, 0.3), "");
+  EXPECT_EQ(path.size(), poses.size());
+  EXPECT_EQ(Corners(path), 0);
+  for (size_t i = 14; i + 3 < path.size(); i++) EXPECT_NEAR(path.curvature(i), 1.0 / r, 0.1) << i;
 }
 
 // A turn on the spot of the planner in 2 mm steps, then 4.5 deg onto 9 cm segments (full run 08.11.): without the
