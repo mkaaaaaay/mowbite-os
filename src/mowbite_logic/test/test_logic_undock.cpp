@@ -512,6 +512,74 @@ TEST(Undock, TheCourseProbeStopsAMowerLeavingAskew) {
   EXPECT_TRUE(core.TakeChargeOn());
 }
 
+// The user 03.12.: off the contacts after the course stopped the way out (Tron 1, a jump of the antenna), the mower
+// leaves once more from where it stands with the course measured anew; stopped again it fails as before.
+TEST(Undock, AfterTheCourseStopTheMowerLeavesOnceMore) {
+  for (const bool jump : {true, false}) {
+    SCOPED_TRACE(jump);
+    TestCore core = Docked();
+    StartUndocking(core);
+    ChargedOff(core);
+    core.TakeEvents();
+    core.TakeNotices();
+    const double ax = kStartX + 0.1;
+    core.OnGnssFix(ax, 0.0);
+    core.OnGnssFix(ax + 0.35 * std::cos(Rad(26)), 0.35 * std::sin(Rad(26)));
+    EXPECT_TRUE(core.TakeDriveCancel());
+    core.OnHardwareStatus(Healthy(false));
+    core.OnPose(PoseAt(kStartX + 0.35, kDock.y));
+    core.OnUndockEnded(LegEnd::kCanceled, Reason("STOPPED", "canceled"));
+    EXPECT_TRUE(core.Undocking());
+    EXPECT_FALSE(Find(core.TakeEvents(), "UNDOCKING_FAILED"));
+    const auto notices = core.TakeNotices();
+    EXPECT_TRUE(std::any_of(notices.begin(), notices.end(), [](const std::string& n) {
+      return n.find("26 deg off the line of the docking station") != std::string::npos &&
+             n.find("; leaving once more from where the mower stands") != std::string::npos;
+    }));
+    const auto path = core.TakeUndockPath();
+    ASSERT_TRUE(path);
+    EXPECT_NEAR(path->poses.front().x, kStartX + 0.35, 1e-9);
+    // The course from the first fix of the new way.
+    const double bx = kStartX + 0.45;
+    core.OnGnssFix(bx, 0.0);
+    if (jump) {
+      core.OnGnssFix(bx + 0.4, 0.0);
+      core.OnUndockEnded(LegEnd::kDone, Reason("DONE", "done"));
+      EXPECT_TRUE(core.Mowing());
+      continue;
+    }
+    core.OnGnssFix(bx + 0.35 * std::cos(Rad(15)), 0.35 * std::sin(Rad(15)));
+    EXPECT_TRUE(core.TakeDriveCancel());
+    core.OnUndockEnded(LegEnd::kCanceled, Reason("STOPPED", "canceled"));
+    EXPECT_TRUE(core.Idle());
+    EXPECT_TRUE(Find(core.TakeEvents(), "UNDOCKING_FAILED"));
+  }
+}
+
+// Sim test_undock, 03.12.: by the second way out the heading was aligned to the course and the follower refused the
+// straight path. The failure still tells of the course.
+TEST(Undock, ASecondWayOutThatDoesNotStartTellsOfTheCourse) {
+  TestCore core = Docked();
+  StartUndocking(core);
+  ChargedOff(core);
+  const double ax = kStartX + 0.1;
+  core.OnGnssFix(ax, 0.0);
+  core.OnGnssFix(ax + 0.35 * std::cos(Rad(15)), 0.35 * std::sin(Rad(15)));
+  core.OnHardwareStatus(Healthy(false));
+  core.OnPose(PoseAt(kStartX + 0.35, kDock.y));
+  core.OnUndockEnded(LegEnd::kCanceled, Reason("STOPPED", "canceled"));
+  ASSERT_TRUE(core.TakeUndockPath());
+  core.TakeEvents();
+  core.OnUndockEnded(LegEnd::kFailed, Reason("INVALID", "the mower faces 15 deg off the start of the path"));
+  EXPECT_TRUE(core.Idle());
+  const auto events = core.TakeEvents();
+  const Event* failed = Find(events, "UNDOCKING_FAILED");
+  ASSERT_TRUE(failed);
+  const std::string message = failed->details["message"];
+  EXPECT_NE(message.find("drove 15 deg off the line of the docking station"), std::string::npos) << message;
+  EXPECT_NE(message.find("leaving once more: the mower faces 15 deg off the start"), std::string::npos) << message;
+}
+
 TEST(Undock, StandingInTheHollowFails) {
   TestCore core = Docked();
   StartUndocking(core);

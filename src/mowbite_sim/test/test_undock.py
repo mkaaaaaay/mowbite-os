@@ -3,7 +3,7 @@ behind the start and in the map. The mower is put on the station by hand (flag p
 reference, switches charging off, leaves the station 0.8 m straight ahead at no more than 0.15 m/s and then mows; a
 drive from the station goes on after it. Refused when the way out ends outside of the areas (DOCK_UNREACHABLE), stopped
 by abort_undocking, UNDOCKING_FAILED when the wheels cannot climb out of the hollows (charging goes on again) and when
-the mower leaves at an angle to the station in the map (the course probe).
+the mower leaves at an angle to the station in the map (the course probe, once more from where it stopped).
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_undock.py
 """
@@ -258,9 +258,12 @@ class TestUndock(unittest.TestCase):
         self.assertAlmostEqual(int(drove.group(1)), 15, delta=2)
         self.assertTrue(p.wait(lambda: p.robot.current_state == "IDLE", 3))
         truth = p.truth()
-        # Stopped soon after the probe began, straight on the line of the real station.
-        self.assertLess(truth["x"], -0.5, truth)
+        # The user 03.12.: after the first stop it leaves once more from there. With the heading aligned to the course
+        # meanwhile the follower refuses that straight way, else the course stops it again: straight on the line of
+        # the real station either way.
+        self.assertLess(truth["x"], 0.0, truth)
         self.assertLess(abs(truth["y"]), 0.01, truth)
         types = [e["type"] for e in p.events[since:]]
         self.assertNotIn("UNDOCKED", types)
+        self.assertEqual(types.count("UNDOCKING_FAILED"), 1, types)
         p.replace(LAWN)
