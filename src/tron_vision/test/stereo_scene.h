@@ -5,6 +5,8 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <string>
 #include <vector>
 
 #include "mowbite_obstacles/ground.h"
@@ -17,14 +19,32 @@ inline StereoCalibration TronCalibration() {
   StereoCalibration c;
   c.width = 640;
   c.height = 480;
-  c.left = {446.43, 447.85, 318.99, 232.69, -0.0336, -0.3081, 0.6034, -0.3920};
-  c.right = {445.88, 448.23, 314.35, 231.34, -0.0666, -0.1297, 0.2200, -0.1225};
+  c.left = FisheyeLens{446.43, 447.85, 318.99, 232.69, -0.0336, -0.3081, 0.6034, -0.3920};
+  c.right = FisheyeLens{445.88, 448.23, 314.35, 231.34, -0.0666, -0.1297, 0.2200, -0.1225};
   const double r[9] = {0.99996, 0.00309, 0.00856, -0.00312, 0.99999, 0.00287, -0.00855, -0.00290, 0.99996};
   for (int i = 0; i < 9; i++) c.rotation[i] = r[i];
   c.translation[0] = -0.06033;
   c.translation[1] = 0.00015;
   c.translation[2] = 0.00325;
   return c;
+}
+
+// A block as tron-hwinit copies it from the EEPROM of the stereo module (ReadFactoryCalibration), with numbers like
+// those of the first Tron, rounded: each eye fx fy cx cy k1 k2 k3 p1 p2, then rotation vector (rad) and translation
+// (mm).
+inline std::string FactoryBlock(uint32_t marker = 0x56781234) {
+  std::string b(256, '\0');
+  const auto put = [&b](size_t at, const std::vector<float>& values) {
+    for (size_t i = 0; i < values.size(); i++) std::memcpy(&b[at + 4 * i], &values[i], 4);
+  };
+  std::memcpy(&b[0], &marker, 4);
+  // A pair for another image size before the 640 x 480 one.
+  put(0x04, {757.6f, 757.0f, 541.6f, 399.5f, -0.41f, 0.205f, -0.056f, 0.00015f, -0.00038f});
+  put(0x28, {751.2f, 750.8f, 538.2f, 397.8f, -0.41f, 0.21f, -0.059f, 0.00009f, -0.00019f});
+  put(0x4c, {449.03f, 448.66f, 322.0f, 237.28f, -0.4111f, 0.2053f, -0.05597f, 0.000114f, -0.000392f});
+  put(0x70, {445.20f, 444.99f, 320.0f, 236.23f, -0.4134f, 0.2099f, -0.05898f, 0.000061f, -0.000194f});
+  put(0x94, {-0.001237f, 0.002635f, -0.002346f, -60.075f, 0.323f, 0.287f});
+  return b;
 }
 
 struct V3 {
@@ -102,7 +122,7 @@ struct Scene {
   }
 
   // Mean of 2 x 2 rays across a pixel, like the blur of a lens.
-  uint8_t Pixel(const FisheyeLens& lens, double x, double y, const V3& origin, bool right) const {
+  uint8_t Pixel(const EyeLens& lens, double x, double y, const V3& origin, bool right) const {
     const double* r = calibration.rotation;
     int sum = 0;
     for (const double dy : {-0.25, 0.25}) {

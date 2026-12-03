@@ -983,13 +983,21 @@ shows it on the simulated Tron.
 - The Tron as an example: `tron_stereo` (`obstacles: true`) runs its stereo camera on after the self-test, the model
   on the left eye on an NPU core of its own at 5 Hz, and places each box by the ground (`mowbite_obstacles::ground`)
   and by stereo depth (search along the epipolar line, median in the lower part of the box). Its file holds the
-  classes by kind (`kind_person`, `kind_animal`, `kind_ignore`), `calibration_path` (both eyes as fisheye, made from
-  boards held before the camera, also low and at the edges) and `mount` (measured with a board lying flat at known
-  places on the floor); without one of them, with `kind_person` empty or with a class name the model does not know
-  it reports NOT_SET_UP. A size probe (`known_heights`) only ever moves objects farther away, never a person or an
-  animal. A result of a frame older than 0.5 s gives no sight. Sight: dark (lower half, sooner at the highest gain),
-  bright, covered (eyes unlike, or no depth while driving), frames that stand still; the limits are start values
-  until measured on the mower.
+  classes by kind (`kind_person`, `kind_animal`, `kind_ignore`), the calibration of both eyes and `mount` (measured
+  with a board lying flat at known places on the floor); without one of them, with `kind_person` empty or with a class
+  name the model does not know it reports NOT_SET_UP with the reason. The calibration comes from the camera module:
+  the vendor stores one per unit in its EEPROM (plumb_bob, block at 0x3d00, see `ReadFactoryCalibration`), which
+  `tron-hwinit` copies at boot to `factory_calibration_path` because the EEPROM is root only. A file of the owner at
+  `calibration_path` (fisheye or plumb_bob, made from boards held before the camera, also low and at the edges) goes
+  first, for a module without one or after a swap; a file that is there but does not read is never passed over. On
+  a new mower look for such a calibration in the module before measuring one, and check it against your own board
+  views (reprojection per eye and distance to the epipolar line; on the Tron both about as good as an own fisheye
+  calibration, 0.33 and 0.07 px median). The mount belongs to the calibration it was measured with: a calibration
+  from another source turns the axis of the eye by a few tenths of a degree.
+  A size probe (`known_heights`) only ever moves objects farther away, never a person or an animal. A result of a
+  frame older than 0.5 s gives no sight. Sight: dark (lower half, sooner at the highest gain), bright, covered (eyes
+  unlike, or no depth while driving), frames that stand still; the limits are start values until measured on the
+  mower.
 - In the simulation `fake_obstacles` reports the things of a scene file (`config/obstacles_scene.example.json`) from
   the true pose of the fake board, and reads the file again when it changes; `test_obstacles.py` drives the node
   through the app interface, `test_obstacle_stop.py` the hold in the whole stack, `test_obstacle_avoid.py` driving

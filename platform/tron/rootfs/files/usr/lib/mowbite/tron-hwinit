@@ -93,6 +93,18 @@ fi
 if [ -n "$stereo_fail" ]; then echo "failed $stereo_fail"; else echo configured; fi > "$STATUS"
 echo "tron-hwinit: stereo: $(cat "$STATUS")"
 
+# The vendor's calibration of the stereo module, 256 bytes from 0x3d00 of its EEPROM, for tron_stereo
+# (factory_calibration_path): the EEPROM is root only. Read once here, after the setup of the bridge on the same bus.
+FACTORY=/run/mowbite/stereo-factory-calibration
+rm -f "$FACTORY" "$FACTORY.new"
+if dd if=/sys/bus/i2c/devices/8-0050/eeprom of="$FACTORY.new" bs=256 skip=61 count=1 2>/dev/null &&
+    [ "$(stat -c %s "$FACTORY.new")" = 256 ] && chgrp mowbite "$FACTORY.new" && chmod 0440 "$FACTORY.new"; then
+    mv "$FACTORY.new" "$FACTORY"
+else
+    rm -f "$FACTORY.new"
+    echo "tron-hwinit: stereo: no factory calibration"
+fi
+
 # Rear camera: power on (GPIO 113) while usb2 is off, then usb2 on again.
 sleep 0.5
 run sh -c 'echo 0 > /sys/bus/usb/devices/usb2/authorized'

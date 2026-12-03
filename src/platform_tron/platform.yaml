@@ -312,17 +312,21 @@ tron_stereo:
     # leaves the blade without the host: the MCU then stops the blade motor by itself within 0.4 s (T6, without disc).
     stream_while_mowing: true
     # Obstacles ahead (hw/obstacles at obstacle_rate 5/s): the camera runs on after its self-test and the model of
-    # tron_vision looks at the left eye on NPU core 2. Without calibration_path (both eyes, from the calibration of this
-    # Tron) or mount (x, y, z in m and yaw, pitch, roll in rad of the left eye in base_link) it reports NOT_SET_UP.
+    # tron_vision looks at the left eye on NPU core 2. Calibration of both eyes: calibration_path where the owner put
+    # one, else the vendor's calibration from the EEPROM of the module, copied by tron-hwinit at boot. Without either
+    # or without mount (x, y, z in m and yaw, pitch, roll in rad of the left eye in base_link) it reports NOT_SET_UP.
     # obstacle_rate, range_max, score_threshold: the defaults of the node.
     obstacles: true
     camera_id: stereo
     calibration_path: /userdata/mowbite-vision/stereo-calibration.txt
+    factory_calibration_path: /run/mowbite/stereo-factory-calibration
     npu_core: 2
     gain_wish_file: /run/mowbite-os/stereo-gain/wish
     # Measured on the first Tron with a board at five places on the floor (18.11.), checked with a spirit level at 74
-    # and 115 cm before the bumper; a value of this mower goes to <data_dir>/tron.yaml.
-    mount: [0.4681, 0.0311, 0.1397, 0.00838, 0.02548, 0.00105]
+    # and 115 cm before the bumper, evaluated with the factory calibration (03.12.; with the own fisheye calibration of
+    # 18.11. it was 0.0045 m farther back, 0.2 deg less pitch and more yaw); a value of this mower goes to
+    # <data_dir>/tron.yaml.
+    mount: [0.4726, 0.0307, 0.1394, 0.00436, 0.02862, 0.00087]
     # Classes of the model by kind; any other class is an object. The classes of best_large_0208.
     kind_person: [person]
     kind_animal: [dog, cat, hedgehog, rabbit]
