@@ -53,6 +53,7 @@ void NtripClient::SetConfig(const std::optional<NtripConfig>& config, double now
   if (config == config_) return;
   config_ = config;
   source_checked_ = false;
+  access_frame_.reset();
   retry_delay_ = timing_.first_retry_s;
   next_attempt_ = now;
   gga_wait_until_ = now + timing_.gga_wait_s;
@@ -82,6 +83,7 @@ std::string NtripClient::BeginAttempt(double now) {
   close_reason_.reset();
   reader_ = ResponseReader();
   framer_.Reset();
+  relogin_refused_ = false;
   last_data_ = now;
   last_gga_sent_.reset();
   streaming_since_.reset();
@@ -103,9 +105,13 @@ void NtripClient::OnBytes(const uint8_t* data, size_t size, double now, std::vec
     case ResponseReader::Result::kPending: return;
     case ResponseReader::Result::kStreaming: break;
     case ResponseReader::Result::kUnauthorized:
-      state_ = ClientState::kRejected;
       last_error_ = "login refused (" + std::to_string(reader_.status_code()) + ")";
       close_reason_ = last_error_;
+      if (access_frame_ && now - *access_frame_ <= timing_.relogin_window_s) {
+        relogin_refused_ = true;
+        return;
+      }
+      state_ = ClientState::kRejected;
       if (!rejected_reported_) {
         rejected_reported_ = true;
         // The login stays refused until the access changes: no LOST on top of it.
@@ -134,6 +140,7 @@ void NtripClient::OnBytes(const uint8_t* data, size_t size, double now, std::vec
   if (frames.size() > before) {
     frames_ += frames.size() - before;
     last_frame_ = now;
+    access_frame_ = now;
     // A caster that ends every stream after its first frames keeps the delay growing.
     if (streaming_since_ && now - *streaming_since_ >= timing_.stable_s) retry_delay_ = timing_.first_retry_s;
     last_error_.clear();
@@ -192,9 +199,11 @@ void NtripClient::OnClosed(double now, const std::string& error) {
     next_attempt_ = now + timing_.first_retry_s;
     return;
   }
+  const double limit = relogin_refused_ ? timing_.max_relogin_retry_s : timing_.max_retry_s;
   if (retry_delay_ <= 0) retry_delay_ = timing_.first_retry_s;
+  retry_delay_ = std::min(retry_delay_, limit);
   next_attempt_ = now + retry_delay_;
-  retry_delay_ = std::min(retry_delay_ * 2.0, timing_.max_retry_s);
+  retry_delay_ = std::min(retry_delay_ * 2.0, limit);
 }
 
 void NtripClient::SetGga(const std::string& sentence) {

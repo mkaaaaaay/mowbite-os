@@ -272,13 +272,92 @@ TEST_F(Fixture, RejectedAfterStreamingGivesNoLost) {
   client.SetConfig(Config(), 0);
   Stream(0);
   client.OnClosed(1, "closed by the caster");
-  client.BeginAttempt(6);
-  Bytes("HTTP/1.1 401 Unauthorized\r\n\r\n", 6);
-  client.OnClosed(6, "");
-  client.Tick(200);
+  ASSERT_TRUE(client.ShouldConnect(301));
+  client.BeginAttempt(301);
+  Bytes("HTTP/1.1 401 Unauthorized\r\n\r\n", 301);
+  client.OnClosed(301, "");
+  EXPECT_EQ(client.state(), ClientState::kRejected);
+  EXPECT_NEAR(client.retry_in(301), 300.0, 1e-9);
+  client.Tick(400);
   auto events = Take(client);
   ASSERT_EQ(events.size(), 1u);
   EXPECT_EQ(events[0].reason, "REJECTED");
+}
+
+TEST_F(Fixture, RefusalSoonAfterAStreamIsRetriedLikeAFailure) {
+  client.SetConfig(Config(), 0);
+  Stream(0);
+  client.OnClosed(20, "no data for 15 s");
+  // 5 s after the drop, then 10, 20 and at most 30 s apart; no REJECTED, LOST once the corrections are old.
+  double now = 25;
+  for (const double wait : {10.0, 20.0, 30.0, 30.0}) {
+    ASSERT_FALSE(client.ShouldConnect(now - 0.1));
+    ASSERT_TRUE(client.ShouldConnect(now));
+    client.BeginAttempt(now);
+    Bytes("HTTP/1.1 401 Unauthorized\r\n\r\n", now);
+    EXPECT_EQ(*client.CloseReason(now), "login refused (401)");
+    client.OnClosed(now, "");
+    EXPECT_EQ(client.state(), ClientState::kWaiting);
+    EXPECT_EQ(client.last_error(), "login refused (401)");
+    EXPECT_NEAR(client.retry_in(now), wait, 1e-9);
+    now += wait;
+  }
+  client.Tick(now);
+  Stream(now);
+  auto events = Take(client);
+  ASSERT_EQ(events.size(), 2u);
+  EXPECT_EQ(events[0].reason, "LOST");
+  EXPECT_EQ(events[1].reason, "RESTORED");
+}
+
+TEST_F(Fixture, ForbiddenSoonAfterAStreamIsRetriedToo) {
+  client.SetConfig(Config(), 0);
+  Stream(0);
+  client.OnClosed(1, "closed by the caster");
+  client.BeginAttempt(6);
+  Bytes("HTTP/1.1 403 Forbidden\r\n\r\n", 6);
+  client.OnClosed(6, "");
+  EXPECT_EQ(client.state(), ClientState::kWaiting);
+  EXPECT_NEAR(client.retry_in(6), 10.0, 1e-9);
+  EXPECT_TRUE(Take(client).empty());
+}
+
+TEST_F(Fixture, RefusalAfterTheWindowWaitsLong) {
+  client.SetConfig(Config(), 0);
+  Stream(0);
+  client.OnClosed(20, "no data for 15 s");
+  double now = 25;
+  for (; now <= 300; now += client.retry_in(now)) {
+    ASSERT_TRUE(client.ShouldConnect(now));
+    client.BeginAttempt(now);
+    Bytes("HTTP/1.1 401 Unauthorized\r\n\r\n", now);
+    client.OnClosed(now, "");
+    ASSERT_EQ(client.state(), ClientState::kWaiting) << now;
+    client.Tick(now);
+  }
+  // The first refusal past 300 s after the last frame counts as a refused login.
+  client.BeginAttempt(now);
+  Bytes("HTTP/1.1 401 Unauthorized\r\n\r\n", now);
+  client.OnClosed(now, "");
+  EXPECT_EQ(client.state(), ClientState::kRejected);
+  EXPECT_NEAR(client.retry_in(now), 300.0, 1e-9);
+  auto events = Take(client);
+  ASSERT_EQ(events.size(), 2u);
+  EXPECT_EQ(events[0].reason, "LOST");
+  EXPECT_EQ(events[1].reason, "REJECTED");
+}
+
+TEST_F(Fixture, RefusalOfAChangedAccessWaitsLongAtOnce) {
+  client.SetConfig(Config(), 0);
+  Stream(0);
+  client.SetConfig(Config("N"), 10);
+  client.OnClosed(10, "");
+  ASSERT_TRUE(client.ShouldConnect(10));
+  client.BeginAttempt(10);
+  Bytes("HTTP/1.1 401 Unauthorized\r\n\r\n", 10);
+  client.OnClosed(10, "");
+  EXPECT_EQ(client.state(), ClientState::kRejected);
+  EXPECT_NEAR(client.retry_in(10), 300.0, 1e-9);
 }
 
 TEST_F(Fixture, GgaRightAfterTheAnswerThenEveryInterval) {
