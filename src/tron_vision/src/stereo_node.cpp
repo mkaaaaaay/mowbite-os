@@ -64,6 +64,8 @@ void ReadObstacleConfig(rclcpp::Node& node, ObstacleConfig& config) {
     }
   }
   config.calibration_path = node.declare_parameter("calibration_path", config.calibration_path);
+  config.factory_calibration_path =
+      node.declare_parameter("factory_calibration_path", config.factory_calibration_path);
   config.wheel_radius = node.declare_parameter("wheel_radius", 0.0);
   if (!(config.wheel_radius > 0.0 && config.wheel_radius < 0.5)) {
     config.not_set_up = Joined(config.not_set_up, "no wheel_radius");
@@ -311,7 +313,9 @@ void StereoNode::Run() {
   if (obstacles_) {
     {
       mowbite_watch::Watch load("tron_stereo_load", kLoadLimit);
-      obstacles_->Load();
+      if (obstacles_->Load()) {
+        RCLCPP_INFO(get_logger(), "Stereo calibration: %s", obstacles_->Status().calibration.c_str());
+      }
     }
   }
   // Signed after each step: a step that hangs in the camera, the encoder or the model ends the process.

@@ -47,8 +47,11 @@ struct ObstacleConfig {
   double slow_run_s = 2.0;
   int max_slow_runs = 3;
   double hang_s = 6.0;
-  // Calibration file of both eyes (ReadStereoCalibration) and the mount of the left eye in base_link.
+  // Calibration file of both eyes (ReadStereoCalibration); without it the vendor's block (ReadFactoryCalibration) at
+  // factory_calibration_path. A file that is there but wrong is never passed over. The mount of the left eye in
+  // base_link.
   std::string calibration_path;
+  std::string factory_calibration_path;
   bool have_mount = false;
   mowbite_obstacles::Mount mount;
   // Why the platform left the camera without a part of its setup (mount, classes); empty when all is there.
@@ -133,6 +136,8 @@ struct ObstacleStatus {
   uint64_t unplaced = 0;
   // A few words on the last analysis ("person 0.81 at 1.4 m" or "none").
   std::string last;
+  // Where the calibration came from, after Load: the file or "factory <path>".
+  std::string calibration;
   int exit_code = kExitNone;
 };
 

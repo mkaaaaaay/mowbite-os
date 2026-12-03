@@ -79,9 +79,18 @@ bool ObstacleCore::Load() {
   not_set_up_ = config_.not_set_up;
   if (!not_set_up_.empty()) return false;
   std::string error;
-  if (!ReadStereoCalibration(config_.calibration_path, calibration_, error)) {
-    not_set_up_ = "calibration: " + error;
-    return false;
+  if (Exists(config_.calibration_path) || config_.factory_calibration_path.empty()) {
+    if (!ReadStereoCalibration(config_.calibration_path, calibration_, error)) {
+      not_set_up_ = "calibration: " + error;
+      return false;
+    }
+    status_.calibration = config_.calibration_path;
+  } else {
+    if (!ReadFactoryCalibration(config_.factory_calibration_path, calibration_, error)) {
+      not_set_up_ = "calibration: " + config_.calibration_path + " missing, factory calibration: " + error;
+      return false;
+    }
+    status_.calibration = "factory " + config_.factory_calibration_path;
   }
   if (calibration_.width != config_.eye_width || calibration_.height != config_.eye_height) {
     not_set_up_ = "calibration is for " + std::to_string(calibration_.width) + "x" +
@@ -93,12 +102,13 @@ bool ObstacleCore::Load() {
     not_set_up_ = "no mount";
     return false;
   }
-  const FisheyeLens& lens = calibration_.left;
+  const EyeLens& lens = calibration_.left;
+  const Point2 center = Center(lens);
   Point2 left;
   Point2 right;
   Point2 bottom;
-  if (!ToRay(lens, {0.0, lens.cy}, left) || !ToRay(lens, {config_.eye_width - 1.0, lens.cy}, right) ||
-      !ToRay(lens, {lens.cx, config_.eye_height - 1.0}, bottom) ||
+  if (!ToRay(lens, {0.0, center.y}, left) || !ToRay(lens, {config_.eye_width - 1.0, center.y}, right) ||
+      !ToRay(lens, {center.x, config_.eye_height - 1.0}, bottom) ||
       !mowbite_obstacles::ViewOf(config_.mount, ground_, {left.x, left.y}, {right.x, right.y}, {bottom.x, bottom.y},
                                  config_.range_max, &view_)) {
     not_set_up_ = "with this mount the camera does not see the ground ahead";
@@ -357,7 +367,7 @@ UnplacedSight ObstacleCore::DirectionsOf(const Detection& d, ObstacleKind kind,
 ObstacleCore::Placing ObstacleCore::Locate(const Detection& d, const StereoPair& pair, FoundObstacle& found) const {
   using mowbite_obstacles::Footprint;
   using mowbite_obstacles::GroundResult;
-  const FisheyeLens& lens = calibration_.left;
+  const EyeLens& lens = calibration_.left;
   found.box = {d.x1, d.y1, d.x2, d.y2};
   found.cut_bottom = d.y2 >= config_.eye_height - 1.0 - config_.box_edge_px;
   const bool cut_top = d.y1 <= config_.box_edge_px;
@@ -377,7 +387,7 @@ ObstacleCore::Placing ObstacleCore::Locate(const Detection& d, const StereoPair&
   rays.bottom_right = have_sides ? mowbite_obstacles::Ray{bottom_right.x, bottom_right.y} : rays.bottom;
   rays.top = have_top ? mowbite_obstacles::Ray{top.x, top.y} : rays.bottom;
   rays.cut_bottom = found.cut_bottom;
-  const mowbite_obstacles::Errors errors{config_.box_edge_px / lens.fx, config_.pitch_sigma, config_.height_sigma};
+  const mowbite_obstacles::Errors errors{config_.box_edge_px / FocalX(lens), config_.pitch_sigma, config_.height_sigma};
   Footprint ground;
   if (have_bottom) ground = FootprintOf(config_.mount, ground_, rays, errors, config_.range_max);
   const bool on_ground = have_bottom && ground.result == GroundResult::kOk;
@@ -394,7 +404,7 @@ ObstacleCore::Placing ObstacleCore::Locate(const Detection& d, const StereoPair&
     // Size probe: stereo on something in front of the thing (grass) gives a depth far too small.
     const auto known = config_.known_height.find(found.class_name);
     if (known != config_.known_height.end() && !found.cut_bottom && !cut_top && d.y2 > d.y1) {
-      const double by_size = lens.fy * known->second / (d.y2 - d.y1);
+      const double by_size = FocalY(lens) * known->second / (d.y2 - d.y1);
       if (depth < config_.size_ratio * by_size) {
         sigma = std::max(config_.size_sigma_share * by_size, by_size - depth);
         depth = by_size;
@@ -419,12 +429,12 @@ ObstacleCore::Placing ObstacleCore::Locate(const Detection& d, const StereoPair&
   }
   if (on_ground) {
     // Without the corners: half the width of the box at the range of the footprint.
-    found.radius = have_sides ? ground.radius : 0.5 * (d.x2 - d.x1) * ground.range / lens.fx;
+    found.radius = have_sides ? ground.radius : 0.5 * (d.x2 - d.x1) * ground.range / FocalX(lens);
     found.height = have_top ? ground.height : std::numeric_limits<double>::quiet_NaN();
   } else {
-    found.radius = 0.5 * (d.x2 - d.x1) * depth / lens.fx;
+    found.radius = 0.5 * (d.x2 - d.x1) * depth / FocalX(lens);
     found.height = found.cut_bottom || cut_top ? std::numeric_limits<double>::quiet_NaN()
-                                               : (d.y2 - d.y1) * depth / lens.fy;
+                                               : (d.y2 - d.y1) * depth / FocalY(lens);
   }
   return Placing::kPlaced;
 }

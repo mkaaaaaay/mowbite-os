@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <memory>
+#include <variant>
 #include <vector>
 
 #include "stereo_scene.h"
@@ -63,7 +65,7 @@ TEST(FisheyeLens, PixelAndRayRoundTrip) {
     for (double x = 0.0; x < 640.0; x += 40.0) {
       Point2 ray;
       // The calibration of 16.11. holds up to about 350 px from the center; the corners lie beyond.
-      if (std::hypot(x - c.left.cx, y - c.left.cy) > 350.0) continue;
+      if (std::hypot(x - Center(c.left).x, y - Center(c.left).y) > 350.0) continue;
       ASSERT_TRUE(ToRay(c.left, {x, y}, ray)) << x << " " << y;
       const Point2 back = ToPixel(c.left, ray);
       EXPECT_NEAR(back.x, x, 1e-6);
@@ -71,7 +73,7 @@ TEST(FisheyeLens, PixelAndRayRoundTrip) {
     }
   }
   Point2 ray;
-  ASSERT_TRUE(ToRay(c.left, {c.left.cx, c.left.cy}, ray));
+  ASSERT_TRUE(ToRay(c.left, Center(c.left), ray));
   EXPECT_NEAR(ray.x, 0.0, 1e-12);
   EXPECT_NEAR(ray.y, 0.0, 1e-12);
 }
@@ -80,8 +82,8 @@ TEST(FisheyeLens, EdgeOfTheImageIsAboutFortyThreeDegrees) {
   const StereoCalibration c = test::TronCalibration();
   Point2 left;
   Point2 right;
-  ASSERT_TRUE(ToRay(c.left, {0.0, c.left.cy}, left));
-  ASSERT_TRUE(ToRay(c.left, {639.0, c.left.cy}, right));
+  ASSERT_TRUE(ToRay(c.left, {0.0, Center(c.left).y}, left));
+  ASSERT_TRUE(ToRay(c.left, {639.0, Center(c.left).y}, right));
   // 86 degrees across (K0 16.11.).
   const double across = (std::atan(-left.x) + std::atan(right.x)) * 180.0 / M_PI;
   EXPECT_NEAR(across, 86.0, 2.0);
@@ -101,8 +103,9 @@ TEST(StereoCalibration, ReadsTheFile) {
   std::string error;
   ASSERT_TRUE(ReadStereoCalibration(tmp.Write("c.txt", kCalibration), c, error)) << error;
   EXPECT_EQ(c.width, 640U);
-  EXPECT_DOUBLE_EQ(c.left.fx, 446.43);
-  EXPECT_DOUBLE_EQ(c.right.k4, -0.1225);
+  EXPECT_DOUBLE_EQ(FocalX(c.left), 446.43);
+  ASSERT_TRUE(std::holds_alternative<FisheyeLens>(c.right));
+  EXPECT_DOUBLE_EQ(std::get<FisheyeLens>(c.right).k4, -0.1225);
   EXPECT_DOUBLE_EQ(c.rotation[8], 0.99996);
   EXPECT_DOUBLE_EQ(c.translation[0], -0.06033);
   EXPECT_NEAR(DisparityAtOneMeter(c), 446.43 * 0.06042, 0.05);
@@ -137,6 +140,117 @@ TEST(StereoCalibration, RefusesWhatDoesNotFit) {
   std::string error;
   EXPECT_FALSE(ReadStereoCalibration(tmp.Path() + "/none.txt", c, error));
   EXPECT_NE(error.find("missing"), std::string::npos);
+}
+
+TEST(StereoCalibration, ReadsAPlumbBobFile) {
+  test::TempDir tmp;
+  const std::string text =
+      "model plumb_bob\n"
+      "size 640 480\n"
+      "left 449.03 448.66 322.0 237.28 -0.4111 0.2053 0.000114 -0.000392 -0.05597\n"
+      "right 445.20 444.99 320.0 236.23 -0.4134 0.2099 0.000061 -0.000194 -0.05898\n"
+      "rotation 1 0 0 0 1 0 0 0 1\n"
+      "translation -0.06008 0.00032 0.00029\n";
+  StereoCalibration c;
+  std::string error;
+  ASSERT_TRUE(ReadStereoCalibration(tmp.Write("c.txt", text), c, error)) << error;
+  ASSERT_TRUE(std::holds_alternative<LensModel>(c.left));
+  const LensModel& left = std::get<LensModel>(c.left);
+  EXPECT_DOUBLE_EQ(left.p2, -0.000392);
+  EXPECT_DOUBLE_EQ(left.k3, -0.05597);
+  // Eight numbers are a fisheye eye, not a plumb_bob one; a model named twice or unknown is refused.
+  const std::string eight = "left 449.03 448.66 322.0 237.28 -0.4111 0.2053 0.000114 -0.000392\n";
+  const std::string short_left = text.substr(0, text.find("left")) + eight + text.substr(text.find("right"));
+  EXPECT_FALSE(ReadStereoCalibration(tmp.Write("c.txt", short_left), c, error));
+  EXPECT_NE(error.find("left needs 9"), std::string::npos) << error;
+  EXPECT_FALSE(ReadStereoCalibration(tmp.Write("c.txt", text + "model fisheye\n"), c, error));
+  EXPECT_FALSE(ReadStereoCalibration(tmp.Write("c.txt", "model pinhole\n" + text.substr(16)), c, error));
+  // A fisheye file may name its model.
+  EXPECT_TRUE(ReadStereoCalibration(tmp.Write("c.txt", "model fisheye\n" + std::string(kCalibration)), c, error))
+      << error;
+}
+
+TEST(FactoryCalibration, ReadsTheBlockOfTheStereoModule) {
+  test::TempDir tmp;
+  StereoCalibration c;
+  std::string error;
+  ASSERT_TRUE(ReadFactoryCalibration(tmp.Write("f.bin", test::FactoryBlock()), c, error)) << error;
+  EXPECT_EQ(c.width, 640U);
+  EXPECT_EQ(c.height, 480U);
+  ASSERT_TRUE(std::holds_alternative<LensModel>(c.left));
+  const LensModel& left = std::get<LensModel>(c.left);
+  EXPECT_NEAR(left.fx, 449.03, 1e-3);
+  EXPECT_NEAR(left.cy, 237.28, 1e-3);
+  // k3 comes before p1 and p2 in the block.
+  EXPECT_NEAR(left.k3, -0.05597, 1e-6);
+  EXPECT_NEAR(left.p1, 0.000114, 1e-8);
+  EXPECT_NEAR(left.p2, -0.000392, 1e-8);
+  EXPECT_NEAR(std::get<LensModel>(c.right).fx, 445.20, 1e-3);
+  // Millimetres to metres; the rotation of a small vector is about 1 + its cross product.
+  EXPECT_NEAR(c.translation[0], -0.060075, 1e-7);
+  EXPECT_NEAR(c.translation[2], 0.000287, 1e-8);
+  EXPECT_NEAR(c.rotation[0], 1.0, 1e-5);
+  EXPECT_NEAR(c.rotation[1], 0.002346, 1e-5);
+  EXPECT_NEAR(c.rotation[2], 0.002635, 1e-5);
+  EXPECT_NEAR(c.rotation[3], -0.002346, 1e-5);
+  EXPECT_NEAR(c.rotation[5], 0.001237, 1e-5);
+  EXPECT_NEAR(c.rotation[7], -0.001237, 1e-5);
+  EXPECT_NEAR(DisparityAtOneMeter(c), 449.03 * 0.060077, 0.01);
+}
+
+TEST(FactoryCalibration, RefusesWhatIsNoCalibration) {
+  test::TempDir tmp;
+  StereoCalibration c;
+  std::string error;
+  EXPECT_FALSE(ReadFactoryCalibration(tmp.Path() + "/none.bin", c, error));
+  EXPECT_NE(error.find("missing"), std::string::npos);
+  EXPECT_FALSE(ReadFactoryCalibration(tmp.Write("f.bin", test::FactoryBlock(0x12345678)), c, error));
+  EXPECT_NE(error.find("no calibration block"), std::string::npos);
+  EXPECT_FALSE(ReadFactoryCalibration(tmp.Write("f.bin", test::FactoryBlock().substr(0, 0xa0)), c, error));
+  EXPECT_NE(error.find("no calibration block"), std::string::npos);
+  EXPECT_FALSE(ReadFactoryCalibration(tmp.Write("f.bin", std::string(256, '\xff')), c, error));
+  const auto changed = [](size_t at, float value) {
+    std::string b = test::FactoryBlock();
+    std::memcpy(&b[at], &value, 4);
+    return b;
+  };
+  const std::vector<std::pair<std::string, std::string>> cases = {
+      // The pair of the other size where the 640 x 480 one should be.
+      {"center of another size", changed(0x54, 541.6f)},
+      {"focal length of another size", changed(0x70, 1100.0f)},
+      {"no number", changed(0x4c, std::nanf(""))},
+      {"turned eyes", changed(0x98, 0.3f)},
+      {"right eye on the left", changed(0xa0, 60.0f)},
+      {"lens folds back", changed(0x5c, -2.0f)},
+  };
+  for (const auto& [name, block] : cases) {
+    error.clear();
+    EXPECT_FALSE(ReadFactoryCalibration(tmp.Write("f.bin", block), c, error)) << name;
+    EXPECT_FALSE(error.empty()) << name;
+  }
+}
+
+TEST(FactoryCalibration, EveryPixelUpToTheFoldHasItsRay) {
+  test::TempDir tmp;
+  StereoCalibration c;
+  std::string error;
+  ASSERT_TRUE(ReadFactoryCalibration(tmp.Write("f.bin", test::FactoryBlock()), c, error)) << error;
+  // The model of the vendor folds back about 360 px from the center; up to 350 px each pixel goes there and back.
+  for (const EyeLens* lens : {&c.left, &c.right}) {
+    const Point2 center = Center(*lens);
+    for (double y = 0.0; y < 480.0; y += 10.0) {
+      for (double x = 0.0; x < 640.0; x += 10.0) {
+        if (std::hypot(x - center.x, y - center.y) > 350.0) continue;
+        Point2 ray;
+        ASSERT_TRUE(ToRay(*lens, {x, y}, ray)) << x << " " << y;
+        const Point2 back = ToPixel(*lens, ray);
+        EXPECT_NEAR(back.x, x, 1e-6);
+        EXPECT_NEAR(back.y, y, 1e-6);
+      }
+    }
+    Point2 ray;
+    EXPECT_FALSE(ToRay(*lens, {0.0, 0.0}, ray));
+  }
 }
 
 TEST(StereoCalibration, RightPixelMovesByTheDisparity) {
@@ -452,6 +566,30 @@ TEST(ObstacleCore, NotSetUpSaysWhatIsMissing) {
   EXPECT_EQ(report.reason, SightReason::kNotSetUp);
   EXPECT_NE(report.detail.find("calibration"), std::string::npos);
 
+  CoreRig no_factory;
+  no_factory.config.calibration_path = no_factory.tmp.Path() + "/none.txt";
+  no_factory.config.factory_calibration_path = no_factory.tmp.Path() + "/none.bin";
+  EXPECT_FALSE(no_factory.Core().Load());
+  ASSERT_TRUE(no_factory.Core().Poll(1.0, no_factory.camera, report));
+  EXPECT_EQ(report.reason, SightReason::kNotSetUp);
+  EXPECT_NE(report.detail.find("none.txt missing, factory calibration: "), std::string::npos) << report.detail;
+  EXPECT_NE(report.detail.find("none.bin missing"), std::string::npos) << report.detail;
+
+  CoreRig wrong_factory;
+  wrong_factory.config.calibration_path = wrong_factory.tmp.Path() + "/none.txt";
+  wrong_factory.config.factory_calibration_path = wrong_factory.tmp.Write("f.bin", test::FactoryBlock(0));
+  EXPECT_FALSE(wrong_factory.Core().Load());
+  ASSERT_TRUE(wrong_factory.Core().Poll(1.0, wrong_factory.camera, report));
+  EXPECT_NE(report.detail.find("no calibration block"), std::string::npos) << report.detail;
+
+  // A file of the owner that does not read is never passed over for the block.
+  CoreRig broken_file;
+  broken_file.config.calibration_path = broken_file.tmp.Write("c.txt", "size 640 480\n");
+  broken_file.config.factory_calibration_path = broken_file.tmp.Write("f.bin", test::FactoryBlock());
+  EXPECT_FALSE(broken_file.Core().Load());
+  ASSERT_TRUE(broken_file.Core().Poll(1.0, broken_file.camera, report));
+  EXPECT_NE(report.detail.find("c.txt"), std::string::npos) << report.detail;
+
   CoreRig no_model;
   no_model.config.model_path = no_model.tmp.Path() + "/none.rknn";
   EXPECT_FALSE(no_model.Core().Load());
@@ -534,6 +672,37 @@ TEST(ObstacleCore, FindsAThingOnTheGroundWithItsSpread) {
   EXPECT_DOUBLE_EQ(report.view.range_max, 3.0);
   EXPECT_EQ(rig.Core().Status().analyses, 1U);
   EXPECT_NE(rig.Core().Status().last.find("person 0.9"), std::string::npos);
+}
+
+TEST(ObstacleCore, TheFileOfTheOwnerGoesBeforeTheFactoryBlock) {
+  CoreRig rig;
+  rig.config.factory_calibration_path = rig.tmp.Write("f.bin", test::FactoryBlock());
+  ASSERT_TRUE(rig.Core().Load());
+  EXPECT_EQ(rig.Core().Status().calibration, rig.config.calibration_path);
+}
+
+TEST(ObstacleCore, FindsAThingWithTheFactoryCalibration) {
+  Scene scene;
+  test::TempDir blocks;
+  const std::string factory = blocks.Write("f.bin", test::FactoryBlock());
+  std::string error;
+  ASSERT_TRUE(ReadFactoryCalibration(factory, scene.calibration, error)) << error;
+  const Block block{1.5, 1.8, -0.15, 0.15, 0.4};
+  scene.blocks = {block};
+  CoreRig rig(HitFor(BoxOf(scene, block), 0));
+  rig.scene = scene;
+  rig.config.calibration_path = rig.tmp.Path() + "/none.txt";
+  rig.config.factory_calibration_path = factory;
+  ASSERT_TRUE(rig.Core().Load());
+  EXPECT_EQ(rig.Core().Status().calibration, "factory " + factory);
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Analyse(report));
+  ASSERT_EQ(report.obstacles.size(), 1U);
+  const FoundObstacle& o = report.obstacles[0];
+  EXPECT_EQ(o.from, PositionFrom::kBoth);
+  EXPECT_GT(o.spot.x, 1.35);
+  EXPECT_LT(o.spot.x, 1.8);
+  EXPECT_NEAR(o.spot.y, 0.0, 0.08);
 }
 
 TEST(ObstacleCore, IgnoredClassesAreLeftOut) {
