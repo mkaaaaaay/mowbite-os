@@ -21,6 +21,10 @@ struct ClientTiming {
   double stable_s = 60.0;
   // Wait after the caster refused the login: retrying at once gets an account locked.
   double rejected_retry_s = 300.0;
+  // A refusal this soon after the last frame of the same access is retried like a failure, at most max_relogin_retry_s
+  // apart: the caster may still hold the dropped session and refuse a second login of the account.
+  double relogin_window_s = 300.0;
+  double max_relogin_retry_s = 30.0;
   // No byte from the caster for this long ends the connection (also while waiting for its answer).
   double data_timeout_s = 15.0;
   // GGA to the caster, the first right after its answer; VRS mountpoints need the rover's position.
@@ -142,6 +146,10 @@ class NtripClient {
   double retry_delay_ = 0;
   double last_data_ = 0;
   std::optional<double> last_frame_;
+  // The last frame of the access in use, unset after it changed.
+  std::optional<double> access_frame_;
+  // This attempt was refused while the caster may still hold the dropped session.
+  bool relogin_refused_ = false;
   // Since when this connection streams; its frames reset the retry delay once it streamed stable_s.
   std::optional<double> streaming_since_;
   std::optional<double> last_gga_sent_;

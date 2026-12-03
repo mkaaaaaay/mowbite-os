@@ -209,6 +209,8 @@ class NtripNode : public rclcpp::Node {
     t.first_retry_s = declare_parameter("first_retry", t.first_retry_s);
     t.max_retry_s = declare_parameter("max_retry", t.max_retry_s);
     t.rejected_retry_s = declare_parameter("rejected_retry", t.rejected_retry_s);
+    t.relogin_window_s = declare_parameter("relogin_window", t.relogin_window_s);
+    t.max_relogin_retry_s = declare_parameter("max_relogin_retry", t.max_relogin_retry_s);
     t.data_timeout_s = declare_parameter("data_timeout", t.data_timeout_s);
     t.gga_interval_s = declare_parameter("gga_interval", t.gga_interval_s);
     t.gga_wait_s = declare_parameter("gga_wait", t.gga_wait_s);
