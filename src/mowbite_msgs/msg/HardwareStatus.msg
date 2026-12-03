@@ -77,6 +77,12 @@ uint8 BLADE_OFF_MOTOR_FAULT = 6
 bool blade_on
 uint8 blade_off_reason
 
+# Proven at rest, for the stop without a login: true only when the driver knows from fresh reports that the wheels
+# (no drive command for the platform's stop time, each wheel below its still speed) or the blade (not commanded for
+# its stop time, a fresh speed report below its still speed) stand. False when unknown, stale or not implemented.
+bool wheels_at_rest
+bool blade_at_rest
+
 uint8 BATTERY_SOURCE_NONE = 0
 uint8 BATTERY_SOURCE_BMS = 1
 uint8 BATTERY_SOURCE_ESTIMATE = 2

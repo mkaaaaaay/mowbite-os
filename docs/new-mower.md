@@ -66,6 +66,9 @@ Duties:
   carries it is refused with `LATCH_CHANGED` when another reason latched since: so the setup program releases the
   emergency of an input it just checked and never one that came meanwhile. A driver that leaves it 0 gets no such
   release, the user releases in the app.
+- `wheels_at_rest` and `blade_at_rest` of `hw/status` (optional) say that wheels and blade are proven to stand, from
+  fresh reports and the stop times of the platform; a stop on `mowbite/stop` latches unless both are true. A driver
+  that leaves them false gets a latch for every such stop, also at rest on the station.
 - Inputs one by one (optional): `hw/inputs` names every input with its role, the emergency it brings, whether it is
   switched, and `held` when the board keeps it switched until the release (then a release is the only way to see
   that the sensor is free). The setup program checks every line of a role with it, so a dead contact of a pair
