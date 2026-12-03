@@ -1,4 +1,5 @@
-"""Tests of tron-stereo-ae against stand-in registers of the bridge: pages, the bypass to both sensors, take-over flags.
+"""Tests of tron-stereo-ae against stand-in registers of the bridge: pages, the bypass to both sensors, take-over flags;
+and that tron_stereo reads the factory calibration where tron-hwinit puts it.
 
   python3 -I platform/tron/rootfs/test_stereo_ae.py
 """
@@ -8,13 +9,15 @@ import importlib.machinery
 import importlib.util
 import io
 import os
+import re
 import shutil
 import sys
 import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
-TOOL = os.path.join(os.path.dirname(os.path.realpath(__file__)), "files", "usr", "lib", "mowbite", "tron-stereo-ae")
+HERE = os.path.dirname(os.path.realpath(__file__))
+TOOL = os.path.join(HERE, "files", "usr", "lib", "mowbite", "tron-stereo-ae")
 XC9080, SC132 = 0x1B, 0x30
 LIMITS_PAGE, BYPASS_PAGE, KERNEL_PAGE = (0x80, 0x14), (0x80, 0x50), (0x80, 0x26)
 EXPOSURE, GAIN, GAIN_MIN, TAKE_OVER = (0x00E2, 0x0A96), (0x00FA, 0x0AAE), (0x00FC, 0x0AB0), (0x0050, 0x0A04)
@@ -79,6 +82,17 @@ def load():
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader("tron_stereo_ae", loader))
     loader.exec_module(module)
     return module
+
+
+class FactoryCalibrationPath(unittest.TestCase):
+    def test_tron_stereo_reads_where_tron_hwinit_copies(self):
+        with open(os.path.join(HERE, "files", "usr", "lib", "mowbite", "tron-hwinit"), encoding="utf-8") as f:
+            copied = re.findall(r"^FACTORY=(\S+)$", f.read(), re.M)
+        platform = os.path.join(HERE, "..", "..", "..", "src", "platform_tron", "platform.yaml")
+        with open(platform, encoding="utf-8") as f:
+            read = re.findall(r"^\s+factory_calibration_path: (\S+)$", f.read(), re.M)
+        self.assertEqual(len(copied), 1)
+        self.assertEqual(read, copied)
 
 
 class StereoAe(unittest.TestCase):
