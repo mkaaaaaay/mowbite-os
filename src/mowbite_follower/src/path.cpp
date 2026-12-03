@@ -11,7 +11,7 @@ namespace {
 // Poses closer than this (m) are merged, at the same position they are refused.
 constexpr double kMerge = 1e-3;
 constexpr double kSamePosition = 1e-9;
-// A bend is measured over at least this much path (m), so that how densely the planner set its poses does not count.
+// A bend is measured over at least this much path (m), however densely the planner set its poses.
 constexpr double kBendSpan = 0.1;
 // A bend tighter than min_radius is driven over fewer corners, the path cut by at most this much (m).
 constexpr double kBendCut = 0.01;
@@ -146,10 +146,8 @@ bool Path::Thin(const std::vector<bool>& sharp) {
     return corner_[i] && !sharp[i] && kinds_[i] == kinds_[i - 1] && kinds_[i] == kinds_[i + 1];
   };
   std::vector<bool> keep(n, true);
-  bool thinned = false;
   for (size_t k = 0; k + 1 < n;) {
-    // From pose k on: the furthest pose m that a straight line from k reaches with all droppable poses between
-    // within kBendCut.
+    // The furthest pose m from k on whose droppable poses between lie within kBendCut of the line from k.
     size_t m = k + 1;
     while (m + 1 < n && droppable(m)) {
       bool near = true;
@@ -160,10 +158,8 @@ bool Path::Thin(const std::vector<bool>& sharp) {
       m++;
     }
     for (size_t q = k + 1; q < m; q++) keep[q] = false;
-    thinned = thinned || m > k + 1;
     k = m;
   }
-  if (!thinned) return false;
   size_t to = 0;
   for (size_t i = 0; i < n; i++) {
     if (!keep[i]) continue;
@@ -172,6 +168,7 @@ bool Path::Thin(const std::vector<bool>& sharp) {
     source_[to] = source_[i];
     to++;
   }
+  if (to == n) return false;
   poses_.resize(to);
   kinds_.resize(to);
   source_.resize(to);

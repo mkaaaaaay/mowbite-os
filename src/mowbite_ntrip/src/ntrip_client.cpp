@@ -201,8 +201,7 @@ void NtripClient::OnClosed(double now, const std::string& error) {
   }
   const double limit = relogin_refused_ ? timing_.max_relogin_retry_s : timing_.max_retry_s;
   if (retry_delay_ <= 0) retry_delay_ = timing_.first_retry_s;
-  retry_delay_ = std::min(retry_delay_, limit);
-  next_attempt_ = now + retry_delay_;
+  next_attempt_ = now + std::min(retry_delay_, limit);
   retry_delay_ = std::min(retry_delay_ * 2.0, limit);
 }
 

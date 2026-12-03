@@ -141,13 +141,14 @@ class FollowerNode : public rclcpp::Node {
     const auto above = [](std::initializer_list<double> values) {
       return std::all_of(values.begin(), values.end(), [](double x) { return std::isfinite(x) && x > 0; });
     };
+    const auto from_zero = [](std::initializer_list<double> values) {
+      return std::all_of(values.begin(), values.end(), [](double x) { return std::isfinite(x) && x >= 0; });
+    };
     if (!above({c.max_angular, v.max_linear, v.speed_fast, v.speed_slow, v.speed_turn, v.creep_speed, v.turn_rate,
                 c.steering.approach_distance, c.steering.heading_gain, guard_config_.pose_timeout,
                 guard_config_.hw_timeout, guard_config_.max_cross_track, guard_config_.max_position_accuracy,
                 gate_timeout_, rate, c.phase_timeout, c.progress_timeout, c.max_start_distance, c.goal_tolerance}) ||
-        !(geofence_margin_ >= 0) || !std::isfinite(geofence_margin_) || !(turn_room_tolerance_ >= 0) ||
-        !std::isfinite(turn_room_tolerance_) || !(line_tolerance_ >= 0) || !std::isfinite(line_tolerance_) ||
-        !(max_line_escape_ >= 0) || !std::isfinite(max_line_escape_)) {
+        !from_zero({geofence_margin_, turn_room_tolerance_, line_tolerance_, max_line_escape_})) {
       throw std::invalid_argument(
           "mowbite_follower: max_angular, max_linear, speed_fast, speed_slow, speed_turn, creep_speed, turn_rate, "
           "approach_distance, heading_gain, pose_timeout, hw_status_timeout, max_cross_track, max_position_accuracy, "

@@ -74,12 +74,10 @@ class Path {
  private:
   // s_, length_ and direction_ from poses_.
   void Measure();
-  // corner_, and where the turn at a single pose is over corner_angle in sharp. A bend is measured over at least
-  // 0.1 m of path; returns its curvature at each pose that is no corner (1/m, 0 on corners and ends).
+  // Sets corner_ and sharp (turn at one pose over corner_angle); returns the bend (1/m) at each pose that is no corner.
   std::vector<double> FindCorners(double corner_angle, double min_radius, std::vector<bool>* sharp);
-  // Drops corners of bends tighter than min_radius where a straight line between the poses kept passes within 1 cm of
-  // them, so that the mower turns on the spot fewer times; the kind of a pose and of its neighbours must be the same.
-  // Whether a pose was dropped.
+  // Drops corners of tight bends that a line between the poses kept passes within 1 cm of, among poses of one kind;
+  // whether any was dropped.
   bool Thin(const std::vector<bool>& sharp);
 
   std::vector<Pose2> poses_;
