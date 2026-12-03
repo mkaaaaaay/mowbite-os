@@ -355,6 +355,28 @@ Json BuildSchema(const Json& planner) {
                            "setup.get",
                            Pointers(state.fields), true);
   }
+  defs["stop"] = {
+      {"type", "object"},
+      {"description",
+       "mowbite/stop, writable without a login: stops the mower like STOP at the mower, unless it is proven at rest "
+       "(standing, blade still, no job; then nothing is latched). Any text stops; one with a valid client gets the "
+       "answer on mowbite/stop/response/<client>. Only emergency.reset or STOP held at the mower end the stop. Not a "
+       "replacement for STOP at the mower: without broker, bridge or answer nothing is known to have stopped"},
+      {"required", {"client"}},
+      {"properties",
+       {{"client", {{"type", "string"}, {"pattern", "^[A-Za-z0-9._-]{1,64}$"}}}}}};
+  defs["stop_response"] = {
+      {"type", "object"},
+      {"description",
+       "mowbite/stop/response/<client>, live without retain: stopped once hw/status shows the latch, at_rest when the "
+       "mower was proven at rest and nothing was latched. No answer within 2 s: the stop is not known to have "
+       "arrived"},
+      {"required", {"stopped", "t"}},
+      {"additionalProperties", false},
+      {"properties",
+       {{"stopped", {{"type", "boolean"}}},
+        {"at_rest", {{"type", "boolean"}, {"const", true}, {"description", "Only with stopped false"}}},
+        {"t", {{"type", "number"}, {"description", "Unix time of the answer in s"}}}}}};
   defs["schedule_ready"] = {
       {"type", "object"},
       {"description",

@@ -39,6 +39,12 @@ constexpr char kBridgeStatusTopic[] = "mowbite/bridge/status";
 // Retained by mowbite-host: {online, methods, ...}; the bridge stays silent on its methods while it is online.
 constexpr char kHostStatusTopic[] = "mowbite/host/status";
 
+// The stop that needs no login, writable for anyone at the broker: {"client": "<id>"} with an id of 1 to 64 of
+// A-Z, a-z, 0-9, '.', '_' and '-'; the answer goes to kStopTopic/response/<id>. Any other text stops without answer.
+constexpr char kStopTopic[] = "mowbite/stop";
+// Stops sent to mowbite_safety and not answered yet at most; more are dropped.
+constexpr std::size_t kMaxOpenStops = 16;
+
 std::string BridgeStatusText(bool online);
 
 struct MqttMessage {
@@ -55,6 +61,9 @@ struct ResponseRoute {
   std::optional<std::string> topic;
   std::optional<std::string> correlation;
 };
+
+// The client id of a mowbite/stop, none for any other text.
+std::optional<std::string> ReadStop(std::string_view payload);
 
 // True for rpc/response/<token> with a token of 1 to 64 of A-Z, a-z, 0-9, '.', '_' and '-'.
 bool ValidResponseTopic(std::string_view topic);
@@ -106,6 +115,16 @@ struct Outbox {
   std::vector<Teleop> teleop;
   std::vector<RpcForward> requests;
   std::vector<LogLine> logs;
+  // Client ids of stops for safety/stop.
+  std::vector<std::string> stops;
+};
+
+// The answer of safety/stop.
+struct StopAnswer {
+  bool stopped = false;
+  bool at_rest = false;
+  bool first = false;
+  std::string message;
 };
 
 struct BridgeConfig {
@@ -184,6 +203,10 @@ class BridgeCore {
   void OnRpcResponse(const std::string& id, std::string_view result);
   void OnRpcError(const std::string& id, int code, std::string_view message, std::string_view data);
   void OnLog(double t, int level, std::string_view node, std::string_view message);
+  // What became of a stop of Outbox.stops, none without an answer of mowbite_safety: stopped and at rest are sent to
+  // the client, a stop that latched first is one REMOTE_STOP; neither is only logged, the app tells to press STOP at
+  // the mower when no answer comes.
+  void OnStopAnswer(const std::string& client, const std::optional<StopAnswer>& answer, double t);
   // position/json, from the node's timer.
   void SendPosition(double x, double y, double heading, const PoseAttributes& attributes);
 
@@ -246,6 +269,10 @@ class BridgeCore {
   // Actions with a NUL byte dropped since the last line about them, and when that was.
   std::size_t nul_actions_ = 0;
   std::optional<double> nul_logged_;
+  // Stops given out and not answered yet; those dropped beyond kMaxOpenStops since the last line about them.
+  std::size_t open_stops_ = 0;
+  std::size_t dropped_stops_ = 0;
+  std::optional<double> stops_logged_;
   std::map<std::string, std::string> sensor_provider_;
   std::map<std::string, int> missed_;
   std::map<std::string, LocalMethod> local_;

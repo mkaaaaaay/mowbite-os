@@ -28,6 +28,8 @@ constexpr std::size_t kMaxDataDepth = 64;
 constexpr std::size_t kMaxHostMethods = 32;
 constexpr std::size_t kMaxMethodBytes = 64;
 constexpr double kNulLogPeriodS = 60;
+// A stop is {"client": "<id>"} with an id of 64 bytes at most.
+constexpr std::size_t kMaxStopBytes = 256;
 
 }  // namespace
 
@@ -35,15 +37,33 @@ std::string BridgeStatusText(bool online) {
   return Json{{"online", online}}.dump();
 }
 
-bool ValidResponseTopic(std::string_view topic) {
-  const std::string_view prefix = "rpc/response/";
-  if (topic.substr(0, prefix.size()) != prefix) return false;
-  const std::string_view token = topic.substr(prefix.size());
+namespace {
+
+bool ValidToken(std::string_view token) {
   if (token.empty() || token.size() > kMaxTokenBytes) return false;
   return std::all_of(token.begin(), token.end(), [](char c) {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
            c == '-';
   });
+}
+
+}  // namespace
+
+bool ValidResponseTopic(std::string_view topic) {
+  const std::string_view prefix = "rpc/response/";
+  if (topic.substr(0, prefix.size()) != prefix) return false;
+  return ValidToken(topic.substr(prefix.size()));
+}
+
+std::optional<std::string> ReadStop(std::string_view payload) {
+  if (payload.size() > kMaxStopBytes) return std::nullopt;
+  const Json doc = Json::parse(payload, nullptr, false);
+  if (!doc.is_object()) return std::nullopt;
+  const auto client = doc.find("client");
+  if (client == doc.end() || !client->is_string() || !ValidToken(client->get_ref<const std::string&>())) {
+    return std::nullopt;
+  }
+  return client->get<std::string>();
 }
 
 MqttVersion::Failure MqttVersion::Classify(int return_code, bool broker_reachable) {
@@ -96,7 +116,7 @@ BridgeCore::BridgeCore(BridgeConfig config)
 }
 
 const std::vector<std::string>& BridgeCore::CommandTopics() {
-  static const std::vector<std::string> topics = {"action", "teleop", kRequestTopic, kHostStatusTopic};
+  static const std::vector<std::string> topics = {"action", "teleop", kRequestTopic, kHostStatusTopic, kStopTopic};
   return topics;
 }
 
@@ -189,6 +209,21 @@ void BridgeCore::OnMqtt(const std::string& topic, std::string_view payload, bool
       if (auto teleop = ReadTeleop(payload)) out_.teleop.push_back(*teleop);
     } else if (topic == kRequestTopic) {
       Request(payload, route);
+    } else if (topic == kStopTopic) {
+      // Any text stops; only one with a valid client id gets an answer.
+      if (open_stops_ >= kMaxOpenStops) {
+        ++dropped_stops_;
+        const double now = Now();
+        if (!stops_logged_ || now - *stops_logged_ >= kNulLogPeriodS) {
+          Log(kLogWarn, "Bridge: " + std::to_string(dropped_stops_) + " stop(s) dropped, " +
+                            std::to_string(kMaxOpenStops) + " wait for mowbite_safety");
+          dropped_stops_ = 0;
+          stops_logged_ = now;
+        }
+        return;
+      }
+      ++open_stops_;
+      out_.stops.push_back(ReadStop(payload).value_or(""));
     }
   });
 }
@@ -512,6 +547,28 @@ Outbox BridgeCore::Take() {
   Outbox taken;
   std::swap(taken, out_);
   return taken;
+}
+
+void BridgeCore::OnStopAnswer(const std::string& client, const std::optional<StopAnswer>& answer, double t) {
+  if (open_stops_ > 0) --open_stops_;
+  Guard("stop answer", [&] {
+    if (!answer || (!answer->stopped && !answer->at_rest)) {
+      Log(kLogError, "Bridge: the stop without a login of " + (client.empty() ? std::string("a client") : client) +
+                         " got no confirmation: " + (answer ? answer->message : std::string("mowbite_safety did not answer")));
+      return;
+    }
+    if (answer->stopped && answer->first) {
+      const Json event = BuildEvent(
+          "REMOTE_STOP", {{"client", client}, {"severity", "warning"}, {"resume", "user"}}, t);
+      Send(kEventsTopic, event.dump(), false);
+      Event(event);
+    }
+    if (client.empty()) return;
+    Json reply = {{"stopped", answer->stopped}};
+    if (!answer->stopped) reply["at_rest"] = true;
+    reply["t"] = t;
+    Send(std::string(kStopTopic) + "/response/" + client, reply.dump(), false);
+  });
 }
 
 void BridgeCore::Send(const std::string& topic, const std::string& payload, bool retain) {

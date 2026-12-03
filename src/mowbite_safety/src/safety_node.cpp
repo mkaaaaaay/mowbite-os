@@ -8,11 +8,14 @@
 #include <mowbite_msgs/msg/drive_command.hpp>
 #include <mowbite_msgs/msg/gps_limits.hpp>
 #include <mowbite_msgs/msg/hardware_capabilities.hpp>
+#include <mowbite_msgs/blade.hpp>
 #include <mowbite_msgs/msg/hardware_status.hpp>
+#include <mowbite_msgs/msg/robot_state.hpp>
 #include <mowbite_msgs/msg/map_status.hpp>
 #include <mowbite_msgs/msg/safety_status.hpp>
 #include <mowbite_msgs/msg/setup_motion.hpp>
 #include <mowbite_journal/node_options.h>
+#include <mowbite_msgs/srv/remote_stop.hpp>
 #include <mowbite_msgs/srv/set_emergency.hpp>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -35,10 +38,15 @@ namespace {
 
 using mowbite_msgs::msg::DriveCommand;
 using mowbite_msgs::msg::HardwareStatus;
+using mowbite_msgs::srv::RemoteStop;
 using mowbite_msgs::srv::SetEmergency;
 
 // The driver answers a release at once; the logic waits a little longer for this answer.
 constexpr double kDriverAnswerS = 2.0;
+// A stop without a login is answered once hw/status shows its latch, or after this many s with neither.
+constexpr double kStopAnswerS = 3.0;
+// Characters of the client id of a stop in the log at most.
+constexpr size_t kMaxClientLog = 64;
 // The watch of S2 (s): silent for longer, the process ends and the blade stops with it (G22, G39).
 constexpr double kWatchLimit = 2.0;
 // Beyond about 11 degrees of error in the direction of the marker the station frame is no guide for the dock source.
@@ -82,7 +90,7 @@ std::string BitNames(uint32_t bits) {
 // S2, the only writer of hw/cmd_vel: passes the drive commands of the logic (safety/drive) that SafetyFilter allows,
 // latches TILT, FENCE, UNEXPECTED_RESTART and HIGH_LEVEL (a safety check failed) over hw/emergency, and lets a release
 // of the logic (safety/release_emergency) through to the driver only while the mower is not tilted; the driver's answer
-// is the answer to the logic.
+// is the answer to the logic. safety/stop is the stop without a login: HIGH_LEVEL unless the mower is proven at rest.
 class SafetyNode : public rclcpp::Node {
  public:
   explicit SafetyNode(const rclcpp::NodeOptions& options)
@@ -99,10 +107,19 @@ class SafetyNode : public rclcpp::Node {
         "safety/drive", 10, [this](const DriveCommand::ConstSharedPtr& msg) { OnDrive(*msg); });
     hw_sub_ = create_subscription<HardwareStatus>("hw/status", 10, [this](const HardwareStatus::ConstSharedPtr& msg) {
       std::lock_guard<std::mutex> lock(mutex_);
+      const double now = MonotonicSeconds();
       // Without telemetry the driver cannot stop the mower either.
-      filter_.Call<&SafetyFilter::OnHardware>(msg->emergency || !msg->telemetry_ok, msg->emergency_reason,
-                                              MonotonicSeconds());
+      filter_.Call<&SafetyFilter::OnHardware>(msg->emergency || !msg->telemetry_ok, msg->emergency_reason, now);
+      filter_.Call<&SafetyFilter::OnRest>(msg->wheels_at_rest, msg->blade_at_rest, mowbite_msgs::BladeMayTurn(*msg),
+                                          now);
+      if (!pending_stops_.empty() && filter_.View().HighLevelShown(now)) AnswerStops(true, "");
     });
+    state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(
+        "bridge/robot_state", 10, [this](const mowbite_msgs::msg::RobotState::ConstSharedPtr& msg) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          filter_.Call<&SafetyFilter::OnLogicState>(msg->current_state == "IDLE" && msg->current_sub_state.empty(),
+                                                    MonotonicSeconds());
+        });
     caps_sub_ = create_subscription<mowbite_msgs::msg::HardwareCapabilities>(
         "hw/capabilities", LatchedQos(), [this](const mowbite_msgs::msg::HardwareCapabilities::ConstSharedPtr& msg) {
           std::lock_guard<std::mutex> lock(mutex_);
@@ -154,6 +171,10 @@ class SafetyNode : public rclcpp::Node {
         "safety/release_emergency",
         [this](const std::shared_ptr<rmw_request_id_t>& header, const SetEmergency::Request::SharedPtr& req) {
           OnRelease(header, *req);
+        });
+    stop_srv_ = create_service<RemoteStop>(
+        "safety/stop", [this](const std::shared_ptr<rmw_request_id_t>& header, const RemoteStop::Request::SharedPtr& req) {
+          OnStop(header, *req);
         });
     // The restart hold of the logic and the lock of the setup program, looked at with every tick; empty without
     // data_dir. The lock is read before the first command.
@@ -336,6 +357,59 @@ class SafetyNode : public rclcpp::Node {
     pending_.push_back({header, sent.request_id, now});
   }
 
+  // Answered at once at rest or when hw/status shows HIGH_LEVEL already, else by AnswerStops.
+  void OnStop(const std::shared_ptr<rmw_request_id_t>& header, const RemoteStop::Request& req) {
+    const std::string client = req.client.substr(0, kMaxClientLog);
+    std::optional<Twist2> stop;
+    std::optional<LatchRequest> latch;
+    RemoteStop::Response res;
+    bool answer = true;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      const double now = MonotonicSeconds();
+      const StopDecision decision = filter_.Call<&SafetyFilter::OnStop>(now);
+      stop = filter_.Call<&SafetyFilter::Tick>(now);
+      latch = filter_.Call<&SafetyFilter::TakeLatchRequest>(now);
+      res.at_rest = !decision.latch;
+      res.first = decision.first;
+      res.message = decision.why;
+      if (decision.latch && filter_.View().HighLevelShown(now)) {
+        res.stopped = true;
+      } else if (decision.latch) {
+        pending_stops_.push_back({header, now, decision.first, decision.why});
+        answer = false;
+      }
+    }
+    if (stop) Publish(*stop);
+    if (latch) SendLatch(*latch);
+    if (res.at_rest) {
+      RCLCPP_INFO(get_logger(), "Stop without a login from %s: the mower is at rest, nothing latched", client.c_str());
+    } else {
+      RCLCPP_WARN(get_logger(), "Stop without a login from %s: %s", client.c_str(),
+                  res.message.empty() ? "HIGH_LEVEL is latched already" : res.message.c_str());
+    }
+    if (answer) stop_srv_->send_response(*header, res);
+  }
+
+  // Called with mutex_ held: every open stop gets stopped, or after kStopAnswerS neither.
+  void AnswerStops(bool stopped, const std::string& message) {
+    for (const PendingStop& pending : pending_stops_) {
+      RemoteStop::Response res;
+      res.stopped = stopped;
+      res.first = pending.first;
+      res.message = message.empty() ? pending.why : message;
+      stop_srv_->send_response(*pending.header, res);
+    }
+    pending_stops_.clear();
+  }
+
+  // Called with mutex_ held.
+  void ExpireStops(double now) {
+    if (pending_stops_.empty() || now - pending_stops_.front().since <= kStopAnswerS) return;
+    RCLCPP_ERROR(get_logger(), "hw/status does not show the HIGH_LEVEL of a stop without a login, the latch stays");
+    AnswerStops(false, "hw/status does not show the latch");
+  }
+
   void OnDriverAnswer(const std::shared_ptr<rmw_request_id_t>& header,
                       rclcpp::Client<SetEmergency>::SharedFuture future) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -377,6 +451,7 @@ class SafetyNode : public rclcpp::Node {
       std::lock_guard<std::mutex> lock(mutex_);
       const double now = MonotonicSeconds();
       ExpirePending(now);
+      ExpireStops(now);
       if (!restart_hold_path_.empty()) {
         filter_.Call<&SafetyFilter::OnRestartHold>(mowbite_hold::RestartHoldPresent(restart_hold_path_));
       }
@@ -447,6 +522,13 @@ class SafetyNode : public rclcpp::Node {
     }
   };
 
+  struct PendingStop {
+    std::shared_ptr<rmw_request_id_t> header;
+    double since;
+    bool first;
+    std::string why;
+  };
+
   struct PendingRelease {
     std::shared_ptr<rmw_request_id_t> header;
     int64_t request_id;
@@ -461,6 +543,8 @@ class SafetyNode : public rclcpp::Node {
   rclcpp::TimerBase::SharedPtr journal_timer_;
   // Releases of the logic waiting for the driver's answer.
   std::vector<PendingRelease> pending_;
+  // Stops without a login waiting for hw/status to show their latch, oldest first.
+  std::vector<PendingStop> pending_stops_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::SafetyStatus>::SharedPtr status_pub_;
   rclcpp::Client<SetEmergency>::SharedPtr emergency_client_;
@@ -476,6 +560,8 @@ class SafetyNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::GpsLimits>::SharedPtr limits_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr params_sub_;
   rclcpp::Service<SetEmergency>::SharedPtr release_srv_;
+  rclcpp::Service<RemoteStop>::SharedPtr stop_srv_;
+  rclcpp::Subscription<mowbite_msgs::msg::RobotState>::SharedPtr state_sub_;
   std::string restart_hold_path_;
   std::unique_ptr<mowbite_hold::SafetyLockWatch> lock_watch_;
   std::optional<LockSeen> lock_seen_;

@@ -13,7 +13,10 @@ class Case:
         _, self.flags, self.log, _ = sim_files(work)
         self.hold_file = hold_file
         self.files = layers.files("tron")
-        self.cmd_vel_timeout = layers.parameters(self.files, "tron_mcu")["cmd_vel_timeout"]
+        values = layers.parameters(self.files, "tron_mcu")
+        self.cmd_vel_timeout = values["cmd_vel_timeout"]
+        # The driver proves wheels and blade at rest after these times (hw/status wheels_at_rest, blade_at_rest).
+        self.rest = (values["wheel_stop_time"], values["blade_stop_time"])
         self.quiet = False
         self.blade_status = 0
         self.blade_fault_text = "stall (-6)"

@@ -55,6 +55,9 @@ constexpr uint32_t kReasonFence = 1u << 14;
 constexpr uint32_t kReasonHighLevel = 1u << 7;
 using mowbite_hold::kReasonUnexpectedRestart;
 
+// robot_state of the logic comes once a second; older, the stop without a login does not know the job and latches.
+constexpr double kLogicStateTimeout = 2.5;
+
 struct SafetyConfig {
   // TILT: the body more than tilt_limit degrees off the vertical for tilt_time s; a release needs it below
   // tilt_release. The values here are those of the tests, each platform sets its own.
@@ -111,6 +114,16 @@ struct LatchRequest {
   uint32_t bits = 0;
   std::string reason;
   bool again = false;
+};
+
+// A stop of mowbite/stop, which needs no login: HIGH_LEVEL latches unless the mower is proven at rest.
+struct StopDecision {
+  // HIGH_LEVEL latches or was latched already: answered once hw/status shows it.
+  bool latch = false;
+  // This stop latched it, nothing had it latched before: one event for each latch.
+  bool first = false;
+  // Why the mower is not proven at rest, empty at rest.
+  std::string why;
 };
 
 struct Release {
@@ -171,6 +184,17 @@ class SafetyFilter {
   // latch OnRelease took comes back, so that the emergency stays whatever the driver shows.
   void OnReleaseAnswer(bool released, double now);
 
+  // From the hw/status of OnHardware: its proof of rest (wheels_at_rest, blade_at_rest) and BladeMayTurn.
+  void OnRest(bool wheels_at_rest, bool blade_at_rest, bool blade_may_turn, double now);
+  // robot_state of the logic: idle is IDLE without a sub state, no job that may move the mower or the blade.
+  void OnLogicState(bool idle, double now);
+  // The stop without a login (G51, N1): at rest only with a recent hw/status that proves wheels and blade at rest, the
+  // blade not commanded, a recent robot_state of an idle logic, no source driving and no step of the setup program;
+  // anything else or unknown latches HIGH_LEVEL like the others. A release goes the usual way only.
+  StopDecision OnStop(double now);
+  // A recent hw/status shows HIGH_LEVEL latched.
+  bool HighLevelShown(double now) const;
+
   uint32_t Latched() const;
   bool LockClosed() const;
   // NaN without a recent IMU sample.
@@ -208,6 +232,8 @@ class SafetyFilter {
   void UpdateEmergency(double now);
   void DisarmAll();
   bool ImuFresh(double now) const;
+  // Why the mower is not proven at rest for OnStop, empty when it is.
+  std::string RestProblem(double now) const;
   std::string AutonomousProblem(double now) const;
   std::string DockProblem(double now) const;
   // m (x, y) lies outside of the allowed areas and the zone of the station, 0 inside.
@@ -225,6 +251,14 @@ class SafetyFilter {
   std::optional<double> hw_s_;
   bool hw_emergency_ = true;
   uint32_t hw_reason_ = 0;
+  // The proof of rest of the last hw/status and when it came.
+  std::optional<double> rest_s_;
+  bool wheels_at_rest_ = false;
+  bool blade_at_rest_ = false;
+  bool blade_may_turn_ = true;
+  // The last robot_state and when it came.
+  std::optional<double> logic_s_;
+  bool logic_idle_ = false;
   bool emergency_ = true;
   bool safety_measured_ = false;
   bool capabilities_ = false;

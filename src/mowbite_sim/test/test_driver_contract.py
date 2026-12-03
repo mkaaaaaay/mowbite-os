@@ -17,6 +17,8 @@ A case is the class Case of its file:
   quiet_bytes()           with board_quiet: the bytes the board got from the driver while quiet
   blade_fault(fault)      optional: the blade motor reports a fault (inputs off); blade_fault_text is named in the
                           refusal
+  rest                    (wheel_stop_time, blade_stop_time) of a driver that proves wheels and blade at rest, None
+                          for one that does not: hw/status wheels_at_rest and blade_at_rest stay false then
 
 Run in a sourced workspace: MOWBITE_PLATFORM=<platform> launch_test /ws/src/mowbite_sim/test/test_driver_contract.py
 """
@@ -406,3 +408,56 @@ class TestDriverContract(unittest.TestCase):
         t1 = CASE.time()
         p.drive(speed, 0.5)
         self.assertTrue(p.wait(lambda: len(moving(CASE.drive(t1))) > 2, CMD_VEL_TIMEOUT + 0.3), CASE.drive(t1))
+
+    # hw/status wheels_at_rest and blade_at_rest, the proof the stop without a login trusts (FP56 L4): true only after
+    # the stop time of the platform with nothing commanded, false again at once with a command.
+    def at_rest(self, p):
+        return p.status.wheels_at_rest and p.status.blade_at_rest and not p.status.emergency
+
+    def test_l_without_rest_proof_both_stay_false(self):
+        if CASE.rest is not None:
+            self.skipTest("this driver proves rest")
+        p = self.probe
+        end = time.monotonic() + 2.0
+        while time.monotonic() < end:
+            self.assertFalse(p.status.wheels_at_rest or p.status.blade_at_rest, p.status)
+            time.sleep(0.1)
+
+    def test_m_wheels_at_rest_only_after_the_stop_time(self):
+        if CASE.rest is None:
+            self.skipTest("no proof of rest")
+        wheel_stop_time, _ = CASE.rest
+        p = self.probe
+        self.assertTrue(p.wait_for(self.at_rest, wheel_stop_time + 3), p.status)
+        p.cmd_vel.publish(Twist(linear=Vector3(x=0.2)))
+        self.assertTrue(p.wait_for(lambda p: not p.status.wheels_at_rest, 0.5), "wheels_at_rest with a command")
+        last = time.monotonic()
+        while time.monotonic() - last < 1.0:
+            p.cmd_vel.publish(Twist(linear=Vector3(x=0.2)))
+            self.assertFalse(p.status.wheels_at_rest)
+            time.sleep(0.05)
+        last = time.monotonic()
+        # Silent cmd_vel: the driver stops, then waits wheel_stop_time with every wheel still.
+        while time.monotonic() - last < CMD_VEL_TIMEOUT + wheel_stop_time - 0.2:
+            self.assertFalse(p.status.wheels_at_rest, f"at rest {time.monotonic() - last:.2f} s after the drive")
+            time.sleep(0.05)
+        self.assertTrue(p.wait_for(lambda p: p.status.wheels_at_rest, 2.0), "wheels never at rest again")
+        self.assertTrue(p.status.blade_at_rest)
+
+    def test_n_blade_at_rest_only_after_the_stop_time(self):
+        if CASE.rest is None:
+            self.skipTest("no proof of rest")
+        _, blade_stop_time = CASE.rest
+        p = self.probe
+        self.assertTrue(p.wait_for(self.at_rest, blade_stop_time + 3), p.status)
+        r = p.set_blade(True, lease_s=1.0)
+        self.assertTrue(r.success, r.message)
+        self.assertTrue(p.wait_for(lambda p: not p.status.blade_at_rest, 0.5), "blade_at_rest with the blade on")
+        time.sleep(0.5)
+        self.assertTrue(p.set_blade(False).success)
+        off = time.monotonic()
+        while time.monotonic() - off < blade_stop_time - 0.2:
+            self.assertFalse(p.status.blade_at_rest, f"at rest {time.monotonic() - off:.2f} s after off")
+            time.sleep(0.05)
+        self.assertTrue(p.wait_for(lambda p: p.status.blade_at_rest, 2.0), "blade never at rest again")
+        self.assertTrue(p.status.wheels_at_rest)

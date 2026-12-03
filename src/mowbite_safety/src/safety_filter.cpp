@@ -531,6 +531,56 @@ void SafetyFilter::OnReleaseAnswer(bool released, double now) {
   UpdateEmergency(now);
 }
 
+void SafetyFilter::OnRest(bool wheels_at_rest, bool blade_at_rest, bool blade_may_turn, double now) {
+  rest_s_ = now;
+  wheels_at_rest_ = wheels_at_rest;
+  blade_at_rest_ = blade_at_rest;
+  blade_may_turn_ = blade_may_turn;
+}
+
+void SafetyFilter::OnLogicState(bool idle, double now) {
+  logic_s_ = now;
+  logic_idle_ = idle;
+}
+
+std::string SafetyFilter::RestProblem(double now) const {
+  if (!hw_s_ || now - *hw_s_ > config_.hw_timeout + kTimeEpsilon || !rest_s_ ||
+      now - *rest_s_ > config_.hw_timeout + kTimeEpsilon) {
+    return "no recent hw/status";
+  }
+  if (!wheels_at_rest_) return "the wheels are not proven at rest";
+  if (!blade_at_rest_) return "the blade is not proven at rest";
+  if (blade_may_turn_) return "the blade may turn";
+  if (!logic_s_ || now - *logic_s_ > kLogicStateTimeout + kTimeEpsilon) return "no recent robot_state";
+  if (!logic_idle_) return "a job of the logic runs";
+  if (Owner(now) != Source::kStop || moving_) {
+    return std::string("the ") + SourceName(moving_.value_or(Owner(now))) + " drives";
+  }
+  if (setup_) return "a step of the setup program moves";
+  return "";
+}
+
+StopDecision SafetyFilter::OnStop(double now) {
+  UpdateEmergency(now);
+  StopDecision decision;
+  const bool before = (latched_ & kReasonHighLevel) || HighLevelShown(now);
+  decision.why = RestProblem(now);
+  if (decision.why.empty() && !before) return decision;
+  decision.latch = true;
+  decision.first = !before;
+  // Also while hw/status shows it: a release asked for meanwhile must not end this stop.
+  if (!decision.why.empty()) {
+    Latch(kReasonHighLevel, "stop without a login: " + decision.why);
+    UpdateEmergency(now);
+  }
+  return decision;
+}
+
+bool SafetyFilter::HighLevelShown(double now) const {
+  return hw_s_ && now - *hw_s_ <= config_.hw_timeout + kTimeEpsilon && hw_emergency_ &&
+         (hw_reason_ & kReasonHighLevel) != 0;
+}
+
 uint32_t SafetyFilter::Latched() const {
   return latched_;
 }

@@ -1517,6 +1517,12 @@ const std::vector<EventEntry>& Events() {
   static const std::vector<EventEntry> events = Classified({
       Event("BOOTED", "bridge", "The OS started; sent again with the same id after the first connect"),
       Event("SHUTDOWN", "bridge", "The OS stops"),
+      Event("REMOTE_STOP", "bridge",
+            "A stop on mowbite/stop, which needs no login, latched the emergency (bit HIGH_LEVEL) while the mower "
+            "moved, its blade ran or a job went on: once for each latch, further stops of the same latch give none. "
+            "It goes only with emergency.reset or STOP held at the mower",
+            {Text("client", "The client id the stop carried, empty without a valid one", true),
+             Text("severity", "Always warning", true, {"warning"}), Text("resume", "Always user", true, {"user"})}),
       Event("STATE", "logic", "The state changed; a pause carries its reason",
             Rated(false, {Text("state", "The new state", true,
                                {"IDLE", "AREA_RECORDING", "MOWING", "PAUSED", "UNDOCKING", "DOCKING"}),

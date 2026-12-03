@@ -55,12 +55,14 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Twist2, linear, angular)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Decision, out, refusal, conflict)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LatchRequest, bits, reason, again)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Release, allowed, message, code, value, limit)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(StopDecision, latch, first, why)
 
 static_assert(sizeof(SafetyConfig) == 144);
 static_assert(sizeof(Twist2) == 16);
 static_assert(sizeof(Decision) == 64);
 static_assert(sizeof(LatchRequest) == 48);
 static_assert(sizeof(Release) == 88);
+static_assert(sizeof(StopDecision) == 40);
 
 }  // namespace mowbite_safety
 
@@ -72,7 +74,8 @@ struct mowbite_journal::CoreTraits<mowbite_safety::SafetyFilter> {
   MOWBITE_JOURNAL_METHODS(&F::OnHardware, &F::OnCapabilities, &F::OnTilt, &F::OnPose, &F::SetMap, &F::SetMapFits,
                           &F::SetMaxPositionAccuracy, &F::OnCommand, &F::Tick, &F::TakeLatchRequest, &F::OnRelease,
                           &F::OnRestartHold, &F::OnDockPose, &F::OnReleaseAnswer, &F::OnSetupMotion,
-                          &F::OnSafetyLock, &F::SetBodyRadius);
+                          &F::OnSafetyLock, &F::SetBodyRadius, &F::OnRest, &F::OnLogicState,
+                          &F::OnStop);
   // The latched reason bits of S2.
   static uint32_t View(const F& core) {
     return core.Latched();

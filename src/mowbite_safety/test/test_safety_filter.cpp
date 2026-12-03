@@ -1565,3 +1565,224 @@ TEST_F(AlignTest, StopsWhenThePoseGoesAndIsOneSourceAmongOthers) {
   EXPECT_TRUE(d.conflict);
   EXPECT_EQ(d.refusal, "the alignment drives");
 }
+
+namespace {
+
+// The stop without a login, with the proof of rest of hw/status and robot_state sent like the driver and the logic
+// send them; at the start the mower is proven at rest.
+class StopTest : public FilterTest {
+ protected:
+  StopTest() {
+    Rest(now_ + 0.1);
+  }
+
+  void Rest(double until) {
+    while (now_ < until - 1e-9) {
+      Run(now_ + 0.02);
+      if (hw_ && rest_) filter_.OnRest(wheels_, blade_, blade_may_turn_, now_);
+      if (state_) filter_.OnLogicState(idle_, now_);
+    }
+  }
+
+  void ExpectLatched(const StopDecision& d, const std::string& why) {
+    EXPECT_TRUE(d.latch);
+    EXPECT_TRUE(d.first);
+    EXPECT_EQ(d.why, why);
+    EXPECT_EQ(filter_.Latched(), kReasonHighLevel);
+    const auto request = filter_.TakeLatchRequest(now_);
+    ASSERT_TRUE(request.has_value());
+    EXPECT_EQ(request->bits, kReasonHighLevel);
+    EXPECT_FALSE(request->again);
+    EXPECT_EQ(request->reason, "stop without a login: " + why);
+    EXPECT_FALSE(Moves(Cmd(Source::kTeleop, 0.2)));
+  }
+
+  bool rest_ = true;
+  bool wheels_ = true;
+  bool blade_ = true;
+  bool blade_may_turn_ = false;
+  bool state_ = true;
+  bool idle_ = true;
+};
+
+enum class NotAtRest {
+  kWheels,
+  kBlade,
+  kBladeMayTurn,
+  kJob,
+  kHwStale,
+  kProofStale,
+  kStateStale,
+  kNoStateYet,
+  kSourceDrives,
+  kSetupStep
+};
+
+class StopMatrix : public StopTest, public ::testing::WithParamInterface<NotAtRest> {};
+
+}  // namespace
+
+TEST_F(StopTest, AtRestNothingLatches) {
+  const StopDecision d = filter_.OnStop(now_);
+  EXPECT_FALSE(d.latch);
+  EXPECT_FALSE(d.first);
+  EXPECT_EQ(d.why, "");
+  EXPECT_EQ(filter_.Latched(), 0u);
+  EXPECT_FALSE(filter_.TakeLatchRequest(now_).has_value());
+  EXPECT_FALSE(filter_.Tick(now_).has_value());
+  EXPECT_TRUE(Moves(Cmd(Source::kTeleop, 0.2)));
+}
+
+TEST_P(StopMatrix, EachConditionAloneLatches) {
+  std::string why;
+  switch (GetParam()) {
+    case NotAtRest::kWheels:
+      wheels_ = false;
+      why = "the wheels are not proven at rest";
+      break;
+    case NotAtRest::kBlade:
+      blade_ = false;
+      why = "the blade is not proven at rest";
+      break;
+    case NotAtRest::kBladeMayTurn:
+      blade_may_turn_ = true;
+      why = "the blade may turn";
+      break;
+    case NotAtRest::kJob:
+      idle_ = false;
+      why = "a job of the logic runs";
+      break;
+    case NotAtRest::kHwStale:
+      hw_ = false;
+      why = "no recent hw/status";
+      break;
+    case NotAtRest::kProofStale:
+      rest_ = false;
+      why = "no recent hw/status";
+      break;
+    case NotAtRest::kStateStale:
+      state_ = false;
+      why = "no recent robot_state";
+      break;
+    case NotAtRest::kNoStateYet:
+      filter_ = Ready(now_);
+      filter_.OnRest(true, true, false, now_);
+      why = "no recent robot_state";
+      break;
+    case NotAtRest::kSourceDrives:
+      ASSERT_TRUE(Moves(Cmd(Source::kTeleop, 0.2)));
+      why = "the remote control drives";
+      break;
+    case NotAtRest::kSetupStep:
+      filter_.OnSetupMotion(true, true, 0.1, 0.4, now_);
+      why = "a step of the setup program moves";
+      break;
+  }
+  if (GetParam() == NotAtRest::kStateStale) {
+    Rest(now_ + kLogicStateTimeout + 0.1);
+  } else if (GetParam() == NotAtRest::kHwStale || GetParam() == NotAtRest::kProofStale) {
+    Rest(now_ + SafetyConfig{}.hw_timeout + 0.1);
+  } else if (GetParam() != NotAtRest::kSourceDrives && GetParam() != NotAtRest::kNoStateYet &&
+             GetParam() != NotAtRest::kSetupStep) {
+    Rest(now_ + 0.1);
+  }
+  ExpectLatched(filter_.OnStop(now_), why);
+}
+
+INSTANTIATE_TEST_SUITE_P(StopTest, StopMatrix,
+                         ::testing::Values(NotAtRest::kWheels, NotAtRest::kBlade, NotAtRest::kBladeMayTurn,
+                                           NotAtRest::kJob, NotAtRest::kHwStale, NotAtRest::kProofStale,
+                                           NotAtRest::kStateStale, NotAtRest::kNoStateYet, NotAtRest::kSourceDrives,
+                                           NotAtRest::kSetupStep));
+
+TEST_F(StopTest, ProofAndStateExactlyAtTheirTimeoutStillCount) {
+  rest_ = false;
+  state_ = false;
+  filter_.OnRest(true, true, false, now_);
+  filter_.OnLogicState(true, now_);
+  const double t = now_;
+  Rest(t + SafetyConfig{}.hw_timeout);
+  EXPECT_EQ(filter_.OnStop(t + SafetyConfig{}.hw_timeout).why, "");
+  Rest(t + SafetyConfig{}.hw_timeout + 0.04);
+  EXPECT_EQ(filter_.OnStop(now_).why, "no recent hw/status");
+}
+
+TEST_F(StopTest, AStopStopsTheMovingSourceAtOnce) {
+  ASSERT_TRUE(Moves(Cmd(Source::kTeleop, 0.2)));
+  wheels_ = false;
+  filter_.OnRest(false, true, false, now_);
+  ASSERT_TRUE(filter_.OnStop(now_).latch);
+  const auto stop = filter_.Tick(now_);
+  ASSERT_TRUE(stop.has_value());
+  EXPECT_EQ(stop->linear, 0);
+  EXPECT_EQ(stop->angular, 0);
+}
+
+TEST_F(StopTest, TenStopsGiveOneLatchAndOneFirst) {
+  blade_ = false;
+  Rest(now_ + 0.1);
+  ASSERT_TRUE(filter_.OnStop(now_).first);
+  ASSERT_TRUE(filter_.TakeLatchRequest(now_).has_value());
+  for (int i = 0; i < 9; ++i) {
+    Rest(now_ + 0.02);
+    const StopDecision d = filter_.OnStop(now_);
+    EXPECT_TRUE(d.latch);
+    EXPECT_FALSE(d.first);
+  }
+  EXPECT_FALSE(filter_.TakeLatchRequest(now_).has_value());
+  // Shown by the driver, at rest at last: still stopped, not first.
+  hw_emergency_ = true;
+  hw_reason_ = kReasonHighLevel;
+  blade_ = true;
+  Rest(now_ + 0.1);
+  EXPECT_TRUE(filter_.HighLevelShown(now_));
+  const StopDecision d = filter_.OnStop(now_);
+  EXPECT_TRUE(d.latch);
+  EXPECT_FALSE(d.first);
+  EXPECT_EQ(d.why, "");
+  EXPECT_EQ(filter_.Latched(), kReasonHighLevel);
+}
+
+TEST_F(StopTest, AHighLevelTheDriverShowsAtRestNeedsNoOwnLatch) {
+  hw_emergency_ = true;
+  hw_reason_ = kReasonHighLevel | kReasonTilt;
+  Rest(now_ + 0.1);
+  const StopDecision d = filter_.OnStop(now_);
+  EXPECT_TRUE(d.latch);
+  EXPECT_FALSE(d.first);
+  EXPECT_EQ(filter_.Latched(), 0u);
+  EXPECT_FALSE(filter_.TakeLatchRequest(now_).has_value());
+  // A stale hw/status shows nothing.
+  hw_ = false;
+  Rest(now_ + SafetyConfig{}.hw_timeout + 0.1);
+  EXPECT_FALSE(filter_.HighLevelShown(now_));
+}
+
+TEST_F(StopTest, OnlyAReleaseEndsTheLatchOfAStop) {
+  idle_ = false;
+  Rest(now_ + 0.1);
+  ASSERT_TRUE(filter_.OnStop(now_).latch);
+  idle_ = true;
+  Rest(now_ + 0.5);
+  // At rest now: a stop does not release, the latch stays.
+  EXPECT_TRUE(filter_.OnStop(now_).latch);
+  EXPECT_EQ(filter_.Latched(), kReasonHighLevel);
+  EXPECT_TRUE(filter_.OnRelease(now_).allowed);
+  EXPECT_EQ(filter_.Latched(), 0u);
+}
+
+TEST_F(StopTest, AStopDuringAReleaseOutlastsIt) {
+  hw_emergency_ = true;
+  hw_reason_ = kReasonHighLevel;
+  idle_ = false;
+  Rest(now_ + 0.1);
+  ASSERT_TRUE(filter_.OnRelease(now_).allowed);
+  // The driver still shows the old latch when the stop comes.
+  const StopDecision d = filter_.OnStop(now_);
+  EXPECT_TRUE(d.latch);
+  EXPECT_FALSE(d.first);
+  EXPECT_EQ(filter_.Latched(), kReasonHighLevel);
+  ASSERT_TRUE(filter_.TakeLatchRequest(now_).has_value());
+  filter_.OnReleaseAnswer(true, now_);
+  EXPECT_EQ(filter_.Latched(), kReasonHighLevel);
+}

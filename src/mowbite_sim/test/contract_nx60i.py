@@ -19,6 +19,8 @@ class Case:
         self.slope, self.deadband, self.wheel_distance = (
             values["duty_slope"], values["duty_deadband"], values["wheel_distance"])
         self.cmd_vel_timeout = values["cmd_vel_timeout"]
+        # No proof of rest yet (no measurement): wheels_at_rest and blade_at_rest stay false.
+        self.rest = None
         self.quiet = False
 
     def board(self):

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -45,6 +46,7 @@
 #include "mowbite_msgs/msg/rpc_response.hpp"
 #include "mowbite_msgs/msg/sensor_spec.hpp"
 #include "mowbite_msgs/msg/sensor_value.hpp"
+#include "mowbite_msgs/srv/remote_stop.hpp"
 #include "mowbite_watch/attach.h"
 
 namespace mowbite_bridge {
@@ -53,9 +55,12 @@ namespace {
 
 using namespace std::chrono_literals;
 namespace msg = mowbite_msgs::msg;
+namespace srv = mowbite_msgs::srv;
 
 constexpr auto kRetryCheck = 1s;
 constexpr std::size_t kMaxInbox = 1000;
+// mowbite_safety answers a stop within 3 s; a stop without answer after this long is given up.
+constexpr auto kStopWait = 5s;
 // Bytes of the messages waiting at most, and of one message by its topic: a request carries a whole map (1.5 MB at
 // most) as JSON text, the other inputs are short.
 constexpr std::size_t kMaxInboxBytes = std::size_t{16} * 1000 * 1000;
@@ -261,6 +266,7 @@ class BridgeNode : public rclcpp::Node {
     action_pub_ = create_publisher<std_msgs::msg::String>("bridge/action", 10);
     teleop_pub_ = create_publisher<geometry_msgs::msg::Twist>("bridge/teleop", 10);
     request_pub_ = create_publisher<msg::RpcRequest>("bridge/rpc/request", 100);
+    stop_client_ = create_client<srv::RemoteStop>("safety/stop");
 
     Subscribe<msg::RobotState>("bridge/robot_state", rclcpp::QoS(10), [this](const msg::RobotState& m) {
       core_.OnRobotState(View(m));
@@ -340,7 +346,12 @@ class BridgeNode : public rclcpp::Node {
         core_.OnProviders(alive);
       });
     });
-    tick_timer_ = create_wall_timer(kTickPeriod, [this] { Locked("tick", [&] { core_.Tick(WallNow()); }); });
+    tick_timer_ = create_wall_timer(kTickPeriod, [this] {
+      Locked("tick", [&] {
+        core_.Tick(WallNow());
+        ExpireStops();
+      });
+    });
     restart_timer_ = create_wall_timer(kRestartNoteDelay, [this] {
       restart_timer_->cancel();
       ReportRestart();
@@ -553,12 +564,52 @@ class BridgeNode : public rclcpp::Node {
       m.id = std::move(r.id);
       request_pub_->publish(m);
     }
+    std::vector<std::string> unsent;
+    for (auto& client : out.stops) {
+      if (!SendStop(client)) unsent.push_back(std::move(client));
+    }
     for (const auto& line : out.logs) {
       if (line.level >= kLogWarn) {
         RCLCPP_WARN(get_logger(), "%s", line.text.c_str());
       } else {
         RCLCPP_INFO(get_logger(), "%s", line.text.c_str());
       }
+    }
+    // Their answers hold no further stops: one more round at most.
+    if (unsent.empty()) return;
+    for (const auto& client : unsent) core_.OnStopAnswer(client, std::nullopt, WallNow());
+    Flush();
+  }
+
+  // With mutex_ held: false when mowbite_safety does not offer safety/stop.
+  bool SendStop(const std::string& client) {
+    if (!stop_client_->service_is_ready()) return false;
+    auto request = std::make_shared<srv::RemoteStop::Request>();
+    request->client = client;
+    const auto sent = stop_client_->async_send_request(
+        request, [this, client](rclcpp::Client<srv::RemoteStop>::SharedFuture future) {
+          const auto& response = future.get();
+          Locked("stop answer", [&] {
+            const auto open = std::find_if(open_stops_.begin(), open_stops_.end(),
+                                           [&](const OpenStop& stop) { return stop.client == client; });
+            if (open == open_stops_.end()) return;
+            open_stops_.erase(open);
+            core_.OnStopAnswer(client, StopAnswer{response->stopped, response->at_rest, response->first,
+                                                  response->message},
+                               WallNow());
+          });
+        });
+    open_stops_.push_back({client, sent.request_id, std::chrono::steady_clock::now()});
+    return true;
+  }
+
+  // With mutex_ held: stops mowbite_safety left unanswered for kStopWait.
+  void ExpireStops() {
+    const auto now = std::chrono::steady_clock::now();
+    while (!open_stops_.empty() && now - open_stops_.front().sent > kStopWait) {
+      stop_client_->remove_pending_request(open_stops_.front().request_id);
+      core_.OnStopAnswer(open_stops_.front().client, std::nullopt, WallNow());
+      open_stops_.erase(open_stops_.begin());
     }
   }
 
@@ -679,6 +730,14 @@ class BridgeNode : public rclcpp::Node {
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr action_pub_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr teleop_pub_;
   rclcpp::Publisher<msg::RpcRequest>::SharedPtr request_pub_;
+  rclcpp::Client<srv::RemoteStop>::SharedPtr stop_client_;
+  // Stops sent to safety/stop, oldest first.
+  struct OpenStop {
+    std::string client;
+    int64_t request_id;
+    std::chrono::steady_clock::time_point sent;
+  };
+  std::vector<OpenStop> open_stops_;
   std::vector<rclcpp::SubscriptionBase::SharedPtr> subscriptions_;
   rclcpp::TimerBase::SharedPtr position_timer_;
   rclcpp::TimerBase::SharedPtr save_timer_;

@@ -87,7 +87,7 @@ TEST(BridgeCoreConnection, NothingIsSentWithoutConnectionAndTheRestGoesOn) {
 TEST(BridgeCoreConnection, AfterEachConnectTheRetainedTextsInTheirOrder) {
   BridgeCore core({"", R"({"/a/b":1})"});
   EXPECT_EQ(BridgeCore::CommandTopics(),
-            (std::vector<std::string>{"action", "teleop", "rpc/request", "mowbite/host/status"}));
+            (std::vector<std::string>{"action", "teleop", "rpc/request", "mowbite/host/status", "mowbite/stop"}));
   core.Connected();
   Outbox out = core.Take();
   // Without sensors and map: none of them.
@@ -192,7 +192,7 @@ TEST(BridgeCoreConnection, BootedIntoTheSinkAtOnceAndLiveOnceAfterTheFirstConnec
 
 // B4
 TEST_F(Core, CommandsTheBrokerKeptAreDropped) {
-  for (const char* topic : {"action", "teleop", "rpc/request"}) {
+  for (const char* topic : {"action", "teleop", "rpc/request", "mowbite/stop"}) {
     core_.OnMqtt(topic, R"({"jsonrpc":"2.0","method":"rpc.ping","id":"1"})", true);
   }
   core_.OnMqtt("map/json", "{}", false);
@@ -201,6 +201,7 @@ TEST_F(Core, CommandsTheBrokerKeptAreDropped) {
   EXPECT_TRUE(out.mqtt.empty());
   EXPECT_TRUE(out.actions.empty());
   EXPECT_TRUE(out.teleop.empty());
+  EXPECT_TRUE(out.stops.empty());
 }
 
 // B5, B6
@@ -1259,4 +1260,81 @@ TEST_F(Timed, ANewProcessOfANodeEndsTheCallsOfItsOldOne) {
   core_.OnProviders({"ab", "bb"});
   EXPECT_TRUE(core_.Take().mqtt.empty());
   EXPECT_TRUE(Offers(Methods(), "camera.stream"));
+}
+
+TEST(BridgeStop, TheClientIdIsAToken) {
+  EXPECT_EQ(ReadStop(R"({"client":"app-1.x_Y"})"), std::optional<std::string>("app-1.x_Y"));
+  EXPECT_EQ(ReadStop(R"({"client":"a","more":1})"), std::optional<std::string>("a"));
+  EXPECT_FALSE(ReadStop(R"({"client":""})"));
+  EXPECT_FALSE(ReadStop(R"({"client":"a/b"})"));
+  EXPECT_FALSE(ReadStop(R"({"client":"a+"})"));
+  EXPECT_FALSE(ReadStop(R"({"client":1})"));
+  EXPECT_FALSE(ReadStop(R"(["a"])"));
+  EXPECT_FALSE(ReadStop("garbage"));
+  EXPECT_FALSE(ReadStop("{\"client\":\"" + std::string(65, 'a') + "\"}"));
+  EXPECT_EQ(ReadStop("{\"client\":\"" + std::string(64, 'a') + "\"}"), std::optional<std::string>(std::string(64, 'a')));
+}
+
+TEST_F(Core, EveryStopGoesToTheSafetyNodeAlsoWithoutAValidId) {
+  core_.OnMqtt("mowbite/stop", R"({"client":"app1"})", false);
+  core_.OnMqtt("mowbite/stop", "", false);
+  core_.OnMqtt("mowbite/stop", R"({"client":"a/b"})", false);
+  const Outbox out = core_.Take();
+  EXPECT_EQ(out.stops, (std::vector<std::string>{"app1", "", ""}));
+  EXPECT_TRUE(out.mqtt.empty());
+}
+
+TEST_F(Core, AStoppedOrAtRestAnswerGoesToTheClientAndTheFirstLatchIsOneEvent) {
+  core_.OnStopAnswer("app1", StopAnswer{true, false, true, "a job of the logic runs"}, 1700000000.5);
+  Outbox out = core_.Take();
+  const MqttMessage* reply = Find(out, "mowbite/stop/response/app1");
+  ASSERT_TRUE(reply);
+  EXPECT_FALSE(reply->retain);
+  EXPECT_EQ(Json::parse(reply->payload), (Json{{"stopped", true}, {"t", 1700000000.5}}));
+  const MqttMessage* event = Find(out, "events/json");
+  ASSERT_TRUE(event);
+  const Json e = Json::parse(event->payload);
+  EXPECT_EQ(e["type"], "REMOTE_STOP");
+  EXPECT_EQ(e["client"], "app1");
+  EXPECT_TRUE(mowbite_api::CheckEvent("REMOTE_STOP", e, false).empty());
+  // A stop of a latch there already: the answer, no event.
+  core_.OnStopAnswer("app2", StopAnswer{true, false, false, ""}, 1700000001.0);
+  out = core_.Take();
+  EXPECT_TRUE(Find(out, "mowbite/stop/response/app2"));
+  EXPECT_FALSE(Find(out, "events/json"));
+  core_.OnStopAnswer("app3", StopAnswer{false, true, false, ""}, 1700000002.0);
+  out = core_.Take();
+  reply = Find(out, "mowbite/stop/response/app3");
+  ASSERT_TRUE(reply);
+  EXPECT_EQ(Json::parse(reply->payload), (Json{{"stopped", false}, {"at_rest", true}, {"t", 1700000002.0}}));
+  EXPECT_FALSE(Find(out, "events/json"));
+}
+
+TEST_F(Core, AStopWithoutConfirmationIsOnlyLogged) {
+  core_.OnStopAnswer("app1", std::nullopt, 1.0);
+  core_.OnStopAnswer("app2", StopAnswer{false, false, true, "hw/status does not show the latch"}, 2.0);
+  const Outbox out = core_.Take();
+  EXPECT_TRUE(out.mqtt.empty());
+  ASSERT_EQ(out.logs.size(), 2u);
+  EXPECT_EQ(out.logs[1].level, kLogError);
+  EXPECT_NE(out.logs[1].text.find("hw/status does not show the latch"), std::string::npos);
+}
+
+TEST_F(Core, AFirstStopWithoutIdIsAnEventWithoutAnswer) {
+  core_.OnStopAnswer("", StopAnswer{true, false, true, "the follower drives"}, 3.0);
+  const Outbox out = core_.Take();
+  ASSERT_EQ(out.mqtt.size(), 1u);
+  EXPECT_EQ(out.mqtt[0].topic, "events/json");
+}
+
+TEST_F(Core, AtMostSixteenStopsWaitForTheSafetyNode) {
+  for (std::size_t i = 0; i < kMaxOpenStops + 5; ++i) core_.OnMqtt("mowbite/stop", R"({"client":"c"})", false);
+  Outbox out = core_.Take();
+  EXPECT_EQ(out.stops.size(), kMaxOpenStops);
+  ASSERT_EQ(out.logs.size(), 1u);
+  EXPECT_NE(out.logs[0].text.find("1 stop(s) dropped"), std::string::npos) << out.logs[0].text;
+  core_.OnStopAnswer("c", std::nullopt, 1.0);
+  core_.Take();
+  core_.OnMqtt("mowbite/stop", R"({"client":"c"})", false);
+  EXPECT_EQ(core_.Take().stops.size(), 1u);
 }
