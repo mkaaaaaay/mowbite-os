@@ -15,6 +15,15 @@ bool VersionListed(const std::vector<std::string>& listed, const Version& versio
   return listed.empty() || std::find(listed.begin(), listed.end(), VersionString(version)) != listed.end();
 }
 
+// The rest flags need wheel and blade reports at most this old (s).
+constexpr double kRestWheelReportS = 0.5;
+constexpr double kRestBladeReportS = 1.0;
+
+bool IsSpeed(const SubPacket& packet) {
+  return packet.type == static_cast<uint8_t>(PacketType::kHostToMcu) &&
+         packet.module == static_cast<uint8_t>(Module::kSpeed);
+}
+
 bool IsMotionSpeed(const SubPacket& packet) {
   return packet.type == static_cast<uint8_t>(PacketType::kHostToMcu) &&
          packet.module == static_cast<uint8_t>(Module::kSpeed) && packet.payload != ZeroSpeedPacket().payload;
@@ -183,6 +192,7 @@ void McuControl::OnImu(const ImuCounts& imu, double now) {
 }
 
 void McuControl::OnBladeRpm(int rpm, double now) {
+  blade_report_s_ = now;
   blade_rpm_high_ = std::abs(rpm) >= config_.blade_still_rpm;
   // Only a blade that should have stopped by now counts: not while it is on, not while it runs down.
   if (blade_on_ || !blade_off_since_s_ || config_.blade_stop_time_s <= 0 ||
@@ -207,6 +217,8 @@ void McuControl::OnWheelSpeed(float linear, float angular, double now) {
   // The faster wheel, with the wheel distance the MCU counts with.
   const double wheel = std::abs(linear) + std::abs(angular) * kMcuWheelDistance / 2;
   const bool fast = wheel >= config_.wheel_still_mps;
+  wheel_report_s_ = now;
+  if (fast) wheel_fast_s_ = now;
   if (!fast) {
     wheel_fast_since_s_.reset();
     wheels_turning_ = false;
@@ -350,6 +362,8 @@ void McuControl::DropBlade(BladeOffReason reason) {
 
 void McuControl::OnConnected(double now) {
   started_ = false;
+  wheel_report_s_.reset();
+  blade_report_s_.reset();
   next_heartbeat_s_.reset();
   pending_cmd_.reset();
   DropBlade(BladeOffReason::kReconnect);
@@ -877,6 +891,7 @@ std::vector<SubPacket> McuControl::Tick(double now, const WallClock& wall) {
   EmitRepeat(blade_off_repeat_, now, out);
   TieHeartbeats(now, wall, out);
   if (!out.empty()) last_out_s_ = now;
+  if (std::any_of(out.begin(), out.end(), IsSpeed)) speed_frame_s_ = now;
   return out;
 }
 
@@ -937,6 +952,8 @@ McuControlStatus McuControl::Status(double now) const {
   status.blade_off_reason = blade_off_reason_;
   status.blade_turning = blade_turning_;
   status.wheels_turning = wheels_turning_;
+  status.wheels_at_rest = WheelsAtRest(now);
+  status.blade_at_rest = BladeAtRest(now);
   status.dock_contact = DockContact();
   status.dock_contact_raw = dock_raw_;
   status.firmware_incompatible = FirmwareIncompatible(now);
@@ -954,6 +971,26 @@ McuControlStatus McuControl::Status(double now) const {
   status.silent_from_s = silent_from_s_;
   status.ended = ended_;
   return status;
+}
+
+bool McuControl::WheelsAtRest(double now) const {
+  // Without a time to wait after a stop there is no proof of rest.
+  const double hold = config_.wheel_stop_time_s;
+  if (hold <= 0) return false;
+  const auto within = [now](const std::optional<double>& t, double span) { return t && now - *t < span; };
+  const bool motion_pending = pending_cmd_ && (pending_cmd_->linear != 0.0f || pending_cmd_->angular != 0.0f);
+  return !moving_ && !motion_pending && stop_repeat_.remaining <= 0 && !wheels_turning_ && !wheel_fast_since_s_ &&
+         within(wheel_report_s_, kRestWheelReportS + kDeadlineSlackS) && !within(wheel_fast_s_, hold) &&
+         !within(speed_frame_s_, hold);
+}
+
+bool McuControl::BladeAtRest(double now) const {
+  const double run_down = config_.blade_stop_time_s;
+  if (run_down <= 0 || blade_on_ || blade_request_ || blade_off_repeat_.remaining > 0 || !blade_off_since_s_) {
+    return false;
+  }
+  return now - *blade_off_since_s_ >= run_down && blade_report_s_ &&
+         now - *blade_report_s_ < kRestBladeReportS + kDeadlineSlackS && !blade_rpm_high_ && !blade_turning_;
 }
 
 std::array<McuInput, 4> McuControl::Inputs(double now) const {

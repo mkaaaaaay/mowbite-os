@@ -79,6 +79,7 @@ class ControlTest : public ::testing::Test {
       if (feed_imu_) control_.OnImu(ImuCounts{}, now_);
       if (feed_setup_) control_.OnSetupMotion(true, now_);
       if (feed_wheels_) control_.OnWheelSpeed(wheel_linear_, wheel_angular_, now_);
+      if (feed_blade_rpm_) control_.OnBladeRpm(blade_rpm_, now_);
       for (auto& packet : control_.Tick(now_, kWall)) {
         if (!StartStop(packet)) sent_.push_back({now_, packet});
       }
@@ -124,6 +125,9 @@ class ControlTest : public ::testing::Test {
   bool feed_wheels_ = false;
   float wheel_linear_ = 0;
   float wheel_angular_ = 0;
+  // The blade rpm the MCU reports, with every step.
+  bool feed_blade_rpm_ = false;
+  int blade_rpm_ = 0;
   bool keep_start_stops_ = false;
   int start_stops_;
   int step_ = 0;
@@ -2718,6 +2722,30 @@ TEST_F(HoldCutterTest, TheSilenceStartsRightAfterTheBladeOnFrame) {
 }
 
 // F5: a stop is not confirmed by the MCU; the wheel speeds it reports are.
+// Wheel stop after 1.5 s, blade run-down 3 s; both reports with every step, all standing.
+class RestTest : public ControlTest {
+ protected:
+  static McuControlConfig RestConfig() {
+    McuControlConfig config;
+    config.allow_blade = true;
+    config.blade_stop_time_s = 3.0;
+    return config;
+  }
+  RestTest() : ControlTest(RestConfig()) {
+    // Without a version frame motion and blade are blocked after the start.
+    control_.OnVersions(VersionInfo{});
+    feed_imu_ = true;
+    feed_wheels_ = true;
+    feed_blade_rpm_ = true;
+  }
+  bool WheelsAtRest() const {
+    return control_.Status(now_).wheels_at_rest;
+  }
+  bool BladeAtRest() const {
+    return control_.Status(now_).blade_at_rest;
+  }
+};
+
 class WheelStopTest : public ControlTest {
  protected:
   WheelStopTest() {
@@ -3009,4 +3037,124 @@ TEST_F(SilenceSetupTest, AnInactiveSetupMotionEndsIt) {
   control_.OnSetupMotion(true, now_);
   control_.OnSetupMotion(false, now_);
   EXPECT_EQ(control_.Silence(1.0, now_), HostTestRefusal::kNoSetup);
+}
+
+TEST_F(RestTest, AtRestOnlyAfterTheStopFramesAndTheRunDownOfTheStart) {
+  Run(1.0);
+  // The start sends stop frames and blade off frames: neither counts as rest yet.
+  EXPECT_FALSE(WheelsAtRest());
+  EXPECT_FALSE(BladeAtRest());
+  Run(2.5);
+  EXPECT_TRUE(WheelsAtRest());
+  EXPECT_FALSE(BladeAtRest());
+  Run(3.2);
+  EXPECT_TRUE(WheelsAtRest());
+  EXPECT_TRUE(BladeAtRest());
+}
+
+TEST_F(RestTest, NoRestWithoutFreshWheelReports) {
+  feed_wheels_ = false;
+  Run(4.0);
+  EXPECT_FALSE(WheelsAtRest());
+  feed_wheels_ = true;
+  Run(4.1);
+  EXPECT_TRUE(WheelsAtRest());
+  feed_wheels_ = false;
+  Run(4.55);
+  EXPECT_TRUE(WheelsAtRest());
+  Run(4.7);
+  EXPECT_FALSE(WheelsAtRest());
+}
+
+TEST_F(RestTest, MotionAndTheStopAfterItAreNoRest) {
+  Run(4.0);
+  ASSERT_TRUE(WheelsAtRest());
+  control_.OnCmdVel(0.2f, 0.0f, now_);
+  EXPECT_FALSE(WheelsAtRest());
+  Run(4.3);
+  ASSERT_FALSE(Times(IsMovingSpeed, 4.0).empty());
+  EXPECT_FALSE(WheelsAtRest());
+  control_.OnCmdVel(0.0f, 0.0f, now_);
+  Run(4.4);
+  EXPECT_FALSE(WheelsAtRest());
+  // Rest 1.5 s after the last stop frame of the repeat.
+  Run(5.0);
+  const double last_stop = Times(IsZeroSpeed).back();
+  Run(last_stop + 1.45);
+  EXPECT_FALSE(WheelsAtRest());
+  Run(last_stop + 1.55);
+  EXPECT_TRUE(WheelsAtRest());
+}
+
+TEST_F(RestTest, PushedByHandIsMotion) {
+  Run(4.0);
+  ASSERT_TRUE(WheelsAtRest());
+  wheel_linear_ = 0.1f;
+  Run(4.2);
+  EXPECT_FALSE(WheelsAtRest());
+  // Turning on the spot counts by the faster wheel.
+  wheel_linear_ = 0.0f;
+  wheel_angular_ = 0.3f;
+  Run(4.4);
+  EXPECT_FALSE(WheelsAtRest());
+  wheel_angular_ = 0.0f;
+  Run(5.85);
+  EXPECT_FALSE(WheelsAtRest());
+  Run(5.95);
+  EXPECT_TRUE(WheelsAtRest());
+}
+
+TEST_F(RestTest, TheBladeRestsOnlyOffRunDownAndSlow) {
+  Run(4.0);
+  ASSERT_TRUE(BladeAtRest());
+  EXPECT_EQ(control_.Status(now_).emergency_reason, 0u);
+  ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+  EXPECT_FALSE(BladeAtRest());
+  Run(4.1);
+  ASSERT_FALSE(Times(IsBladeOn, 4.0).empty());
+  blade_rpm_ = 3000;
+  Run(4.2);
+  EXPECT_FALSE(BladeAtRest());
+  control_.SetBlade(kBladeOff, now_);
+  // The MCU reports 0 at once while the disc runs on: the run-down time counts, not the report.
+  blade_rpm_ = 0;
+  Run(4.5);
+  EXPECT_FALSE(BladeAtRest());
+  Run(7.15);
+  EXPECT_FALSE(BladeAtRest());
+  Run(7.3);
+  EXPECT_TRUE(BladeAtRest());
+  // Still turning after the run-down: latched, the off frames go out again, no rest until they are out.
+  blade_rpm_ = 150;
+  Run(7.4);
+  EXPECT_FALSE(BladeAtRest());
+  EXPECT_TRUE(control_.Status(now_).blade_turning);
+  blade_rpm_ = 0;
+  Run(7.5);
+  EXPECT_FALSE(BladeAtRest());
+  Run(7.8);
+  EXPECT_TRUE(BladeAtRest());
+}
+
+TEST_F(RestTest, NoBladeRestWithoutAFreshReport) {
+  feed_blade_rpm_ = false;
+  Run(4.0);
+  EXPECT_FALSE(BladeAtRest());
+  feed_blade_rpm_ = true;
+  Run(4.1);
+  EXPECT_TRUE(BladeAtRest());
+  feed_blade_rpm_ = false;
+  Run(5.05);
+  EXPECT_TRUE(BladeAtRest());
+  Run(5.2);
+  EXPECT_FALSE(BladeAtRest());
+}
+
+TEST_F(RestTest, AReconnectForgetsTheReports) {
+  Run(4.0);
+  ASSERT_TRUE(WheelsAtRest());
+  ASSERT_TRUE(BladeAtRest());
+  control_.OnConnected(now_);
+  EXPECT_FALSE(WheelsAtRest());
+  EXPECT_FALSE(BladeAtRest());
 }
