@@ -140,7 +140,7 @@ void LogicNode::SendDockingLeg(const DockingLeg& leg) {
   goal.start_index = 0;
   for (const auto& ring : drivable) goal.allowed_areas.push_back(ToPolygon(ring));
   if (!leg.corridor.empty()) goal.allowed_areas.push_back(ToPolygon(leg.corridor));
-  for (const auto& ring : obstacles) goal.obstacles.push_back(ToPolygon(ring));
+  for (const auto& ring : obstacles) goal.line_obstacles.push_back(ToPolygon(ring));
   goal.max_speed = static_cast<float>(leg.speed);
   goal.stall_time = static_cast<float>(leg.stall_time);
   goal.straight = leg.straight;

@@ -767,7 +767,7 @@ void LogicNode::PlanDrive(const mowbite_msgs::srv::DriveTo::Request& request,
   drive_.planning = true;
   drive_.sent = MonotonicSeconds();
   drive_.allowed = plan->drivable_areas;
-  drive_.obstacles = plan->obstacles;
+  drive_.lines = plan->obstacles;
   AddKeepOuts(plan.get(), state.pose_heading);
   const uint64_t seq = drive_.seq;
   drive_.request_id =
@@ -863,6 +863,7 @@ void LogicNode::OnTransit(uint64_t seq, const PlanTransit::Response& response) {
       for (const auto& pose : response.path.poses) goal.poses.push_back(pose.pose);
       goal.allowed_areas = drive_.allowed;
       goal.obstacles = drive_.obstacles;
+      goal.line_obstacles = drive_.lines;
       goal.max_speed = drive_.max_speed;
       char text[96];
       if (response.drive_on_length > 0) {
@@ -1160,7 +1161,7 @@ Reason LogicNode::PlanWay(Purpose purpose, double x, double y, double heading, c
   drive_.planning = true;
   drive_.sent = MonotonicSeconds();
   drive_.allowed = plan->drivable_areas;
-  drive_.obstacles = plan->obstacles;
+  drive_.lines = plan->obstacles;
   AddKeepOuts(plan.get(), state.pose_heading);
   const uint64_t seq = drive_.seq;
   drive_.request_id =
@@ -1204,7 +1205,7 @@ void LogicNode::FollowJobPath(const JobPath& path, size_t start_index) {
     return;
   }
   for (const auto& ring : drivable) goal.allowed_areas.push_back(ToPolygon(ring));
-  for (const auto& ring : obstacles) goal.obstacles.push_back(ToPolygon(ring));
+  for (const auto& ring : obstacles) goal.line_obstacles.push_back(ToPolygon(ring));
   const auto circles = CirclePolygons(true);
   goal.obstacles.insert(goal.obstacles.end(), circles.begin(), circles.end());
   drive_.seq = ++drive_seq_;
@@ -2121,7 +2122,7 @@ void LogicNode::SendUndock(const UndockPath& path) {
   goal.start_index = 0;
   for (const auto& ring : drivable) goal.allowed_areas.push_back(ToPolygon(ring));
   goal.allowed_areas.push_back(ToPolygon(path.corridor));
-  for (const auto& ring : obstacles) goal.obstacles.push_back(ToPolygon(ring));
+  for (const auto& ring : obstacles) goal.line_obstacles.push_back(ToPolygon(ring));
   goal.max_speed = static_cast<float>(path.speed);
   goal.stall_time = static_cast<float>(path.stall_time);
   goal.straight = true;
