@@ -5802,8 +5802,12 @@
     },
     "event.OBSTACLE_SIGHT": {
       "additionalProperties": false,
-      "description": "The obstacle sensors see again, or no longer and why, after 2 s in the new state; only while obstacle_mode is show or more",
+      "description": "The obstacle sensors see again, or no longer and why, after 2 s in the new state; once more with at_start as a job starts while they do not see. Only while obstacle_mode is show or more",
       "properties": {
+        "at_start": {
+          "description": "Only true: a job starts without sight; reason and source as in vision.obstacles.list",
+          "type": "boolean"
+        },
         "id": {
           "description": "Random id of the event, 32 letters and digits",
           "type": "string"
@@ -5834,9 +5838,10 @@
           "type": "string"
         },
         "severity": {
-          "description": "Always info",
+          "description": "warning with at_start, else info",
           "enum": [
-            "info"
+            "info",
+            "warning"
           ],
           "type": "string"
         },
@@ -18755,11 +18760,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:77",
+  "$id": "urn:mowbite-os:api:78",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 77,
+  "x-api": 78,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -22807,7 +22812,14 @@
         "description": "The lens of the sensor is covered or dirty",
         "fields": {},
         "resume": "auto",
-        "severity": "info"
+        "severity": "info",
+        "when": [
+          {
+            "at_start": true,
+            "resume": "auto",
+            "severity": "warning"
+          }
+        ]
       },
       "LOCKED_AFTER_CRASH": {
         "class": "cause",
@@ -22826,7 +22838,14 @@
             "help": "The operating system of the mower crashed while this camera ran. It stays off until the lock on the mower is deleted.",
             "name": "Camera locked"
           }
-        }
+        },
+        "when": [
+          {
+            "at_start": true,
+            "resume": "auto",
+            "severity": "warning"
+          }
+        ]
       },
       "NOT_SET_UP": {
         "class": "cause",
@@ -22845,7 +22864,14 @@
             "help": "Something this camera needs is missing on the mower, for example a model or the service for the live picture.",
             "name": "Camera not set up"
           }
-        }
+        },
+        "when": [
+          {
+            "at_start": true,
+            "resume": "auto",
+            "severity": "warning"
+          }
+        ]
       },
       "NO_SIGNAL": {
         "class": "symptom",
@@ -22864,7 +22890,14 @@
             "help": "The camera gives no picture right now.",
             "name": "No picture"
           }
-        }
+        },
+        "when": [
+          {
+            "at_start": true,
+            "resume": "auto",
+            "severity": "warning"
+          }
+        ]
       },
       "SELF_TEST": {
         "class": "cause",
@@ -22883,21 +22916,42 @@
             "help": "The camera tests itself once after the start. That only works while the mower stands with the blade off.",
             "name": "Self-test"
           }
-        }
+        },
+        "when": [
+          {
+            "at_start": true,
+            "resume": "auto",
+            "severity": "warning"
+          }
+        ]
       },
       "TOO_BRIGHT": {
         "class": "cause",
         "description": "The image of the sensor is too bright: glare, a low sun",
         "fields": {},
         "resume": "auto",
-        "severity": "info"
+        "severity": "info",
+        "when": [
+          {
+            "at_start": true,
+            "resume": "auto",
+            "severity": "warning"
+          }
+        ]
       },
       "TOO_DARK": {
         "class": "cause",
         "description": "The image of the sensor is too dark to see",
         "fields": {},
         "resume": "auto",
-        "severity": "info"
+        "severity": "info",
+        "when": [
+          {
+            "at_start": true,
+            "resume": "auto",
+            "severity": "warning"
+          }
+        ]
       },
       "TOO_HOT": {
         "class": "cause",
@@ -22916,7 +22970,14 @@
             "help": "The computer of the mower is too hot, so the camera pauses.",
             "name": "Too hot"
           }
-        }
+        },
+        "when": [
+          {
+            "at_start": true,
+            "resume": "auto",
+            "severity": "warning"
+          }
+        ]
       }
     },
     "POSITION_JUMP": {
@@ -26688,6 +26749,14 @@
       "kind": "text",
       "name": "NTRIP",
       "source": "ntrip",
+      "unit": ""
+    },
+    "os_obstacle_sight": {
+      "description": "ok while the obstacle sensors see, else the reason of OBSTACLE_SIGHT why not, off with obstacle_mode off; only on a mower with obstacle sensors",
+      "key": "os_obstacle_sight",
+      "kind": "text",
+      "name": "Obstacle Sight",
+      "source": "obstacles",
       "unit": ""
     },
     "position_accuracy": {
