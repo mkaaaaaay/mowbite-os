@@ -203,14 +203,15 @@ void PreviewLoop::SendVideo() {
 void PreviewLoop::OnFrame(const Nv12View& frame, double now) {
   if (status_.state == PreviewState::kStarting) Set(PreviewState::kRunning, "");
   last_frame_ = now;
-  const FrameStats stats =
-      MeasureFrame(frame, PlaceFrame(frame.width, frame.height, Fit::kPad, frame.width, frame.height));
+  const Placement place = PlaceFrame(frame.width, frame.height, Fit::kPad, frame.width, frame.height);
+  const FrameStats stats = MeasureFrame(frame, place);
 
   white_.Update(stats);
   status_.display_gains = white_.Gains();
 
   if (++frames_since_exposure_ >= config_.settle_frames) {
-    const ExposureSetting next = NextExposure(status_.exposure, stats.y, config_.exposure);
+    const float metered_y = MeasureFrame(frame, WithoutTop(place, config_.exposure.skip_top)).y;
+    const ExposureSetting next = NextExposure(status_.exposure, metered_y, config_.exposure);
     if (next.exposure != status_.exposure.exposure || next.gain != status_.exposure.gain) {
       std::string error;
       if (camera_.SetExposure(next, error)) {

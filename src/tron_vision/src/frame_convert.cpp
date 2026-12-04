@@ -114,6 +114,14 @@ FrameStats MeasureFrame(const Nv12View& frame, const Placement& p) {
   return stats;
 }
 
+Placement WithoutTop(const Placement& p, float share) {
+  Placement out = p;
+  const float cut = p.src_h * std::clamp(share, 0.0F, 1.0F);
+  out.src_y += cut;
+  out.src_h -= cut;
+  return out;
+}
+
 ColorGains GrayWorld(const FrameStats& stats) {
   const float c = 1.164F * (stats.y - 16.0F);
   const float d = stats.u - 128.0F;

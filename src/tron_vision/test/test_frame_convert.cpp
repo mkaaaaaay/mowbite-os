@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #include "test_util.h"
 #include "tron_vision/frame_convert.h"
 
@@ -117,6 +119,19 @@ TEST(MeasureFrame, MeansOverTheRegion) {
   EXPECT_FLOAT_EQ(s.y, 50.0F);
   EXPECT_FLOAT_EQ(s.u, 100.0F);
   EXPECT_FLOAT_EQ(s.v, 150.0F);
+}
+
+TEST(MeasureFrame, WithoutTopMetersTheGroundOnly) {
+  test::Nv12Frame f(64, 40, 200, 128, 128);
+  std::fill(f.data.begin() + 64 * 16, f.data.begin() + 64 * 40, 40);
+  const Placement whole = PlaceFrame(64, 40, Fit::kPad, 64, 40);
+  EXPECT_FLOAT_EQ(MeasureFrame(test::View(f), whole).y, 104.0F);
+  const Placement ground = WithoutTop(whole, 0.4F);
+  EXPECT_FLOAT_EQ(ground.src_y, 16.0F);
+  EXPECT_FLOAT_EQ(ground.src_h, 24.0F);
+  EXPECT_FLOAT_EQ(MeasureFrame(test::View(f), ground).y, 40.0F);
+  EXPECT_FLOAT_EQ(WithoutTop(whole, 0.0F).src_h, 40.0F);
+  EXPECT_FLOAT_EQ(WithoutTop(whole, 2.0F).src_h, 0.0F);
 }
 
 TEST(ShiftChroma, MovesUAndVWithinTheirRange) {

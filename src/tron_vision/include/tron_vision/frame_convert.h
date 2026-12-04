@@ -65,6 +65,9 @@ struct FrameStats {
 
 FrameStats MeasureFrame(const Nv12View& frame, const Placement& p);
 
+// Source region of `p` without its upper `share` (0..1).
+Placement WithoutTop(const Placement& p, float share);
+
 // Gray world: gains that bring the mean color to gray, each within 0.5..3.
 ColorGains GrayWorld(const FrameStats& stats);
 

@@ -32,6 +32,8 @@ struct ExposureLimits {
   float black = 16.0F;
   // Largest factor of one step, either way.
   float max_step = 2.0F;
+  // Upper share of the frame left out of the metered luma, so sky and bright walls do not darken the ground.
+  float skip_top = 0.4F;
 };
 
 // Next setting after a frame taken with `now` had the mean luma `mean_y`. Luma above black grows about linearly with
