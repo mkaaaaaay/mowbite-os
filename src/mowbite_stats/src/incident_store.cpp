@@ -68,9 +68,11 @@ std::string ManifestText(const json& manifest) {
 constexpr char kIncidentsDir[] = "incidents";
 constexpr char kManifest[] = "manifest.json";
 constexpr char kTimeline[] = "timeline.jsonl";
-// The copy without location, inside the incident; made in kAnonWork and renamed when complete.
+// The copies an archive packs instead of the linked runs, each made in <name>.work and renamed when complete.
 constexpr char kAnonDir[] = ".anon";
-constexpr char kAnonWork[] = ".anon.work";
+constexpr char kAnonWindowDir[] = ".anon-window";
+constexpr char kWindowDir[] = ".window";
+constexpr char kWorkSuffix[] = ".work";
 constexpr size_t kMaxManifestBytes = size_t{4} * 1024 * 1024;
 // The tool that copies a run without its place, in its own process: it knows every core, the stats do not.
 constexpr char kAnonymizeTool[] = "mowbite_replay";
@@ -155,11 +157,32 @@ std::vector<std::string> RunFolders(const fs::path& root) {
   return dirs;
 }
 
-// mowbite_replay anonymize of one run into out_dir; its errors go to errors_file.
-bool AnonymizeRun(const std::string& run, const std::string& out_dir, const std::string& errors_file,
-                  const mowbite_journal::AnonymizeOptions& options, std::string* error) {
-  std::vector<std::string> args = {kAnonymizeTool, "anonymize", "--shift-days", std::to_string(options.shift_days)};
-  if (options.keep_raw) args.push_back("--keep-raw");
+// The copy an archive of that kind packs, empty for the linked runs themselves.
+std::string CopyDir(ArchiveKind kind) {
+  if (kind.location) return kind.full ? "" : kWindowDir;
+  return kind.full ? kAnonDir : kAnonWindowDir;
+}
+
+// The time of the window, for runs to be cut.
+struct Window {
+  int64_t from_ns = 0;
+  int64_t to_ns = 0;
+};
+
+// mowbite_replay anonymize (options given) or cut of one run into out_dir, cut to the window when given; its errors go
+// to errors_file.
+bool CopyRunTool(const std::string& run, const std::string& out_dir, const std::string& errors_file,
+                 const mowbite_journal::AnonymizeOptions* options, const std::optional<Window>& window,
+                 std::string* error) {
+  std::vector<std::string> args = {kAnonymizeTool, options ? "anonymize" : "cut"};
+  if (options) {
+    args.insert(args.end(), {"--shift-days", std::to_string(options->shift_days)});
+    if (options->keep_raw) args.push_back("--keep-raw");
+  }
+  if (window) {
+    args.insert(args.end(),
+                {"--from-ns", std::to_string(window->from_ns), "--to-ns", std::to_string(window->to_ns)});
+  }
   args.push_back(run);
   args.push_back(out_dir);
   std::vector<char*> argv;
@@ -182,7 +205,7 @@ bool AnonymizeRun(const std::string& run, const std::string& out_dir, const std:
   if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return true;
   std::string text, why;
   mowbite_hold::ReadSmallFile(errors_file, kMaxToolErrorBytes, &text, &why);
-  *error = std::string(kAnonymizeTool) + " anonymize " + run + " failed (" +
+  *error = std::string(kAnonymizeTool) + " " + args[1] + " " + run + " failed (" +
            (WIFEXITED(status) ? "exit " + std::to_string(WEXITSTATUS(status)) : std::string("signal")) +
            "): " + text;
   return false;
@@ -224,11 +247,46 @@ json AnonymousManifest(json manifest, const mowbite_journal::AnonymizeOptions& o
   return manifest;
 }
 
+// The manifest of a copy cut to the window: the files are others now, and the runs replay from the window only.
+json WindowManifest(json manifest) {
+  for (auto& run : manifest["runs"]) run.erase("files");
+  manifest["replay"] = "window";
+  manifest["cut_to_window"] = true;
+  return manifest;
+}
+
+// The runs that ended without their end as a CRASH trigger names them: their last segments go uncut.
+std::set<std::string> CrashedRuns(const json& manifest) {
+  std::set<std::string> runs;
+  for (const auto& trigger : manifest["triggers"]) {
+    if (trigger.contains("run") && trigger["run"].is_string()) runs.insert(trigger["run"].get<std::string>());
+  }
+  return runs;
+}
+
+// A run as it is, linked where the file system allows, else copied.
+bool LinkRun(const fs::path& run, const fs::path& out_dir, std::string* error) {
+  std::error_code ec;
+  fs::create_directories(out_dir, ec);
+  for (const auto& file : fs::directory_iterator(run, ec)) {
+    if (!file.is_regular_file()) continue;
+    const fs::path target = out_dir / file.path().filename();
+    std::error_code link;
+    fs::create_hard_link(file.path(), target, link);
+    if (link) fs::copy_file(file.path(), target, ec);
+    if (ec) break;
+  }
+  if (!ec) return true;
+  *error = "cannot copy " + run.string() + ": " + ec.message();
+  return false;
+}
+
 // The archive of an incident: its manifest first, then the segments of its runs, then (with location) its timeline.
 mowbite_journal::VirtualTar Archive(const std::string& id, const fs::path& folder, const json& manifest,
-                                    bool location) {
+                                    ArchiveKind kind) {
   const auto& options = IncidentStore::Anonymous();
-  const fs::path root = location ? folder : folder / kAnonDir;
+  const bool location = kind.location;
+  const fs::path root = folder / CopyDir(kind);
   const std::string name = location ? id : options.ShiftName(id);
   const auto mtime =
       static_cast<int64_t>(manifest.value("created", 0.0) + (location ? 0.0 : static_cast<double>(options.shift_s())));
@@ -313,7 +371,9 @@ std::vector<StoredIncident> IncidentStore::Load() {
     if (!entry.is_directory()) continue;
     const std::string id = entry.path().filename().string();
     std::error_code ec;
-    fs::remove_all(entry.path() / kAnonWork, ec);
+    for (const char* copy : {kAnonDir, kAnonWindowDir, kWindowDir}) {
+      fs::remove_all(entry.path() / (std::string(copy) + kWorkSuffix), ec);
+    }
     std::optional<json> manifest = Manifest(id);
     if (!manifest || manifest->value("state", "") == "done") continue;
     // Left open by an earlier process: what it linked stays, without the hashes it could not finish.
@@ -374,10 +434,13 @@ bool IncidentStore::Link(const Incident& incident, const IncidentContext& contex
     if (crashed.count(run.name) != 0) {
       for (size_t i = segments.size() >= 2 ? segments.size() - 2 : 0; i < segments.size(); ++i) chosen.push_back(i);
     } else if (run.boot_id == context.boot_id) {
-      // A segment lasts until the next begins; the last one up to now.
+      // A segment lasts until the next begins; the last one up to now while the run is active, else to its last
+      // record (to its start when that cannot be read).
       for (size_t i = 0; i < segments.size(); ++i) {
         const bool last = i + 1 == segments.size();
-        const int64_t end = last ? INT64_MAX : segments[i + 1].start_ns;
+        const int64_t end = !last        ? segments[i + 1].start_ns
+                            : run.active ? INT64_MAX
+                                         : std::max(run.end_ns, segments[i].start_ns);
         if (segments[i].start_ns <= incident.to_ns && end >= incident.from_ns) chosen.push_back(i);
       }
     }
@@ -504,8 +567,9 @@ bool IncidentStore::Remove(const std::string& id, std::string* error) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     runs_.erase(id);
-    archive_sha_.erase({id, false});
-    archive_sha_.erase({id, true});
+    for (auto it = archive_sha_.begin(); it != archive_sha_.end();) {
+      it = it->first.first == id ? archive_sha_.erase(it) : std::next(it);
+    }
   }
   if (ec) {
     *error = "cannot remove " + Folder(id) + ": " + ec.message();
@@ -514,12 +578,12 @@ bool IncidentStore::Remove(const std::string& id, std::string* error) {
   return true;
 }
 
-bool IncidentStore::Prepared(const std::string& id, bool location) const {
+bool IncidentStore::Prepared(const std::string& id, ArchiveKind kind) const {
   std::lock_guard<std::mutex> lock(mutex_);
-  return archive_sha_.count({id, location}) != 0;
+  return archive_sha_.count({id, kind}) != 0;
 }
 
-bool IncidentStore::Prepare(const std::string& id, bool location, std::string* error) {
+bool IncidentStore::Prepare(const std::string& id, ArchiveKind kind, std::string* error) {
   const std::optional<json> manifest = Manifest(id);
   if (!manifest) {
     *error = "no incident " + id;
@@ -530,30 +594,43 @@ bool IncidentStore::Prepare(const std::string& id, bool location, std::string* e
     return false;
   }
   const fs::path folder = Folder(id);
+  const std::string copy = CopyDir(kind);
   std::error_code ec;
-  if (!location && !fs::exists(folder / kAnonDir, ec)) {
-    const fs::path work = folder / kAnonWork;
+  if (!copy.empty() && !fs::exists(folder / copy, ec)) {
+    const fs::path work = folder / (copy + kWorkSuffix);
     fs::remove_all(work, ec);
     fs::create_directories(work, ec);
     if (ec) {
       *error = "cannot create " + work.string() + ": " + ec.message();
       return false;
     }
+    const auto* anonymize = kind.location ? nullptr : &Anonymous();
+    const std::set<std::string> crashed = CrashedRuns(*manifest);
+    const json& span = (*manifest)["window"];
+    const Window window{span.value("from_ns", int64_t{0}), span.value("to_ns", int64_t{0})};
     for (const std::string& run : RunFolders(folder)) {
-      const std::string name = Anonymous().ShiftName(fs::path(run).filename().string());
-      if (!AnonymizeRun(run, (work / name).string(), (work / kToolErrors).string(), Anonymous(), error)) {
+      const std::string name = fs::path(run).filename().string();
+      const fs::path out = work / (anonymize ? anonymize->ShiftName(name) : name);
+      std::optional<Window> cut;
+      if (!kind.full && crashed.count(name) == 0) cut = window;
+      if (!anonymize && !cut) {
+        if (!LinkRun(run, out, error)) return false;
+      } else if (!CopyRunTool(run, out.string(), (work / kToolErrors).string(), anonymize, cut, error)) {
         return false;
       }
     }
-    const json anon = AnonymousManifest(*manifest, Anonymous());
-    if (!mowbite_hold::WriteFileSafely((work / kManifest).string(), ManifestText(anon), error)) return false;
-    fs::rename(work, folder / kAnonDir, ec);
+    fs::remove(work / kToolErrors, ec);
+    json out = kind.full ? *manifest : WindowManifest(*manifest);
+    if (anonymize) out = AnonymousManifest(std::move(out), *anonymize);
+    if (!mowbite_hold::WriteFileSafely((work / kManifest).string(), ManifestText(out), error)) return false;
+    if (kind.location && fs::exists(folder / kTimeline, ec)) fs::copy_file(folder / kTimeline, work / kTimeline, ec);
+    fs::rename(work, folder / copy, ec);
     if (ec) {
       *error = "cannot finish " + work.string() + ": " + ec.message();
       return false;
     }
   }
-  const mowbite_journal::VirtualTar tar = Archive(id, folder, *manifest, location);
+  const mowbite_journal::VirtualTar tar = Archive(id, folder, *manifest, kind);
   if (!tar.error().empty()) {
     *error = tar.error();
     return false;
@@ -566,11 +643,11 @@ bool IncidentStore::Prepare(const std::string& id, bool location, std::string* e
     whole.Add(chunk.data(), chunk.size());
   }
   std::lock_guard<std::mutex> lock(mutex_);
-  archive_sha_[{id, location}] = whole.Hex();
+  archive_sha_[{id, kind}] = whole.Hex();
   return true;
 }
 
-bool IncidentStore::Piece(const std::string& id, uint64_t offset, size_t size, bool location, IncidentPiece* piece,
+bool IncidentStore::Piece(const std::string& id, uint64_t offset, size_t size, ArchiveKind kind, IncidentPiece* piece,
                           std::string* error) const {
   const std::optional<json> manifest = Manifest(id);
   if (!manifest) {
@@ -579,14 +656,14 @@ bool IncidentStore::Piece(const std::string& id, uint64_t offset, size_t size, b
   }
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    const auto it = archive_sha_.find({id, location});
+    const auto it = archive_sha_.find({id, kind});
     if (it == archive_sha_.end()) {
       *error = "the archive is not prepared";
       return false;
     }
     piece->archive_sha256 = it->second;
   }
-  const mowbite_journal::VirtualTar tar = Archive(id, Folder(id), *manifest, location);
+  const mowbite_journal::VirtualTar tar = Archive(id, Folder(id), *manifest, kind);
   piece->size = tar.size();
   piece->data.clear();
   if (offset >= tar.size()) return true;

@@ -3,6 +3,7 @@
 #include <sys/file.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -12,6 +13,7 @@
 #include "mowbite_journal/format.h"
 #include "mowbite_journal/journal.h"
 #include "mowbite_journal/reader.h"
+#include "mowbite_journal/replay.h"
 #include "mowbite_journal/run_index.h"
 
 namespace fs = std::filesystem;
@@ -104,6 +106,9 @@ TEST_F(RunIndexTest, AFinishedRunWithTwoSegments) {
       EXPECT_GT(segment.start_ns, info.segments[i - 1].start_ns);
     }
   }
+  // The run is over: it ends with its last record, not now.
+  EXPECT_GT(info.end_ns, info.segments.back().start_ns);
+  EXPECT_LT(info.end_ns, MonotonicNs());
 }
 
 TEST_F(RunIndexTest, WithoutTheEndOnlyHeadsAreRead) {
@@ -131,11 +136,80 @@ TEST_F(RunIndexTest, ARunningJournalIsActiveAndHasNotEnded) {
   EXPECT_FALSE(running.segments[0].closed);
   EXPECT_EQ(running.pid, getpid());
   EXPECT_TRUE(running.problem.empty()) << running.problem;
+  EXPECT_EQ(running.end_ns, 0);
   journal.reset();
   const RunInfo done = InspectRun(run, true);
   EXPECT_FALSE(done.active);
   EXPECT_TRUE(done.ended);
   EXPECT_TRUE(done.segments[0].closed);
+  EXPECT_GT(done.end_ns, done.segments[0].start_ns);
+}
+
+// The last record of a segment from its last whole block; a block cut off at the end is left out.
+TEST_F(RunIndexTest, TheLastRecordComesFromTheLastWholeBlock) {
+  const std::string run = Finished(0.4);
+  const RunInfo info = InspectRun(run, false);
+  ASSERT_EQ(info.segments.size(), 1u);
+  const std::string path = info.segments[0].path;
+  Segment segment;
+  std::string error;
+  ASSERT_TRUE(ReadSegment(path, &segment, &error)) << error;
+  ASSERT_FALSE(segment.records.empty());
+  int64_t last = 0;
+  ASSERT_TRUE(ReadSegmentLastNs(path, &last, &error)) << error;
+  EXPECT_EQ(last, segment.records.back().t_ns);
+  const std::string cut = (dir_ / "cut.mbj").string();
+  fs::copy_file(path, cut);
+  fs::resize_file(cut, fs::file_size(cut) - 3);
+  int64_t before = 0;
+  ASSERT_TRUE(ReadSegmentLastNs(cut, &before, &error)) << error;
+  EXPECT_LT(before, last);
+  fs::resize_file(cut, kFileHeaderSize + 4);
+  EXPECT_FALSE(ReadSegmentLastNs(cut, &before, &error));
+}
+
+// A copy of a window keeps the records of that time and the journal's own, and leaves out segments without any.
+TEST_F(RunIndexTest, ACopyOfAWindowKeepsOnlyItsTime) {
+  options_.segment_s = 0.15;
+  const std::string run = Finished(0.9);
+  const RunFiles files = ListRun(run);
+  ASSERT_GE(files.segments.size(), 4u);
+  std::vector<int64_t> times;
+  for (const std::string& path : files.segments) {
+    Segment segment;
+    std::string error;
+    ASSERT_TRUE(ReadSegment(path, &segment, &error)) << error;
+    for (const Record& record : segment.records) {
+      if (record.stream != kJournalStream) times.push_back(record.t_ns);
+    }
+  }
+  ASSERT_GE(times.size(), 20u);
+  const int64_t from = times[times.size() / 3], to = times[times.size() / 2];
+  const size_t inside = std::count_if(times.begin(), times.end(), [&](int64_t t) { return t >= from && t <= to; });
+  for (const bool anonymous : {false, true}) {
+    const std::string copy = (dir_ / (anonymous ? "anon" : "cut")).string();
+    const AnonymizeOptions anonymize;
+    std::string error;
+    ASSERT_TRUE(CopyRun(run, copy, ReplayRegistry{}, anonymous ? &anonymize : nullptr, from, to, &error)) << error;
+    const RunFiles copied = ListRun(copy);
+    EXPECT_LT(copied.segments.size(), files.segments.size());
+    size_t kept = 0;
+    for (const std::string& path : copied.segments) {
+      json head;
+      EXPECT_TRUE(ReadSegmentHead(path, &head, &error)) << error;
+      Segment segment;
+      ASSERT_TRUE(ReadSegment(path, &segment, &error)) << error;
+      for (const Record& record : segment.records) {
+        if (record.stream == kJournalStream) continue;
+        EXPECT_GE(record.t_ns, from);
+        EXPECT_LE(record.t_ns, to);
+        // Raw bytes are zeros without the place.
+        EXPECT_EQ(record.data[0] == 0, anonymous);
+        ++kept;
+      }
+    }
+    EXPECT_EQ(kept, inside) << anonymous;
+  }
 }
 
 TEST_F(RunIndexTest, AnotherProbeAtTheSameTimeLeavesAFinishedRunInactive) {

@@ -159,13 +159,17 @@ class IncidentsTest : public ::testing::Test {
   }
 
   // The whole archive in pieces of piece bytes, after waiting for it to be made.
-  std::string Download(const std::string& id, bool location, size_t piece, std::string* sha) {
-    const json first = Call("incidents.download", {{"id", id}, {"location", location}, {"size", piece}});
+  std::string Download(const std::string& id, bool location, size_t piece, std::string* sha, bool full = false) {
+    const json first =
+        Call("incidents.download", {{"id", id}, {"location", location}, {"size", piece}, {"full", full}});
     if (!first["ready"].get<bool>()) incidents_->Drain();
     std::string archive;
     for (;;) {
-      const json answer =
-          Call("incidents.download", {{"id", id}, {"location", location}, {"offset", archive.size()}, {"size", piece}});
+      const json answer = Call("incidents.download", {{"id", id},
+                                                      {"location", location},
+                                                      {"offset", archive.size()},
+                                                      {"size", piece},
+                                                      {"full", full}});
       EXPECT_TRUE(answer["ready"].get<bool>());
       const std::string data = FromBase64(answer["data"]);
       EXPECT_EQ(answer["sha256"], Sha256Hex(data));
@@ -237,6 +241,38 @@ TEST_F(IncidentsTest, AnEmergencyKeepsTheSegmentsOfItsWindowAndSealsThemWhenThey
   EXPECT_TRUE(warnings_.empty()) << warnings_.front();
 }
 
+// A run of this boot that ended before the window is left out: its last segment ends with its last record.
+TEST_F(IncidentsTest, ARunThatEndedBeforeTheWindowIsLeftOut) {
+  config_.limits.before_s = 0.3;
+  const pid_t child = fork();
+  ASSERT_GE(child, 0);
+  if (child == 0) {
+    std::string error;
+    auto journal = mowbite_journal::Journal::Create(options_, &error);
+    if (journal) Feed(*journal, 0.2);
+    journal.reset();
+    _exit(0);
+  }
+  int status = 0;
+  waitpid(child, &status, 0);
+  Wait(0.6);
+  auto journal = Open();
+  Feed(*journal, 0.3);
+  now_ = mowbite_journal::MonotonicNs();
+  Make();
+  const auto notices = incidents_->OnEmergency(5, now_, Wall());
+  ASSERT_EQ(notices.size(), 1u);
+  const std::string id = notices[0]["incident"];
+  Feed(*journal, 0.2);
+  journal.reset();
+  Pass();
+  Pass();
+  const json manifest = Call("incidents.get", {{"id", id}})["manifest"];
+  EXPECT_EQ(manifest["state"], "done");
+  ASSERT_EQ(manifest["runs"].size(), 1u) << manifest["runs"].dump();
+  EXPECT_EQ(manifest["runs"][0]["pid"], getpid());
+}
+
 // A log line with invalid UTF-8 (a Latin-1 text, a character cut at the end) is kept with U+FFFD in its place.
 TEST_F(IncidentsTest, ALogLineWithInvalidUtf8IsKeptReplaced) {
   auto journal = Open();
@@ -284,6 +320,43 @@ TEST_F(IncidentsTest, TheArchiveWithoutLocationHasNoRawBytesNoBootIdAndNoRealDat
   std::string again;
   EXPECT_EQ(Download(id, false, 65536, &again).size(), without.size());
   EXPECT_EQ(again, sha_none);
+}
+
+size_t Count(const std::string& text, const std::string& what) {
+  size_t n = 0;
+  for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) ++n;
+  return n;
+}
+
+// The archive holds the window of the incident; full gives the runs as linked, from their start.
+TEST_F(IncidentsTest, TheArchiveHoldsTheWindowAndFullTheWholeRuns) {
+  config_.limits.before_s = 0.2;
+  auto journal = Open();
+  Feed(*journal, 1.0);
+  now_ = mowbite_journal::MonotonicNs();
+  Make();
+  const auto notices = incidents_->OnEmergency(5, now_, Wall());
+  ASSERT_EQ(notices.size(), 1u);
+  const std::string id = notices[0]["incident"];
+  Feed(*journal, 0.2);
+  journal.reset();
+  Pass();
+  Pass();
+  for (const bool location : {true, false}) {
+    std::string sha_window, sha_full;
+    const std::string window = Unpacked(Download(id, location, 65536, &sha_window), dir_ / "window");
+    const std::string full = Unpacked(Download(id, location, 65536, &sha_full, true), dir_ / "full");
+    EXPECT_NE(sha_window, sha_full);
+    EXPECT_NE(window.find("\"replay\": \"window\""), std::string::npos) << location;
+    EXPECT_NE(window.find("\"cut_to_window\": true"), std::string::npos) << location;
+    EXPECT_NE(full.find("\"replay\": \"from_start\""), std::string::npos) << location;
+    if (location) {
+      const size_t in_window = Count(window, kDecoy), in_full = Count(full, kDecoy);
+      EXPECT_GT(in_window, 0u);
+      EXPECT_LT(in_window * 2, in_full) << in_window << " of " << in_full;
+    }
+  }
+  EXPECT_TRUE(warnings_.empty()) << warnings_.front();
 }
 
 TEST_F(IncidentsTest, ARunWithoutItsEndIsACrashOnce) {

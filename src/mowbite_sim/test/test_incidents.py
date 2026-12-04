@@ -86,9 +86,9 @@ class Probe(SimProbe):
         # Without the lock of the probe: its callbacks take the answers.
         return wait_until(lambda: (self.incident(id_) or {}).get("state") == "done", timeout, poll=0.5)
 
-    def download(self, id_, location):
+    def download(self, id_, location, full=False):
         """The whole archive in pieces, each checked against its sha256; (archive, its sha256 as told)."""
-        params = {"id": id_, "location": location}
+        params = {"id": id_, "location": location, "full": full}
         def ready():
             answer = self.result("incidents.download", dict(params, size=1))
             return answer if answer["ready"] else None
@@ -215,22 +215,28 @@ class TestIncidents(unittest.TestCase):
         datum = coordinates(DATUM[0]) + coordinates(DATUM[1])
         archives = {}
         for location in (True, False):
-            data, told = p.download(id_, location)
-            self.assertEqual(hashlib.sha256(data).hexdigest(), told)
-            folder, blobs = extracted(data, f"download_{location}")
-            archives[location] = (folder, blobs)
-            for blob in blobs:
-                for decoy in DECOYS:
-                    self.assertNotIn(decoy, blob, f"decoy {decoy!r} in the archive (location {location})")
-        # The search finds the datum where it has to be, and nowhere in the copy without location.
-        with_place = archives[True][1]
+            for full in (True, False):
+                data, told = p.download(id_, location, full)
+                self.assertEqual(hashlib.sha256(data).hexdigest(), told)
+                folder, blobs = extracted(data, f"download_{location}_{full}")
+                archives[location, full] = (folder, blobs, len(data))
+                for blob in blobs:
+                    for decoy in DECOYS:
+                        self.assertNotIn(decoy, blob, f"decoy {decoy!r} in the archive ({location}, {full})")
+        # The search finds the datum where it has to be, and nowhere in the copies without location.
+        with_place = archives[True, True][1]
         self.assertTrue(any(c in b for b in with_place for c in coordinates(DATUM[0])), "no datum with location")
-        for blob in archives[False][1]:
-            for c in datum:
-                self.assertNotIn(c, blob, f"datum {c!r} without location")
-        # Without location the names carry another date than the incident.
-        names = os.listdir(archives[False][0])
-        self.assertTrue(names and all(id_[:8] not in n for n in names), names)
+        for full in (True, False):
+            for blob in archives[False, full][1]:
+                for c in datum:
+                    self.assertNotIn(c, blob, f"datum {c!r} without location")
+            # Without location the names carry another date than the incident.
+            names = os.listdir(archives[False, full][0])
+            self.assertTrue(names and all(id_[:8] not in n for n in names), names)
+        # The window is no bigger, with the manifest saying so (the gtest checks a window shorter than the run).
+        for location in (True, False):
+            self.assertLessEqual(archives[location, False][2], archives[location, True][2], location)
+            self.assertTrue(any(b'"cut_to_window": true' in b for b in archives[location, False][1]), location)
 
     def test_5_no_decoy_in_the_journal(self):
         journal = unpacked(JOURNAL)

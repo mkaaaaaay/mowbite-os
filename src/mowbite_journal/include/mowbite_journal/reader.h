@@ -29,6 +29,8 @@ struct Segment {
 bool ReadSegment(const std::string& path, Segment* segment, std::string* error);
 // Only the head record of a segment, unpacked from the start of its first block.
 bool ReadSegmentHead(const std::string& path, json* head, std::string* error);
+// The time of the last record in the last whole block of a segment (a block holds whole records).
+bool ReadSegmentLastNs(const std::string& path, int64_t* last_ns, std::string* error);
 
 // A run: the segment files of one process in their order, and whether some before the first are missing.
 struct RunFiles {

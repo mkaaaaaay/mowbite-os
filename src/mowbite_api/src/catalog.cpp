@@ -1187,11 +1187,14 @@ const std::vector<Method>& Methods() {
        kSetupOffered},
       {"incidents.download", "mowbite_stats",
        "An incident as a tar archive in pieces of at most " + std::to_string(kIncidentChunkBytes) +
-           " bytes; without location the journal goes without place and with a shifted date",
+           " bytes; without location the journal goes without place and with a shifted date; without full only the "
+           "window of the incident (replay window), a run that crashed with its last segments",
        Object("params", "The piece",
               {Client(), Text("id", "The incident"), Count("offset", "B", "Where the piece begins in the archive"),
                Whole("size", "B", 1, kIncidentChunkBytes, "Its size at most"),
-               Bool("location", "true for the archive with the place of the mower; none or false without", false)}),
+               Bool("location", "true for the archive with the place of the mower; none or false without", false),
+               Bool("full", "true for the runs as the incident keeps them, from their start where it can be "
+                            "replayed; none or false for the window only", false)}),
        Object("result", "The piece, or error for an unknown id or an incident still collecting",
               {Bool("ready", "false while the archive is made (the first call starts it): no data yet, ask again"),
                Count("size", "B", "Size of the whole archive"), Count("offset", "B", "Where the piece begins"),

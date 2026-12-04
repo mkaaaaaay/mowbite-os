@@ -280,6 +280,10 @@ CheckReport CheckRuns(const std::string& dir, const ReplayRegistry& registry);
 bool AnonymizeRun(const std::string& run_dir, const std::string& out_dir, const ReplayRegistry& registry,
                   const AnonymizeOptions& options, std::string* error);
 
+// AnonymizeRun (with anonymize) or a plain copy, holding only the records from from_ns to to_ns besides the journal's.
+bool CopyRun(const std::string& run_dir, const std::string& out_dir, const ReplayRegistry& registry,
+             const AnonymizeOptions* anonymize, int64_t from_ns, int64_t to_ns, std::string* error);
+
 struct ExportFilter {
   std::string stream;
   std::string method;

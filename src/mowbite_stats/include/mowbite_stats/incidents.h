@@ -116,8 +116,8 @@ class Incidents {
   // Incidents handed to the worker for sealing.
   std::set<std::string> sealing_;
   // Downloads being prepared, and why one could not be.
-  std::set<std::pair<std::string, bool>> preparing_;
-  std::map<std::pair<std::string, bool>, std::string> prepare_failed_;
+  std::set<std::pair<std::string, ArchiveKind>> preparing_;
+  std::map<std::pair<std::string, ArchiveKind>, std::string> prepare_failed_;
   json robot_ = json::object();
   std::deque<std::pair<int64_t, json>> log_;
   uint32_t bits_ = 0;

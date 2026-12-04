@@ -396,8 +396,10 @@ TEST_F(CoreReplay, AnonymizedCopyHasNoPlace) {
   ASSERT_EQ(runs.size(), 1u);
   const std::string copy = (dir_ / "copy").string();
   std::string error;
-  ASSERT_TRUE(mowbite_replay::AnonymizeRun(runs[0], copy, mowbite_journal::AnonymizeOptions{}, &error)) << error;
-  EXPECT_FALSE(mowbite_replay::AnonymizeRun(runs[0], copy, mowbite_journal::AnonymizeOptions{}, &error));
+  const auto cores = mowbite_replay::Cores();
+  const mowbite_journal::AnonymizeOptions options;
+  ASSERT_TRUE(mowbite_journal::AnonymizeRun(runs[0], copy, cores, options, &error)) << error;
+  EXPECT_FALSE(mowbite_journal::AnonymizeRun(runs[0], copy, cores, options, &error));
 
   const std::string before = Unpacked(runs[0]);
   const std::string after = Unpacked(copy);

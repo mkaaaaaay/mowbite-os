@@ -421,7 +421,7 @@ void Incidents::FindCrashes(int64_t now_ns, double wall_s, Notices* notices) {
 }
 
 bool Incidents::Preparing(const std::string& id) const {
-  return preparing_.count({id, false}) != 0 || preparing_.count({id, true}) != 0;
+  return std::any_of(preparing_.begin(), preparing_.end(), [&id](const auto& key) { return key.first == id; });
 }
 
 void Incidents::RemoveOld(double wall_s) {
@@ -528,7 +528,7 @@ RpcOutcome Incidents::Get(const json& params) const {
 }
 
 RpcOutcome Incidents::Download(const json& params) {
-  if (auto bad = CheckKeys(params, {"client", "id", "offset", "size", "location"}, false)) return *bad;
+  if (auto bad = CheckKeys(params, {"client", "id", "offset", "size", "location", "full"}, false)) return *bad;
   if (auto bad = CheckClient(params)) return *bad;
   std::string id;
   if (auto bad = RequiredId(params, &id)) return *bad;
@@ -544,21 +544,22 @@ RpcOutcome Incidents::Download(const json& params) {
     size = params["size"].get<int64_t>();
     if (size < 1 || size > mowbite_api::kIncidentChunkBytes) return BadParam("size", "range", range);
   }
-  bool location = false;
-  if (params.contains("location")) {
-    if (!params["location"].is_boolean()) return BadParam("location", "type", "true or false");
-    location = params["location"].get<bool>();
+  ArchiveKind kind;
+  for (auto [name, flag] : {std::pair{"location", &kind.location}, std::pair{"full", &kind.full}}) {
+    if (!params.contains(name)) continue;
+    if (!params[name].is_boolean()) return BadParam(name, "type", "true or false");
+    *flag = params[name].get<bool>();
   }
   const std::optional<json> manifest = store_.Manifest(id);
   if (!manifest) return BadParam("id", "unknown", "no incident with this id");
   if (StateOf(id, *manifest) != "done") return BadParam("id", "state", "the incident is still collecting");
-  const std::pair<std::string, bool> key{id, location};
+  const std::pair<std::string, ArchiveKind> key{id, kind};
   if (const auto failed = prepare_failed_.find(key); failed != prepare_failed_.end()) {
     const std::string why = failed->second;
     prepare_failed_.erase(failed);
     return Failed("The archive could not be made: " + why);
   }
-  if (!store_.Prepared(id, location)) {
+  if (!store_.Prepared(id, kind)) {
     if (preparing_.count(key) == 0) {
       const std::string problem = Problem();
       if (!problem.empty()) return Failed("The archive cannot be made: " + problem);
@@ -577,7 +578,7 @@ RpcOutcome Incidents::Download(const json& params) {
   }
   IncidentPiece piece;
   std::string error;
-  if (!store_.Piece(id, offset, static_cast<size_t>(size), location, &piece, &error)) return Failed(error);
+  if (!store_.Piece(id, offset, static_cast<size_t>(size), kind, &piece, &error)) return Failed(error);
   return Result({{"ready", true},
                  {"size", piece.size},
                  {"offset", offset},

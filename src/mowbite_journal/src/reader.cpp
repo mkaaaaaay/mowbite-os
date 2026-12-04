@@ -81,6 +81,49 @@ bool ReadSegment(const std::string& path, Segment* segment, std::string* error) 
   return true;
 }
 
+bool ReadSegmentLastNs(const std::string& path, int64_t* last_ns, std::string* error) {
+  auto fail = [&](const std::string& why) {
+    if (error) *error = path + ": " + why;
+    return false;
+  };
+  std::ifstream file(path, std::ios::binary);
+  if (!file) return fail("cannot open");
+  file.seekg(0, std::ios::end);
+  const uint64_t size = static_cast<uint64_t>(file.tellg());
+  uint8_t header[kBlockHeaderSize];
+  uint64_t at = kFileHeaderSize, last_at = 0;
+  uint32_t last_raw = 0, last_packed = 0;
+  while (at + kBlockHeaderSize <= size) {
+    file.seekg(static_cast<std::streamoff>(at));
+    if (!file.read(reinterpret_cast<char*>(header), kBlockHeaderSize)) break;
+    uint32_t raw_size, packed_size;
+    std::memcpy(&raw_size, header, 4);
+    std::memcpy(&packed_size, header + 4, 4);
+    if (size - at - kBlockHeaderSize < packed_size) break;
+    last_at = at;
+    last_raw = raw_size;
+    last_packed = packed_size;
+    at += kBlockHeaderSize + packed_size;
+  }
+  if (last_at == 0) return fail("no whole block");
+  std::vector<uint8_t> packed(last_packed);
+  file.seekg(static_cast<std::streamoff>(last_at + kBlockHeaderSize));
+  if (!file.read(reinterpret_cast<char*>(packed.data()), last_packed)) return fail("cannot read its last block");
+  if (ZSTD_getFrameContentSize(packed.data(), packed.size()) != last_raw) return fail("broken last block");
+  std::vector<uint8_t> raw(last_raw);
+  const size_t n = ZSTD_decompress(raw.data(), raw.size(), packed.data(), packed.size());
+  if (ZSTD_isError(n) || n != last_raw) return fail("broken last block");
+  bool found = false;
+  for (size_t pos = 0; pos + kRecordHeaderSize <= raw.size();) {
+    const RecordHeader h = GetRecordHeader(raw.data() + pos);
+    if (raw.size() - pos - kRecordHeaderSize < h.size) break;
+    *last_ns = h.t_ns;
+    found = true;
+    pos += kRecordHeaderSize + h.size;
+  }
+  return found || fail("no record in its last block");
+}
+
 namespace {
 
 // A head carries versions and build ids, a few kB; more is a broken size.

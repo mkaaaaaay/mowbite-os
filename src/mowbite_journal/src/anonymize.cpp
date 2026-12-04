@@ -5,6 +5,7 @@
 
 #include <cctype>
 #include <cerrno>
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -164,6 +165,11 @@ std::string AnonymizeOptions::ShiftDates(const std::string& text) const {
 
 bool AnonymizeRun(const std::string& run_dir, const std::string& out_dir, const ReplayRegistry& registry,
                   const AnonymizeOptions& options, std::string* error) {
+  return CopyRun(run_dir, out_dir, registry, &options, INT64_MIN, INT64_MAX, error);
+}
+
+bool CopyRun(const std::string& run_dir, const std::string& out_dir, const ReplayRegistry& registry,
+             const AnonymizeOptions* anonymize, int64_t from_ns, int64_t to_ns, std::string* error) {
   const RunFiles files = ListRun(run_dir);
   if (files.segments.empty()) {
     *error = run_dir + " has no segments";
@@ -179,14 +185,31 @@ bool AnonymizeRun(const std::string& run_dir, const std::string& out_dir, const 
   }
   std::map<uint16_t, Stream> streams;
   Out call;
+  const bool whole = from_ns == INT64_MIN && to_ns == INT64_MAX;
   for (size_t s = 0; s < files.segments.size(); ++s) {
+    // A segment ends where the next begins: one before the window is not unpacked.
+    json next;
+    if (!whole && s + 1 < files.segments.size() && ReadSegmentHead(files.segments[s + 1], &next, nullptr) &&
+        next.value("segment_start_ns", int64_t{0}) < from_ns) {
+      continue;
+    }
     Segment segment;
     if (!ReadSegment(files.segments[s], &segment, error)) return false;
     std::vector<uint8_t> raw;
     raw.reserve(segment.raw.size());
+    bool in_window = false;
     for (size_t i = 0; i < segment.records.size(); ++i) {
       const Record& record = segment.records[i];
       const std::string where = files.segments[s] + " record " + std::to_string(i);
+      if (record.stream != kJournalStream) {
+        if (record.t_ns < from_ns || record.t_ns > to_ns) continue;
+        in_window = true;
+      }
+      if (!anonymize) {
+        PutRecord(raw, record, record.data, record.size);
+        continue;
+      }
+      const AnonymizeOptions& options = *anonymize;
       try {
         if (record.stream == kJournalStream) {
           if (record.method == kHead) {
@@ -241,6 +264,7 @@ bool AnonymizeRun(const std::string& run_dir, const std::string& out_dir, const 
         return false;
       }
     }
+    if (!whole && !in_window) continue;
     const std::string name = files.segments[s].substr(files.segments[s].find_last_of('/') + 1);
     if (!WriteSegment(out_dir + "/" + name, raw, error)) return false;
   }

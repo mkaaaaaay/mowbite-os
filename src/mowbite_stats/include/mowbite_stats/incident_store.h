@@ -6,6 +6,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -24,6 +25,15 @@ struct IncidentContext {
   json log = json::array();
   // Seals that failed so far.
   int tries = 0;
+};
+
+// What incidents.download packs: with or without the place, the window of the incident or its runs as linked.
+struct ArchiveKind {
+  bool location = false;
+  bool full = false;
+  bool operator<(const ArchiveKind& other) const {
+    return std::tie(location, full) < std::tie(other.location, other.full);
+  }
 };
 
 // A piece of incidents.download.
@@ -59,11 +69,11 @@ class IncidentStore {
   json Timeline(const std::string& id) const;
   bool Remove(const std::string& id, std::string* error);
 
-  // incidents.download: Prepare makes the archive once (without location the copy of its runs without place and
-  // with the date shifted) and its sha256; Piece reads from a prepared archive.
-  bool Prepared(const std::string& id, bool location) const;
-  bool Prepare(const std::string& id, bool location, std::string* error);
-  bool Piece(const std::string& id, uint64_t offset, size_t size, bool location, IncidentPiece* piece,
+  // incidents.download: Prepare makes the archive of a kind once with its sha256, Piece reads from it. Without full
+  // the runs are cut to the window but a crashed one; without location they have no place and a shifted date.
+  bool Prepared(const std::string& id, ArchiveKind kind) const;
+  bool Prepare(const std::string& id, ArchiveKind kind, std::string* error);
+  bool Piece(const std::string& id, uint64_t offset, size_t size, ArchiveKind kind, IncidentPiece* piece,
              std::string* error) const;
 
   const std::string& dir() const { return dir_; }
@@ -81,8 +91,8 @@ class IncidentStore {
   mutable std::mutex mutex_;
   // Runs linked per incident with their facts for the manifest.
   std::map<std::string, json> runs_;
-  // sha256 of prepared archives by id and location.
-  std::map<std::pair<std::string, bool>, std::string> archive_sha_;
+  // sha256 of prepared archives by id and kind.
+  std::map<std::pair<std::string, ArchiveKind>, std::string> archive_sha_;
 };
 
 // sha256 of data as lower-case hex.

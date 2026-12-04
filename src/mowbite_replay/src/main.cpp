@@ -26,9 +26,12 @@ int Usage() {
                "  the unpacked bytes of every segment, to search them\n"
                "mowbite_replay timeline [--from-ns N] [--to-ns N] [--max-bytes N] <journal_dir or run>...\n"
                "  views, gaps, ends and raw counts per second in the order of time, method names while room is left\n"
-               "mowbite_replay anonymize [--shift-days N] [--keep-raw] <run> <out_dir>\n"
+               "mowbite_replay anonymize [--shift-days N] [--keep-raw] [--from-ns N] [--to-ns N] <run> <out_dir>\n"
                "  a copy of the run without its place: fixed latitude and longitude, wall clock moved by whole days\n"
-               "  (default -1001), boot ID replaced, raw streams zeroed unless kept\n";
+               "  (default -1001), boot ID replaced, raw streams zeroed unless kept; with --from-ns/--to-ns only the\n"
+               "  records of that time (monotonic ns) besides those of the journal\n"
+               "mowbite_replay cut --from-ns N --to-ns N <run> <out_dir>\n"
+               "  a copy of the run with only the records of that time besides those of the journal, as they are\n";
   return 3;
 }
 
@@ -135,23 +138,31 @@ int Timeline(const std::vector<std::string>& args) {
   return 0;
 }
 
-int Anonymize(const std::vector<std::string>& args) {
+// anonymize, or cut without anonymizing.
+int Copy(const std::vector<std::string>& args, bool anonymize) {
   mowbite_journal::AnonymizeOptions options;
+  int64_t from_ns = std::numeric_limits<int64_t>::min(), to_ns = std::numeric_limits<int64_t>::max();
   std::vector<std::string> dirs;
   for (size_t i = 0; i < args.size(); ++i) {
     int64_t days;
-    if (args[i] == "--shift-days") {
+    if (args[i] == "--from-ns") {
+      if (!Number(args, &i, &from_ns)) return Usage();
+    } else if (args[i] == "--to-ns") {
+      if (!Number(args, &i, &to_ns)) return Usage();
+    } else if (anonymize && args[i] == "--shift-days") {
       if (!Number(args, &i, &days) || days < -100000 || days > 100000) return Usage();
       options.shift_days = static_cast<int>(days);
-    } else if (args[i] == "--keep-raw") {
+    } else if (anonymize && args[i] == "--keep-raw") {
       options.keep_raw = true;
     } else {
       dirs.push_back(args[i]);
     }
   }
-  if (dirs.size() != 2) return Usage();
+  const bool window = from_ns != std::numeric_limits<int64_t>::min() || to_ns != std::numeric_limits<int64_t>::max();
+  if (dirs.size() != 2 || (!anonymize && !window) || from_ns > to_ns) return Usage();
   std::string error;
-  if (!mowbite_replay::AnonymizeRun(dirs[0], dirs[1], options, &error)) {
+  if (!mowbite_journal::CopyRun(dirs[0], dirs[1], mowbite_replay::Cores(), anonymize ? &options : nullptr, from_ns,
+                                to_ns, &error)) {
     std::cerr << error << '\n';
     return 3;
   }
@@ -168,6 +179,7 @@ int main(int argc, char** argv) {
   if (command == "export") return Export(args);
   if (command == "cat" && args.size() == 1) return Cat(args[0]);
   if (command == "timeline") return Timeline(args);
-  if (command == "anonymize") return Anonymize(args);
+  if (command == "anonymize") return Copy(args, true);
+  if (command == "cut") return Copy(args, false);
   return Usage();
 }

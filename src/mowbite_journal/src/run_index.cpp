@@ -32,6 +32,9 @@ struct RunState {
   bool end_closed = false;
   std::string end_reason;
   std::string end_problem;
+  // The last segment whose last record is known, and its time.
+  std::string last_ns_of;
+  int64_t last_ns = 0;
 };
 
 namespace {
@@ -81,6 +84,10 @@ void ReadEnd(const std::string& path, RunState& state) {
     return;
   }
   if (!segment.problem.empty()) state.end_problem = path + ": " + segment.problem;
+  if (!segment.records.empty()) {
+    state.last_ns_of = path;
+    state.last_ns = segment.records.back().t_ns;
+  }
   for (const Record& record : segment.records) {
     if (record.stream != kJournalStream || record.method != kEnd) continue;
     const json end = json::from_cbor(record.data, record.data + record.size, true, false);
@@ -149,6 +156,7 @@ void Update(RunInfo& run, RunState& state, bool read_end, uint64_t& heads_read, 
 
   run.ended = false;
   run.end_reason.clear();
+  run.end_ns = 0;
   run.problem.clear();
   for (const auto& done : state.segments) AddProblem(run.problem, done.problem);
   if (run.segments.empty()) {
@@ -161,6 +169,12 @@ void Update(RunInfo& run, RunState& state, bool read_end, uint64_t& heads_read, 
     ++ends_read;
     ReadEnd(last.path, state);
   }
+  if (state.last_ns_of != last.path) {
+    state.last_ns_of = last.path;
+    state.last_ns = 0;
+    ReadSegmentLastNs(last.path, &state.last_ns, nullptr);
+  }
+  run.end_ns = state.last_ns;
   if (state.end_of != last.path) return;
   last.closed = last.closed || state.end_closed;
   run.end_reason = state.end_reason;

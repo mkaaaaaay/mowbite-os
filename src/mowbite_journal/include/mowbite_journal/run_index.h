@@ -34,6 +34,8 @@ struct RunInfo {
   bool ended = false;
   // The reason of the end record in the last segment, empty without one.
   std::string end_reason;
+  // Not active: the time of its last record (monotonic ns, as start_ns), 0 when it cannot be read.
+  int64_t end_ns = 0;
   std::vector<SegmentInfo> segments;
   // Why the run cannot be replayed from its start, empty if it can.
   std::string missing;
