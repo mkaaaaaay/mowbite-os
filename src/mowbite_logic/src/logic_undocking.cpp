@@ -1,5 +1,6 @@
 // The reference check on the docking station and undocking.
 #include <cmath>
+#include <cstdio>
 #include <optional>
 #include <string>
 #include <utility>
@@ -167,7 +168,7 @@ void UndockingPart::OnChargeOff(CoreAccess core, bool ok, const std::string& mes
 void UndockingPart::StopUndocking(CoreAccess core, const std::optional<Reason>& failure, const Reason& why) {
   if (core.state() != State::kUndocking || undock_stopping_) return;
   // Before the path went to the follower nothing moves: it ends at once.
-  if (undock_step_ == UndockStep::kChargeOff || core.effects().Pending<UndockPath>()) {
+  if (undock_step_ != UndockStep::kDrive || core.effects().Pending<UndockPath>()) {
     EndUndocking(core, failure, why);
     return;
   }
@@ -187,7 +188,13 @@ void UndockingPart::AbortUndocking(CoreAccess core, const Reason& why) {
 void UndockingPart::OnUndockEnded(CoreAccess core, LegEnd end, const Reason& reason) {
   if (core.state() != State::kUndocking || undock_step_ != UndockStep::kDrive) return;
   if (end == LegEnd::kDone && !undock_stopping_) {
-    Undocked(core);
+    if (!core.DockContact()) {
+      Undocked(core);
+      return;
+    }
+    undock_step_ = UndockStep::kContactEnd;
+    contact_wait_since_ = core.hw().time_s;
+    core.Notify("Undocking: the way out is done, waiting for the contact with the docking station to end");
     return;
   }
   // Stopped from here: the cause decided already. Otherwise the follower's: an emergency tells by itself.
@@ -206,6 +213,22 @@ void UndockingPart::OnUndockEnded(CoreAccess core, LegEnd end, const Reason& rea
     const Reason failure("path_failed", "Undocking failed: " + reason.message);
     EndUndocking(core, failure, failure);
   }
+}
+
+void UndockingPart::OnHardwareStatus(CoreAccess core) {
+  if (core.state() != State::kUndocking || undock_step_ != UndockStep::kContactEnd) return;
+  const auto& hw = core.hw();
+  if (hw.telemetry_ok && !hw.dock_contact) {
+    Undocked(core);
+    return;
+  }
+  const double waited = hw.time_s - contact_wait_since_;
+  if (waited <= core.config().undock.contact_end_time) return;
+  char text[128];
+  std::snprintf(text, sizeof(text),
+                "Undocking failed: the contact with the docking station is still reported %.1f s after the way out",
+                waited);
+  EndUndocking(core, Reason("path_failed", text), Reason("STOPPED", text));
 }
 
 void UndockingPart::EndUndocking(CoreAccess core, const std::optional<Reason>& failure, const Reason& why) {

@@ -21,7 +21,9 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(MapEdit, kind, type, outline, ob
                                                 obstacles_driven_reason, x, y, heading)
 // shape only from journals since it came; before it 0 on both sides of a comparison.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(JobArea, id, name, mowable, shape)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(UndockConfig, distance, speed, stall_time, course_limit, course_distance, corridor)
+// contact_end_time only from journals since it came.
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(UndockConfig, distance, speed, stall_time, course_limit,
+                                                course_distance, corridor, contact_end_time)
 // reverse only where set, so that journals of mowers leaving forwards stay as they were.
 inline void to_json(nlohmann::json& j, const UndockPath& path) {
   j = nlohmann::json{
@@ -150,7 +152,7 @@ static_assert(sizeof(Event) == 80);
 static_assert(sizeof(RecorderConfig) == 64);
 static_assert(sizeof(MapEdit) == 168);
 static_assert(sizeof(JobArea) == 80);
-static_assert(sizeof(UndockConfig) == 48);
+static_assert(sizeof(UndockConfig) == 56);
 static_assert(sizeof(UndockPath) == 72);
 static_assert(sizeof(DockConfig) == 80);
 static_assert(sizeof(DockingLeg) == 120);
@@ -161,7 +163,7 @@ static_assert(sizeof(JobProgress) == 160);
 static_assert(sizeof(HardwareSnapshot) == 72);
 static_assert(sizeof(PoseSnapshot) == 40);
 static_assert(sizeof(CalibrationConfig) == 32);
-static_assert(sizeof(LogicConfig) == 648);
+static_assert(sizeof(LogicConfig) == 656);
 static_assert(sizeof(MarkerConfig) == 64);
 static_assert(sizeof(DockMarkerSample) == 48);
 static_assert(sizeof(DockPoseSample) == 56);

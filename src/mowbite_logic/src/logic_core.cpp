@@ -148,6 +148,7 @@ void LogicCore::OnHardwareStatus(const HardwareSnapshot& hw) {
   if (DockContact()) ForgetBumped("the mower is on the station");
   UpdateEmergency();
   if (state_ == State::kDocking) OnDockingContact();
+  if (state_ == State::kUndocking) undocking_.OnHardwareStatus(CoreAccess(*this));
   // Mowing never touches the station: a contact stops it for the user, the blade stays off until continue.
   if (state_ == State::kMowing && DockContact()) {
     Pause(kPauseFault, Reason("DOCK_CONTACT", "Contact with the docking station while mowing"));

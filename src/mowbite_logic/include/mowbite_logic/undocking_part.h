@@ -27,6 +27,8 @@ class UndockingPart {
   void StopUndocking(CoreAccess core, const std::optional<Reason>& failure, const Reason& why);
   void AbortUndocking(CoreAccess core, const Reason& why);
   void OnUndockEnded(CoreAccess core, LegEnd end, const Reason& reason);
+  // At the end of the way out: undocked once the contact ended.
+  void OnHardwareStatus(CoreAccess core);
   void EndUndocking(CoreAccess core, const std::optional<Reason>& failure, const Reason& why);
   void Undocked(CoreAccess core);
   DockCheck dock_check() const {
@@ -52,13 +54,16 @@ class UndockingPart {
   double drive_y_ = 0;
   // Undocking: what for, where it started and the way it faces, and once it is stopping, whether that ends in
   // UNDOCKING_FAILED.
-  enum class UndockStep { kChargeOff, kDrive };
+  // kContactEnd: the way out is done, the contact with the station is still reported.
+  enum class UndockStep { kChargeOff, kDrive, kContactEnd };
   DockCheck undock_for_ = DockCheck::kNone;
   UndockStep undock_step_ = UndockStep::kChargeOff;
   double undock_x_ = 0;
   double undock_y_ = 0;
   double undock_heading_ = 0;
   std::optional<Point2> undock_fix_start_;
+  // s of the hardware status when kContactEnd began.
+  double contact_wait_since_ = 0;
   bool undock_stopping_ = false;
   std::optional<Reason> undock_failure_;
   Reason undock_stop_why_;

@@ -836,6 +836,92 @@ TEST(Undock, UndockedIsToldInTheLog) {
   EXPECT_NE(std::find(notices.begin(), notices.end(), "Undocked"), notices.end());
 }
 
+// The contact sensor of the Tron drops seconds after the mower left (04.12.): the end of the way waits for it.
+namespace {
+
+HardwareSnapshot ContactAt(bool contact, double time_s) {
+  HardwareSnapshot hw = Healthy(contact);
+  hw.time_s = time_s;
+  return hw;
+}
+
+bool AnyReason(const std::vector<Event>& events, const std::string& code) {
+  return std::any_of(events.begin(), events.end(),
+                     [&](const Event& e) { return e.details.value("reason", std::string()) == code; });
+}
+
+}  // namespace
+
+TEST(Undock, TheEndOfTheWayWaitsForTheContactToEnd) {
+  TestCore core = Docked();
+  StartUndocking(core);
+  ChargedOff(core);
+  core.OnHardwareStatus(ContactAt(true, 10.0));
+  core.OnPose(PoseAt(kStartX + 0.75, kDock.y));
+  core.TakeEvents();
+  core.TakeNotices();
+  core.OnUndockEnded(LegEnd::kDone, Reason("DONE", "done"));
+  EXPECT_TRUE(core.Undocking());
+  EXPECT_FALSE(core.FollowerActive());
+  EXPECT_FALSE(core.TakeUndockOutcome());
+  const auto notices = core.TakeNotices();
+  EXPECT_NE(std::find(notices.begin(), notices.end(),
+                      "Undocking: the way out is done, waiting for the contact with the docking station to end"),
+            notices.end());
+  core.OnHardwareStatus(ContactAt(true, 14.0));
+  EXPECT_TRUE(core.Undocking());
+  core.OnHardwareStatus(ContactAt(false, 14.6));
+  EXPECT_TRUE(core.Mowing());
+  const auto events = core.TakeEvents();
+  EXPECT_TRUE(Find(events, "UNDOCKED"));
+  EXPECT_FALSE(AnyReason(events, "DOCK_CONTACT"));
+  const auto outcome = core.TakeUndockOutcome();
+  ASSERT_TRUE(outcome);
+  EXPECT_TRUE(outcome->undocked);
+}
+
+TEST(Undock, AContactThatStaysFailsUndocking) {
+  TestCore core = Docked();
+  StartUndocking(core);
+  ChargedOff(core);
+  core.OnHardwareStatus(ContactAt(true, 10.0));
+  core.TakeEvents();
+  core.OnUndockEnded(LegEnd::kDone, Reason("DONE", "done"));
+  core.OnHardwareStatus(ContactAt(true, 15.0));
+  EXPECT_TRUE(core.Undocking());
+  core.OnHardwareStatus(ContactAt(true, 15.2));
+  EXPECT_TRUE(core.Idle());
+  const auto events = core.TakeEvents();
+  const Event* failed = Find(events, "UNDOCKING_FAILED");
+  ASSERT_TRUE(failed);
+  EXPECT_EQ(failed->details["reason"], "path_failed");
+  EXPECT_FALSE(Find(events, "UNDOCKED"));
+  EXPECT_TRUE(core.TakeChargeOn());
+  // The status without telemetry is no end of the contact either.
+  TestCore lost = Docked();
+  StartUndocking(lost);
+  ChargedOff(lost);
+  lost.OnHardwareStatus(ContactAt(true, 10.0));
+  lost.OnUndockEnded(LegEnd::kDone, Reason("DONE", "done"));
+  HardwareSnapshot quiet = ContactAt(false, 11.0);
+  quiet.telemetry_ok = false;
+  lost.OnHardwareStatus(quiet);
+  EXPECT_FALSE(lost.Mowing());
+}
+
+TEST(Undock, AnAbortWhileWaitingForTheContactEndsAtOnce) {
+  TestCore core = Docked();
+  StartUndocking(core);
+  ChargedOff(core);
+  core.OnHardwareStatus(ContactAt(true, 10.0));
+  core.OnUndockEnded(LegEnd::kDone, Reason("DONE", "done"));
+  core.TakeEvents();
+  ASSERT_EQ(core.OnAction(kAbort), ActionResult::kDone);
+  EXPECT_TRUE(core.Idle());
+  EXPECT_FALSE(Find(core.TakeEvents(), "UNDOCKING_FAILED"));
+  EXPECT_TRUE(core.TakeChargeOn());
+}
+
 // What changed during the way out refuses the drive after UNDOCKED, with DRIVE_REFUSED.
 TEST(Undock, WhatChangedMeanwhileRefusesTheDrive) {
   TestCore core = Docked();

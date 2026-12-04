@@ -26,6 +26,9 @@ struct UndockConfig {
   double course_distance = 0.3;
   // m to each side of the line where base_link may be, on top of the drivable areas and the margin of the follower.
   double corridor = 0.1;
+  // s the contact with the station may still be reported after the way out (a contact sensor of the board that drops
+  // late), then undocking fails.
+  double contact_end_time = 5.0;
 };
 
 // The way out, as the follower drives it.
