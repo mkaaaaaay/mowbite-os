@@ -63,6 +63,11 @@ class ObstacleService {
   bool PhotosWanted() const { return photos_ && mode() != Mode::kOff; }
   // The sight of the sensors as the tracker has it now.
   void SetSight(bool ok, const std::string& reason, const std::string& source, double now);
+  // The sensor os_obstacle_sight: ok, the reason why not, or off with the obstacles off.
+  std::string SightText() const;
+  // current_state of robot_state: a job starts when it leaves IDLE for UNDOCKING, MOWING or PAUSED; without sight
+  // then OBSTACLE_SIGHT once more with at_start.
+  void OnRobotState(const std::string& state);
 
   // After a frame: confirmed tracks become entries, the seen ones move their entries, ended ones are forgotten.
   void OnFrame(const Tracker& tracker, const FrameResult& frame, double now);
@@ -113,6 +118,7 @@ class ObstacleService {
   Sight sight_;
   double sight_since_ = 0.0;
   Sight told_;
+  std::string robot_state_;
   std::deque<Image> images_;
   std::vector<Pending> pending_;
   std::vector<std::pair<std::string, Json>> events_;

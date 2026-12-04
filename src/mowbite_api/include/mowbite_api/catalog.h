@@ -13,7 +13,7 @@ namespace mowbite_api {
 using Json = nlohmann::ordered_json;
 
 // The version of the app interface: one up for every change of the catalog, and only by adding (test_schema.cpp).
-constexpr int kApi = 77;
+constexpr int kApi = 78;
 
 // The break of the app interface: one up for a change that is not only adding (what counts: x-api-break in the
 // schema); an app goes with the OS of the same break whose api is at least the one it needs.
@@ -157,7 +157,7 @@ struct SensorEntry {
   // Empty for a text or a number without a unit.
   std::string unit;
   bool text = false;
-  // What sends it: logic, gnss (the GNSS driver of the platform) or ntrip.
+  // What sends it: logic, gnss (the GNSS driver of the platform), ntrip or obstacles.
   std::string source;
   std::string description;
   // Id and name the bridge shows with openmower_names; empty where the app of OpenMower knows no such sensor.

@@ -615,10 +615,12 @@ TEST(Catalog, MethodsSensorsSettingsAndGeometry) {
   std::set<std::string> ids;
   for (const auto& sensor : Sensors()) {
     EXPECT_TRUE(ids.insert(sensor.id).second) << sensor.id;
-    EXPECT_TRUE(sensor.source == "logic" || sensor.source == "gnss" || sensor.source == "ntrip") << sensor.id;
+    EXPECT_TRUE(sensor.source == "logic" || sensor.source == "gnss" || sensor.source == "ntrip" ||
+                sensor.source == "obstacles")
+        << sensor.id;
     EXPECT_EQ(FindSensor(sensor.id), &sensor);
   }
-  EXPECT_EQ(Sensors().size(), 13u);
+  EXPECT_EQ(Sensors().size(), 14u);
   EXPECT_EQ(FindSensor("no_such"), nullptr);
   std::set<std::string> settings;
   for (const auto& setting : LogicSettings()) {

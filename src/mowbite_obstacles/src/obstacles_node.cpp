@@ -10,10 +10,14 @@
 #include <mowbite_msgs/msg/obstacle_status.hpp>
 #include <mowbite_msgs/msg/obstacles.hpp>
 #include <mowbite_msgs/msg/robot_pose.hpp>
+#include <mowbite_msgs/msg/robot_state.hpp>
 #include <mowbite_msgs/msg/rpc_error.hpp>
 #include <mowbite_msgs/msg/rpc_methods.hpp>
 #include <mowbite_msgs/msg/rpc_request.hpp>
 #include <mowbite_msgs/msg/rpc_response.hpp>
+#include <mowbite_msgs/msg/sensor_spec.hpp>
+#include <mowbite_msgs/msg/sensor_value.hpp>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <rclcpp/rclcpp.hpp>
@@ -38,6 +42,7 @@ constexpr auto kStatusPeriod = std::chrono::milliseconds(100);
 constexpr auto kSlowPeriod = std::chrono::seconds(1);
 // Events kept while the bridge is not there yet.
 constexpr size_t kMaxPendingEvents = 32;
+constexpr char kSightSensor[] = "os_obstacle_sight";
 
 rclcpp::QoS LatchedQos(size_t depth) {
   return rclcpp::QoS(rclcpp::KeepLast(depth)).reliable().transient_local();
@@ -136,6 +141,11 @@ class ObstaclesNode : public rclcpp::Node {
         });
     params_sub_ = create_subscription<std_msgs::msg::String>(
         "bridge/params", LatchedQos(50), [this](const std_msgs::msg::String& msg) { OnParams(msg.data); });
+    state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(
+        "bridge/robot_state", 10, [this](const mowbite_msgs::msg::RobotState& msg) {
+          service_->OnRobotState(msg.current_state);
+          Publish();
+        });
     status_timer_ = create_wall_timer(kStatusPeriod, [this] { OnStatus(); });
     slow_timer_ = create_wall_timer(kSlowPeriod, [this] { OnSlow(); });
     watch_ = mowbite_watch::Attach(*this);
@@ -188,8 +198,35 @@ class ObstaclesNode : public rclcpp::Node {
       obstacles_sub_ = create_subscription<mowbite_msgs::msg::Obstacles>(
           "hw/obstacles", 10, [this](const mowbite_msgs::msg::Obstacles& msg) { OnObstacles(msg); });
       StartRpc();
+      StartSensor();
     }
     FollowImages();
+  }
+
+  // os_obstacle_sight from the first obstacle sensor on, its value every second.
+  void StartSensor() {
+    sensor_info_pub_ = create_publisher<mowbite_msgs::msg::SensorSpec>("bridge/sensor_info", LatchedQos(10));
+    sensor_value_pub_ = create_publisher<mowbite_msgs::msg::SensorValue>("bridge/sensor_value", 10);
+    const double none = std::numeric_limits<double>::quiet_NaN();
+    mowbite_msgs::msg::SensorSpec spec;
+    spec.id = kSightSensor;
+    spec.name = mowbite_api::FindSensor(kSightSensor)->name;
+    spec.kind = mowbite_msgs::msg::SensorSpec::KIND_TEXT;
+    spec.meaning = mowbite_msgs::msg::SensorSpec::MEANING_UNKNOWN;
+    spec.min = none;
+    spec.max = none;
+    spec.critical_low = none;
+    spec.critical_high = none;
+    sensor_info_pub_->publish(spec);
+    PublishSight();
+  }
+
+  void PublishSight() {
+    if (!sensor_value_pub_) return;
+    mowbite_msgs::msg::SensorValue value;
+    value.sensor_id = kSightSensor;
+    value.text = service_->SightText();
+    sensor_value_pub_->publish(value);
   }
 
   // The methods are offered from the first obstacle sensor on.
@@ -310,6 +347,7 @@ class ObstaclesNode : public rclcpp::Node {
   void OnSlow() {
     service_->Tick(Now());
     Publish();
+    PublishSight();
   }
 
   void OnRequest(const mowbite_msgs::msg::RpcRequest& request) {
@@ -357,11 +395,14 @@ class ObstaclesNode : public rclcpp::Node {
   rclcpp::Publisher<mowbite_msgs::msg::RpcMethods>::SharedPtr methods_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::RpcResponse>::SharedPtr response_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::RpcError>::SharedPtr error_pub_;
+  rclcpp::Publisher<mowbite_msgs::msg::SensorSpec>::SharedPtr sensor_info_pub_;
+  rclcpp::Publisher<mowbite_msgs::msg::SensorValue>::SharedPtr sensor_value_pub_;
   rclcpp::Subscription<mowbite_msgs::msg::RpcRequest>::SharedPtr request_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::HardwareCapabilities>::SharedPtr capabilities_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::RobotPose>::SharedPtr pose_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::ObstacleAction>::SharedPtr action_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr params_sub_;
+  rclcpp::Subscription<mowbite_msgs::msg::RobotState>::SharedPtr state_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::Obstacles>::SharedPtr obstacles_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::ObstacleImage>::SharedPtr images_sub_;
   rclcpp::TimerBase::SharedPtr status_timer_;

@@ -87,6 +87,19 @@ TEST(CheckEvent, TheRatingOfARecordingStepDependsOnTheAction) {
   EXPECT_TRUE(Has(CheckEvent("RECORDING_REFUSED", collect), "action: value \"jump\""));
 }
 
+// The sight told again as a job starts without it is a warning, the change of the sight a notice.
+TEST(CheckEvent, TheSightAtTheStartOfAJobIsAWarning) {
+  Json start{{"ok", false}, {"reason", "COVERED"}, {"source", "stereo"}, {"at_start", true},
+             {"severity", "warning"}, {"resume", "auto"}};
+  EXPECT_TRUE(CheckEvent("OBSTACLE_SIGHT", start).empty());
+  start["severity"] = "info";
+  EXPECT_TRUE(Has(CheckEvent("OBSTACLE_SIGHT", start), "severity \"info\", the catalog says warning"));
+  Json change{{"ok", false}, {"reason", "COVERED"}, {"source", "stereo"}, {"severity", "info"}, {"resume", "auto"}};
+  EXPECT_TRUE(CheckEvent("OBSTACLE_SIGHT", change).empty());
+  change["severity"] = "warning";
+  EXPECT_TRUE(Has(CheckEvent("OBSTACLE_SIGHT", change), "severity \"warning\", the catalog says info"));
+}
+
 TEST(CheckEvent, EventsWhoseReasonIsNotAName) {
   // The emergency carries the bits as its reason.
   const Json on{{"x", 0.0}, {"y", 0.0}, {"emergency", true}, {"reason", 5}, {"severity", "error"}, {"resume", "user"}};

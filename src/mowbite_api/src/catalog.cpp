@@ -1676,6 +1676,9 @@ const std::vector<SensorEntry>& Sensors() {
       {"battery_temp", "Battery Temp", "deg.C", false, "logic", "Temperature of the battery from its BMS"},
       {"os_correction_age", "RTK Correction Age", "s", false, "gnss", "Age of the last RTK correction"},
       {"os_ntrip_state", "NTRIP", "", true, "ntrip", "State of the connection to the caster"},
+      {"os_obstacle_sight", "Obstacle Sight", "", true, "obstacles",
+       "ok while the obstacle sensors see, else the reason of OBSTACLE_SIGHT why not, off with obstacle_mode off; "
+       "only on a mower with obstacle sensors"},
   };
   return sensors;
 }

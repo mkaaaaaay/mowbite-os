@@ -317,6 +317,61 @@ TEST_F(ServiceTest, TheSightIsToldOnceItSettles) {
   EXPECT_TRUE(Types().empty());
 }
 
+TEST_F(ServiceTest, TheSensorShowsTheSightOrOff) {
+  EXPECT_EQ(service->SightText(), "off");
+  service->SetMode(1);
+  EXPECT_EQ(service->SightText(), "ok");
+  service->SetSight(false, "SELF_TEST", "stereo", kT);
+  EXPECT_EQ(service->SightText(), "SELF_TEST");
+  service->SetMode(0);
+  EXPECT_EQ(service->SightText(), "off");
+}
+
+// A job that starts without sight tells it once more as a warning, with the reason and source of the list.
+TEST_F(ServiceTest, AJobStartingWithoutSightIsToldAgain) {
+  service->SetMode(1);
+  service->SetSight(false, "COVERED", "stereo", kT);
+  service->Tick(kT + 2.1);
+  ASSERT_EQ(Types(), std::vector<std::string>{"OBSTACLE_SIGHT"});
+  for (const char* state : {"IDLE", "UNDOCKING", "MOWING"}) service->OnRobotState(state);
+  auto events = service->TakeEvents();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].first, "OBSTACLE_SIGHT");
+  EXPECT_EQ(events[0].second,
+            (Json{{"ok", false}, {"reason", "COVERED"}, {"source", "stereo"}, {"at_start", true},
+                  {"severity", "warning"}, {"resume", "auto"}}));
+  EXPECT_TRUE(mowbite_api::CheckEvent("OBSTACLE_SIGHT", events[0].second).empty());
+  // A pause and its end, docking and driving home start nothing.
+  for (const char* state : {"PAUSED", "MOWING", "DOCKING", "IDLE", "DOCKING"}) service->OnRobotState(state);
+  EXPECT_TRUE(Types().empty());
+  // From the lawn into mowing, before the new sight was told.
+  service->SetSight(false, "SELF_TEST", "stereo", kT + 10.0);
+  service->OnRobotState("IDLE");
+  service->OnRobotState("MOWING");
+  events = service->TakeEvents();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].second["reason"], "SELF_TEST");
+  EXPECT_EQ(events[0].second["at_start"], true);
+}
+
+TEST_F(ServiceTest, NoWordAtTheStartWithSightOrWithTheObstaclesOff) {
+  service->SetMode(1);
+  service->OnRobotState("IDLE");
+  service->OnRobotState("MOWING");
+  EXPECT_TRUE(Types().empty());
+  service->SetMode(0);
+  service->SetSight(false, "COVERED", "stereo", kT);
+  service->OnRobotState("IDLE");
+  service->OnRobotState("UNDOCKING");
+  EXPECT_TRUE(Types().empty());
+  // The first state after a restart of the node is no start.
+  Make();
+  service->SetMode(1);
+  service->SetSight(false, "COVERED", "stereo", kT);
+  service->OnRobotState("MOWING");
+  EXPECT_TRUE(Types().empty());
+}
+
 TEST_F(ServiceTest, ANewEntryIsWrittenSoonAFollowingOneSeldom) {
   service->SetMode(1);
   const fs::path file = fs::path(dir.path()) / "obstacles" / "list.json";

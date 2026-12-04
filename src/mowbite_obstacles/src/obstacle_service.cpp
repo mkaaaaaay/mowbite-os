@@ -127,6 +127,19 @@ void ObstacleService::SetSight(bool ok, const std::string& reason, const std::st
   sight_since_ = now;
 }
 
+std::string ObstacleService::SightText() const {
+  if (mode() == Mode::kOff) return "off";
+  return sight_.ok ? "ok" : sight_.reason;
+}
+
+void ObstacleService::OnRobotState(const std::string& state) {
+  const bool start = robot_state_ == "IDLE" && (state == "UNDOCKING" || state == "MOWING" || state == "PAUSED");
+  robot_state_ = state;
+  if (!start || sight_.ok || mode() == Mode::kOff) return;
+  events_.push_back(
+      {"OBSTACLE_SIGHT", {{"ok", false}, {"reason", sight_.reason}, {"source", sight_.source}, {"at_start", true}}});
+}
+
 void ObstacleService::OnFrame(const Tracker& tracker, const FrameResult& frame, double now) {
   if (mode() == Mode::kOff) return;
   bool added = false;
@@ -352,10 +365,14 @@ RpcOutcome ObstacleService::Clear(const Json& params) {
 }
 
 std::vector<std::pair<std::string, Json>> ObstacleService::TakeEvents() {
-  // Every event of the obstacles is a notice.
+  // Rated as the catalog rates the reason; without one a notice.
   for (auto& [type, details] : events_) {
-    details["severity"] = "info";
-    details["resume"] = "auto";
+    const auto reason = details.find("reason");
+    const mowbite_api::Rating rating = reason != details.end() && reason->is_string()
+                                           ? mowbite_api::RateReason(type, reason->get<std::string>(), details)
+                                           : mowbite_api::Rating{"info", "auto"};
+    details["severity"] = rating.severity;
+    details["resume"] = rating.resume;
   }
   return std::exchange(events_, {});
 }

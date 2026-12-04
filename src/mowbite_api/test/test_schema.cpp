@@ -239,6 +239,7 @@ TEST(Schema, HeadMethodsAndOrder) {
   }
   EXPECT_EQ(schema["x-sensors"].size(), Sensors().size() + shown);
   EXPECT_EQ(schema["x-sensors"]["os_ntrip_state"]["kind"], "text");
+  EXPECT_EQ(schema["x-sensors"]["os_obstacle_sight"]["kind"], "text");
   EXPECT_EQ(schema["x-settings"]["undock_distance"]["min"], 0.5);
   EXPECT_EQ(schema["x-settings"]["docking_retry_count"]["type"], "integer");
   EXPECT_EQ(schema["x-geometry"]["robot_outline"]["type"], "points");

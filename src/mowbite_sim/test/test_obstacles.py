@@ -23,7 +23,7 @@ import launch
 import launch_testing.actions
 import rclpy
 from launch.actions import TimerAction
-from mowbite_msgs.msg import HardwareCapabilities, ObstacleStatus, RobotPose
+from mowbite_msgs.msg import HardwareCapabilities, ObstacleStatus, RobotPose, RobotState
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Bool, String
 
@@ -45,6 +45,7 @@ METHODS = ["vision.obstacles.clear", "vision.obstacles.image", "vision.obstacles
 BALL = (1.4, 0.0)
 PERSON = (0.0, 3.0)
 DOG = (-3.0, 0.0)
+SIGHT_SENSOR = "sensors/os_obstacle_sight/data"
 SCENE_THINGS = {"obstacles": [ball(*BALL), person(*PERSON), dog(*DOG)]}
 LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
@@ -73,6 +74,7 @@ class TestObstacles(unittest.TestCase):
         cls.lock = threading.Lock()
         cls.answers = {}
         cls.events = []
+        cls.sensor = {}
         cls.status = None
         cls.photos_wanted = None
         cls.yaw = 0.0
@@ -80,6 +82,7 @@ class TestObstacles(unittest.TestCase):
         cls.params_pub = cls.node.create_publisher(String, "bridge/params", LATCHED)
         cls.geometry_pub = cls.node.create_publisher(String, "bridge/params", LATCHED)
         cls.pose_pub = cls.node.create_publisher(RobotPose, "localization/pose", 10)
+        cls.state_pub = cls.node.create_publisher(RobotState, "bridge/robot_state", 10)
         cls.node.create_subscription(ObstacleStatus, "obstacles/status", cls.on_status, 10)
         cls.node.create_subscription(Bool, "obstacles/photos_wanted", cls.on_photos_wanted, LATCHED)
         cls.node.create_timer(0.05, cls.publish_pose)
@@ -87,7 +90,8 @@ class TestObstacles(unittest.TestCase):
         cls.spinner = threading.Thread(target=cls.spin)
         cls.spinner.start()
         cls.client = mqtt_connect("obstacles_probe", MQTT_PORT, cls.on_message,
-                                  [("rpc/response", 0), ("events/json", 0)])
+                                  [("rpc/response", 0), ("events/json", 0), (SIGHT_SENSOR, 0),
+                                   ("sensor_infos/json", 0)])
         cls.settings(mode=1, photos=1)
         geometry = {"robot_front": 0.6, "robot_rear": 0.12, "robot_width": 0.47}
         cls.geometry_pub.publish(String(data=json.dumps({"node": "/mowbite_geometry", "params": geometry})))
@@ -143,6 +147,10 @@ class TestObstacles(unittest.TestCase):
 
     @classmethod
     def on_message(cls, client, userdata, message):
+        if message.topic in (SIGHT_SENSOR, "sensor_infos/json"):
+            with cls.lock:
+                cls.sensor[message.topic] = message.payload.decode()
+            return
         if message.topic != "events/json":
             store_answer(cls.answers, cls.lock, message.payload)
             return
@@ -152,6 +160,16 @@ class TestObstacles(unittest.TestCase):
             return
         with cls.lock:
             cls.events.append(payload)
+
+    def robot_state(self, state):
+        msg = RobotState()
+        msg.current_state = state
+        self.state_pub.publish(msg)
+        time.sleep(0.3)
+
+    def sight_sensor(self, text):
+        self.assertTrue(wait_until(lambda: self.sensor.get(SIGHT_SENSOR) == text, 5.0),
+                        f"os_obstacle_sight {self.sensor.get(SIGHT_SENSOR)} instead of {text}")
 
     def turn(self, yaw):
         """The mower turns on the spot at the origin: the pose and the true pose of fake_obstacles."""
@@ -258,11 +276,25 @@ class TestObstacles(unittest.TestCase):
         sight = self.wait_event("OBSTACLE_SIGHT", before)
         self.assertEqual((sight["ok"], sight["reason"], sight["source"]), (False, "TOO_DARK", "stereo"))
         self.assertEqual(self.result("vision.obstacles.list")["sight"], {"ok": False, "reason": "TOO_DARK"})
+        self.assertIn("os_obstacle_sight", self.sensor.get("sensor_infos/json", ""))
+        self.sight_sensor("TOO_DARK")
+        # A job starting without sight tells it once more, as a warning.
+        before = self.mark()
+        self.robot_state("IDLE")
+        self.robot_state("UNDOCKING")
+        self.robot_state("MOWING")
+        start = self.wait_event("OBSTACLE_SIGHT", before, at_start=True)
+        self.assertEqual((start["ok"], start["reason"], start["source"], start["severity"]),
+                         (False, "TOO_DARK", "stereo", "warning"))
+        time.sleep(1.0)
+        self.assertEqual(len([e for e in self.events[before:] if e.get("type") == "OBSTACLE_SIGHT"]), 1)
+        self.robot_state("IDLE")
         before = self.mark()
         self.flags(obstacles_off=True)
         self.assertEqual(self.status_where(lambda s: s.reason == "NO_SIGNAL").source, "stereo")
         self.flags()
-        self.assertEqual(self.wait_event("OBSTACLE_SIGHT", before, ok=True)["ok"], True)
+        self.assertEqual(self.wait_event("OBSTACLE_SIGHT", before, ok=True)["severity"], "info")
+        self.sight_sensor("ok")
 
     def test_4_the_dog_behind_is_never_listed(self):
         kinds = [entry["kind"] for entry in self.result("vision.obstacles.list")["obstacles"]]
@@ -290,6 +322,7 @@ class TestObstacles(unittest.TestCase):
         time.sleep(2.0)
         self.assertEqual(self.result("vision.obstacles.list")["obstacles"], [])
         self.assertEqual(self.result("vision.obstacles.list")["mode"], "off")
+        self.sight_sensor("off")
 
 
 if __name__ == "__main__":

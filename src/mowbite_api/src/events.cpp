@@ -1316,11 +1316,12 @@ std::vector<ReasonEntry> CameraReasons(bool notice) {
           rated("SELF_TEST", "info", "auto")};
 }
 
-// Why the obstacle sensors do not see, in the order of Obstacles.msg; OBSTACLE_SIGHT only tells, so each a notice.
+// Why the obstacle sensors do not see, in the order of Obstacles.msg; a notice, a warning as a job starts without sight.
 std::vector<ReasonEntry> SightReasons() {
   std::vector<ReasonEntry> reasons;
   for (const char* code : {"NOT_SET_UP", "TOO_DARK", "TOO_BRIGHT", "COVERED", "NO_SIGNAL", "TOO_HOT", "SELF_TEST",
                            "LOCKED_AFTER_CRASH"}) {
+    reasons.push_back(R(code, "warning", "auto", {{"at_start", true}}));
     reasons.push_back(R(code, "info", "auto"));
   }
   return reasons;
@@ -1968,10 +1969,14 @@ const std::vector<EventEntry>& Events() {
       Event("OBSTACLES_CLEARED", "obstacles", "vision.obstacles.clear removed one entry or all",
             Notice({Nullable(Integer("obstacle_id", "", "The entry, null for all", true))})),
       Event("OBSTACLE_SIGHT", "obstacles",
-            "The obstacle sensors see again, or no longer and why, after 2 s in the new state; only while "
-            "obstacle_mode is show or more",
-            Notice({Bool("ok", "All of them see"), Text("reason", "Why not, only without ok (x-reasons)"),
-                    Text("source", "The sensor without sight, only without ok")}),
+            "The obstacle sensors see again, or no longer and why, after 2 s in the new state; once more with "
+            "at_start as a job starts while they do not see. Only while obstacle_mode is show or more",
+            {Bool("ok", "All of them see"), Text("reason", "Why not, only without ok (x-reasons)"),
+             Text("source", "The sensor without sight, only without ok"),
+             Bool("at_start", "Only true: a job starts without sight; reason and source as in vision.obstacles.list",
+                  false),
+             Text("severity", "warning with at_start, else info", true, {"info", "warning"}),
+             Text("resume", "Always auto", true, {"auto"})},
             SightReasons(), "info", "auto"),
       Event("METHODS_CHANGED", "bridge",
             "rpc.methods lists other methods than before: the changes of one second together, also those of the start",
