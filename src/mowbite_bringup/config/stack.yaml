@@ -297,8 +297,8 @@ mowbite_follower:
     # start turn that may not turn where the mower stands drives back to the start of the path once the same way.
     turn_slide_retries: 3
     turn_retry_rate: 0.5
-    # m the body may get further out of the allowed areas, or into an obstacle, turning on the spot, checked before
-    # each such turn but at corners of the path (FollowPath body); the path ends with OUTSIDE beyond.
+    # m the body may get further out of the allowed areas, or further into an obstacle, turning on the spot, checked
+    # before each such turn but at corners of the path (FollowPath body); the path ends with OUTSIDE beyond.
     turn_room_tolerance: 0.05
     phase_timeout: 20.0
     progress_timeout: 10.0

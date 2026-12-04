@@ -165,9 +165,10 @@ std::string Geofence::CheckTurn(const Pose2& at, double delta, const Ring& body,
     }
   }
   const std::vector<Point2> edge = EdgePoints(body);
-  // The most the body gets out of the allowed areas, at the start and over the whole turn, and into an obstacle.
+  // The most the body gets out of the allowed areas and into an obstacle, at the start and over the whole turn.
   double out_at_start = 0;
   double out = 0;
+  double into_at_start = 0;
   double into = 0;
   const int steps = std::max(1, static_cast<int>(std::ceil(std::abs(delta) / kTurnStep)));
   for (int k = 0; k <= steps; k++) {
@@ -196,12 +197,15 @@ std::string Geofence::CheckTurn(const Pose2& at, double delta, const Ring& body,
         if (InsideRing(placed, p.x, p.y)) into = std::max(into, DistanceToRing(placed, p.x, p.y));
       }
     }
+    if (k == 0) into_at_start = into;
   }
   const double degrees = std::abs(delta) * 180.0 / M_PI;
-  if (into > tolerance) {
-    return Format("turning on the spot by %.0f deg, the body would reach %.2f m into an obstacle", degrees, into);
+  // Lines are the centre of the mower, the planner lets the body reach over the edges of obstacles and areas: only
+  // what the turn adds counts.
+  if (into - into_at_start > tolerance) {
+    return Format("turning on the spot by %.0f deg, the body would reach %.2f m further into an obstacle", degrees,
+                  into - into_at_start);
   }
-  // Beside an edge the planner may let the body reach over it: only what the turn adds counts.
   if (out - out_at_start > tolerance) {
     return Format("turning on the spot by %.0f deg, the body would get %.2f m further out of the allowed areas",
                   degrees, out - out_at_start);

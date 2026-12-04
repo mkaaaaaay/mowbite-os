@@ -337,14 +337,28 @@ TEST(TurnRoom, NeighbouringAreasAreOneRoom) {
 TEST(TurnRoom, ObstaclesLargeAndSmall) {
   const Ring stone_ahead = {{2.25, 1.98}, {2.29, 1.98}, {2.29, 2.02}, {2.25, 2.02}};
   const Ring stone_left = {{1.98, 2.48}, {2.02, 2.48}, {2.02, 2.52}, {1.98, 2.52}};
-  // A stone under the body already, smaller than it: no point of its edge reaches it.
-  const std::string under = Geofence({kLawn}, {stone_ahead}, 0.5).CheckTurn({2, 2, 0}, 0.5, kBody, 0.05);
-  EXPECT_NE(under.find("into an obstacle"), std::string::npos) << under;
-  // 0.5 m to the left: the nose sweeps over it turning left, not turning right.
+  // 0.5 m to the left, smaller than the body: no point of its edge reaches it, the nose sweeps over it turning left,
+  // not turning right.
   const Geofence left({kLawn}, {stone_left}, 0.5);
-  EXPECT_NE(left.CheckTurn({2, 2, 0}, M_PI / 2, kBody, 0.05), "");
+  const std::string over = left.CheckTurn({2, 2, 0}, M_PI / 2, kBody, 0.05);
+  EXPECT_NE(over.find("further into an obstacle"), std::string::npos) << over;
   EXPECT_EQ(left.CheckTurn({2, 2, 0}, -M_PI / 2, kBody, 0.05), "");
-  // The edge of a large obstacle 0.4 m ahead: the nose is in it already.
-  EXPECT_NE(Geofence({kLawn}, {kTree}, 0.5).CheckTurn({3.6, 2.5, 0}, 0.2, kBody, 0.05), "");
-  EXPECT_EQ(Geofence({kLawn}, {kTree}, 0.5).CheckTurn({3.2, 2.5, 0}, M_PI, kBody, 0.05), "");
+  // Under the body already: the turn takes it no deeper.
+  EXPECT_EQ(Geofence({kLawn}, {stone_ahead}, 0.5).CheckTurn({2, 2, 0}, 0.5, kBody, 0.05), "");
+  // Beside a large obstacle the right side 0.265 m from it: turning right brings the nose 0.14 m into it.
+  const Geofence tree({kLawn}, {kTree}, 0.5);
+  const std::string nose = tree.CheckTurn({3.5, 2.5, M_PI / 2}, -M_PI / 2, kBody, 0.05);
+  EXPECT_NE(nose.find("0.14 m further into an obstacle"), std::string::npos) << nose;
+  EXPECT_EQ(tree.CheckTurn({3.2, 2.5, 0}, M_PI, kBody, 0.05), "");
+}
+
+TEST(TurnRoom, ABodyInAnObstacleAlreadyMayTurnAsLongAsItGetsNoDeeper) {
+  // Lines are the centre of the mower: the planner leaves the nose 0.2 m in the tree ahead (Tron 04.12., a turn
+  // that slid there was refused on its way out).
+  const Geofence tree({kLawn}, {kTree}, 0.5);
+  EXPECT_EQ(tree.CheckTurn({3.6, 2.5, 0}, -M_PI / 2, kBody, 0.05), "");
+  EXPECT_EQ(tree.CheckTurn({3.6, 2.5, 0}, M_PI / 2, kBody, 0.05), "");
+  // Its corner sweeps 0.04 m deeper: within the tolerance, not with less.
+  EXPECT_EQ(tree.CheckTurn({3.6, 2.5, 0}, 0.4, kBody, 0.05), "");
+  EXPECT_NE(tree.CheckTurn({3.6, 2.5, 0}, 0.4, kBody, 0.02), "");
 }
