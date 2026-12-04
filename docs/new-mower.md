@@ -261,7 +261,9 @@ has one.
   marker from 3 m before that point and gives the estimate the heading of the map as a hint. Each try chooses there:
   while RTK is good the station by the marker has to lie within `dock_reference_limit` plus the accuracy of the map from
   the recorded one, at the gate also within 10 degrees of its heading (`MARKER_MISMATCH`, docking ends where the mower
-  stands). Start with `require` once `docking.test` passed, and switch to `prefer` only after docking by RTK was
+  stands). By the marker the line begins only within half of `marker_cross_track` beside its start; up to 0.3 m beside
+  it the try first drives away from the station along the line, up to 0.3 m and no closer than 0.1 m to the end of
+  `marker_range`, steering onto it, and begins the line there (once per try). Start with `require` once `docking.test` passed, and switch to `prefer` only after docking by RTK was
   measured on the mower. A camera that does not look to the side of the contacts takes `none`.
 - How the mower drives, in the platform file: `mowbite_follower` speeds up at `acceleration` and brakes before corners
   and the end at `deceleration` (m/s², by default the same), turns on the spot up to `spot_max_angular` (0: as on the
@@ -276,7 +278,10 @@ has one.
   than the wheels, so report the real one. Without a fix younger than `turn_fix_timeout` (0.5 s, 0: no such rule) the
   follower does not turn on the spot in the map. With `max_turn_slide` (m, 0: no such limit) the path ends with
   `TURN_SLIDE` once base_link is that far from the place such a turn began at: take what the body may leave its lane
-  by next to an edge. Every such turn goes out on `follower/spot_turn` (commanded, wheels,
+  by next to an edge. Before that, with `turn_slide_retries` (3 in `stack.yaml`, at most 5, 0: none) the follower
+  stops such a turn at that limit, drives straight along its heading to the point nearest to its place (the body
+  checked there like before a turn) and turns again there at `turn_retry_rate` (0.5) times its rate, never below
+  `min_turn_rate`; a start turn without room where the mower stands drives back to the start of the path that way once. Every such turn goes out on `follower/spot_turn` (commanded, wheels,
   heading, how far base_link got) and the log sums them up per path. The calibration drive
   turns on the spot at `spin_rate` of `mowbite_calibration` (at most what the driver allows): raise it where
   the wheels stand in their dead band at that rate, the drive ends with `NOT_TURNING` then (the wheels on average

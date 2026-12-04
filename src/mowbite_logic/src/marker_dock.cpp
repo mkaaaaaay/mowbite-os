@@ -36,7 +36,7 @@ DockingSequence MarkerDocking(DockConfig config, const UndockConfig& out, bool c
                               const MarkerConfig& marker) {
   config.approach_distance = std::min(config.approach_distance, marker.range);
   return DockingSequence(config, out, DockPose{0.0, 0.0, 0.0}, contacts_back,
-                         StationLegs{marker.cross_track, marker.blind_distance});
+                         StationLegs{marker.cross_track, marker.blind_distance, marker.range});
 }
 
 DockPose StationByMarker(double x, double y, double heading, const DockPoseSample& pose) {

@@ -223,10 +223,44 @@ TEST(LogicMarkerGuide, DocksByTheMarker) {
   EXPECT_FALSE(core.MarkerWanted());
 }
 
-// By the marker the mower stands beside the start of the line, the map at it. The try fails and counts,
-// the next one goes to the approach point by the map and asks for the marker again.
-TEST(LogicMarkerGuide, BesideTheStartTheNextTryBeginsAtTheApproachPoint) {
+// By the marker the mower stands beside the start of the line, the map at it: away from the station along the line,
+// steering onto it, in the station frame, and the line from there. Within half of marker_cross_track only does the line
+// begin where the mower stands.
+TEST(LogicMarkerGuide, BesideTheStartItBacksOffOntoTheLine) {
+  for (const double beside : {0.07, 0.11}) {
+    TestCore core = AtTheApproachPoint();
+    core.OnDockMarker(Message(100.4, kMeasuring, true, false));
+    core.OnDockPose(ByMarker(100.5, -0.2, beside));
+    const DockingLeg realign = Take(core, DockingLeg::Kind::kRealign, LegFrame::kDock);
+    // In the station frame the line begins at (-0.8, 0); 0.3 m farther out, still 0.1 m within marker_range 1.2.
+    ASSERT_GE(realign.poses.size(), 3u);
+    EXPECT_NEAR(realign.poses.front().x, -0.8, 1e-9);
+    EXPECT_NEAR(realign.poses.back().x, -1.1, 1e-9);
+    EXPECT_NEAR(realign.poses.back().y, 0.0, 1e-9);
+    // The contacts are at the back: away from the station is forwards.
+    EXPECT_FALSE(realign.reverse);
+    EXPECT_NEAR(realign.max_cross_track, 0.3, 1e-9);
+    const auto events = core.TakeEvents();
+    EXPECT_FALSE(Find(events, "DOCKING_RETRY"));
+    core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+    const DockingLeg line = Take(core, DockingLeg::Kind::kLine, LegFrame::kDock);
+    EXPECT_NEAR(line.poses.front().x, -1.1, 1e-9);
+    EXPECT_TRUE(line.reverse);
+    EXPECT_NEAR(line.max_cross_track, 0.10, 1e-9);
+  }
+  // Within half of it the line at once.
   TestCore core = AtTheApproachPoint();
+  core.OnDockMarker(Message(100.4, kMeasuring, true, false));
+  core.OnDockPose(ByMarker(100.5, -0.2, 0.04));
+  Take(core, DockingLeg::Kind::kLine, LegFrame::kDock);
+}
+
+// Without room behind the start of the line within marker_range, or too far beside it, the try fails and counts, the
+// next one goes to the approach point by the map and asks for the marker again.
+TEST(LogicMarkerGuide, BesideTheStartTheNextTryBeginsAtTheApproachPoint) {
+  LogicConfig config = Tron();
+  config.marker.range = 0.9;
+  TestCore core = AtTheApproachPoint(config);
   core.OnDockMarker(Message(100.4, kMeasuring, true, false));
   core.OnDockPose(ByMarker(100.5, -0.2, 0.11));
   EXPECT_FALSE(core.TakeDockingLeg());

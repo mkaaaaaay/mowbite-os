@@ -22,6 +22,10 @@ constexpr double kOnLineAngle = 20.0 * M_PI / 180.0;
 // Within kOutMin of the approach point and facing within this of the way the mower faces on the station, a try begins
 // with the line: the follower starts it without turning on the spot.
 constexpr double kAtApproachHeading = 20.0 * M_PI / 180.0;
+// m before the approach point a realign by the marker backs off to at most, and m it stays within the range of the
+// marker.
+constexpr double kRealignBack = 0.3;
+constexpr double kRealignRangeMargin = 0.1;
 
 double Normalize(double angle) {
   return std::atan2(std::sin(angle), std::cos(angle));
@@ -36,6 +40,7 @@ const char* DockingLegName(DockingLeg::Kind kind) {
     case DockingLeg::Kind::kContact: return "contact";
     case DockingLeg::Kind::kDirect: return "direct";
     case DockingLeg::Kind::kClose: return "close";
+    case DockingLeg::Kind::kRealign: return "realign";
     case DockingLeg::Kind::kApproach:
     default: return "approach";
   }
@@ -128,13 +133,13 @@ DockingLeg DockingSequence::Onto(DockingLeg::Kind kind, double from, double to) 
   const Point2 a = ApproachPoint();
   const double c = std::cos(station_.heading);
   const double s = std::sin(station_.heading);
-  const int steps = std::max(2, static_cast<int>(std::ceil((to - from) / kPoseSpacing - 1e-9)));
+  const int steps = std::max(2, static_cast<int>(std::ceil(std::abs(to - from) / kPoseSpacing - 1e-9)));
   for (int i = 0; i <= steps; i++) {
     const double along = from + (to - from) * i / steps;
     leg.poses.push_back({a.x + along * c, a.y + along * s, facing_});
   }
-  // The whole line, from corridor m before the approach point to corridor m past its end.
-  const double begin = -out_.corridor;
+  // The whole line, from corridor m before the approach point (or before from) to corridor m past its end.
+  const double begin = std::min({0.0, from, to}) - out_.corridor;
   const double end = config_.approach_distance + config_.overshoot + out_.corridor;
   const double side_x = -s * out_.corridor;
   const double side_y = c * out_.corridor;
@@ -160,12 +165,35 @@ DockingLeg DockingSequence::Framed(DockingLeg leg) const {
   return leg;
 }
 
-DockingLeg DockingSequence::Line() const {
-  DockingLeg leg = Onto(DockingLeg::Kind::kLine, 0.0, GateAlong());
+DockingLeg DockingSequence::Line(double from) const {
+  DockingLeg leg = Onto(DockingLeg::Kind::kLine, from, GateAlong());
   leg.speed = config_.speed;
   // Nothing should stop the mower before the gate: standing there counts as stuck as soon as on the way out.
   leg.stall_time = out_.stall_time;
   leg.end_tolerance = kLineEndTolerance;
+  return leg;
+}
+
+double DockingSequence::RealignBack() const {
+  if (!station_frame_) return 0.0;
+  return std::min(kRealignBack, station_frame_->range - config_.approach_distance - kRealignRangeMargin);
+}
+
+std::optional<DockingLeg> DockingSequence::Realign(double x, double y, double heading) const {
+  const double back = RealignBack();
+  const double along = Along(x, y);
+  if (back < 2 * kPoseSpacing || along < -back || along > kOutMin || std::abs(Across(x, y)) > kOnLineAcross ||
+      std::abs(Normalize(heading - facing_)) > kOnLineAngle) {
+    return std::nullopt;
+  }
+  DockingLeg leg = Onto(DockingLeg::Kind::kRealign, along, -back);
+  // Away from the station: the other way than the line.
+  leg.reverse = !contacts_back_;
+  leg.speed = config_.speed;
+  leg.stall_time = out_.stall_time;
+  leg.end_tolerance = kLineEndTolerance;
+  // It starts beside the line, at most kOnLineAcross.
+  leg.max_cross_track = std::max(leg.max_cross_track, kOnLineAcross);
   return leg;
 }
 

@@ -93,6 +93,7 @@ void DockingPart::BeginDocking(CoreAccess core) {
   docking_last_kind_ = DockingLeg::Kind::kApproach;
   docking_hold_ = false;
   docking_failure_.reset();
+  realigned_ = false;
   docking_gps_wait_ = false;
   docking_obstacle_wait_ = false;
   docking_gps_since_.reset();
@@ -258,6 +259,7 @@ void DockingPart::OnDockingLegEnded(CoreAccess core, LegEnd end, const Reason& r
       break;
     }
     case DockingLeg::Kind::kClose: docking_leg_due_ = Legs().Contact(); break;
+    case DockingLeg::Kind::kRealign: docking_leg_due_ = marker_legs_.Line(-marker_legs_.RealignBack()); break;
     case DockingLeg::Kind::kContact:
       DockingTryFailed(core, Reason("dock_failed", "Docking failed: no contact with the docking station up to " +
                                                  Metres(core.config().dock.overshoot) + " m past it"));
@@ -425,6 +427,7 @@ void DockingPart::OnChargeResult(CoreAccess core, ChargeCheck::Result result) {
 // NOLINTNEXTLINE(performance-unnecessary-value-param): may alias
 void DockingPart::CountDockingFailure(CoreAccess core, Reason why, bool last) {
   docking_failure_.reset();
+  realigned_ = false;
   // In a series of docking.test the first failure ends it.
   const bool again = docking_.Failed() && !last && !Series();
   const char* type = again ? "DOCKING_RETRY" : "DOCKING_FAILED";

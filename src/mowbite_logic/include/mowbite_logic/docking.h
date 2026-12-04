@@ -50,7 +50,8 @@ struct DockingLeg {
   // the mower's own heading against the way in, out to that point. kLine: along the line to the gate. kContact: from
   // the gate onto the contacts, or blind from the end of kClose. kDirect: straight to the point in front of the
   // station, without the planner. kClose: in the station frame from the gate to where the marker leaves the image.
-  enum class Kind { kApproach, kOut, kLine, kContact, kDirect, kClose };
+  // kRealign: by the marker, from beside the start of the line away from the station along it, onto it.
+  enum class Kind { kApproach, kOut, kLine, kContact, kDirect, kClose, kRealign };
   Kind kind = Kind::kApproach;
   // kApproach: the point in front of the station, facing the way the mower faces on it.
   DockPose goal;
@@ -78,6 +79,8 @@ bool OntoStation(DockingLeg::Kind kind);
 struct StationLegs {
   double cross_track = 0;
   double blind_distance = 0;
+  // m from the station the marker is found up to.
+  double range = 0;
 };
 
 // The straight way from base_link at (x, y) along its heading, forwards or backwards; backwards at most at the docking
@@ -110,7 +113,13 @@ class DockingSequence {
   DockingLeg Out(double x, double y, double heading, double stop_along = 0.0) const;
   // Whether a straight way out to stop_along is left from (x, y).
   bool OutLeft(double x, double y, double stop_along) const;
-  DockingLeg Line() const;
+  // From from m along the way in (0: the approach point).
+  DockingLeg Line(double from = 0.0) const;
+  // In the station frame, from base_link at (x, y) facing heading beside the start of the line, where the line may
+  // not begin: away from the station along the line to RealignBack() m before the approach point, steering onto it;
+  // none elsewhere or without room in the range of the marker.
+  std::optional<DockingLeg> Realign(double x, double y, double heading) const;
+  double RealignBack() const;
   // From the gate: kClose where the contact stretch is split, else kContact.
   DockingLeg AfterGate() const;
   DockingLeg Close() const;
