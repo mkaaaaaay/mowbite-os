@@ -290,6 +290,11 @@ mowbite_follower:
     # m base_link may get from the place a turn on the spot began at, the path ends with TURN_SLIDE beyond (0: no such
     # limit).
     max_turn_slide: <platform>
+    # The user 04.12.: a turn on the spot that slides beyond max_turn_slide drives straight back to its place and turns
+    # there again at turn_retry_rate times its rate, up to turn_slide_retries times in a row, before TURN_SLIDE; a
+    # start turn that may not turn where the mower stands drives back to the start of the path once the same way.
+    turn_slide_retries: 3
+    turn_retry_rate: 0.5
     # m the body may get further out of the allowed areas, or into an obstacle, turning on the spot, checked before
     # each such turn but at corners of the path (FollowPath body); the path ends with OUTSIDE beyond.
     turn_room_tolerance: 0.05

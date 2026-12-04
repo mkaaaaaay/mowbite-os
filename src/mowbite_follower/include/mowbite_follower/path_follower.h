@@ -43,6 +43,14 @@ struct FollowerConfig {
   double turn_hold_deadband = 0.02;
   double wheel_min_speed = 0;
   double wheel_distance = 0;
+  // The user 04.12.: a turn on the spot whose base_link slides more than turn_slide_limit m from the place it began at
+  // stops, drives straight along its heading back to the point nearest to that place and turns again there at
+  // turn_retry_rate times its rate (never below min_turn_rate), up to turn_slide_retries times in a row; a start turn
+  // that may not turn where the mower is drives back to the start of the path the same way first, once. 0: neither,
+  // the guard ends the path with TURN_SLIDE.
+  double turn_slide_limit = 0;
+  int turn_slide_retries = 0;
+  double turn_retry_rate = 0.5;
   // m from the start pose at most when the path begins.
   double max_start_distance = 1.0;
   // m from the last pose at most when the mower got there.
@@ -85,6 +93,7 @@ enum class Phase {
   kCornerTurn,  // on the spot at a corner, to the direction after it
   kRealign,     // on the spot after the heading got too far off the course
   kGoalTurn,    // on the spot at the end, to the heading of the last pose
+  kReturn,      // straight back to the place a turn on the spot began at, then that turn again
   kDone,
   kFailed,
 };
@@ -94,6 +103,7 @@ enum class Failure {
   kStart,    // the path cannot begin where the mower is
   kTimeout,  // stuck, no progress or a turn took too long
   kTurnRoom,  // a turn on the spot would take the body out of its room
+  kTurnSlide,  // a turn on the spot slid off its place and cannot go back to it
 };
 
 // What a turn on the spot did, by the commands, the wheels and the pose.
@@ -151,8 +161,15 @@ class PathFollower {
   double CrossTrack(const Pose2& pose) const;
   // m to the nearest point of the whole path, its ends included.
   double OffPath(const Pose2& pose) const;
-  // m the pose is from the place the turn on the spot going on began at, 0 outside of such a turn.
+  // m the pose is from the place the turn on the spot going on began at, or from where the drive back to it ends; 0
+  // outside of both.
   double TurnSlide(const Pose2& pose) const;
+  // A slide beyond turn_slide_limit now is the follower's: it drives back to the place of the turn itself, and the
+  // guard stops only kTurnSlideAllowance m further.
+  bool ReturnsOnSlide() const;
+  // The drives back to the place of a turn since the path began, and why the last one.
+  size_t returns() const { return returns_; }
+  const std::string& return_reason() const { return return_reason_; }
   // The turns on the spot ended since the path began, and the last of them.
   size_t turns() const { return turns_; }
   const TurnRecord& last_turn() const { return last_turn_; }
@@ -163,6 +180,11 @@ class PathFollower {
   Command Fail(Failure kind, const std::string& message);
   // Turns on the spot towards target (rad, for the heading of travel); empty once within turn_tolerance.
   std::optional<Command> TurnTowards(double heading, double target);
+  // Starts the drive straight back to target (the place of a turn on the spot) for the turn of phase, or fails with
+  // kind when the body may not turn there by delta rad; why goes into the reason.
+  Command BackTo(const Pose2& target, Phase phase, double delta, Failure kind, const std::string& why);
+  // The command of the drive back.
+  Command Return();
   // Takes what the mower did since the last step of the turn on the spot going on.
   void TrackTurn(double heading);
   // Ends the record of the turn going on.
@@ -212,6 +234,17 @@ class PathFollower {
   TurnRecord turn_;
   TurnRecord last_turn_;
   size_t turns_ = 0;
+  // The turn on the spot that slid or may not start: tries back to its place so far, where the drive back ends, the
+  // turn to go on with there, the side of that end the drive back started on (1 ahead, -1 behind), and turns after a
+  // slide go slower.
+  int slide_tries_ = 0;
+  bool start_returned_ = false;
+  Pose2 return_target_;
+  Phase return_phase_ = Phase::kIdle;
+  double return_side_ = 0;
+  bool slow_turn_ = false;
+  size_t returns_ = 0;
+  std::string return_reason_;
   std::optional<Pose2> still_at_;
   double still_since_ = 0;
   double progress_along_ = 0;

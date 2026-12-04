@@ -68,6 +68,10 @@ class LineEscape {
   double escape_ = 0;
 };
 
+// m a turn on the spot may slide beyond max_turn_slide while the follower drives back to its place itself: one step
+// of the slide and the noise of the pose.
+constexpr double kTurnSlideAllowance = 0.05;
+
 // Why the follower stops before the path is done. The numbers are the reasons of FollowPath.action.
 enum class StopReason {
   kNone = 0,
@@ -114,8 +118,10 @@ struct GuardInput {
   // may be; 0: no such limit.
   double off_path = 0;
   double max_off_path = 0;
-  // m base_link is from the place the turn on the spot going on began at, 0 outside of such a turn.
+  // m base_link is from the place the turn on the spot going on began at, 0 outside of such a turn, and whether the
+  // follower drives back to that place itself (max_turn_slide plus kTurnSlideAllowance then).
   double turn_slide = 0;
+  bool turn_slide_returns = false;
 };
 
 struct GuardResult {

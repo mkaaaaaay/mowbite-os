@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <limits>
 
+#include "mowbite_follower/guard.h"
+
 namespace mowbite_follower {
 
 namespace {
@@ -23,6 +25,8 @@ constexpr double kTurnFilterS = 0.15;
 constexpr double kMaxTurnRate = 2.0;
 // s a step counts as at most; a longer one came late.
 constexpr double kMaxStep = 0.2;
+// m along its heading from the place of a turn at which the drive back to it ends.
+constexpr double kReturnTolerance = 0.02;
 
 std::string Format(const char* format, double a, double b = 0) {
   char text[200];
@@ -89,6 +93,11 @@ std::string PathFollower::Start(const std::vector<Pose2>& poses, const std::vect
   turn_missing_ = hold_sum_ = 0;
   turn_ = {};
   turns_ = 0;
+  slide_tries_ = 0;
+  start_returned_ = false;
+  slow_turn_ = false;
+  returns_ = 0;
+  return_reason_.clear();
   phase_ = Phase::kFollowing;
   phase_start_ = 0;
   return "";
@@ -126,6 +135,7 @@ PathFollower::Command PathFollower::Step(const Pose2& pose, double dt, double wh
       Enter(std::abs(off) > config_.corner_angle ? Phase::kStartTurn : Phase::kFollowing);
     }
   }
+  if (phase_ == Phase::kReturn) return Return();
   if (phase_ == Phase::kGoalTurn) {
     if (auto turn = TurnTowards(pose.yaw, path_.pose(path_.size() - 1).yaw)) return *turn;
     Enter(Phase::kDone);
@@ -230,8 +240,14 @@ double PathFollower::OffPath(const Pose2& pose) const {
 }
 
 double PathFollower::TurnSlide(const Pose2& pose) const {
+  if (phase_ == Phase::kReturn) return std::hypot(pose.x - return_target_.x, pose.y - return_target_.y);
   if (!Turning(phase_) || !pivot_) return 0.0;
   return std::hypot(pose.x - pivot_->x, pose.y - pivot_->y);
+}
+
+bool PathFollower::ReturnsOnSlide() const {
+  return config_.turn_slide_limit > 0 &&
+         (phase_ == Phase::kReturn || (Turning(phase_) && slide_tries_ < config_.turn_slide_retries));
 }
 
 Projection PathFollower::Foot(const Pose2& pose) const {
@@ -258,12 +274,31 @@ PathFollower::Command PathFollower::Fail(Failure kind, const std::string& messag
 std::optional<PathFollower::Command> PathFollower::TurnTowards(double heading, double target) {
   TrackTurn(heading);
   const double error = NormalizeAngle(target - heading);
+  // Slid off its place: back there and the turn again, slower, as long as tries are left; else the guard stops.
+  if (fresh_fix_ && config_.turn_slide_limit > 0 && turn_.end_slide > config_.turn_slide_limit &&
+      slide_tries_ < config_.turn_slide_retries) {
+    slide_tries_++;
+    slow_turn_ = true;
+    return BackTo(*pivot_, phase_, error, Failure::kTurnSlide,
+                  Format("slid %.2f m from the place of the turn on the spot (limit %.2f m)", turn_.end_slide,
+                         config_.turn_slide_limit));
+  }
   if (std::abs(error) <= config_.turn_tolerance) return std::nullopt;
   // A corner of the path is the planner's, checked there; the turns at its start and end and back onto it are not.
   if (!room_checked_ && phase_ != Phase::kCornerTurn) {
     room_checked_ = true;
     const std::string problem = turn_room_ ? turn_room_(at_, error) : "";
-    if (!problem.empty()) return Fail(Failure::kTurnRoom, problem);
+    if (!problem.empty()) {
+      // Off the start of the path, as a turn that slid leaves the mower: back to it once and the turn there.
+      const Pose2& start = path_.pose(segment_);
+      const double off = std::hypot(at_.x - start.x, at_.y - start.y);
+      if (phase_ == Phase::kStartTurn && !start_returned_ && config_.turn_slide_limit > 0 && off > kReturnTolerance &&
+          off <= config_.turn_slide_limit + kTurnSlideAllowance) {
+        start_returned_ = true;
+        return BackTo(start, phase_, error, Failure::kTurnRoom, problem);
+      }
+      return Fail(Failure::kTurnRoom, problem);
+    }
   }
   if (!fresh_fix_) {
     phase_start_ += step_dt_;
@@ -278,7 +313,8 @@ std::optional<PathFollower::Command> PathFollower::TurnTowards(double heading, d
   if (time_ - phase_start_ > config_.phase_timeout) {
     return Fail(Failure::kTimeout, Format("turning on the spot took longer than %.0f s", config_.phase_timeout));
   }
-  const double cap = config_.spot_max_angular > 0 ? config_.spot_max_angular : config_.max_angular;
+  double cap = config_.spot_max_angular > 0 ? config_.spot_max_angular : config_.max_angular;
+  if (slow_turn_) cap = std::min(cap, std::max(cap * config_.turn_retry_rate, config_.min_turn_rate));
   const double slowing = config_.turn_deceleration > 0 ? std::sqrt(2.0 * config_.turn_deceleration * std::abs(error))
                                                        : config_.steering.heading_gain * std::abs(error);
   const double sign = error > 0 ? 1.0 : -1.0;
@@ -286,6 +322,43 @@ std::optional<PathFollower::Command> PathFollower::TurnTowards(double heading, d
   const double rate = std::min(planned + TurnBoost(sign), cap);
   turn_command_ = {HoldSpeed(rate), sign * rate};
   return turn_command_;
+}
+
+PathFollower::Command PathFollower::BackTo(const Pose2& target, Phase phase, double delta, Failure kind,
+                                          const std::string& why) {
+  // Straight along the heading, forwards or backwards, to the point of that line nearest to target: what slid beside
+  // the heading (a slide follows the heading as it turns) stays, the turn there measures its slide anew.
+  const double c = std::cos(at_.yaw);
+  const double s = std::sin(at_.yaw);
+  const double along = c * (target.x - at_.x) + s * (target.y - at_.y);
+  const Pose2 end{at_.x + c * along, at_.y + s * along, at_.yaw};
+  const std::string problem = turn_room_ ? turn_room_(end, delta) : "";
+  if (!problem.empty()) return Fail(kind, why + "; no way back to the place of the turn: " + problem);
+  Enter(Phase::kReturn);
+  return_target_ = end;
+  return_phase_ = phase;
+  return_side_ = along >= 0 ? 1.0 : -1.0;
+  returns_++;
+  return_reason_ = why;
+  return Return();
+}
+
+PathFollower::Command PathFollower::Return() {
+  const double along =
+      std::cos(at_.yaw) * (return_target_.x - at_.x) + std::sin(at_.yaw) * (return_target_.y - at_.y);
+  if (std::abs(along) <= kReturnTolerance || along * return_side_ <= 0) {
+    Enter(return_phase_);
+    return {};
+  }
+  if (time_ - phase_start_ > config_.phase_timeout) {
+    return Fail(Failure::kTurnSlide, Format("driving back to the place of the turn on the spot took longer than %.0f s",
+                                            config_.phase_timeout));
+  }
+  const SpeedLimits& v = config_.speed;
+  const double brake = std::sqrt(2.0 * v.deceleration * std::abs(along));
+  const double cap = std::min({v.speed_slow, v.max_linear, std::max(v.creep_speed, brake)});
+  speed_ = std::min(cap, speed_ + v.acceleration * step_dt_);
+  return {std::copysign(speed_, along), 0.0};
 }
 
 void PathFollower::TrackTurn(double heading) {
@@ -340,7 +413,12 @@ void PathFollower::Enter(Phase phase) {
     progress_along_ = -std::numeric_limits<double>::infinity();
   }
   if (phase == Phase::kFollowing || Turning(phase)) still_at_.reset();
-  if (Turning(phase)) speed_ = 0;
+  if (Turning(phase) || phase == Phase::kReturn) speed_ = 0;
+  // A turn on the spot got done: the next one starts with all its tries, at its full rate.
+  if (phase == Phase::kFollowing || phase == Phase::kDone) {
+    slide_tries_ = 0;
+    slow_turn_ = false;
+  }
   EndTurn();
   pivot_.reset();
   turn_heading_.reset();

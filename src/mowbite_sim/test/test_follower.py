@@ -30,7 +30,7 @@ Result = FollowPath.Result
 
 def generate_test_description():
     follower = Node(package="mowbite_follower", executable="mowbite_follower_node", output="screen",
-                    parameters=[{"max_turn_slide": 0.15}])
+                    parameters=[{"max_turn_slide": 0.15, "turn_slide_retries": 3}])
     return launch.LaunchDescription([follower, launch_testing.actions.ReadyToTest()]), {}
 
 
@@ -78,6 +78,9 @@ class World(SimProbe):
         # s the last fix behind the map pose is old, and m/s the mower slides towards +y while it turns.
         self.fix_age = 0.0
         self.slide = 0.0
+        # m/s the mower slides along its heading while it turns, for the first slide_s s of turning.
+        self.slide_ahead = 0.0
+        self.slide_s = 0.0
         self.caps_pub = self.node.create_publisher(HardwareCapabilities, "hw/capabilities", LATCHED)
         self.hw_pub = self.node.create_publisher(HardwareStatus, "hw/status", 10)
         self.pose_pub = self.node.create_publisher(RobotPose, "localization/pose", 10)
@@ -126,6 +129,10 @@ class World(SimProbe):
                 self.yaw += self.w * dt
                 self.x += self.v * dt * math.cos(self.yaw)
                 self.y += self.v * dt * math.sin(self.yaw) + (self.slide * dt if self.w else 0.0)
+                if self.w and self.slide_s > 0:
+                    self.slide_s -= dt
+                    self.x += self.slide_ahead * dt * math.cos(self.yaw)
+                    self.y += self.slide_ahead * dt * math.sin(self.yaw)
                 hw = HardwareStatus()
                 hw.telemetry_ok = True
                 hw.emergency = self.emergency
@@ -211,6 +218,8 @@ class TestFollower(unittest.TestCase):
             w.dock_accuracy = 0.02
             w.fix_age = 0.0
             w.slide = 0.0
+            w.slide_ahead = 0.0
+            w.slide_s = 0.0
         w.capabilities("2026-01-01")
         w.place(0.0, 0.0, 0.0)
         time.sleep(0.3)
@@ -409,6 +418,7 @@ class TestFollower(unittest.TestCase):
         self.assertEqual(result.reason, Result.REASON_DONE, result.message)
 
     def test_15_a_turn_that_slides_away_ends_the_path(self):
+        # Beside its heading, again after each drive back: TURN_SLIDE after the tries.
         w = self.world
         with w.lock:
             w.slide = 0.12
@@ -418,10 +428,23 @@ class TestFollower(unittest.TestCase):
         time.sleep(0.7)
         with w.lock:
             y, turned = w.y, w.yaw
-        # Stopped soon after the limit, in the middle of the turn.
+        # Stopped soon after the limit of the last try, before the turn got done.
         self.assertGreater(y, 0.15)
-        self.assertLess(y, 0.25)
-        self.assertLess(abs(turned), 2.5)
+        self.assertLess(y, 0.65)
+        self.assertLess(abs(turned), 3.0)
+
+    def test_15b_a_turn_that_slides_along_its_heading_drives_back_and_turns_again(self):
+        w = self.world
+        with w.lock:
+            w.slide_ahead = 0.12
+            w.slide_s = 1.5
+            w.cmds = []
+        result = w.follow(line_poses(0, 0, math.pi / 2, 1.0))
+        self.assertEqual(result.reason, Result.REASON_DONE, result.message)
+        with w.lock:
+            cmds = list(w.cmds)
+        # Back to the place of the turn: backwards without turning, before the path drove on.
+        self.assertTrue(any(v < 0 and w_ == 0 for _, v, w_ in cmds), cmds[:40])
 
     def test_16_a_turn_without_room_for_the_body_ends_the_path_before_it(self):
         w = self.world

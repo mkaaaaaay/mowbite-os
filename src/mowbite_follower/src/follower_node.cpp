@@ -36,6 +36,8 @@ using GoalHandle = rclcpp_action::ServerGoalHandle<FollowPath>;
 constexpr double kMaxTurnFeedback = 1.0;
 // turn_hold_gain at most (1/s): above, the pose that comes a few tenths of a second late lets the hold swing.
 constexpr double kMaxTurnHoldGain = 4.0;
+// Drives back to the place of a turn on the spot that slid, at most this many in a row.
+constexpr int kMaxSlideRetries = 5;
 // s between two reports of hw/wheel_odom at most to count the turn in between, and without one until the wheels
 // count as not reporting.
 constexpr double kWheelGap = 0.2;
@@ -129,8 +131,12 @@ class FollowerNode : public rclcpp::Node {
     }
     guard_config_.max_cross_track = declare_parameter("max_cross_track", guard_config_.max_cross_track);
     guard_config_.max_turn_slide = declare_parameter("max_turn_slide", guard_config_.max_turn_slide);
-    if (!(guard_config_.max_turn_slide >= 0)) {
-      throw std::invalid_argument("mowbite_follower: max_turn_slide from 0 needed");
+    c.turn_slide_retries = static_cast<int>(declare_parameter("turn_slide_retries", int64_t{0}));
+    c.turn_retry_rate = declare_parameter("turn_retry_rate", c.turn_retry_rate);
+    if (!(guard_config_.max_turn_slide >= 0) || c.turn_slide_retries < 0 || c.turn_slide_retries > kMaxSlideRetries ||
+        !(c.turn_retry_rate > 0 && c.turn_retry_rate <= 1)) {
+      throw std::invalid_argument("mowbite_follower: max_turn_slide from 0, turn_slide_retries from 0 to 5 and "
+                                  "turn_retry_rate above 0 up to 1 needed");
     }
     geofence_margin_ = declare_parameter("geofence_margin", 0.5);
     turn_room_tolerance_ = declare_parameter("turn_room_tolerance", turn_room_tolerance_);
@@ -309,6 +315,8 @@ class FollowerNode : public rclcpp::Node {
                                   : std::min(config.spot_max_angular, driver_max_angular_);
     // In the station frame turns stay as commanded: the pose there comes from the marker, not from the gyro alone.
     if (dock) config.turn_feedback = config.turn_hold_gain = 0;
+    // A turn that slides drives back to its place only in the map: the guard checks no slide in the station frame.
+    config.turn_slide_limit = dock ? 0.0 : guard_config_.max_turn_slide;
     config.wheel_distance = wheel_distance_;
     config.stall_time = goal->stall_time > 0 ? goal->stall_time : 0.0;
     config.straight = goal->straight;
@@ -340,6 +348,7 @@ class FollowerNode : public rclcpp::Node {
     last_feedback_ = 0;
     wheel_step_.reset();
     turns_ = {};
+    returns_ = 0;
     if (!problem.empty()) {
       Finish(FollowPath::Result::REASON_INVALID, "invalid path: " + problem, goal->start_index);
       return;
@@ -384,6 +393,7 @@ class FollowerNode : public rclcpp::Node {
     in.max_off_path = max_off_path_;
     // In the station frame a new sight of the marker moves the pose, not the mower.
     in.turn_slide = dock_frame_ ? 0.0 : follower_->TurnSlide(pose.pose);
+    in.turn_slide_returns = follower_->ReturnsOnSlide();
     // From the first fresh pose of the path on: started in an obstacle of the map, out of it along the path.
     if (!line_first_ || in.pose_age <= guard_config.pose_timeout) {
       const double depth = fence_.LineDepth(pose.pose.x, pose.pose.y);
@@ -420,11 +430,17 @@ class FollowerNode : public rclcpp::Node {
     const bool fresh_fix = dock_frame_ || TurnFixFresh(pose.fix_age, in.pose_age, turn_fix_timeout_);
     const PathFollower::Command cmd = follower_->Step(pose.pose, dt, wheel_turn, fresh_fix);
     ReportTurn();
+    if (follower_->returns() != returns_) {
+      returns_ = follower_->returns();
+      RCLCPP_WARN(get_logger(), "Back to the place of the turn on the spot (%zu since the path began): %s", returns_,
+                  follower_->return_reason().c_str());
+    }
     if (follower_->phase() == Phase::kFailed) {
       const Failure kind = follower_->failure_kind();
-      Finish(kind == Failure::kStart      ? FollowPath::Result::REASON_INVALID
-             : kind == Failure::kTurnRoom ? FollowPath::Result::REASON_OUTSIDE
-                                          : FollowPath::Result::REASON_TIMEOUT,
+      Finish(kind == Failure::kStart       ? FollowPath::Result::REASON_INVALID
+             : kind == Failure::kTurnRoom  ? FollowPath::Result::REASON_OUTSIDE
+             : kind == Failure::kTurnSlide ? FollowPath::Result::REASON_TURN_SLIDE
+                                           : FollowPath::Result::REASON_TIMEOUT,
              follower_->failure(), follower_->index());
       return;
     }
@@ -563,6 +579,8 @@ class FollowerNode : public rclcpp::Node {
     double slide = 0;
   };
   Turns turns_;
+  // Drives back to the place of a turn on the spot logged for the active path.
+  size_t returns_ = 0;
 
   PoseInput map_pose_;
   PoseInput dock_pose_;

@@ -242,9 +242,10 @@ GuardResult CheckGuard(const GuardConfig& config, const GuardInput& in, const Ge
   if (!in.heading_valid) return {StopReason::kHeading, "the heading is not aligned"};
   std::string outside = fence.Check(in.pose.x, in.pose.y);
   if (!outside.empty()) return {StopReason::kOutside, outside};
-  if (config.max_turn_slide > 0 && !(in.turn_slide <= config.max_turn_slide)) {
+  const double slide_limit = config.max_turn_slide + (in.turn_slide_returns ? kTurnSlideAllowance : 0.0);
+  if (config.max_turn_slide > 0 && !(in.turn_slide <= slide_limit)) {
     return {StopReason::kTurnSlide, Format("slid %.2f m from the place of the turn on the spot (limit %.2f m)",
-                                           in.turn_slide, config.max_turn_slide)};
+                                           in.turn_slide, slide_limit)};
   }
   if (in.max_off_path > 0 && !(in.off_path <= in.max_off_path)) {
     return {StopReason::kCrossTrack, Format("%.2f m off the path (limit of this path %.2f m)", in.off_path,

@@ -212,6 +212,13 @@ TEST(Guard, ATurnThatSlidesTooFarStops) {
   EXPECT_EQ(result.message, "slid 0.40 m from the place of the turn on the spot (limit 0.15 m)");
   in.turn_slide = 0.15;
   EXPECT_EQ(CheckGuard(config, in, fence).reason, StopReason::kNone);
+  // While the follower drives back to the place itself, kTurnSlideAllowance more.
+  in.turn_slide_returns = true;
+  in.turn_slide = 0.19;
+  EXPECT_EQ(CheckGuard(config, in, fence).reason, StopReason::kNone);
+  in.turn_slide = 0.21;
+  EXPECT_EQ(CheckGuard(config, in, fence).message, "slid 0.21 m from the place of the turn on the spot (limit 0.20 m)");
+  in.turn_slide_returns = false;
   in.turn_slide = std::nan("");
   EXPECT_EQ(CheckGuard(config, in, fence).reason, StopReason::kTurnSlide);
   // Outside of the area counts first.

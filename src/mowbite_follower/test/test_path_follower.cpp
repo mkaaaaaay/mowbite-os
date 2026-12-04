@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 
+#include "mowbite_follower/guard.h"
 #include "mowbite_follower/path_follower.h"
 #include "paths.h"
 
@@ -38,6 +39,10 @@ struct Robot {
   double slip_left = 0;
   double slip_right = 0;
   double slide_per_rad = 0;
+  // m base_link slides along its heading per rad it turns, as wheels that slip unevenly push it.
+  double slide_ahead_per_rad = 0;
+  // m/s the mower was commanded backwards at most.
+  double max_backwards = 0;
   // rad the wheels turned the base by their own count in the last move, m/s the slower wheel ran at least while the
   // mower drove in a turn on the spot, and m base_link got from far_from at most.
   double wheel_turn = 0;
@@ -49,6 +54,7 @@ struct Robot {
     max_linear = std::max(max_linear, std::abs(cmd.linear));
     max_angular = std::max(max_angular, std::abs(cmd.angular));
     max_forwards = std::max(max_forwards, cmd.linear);
+    max_backwards = std::max(max_backwards, -cmd.linear);
     last_linear = cmd.linear;
     double v = cmd.linear;
     double w = cmd.angular;
@@ -76,6 +82,8 @@ struct Robot {
     pose.yaw = NormalizeAngle(pose.yaw + w * dt * 0.5);
     pose.x += v * dt * std::cos(pose.yaw);
     pose.y += v * dt * std::sin(pose.yaw) + slide_per_rad * std::abs(w) * dt;
+    pose.x += slide_ahead_per_rad * std::abs(w) * dt * std::cos(pose.yaw);
+    pose.y += slide_ahead_per_rad * std::abs(w) * dt * std::sin(pose.yaw);
     pose.yaw = NormalizeAngle(pose.yaw + w * dt * 0.5);
     farthest = std::max(farthest, std::hypot(pose.x - far_from.x, pose.y - far_from.y));
   }
@@ -1355,4 +1363,174 @@ TEST(PathFollower, TellsHowFarATurnOnTheSpotSlid) {
   EXPECT_GT(farthest, 0.15);
   ASSERT_EQ(follower.phase(), Phase::kFollowing);
   EXPECT_EQ(follower.TurnSlide(robot.pose), 0.0);
+}
+
+namespace {
+
+FollowerConfig SlideConfig(int retries) {
+  FollowerConfig config = SpotConfig(0.0);
+  config.turn_slide_limit = 0.15;
+  config.turn_slide_retries = retries;
+  return config;
+}
+
+// Steps follower and robot like the node, the guard first; the reason the guard stopped with, kNone when it did not.
+mowbite_follower::StopReason DriveGuarded(PathFollower& follower, Robot& robot, double max_s = 120) {
+  using mowbite_follower::Geofence;
+  using mowbite_follower::GuardConfig;
+  using mowbite_follower::GuardInput;
+  const Geofence fence({{{-20, -20}, {20, -20}, {20, 20}, {-20, 20}}}, {}, 0.5);
+  GuardConfig config;
+  config.max_turn_slide = 0.15;
+  for (double t = 0; t < max_s && Running(follower); t += kDt) {
+    GuardInput in;
+    in.safety_measured = in.driver_moves = in.heading_valid = true;
+    in.hw_age = in.pose_age = 0.05;
+    in.emergency = false;
+    in.pose = robot.pose;
+    in.position_accuracy = 0.02;
+    in.turn_slide = follower.TurnSlide(robot.pose);
+    in.turn_slide_returns = follower.ReturnsOnSlide();
+    const auto guard = CheckGuard(config, in, fence);
+    if (guard.reason != mowbite_follower::StopReason::kNone) return guard.reason;
+    robot.Move(follower.Step(robot.pose, kDt, robot.wheel_turn), kDt);
+  }
+  return mowbite_follower::StopReason::kNone;
+}
+
+}  // namespace
+
+// The user 04.12.: a turn on the spot that slides beyond the limit drives straight back towards its place and turns
+// there again, slower, instead of stopping.
+TEST(PathFollower, ATurnThatSlidesDrivesBackAndTurnsAgainSlower) {
+  PathFollower follower{SlideConfig(3)};
+  ASSERT_EQ(follower.Start(Line(0, 0, M_PI / 2, 2.0), {}, 0), "");
+  Robot robot;
+  robot.slide_ahead_per_rad = 0.1;
+  double after_return = 0;
+  // m from the place of the turn at most until the path drives on.
+  double turning_off = 0;
+  bool driving = false;
+  for (double t = 0; t < 60 && Running(follower); t += kDt) {
+    const auto cmd = follower.Step(robot.pose, kDt, robot.wheel_turn);
+    if (follower.returns() > 0 && cmd.linear == 0.0) after_return = std::max(after_return, std::abs(cmd.angular));
+    // The turn ends with the slide; the drive back does not turn.
+    if (follower.phase() == Phase::kReturn) {
+      EXPECT_EQ(cmd.angular, 0.0);
+    }
+    robot.Move(cmd, kDt);
+    driving = driving || follower.phase() == Phase::kFollowing;
+    if (!driving) turning_off = std::max(turning_off, std::hypot(robot.pose.x, robot.pose.y));
+    if (driving) robot.slide_ahead_per_rad = 0;
+  }
+  EXPECT_EQ(follower.phase(), Phase::kDone) << follower.failure();
+  EXPECT_EQ(follower.returns(), 1u);
+  EXPECT_EQ(follower.return_reason(), "slid 0.15 m from the place of the turn on the spot (limit 0.15 m)");
+  EXPECT_LE(turning_off, 0.16);
+  // It slid ahead, so it drove back backwards.
+  EXPECT_GT(robot.max_backwards, 0.0);
+  // Half of 0.7 rad/s is below min_turn_rate 0.45: that.
+  EXPECT_GT(after_return, 0.0);
+  EXPECT_LE(after_return, 0.45 + 1e-9);
+  // Two turns: the one that slid and the one after the drive back.
+  EXPECT_GE(follower.turns(), 2u);
+}
+
+TEST(PathFollower, ATurnThatSlidesStopsWithTheGuardAfterItsTries) {
+  PathFollower follower{SlideConfig(3)};
+  ASSERT_EQ(follower.Start(Line(0, 0, M_PI, 2.0), {}, 0), "");
+  Robot robot;
+  robot.slide_ahead_per_rad = 0.5;
+  EXPECT_EQ(DriveGuarded(follower, robot), mowbite_follower::StopReason::kTurnSlide);
+  EXPECT_EQ(follower.returns(), 3u);
+  EXPECT_FALSE(follower.ReturnsOnSlide());
+  // Each drive back ends on its heading next to the first place: what slid beside it stays, at most one slide.
+  EXPECT_LE(robot.farthest, 2 * 0.15 + mowbite_follower::kTurnSlideAllowance);
+}
+
+TEST(PathFollower, WithoutTriesTheGuardStopsTheFirstSlideAsBefore) {
+  PathFollower follower{SlideConfig(0)};
+  ASSERT_EQ(follower.Start(Line(0, 0, M_PI / 2, 2.0), {}, 0), "");
+  Robot robot;
+  robot.slide_ahead_per_rad = 0.1;
+  EXPECT_EQ(DriveGuarded(follower, robot), mowbite_follower::StopReason::kTurnSlide);
+  EXPECT_EQ(follower.returns(), 0u);
+  EXPECT_LE(robot.farthest, 0.16);
+}
+
+// Every turn on the spot starts with all its tries: one that got done resets them.
+TEST(PathFollower, EachTurnOnTheSpotHasItsOwnTries) {
+  std::vector<Pose2> path = Line(0, 0, M_PI / 2, 1.0);
+  path.back().yaw = 0.0;
+  Append(path, Line(path.back().x, path.back().y, 0.0, 1.0), true);
+  PathFollower follower{SlideConfig(1)};
+  ASSERT_EQ(follower.Start(path, {}, 0), "");
+  Robot robot;
+  robot.slide_ahead_per_rad = 0.12;
+  EXPECT_EQ(DriveGuarded(follower, robot), mowbite_follower::StopReason::kNone) << follower.failure();
+  EXPECT_EQ(follower.phase(), Phase::kDone) << follower.failure();
+  EXPECT_EQ(follower.returns(), 2u);
+}
+
+TEST(PathFollower, ATurnThatSlidesWithoutAWayBackEndsWithTurnSlide) {
+  PathFollower follower{SlideConfig(3)};
+  // Room for the first turn only.
+  int asked = 0;
+  follower.SetTurnRoom([&asked](const Pose2&, double) {
+    return asked++ == 0 ? std::string() : std::string("the tail would reach into the bed");
+  });
+  ASSERT_EQ(follower.Start(Line(0, 0, M_PI / 2, 2.0), {}, 0), "");
+  Robot robot;
+  robot.slide_ahead_per_rad = 0.1;
+  DriveGuarded(follower, robot);
+  EXPECT_EQ(follower.phase(), Phase::kFailed);
+  EXPECT_EQ(follower.failure_kind(), Failure::kTurnSlide);
+  EXPECT_EQ(follower.failure(), "slid 0.15 m from the place of the turn on the spot (limit 0.15 m); no way back to "
+                                "the place of the turn: the tail would reach into the bed");
+  EXPECT_EQ(follower.returns(), 0u);
+}
+
+// After a pause for a turn that slid, the path starts again at the pose of that turn: where the mower stands it may
+// not turn, so it drives back to the start of the path once and turns there.
+TEST(PathFollower, AStartTurnWithoutRoomDrivesBackToTheStartFirst) {
+  PathFollower follower{SlideConfig(3)};
+  std::vector<Pose2> asked;
+  follower.SetTurnRoom([&asked](const Pose2& at, double) {
+    asked.push_back(at);
+    return at.x < 0.05 ? std::string() : std::string("the body would reach 0.14 m into an obstacle");
+  });
+  ASSERT_EQ(follower.Start(Line(0, 0, M_PI / 2, 2.0), {}, 0), "");
+  Robot robot;
+  robot.pose = {0.15, 0.0, 0.0};
+  EXPECT_EQ(DriveGuarded(follower, robot), mowbite_follower::StopReason::kNone);
+  EXPECT_EQ(follower.phase(), Phase::kDone) << follower.failure();
+  EXPECT_EQ(follower.returns(), 1u);
+  EXPECT_EQ(follower.return_reason(), "the body would reach 0.14 m into an obstacle");
+  EXPECT_GT(robot.max_backwards, 0.0);
+  // Where it stood, where it would end the drive back, where it began the turn after it.
+  ASSERT_EQ(asked.size(), 3u);
+  EXPECT_NEAR(asked[1].x, 0.0, 1e-9);
+  EXPECT_LT(asked[2].x, 0.05);
+}
+
+TEST(PathFollower, AStartTurnWithoutRoomAnywhereEndsAsBefore) {
+  PathFollower follower{SlideConfig(3)};
+  follower.SetTurnRoom([](const Pose2&, double) { return std::string("the body would reach into an obstacle"); });
+  ASSERT_EQ(follower.Start(Line(0, 0, M_PI / 2, 2.0), {}, 0), "");
+  Robot robot;
+  robot.pose = {0.15, 0.0, 0.0};
+  DriveGuarded(follower, robot);
+  EXPECT_EQ(follower.phase(), Phase::kFailed);
+  EXPECT_EQ(follower.failure_kind(), Failure::kTurnRoom);
+  EXPECT_EQ(follower.failure(), "the body would reach into an obstacle; no way back to the place of the turn: the body "
+                                "would reach into an obstacle");
+  EXPECT_EQ(follower.returns(), 0u);
+  // Too far from the start for a drive back: the plain refusal.
+  PathFollower far{SlideConfig(3)};
+  far.SetTurnRoom([](const Pose2&, double) { return std::string("no room"); });
+  ASSERT_EQ(far.Start(Line(0, 0, M_PI / 2, 2.0), {}, 0), "");
+  Robot away;
+  away.pose = {0.3, 0.0, 0.0};
+  DriveGuarded(far, away);
+  EXPECT_EQ(far.failure(), "no room");
 }
