@@ -17,7 +17,9 @@ import launch
 import launch_testing.actions
 import rclpy
 from launch.actions import TimerAction
-from mowbite_msgs.msg import RobotState
+from mowbite_msgs.msg import ClockStatus, RobotState
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sim_common import (bridge_node, layers, mosquitto, mqtt_connect, mqtt_rpc, package_program,  # noqa: E402
@@ -74,6 +76,10 @@ class TestLight(unittest.TestCase):
         rclpy.init()
         cls.node = rclpy.create_node("light_probe")
         cls.state_pub = cls.node.create_publisher(RobotState, "bridge/robot_state", 10)
+        latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                             durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        cls.tz_pub = cls.node.create_publisher(String, "schedule/tz", latched)
+        cls.clock_pub = cls.node.create_publisher(ClockStatus, "time/clock", latched)
         cls.lock = threading.Lock()
         cls.answers = {}
         cls.client = mqtt_connect("light_probe", MQTT_PORT, cls.on_message, "rpc/response")
@@ -104,9 +110,10 @@ class TestLight(unittest.TestCase):
     def rpc(self, method, params=None, timeout=10.0):
         return mqtt_rpc(self.client, self.answers, self.lock, method, params, timeout)
 
-    def publish_state(self, state, emergency=False, charging=False, battery=0.8):
+    def publish_state(self, state, emergency=False, charging=False, battery=0.8, sub_state=""):
         msg = RobotState()
         msg.current_state = state
+        msg.current_sub_state = sub_state
         msg.emergency = emergency
         msg.is_charging = charging
         msg.battery_percentage = battery
@@ -138,7 +145,7 @@ class TestLight(unittest.TestCase):
                 methods = answer["result"]
             time.sleep(0.2)
         self.assertIsNotNone(methods, "light.get_profile never registered")
-        for method in ("light.set_profile", "light.preview", "light.reset"):
+        for method in ("light.set_profile", "light.preview", "light.reset", "light.set_quiet"):
             self.assertIn(method, methods)
         profile = self.rpc("light.get_profile")["result"]
         self.assertIn("MOWING", profile["states"])
@@ -173,6 +180,25 @@ class TestLight(unittest.TestCase):
                         and leds[FRONT - 1] == (0, 0, 0), state=("MOWING",))
         self.frame_with(lambda leds: leds[:FRONT] == leds[FRONT:2 * FRONT] and leds[0] == (0, 0, 0)
                         and (0, 120, 0) in leds[:FRONT], state=("MOWING",))
+
+    def test_3b_the_quiet_time_darkens_the_mower_while_it_stands(self):
+        self.tz_pub.publish(String(data="UTC0"))
+        self.clock_pub.publish(ClockStatus(ok=True))
+        hour = time.gmtime().tm_hour
+        quiet = {"mode": "time", "from": f"{(hour + 23) % 24:02d}:00", "to": f"{(hour + 1) % 24:02d}:00",
+                 "effect": "off"}
+        answer = self.rpc("light.set_quiet", {"quiet": quiet})
+        self.assertEqual(answer["result"]["quiet"]["scope"], "standing", answer)
+        self.rpc("light.set_profile", {"profile": {"IDLE": {"effect": "solid", "colors": ["#ffffff"]},
+                                                   "MOWING": {"effect": "solid", "colors": ["#ffffff"]}}})
+        self.frame_with(lambda leds: leds[0] == (0, 0, 0), state=("IDLE",))
+        profile = self.rpc("light.get_profile")["result"]
+        self.assertTrue(profile["quiet_now"])
+        self.assertGreater(profile["quiet_next"], time.time())
+        self.frame_with(lambda leds: leds[0] == (120, 120, 120), state=("IDLE", False, False, 0.8, "DRIVING"))
+        self.frame_with(lambda leds: leds[0] == (120, 120, 120), state=("MOWING",))
+        self.assertEqual(self.rpc("light.set_quiet", {"quiet": {"mode": "never"}})["result"]["quiet"]["mode"], "never")
+        self.frame_with(lambda leds: leds[0] == (120, 120, 120), state=("IDLE",))
 
     def test_4_reset_and_a_dark_chain_at_the_end(self):
         answer = self.rpc("light.reset")

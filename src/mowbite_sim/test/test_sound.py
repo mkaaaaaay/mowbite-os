@@ -21,7 +21,9 @@ import launch_testing.actions
 import rclpy
 from launch.actions import TimerAction
 from launch_ros.substitutions import FindPackageShare
-from mowbite_msgs.msg import HardwareStatus, MqttPublish, RobotState
+from mowbite_msgs.msg import ClockStatus, HardwareStatus, MqttPublish, RobotState
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sim_common import (bridge_node, mosquitto, mqtt_connect, mqtt_rpc, package_program, stop_process,  # noqa: E402
@@ -63,6 +65,10 @@ class TestSound(unittest.TestCase):
         cls.state_pub = cls.node.create_publisher(RobotState, "bridge/robot_state", 10)
         cls.status_pub = cls.node.create_publisher(HardwareStatus, "hw/status", 10)
         cls.event_pub = cls.node.create_publisher(MqttPublish, "bridge/publish", 100)
+        latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                             durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        cls.tz_pub = cls.node.create_publisher(String, "schedule/tz", latched)
+        cls.clock_pub = cls.node.create_publisher(ClockStatus, "time/clock", latched)
         cls.lock = threading.Lock()
         cls.answers = {}
         cls.client = mqtt_connect("sound_probe", MQTT_PORT, cls.on_message, "rpc/response")
@@ -135,7 +141,7 @@ class TestSound(unittest.TestCase):
                 methods = answer["result"]
             time.sleep(0.2)
         self.assertIsNotNone(methods, "sound.list never registered")
-        for method in ("sound.play", "sound.stop", "sound.volume", "sound.upload", "sound.delete"):
+        for method in ("sound.play", "sound.stop", "sound.volume", "sound.upload", "sound.delete", "sound.set_quiet"):
             self.assertIn(method, methods)
         listed = self.rpc("sound.list")["result"]
         self.assertEqual(len(listed["situations"]), 13)
@@ -158,6 +164,25 @@ class TestSound(unittest.TestCase):
         refused = self.rpc("sound.play", {"situation": "DOCKING_FAILED"})
         self.assertEqual(refused["error"]["code"], -32600)
         self.assertEqual(refused["error"]["data"]["reason"], "NO_FILE")
+
+    def test_2a_the_quiet_time_makes_it_quieter(self):
+        self.tz_pub.publish(String(data="UTC0"))
+        self.clock_pub.publish(ClockStatus(ok=True))
+        hour = time.gmtime().tm_hour
+        quiet = {"mode": "time", "from": f"{(hour + 23) % 24:02d}:00", "to": f"{(hour + 1) % 24:02d}:00",
+                 "scope": "always", "effect": "quieter", "volume": 50}
+        self.assertEqual(self.rpc("sound.set_quiet", {"quiet": quiet})["result"]["quiet"]["volume"], 50)
+        end = time.time() + 5
+        while time.time() < end and not self.rpc("sound.list")["result"]["quiet_now"]:
+            time.sleep(0.2)
+        before = len(self.played())
+        self.publish_event("JOB_COMPLETE")
+        started = self.wait_line(lambda l: l["event"] == "start" and l["situation"] == "MOWING_COMPLETE", after=before)
+        self.assertAlmostEqual(started["gain"], 0.09)
+        self.wait_line(lambda l: l["event"] == "done" and l["situation"] == "MOWING_COMPLETE", after=before)
+        self.assertEqual(self.rpc("sound.set_quiet", {"quiet": {"mode": "never"}})["result"]["quiet"]["mode"], "never")
+        with open(os.path.join(DATA_DIR, "sounds", "sounds.json")) as f:
+            self.assertEqual(json.load(f)["quiet"]["mode"], "never")
 
     def test_3_the_emergency_ends_a_sound_and_speaks_alone(self):
         before = len(self.played())

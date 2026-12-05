@@ -334,7 +334,7 @@ class TestCamera(unittest.TestCase):
         self.assertIs(answer["detections"], True)
         self.assertEqual(answer["protocol"], "mjpeg")
         self.assertIsInstance(answer["expires"], int)
-        self.assertTrue(25 < answer["expires"] - time.time() <= 30, answer)
+        self.assertTrue(5 < answer["expires"] - time.time() <= 10, answer)
         url = answer["url"]
         self.assertRegex(url, rf"^http://127\.0\.0\.1:{MJPEG_PORT}/camera/front\.mjpg\?t=[0-9a-f]{{32}}$")
         # Neither another token nor another camera gets in, and neither uses the place up.
