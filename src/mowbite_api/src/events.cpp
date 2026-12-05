@@ -48,6 +48,16 @@ Field Seconds() {
   return Number("seconds", "s", "How long it lasted");
 }
 
+// A path of mowing that got stuck pauses: how often the mower backed out at that place first, and why the last
+// backing out did not free it (the reason of that leg, e.g. TIMEOUT when the mower did not move backwards either).
+Field StuckTries() {
+  return Integer("backed_out", "", "How often the mower backed out at that place before it paused");
+}
+
+Field StuckBack() {
+  return Text("back", "Why backing out did not free it: how that leg ended");
+}
+
 Field Temperature() {
   return Number("temperature", "°C", "The temperature it measured");
 }
@@ -1034,7 +1044,7 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "The storage of the mower cannot be written. Starting is blocked until writing works again.",
            "Restart the mower. If it stays, the storage is full or broken: keep the log for a report."}}}}},
       {"TILT_UNKNOWN", {"The tilt of the mower is not known", {Seconds()}}},
-      {"TIMEOUT", {"It took too long", {}}},
+      {"TIMEOUT", {"It took too long", {StuckTries(), StuckBack()}}},
       {"TURN_SLIDE",
        {"Turning on the spot, the mower slid too far from its place",
         {},
@@ -1134,6 +1144,18 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
           {"No space for the update",
            "The mower doesn't have enough space to unpack the update.",
            "Try again later. If it stays so, keep the log for a report."}}}}},
+      {"WHEELS_SLIPPING",
+       {"The mower got stuck while its wheels turned: they spin on the spot",
+        {StuckTries(), StuckBack()},
+        {{"de",
+          {"Räder drehen durch",
+           "Die Räder drehten sich, aber der Mäher kam nicht vom Fleck: nasser Rasen, eine Mulde oder etwas unter dem "
+           "Mäher.",
+           "Die Stelle ansehen, dann fortsetzen oder die Stelle auslassen."}},
+         {"en",
+          {"Wheels spinning",
+           "The wheels turned, but the mower didn't get anywhere: wet grass, a hollow or something under the mower.",
+           "Look at the spot, then continue or leave it out."}}}}},
       {"WIFI_FAILED",
        {"The mower could not join the WLAN; the connection before stays",
         {},
@@ -1550,7 +1572,8 @@ const std::vector<EventEntry>& Events() {
              R("MAP_UNREADABLE", "error", "user"), R("BLADE_SPINUP_FAILED", "error", "user"),
              R("BLADE_REFUSED", "error", "user"), R("PLANNING_FAILED", "error", "user"), R("INVALID", "error", "user"),
              R("NOT_ALLOWED", "error", "user"), R("CROSS_TRACK", "error", "user"), R("OUTSIDE", "error", "user"),
-             R("TIMEOUT", "error", "user"), R("TURN_SLIDE", "error", "user"), R("APPROACH_FAILED", "error", "user"),
+             R("TIMEOUT", "error", "user"), R("TURN_SLIDE", "error", "user"), R("WHEELS_SLIPPING", "error", "user"),
+             R("APPROACH_FAILED", "error", "user"),
              R("FOLLOWER_MISSING", "error", "user"), R("BATTERY_HOT", "warning", "user"),
              R("MOTOR_HOT", "warning", "user"), R("RAIN", "info", "user"), R("DARK", "info", "user"),
              R("SCHEDULE", "info", "user"), R("OBSTACLE", "warning", "auto"), R("MAP_CHANGED", "error", "user"),
@@ -1727,6 +1750,7 @@ const std::vector<EventEntry>& Events() {
                   {"OUTSIDE", "error"},
                   {"TIMEOUT", "error"},
                   {"TURN_SLIDE", "error"},
+                  {"WHEELS_SLIPPING", "error"},
                   {"MAP_UNKNOWN", "error"},
                   {"NO_MOWING_AREA", "error"},
                   {"MAP_MISMATCH", "error"},
@@ -1990,13 +2014,22 @@ const std::vector<EventEntry>& Events() {
              Text("resume", "Always auto", true, {"auto"})},
             SightReasons(), "info", "auto"),
       Event("REVERSING_WITHOUT_SIGHT", "logic",
-            "Docking drives backwards although a sensor that watches behind the mower (obstacle_watch_sources) does "
-            "not see: it waited for it up to obstacle_watch_wait s. Once per docking, only while obstacle_mode is stop "
-            "or more, never for a sensor that is not set up. A reminder only: the sight of OBSTACLE_SIGHT stays as it "
-            "was",
+            "Docking, or mowing that backs out of where a path got stuck (STUCK), drives backwards although a sensor "
+            "that watches behind the mower (obstacle_watch_sources) does not see: it waited for it up to "
+            "obstacle_watch_wait s. Once per docking or backing out, only while obstacle_mode is stop or more, never "
+            "for a sensor that is not set up. A reminder only: the sight of OBSTACLE_SIGHT stays as it was",
             {Text("reason", "Why it does not see (x-reasons)"), Text("source", "The sensor, e.g. rear"),
              Text("severity", "Always warning", true, {"warning"}), Text("resume", "Always auto", true, {"auto"})},
             WatchReasons(), "warning", "auto"),
+      Event("STUCK", "logic",
+            "A path of mowing got stuck (no progress, or the wheels turned while the mower stood): the mower backs out "
+            "stuck_back_distance m straight along its heading, the blade on as on the path, the watch sensors asked "
+            "like a leg backwards of docking and things behind holding it, then goes on along the path from there. "
+            "Without the pose changing backwards, or after stuck_tries tries at one place, mowing pauses for the "
+            "reason instead",
+            Rated(true, {Integer("try", "", "This try at the place, from 1", true),
+                         Integer("tries", "", "Tries at one place at most", true)}),
+            {R("TIMEOUT", "info", "auto"), R("WHEELS_SLIPPING", "info", "auto")}, "info", "auto"),
       Event("METHODS_CHANGED", "bridge",
             "rpc.methods lists other methods than before: the changes of one second together, also those of the start",
             Notice({Names("added", "Methods offered now"), Names("removed", "Methods no longer offered")})),
