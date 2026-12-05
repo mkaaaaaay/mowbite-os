@@ -14,7 +14,7 @@ antenna position (every 0.2 s, flag gnss_period), the IMU pty WIT standard frame
 upright sensor.
 Optional: a JSON file with flags (lift, stop, bumper, bumper_left, bumper_right, rain, dock, host_timeout, fast_speed_hold, gnss_quality, gnss_noise, gnss_age, gnss_delay,
 gnss_drift, gnss_noise_tau, gnss_period, gnss_course_error, yaw_drift, wheel_deadband, odom_scale, track, spot_slip,
-imu_off, cutter_ignores_off,
+drive_slip, imu_off, cutter_ignores_off,
 cutter_holds, gnss_rtcm, dock_shift_x,
 dock_shift_y, dock_hollow_speed, place, tilt_roll, tilt_pitch, lift_tilt, lift_front_only, gyro_bias_dps,
 charge_current, battery_percentage, battery_voltage, battery_temperature, blade_temperature, standstill_noise,
@@ -33,7 +33,9 @@ corrections in GGA (s, default
 added to the course of RMC and VTG (a receiver with a wrong course at the right speed), yaw_drift the yaw error (rad)
 per metre driven, as omni wheels slip, wheel_deadband the speed (m/s) below which a wheel stands, odom_scale the factor
 between the reported and the real wheel speed, track the real track (m), spot_slip the shares [left, right] of
-their speed the wheels lose on the ground while they run against each other (wet lawn). With stop_latches stop stays
+their speed the wheels lose on the ground while they run against each other (wet lawn), drive_slip the shares
+[forwards, backwards] of its motion the base loses while it drives that way (a hollow, wet grass on a slope); the MCU
+reports the wheels as they turn in both. With stop_latches stop stays
 set after
 the stop flag, as on the Tron, until a clear frame (sensor, eight zero bytes) comes with the flag down. imu_off stops
 the IMU frames, cutter_ignores_off keeps the blade turning on off frames, cutter_holds also without any frame from the
@@ -875,7 +877,7 @@ def main():
     parser.add_argument("--flags", help="JSON file with lift, stop, bumper, bumper_left, bumper_right, rain, dock, "
                         "host_timeout, gnss_quality, gnss_noise, gnss_drift, "
                         "gnss_noise_tau, gnss_period, gnss_course_error, gnss_age, gnss_delay, yaw_drift, wheel_deadband, odom_scale, "
-                        "track, imu_off, cutter_ignores_off, cutter_ignores_stop, "
+                        "track, spot_slip, drive_slip, imu_off, cutter_ignores_off, cutter_ignores_stop, "
                         "cutter_holds, "
                         "gnss_rtcm, dock_shift_x, dock_shift_y, dock_hollow_speed, place, tilt_roll, tilt_pitch, "
                         "lift_tilt, lift_front_only, gyro_bias_dps, charge_current, battery_percentage, "
@@ -998,6 +1000,9 @@ def main():
             linear, angular = drive.move(*host.setpoint(now, blocked),
                                          float(flags.get("wheel_deadband", args.wheel_deadband)),
                                          tuple(map(float, flags.get("spot_slip", (0.0, 0.0)))))
+            slip = tuple(map(float, flags.get("drive_slip", (0.0, 0.0))))
+            share = slip[0] if linear > 0.0 else slip[1] if linear < 0.0 else 0.0
+            linear, angular = linear * (1.0 - share), angular * (1.0 - share)
             before = Pose(pose.x, pose.y, pose.yaw)
             pose.step(now - last, linear, angular, float(flags.get("yaw_drift", args.yaw_drift)))
             last = now
