@@ -389,6 +389,15 @@ class McuNode : public rclcpp::Node {
         declare_parameter<int64_t>("blade_still_rpm", config.blade_still_rpm), 0, std::numeric_limits<int>::max()));
     config.wheel_stop_time_s = read_only ? 0.0 : declare_parameter("wheel_stop_time", config.wheel_stop_time_s);
     config.wheel_still_mps = declare_parameter("wheel_still_speed", config.wheel_still_mps);
+    // Read only another program owns the MCU: no frame for a drive board that keeps current.
+    config.drive_hold_current_raw =
+        read_only ? 0
+                  : static_cast<int>(std::clamp<int64_t>(declare_parameter<int64_t>("drive_hold_current_raw", 0), -1,
+                                                         std::numeric_limits<int>::max()));
+    config.drive_hold_s = declare_parameter("drive_hold_time", config.drive_hold_s);
+    config.drive_hold_retry_s = declare_parameter("drive_hold_retry", config.drive_hold_retry_s);
+    config.drive_hold_tries = static_cast<int>(std::clamp<int64_t>(
+        declare_parameter<int64_t>("drive_hold_tries", config.drive_hold_tries), 0, std::numeric_limits<int>::max()));
     config.cutter_firmware = declare_parameter("cutter_firmware", std::vector<std::string>{});
     config.chassis_firmware = declare_parameter("chassis_firmware", std::vector<std::string>{});
     config.stop_release = declare_parameter("stop_release", false) && !read_only;
@@ -879,6 +888,7 @@ class McuNode : public rclcpp::Node {
           motors_s_ = now;
           control_.Call<&C::OnBladeRpm>(motors->cutter.rpm, now);
           control_.Call<&C::OnBladeMotorStatus>(motors->cutter.status);
+          control_.Call<&C::OnDriveMotors>(motors->left, motors->right, now);
         } else {
           ++decode_errors_;
         }
@@ -1128,6 +1138,19 @@ class McuNode : public rclcpp::Node {
       msg.blade_off_reason = static_cast<uint8_t>(state.blade_off_reason);
       msg.wheels_at_rest = state.wheels_at_rest;
       msg.blade_at_rest = state.blade_at_rest;
+      if (state.drive_held != drive_held_logged_) {
+        drive_held_logged_ = state.drive_held;
+        if (state.drive_held) {
+          RCLCPP_WARN(get_logger(), "Drive board keeps current at rest: left %d, right %d raw, %d and %d C",
+                      motors_.left.current_raw, motors_.right.current_raw, motors_.left.temperature_c,
+                      motors_.right.temperature_c);
+        }
+      }
+      if (state.drive_hold_clears != drive_hold_clears_logged_) {
+        drive_hold_clears_logged_ = state.drive_hold_clears;
+        RCLCPP_WARN(get_logger(), "Drive current at rest: stop and clear sent (%u since the start)",
+                    state.drive_hold_clears);
+      }
       if (state.blade_on != blade_on_logged_) {
         blade_on_logged_ = state.blade_on;
         if (state.blade_on) {
@@ -1497,6 +1520,8 @@ class McuNode : public rclcpp::Node {
   std::vector<std::string> obstacle_sensitivities_;
   bool blade_on_logged_ = false;
   bool dock_unknown_logged_ = false;
+  bool drive_held_logged_ = false;
+  uint32_t drive_hold_clears_logged_ = 0;
   uint32_t logged_reason_ = 0;
   // BlockOf the last hw/status, under mutex_.
   uint64_t published_block_ = 0;

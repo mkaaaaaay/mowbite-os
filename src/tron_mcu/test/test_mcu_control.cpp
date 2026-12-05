@@ -82,6 +82,7 @@ class ControlTest : public ::testing::Test {
       if (feed_setup_) control_.OnSetupMotion(true, now_);
       if (feed_wheels_) control_.OnWheelSpeed(wheel_linear_, wheel_angular_, now_);
       if (feed_blade_rpm_) control_.OnBladeRpm(blade_rpm_, now_);
+      if (feed_drive_) control_.OnDriveMotors(drive_left_, drive_right_, now_);
       for (auto& packet : control_.Tick(now_, kWall)) {
         if (!StartStop(packet)) sent_.push_back({now_, packet});
       }
@@ -139,6 +140,10 @@ class ControlTest : public ::testing::Test {
   // The blade rpm the MCU reports, with every step.
   bool feed_blade_rpm_ = false;
   int blade_rpm_ = 0;
+  // The drive boards the MCU reports, with every step.
+  bool feed_drive_ = false;
+  MotorInfo drive_left_;
+  MotorInfo drive_right_;
   bool keep_start_stops_ = false;
   int start_stops_;
   int step_ = 0;
@@ -3696,4 +3701,203 @@ TEST(McuConfigTest, SilenceStopClearAndStillSpeedsHaveRanges) {
     config.blade_speed_percent = static_cast<uint16_t>(percent);
     EXPECT_THROW(tron::CheckConfig(config), std::invalid_argument) << percent;
   }
+}
+
+// A drive board that keeps current at rest on the station (the right one of the Tron after docking, 04. and 05.12.)
+// gets the frames of a release once it held for drive_hold_s, again every drive_hold_retry_s; nothing while anything
+// else goes on.
+class DriveHoldTest : public ControlTest {
+ protected:
+  static McuControlConfig DriveConfig() {
+    McuControlConfig config;
+    config.allow_blade = true;
+    config.drive_hold_current_raw = 6000;
+    config.drive_hold_s = 30.0;
+    config.drive_hold_retry_s = 600.0;
+    return config;
+  }
+  explicit DriveHoldTest(McuControlConfig config = DriveConfig()) : ControlTest(config) {
+    control_.OnVersions(VersionInfo{});
+    feed_imu_ = true;
+    feed_wheels_ = true;
+    feed_drive_ = true;
+    drive_right_.current_raw = 9600;
+    Station();
+  }
+  void Station() {
+    for (int i = 0; i < 3; i++) Dock(true);
+  }
+  // Times of a stop frame right before a clear in the same tick.
+  std::vector<double> HoldClears(double from = -1) const {
+    std::vector<double> times;
+    for (size_t i = 1; i < sent_.size(); i++) {
+      if (sent_[i].t >= from && IsClear(sent_[i].packet) && IsZeroSpeed(sent_[i - 1].packet) &&
+          sent_[i - 1].t == sent_[i].t) {
+        times.push_back(sent_[i].t);
+      }
+    }
+    return times;
+  }
+};
+
+TEST_F(DriveHoldTest, StopAndClearOnceAfterThirtySecondsThenEveryTenMinutes) {
+  // At rest 1.5 s after the last stop frame of the start (0.21 s): 30 s from then.
+  Run(31.6);
+  EXPECT_TRUE(HoldClears().empty());
+  EXPECT_FALSE(control_.Status(now_).drive_held);
+  Run(32.0);
+  ASSERT_EQ(HoldClears().size(), 1u);
+  EXPECT_NEAR(HoldClears()[0], 31.72, 0.03);
+  EXPECT_EQ(control_.Status(now_).drive_hold_clears, 1u);
+  // The current stays: it shows as held again, the next frames wait for the retry.
+  Run(400.0);
+  EXPECT_TRUE(control_.Status(now_).drive_held);
+  EXPECT_EQ(HoldClears().size(), 1u);
+  Run(640.0);
+  ASSERT_EQ(HoldClears().size(), 2u);
+  EXPECT_NEAR(HoldClears()[1], 631.72, 0.03);
+  // Only the one stop before each clear: more would push the mower off the contacts.
+  ASSERT_TRUE(control_.Status(now_).dock_contact);
+  EXPECT_EQ(Times(IsClear, 2.0).size(), 2u);
+  EXPECT_EQ(Times(IsZeroSpeed, 2.0).size(), 2u);
+  EXPECT_TRUE(Times(IsMovingSpeed).empty());
+}
+
+// The current may be what holds the mower on a slope.
+TEST_F(DriveHoldTest, AwayFromTheStationNothing) {
+  Dock(false);
+  Run(100.0);
+  EXPECT_TRUE(Times(IsClear).empty());
+  EXPECT_TRUE(Times(IsZeroSpeed).empty());
+  EXPECT_FALSE(control_.Status(now_).drive_held);
+  // The time begins with the contact.
+  Station();
+  Run(129.9);
+  EXPECT_TRUE(HoldClears().empty());
+  Run(130.2);
+  EXPECT_EQ(HoldClears().size(), 1u);
+}
+
+TEST_F(DriveHoldTest, NothingWhileTheContactIsUnknown) {
+  Run(20.0);
+  feed_dock_ = false;
+  Run(100.0);
+  ASSERT_TRUE(control_.Status(now_).dock_contact_unknown);
+  EXPECT_TRUE(Times(IsClear).empty());
+  EXPECT_FALSE(control_.Status(now_).drive_held);
+}
+
+TEST_F(DriveHoldTest, NothingBelowTheLimitWhileATurningWheelOrWithoutReports) {
+  drive_right_.current_raw = 4000;
+  Run(60.0);
+  EXPECT_TRUE(HoldClears().empty());
+  // Negative counts as well.
+  drive_right_.current_raw = -7000;
+  Run(95.0);
+  EXPECT_EQ(HoldClears().size(), 1u);
+  drive_right_.current_raw = 9600;
+  drive_left_.rpm = 3;
+  Run(700.0);
+  EXPECT_EQ(HoldClears().size(), 1u);
+  drive_left_.rpm = 0;
+  feed_drive_ = false;
+  Run(1400.0);
+  EXPECT_EQ(HoldClears().size(), 1u);
+  EXPECT_FALSE(control_.Status(now_).drive_held);
+}
+
+TEST_F(DriveHoldTest, TheLeftBoardCountsLikeTheRight) {
+  drive_right_.current_raw = 0;
+  drive_left_.current_raw = -9600;
+  Run(32.0);
+  ASSERT_EQ(HoldClears().size(), 1u);
+  EXPECT_NEAR(HoldClears()[0], 31.72, 0.03);
+  EXPECT_EQ(control_.Status(now_).drive_hold_clears, 1u);
+}
+
+TEST_F(DriveHoldTest, AnyMotionStartsTheTimeAnew) {
+  Run(20.0);
+  control_.OnCmdVel(0.1f, 0.0f, now_);
+  Run(20.2);
+  control_.OnCmdVel(0.0f, 0.0f, now_);
+  // The stop frames from 20.2 and their 1.5 s: rest from about 21.9, 30 s from then.
+  Run(51.5);
+  EXPECT_TRUE(HoldClears().empty());
+  Run(52.5);
+  EXPECT_EQ(HoldClears().size(), 1u);
+}
+
+// Also one whose firmware does not fit, so that the measurement is not open.
+TEST_F(DriveHoldTest, NothingDuringAFirmwareMeasurement) {
+  while (now_ < 60.0 - 1e-9) {
+    control_.OnFirmwareMeasure(true, "9.9.9", "9.9.9", "", 0, false, now_);
+    Run(now_ + 0.25);
+  }
+  EXPECT_FALSE(control_.Status(now_).measuring);
+  EXPECT_TRUE(Times(IsClear).empty());
+}
+
+TEST_F(DriveHoldTest, NothingWhileLatched) {
+  control_.LatchEmergency(kReasonHighLevel);
+  Run(100.0);
+  EXPECT_TRUE(HoldClears().empty());
+  EXPECT_FALSE(control_.Status(now_).drive_held);
+}
+
+TEST(DriveHoldConfig, OffByDefaultAndChecked) {
+  McuControlConfig config;
+  EXPECT_EQ(config.drive_hold_current_raw, 0);
+  EXPECT_NO_THROW(CheckConfig(config));
+  config.drive_hold_current_raw = 6000;
+  EXPECT_NO_THROW(CheckConfig(config));
+  config.drive_hold_s = 1.0;
+  EXPECT_THROW(CheckConfig(config), std::invalid_argument);
+  config.drive_hold_s = 30.0;
+  config.drive_hold_retry_s = 10.0;
+  EXPECT_THROW(CheckConfig(config), std::invalid_argument);
+  config.drive_hold_retry_s = 600.0;
+  config.drive_hold_tries = 0;
+  EXPECT_THROW(CheckConfig(config), std::invalid_argument);
+  config.drive_hold_tries = 5;
+  config.drive_hold_current_raw = -1;
+  EXPECT_THROW(CheckConfig(config), std::invalid_argument);
+}
+
+TEST_F(ControlTest, OffTheDriveHoldSendsNothing) {
+  control_.OnVersions(VersionInfo{});
+  feed_imu_ = true;
+  feed_wheels_ = true;
+  feed_drive_ = true;
+  drive_right_.current_raw = 14000;
+  for (int i = 0; i < 3; i++) Dock(true);
+  Run(100.0);
+  EXPECT_TRUE(Times(IsClear).empty());
+  EXPECT_FALSE(control_.Status(now_).drive_held);
+}
+
+class DriveTriesTest : public DriveHoldTest {
+ protected:
+  static McuControlConfig TriesConfig() {
+    McuControlConfig config = DriveConfig();
+    config.drive_hold_retry_s = 60.0;
+    config.drive_hold_tries = 3;
+    return config;
+  }
+  DriveTriesTest() : DriveHoldTest(TriesConfig()) {
+  }
+};
+
+TEST_F(DriveTriesTest, AtMostTheTriesPerStandstillThenAgainAfterADrive) {
+  Run(400.0);
+  // Held again 31.5 s after each try (1.5 s rest after its stop frame), due each minute: three, then no more.
+  const auto tries = HoldClears();
+  ASSERT_EQ(tries.size(), 3u);
+  EXPECT_NEAR(tries[1] - tries[0], 60.0, 0.05);
+  EXPECT_NEAR(tries[2] - tries[1], 60.0, 0.05);
+  EXPECT_TRUE(control_.Status(now_).drive_held);
+  control_.OnCmdVel(0.1f, 0.0f, now_);
+  Run(400.2);
+  control_.OnCmdVel(0.0f, 0.0f, now_);
+  Run(440.0);
+  EXPECT_EQ(HoldClears().size(), 4u);
 }

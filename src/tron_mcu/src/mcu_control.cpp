@@ -18,6 +18,8 @@ bool VersionListed(const std::vector<std::string>& listed, const Version& versio
 // The rest flags need wheel and blade reports at most this old (s).
 constexpr double kRestWheelReportS = 0.5;
 constexpr double kRestBladeReportS = 1.0;
+// The motors frame comes about once a second; an older drive report holds nothing.
+constexpr double kDriveReportS = 3.0;
 
 bool IsSpeed(const SubPacket& packet) {
   return packet.type == static_cast<uint8_t>(PacketType::kHostToMcu) &&
@@ -180,6 +182,12 @@ void CheckConfig(const McuControlConfig& config, bool heartbeat_only) {
   CheckWithin("blade_still_rpm", config.blade_still_rpm, 1, 500, "rpm");
   CheckRange("wheel_still_speed", config.wheel_still_mps, false, 0.1, "m/s");
   CheckWithin("blade_speed_percent", config.blade_speed_percent, 1, 100, "%");
+  CheckWithin("drive_hold_current_raw", config.drive_hold_current_raw, 0, 32767, "raw");
+  if (config.drive_hold_current_raw > 0) {
+    CheckWithin("drive_hold_time", config.drive_hold_s, 5.0, 600.0, "s");
+    CheckWithin("drive_hold_retry", config.drive_hold_retry_s, 30.0, 86400.0, "s");
+    CheckWithin("drive_hold_tries", config.drive_hold_tries, 1, 20, "tries");
+  }
 }
 
 McuControl::McuControl(const McuControlConfig& config) : config_(config) {
@@ -222,6 +230,18 @@ void McuControl::OnBladeRpm(int rpm, double now) {
   LatchEmergency(kReasonMowerNotStopped);
   // A lost off frame is the likely cause, so the off frames go out again with every such report.
   StartRepeat(blade_off_repeat_, BladeOff(), now);
+}
+
+void McuControl::OnDriveMotors(const MotorInfo& left, const MotorInfo& right, double now) {
+  drive_report_s_ = now;
+  const int limit = config_.drive_hold_current_raw;
+  const bool high = limit > 0 && left.rpm == 0 && right.rpm == 0 &&
+                    (std::abs(left.current_raw) >= limit || std::abs(right.current_raw) >= limit);
+  if (!high) {
+    drive_hold_since_s_.reset();
+  } else if (!drive_hold_since_s_) {
+    drive_hold_since_s_ = now;
+  }
 }
 
 void McuControl::OnBladeMotorStatus(int status) {
@@ -643,6 +663,10 @@ bool McuControl::DockContact() const {
   return !dock_unknown_ && dock_samples_ >= config_.dock_debounce_samples;
 }
 
+bool McuControl::OnStation() const {
+  return !dock_unknown_ && (DockContact() || dock_raw_);
+}
+
 bool McuControl::DockOrUnknown() const {
   return dock_unknown_ || DockContact();
 }
@@ -708,9 +732,8 @@ void McuControl::StartStop(double now, double delay) {
 
 void McuControl::StopAfterClear(double now) {
   const std::optional<double> running = wheel_stop_s_;
-  // On the station, also from its first report on, zero setpoints would push the mower off the contacts.
-  const bool on_station = !dock_unknown_ && (DockContact() || dock_raw_);
-  if (moving_ || !on_station) StartStop(now);
+  // On the station zero setpoints would push the mower off the contacts.
+  if (moving_ || !OnStation()) StartStop(now);
   wheel_stop_s_ = running ? running : std::optional<double>(now);
 }
 
@@ -923,6 +946,8 @@ std::vector<SubPacket> McuControl::Tick(double now, const WallClock& wall) {
     }
   }
 
+  UpdateDriveHold(now, blocked, out);
+
   if (!wheels_held && moving_ && now - last_cmd_s_ > StopAfter()) {
     moving_ = false;
     StartStop(now);
@@ -1041,6 +1066,8 @@ McuControlStatus McuControl::Status(double now) const {
   status.wheels_turning = wheels_turning_;
   status.wheels_at_rest = WheelsAtRest(now);
   status.blade_at_rest = BladeAtRest(now);
+  status.drive_held = DriveHeld(now);
+  status.drive_hold_clears = drive_hold_clears_;
   status.dock_contact = DockContact();
   status.dock_contact_raw = dock_raw_;
   status.dock_contact_unknown = dock_unknown_;
@@ -1070,6 +1097,30 @@ bool McuControl::WheelsAtRest(double now) const {
   return !moving_ && !motion_pending && stop_repeat_.remaining <= 0 && !wheels_turning_ && !wheel_fast_since_s_ &&
          within(wheel_report_s_, kRestWheelReportS + kDeadlineSlackS) && !within(wheel_fast_s_, hold) &&
          !within(speed_frame_s_, hold);
+}
+
+bool McuControl::DriveHeld(double now) const {
+  return drive_hold_since_s_ && drive_report_s_ && now - *drive_report_s_ < kDriveReportS &&
+         now - *drive_hold_since_s_ + kDeadlineSlackS >= config_.drive_hold_s;
+}
+
+void McuControl::UpdateDriveHold(double now, bool blocked, std::vector<SubPacket>& out) {
+  if (moving_) drive_hold_tries_ = 0;
+  // Only on the station: on a slope the current may be what holds the mower. And only while it stands there with
+  // nothing else going on; anything else starts the time anew.
+  if (!OnStation() || blocked || !WheelsAtRest(now) || blade_on_ || blade_request_ || MeasureSignalFresh(now)) {
+    drive_hold_since_s_.reset();
+    return;
+  }
+  if (!DriveHeld(now) || drive_hold_tries_ >= config_.drive_hold_tries) return;
+  if (drive_hold_clear_s_ && now - *drive_hold_clear_s_ + kDeadlineSlackS < config_.drive_hold_retry_s) return;
+  // As a release: the stop before the clear, once, so that it is no keep-alive that pushes the mower off the contacts.
+  out.push_back(ZeroSpeedPacket());
+  out.push_back(SensorClearPacket());
+  StopAfterClear(now);
+  drive_hold_clear_s_ = now;
+  drive_hold_clears_++;
+  drive_hold_tries_++;
 }
 
 bool McuControl::BladeAtRest(double now) const {

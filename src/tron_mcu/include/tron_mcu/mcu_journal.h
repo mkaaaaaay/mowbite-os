@@ -60,6 +60,10 @@ inline void to_json(nlohmann::json& j, const McuControlConfig& c) {
   j["silence_stop_delay_s"] = c.silence_stop_delay_s;
   j["wheel_stop_time_s"] = c.wheel_stop_time_s;
   j["wheel_still_mps"] = c.wheel_still_mps;
+  j["drive_hold_current_raw"] = c.drive_hold_current_raw;
+  j["drive_hold_s"] = c.drive_hold_s;
+  j["drive_hold_retry_s"] = c.drive_hold_retry_s;
+  j["drive_hold_tries"] = c.drive_hold_tries;
 }
 // Fields that came later take the value the journals from before ran with; all else is required.
 inline void from_json(const nlohmann::json& j, McuControlConfig& c) {
@@ -101,6 +105,10 @@ inline void from_json(const nlohmann::json& j, McuControlConfig& c) {
   c.silence_stop_delay_s = j.value("silence_stop_delay_s", 0.0);
   c.wheel_stop_time_s = j.value("wheel_stop_time_s", 0.0);
   c.wheel_still_mps = j.value("wheel_still_mps", McuControlConfig{}.wheel_still_mps);
+  c.drive_hold_current_raw = j.value("drive_hold_current_raw", 0);
+  c.drive_hold_s = j.value("drive_hold_s", McuControlConfig{}.drive_hold_s);
+  c.drive_hold_retry_s = j.value("drive_hold_retry_s", McuControlConfig{}.drive_hold_retry_s);
+  c.drive_hold_tries = j.value("drive_hold_tries", McuControlConfig{}.drive_hold_tries);
 }
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(SensorInfo, bumper, rain, lift, stop, power_off, battery_gate, cutter_size,
                                    press_module, bumper_right, bumper_left)
@@ -110,14 +118,16 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(VersionInfo, cutter_board, chassis_board, rtk
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(WallClock, year, month, day, hour, minute, second, millisecond)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BladeRequest, on, speed_percent, height_mm, lease_s)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(SubPacket, type, module, payload)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(MotorInfo, rpm, current_raw, voltage_raw, temperature_c, status)
 
-static_assert(sizeof(McuControlConfig) == 352);
+static_assert(sizeof(McuControlConfig) == 376);
 static_assert(sizeof(SensorInfo) == 10);
 static_assert(sizeof(ImuCounts) == 18);
 static_assert(sizeof(VersionInfo) == 9);
 static_assert(sizeof(WallClock) == 10);
 static_assert(sizeof(BladeRequest) == 16);
 static_assert(sizeof(SubPacket) == 32);
+static_assert(sizeof(MotorInfo) == 8);
 
 }  // namespace tron
 
@@ -126,6 +136,7 @@ MOWBITE_JOURNAL_POD(tron::ImuCounts);
 MOWBITE_JOURNAL_POD(tron::VersionInfo);
 MOWBITE_JOURNAL_POD(tron::WallClock);
 MOWBITE_JOURNAL_POD(tron::BladeRequest);
+MOWBITE_JOURNAL_POD(tron::MotorInfo);
 
 // The frames of a tick without CBOR: type, module and the payload with its length.
 template <>
@@ -159,7 +170,7 @@ struct mowbite_journal::CoreTraits<tron::McuControl> {
                           &tron::McuControl::OnSetupMotion, &tron::McuControl::OnFrame,
                           &tron::McuControl::OnBladeMotorStatus, &tron::McuControl::OnFirmwareMeasure,
                           &tron::McuControl::SilenceLastSetpoint, &tron::McuControl::OnDisconnected,
-                          &tron::McuControl::OnGuard);
+                          &tron::McuControl::OnGuard, &tron::McuControl::OnDriveMotors);
 
   // Every call with the wall clock, for a copy of a journal without its place (mowbite_replay anonymize): the date of
   // a tick and of the heartbeat it sends.

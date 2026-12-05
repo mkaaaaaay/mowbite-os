@@ -123,6 +123,9 @@ corrections from the expected source, otherwise `RTK_FLOAT`.
   If the board reports wheel speeds or blade RPM, verify after every stop that they come to rest; if the wheels still
   turn after `wheel_stop_time` or the blade after `blade_stop_time`, latch `MOWER_NOT_STOPPED` and send stop or
   blade-off frames again.
+- **Current at rest:** If a drive board keeps holding current against a load at rest (a wheel pressed into the station),
+  release it with a single stop and clear, limited in number and never as a keep-alive (`tron_mcu`: `drive_hold_*`).
+  Only on the station: on a slope the same current may be what holds the mower.
 - **Restart behavior:** A restarted driver must start latched (`start_latched`).
 - **Hold (`hold_file`):** Read the hold file configured via the `hold_file` parameter (`mowbite_hold/hold.h`; an
   unreadable file also counts as held). While held, set `hold` in `hw/status` and refuse drive and blade requests

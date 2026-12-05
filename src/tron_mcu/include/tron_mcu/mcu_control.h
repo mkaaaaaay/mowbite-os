@@ -62,6 +62,17 @@ struct McuControlConfig {
   // 0 turns it off.
   double wheel_stop_time_s = 1.5;
   double wheel_still_mps = 0.025;
+  // The MCU holds a wheel with current about 3 s after the last SpeedData, against whatever load it has then, as the
+  // right one of the Tron pressed into the station (05.12.: 9500 to 14500 raw for hours, 54 C); each SpeedData ends
+  // the hold. On the station with the wheels at rest, not blocked, no blade and no measurement, drive_hold_current_raw
+  // or more on either side with both rpm 0 for drive_hold_s sends the frames of a release (stop, clear), so that the
+  // wheel relaxes before the next hold, again every drive_hold_retry_s while it lasts, at most drive_hold_tries times
+  // until the wheels drive again: never a keep-alive that pushes the mower off the contacts. Away from the station
+  // nothing is sent, the current may hold the mower on a slope. 0 turns it off.
+  int drive_hold_current_raw = 0;
+  double drive_hold_s = 30.0;
+  double drive_hold_retry_s = 600.0;
+  int drive_hold_tries = 5;
   bool bumper_latches_emergency = true;
   // The driver before this one ended and the launch started this one: the MCU does not lock itself without a host, so
   // the emergency is latched (HIGH_LEVEL) from the start. Every start sends the stop frames, with or without it.
@@ -245,6 +256,10 @@ struct McuControlStatus {
   // blade_stop_time_s, no off frames left to send, the last rpm report at most 1 s old and below blade_still_rpm.
   bool wheels_at_rest = false;
   bool blade_at_rest = false;
+  // A drive board keeps current at rest on the station for drive_hold_s or more, and how many stop and clear frames
+  // went out for it.
+  bool drive_held = false;
+  uint32_t drive_hold_clears = 0;
   bool dock_contact = false;
   // The last sample, not debounced.
   bool dock_contact_raw = false;
@@ -283,7 +298,8 @@ struct McuControlStatus {
 // silence_last_setpoint_max [0, kMaxSilenceS], silence_stop_delay [0, 2], heartbeat_after_speed [0, 0.5],
 // stop_clear_period 0 or [0.1, 0.5] (a press is timed in its steps), stop_clear_delay [1, 5] (the board stops blade
 // and wheels by its own latch first). Also for a still speed that would switch its check off: blade_still_rpm
-// [1, 500], wheel_still_mps (0, 0.1]; and blade_speed_percent [1, 100].
+// [1, 500], wheel_still_mps (0, 0.1]; and blade_speed_percent [1, 100]. drive_hold_current_raw [0, 32767], with it
+// drive_hold_time [5, 600], drive_hold_retry [30, 86400] and drive_hold_tries [1, 20].
 void CheckConfig(const McuControlConfig& config, bool heartbeat_only = false);
 
 // Decides what goes to the MCU and when. Time is passed in (monotonic seconds), nothing here touches the port.
@@ -302,6 +318,8 @@ class McuControl {
   // Status code of the blade motor from the same frame: below zero is a fault, it switches the blade off and refuses
   // it until a report without fault.
   void OnBladeMotorStatus(int status);
+  // The drive boards from the motors frame, about once a second.
+  void OnDriveMotors(const MotorInfo& left, const MotorInfo& right, double now);
   // Speed and turn rate as the MCU measures them (m/s, rad/s, about 100 Hz).
   void OnWheelSpeed(float linear, float angular, double now);
   // setup/motion of the setup program: a step that moves the wheels or the blade runs while it is active.
@@ -418,10 +436,15 @@ class McuControl {
   bool Reported(double now) const;
   uint32_t EmergencyReason(double now) const;
   bool DockContact() const;
+  // As DockContact, also from the first sample with contact on.
+  bool OnStation() const;
   void DropBlade(BladeOffReason reason);
   bool TelemetryStale(double now) const;
   bool WheelsAtRest(double now) const;
   bool BladeAtRest(double now) const;
+  bool DriveHeld(double now) const;
+  // The frames of a release for a drive board that keeps current at rest, when due.
+  void UpdateDriveHold(double now, bool blocked, std::vector<SubPacket>& out);
   bool ImuStale(double now) const;
   bool NoImuYet() const;
   bool ImuStarting(double now) const;
@@ -520,6 +543,14 @@ class McuControl {
   std::optional<double> wheel_fast_s_;
   std::optional<double> speed_frame_s_;
   std::optional<double> blade_report_s_;
+  // The last drive report, since when it shows current at rest on the station, and the last stop and clear sent for
+  // that.
+  std::optional<double> drive_report_s_;
+  std::optional<double> drive_hold_since_s_;
+  std::optional<double> drive_hold_clear_s_;
+  uint32_t drive_hold_clears_ = 0;
+  // Stop and clear frames sent for it since the wheels last drove.
+  int drive_hold_tries_ = 0;
 
   // The last active setup/motion; empty after an inactive one and once a tick finds it older than kSetupMotionFreshS.
   std::optional<double> setup_motion_s_;
