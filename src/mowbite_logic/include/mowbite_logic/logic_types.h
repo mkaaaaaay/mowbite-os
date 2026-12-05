@@ -88,6 +88,14 @@ struct CalibrationConfig {
   double timeout = 2.0;
 };
 
+// A path of the job that got stuck (TIMEOUT, WHEELS_SLIPPING): the mower backs back_distance m straight along its
+// heading at back_speed m/s, the blade on, and goes on along the path from there, up to tries times at one place.
+struct StuckConfig {
+  double back_distance = 0.3;
+  double back_speed = 0.1;
+  int tries = 2;
+};
+
 struct LogicConfig {
   // Empty is 0 % for the app and where mowing goes home (the highest voltage of battery_low_window s below it). The
   // values here are those of the tests (6S Li-ion), each platform sets its own.
@@ -153,6 +161,7 @@ struct LogicConfig {
   CalibrationConfig calibration;
   // The hold for obstacles (obstacle_mode stop).
   ObstacleConfig obstacle;
+  StuckConfig stuck;
   // Seed of the job, session and event ids; the node draws it, the journal keeps it.
   uint64_t id_seed = 0;
 };
@@ -400,7 +409,7 @@ enum class LegEnd { kDone, kCanceled, kGps, kEmergency, kFailed, kNoWay };
 
 // What the node does next for the job.
 struct JobStep {
-  enum class Kind { kNone, kPlan, kApproach, kFollow, kSkippedPath, kCut, kDetour };
+  enum class Kind { kNone, kPlan, kApproach, kFollow, kSkippedPath, kCut, kDetour, kBack };
   Kind kind = Kind::kNone;
   // kPlan: the area to plan. kCut, kDetour: the area of the job, the only one they drive in.
   std::string area_id;
@@ -411,7 +420,8 @@ struct JobStep {
   std::vector<JobPath> paths;
   std::vector<AvoidCircle> circles;
   // kFollow: the path and the pose to start at. kSkippedPath: the same for a piece of the path a skip left; the path
-  // ends with the piece and is a transit all along.
+  // ends with the piece and is a transit all along. kBack: straight backwards out of where a path got stuck, from
+  // where the mower stands along its heading (StuckConfig).
   JobPath path;
   size_t start_index = 0;
 };
@@ -426,6 +436,12 @@ constexpr int kGpsResumes = 3;
 
 // A cut of the plan (cut_plan) that found no way in the planner's time is asked for once more.
 constexpr int kCutRetries = 1;
+
+// m within which a path of the job that gets stuck again counts as stuck at the same place (StuckConfig::tries).
+constexpr double kStuckPlace = 1.0;
+// Backing out: m the poses of its leg lie apart at most, and m short of its end at which it counts as done.
+constexpr double kBackSpacing = 0.1;
+constexpr double kBackDone = 0.05;
 
 // m of the path a skip left that the mower drives on at a time, the blade off, while the planner finds no way from
 // there to the next path; after each piece the job asks for that way again.
@@ -494,7 +510,7 @@ constexpr int kPauseKeepsPlace = kPauseWaitsForUser | kPauseObstacle;
 enum class Button { kStop = 1, kHome = 2, kStart = 3, kPower = 4 };
 enum class Press { kHeld = 1, kLong = 2, kCanceled = 3, kShort = 4 };
 inline constexpr const char* kButtonClient = "button";
-enum class Leg { kNone, kPlanning, kApproach, kFollow, kSkippedPath, kCutting, kDetour };
+enum class Leg { kNone, kPlanning, kApproach, kFollow, kSkippedPath, kCutting, kDetour, kBack };
 
 // A stretch of a path of the plan the mower mows while it keeps out of the circles: poses first to last of path.
 struct JobPiece {

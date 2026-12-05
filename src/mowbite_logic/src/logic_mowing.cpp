@@ -10,6 +10,30 @@
 
 namespace mowbite_logic {
 
+namespace {
+
+// The follow step from the foot of (x, y) on the stretch of its path after start_index: the first pose moves there,
+// or the step starts at the next pose when the foot lies within kBackDone of it; a foot before it changes nothing.
+void StartAtFoot(JobStep* step, double x, double y) {
+  std::vector<JobPose>& poses = step->path.poses;
+  const size_t i = step->start_index;
+  if (i + 1 >= poses.size()) return;
+  JobPose& a = poses[i];
+  const JobPose& b = poses[i + 1];
+  const double length = std::hypot(b.x - a.x, b.y - a.y);
+  if (!(length > 0)) return;
+  const double along = ((x - a.x) * (b.x - a.x) + (y - a.y) * (b.y - a.y)) / length;
+  if (along <= 0) return;
+  if (along >= length - kBackDone) {
+    if (i + 2 < poses.size()) step->start_index = i + 1;
+    return;
+  }
+  a.x += (b.x - a.x) * along / length;
+  a.y += (b.y - a.y) * along / length;
+}
+
+}  // namespace
+
 std::string MowingPart::ReadStartRequest(CoreFacts core, const json& params, StartRequest* request,
                                          std::string* field) const {
   const auto fail = [field](const char* name, const std::string& text) {
@@ -107,6 +131,8 @@ void MowingPart::ApplySkips(CoreAccess core) {
   if (core.client().empty()) core.client() = skip_client_;
   skipped_.reset();
   drive_on_ = false;
+  back_.reset();
+  resume_at_.reset();
   if (skip_area_) {
     if (const JobArea* area = job_.CurrentArea()) core.AreaSkipped(*area, skip_why_);
     job_.SkipArea();
@@ -149,6 +175,9 @@ void MowingPart::Pause(CoreAccess core, int why, const Reason& reason) {
   }
   pause_ |= why;
   if (why == kPauseGps) gps_good_since_.reset();
+  // An obstacle behind holds the leg backwards until it is seen free; any other pause ends backing out.
+  if (why & ~kPauseObstacle) back_.reset();
+  resume_at_.reset();
   if (LegDrives()) {
     stopping_ = true;
     core.CancelDrive(reason);
@@ -176,6 +205,8 @@ const Reason& MowingPart::PauseReason() const {
 void MowingPart::Unpause(CoreAccess core, int why) {
   if (pause_ == 0) return;
   if (why & pause_ & kPauseObstacle) avoid_failed_ = false;
+  // The user went on after a fault: a place stuck before has all its tries again.
+  if (why & pause_ & kPauseFault) stuck_at_.reset();
   pause_ &= ~why;
   core.effects().SetDue<ActionsChanged>(true);
   if (pause_ != 0) return;
@@ -222,6 +253,10 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
     Pause(core, kPauseGps, Reason("NO_POSITION", "No position from the localization"));
     return step;
   }
+  if (back_) {
+    step = BackStep(core, now_s);
+    if (back_) return step;
+  }
   if (recut_) {
     recut_ = false;
     if (!core.obstacle_part().circles().empty()) return CutStep(core, {});
@@ -251,7 +286,11 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
     step.area_id = job_.CurrentArea()->id;
     return step;
   }
-  if (!approached_ &&
+  // Backed out of where the path got stuck: on along it from beside the mower, never back to the pose it got to.
+  const JobProgress& at = job_.progress();
+  const bool resume = resume_at_ && resume_at_->area == at.area && resume_at_->path == at.path &&
+                      resume_at_->index == at.index;
+  if (!approached_ && !resume &&
       std::hypot(goal->x - pose_now->x, goal->y - pose_now->y) > core.config().approach_distance) {
     // No blade on the way to the start of the path: a spin up begun before counts no more.
     spinup_since_.reset();
@@ -271,6 +310,8 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
     step.path.poses.resize(cut_->front().last + 1);
   }
   step.start_index = static_cast<size_t>(job_.progress().index);
+  if (resume) StartAtFoot(&step, pose_now->x, pose_now->y);
+  resume_at_.reset();
   return step;
 }
 
@@ -511,9 +552,18 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
   if (core.state() != State::kMowing || !LegDrives()) return;
   const bool follow = leg_ == Leg::kFollow;
   const bool detour = leg_ == Leg::kDetour;
+  const bool back = leg_ == Leg::kBack;
   // A detour is an approach within the area with the blade on.
   const bool approach = leg_ == Leg::kApproach || detour;
   leg_ = Leg::kNone;
+  if (back) {
+    if (skip_area_ || skip_path_) {
+      ApplySkips(core);
+      return;
+    }
+    OnBackEnded(core, end, reason);
+    return;
+  }
   if (follow) job_.OnIndex(index);
   // A piece of the path a skip left: the job stays at the start of the next path.
   if (!follow && !approach && skipped_) skipped_->index = static_cast<int>(index);
@@ -581,16 +631,114 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
         break;
       }
       [[fallthrough]];
-    case LegEnd::kFailed:
+    case LegEnd::kFailed: {
       approached_ = false;
-      Pause(core, kPauseFault, reason);
+      Reason why = reason;
+      if (follow && (why.code == "TIMEOUT" || why.code == "WHEELS_SLIPPING") && BackOut(core, &why)) break;
+      Pause(core, kPauseFault, why);
       break;
+    }
   }
   if (follow) core.CheckpointNow();
 }
 
+bool MowingPart::BackOut(CoreAccess core, Reason* why) {
+  const StuckConfig& config = core.config().stuck;
+  const auto& mower = core.pose();
+  if (config.tries <= 0 || !mower || !core.PoseGood()) return false;
+  const int path = job_.progress().path;
+  if (!stuck_at_ || stuck_path_ != path ||
+      std::hypot(mower->x - stuck_at_->x, mower->y - stuck_at_->y) > kStuckPlace) {
+    stuck_tries_ = 0;
+    stuck_path_ = path;
+    stuck_at_ = JobPose{mower->x, mower->y, mower->heading};
+  }
+  if (stuck_tries_ >= config.tries) {
+    why->WithMessage(why->message + ", after backing out " + std::to_string(stuck_tries_) + " times here")
+        .With("backed_out", stuck_tries_);
+    return false;
+  }
+  ++stuck_tries_;
+  const double h = mower->heading;
+  back_ = Back{JobPose{mower->x - config.back_distance * std::cos(h), mower->y - config.back_distance * std::sin(h), h},
+               *why, std::nullopt, false};
+  core.Notify("Mowing: the path got stuck (" + why->message + "), backing out " + Metres(config.back_distance) +
+              " m, try " + std::to_string(stuck_tries_) + " of " + std::to_string(config.tries));
+  json details = {{"try", stuck_tries_}, {"tries", config.tries}};
+  PutReason(&details, "STUCK", *why);
+  core.AddEvent("STUCK", std::move(details));
+  return true;
+}
+
+JobStep MowingPart::BackStep(CoreAccess core, double now_s) {
+  JobStep step;
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): NextJobStep calls it with back_ and a pose
+  Back& back = *back_;
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): as above
+  const auto& mower = *core.pose();
+  // Straight back along the heading the mower has now, as far as the end of the leg lies behind it.
+  const double h = mower.heading;
+  const double left = (mower.x - back.to.x) * std::cos(h) + (mower.y - back.to.y) * std::sin(h);
+  if (left < kBackDone) {
+    back_.reset();
+    resume_at_ = job_.progress();
+    core.Notify("Mowing: backed out, on along the path");
+    return step;
+  }
+  const ObstaclePart& obstacles = core.obstacle_part();
+  // As on a leg backwards of docking: the watch sensors first, up to obstacle_watch_wait.
+  const bool watched = !obstacles.watch().empty() && obstacles.Armed();
+  const bool set_up = obstacles.WatchReason() != "NOT_SET_UP";
+  if (watched && set_up && !obstacles.WatchSees()) {
+    if (!back.watch_since) back.watch_since = now_s;
+    if (now_s - *back.watch_since < core.config().obstacle.watch_wait) return step;
+    if (!std::exchange(back.told, true)) {
+      core.AddEvent("REVERSING_WITHOUT_SIGHT", {{"reason", obstacles.WatchReason()},
+                                                {"source", obstacles.WatchSource()},
+                                                {"severity", "warning"},
+                                                {"resume", "auto"}});
+      core.Notify("Mowing: backwards without sight behind the mower (" + obstacles.WatchSource() + ": " +
+                  obstacles.WatchReason() + ")");
+    }
+  }
+  const int count = static_cast<int>(std::ceil(left / kBackSpacing));
+  for (int i = 0; i <= count; ++i) {
+    const double d = left * i / count;
+    step.path.poses.push_back(JobPose{mower.x - d * std::cos(h), mower.y - d * std::sin(h), h});
+  }
+  step.kind = JobStep::Kind::kBack;
+  step.start_index = 0;
+  leg_ = Leg::kBack;
+  return step;
+}
+
+void MowingPart::OnBackEnded(CoreAccess core, LegEnd end, const Reason& reason) {
+  switch (end) {
+    case LegEnd::kDone:
+      back_.reset();
+      resume_at_ = job_.progress();
+      core.Notify("Mowing: backed out, on along the path");
+      break;
+    // Stopped by a pause: one for an obstacle keeps the leg due (Pause).
+    case LegEnd::kCanceled: break;
+    case LegEnd::kGps: Pause(core, kPauseGps, reason); break;
+    case LegEnd::kEmergency: Pause(core, kPauseEmergency, reason); break;
+    case LegEnd::kNoWay:
+    case LegEnd::kFailed: {
+      // The pose did not change (stuck again), or the way back was not allowed: the pause of the stuck path.
+      Reason why = back_ ? back_->why : reason;
+      back_.reset();
+      why.WithMessage(why.message + "; backing out did not free it (" + reason.message + ")").With("back", reason.code);
+      Pause(core, kPauseFault, why);
+      break;
+    }
+  }
+  core.CheckpointNow();
+}
+
 bool MowingPart::LegDrives() const {
-  return leg_ == Leg::kApproach || leg_ == Leg::kFollow || leg_ == Leg::kSkippedPath || leg_ == Leg::kDetour;
+  return leg_ == Leg::kApproach || leg_ == Leg::kFollow || leg_ == Leg::kSkippedPath || leg_ == Leg::kDetour ||
+         leg_ == Leg::kBack;
 }
 
 const JobPath* MowingPart::SkippedPathHere(CoreFacts core) const {
@@ -650,6 +798,11 @@ void MowingPart::Leave(CoreAccess core) {
   cutting_added_.clear();
   recut_ = detour_ = hold_on_lane_ = avoid_failed_ = false;
   cut_retries_ = 0;
+  back_.reset();
+  resume_at_.reset();
+  stuck_tries_ = 0;
+  stuck_path_ = -1;
+  stuck_at_.reset();
   core.obstacle_part().ClearSeen();
   spinup_since_.reset();
   gps_good_since_.reset();

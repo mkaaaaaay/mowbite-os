@@ -100,9 +100,9 @@ class LogicNode : public rclcpp::Node {
   using FollowHandle = rclcpp_action::ClientGoalHandle<FollowPath>;
   using Calibrate = mowbite_msgs::action::Calibrate;
   using CalibrateHandle = rclcpp_action::ClientGoalHandle<Calibrate>;
-  // What the follower drives for: logic/drive_to, the approach to a path of the job, that path, out of the station, or
-  // a leg of docking.
-  enum Purpose { kDriveTo = 0, kApproach = 1, kMow = 2, kUndock = 3, kDock = 4 };
+  // What the follower drives for: logic/drive_to, the approach to a path of the job, that path, out of the station, a
+  // leg of docking, or backwards out of where a path of the job got stuck.
+  enum Purpose { kDriveTo = 0, kApproach = 1, kMow = 2, kUndock = 3, kDock = 4, kBack = 5 };
 
  public:
   explicit LogicNode(const rclcpp::NodeOptions& options);
@@ -179,6 +179,7 @@ class LogicNode : public rclcpp::Node {
   bool Offered(const std::string& command) const;
   Reason DockTestProblemLocked() const;
   void FollowJobPath(const JobPath& path, size_t start_index);
+  void BackOut(const JobPath& path);
   void UpdateBlade();
   void UpdateBladeLocked();
   // Tells the core the safety measurement by the one rule (date and lock) when it changed; true if it did. Called with

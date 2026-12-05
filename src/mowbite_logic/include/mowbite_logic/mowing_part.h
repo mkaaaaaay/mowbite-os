@@ -83,6 +83,10 @@ class MowingPart {
   const std::optional<double>& spinup_since() const {
     return spinup_since_;
   }
+  // A path got stuck and the mower backs out of the place: the leg backwards is due or on its way.
+  bool Backing() const {
+    return back_.has_value();
+  }
   bool& skip_path() {
     return skip_path_;
   }
@@ -120,6 +124,13 @@ class MowingPart {
   bool PiecesFit(const std::vector<JobPiece>& pieces) const;
   // m of the plan from where the job stands that the pieces leave out.
   double LeftOut(const std::vector<JobPiece>& pieces) const;
+  // A path stuck (TIMEOUT, WHEELS_SLIPPING): the mower backs out to go on along it from there, while tries are left at
+  // that place. False: it pauses for why, which then tells the tries made.
+  bool BackOut(CoreAccess core, Reason* why);
+  // The leg backwards, once the watch sensors see or obstacle_watch_wait s after it first waited for them; none while
+  // it waits or once the mower is back that far.
+  JobStep BackStep(CoreAccess core, double now_s);
+  void OnBackEnded(CoreAccess core, LegEnd end, const Reason& reason);
 
   MowingJob job_;
   // The start accepted last, until mowing begins.
@@ -159,6 +170,21 @@ class MowingPart {
   bool avoid_failed_ = false;
   // The map changed since the plan was made while the plan stayed (out of MOWING): until the next plan.
   bool plan_outdated_ = false;
+  // Backing out of where a path got stuck: where the leg ends, why the path stuck, since when it waits for the watch
+  // sensors and whether it told that it went without them. The tries at the place a path stuck last (its path in the
+  // plan and where the mower stood).
+  struct Back {
+    JobPose to;
+    Reason why;
+    std::optional<double> watch_since;
+    bool told = false;
+  };
+  std::optional<Back> back_;
+  // Where the job stood when backing out ended: its next path goes on from beside the mower (StartAtFoot).
+  std::optional<JobProgress> resume_at_;
+  int stuck_tries_ = 0;
+  int stuck_path_ = -1;
+  std::optional<JobPose> stuck_at_;
   // Why the next skip of an area is made: MANUAL by the app, SCHEDULE for a pause of the schedule.
   Reason skip_why_;
   double last_checkpoint_s_ = 0;

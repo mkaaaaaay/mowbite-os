@@ -2,10 +2,57 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
+#include <string>
 
 #include "mowbite_api/catalog.h"
+#include "mowbite_logic/logic_types.h"
 
 namespace mowbite_logic {
+
+std::string ConfigRangeProblem(const LogicConfig& config) {
+  const ObstacleConfig& o = config.obstacle;
+  const auto finite = [](std::initializer_list<double> values) {
+    return std::all_of(values.begin(), values.end(), [](double v) { return std::isfinite(v); });
+  };
+  if (!finite({o.free_wait, o.near_wait, o.near_ahead, o.stale, o.avoid_wait, o.avoid_still, o.avoid_sigma,
+               o.avoid_clearance, o.avoid_pass_clearance, o.avoid_keep, o.avoid_speed, o.watch_wait})) {
+    return "the obstacle_* values need to be numbers";
+  }
+  if (!(o.free_wait > 0) || !(o.near_wait >= o.free_wait) || !(o.near_ahead >= 0) || !(o.stale > 0) ||
+      !(o.watch_wait >= 0)) {
+    return "obstacle_free_wait and obstacle_stale need to be above 0, obstacle_near_wait at least obstacle_free_wait, "
+           "obstacle_near_ahead and obstacle_watch_wait 0 or more";
+  }
+  if (!(o.avoid_clearance >= 0.30) || !(o.avoid_sigma >= 2.0) || !(o.avoid_pass_clearance >= 0.10) ||
+      !(o.avoid_pass_clearance <= o.avoid_clearance) || !(o.avoid_speed > 0 && o.avoid_speed <= 0.3) ||
+      !(o.avoid_wait >= 0) || !(o.avoid_still > 0) || !(o.avoid_keep > 0)) {
+    return "obstacle_avoid_clearance needs to be at least 0.30, obstacle_avoid_sigma at least 2, "
+           "obstacle_avoid_pass_clearance at least 0.10 and at most obstacle_avoid_clearance, obstacle_avoid_speed "
+           "above 0 and at most 0.3, obstacle_avoid_still and obstacle_avoid_keep above 0, obstacle_avoid_wait 0 or more";
+  }
+  const UndockConfig& u = config.undock;
+  const DockConfig& d = config.dock;
+  if (!finite({u.speed, u.stall_time, d.speed, d.contact_speed, d.contact_timeout, config.gps_wait_time}) ||
+      !(u.speed > 0) || !(u.stall_time > 0) || !(d.speed > 0) || !(d.contact_speed > 0) ||
+      !(d.contact_timeout > 0) || !(config.gps_wait_time >= 0)) {
+    return "undock_speed, undock_stall_time, docking_speed, contact_speed and contact_timeout need to be above 0, "
+           "gps_wait_time 0 or more";
+  }
+  // G41: backwards straight and at most at the docking speed.
+  const StuckConfig& s = config.stuck;
+  if (!(s.back_distance > 0 && s.back_distance <= 0.5) || !(s.back_speed > 0 && s.back_speed <= d.speed) ||
+      s.tries < 0 || s.tries > 5) {
+    return "stuck_back_distance needs to be above 0 and at most 0.5, stuck_back_speed above 0 and at most "
+           "docking_speed, stuck_tries 0 to 5";
+  }
+  const CalibrationConfig& c = config.calibration;
+  if (!finite({c.status_timeout, c.timeout, c.max_position_accuracy}) || !(c.status_timeout > 0) ||
+      !(c.timeout > 0) || !(c.max_position_accuracy > 0)) {
+    return "calibration_status_timeout, calibration_timeout and calibration_max_position_accuracy need to be above 0";
+  }
+  return "";
+}
 
 const std::vector<ParamSpec>& LogicParamSpecs() {
   // The ranges are the interface's (x-settings).

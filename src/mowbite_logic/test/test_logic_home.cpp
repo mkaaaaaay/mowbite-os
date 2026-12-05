@@ -421,6 +421,11 @@ TEST(GoingHome, ConfigRangesHoldTheSafetyValues) {
       [](LogicConfig& c) { c.dock.contact_speed = -0.1; },
       [](LogicConfig& c) { c.gps_wait_time = -1; },
       [](LogicConfig& c) { c.calibration.timeout = 0; },
+      [](LogicConfig& c) { c.stuck.back_distance = 0; },
+      [](LogicConfig& c) { c.stuck.back_distance = 0.6; },
+      [](LogicConfig& c) { c.stuck.back_speed = c.dock.speed + 0.01; },
+      [](LogicConfig& c) { c.stuck.tries = -1; },
+      [](LogicConfig& c) { c.stuck.tries = 6; },
   };
   for (size_t i = 0; i < bad.size(); i++) {
     LogicConfig config;

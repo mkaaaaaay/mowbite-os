@@ -284,7 +284,14 @@ has one.
   by next to an edge. Before that, with `turn_slide_retries` (3 in `stack.yaml`, at most 5, 0: none) the follower
   stops such a turn at that limit, drives straight along its heading to the point nearest to its place (the body
   checked there like before a turn) and turns again there at `turn_retry_rate` (0.5) times its rate, never below
-  `min_turn_rate`; a start turn without room where the mower stands drives back to the start of the path that way once. Every such turn goes out on `follower/spot_turn` (commanded, wheels,
+  `min_turn_rate`; a start turn without room where the mower stands drives back to the start of the path that way once.
+  A path that makes no progress for `progress_timeout` (10 s) ends with `WHEELS_SLIPPING` when the wheels drove at
+  least 0.15 m by `hw/wheel_odom` meanwhile, else with `TIMEOUT`: report the real wheel speeds there, also while the
+  base stands. A mow path that ends either way backs out `stuck_back_distance` (0.3 m) straight along its heading at
+  `stuck_back_speed` (0.1 m/s, at most `docking_speed`), the blade on as on the path, with the watch sensors and the
+  stop zones behind the back like a leg backwards of docking, and goes on along the path from there (event `STUCK`);
+  standing `undock_stall_time` s while backing out, or after `stuck_tries` (2, 0: never) tries within 1 m of one path,
+  mowing pauses as before. Every such turn goes out on `follower/spot_turn` (commanded, wheels,
   heading, how far base_link got) and the log sums them up per path. The calibration drive
   turns on the spot at `spin_rate` of `mowbite_calibration` (at most what the driver allows): raise it where
   the wheels stand in their dead band at that rate, the drive ends with `NOT_TURNING` then (the wheels on average

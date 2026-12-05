@@ -1034,13 +1034,8 @@ void LogicNode::EndDrive(bool arrived, const Reason& why, uint8_t reason, uint32
 }
 
 const char* LogicNode::PurposeName(int purpose) {
-  switch (purpose) {
-    case 1: return "Approach";
-    case 2: return "Mow path";
-    case 3: return "Undocking";
-    case 4: return "Docking";
-    default: return "Drive";
-  }
+  static constexpr const char* kNames[] = {"Drive", "Approach", "Mow path", "Undocking", "Docking", "Backing out"};
+  return purpose > 0 && purpose <= kBack ? kNames[purpose] : kNames[0];
 }
 
 // The next step of the job, when nothing is on its way for it. A plan asked for by a job that ended is dropped:
@@ -1064,6 +1059,7 @@ void LogicNode::PumpJob() {
     case JobStep::Kind::kFollow: FollowJobPath(step.path, step.start_index); return;
     case JobStep::Kind::kCut: CutJobPlan(step); return;
     case JobStep::Kind::kDetour: Detour(step); return;
+    case JobStep::Kind::kBack: BackOut(step.path); return;
   }
 }
 

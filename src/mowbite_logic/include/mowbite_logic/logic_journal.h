@@ -91,6 +91,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ObstacleConfig, free_wait, near_
                                                 avoid_still, avoid_sigma, avoid_clearance, avoid_pass_clearance,
                                                 avoid_keep, avoid_speed, bump_gap, bump_travel, bump_angle,
                                                 bump_settle, bump_drift, watch_wait)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(StuckConfig, back_distance, back_speed, tries)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ObstacleTrackSample, id, kind, confirmed, in_view, ahead, zone, x, y,
                                                 radius, sigma, behind, zone_behind)
 // With defaults: the watch sensors came later.
@@ -111,7 +112,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(LogicConfig, battery_empty_volta
                                                 motor_cold_temperature, rain_mode, rain_check_seconds,
                                                 approach_distance, checkpoint_period, dock_contact_x,
                                                 dock_max_position_accuracy, dock_accuracy_per_m, dock_reference_limit,
-                                                undock, dock, marker, charge, calibration, obstacle, id_seed)
+                                                undock, dock, marker, charge, calibration, obstacle, stuck,
+                                                id_seed)
 // With defaults: rounds and expected_s came later.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationStatus, problems, heading, lane_length, strip_length,
                                                 strip_width, rounds, expected_s, running)
@@ -165,7 +167,8 @@ static_assert(sizeof(JobProgress) == 160);
 static_assert(sizeof(HardwareSnapshot) == 72);
 static_assert(sizeof(PoseSnapshot) == 40);
 static_assert(sizeof(CalibrationConfig) == 32);
-static_assert(sizeof(LogicConfig) == 664);
+static_assert(sizeof(LogicConfig) == 688);
+static_assert(sizeof(StuckConfig) == 24);
 static_assert(sizeof(MarkerConfig) == 64);
 static_assert(sizeof(DockMarkerSample) == 48);
 static_assert(sizeof(DockPoseSample) == 56);

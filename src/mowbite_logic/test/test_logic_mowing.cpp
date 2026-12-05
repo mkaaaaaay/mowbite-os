@@ -2074,3 +2074,230 @@ TEST(LogicBump, AnApproachWithoutAWayForgetsTheCircles) {
   // Without the circle nothing does: the lock stands anew from here.
   EXPECT_FALSE(core.DriveOnAllowed());
 }
+
+namespace {
+
+// Following the first lane, stuck at its third pose (x 2): the follower ended the path with code.
+TestCore StuckAt(LogicConfig config = LogicConfig{}, const std::string& code = "WHEELS_SLIPPING",
+                 std::function<void(TestCore&)> before = {}) {
+  config.mow_with_blade = true;
+  TestCore core = Following(config);
+  if (before) before(core);
+  core.OnPose(PoseAt(2, 2));
+  core.OnJobProgress(2);
+  core.OnLegEnded(LegEnd::kFailed, 2, Reason(code, "the wheels drove 1.00 m while the mower got nowhere for 10.0 s"));
+  return core;
+}
+
+JobStep TakeBack(TestCore& core, double now_s = 0) {
+  const JobStep step = core.NextJobStep(now_s);
+  EXPECT_EQ(step.kind, JobStep::Kind::kBack);
+  return step;
+}
+
+}  // namespace
+
+TEST(LogicMowing, AStuckPathBacksOutStraightWithTheBladeOnThenGoesOn) {
+  TestCore core = StuckAt();
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+  const auto events = core.TakeEvents();
+  const Event* stuck = Find(events, "STUCK");
+  ASSERT_TRUE(stuck);
+  EXPECT_EQ(stuck->details["reason"], "WHEELS_SLIPPING");
+  EXPECT_EQ(stuck->details["try"], 1);
+  EXPECT_EQ(stuck->details["tries"], 2);
+  EXPECT_EQ(stuck->details["severity"], "info");
+  EXPECT_EQ(stuck->details["resume"], "auto");
+  EXPECT_FALSE(Find(events, "STATE"));
+  // The blade stays on as on the lane, also before the leg goes out.
+  EXPECT_TRUE(core.BladeWanted());
+  const JobStep back = TakeBack(core);
+  ASSERT_GE(back.path.poses.size(), 4u);
+  EXPECT_NEAR(back.path.poses.front().x, 2.0, 1e-9);
+  EXPECT_NEAR(back.path.poses.back().x, 1.7, 1e-9);
+  for (const JobPose& pose : back.path.poses) {
+    EXPECT_NEAR(pose.y, 2.0, 1e-9);
+    EXPECT_NEAR(pose.heading, 0.0, 1e-9);
+  }
+  for (size_t i = 1; i < back.path.poses.size(); ++i) {
+    EXPECT_LE(back.path.poses[i - 1].x - back.path.poses[i].x, kBackSpacing + 1e-9);
+  }
+  EXPECT_TRUE(core.BladeWanted());
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kNone);
+  core.OnPose(PoseAt(1.7, 2));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", "done"));
+  // On along the lane from the pose it got to.
+  const JobStep on = core.NextJobStep(0);
+  ASSERT_EQ(on.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(on.start_index, 2u);
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+}
+
+TEST(LogicMowing, AfterBackingOutThePathGoesOnFromBesideTheMower) {
+  // Stuck 0.4 m past the pose it got to, backed out to 0.1 m past it: never back to that pose over the areas.
+  LogicConfig config;
+  config.approach_distance = 0.05;
+  TestCore core = Following(config);
+  core.OnPose(PoseAt(2.4, 2));
+  core.OnJobProgress(2);
+  core.OnLegEnded(LegEnd::kFailed, 2, Reason("WHEELS_SLIPPING", "the wheels drove"));
+  TakeBack(core);
+  core.OnPose(PoseAt(2.1, 2.01));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", "done"));
+  const JobStep on = core.NextJobStep(0);
+  ASSERT_EQ(on.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(on.start_index, 2u);
+  EXPECT_NEAR(on.path.poses[2].x, 2.1, 1e-9);
+  EXPECT_NEAR(on.path.poses[2].y, 2.0, 1e-9);
+  EXPECT_NEAR(on.path.poses[3].x, 2.5, 1e-9);
+  // Only right after backing out: a pause and continue drives to the pose it got to as before.
+  core.OnLegEnded(LegEnd::kCanceled, 2, Reason("CANCELED", ""));
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kApproach);
+}
+
+TEST(LogicMowing, AStuckPathWithoutTurningWheelsBacksOutAsWell) {
+  TestCore core = StuckAt(LogicConfig{}, "TIMEOUT");
+  EXPECT_EQ(Find(core.TakeEvents(), "STUCK")->details["reason"], "TIMEOUT");
+  TakeBack(core);
+}
+
+TEST(LogicMowing, StuckAgainAtThePlaceAfterTheTriesPauses) {
+  TestCore core = StuckAt();
+  for (int done = 1; done <= 2; ++done) {
+    TakeBack(core);
+    core.OnPose(PoseAt(1.7, 2));
+    core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", "done"));
+    ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+    core.TakeEvents();
+    core.OnPose(PoseAt(2.05, 2));
+    core.OnLegEnded(LegEnd::kFailed, 2, Reason("WHEELS_SLIPPING", "the wheels drove"));
+    if (done == 1) {
+      EXPECT_EQ(Find(core.TakeEvents(), "STUCK")->details["try"], 2);
+    }
+  }
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+  const auto events = core.TakeEvents();
+  EXPECT_FALSE(Find(events, "STUCK"));
+  const Event* state = Find(events, "STATE");
+  ASSERT_TRUE(state);
+  EXPECT_EQ(state->details["reason"], "WHEELS_SLIPPING");
+  EXPECT_EQ(state->details["backed_out"], 2);
+  EXPECT_FALSE(core.BladeWanted());
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kNone);
+  // Continued by the user: stuck there again, it backs out again.
+  core.OnAction("mowing.continue");
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  core.TakeEvents();
+  core.OnLegEnded(LegEnd::kFailed, 2, Reason("WHEELS_SLIPPING", "the wheels drove"));
+  EXPECT_EQ(Find(core.TakeEvents(), "STUCK")->details["try"], 1);
+}
+
+TEST(LogicMowing, StuckAtAnotherPlaceHasItsOwnTries) {
+  TestCore core = StuckAt();
+  TakeBack(core);
+  core.OnPose(PoseAt(1.7, 2));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", "done"));
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  core.TakeEvents();
+  // More than kStuckPlace further on the same lane.
+  core.OnPose(PoseAt(3.1, 2));
+  core.OnLegEnded(LegEnd::kFailed, 4, Reason("WHEELS_SLIPPING", "the wheels drove"));
+  EXPECT_EQ(Find(core.TakeEvents(), "STUCK")->details["try"], 1);
+}
+
+TEST(LogicMowing, BackingOutThatDoesNotMovePausesAtOnce) {
+  TestCore core = StuckAt();
+  TakeBack(core);
+  core.TakeEvents();
+  core.OnLegEnded(LegEnd::kFailed, 0, Reason("TIMEOUT", "the mower does not move: it stood 2.0 s while driven"));
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+  const auto events = core.TakeEvents();
+  const Event* state = Find(events, "STATE");
+  ASSERT_TRUE(state);
+  EXPECT_EQ(state->details["reason"], "WHEELS_SLIPPING");
+  EXPECT_EQ(state->details["back"], "TIMEOUT");
+  EXPECT_NE(state->details["message"].get<std::string>().find("backing out did not free it"), std::string::npos);
+  // Continued by the user: on from where it stands, not backwards again.
+  core.OnAction("mowing.continue");
+  EXPECT_NE(core.NextJobStep(0).kind, JobStep::Kind::kBack);
+}
+
+TEST(LogicMowing, NoBackingOutWithoutTriesOrForOtherEnds) {
+  LogicConfig config;
+  config.stuck.tries = 0;
+  TestCore off = StuckAt(config);
+  EXPECT_EQ(off.RobotState().state, "PAUSED");
+  EXPECT_FALSE(Find(off.TakeEvents(), "STUCK"));
+  TestCore slide = StuckAt(LogicConfig{}, "TURN_SLIDE");
+  EXPECT_EQ(slide.RobotState().state, "PAUSED");
+}
+
+TEST(LogicMowing, AnotherPauseWhileBackingOutEndsIt) {
+  TestCore core = StuckAt();
+  TakeBack(core);
+  core.OnAction("mowing.pause");
+  core.OnLegEnded(LegEnd::kCanceled, 0, Reason("CANCELED", "canceled"));
+  core.OnAction("mowing.continue");
+  EXPECT_NE(core.NextJobStep(0).kind, JobStep::Kind::kBack);
+}
+
+namespace {
+
+ObstacleSample Rear(bool sight, const std::string& reason = "") {
+  return {true, {}, sight, reason, sight ? "" : "rear"};
+}
+
+void Watched(TestCore& core) {
+  core.SetObstacleWatch("rear");
+  core.SetObstacleMode(2, 3);
+}
+
+}  // namespace
+
+TEST(LogicMowing, BackingOutWaitsForTheWatchThenGoesWithAWarning) {
+  TestCore core = StuckAt(LogicConfig{}, "WHEELS_SLIPPING", Watched);
+  EXPECT_TRUE(core.WatchWanted());
+  core.OnObstacleStatus(Rear(false, "NO_SIGNAL"), 1.0);
+  EXPECT_EQ(core.NextJobStep(1.0).kind, JobStep::Kind::kNone);
+  core.OnObstacleStatus(Rear(false, "TOO_DARK"), 5.9);
+  EXPECT_EQ(core.NextJobStep(5.9).kind, JobStep::Kind::kNone);
+  core.OnObstacleStatus(Rear(false, "TOO_DARK"), 6.0);
+  TakeBack(core, 6.0);
+  const auto events = core.TakeEvents();
+  const Event* sight = Find(events, "REVERSING_WITHOUT_SIGHT");
+  ASSERT_TRUE(sight);
+  EXPECT_EQ(sight->details["reason"], "TOO_DARK");
+  EXPECT_EQ(sight->details["source"], "rear");
+  // Back on the lane the watch is not wanted any more.
+  core.OnPose(PoseAt(1.7, 2));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", "done"));
+  ASSERT_EQ(core.NextJobStep(6.5).kind, JobStep::Kind::kFollow);
+  EXPECT_FALSE(core.WatchWanted());
+}
+
+TEST(LogicMowing, BackingOutGoesAtOnceWhileTheWatchSees) {
+  TestCore core = StuckAt(LogicConfig{}, "WHEELS_SLIPPING", Watched);
+  core.OnObstacleStatus(Rear(true), 1.0);
+  TakeBack(core, 1.0);
+  EXPECT_FALSE(Find(core.TakeEvents(), "REVERSING_WITHOUT_SIGHT"));
+}
+
+TEST(LogicMowing, AnObjectBehindHoldsBackingOutUntilItIsSeenFree) {
+  TestCore core = StuckAt(LogicConfig{}, "WHEELS_SLIPPING", Watched);
+  // An object behind the back; while mowing forwards it would not count.
+  const ObstacleSample behind{true, {{7, "OBJECT", true, true, -1.4, 0, 1.0, 2.0, 0.1, 0.02, 0.8, 2}}, true, "", ""};
+  core.OnObstacleStatus(behind, 1.0);
+  EXPECT_EQ(core.NextJobStep(1.0).kind, JobStep::Kind::kNone);
+  EXPECT_FALSE(core.BladeWanted());
+  for (double t = 1.1; t < 11.25; t += 0.1) core.OnObstacleStatus(Rear(true), t);
+  // Seen free: the leg backwards from where the mower stands, the blade on again.
+  TakeBack(core, 11.3);
+  EXPECT_TRUE(core.BladeWanted());
+}
+
+TEST(LogicMowing, AnObjectAheadDoesNotHoldBackingOut) {
+  TestCore core = StuckAt(LogicConfig{}, "WHEELS_SLIPPING", Watched);
+  const ObstacleSample ahead{true, {{7, "OBJECT", true, true, 0.2, 2, 2.6, 2.0, 0.1, 0.02, -0.8, 0}}, true, "", ""};
+  core.OnObstacleStatus(ahead, 1.0);
+  TakeBack(core, 1.0);
+}
