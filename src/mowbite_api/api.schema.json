@@ -861,6 +861,9 @@
           "$ref": "#/$defs/event.REVERSING_WITHOUT_SIGHT"
         },
         {
+          "$ref": "#/$defs/event.STUCK"
+        },
+        {
           "$ref": "#/$defs/event.METHODS_CHANGED"
         },
         {
@@ -1606,6 +1609,14 @@
           "description": "Expected error of the position",
           "type": "number",
           "x-unit": "m"
+        },
+        "back": {
+          "description": "Why backing out did not free it: how that leg ended",
+          "type": "string"
+        },
+        "backed_out": {
+          "description": "How often the mower backed out at that place before it paused",
+          "type": "integer"
         },
         "battery_percentage": {
           "description": "Charge of the battery",
@@ -4207,6 +4218,14 @@
           "description": "Whether the mower got there",
           "type": "boolean"
         },
+        "back": {
+          "description": "Why backing out did not free it: how that leg ended",
+          "type": "string"
+        },
+        "backed_out": {
+          "description": "How often the mower backed out at that place before it paused",
+          "type": "integer"
+        },
         "cause": {
           "description": "What the planner found: NO_WAY no way with the body in the areas, START_OUTSIDE the mower stands outside of them, GOAL_OUTSIDE the goal lies outside, NOT_READY, BAD_REQUEST, SEARCH_LIMIT, INTERNAL",
           "enum": [
@@ -4294,6 +4313,7 @@
             "OUTSIDE",
             "TIMEOUT",
             "TURN_SLIDE",
+            "WHEELS_SLIPPING",
             "MAP_UNKNOWN",
             "NO_MOWING_AREA",
             "MAP_MISMATCH",
@@ -6324,7 +6344,7 @@
     },
     "event.REVERSING_WITHOUT_SIGHT": {
       "additionalProperties": false,
-      "description": "Docking drives backwards although a sensor that watches behind the mower (obstacle_watch_sources) does not see: it waited for it up to obstacle_watch_wait s. Once per docking, only while obstacle_mode is stop or more, never for a sensor that is not set up. A reminder only: the sight of OBSTACLE_SIGHT stays as it was",
+      "description": "Docking, or mowing that backs out of where a path got stuck (STUCK), drives backwards although a sensor that watches behind the mower (obstacle_watch_sources) does not see: it waited for it up to obstacle_watch_wait s. Once per docking or backing out, only while obstacle_mode is stop or more, never for a sensor that is not set up. A reminder only: the sight of OBSTACLE_SIGHT stays as it was",
       "properties": {
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
@@ -6873,6 +6893,14 @@
           ],
           "type": "string"
         },
+        "back": {
+          "description": "Why backing out did not free it: how that leg ended",
+          "type": "string"
+        },
+        "backed_out": {
+          "description": "How often the mower backed out at that place before it paused",
+          "type": "integer"
+        },
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
           "pattern": "^[a-z][a-z0-9_-]{0,15}$",
@@ -6953,6 +6981,7 @@
             "OUTSIDE",
             "TIMEOUT",
             "TURN_SLIDE",
+            "WHEELS_SLIPPING",
             "APPROACH_FAILED",
             "FOLLOWER_MISSING",
             "BATTERY_HOT",
@@ -7159,6 +7188,114 @@
         "type",
         "x",
         "y",
+        "reason",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
+    "event.STUCK": {
+      "additionalProperties": false,
+      "description": "A path of mowing got stuck (no progress, or the wheels turned while the mower stood): the mower backs out stuck_back_distance m straight along its heading, the blade on as on the path, the watch sensors asked like a leg backwards of docking and things behind holding it, then goes on along the path from there. Without the pose changing backwards, or after stuck_tries tries at one place, mowing pauses for the reason instead",
+      "properties": {
+        "back": {
+          "description": "Why backing out did not free it: how that leg ended",
+          "type": "string"
+        },
+        "backed_out": {
+          "description": "How often the mower backed out at that place before it paused",
+          "type": "integer"
+        },
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "message": {
+          "description": "English text for the log and for apps that do not know the reason",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why: a fixed name in capitals, rated in x-reasons",
+          "enum": [
+            "TIMEOUT",
+            "WHEELS_SLIPPING"
+          ],
+          "type": "string"
+        },
+        "resume": {
+          "description": "auto when it goes on by itself, user when it waits for the user",
+          "enum": [
+            "auto",
+            "user"
+          ],
+          "type": "string"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "How bad it is",
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "tries": {
+          "description": "Tries at one place at most",
+          "type": "integer"
+        },
+        "try": {
+          "description": "This try at the place, from 1",
+          "type": "integer"
+        },
+        "type": {
+          "const": "STUCK",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "try",
+        "tries",
         "reason",
         "severity",
         "resume"
@@ -7547,6 +7684,7 @@
               "OBSTACLES_CLEARED",
               "OBSTACLE_SIGHT",
               "REVERSING_WITHOUT_SIGHT",
+              "STUCK",
               "METHODS_CHANGED",
               "SETUP_STEP",
               "SETUP"
@@ -18852,11 +18990,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:80",
+  "$id": "urn:mowbite-os:api:81",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 80,
+  "x-api": 81,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -20655,7 +20793,10 @@
       "TIMEOUT": {
         "class": "symptom",
         "description": "It took too long",
-        "fields": {},
+        "fields": {
+          "back": "",
+          "backed_out": ""
+        },
         "resume": "user",
         "severity": "error"
       }
@@ -21250,7 +21391,10 @@
       "TIMEOUT": {
         "class": "symptom",
         "description": "It took too long",
-        "fields": {},
+        "fields": {
+          "back": "",
+          "backed_out": ""
+        },
         "resume": "user",
         "severity": "warning",
         "texts": {
@@ -21887,7 +22031,10 @@
       "TIMEOUT": {
         "class": "symptom",
         "description": "It took too long",
-        "fields": {},
+        "fields": {
+          "back": "",
+          "backed_out": ""
+        },
         "resume": "user",
         "severity": "error"
       },
@@ -21928,6 +22075,28 @@
             "fix": "Continue once it's drier, or leave out that spot.",
             "help": "On wet grass or a slope the wheels can slip while the mower turns on the spot. It got too far from its place.",
             "name": "Slid away while turning on the spot"
+          }
+        }
+      },
+      "WHEELS_SLIPPING": {
+        "class": "cause",
+        "description": "The mower got stuck while its wheels turned: they spin on the spot",
+        "fields": {
+          "back": "",
+          "backed_out": ""
+        },
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Die Stelle ansehen, dann fortsetzen oder die Stelle auslassen.",
+            "help": "Die Räder drehten sich, aber der Mäher kam nicht vom Fleck: nasser Rasen, eine Mulde oder etwas unter dem Mäher.",
+            "name": "Räder drehen durch"
+          },
+          "en": {
+            "fix": "Look at the spot, then continue or leave it out.",
+            "help": "The wheels turned, but the mower didn't get anywhere: wet grass, a hollow or something under the mower.",
+            "name": "Wheels spinning"
           }
         }
       }
@@ -25565,7 +25734,10 @@
       "TIMEOUT": {
         "class": "symptom",
         "description": "It took too long",
-        "fields": {},
+        "fields": {
+          "back": "",
+          "backed_out": ""
+        },
         "resume": "user",
         "severity": "error"
       },
@@ -25585,6 +25757,28 @@
             "fix": "Continue once it's drier, or leave out that spot.",
             "help": "On wet grass or a slope the wheels can slip while the mower turns on the spot. It got too far from its place.",
             "name": "Slid away while turning on the spot"
+          }
+        }
+      },
+      "WHEELS_SLIPPING": {
+        "class": "cause",
+        "description": "The mower got stuck while its wheels turned: they spin on the spot",
+        "fields": {
+          "back": "",
+          "backed_out": ""
+        },
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Die Stelle ansehen, dann fortsetzen oder die Stelle auslassen.",
+            "help": "Die Räder drehten sich, aber der Mäher kam nicht vom Fleck: nasser Rasen, eine Mulde oder etwas unter dem Mäher.",
+            "name": "Räder drehen durch"
+          },
+          "en": {
+            "fix": "Look at the spot, then continue or leave it out.",
+            "help": "The wheels turned, but the mower didn't get anywhere: wet grass, a hollow or something under the mower.",
+            "name": "Wheels spinning"
           }
         }
       }
@@ -25608,6 +25802,40 @@
             "fix": "Restart the mower. If it stays, the storage is full or broken: keep the log for a report.",
             "help": "The storage of the mower cannot be written. Starting is blocked until writing works again.",
             "name": "Storage not writable"
+          }
+        }
+      }
+    },
+    "STUCK": {
+      "TIMEOUT": {
+        "class": "cause",
+        "description": "It took too long",
+        "fields": {
+          "back": "",
+          "backed_out": ""
+        },
+        "resume": "auto",
+        "severity": "info"
+      },
+      "WHEELS_SLIPPING": {
+        "class": "cause",
+        "description": "The mower got stuck while its wheels turned: they spin on the spot",
+        "fields": {
+          "back": "",
+          "backed_out": ""
+        },
+        "resume": "auto",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Die Stelle ansehen, dann fortsetzen oder die Stelle auslassen.",
+            "help": "Die Räder drehten sich, aber der Mäher kam nicht vom Fleck: nasser Rasen, eine Mulde oder etwas unter dem Mäher.",
+            "name": "Räder drehen durch"
+          },
+          "en": {
+            "fix": "Look at the spot, then continue or leave it out.",
+            "help": "The wheels turned, but the mower didn't get anywhere: wet grass, a hollow or something under the mower.",
+            "name": "Wheels spinning"
           }
         }
       }
