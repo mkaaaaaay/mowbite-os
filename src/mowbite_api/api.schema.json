@@ -466,6 +466,10 @@
             "webrtc"
           ],
           "type": "string"
+        },
+        "replaces": {
+          "description": "The url of an earlier camera.stream whose picture the viewer leaves for this one: its place, waiting or connected, is free first and its connection ends; an unknown one is ignored",
+          "type": "string"
         }
       },
       "required": [
@@ -8591,6 +8595,81 @@
           "description": "An effect by state",
           "type": "object"
         },
+        "quiet": {
+          "additionalProperties": false,
+          "description": "The quiet time",
+          "properties": {
+            "brightness": {
+              "description": "Of the effect of the state, with dim; 30 without",
+              "maximum": 100.0,
+              "minimum": 1.0,
+              "type": "integer",
+              "x-unit": "%"
+            },
+            "effect": {
+              "description": "off: the states dark; dim: at brightness % of their effect. dim without",
+              "enum": [
+                "off",
+                "dim"
+              ],
+              "type": "string"
+            },
+            "from": {
+              "description": "HH:MM in the time zone of the schedule; needed with mode time, else 22:00 without",
+              "type": "string"
+            },
+            "mode": {
+              "description": "never; time: from to to; dark: from sunset to sunrise at the datum of the map",
+              "enum": [
+                "never",
+                "time",
+                "dark"
+              ],
+              "type": "string"
+            },
+            "scope": {
+              "description": "standing: only while the mower stands (IDLE without a sub state, or PAUSED); always. standing without",
+              "enum": [
+                "standing",
+                "always"
+              ],
+              "type": "string"
+            },
+            "to": {
+              "description": "HH:MM, not the same as from (-32602 same); before from: over midnight; else 07:00 without",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode",
+            "from",
+            "to",
+            "scope",
+            "effect",
+            "brightness"
+          ],
+          "type": "object"
+        },
+        "quiet_next": {
+          "description": "The next start or end of the quiet time; null for mode never, with quiet_off_reason or without one ahead",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-unit": "unix s"
+        },
+        "quiet_now": {
+          "description": "The quiet time holds now (whether the mower stands aside)",
+          "type": "boolean"
+        },
+        "quiet_off_reason": {
+          "description": "Only when the quiet time cannot hold now: no datum for the sun, or a clock that is not safe (time/clock)",
+          "enum": [
+            "no_datum",
+            "clock_unsafe"
+          ],
+          "type": "string"
+        },
         "states": {
           "description": "The states of a profile in the order to show them",
           "items": {
@@ -8607,7 +8686,10 @@
         "defaults",
         "emergency",
         "limits",
-        "leds"
+        "leds",
+        "quiet",
+        "quiet_now",
+        "quiet_next"
       ],
       "type": "object"
     },
@@ -8720,6 +8802,131 @@
       },
       "required": [
         "profile"
+      ],
+      "type": "object"
+    },
+    "light.set_quiet.params": {
+      "additionalProperties": false,
+      "description": "The params of light.set_quiet: The quiet time",
+      "properties": {
+        "quiet": {
+          "additionalProperties": false,
+          "description": "The quiet time",
+          "properties": {
+            "brightness": {
+              "description": "Of the effect of the state, with dim; 30 without",
+              "maximum": 100.0,
+              "minimum": 1.0,
+              "type": "integer",
+              "x-unit": "%"
+            },
+            "effect": {
+              "description": "off: the states dark; dim: at brightness % of their effect. dim without",
+              "enum": [
+                "off",
+                "dim"
+              ],
+              "type": "string"
+            },
+            "from": {
+              "description": "HH:MM in the time zone of the schedule; needed with mode time, else 22:00 without",
+              "type": "string"
+            },
+            "mode": {
+              "description": "never; time: from to to; dark: from sunset to sunrise at the datum of the map",
+              "enum": [
+                "never",
+                "time",
+                "dark"
+              ],
+              "type": "string"
+            },
+            "scope": {
+              "description": "standing: only while the mower stands (IDLE without a sub state, or PAUSED); always. standing without",
+              "enum": [
+                "standing",
+                "always"
+              ],
+              "type": "string"
+            },
+            "to": {
+              "description": "HH:MM, not the same as from (-32602 same); before from: over midnight; else 07:00 without",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "quiet"
+      ],
+      "type": "object"
+    },
+    "light.set_quiet.result": {
+      "additionalProperties": false,
+      "description": "The result of light.set_quiet: The quiet time now",
+      "properties": {
+        "quiet": {
+          "additionalProperties": false,
+          "description": "The quiet time",
+          "properties": {
+            "brightness": {
+              "description": "Of the effect of the state, with dim; 30 without",
+              "maximum": 100.0,
+              "minimum": 1.0,
+              "type": "integer",
+              "x-unit": "%"
+            },
+            "effect": {
+              "description": "off: the states dark; dim: at brightness % of their effect. dim without",
+              "enum": [
+                "off",
+                "dim"
+              ],
+              "type": "string"
+            },
+            "from": {
+              "description": "HH:MM in the time zone of the schedule; needed with mode time, else 22:00 without",
+              "type": "string"
+            },
+            "mode": {
+              "description": "never; time: from to to; dark: from sunset to sunrise at the datum of the map",
+              "enum": [
+                "never",
+                "time",
+                "dark"
+              ],
+              "type": "string"
+            },
+            "scope": {
+              "description": "standing: only while the mower stands (IDLE without a sub state, or PAUSED); always. standing without",
+              "enum": [
+                "standing",
+                "always"
+              ],
+              "type": "string"
+            },
+            "to": {
+              "description": "HH:MM, not the same as from (-32602 same); before from: over midnight; else 07:00 without",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode",
+            "from",
+            "to",
+            "scope",
+            "effect",
+            "brightness"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "quiet"
       ],
       "type": "object"
     },
@@ -13688,6 +13895,90 @@
       "additionalProperties": false,
       "description": "The result of sound.list: The sounds",
       "properties": {
+        "quiet": {
+          "additionalProperties": false,
+          "description": "The quiet time",
+          "properties": {
+            "effect": {
+              "description": "mute: no announcement; quieter: at volume % of the volume. quieter without",
+              "enum": [
+                "mute",
+                "quieter"
+              ],
+              "type": "string"
+            },
+            "from": {
+              "description": "HH:MM in the time zone of the schedule; needed with mode time, else 22:00 without",
+              "type": "string"
+            },
+            "mode": {
+              "description": "never; time: from to to; dark: from sunset to sunrise at the datum of the map",
+              "enum": [
+                "never",
+                "time",
+                "dark"
+              ],
+              "type": "string"
+            },
+            "scope": {
+              "description": "standing: only while the mower stands (IDLE without a sub state, or PAUSED); always. standing without",
+              "enum": [
+                "standing",
+                "always"
+              ],
+              "type": "string"
+            },
+            "to": {
+              "description": "HH:MM, not the same as from (-32602 same); before from: over midnight; else 07:00 without",
+              "type": "string"
+            },
+            "volume": {
+              "description": "Of the volume, with quieter; 30 without",
+              "maximum": 100.0,
+              "minimum": 1.0,
+              "type": "integer",
+              "x-unit": "%"
+            },
+            "warnings": {
+              "description": "keep: the alarm of an emergency and the announcement of a start of the schedule at the volume; quiet: these too as effect says. keep without",
+              "enum": [
+                "keep",
+                "quiet"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode",
+            "from",
+            "to",
+            "scope",
+            "effect",
+            "volume",
+            "warnings"
+          ],
+          "type": "object"
+        },
+        "quiet_next": {
+          "description": "The next start or end of the quiet time; null for mode never, with quiet_off_reason or without one ahead",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-unit": "unix s"
+        },
+        "quiet_now": {
+          "description": "The quiet time holds now (whether the mower stands aside)",
+          "type": "boolean"
+        },
+        "quiet_off_reason": {
+          "description": "Only when the quiet time cannot hold now: no datum for the sun, or a clock that is not safe (time/clock)",
+          "enum": [
+            "no_datum",
+            "clock_unsafe"
+          ],
+          "type": "string"
+        },
         "situations": {
           "description": "A situation, in the order to show them",
           "items": {
@@ -13771,7 +14062,10 @@
       },
       "required": [
         "situations",
-        "volume"
+        "volume",
+        "quiet",
+        "quiet_now",
+        "quiet_next"
       ],
       "type": "object"
     },
@@ -13821,6 +14115,148 @@
       "required": [
         "situation",
         "seconds"
+      ],
+      "type": "object"
+    },
+    "sound.set_quiet.params": {
+      "additionalProperties": false,
+      "description": "The params of sound.set_quiet: The quiet time",
+      "properties": {
+        "quiet": {
+          "additionalProperties": false,
+          "description": "The quiet time",
+          "properties": {
+            "effect": {
+              "description": "mute: no announcement; quieter: at volume % of the volume. quieter without",
+              "enum": [
+                "mute",
+                "quieter"
+              ],
+              "type": "string"
+            },
+            "from": {
+              "description": "HH:MM in the time zone of the schedule; needed with mode time, else 22:00 without",
+              "type": "string"
+            },
+            "mode": {
+              "description": "never; time: from to to; dark: from sunset to sunrise at the datum of the map",
+              "enum": [
+                "never",
+                "time",
+                "dark"
+              ],
+              "type": "string"
+            },
+            "scope": {
+              "description": "standing: only while the mower stands (IDLE without a sub state, or PAUSED); always. standing without",
+              "enum": [
+                "standing",
+                "always"
+              ],
+              "type": "string"
+            },
+            "to": {
+              "description": "HH:MM, not the same as from (-32602 same); before from: over midnight; else 07:00 without",
+              "type": "string"
+            },
+            "volume": {
+              "description": "Of the volume, with quieter; 30 without",
+              "maximum": 100.0,
+              "minimum": 1.0,
+              "type": "integer",
+              "x-unit": "%"
+            },
+            "warnings": {
+              "description": "keep: the alarm of an emergency and the announcement of a start of the schedule at the volume; quiet: these too as effect says. keep without",
+              "enum": [
+                "keep",
+                "quiet"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "quiet"
+      ],
+      "type": "object"
+    },
+    "sound.set_quiet.result": {
+      "additionalProperties": false,
+      "description": "The result of sound.set_quiet: The quiet time now",
+      "properties": {
+        "quiet": {
+          "additionalProperties": false,
+          "description": "The quiet time",
+          "properties": {
+            "effect": {
+              "description": "mute: no announcement; quieter: at volume % of the volume. quieter without",
+              "enum": [
+                "mute",
+                "quieter"
+              ],
+              "type": "string"
+            },
+            "from": {
+              "description": "HH:MM in the time zone of the schedule; needed with mode time, else 22:00 without",
+              "type": "string"
+            },
+            "mode": {
+              "description": "never; time: from to to; dark: from sunset to sunrise at the datum of the map",
+              "enum": [
+                "never",
+                "time",
+                "dark"
+              ],
+              "type": "string"
+            },
+            "scope": {
+              "description": "standing: only while the mower stands (IDLE without a sub state, or PAUSED); always. standing without",
+              "enum": [
+                "standing",
+                "always"
+              ],
+              "type": "string"
+            },
+            "to": {
+              "description": "HH:MM, not the same as from (-32602 same); before from: over midnight; else 07:00 without",
+              "type": "string"
+            },
+            "volume": {
+              "description": "Of the volume, with quieter; 30 without",
+              "maximum": 100.0,
+              "minimum": 1.0,
+              "type": "integer",
+              "x-unit": "%"
+            },
+            "warnings": {
+              "description": "keep: the alarm of an emergency and the announcement of a start of the schedule at the volume; quiet: these too as effect says. keep without",
+              "enum": [
+                "keep",
+                "quiet"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode",
+            "from",
+            "to",
+            "scope",
+            "effect",
+            "volume",
+            "warnings"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "quiet"
       ],
       "type": "object"
     },
@@ -18990,11 +19426,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:81",
+  "$id": "urn:mowbite-os:api:82",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 81,
+  "x-api": 82,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -19902,7 +20338,7 @@
       "result": "#/$defs/light.preview.result"
     },
     "light.reset": {
-      "description": "Back to the default profile; ends a preview",
+      "description": "Back to the default profile; ends a preview; keeps the quiet time",
       "node": "mowbite_light",
       "offered": "",
       "params": "#/$defs/light.reset.params",
@@ -19914,6 +20350,13 @@
       "offered": "",
       "params": "#/$defs/light.set_profile.params",
       "result": "#/$defs/light.set_profile.result"
+    },
+    "light.set_quiet": {
+      "description": "Stores the quiet time of the lights. An emergency, the ready signal of STOP, the announcement of a start of the schedule and light.preview show as ever. -32602 with data field and reason (missing, value, time, same); -32004 while an update holds the mower",
+      "node": "mowbite_light",
+      "offered": "",
+      "params": "#/$defs/light.set_quiet.params",
+      "result": "#/$defs/light.set_quiet.result"
     },
     "logs.recent": {
       "description": "The last log lines from WARN on, oldest first, logins hidden",
@@ -20341,6 +20784,13 @@
       "offered": "with a speaker and at least one sound",
       "params": "#/$defs/sound.play.params",
       "result": "#/$defs/sound.play.result"
+    },
+    "sound.set_quiet": {
+      "description": "Stores the quiet time of the sounds; sound.play plays as ever, volume 0 stays silent. -32602 with data field and reason (missing, value, time, same); -32004 while an update holds the mower",
+      "node": "mowbite_sound",
+      "offered": "with a speaker and at least one sound",
+      "params": "#/$defs/sound.set_quiet.params",
+      "result": "#/$defs/sound.set_quiet.result"
     },
     "sound.stop": {
       "description": "Ends the sound that plays; refused (SOUND_REFUSED) in an emergency",
