@@ -858,6 +858,9 @@
           "$ref": "#/$defs/event.OBSTACLE_SIGHT"
         },
         {
+          "$ref": "#/$defs/event.REVERSING_WITHOUT_SIGHT"
+        },
+        {
           "$ref": "#/$defs/event.METHODS_CHANGED"
         },
         {
@@ -6319,6 +6322,90 @@
       "type": "object",
       "x-emitter": "bridge"
     },
+    "event.REVERSING_WITHOUT_SIGHT": {
+      "additionalProperties": false,
+      "description": "Docking drives backwards although a sensor that watches behind the mower (obstacle_watch_sources) does not see: it waited for it up to obstacle_watch_wait s. Once per docking, only while obstacle_mode is stop or more, never for a sensor that is not set up. A reminder only: the sight of OBSTACLE_SIGHT stays as it was",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why it does not see (x-reasons)",
+          "enum": [
+            "TOO_DARK",
+            "TOO_BRIGHT",
+            "COVERED",
+            "NO_SIGNAL",
+            "TOO_HOT",
+            "SELF_TEST",
+            "LOCKED_AFTER_CRASH"
+          ],
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always warning",
+          "enum": [
+            "warning"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "The sensor, e.g. rear",
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "REVERSING_WITHOUT_SIGHT",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
     "event.SCHEDULE_START": {
       "additionalProperties": false,
       "description": "A plan of the schedule starts: the mower announces it for seconds, then checks again and leaves the docking station",
@@ -7459,6 +7546,7 @@
               "OBSTACLE_AVOIDED",
               "OBSTACLES_CLEARED",
               "OBSTACLE_SIGHT",
+              "REVERSING_WITHOUT_SIGHT",
               "METHODS_CHANGED",
               "SETUP_STEP",
               "SETUP"
@@ -18764,11 +18852,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:79",
+  "$id": "urn:mowbite-os:api:80",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 79,
+  "x-api": 80,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -23241,6 +23329,105 @@
         "fields": {},
         "resume": "user",
         "severity": "error"
+      }
+    },
+    "REVERSING_WITHOUT_SIGHT": {
+      "COVERED": {
+        "class": "cause",
+        "description": "The lens of the sensor is covered or dirty",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning"
+      },
+      "LOCKED_AFTER_CRASH": {
+        "class": "cause",
+        "description": "The camera stays off after a kernel crash while it ran, until its lock on the mower is removed",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Das Protokoll für eine Meldung sichern. In der App erst entsperren, wenn klar ist, dass der Absturz nicht von der Kamera kam.",
+            "help": "Das Betriebssystem des Mähers ist abgestürzt, während diese Kamera lief. Sie bleibt aus, bis die Sperre auf dem Mäher gelöscht ist.",
+            "name": "Kamera gesperrt"
+          },
+          "en": {
+            "fix": "Keep the log for a report. Unlock it in the app only once it is clear the crash didn't come from the camera.",
+            "help": "The operating system of the mower crashed while this camera ran. It stays off until the lock on the mower is deleted.",
+            "name": "Camera locked"
+          }
+        }
+      },
+      "NO_SIGNAL": {
+        "class": "symptom",
+        "description": "The camera gives no picture, or its process ended",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Kurz warten. Bleibt es dabei, MowBite OS neu starten.",
+            "help": "Die Kamera liefert gerade kein Bild.",
+            "name": "Kein Bild"
+          },
+          "en": {
+            "fix": "Wait a moment. If it stays so, restart MowBite OS.",
+            "help": "The camera gives no picture right now.",
+            "name": "No picture"
+          }
+        }
+      },
+      "SELF_TEST": {
+        "class": "cause",
+        "description": "The test of the camera after the start is pending or running; it passes on its own",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Warten, bis der Test durch ist.",
+            "help": "Die Kamera prüft sich nach dem Start einmal selbst. Das geht nur, wenn der Mäher steht und das Messer aus ist.",
+            "name": "Selbsttest"
+          },
+          "en": {
+            "fix": "Wait until the test is done.",
+            "help": "The camera tests itself once after the start. That only works while the mower stands with the blade off.",
+            "name": "Self-test"
+          }
+        }
+      },
+      "TOO_BRIGHT": {
+        "class": "cause",
+        "description": "The image of the sensor is too bright: glare, a low sun",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning"
+      },
+      "TOO_DARK": {
+        "class": "cause",
+        "description": "The image of the sensor is too dark to see",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning"
+      },
+      "TOO_HOT": {
+        "class": "cause",
+        "description": "The computer of the mower is too hot, the camera pauses",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Warten, bis er abgekühlt ist.",
+            "help": "Der Rechner des Mähers ist zu warm, die Kamera macht eine Pause.",
+            "name": "Zu warm"
+          },
+          "en": {
+            "fix": "Wait until it has cooled down.",
+            "help": "The computer of the mower is too hot, so the camera pauses.",
+            "name": "Too hot"
+          }
+        }
       }
     },
     "SETUP_BLOCKED": {

@@ -1327,6 +1327,16 @@ std::vector<ReasonEntry> SightReasons() {
   return reasons;
 }
 
+// Why a sensor that watches behind the mower does not see, as SightReasons without NOT_SET_UP: a warning each.
+std::vector<ReasonEntry> WatchReasons() {
+  std::vector<ReasonEntry> reasons;
+  for (const char* code :
+       {"TOO_DARK", "TOO_BRIGHT", "COVERED", "NO_SIGNAL", "TOO_HOT", "SELF_TEST", "LOCKED_AFTER_CRASH"}) {
+    reasons.push_back(R(code, "warning", "auto"));
+  }
+  return reasons;
+}
+
 // The triggers of an incident, the reasons of INCIDENT: each a notice without fields of its own.
 std::vector<ReasonEntry> IncidentKinds() {
   const auto kind = [](const char* code, const char* text) {
@@ -1479,6 +1489,7 @@ const std::map<std::string, std::set<std::string>>& ReasonSymptoms() {
       {"OBSTACLE_SIGHT", {"NO_SIGNAL"}},
       {"RECORDED_BODY_KEPT", {"SAVE_FAILED"}},
       {"RECORDING_REFUSED", {"EMERGENCY", "SAVE_FAILED"}},
+      {"REVERSING_WITHOUT_SIGHT", {"NO_SIGNAL"}},
       {"SETUP_BLOCKED", {"DRIVER_MISSING", "EMERGENCY", "NO_DATA"}},
       {"SETUP_REFUSED", {"DRIVER_MISSING", "EMERGENCY"}},
       {"SETUP_STEP",
@@ -1978,6 +1989,14 @@ const std::vector<EventEntry>& Events() {
              Text("severity", "warning with at_start, else info", true, {"info", "warning"}),
              Text("resume", "Always auto", true, {"auto"})},
             SightReasons(), "info", "auto"),
+      Event("REVERSING_WITHOUT_SIGHT", "logic",
+            "Docking drives backwards although a sensor that watches behind the mower (obstacle_watch_sources) does "
+            "not see: it waited for it up to obstacle_watch_wait s. Once per docking, only while obstacle_mode is stop "
+            "or more, never for a sensor that is not set up. A reminder only: the sight of OBSTACLE_SIGHT stays as it "
+            "was",
+            {Text("reason", "Why it does not see (x-reasons)"), Text("source", "The sensor, e.g. rear"),
+             Text("severity", "Always warning", true, {"warning"}), Text("resume", "Always auto", true, {"auto"})},
+            WatchReasons(), "warning", "auto"),
       Event("METHODS_CHANGED", "bridge",
             "rpc.methods lists other methods than before: the changes of one second together, also those of the start",
             Notice({Names("added", "Methods offered now"), Names("removed", "Methods no longer offered")})),
