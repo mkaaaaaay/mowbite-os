@@ -387,6 +387,7 @@ class McuNode : public rclcpp::Node {
     config.blade_stop_time_s = read_only ? 0.0 : declare_parameter("blade_stop_time", config.blade_stop_time_s);
     config.blade_still_rpm = static_cast<int>(std::clamp<int64_t>(
         declare_parameter<int64_t>("blade_still_rpm", config.blade_still_rpm), 0, std::numeric_limits<int>::max()));
+    config.blade_restart_s = declare_parameter("blade_restart", config.blade_restart_s);
     config.wheel_stop_time_s = read_only ? 0.0 : declare_parameter("wheel_stop_time", config.wheel_stop_time_s);
     config.wheel_still_mps = declare_parameter("wheel_still_speed", config.wheel_still_mps);
     // Read only another program owns the MCU: no frame for a drive board that keeps current.

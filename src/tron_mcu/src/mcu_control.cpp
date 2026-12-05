@@ -172,6 +172,7 @@ void CheckConfig(const McuControlConfig& config, bool heartbeat_only) {
   CheckRange("imu_start_timeout", config.imu_start_timeout_s, true, 10.0);
   CheckRange("speed_repeat_window", config.speed_repeat_window_s, true, 3.0);
   CheckRange("blade_stop_time", config.blade_stop_time_s, true, 30.0);
+  CheckRange("blade_restart", config.blade_restart_s, true, 5.0);
   CheckRange("wheel_stop_time", config.wheel_stop_time_s, true, 10.0);
   CheckRange("silence_max", config.silence_max_s, true, kMaxSilenceS);
   CheckRange("silence_last_setpoint_max", config.silence_last_setpoint_max_s, true, kMaxSilenceS);
@@ -836,7 +837,8 @@ std::vector<SubPacket> McuControl::Tick(double now, const WallClock& wall) {
   if (flags) Latch(flags, rising);
   if (flags && !latched_before && MeasureOpen(now)) {
     if (moving_ && (flags & ~kBoardWheelStopReasons) == 0) input_hold_since_s_ = now;
-    if (blade_request_ && measure_->blade_removed) blade_hold_since_s_ = now;
+    // Only a blade that runs as asked for: an on that still waits would go out after the input.
+    if (blade_request_ && blade_on_ == blade_request_->setting && measure_->blade_removed) blade_hold_since_s_ = now;
   }
   // A gap in the IMU latches like the flags; before the first sample it only blocks.
   if (last_imu_sample_s_ && ImuStale(now)) Latch(kReasonImuTimeout);
@@ -966,7 +968,10 @@ std::vector<SubPacket> McuControl::Tick(double now, const WallClock& wall) {
   if (blade_request_ && !blade_held && now + kDeadlineSlackS >= blade_request_->until_s) {
     DropBlade(BladeOffReason::kLeaseExpired);
   }
-  if (blade_request_ && blade_on_ != blade_request_->setting) {
+  // After an off the blade runs down first: the on frame waits, the request stays.
+  const bool running_down = !blade_on_ && blade_off_since_s_ &&
+                            now - *blade_off_since_s_ + kDeadlineSlackS < config_.blade_restart_s;
+  if (blade_request_ && blade_on_ != blade_request_->setting && !running_down) {
     CutterCommand command;
     command.blade_on = true;
     command.blade_speed_percent = blade_request_->setting.speed_percent;

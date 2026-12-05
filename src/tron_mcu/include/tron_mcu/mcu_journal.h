@@ -64,6 +64,7 @@ inline void to_json(nlohmann::json& j, const McuControlConfig& c) {
   j["drive_hold_s"] = c.drive_hold_s;
   j["drive_hold_retry_s"] = c.drive_hold_retry_s;
   j["drive_hold_tries"] = c.drive_hold_tries;
+  j["blade_restart_s"] = c.blade_restart_s;
 }
 // Fields that came later take the value the journals from before ran with; all else is required.
 inline void from_json(const nlohmann::json& j, McuControlConfig& c) {
@@ -109,6 +110,7 @@ inline void from_json(const nlohmann::json& j, McuControlConfig& c) {
   c.drive_hold_s = j.value("drive_hold_s", McuControlConfig{}.drive_hold_s);
   c.drive_hold_retry_s = j.value("drive_hold_retry_s", McuControlConfig{}.drive_hold_retry_s);
   c.drive_hold_tries = j.value("drive_hold_tries", McuControlConfig{}.drive_hold_tries);
+  c.blade_restart_s = j.value("blade_restart_s", 0.0);
 }
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(SensorInfo, bumper, rain, lift, stop, power_off, battery_gate, cutter_size,
                                    press_module, bumper_right, bumper_left)
@@ -120,7 +122,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BladeRequest, on, speed_percent, height_mm, l
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(SubPacket, type, module, payload)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(MotorInfo, rpm, current_raw, voltage_raw, temperature_c, status)
 
-static_assert(sizeof(McuControlConfig) == 376);
+static_assert(sizeof(McuControlConfig) == 384);
 static_assert(sizeof(SensorInfo) == 10);
 static_assert(sizeof(ImuCounts) == 18);
 static_assert(sizeof(VersionInfo) == 9);

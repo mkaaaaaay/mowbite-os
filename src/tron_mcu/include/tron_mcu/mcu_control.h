@@ -56,6 +56,11 @@ struct McuControlConfig {
   // off latches the emergency, and the off frames go out again. 0 turns the check off.
   double blade_stop_time_s = 5.0;
   int blade_still_rpm = 100;
+  // The cutter board reports a fault (-1) for an on frame 0.3 to 0.5 s after an off, while the blade still runs down
+  // (05.12.; down within 0.6 s with the disc, 14.11.; its rpm report drops to 0 at once and does not show it). An on
+  // frame waits until blade_restart_s after the last off frame began; the request is taken at once and its lease runs.
+  // 0 sends it at once.
+  double blade_restart_s = 0;
   // The MCU does not confirm a stop either. A wheel it reports at wheel_still_mps or more for kWheelTurningS in a row,
   // wheel_stop_time_s or later after the stop frames began, latches MOWER_NOT_STOPPED and the stop frames go out
   // again; the first report of standing wheels from then on ends the check, while the emergency is latched it goes on.
@@ -294,8 +299,8 @@ struct McuControlStatus {
 // the cmd_vel watchdog, the lease of the blade or the checks of telemetry and IMU off. The ranges, in s:
 // cmd_vel_timeout (0, 1] (with heartbeat_only of T2 in mowbite-measure (0, 10]), telemetry_timeout (0, 3],
 // blade_lease_max (0, 5], imu_timeout [0, 2] (0 without forwarding), imu_start_timeout [0, 10],
-// speed_repeat_window [0, 3], blade_stop_time [0, 30], wheel_stop_time [0, 10], silence_max and
-// silence_last_setpoint_max [0, kMaxSilenceS], silence_stop_delay [0, 2], heartbeat_after_speed [0, 0.5],
+// speed_repeat_window [0, 3], blade_stop_time [0, 30], blade_restart [0, 5], wheel_stop_time [0, 10], silence_max
+// and silence_last_setpoint_max [0, kMaxSilenceS], silence_stop_delay [0, 2], heartbeat_after_speed [0, 0.5],
 // stop_clear_period 0 or [0.1, 0.5] (a press is timed in its steps), stop_clear_delay [1, 5] (the board stops blade
 // and wheels by its own latch first). Also for a still speed that would switch its check off: blade_still_rpm
 // [1, 500], wheel_still_mps (0, 0.1]; and blade_speed_percent [1, 100]. drive_hold_current_raw [0, 32767], with it
@@ -455,7 +460,7 @@ class McuControl {
   // Since `since` only reasons of `inputs` are latched, for less than hold_s, in an open measurement of a running setup
   // step and with nothing else that blocks.
   bool InputLatchHolds(const std::optional<double>& since, uint32_t inputs, double hold_s, double now) const;
-  // The blade request of a measurement outlasts an input latch of the board (kMeasureBladeHoldS).
+  // The running blade of a measurement outlasts an input latch of the board (kMeasureBladeHoldS).
   bool BladeHeld(double now) const;
   // A clear asked for by setup/firmware_measure may go out: wheels and blade stand, and the mark is there for STOP.
   bool MeasureClearPending(double now) const;
@@ -586,7 +591,7 @@ class McuControl {
   bool measure_open_ = false;
   // When the board latched an input while the wheels drove in an open measurement; empty once the hold ended.
   std::optional<double> input_hold_since_s_;
-  // The same for the blade request, only with the blade removed.
+  // The same for a running blade, only with the blade removed.
   std::optional<double> blade_hold_since_s_;
   // clear_seq of the signal already taken; empty while it is not fresh and active.
   std::optional<uint32_t> measure_clear_seen_;

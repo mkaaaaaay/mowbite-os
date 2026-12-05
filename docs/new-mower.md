@@ -112,7 +112,8 @@ corrections from the expected source, otherwise `RTK_FLOAT`.
   running. Without `blade_height_control`, the logic always sends 0.
 - **Blade motor fault (stall, overload, over-current):** Shut the blade off with `BLADE_OFF_MOTOR_FAULT` and reject
   further blade requests, naming the fault, until a board report arrives without a fault. Do not raise an emergency for
-  this.
+  this. If the board faults on an enable shortly after a disable, accept the request but send the enable only after the
+  run-down, and drop it when the request ends meanwhile (`tron_mcu`: `blade_restart`).
 - **Charging (`hw/charge`):** `on: false` stops charging immediately and keeps it off until `on: true` arrives or
   contact is lost. `host_charge_control` indicates whether the host controls charging or the board charges on its own; a
   driver without `charge_stop` in `hw/capabilities` replies with `success: false`.

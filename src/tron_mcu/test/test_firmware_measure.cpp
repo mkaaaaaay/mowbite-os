@@ -532,6 +532,80 @@ TEST_F(InputHoldTest, AnEmergencyOfTheLogicEndsTheHoldAtOnce) {
   EXPECT_TRUE(Times(IsMovingSpeed, t1 + 0.005).empty());
 }
 
+// An on that still waits for the run-down (blade_restart) is no running blade: it never goes out after the input.
+class InputHoldRestartTest : public InputHoldTest {
+ protected:
+  static McuControlConfig Config() {
+    McuControlConfig config = MeasureConfig();
+    config.blade_restart_s = 1.0;
+    return config;
+  }
+  InputHoldRestartTest() : InputHoldTest(Config()) {
+    blade_removed_ = true;
+  }
+  // The blade runs, goes off and is asked for again 0.3 s later; the input comes during the wait.
+  void InputDuringTheWait(bool SensorInfo::*input) {
+    Run(0.1);
+    control_.ReleaseEmergency(now_, 0);
+    Run(1.2);
+    ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+    Run(1.5);
+    ASSERT_TRUE(control_.Status(now_).blade_on);
+    const double off = now_;
+    ASSERT_EQ(control_.SetBlade(BladeRequest{}, now_), BladeResult::kOk);
+    Run(off + 0.3);
+    ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+    Run(off + 0.5);
+    ASSERT_TRUE(control_.Status(now_).measuring);
+    ASSERT_FALSE(control_.Status(now_).latched);
+    sensor_.*input = true;
+    Run(off + 3.0);
+    EXPECT_TRUE(control_.Status(now_).latched);
+    EXPECT_TRUE(Times(IsBladeOn, off + 0.005).empty());
+    EXPECT_FALSE(control_.Status(now_).blade_on);
+    EXPECT_EQ(control_.Status(now_).blade_off_reason, BladeOffReason::kBlocked);
+  }
+};
+
+TEST_F(InputHoldRestartTest, AStopDuringTheWaitDropsTheOn) {
+  InputDuringTheWait(&SensorInfo::stop);
+}
+
+TEST_F(InputHoldRestartTest, ALiftDuringTheWaitDropsTheOn) {
+  InputDuringTheWait(&SensorInfo::lift);
+}
+
+TEST_F(InputHoldRestartTest, ABumperDuringTheWaitDropsTheOn) {
+  InputDuringTheWait(&SensorInfo::bumper_left);
+}
+
+// Without a wait either: the request and the input come in the same tick.
+TEST_F(InputHoldTest, AnOnInTheTickOfTheInputIsDropped) {
+  blade_removed_ = true;
+  Run(0.1);
+  control_.ReleaseEmergency(now_, 0);
+  Run(0.5);
+  ASSERT_FALSE(control_.Status(now_).latched);
+  ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+  sensor_.stop = true;
+  Run(3.0);
+  EXPECT_TRUE(Times(IsBladeOn).empty());
+}
+
+TEST_F(InputHoldTest, AChangeInTheTickOfTheInputEndsTheBladeInstead) {
+  blade_removed_ = true;
+  const double t0 = DriveThenInput(&SensorInfo::stop);
+  ASSERT_TRUE(control_.Status(now_).blade_on);
+  BladeRequest slower = BladeOn();
+  slower.speed_percent = 50;
+  ASSERT_EQ(control_.SetBlade(slower, now_), BladeResult::kOk);
+  Run(t0 + 1.5);
+  EXPECT_TRUE(Times(IsBladeOn, t0 + 0.005).empty());
+  const auto off = Times(IsBladeOff, t0 + 0.005);
+  ASSERT_FALSE(off.empty());
+  EXPECT_LE(off.front(), t0 + 0.011);
+}
+
 class InputHoldImuTest : public InputHoldTest {
  protected:
   static McuControlConfig Config() {
