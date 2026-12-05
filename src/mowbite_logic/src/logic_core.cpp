@@ -52,12 +52,13 @@ std::string ConfigRangeProblem(const LogicConfig& config) {
     return std::all_of(values.begin(), values.end(), [](double v) { return std::isfinite(v); });
   };
   if (!finite({o.free_wait, o.near_wait, o.near_ahead, o.stale, o.avoid_wait, o.avoid_still, o.avoid_sigma,
-               o.avoid_clearance, o.avoid_pass_clearance, o.avoid_keep, o.avoid_speed})) {
+               o.avoid_clearance, o.avoid_pass_clearance, o.avoid_keep, o.avoid_speed, o.watch_wait})) {
     return "the obstacle_* values need to be numbers";
   }
-  if (!(o.free_wait > 0) || !(o.near_wait >= o.free_wait) || !(o.near_ahead >= 0) || !(o.stale > 0)) {
+  if (!(o.free_wait > 0) || !(o.near_wait >= o.free_wait) || !(o.near_ahead >= 0) || !(o.stale > 0) ||
+      !(o.watch_wait >= 0)) {
     return "obstacle_free_wait and obstacle_stale need to be above 0, obstacle_near_wait at least obstacle_free_wait, "
-           "obstacle_near_ahead 0 or more";
+           "obstacle_near_ahead and obstacle_watch_wait 0 or more";
   }
   if (!(o.avoid_clearance >= 0.30) || !(o.avoid_sigma >= 2.0) || !(o.avoid_pass_clearance >= 0.10) ||
       !(o.avoid_pass_clearance <= o.avoid_clearance) || !(o.avoid_speed > 0 && o.avoid_speed <= 0.3) ||

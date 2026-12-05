@@ -32,6 +32,9 @@ struct ObstacleTrackSample {
   double y = 0.0;
   double radius = 0.0;
   double sigma = 0.0;
+  // As ahead and zone, for driving backwards: its edge from the back of the mower against the heading (m).
+  double behind = 0.0;
+  int zone_behind = 0;
 };
 
 // obstacles/status: whether every sensor sees, and the tracks. A status with a track that holds a number that is not
@@ -39,6 +42,10 @@ struct ObstacleTrackSample {
 struct ObstacleSample {
   bool sight = true;
   std::vector<ObstacleTrackSample> tracks;
+  // Whether every watch sensor sees (true without one), else why not and which.
+  bool watch_sight = true;
+  std::string watch_reason{};
+  std::string watch_source{};
 };
 
 struct ObstacleConfig {
@@ -61,6 +68,9 @@ struct ObstacleConfig {
   double avoid_keep = 1800.0;
   // m/s at most on the way around them, with the blade on.
   double avoid_speed = 0.3;
+  // s docking waits for the watch sensors to see before a leg backwards, from when it first asked them; then it drives
+  // without them and tells so (REVERSING_WITHOUT_SIGHT).
+  double watch_wait = 5.0;
   // A hit of the bumper while the mower drove forwards by itself, with any obstacle_mode: a circle ahead of the nose
   // as wide as the body, bump_gap (m) beyond where the body reaches when it turns on the spot, so that the mower can
   // turn away from it: the planner checks that turn with its spin_margin (0.05 m), the rest is for the noise of the
@@ -111,10 +121,10 @@ struct ObstacleNote {
 };
 
 // The hold for obstacles (FP30 stop): with obstacle_mode stop on a platform proven for it, the mower stands while a
-// confirmed track lies in the stop zone, and goes on once that zone is seen free for free_wait (near_wait after a thing
+// confirmed track lies in the stop zone of the way it drives (SetMotion), and goes on once that zone is seen free for free_wait (near_wait after a thing
 // right at the nose). A place out of view or without sight is never free; a status that stops coming starts nothing.
-// obstacle_mode show only notes where the mower would have stopped. The core applies the hold to MOWING, to the map
-// legs of DOCKING (logic_obstacle.cpp) and to a start of mowing (WaiveForStart, StartProblem), as undocking does not
+// obstacle_mode show only notes where the mower would have stopped. The core applies the hold to MOWING, to the legs
+// of DOCKING (DockingPart::ObstacleLeg) and to a start of mowing (WaiveForStart, StartProblem), as undocking does not
 // wait for it. With obstacle_mode avoid, objects alone that hold the mower and stand become
 // circles to drive around (AvoidDue, Avoid); a confirmed object inside a circle holds the mower no more, a person or
 // animal there still does.
@@ -138,6 +148,25 @@ class ObstaclePart {
   // Whether Tick at now_s would find the status stale that is fresh until then.
   bool GoesStale(double now_s) const {
     return fresh_ && last_at_ && now_s - *last_at_ > config_.stale;
+  }
+  // The first of obstacle_watch_sources of hw/capabilities, empty without one: the sensors that look only while asked.
+  void SetWatch(const std::string& source) {
+    watch_ = source;
+  }
+  const std::string& watch() const {
+    return watch_;
+  }
+  // The watch sensors see, by a status that is not stale; else why not and which.
+  bool WatchSees() const {
+    return fresh_ && last_.watch_sight;
+  }
+  std::string WatchReason() const;
+  std::string WatchSource() const;
+  // Which way the mower drives, for the zone that holds it: behind its back while it drives backwards; living_only:
+  // only persons and animals hold it. The next status counts with it.
+  void SetMotion(bool reverse, bool living_only) {
+    reverse_ = reverse;
+    living_only_ = living_only;
   }
   // The mower is to stand for an obstacle.
   bool Holding() const {
@@ -231,6 +260,9 @@ class ObstaclePart {
   bool TravelsForwards() const;
 
   ObstacleConfig config_;
+  std::string watch_;
+  bool reverse_ = false;
+  bool living_only_ = false;
   int setting_ = 0;
   int mode_max_ = 0;
   ObstacleSample last_;

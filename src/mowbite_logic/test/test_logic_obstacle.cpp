@@ -639,3 +639,89 @@ TEST(ObstacleBump, TheMessageForTheMapTellsEveryCircleWithItsSource) {
                            {"x":4.0,"y":3.0,"r":0.6,"source":"vision","since":1130,"track_id":7}]})"));
   EXPECT_EQ(KeepOutMessage({}, 1000.0).dump(), R"({"circles":[]})");
 }
+
+namespace {
+
+// A thing behind the back of the mower: in the stop zone behind, none ahead.
+ObstacleTrackSample Behind(uint32_t id, const char* kind, double behind = 0.7) {
+  ObstacleTrackSample track = Track(id, kind, kNone, -1.5);
+  track.behind = behind;
+  track.zone_behind = kStop;
+  return track;
+}
+
+}  // namespace
+
+TEST(ObstaclePart, BackwardsTheZoneBehindHolds) {
+  ObstaclePart part = Armed();
+  part.OnStatus(Seen({Behind(1, "OBJECT")}), 0, true);
+  EXPECT_FALSE(part.Holding());
+  part.SetMotion(true, false);
+  part.OnStatus(Seen({Behind(1, "OBJECT")}), 0.1, true);
+  EXPECT_TRUE(part.Holding());
+  // Ahead does not count backwards.
+  ObstaclePart ahead = Armed();
+  ahead.SetMotion(true, false);
+  ahead.OnStatus(Seen({Track(2, "PERSON", kStop, 0.7)}), 0, true);
+  EXPECT_FALSE(ahead.Holding());
+}
+
+TEST(ObstaclePart, OnlyPersonsAndAnimalsHoldWhereAsked) {
+  ObstaclePart part = Armed();
+  part.SetMotion(true, true);
+  part.OnStatus(Seen({Behind(1, "OBJECT"), Behind(2, "UNKNOWN")}), 0, true);
+  EXPECT_FALSE(part.Holding());
+  part.OnStatus(Seen({Behind(1, "OBJECT"), Behind(3, "ANIMAL")}), 0.1, true);
+  EXPECT_TRUE(part.Holding());
+  EXPECT_EQ(part.Why().fields.at("kind"), "ANIMAL");
+}
+
+TEST(ObstaclePart, BackwardsFreeCountsOnlyWhileTheWatchSees) {
+  ObstaclePart part = Armed();
+  part.SetMotion(true, true);
+  part.OnStatus(Seen({Behind(1, "PERSON")}), 0, true);
+  ASSERT_TRUE(part.Holding());
+  // The sensors ahead see, the watch does not: nothing behind is seen free.
+  ObstacleSample blind = Seen({});
+  blind.watch_sight = false;
+  blind.watch_reason = "TOO_DARK";
+  blind.watch_source = "rear";
+  Feed(part, blind, 0.1, 20.0);
+  EXPECT_TRUE(part.Holding());
+  EXPECT_FALSE(part.WatchSees());
+  Feed(part, Seen({}), 20.1, 30.0);
+  EXPECT_TRUE(part.Holding());
+  part.OnStatus(Seen({}), 30.15, false);
+  EXPECT_FALSE(part.Holding());
+}
+
+TEST(ObstaclePart, BackwardsAThingRightAtTheBackWaitsThirtySeconds) {
+  ObstaclePart part = Armed();
+  part.SetMotion(true, false);
+  part.OnStatus(Seen({Behind(1, "OBJECT", 0.3)}), 0, true);
+  Feed(part, Seen({}), 0.1, 30.0);
+  EXPECT_TRUE(part.Holding());
+  part.OnStatus(Seen({}), 30.15, false);
+  EXPECT_FALSE(part.Holding());
+}
+
+TEST(ObstaclePart, TheWatchSeesOnlyByAFreshStatus) {
+  ObstaclePart part = Armed();
+  part.SetWatch("rear");
+  EXPECT_FALSE(part.WatchSees());
+  EXPECT_EQ(part.WatchReason(), "NO_SIGNAL");
+  EXPECT_EQ(part.WatchSource(), "rear");
+  part.OnStatus(Seen({}), 0, false);
+  EXPECT_TRUE(part.WatchSees());
+  EXPECT_EQ(part.WatchReason(), "");
+  part.Tick(1.5);
+  EXPECT_FALSE(part.WatchSees());
+  EXPECT_EQ(part.WatchReason(), "NO_SIGNAL");
+  ObstacleSample dark = Seen({});
+  dark.watch_sight = false;
+  dark.watch_reason = "TOO_DARK";
+  dark.watch_source = "rear";
+  part.OnStatus(dark, 2.0, false);
+  EXPECT_EQ(part.WatchReason(), "TOO_DARK");
+  EXPECT_EQ(part.WatchSource(), "rear");
+}

@@ -92,6 +92,9 @@ void DockingPart::BeginDocking(CoreAccess core) {
   docking_leg_.reset();
   docking_last_kind_ = DockingLeg::Kind::kApproach;
   docking_hold_ = false;
+  watch_since_.reset();
+  watch_waited_ = false;
+  watch_told_ = false;
   docking_failure_.reset();
   realigned_ = false;
   docking_gps_wait_ = false;
@@ -142,9 +145,25 @@ std::optional<DockingLeg> DockingPart::TakeDockingLeg(CoreAccess core) {
     SetDockingLeg(core, std::move(out));
     if (!docking_leg_due_) return std::nullopt;
   }
+  const ObstaclePart& obstacles = core.obstacle_part();
+  const bool watched = docking_leg_due_->reverse && !obstacles.watch().empty() && obstacles.Armed();
+  // A watch sensor that is not set up is no sensor of this mower: nothing to wait for or tell.
+  const bool set_up = obstacles.WatchReason() != "NOT_SET_UP";
+  if (watched && set_up && !obstacles.WatchSees()) {
+    if (!watch_waited_) return std::nullopt;
+    if (!std::exchange(watch_told_, true)) {
+      core.AddEvent("REVERSING_WITHOUT_SIGHT", {{"reason", obstacles.WatchReason()},
+                                                {"source", obstacles.WatchSource()},
+                                                {"severity", "warning"},
+                                                {"resume", "auto"}});
+      core.Notify("Docking: backwards without sight behind the mower (" + obstacles.WatchSource() + ": " +
+                  obstacles.WatchReason() + ")");
+    }
+  }
   std::optional<DockingLeg> leg;
   leg.swap(docking_leg_due_);
   docking_leg_ = leg->kind;
+  docking_leg_reverse_ = leg->reverse;
   docking_leg_frame_ = leg->frame;
   docking_last_kind_ = leg->kind;
   docking_hold_ = false;
@@ -456,6 +475,7 @@ void DockingPart::WaitForDockingGps(CoreAccess core) {
 }
 
 void DockingPart::TickDocking(CoreAccess core, double now_s) {
+  TickWatch(core, now_s);
   const auto& mower = core.pose();
   // Poses of the marker age also while a leg in the map drives.
   AgeDockPose(now_s);
@@ -499,10 +519,41 @@ bool DockingPart::TowardsStation() const {
   return (docking_leg_ && towards(*docking_leg_)) || (docking_leg_due_ && towards(docking_leg_due_->kind));
 }
 
+std::optional<DockingPart::ObstacleLeg> DockingPart::ObstacleLegNow() const {
+  // While docking waits, the leg it stopped: a thing behind a leg backwards holds until it is seen free behind.
+  if (docking_obstacle_wait_) return obstacle_wait_leg_;
+  const auto near = [](DockingLeg::Kind kind) {
+    return kind != DockingLeg::Kind::kApproach && kind != DockingLeg::Kind::kDirect;
+  };
+  if (docking_leg_) {
+    if (docking_hold_) return std::nullopt;
+    return ObstacleLeg{docking_leg_reverse_, near(*docking_leg_)};
+  }
+  if (docking_leg_due_) return ObstacleLeg{docking_leg_due_->reverse, near(docking_leg_due_->kind)};
+  return std::nullopt;
+}
+
+bool DockingPart::WatchWanted(CoreFacts core) const {
+  if (core.state() != State::kDocking || core.obstacle_part().watch().empty() || core.obstacle_part().mode() < 1) {
+    return false;
+  }
+  if (MarkerWanted(core)) return true;
+  const auto leg = ObstacleLegNow();
+  return leg && (leg->reverse || leg->living_only);
+}
+
+void DockingPart::TickWatch(CoreFacts core, double now_s) {
+  if (!WatchWanted(core)) return;
+  if (!watch_since_) watch_since_ = now_s;
+  if (now_s - *watch_since_ >= core.config().obstacle.watch_wait) watch_waited_ = true;
+}
+
 void DockingPart::ObstacleHold(CoreAccess core, bool hold, const Reason& why) {
   if (hold == docking_obstacle_wait_ || core.state() != State::kDocking) return;
   if (hold) {
-    if (!TowardsStation()) return;
+    const auto leg = ObstacleLegNow();
+    if (!leg) return;
+    obstacle_wait_leg_ = *leg;
     CancelDockingLeg(core, why);
     docking_obstacle_wait_ = true;
     core.Notify("Docking waits: " + why.message);

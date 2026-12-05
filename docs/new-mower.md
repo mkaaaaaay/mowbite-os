@@ -971,6 +971,13 @@ shows it on the simulated Tron.
   or animal in it goes to `unplaced`. It shares the camera with the dock marker: the marker keeps its exposure and
   goes first, the watch takes the frames as they are and runs its model on a thread of its own, so that no
   measurement of the marker waits for it; a fault of its model ends the watch (NO_SIGNAL), not the marker.
+- What the OS does with such a watch: the logic asks it while docking wants the marker, on every leg of docking near
+  the station and on every leg backwards (`obstacle_mode` show or more), at least 2 Hz from it; without a message for
+  `WATCH_STALE_S` of `Obstacles.msg` it has no sight. Its sight counts on its own (`watch_sight` of
+  `obstacles/status`), not in the sight of the other sensors. A leg backwards waits for it up to
+  `obstacle_watch_wait` (5 s) from the first request, then goes without it and tells `REVERSING_WITHOUT_SIGHT`;
+  `NOT_SET_UP` is not waited for. Backwards the stop zones lie behind the back (`zone_behind`, the same distances as
+  ahead); near the station only persons and animals hold the mower, the station is an object itself.
 - Photos only while `obstacles/photos_wanted` (latched) is true: then at most one `hw/obstacle_images` a second, the
   whole image of a frame with finds as JPEG under 100 KB, with the stamp and source of that frame; the boxes are in
   its pixels. While it is false, no image leaves the process of the sensor.

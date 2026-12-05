@@ -1646,11 +1646,130 @@ TEST(Docking, AnObstacleOnTheWayToTheStationHoldsTheTryUntilItIsSeenFree) {
   Take(core, DockingLeg::Kind::kApproach);
 }
 
-TEST(Docking, AnObstacleDoesNotStopTheLineOntoTheStation) {
+// The station is an object itself: near it only persons and animals hold the mower.
+TEST(Docking, AnObjectDoesNotStopTheLineOntoTheStation) {
   TestCore core = AtTheGate();
   core.SetObstacleMode(2, 2);
-  EXPECT_FALSE(core.GateWanted());
-  core.OnObstacleStatus({true, {{3, "OBJECT", true, true, 0.2, 2, 0.0, 0.0, 0.0, 0.0}}}, 0);
+  EXPECT_TRUE(core.GateWanted());
+  core.OnObstacleStatus({true, {{3, "OBJECT", true, true, 0.2, 2, 0.0, 0.0, 0.0, 0.0, 0.2, 2}}}, 0);
   EXPECT_FALSE(core.TakeDriveCancel());
   EXPECT_TRUE(core.Docking());
+}
+
+// Backwards onto the station the zone behind the back holds; once it is seen free for the wait the try goes on from
+// where the mower stands, out to the start of the line first.
+TEST(Docking, APersonBehindStopsTheLineOntoTheStation) {
+  TestCore core = AtTheGate();
+  core.SetObstacleMode(2, 2);
+  // In the stop zone ahead only: not the way the mower drives.
+  core.OnObstacleStatus({true, {{3, "PERSON", true, true, 0.8, 2, 0.0, 0.0, 0.0, 0.0, 2.5, 0}}}, 0);
+  EXPECT_FALSE(core.TakeDriveCancel());
+  const ObstacleSample behind{true, {{4, "PERSON", true, true, 2.5, 0, 0.0, 0.0, 0.0, 0.0, 0.8, 2}}};
+  core.OnObstacleStatus(behind, 0.1);
+  EXPECT_TRUE(core.Docking());
+  EXPECT_TRUE(core.TakeDriveCancel());
+  EXPECT_FALSE(core.TakeDockingLeg());
+  // While it waits, the zone behind still counts.
+  for (double t = 0.2; t < 5.05; t += 0.1) core.OnObstacleStatus(behind, t);
+  for (double t = 5.1; t < 15.05; t += 0.1) core.OnObstacleStatus({true, {}}, t);
+  EXPECT_FALSE(core.TakeDockingLeg());
+  core.OnObstacleStatus({true, {}}, 15.2);
+  Take(core, DockingLeg::Kind::kOut);
+}
+
+TEST(Docking, NoHoldAtTheFirstContact) {
+  TestCore core = OntoTheContacts();
+  core.SetObstacleMode(2, 2);
+  core.OnHardwareStatus(Healthy(false, true));
+  core.TakeStopRequest();
+  EXPECT_FALSE(core.GateWanted());
+  core.OnObstacleStatus({true, {{4, "PERSON", true, true, 2.5, 0, 0.0, 0.0, 0.0, 0.0, 0.3, 2}}}, 0);
+  EXPECT_FALSE(core.TakeDriveCancel());
+  EXPECT_TRUE(core.Docking());
+}
+
+namespace {
+
+ObstacleSample Watch(bool sight, const std::string& reason = "") {
+  return {true, {}, sight, reason, sight ? "" : "rear"};
+}
+
+// Docking after the job with a sensor that watches behind the mower, at the start of the line.
+TestCore AtTheLine(int mode = 2) {
+  TestCore core = Ready();
+  core.SetObstacleWatch("rear");
+  core.SetObstacleMode(mode, 3);
+  CompleteJob(core);
+  Take(core, DockingLeg::Kind::kApproach);
+  // Over the areas forwards: not asked yet.
+  EXPECT_FALSE(core.WatchWanted());
+  core.OnPose(PoseAt(-0.21, 0.01, Rad(3)));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  core.TakeEvents();
+  return core;
+}
+
+}  // namespace
+
+TEST(Docking, ALegBackwardsWaitsForTheWatchThenGoesWithAWarning) {
+  TestCore core = AtTheLine();
+  EXPECT_TRUE(core.WatchWanted());
+  core.OnObstacleStatus(Watch(false, "NO_SIGNAL"), 1.0);
+  core.OnTick(1.0);
+  EXPECT_FALSE(core.TakeDockingLeg());
+  core.OnObstacleStatus(Watch(false, "TOO_DARK"), 5.9);
+  core.OnTick(5.9);
+  EXPECT_FALSE(core.TakeDockingLeg());
+  core.OnObstacleStatus(Watch(false, "TOO_DARK"), 6.0);
+  core.OnTick(6.0);
+  EXPECT_TRUE(Take(core, DockingLeg::Kind::kLine).reverse);
+  const auto events = core.TakeEvents();
+  const Event* sight = Find(events, "REVERSING_WITHOUT_SIGHT");
+  ASSERT_TRUE(sight);
+  EXPECT_EQ(sight->details["reason"], "TOO_DARK");
+  EXPECT_EQ(sight->details["source"], "rear");
+  EXPECT_EQ(sight->details["severity"], "warning");
+  // Once per docking.
+  core.OnPose(PoseAt(-0.74, 0.01, Rad(-3)));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  EXPECT_TRUE(Take(core, DockingLeg::Kind::kContact).reverse);
+  EXPECT_FALSE(Find(core.TakeEvents(), "REVERSING_WITHOUT_SIGHT"));
+}
+
+TEST(Docking, ALegBackwardsGoesAtOnceWhileTheWatchSees) {
+  TestCore core = AtTheLine();
+  core.OnTick(1.0);
+  core.OnObstacleStatus(Watch(true), 1.0);
+  Take(core, DockingLeg::Kind::kLine);
+  EXPECT_FALSE(Find(core.TakeEvents(), "REVERSING_WITHOUT_SIGHT"));
+  EXPECT_TRUE(core.WatchWanted());
+}
+
+TEST(Docking, ShowAsksTheWatchButDoesNotWaitForIt) {
+  TestCore core = AtTheLine(1);
+  EXPECT_TRUE(core.WatchWanted());
+  core.OnTick(1.0);
+  Take(core, DockingLeg::Kind::kLine);
+  EXPECT_FALSE(Find(core.TakeEvents(), "REVERSING_WITHOUT_SIGHT"));
+}
+
+TEST(Docking, AWatchSensorNotSetUpIsNotWaitedFor) {
+  TestCore core = AtTheLine();
+  core.OnTick(1.0);
+  core.OnObstacleStatus(Watch(false, "NOT_SET_UP"), 1.0);
+  Take(core, DockingLeg::Kind::kLine);
+  EXPECT_FALSE(Find(core.TakeEvents(), "REVERSING_WITHOUT_SIGHT"));
+}
+
+TEST(Docking, OffAsksNoWatch) {
+  TestCore core = AtTheLine(0);
+  EXPECT_FALSE(core.WatchWanted());
+  Take(core, DockingLeg::Kind::kLine);
+}
+
+TEST(Docking, WithoutAWatchSensorNothingWaits) {
+  TestCore core = AtTheLine();
+  core.SetObstacleWatch("");
+  EXPECT_FALSE(core.WatchWanted());
+  Take(core, DockingLeg::Kind::kLine);
 }

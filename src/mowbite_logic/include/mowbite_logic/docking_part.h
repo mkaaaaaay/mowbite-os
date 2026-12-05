@@ -72,12 +72,28 @@ class DockingPart {
     return (docking_leg_ && docking_leg_frame_ == LegFrame::kMap) ||
            (docking_leg_due_ && docking_leg_due_->frame == LegFrame::kMap);
   }
-  // A leg over the drivable areas to the point in front of the station (approach, direct) on its way or due: the legs
-  // the hold for obstacles stops.
+  // A leg over the drivable areas to the point in front of the station (approach, direct) on its way or due.
   bool TowardsStation() const;
-  // The hold for obstacles: such a leg stops and docking waits, without a timeout; once the hold ends the try goes on
-  // from where the mower stands. Legs onto the station and out of it go on.
+  // The leg the hold for obstacles stops, on its way (not stopped at a first contact) or due: which way it drives,
+  // and whether only persons and animals hold it, as on every leg but the approach and the direct one, near the
+  // station, which is an object itself.
+  struct ObstacleLeg {
+    bool reverse = false;
+    bool living_only = false;
+  };
+  std::optional<ObstacleLeg> ObstacleLegNow() const;
+  // The leg on its way, not stopped at a first contact.
+  bool LegActive() const {
+    return docking_leg_ && !docking_hold_;
+  }
+  // The hold for obstacles: the leg stops and docking waits, without a timeout; once the hold ends the try goes on
+  // from where the mower stands.
   void ObstacleHold(CoreAccess core, bool hold, const Reason& why);
+  // The watch sensors are asked while docking wants the marker, and on every leg but the approach and the direct
+  // one or one backwards, with obstacle_mode show or more.
+  bool WatchWanted(CoreFacts core) const;
+  // From the first ask on, a leg backwards waits for the watch sensors up to watch_wait (TakeDockingLeg).
+  void TickWatch(CoreFacts core, double now_s);
   bool obstacle_wait() const {
     return docking_obstacle_wait_;
   }
@@ -147,6 +163,14 @@ class DockingPart {
   DockingSequence docking_;
   std::optional<DockingLeg> docking_leg_due_;
   std::optional<DockingLeg::Kind> docking_leg_;
+  bool docking_leg_reverse_ = false;
+  // The leg the hold for obstacles stopped while docking waits.
+  ObstacleLeg obstacle_wait_leg_;
+  // When this docking first asked the watch sensors, whether a leg backwards waited for them up to watch_wait, and
+  // whether it told of one without them.
+  std::optional<double> watch_since_;
+  bool watch_waited_ = false;
+  bool watch_told_ = false;
   DockingLeg::Kind docking_last_kind_ = DockingLeg::Kind::kApproach;
   bool docking_hold_ = false;
   std::optional<Reason> docking_failure_;

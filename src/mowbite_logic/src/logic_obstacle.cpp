@@ -41,7 +41,7 @@ bool Bumped(const AvoidCircle& circle) {
 
 // Whether the numbers of a track can be used.
 bool Finite(const ObstacleTrackSample& track) {
-  return std::isfinite(track.ahead) && std::isfinite(track.x) && std::isfinite(track.y) &&
+  return std::isfinite(track.ahead) && std::isfinite(track.behind) && std::isfinite(track.x) && std::isfinite(track.y) &&
          std::isfinite(track.radius) && std::isfinite(track.sigma);
 }
 
@@ -91,7 +91,8 @@ int ObstaclePart::mode() const {
 std::vector<const ObstacleTrackSample*> ObstaclePart::Holders(const ObstacleSample& sample) const {
   std::vector<const ObstacleTrackSample*> holders;
   for (const auto& track : sample.tracks) {
-    if (!track.confirmed || track.zone != kZoneStop) continue;
+    if (!track.confirmed || (reverse_ ? track.zone_behind : track.zone) != kZoneStop) continue;
+    if (living_only_ && Weight(track.kind) < Weight("ANIMAL")) continue;
     if (waived_.count(track.id) && !track.in_view) continue;
     if (CircleOf(track)) continue;
     holders.push_back(&track);
@@ -224,7 +225,7 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
   }
   last_ = sample;
   // A status with a track that cannot be read sees nothing free.
-  if (!std::all_of(sample.tracks.begin(), sample.tracks.end(), Finite)) last_.sight = false;
+  if (!std::all_of(sample.tracks.begin(), sample.tracks.end(), Finite)) last_.sight = last_.watch_sight = false;
   last_at_ = now_s;
   fresh_ = true;
   // A waived thing counts again once a sensor sees it; forgotten tracks are forgotten here too.
@@ -260,7 +261,7 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
     std::map<uint32_t, Standing> standing;
     for (const auto* track : holders) {
       // A distance that cannot be read counts as near.
-      if (!(track->ahead >= config_.near_ahead)) near_ = true;
+      if (!((reverse_ ? track->behind : track->ahead) >= config_.near_ahead)) near_ = true;
       if (kind_.empty() || Weight(track->kind) > Weight(kind_)) kind_ = track->kind;
       // A thing that moved more than avoid_still stands anew from where it is now.
       const auto was = standing_.find(track->id);
@@ -272,7 +273,8 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
     return;
   }
   if (!hold_) return;
-  if (!last_.sight) {
+  // Free counts only while the sensors that look the way the mower drives see.
+  if (!(reverse_ ? last_.watch_sight : last_.sight)) {
     free_since_.reset();
     return;
   }
@@ -294,6 +296,16 @@ void ObstaclePart::Tick(double now_s) {
   if (!last_at_ || now_s - *last_at_ <= config_.stale) return;
   fresh_ = false;
   free_since_.reset();
+}
+
+std::string ObstaclePart::WatchReason() const {
+  if (WatchSees()) return "";
+  return fresh_ && !last_.watch_reason.empty() ? last_.watch_reason : "NO_SIGNAL";
+}
+
+std::string ObstaclePart::WatchSource() const {
+  if (WatchSees()) return "";
+  return fresh_ && !last_.watch_source.empty() ? last_.watch_source : watch_;
 }
 
 Reason ObstaclePart::Why() const {

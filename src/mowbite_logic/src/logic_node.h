@@ -278,10 +278,11 @@ class LogicNode : public rclcpp::Node {
   bool ScheduleBlocksHoldLocked(int64_t wall) const;
 
   // The hold for obstacles (logic_node_obstacles.cpp): obstacles/status into the core, logic/drive_gate for the
-  // follower, obstacles/action for the list.
+  // follower, hw/rear_watch_request for the watch sensors, obstacles/action for the list.
   void SetUpObstacles();
   void OnObstacleStatus(const mowbite_msgs::msg::ObstacleStatus& msg);
   void PublishGateLocked();
+  void RequestWatchLocked();
   void PublishObstacleNotes(const std::vector<Effect>& effects);
   void ApplyObstacleModeLocked();
   // The goal with gate set where the core wants it. Called with the mutex held.
@@ -574,6 +575,8 @@ class LogicNode : public rclcpp::Node {
   int obstacle_mode_max_ = 0;
   rclcpp::Subscription<mowbite_msgs::msg::ObstacleStatus>::SharedPtr obstacle_sub_;
   rclcpp::Publisher<mowbite_msgs::msg::DriveGate>::SharedPtr gate_pub_;
+  rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr watch_request_pub_;
+  std::optional<double> watch_requested_;
   rclcpp::Publisher<mowbite_msgs::msg::ObstacleAction>::SharedPtr obstacle_action_pub_;
   rclcpp::TimerBase::SharedPtr gate_timer_;
   // Docking by the dock marker: the requests and when the last went out, the measurements, the pose in the station

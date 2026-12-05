@@ -439,8 +439,15 @@ class LogicCore {
   bool GateGo() const;
   bool GateSlow() const;
   // A path given to the follower now has to follow logic/drive_gate: the hold is armed, and it is a leg of MOWING or
-  // of DOCKING towards the station.
+  // of DOCKING (DockingPart::ObstacleLegNow).
   bool GateWanted() const;
+  // The first of obstacle_watch_sources of hw/capabilities, empty without one.
+  void SetObstacleWatch(const std::string& source);
+  const std::string& ObstacleWatch() const {
+    return obstacle_part_.watch();
+  }
+  // hw/rear_watch_request is due (DockingPart::WatchWanted).
+  bool WatchWanted() const;
   // The circles the mower keeps out of (obstacle_mode avoid while mowing, the ones of the bumper on every way in the
   // map): temporary obstacles of the planner and obstacles of the follower's geofence. m/s at most on a detour around
   // them.

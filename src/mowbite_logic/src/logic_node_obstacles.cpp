@@ -6,6 +6,9 @@
 #include <string>
 #include <vector>
 
+#include <mowbite_msgs/msg/dock_marker.hpp>
+#include <std_msgs/msg/empty.hpp>
+
 #include "logic_node.h"
 
 namespace mowbite_logic {
@@ -14,6 +17,8 @@ namespace {
 
 // The gate goes out this often; the follower stands once it is older than its gate_timeout.
 constexpr auto kGatePeriod = std::chrono::milliseconds(100);
+
+using DockMarkerMsg = mowbite_msgs::msg::DockMarker;
 
 }  // namespace
 
@@ -26,16 +31,36 @@ void LogicNode::SetUpObstacles() {
   gate_timer_ = create_wall_timer(kGatePeriod, [this] {
     std::lock_guard<std::mutex> lock(mutex_);
     PublishGateLocked();
+    RequestWatchLocked();
   });
+  const auto volatile_qos = rclcpp::QoS(rclcpp::KeepLast(10)).reliable().durability_volatile();
+  watch_request_pub_ = create_publisher<std_msgs::msg::Empty>("hw/rear_watch_request", volatile_qos);
+}
+
+// hw/rear_watch_request every REQUEST_PERIOD_S of DockMarker.msg while the core wants the watch sensors, the first at
+// once. Called with the mutex held.
+void LogicNode::RequestWatchLocked() {
+  if (!core_.View().WatchWanted()) {
+    watch_requested_.reset();
+    return;
+  }
+  const double now = MonotonicSeconds();
+  if (watch_requested_ && now - *watch_requested_ < DockMarkerMsg::REQUEST_PERIOD_S) return;
+  watch_requested_ = now;
+  watch_request_pub_->publish(std_msgs::msg::Empty());
 }
 
 void LogicNode::OnObstacleStatus(const mowbite_msgs::msg::ObstacleStatus& msg) {
   ObstacleSample sample;
   sample.sight = msg.sight;
+  sample.watch_sight = msg.watch_sight;
+  sample.watch_reason = msg.watch_reason;
+  sample.watch_source = msg.watch_source;
   for (const auto& track : msg.tracks) {
     sample.tracks.push_back({track.id, track.kind, track.confirmed, track.in_view, static_cast<double>(track.ahead),
                              track.zone, track.x, track.y, static_cast<double>(track.radius),
-                             static_cast<double>(track.sigma)});
+                             static_cast<double>(track.sigma), static_cast<double>(track.behind),
+                             track.zone_behind});
   }
   {
     std::lock_guard<std::mutex> lock(mutex_);

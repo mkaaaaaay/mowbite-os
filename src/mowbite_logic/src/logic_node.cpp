@@ -317,6 +317,8 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
           TellRainWithoutSensor();
           obstacle_mode_max_ = msg->obstacle_mode_max;
           ApplyObstacleModeLocked();
+          const std::string watch = msg->obstacle_watch_sources.empty() ? "" : msg->obstacle_watch_sources.front();
+          if (watch != core_.View().ObstacleWatch()) core_.Call<&LogicCore::SetObstacleWatch>(watch);
         }
         Step();
       });

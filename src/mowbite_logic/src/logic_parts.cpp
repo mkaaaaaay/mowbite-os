@@ -491,6 +491,8 @@ bool LogicCore::LegDrives() const {
 }
 
 void LogicCore::OnObstacleStatus(const ObstacleSample& sample, double now_s) {
+  const auto leg = state_ == State::kDocking ? docking_part_.ObstacleLegNow() : std::nullopt;
+  obstacle_part_.SetMotion(leg && leg->reverse, leg && leg->living_only);
   obstacle_part_.OnStatus(sample, now_s, ObstacleDriving());
   ApplyObstacleHold();
 }
@@ -510,7 +512,15 @@ bool LogicCore::GateSlow() const {
 
 bool LogicCore::GateWanted() const {
   return obstacle_part_.Armed() &&
-         (state_ == State::kMowing || (state_ == State::kDocking && docking_part_.TowardsStation()));
+         (state_ == State::kMowing || (state_ == State::kDocking && docking_part_.ObstacleLegNow()));
+}
+
+void LogicCore::SetObstacleWatch(const std::string& source) {
+  obstacle_part_.SetWatch(source);
+}
+
+bool LogicCore::WatchWanted() const {
+  return docking_part_.WatchWanted(CoreFacts(*this));
 }
 
 void LogicCore::SetBodyWidth(double width) {
@@ -556,7 +566,7 @@ void LogicCore::GiveUpBumped() {
 
 bool LogicCore::ObstacleDriving() const {
   return (state_ == State::kMowing && mowing_.LegDrives()) ||
-         (state_ == State::kDocking && docking_part_.TowardsStation() && docking_part_.MapLegActive());
+         (state_ == State::kDocking && docking_part_.ObstacleLegNow() && docking_part_.LegActive());
 }
 
 bool LogicCore::DriveOnAllowed() const {
