@@ -270,8 +270,22 @@ def test_no_parameter_file_names_a_limit_of_the_watch():
     paths = [*glob.glob(os.path.join(SRC, "*", "config", "**", "*.yaml"), recursive=True),
              *glob.glob(os.path.join(SRC, "platform_*", "*.yaml"))]
     assert len(paths) >= 6, paths
+
+    def keys(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                yield str(key)
+                yield from keys(value)
+        elif isinstance(node, list):
+            for item in node:
+                yield from keys(item)
+
+    # The watch of the obstacles behind the mower (obstacle_watch_*) is another watch.
     for path in paths:
-        assert "watch" not in open(path).read().lower(), path
+        with open(path) as f:
+            names = [k for k in keys(yaml.safe_load(f))
+                     if "watch" in k.lower() and not k.startswith("obstacle_watch")]
+        assert names == [], (path, names)
 
 
 # The three readers of the safety measurement find the lock of the setup program in data_dir.
