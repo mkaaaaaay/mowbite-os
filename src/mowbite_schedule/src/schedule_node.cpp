@@ -35,6 +35,7 @@
 #include "mowbite_logic/mowing_plan.h"
 #include "mowbite_schedule/schedule_journal.h"
 #include "mowbite_schedule/schedule_rpc.h"
+#include "mowbite_time/clock_guard.h"
 #include "mowbite_watch/attach.h"
 
 namespace mowbite_schedule {
@@ -43,9 +44,8 @@ namespace {
 
 // robot_state older than this (s) counts as a silent logic.
 constexpr double kLogicFresh = 5.0;
-// hw/status comes several times a second, time/clock at least once a minute: older counts as none.
+// hw/status comes several times a second: older counts as none.
 constexpr double kHardwareFresh = 5.0;
-constexpr double kClockFresh = 150.0;
 // The files of the schedule are small; larger ones are not read.
 constexpr size_t kMaxFileBytes = size_t{64} * 1024;
 // How long a start waits for its mark on the disk (S4) before it fails with storage.
@@ -99,6 +99,7 @@ class ScheduleNode : public rclcpp::Node {
           if (!done.ok) RCLCPP_ERROR(get_logger(), "Cannot write %s: %s", done.path.c_str(), done.error.c_str());
         }) {
     next_start_pub_ = create_publisher<std_msgs::msg::Int64>("schedule/next_start", LatchedQos(1));
+    tz_pub_ = create_publisher<std_msgs::msg::String>("schedule/tz", LatchedQos(1));
     weather_pub_ = create_publisher<mowbite_msgs::msg::WeatherRequest>("net/weather/request", 10);
     notice_pub_ = create_publisher<mowbite_msgs::msg::ScheduleNotice>("schedule/notice", 20);
     noticed_ = LastLogEntry();
@@ -240,7 +241,7 @@ class ScheduleNode : public rclcpp::Node {
     facts.wall = WallSeconds();
     facts.mono = MonotonicSeconds();
     // A clock status that stopped coming counts as none yet.
-    const bool clock_fresh = clock_mono_ && facts.mono - *clock_mono_ <= kClockFresh;
+    const bool clock_fresh = clock_mono_ && facts.mono - *clock_mono_ <= mowbite_time::kClockStatusStale;
     facts.clock_ok = clock_fresh && clock_.ok;
     facts.clock_reason = clock_fresh ? clock_.reason : "never_synced";
     facts.logic_fresh = robot_state_mono_ && facts.mono - *robot_state_mono_ <= kLogicFresh;
@@ -292,6 +293,7 @@ class ScheduleNode : public rclcpp::Node {
       if (!out.start) break;
     }
     PublishNextStart();
+    PublishTz();
     MirrorReady();
   }
 
@@ -383,6 +385,16 @@ class ScheduleNode : public rclcpp::Node {
           if (!answer->accepted) RCLCPP_WARN(get_logger(), "Schedule: pause refused: %s", answer->message.c_str());
           core_.Call<&Scheduler::OnDropAnswer>(run_id, static_cast<bool>(answer->accepted));
         });
+  }
+
+  // The time zone of the schedule for the quiet times of lights and sounds, latched.
+  void PublishTz() {
+    const std::string& tz = core_.View().file().schedule.tz;
+    if (published_tz_ == tz) return;
+    published_tz_ = tz;
+    std_msgs::msg::String msg;
+    msg.data = tz;
+    tz_pub_->publish(msg);
   }
 
   void PublishNextStart() {
@@ -512,6 +524,7 @@ class ScheduleNode : public rclcpp::Node {
   std::optional<double> longitude_;
   mowbite_logic::MowingPlanner map_;
   std::optional<int64_t> published_next_;
+  std::optional<std::string> published_tz_;
   // The last log entry told on schedule/notice, at the start the newest one of the stored log; null for none.
   json noticed_;
   bool ready_mirrored_ = false;
@@ -519,6 +532,7 @@ class ScheduleNode : public rclcpp::Node {
   double ready_mirrored_mono_ = 0;
 
   rclcpp::Publisher<std_msgs::msg::Int64>::SharedPtr next_start_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr tz_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::WeatherRequest>::SharedPtr weather_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::ScheduleNotice>::SharedPtr notice_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::MqttPublish>::SharedPtr publish_pub_;

@@ -22,13 +22,12 @@ find_package(mowbite_watch REQUIRED)
 find_package(mowbite_logic REQUIRED)
 find_package(mowbite_bridge REQUIRED)
 
-# The schedule without clock, files or ROS: time zones, the schedule and its checks, the decision, the answers of
-# schedule.*.
-add_library(mowbite_schedule_core STATIC src/tz.cpp src/model.cpp src/scheduler.cpp src/schedule_rpc.cpp)
+# The schedule without clock, files or ROS: the schedule and its checks, the decision, the answers of schedule.*.
+add_library(mowbite_schedule_core STATIC src/model.cpp src/scheduler.cpp src/schedule_rpc.cpp)
 target_include_directories(mowbite_schedule_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
-target_link_libraries(mowbite_schedule_core PUBLIC nlohmann_json::nlohmann_json PRIVATE mowbite_time::mowbite_time_core)
+target_link_libraries(mowbite_schedule_core PUBLIC nlohmann_json::nlohmann_json mowbite_time::mowbite_time_core)
 set_target_properties(mowbite_schedule_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(mowbite_schedule_component SHARED src/schedule_node.cpp)
@@ -50,8 +49,7 @@ install(TARGETS mowbite_schedule_core mowbite_schedule_component
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   find_package(mowbite_api REQUIRED)
-  ament_add_gtest(mowbite_schedule_test test/test_tz.cpp test/test_model.cpp test/test_scheduler.cpp
-    test/test_schedule_rpc.cpp)
+  ament_add_gtest(mowbite_schedule_test test/test_model.cpp test/test_scheduler.cpp test/test_schedule_rpc.cpp)
   target_link_libraries(mowbite_schedule_test mowbite_schedule_core mowbite_time::mowbite_time_core
     mowbite_api::mowbite_api_core)
   add_test(NAME test_topics COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test/test_topics.py)

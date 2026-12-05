@@ -9,6 +9,9 @@ namespace mowbite_time {
 // Change of the wall clock against the monotonic clock (s) that counts as a jump, and the largest difference to the
 // time of day of the GNSS receiver.
 constexpr double kClockTolerance = 60.0;
+// time/clock goes out at least this often (s); one older than kClockStatusStale counts as an unsafe clock.
+constexpr double kClockStatusRepeat = 60.0;
+constexpr double kClockStatusStale = 150.0;
 // How long after the last synchronization the system clock from the real-time clock is trusted alone (s).
 constexpr double kRtcTrust = 30 * 86400.0;
 

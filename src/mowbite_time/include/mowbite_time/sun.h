@@ -3,6 +3,8 @@
 
 #include <optional>
 
+#include "mowbite_time/tz.h"
+
 namespace mowbite_time {
 
 // Dark below this height of the sun (deg): the zenith of 90.833 deg the app takes for sunrise and sunset.
@@ -22,6 +24,8 @@ struct SunDay {
   bool polar_night = false;
 };
 SunDay SunTimes(double latitude, double longitude, double unix_s);
+// The same for the local day of date in zone, from its noon.
+SunDay SunOfLocalDay(const TimeZone& zone, const Date& date, double latitude, double longitude);
 
 }  // namespace mowbite_time
 

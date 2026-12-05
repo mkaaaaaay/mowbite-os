@@ -27,8 +27,7 @@ std::optional<int64_t> Rounded(const std::optional<double>& value) {
 
 SunTimes SunOfDay(const TimeZone& zone, int64_t wall, std::optional<double> latitude, std::optional<double> longitude) {
   if (!latitude || !longitude) return {};
-  const int64_t noon = zone.ToUnix(zone.ToLocal(wall).date, 12 * 60);
-  const mowbite_time::SunDay day = mowbite_time::SunTimes(*latitude, *longitude, static_cast<double>(noon));
+  const mowbite_time::SunDay day = mowbite_time::SunOfLocalDay(zone, zone.ToLocal(wall).date, *latitude, *longitude);
   return {Rounded(day.rise), Rounded(day.set)};
 }
 

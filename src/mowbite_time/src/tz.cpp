@@ -1,11 +1,11 @@
-#include "mowbite_schedule/tz.h"
+#include "mowbite_time/tz.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <utility>
 
-namespace mowbite_schedule {
+namespace mowbite_time {
 
 namespace {
 
@@ -303,4 +303,4 @@ int64_t TimeZone::ToUnix(const Date& date, int minutes) const {
   return high;
 }
 
-}  // namespace mowbite_schedule
+}  // namespace mowbite_time

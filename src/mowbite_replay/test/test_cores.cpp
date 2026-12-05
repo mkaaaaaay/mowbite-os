@@ -350,7 +350,7 @@ TEST_F(CoreReplay, AnonymizedCopyHasNoPlace) {
   constexpr char kBerlin[] = "CET-1CEST,M3.5.0,M10.5.0/3";
   std::string reason;
   // Monday 15 June 2026, 10:00 in Berlin.
-  const int64_t wall = mowbite_schedule::TimeZone::Parse(kBerlin, &reason)->ToUnix({2026, 6, 15}, 600);
+  const int64_t wall = mowbite_time::TimeZone::Parse(kBerlin, &reason)->ToUnix({2026, 6, 15}, 600);
   {
     mowbite_logic::LogicConfig config;
     config.id_seed = 7;

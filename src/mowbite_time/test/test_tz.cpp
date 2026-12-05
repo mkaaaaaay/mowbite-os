@@ -2,9 +2,9 @@
 
 #include <string>
 
-#include "mowbite_schedule/tz.h"
+#include "mowbite_time/tz.h"
 
-namespace mowbite_schedule {
+namespace mowbite_time {
 namespace {
 
 constexpr char kBerlin[] = "CET-1CEST,M3.5.0,M10.5.0/3";
@@ -145,4 +145,4 @@ TEST(TimeZoneOffsets, LocalTimeToUnixInTheGapAndTheRepeatedHour) {
 }
 
 }  // namespace
-}  // namespace mowbite_schedule
+}  // namespace mowbite_time

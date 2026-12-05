@@ -15,12 +15,15 @@ find_package(mowbite_msgs REQUIRED)
 find_package(mowbite_hold REQUIRED)
 find_package(mowbite_watch REQUIRED)
 find_package(nlohmann_json REQUIRED)
+find_package(std_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
 
-# The sun and the judgement of the clock, without ROS.
-add_library(mowbite_time_core STATIC src/sun.cpp src/clock_guard.cpp)
+# The sun, time zones, quiet times and the judgement of the clock, without ROS.
+add_library(mowbite_time_core STATIC src/sun.cpp src/clock_guard.cpp src/tz.cpp src/quiet.cpp)
 target_include_directories(mowbite_time_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
+target_link_libraries(mowbite_time_core PUBLIC nlohmann_json::nlohmann_json)
 set_target_properties(mowbite_time_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(mowbite_time_component SHARED src/clock_node.cpp)
@@ -40,7 +43,7 @@ install(TARGETS mowbite_time_core mowbite_time_component
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  ament_add_gtest(mowbite_time_test test/test_sun.cpp test/test_clock_guard.cpp)
+  ament_add_gtest(mowbite_time_test test/test_sun.cpp test/test_clock_guard.cpp test/test_tz.cpp test/test_quiet.cpp)
   target_link_libraries(mowbite_time_test mowbite_time_core)
   # For the simulation tests; not in the image, which builds without tests.
   add_executable(mowbite_sun_times src/sun_times_main.cpp)
@@ -49,4 +52,5 @@ if(BUILD_TESTING)
 endif()
 
 ament_export_targets(export_mowbite_time HAS_LIBRARY_TARGET)
+ament_export_dependencies(nlohmann_json rclcpp mowbite_msgs std_msgs sensor_msgs)
 ament_package()

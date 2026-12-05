@@ -20,8 +20,6 @@ namespace mowbite_time {
 
 namespace {
 
-// time/clock goes out again this often without a change, so its readers keep their offset to the wall clock fresh.
-constexpr double kRepeat = 60.0;
 // clock.json is written at the first synchronization and then at most this often (s).
 constexpr double kSaveEvery = 6 * 3600.0;
 // A fix of the receiver older than this (s) is not compared.
@@ -107,7 +105,7 @@ class ClockNode : public rclcpp::Node {
     if (fix_ && probe.mono - fix_->mono <= kFixFresh) probe.gnss_day = fix_->day + (probe.mono - fix_->mono);
     const ClockVerdict verdict = guard_.Probe(probe);
     const bool changed = !published_ || verdict != *published_;
-    if (changed || probe.mono - published_mono_ >= kRepeat) {
+    if (changed || probe.mono - published_mono_ >= kClockStatusRepeat) {
       if (changed) {
         if (verdict.ok) RCLCPP_INFO(get_logger(), "The clock is safe");
         else RCLCPP_WARN(get_logger(), "The clock is not safe: %s", verdict.reason.c_str());

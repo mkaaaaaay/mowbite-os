@@ -100,4 +100,8 @@ SunDay SunTimes(double latitude, double longitude, double unix_s) {
   return day;
 }
 
+SunDay SunOfLocalDay(const TimeZone& zone, const Date& date, double latitude, double longitude) {
+  return SunTimes(latitude, longitude, static_cast<double>(zone.ToUnix(date, 12 * 60)));
+}
+
 }  // namespace mowbite_time

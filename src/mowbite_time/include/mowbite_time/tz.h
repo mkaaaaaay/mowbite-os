@@ -1,11 +1,11 @@
-#ifndef MOWBITE_SCHEDULE_TZ_H
-#define MOWBITE_SCHEDULE_TZ_H
+#ifndef MOWBITE_TIME_TZ_H
+#define MOWBITE_TIME_TZ_H
 
 #include <cstdint>
 #include <optional>
 #include <string>
 
-namespace mowbite_schedule {
+namespace mowbite_time {
 
 // A day of the calendar.
 struct Date {
@@ -72,6 +72,6 @@ class TimeZone {
   Rule end_;
 };
 
-}  // namespace mowbite_schedule
+}  // namespace mowbite_time
 
-#endif  // MOWBITE_SCHEDULE_TZ_H
+#endif  // MOWBITE_TIME_TZ_H

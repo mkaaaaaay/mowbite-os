@@ -8,11 +8,19 @@
 
 #include <nlohmann/json.hpp>
 
-#include "mowbite_schedule/tz.h"
+#include "mowbite_time/tz.h"
 
 namespace mowbite_schedule {
 
 using json = nlohmann::json;
+using mowbite_time::AddDays;
+using mowbite_time::Date;
+using mowbite_time::FormatClockTime;
+using mowbite_time::FormatDate;
+using mowbite_time::ParseClockTime;
+using mowbite_time::ParseDate;
+using mowbite_time::TimeZone;
+using mowbite_time::Weekday;
 
 constexpr size_t kMaxPlans = 32;
 constexpr size_t kMaxAreas = 64;
