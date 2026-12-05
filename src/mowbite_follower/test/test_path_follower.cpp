@@ -827,6 +827,67 @@ TEST(PathFollower, NoProgressEndsThePath) {
   EXPECT_EQ(follower.Step(stuck, kDt).linear, 0.0);
 }
 
+// Wheels that spin where the mower stands (wet grass, a hollow): no progress, while their odometry says they drive.
+TEST(PathFollower, NoProgressWithTurningWheelsIsSlipping) {
+  PathFollower follower{FollowerConfig()};
+  ASSERT_EQ(follower.Start(Line(0, 0, 0, 10.0), {}, 0), "");
+  const Pose2 stuck;
+  double t = 0;
+  while (t < 60 && follower.phase() != Phase::kFailed) {
+    const double commanded = follower.Step(stuck, kDt, 0.0, true, 0.1 * kDt).linear;
+    EXPECT_GE(commanded, 0.0);
+    t += kDt;
+  }
+  EXPECT_EQ(follower.failure_kind(), Failure::kWheelsSlipping) << follower.failure();
+  EXPECT_NE(follower.failure().find("the wheels drove"), std::string::npos) << follower.failure();
+  EXPECT_GT(t, 9.9);
+  EXPECT_LT(t, 10.2);
+}
+
+// Wheels that barely creep (0.1 m in 10 s), or report nothing, are stuck wheels: TIMEOUT as before.
+TEST(PathFollower, NoProgressWithStandingWheelsStaysTimeout) {
+  for (const double per_step : {0.0005, std::nan("")}) {
+    PathFollower follower{FollowerConfig()};
+    ASSERT_EQ(follower.Start(Line(0, 0, 0, 10.0), {}, 0), "");
+    double t = 0;
+    while (t < 60 && follower.phase() != Phase::kFailed) {
+      follower.Step(Pose2(), kDt, 0.0, true, per_step);
+      t += kDt;
+    }
+    EXPECT_EQ(follower.failure_kind(), Failure::kTimeout) << follower.failure();
+  }
+}
+
+// Only what the wheels drove since the mower last got on counts: a slip that ended does not make the next stop one.
+TEST(PathFollower, SlipCountsSinceTheLastProgress) {
+  FollowerConfig config;
+  config.straight = true;
+  config.speed.max_linear = 0.15;
+  config.stall_time = 2.0;
+  PathFollower follower{config};
+  ASSERT_EQ(follower.Start(Line(0, 0, 0, 0.8), {}, 0), "");
+  Pose2 at;
+  // Slips for 1 s, then moves 6 cm: the count starts again.
+  for (int i = 0; i < 20; ++i) follower.Step(at, kDt, 0.0, true, 0.15 * kDt);
+  at.x = 0.06;
+  follower.Step(at, kDt, 0.0, true, 0.06);
+  double t = 0;
+  while (t < 10 && follower.phase() != Phase::kFailed) {
+    follower.Step(at, kDt, 0.0, true, 0.0);
+    t += kDt;
+  }
+  EXPECT_EQ(follower.failure_kind(), Failure::kTimeout) << follower.failure();
+  // The same with the wheels driving all along the stand: slipping.
+  ASSERT_EQ(follower.Start(Line(0, 0, 0, 0.8), {}, 0), "");
+  t = 0;
+  while (t < 10 && follower.phase() != Phase::kFailed) {
+    follower.Step(Pose2(), kDt, 0.0, true, 0.1 * kDt);
+    t += kDt;
+  }
+  EXPECT_EQ(follower.failure_kind(), Failure::kWheelsSlipping) << follower.failure();
+  EXPECT_NE(follower.failure().find("got nowhere for 2."), std::string::npos) << follower.failure();
+}
+
 // F9: driving in circles beside the start is no progress either.
 TEST(PathFollower, MovingWithoutProgressEndsThePath) {
   PathFollower follower{FollowerConfig()};
