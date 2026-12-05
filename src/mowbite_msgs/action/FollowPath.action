@@ -68,6 +68,8 @@ uint8 REASON_OUTSIDE=9
 uint8 REASON_TIMEOUT=10
 # turning on the spot, base_link got too far from the place the turn began at (wheels that slip, a slope)
 uint8 REASON_TURN_SLIDE=11
+# stuck like REASON_TIMEOUT, while the odometry of the wheels says they drove (they spin on the spot)
+uint8 REASON_WHEELS_SLIPPING=12
 
 uint8 reason
 string message

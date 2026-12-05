@@ -214,7 +214,10 @@ class FollowerNode : public rclcpp::Node {
           // The turn of the wheels between two reports; a gap counts as none.
           const double stamp = rclcpp::Time(msg->header.stamp).seconds();
           const double dt = stamp - wheel_stamp_;
-          if (dt > 0 && dt <= kWheelGap) wheel_angle_ += msg->twist.angular.z * dt;
+          if (dt > 0 && dt <= kWheelGap) {
+            wheel_angle_ += msg->twist.angular.z * dt;
+            wheel_travel_ += std::abs(msg->twist.linear.x) * dt;
+          }
           wheel_stamp_ = stamp;
           wheel_time_ = MonotonicSeconds();
         });
@@ -424,11 +427,12 @@ class FollowerNode : public rclcpp::Node {
     gated_ = false;
     // What the wheels turned since the last step, no number while they do not report.
     const bool wheels = wheel_time_ && now - *wheel_time_ <= kWheelGap;
-    const double wheel_turn = wheels && wheel_step_ ? wheel_angle_ - *wheel_step_ : std::nan("");
-    wheel_step_ = wheels ? std::optional<double>(wheel_angle_) : std::nullopt;
+    const double wheel_turn = wheels && wheel_step_ ? wheel_angle_ - wheel_step_->angle : std::nan("");
+    const double wheel_travel = wheels && wheel_step_ ? wheel_travel_ - wheel_step_->travel : std::nan("");
+    wheel_step_ = wheels ? std::optional<WheelMark>({wheel_angle_, wheel_travel_}) : std::nullopt;
     // In the map no turn on the spot on a pose whose last fix is older than turn_fix_timeout; 0: no such rule.
     const bool fresh_fix = dock_frame_ || TurnFixFresh(pose.fix_age, in.pose_age, turn_fix_timeout_);
-    const PathFollower::Command cmd = follower_->Step(pose.pose, dt, wheel_turn, fresh_fix);
+    const PathFollower::Command cmd = follower_->Step(pose.pose, dt, wheel_turn, fresh_fix, wheel_travel);
     ReportTurn();
     if (follower_->returns() != returns_) {
       returns_ = follower_->returns();
@@ -440,7 +444,8 @@ class FollowerNode : public rclcpp::Node {
       Finish(kind == Failure::kStart       ? FollowPath::Result::REASON_INVALID
              : kind == Failure::kTurnRoom  ? FollowPath::Result::REASON_OUTSIDE
              : kind == Failure::kTurnSlide ? FollowPath::Result::REASON_TURN_SLIDE
-                                           : FollowPath::Result::REASON_TIMEOUT,
+             : kind == Failure::kWheelsSlipping ? FollowPath::Result::REASON_WHEELS_SLIPPING
+                                                : FollowPath::Result::REASON_TIMEOUT,
              follower_->failure(), follower_->index());
       return;
     }
@@ -594,12 +599,17 @@ class FollowerNode : public rclcpp::Node {
   double driver_max_angular_ = 1e9;
   // m between the drive wheels by the driver, 0 while unknown.
   double wheel_distance_ = 0;
-  // hw/wheel_odom: the rad the wheels turned the base by so far, the stamp of the last report and when it came, and
-  // the angle at the last step of the path.
+  // hw/wheel_odom: the rad the wheels turned the base by so far and the m they drove it either way, the stamp of the
+  // last report and when it came, and both at the last step of the path.
   double wheel_angle_ = 0;
+  double wheel_travel_ = 0;
   double wheel_stamp_ = 0;
   std::optional<double> wheel_time_;
-  std::optional<double> wheel_step_;
+  struct WheelMark {
+    double angle = 0;
+    double travel = 0;
+  };
+  std::optional<WheelMark> wheel_step_;
 
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_pub_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr dock_cmd_pub_;

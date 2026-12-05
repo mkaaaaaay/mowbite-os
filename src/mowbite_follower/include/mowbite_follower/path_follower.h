@@ -104,7 +104,12 @@ enum class Failure {
   kTimeout,  // stuck, no progress or a turn took too long
   kTurnRoom,  // a turn on the spot would take the body out of its room
   kTurnSlide,  // a turn on the spot slid off its place and cannot go back to it
+  kWheelsSlipping,  // stuck as kTimeout, while the wheels drove at least kSlipTravel m by their odometry
 };
+
+// m the wheels drive at least, by their odometry, while the mower stands or makes no progress, for that to count as
+// wheels that slip rather than stand.
+constexpr double kSlipTravel = 0.15;
 
 // What a turn on the spot did, by the commands, the wheels and the pose.
 struct TurnRecord {
@@ -143,9 +148,10 @@ class PathFollower {
   // The command for the pose of base_link, dt s after the last step; wheel_turn is the rad the wheels turned the
   // base by since then, by their odometry, NaN without. Without a fresh fix behind the pose the mower does not turn
   // on the spot: wheels that slip there move it unseen. It stands until the fix is back, at most phase_timeout, which
-  // counts neither for the turn nor as a lack of progress.
+  // counts neither for the turn nor as a lack of progress. wheel_travel is the m the wheels drove the base either way
+  // since the last step, NaN without their odometry.
   Command Step(const Pose2& pose, double dt, double wheel_turn = std::numeric_limits<double>::quiet_NaN(),
-               bool fresh_fix = true);
+               bool fresh_fix = true, double wheel_travel = std::numeric_limits<double>::quiet_NaN());
   void Cancel();
   // The mower stood for the gate of the logic: it starts again from the floor of the speed plan, with its ramp.
   void Halted() { speed_ = 0; }
@@ -198,6 +204,10 @@ class PathFollower {
   Command FromTravel(double speed, double angular) const;
   // Fails the path if the mower stands while driven or makes no progress along it.
   bool CheckMoving(const Pose2& pose, const Projection& foot);
+  // Adds what the wheels drove in this step to what they drove since the mower last moved.
+  void CountWheels();
+  // Fails as stuck after seconds without moving: kWheelsSlipping if the wheels drove meanwhile, else kTimeout.
+  bool Stuck(double seconds, const std::string& message);
 
   FollowerConfig config_;
   Path path_;
@@ -220,10 +230,13 @@ class PathFollower {
   TurnRoom turn_room_;
   double speed_ = 0;
   double step_dt_ = 0;
-  // Of this step: the pose, the turn of the wheels and a fresh fix behind the pose.
+  // Of this step: the pose, the turn of the wheels, a fresh fix behind the pose and the travel of the wheels.
   Pose2 at_;
   double wheel_turn_ = 0;
   bool fresh_fix_ = true;
+  double wheel_travel_ = 0;
+  // m the wheels drove by their odometry since the mower last moved; steps without it count none.
+  double stuck_wheels_ = 0;
   // Of the turn on the spot going on: the place it began at, the heading of the last step, its command, the rad/s
   // the turn stayed behind the commands, smoothed, what holds its place, and its record.
   std::optional<Pose2> pivot_;

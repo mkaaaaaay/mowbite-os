@@ -98,12 +98,14 @@ std::string PathFollower::Start(const std::vector<Pose2>& poses, const std::vect
   slow_turn_ = false;
   returns_ = 0;
   return_reason_.clear();
+  stuck_wheels_ = 0;
   phase_ = Phase::kFollowing;
   phase_start_ = 0;
   return "";
 }
 
-PathFollower::Command PathFollower::Step(const Pose2& pose, double dt, double wheel_turn, bool fresh_fix) {
+PathFollower::Command PathFollower::Step(const Pose2& pose, double dt, double wheel_turn, bool fresh_fix,
+                                         double wheel_travel) {
   if (phase_ == Phase::kIdle || phase_ == Phase::kDone || phase_ == Phase::kFailed) return {};
   // A late step counts as kMaxStep, one without a time (negative, not a number) as none.
   step_dt_ = dt > 0 ? std::min(dt, kMaxStep) : 0.0;
@@ -113,6 +115,7 @@ PathFollower::Command PathFollower::Step(const Pose2& pose, double dt, double wh
   at_ = pose;
   wheel_turn_ = wheel_turn;
   fresh_fix_ = fresh_fix;
+  wheel_travel_ = wheel_travel;
   const Pose2 travel = Travel(pose);
   if (!begun_) {
     begun_ = true;
@@ -440,20 +443,37 @@ bool PathFollower::CheckMoving(const Pose2& pose, const Projection& foot) {
     if (!still_at_ || std::hypot(pose.x - still_at_->x, pose.y - still_at_->y) >= kMoved) {
       still_at_ = pose;
       still_since_ = time_;
-    } else if (time_ - still_since_ >= config_.stall_time) {
-      Fail(Failure::kTimeout, Format("the mower does not move: it stood %.1f s while driven", time_ - still_since_));
-      return true;
+      stuck_wheels_ = 0;
+      return false;
     }
-    return false;
+    CountWheels();
+    const double stood = time_ - still_since_;
+    return stood >= config_.stall_time &&
+           Stuck(stood, Format("the mower does not move: it stood %.1f s while driven", stood));
   }
   if (foot.along >= progress_along_ + kMoved) {
     progress_along_ = foot.along;
     progress_since_ = time_;
-  } else if (time_ - progress_since_ >= config_.progress_timeout) {
-    Fail(Failure::kTimeout, Format("no progress along the path for %.0f s", time_ - progress_since_));
-    return true;
+    stuck_wheels_ = 0;
+    return false;
   }
-  return false;
+  CountWheels();
+  const double stuck = time_ - progress_since_;
+  return stuck >= config_.progress_timeout && Stuck(stuck, Format("no progress along the path for %.0f s", stuck));
+}
+
+void PathFollower::CountWheels() {
+  if (std::isfinite(wheel_travel_)) stuck_wheels_ += std::abs(wheel_travel_);
+}
+
+bool PathFollower::Stuck(double seconds, const std::string& message) {
+  if (stuck_wheels_ >= kSlipTravel) {
+    Fail(Failure::kWheelsSlipping,
+         Format("the wheels drove %.2f m while the mower got nowhere for %.1f s", stuck_wheels_, seconds));
+  } else {
+    Fail(Failure::kTimeout, message);
+  }
+  return true;
 }
 
 }  // namespace mowbite_follower
