@@ -27,6 +27,12 @@ constexpr int kMissingLimit = 2;
 using mowbite_bridge::Ok;
 using mowbite_bridge::Refusal;
 
+// The token of a url of camera.stream (its query t), empty without one.
+std::string TokenOf(const std::string& url) {
+  const size_t query = url.find('?');
+  return query == std::string::npos ? "" : QueryValue(url.substr(query + 1), "t");
+}
+
 RpcOutcome Invalid(std::string message) {
   return mowbite_bridge::InvalidParams(std::move(message));
 }
@@ -97,13 +103,7 @@ void CameraService::CollectLocked() {
     details["resume"] = "auto";
     effects_.events.push_back(std::move(details));
     // Places that no longer fit what the camera offers end.
-    for (const Seat& seat : seats_.DropCamera(change.camera_id, state.available ? change.news.protocols : kNone)) {
-      if (seat.protocol == kMjpeg) {
-        effects_.close.push_back(std::stoull(seat.connection));
-      } else {
-        effects_.kick.push_back(seat.connection);
-      }
-    }
+    End(seats_.DropCamera(change.camera_id, state.available ? change.news.protocols : kNone));
   }
 }
 
@@ -112,6 +112,16 @@ std::optional<RpcOutcome> CameraService::Call(const std::string& method, const J
   if (method == "camera.list") return Ok(list_.List());
   if (method == "camera.stream") return Stream(params);
   return std::nullopt;
+}
+
+void CameraService::End(const std::vector<Seat>& dropped) {
+  for (const Seat& seat : dropped) {
+    if (seat.protocol == kMjpeg) {
+      effects_.close.push_back(std::stoull(seat.connection));
+    } else {
+      effects_.kick.push_back(seat.connection);
+    }
+  }
 }
 
 RpcOutcome CameraService::Stream(const Json& params) {
@@ -142,6 +152,11 @@ RpcOutcome CameraService::Stream(const Json& params) {
     }
     detections = params["detections"].get<bool>();
   }
+  std::string replaced;
+  if (params.contains("replaces")) {
+    if (!params["replaces"].is_string()) return Invalid("replaces is the url of an earlier camera.stream");
+    replaced = TokenOf(params["replaces"].get<std::string>());
+  }
   const std::string view = ViewOf(id, camera->detections && !detections);
   if (protocol.empty()) protocol = camera->protocols.front();
   if (protocol == kWebrtc && !list_.webrtc_reason().empty()) {
@@ -152,6 +167,8 @@ RpcOutcome CameraService::Stream(const Json& params) {
   if (host.empty()) {
     return Refusal(kRefused, kNotSetUp, "The mower has no default route to take its address from: set public_host");
   }
+  // The place of the picture the viewer leaves is free for this one.
+  if (!replaced.empty()) End(seats_.DropToken(replaced));
   std::string token;
   switch (seats_.Grant(id, view, protocol, clocks_.steady(), &token)) {
     case Seats::Granted::kOk: break;

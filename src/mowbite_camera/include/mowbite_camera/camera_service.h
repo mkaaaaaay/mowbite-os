@@ -135,6 +135,8 @@ class CameraService {
 
  private:
   RpcOutcome Stream(const Json& params);
+  // The connections of the dropped places end.
+  void End(const std::vector<Seat>& dropped);
   void CollectLocked();
   // Why the mower is not at rest now, empty when it is.
   std::string Unrest() const;

@@ -66,6 +66,28 @@ Json ListedFile(const SoundFile* file) {
   return json;
 }
 
+Json QuietToJson(const SoundQuiet& quiet) {
+  Json out = Json::object();
+  mowbite_time::QuietTimeToJson(quiet.time, &out);
+  out["effect"] = quiet.mute ? "mute" : "quieter";
+  out["volume"] = quiet.volume;
+  out["warnings"] = quiet.warnings_quiet ? "quiet" : "keep";
+  return out;
+}
+
+// The quiet time of q; effect, volume and warnings left out keep their defaults.
+std::optional<SoundQuiet> QuietFromJson(const Json& q, mowbite_time::QuietProblem* problem) {
+  const auto time = mowbite_time::QuietTimeFromJson(q, problem);
+  if (!time) return std::nullopt;
+  const auto effect = mowbite_time::QuietChoice(q, "effect", {"mute", "quieter"}, "quieter", problem);
+  if (!effect) return std::nullopt;
+  const auto volume = mowbite_time::QuietPercent(q, "volume", SoundQuiet{}.volume, problem);
+  if (!volume) return std::nullopt;
+  const auto warnings = mowbite_time::QuietChoice(q, "warnings", {"keep", "quiet"}, "keep", problem);
+  if (!warnings) return std::nullopt;
+  return SoundQuiet{*time, *effect == "mute", *volume, *warnings == "quiet"};
+}
+
 std::optional<SoundFile> FileFromJson(const Json& json) {
   if (!json.is_object()) return std::nullopt;
   const Json source = json.value("source", Json());
@@ -220,6 +242,7 @@ std::string SoundService::Load() {
   uploads_.clear();
   upload_.reset();
   volume_ = config_.volume;
+  quiet_ = SoundQuiet{};
   const std::string problem = LoadStore();
   // Files of the upload folder sounds.json does not name: leftovers of an upload or a crash.
   std::error_code error;
@@ -268,9 +291,17 @@ std::string SoundService::LoadStore() {
     std::error_code error;
     if (fs::is_regular_file(UploadPath(UploadDir(), name, file->sha256, ".wav"), error)) kept[name] = *file;
   }
+  SoundQuiet quiet;
+  if (parsed.contains("quiet")) {
+    mowbite_time::QuietProblem problem;
+    const auto read = QuietFromJson(parsed["quiet"], &problem);
+    if (!read) return path + ": " + mowbite_time::QuietProblemData(problem).dump();
+    quiet = *read;
+  }
   files_ = std::move(files);
   uploads_ = std::move(kept);
   volume_ = volume.get<int>();
+  quiet_ = quiet;
   return "";
 }
 
@@ -284,15 +315,17 @@ std::string SoundService::Save() {
   for (const auto& [name, file] : files_) situations[name] = ToJson(file);
   Json uploads = Json::object();
   for (const auto& [name, file] : uploads_) uploads[name] = ToJson(file);
-  const Json store = {{"schema", kStoreSchema}, {"volume", volume_}, {"situations", situations}, {"uploads", uploads}};
+  const Json store = {{"schema", kStoreSchema}, {"volume", volume_},
+                      {"situations", situations}, {"uploads", uploads},
+                      {"quiet", QuietToJson(quiet_)}};
   std::string error;
   if (!mowbite_hold::WriteFileAtomic(StorePath(), store.dump(2) + "\n", &error)) return error;
   return "";
 }
 
 const std::vector<std::string>& SoundService::Methods() {
-  static const std::vector<std::string> methods = {"sound.list",   "sound.play",   "sound.stop",
-                                                   "sound.volume", "sound.upload", "sound.delete"};
+  static const std::vector<std::string> methods = {"sound.list",   "sound.play",   "sound.stop",     "sound.volume",
+                                                   "sound.upload", "sound.delete", "sound.set_quiet"};
   return methods;
 }
 
@@ -303,6 +336,7 @@ std::optional<RpcOutcome> SoundService::Call(const std::string& method, const Js
   if (method == "sound.volume") return Volume(params);
   if (method == "sound.upload") return ReceivePart(params, now);
   if (method == "sound.delete") return Delete(params);
+  if (method == "sound.set_quiet") return SetQuiet(params);
   return std::nullopt;
 }
 
@@ -337,7 +371,10 @@ void SoundService::OnEvent(const Json& event, double now) {
   };
   if (type == "STATE") {
     const Json state = event.value("state", Json());
-    if (state.is_string()) OnState(state.get<std::string>(), now);
+    const Json sub_state = event.value("sub_state", Json(""));
+    if (state.is_string()) {
+      OnState(state.get<std::string>(), sub_state.is_string() ? sub_state.get<std::string>() : "", now);
+    }
   } else if (type == "JOB_COMPLETE") {
     Announce("MOWING_COMPLETE", now);
   } else if (type == "BATTERY_LOW") {
@@ -353,9 +390,10 @@ void SoundService::OnEvent(const Json& event, double now) {
   }
 }
 
-void SoundService::OnState(const std::string& state, double now) {
+void SoundService::OnState(const std::string& state, const std::string& sub_state, double now) {
   const std::string before = state_;
   state_ = state;
+  sub_state_ = sub_state;
   state_from_events_ = true;
   if (state == before) return;
   if (state == "MOWING" && before != "PAUSED") Announce("MOWING_START", now);
@@ -369,9 +407,12 @@ void SoundService::OnDriverEmergency(bool emergency, uint32_t bits, double now) 
 }
 
 void SoundService::OnRobotState(const std::string& state, bool emergency, uint32_t bits, bool charging,
-                                double battery, double now) {
+                                double battery, double now, const std::string& sub_state) {
   UpdateEmergency(&robot_, emergency, bits, now);
-  if (!state_from_events_) state_ = state;
+  if (!state_from_events_) {
+    state_ = state;
+    sub_state_ = sub_state;
+  }
   // The first value after the start is no change: nothing on booting at the dock.
   if (charging_) {
     if (charging && !*charging_) Announce("CHARGING_START", now);
@@ -399,21 +440,33 @@ void SoundService::Announce(const std::string& situation, double now) {
   const bool alarm = situation == "EMERGENCY" || situation == "LIFT_TRIGGERED";
   if (InEmergency() && !alarm) return;
   if (volume_ == 0) return;
+  const bool warning = alarm || situation == "SCHEDULE_START";
+  const bool quiet = Quiet() && (!warning || quiet_.warnings_quiet);
+  if (quiet && quiet_.mute) return;
+  const double gain = Gain(quiet ? volume_ * quiet_.volume / 100.0 : volume_);
   if (alarm) {
     const std::string played = Active(situation) || !Active("EMERGENCY") ? situation : "EMERGENCY";
-    sink_->Play({situation, Active(played) ? WavOf(played) : "", Gain(), true});
+    sink_->Play({situation, Active(played) ? WavOf(played) : "", gain, true});
     return;
   }
   if (!Active(situation)) return;
   const auto last = last_played_.find(situation);
   if (last != last_played_.end() && now - last->second < config_.min_gap) return;
   last_played_[situation] = now;
-  sink_->Play({situation, WavOf(situation), Gain()});
+  sink_->Play({situation, WavOf(situation), gain});
 }
 
-double SoundService::Gain() const {
-  const double share = volume_ / 100.0;
+double SoundService::Gain(double volume) const {
+  const double share = volume / 100.0;
   return config_.max_volume * share * share;
+}
+
+void SoundService::SetQuietFacts(const mowbite_time::QuietFacts& facts, int64_t wall) {
+  quiet_clock_.Update(quiet_.time, facts, wall);
+}
+
+bool SoundService::Quiet() const {
+  return quiet_clock_.Holds(quiet_.time, state_, sub_state_);
 }
 
 const SoundFile* SoundService::Active(const std::string& situation) const {
@@ -461,7 +514,9 @@ RpcOutcome SoundService::List() const {
     situations.push_back(
         {{"name", situation.name}, {"event", situation.event}, {"file", ListedFile(Active(situation.name))}});
   }
-  return Ok(Json{{"situations", situations}, {"volume", volume_}});
+  Json result{{"situations", situations}, {"volume", volume_}, {"quiet", QuietToJson(quiet_)}};
+  quiet_clock_.StatusToJson(&result);
+  return Ok(result);
 }
 
 RpcOutcome SoundService::Play(const Json& params) {
@@ -473,7 +528,7 @@ RpcOutcome SoundService::Play(const Json& params) {
   if (InEmergency()) return Refuse("EMERGENCY", "No sound during an emergency");
   const SoundFile* file = Active(name);
   if (!file) return Refuse("NO_FILE", name + " has no sound");
-  if (volume_ > 0) sink_->Play({name, WavOf(name), Gain()});
+  if (volume_ > 0) sink_->Play({name, WavOf(name), Gain(volume_)});
   return Ok(Json{{"situation", name}, {"seconds", file->seconds}});
 }
 
@@ -499,6 +554,27 @@ RpcOutcome SoundService::Volume(const Json& params) {
     return Internal(error);
   }
   return Ok(Json{{"volume", volume_}});
+}
+
+RpcOutcome SoundService::SetQuiet(const Json& params) {
+  if (!params.is_object() || !params.contains("quiet")) return Invalid("params are {\"quiet\": quiet time}");
+  mowbite_time::QuietProblem problem;
+  const auto quiet = QuietFromJson(params["quiet"], &problem);
+  if (!quiet) {
+    const Json data = mowbite_time::QuietProblemData(problem);
+    return mowbite_bridge::Error(mowbite_bridge::kInvalidParams,
+                                 data["field"].get<std::string>() + ": " + problem.reason, data);
+  }
+  if (hold_until_ > 0) return RefuseInHold("The quiet time changes");
+  const SoundQuiet before = quiet_;
+  quiet_ = *quiet;
+  const std::string error = Save();
+  if (!error.empty()) {
+    quiet_ = before;
+    return Internal(error);
+  }
+  quiet_clock_.Update(quiet_.time);
+  return Ok(Json{{"quiet", QuietToJson(quiet_)}});
 }
 
 RpcOutcome SoundService::ReceivePart(const Json& params, double now) {

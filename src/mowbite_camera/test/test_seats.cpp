@@ -134,6 +134,23 @@ TEST(Seats, DroppingACameraKeepsThePlacesOfTheKeptProtocols) {
   EXPECT_TRUE(seats.Waiting(a, "front", "mjpeg", 0));
 }
 
+TEST(Seats, DroppingATokenFreesItsPlaceWaitingOrConnected) {
+  Seats seats(Counting());
+  std::string waiting;
+  std::string connected;
+  ASSERT_EQ(seats.Grant("cam", "cam", "mjpeg", 0, &waiting), Seats::Granted::kOk);
+  ASSERT_EQ(seats.Grant("cam", "cam", "mjpeg", 0, &connected), Seats::Granted::kOk);
+  ASSERT_TRUE(seats.Connect(connected, "cam", "mjpeg", "7", 1));
+  EXPECT_TRUE(seats.DropToken("").empty());
+  EXPECT_TRUE(seats.DropToken(waiting + "0").empty());
+  EXPECT_EQ(seats.seats().size(), 2u);
+  EXPECT_TRUE(seats.DropToken(waiting).empty());
+  const std::vector<Seat> dropped = seats.DropToken(connected);
+  ASSERT_EQ(dropped.size(), 1u);
+  EXPECT_EQ(dropped[0].connection, "7");
+  EXPECT_TRUE(seats.seats().empty());
+}
+
 TEST(Seats, SameTextComparesWholeTexts) {
   EXPECT_TRUE(SameText("", ""));
   EXPECT_TRUE(SameText("abc", "abc"));

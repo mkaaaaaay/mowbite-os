@@ -16,12 +16,32 @@ RpcOutcome Invalid(std::string message) {
   return mowbite_bridge::InvalidParams(std::move(message));
 }
 
+Json QuietToJson(const LightQuiet& quiet) {
+  Json out = Json::object();
+  mowbite_time::QuietTimeToJson(quiet.time, &out);
+  out["effect"] = quiet.off ? "off" : "dim";
+  out["brightness"] = quiet.brightness;
+  return out;
+}
+
+// The quiet time of q; effect and brightness left out keep their defaults.
+std::optional<LightQuiet> QuietFromJson(const Json& q, mowbite_time::QuietProblem* problem) {
+  const auto time = mowbite_time::QuietTimeFromJson(q, problem);
+  if (!time) return std::nullopt;
+  const auto effect = mowbite_time::QuietChoice(q, "effect", {"off", "dim"}, "dim", problem);
+  if (!effect) return std::nullopt;
+  const auto brightness = mowbite_time::QuietPercent(q, "brightness", LightQuiet{}.brightness, problem);
+  if (!brightness) return std::nullopt;
+  return LightQuiet{*time, *effect == "off", *brightness};
+}
+
 }  // namespace
 
 LightService::LightService(LightConfig config) : config_(std::move(config)), profile_(DefaultProfile()) {}
 
 std::string LightService::Load() {
   profile_ = DefaultProfile();
+  quiet_ = LightQuiet{};
   if (config_.profile_path.empty()) return "";
   std::string text;
   std::string error;
@@ -39,13 +59,21 @@ std::string LightService::Load() {
   }
   const auto profile = ProfileFromJson(parsed.value("profile", Json()), &error);
   if (!profile) return config_.profile_path + ": " + error;
+  LightQuiet quiet;
+  if (parsed.contains("quiet")) {
+    mowbite_time::QuietProblem problem;
+    const auto read = QuietFromJson(parsed["quiet"], &problem);
+    if (!read) return config_.profile_path + ": " + mowbite_time::QuietProblemData(problem).dump();
+    quiet = *read;
+  }
   profile_ = *profile;
+  quiet_ = quiet;
   return "";
 }
 
 const std::vector<std::string>& LightService::Methods() {
   static const std::vector<std::string> methods = {"light.get_profile", "light.set_profile", "light.preview",
-                                                   "light.reset"};
+                                                   "light.reset", "light.set_quiet"};
   return methods;
 }
 
@@ -54,16 +82,22 @@ std::optional<RpcOutcome> LightService::Call(const std::string& method, const Js
   if (method == "light.set_profile") return SetProfile(params);
   if (method == "light.preview") return Preview(params, now);
   if (method == "light.reset") return Reset();
+  if (method == "light.set_quiet") return SetQuiet(params);
   return std::nullopt;
 }
 
 void LightService::SetRobotState(const std::string& current_state, bool emergency, bool is_charging,
-                                 double battery) {
+                                 double battery, const std::string& sub_state) {
   state_ = current_state;
+  sub_state_ = sub_state;
   emergency_ = emergency;
   if (!InEmergency()) stop_ready_until_.reset();
   charging_ = is_charging;
   battery_ = battery;
+}
+
+void LightService::SetQuietFacts(const mowbite_time::QuietFacts& facts, int64_t wall) {
+  quiet_clock_.Update(quiet_.time, facts, wall);
 }
 
 void LightService::OnEvent(const Json& event, double now) {
@@ -110,6 +144,13 @@ std::vector<Rgb> LightService::Frame(double now) {
   } else {
     key = ShownState(state_, charging_, battery_, config_.low_battery);
     effect = profile_.at(key);
+    if (quiet_clock_.Holds(quiet_.time, state_, sub_state_)) {
+      if (quiet_.off) {
+        effect = Effect{};
+      } else {
+        effect.brightness *= quiet_.brightness / 100.0;
+      }
+    }
   }
   if (key != shown_) {
     shown_ = key;
@@ -122,8 +163,7 @@ std::vector<Rgb> LightService::Frame(double now) {
 }
 
 RpcOutcome LightService::GetProfile() const {
-  return {true,
-          Json{{"states", ProfileStates()},
+  Json result{{"states", ProfileStates()},
                {"effects", EffectNames()},
                {"profile", ToJson(profile_)},
                {"defaults", ToJson(DefaultProfile())},
@@ -133,9 +173,10 @@ RpcOutcome LightService::GetProfile() const {
                  {"min_period", kMinPeriod},
                  {"max_period", kMaxPeriod},
                  {"max_preview", kMaxPreview}}},
-               {"leds", config_.leds}},
-          0,
-          "", Json()};
+               {"leds", config_.leds},
+               {"quiet", QuietToJson(quiet_)}};
+  quiet_clock_.StatusToJson(&result);
+  return {true, result, 0, "", Json()};
 }
 
 RpcOutcome LightService::SetProfile(const Json& params) {
@@ -144,12 +185,8 @@ RpcOutcome LightService::SetProfile(const Json& params) {
   std::string error;
   const auto profile = ProfileFromJson(params["profile"], &error);
   if (!profile) return Invalid(error);
-  if (!config_.profile_path.empty()) {
-    const Json file = {{"schema", kProfileSchema}, {"profile", ToJson(*profile)}};
-    if (!mowbite_hold::WriteFileAtomic(config_.profile_path, file.dump(2) + "\n", &error)) {
-      return {false, Json(), mowbite_bridge::kInternalError, error, Json()};
-    }
-  }
+  error = Store(*profile, quiet_);
+  if (!error.empty()) return {false, Json(), mowbite_bridge::kInternalError, error, Json()};
   profile_ = *profile;
   return {true, Json{{"profile", ToJson(profile_)}}, 0, "", Json()};
 }
@@ -178,13 +215,44 @@ RpcOutcome LightService::RefuseInHold() const {
 
 RpcOutcome LightService::Reset() {
   if (hold_until_ > 0) return RefuseInHold();
+  // The quiet time stays.
   std::string error;
-  if (!config_.profile_path.empty() && !mowbite_hold::RemoveFileSynced(config_.profile_path, &error)) {
-    return {false, Json(), mowbite_bridge::kInternalError, error, Json()};
+  if (quiet_ == LightQuiet{}) {
+    if (!config_.profile_path.empty() && !mowbite_hold::RemoveFileSynced(config_.profile_path, &error)) {
+      return {false, Json(), mowbite_bridge::kInternalError, error, Json()};
+    }
+  } else {
+    error = Store(DefaultProfile(), quiet_);
+    if (!error.empty()) return {false, Json(), mowbite_bridge::kInternalError, error, Json()};
   }
   profile_ = DefaultProfile();
   preview_.reset();
   return {true, Json{{"profile", ToJson(profile_)}}, 0, "", Json()};
+}
+
+RpcOutcome LightService::SetQuiet(const Json& params) {
+  if (!params.is_object() || !params.contains("quiet")) return Invalid("params are {\"quiet\": quiet time}");
+  mowbite_time::QuietProblem problem;
+  const auto quiet = QuietFromJson(params["quiet"], &problem);
+  if (!quiet) {
+    const Json data = mowbite_time::QuietProblemData(problem);
+    return {false, Json(), mowbite_bridge::kInvalidParams, data["field"].get<std::string>() + ": " + problem.reason,
+            data};
+  }
+  if (hold_until_ > 0) return RefuseInHold();
+  const std::string error = Store(profile_, *quiet);
+  if (!error.empty()) return {false, Json(), mowbite_bridge::kInternalError, error, Json()};
+  quiet_ = *quiet;
+  quiet_clock_.Update(quiet_.time);
+  return {true, Json{{"quiet", QuietToJson(quiet_)}}, 0, "", Json()};
+}
+
+std::string LightService::Store(const Profile& profile, const LightQuiet& quiet) const {
+  if (config_.profile_path.empty()) return "";
+  const Json file = {{"schema", kProfileSchema}, {"profile", ToJson(profile)}, {"quiet", QuietToJson(quiet)}};
+  std::string error;
+  if (!mowbite_hold::WriteFileAtomic(config_.profile_path, file.dump(2) + "\n", &error)) return error;
+  return "";
 }
 
 }  // namespace mowbite_light

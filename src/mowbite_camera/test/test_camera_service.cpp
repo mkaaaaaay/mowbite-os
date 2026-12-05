@@ -122,8 +122,8 @@ TEST_F(CameraServiceTest, GivesAnAddressWithATokenForMjpeg) {
   ASSERT_TRUE(outcome.ok) << outcome.message;
   EXPECT_EQ(outcome.result["url"], std::string("http://198.51.100.20:8890/camera/oa_left.mjpg?t=") + kFirstToken);
   EXPECT_EQ(outcome.result["protocol"], "mjpeg");
-  // 30 s from now, rounded down.
-  EXPECT_EQ(outcome.result["expires"], 1700000030);
+  // kTokenSeconds from now, rounded down.
+  EXPECT_EQ(outcome.result["expires"], 1700000010);
   EXPECT_TRUE(outcome.result["expires"].is_number_integer());
 }
 
@@ -232,6 +232,38 @@ TEST_F(CameraServiceTest, AThirdViewerIsRefusedUntilAPlaceIsFree) {
   ExpectRefused(Stream("stereo"), "CAMERA_BUSY");
   service_.OnViewerGone(7);
   EXPECT_TRUE(Stream("oa_left").ok);
+}
+
+// Switching pictures: the place of the one left is free first, waiting or connected, and its connection ends.
+TEST_F(CameraServiceTest, ReplacesFreesThePlaceOfThePictureLeft) {
+  service_.OnCamera(Obstacle());
+  service_.OnCamera(Stereo());
+  const RpcOutcome left = Stream("oa_left");
+  const RpcOutcome front = Stream("stereo");
+  ASSERT_TRUE(left.ok && front.ok);
+  ASSERT_EQ(View("oa_left", TokenOf(left), 7).status, 200);
+  ASSERT_EQ(Reader("stereo", TokenOf(front), "s1").status, 200);
+  service_.TakeEffects();
+  ExpectRefused(Stream("oa_left"), "CAMERA_BUSY");
+
+  const RpcOutcome again = Call("camera.stream", {{"id", "oa_left"}, {"replaces", left.result["url"]}});
+  ASSERT_TRUE(again.ok) << again.message;
+  Effects effects = service_.TakeEffects();
+  EXPECT_EQ(effects.close, std::vector<uint64_t>{7});
+  EXPECT_TRUE(effects.kick.empty());
+  EXPECT_EQ(View("oa_left", TokenOf(left), 8).status, 401);
+
+  // A waiting token, and a webrtc session.
+  const RpcOutcome next = Call("camera.stream", {{"id", "stereo"}, {"replaces", again.result["url"]}});
+  ASSERT_TRUE(next.ok) << next.message;
+  ASSERT_TRUE(Call("camera.stream", {{"id", "oa_left"}, {"replaces", front.result["url"]}}).ok);
+  effects = service_.TakeEffects();
+  EXPECT_EQ(effects.kick, std::vector<std::string>{"s1"});
+
+  // An unknown or spent one is ignored; one that is no text is refused.
+  ExpectRefused(Call("camera.stream", {{"id", "oa_left"}, {"replaces", "http://x/whep?t=00"}}), "CAMERA_BUSY");
+  ExpectRefused(Call("camera.stream", {{"id", "oa_left"}, {"replaces", left.result["url"]}}), "CAMERA_BUSY");
+  EXPECT_EQ(Call("camera.stream", {{"id", "oa_left"}, {"replaces", 1}}).code, mowbite_bridge::kInvalidParams);
 }
 
 TEST_F(CameraServiceTest, AViewerConnectsOnceWithItsToken) {

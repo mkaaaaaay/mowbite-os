@@ -26,6 +26,7 @@
 #include "mowbite_sound/convert.h"
 #include "mowbite_sound/player.h"
 #include "mowbite_sound/sound_service.h"
+#include "mowbite_time/quiet_source.h"
 #include "mowbite_watch/attach.h"
 
 namespace mowbite_sound {
@@ -75,7 +76,8 @@ struct Imported {
 // within 0.1 s of hw/status telling it, then only EMERGENCY or LIFT_TRIGGERED), and sound.* through the bridge. The
 // vendor's MP3 are converted by mowbite_sound_convert, a process of its own, once at the start, an upload after its
 // last part in a thread of its own. With output none it offers no method and plays nothing. The alarms play from the
-// start, without a file as the tone of the player; sound.* comes once the card answered and a file is there.
+// start, without a file as the tone of the player; sound.* comes once the card answered and a file is there. The quiet
+// time with the time zone of schedule/tz, time/clock and gps/datum.
 class SoundNode : public rclcpp::Node {
  public:
   explicit SoundNode(const rclcpp::NodeOptions& options)
@@ -223,7 +225,7 @@ class SoundNode : public rclcpp::Node {
     state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(
         "bridge/robot_state", 10, [this](mowbite_msgs::msg::RobotState::ConstSharedPtr msg) {
           service_.OnRobotState(msg->current_state, msg->emergency, msg->emergency_reason, msg->is_charging,
-                                msg->battery_percentage, MonotonicSeconds());
+                                msg->battery_percentage, MonotonicSeconds(), msg->current_sub_state);
         });
     publish_sub_ = create_subscription<mowbite_msgs::msg::MqttPublish>(
         "bridge/publish", 100, [this](mowbite_msgs::msg::MqttPublish::ConstSharedPtr msg) {
@@ -232,6 +234,8 @@ class SoundNode : public rclcpp::Node {
         });
     hold_sub_ = create_subscription<std_msgs::msg::Int64>(
         "logic/hold", LatchedQos(1), [this](std_msgs::msg::Int64::ConstSharedPtr msg) { service_.SetHold(msg->data); });
+    quiet_source_ = std::make_unique<mowbite_time::QuietSource>(
+        *this, [this](const mowbite_time::QuietFacts& facts, int64_t wall) { service_.SetQuietFacts(facts, wall); });
   }
 
   // sound.* through the bridge, once the files are there.
@@ -304,6 +308,7 @@ class SoundNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::RobotState>::SharedPtr state_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::MqttPublish>::SharedPtr publish_sub_;
   rclcpp::Subscription<std_msgs::msg::Int64>::SharedPtr hold_sub_;
+  std::unique_ptr<mowbite_time::QuietSource> quiet_source_;
   std::unique_ptr<mowbite_watch::Attached> watch_;
 };
 

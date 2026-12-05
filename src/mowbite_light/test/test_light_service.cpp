@@ -129,6 +129,102 @@ TEST(LightService, TheFrameFollowsTheStateAndTheEmergencyGoesOverAll) {
   EXPECT_EQ(service.Frame(11.0)[0], Render(DefaultProfile().at("CHARGING"), 10, 0)[0]);
 }
 
+// Quiet from 22:00 to 07:00 in UTC with a safe clock; 23:00 is within it.
+mowbite_time::QuietFacts SafeClock() {
+  mowbite_time::QuietFacts facts;
+  facts.clock_ok = true;
+  return facts;
+}
+constexpr int64_t kNight = 23 * 3600;
+constexpr int64_t kDay = 12 * 3600;
+const Json kNightDim = Json::parse(R"({"mode":"time","from":"22:00","to":"07:00","effect":"dim","brightness":50})");
+
+TEST(LightService, TheQuietTimeIsStoredKeptByResetAndLoadedAgain) {
+  TempDir dir;
+  {
+    LightService service(Config(dir.path));
+    service.SetQuietFacts(SafeClock(), kNight);
+    const auto answer = service.Call("light.set_quiet", Json{{"quiet", kNightDim}}, 0);
+    ASSERT_TRUE(answer && answer->ok) << answer->message;
+    EXPECT_EQ(answer->result, Json::parse(R"({"quiet":{"mode":"time","from":"22:00","to":"07:00",
+        "scope":"standing","effect":"dim","brightness":50}})"));
+    const auto profile = service.Call("light.get_profile", Json::object(), 0);
+    EXPECT_EQ(profile->result["quiet"], answer->result["quiet"]);
+    EXPECT_EQ(profile->result["quiet_now"], true);
+    EXPECT_EQ(profile->result["quiet_next"], 7 * 3600 + 86400);
+    EXPECT_FALSE(profile->result.contains("quiet_off_reason"));
+    ASSERT_TRUE(service.Call("light.reset", Json::object(), 0)->ok);
+  }
+  LightService again(Config(dir.path));
+  EXPECT_EQ(again.Load(), "");
+  EXPECT_EQ(again.quiet().brightness, 50);
+  EXPECT_EQ(again.quiet().time.mode, mowbite_time::QuietMode::kTime);
+}
+
+TEST(LightService, ARefusedQuietTimeNamesItsFieldAndChangesNothing) {
+  LightService service(Config());
+  Json bad = kNightDim;
+  bad["brightness"] = 0;
+  auto answer = service.Call("light.set_quiet", Json{{"quiet", bad}}, 0);
+  ASSERT_TRUE(answer && !answer->ok);
+  EXPECT_EQ(answer->code, mowbite_bridge::kInvalidParams);
+  EXPECT_EQ(answer->data, Json::parse(R"({"field":"quiet.brightness","reason":"value"})"));
+  bad = kNightDim;
+  bad["to"] = "22:00";
+  answer = service.Call("light.set_quiet", Json{{"quiet", bad}}, 0);
+  EXPECT_EQ(answer->data, Json::parse(R"({"field":"quiet.to","reason":"same"})"));
+  bad["effect"] = "dark";
+  bad["to"] = "07:00";
+  EXPECT_EQ(service.Call("light.set_quiet", Json{{"quiet", bad}}, 0)->data["field"], "quiet.effect");
+  EXPECT_EQ(service.Call("light.set_quiet", Json{{"quiet", 1}}, 0)->data["field"], "quiet");
+  EXPECT_EQ(service.quiet(), LightQuiet{});
+  service.SetHold(100);
+  EXPECT_EQ(service.Call("light.set_quiet", Json{{"quiet", kNightDim}}, 0)->code, mowbite_bridge::kHold);
+}
+
+TEST(LightService, TheQuietTimeDimsOrDarkensTheStatesWhileTheMowerStands) {
+  LightService service(Config());
+  service.Call("light.set_profile", Json{{"profile", {{"IDLE", kOrange}, {"MOWING", kOrange}}}}, 0);
+  ASSERT_TRUE(service.Call("light.set_quiet", Json{{"quiet", kNightDim}}, 0)->ok);
+  service.SetRobotState("IDLE", false, false, 0.8);
+  service.SetQuietFacts(SafeClock(), kDay);
+  EXPECT_EQ(service.Frame(1.0)[0], (Rgb{255, 136, 0}));
+  service.SetQuietFacts(SafeClock(), kNight);
+  EXPECT_EQ(service.Frame(1.1)[0], Render(Effect{EffectKind::kSolid, {{255, 136, 0}}, 1.0, 0.5}, 10, 0)[0]);
+  // Driving and mowing keep their light with scope standing, not with always.
+  service.SetRobotState("IDLE", false, false, 0.8, "DRIVING");
+  EXPECT_EQ(service.Frame(1.2)[0], (Rgb{255, 136, 0}));
+  service.SetRobotState("MOWING", false, false, 0.8);
+  EXPECT_EQ(service.Frame(1.3)[0], (Rgb{255, 136, 0}));
+  Json always = kNightDim;
+  always["scope"] = "always";
+  always["effect"] = "off";
+  ASSERT_TRUE(service.Call("light.set_quiet", Json{{"quiet", always}}, 0)->ok);
+  EXPECT_EQ(service.Frame(1.4)[0], Rgb{});
+  // Without a safe clock there is no quiet time.
+  service.SetQuietFacts(mowbite_time::QuietFacts{}, kNight);
+  EXPECT_EQ(service.Frame(1.5)[0], (Rgb{255, 136, 0}));
+  EXPECT_EQ(service.Call("light.get_profile", Json::object(), 0)->result["quiet_off_reason"], "clock_unsafe");
+}
+
+TEST(LightService, AnEmergencyAStartAndAPreviewShowAsEverInTheQuietTime) {
+  LightService service(Config());
+  Json off = kNightDim;
+  off["effect"] = "off";
+  off["scope"] = "always";
+  ASSERT_TRUE(service.Call("light.set_quiet", Json{{"quiet", off}}, 0)->ok);
+  service.SetQuietFacts(SafeClock(), kNight);
+  service.SetRobotState("IDLE", true, false, 0.8);
+  EXPECT_EQ(service.Frame(10.0)[0], kRed);
+  service.SetRobotState("IDLE", false, false, 0.8);
+  EXPECT_EQ(service.Frame(11.0)[0], Rgb{});
+  service.OnEvent(Json{{"type", "SCHEDULE_START"}, {"seconds", 10}}, 11.0);
+  EXPECT_EQ(service.Frame(11.0)[0], Render(DefaultProfile().at("SCHEDULE_START"), 10, 0)[0]);
+  service.OnEvent(Json{{"type", "SCHEDULE_START_CANCELED"}}, 11.5);
+  ASSERT_TRUE(service.Call("light.preview", Json{{"effect", kOrange}}, 12.0)->ok);
+  EXPECT_EQ(service.Frame(12.0)[0], (Rgb{255, 136, 0}));
+}
+
 // The driver's emergency and a robot_state that stopped coming show as the emergency, before the logic tells it.
 TEST(LightService, TheDriverAndALostStateShowTheEmergency) {
   LightService service(Config());

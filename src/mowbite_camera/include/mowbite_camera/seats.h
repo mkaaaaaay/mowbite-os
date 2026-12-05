@@ -12,7 +12,7 @@ namespace mowbite_camera {
 // Viewers at once, over all cameras and both protocols.
 constexpr size_t kSeats = 2;
 // How long a token waits for its connection, in s.
-constexpr double kTokenSeconds = 30.0;
+constexpr double kTokenSeconds = 10.0;
 // A token is this many random bytes, written as hex digits.
 constexpr size_t kTokenBytes = 16;
 
@@ -64,6 +64,8 @@ class Seats {
   // with a connection, which is to be ended.
   std::vector<Seat> DropCamera(const std::string& camera_id, const std::vector<std::string>& kept_protocols = {});
   std::vector<Seat> DropProtocol(const std::string& protocol);
+  // Frees the place of a token, waiting or connected; an unknown token frees nothing.
+  std::vector<Seat> DropToken(const std::string& token);
 
   const std::vector<Seat>& seats() const {
     return seats_;

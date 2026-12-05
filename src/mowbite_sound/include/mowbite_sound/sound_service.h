@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "mowbite_bridge/rpc_outcome.h"
+#include "mowbite_time/quiet.h"
 
 namespace mowbite_sound {
 
@@ -91,6 +92,16 @@ struct UploadJob {
 
 using mowbite_bridge::RpcOutcome;
 
+// The quiet time of the sounds: muted, or quieter at volume % of the volume. The warnings (the alarm of an emergency,
+// the announcement of a start of the schedule) keep their volume unless warnings is quiet. sound.play is not
+// affected, volume 0 stays silent.
+struct SoundQuiet {
+  mowbite_time::QuietTime time;
+  bool mute = false;
+  int volume = 30;
+  bool warnings_quiet = false;
+};
+
 struct SoundConfig {
   // Where the originals, WAVs and sounds.json are kept; uploads in <dir>/upload.
   std::string dir;
@@ -134,6 +145,7 @@ class SoundService {
   const std::map<std::string, SoundFile>& files() const { return files_; }
   const std::map<std::string, SoundFile>& uploads() const { return uploads_; }
   int volume() const { return volume_; }
+  const SoundQuiet& quiet() const { return quiet_; }
 
   static const std::vector<std::string>& Methods();
   // nullopt for a method of another node; now in monotonic s.
@@ -149,9 +161,11 @@ class SoundService {
   // The emergency of the driver (hw/status, 10 Hz) and of robot_state (1 Hz): either one counts, the bits of both.
   void OnDriverEmergency(bool emergency, uint32_t bits, double now);
   void OnRobotState(const std::string& state, bool emergency, uint32_t bits, bool charging, double battery,
-                    double now);
+                    double now, const std::string& sub_state = "");
   // The hold of an update in unix s, 0 for none.
   void SetHold(int64_t until) { hold_until_ = until; }
+  // What the quiet time needs and the wall clock (unix s); the node sets it once a second.
+  void SetQuietFacts(const mowbite_time::QuietFacts& facts, int64_t wall);
 
  private:
   struct Emergency {
@@ -179,8 +193,11 @@ class SoundService {
   // (EMERGENCY, LIFT_TRIGGERED) plays every time: LIFT_TRIGGERED without a file of its own as EMERGENCY, without
   // either as the tone of the player.
   void Announce(const std::string& situation, double now);
-  void OnState(const std::string& state, double now);
-  double Gain() const;
+  void OnState(const std::string& state, const std::string& sub_state, double now);
+  // The gain of a volume of 0 to 100.
+  double Gain(double volume) const;
+  // Whether the quiet time holds the sounds now.
+  bool Quiet() const;
   // The upload of the situation, else the vendor's file; null for none.
   const SoundFile* Active(const std::string& situation) const;
   std::string WavOf(const std::string& situation) const;
@@ -196,6 +213,7 @@ class SoundService {
   RpcOutcome Play(const Json& params);
   RpcOutcome Stop();
   RpcOutcome Volume(const Json& params);
+  RpcOutcome SetQuiet(const Json& params);
   RpcOutcome ReceivePart(const Json& params, double now);
   RpcOutcome Delete(const Json& params);
   RpcOutcome RefuseInHold(const std::string& what) const;
@@ -208,11 +226,14 @@ class SoundService {
   std::optional<Upload> upload_;
   std::optional<UploadJob> upload_job_;
   int volume_;
+  SoundQuiet quiet_;
+  mowbite_time::QuietClock quiet_clock_;
   int64_t hold_until_ = 0;
   Emergency driver_;
   Emergency robot_;
   // The state of the logic, from STATE once one came, before that from robot_state.
   std::string state_;
+  std::string sub_state_;
   bool state_from_events_ = false;
   std::optional<bool> charging_;
   double battery_ = 0;

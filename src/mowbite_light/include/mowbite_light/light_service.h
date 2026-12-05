@@ -7,6 +7,7 @@
 
 #include "mowbite_bridge/rpc_outcome.h"
 #include "mowbite_light/effect.h"
+#include "mowbite_time/quiet.h"
 
 namespace mowbite_light {
 
@@ -22,6 +23,17 @@ constexpr double kStopReleasingS = 2.0;
 enum class StopPress { kHeld, kLong, kCanceled };
 
 using mowbite_bridge::RpcOutcome;
+
+// The quiet time of the lights: the states dark (off) or dimmed to brightness % of their effect. An emergency, the
+// ready signal of STOP, the announcement of a start and a preview show as ever.
+struct LightQuiet {
+  mowbite_time::QuietTime time;
+  bool off = false;
+  int brightness = 30;
+  bool operator==(const LightQuiet& other) const {
+    return time == other.time && off == other.off && brightness == other.brightness;
+  }
+};
 
 struct LightConfig {
   size_t leds = 55;
@@ -51,13 +63,16 @@ class LightService {
   // nullopt for a method of another node.
   std::optional<RpcOutcome> Call(const std::string& method, const Json& params, double now);
 
-  void SetRobotState(const std::string& current_state, bool emergency, bool is_charging, double battery);
+  void SetRobotState(const std::string& current_state, bool emergency, bool is_charging, double battery,
+                     const std::string& sub_state = "");
   // The emergency of the driver (hw/status), which the logic tells only later; and robot_state too old to be
   // believed. Either shows as the emergency.
   void SetDriverEmergency(bool emergency) { driver_emergency_ = emergency; }
   void SetStateLost(bool lost) { state_lost_ = lost; }
   // The hold of an update in unix s, 0 for none: the profile is not changed meanwhile.
   void SetHold(int64_t until) { hold_until_ = until; }
+  // What the quiet time needs and the wall clock (unix s); the node sets it once a second.
+  void SetQuietFacts(const mowbite_time::QuietFacts& facts, int64_t wall);
   // SCHEDULE_START shows SCHEDULE_START for its seconds over every state until SCHEDULE_START_CANCELED, a change of
   // the state or an emergency; other events change nothing.
   void OnEvent(const Json& event, double now);
@@ -69,18 +84,25 @@ class LightService {
   std::vector<Rgb> Frame(double now);
 
   const Profile& profile() const { return profile_; }
+  const LightQuiet& quiet() const { return quiet_; }
 
  private:
   RpcOutcome GetProfile() const;
   RpcOutcome SetProfile(const Json& params);
   RpcOutcome Preview(const Json& params, double now);
   RpcOutcome Reset();
+  RpcOutcome SetQuiet(const Json& params);
+  // Writes profile and quiet time to the file; "" or why not.
+  std::string Store(const Profile& profile, const LightQuiet& quiet) const;
   RpcOutcome RefuseInHold() const;
   bool InEmergency() const { return emergency_ || driver_emergency_ || state_lost_; }
 
   LightConfig config_;
   Profile profile_;
   std::string state_ = "IDLE";
+  std::string sub_state_;
+  LightQuiet quiet_;
+  mowbite_time::QuietClock quiet_clock_;
   bool emergency_ = false;
   bool driver_emergency_ = false;
   bool state_lost_ = false;

@@ -253,6 +253,85 @@ TEST(SoundService, VolumeIsKeptAndRefusedOnlyToChangeInAHold) {
   }
 }
 
+// Quiet from 22:00 to 07:00 in UTC with a safe clock; 23:00 is within it.
+mowbite_time::QuietFacts SafeClock() {
+  mowbite_time::QuietFacts facts;
+  facts.clock_ok = true;
+  return facts;
+}
+constexpr int64_t kNight = 23 * 3600;
+const Json kNightQuieter =
+    Json::parse(R"({"mode":"time","from":"22:00","to":"07:00","effect":"quieter","volume":50})");
+
+TEST(SoundService, TheQuietTimeIsKeptListedAndRefusedWithItsField) {
+  Fixture f;
+  f.service->SetQuietFacts(SafeClock(), kNight);
+  const auto set = f.service->Call("sound.set_quiet", Json{{"quiet", kNightQuieter}}, 0);
+  ASSERT_TRUE(set && set->ok) << set->message;
+  EXPECT_EQ(set->result, Json::parse(R"({"quiet":{"mode":"time","from":"22:00","to":"07:00","scope":"standing",
+      "effect":"quieter","volume":50,"warnings":"keep"}})"));
+  const auto list = f.service->Call("sound.list", Json::object(), 0);
+  EXPECT_EQ(list->result["quiet"], set->result["quiet"]);
+  EXPECT_EQ(list->result["quiet_now"], true);
+  EXPECT_EQ(list->result["quiet_next"], 7 * 3600 + 86400);
+  SoundService again(f.config, &f.sink);
+  EXPECT_EQ(again.Load(), "");
+  EXPECT_EQ(again.quiet().volume, 50);
+
+  Json bad = kNightQuieter;
+  bad["warnings"] = "loud";
+  auto refused = f.service->Call("sound.set_quiet", Json{{"quiet", bad}}, 0);
+  ASSERT_TRUE(refused && !refused->ok);
+  EXPECT_EQ(refused->code, mowbite_bridge::kInvalidParams);
+  EXPECT_EQ(refused->data, Json::parse(R"({"field":"quiet.warnings","reason":"value"})"));
+  bad = kNightQuieter;
+  bad["volume"] = 101;
+  EXPECT_EQ(f.service->Call("sound.set_quiet", Json{{"quiet", bad}}, 0)->data["field"], "quiet.volume");
+  EXPECT_EQ(f.service->Call("sound.set_quiet", Json::object(), 0)->code, mowbite_bridge::kInvalidParams);
+  f.service->SetHold(1800000000);
+  EXPECT_EQ(f.service->Call("sound.set_quiet", Json{{"quiet", kNightQuieter}}, 0)->code, mowbite_bridge::kHold);
+  EXPECT_EQ(f.service->quiet().volume, 50);
+}
+
+TEST(SoundService, TheQuietTimeMakesTheAnnouncementsQuieterOrMutesThem) {
+  Fixture f(60);
+  ASSERT_TRUE(f.service->Call("sound.set_quiet", Json{{"quiet", kNightQuieter}}, 0)->ok);
+  f.service->SetQuietFacts(SafeClock(), kNight);
+  f.service->OnEvent(f.Event("JOB_COMPLETE"), 1);
+  ASSERT_EQ(f.sink.cues.size(), 1u);
+  EXPECT_DOUBLE_EQ(f.sink.cues[0].gain, 0.8 * 0.3 * 0.3);
+  // The warnings keep their volume.
+  f.service->OnEvent(f.Event("SCHEDULE_START"), 2);
+  EXPECT_DOUBLE_EQ(f.sink.cues.back().gain, 0.8 * 0.6 * 0.6);
+  f.service->OnDriverEmergency(true, 1, 3);
+  EXPECT_DOUBLE_EQ(f.sink.cues.back().gain, 0.8 * 0.6 * 0.6);
+  f.service->OnDriverEmergency(false, 0, 4);
+  // While it drives the quiet time with scope standing does not hold.
+  f.service->OnEvent(f.Event("STATE", {{"state", "IDLE"}, {"sub_state", "DRIVING"}}), 5);
+  f.service->OnEvent(f.Event("BATTERY_LOW"), 5);
+  EXPECT_DOUBLE_EQ(f.sink.cues.back().gain, 0.8 * 0.6 * 0.6);
+  f.service->OnEvent(f.Event("STATE", {{"state", "IDLE"}}), 6);
+
+  Json mute = kNightQuieter;
+  mute["effect"] = "mute";
+  mute["warnings"] = "quiet";
+  ASSERT_TRUE(f.service->Call("sound.set_quiet", Json{{"quiet", mute}}, 0)->ok);
+  const size_t before = f.sink.cues.size();
+  f.service->OnEvent(f.Event("DOCKING_FAILED"), 30);
+  f.service->OnEvent(f.Event("SCHEDULE_START"), 31);
+  f.service->OnDriverEmergency(true, 1, 32);
+  EXPECT_EQ(f.sink.cues.size(), before);
+  // sound.play is not held.
+  f.service->OnDriverEmergency(false, 0, 33);
+  ASSERT_TRUE(f.service->Call("sound.play", {{"situation", "DOCKING_FAILED"}}, 0)->ok);
+  EXPECT_DOUBLE_EQ(f.sink.cues.back().gain, 0.8 * 0.6 * 0.6);
+  // A muted announcement does not count for min_gap: by day it plays at once.
+  f.service->SetQuietFacts(SafeClock(), 12 * 3600);
+  f.service->OnEvent(f.Event("DOCKING_FAILED"), 34);
+  EXPECT_EQ(f.sink.cues.back().situation, "DOCKING_FAILED");
+  EXPECT_EQ(f.sink.cues.size(), before + 2);
+}
+
 TEST(SoundService, ListShowsEverySituationAndPlayAndStopReachTheSink) {
   Fixture f;
   f.service->SetFiles({{"MOWING_START", Vendor("900001")}});

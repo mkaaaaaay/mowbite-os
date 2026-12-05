@@ -474,6 +474,55 @@ std::vector<Field> HostOs() {
                            Number("limit", "s", "Its limit")}))};
 }
 
+// The quiet time of the lights or the sounds with the fields only they have; in an answer every field is there, in
+// params only mode is needed.
+Field Quiet(std::vector<Field> own, bool answer) {
+  std::vector<Field> fields = {
+      Text("mode", "never; time: from to to; dark: from sunset to sunrise at the datum of the map", true,
+           {"never", "time", "dark"}),
+      Text("from", "HH:MM in the time zone of the schedule; needed with mode time, else 22:00 without", answer),
+      Text("to", "HH:MM, not the same as from (-32602 same); before from: over midnight; else 07:00 without", answer),
+      Text("scope", "standing: only while the mower stands (IDLE without a sub state, or PAUSED); always. standing "
+                    "without",
+           answer, {"standing", "always"})};
+  for (Field& field : own) {
+    field.required = answer;
+    fields.push_back(std::move(field));
+  }
+  return Object("quiet", "The quiet time", std::move(fields));
+}
+
+Field LightQuiet(bool answer) {
+  return Quiet({Text("effect", "off: the states dark; dim: at brightness % of their effect. dim without", true,
+                     {"off", "dim"}),
+                Whole("brightness", "%", 1, 100, "Of the effect of the state, with dim; 30 without")},
+               answer);
+}
+
+Field SoundQuiet(bool answer) {
+  return Quiet({Text("effect", "mute: no announcement; quieter: at volume % of the volume. quieter without", true,
+                     {"mute", "quieter"}),
+                Whole("volume", "%", 1, 100, "Of the volume, with quieter; 30 without"),
+                Text("warnings",
+                     "keep: the alarm of an emergency and the announcement of a start of the schedule at the volume; "
+                     "quiet: these too as effect says. keep without",
+                     true, {"keep", "quiet"})},
+               answer);
+}
+
+// fields with what light.get_profile and sound.list tell of the quiet time beside it.
+std::vector<Field> WithQuietStatus(std::vector<Field> fields) {
+  for (Field& field : std::vector<Field>{Bool("quiet_now", "The quiet time holds now (whether the mower stands aside)"),
+          Text("quiet_off_reason", "Only when the quiet time cannot hold now: no datum for the sun, or a clock "
+                                   "that is not safe (time/clock)",
+               false, {"no_datum", "clock_unsafe"}),
+          Time("quiet_next", "The next start or end of the quiet time; null for mode never, with quiet_off_reason "
+                             "or without one ahead")}) {
+    fields.push_back(std::move(field));
+  }
+  return fields;
+}
+
 // The answer of light.set_profile and light.reset.
 Field LightProfile() {
   return Object("result", "The profile now", {Object("profile", "An effect by state of light.get_profile")});
@@ -1275,7 +1324,7 @@ const std::vector<Method>& Methods() {
        "emergency and the limits",
        NoParams(),
        Object("result", "The lights now",
-              {List("states", "The states of a profile in the order to show them", Type::kString),
+              WithQuietStatus({List("states", "The states of a profile in the order to show them", Type::kString),
                List("effects", "The effects there are", Type::kString),
                Object("profile", "An effect by state"), Object("defaults", "The effect by state after light.reset"),
                LightEffect("emergency", "What every emergency shows; no profile changes it"),
@@ -1283,7 +1332,7 @@ const std::vector<Method>& Methods() {
                       {Integer("colors", "Most colours of an effect"),
                        Number("min_period", "s", "Shortest period"), Number("max_period", "s", "Longest period"),
                        Number("max_preview", "s", "Longest light.preview")}),
-               Integer("leds", "LEDs on the mower")}),
+               Integer("leds", "LEDs on the mower"), LightQuiet(true)})),
        ""},
       {"light.set_profile", "mowbite_light",
        "Stores the profile, all or nothing; a state left out gets its default",
@@ -1298,11 +1347,19 @@ const std::vector<Method>& Methods() {
               {Number("duration", "s", "How long it shows"),
                Bool("emergency", "An emergency shows over it right now")}),
        ""},
-      {"light.reset", "mowbite_light", "Back to the default profile; ends a preview", NoParams(), LightProfile(), ""},
+      {"light.reset", "mowbite_light", "Back to the default profile; ends a preview; keeps the quiet time", NoParams(),
+       LightProfile(), ""},
+      {"light.set_quiet", "mowbite_light",
+       "Stores the quiet time of the lights. An emergency, the ready signal of STOP, the announcement of a start of "
+       "the schedule and light.preview show as ever. -32602 with data field and reason (missing, value, time, same); "
+       "-32004 while an update holds the mower",
+       Object("params", "The quiet time", {LightQuiet(false)}),
+       Object("result", "The quiet time now", {LightQuiet(true)}),
+       ""},
       {"sound.list", "mowbite_sound", "The situations the OS has a sound for, the sound of each and the volume",
        NoParams(),
        Object("result", "The sounds",
-              {Rows("situations", "A situation, in the order to show them",
+              WithQuietStatus({Rows("situations", "A situation, in the order to show them",
                     {Text("name", "Name of the situation", true, SoundSituationNames()),
                      Text("event", "What makes the OS play it, in English"),
                      Nullable(Object("file", "Its sound, null without one",
@@ -1311,7 +1368,7 @@ const std::vector<Method>& Methods() {
                                       Integer("size", "Bytes of the original"),
                                       Text("sha256", "SHA-256 of the original"),
                                       Number("seconds", "s", "How long it plays")}))}),
-               Integer("volume", "0 to 100; 0 is silent")}),
+               Integer("volume", "0 to 100; 0 is silent"), SoundQuiet(true)})),
        kSoundOffered},
       {"sound.play", "mowbite_sound",
        "Plays the sound of a situation once, to listen to it; refused (SOUND_REFUSED) in an emergency and without a "
@@ -1327,6 +1384,12 @@ const std::vector<Method>& Methods() {
        "the mower is refused with -32004",
        Object("params", "None to read", {Integer("volume", "0 to 100", false)}, false),
        Object("result", "The volume now", {Integer("volume", "0 to 100")}), kSoundOffered},
+      {"sound.set_quiet", "mowbite_sound",
+       "Stores the quiet time of the sounds; sound.play plays as ever, volume 0 stays silent. -32602 with data field "
+       "and reason (missing, value, time, same); -32004 while an update holds the mower",
+       Object("params", "The quiet time", {SoundQuiet(false)}),
+       Object("result", "The quiet time now", {SoundQuiet(true)}),
+       kSoundOffered},
       {"sound.upload", "mowbite_sound",
        "Uploads an MP3 of at most 2 MB and 30 s for a situation in parts, one upload at a time, also in an emergency; "
        "part 0 starts it, the same file from part 0 starts it again. The OS checks it after the last part and only "
@@ -1386,6 +1449,10 @@ const std::vector<Method>& Methods() {
                Bool("detections",
                     "For this stream: true with the boxes of the camera AI, false without; without, the boxes are "
                     "there when camera.list has detections true",
+                    false),
+               Text("replaces",
+                    "The url of an earlier camera.stream whose picture the viewer leaves for this one: its place, "
+                    "waiting or connected, is free first and its connection ends; an unknown one is ignored",
                     false)}),
        Object("result", "The stream",
               {Text("url", "http address with the token of this connection; its host is the IPv4 of the mower in the "

@@ -97,6 +97,10 @@ std::vector<Seat> Seats::DropProtocol(const std::string& protocol) {
   return Drop([&](const Seat& seat) { return seat.protocol == protocol; });
 }
 
+std::vector<Seat> Seats::DropToken(const std::string& token) {
+  return Drop([&](const Seat& seat) { return SameText(seat.token, token); });
+}
+
 std::vector<Seat> Seats::Drop(const std::function<bool(const Seat&)>& which) {
   std::vector<Seat> connected;
   for (const Seat& seat : seats_) {

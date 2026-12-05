@@ -21,6 +21,8 @@ find_package(rclcpp_components REQUIRED)
 find_package(mowbite_component REQUIRED)
 find_package(mowbite_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(mowbite_time REQUIRED)
 find_package(mowbite_watch REQUIRED)
 
 add_library(mowbite_sound_wav STATIC src/wav.cpp)
@@ -42,13 +44,14 @@ add_library(mowbite_sound_core STATIC src/sound_service.cpp src/run_program.cpp 
   src/alsa_output.cpp)
 target_link_libraries(mowbite_sound_core mowbite_sound_wav nlohmann_json::nlohmann_json ALSA::ALSA
   mowbite_api::mowbite_api_core mowbite_hold::mowbite_hold_core mowbite_bridge::mowbite_bridge_core
-  mowbite_map::mowbite_map_core)
+  mowbite_map::mowbite_map_core mowbite_time::mowbite_time_core)
 set_target_properties(mowbite_sound_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(mowbite_sound_component SHARED src/sound_node.cpp)
 target_link_libraries(mowbite_sound_component mowbite_sound_core mowbite_journal::mowbite_journal
   mowbite_watch::mowbite_watch)
-ament_target_dependencies(mowbite_sound_component ament_index_cpp rclcpp rclcpp_components mowbite_msgs std_msgs)
+ament_target_dependencies(mowbite_sound_component ament_index_cpp rclcpp rclcpp_components mowbite_msgs std_msgs
+  sensor_msgs)
 mowbite_component_register(mowbite_sound_component
   PLUGIN "mowbite_sound::SoundNode"
   EXECUTABLE mowbite_sound_node)

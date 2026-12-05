@@ -23,6 +23,7 @@
 #include "mowbite_light/output.h"
 #include "mowbite_light/ws2812.h"
 #include "mowbite_serial/serial_port.h"
+#include "mowbite_time/quiet_source.h"
 #include "mowbite_watch/attach.h"
 
 namespace mowbite_light {
@@ -62,7 +63,8 @@ struct NodeConfig {
 
 // The lights: the effect of the state of robot_state (the emergency over all, also that of hw/status and a robot_state
 // that stopped coming) as WS2812 frames on spidev or into a file
-// for the simulation, and light.get_profile, light.set_profile, light.preview and light.reset through the bridge.
+// for the simulation, and light.get_profile, light.set_profile, light.preview, light.reset and light.set_quiet through
+// the bridge; the quiet time with the time zone of schedule/tz, time/clock and gps/datum.
 // With output none it offers no method and sends nothing.
 class LightNode : public rclcpp::Node {
  public:
@@ -86,7 +88,8 @@ class LightNode : public rclcpp::Node {
         [this](const mowbite_msgs::msg::RpcRequest::ConstSharedPtr& msg) { OnRequest(*msg); });
     state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(
         "bridge/robot_state", 10, [this](const mowbite_msgs::msg::RobotState::ConstSharedPtr& msg) {
-          service_.SetRobotState(msg->current_state, msg->emergency, msg->is_charging, msg->battery_percentage);
+          service_.SetRobotState(msg->current_state, msg->emergency, msg->is_charging, msg->battery_percentage,
+                                 msg->current_sub_state);
           state_at_ = MonotonicSeconds();
         });
     status_sub_ = create_subscription<mowbite_msgs::msg::HardwareStatus>(
@@ -97,6 +100,8 @@ class LightNode : public rclcpp::Node {
         "logic/hold", LatchedQos(1), [this](const std_msgs::msg::Int64::ConstSharedPtr& msg) {
           service_.SetHold(msg->data);
         });
+    quiet_source_ = std::make_unique<mowbite_time::QuietSource>(
+        *this, [this](const mowbite_time::QuietFacts& facts, int64_t wall) { service_.SetQuietFacts(facts, wall); });
     publish_sub_ = create_subscription<mowbite_msgs::msg::MqttPublish>(
         "bridge/publish", 100, [this](const mowbite_msgs::msg::MqttPublish::ConstSharedPtr& msg) {
           if (msg->topic != "events/json") return;
@@ -252,6 +257,7 @@ class LightNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::MqttPublish>::SharedPtr publish_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::ButtonEvent>::SharedPtr button_sub_;
   rclcpp::TimerBase::SharedPtr timer_;
+  std::unique_ptr<mowbite_time::QuietSource> quiet_source_;
   std::unique_ptr<mowbite_watch::Attached> watch_;
 };
 
