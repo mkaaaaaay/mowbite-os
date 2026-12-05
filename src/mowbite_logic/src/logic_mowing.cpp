@@ -100,6 +100,7 @@ void MowingPart::PrepareStart(CoreAccess core) {
   leg_ = Leg::kNone;
   stopping_ = false;
   approached_ = false;
+  blade_carry_ = carry_refused_ = false;
   planner_silent_ = 0;
   announced_area_.clear();
   cut_.reset();
@@ -123,6 +124,7 @@ void MowingPart::DropPlan() {
   cutting_added_.clear();
   recut_ = detour_ = false;
   approached_ = false;
+  blade_carry_ = false;
 }
 
 void MowingPart::ApplySkips(CoreAccess core) {
@@ -133,6 +135,7 @@ void MowingPart::ApplySkips(CoreAccess core) {
   drive_on_ = false;
   back_.reset();
   resume_at_.reset();
+  blade_carry_ = false;
   if (skip_area_) {
     if (const JobArea* area = job_.CurrentArea()) core.AreaSkipped(*area, skip_why_);
     job_.SkipArea();
@@ -174,6 +177,7 @@ void MowingPart::Pause(CoreAccess core, int why, const Reason& reason) {
     hold_on_lane_ = leg_ == Leg::kFollow || leg_ == Leg::kDetour;
   }
   pause_ |= why;
+  blade_carry_ = false;
   if (why == kPauseGps) gps_good_since_.reset();
   // An obstacle behind holds the leg backwards until it is seen free; any other pause ends backing out.
   if (why & ~kPauseObstacle) back_.reset();
@@ -243,6 +247,7 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
       core.AddEvent("AREA", {{"area_id", area->id}, {"area_name", area->name}});
     }
     spinup_since_.reset();
+    blade_carry_ = false;
     leg_ = Leg::kPlanning;
     step.kind = JobStep::Kind::kPlan;
     step.area_id = area->id;
@@ -292,8 +297,15 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
                       resume_at_->index == at.index;
   if (!approached_ && !resume &&
       std::hypot(goal->x - pose_now->x, goal->y - pose_now->y) > core.config().approach_distance) {
-    // No blade on the way to the start of the path: a spin up begun before counts no more.
-    spinup_since_.reset();
+    // The blade running on from the path before: the way within the area. Else no blade on the way to the start of
+    // the path, and a spin up begun before counts no more.
+    if (blade_carry_ && !carry_refused_) {
+      step.area_id = job_.CurrentArea()->id;
+    } else {
+      blade_carry_ = false;
+      spinup_since_.reset();
+    }
+    carry_refused_ = false;
     leg_ = Leg::kApproach;
     step.kind = JobStep::Kind::kApproach;
     step.goal = *goal;
@@ -544,6 +556,8 @@ void MowingPart::OnJobProgress(CoreFacts core, size_t index) {
   if (core.state() != State::kMowing || leg_ != Leg::kFollow) return;
   if (static_cast<int>(index) > job_.progress().index) gps_resumes_ = 0;
   job_.OnIndex(index);
+  const JobPose* pose = job_.CurrentPose();
+  blade_carry_ = pose && IsMowKind(pose->kind);
 }
 
 void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Reason& reason) {
@@ -555,6 +569,8 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
   const bool back = leg_ == Leg::kBack;
   // A detour is an approach within the area with the blade on.
   const bool approach = leg_ == Leg::kApproach || detour;
+  // An approach within the area the blade ran on along.
+  const bool carried = leg_ == Leg::kApproach && blade_carry_;
   leg_ = Leg::kNone;
   if (back) {
     if (skip_area_ || skip_path_) {
@@ -598,6 +614,8 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
           job_.PathDone();
         }
         approached_ = false;
+        // The area done: off while the next one is planned and approached.
+        if (!job_.HasPlan()) blade_carry_ = false;
         core.CheckpointNow();
       } else if (approach) {
         if (detour) detour_ = false;
@@ -617,6 +635,13 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
       break;
     case LegEnd::kEmergency: Pause(core, kPauseEmergency, reason); break;
     case LegEnd::kNoWay:
+      // No way within the area with the blade on: the next approach goes over the drivable areas, the blade off.
+      if (carried) {
+        approached_ = false;
+        blade_carry_ = false;
+        carry_refused_ = true;
+        break;
+      }
       // No way to the next piece within the area: nothing more is left out, the objects hold the mower like stop.
       if (detour) {
         approached_ = false;

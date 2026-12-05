@@ -936,6 +936,9 @@ bool LogicCore::BladeWanted() const {
     return false;
   }
   if (mowing_.spinup_since()) return true;
+  // From a mow segment on to the next leg in the same area: between the legs and on an approach within the area (the
+  // board faults on an on while the blade still runs down). A transit of the plan keeps it off, as the planner made it.
+  if (mowing_.blade_carry() && (mowing_.leg() == Leg::kNone || mowing_.leg() == Leg::kApproach)) return true;
   // Around an object the blade runs (G46).
   if (mowing_.leg() == Leg::kDetour) return true;
   const JobPose* pose = mowing_.job().CurrentPose();

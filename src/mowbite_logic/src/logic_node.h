@@ -153,7 +153,7 @@ class LogicNode : public rclcpp::Node {
   void PumpJob();
   void PlanJobArea(const std::string& area_id, double first = -1);
   void OnJobPlan(uint64_t seq, const mowbite_planner_interfaces::srv::PlanCoverage::Response& response);
-  void Approach(const JobPose& goal);
+  void Approach(const JobStep& step);
   // Drives to the next piece of a cut plan within its area, around the circles, slowly (kDetour).
   void Detour(const JobStep& step);
   // Asks the planner to cut the plan by the circles (kCut).

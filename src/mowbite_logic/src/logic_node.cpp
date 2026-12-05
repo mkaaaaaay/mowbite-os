@@ -1054,7 +1054,7 @@ void LogicNode::PumpJob() {
   switch (step.kind) {
     case JobStep::Kind::kNone: return;
     case JobStep::Kind::kPlan: PlanJobArea(step.area_id); return;
-    case JobStep::Kind::kApproach: Approach(step.goal); return;
+    case JobStep::Kind::kApproach: Approach(step); return;
     case JobStep::Kind::kSkippedPath:
     case JobStep::Kind::kFollow: FollowJobPath(step.path, step.start_index); return;
     case JobStep::Kind::kCut: CutJobPlan(step); return;
@@ -1117,14 +1117,17 @@ void LogicNode::OnJobPlan(uint64_t seq, const mowbite_planner_interfaces::srv::P
   Step();
 }
 
-// Drives to the start of a path over the drivable areas, the blade off. Called with the mutex held.
-void LogicNode::Approach(const JobPose& goal) {
-  const Reason why = PlanWay(Purpose::kApproach, goal.x, goal.y, goal.heading);
+// Drives to the start of a path over the drivable areas, the blade off; with an area, within it, the blade running on
+// from the path before. Called with the mutex held.
+void LogicNode::Approach(const JobStep& step) {
+  const JobPose& goal = step.goal;
+  const Reason why = PlanWay(Purpose::kApproach, goal.x, goal.y, goal.heading, step.area_id);
   if (!why.empty()) {
     core_.Call<&LogicCore::OnLegEnded>(LegEnd::kFailed, 0, why);
     return;
   }
-  RCLCPP_INFO(get_logger(), "Mowing: approaching (%.2f, %.2f)", goal.x, goal.y);
+  RCLCPP_INFO(get_logger(), "Mowing: approaching (%.2f, %.2f)%s", goal.x, goal.y,
+              step.area_id.empty() ? "" : " within the area, the blade on");
 }
 
 // Plans the way to (x, y) facing heading over the drivable areas, which the follower then drives (OnTransit): the

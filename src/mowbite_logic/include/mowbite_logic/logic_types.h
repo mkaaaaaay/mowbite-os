@@ -411,7 +411,8 @@ enum class LegEnd { kDone, kCanceled, kGps, kEmergency, kFailed, kNoWay };
 struct JobStep {
   enum class Kind { kNone, kPlan, kApproach, kFollow, kSkippedPath, kCut, kDetour, kBack };
   Kind kind = Kind::kNone;
-  // kPlan: the area to plan. kCut, kDetour: the area of the job, the only one they drive in.
+  // kPlan: the area to plan. kCut, kDetour: the area of the job, the only one they drive in; kApproach the same when
+  // the blade runs on from the path before, else none.
   std::string area_id;
   // kApproach: where to drive to, over the drivable areas. kDetour: the same within the area, around the circles,
   // the blade on.

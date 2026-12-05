@@ -417,9 +417,9 @@ class LogicCore {
   // ends mowing (BATTERY_LOW, IDLE). A pause that waits for the user (manual, emergency, fault) never goes home: there
   // only the battery ends it the same way.
   void OnTick(double now_s);
-  // Whether the blade should turn now: mowing, not paused, a mow segment (or spinning up for one), mow_with_blade, a
-  // safety measurement, telemetry and not on the dock; or in SETUP as the setup program asks, without emergency, with
-  // telemetry and not on the dock. The node keeps the lease of hw/blade alive only while it is.
+  // Whether the blade should turn now: mowing, not paused, a mow segment (or spinning up for one, or between legs and
+  // on an approach within the area after one), mow_with_blade, a safety measurement, telemetry and not on the dock; or in SETUP as
+  // the setup program asks, without emergency, with telemetry and not on the dock. The node keeps the lease of hw/blade alive only while it is.
   bool BladeWanted() const;
   // In SETUP, for a step with a hold (a measurement with the blade off the mower): within input_hold_s of the start of
   // an emergency of only the inputs of the board (STOP, LIFT, COLLISION, the latch), with telemetry and off the

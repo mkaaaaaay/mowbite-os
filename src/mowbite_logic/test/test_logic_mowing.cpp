@@ -613,6 +613,78 @@ TEST(LogicMowing, TheBladeOnlyOnMowSegmentsAndOnlyWhenAllowed) {
   EXPECT_EQ(approach.RobotState().state, "PAUSED");
 }
 
+// Tron 1, 05.12.: off between the outline and the lanes and on again 0.4 s later, the board faulted on the blade that
+// still ran down.
+TEST(LogicMowing, TheBladeRunsOnFromOnePathToTheNextInTheArea) {
+  LogicConfig config;
+  config.mow_with_blade = true;
+  TestCore core = Following(config);
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnJobProgress(1);
+  EXPECT_TRUE(core.BladeWanted());
+  core.OnLegEnded(LegEnd::kDone, 4, Reason("DONE", ""));
+  // Between the paths.
+  EXPECT_TRUE(core.BladeWanted());
+  // A transit of the plan keeps it off, as the planner made it.
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnJobProgress(1);
+  EXPECT_TRUE(core.BladeWanted());
+  // The area done: off while the next one is planned and approached.
+  core.OnLegEnded(LegEnd::kDone, 4, Reason("DONE", ""));
+  EXPECT_FALSE(core.BladeWanted());
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnJobPlanned({Lane(6)}, "fp2");
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kApproach);
+  EXPECT_FALSE(core.BladeWanted());
+}
+
+TEST(LogicMowing, APauseBetweenThePathsEndsTheBladeThatRanOn) {
+  LogicConfig config;
+  config.mow_with_blade = true;
+  TestCore core = Following(config);
+  core.OnJobProgress(4);
+  core.OnLegEnded(LegEnd::kDone, 4, Reason("DONE", ""));
+  EXPECT_TRUE(core.BladeWanted());
+  core.OnAction("mowing.pause");
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnAction("mowing.continue");
+  EXPECT_FALSE(core.BladeWanted());
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  EXPECT_FALSE(core.BladeWanted());
+}
+
+TEST(LogicMowing, AnApproachInTheAreaKeepsTheBladeWithinItOrGoesWithoutIt) {
+  LogicConfig config;
+  config.mow_with_blade = true;
+  TestCore core = Ready(config);
+  core.OnAction(kStart);
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+  core.OnJobPlanned({Lane(1), Lane(5)}, "fp");
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  core.OnJobProgress(3);
+  core.OnLegEnded(LegEnd::kDone, 4, Reason("DONE", ""));
+  JobStep step = core.NextJobStep(0);
+  ASSERT_EQ(step.kind, JobStep::Kind::kApproach);
+  EXPECT_EQ(step.area_id, "front");
+  EXPECT_TRUE(core.BladeWanted());
+  // No way within the area: over the drivable areas, the blade off, and no pause for it.
+  core.OnLegEnded(LegEnd::kNoWay, 0, Reason("NO_WAY", "no way"));
+  EXPECT_FALSE(core.BladeWanted());
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+  step = core.NextJobStep(0);
+  ASSERT_EQ(step.kind, JobStep::Kind::kApproach);
+  EXPECT_EQ(step.area_id, "");
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnPose(PoseAt(5, 2));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", ""));
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnJobProgress(1);
+  EXPECT_TRUE(core.BladeWanted());
+}
+
 TEST(LogicMowing, WaitsForTheBladeToSpinUpOrPausesWhenItDoesNot) {
   LogicConfig config;
   config.mow_with_blade = true;

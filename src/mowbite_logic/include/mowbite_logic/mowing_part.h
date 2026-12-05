@@ -83,6 +83,11 @@ class MowingPart {
   const std::optional<double>& spinup_since() const {
     return spinup_since_;
   }
+  // The follower got to a mow segment last: the blade runs on after the leg to the next one in the same area, until a
+  // pause, another plan or an approach that leaves the area.
+  bool blade_carry() const {
+    return blade_carry_;
+  }
   // A path got stuck and the mower backs out of the place: the leg backwards is due or on its way.
   bool Backing() const {
     return back_.has_value();
@@ -142,6 +147,9 @@ class MowingPart {
   Leg leg_ = Leg::kNone;
   bool stopping_ = false;
   bool approached_ = false;
+  bool blade_carry_ = false;
+  // An approach within the area found no way there: the next one goes over the drivable areas, the blade off.
+  bool carry_refused_ = false;
   // Questions of the job in a row the planner gave no answer for.
   int planner_silent_ = 0;
   bool skip_path_ = false;
