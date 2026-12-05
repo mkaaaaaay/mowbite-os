@@ -188,6 +188,14 @@ def test_the_obstacle_source_is_the_stereo_camera():
     assert values["tron_mcu"]["ros__parameters"]["obstacle_sources"] == [stereo["camera_id"]]
 
 
+# The rear camera is a watch only: its sight never counts for that of the sensors ahead.
+def test_the_rear_camera_is_a_watch_source():
+    with open(PLATFORM_FILE) as f:
+        driver = yaml.safe_load(f)["tron_mcu"]["ros__parameters"]
+    assert driver["obstacle_watch_sources"] == ["rear"]
+    assert not set(driver["obstacle_watch_sources"]) & set(driver["obstacle_sources"])
+
+
 # T9 (2026-11-19): the MCU ends a setpoint ~0.23 s after a heartbeat that comes alone after it, else it keeps it ~3.6 s.
 def test_a_heartbeat_follows_each_setpoint_as_measured():
     with open(PLATFORM_FILE) as f:

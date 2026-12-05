@@ -961,7 +961,8 @@ shows it on the simulated Tron.
   edge from your lens model, the mount in six degrees of freedom, the ground at `-wheel_radius`; with stereo depth it
   fuses both and says whether they agree; `ViewOf` gives the sector. Measure the mount: one degree of pitch moves a
   point 2 m ahead by about 0.3 m.
-- A sensor that looks only on request, as the rear camera of the Tron (`tron_rear`), subscribes to
+- A sensor that looks only on request, as the rear camera of the Tron (`tron_rear`), is named in
+  `obstacle_watch_sources` of `hw/capabilities`, never in `obstacle_sources`, and subscribes to
   `hw/rear_watch_request` (`std_msgs/Empty`, reliable); a request holds for `REQUEST_HOLD_S` of `DockMarker.msg` from
   its arrival, as one of the marker. While one holds it sends `hw/obstacles` like any sensor (its own `source`, at
   its rate, sight and reason in every message, `NOT_SET_UP` while it has no model, lens or mount), without one
@@ -1061,7 +1062,7 @@ shows it on the simulated Tron.
 - [ ] Lights, if any: device rights, `output` on only after a look on the mower
 - [ ] Cameras, if any: own process, publisher list tested, hw/cameras entry, vendor files only on the mower, limits
       measured; `mowbite_camera` started with them, its ports reachable from the app, each protocol watched once
-- [ ] Obstacle sensors, if any: named in `obstacle_sources` (one on request only answers `hw/rear_watch_request`),
+- [ ] Obstacle sensors, if any: named in `obstacle_sources` (one on request in `obstacle_watch_sources`),
       `hw/obstacles` at a fixed rate with sight and an honest sector, the mount measured, classes mapped in the file of the platform, photos only while wanted;
       `obstacle_mode_max` 2 only after the measurement on the mower, 3 after the stops were watched and the clearance
       measured

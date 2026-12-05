@@ -107,6 +107,8 @@ tron_mcu:
     obstacle_mode_max: 3
     # The obstacle sensors (hw/capabilities): the stereo camera by its camera_id of tron_stereo.
     obstacle_sources: ["stereo"]
+    # The watch behind the mower (hw/capabilities): the rear camera of tron_rear by its camera id, only while asked.
+    obstacle_watch_sources: ["rear"]
 
 tron_gnss:
   ros__parameters:

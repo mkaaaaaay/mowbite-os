@@ -260,6 +260,8 @@ class McuNode : public rclcpp::Node {
     button_hold_s_ = read_only_ ? 0.0 : std::max(0.0, declare_parameter("button_hold_s", 0.0));
     // The sensors that send hw/obstacles, as their ids there; empty while none does.
     obstacle_sources_ = declare_parameter("obstacle_sources", std::vector<std::string>{});
+    // Those that look only while asked on hw/rear_watch_request; never among obstacle_sources.
+    obstacle_watch_sources_ = declare_parameter("obstacle_watch_sources", std::vector<std::string>{});
     // The highest obstacle_mode they are proven for here (1 show, 2 stop, 3 avoid).
     obstacle_mode_max_ = declare_parameter("obstacle_mode_max", 1);
     safety_measurement_date_ = read_only_ ? "" : declare_parameter("safety_measurement_date", "");
@@ -993,6 +995,7 @@ class McuNode : public rclcpp::Node {
     msg.firmware_source = tron::FirmwareSourceText(published_source_);
     msg.device_hash = device_hash_;
     msg.obstacle_sources = obstacle_sources_;
+    msg.obstacle_watch_sources = obstacle_watch_sources_;
     msg.obstacle_mode_max =
         obstacle_sources_.empty() ? 0 : static_cast<uint8_t>(std::clamp<int64_t>(obstacle_mode_max_, 0, 3));
     capabilities_pub_->publish(msg);
@@ -1459,6 +1462,7 @@ class McuNode : public rclcpp::Node {
   std::optional<double> end_at_s_;
   std::string safety_measurement_date_;
   std::vector<std::string> obstacle_sources_;
+  std::vector<std::string> obstacle_watch_sources_;
   int64_t obstacle_mode_max_ = 1;
   bool blade_on_logged_ = false;
   uint32_t logged_reason_ = 0;
