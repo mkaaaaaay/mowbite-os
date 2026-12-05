@@ -492,7 +492,9 @@ bool LogicCore::LegDrives() const {
 
 void LogicCore::OnObstacleStatus(const ObstacleSample& sample, double now_s) {
   const auto leg = state_ == State::kDocking ? docking_part_.ObstacleLegNow() : std::nullopt;
-  obstacle_part_.SetMotion(leg && leg->reverse, leg && leg->living_only);
+  // Backing out of where a path got stuck, objects behind hold the mower too.
+  const bool backing = state_ == State::kMowing && mowing_.Backing();
+  obstacle_part_.SetMotion((leg && leg->reverse) || backing, leg && leg->living_only);
   obstacle_part_.OnStatus(sample, now_s, ObstacleDriving());
   ApplyObstacleHold();
 }
@@ -520,6 +522,9 @@ void LogicCore::SetObstacleWatch(const std::string& source) {
 }
 
 bool LogicCore::WatchWanted() const {
+  if (state_ == State::kMowing && mowing_.Backing()) {
+    return !obstacle_part_.watch().empty() && obstacle_part_.mode() >= 1;
+  }
   return docking_part_.WatchWanted(CoreFacts(*this));
 }
 

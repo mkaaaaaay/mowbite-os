@@ -93,6 +93,9 @@ LogicConfig LoadLogicConfig(rclcpp::Node& node) {
   config.obstacle.avoid_keep = param("obstacle_avoid_keep", config.obstacle.avoid_keep);
   config.obstacle.avoid_speed = param("obstacle_avoid_speed", config.obstacle.avoid_speed);
   config.obstacle.watch_wait = param("obstacle_watch_wait", config.obstacle.watch_wait);
+  config.stuck.back_distance = param("stuck_back_distance", config.stuck.back_distance);
+  config.stuck.back_speed = param("stuck_back_speed", config.stuck.back_speed);
+  config.stuck.tries = static_cast<int>(param("stuck_tries", static_cast<int64_t>(config.stuck.tries)));
   // Docking by the dock marker: marker_range and marker_blind_distance are the platform's (/**), the rest the logic's.
   config.marker.range = param("marker_range", config.marker.range);
   config.marker.blind_distance = param("marker_blind_distance", config.marker.blind_distance);

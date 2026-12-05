@@ -446,7 +446,7 @@ class LogicCore {
   const std::string& ObstacleWatch() const {
     return obstacle_part_.watch();
   }
-  // hw/rear_watch_request is due (DockingPart::WatchWanted).
+  // hw/rear_watch_request is due: DockingPart::WatchWanted, or backing out of where a path got stuck.
   bool WatchWanted() const;
   // The circles the mower keeps out of (obstacle_mode avoid while mowing, the ones of the bumper on every way in the
   // map): temporary obstacles of the planner and obstacles of the follower's geofence. m/s at most on a detour around
@@ -456,6 +456,13 @@ class LogicCore {
   }
   double AvoidSpeed() const {
     return config_.obstacle.avoid_speed;
+  }
+  // Backing out of where a path got stuck: m/s, and s it may stand while driven (as undocking, G41).
+  double BackSpeed() const {
+    return config_.stuck.back_speed;
+  }
+  double BackStallTime() const {
+    return config_.undock.stall_time;
   }
 
   RobotStateData RobotState() const;
