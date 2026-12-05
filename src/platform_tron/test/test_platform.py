@@ -105,7 +105,7 @@ def test_each_camera_process_names_itself(camera_params, monkeypatch):
     params = camera_params(**CAMERAS)
     names = {"vision": ("tron_vision", "tron_vision_node"), "stereo": ("tron_stereo", "tron_stereo_node"),
              "right": ("tron_vision_right", "tron_vision_node"), "rear": ("tron_rear", "tron_rear_node")}
-    extra = {"stereo": {"wheel_radius": 0.1125}}
+    extra = {"stereo": {"wheel_radius": 0.1125}, "rear": {"wheel_radius": 0.1125}}
     for process, (exec_name, executable) in names.items():
         assert made[process].node_executable == executable
         assert params[exec_name] == {"process": process, **extra.get(process, {})}
@@ -229,9 +229,9 @@ def test_without_the_files_only_the_pictures_start(executables):
 
 def test_the_vendor_files_start_the_camera_ai_on_both_sides(camera_params, vendor_ai):
     params = camera_params()
-    for exec_name in ("tron_vision", "tron_vision_right", "tron_stereo"):
+    for exec_name in ("tron_vision", "tron_vision_right", "tron_stereo", "tron_rear"):
         assert {key: params[exec_name][key] for key in vendor_ai} == vendor_ai
-    assert "tron_side" not in params and "library_path" not in params["tron_rear"]
+    assert "tron_side" not in params
 
 
 def test_a_changed_vendor_file_is_not_taken(executables, vendor_ai):

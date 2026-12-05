@@ -41,6 +41,7 @@ no parameter services. A driver on a serial port takes it from `mowbite_serial` 
 | subscribes | `gnss/rtcm` | `mowbite_msgs/Rtcm` |
 | publishes, optional | `hw/dock_marker` | `mowbite_msgs/DockMarker` |
 | subscribes, optional | `hw/dock_marker_request` | `std_msgs/Empty` |
+| subscribes, optional | `hw/rear_watch_request` | `std_msgs/Empty` |
 
 Duties:
 
@@ -877,8 +878,8 @@ process has to do, the second what `mowbite_camera` needs around it.
 - The service user needs the devices: on a native rootfs groups like `video` and `render`
   (`platform/tron/rootfs/files/usr/lib/sysusers.d/mowbite.conf`) and udev rules for devices that are root only, such
   as a hardware encoder and the dma-buf heaps (`60-mowbite-stereo.rules`); in Docker the devices passed in.
-- A camera that measures for the logic, like the dock marker (section 1), has its own process too and opens the
-  camera only while asked. Its calibration (lens, mount, marker) has no defaults in the code: what is missing makes it
+- A camera that measures for the logic, like the dock marker (section 1) or the watch behind the mower (section 9),
+  has its own process too and opens the camera only while asked. Its calibration (lens, mount, marker) has no defaults in the code: what is missing makes it
   report `NOT_SET_UP` and never measure. The mount comes from a reference run: the mower pushed straight out of the
   dock in steps against a tape; distance and side of the marker are checked against it, a wrong roll or pitch shows as
   a corner fit error well above the corner noise and as a marker height that changes with distance. A 4 cm marker
@@ -960,6 +961,15 @@ shows it on the simulated Tron.
   edge from your lens model, the mount in six degrees of freedom, the ground at `-wheel_radius`; with stereo depth it
   fuses both and says whether they agree; `ViewOf` gives the sector. Measure the mount: one degree of pitch moves a
   point 2 m ahead by about 0.3 m.
+- A sensor that looks only on request, as the rear camera of the Tron (`tron_rear`), subscribes to
+  `hw/rear_watch_request` (`std_msgs/Empty`, reliable); a request holds for `REQUEST_HOLD_S` of `DockMarker.msg` from
+  its arrival, as one of the marker. While one holds it sends `hw/obstacles` like any sensor (its own `source`, at
+  its rate, sight and reason in every message, `NOT_SET_UP` while it has no model, lens or mount), without one
+  nothing. Its sector may lie across +-pi: from `view_angle_right` counter-clockwise to `view_angle_left`. With one
+  camera the place comes from the ground plane alone; a box whose lower edge sees no ground is no obstacle, a person
+  or animal in it goes to `unplaced`. It shares the camera with the dock marker: the marker keeps its exposure and
+  goes first, the watch takes the frames as they are and runs its model on a thread of its own, so that no
+  measurement of the marker waits for it; a fault of its model ends the watch (NO_SIGNAL), not the marker.
 - Photos only while `obstacles/photos_wanted` (latched) is true: then at most one `hw/obstacle_images` a second, the
   whole image of a frame with finds as JPEG under 100 KB, with the stamp and source of that frame; the boxes are in
   its pixels. While it is false, no image leaves the process of the sensor.
@@ -1051,8 +1061,8 @@ shows it on the simulated Tron.
 - [ ] Lights, if any: device rights, `output` on only after a look on the mower
 - [ ] Cameras, if any: own process, publisher list tested, hw/cameras entry, vendor files only on the mower, limits
       measured; `mowbite_camera` started with them, its ports reachable from the app, each protocol watched once
-- [ ] Obstacle sensors, if any: named in `obstacle_sources`, `hw/obstacles` at a fixed rate with sight and an honest
-      sector, the mount measured, classes mapped in the file of the platform, photos only while wanted;
+- [ ] Obstacle sensors, if any: named in `obstacle_sources` (one on request only answers `hw/rear_watch_request`),
+      `hw/obstacles` at a fixed rate with sight and an honest sector, the mount measured, classes mapped in the file of the platform, photos only while wanted;
       `obstacle_mode_max` 2 only after the measurement on the mower, 3 after the stops were watched and the clearance
       measured
 - [ ] First drive watched: blade off, RTK fix, at most 0.3 m/s

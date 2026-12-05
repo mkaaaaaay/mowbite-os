@@ -7,11 +7,17 @@
     # Start, home and on held this long give HELD (tron_buttons), hw/capabilities reports it (tron_mcu); the vendor
     # also took 3 s.
     button_hold_s: 3.0
-    # The vendor's NPU runtime, model and class list for tron_vision and the obstacles of tron_stereo, never in repo,
-    # bundle or image. Without files here the launch takes the vendor's own on the mower (camera_ai of platform.py).
+    # The vendor's NPU runtime, model and class list for tron_vision and the obstacles of tron_stereo and tron_rear,
+    # never in repo, bundle or image. Without files here the launch takes the vendor's own on the mower (camera_ai of
+    # platform.py).
     library_path: /userdata/mowbite-vision/librknnrt.so
     model_path: /userdata/mowbite-vision/model.rknn
     labels_path: /userdata/mowbite-vision/labels.txt
+    # Classes of that model by kind for the obstacles of tron_stereo and tron_rear; any other class is an object. The
+    # classes of best_large_0208.
+    kind_person: [person]
+    kind_animal: [dog, cat, hedgehog, rabbit]
+    kind_ignore: [manhole, dock]
     journal_libraries: [tron_]
     journal_max_mb: 2048.0
     journal_max_days: 14.0
@@ -327,10 +333,6 @@ tron_stereo:
     # 18.11. it was 0.0045 m farther back, 0.2 deg less pitch and more yaw); a value of this mower goes to
     # <data_dir>/tron.yaml.
     mount: [0.4726, 0.0307, 0.1394, 0.00436, 0.02862, 0.00087]
-    # Classes of the model by kind; any other class is an object. The classes of best_large_0208.
-    kind_person: [person]
-    kind_animal: [dog, cat, hedgehog, rabbit]
-    kind_ignore: [manhole, dock]
 
 # tron_side, only the live picture of a side camera where the camera AI does not run (the right one, and the left one
 # as a second instance in the namespace /left with camera_id oa_left), streaming only while a viewer is there:
@@ -345,6 +347,11 @@ tron_stereo:
 # the defaults of the node. record_max_mb above 0 (at most 300) keeps the evaluated images with their report under
 # record_dir (below /run, in RAM), one per record_interval_s, none older than record_keep_min; off by default, for
 # offline checks set in <data_dir>/tron.yaml.
+# The watch: while asked on hw/rear_watch_request the model looks at the image on NPU core 0 (npu_core) at watch_rate
+# 4/s and reports on hw/obstacles as source rear, with lens and mount of the marker and the ground at -wheel_radius; fit
+# pad shows the model the whole wide image, crop only its middle 3:4 (measurement R2). npu_core, watch_rate, fit,
+# range_max, score_threshold and max_rss_mb (160): the defaults of the node. Without the model files, lens or mount
+# it reports NOT_SET_UP while asked.
 tron_rear:
   ros__parameters:
     # fx, fy, cx, cy (px at 1920x1080), k1, k2, p1, p2, k3 (plumb_bob): the vendor's value for all Trons, until M2.

@@ -1,9 +1,9 @@
 """The Airseekers Tron for mowbite.launch.py: tron_mcu in a process of its own, so that a crash of any other node
 leaves its watchdogs running (G25), tron_gnss, tron_imu, the LEDs and the speaker in the container, and in processes
-of their own the buttons on top, the camera AI on the left and on the right side camera, the live picture of the stereo camera, the dock
-marker of the rear camera with its live picture, and with any of these the camera service. A driver that ends outside
-the shutdown starts again at most DRIVER_RESTARTS times, each new one latched from its first frame (start_latched):
-the MCU does not latch by itself when its host is gone.
+of their own the buttons on top, the camera AI on the left and on the right side camera, the live picture of the
+stereo camera, the dock marker and the watch of the rear camera with its live picture, and with any of these the
+camera service. A driver that ends outside the shutdown starts again at most DRIVER_RESTARTS times, each new one
+latched from its first frame (start_latched): the MCU does not latch by itself when its host is gone.
 """
 import glob
 import hashlib
@@ -168,7 +168,9 @@ def parts(start):
                *camera(start, arg("stereo"), "stereo", "tron_stereo_node", "tron_stereo",
                        {"wheel_radius": wheel_radius(), **ai}),
                *right_camera(start, arg("right"), right_node, video, ai),
-               *camera(start, arg("rear"), "rear", "tron_rear_node", "tron_rear", video)]
+               # The watch behind the mower puts the ground there too, with the model of the side cameras.
+               *camera(start, arg("rear"), "rear", "tron_rear_node", "tron_rear",
+                       {"wheel_radius": wheel_radius(), **ai, **video})]
     # The camera service of the OS shows their pictures in the app; without a camera process it has none to show.
     if cameras:
         cameras += start.camera_service(**CAMERA_LIMITS)
