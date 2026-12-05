@@ -92,6 +92,19 @@ class View(unittest.TestCase):
                          ("OBJECT", "box", 0.2, True, False))
         self.assertAlmostEqual(o["score"], 0.8)
 
+    def test_a_view_facing_back_sees_behind(self):
+        back = fo.View(-0.12, 0.0, math.radians(50.0), -math.radians(50.0), 0.2, 2.5, math.pi)
+
+        def from_back(x, y):
+            return fo.observe(scene([thing(x=x, y=y)])["obstacles"], 0.0, (0.0, 0.0, 0.0), back, 1, EXACT,
+                              random.Random(1))
+
+        found = from_back(-1.0, 0.1)
+        self.assertEqual(len(found), 1)
+        self.assertAlmostEqual(found[0]["x"], -1.0)
+        self.assertEqual(from_back(1.5, 0.0), [])
+        self.assertEqual(seen(scene([thing(x=-1.0, y=0.1)])["obstacles"]), [])
+
     def test_aside_is_not(self):
         self.assertEqual(seen(scene([thing(x=0.8, y=2.0)])["obstacles"]), [])
         # Middle inside the view, but the disc crosses its left edge.

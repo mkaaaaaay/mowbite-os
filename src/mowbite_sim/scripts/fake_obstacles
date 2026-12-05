@@ -3,7 +3,8 @@
 
 One message per image at rate, taken delay s before it is sent (header.stamp and the pose are those of the moment the
 image was taken), source as given, in base_link. The view is the sector around view_x, view_y from -half_fov_deg to
-half_fov_deg and from range_min to range_max. The true pose comes from the state file of fake_tron, carried to the
+half_fov_deg around facing_deg (0 ahead, 180 behind) and from range_min to range_max. With watch it sends only while
+asked on hw/rear_watch_request, for REQUEST_HOLD_S of DockMarker.msg after each request, as a watch sensor. The true pose comes from the state file of fake_tron, carried to the
 moment of the image with its speeds; without one the sensor has no sight (NO_SIGNAL).
 
 The scene (JSON, parameter scene; without one nothing is there):
@@ -33,8 +34,8 @@ import random
 import time
 from collections import namedtuple
 
-# The view of one image: point in base_link, angles (rad) and distances from that point (m).
-View = namedtuple("View", "x y left right range_min range_max")
+# The view of one image: point in base_link, angles (rad, around facing) and distances from that point (m).
+View = namedtuple("View", "x y left right range_min range_max facing", defaults=(0.0,))
 
 IMAGE_WIDTH = 640
 IMAGE_HEIGHT = 480
@@ -162,13 +163,19 @@ def seen_from(view, bx, by):
     return math.hypot(dx, dy), math.atan2(dy, dx)
 
 
+def off_facing(view, bearing):
+    """A bearing of base_link as the angle from the direction the view faces."""
+    return math.remainder(bearing - view.facing, 2.0 * math.pi)
+
+
 def in_view(view, bx, by, radius):
     """Whether the disc at bx, by in base_link lies wholly inside the view."""
     d, bearing = seen_from(view, bx, by)
     if d <= radius or d - radius < view.range_min or d + radius > view.range_max:
         return False
     half = math.asin(radius / d)
-    return bearing - half >= view.right and bearing + half <= view.left
+    off = off_facing(view, bearing)
+    return off - half >= view.right and off + half <= view.left
 
 
 def noisy(view, bx, by, sigma, rng):
@@ -186,6 +193,7 @@ def noisy(view, bx, by, sigma, rng):
 def box(view, bx, by, radius, height):
     """Box (x, y, w, h) in pixels of the image for a thing at bx, by in base_link; the bottom on the ground point."""
     d, bearing = seen_from(view, bx, by)
+    bearing = off_facing(view, bearing)
     w = 2.0 * radius / d * FOCAL_PX
     h = (height if math.isfinite(height) else 2.0 * radius) / d * FOCAL_PX
     half_fov = max(view.left, -view.right)
@@ -227,9 +235,9 @@ def main():
     from rclpy.executors import ExternalShutdownException
     from rclpy.node import Node
     from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-    from std_msgs.msg import Bool
+    from std_msgs.msg import Bool, Empty
 
-    from mowbite_msgs.msg import Obstacle, ObstacleImage, Obstacles
+    from mowbite_msgs.msg import DockMarker, Obstacle, ObstacleImage, Obstacles
 
     class FakeObstacles(Node):
         def __init__(self):
@@ -243,7 +251,10 @@ def main():
             self.view = View(self.declare_parameter("view_x", 0.466).value,
                              self.declare_parameter("view_y", 0.0).value, half_fov, -half_fov,
                              self.declare_parameter("range_min", 0.47).value,
-                             self.declare_parameter("range_max", 4.0).value)
+                             self.declare_parameter("range_max", 4.0).value,
+                             math.radians(self.declare_parameter("facing_deg", 0.0).value))
+            self.watch = self.declare_parameter("watch", False).value
+            self.asked_until = -math.inf
             self.sigma = list(self.declare_parameter("position_sigma", [0.03, 0.02]).value)
             self.rng = random.Random(self.declare_parameter("seed", 5).value)
             self.scene_path = self.declare_parameter("scene", "").value
@@ -261,11 +272,18 @@ def main():
             self.pub = self.create_publisher(Obstacles, "hw/obstacles", 10)
             self.photo_pub = self.create_publisher(ObstacleImage, "hw/obstacle_images", 10)
             self.create_subscription(Bool, "obstacles/photos_wanted", self.on_photos_wanted, wanted_qos)
+            if self.watch:
+                request_qos = QoSProfile(depth=10, durability=DurabilityPolicy.VOLATILE,
+                                         reliability=ReliabilityPolicy.RELIABLE)
+                self.create_subscription(Empty, "hw/rear_watch_request", self.on_request, request_qos)
             self.jpeg = array.array("B", plain_jpeg())
             self.create_timer(1.0 / self.rate, self.tick)
 
         def on_photos_wanted(self, msg):
             self.photos_wanted = msg.data
+
+        def on_request(self, _msg):
+            self.asked_until = time.monotonic() + DockMarker.REQUEST_HOLD_S
 
         def scene_stamp(self):
             try:
@@ -286,7 +304,7 @@ def main():
         def tick(self):
             now = time.monotonic()
             flags = read_json(self.flags_path)
-            if flags.get("obstacles_off"):
+            if flags.get("obstacles_off") or (self.watch and now > self.asked_until):
                 return
             self.reload_scene()
             taken = now - self.delay
@@ -296,7 +314,8 @@ def main():
             msg.header.stamp = (self.get_clock().now() - Duration(seconds=self.delay)).to_msg()
             msg.source = self.source
             msg.view_x, msg.view_y = float(self.view.x), float(self.view.y)
-            msg.view_angle_left, msg.view_angle_right = self.view.left, self.view.right
+            msg.view_angle_left = math.remainder(self.view.facing + self.view.left, 2.0 * math.pi)
+            msg.view_angle_right = math.remainder(self.view.facing + self.view.right, 2.0 * math.pi)
             msg.view_range_min, msg.view_range_max = float(self.view.range_min), float(self.view.range_max)
             pose = carry(read_json(self.state_path), taken)
             if flags.get("obstacles_dark"):
