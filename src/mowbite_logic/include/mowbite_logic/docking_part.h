@@ -145,6 +145,8 @@ class DockingPart {
   const char* Guide() const;
   // A try failed: counted at once, or once the mower drove out to the approach point when it stands on the line.
   void DockingTryFailed(CoreAccess core, const Reason& why);
+  // The contact of before still reported after the way out: no check of the charge; the try fails once it stays.
+  bool StaleContact(CoreAccess core);
   // The planner gave no answer for the approach of a try: the straight way, or the try failed.
   void DockingWithoutPlanner(CoreAccess core, const Reason& silent);
   // The leg for the node; a way out from the contacts waits until charging is off, where the driver can stop it.
@@ -185,6 +187,8 @@ class DockingPart {
   std::optional<DockingLeg> docking_out_after_charge_off_;
   bool docking_charge_touched_ = false;
   bool docking_charge_stopped_ = false;
+  // Since when the contact of before is still reported after the way out: it counts only once it went away.
+  std::optional<double> stale_contact_since_;
   // Why the planner gave no way for the try that drives straight, and the turning circle of the body for its check.
   std::string docking_direct_cause_;
   double turning_radius_ = 0;

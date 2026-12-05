@@ -635,6 +635,53 @@ TEST(LogicMarkerSeries, TheFirstFailureEndsItWithoutAnotherTry) {
   EXPECT_FALSE(core.TakeDockingLeg());
 }
 
+// Tron 1, 05.12. 20:47: the driver reported the contact for a while after the way out; it started a check of the
+// charge, which then failed as the contact went away.
+TEST(LogicMarkerSeries, TheContactOfBeforeAfterTheWayOutChecksNoCharge) {
+  TestCore core = SeriesOnTheLine(2);
+  DockFrom(core, 102.0);
+  core.TakeEvents();
+  EXPECT_TRUE(core.TakeChargeOff());
+  core.OnChargeOff(true, "");
+  Take(core, DockingLeg::Kind::kOut);
+  core.OnHardwareStatus(Healthy(129.0, true));
+  core.OnDockPose(Pose(129.0, -0.8, 0.0, M_PI, 0.1));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  EXPECT_TRUE(core.TakeChargeOn());
+  core.OnHardwareStatus(Healthy(129.5, true));
+  core.OnHardwareStatus(Healthy(130.0));
+  core.OnTick(130.0);
+  core.OnDockMarker(Message(130.4, kMeasuring, true, true));
+  core.OnDockPose(Pose(130.5, -0.8));
+  Take(core, DockingLeg::Kind::kLine);
+  const auto events = core.TakeEvents();
+  EXPECT_FALSE(Find(events, "DOCKING_FAILED"));
+  EXPECT_FALSE(RunEnded(events));
+  EXPECT_EQ(core.RobotState().state, "DOCKING");
+}
+
+TEST(LogicMarkerSeries, AContactStillThereLongAfterTheWayOutEndsIt) {
+  TestCore core = SeriesOnTheLine(2);
+  DockFrom(core, 102.0);
+  core.TakeEvents();
+  EXPECT_TRUE(core.TakeChargeOff());
+  core.OnChargeOff(true, "");
+  Take(core, DockingLeg::Kind::kOut);
+  core.OnHardwareStatus(Healthy(129.0, true));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  core.OnHardwareStatus(Healthy(133.0, true));
+  EXPECT_FALSE(Find(core.TakeEvents(), "DOCKING_FAILED"));
+  core.OnHardwareStatus(Healthy(134.5, true));
+  const auto events = core.TakeEvents();
+  ASSERT_TRUE(Find(events, "DOCKING_FAILED"));
+  const Event* ended = RunEnded(events);
+  ASSERT_TRUE(ended);
+  EXPECT_EQ(ended->details["ok"], false);
+  EXPECT_NE(ended->details["message"].get<std::string>().find("still reported 5.5 s after driving out"),
+            std::string::npos);
+  EXPECT_EQ(core.RobotState().state, "IDLE");
+}
+
 TEST(LogicMarkerSeries, WithoutAGoodPoseOnTheContactsNothingDrivesOut) {
   TestCore core = SeriesOnTheLine(2);
   DockFrom(core, 102.0, 0.0, 0.5f);

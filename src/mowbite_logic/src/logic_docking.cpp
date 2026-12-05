@@ -106,6 +106,7 @@ void DockingPart::BeginDocking(CoreAccess core) {
   docking_out_after_charge_off_.reset();
   docking_charge_touched_ = false;
   docking_charge_stopped_ = false;
+  stale_contact_since_.reset();
   docking_direct_cause_.clear();
   core.SetState(State::kDocking);
   const Point2 p = docking_.ApproachPoint();
@@ -190,6 +191,7 @@ void DockingPart::OnDockingContact(CoreAccess core) {
     BeginChargeCheck(core);
     return;
   }
+  if (StaleContact(core)) return;
   // On the way onto the station, or waiting there for a good position; driving out starts on the contacts.
   const bool onto = docking_leg_ && OntoStation(*docking_leg_);
   if (!onto && !docking_gps_wait_) return;
@@ -210,6 +212,26 @@ void DockingPart::OnDockingContact(CoreAccess core) {
   }
 }
 
+// The contact reported after the way out is the one of before (the driver tells its end late): it starts no check of
+// the charge. Still there after undock.contact_end_time, the try fails, as undocking does.
+bool DockingPart::StaleContact(CoreAccess core) {
+  if (!stale_contact_since_) return false;
+  const auto& hw = core.hw();
+  if (hw.telemetry_ok && !hw.dock_contact) {
+    stale_contact_since_.reset();
+    return false;
+  }
+  const double waited = hw.time_s - *stale_contact_since_;
+  if (waited <= core.config().undock.contact_end_time) return true;
+  stale_contact_since_.reset();
+  char text[128];
+  std::snprintf(text, sizeof(text),
+                "Docking failed: the contact with the docking station is still reported %.1f s after driving out",
+                waited);
+  CountDockingFailure(core, Reason("dock_failed", text), true);
+  return true;
+}
+
 void DockingPart::OnDockingLegEnded(CoreAccess core, LegEnd end, const Reason& reason) {
   if (core.state() != State::kDocking || !docking_leg_) return;
   const DockingLeg::Kind kind = *docking_leg_;
@@ -220,7 +242,10 @@ void DockingPart::OnDockingLegEnded(CoreAccess core, LegEnd end, const Reason& r
     EndDocking(core, reason);
     return;
   }
-  if (kind == DockingLeg::Kind::kOut) AllowChargeAgain(core);
+  if (kind == DockingLeg::Kind::kOut) {
+    AllowChargeAgain(core);
+    if (core.DockContact()) stale_contact_since_ = core.hw().time_s;
+  }
   if (end == LegEnd::kGps) {
     WaitForDockingGps(core);
     return;
