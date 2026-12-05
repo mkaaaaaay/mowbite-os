@@ -96,9 +96,9 @@ tron_mcu:
     # a heartbeat in s (-1 unknown), and the date of the measurement. Without the date only remote control.
     failsafe_without_host: -1.0
     safety_measurement_date: ""
-    # The highest obstacle_mode the camera is proven for on the Tron (hw/capabilities): 1 shows obstacles only; 2 lets
-    # the mower stop for them, after reach and delay per class were measured on the mower (FP30, G44).
-    obstacle_mode_max: 1
+    # The highest obstacle_mode on the Tron (hw/capabilities): 3 lets the mower stop for obstacles and drive around
+    # objects. Set by the user before reach and delay per class were measured on the mower (FP30, G44 open).
+    obstacle_mode_max: 3
     # The obstacle sensors (hw/capabilities): the stereo camera by its camera_id of tron_stereo.
     obstacle_sources: ["stereo"]
 
