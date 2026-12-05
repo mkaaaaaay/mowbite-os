@@ -67,11 +67,32 @@ ObstacleCore::~ObstacleCore() {
   StopWorker();
 }
 
-ObstacleKind ObstacleCore::KindOf(const std::string& class_name) const {
-  if (Contains(config_.ignore, class_name)) return ObstacleKind::kIgnore;
-  if (Contains(config_.person, class_name)) return ObstacleKind::kPerson;
-  if (Contains(config_.animal, class_name)) return ObstacleKind::kAnimal;
+ObstacleKind ClassKinds::KindOf(const std::string& class_name) const {
+  if (Contains(ignore, class_name)) return ObstacleKind::kIgnore;
+  if (Contains(person, class_name)) return ObstacleKind::kPerson;
+  if (Contains(animal, class_name)) return ObstacleKind::kAnimal;
   return ObstacleKind::kObject;
+}
+
+bool CheckKinds(const ClassKinds& kinds, const std::vector<std::string>& classes, const std::string& labels_path,
+                std::string& error) {
+  if (kinds.person.empty()) {
+    error = "kind_person is empty";
+    return false;
+  }
+  for (const auto* list : {&kinds.person, &kinds.animal, &kinds.ignore}) {
+    for (const std::string& name : *list) {
+      if (!Contains(classes, name)) {
+        error = "class " + name + " is not in " + labels_path;
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+ObstacleKind ObstacleCore::KindOf(const std::string& class_name) const {
+  return config_.kinds.KindOf(class_name);
 }
 
 bool ObstacleCore::Load() {
@@ -124,19 +145,7 @@ bool ObstacleCore::Load() {
     not_set_up_ = "model: " + error;
     return false;
   }
-  // A person the lists do not name would count as an object, with the smaller zones of one.
-  if (config_.person.empty()) {
-    not_set_up_ = "kind_person is empty";
-    return false;
-  }
-  for (const auto* list : {&config_.person, &config_.animal, &config_.ignore}) {
-    for (const std::string& name : *list) {
-      if (!Contains(names_, name)) {
-        not_set_up_ = "class " + name + " is not in " + config_.labels_path;
-        return false;
-      }
-    }
-  }
+  if (!CheckKinds(config_.kinds, names_, config_.labels_path, not_set_up_)) return false;
   for (const auto& [name, height] : config_.known_height) {
     if (!Contains(names_, name)) {
       not_set_up_ = "class " + name + " is not in " + config_.labels_path;

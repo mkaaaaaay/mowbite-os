@@ -29,7 +29,7 @@ add_library(tron_vision_core STATIC src/npu_model.cpp src/model_check.cpp src/yo
   src/stereo_camera.cpp src/stereo_loop.cpp src/lens_model.cpp src/dock_marker.cpp src/dock_pose.cpp
   src/dock_exposure.cpp src/jpeg_luma.cpp src/rear_camera.cpp src/rear_loop.cpp src/preview_loop.cpp src/inference_worker.cpp
   src/video_feed.cpp src/dma_frames.cpp src/frame_recorder.cpp src/gain_level.cpp src/stereo_lens.cpp src/stereo_depth.cpp
-  src/obstacle_sight.cpp src/obstacle_core.cpp)
+  src/obstacle_sight.cpp src/obstacle_core.cpp src/rear_watch.cpp)
 target_include_directories(tron_vision_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -50,9 +50,15 @@ add_executable(tron_vision_node src/vision_node_main.cpp)
 target_link_libraries(tron_vision_node tron_vision_node_lib)
 install(TARGETS tron_vision_node RUNTIME DESTINATION lib/${PROJECT_NAME})
 
+# hw/obstacles of the stereo and the rear camera.
+add_library(tron_obstacles_message_lib STATIC src/obstacles_message.cpp)
+target_link_libraries(tron_obstacles_message_lib tron_vision_core)
+ament_target_dependencies(tron_obstacles_message_lib rclcpp mowbite_msgs)
+
 # The live picture of the stereo camera, a process of its own: a crash in the media library takes nothing else along.
 add_library(tron_stereo_node_lib STATIC src/stereo_node.cpp)
-target_link_libraries(tron_stereo_node_lib tron_vision_core mowbite_serial::mowbite_serial mowbite_watch::mowbite_watch)
+target_link_libraries(tron_stereo_node_lib tron_vision_core tron_obstacles_message_lib mowbite_serial::mowbite_serial
+  mowbite_watch::mowbite_watch)
 ament_target_dependencies(tron_stereo_node_lib rclcpp mowbite_msgs std_msgs ament_index_cpp std_srvs)
 add_executable(tron_stereo_node src/stereo_node_main.cpp)
 target_link_libraries(tron_stereo_node tron_stereo_node_lib)
@@ -69,8 +75,8 @@ install(TARGETS tron_side_node RUNTIME DESTINATION lib/${PROJECT_NAME})
 
 # The dock marker seen by the rear camera, a process of its own: a crash in the USB camera takes nothing else along.
 add_library(tron_rear_node_lib STATIC src/rear_node.cpp)
-target_link_libraries(tron_rear_node_lib tron_vision_core tron_video_out_lib mowbite_serial::mowbite_serial
-  mowbite_watch::mowbite_watch)
+target_link_libraries(tron_rear_node_lib tron_vision_core tron_video_out_lib tron_obstacles_message_lib
+  mowbite_serial::mowbite_serial mowbite_watch::mowbite_watch)
 ament_target_dependencies(tron_rear_node_lib rclcpp mowbite_msgs sensor_msgs std_msgs diagnostic_msgs std_srvs)
 add_executable(tron_rear_node src/rear_node_main.cpp)
 target_link_libraries(tron_rear_node tron_rear_node_lib)
@@ -116,9 +122,11 @@ if(BUILD_TESTING)
   # The marker of the docking station on drawn images; a test of its own, it takes a while with the sanitizers.
   ament_add_gtest(tron_vision_dock_test test/test_lens_model.cpp test/test_dock_marker.cpp test/test_dock_pose.cpp
                   test/test_dock_exposure.cpp test/test_jpeg_luma.cpp test/test_rear_loop.cpp
-                  test/test_frame_recorder.cpp
+                  test/test_frame_recorder.cpp test/test_rear_watch.cpp
                   TIMEOUT 300)
   target_link_libraries(tron_vision_dock_test tron_vision_core)
+  target_compile_definitions(tron_vision_dock_test PRIVATE FAKE_NPU_LIB="$<TARGET_FILE:tron_vision_fake_npu>")
+  add_dependencies(tron_vision_dock_test tron_vision_fake_npu)
   # The stream without the Tron, for a trial by hand against a real RTSP client.
   add_executable(tron_stereo_trial test/stereo_trial.cpp)
   target_link_libraries(tron_stereo_trial tron_vision_core)
@@ -134,10 +142,15 @@ if(BUILD_TESTING)
   target_link_libraries(tron_stereo_node_test tron_stereo_node_lib)
   target_compile_definitions(tron_stereo_node_test PRIVATE FAKE_MPP_LIB="$<TARGET_FILE:tron_vision_fake_mpp>")
   add_dependencies(tron_stereo_node_test tron_vision_fake_mpp)
-  ament_add_gtest(tron_rear_node_test test/test_rear_node.cpp TIMEOUT 120)
+  # The watch of a process has 32 places and frees none: the tests of the watch behind the mower run in a process of
+  # their own.
+  ament_add_gtest_executable(tron_rear_node_test test/test_rear_node.cpp)
+  ament_add_gtest_test(tron_rear_node_test TIMEOUT 120 ENV GTEST_FILTER=-*.TheWatch*)
+  ament_add_gtest_test(tron_rear_node_test TEST_NAME tron_rear_watch_node_test TIMEOUT 60 ENV GTEST_FILTER=*.TheWatch*)
   target_link_libraries(tron_rear_node_test tron_rear_node_lib)
-  target_compile_definitions(tron_rear_node_test PRIVATE FAKE_MPP_LIB="$<TARGET_FILE:tron_vision_fake_mpp>")
-  add_dependencies(tron_rear_node_test tron_vision_fake_mpp)
+  target_compile_definitions(tron_rear_node_test PRIVATE FAKE_MPP_LIB="$<TARGET_FILE:tron_vision_fake_mpp>"
+                             FAKE_NPU_LIB="$<TARGET_FILE:tron_vision_fake_npu>")
+  add_dependencies(tron_rear_node_test tron_vision_fake_mpp tron_vision_fake_npu)
 endif()
 
 ament_export_targets(export_tron_vision HAS_LIBRARY_TARGET)

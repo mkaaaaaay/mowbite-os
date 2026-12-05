@@ -101,6 +101,11 @@ void ConvertFrame(const Nv12View& frame, const Placement& p, const ColorGains& g
 void ConvertYuyv(const uint8_t* yuyv, uint32_t width, uint32_t height, uint32_t line_bytes, const Placement& p,
                  bool swap_rb, uint32_t out_width, uint32_t out_height, std::vector<uint8_t>& rgb);
 
+// As ConvertFrame for an RGB picture of width x height, 3 bytes per pixel without gaps, all channels bilinear, without
+// gains.
+void ConvertRgb(const uint8_t* src, uint32_t width, uint32_t height, const Placement& p, bool swap_rb,
+                uint32_t out_width, uint32_t out_height, std::vector<uint8_t>& rgb);
+
 }  // namespace tron_vision
 
 #endif  // TRON_VISION_FRAME_CONVERT_H

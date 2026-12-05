@@ -12,6 +12,7 @@
 #include <memory>
 #include <mowbite_msgs/msg/camera.hpp>
 #include <mowbite_msgs/msg/dock_marker.hpp>
+#include <mowbite_msgs/msg/obstacles.hpp>
 #include <mutex>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/compressed_image.hpp>
@@ -34,6 +35,7 @@ namespace {
 using diagnostic_msgs::msg::DiagnosticArray;
 using mowbite_msgs::msg::Camera;
 using mowbite_msgs::msg::DockMarker;
+using mowbite_msgs::msg::Obstacles;
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
@@ -114,8 +116,15 @@ class Spinner {
           std::lock_guard<std::mutex> lock(mutex_);
           pixels_.push_back(m);
         });
+    obstacles_sub_ = listener_->create_subscription<Obstacles>(
+        "hw/obstacles", 100, [this](const Obstacles& m) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          obstacles_.push_back({m, listener_->get_clock()->now()});
+        });
     request_pub_ = listener_->create_publisher<std_msgs::msg::Empty>(
         "hw/dock_marker_request", rclcpp::QoS(rclcpp::KeepLast(10)).reliable().durability_volatile());
+    watch_pub_ = listener_->create_publisher<std_msgs::msg::Empty>(
+        "hw/rear_watch_request", rclcpp::QoS(rclcpp::KeepLast(10)).reliable().durability_volatile());
     spinning_.add_node(listener_);
   }
   ~Spinner() {
@@ -130,6 +139,14 @@ class Spinner {
   }
   void Request() {
     request_pub_->publish(std_msgs::msg::Empty());
+  }
+  // Watch requests every 0.5 s for this long.
+  void WatchFor(std::chrono::milliseconds time) {
+    const auto end = Clock::now() + time;
+    while (Clock::now() < end) {
+      watch_pub_->publish(std_msgs::msg::Empty());
+      std::this_thread::sleep_for(500ms);
+    }
   }
   // Requests every 0.5 s for this long.
   void RequestFor(std::chrono::milliseconds time) {
@@ -166,16 +183,27 @@ class Spinner {
     std::lock_guard<std::mutex> lock(mutex_);
     return pixels_;
   }
+  struct Seen {
+    Obstacles msg;
+    rclcpp::Time at;
+  };
+  std::vector<Seen> ObstacleMessages() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return obstacles_;
+  }
 
  private:
   rclcpp::Node::SharedPtr listener_;
   rclcpp::Subscription<DockMarker>::SharedPtr markers_sub_;
   rclcpp::Subscription<DiagnosticArray>::SharedPtr pixels_sub_;
+  rclcpp::Subscription<Obstacles>::SharedPtr obstacles_sub_;
   rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr request_pub_;
+  rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr watch_pub_;
   rclcpp::executors::SingleThreadedExecutor spinning_;
   std::mutex mutex_;
   std::vector<Received> markers_;
   std::vector<DiagnosticArray> pixels_;
+  std::vector<Seen> obstacles_;
   std::thread thread_;
 };
 
@@ -226,20 +254,23 @@ struct Rig {
   bool video = false;
 };
 
-// It measures and shows and nothing else: one subscription, four publishers, no client.
+// It measures, watches and shows and nothing else: two subscriptions, five publishers, no client.
 TEST_F(RearNodeTest, TopicsOfTheDesignOnly) {
   Rig rig;
   auto node = rig.Make();
   const std::set<std::string> allowed = {"/hw/dock_marker", "/tron_rear/marker_pixels", "/hw/cameras",
-                                         "/camera/rear/jpeg", "/rosout", "/parameter_events"};
+                                         "/camera/rear/jpeg", "/hw/obstacles", "/rosout", "/parameter_events"};
   const auto graph = node->get_node_graph_interface();
   const auto publishers = graph->get_publisher_names_and_types_by_node("tron_rear", "/");
   for (const std::string& topic : allowed) EXPECT_TRUE(publishers.count(topic)) << topic;
   for (const auto& [topic, types] : publishers) EXPECT_TRUE(allowed.count(topic)) << topic;
   const auto subscribers = graph->get_subscriber_names_and_types_by_node("tron_rear", "/");
   EXPECT_TRUE(subscribers.count("/hw/dock_marker_request"));
+  EXPECT_TRUE(subscribers.count("/hw/rear_watch_request"));
   for (const auto& [topic, types] : subscribers) {
-    EXPECT_TRUE(topic == "/hw/dock_marker_request" || topic == "/parameter_events") << topic;
+    EXPECT_TRUE(topic == "/hw/dock_marker_request" || topic == "/hw/rear_watch_request" ||
+                topic == "/parameter_events")
+        << topic;
   }
   EXPECT_TRUE(graph->get_client_names_and_types_by_node("tron_rear", "/").empty());
   const auto out = node->get_publishers_info_by_topic("/hw/dock_marker");
@@ -253,10 +284,15 @@ TEST_F(RearNodeTest, TopicsOfTheDesignOnly) {
   const auto pictures = node->get_publishers_info_by_topic("/camera/rear/jpeg");
   ASSERT_EQ(pictures.size(), 1U);
   EXPECT_EQ(pictures[0].qos_profile().reliability(), rclcpp::ReliabilityPolicy::BestEffort);
-  const auto in = node->get_subscriptions_info_by_topic("/hw/dock_marker_request");
-  ASSERT_EQ(in.size(), 1U);
-  EXPECT_EQ(in[0].qos_profile().reliability(), rclcpp::ReliabilityPolicy::Reliable);
-  EXPECT_EQ(in[0].qos_profile().durability(), rclcpp::DurabilityPolicy::Volatile);
+  for (const char* topic : {"/hw/dock_marker_request", "/hw/rear_watch_request"}) {
+    const auto in = node->get_subscriptions_info_by_topic(topic);
+    ASSERT_EQ(in.size(), 1U) << topic;
+    EXPECT_EQ(in[0].qos_profile().reliability(), rclcpp::ReliabilityPolicy::Reliable) << topic;
+    EXPECT_EQ(in[0].qos_profile().durability(), rclcpp::DurabilityPolicy::Volatile) << topic;
+  }
+  const auto obstacles = node->get_publishers_info_by_topic("/hw/obstacles");
+  ASSERT_EQ(obstacles.size(), 1U);
+  EXPECT_EQ(obstacles[0].qos_profile().reliability(), rclcpp::ReliabilityPolicy::Reliable);
 }
 
 TEST_F(RearNodeTest, RefusesWrongLimits) {
@@ -547,6 +583,69 @@ TEST_F(RearNodeTest, LoopThatHangsEndsTheProcess) {
         std::_Exit(0);
       },
       ::testing::ExitedWithCode(mowbite_watch::kExitCode), "tron_rear_loop silent");
+}
+
+// Without a model the watch reports NOT_SET_UP while asked, at its rate, and nothing without a request; the marker
+// is not touched by it.
+TEST_F(RearNodeTest, TheWatchWithoutAModelSaysSoWhileAsked) {
+  Rig rig;
+  auto node = rig.Make();
+  Spinner spinner;
+  spinner.Add(node);
+  spinner.Start();
+  std::this_thread::sleep_for(1500ms);
+  EXPECT_TRUE(spinner.ObstacleMessages().empty());
+  spinner.WatchFor(2000ms);
+  const auto seen = spinner.ObstacleMessages();
+  ASSERT_GE(seen.size(), 6U);
+  EXPECT_LE(seen.size(), 11U);
+  for (const auto& s : seen) {
+    EXPECT_EQ(s.msg.source, "rear");
+    EXPECT_FALSE(s.msg.sight);
+    EXPECT_EQ(s.msg.reason, Obstacles::REASON_NOT_SET_UP);
+    EXPECT_EQ(s.msg.header.frame_id, "base_link");
+  }
+  // The request holds 3 s from the last one, then the messages end.
+  std::this_thread::sleep_for(3500ms);
+  const size_t after = spinner.ObstacleMessages().size();
+  std::this_thread::sleep_for(1000ms);
+  EXPECT_EQ(spinner.ObstacleMessages().size(), after);
+  EXPECT_EQ(rig.device.ons.load(), 0);
+  EXPECT_EQ(node->ExitCode(), 0);
+}
+
+// With a model the camera opens for the watch alone and every analysis is a message with sight; hw/dock_marker stays
+// OFF.
+TEST_F(RearNodeTest, TheWatchLooksBehindWhileAsked) {
+  Rig rig;
+  const std::string model = rig.dir.Write("m.rknn", "classes 2\n");
+  const std::string labels = rig.dir.Write("labels.txt", "person\ndog\n");
+  rclcpp::NodeOptions options = rig.Options();
+  options.append_parameter_override("library_path", std::string(FAKE_NPU_LIB));
+  options.append_parameter_override("model_path", model);
+  options.append_parameter_override("labels_path", labels);
+  options.append_parameter_override("kind_person", std::vector<std::string>{"person"});
+  options.append_parameter_override("wheel_radius", 0.1125);
+  auto node = std::make_shared<RearNode>(options, rig.seams);
+  Spinner spinner;
+  spinner.Add(node);
+  spinner.Start();
+  spinner.WatchFor(2500ms);
+  const auto seen = spinner.ObstacleMessages();
+  ASSERT_FALSE(seen.empty());
+  size_t with_sight = 0;
+  for (const auto& s : seen) {
+    EXPECT_EQ(s.msg.source, "rear");
+    if (s.msg.sight) {
+      with_sight++;
+      EXPECT_TRUE(s.msg.obstacles.empty());
+      EXPECT_GT(s.msg.view_range_max, s.msg.view_range_min);
+    }
+  }
+  EXPECT_GE(with_sight, 3U);
+  EXPECT_EQ(rig.device.ons.load(), 1);
+  for (const auto& m : spinner.Markers()) EXPECT_EQ(m.msg.state, DockMarker::STATE_OFF);
+  EXPECT_EQ(node->ExitCode(), 0);
 }
 
 TEST(DockReasonText, NamesOfTheMessage) {

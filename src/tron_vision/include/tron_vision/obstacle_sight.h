@@ -73,6 +73,8 @@ struct SightSample {
 
 // Fills all but taken, at_max_gain and matched from every fourth pixel of every fourth line.
 SightSample MeasureSight(const StereoPair& pair, int bright_value);
+// The same for one camera from an RGB image (3 bytes per pixel without gaps): both eyes alike, so it is never covered.
+SightSample MeasureRgbSight(const uint8_t* rgb, uint32_t width, uint32_t height, int bright_value);
 
 // The sight of the camera from the analysed frames, each reason held for its time and let go with its margin.
 class SightCheck {

@@ -1,0 +1,437 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "dock_jpeg.h"
+#include "test_util.h"
+#include "tron_vision/rear_watch.h"
+
+namespace tron_vision {
+namespace {
+
+using namespace std::chrono_literals;
+using test::RearScene;
+using test::Scene;
+using test::scene_detail::ToImage;
+using test::scene_detail::Vec3;
+
+constexpr double kWheelRadius = 0.1125;
+constexpr double kTwoPi = 2.0 * M_PI;
+
+double Turn(double angle) {
+  angle = std::fmod(angle, kTwoPi);
+  return angle < 0.0 ? angle + kTwoPi : angle;
+}
+
+// Frames of the empty rear scene with sensor noise, each a little different, as the camera sends them.
+struct Frames {
+  explicit Frames(double background = 110.0) {
+    Scene s = RearScene();
+    s.background = background;
+    s.noise = 3.0;
+    for (uint32_t seed = 1; seed <= 3; seed++) {
+      s.seed = seed;
+      jpegs.push_back(test::EncodeJpeg(test::Render(s)));
+    }
+  }
+  std::vector<std::vector<uint8_t>> jpegs;
+};
+
+const Frames& Bright() {
+  static const Frames frames;
+  return frames;
+}
+
+const Frames& Dark() {
+  static const Frames frames(8.0);
+  return frames;
+}
+
+// The box a thing standing on the ground behind the camera of the scene gives: from its footprint (x, y in base_link,
+// half its width) up to its height.
+PixelBox BoxOf(double x, double y, double half_width, double height) {
+  const Scene s = RearScene();
+  const double ground = -kWheelRadius;
+  Point2 left;
+  Point2 right;
+  Point2 top;
+  EXPECT_TRUE(ToImage(s, Vec3{x, y - half_width, ground}, left));
+  EXPECT_TRUE(ToImage(s, Vec3{x, y + half_width, ground}, right));
+  EXPECT_TRUE(ToImage(s, Vec3{x, y, ground + height}, top));
+  return {static_cast<float>(std::min(left.x, right.x)), static_cast<float>(top.y),
+          static_cast<float>(std::max(left.x, right.x)), static_cast<float>(std::max(left.y, right.y))};
+}
+
+// The model input of a camera pixel with fit pad: the image decoded at a quarter, 185 lines below the top.
+Point2 ModelPixel(double x, double y) {
+  return {x / 4.0, y / 4.0 + 185.0};
+}
+
+// A hit line for the stand-in runtime at stride 8 that gives about this box of the camera image.
+std::string HitFor(const PixelBox& box, int cls, double score = 0.9) {
+  const Point2 a = ModelPixel(box.x1, box.y1);
+  const Point2 b = ModelPixel(box.x2, box.y2);
+  const int col = static_cast<int>(std::floor(0.5 * (a.x + b.x) / 8.0));
+  const int row = static_cast<int>(std::floor(0.5 * (a.y + b.y) / 8.0));
+  const auto side = [](double v) { return std::to_string(std::clamp(std::lround(v), 0L, 15L)); };
+  return "hit " + std::to_string(cls) + " " + std::to_string(score) + " 8 " + std::to_string(col) + " " +
+         std::to_string(row) + " " + side(col + 0.5 - a.x / 8.0) + " " + side(row + 0.5 - a.y / 8.0) + " " +
+         side(b.x / 8.0 - col - 0.5) + " " + side(b.y / 8.0 - row - 0.5) + "\n";
+}
+
+struct WatchRig {
+  explicit WatchRig(const std::string& hits = "") {
+    const Scene s = RearScene();
+    config.library_path = FAKE_NPU_LIB;
+    config.model_path = tmp.Write("m.rknn", "classes 5\n" + hits);
+    config.labels_path = tmp.Write("labels.txt", "person\ndog\ncat\ndock\nstone\n");
+    config.kinds.person = {"person"};
+    config.kinds.animal = {"dog", "cat"};
+    config.kinds.ignore = {"dock"};
+    config.request_hold_s = 3.0;
+    config.lens = s.lens;
+    config.mount = s.mount;
+    config.wheel_radius = kWheelRadius;
+  }
+  RearWatch& Watch() {
+    if (!watch) watch = std::make_unique<RearWatch>(config, [this] { return request_at; });
+    return *watch;
+  }
+  // One frame to the watch as the loop gives it, then the reports until one with sight or `wait_s` of real time.
+  bool Analyse(ObstacleReport& report, const Frames& frames = Bright(), double wait_s = 3.0) {
+    const std::vector<uint8_t>& jpeg = frames.jpegs[sequence % frames.jpegs.size()];
+    CapturedFrame f{0, jpeg.data(), jpeg.size(), 0, ++sequence, static_cast<int64_t>((clock - 0.03) * 1e6), -1};
+    Watch().OnFrame(f, clock);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(wait_s);
+    while (std::chrono::steady_clock::now() < until) {
+      clock += 0.0005;
+      if (Watch().Poll(clock, report) && report.reason == SightReason::kNone) return true;
+      std::this_thread::sleep_for(1ms);
+    }
+    return false;
+  }
+
+  test::TempDir tmp;
+  RearWatchConfig config;
+  double clock = 50.0;
+  double request_at = 49.5;
+  uint32_t sequence = 0;
+  std::unique_ptr<RearWatch> watch;
+};
+
+TEST(RearWatch, TheViewLiesBehindAcrossPlusMinusPi) {
+  WatchRig rig;
+  ASSERT_TRUE(rig.Watch().Load());
+  const mowbite_obstacles::View& view = rig.Watch().View();
+  // About 70 degrees around straight back; the right edge of the view is on the left of the mower.
+  EXPECT_GT(view.angle_right, 2.2);
+  EXPECT_LT(view.angle_left, -2.2);
+  const double span = Turn(view.angle_left - view.angle_right);
+  EXPECT_GT(span, 0.9);
+  EXPECT_LT(span, 1.6);
+  EXPECT_NEAR(view.x, -0.2, 1e-9);
+  EXPECT_GT(view.range_min, 0.4);
+  EXPECT_LT(view.range_min, 1.5);
+  EXPECT_DOUBLE_EQ(view.range_max, 3.0);
+}
+
+TEST(RearWatch, NotSetUpOnlyWhileAskedAndAtTheRate) {
+  WatchRig rig;
+  rig.config.not_set_up = "no lens";
+  EXPECT_FALSE(rig.Watch().Load());
+  EXPECT_FALSE(rig.Watch().Wanted(50.0));
+  ObstacleReport report;
+  rig.request_at = -1.0;
+  EXPECT_FALSE(rig.Watch().Poll(50.0, report));
+  rig.request_at = 50.0;
+  ASSERT_TRUE(rig.Watch().Poll(50.0, report));
+  EXPECT_EQ(report.reason, SightReason::kNotSetUp);
+  EXPECT_EQ(report.detail, "no lens");
+  EXPECT_FALSE(rig.Watch().Poll(50.2, report));
+  EXPECT_TRUE(rig.Watch().Poll(50.25, report));
+  // The request holds three seconds from its arrival.
+  EXPECT_TRUE(rig.Watch().Poll(52.9, report));
+  EXPECT_FALSE(rig.Watch().Poll(53.0, report));
+}
+
+TEST(RearWatch, WhatIsMissingOfTheModel) {
+  WatchRig missing;
+  missing.config.model_path = missing.tmp.Path() + "/none.rknn";
+  EXPECT_FALSE(missing.Watch().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(missing.Watch().Poll(50.0, report));
+  EXPECT_EQ(report.detail, "model: " + missing.config.model_path + " missing");
+
+  WatchRig wrong_class;
+  wrong_class.config.kinds.animal = {"dog", "hedgehog"};
+  EXPECT_FALSE(wrong_class.Watch().Load());
+  ASSERT_TRUE(wrong_class.Watch().Poll(50.0, report));
+  EXPECT_EQ(report.detail, "class hedgehog is not in " + wrong_class.config.labels_path);
+
+  WatchRig above;
+  // Looking up: the lowest ray of the image misses the ground.
+  above.config.mount.pitch = -0.6;
+  EXPECT_FALSE(above.Watch().Load());
+  ASSERT_TRUE(above.Watch().Poll(50.0, report));
+  EXPECT_EQ(report.detail, "with this mount the camera does not see the ground behind");
+}
+
+TEST(RearWatch, OnlyAskedAndSetUpWantsTheCamera) {
+  WatchRig rig;
+  EXPECT_FALSE(rig.Watch().Wanted(50.0));
+  ASSERT_TRUE(rig.Watch().Load());
+  EXPECT_TRUE(rig.Watch().Wanted(50.0));
+  rig.request_at = -1.0;
+  EXPECT_FALSE(rig.Watch().Wanted(50.0));
+}
+
+TEST(RearWatch, APersonBehindOnTheGround) {
+  const PixelBox box = BoxOf(-1.5, 0.2, 0.2, 0.5);
+  WatchRig rig(HitFor(box, 0));
+  ASSERT_TRUE(rig.Watch().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Analyse(report));
+  EXPECT_NEAR(report.taken, 49.97, 1e-6);
+  ASSERT_EQ(report.obstacles.size(), 1U);
+  const FoundObstacle& o = report.obstacles[0];
+  EXPECT_EQ(o.kind, ObstacleKind::kPerson);
+  EXPECT_EQ(o.class_name, "person");
+  EXPECT_NEAR(o.score, 0.9, 0.01);
+  EXPECT_EQ(o.from, PositionFrom::kGround);
+  // The footprint one radius beyond the point under the lower edge; the box of the model is a few pixels off.
+  EXPECT_NEAR(o.spot.x, -1.7, 0.2);
+  EXPECT_NEAR(o.spot.y, 0.2, 0.08);
+  EXPECT_NEAR(o.radius, 0.2, 0.08);
+  EXPECT_NEAR(o.height, 0.5, 0.15);
+  EXPECT_GT(o.spot.cov_xx, 0.0);
+  EXPECT_FALSE(o.cut_bottom);
+  EXPECT_TRUE(report.unplaced.empty());
+  EXPECT_EQ(rig.Watch().Status().analyses, 1U);
+  EXPECT_NE(rig.Watch().Status().last.find("person 0.9"), std::string::npos);
+}
+
+TEST(RearWatch, TheSameThingWithTheMiddleCropped) {
+  const PixelBox box = BoxOf(-1.2, -0.05, 0.15, 0.4);
+  // With crop the middle 810 x 1080 of the image is decoded at 5/8 and scaled into the 480 x 640 input.
+  const double scale = 480.0 / (810.0 * 5.0 / 8.0);
+  const auto to_model = [scale](double x, double y) {
+    return Point2{(x * 5.0 / 8.0 - 555.0 * 5.0 / 8.0) * scale, y * 5.0 / 8.0 * scale};
+  };
+  const Point2 a = to_model(box.x1, box.y1);
+  const Point2 b = to_model(box.x2, box.y2);
+  const int col = static_cast<int>(std::floor(0.5 * (a.x + b.x) / 16.0));
+  const int row = static_cast<int>(std::floor(0.5 * (a.y + b.y) / 16.0));
+  const auto side = [](double v) { return std::to_string(std::clamp(std::lround(v), 0L, 15L)); };
+  const std::string hit = "hit 4 0.8 16 " + std::to_string(col) + " " + std::to_string(row) + " " +
+                          side(col + 0.5 - a.x / 16.0) + " " + side(row + 0.5 - a.y / 16.0) + " " +
+                          side(b.x / 16.0 - col - 0.5) + " " + side(b.y / 16.0 - row - 0.5) + "\n";
+  WatchRig rig(hit);
+  rig.config.fit = Fit::kCrop;
+  ASSERT_TRUE(rig.Watch().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Analyse(report));
+  ASSERT_EQ(report.obstacles.size(), 1U);
+  EXPECT_EQ(report.obstacles[0].kind, ObstacleKind::kObject);
+  EXPECT_NEAR(report.obstacles[0].spot.x, -1.35, 0.2);
+  EXPECT_NEAR(report.obstacles[0].spot.y, -0.05, 0.08);
+}
+
+TEST(RearWatch, IgnoredClassesAndThingsTooFarAreLeftOut) {
+  const PixelBox dock = BoxOf(-1.3, 0.0, 0.2, 0.3);
+  const PixelBox far = BoxOf(-4.5, 0.0, 0.3, 0.3);
+  WatchRig rig(HitFor(dock, 3) + HitFor(far, 4));
+  ASSERT_TRUE(rig.Watch().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Analyse(report));
+  EXPECT_TRUE(report.obstacles.empty());
+  EXPECT_TRUE(report.unplaced.empty());
+  EXPECT_EQ(rig.Watch().Status().last, "none");
+}
+
+TEST(RearWatch, APersonAboveTheHorizonIsToldByItsDirections) {
+  // A box whose lower edge lies above the horizon: no place on the ground, but directions within the view.
+  const PixelBox box{1200.0F, 120.0F, 1400.0F, 380.0F};
+  WatchRig rig(HitFor(box, 0) + HitFor({300.0F, 120.0F, 420.0F, 380.0F}, 4));
+  ASSERT_TRUE(rig.Watch().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Analyse(report));
+  EXPECT_TRUE(report.obstacles.empty());
+  ASSERT_EQ(report.unplaced.size(), 1U);
+  const UnplacedSight& u = report.unplaced[0];
+  EXPECT_EQ(u.kind, ObstacleKind::kPerson);
+  const mowbite_obstacles::View& view = report.view;
+  const double span = Turn(view.angle_left - view.angle_right);
+  const double from = Turn(u.angle_right - view.angle_right);
+  const double width = Turn(u.angle_left - u.angle_right);
+  EXPECT_LE(from + width, span + 1e-9);
+  EXPECT_GT(width, 0.05);
+  EXPECT_LT(width, 0.3);
+  // Right in the image is left of the mower, where the view begins counter-clockwise.
+  EXPECT_LT(from, 0.5 * span);
+  EXPECT_EQ(rig.Watch().Status().unplaced, 1U);
+}
+
+TEST(RearWatch, EveryAnalysisReportsAlsoEmptyAtTheRate) {
+  WatchRig rig;
+  ASSERT_TRUE(rig.Watch().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Analyse(report));
+  EXPECT_TRUE(report.obstacles.empty());
+  // The next frame within the period is not analysed.
+  const std::vector<uint8_t>& jpeg = Bright().jpegs[0];
+  CapturedFrame f{0, jpeg.data(), jpeg.size(), 0, 99, static_cast<int64_t>(rig.clock * 1e6), -1};
+  rig.Watch().OnFrame(f, rig.clock);
+  std::this_thread::sleep_for(200ms);
+  EXPECT_FALSE(rig.Watch().Poll(rig.clock + 0.001, report));
+  rig.clock = 50.3;
+  ASSERT_TRUE(rig.Analyse(report));
+  EXPECT_EQ(rig.Watch().Status().analyses, 2U);
+}
+
+TEST(RearWatch, WithoutFramesTheReasonOfTheCamera) {
+  WatchRig rig;
+  ASSERT_TRUE(rig.Watch().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Watch().Poll(50.0, report));
+  EXPECT_EQ(report.reason, SightReason::kNoSignal);
+  EXPECT_EQ(report.detail, "camera not open");
+  rig.Watch().OnCameraDown(DockReason::kTooHot, "SoC too hot");
+  ASSERT_TRUE(rig.Watch().Poll(50.3, report));
+  EXPECT_EQ(report.reason, SightReason::kTooHot);
+  rig.Watch().OnCameraDown(DockReason::kLockedAfterCrash, "kernel crash");
+  ASSERT_TRUE(rig.Watch().Poll(50.6, report));
+  EXPECT_EQ(report.reason, SightReason::kLockedAfterCrash);
+  // Frames come, no analysis yet.
+  const std::vector<uint8_t>& jpeg = Bright().jpegs[0];
+  CapturedFrame f{0, jpeg.data(), jpeg.size(), 0, 1, 50900000, -1};
+  rig.request_at = -1.0;
+  rig.Watch().OnFrame(f, 50.9);
+  rig.request_at = 50.9;
+  ASSERT_TRUE(rig.Watch().Poll(50.9, report));
+  EXPECT_EQ(report.reason, SightReason::kNoSignal);
+  EXPECT_EQ(report.detail, "no analysis yet");
+}
+
+TEST(RearWatch, LateAnalysesMeanNoSight) {
+  WatchRig rig;
+  ASSERT_TRUE(rig.Watch().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Analyse(report));
+  ASSERT_TRUE(rig.Watch().Poll(rig.clock + 0.7, report));
+  EXPECT_EQ(report.reason, SightReason::kNoSignal);
+}
+
+TEST(RearWatch, ADarkPictureHasNoSight) {
+  WatchRig rig;
+  ASSERT_TRUE(rig.Watch().Load());
+  ObstacleReport report;
+  // Dark for two seconds of analyses.
+  for (int i = 0; i < 12; i++) {
+    rig.clock = 50.0 + 0.25 * i;
+    rig.request_at = rig.clock;
+    rig.Analyse(report, Dark(), 0.5);
+  }
+  // The last report of the last analysis.
+  EXPECT_EQ(report.reason, SightReason::kTooDark) << report.detail;
+}
+
+TEST(RearWatch, StillFramesHaveNoSight) {
+  WatchRig rig;
+  ASSERT_TRUE(rig.Watch().Load());
+  Frames one;
+  one.jpegs.resize(1);
+  ObstacleReport report;
+  for (int i = 0; i < 8; i++) {
+    rig.clock = 50.0 + 0.25 * i;
+    rig.request_at = rig.clock;
+    rig.Analyse(report, one, 0.5);
+  }
+  rig.clock += 0.3;
+  ASSERT_TRUE(rig.Watch().Poll(rig.clock, report));
+  EXPECT_EQ(report.reason, SightReason::kNoSignal);
+}
+
+TEST(RearWatch, ABrokenImageGivesNoReport) {
+  WatchRig rig;
+  ASSERT_TRUE(rig.Watch().Load());
+  Frames broken;
+  broken.jpegs = {std::vector<uint8_t>(Bright().jpegs[0].begin(), Bright().jpegs[0].begin() + 2000)};
+  ObstacleReport report;
+  EXPECT_FALSE(rig.Analyse(report, broken, 0.5));
+  EXPECT_EQ(rig.Watch().Status().last.rfind("broken image", 0), 0U) << rig.Watch().Status().last;
+  EXPECT_TRUE(rig.Watch().Wanted(rig.clock));
+}
+
+TEST(RearWatch, AResultAfterTheRequestEndedIsDropped) {
+  WatchRig rig("run_ms 100\n");
+  ASSERT_TRUE(rig.Watch().Load());
+  const std::vector<uint8_t>& jpeg = Bright().jpegs[0];
+  CapturedFrame f{0, jpeg.data(), jpeg.size(), 0, 1, 50000000, -1};
+  rig.Watch().OnFrame(f, 50.0);
+  ObstacleReport report;
+  rig.Watch().Poll(50.0, report);
+  // The request runs out while the model runs; a new one comes.
+  rig.request_at = -1.0;
+  EXPECT_FALSE(rig.Watch().Poll(50.01, report));
+  std::this_thread::sleep_for(300ms);
+  rig.request_at = 50.02;
+  ASSERT_TRUE(rig.Watch().Poll(50.02, report));
+  EXPECT_EQ(report.reason, SightReason::kNoSignal);
+  EXPECT_EQ(rig.Watch().Status().analyses, 0U);
+}
+
+TEST(RearWatch, AHangingModelStopsTheWatchNotTheProcess) {
+  WatchRig rig("run_ms 1200\n");
+  rig.config.hang_s = 0.5;
+  ASSERT_TRUE(rig.Watch().Load());
+  const std::vector<uint8_t>& jpeg = Bright().jpegs[0];
+  CapturedFrame f{0, jpeg.data(), jpeg.size(), 0, 1, 50000000, -1};
+  rig.Watch().OnFrame(f, 50.0);
+  ObstacleReport report;
+  rig.Watch().Poll(50.1, report);
+  ASSERT_TRUE(rig.Watch().Poll(50.6, report));
+  EXPECT_EQ(report.reason, SightReason::kNoSignal);
+  EXPECT_EQ(report.detail, "inference has not ended after 0.5 s");
+  EXPECT_EQ(rig.Watch().Status().exit_code, kExitNone);
+  EXPECT_FALSE(rig.Watch().Wanted(50.6));
+  ASSERT_TRUE(rig.Watch().Poll(51.0, report));
+  EXPECT_EQ(report.detail, "inference has not ended after 0.5 s");
+}
+
+TEST(RearWatch, ReasonsOfTheCameraAsThoseOfTheObstacles) {
+  EXPECT_EQ(SightOf(DockReason::kTooHot), SightReason::kTooHot);
+  EXPECT_EQ(SightOf(DockReason::kLockedAfterCrash), SightReason::kLockedAfterCrash);
+  EXPECT_EQ(SightOf(DockReason::kNotSetUp), SightReason::kNotSetUp);
+  EXPECT_EQ(SightOf(DockReason::kNoSignal), SightReason::kNoSignal);
+  EXPECT_EQ(SightOf(DockReason::kNone), SightReason::kNoSignal);
+}
+
+TEST(ConvertRgb, PadsTheWideImageIntoTheUprightInput) {
+  // 8 x 4, the left half red, the right half blue.
+  std::vector<uint8_t> rgb(8 * 4 * 3, 0);
+  for (int y = 0; y < 4; y++) {
+    for (int x = 0; x < 8; x++) {
+      rgb[(y * 8 + x) * 3 + (x < 4 ? 0 : 2)] = 200;
+    }
+  }
+  const Placement p = PlaceFrame(8, 4, Fit::kPad, 8, 8);
+  std::vector<uint8_t> out;
+  ConvertRgb(rgb.data(), 8, 4, p, false, 8, 8, out);
+  ASSERT_EQ(out.size(), 8U * 8U * 3U);
+  // Rows 2 to 5 hold the image, the rest the pad gray.
+  EXPECT_EQ(out[0], 114);
+  EXPECT_EQ(out[(2 * 8 + 0) * 3 + 0], 200);
+  EXPECT_EQ(out[(2 * 8 + 0) * 3 + 2], 0);
+  EXPECT_EQ(out[(5 * 8 + 7) * 3 + 2], 200);
+  ConvertRgb(rgb.data(), 8, 4, p, true, 8, 8, out);
+  EXPECT_EQ(out[(2 * 8 + 0) * 3 + 2], 200);
+}
+
+}  // namespace
+}  // namespace tron_vision

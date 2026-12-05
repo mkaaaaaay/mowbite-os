@@ -53,6 +53,19 @@ const char* DockStateName(DockState state);
 // What the detector found, as a reason; kFound gives kNone.
 DockReason ReasonOf(MarkerResult result);
 
+// The watch behind the mower as the loop sees it, all on the thread of the loop.
+class WatchSink {
+ public:
+  virtual ~WatchSink() = default;
+  // Asked and able to look: the loop keeps the camera open for it, with the exposure of the marker while that is
+  // asked and else with the camera's own.
+  virtual bool Wanted(double now) = 0;
+  // Each frame of the open camera, after the report of the marker and before any picture for a viewer.
+  virtual void OnFrame(const CapturedFrame& jpeg, double now) = 0;
+  // The camera gives no frames, and why: closed (NO_SIGNAL), cannot open now or failed.
+  virtual void OnCameraDown(DockReason reason, const std::string& detail) = 0;
+};
+
 struct RearConfig {
   std::string camera_id = "rear";
   // Empty when lens, mount, marker side and pattern are given; else what is missing, and the loop never measures.
@@ -83,7 +96,8 @@ struct RearConfig {
   double resume_below_c = 75.0;
   // Empty: no temperature check.
   std::string temp_file;
-  size_t max_rss_bytes = 100UL * 1024 * 1024;
+  // 45 MB without the model of the watch (05.12.), about 45 MB more with it as on the side cameras.
+  size_t max_rss_bytes = 160UL * 1024 * 1024;
   std::string statm = "/proc/self/statm";
   double check_s = 5.0;
   // Longest wait per step while the camera is off.
@@ -100,6 +114,8 @@ struct RearConfig {
   int view_broken = 5;
   int view_attempts = 3;
   double view_retry_s = 5.0;
+  // While the watch wants the camera every attempt counts, watch_retry_s apart.
+  double watch_retry_s = 1.0;
   // H.264 for the client of the RTSP server, a viewer too: each image decoded at video_scale into a frame of the
   // process, of the size and lines of the encoder settings.
   JpegScale video_scale{1, 2};
@@ -164,6 +180,10 @@ class RearLoop {
   bool Unlock(std::string& text);
   void Shutdown();
 
+  // The watch behind the mower, owned by the caller; without one the camera opens only for the marker and viewers.
+  void SetWatch(WatchSink* watch) {
+    watch_ = watch;
+  }
   // Whether a viewer wants pictures; the demand holds view_hold_s after the last call with true.
   void SetViewWanted(bool wanted) {
     view_wanted_ = wanted;
@@ -203,11 +223,14 @@ class RearLoop {
   void StepFault(double now, bool asked);
   double GoodBy() const;
   void StepCamera(double now, bool asked, bool viewer);
+  // The camera with its own exposure for a viewer, the watch or both.
   void StepView(double now);
-  // Opens the camera for the viewer alone; false if it cannot now.
+  // Opens the camera for them; false if it cannot now.
   bool StartView(double now);
-  // An attempt of the viewer failed: the camera closes and the next attempt waits.
+  // An attempt failed: the camera closes and the next attempt waits.
   void ViewFailed(const std::string& detail);
+  // The watch learns why the camera gives no frames.
+  void WatchDown(DockReason reason, const std::string& detail);
   void EndView();
   // The frame for the viewers: a picture when one is due and wanted, and H.264 while the client plays; false with the
   // error if the image does not decode or encode. A failure of the encoder counts in the feed.
@@ -278,8 +301,11 @@ class RearLoop {
   // Of a subscriber of the pictures, and of the RTSP client.
   double last_view_wanted_ = -1.0;
   double last_video_wanted_ = -1.0;
-  // The camera is open for the viewer alone.
+  // The camera is open with its own exposure, for a viewer or the watch.
   bool viewing_ = false;
+  WatchSink* watch_ = nullptr;
+  // The watch wants the camera in this step.
+  bool watching_ = false;
   int view_attempts_ = 0;
   int view_broken_ = 0;
   double view_started_ = 0.0;

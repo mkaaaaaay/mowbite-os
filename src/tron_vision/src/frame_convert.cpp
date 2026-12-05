@@ -251,4 +251,29 @@ void ConvertYuyv(const uint8_t* yuyv, uint32_t width, uint32_t height, uint32_t 
   }
 }
 
+void ConvertRgb(const uint8_t* src, uint32_t width, uint32_t height, const Placement& p, bool swap_rb,
+                uint32_t out_width, uint32_t out_height, std::vector<uint8_t>& rgb) {
+  rgb.resize(static_cast<size_t>(out_width) * out_height * 3);
+  if (p.dst_w != out_width || p.dst_h != out_height) std::fill(rgb.begin(), rgb.end(), kPadGray);
+  if (p.dst_w == 0 || p.dst_h == 0 || width == 0 || height == 0) return;
+  const std::vector<Tap> cols = Taps(p.src_x, p.src_w, p.dst_w, width);
+  const std::vector<Tap> rows = Taps(p.src_y, p.src_h, p.dst_h, height);
+  const size_t line = static_cast<size_t>(width) * 3;
+  for (uint32_t j = 0; j < p.dst_h; j++) {
+    const Tap& ty = rows[j];
+    const uint8_t* r0 = src + static_cast<size_t>(ty.i0) * line;
+    const uint8_t* r1 = src + static_cast<size_t>(ty.i1) * line;
+    uint8_t* out = rgb.data() + ((static_cast<size_t>(p.dst_y) + j) * out_width + p.dst_x) * 3;
+    for (uint32_t i = 0; i < p.dst_w; i++) {
+      const Tap& tx = cols[i];
+      for (uint32_t c = 0; c < 3; c++) {
+        const uint32_t top = r0[3 * tx.i0 + c] * (256 - tx.weight) + r0[3 * tx.i1 + c] * tx.weight;
+        const uint32_t bottom = r1[3 * tx.i0 + c] * (256 - tx.weight) + r1[3 * tx.i1 + c] * tx.weight;
+        out[swap_rb ? 2 - c : c] = static_cast<uint8_t>((top * (256 - ty.weight) + bottom * ty.weight + 32768) >> 16);
+      }
+      out += 3;
+    }
+  }
+}
+
 }  // namespace tron_vision

@@ -40,8 +40,13 @@ bool InferenceWorker::Busy() const {
 }
 
 void InferenceWorker::Submit() {
+  Submit(nullptr);
+}
+
+void InferenceWorker::Submit(Prepare prepare) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (phase_ != Phase::kIdle) return;
+  prepare_ = std::move(prepare);
   phase_ = Phase::kQueued;
   wake_.notify_all();
 }
@@ -61,12 +66,22 @@ void InferenceWorker::Run() {
     wake_.wait(lock, [this] { return quit_ || phase_ == Phase::kQueued; });
     if (quit_) break;
     phase_ = Phase::kRunning;
+    const Prepare prepare = std::move(prepare_);
+    prepare_ = nullptr;
     lock.unlock();
     Result result;
-    const auto start = std::chrono::steady_clock::now();
-    result.ok = model_.Run(input_.data(), input_.size(), outputs_, result.error);
-    result.run_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    if (result.ok) result.detections = DecodeDetections(layout_, model_.Outputs(), outputs_, decode_);
+    const auto prepared = std::chrono::steady_clock::now();
+    if (prepare && !prepare(input_, result.skipped)) {
+      result.ok = true;
+      if (result.skipped.empty()) result.skipped = "preparation failed";
+    } else {
+      result.skipped.clear();
+      const auto start = std::chrono::steady_clock::now();
+      result.prepare_s = std::chrono::duration<double>(start - prepared).count();
+      result.ok = model_.Run(input_.data(), input_.size(), outputs_, result.error);
+      result.run_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+      if (result.ok) result.detections = DecodeDetections(layout_, model_.Outputs(), outputs_, decode_);
+    }
     lock.lock();
     result_ = std::move(result);
     phase_ = Phase::kDone;

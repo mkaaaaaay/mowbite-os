@@ -9,6 +9,7 @@
 #include <memory>
 #include <mowbite_msgs/msg/camera.hpp>
 #include <mowbite_msgs/msg/dock_marker.hpp>
+#include <mowbite_msgs/msg/obstacles.hpp>
 #include <mutex>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/compressed_image.hpp>
@@ -23,6 +24,7 @@
 #include "tron_vision/dma_frames.h"
 #include "tron_vision/rear_camera.h"
 #include "tron_vision/rear_loop.h"
+#include "tron_vision/rear_watch.h"
 #include "tron_vision/video_out.h"
 
 namespace tron_vision {
@@ -37,13 +39,16 @@ struct RearNodeSeams {
   VideoDevice* heap = nullptr;
   // Applied to the configuration before the loop is made.
   std::function<void(RearConfig&, RearCameraConfig&)> adjust;
+  std::function<void(RearWatchConfig&)> adjust_watch;
   std::string crash_flag = kCrashFlag;
 };
 
-// The dock marker seen by the rear camera, in a process of its own. It subscribes to hw/dock_marker_request alone and
+// The dock marker seen by the rear camera, in a process of its own. It subscribes to hw/dock_marker_request and
 // publishes hw/dock_marker and, for the measurements, the pixel values of each image on tron_rear/marker_pixels; it
-// cannot move the mower. Beside it the camera on hw/cameras and its live picture for a viewer (a subscriber of the
-// pictures, or the client of its RTSP server for H.264), which never delays a measurement. A loop thread runs
+// cannot move the mower. While asked on hw/rear_watch_request the camera AI looks behind the mower and reports on
+// hw/obstacles as source "rear", the marker first. Beside it the camera on hw/cameras and its live picture for a
+// viewer (a subscriber of the pictures, or the client of its RTSP server for H.264), which never delays a
+// measurement. A loop thread runs
 // RearLoop; the watch of the process ends it when that thread or the ROS thread stays silent for 2 s (exit code 86),
 // the loop ends it over its memory limit (3).
 class RearNode : public rclcpp::Node {
@@ -59,11 +64,14 @@ class RearNode : public rclcpp::Node {
 
  private:
   void OnRequest();
+  void OnWatchRequest();
   void OnWake();
   // Up to `seconds`, less when a request comes.
   void WaitForRequest(double seconds);
   double LastRequest();
+  double LastWatchRequest();
   void Run();
+  void PublishObstacles(const ObstacleReport& report, double now);
   void Publish(const DockReport& report);
   void PublishPixels(const DockReport& report, const builtin_interfaces::msg::Time& stamp);
   void Log(const DockReport& report, double now);
@@ -78,13 +86,16 @@ class RearNode : public rclcpp::Node {
   std::unique_ptr<DmaFrames> frames_;
   std::unique_ptr<VideoOut> video_;
   std::unique_ptr<RearLoop> loop_;
+  std::unique_ptr<RearWatch> watch_core_;
   UnlockRequests unlock_requests_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr unlock_srv_;
   rclcpp::Publisher<mowbite_msgs::msg::DockMarker>::SharedPtr marker_pub_;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr pixels_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::Camera>::SharedPtr cameras_pub_;
   rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr picture_pub_;
+  rclcpp::Publisher<mowbite_msgs::msg::Obstacles>::SharedPtr obstacles_pub_;
   rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr request_sub_;
+  rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr watch_request_sub_;
   mowbite_msgs::msg::Camera camera_entry_;
   bool camera_published_ = false;
   uint64_t published_pictures_ = 0;
@@ -92,11 +103,13 @@ class RearNode : public rclcpp::Node {
   std::mutex request_mutex_;
   std::condition_variable request_cv_;
   double last_request_ = -1.0;
+  double last_watch_request_ = -1.0;
   uint64_t requests_ = 0;
   LogGate log_gate_{60.0};
   std::string logged_;
   std::string logged_video_;
   std::string logged_record_;
+  std::string logged_watch_;
   std::atomic<int> exit_code_{0};
   std::atomic<bool> running_{true};
   std::unique_ptr<mowbite_watch::Attached> watch_;

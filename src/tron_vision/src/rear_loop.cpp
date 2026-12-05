@@ -143,10 +143,11 @@ bool RearLoop::Step() {
   if (video_ && video_->Playing()) last_video_wanted_ = now;
   if (!CheckBudget(now)) return false;
   const bool asked = Asked(now);
+  watching_ = watch_ != nullptr && watch_->Wanted(now);
   const bool viewer = Held(last_view_wanted_, now) || Held(last_video_wanted_, now);
-  if (!viewer) EndView();
+  if (!viewer && !watching_) EndView();
   switch (state_) {
-    case DockState::kOff: StepOff(now, asked, viewer); break;
+    case DockState::kOff: StepOff(now, asked, viewer || watching_); break;
     case DockState::kFault: StepFault(now, asked); break;
     case DockState::kStarting:
     case DockState::kMeasuring: StepCamera(now, asked, viewer); break;
@@ -162,6 +163,7 @@ void RearLoop::StepVideo() {
   if (!detail.empty()) video_error_ = detail;
 }
 
+// `viewer`: a viewer or the watch.
 void RearLoop::StepOff(double now, bool asked, bool viewer) {
   if (asked) {
     // The request goes first: the viewer's stream ends and the camera opens anew for the marker.
@@ -187,8 +189,10 @@ void RearLoop::StepView(double now) {
   if (viewing_ && hot_) {
     ReportOffIfStale(now);
     StopCamera();
+    WatchDown(DockReason::kTooHot, kHot);
   }
-  if (!viewing_ && (view_attempts_ >= config_.view_attempts || now < view_next_try_ || !StartView(now))) {
+  const bool may_try = watching_ || view_attempts_ < config_.view_attempts;
+  if (!viewing_ && (!may_try || now < view_next_try_ || !StartView(now))) {
     wait_(config_.idle_wait_s);
     return;
   }
@@ -210,6 +214,7 @@ void RearLoop::StepView(double now) {
   }
   if (got == 0) return;
   view_last_frame_ = now_();
+  if (watching_) watch_->OnFrame(frame, view_last_frame_);
   if (ShowFrame(frame, view_last_frame_, error)) {
     view_broken_ = 0;
   } else if (++view_broken_ >= config_.view_broken) {
@@ -220,8 +225,10 @@ void RearLoop::StepView(double now) {
 bool RearLoop::StartView(double now) {
   // Locked, hot or missing is no failed attempt, only looked at again later; Viewable() says why.
   std::string detail;
-  if (CameraBlocked(detail) != DockReason::kNone) {
-    view_next_try_ = now + config_.view_retry_s;
+  const DockReason blocked = CameraBlocked(detail);
+  if (blocked != DockReason::kNone) {
+    view_next_try_ = now + (watching_ ? config_.watch_retry_s : config_.view_retry_s);
+    WatchDown(blocked, detail);
     return false;
   }
   ReportOffIfStale(now);
@@ -250,9 +257,14 @@ bool RearLoop::StartView(double now) {
 void RearLoop::ViewFailed(const std::string& detail) {
   ReportOffIfStale(now_());
   StopCamera();
+  WatchDown(DockReason::kNoSignal, detail);
   view_attempts_++;
-  view_next_try_ = now_() + config_.view_retry_s;
+  view_next_try_ = now_() + (watching_ ? config_.watch_retry_s : config_.view_retry_s);
   view_error_ = detail;
+}
+
+void RearLoop::WatchDown(DockReason reason, const std::string& detail) {
+  if (watch_ != nullptr) watch_->OnCameraDown(reason, detail);
 }
 
 void RearLoop::EndView() {
@@ -382,6 +394,8 @@ void RearLoop::StepCamera(double now, bool asked, bool viewer) {
   }
   if (got == 1) Evaluate(frame, now_());
   if (state_ == DockState::kFault) return;
+  // The marker exposure stays while it is asked; the watch takes the frames as they are.
+  if (got == 1 && watching_) watch_->OnFrame(frame, now_());
   if (now_() >= GoodBy()) {
     const double limit = last_good_ < 0.0 ? config_.first_frame_s : config_.frame_gap_s;
     Fault(DockReason::kNoSignal, "no usable image within " + Fixed(limit) + " s");
@@ -485,6 +499,7 @@ void RearLoop::Record(const CapturedFrame& frame, const DockReport& report) {
 
 void RearLoop::Fault(DockReason reason, const std::string& detail) {
   StopCamera();
+  WatchDown(reason, detail);
   state_ = DockState::kFault;
   fault_reason_ = reason;
   fault_detail_ = detail;
@@ -509,6 +524,7 @@ void RearLoop::Off(double now) {
 void RearLoop::StopCamera() {
   // Close stops the stream and gives the camera its exposure back; the marker goes after STREAMOFF.
   camera_.Close();
+  WatchDown(DockReason::kNoSignal, "camera closed");
   if (armed_) guard_.Disarm(config_.camera_id);
   armed_ = false;
   manual_ = false;

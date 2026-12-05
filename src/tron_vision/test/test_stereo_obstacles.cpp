@@ -512,9 +512,9 @@ struct CoreRig {
     config.calibration_path = tmp.Write("c.txt", kCalibration);
     config.have_mount = true;
     config.mount = scene.mount;
-    config.person = {"person"};
-    config.animal = {"dog", "cat"};
-    config.ignore = {"manhole"};
+    config.kinds.person = {"person"};
+    config.kinds.animal = {"dog", "cat"};
+    config.kinds.ignore = {"manhole"};
     camera.state = StereoState::kReady;
     camera.capturing = true;
   }
@@ -607,18 +607,18 @@ TEST(ObstacleCore, NotSetUpSaysWhatIsMissing) {
 
   // Class lists that do not fit the model: a person could count as an object.
   CoreRig wrong_class;
-  wrong_class.config.animal = {"dog", "hedgehog"};
+  wrong_class.config.kinds.animal = {"dog", "hedgehog"};
   EXPECT_FALSE(wrong_class.Core().Load());
   ASSERT_TRUE(wrong_class.Core().Poll(1.0, wrong_class.camera, report));
   EXPECT_EQ(report.reason, SightReason::kNotSetUp);
   EXPECT_NE(report.detail.find("hedgehog"), std::string::npos);
 
   CoreRig misspelt_person;
-  misspelt_person.config.person = {"Person"};
+  misspelt_person.config.kinds.person = {"Person"};
   EXPECT_FALSE(misspelt_person.Core().Load());
 
   CoreRig no_person;
-  no_person.config.person.clear();
+  no_person.config.kinds.person.clear();
   EXPECT_FALSE(no_person.Core().Load());
   ASSERT_TRUE(no_person.Core().Poll(1.0, no_person.camera, report));
   EXPECT_NE(report.detail.find("kind_person"), std::string::npos);

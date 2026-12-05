@@ -42,12 +42,12 @@ const char* SightReasonName(SightReason reason) {
   return "NO_SIGNAL";
 }
 
-SightSample MeasureSight(const StereoPair& pair, int bright_value) {
+namespace {
+
+// The sample of two eyes, each given by the luma at x, y; a single camera gives the same one twice.
+template <typename Left, typename Right>
+SightSample Measure(const Left& left_at, const Right& right_at, int width, int height, int bright_value) {
   SightSample s;
-  const EyeLuma& left = pair.left;
-  const EyeLuma& right = pair.right;
-  const int width = static_cast<int>(left.width);
-  const int height = static_cast<int>(left.height);
   if (width < 2 * kStep || height < 2 * kStep) return s;
   double sum_l = 0.0;
   double sum_r = 0.0;
@@ -60,12 +60,12 @@ SightSample MeasureSight(const StereoPair& pair, int bright_value) {
   int bright_low = 0;
   for (int y = 0; y + kStep < height; y += kStep) {
     for (int x = 0; x + kStep < width; x += kStep) {
-      const int l = left.At(x, y);
-      const int r = right.At(x, y);
+      const int l = left_at(x, y);
+      const int r = right_at(x, y);
       sum_l += l;
       sum_r += r;
-      edges_l += std::abs(left.At(x + kStep, y) - l) + std::abs(left.At(x, y + kStep) - l);
-      edges_r += std::abs(right.At(x + kStep, y) - r) + std::abs(right.At(x, y + kStep) - r);
+      edges_l += std::abs(left_at(x + kStep, y) - l) + std::abs(left_at(x, y + kStep) - l);
+      edges_r += std::abs(right_at(x + kStep, y) - r) + std::abs(right_at(x, y + kStep) - r);
       all++;
       const bool bright = l >= bright_value;
       bright_all += bright;
@@ -89,11 +89,29 @@ SightSample MeasureSight(const StereoPair& pair, int bright_value) {
   const int y0 = std::max(0, (3 * height) / 4 - kFieldHeight / 2);
   for (int y = y0; y < std::min(height, y0 + kFieldHeight); y++) {
     for (int x = x0; x < std::min(width, x0 + kFieldWidth); x++) {
-      hash = (hash ^ left.At(x, y)) * 1099511628211ULL;
+      hash = (hash ^ static_cast<uint64_t>(left_at(x, y))) * 1099511628211ULL;
     }
   }
   s.field = hash;
   return s;
+}
+
+}  // namespace
+
+SightSample MeasureSight(const StereoPair& pair, int bright_value) {
+  const EyeLuma& left = pair.left;
+  const EyeLuma& right = pair.right;
+  return Measure([&left](int x, int y) { return left.At(x, y); }, [&right](int x, int y) { return right.At(x, y); },
+                 static_cast<int>(left.width), static_cast<int>(left.height), bright_value);
+}
+
+SightSample MeasureRgbSight(const uint8_t* rgb, uint32_t width, uint32_t height, int bright_value) {
+  // The luma of JPEG (full range BT.601) in 1/256.
+  const auto at = [rgb, width](int x, int y) {
+    const uint8_t* p = rgb + (static_cast<size_t>(y) * width + static_cast<size_t>(x)) * 3;
+    return static_cast<int>((77 * p[0] + 150 * p[1] + 29 * p[2] + 128) >> 8);
+  };
+  return Measure(at, at, static_cast<int>(width), static_cast<int>(height), bright_value);
 }
 
 bool SightCheck::Held(bool holds, double taken, double hold_s, double& since) {

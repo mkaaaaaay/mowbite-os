@@ -23,6 +23,20 @@ namespace tron_vision {
 
 enum class ObstacleKind { kPerson, kAnimal, kObject, kIgnore };
 
+// Class names of the model by kind; any other class of the model is an object.
+struct ClassKinds {
+  std::vector<std::string> person;
+  std::vector<std::string> animal;
+  std::vector<std::string> ignore;
+
+  ObstacleKind KindOf(const std::string& class_name) const;
+};
+
+// Each name has to be a class of the model and person must not be empty: a person the lists do not name would count
+// as an object, with the smaller zones of one. False with why.
+bool CheckKinds(const ClassKinds& kinds, const std::vector<std::string>& classes, const std::string& labels_path,
+                std::string& error);
+
 struct ObstacleConfig {
   // Model of the camera AI; it runs on its own NPU core in this process.
   std::string library_path;
@@ -31,11 +45,8 @@ struct ObstacleConfig {
   int npu_core = 2;
   bool swap_rb = false;
   DecodeParams decode;
-  // Class names by kind; any other class of the model is an object. Each name has to be a class of the model and
-  // person must not be empty, else NOT_SET_UP.
-  std::vector<std::string> person;
-  std::vector<std::string> animal;
-  std::vector<std::string> ignore;
+  // Checked by CheckKinds, else NOT_SET_UP.
+  ClassKinds kinds;
   // Heights of things of an object class (m) for the size probe; a person or an animal is never moved farther away.
   std::map<std::string, double> known_height;
   // Analyses per second; without one for late_s the camera counts as without sight.

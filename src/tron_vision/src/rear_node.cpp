@@ -1,14 +1,17 @@
 #include "tron_vision/rear_node.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 #include "mowbite_serial/serial_port.h"
+#include "tron_vision/obstacles_message.h"
 
 namespace tron_vision {
 
@@ -18,6 +21,8 @@ using mowbite_msgs::msg::DockMarker;
 
 // Silence of the loop thread or of the ROS thread that ends the process.
 constexpr double kWatchLimit = 2.0;
+// Loading the model of the watch takes at most this long.
+constexpr double kLoadLimit = 20.0;
 constexpr int kMaxPattern = 0xFFFF;
 constexpr char kRecordDir[] = "/run/mowbite-os/rear-record";
 // H.264 frames in turn, so that a write never meets one the encoder may still read.
@@ -58,23 +63,25 @@ const char* ResultName(MarkerResult result) {
   return "unknown";
 }
 
-// Calibration and marker from the parameters; what is missing goes to config.not_set_up. None of them has a default.
-void ReadCalibration(rclcpp::Node& node, RearConfig& config) {
+// Calibration and marker from the parameters; what is missing goes to config.not_set_up, of lens and mount also to
+// `optics`. None of them has a default.
+void ReadCalibration(rclcpp::Node& node, RearConfig& config, std::string& optics) {
   const double none = std::numeric_limits<double>::quiet_NaN();
   // fx, fy, cx, cy in pixels of the full image, then k1, k2, p1, p2, k3 of plumb_bob.
   const std::vector<double> lens = node.declare_parameter("lens", std::vector<double>{});
   if (lens.size() == 9 && lens[0] > 0.0 && lens[1] > 0.0) {
     config.lens = {lens[0], lens[1], lens[2], lens[3], lens[4], lens[5], lens[6], lens[7], lens[8]};
   } else {
-    config.not_set_up = Joined(config.not_set_up, lens.empty() ? "no lens" : "lens needs 9 numbers, fx and fy > 0");
+    optics = Joined(optics, lens.empty() ? "no lens" : "lens needs 9 numbers, fx and fy > 0");
   }
   // x, y, z in m and yaw, pitch, roll in rad, as CameraMount.
   const std::vector<double> mount = node.declare_parameter("mount", std::vector<double>{});
   if (mount.size() == 6) {
     config.mount = {mount[0], mount[1], mount[2], mount[3], mount[4], mount[5]};
   } else {
-    config.not_set_up = Joined(config.not_set_up, mount.empty() ? "no camera mount" : "mount needs 6 numbers");
+    optics = Joined(optics, mount.empty() ? "no camera mount" : "mount needs 6 numbers");
   }
+  config.not_set_up = optics;
   config.marker_side = node.declare_parameter("marker_side", none);
   if (!(config.marker_side > 0.0)) config.not_set_up = Joined(config.not_set_up, "no marker side");
   const int64_t pattern = node.declare_parameter("marker_pattern", static_cast<int64_t>(-1));
@@ -83,6 +90,36 @@ void ReadCalibration(rclcpp::Node& node, RearConfig& config) {
   } else {
     config.not_set_up = Joined(config.not_set_up, "no marker pattern");
   }
+}
+
+// The watch: model, class lists and wheel radius as for the other cameras, lens and mount of the marker; what is
+// missing goes to not_set_up.
+RearWatchConfig ReadWatch(rclcpp::Node& node, const std::string& optics) {
+  RearWatchConfig watch;
+  watch.not_set_up = optics;
+  watch.library_path = node.declare_parameter("library_path", watch.library_path);
+  watch.model_path = node.declare_parameter("model_path", watch.model_path);
+  watch.labels_path = node.declare_parameter("labels_path", watch.labels_path);
+  watch.npu_core = static_cast<int>(node.declare_parameter("npu_core", static_cast<int64_t>(watch.npu_core)));
+  watch.swap_rb = node.declare_parameter("swap_rb", watch.swap_rb);
+  watch.decode.score_threshold = static_cast<float>(
+      node.declare_parameter("score_threshold", static_cast<double>(watch.decode.score_threshold)));
+  watch.rate = node.declare_parameter("watch_rate", watch.rate);
+  watch.range_max = node.declare_parameter("range_max", watch.range_max);
+  const std::string fit = node.declare_parameter("fit", std::string("pad"));
+  if (fit == "pad" || fit == "crop") {
+    watch.fit = fit == "pad" ? Fit::kPad : Fit::kCrop;
+  } else {
+    watch.not_set_up = Joined(watch.not_set_up, "fit is " + fit + ", not crop or pad");
+  }
+  watch.kinds = ReadClassKinds(node);
+  watch.wheel_radius = node.declare_parameter("wheel_radius", 0.0);
+  if (!(watch.wheel_radius > 0.0 && watch.wheel_radius < 0.5)) {
+    watch.not_set_up = Joined(watch.not_set_up, "no wheel_radius");
+  }
+  // As long as a request of the marker: the logic asks both alike.
+  watch.request_hold_s = DockMarker::REQUEST_HOLD_S;
+  return watch;
 }
 
 }  // namespace
@@ -110,7 +147,9 @@ RearNode::RearNode(const rclcpp::NodeOptions& options, const RearNodeSeams& seam
     : rclcpp::Node("tron_rear", options) {
   using mowbite_msgs::msg::Camera;
   RearConfig config;
-  ReadCalibration(*this, config);
+  std::string optics;
+  ReadCalibration(*this, config, optics);
+  RearWatchConfig watch = ReadWatch(*this, optics);
   config.request_hold_s = DockMarker::REQUEST_HOLD_S;
   config.report_period_s = DockMarker::REPORT_PERIOD_S;
   config.eval_rate = declare_parameter("eval_rate", config.eval_rate);
@@ -143,6 +182,12 @@ RearNode::RearNode(const rclcpp::NodeOptions& options, const RearNodeSeams& seam
   if (seams.adjust) seams.adjust(config, camera);
   camera.width = config.width;
   camera.height = config.height;
+  watch.lens = config.lens;
+  watch.mount = config.mount;
+  watch.width = config.width;
+  watch.height = config.height;
+  if (seams.adjust_watch) seams.adjust_watch(watch);
+  if (!watch.not_set_up.empty()) RCLCPP_WARN(get_logger(), "Watch not set up: %s", watch.not_set_up.c_str());
   video_ = std::make_unique<VideoOut>(*this, int64_t{8558}, ScaledSize(config.width, config.video_scale),
                                       ScaledSize(config.height, config.video_scale));
   video_->Configure(config.video);
@@ -157,7 +202,7 @@ RearNode::RearNode(const rclcpp::NodeOptions& options, const RearNodeSeams& seam
   camera_entry_.detections = false;
   camera_entry_.protocols = {Camera::PROTOCOL_MJPEG};
 
-  // The only publishers and the only subscription of this process; test_rear_node checks the lists.
+  // The only publishers and subscriptions of this process; test_rear_node checks the lists.
   const auto reliable = rclcpp::QoS(rclcpp::KeepLast(10)).reliable().durability_volatile();
   marker_pub_ = create_publisher<DockMarker>("hw/dock_marker", reliable);
   pixels_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>(
@@ -165,8 +210,11 @@ RearNode::RearNode(const rclcpp::NodeOptions& options, const RearNodeSeams& seam
   cameras_pub_ = create_publisher<Camera>("hw/cameras", rclcpp::QoS(rclcpp::KeepLast(4)).reliable().transient_local());
   picture_pub_ = create_publisher<sensor_msgs::msg::CompressedImage>("camera/" + camera_entry_.id + "/jpeg",
                                                                      rclcpp::QoS(rclcpp::KeepLast(1)).best_effort());
+  obstacles_pub_ = create_publisher<mowbite_msgs::msg::Obstacles>("hw/obstacles", 10);
   request_sub_ = create_subscription<std_msgs::msg::Empty>("hw/dock_marker_request", reliable,
                                                            [this](const std_msgs::msg::Empty&) { OnRequest(); });
+  watch_request_sub_ = create_subscription<std_msgs::msg::Empty>(
+      "hw/rear_watch_request", reliable, [this](const std_msgs::msg::Empty&) { OnWatchRequest(); });
 
   camera_ = std::make_unique<UvcRearCamera>(std::move(camera), seams.device);
   guard_ = std::make_unique<CrashGuard>(config.marker_dir, seams.crash_flag, kBootId);
@@ -181,6 +229,8 @@ RearNode::RearNode(const rclcpp::NodeOptions& options, const RearNodeSeams& seam
       std::move(config), *camera_, *guard_, MonotonicSeconds, [this] { return LastRequest(); },
       [this](double seconds) { WaitForRequest(seconds); }, [this](const DockReport& r) { Publish(r); },
       video_->Stream(), frames_.get());
+  watch_core_ = std::make_unique<RearWatch>(std::move(watch), [this] { return LastWatchRequest(); });
+  loop_->SetWatch(watch_core_.get());
   unlock_srv_ = OfferUnlock(*this, camera_entry_.id, unlock_requests_, [this] { OnWake(); });
   thread_ = std::thread([this] { Run(); });
   watch_ = mowbite_watch::Attach(*this, kWatchLimit);
@@ -194,6 +244,7 @@ RearNode::~RearNode() {
   loop_->Shutdown();
   // The encoder lets go of the frames before they are freed.
   loop_.reset();
+  watch_core_.reset();
   video_->Close();
   frames_->Close();
 }
@@ -202,6 +253,15 @@ void RearNode::OnRequest() {
   {
     std::lock_guard<std::mutex> lock(request_mutex_);
     last_request_ = MonotonicSeconds();
+    requests_++;
+  }
+  request_cv_.notify_all();
+}
+
+void RearNode::OnWatchRequest() {
+  {
+    std::lock_guard<std::mutex> lock(request_mutex_);
+    last_watch_request_ = MonotonicSeconds();
     requests_++;
   }
   request_cv_.notify_all();
@@ -221,6 +281,11 @@ double RearNode::LastRequest() {
   return last_request_;
 }
 
+double RearNode::LastWatchRequest() {
+  std::lock_guard<std::mutex> lock(request_mutex_);
+  return last_watch_request_;
+}
+
 void RearNode::WaitForRequest(double seconds) {
   std::unique_lock<std::mutex> lock(request_mutex_);
   const uint64_t seen = requests_;
@@ -229,6 +294,12 @@ void RearNode::WaitForRequest(double seconds) {
 }
 
 void RearNode::Run() {
+  {
+    // Only a model to open can hang; without the setup Load returns at once.
+    std::optional<mowbite_watch::Watch> load;
+    if (watch_core_->Configured()) load.emplace("tron_rear_load", kLoadLimit);
+    if (watch_core_->Load()) RCLCPP_INFO(get_logger(), "Watch ready");
+  }
   // Signed after each step: a step that hangs in the camera ends the process.
   mowbite_watch::Watch watch("tron_rear_loop", kWatchLimit);
   while (running_) {
@@ -236,6 +307,9 @@ void RearNode::Run() {
     loop_->SetViewWanted(picture_pub_->get_subscription_count() > 0);
     unlock_requests_.Serve([this](std::string& text) { return loop_->Unlock(text); });
     const bool go_on = loop_->Step();
+    const double now = MonotonicSeconds();
+    ObstacleReport report;
+    if (watch_core_->Poll(now, report)) PublishObstacles(report, now);
     if (loop_->Picture().Count() != published_pictures_) PublishPicture();
     PublishCamera();
     LogVideo();
@@ -275,6 +349,21 @@ void RearNode::Publish(const DockReport& report) {
   marker_pub_->publish(msg);
   if (report.image) PublishPixels(report, msg.header.stamp);
   Log(report, report.stamp);
+}
+
+void RearNode::PublishObstacles(const ObstacleReport& report, double now) {
+  // The frame was taken this long before now on the monotonic clock of the driver.
+  const rclcpp::Time stamp = get_clock()->now() - rclcpp::Duration::from_seconds(std::max(0.0, now - report.taken));
+  obstacles_pub_->publish(ObstaclesMessage(report, camera_entry_.id, stamp));
+  // Sight and reason only, as for the marker.
+  const std::string line =
+      report.reason == SightReason::kNone ? "watch sees" : "watch " + ObstacleReasonName(report.reason);
+  if (line == logged_watch_) return;
+  logged_watch_ = line;
+  int suppressed = 0;
+  if (!log_gate_.Allow(line, now, suppressed)) return;
+  const std::string detail = report.detail.empty() ? "" : ": " + report.detail;
+  RCLCPP_INFO(get_logger(), "%s%s%s", line.c_str(), detail.c_str(), More(suppressed).c_str());
 }
 
 void RearNode::PublishPixels(const DockReport& report, const builtin_interfaces::msg::Time& stamp) {

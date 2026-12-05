@@ -3,6 +3,7 @@
 
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -22,7 +23,10 @@ class InferenceWorker : public std::enable_shared_from_this<InferenceWorker> {
   struct Result {
     bool ok = false;
     std::string error;
-    // Duration of the run in real time.
+    // Why the run was left out: the preparation failed. Empty after a run.
+    std::string skipped;
+    // Duration of the preparation and of the run in real time.
+    double prepare_s = 0.0;
     double run_s = 0.0;
     // In model pixels.
     std::vector<Detection> detections;
@@ -49,6 +53,10 @@ class InferenceWorker : public std::enable_shared_from_this<InferenceWorker> {
   // Submitted and not ended.
   bool Busy() const;
   void Submit();
+  // Fills the input on the thread of the worker before the run, so that the caller does not wait for that either;
+  // false with the error leaves the run out.
+  using Prepare = std::function<bool(std::vector<uint8_t>& input, std::string& error)>;
+  void Submit(Prepare prepare);
   // True once for each run that ended.
   bool Take(Result& result);
 
@@ -61,6 +69,7 @@ class InferenceWorker : public std::enable_shared_from_this<InferenceWorker> {
   ModelLayout layout_;
   DecodeParams decode_;
   std::vector<uint8_t> input_;
+  Prepare prepare_;
   std::vector<std::vector<int8_t>> outputs_;
   mutable std::mutex mutex_;
   std::condition_variable wake_;

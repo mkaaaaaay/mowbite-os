@@ -159,6 +159,28 @@ class FakeDockCamera : public DockCamera {
   double& clock_;
 };
 
+// The watch as the loop sees it: wanted while `wanted`, keeps what it is told.
+class FakeWatch : public WatchSink {
+ public:
+  bool Wanted(double) override {
+    return wanted;
+  }
+  void OnFrame(const CapturedFrame& jpeg, double now) override {
+    frames++;
+    last_frame = now;
+    last_bytes = jpeg.bytes;
+  }
+  void OnCameraDown(DockReason reason, const std::string& detail) override {
+    downs.push_back({reason, detail});
+  }
+
+  bool wanted = false;
+  int frames = 0;
+  double last_frame = -1.0;
+  size_t last_bytes = 0;
+  std::vector<std::pair<DockReason, std::string>> downs;
+};
+
 struct Rig {
   Rig() {
     std::filesystem::create_directories(dir.Path() + "/markers");
@@ -185,6 +207,7 @@ struct Rig {
           pictures_at_report.push_back(loop->Picture().Count());
         },
         stream.get(), frames.get());
+    loop->SetWatch(&watch);
     return *loop;
   }
   // H.264 for an RTSP client on any free port, from an encoder of the test, in frames of a heap of the test.
@@ -262,6 +285,7 @@ struct Rig {
   std::unique_ptr<H264Stream> stream;
   test::FakeDmaHeap heap;
   std::unique_ptr<DmaFrames> frames;
+  FakeWatch watch;
   std::unique_ptr<RearLoop> loop;
   std::vector<DockReport> reports;
   std::vector<double> sent_at;
@@ -1077,6 +1101,122 @@ TEST(RearLoop, AnRtspClientChangesNoReport) {
     valid += b.pose.valid ? 1 : 0;
   }
   EXPECT_GE(valid, 20);
+}
+
+// The watch alone opens the camera with its own exposure and gets every frame; hw/dock_marker stays OFF. When it no
+// longer wants the camera, the camera closes and the watch hears so.
+TEST(RearLoop, TheWatchAloneGetsTheFramesWithTheExposureOfTheCamera) {
+  Rig rig;
+  rig.camera.jpeg = &Drawn().empty;
+  rig.Make();
+  rig.watch.wanted = true;
+  ASSERT_TRUE(rig.RunUntil(102.0));
+  EXPECT_EQ(rig.camera.calls, "open start ");
+  EXPECT_FALSE(rig.camera.manual);
+  EXPECT_TRUE(rig.Armed());
+  EXPECT_GE(rig.watch.frames, 55);
+  EXPECT_EQ(rig.watch.last_bytes, Drawn().empty.size());
+  // No picture without a viewer, no measurement without a request.
+  EXPECT_EQ(rig.Pictures(), 0U);
+  for (const DockReport& r : rig.reports) EXPECT_EQ(r.state, DockState::kOff);
+  rig.watch.wanted = false;
+  ASSERT_TRUE(rig.Step());
+  EXPECT_FALSE(rig.camera.open);
+  EXPECT_EQ(rig.camera.calls, "open start stop close ");
+  ASSERT_FALSE(rig.watch.downs.empty());
+  EXPECT_EQ(rig.watch.downs.back().first, DockReason::kNoSignal);
+  EXPECT_EQ(rig.watch.downs.back().second, "camera closed");
+}
+
+// With the marker asked as well the camera has the manual exposure of the marker; each frame is measured first, then
+// given to the watch. When the marker is no longer asked, the camera opens anew with its own exposure.
+TEST(RearLoop, TheMarkerGoesFirstAndTheWatchTakesItsFrames) {
+  Rig rig;
+  rig.camera.jpeg = &Drawn().marker;
+  rig.Make();
+  rig.watch.wanted = true;
+  rig.asking = true;
+  ASSERT_TRUE(rig.RunUntil(102.0));
+  EXPECT_EQ(rig.camera.calls, "open start ");
+  EXPECT_TRUE(rig.camera.manual);
+  const auto measured = rig.Of(DockState::kMeasuring);
+  EXPECT_GE(measured.size(), 25U);
+  for (const DockReport& r : measured) EXPECT_TRUE(r.pose.valid);
+  EXPECT_GE(rig.watch.frames, 50);
+  rig.asking = false;
+  ASSERT_TRUE(rig.RunUntil(rig.request_at + 3.5));
+  EXPECT_EQ(rig.reports.back().state, DockState::kOff);
+  EXPECT_EQ(rig.camera.calls, "open start stop close open start ");
+  EXPECT_FALSE(rig.camera.manual);
+  const int frames = rig.watch.frames;
+  ASSERT_TRUE(rig.RunUntil(rig.clock + 0.5));
+  EXPECT_GT(rig.watch.frames, frames + 10);
+}
+
+// Without the watch a request alone gives it nothing.
+TEST(RearLoop, AMarkerRequestAloneGivesTheWatchNoFrames) {
+  Rig rig;
+  rig.camera.jpeg = &Drawn().marker;
+  rig.Make();
+  rig.asking = true;
+  ASSERT_TRUE(rig.RunUntil(101.0));
+  EXPECT_FALSE(rig.Of(DockState::kMeasuring).empty());
+  EXPECT_EQ(rig.watch.frames, 0);
+}
+
+// The watch hears why the camera gives nothing, and the camera is tried again every second, without end.
+TEST(RearLoop, TheWatchHearsWhyAndTheCameraIsTriedAgain) {
+  Rig rig;
+  rig.camera.jpeg = &Drawn().empty;
+  rig.camera.present = false;
+  rig.Make();
+  rig.watch.wanted = true;
+  ASSERT_TRUE(rig.RunUntil(100.5));
+  ASSERT_FALSE(rig.watch.downs.empty());
+  EXPECT_EQ(rig.watch.downs.back().first, DockReason::kNoSignal);
+  EXPECT_EQ(rig.watch.downs.back().second, "no /dev/mowbite-rear");
+  rig.camera.present = true;
+  rig.camera.fail_start = true;
+  ASSERT_TRUE(rig.RunUntil(110.0));
+  // More attempts than a viewer gets, about one a second.
+  const auto starts = static_cast<int>(std::count(rig.watch.downs.begin(), rig.watch.downs.end(),
+                                                  std::pair<DockReason, std::string>{
+                                                      DockReason::kNoSignal, "stream on: Input/output error"}));
+  EXPECT_GE(starts, 8);
+  rig.camera.fail_start = false;
+  ASSERT_TRUE(rig.RunUntil(112.0));
+  EXPECT_TRUE(rig.camera.streaming);
+  EXPECT_GT(rig.watch.frames, 20);
+  for (const DockReport& r : rig.reports) EXPECT_EQ(r.state, DockState::kOff);
+}
+
+TEST(RearLoop, TooHotStopsTheWatch) {
+  Rig rig;
+  rig.config.temp_file = rig.dir.Write("temp", "60000\n");
+  rig.config.check_s = 0.1;
+  rig.camera.jpeg = &Drawn().empty;
+  rig.Make();
+  rig.watch.wanted = true;
+  ASSERT_TRUE(rig.RunUntil(101.0));
+  ASSERT_TRUE(rig.camera.streaming);
+  rig.dir.Write("temp", "81000\n");
+  ASSERT_TRUE(rig.RunUntil(101.5));
+  EXPECT_FALSE(rig.camera.open);
+  ASSERT_FALSE(rig.watch.downs.empty());
+  EXPECT_EQ(rig.watch.downs.back().first, DockReason::kTooHot);
+}
+
+// A fault of the marker closes the camera for both; the watch hears the reason of the fault.
+TEST(RearLoop, AFaultOfTheMarkerReachesTheWatch) {
+  Rig rig;
+  rig.Make();
+  rig.watch.wanted = true;
+  rig.asking = true;
+  ASSERT_TRUE(rig.RunUntil(104.0));
+  ASSERT_FALSE(rig.Of(DockState::kFault).empty());
+  ASSERT_FALSE(rig.watch.downs.empty());
+  EXPECT_EQ(rig.watch.downs.back().first, DockReason::kNoSignal);
+  EXPECT_EQ(rig.watch.downs.back().second.rfind("no usable image", 0), 0U) << rig.watch.downs.back().second;
 }
 
 }  // namespace

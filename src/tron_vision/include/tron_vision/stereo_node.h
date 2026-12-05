@@ -23,6 +23,7 @@
 #include "tron_vision/crash_guard.h"
 #include "tron_vision/h264_encoder.h"
 #include "tron_vision/obstacle_core.h"
+#include "tron_vision/obstacles_message.h"
 #include "tron_vision/rtsp_server.h"
 #include "tron_vision/stereo_camera.h"
 #include "tron_vision/stereo_loop.h"
@@ -30,10 +31,6 @@
 namespace tron_vision {
 
 Availability StereoAvailability(StereoState state);
-std::string ObstacleReasonName(SightReason reason);
-// One report of the core as the message of hw/obstacles; `stamp` is when its frame was taken, by the host clock.
-mowbite_msgs::msg::Obstacles ObstaclesMessage(const ObstacleReport& report, const std::string& source,
-                                               const builtin_interfaces::msg::Time& stamp);
 
 // Stand-ins for the tests; left empty, the node uses the system.
 struct StereoNodeSeams {
