@@ -4,6 +4,7 @@
 
 #include "mowbite_follower/guard.h"
 
+using mowbite_follower::BodyRoom;
 using mowbite_follower::CapAngular;
 using mowbite_follower::CapLinear;
 using mowbite_follower::CheckGuard;
@@ -299,39 +300,39 @@ const Ring kBody = {{0.6, 0.235}, {-0.12, 0.235}, {-0.12, -0.235}, {0.6, -0.235}
 TEST(TurnRoom, TheSweptBodyStaysInTheLawnOrTheTurnIsRefused) {
   const Geofence fence({kLawn}, {}, 0.5);
   // In the open: any turn.
-  EXPECT_EQ(fence.CheckTurn({5, 3, 0}, M_PI, kBody, 0.05), "");
+  EXPECT_EQ(BodyRoom(fence, kBody, 0.05).Check({5, 3, 0}, M_PI), "");
   // 0.3 m beside the edge on its left: to the left the front corner (0.644 m) gets 0.34 m over it, to the right the
   // body stays in.
-  const std::string left = fence.CheckTurn({5, 5.7, 0}, M_PI / 2, kBody, 0.05);
+  const std::string left = BodyRoom(fence, kBody, 0.05).Check({5, 5.7, 0}, M_PI / 2);
   EXPECT_NE(left.find("0.34 m further out of the allowed areas"), std::string::npos) << left;
-  EXPECT_EQ(fence.CheckTurn({5, 5.7, 0}, -M_PI / 2, kBody, 0.05), "");
+  EXPECT_EQ(BodyRoom(fence, kBody, 0.05).Check({5, 5.7, 0}, -M_PI / 2), "");
   // Start and end in the lawn, the nose over the edge half way.
-  EXPECT_NE(fence.CheckTurn({5, 5.5, 0}, M_PI, kBody, 0.05), "");
-  EXPECT_EQ(fence.CheckTurn({5, 5.5, 0}, -M_PI, kBody, 0.05), "");
+  EXPECT_NE(BodyRoom(fence, kBody, 0.05).Check({5, 5.5, 0}, M_PI), "");
+  EXPECT_EQ(BodyRoom(fence, kBody, 0.05).Check({5, 5.5, 0}, -M_PI), "");
 }
 
 TEST(TurnRoom, ABodyOverTheEdgeAlreadyMayTurnAsLongAsItGetsNoFurtherOut) {
   const Geofence fence({kLawn}, {}, 0.5);
   // Its side 0.135 m over the edge, as the planner lets it mow along there.
   // 3 degrees towards it add 0.03 m at the front corner.
-  EXPECT_EQ(fence.CheckTurn({5, 5.9, 0}, 3.0 * M_PI / 180.0, kBody, 0.05), "");
-  EXPECT_EQ(fence.CheckTurn({5, 5.9, 0}, -M_PI / 2, kBody, 0.05), "");
+  EXPECT_EQ(BodyRoom(fence, kBody, 0.05).Check({5, 5.9, 0}, 3.0 * M_PI / 180.0), "");
+  EXPECT_EQ(BodyRoom(fence, kBody, 0.05).Check({5, 5.9, 0}, -M_PI / 2), "");
   // Towards the edge the nose gets 0.41 m further out.
-  const std::string left = fence.CheckTurn({5, 5.9, 0}, M_PI / 2, kBody, 0.05);
+  const std::string left = BodyRoom(fence, kBody, 0.05).Check({5, 5.9, 0}, M_PI / 2);
   EXPECT_NE(left.find("0.41 m further out of the allowed areas"), std::string::npos) << left;
 }
 
 TEST(TurnRoom, TheToleranceCountsForTheCornerOfTheBody) {
   const Geofence fence({kLawn}, {}, 0.5);
   // The front corner reaches 0.644 m: 0.024 m over the edge.
-  EXPECT_EQ(fence.CheckTurn({5, 5.38, 0}, M_PI / 2, kBody, 0.05), "");
-  EXPECT_NE(fence.CheckTurn({5, 5.38, 0}, M_PI / 2, kBody, 0.01), "");
+  EXPECT_EQ(BodyRoom(fence, kBody, 0.05).Check({5, 5.38, 0}, M_PI / 2), "");
+  EXPECT_NE(BodyRoom(fence, kBody, 0.01).Check({5, 5.38, 0}, M_PI / 2), "");
 }
 
 TEST(TurnRoom, NeighbouringAreasAreOneRoom) {
   const Ring west = {{0, 0}, {5, 0}, {5, 6}, {0, 6}};
   const Ring east = {{5, 0}, {10, 0}, {10, 6}, {5, 6}};
-  EXPECT_EQ(Geofence({west, east}, {}, 0.5).CheckTurn({5, 3, 0}, 2 * M_PI - 0.1, kBody, 0.05), "");
+  EXPECT_EQ(BodyRoom(Geofence({west, east}, {}, 0.5), kBody, 0.05).Check({5, 3, 0}, 2 * M_PI - 0.1), "");
 }
 
 TEST(TurnRoom, ObstaclesLargeAndSmall) {
@@ -340,25 +341,120 @@ TEST(TurnRoom, ObstaclesLargeAndSmall) {
   // 0.5 m to the left, smaller than the body: no point of its edge reaches it, the nose sweeps over it turning left,
   // not turning right.
   const Geofence left({kLawn}, {stone_left}, 0.5);
-  const std::string over = left.CheckTurn({2, 2, 0}, M_PI / 2, kBody, 0.05);
+  const std::string over = BodyRoom(left, kBody, 0.05).Check({2, 2, 0}, M_PI / 2);
   EXPECT_NE(over.find("further into an obstacle"), std::string::npos) << over;
-  EXPECT_EQ(left.CheckTurn({2, 2, 0}, -M_PI / 2, kBody, 0.05), "");
+  EXPECT_EQ(BodyRoom(left, kBody, 0.05).Check({2, 2, 0}, -M_PI / 2), "");
   // Under the body already: the turn takes it no deeper.
-  EXPECT_EQ(Geofence({kLawn}, {stone_ahead}, 0.5).CheckTurn({2, 2, 0}, 0.5, kBody, 0.05), "");
+  EXPECT_EQ(BodyRoom(Geofence({kLawn}, {stone_ahead}, 0.5), kBody, 0.05).Check({2, 2, 0}, 0.5), "");
   // Beside a large obstacle the right side 0.265 m from it: turning right brings the nose 0.14 m into it.
   const Geofence tree({kLawn}, {kTree}, 0.5);
-  const std::string nose = tree.CheckTurn({3.5, 2.5, M_PI / 2}, -M_PI / 2, kBody, 0.05);
+  const std::string nose = BodyRoom(tree, kBody, 0.05).Check({3.5, 2.5, M_PI / 2}, -M_PI / 2);
   EXPECT_NE(nose.find("0.14 m further into an obstacle"), std::string::npos) << nose;
-  EXPECT_EQ(tree.CheckTurn({3.2, 2.5, 0}, M_PI, kBody, 0.05), "");
+  EXPECT_EQ(BodyRoom(tree, kBody, 0.05).Check({3.2, 2.5, 0}, M_PI), "");
 }
 
 TEST(TurnRoom, ABodyInAnObstacleAlreadyMayTurnAsLongAsItGetsNoDeeper) {
   // Lines are the centre of the mower: the planner leaves the nose 0.2 m in the tree ahead (Tron 04.12., a turn
   // that slid there was refused on its way out).
   const Geofence tree({kLawn}, {kTree}, 0.5);
-  EXPECT_EQ(tree.CheckTurn({3.6, 2.5, 0}, -M_PI / 2, kBody, 0.05), "");
-  EXPECT_EQ(tree.CheckTurn({3.6, 2.5, 0}, M_PI / 2, kBody, 0.05), "");
+  EXPECT_EQ(BodyRoom(tree, kBody, 0.05).Check({3.6, 2.5, 0}, -M_PI / 2), "");
+  EXPECT_EQ(BodyRoom(tree, kBody, 0.05).Check({3.6, 2.5, 0}, M_PI / 2), "");
   // Its corner sweeps 0.04 m deeper: within the tolerance, not with less.
-  EXPECT_EQ(tree.CheckTurn({3.6, 2.5, 0}, 0.4, kBody, 0.05), "");
-  EXPECT_NE(tree.CheckTurn({3.6, 2.5, 0}, 0.4, kBody, 0.02), "");
+  EXPECT_EQ(BodyRoom(tree, kBody, 0.05).Check({3.6, 2.5, 0}, 0.4), "");
+  EXPECT_NE(BodyRoom(tree, kBody, 0.02).Check({3.6, 2.5, 0}, 0.4), "");
+}
+
+namespace {
+
+// The cases of the planner c4655a4 (space._body_space, logs of 05.12.): the Tron's outline, obstacles of the map whose
+// line is the mower's middle, in a lawn far round them. Its margins (0.01 m, 0.01 m more turning) are not the
+// follower's; the follower's tolerance is the noise of the pose.
+const Ring kTron = {{0.605, 0.15}, {0.54, 0.235}, {-0.12, 0.235}, {-0.12, -0.235}, {0.54, -0.235}, {0.605, -0.15}};
+const Ring kField = {{-10, -10}, {50, -10}, {50, 30}, {-10, 30}};
+const Ring kBed = {{23, 3}, {27, 3}, {27, 5}, {23, 5}};
+const Ring kInnerCorner = {{30, 3}, {35, 3}, {35, 4}, {31, 4}, {31, 8}, {30, 8}};
+const Ring kNarrow = {{23, 10}, {23.3, 10}, {23.3, 12}, {23, 12}};
+// The way home of Tron 1, 05.12. 21:51: the obstacle beside the place it stood.
+const Ring kHome = {
+    {0.8181, 14.7364}, {0.7751, 14.6432}, {0.7255, 14.5548}, {0.676, 14.4662},  {0.6413, 14.3713}, {0.6261, 14.2698},
+    {0.6198, 14.1694}, {0.6526, 14.0729}, {0.7093, 13.9894}, {0.772, 13.9115},  {0.8478, 13.8414}, {0.9271, 13.7803},
+    {1.0088, 13.7222}, {1.1063, 13.6985}, {1.2022, 13.6663}, {1.3001, 13.6322}, {1.3923, 13.5891}, {1.4885, 13.5491},
+    {1.5839, 13.5124}, {1.6815, 13.478},  {1.7783, 13.4522}, {1.8799, 13.46},   {1.9708, 13.5024}, {2.0478, 13.5667},
+    {2.1174, 13.6388}, {2.1543, 13.7329}, {2.1943, 13.8256}, {2.234, 13.9197},  {2.2756, 14.0127}, {2.3177, 14.1086},
+    {2.3489, 14.2043}, {2.3839, 14.3003}, {2.4209, 14.3971}, {2.4526, 14.4932}, {2.4917, 14.5866}, {2.5212, 14.6835},
+    {2.459, 14.7649},  {2.3891, 14.8381}, {2.3043, 14.8922}, {2.221, 14.948},   {2.1315, 14.997},  {2.0435, 15.0473},
+    {1.9534, 15.0978}, {1.8619, 15.1455}, {1.768, 15.187},   {1.6779, 15.2332}, {1.579, 15.2684},  {1.4791, 15.2869},
+    {1.3787, 15.3183}, {1.2746, 15.3358}, {1.1791, 15.2989}, {1.1045, 15.229},  {1.0309, 15.134},  {0.9944, 15.0388},
+    {0.9505, 14.946},  {0.9129, 14.85}};
+
+BodyRoom RoomOf(const Ring& line) {
+  return BodyRoom(Geofence({kField}, {}, 0.5, {line}, 0.1), kTron, 0.05);
+}
+
+}  // namespace
+
+TEST(BodyRoom, AlongAStraightLineTheBodyReachesOverItByHalfItsWidth) {
+  const BodyRoom room = RoomOf(kBed);
+  for (double middle : {2.7, 2.85, 2.9, 3.0}) EXPECT_EQ(room.BeyondBand({25, middle, 0}), 0.0) << middle;
+  // The middle 0.1 m over the line: the side 0.335 m in, 0.05 m beyond the band and the tolerance.
+  EXPECT_GT(room.BeyondBand({25, 3.1, 0}), 0.28);
+  // Facing it, the nose over the line: the front swept along the line in either way.
+  for (double middle : {2.2, 2.3, 2.38, 2.45}) EXPECT_EQ(room.BeyondBand({25, middle, M_PI / 2}), 0.0) << middle;
+}
+
+TEST(BodyRoom, AtCornersTheBodyTurnsFromOneEdgeToTheNext) {
+  const BodyRoom outer = RoomOf(kBed);
+  EXPECT_EQ(outer.BeyondBand({22.7, 2.7, M_PI / 4}), 0.0);
+  EXPECT_EQ(outer.BeyondBand({22.9, 2.9, 0}), 0.0);
+  EXPECT_EQ(outer.BeyondBand({22.75, 2.75, M_PI / 4}), 0.0);
+  EXPECT_EQ(outer.BeyondBand({23, 2.8, 0}), 0.0);
+  EXPECT_EQ(outer.BeyondBand({22.8, 3, M_PI / 2}), 0.0);
+  const BodyRoom inner = RoomOf(kInnerCorner);
+  for (double at : {31.3, 31.2, 31.1}) EXPECT_EQ(inner.BeyondBand({at, at - 27, M_PI / 4}), 0.0) << at;
+  EXPECT_EQ(inner.BeyondBand({31.25, 4.25, 0}), 0.0);
+  EXPECT_EQ(inner.BeyondBand({31.25, 4.25, M_PI / 2}), 0.0);
+}
+
+TEST(BodyRoom, AnObstacleOfTheMapNarrowerThanTheBandIsAnEdgeItself) {
+  const BodyRoom room = RoomOf(kNarrow);
+  EXPECT_EQ(room.BeyondBand({22.7, 11, M_PI / 2}), 0.0);
+  EXPECT_EQ(room.BeyondBand({22.75, 11, M_PI / 2}), 0.0);
+  EXPECT_EQ(room.BeyondBand({22.76, 11, M_PI / 2}), 0.0);
+  // The side 0.035 m over its line, which is its edge.
+  EXPECT_NEAR(room.BeyondBand({22.8, 11, M_PI / 2}), 0.035, 0.002);
+  // 0.4 m beside it: turning towards it the nose gets into it, away from it not.
+  EXPECT_NE(room.Check({22.6, 11, M_PI / 2}, -M_PI / 2), "");
+  EXPECT_EQ(room.Check({22.6, 11, M_PI / 2}, M_PI / 2), "");
+}
+
+TEST(BodyRoom, TurnsBesideALineOfTheMap) {
+  const BodyRoom room = RoomOf(kBed);
+  // 0.3 m before the line: turning towards it the front corner sweeps beyond the band, away from it not.
+  const std::string towards = room.Check({25, 2.7, 0}, M_PI / 2);
+  EXPECT_NE(towards.find("beyond the band of an obstacle of the map"), std::string::npos) << towards;
+  EXPECT_EQ(room.Check({25, 2.7, 0}, -M_PI / 2), "");
+  EXPECT_EQ(room.Check({25, 2.4, 0}, M_PI), "");
+  EXPECT_EQ(room.Check({25, 2.3, 0}, M_PI), "");
+  EXPECT_EQ(room.Check({25, 2.9, 0}, -M_PI / 6), "");
+  EXPECT_NE(room.Check({25, 2.9, 0}, M_PI / 6), "");
+  EXPECT_EQ(room.Check({22.5, 2.5, M_PI / 4}, M_PI), "");
+  EXPECT_EQ(room.Check({22.3, 2.3, M_PI / 4}, M_PI), "");
+}
+
+TEST(BodyRoom, TheWayHomeOfTron1TurnsWhereThePlannerTurnedIt) {
+  // 05.12. 21:51: the turn by 103 degrees reaches 0.075 m into the obstacle, within its band; the raw polygon refused
+  // it (OUTSIDE) on every way out.
+  const BodyRoom room = RoomOf(kHome);
+  EXPECT_EQ(room.BeyondBand({2.7491, 14.8378, 0.841243}), 0.0);
+  EXPECT_EQ(room.Check({2.7491, 14.8378, 0.841243}, 1.797689), "");
+  EXPECT_EQ(room.BeyondBand({2.7491, 14.8378, 2.638932}), 0.0);
+}
+
+TEST(BodyRoom, BeyondTheBandAlreadyATurnMayTakeItNoDeeper) {
+  const BodyRoom room = RoomOf(kBed);
+  // The middle 0.3 m over the line, the body beyond the band: turning the nose out of it adds 0.03 m at the rear
+  // corner, turning it in sweeps the nose 0.4 m deeper.
+  EXPECT_GT(room.BeyondBand({25, 3.3, 0}), 0.28);
+  EXPECT_EQ(room.Check({25, 3.3, 0}, -M_PI / 2), "");
+  EXPECT_NE(room.Check({25, 3.3, 0}, M_PI / 2), "");
 }

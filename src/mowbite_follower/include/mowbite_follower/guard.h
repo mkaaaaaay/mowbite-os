@@ -1,7 +1,9 @@
 #ifndef MOWBITE_FOLLOWER_GUARD_H
 #define MOWBITE_FOLLOWER_GUARD_H
 
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "mowbite_follower/path.h"
@@ -33,12 +35,11 @@ class Geofence {
   // m the point is in the deepest obstacle of the map it is in, 0 outside of them.
   double LineDepth(double x, double y) const;
   void SetLineAllowance(double allowance) { line_allowance_ = allowance; }
-  // Empty if the body (base_link), turned on the spot at the place of at from its heading by delta rad, gets at most
-  // tolerance m further out of the allowed areas than it is before the turn and at most tolerance m into an obstacle
-  // all the way; else by how much more.
-  std::string CheckTurn(const Pose2& at, double delta, const Ring& body, double tolerance) const;
   // Why the areas cannot be a geofence, empty if they can.
   std::string Problem() const;
+  const std::vector<Ring>& allowed() const { return allowed_; }
+  const std::vector<Ring>& obstacles() const { return obstacles_; }
+  const std::vector<Ring>& lines() const { return lines_; }
 
  private:
   std::vector<Ring> allowed_;
@@ -47,6 +48,66 @@ class Geofence {
   std::vector<Ring> lines_;
   double line_allowance_ = 0;
 };
+
+// A line of the mower's middle prepared for the band: its edges, and per square of side reach those within reach of
+// it.
+struct LineBand {
+  struct Edge {
+    Point2 a, b;
+    double heading, length;
+  };
+  LineBand(const Ring& line, double reach);
+  // Whether a body (reach m round base_link at most) covers q with its middle somewhere on the line, either way round:
+  // along each edge facing along it, and turning on the spot at each corner from the heading of one edge to the next
+  // (the planner's space._driven).
+  bool Covers(const Ring& body, const Point2& q) const;
+
+  std::vector<Edge> edges;
+  double reach = 0;
+  double x0 = 0;
+  double y0 = 0;
+  int columns = 0;
+  int rows = 0;
+  std::vector<std::vector<int>> near;
+};
+
+// The room of the body (base_link) for turns on the spot within a geofence. The rule of the planner (space._body_space,
+// the user 05.12.): an obstacle of the map is a line of the mower's middle, the body may be where it was with its
+// middle on that line either way round (its band); of one smaller than that band nothing is (less than kRestArea
+// left), its line is its edge then, as with obstacles. The band here is that of the body grown by tolerance, for the
+// noise of the pose.
+class BodyRoom {
+ public:
+  BodyRoom(Geofence fence, Ring body, double tolerance);
+  // Empty if the body, turned on the spot at the place of at from its heading by delta rad, gets at most tolerance m
+  // further out of the allowed areas, into an obstacle and beyond the band of an obstacle of the map than it is before
+  // the turn; else by how much more. Not for more than one thread at a time (it keeps what it worked out).
+  std::string Check(const Pose2& at, double delta) const;
+  // m the body at pose is beyond the band of the obstacles of the map: how far its deepest such point is from their
+  // lines, 0 within it.
+  double BeyondBand(const Pose2& pose) const;
+
+ private:
+  // The obstacles of the map within reach of (x, y) that have a band, and those that are edges themselves.
+  void LinesInReach(double x, double y, std::vector<std::pair<const Ring*, const LineBand*>>* banded,
+                    std::vector<const Ring*>* edges) const;
+
+  Geofence fence_;
+  Ring body_;
+  Ring grown_;
+  double tolerance_ = 0;
+  double radius_ = 0;
+  double grown_radius_ = 0;
+  // The points of the body checked against the bands, its edges and inside, in base_link.
+  std::vector<Point2> samples_;
+  // Per obstacle of the map, worked out once it is in reach: 1 its band takes all of it, 0 not; the band of the grown
+  // body.
+  mutable std::vector<signed char> whole_;
+  mutable std::vector<std::shared_ptr<const LineBand>> bands_;
+};
+
+// m^2: an obstacle of the map with less than this beyond its band is an edge of itself (the planner's DRAWN).
+constexpr double kRestArea = 1e-4;
 
 // The user 03.12.: a path whose first pose lies within tolerance (m) of the obstacles of the map may start with
 // base_link deeper in one, up to max_escape m, and get out of it never deeper than it was plus noise m, until it is

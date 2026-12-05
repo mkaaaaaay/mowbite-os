@@ -340,9 +340,8 @@ class FollowerNode : public rclcpp::Node {
     line_first_ = true;
     // In the map only: in the station frame the guides and the marker lead the turns.
     if (body.size() >= 3 && !dock) {
-      follower_->SetTurnRoom([fence = fence_, body, tolerance = turn_room_tolerance_](const Pose2& at, double delta) {
-        return fence.CheckTurn(at, delta, body, tolerance);
-      });
+      follower_->SetTurnRoom([room = std::make_shared<const BodyRoom>(fence_, body, turn_room_tolerance_)](
+                                 const Pose2& at, double delta) { return room->Check(at, delta); });
     }
     if (problem.empty()) problem = follower_->Start(poses, kinds, goal->start_index);
     active_ = handle;

@@ -22,8 +22,9 @@ geometry_msgs/Polygon[] obstacles
 # may also start with base_link deeper in one, up to max_line_escape m, as long as it gets no deeper.
 geometry_msgs/Polygon[] line_obstacles
 # The body seen from above in base_link (at least 3 points): before every turn on the spot but those at corners of the
-# path (checked by the planner) what it sweeps is checked against allowed_areas, counting only what the turn adds, and
-# obstacles and line_obstacles, by at most the follower's turn_room_tolerance (else REASON_OUTSIDE before it turns). Empty: no such check.
+# path (checked by the planner) what it sweeps is checked against allowed_areas, obstacles and the band of each of
+# line_obstacles (where the body is with its middle on the line, as the planner has it), counting only what the turn
+# adds, by at most the follower's turn_room_tolerance (else REASON_OUTSIDE before it turns). Empty: no such check.
 geometry_msgs/Polygon body
 # m/s at most on this path, below the limits of the follower and the driver; 0: those limits.
 float32 max_speed

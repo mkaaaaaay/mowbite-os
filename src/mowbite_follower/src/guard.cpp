@@ -150,26 +150,296 @@ std::string Geofence::Check(double x, double y) const {
   return text;
 }
 
-std::string Geofence::CheckTurn(const Pose2& at, double delta, const Ring& body, double tolerance) const {
+namespace {
+
+// rad between the headings of the body turning at a corner of a line (the planner's footprint.TURN_STEP).
+constexpr double kCornerStep = 10.0 * M_PI / 180.0;
+// m between the points of an obstacle of the map looked at for what is left beyond its band, and between the points
+// of the body and the cells of the bands around a turn.
+constexpr double kRestStep = 0.01;
+constexpr double kRoomStep = 0.02;
+
+double Radius(const Ring& body) {
   double radius = 0;
   for (const Point2& p : body) radius = std::max(radius, std::hypot(p.x, p.y));
-  const double reach = radius + tolerance;
-  std::vector<const Ring*> allowed;
-  std::vector<const Ring*> obstacles;
-  for (const auto& ring : allowed_) {
-    if (InReach(ring, at.x, at.y, reach)) allowed.push_back(&ring);
+  return radius;
+}
+
+// The ring with each edge moved out by d, its corners mitred, at most 2 d out.
+Ring Grown(const Ring& ring, double d) {
+  const size_t n = OpenSize(ring);
+  double twice_area = 0;
+  for (size_t i = 0; i < n; i++) {
+    const Point2& a = ring[i];
+    const Point2& b = ring[(i + 1) % n];
+    twice_area += a.x * b.y - b.x * a.y;
   }
-  for (const auto* list : {&obstacles_, &lines_}) {
-    for (const auto& ring : *list) {
-      if (InReach(ring, at.x, at.y, reach)) obstacles.push_back(&ring);
+  const double side = twice_area >= 0 ? 1.0 : -1.0;
+  const auto normal = [&](const Point2& a, const Point2& b) {
+    const double len = std::hypot(b.x - a.x, b.y - a.y);
+    return len > 0 ? Point2{side * (b.y - a.y) / len, -side * (b.x - a.x) / len} : Point2{};
+  };
+  Ring out;
+  for (size_t i = 0; i < n; i++) {
+    const Point2 n1 = normal(ring[(i + n - 1) % n], ring[i]);
+    const Point2 n2 = normal(ring[i], ring[(i + 1) % n]);
+    const double scale = d / std::max(0.5, 1.0 + n1.x * n2.x + n1.y * n2.y);
+    out.push_back({ring[i].x + scale * (n1.x + n2.x), ring[i].y + scale * (n1.y + n2.y)});
+  }
+  return out;
+}
+
+double DistanceToSegment(const Point2& a, const Point2& b, const Point2& q) {
+  const double dx = b.x - a.x;
+  const double dy = b.y - a.y;
+  const double len2 = dx * dx + dy * dy;
+  const double t = len2 > 0 ? std::clamp(((q.x - a.x) * dx + (q.y - a.y) * dy) / len2, 0.0, 1.0) : 0.0;
+  return std::hypot(a.x + t * dx - q.x, a.y + t * dy - q.y);
+}
+
+// Whether the body, base_link anywhere from 0 to length m behind (s, l) of base_link's frame, covers that point: the
+// body's cut along its heading at l reaches from s - length to s.
+bool SweptOver(const Ring& body, double s, double l, double length) {
+  const size_t n = OpenSize(body);
+  double cuts[64];
+  size_t count = 0;
+  for (size_t i = 0, j = n - 1; i < n && count < 64; j = i++) {
+    const Point2& a = body[i];
+    const Point2& b = body[j];
+    if ((a.y > l) != (b.y > l)) cuts[count++] = a.x + (l - a.y) * (b.x - a.x) / (b.y - a.y);
+  }
+  std::sort(cuts, cuts + count);
+  for (size_t k = 0; k + 1 < count; k += 2) {
+    if (s - length <= cuts[k + 1] && s >= cuts[k]) return true;
+  }
+  return false;
+}
+
+// Whether the band of the body (radius m) takes all but less than kRestArea of the obstacle of the map.
+bool BandTakesAll(const Ring& ring, const Ring& body, double radius) {
+  double x_min = std::numeric_limits<double>::infinity();
+  double y_min = x_min;
+  double x_max = -x_min;
+  double y_max = -x_min;
+  for (const Point2& p : ring) {
+    x_min = std::min(x_min, p.x);
+    x_max = std::max(x_max, p.x);
+    y_min = std::min(y_min, p.y);
+    y_max = std::max(y_max, p.y);
+  }
+  // A point deeper than the body reaches with a circle of kRestStep round it: more than kRestArea left.
+  for (double y = y_min; y <= y_max; y += 5 * kRestStep) {
+    for (double x = x_min; x <= x_max; x += 5 * kRestStep) {
+      if (InsideRing(ring, x, y) && DistanceToRing(ring, x, y) > radius + kRestStep) return false;
     }
   }
-  const std::vector<Point2> edge = EdgePoints(body);
-  // The most the body gets out of the allowed areas and into an obstacle, at the start and over the whole turn.
+  // Two cells left count as more, so that the follower takes it as an edge rather than the planner alone.
+  const LineBand band(ring, radius);
+  const size_t n = OpenSize(ring);
+  int left = 0;
+  std::vector<double> cuts;
+  for (double y = y_min + kRestStep / 2; y < y_max; y += kRestStep) {
+    // Inside along the row: between the 1st and 2nd cut of the ring, the 3rd and 4th, ... (as InsideRing).
+    cuts.clear();
+    for (size_t i = 0, j = n - 1; i < n; j = i++) {
+      const Point2& a = ring[i];
+      const Point2& b = ring[j];
+      if ((a.y > y) != (b.y > y)) cuts.push_back((b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x);
+    }
+    std::sort(cuts.begin(), cuts.end());
+    for (size_t k = 0; k + 1 < cuts.size(); k += 2) {
+      for (double x = x_min + kRestStep * (std::ceil((cuts[k] - x_min) / kRestStep - 0.5) + 0.5); x < cuts[k + 1];
+           x += kRestStep) {
+        if (band.Covers(body, {x, y})) continue;
+        if (++left * kRestStep * kRestStep >= 2 * kRestArea) return false;
+      }
+    }
+  }
+  return true;
+}
+
+// The cells of kRoomStep round (x, y), reach m each way: m the middle of each is beyond the bands of these obstacles
+// of the map (its distance from their lines), 0 within or outside of them.
+struct BandCells {
+  BandCells(double x, double y, double reach, const std::vector<std::pair<const Ring*, const LineBand*>>& lines,
+            const Ring& body)
+      : x0(x - reach), y0(y - reach), size(static_cast<int>(std::ceil(2 * reach / kRoomStep))) {
+    beyond.assign(static_cast<size_t>(size) * size, 0.0);
+    for (int j = 0; j < size && !lines.empty(); j++) {
+      for (int i = 0; i < size; i++) {
+        const Point2 c{x0 + (i + 0.5) * kRoomStep, y0 + (j + 0.5) * kRoomStep};
+        double& cell = beyond[static_cast<size_t>(j) * size + i];
+        for (const auto& [ring, band] : lines) {
+          if (!InsideRing(*ring, c.x, c.y)) continue;
+          const double depth = DistanceToRing(*ring, c.x, c.y);
+          if (depth > cell && (depth > band->reach || !band->Covers(body, c))) cell = depth;
+        }
+      }
+    }
+  }
+  double At(const Point2& p) const {
+    const int i = static_cast<int>(std::floor((p.x - x0) / kRoomStep));
+    const int j = static_cast<int>(std::floor((p.y - y0) / kRoomStep));
+    if (i < 0 || j < 0 || i >= size || j >= size) return 0;
+    return beyond[static_cast<size_t>(j) * size + i];
+  }
+  double x0, y0;
+  int size;
+  std::vector<double> beyond;
+};
+
+}  // namespace
+
+LineBand::LineBand(const Ring& line, double reach_m) : reach(reach_m) {
+  const size_t n = OpenSize(line);
+  double x_min = std::numeric_limits<double>::infinity();
+  double y_min = x_min;
+  double x_max = -x_min;
+  double y_max = -x_min;
+  for (size_t i = 0; i < n; i++) {
+    const Point2& a = line[i];
+    const Point2& b = line[(i + 1) % n];
+    const double length = std::hypot(b.x - a.x, b.y - a.y);
+    if (length > 1e-9) edges.push_back({a, b, std::atan2(b.y - a.y, b.x - a.x), length});
+    x_min = std::min(x_min, a.x);
+    x_max = std::max(x_max, a.x);
+    y_min = std::min(y_min, a.y);
+    y_max = std::max(y_max, a.y);
+  }
+  if (edges.empty() || !(reach > 0)) return;
+  x0 = x_min - reach;
+  y0 = y_min - reach;
+  columns = static_cast<int>(std::floor((x_max + reach - x0) / reach)) + 1;
+  rows = static_cast<int>(std::floor((y_max + reach - y0) / reach)) + 1;
+  near.resize(static_cast<size_t>(columns) * rows);
+  for (size_t k = 0; k < edges.size(); k++) {
+    const Edge& e = edges[k];
+    const int i0 = static_cast<int>(std::floor((std::min(e.a.x, e.b.x) - reach - x0) / reach));
+    const int i1 = static_cast<int>(std::floor((std::max(e.a.x, e.b.x) + reach - x0) / reach));
+    const int j0 = static_cast<int>(std::floor((std::min(e.a.y, e.b.y) - reach - y0) / reach));
+    const int j1 = static_cast<int>(std::floor((std::max(e.a.y, e.b.y) + reach - y0) / reach));
+    for (int j = std::max(0, j0); j <= std::min(rows - 1, j1); j++) {
+      for (int i = std::max(0, i0); i <= std::min(columns - 1, i1); i++) {
+        near[static_cast<size_t>(j) * columns + i].push_back(static_cast<int>(k));
+      }
+    }
+  }
+}
+
+bool LineBand::Covers(const Ring& body, const Point2& q) const {
+  const int i = static_cast<int>(std::floor((q.x - x0) / reach));
+  const int j = static_cast<int>(std::floor((q.y - y0) / reach));
+  if (near.empty() || i < 0 || j < 0 || i >= columns || j >= rows) return false;
+  const auto covers = [&](const Point2& at, double heading) {
+    const double c = std::cos(heading);
+    const double s = std::sin(heading);
+    const double dx = q.x - at.x;
+    const double dy = q.y - at.y;
+    return InsideRing(body, c * dx + s * dy, c * dy - s * dx);
+  };
+  for (const int k : near[static_cast<size_t>(j) * columns + i]) {
+    const Edge& e = edges[k];
+    if (DistanceToSegment(e.a, e.b, q) > reach) continue;
+    const double ux = (e.b.x - e.a.x) / e.length;
+    const double uy = (e.b.y - e.a.y) / e.length;
+    const double ax = q.x - e.a.x;
+    const double ay = q.y - e.a.y;
+    if (SweptOver(body, ax * ux + ay * uy, ay * ux - ax * uy, e.length)) return true;
+    const double bx = q.x - e.b.x;
+    const double by = q.y - e.b.y;
+    if (SweptOver(body, -(bx * ux + by * uy), -(by * ux - bx * uy), e.length)) return true;
+    // The corner at its end.
+    if (std::hypot(bx, by) > reach) continue;
+    const Edge& out = edges[(k + 1) % edges.size()];
+    const double turn = NormalizeAngle(out.heading - e.heading);
+    const int steps = static_cast<int>(std::ceil(std::abs(turn) / kCornerStep));
+    for (int step = 1; step < steps; step++) {
+      if (covers(e.b, e.heading + turn * step / steps)) return true;
+      if (covers(e.b, out.heading + M_PI - turn * step / steps)) return true;
+    }
+  }
+  return false;
+}
+
+BodyRoom::BodyRoom(Geofence fence, Ring body, double tolerance)
+    : fence_(std::move(fence)),
+      body_(std::move(body)),
+      grown_(Grown(body_, tolerance)),
+      tolerance_(tolerance),
+      radius_(Radius(body_)),
+      grown_radius_(Radius(grown_)),
+      whole_(fence_.lines().size(), -1),
+      bands_(fence_.lines().size()) {
+  samples_ = EdgePoints(body_);
+  double x_min = 0, x_max = 0, y_min = 0, y_max = 0;
+  for (const Point2& p : body_) {
+    x_min = std::min(x_min, p.x);
+    x_max = std::max(x_max, p.x);
+    y_min = std::min(y_min, p.y);
+    y_max = std::max(y_max, p.y);
+  }
+  for (double y = y_min + kRoomStep / 2; y < y_max; y += kRoomStep) {
+    for (double x = x_min + kRoomStep / 2; x < x_max; x += kRoomStep) {
+      if (InsideRing(body_, x, y)) samples_.push_back({x, y});
+    }
+  }
+}
+
+void BodyRoom::LinesInReach(double x, double y, std::vector<std::pair<const Ring*, const LineBand*>>* banded,
+                            std::vector<const Ring*>* edges) const {
+  const auto& lines = fence_.lines();
+  for (size_t i = 0; i < lines.size(); i++) {
+    if (!InReach(lines[i], x, y, grown_radius_)) continue;
+    if (whole_[i] < 0) whole_[i] = BandTakesAll(lines[i], body_, radius_) ? 1 : 0;
+    if (whole_[i]) {
+      edges->push_back(&lines[i]);
+      continue;
+    }
+    if (!bands_[i]) bands_[i] = std::make_shared<const LineBand>(lines[i], grown_radius_);
+    banded->push_back({&lines[i], bands_[i].get()});
+  }
+}
+
+double BodyRoom::BeyondBand(const Pose2& pose) const {
+  std::vector<std::pair<const Ring*, const LineBand*>> banded;
+  std::vector<const Ring*> edges;
+  LinesInReach(pose.x, pose.y, &banded, &edges);
+  const BandCells cells(pose.x, pose.y, radius_ + kRoomStep, banded, grown_);
+  const double c = std::cos(pose.yaw);
+  const double s = std::sin(pose.yaw);
+  double beyond = 0;
+  for (const Point2& p : samples_) {
+    const Point2 q{pose.x + c * p.x - s * p.y, pose.y + s * p.x + c * p.y};
+    beyond = std::max(beyond, cells.At(q));
+    for (const Ring* ring : edges) {
+      if (InsideRing(*ring, q.x, q.y)) beyond = std::max(beyond, DistanceToRing(*ring, q.x, q.y));
+    }
+  }
+  return beyond;
+}
+
+std::string BodyRoom::Check(const Pose2& at, double delta) const {
+  const double reach = radius_ + tolerance_;
+  std::vector<const Ring*> allowed;
+  std::vector<const Ring*> obstacles;
+  for (const auto& ring : fence_.allowed()) {
+    if (InReach(ring, at.x, at.y, reach)) allowed.push_back(&ring);
+  }
+  for (const auto& ring : fence_.obstacles()) {
+    if (InReach(ring, at.x, at.y, reach)) obstacles.push_back(&ring);
+  }
+  std::vector<std::pair<const Ring*, const LineBand*>> banded;
+  LinesInReach(at.x, at.y, &banded, &obstacles);
+  const BandCells cells(at.x, at.y, radius_ + kRoomStep, banded, grown_);
+  const std::vector<Point2> edge = EdgePoints(body_);
+  // The most the body gets out of the allowed areas, into an obstacle and beyond a band, at the start and over the
+  // whole turn.
   double out_at_start = 0;
   double out = 0;
   double into_at_start = 0;
   double into = 0;
+  double beyond_at_start = 0;
+  double beyond = 0;
   const int steps = std::max(1, static_cast<int>(std::ceil(std::abs(delta) / kTurnStep)));
   for (int k = 0; k <= steps; k++) {
     const double yaw = at.yaw + delta * k / steps;
@@ -191,22 +461,29 @@ std::string Geofence::CheckTurn(const Pose2& at, double delta, const Ring& body,
     }
     // An obstacle smaller than the body: its corners inside the body.
     Ring placed;
-    for (const Point2& p : body) placed.push_back(place(p));
+    for (const Point2& p : body_) placed.push_back(place(p));
     for (const Ring* ring : obstacles) {
       for (const Point2& p : *ring) {
         if (InsideRing(placed, p.x, p.y)) into = std::max(into, DistanceToRing(placed, p.x, p.y));
       }
     }
     if (k == 0) into_at_start = into;
+    // Inside the body too: what is left of an obstacle of the map beyond its band may be smaller than the body.
+    for (const Point2& local : samples_) beyond = std::max(beyond, cells.At(place(local)));
+    if (k == 0) beyond_at_start = beyond;
   }
   const double degrees = std::abs(delta) * 180.0 / M_PI;
   // Lines are the centre of the mower, the planner lets the body reach over the edges of obstacles and areas: only
   // what the turn adds counts.
-  if (into - into_at_start > tolerance) {
+  if (into - into_at_start > tolerance_) {
     return Format("turning on the spot by %.0f deg, the body would reach %.2f m further into an obstacle", degrees,
                   into - into_at_start);
   }
-  if (out - out_at_start > tolerance) {
+  if (beyond - beyond_at_start > tolerance_) {
+    return Format("turning on the spot by %.0f deg, the body would reach %.2f m further beyond the band of an obstacle of "
+                  "the map", degrees, beyond - beyond_at_start);
+  }
+  if (out - out_at_start > tolerance_) {
     return Format("turning on the spot by %.0f deg, the body would get %.2f m further out of the allowed areas",
                   degrees, out - out_at_start);
   }
