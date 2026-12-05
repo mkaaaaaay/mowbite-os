@@ -95,6 +95,18 @@ Frame ToFrame(const mowbite_msgs::msg::Obstacles& msg) {
   return frame;
 }
 
+uint8_t ZoneOf(Zone zone) {
+  switch (zone) {
+    case Zone::kStop:
+      return mowbite_msgs::msg::ObstacleTrack::ZONE_STOP;
+    case Zone::kSlow:
+      return mowbite_msgs::msg::ObstacleTrack::ZONE_SLOW;
+    case Zone::kNone:
+      break;
+  }
+  return mowbite_msgs::msg::ObstacleTrack::ZONE_NONE;
+}
+
 }  // namespace
 
 // The obstacles the sensors of the platform report on hw/obstacles: tracks in the map with the sight of each sensor
@@ -125,7 +137,7 @@ class ObstaclesNode : public rclcpp::Node {
         "hw/capabilities", LatchedQos(1),
         [this](const mowbite_msgs::msg::HardwareCapabilities& msg) {
           service_->SetModeMax(msg.obstacle_mode_max);
-          OnCapabilities(msg.obstacle_sources);
+          OnCapabilities(msg.obstacle_sources, msg.obstacle_watch_sources);
         });
     action_sub_ = create_subscription<mowbite_msgs::msg::ObstacleAction>(
         "obstacles/action", 10, [this](const mowbite_msgs::msg::ObstacleAction& msg) {
@@ -173,6 +185,7 @@ class ObstaclesNode : public rclcpp::Node {
     c.candidate_timeout = declare_parameter("candidate_timeout", c.candidate_timeout);
     c.pose_gap = declare_parameter("pose_gap", c.pose_gap);
     c.stale = declare_parameter("stale", c.stale);
+    c.watch_stale = mowbite_msgs::msg::Obstacles::WATCH_STALE_S;
     c.stop_living_ahead = declare_parameter("stop_living_ahead", c.stop_living_ahead);
     c.stop_living_margin = declare_parameter("stop_living_margin", c.stop_living_margin);
     c.stop_living_around = declare_parameter("stop_living_around", c.stop_living_around);
@@ -190,10 +203,10 @@ class ObstaclesNode : public rclcpp::Node {
   double Now() { return now().seconds(); }
   double Steady() { return steady_clock_.now().seconds(); }
 
-  void OnCapabilities(const std::vector<std::string>& sources) {
-    if (sources == tracker_.sources()) return;
-    tracker_.SetSources(sources);
-    if (!sources.empty() && !obstacles_sub_) {
+  void OnCapabilities(const std::vector<std::string>& sources, const std::vector<std::string>& watch) {
+    if (sources == tracker_.sources() && watch == tracker_.watch_sources()) return;
+    tracker_.SetSources(sources, watch);
+    if ((!sources.empty() || !watch.empty()) && !obstacles_sub_) {
       RCLCPP_INFO(get_logger(), "Obstacle sensors: %zu", sources.size());
       obstacles_sub_ = create_subscription<mowbite_msgs::msg::Obstacles>(
           "hw/obstacles", 10, [this](const mowbite_msgs::msg::Obstacles& msg) { OnObstacles(msg); });
@@ -316,6 +329,9 @@ class ObstaclesNode : public rclcpp::Node {
     msg.sight = status.sight;
     msg.reason = status.reason;
     msg.source = status.source;
+    msg.watch_sight = status.watch_sight;
+    msg.watch_reason = status.watch_reason;
+    msg.watch_source = status.watch_source;
     msg.stop = status.stop;
     msg.stop_id = status.stop_id;
     msg.stop_kind = status.stop ? KindName(status.stop_kind) : "";
@@ -336,9 +352,9 @@ class ObstaclesNode : public rclcpp::Node {
       out.age = static_cast<float>(now - track.seen_at);
       out.ahead = static_cast<float>(view.ahead);
       out.aside = static_cast<float>(view.aside);
-      out.zone = view.zone == Zone::kStop   ? mowbite_msgs::msg::ObstacleTrack::ZONE_STOP
-                 : view.zone == Zone::kSlow ? mowbite_msgs::msg::ObstacleTrack::ZONE_SLOW
-                                            : mowbite_msgs::msg::ObstacleTrack::ZONE_NONE;
+      out.behind = static_cast<float>(view.behind);
+      out.zone = ZoneOf(view.zone);
+      out.zone_behind = ZoneOf(view.zone_behind);
       msg.tracks.push_back(out);
     }
     status_pub_->publish(msg);

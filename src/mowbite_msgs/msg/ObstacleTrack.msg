@@ -24,3 +24,7 @@ uint8 ZONE_NONE=0
 uint8 ZONE_SLOW=1
 uint8 ZONE_STOP=2
 uint8 zone
+# The same for driving backwards: distance of its edge from the back of the mower against the heading (m, negative
+# ahead of the back), and the zone behind it.
+float32 behind
+uint8 zone_behind

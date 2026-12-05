@@ -789,4 +789,134 @@ TEST_F(TrackerTest, AFrameWithADirectionThatCannotBeReadSeesNothing) {
   EXPECT_FALSE(tracker.StatusAt(1.3).sight);
 }
 
+namespace {
+
+// The view of a camera at the back: 50 deg to each side of straight back, from 0.2 to 2.5 m.
+ViewSector Back() {
+  return {-0.12, 0.0, -130.0 * kDeg, 130.0 * kDeg, 0.2, 2.5};
+}
+
+Frame Behind(double stamp, std::vector<Find> finds = {}) {
+  Frame frame = At(stamp, std::move(finds));
+  frame.source = "rear";
+  frame.view = Back();
+  return frame;
+}
+
+class WatchTest : public TrackerTest {
+ protected:
+  WatchTest() { tracker.SetSources({"stereo"}, {"rear"}); }
+
+  // A frame of each sensor with the pose of the mower at its stamp.
+  void FeedBoth(double stamp, std::vector<Find> behind = {}) {
+    Feed(stamp);
+    tracker.OnFrame(Behind(stamp, std::move(behind)), stamp + 0.05);
+  }
+};
+
+}  // namespace
+
+TEST_F(WatchTest, AWatchSensorCountsOnlyForTheSightOfTheWatch) {
+  Feed(1.0);
+  Status status = tracker.StatusAt(1.1);
+  EXPECT_TRUE(status.sight);
+  EXPECT_FALSE(status.watch_sight);
+  EXPECT_EQ(status.watch_reason, "NO_SIGNAL");
+  EXPECT_EQ(status.watch_source, "rear");
+  FeedBoth(1.2);
+  status = tracker.StatusAt(1.3);
+  EXPECT_TRUE(status.sight);
+  EXPECT_TRUE(status.watch_sight);
+  EXPECT_TRUE(status.watch_reason.empty());
+  Frame dark = Behind(1.4);
+  dark.sight = false;
+  dark.reason = "TOO_DARK";
+  Feed(1.4);
+  tracker.OnFrame(dark, 1.45);
+  status = tracker.StatusAt(1.5);
+  EXPECT_TRUE(status.sight);
+  EXPECT_FALSE(status.watch_sight);
+  EXPECT_EQ(status.watch_reason, "TOO_DARK");
+}
+
+TEST_F(WatchTest, AWatchSensorMaySendSlowerThanTheOthers) {
+  FeedBoth(1.0);
+  Feed(1.9);
+  // 1.2 s after its last frame: within WATCH_STALE_S.
+  EXPECT_TRUE(tracker.StatusAt(2.2).watch_sight);
+  EXPECT_FALSE(tracker.StatusAt(2.35).watch_sight);
+  EXPECT_EQ(tracker.StatusAt(2.35).watch_reason, "NO_SIGNAL");
+}
+
+TEST_F(WatchTest, WithoutAPoseTheWatchDoesNotSeeEither) {
+  FeedBoth(1.0);
+  const Status status = tracker.StatusAt(2.1);
+  EXPECT_FALSE(status.sight);
+  EXPECT_FALSE(status.watch_sight);
+  EXPECT_EQ(status.watch_reason, "NO_SIGNAL");
+}
+
+TEST_F(WatchTest, AnObjectBehindTheBackStopsOnlyBackwards) {
+  Find ball = Thing(Kind::kObject, -0.12 - 0.1 - 0.5, 0.0);
+  ball.cov_xx = ball.cov_yy = 0.0;
+  FeedBoth(1.0, {ball});
+  FeedBoth(1.2, {ball});
+  const Status status = tracker.StatusAt(1.3);
+  ASSERT_EQ(status.tracks.size(), 1u);
+  const TrackView& view = status.tracks[0];
+  EXPECT_EQ(view.zone, Zone::kNone);
+  EXPECT_EQ(view.zone_behind, Zone::kStop);
+  EXPECT_NEAR(view.behind, 0.5, 1e-9);
+  EXPECT_FALSE(status.stop);
+}
+
+TEST_F(TrackerTest, AnObjectAheadDoesNotStopBackwards) {
+  Find ball = Thing(Kind::kObject, 0.605 + 0.1 + 0.5, 0.0);
+  ball.cov_xx = ball.cov_yy = 0.0;
+  const Status status = Confirmed(tracker, ball);
+  ASSERT_EQ(status.tracks.size(), 1u);
+  EXPECT_EQ(status.tracks[0].zone, Zone::kStop);
+  EXPECT_EQ(status.tracks[0].zone_behind, Zone::kNone);
+}
+
+TEST_F(WatchTest, APersonBehindStopsWithinItsZoneAndSlowsFarther) {
+  // 0.9 m behind the back: in the stop zone behind, and around the body, which stops both ways.
+  Find far = Thing(Kind::kPerson, -0.12 - 0.1 - 0.9, 0.0);
+  far.cov_xx = far.cov_yy = 0.0;
+  FeedBoth(1.0, {far});
+  FeedBoth(1.2, {far});
+  Status status = tracker.StatusAt(1.3);
+  ASSERT_EQ(status.tracks.size(), 1u);
+  EXPECT_EQ(status.tracks[0].zone, Zone::kStop);
+  EXPECT_EQ(status.tracks[0].zone_behind, Zone::kStop);
+  // 1.5 m behind the back: slow backwards only.
+  tracker.Clear();
+  Find farther = far;
+  farther.x = -0.12 - 0.1 - 1.5;
+  FeedBoth(1.4, {farther});
+  FeedBoth(1.6, {farther});
+  status = tracker.StatusAt(1.7);
+  ASSERT_EQ(status.tracks.size(), 1u);
+  EXPECT_EQ(status.tracks[0].zone, Zone::kNone);
+  EXPECT_EQ(status.tracks[0].zone_behind, Zone::kSlow);
+}
+
+TEST_F(WatchTest, AThingThatStopsBackwardsDoesNotRunOutOfTime) {
+  Find ball = Thing(Kind::kObject, -0.12 - 0.1 - 0.5, 0.0);
+  FeedBoth(1.0, {ball});
+  FeedBoth(1.2, {ball});
+  // The watch is not asked any more: no frames of it, nothing sees the place free.
+  for (double t = 1.4; t < 40.0; t += 0.2) Feed(t);
+  EXPECT_TRUE(tracker.Tick(40.0).empty());
+  EXPECT_EQ(tracker.tracks().size(), 1u);
+}
+
+TEST_F(WatchTest, TheWatchSeesAThingFreeBehind) {
+  Find ball = Thing(Kind::kObject, -0.12 - 0.1 - 0.5, 0.0);
+  FeedBoth(1.0, {ball});
+  FeedBoth(1.2, {ball});
+  for (double t = 1.4; t < 3.0; t += 0.2) FeedBoth(t);
+  EXPECT_TRUE(tracker.tracks().empty());
+}
+
 }  // namespace mowbite_obstacles

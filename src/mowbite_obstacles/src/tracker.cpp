@@ -145,12 +145,16 @@ bool Readable(const Frame& frame) {
   return true;
 }
 
-void Tracker::SetSources(const std::vector<std::string>& sources) {
+void Tracker::SetSources(const std::vector<std::string>& sources, const std::vector<std::string>& watch) {
+  const auto listed = [&](const std::string& source) {
+    return std::find(sources.begin(), sources.end(), source) != sources.end() ||
+           std::find(watch.begin(), watch.end(), source) != watch.end();
+  };
   for (const std::string& source : sources) sensors_[source];
-  for (auto it = sensors_.begin(); it != sensors_.end();) {
-    it = std::find(sources.begin(), sources.end(), it->first) == sources.end() ? sensors_.erase(it) : ++it;
-  }
+  for (const std::string& source : watch) sensors_[source];
+  for (auto it = sensors_.begin(); it != sensors_.end();) it = listed(it->first) ? ++it : sensors_.erase(it);
   sources_ = sources;
+  watch_ = watch;
 }
 
 void Tracker::OnPose(const Pose& pose, double now) {
@@ -423,8 +427,10 @@ std::vector<uint32_t> Tracker::Tick(double now) {
   for (auto it = tracks_.begin(); it != tracks_.end();) {
     Track& track = it->second;
     const double limit = track.confirmed ? config_.track_timeout : config_.candidate_timeout;
-    track.stopping = track.confirmed && !poses_.empty() && ViewFrom(track, poses_.back()).zone == Zone::kStop;
-    if (now - track.seen_at > limit && !track.stopping) {
+    const TrackView view = poses_.empty() ? TrackView() : ViewFrom(track, poses_.back());
+    track.stopping = track.confirmed && view.zone == Zone::kStop;
+    track.stopping_behind = track.confirmed && view.zone_behind == Zone::kStop;
+    if (now - track.seen_at > limit && !track.stopping && !track.stopping_behind) {
       ended.push_back(it->first);
       it = tracks_.erase(it);
     } else {
@@ -443,32 +449,40 @@ TrackView Tracker::ViewFrom(const Track& track, const Pose& pose) const {
   view.sigma = LargerSigma(track.cov_xx, track.cov_xy, track.cov_yy);
   const double reach = track.radius + config_.zone_sigma * view.sigma;
   view.ahead = bx - reach - body_.front;
+  view.behind = -bx - reach - body_.rear;
   view.aside = by;
   if (!track.confirmed) return view;
-  const double release = track.stopping ? config_.zone_release : 0.0;
+  view.zone = ZoneAt(track, bx, by, body_.front, body_.rear, reach, track.stopping);
+  // Behind: the same zones with the back as the nose.
+  view.zone_behind = ZoneAt(track, -bx, by, body_.rear, body_.front, reach, track.stopping_behind);
+  return view;
+}
+
+Zone Tracker::ZoneAt(const Track& track, double bx, double by, double front, double rear, double reach,
+                     bool stopping) const {
+  const double ahead = bx - reach - front;
+  const double release = stopping ? config_.zone_release : 0.0;
   // How far the thing stays off the body sideways, and whether any of it is level with the body or ahead.
   const double beside = std::abs(by) - reach - body_.half_width;
-  const bool not_behind = bx + reach >= -body_.rear;
+  const bool not_behind = bx + reach >= -rear;
   if (Living(track.kind)) {
-    const double off_x = std::max({-body_.rear - bx, 0.0, bx - body_.front});
+    const double off_x = std::max({-rear - bx, 0.0, bx - front});
     const double off_y = std::max(std::abs(by) - body_.half_width, 0.0);
     const bool around = std::hypot(off_x, off_y) - reach < config_.stop_living_around + release;
     const bool corridor = not_behind && beside <= config_.stop_living_margin;
     // One that stops the mower holds it while it stays in its way within the slow zone.
     const double stop_ahead =
-        track.stopping ? std::max(config_.stop_living_ahead + release, config_.slow_ahead) : config_.stop_living_ahead;
-    if (around || (not_behind && beside <= config_.stop_living_margin + release && view.ahead <= stop_ahead)) {
-      view.zone = Zone::kStop;
-    } else if (corridor && view.ahead <= config_.slow_ahead) {
-      view.zone = Zone::kSlow;
+        stopping ? std::max(config_.stop_living_ahead + release, config_.slow_ahead) : config_.stop_living_ahead;
+    if (around || (not_behind && beside <= config_.stop_living_margin + release && ahead <= stop_ahead)) {
+      return Zone::kStop;
     }
+    if (corridor && ahead <= config_.slow_ahead) return Zone::kSlow;
   } else if (track.kind == Kind::kObject || config_.unknown_stops) {
-    if (not_behind && beside <= config_.stop_object_margin + release &&
-        view.ahead <= config_.stop_object_ahead + release) {
-      view.zone = Zone::kStop;
+    if (not_behind && beside <= config_.stop_object_margin + release && ahead <= config_.stop_object_ahead + release) {
+      return Zone::kStop;
     }
   }
-  return view;
+  return Zone::kNone;
 }
 
 const Track* Tracker::TrackOf(uint32_t id) const {
@@ -476,26 +490,36 @@ const Track* Tracker::TrackOf(uint32_t id) const {
   return it == tracks_.end() ? nullptr : &it->second;
 }
 
+bool Tracker::FirstBlind(const std::vector<std::string>& sources, double stale, double now, std::string* source,
+                         std::string* reason) const {
+  for (const std::string& name : sources) {
+    const auto sensor = sensors_.find(name);
+    const bool fresh = sensor != sensors_.end() && sensor->second.heard && now - sensor->second.last <= stale;
+    if (fresh && sensor->second.sight) continue;
+    *source = name;
+    *reason = !fresh ? "NO_SIGNAL" : sensor->second.reason;
+    return true;
+  }
+  return false;
+}
+
 Status Tracker::StatusAt(double now) const {
   Status status;
-  for (const std::string& source : sources_) {
-    const auto sensor = sensors_.find(source);
-    const bool fresh = sensor != sensors_.end() && sensor->second.heard && now - sensor->second.last <= config_.stale;
-    if (fresh && sensor->second.sight) continue;
-    status.sight = false;
-    status.source = source;
-    status.reason = !fresh ? "NO_SIGNAL" : sensor->second.reason;
-    break;
-  }
-  if (status.sight && !sources_.empty() && !body_known_) {
-    status.sight = false;
-    status.reason = "NOT_SET_UP";
-  }
-  // The zones need a recent pose.
-  if (status.sight && !sources_.empty() && (poses_.empty() || now - pose_at_ > config_.stale)) {
-    status.sight = false;
-    status.reason = "NO_SIGNAL";
-  }
+  status.sight = !FirstBlind(sources_, config_.stale, now, &status.source, &status.reason);
+  status.watch_sight = !FirstBlind(watch_, config_.watch_stale, now, &status.watch_source, &status.watch_reason);
+  // The zones need the body and a recent pose.
+  const auto zones = [&](const std::vector<std::string>& sources, bool* sight, std::string* reason) {
+    if (!*sight || sources.empty()) return;
+    if (!body_known_) {
+      *sight = false;
+      *reason = "NOT_SET_UP";
+    } else if (poses_.empty() || now - pose_at_ > config_.stale) {
+      *sight = false;
+      *reason = "NO_SIGNAL";
+    }
+  };
+  zones(sources_, &status.sight, &status.reason);
+  zones(watch_, &status.watch_sight, &status.watch_reason);
   if (poses_.empty()) return status;
   double stop_ahead = std::numeric_limits<double>::infinity();
   for (const auto& [id, track] : tracks_) {

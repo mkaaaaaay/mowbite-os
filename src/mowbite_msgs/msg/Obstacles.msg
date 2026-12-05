@@ -2,6 +2,10 @@
 # when it finds nothing. header.stamp is when the frame was taken, by the host clock; header.frame_id is base_link.
 # A sensor that has no message for a while counts as without sight, and so does a message with sight in which a
 # number of the view or the place, score, radius or covariance of an obstacle is not finite.
+# A source of obstacle_watch_sources sends only while asked: every message on hw/rear_watch_request (std_msgs/Empty,
+# reliable, volatile) asks for the next REQUEST_HOLD_S of DockMarker.msg, and who wants it sends one every
+# REQUEST_PERIOD_S. While asked it sends at least 2 Hz and counts as without sight after WATCH_STALE_S without a message.
+float32 WATCH_STALE_S=1.25
 std_msgs/Header header
 # One of obstacle_sources of hw/capabilities, e.g. the camera id "stereo".
 string source

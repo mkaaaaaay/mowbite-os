@@ -121,9 +121,11 @@ struct TrackerConfig {
   // A frame needs a pose within this of its stamp (s); poses kept this long.
   double pose_gap = 0.25;
   double pose_keep = 3.0;
-  // A sensor without a frame this long has no sight, nor any without a pose this long (s).
+  // A sensor without a frame this long has no sight, nor any without a pose this long (s); a watch sensor, which may
+  // send slower, without a frame for watch_stale (WATCH_STALE_S of Obstacles.msg).
   double stale = 1.0;
-  // Zones from the nose (m): stop for living things ahead within stop_living_ahead in a corridor of the body plus
+  double watch_stale = 1.25;
+  // Zones from the nose (m), and the same from the back for driving backwards: stop for living things ahead within stop_living_ahead in a corridor of the body plus
   // stop_living_margin on each side, or anywhere within stop_living_around of the body; for objects within
   // stop_object_ahead in a corridor of the body plus stop_object_margin; slow for living things within slow_ahead in
   // their corridor. A track counts zone_sigma times its spread nearer.
@@ -179,8 +181,9 @@ struct Track {
   // between two, and when the last of them arrived; negative while not.
   double free_since = -1.0;
   double free_last = -1.0;
-  // It lay in the stop zone at the last Tick.
+  // It lay in the stop zone ahead, and behind, at the last Tick.
   bool stopping = false;
+  bool stopping_behind = false;
   // Finds (true) and misses over the last frames that had its place in view, newest last.
   std::deque<bool> window;
   // The sensor of its last find, and its last finds with a box, newest last, for a photo.
@@ -210,12 +213,19 @@ struct TrackView {
   double aside = 0.0;
   // 1 sigma along its larger axis (m).
   double sigma = 0.0;
+  // The zone for driving backwards, and the edge from the back against the heading (m, negative ahead of the back).
+  Zone zone_behind = Zone::kNone;
+  double behind = 0.0;
 };
 
 struct Status {
   bool sight = true;
   std::string reason;
   std::string source;
+  // The same for the watch sensors.
+  bool watch_sight = true;
+  std::string watch_reason;
+  std::string watch_source;
   bool stop = false;
   uint32_t stop_id = 0;
   Kind stop_kind = Kind::kUnknown;
@@ -227,9 +237,11 @@ class Tracker {
  public:
   explicit Tracker(TrackerConfig config = {});
 
-  // The sensors the platform reports; others are ignored, and a sensor of these without frames has no sight.
-  void SetSources(const std::vector<std::string>& sources);
+  // The sensors the platform reports, and its watch sensors, which send only while asked and count for watch_sight
+  // alone; others are ignored, and a sensor of these without frames has no sight.
+  void SetSources(const std::vector<std::string>& sources, const std::vector<std::string>& watch = {});
   const std::vector<std::string>& sources() const { return sources_; }
+  const std::vector<std::string>& watch_sources() const { return watch_; }
   // Until the body is known the zones have no edge to count from: the sensors count as not set up.
   void SetBody(const Body& body) {
     body_ = body;
@@ -259,6 +271,12 @@ class Tracker {
   bool PoseAt(double stamp, Pose* pose) const;
   // The track as seen from the pose, with its zone.
   TrackView ViewFrom(const Track& track, const Pose& pose) const;
+  // The zone of a confirmed track at bx, by of base_link, along an axis that points away from the edge `front` of the
+  // body, with `rear` the other edge: ahead with the nose, behind with the back.
+  Zone ZoneAt(const Track& track, double bx, double by, double front, double rear, double reach, bool stopping) const;
+  // The first of sources without sight, as Status has it: false without one.
+  bool FirstBlind(const std::vector<std::string>& sources, double stale, double now, std::string* source,
+                  std::string* reason) const;
   double MinScore(Kind kind) const;
   void Update(Track& track, const Find& find, const Frame& frame, double now, double fx, double fy, double cxx,
               double cxy, double cyy);
@@ -270,6 +288,7 @@ class Tracker {
   Body body_;
   bool body_known_ = false;
   std::vector<std::string> sources_;
+  std::vector<std::string> watch_;
   std::map<std::string, Sensor> sensors_;
   std::deque<Pose> poses_;
   // When the latest pose arrived.

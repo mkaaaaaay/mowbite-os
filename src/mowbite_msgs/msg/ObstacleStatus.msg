@@ -7,8 +7,12 @@ std_msgs/Header header
 bool sight
 string reason
 string source
+# The same for the sources of obstacle_watch_sources (true without one); a source not asked has no sight.
+bool watch_sight
+string watch_reason
+string watch_source
 
-# A confirmed track lies in a stop zone: the id and kind of the nearest; 0 and empty without one.
+# A confirmed track lies in a stop zone ahead: the id and kind of the nearest; 0 and empty without one.
 bool stop
 uint32 stop_id
 string stop_kind

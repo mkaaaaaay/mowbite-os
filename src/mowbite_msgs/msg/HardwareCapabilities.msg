@@ -25,6 +25,9 @@ bool charge_stop
 bool rain_sensor
 # Sources of hw/obstacles, e.g. the camera id "stereo"; empty where the platform has no obstacle sensor.
 string[] obstacle_sources
+# Sources of hw/obstacles that look only while asked on hw/rear_watch_request, e.g. "rear" behind the mower (Obstacles.msg),
+# never among obstacle_sources: their sight does not count for the sight of obstacles/status.
+string[] obstacle_watch_sources
 # Highest obstacle_mode the obstacle sensors are proven for on this platform: 1 shows them, 2 may stop the mower,
 # 3 may drive around them. 0 without obstacle sources.
 uint8 obstacle_mode_max
