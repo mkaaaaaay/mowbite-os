@@ -697,7 +697,8 @@ class BrokerFiles(Base):
         self.assertIn("topic write rpc/request", blocks[f"user {ha}"])
 
     def test_rights_refuse_a_wildcard_into_the_requests(self):
-        for topics in (["#"], ["rpc/#"], ["+/request"], ["mowbite/#"], ["mowbite/auth/+"]):
+        for topics in (["#"], ["rpc/#"], ["+/request"], ["mowbite/#"], ["mowbite/auth/+"], ["mowbite/stop"],
+                       ["mowbite/+"], ["mowbite/host/#"]):
             with self.subTest(topics=topics):
                 self.assertRaises(ValueError, login.rights_file, [], topics)
 

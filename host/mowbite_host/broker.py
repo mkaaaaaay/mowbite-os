@@ -35,7 +35,7 @@ def _print_errors(client, userdata, level, text):
 class Broker:
     """subscriptions: topics with their QoS, subscribed after every connect; will: (topic, payload) retained."""
 
-    def __init__(self, host, port, name, subscriptions, on_message, on_connect=lambda: None, will=None):
+    def __init__(self, host, port, name, subscriptions, on_message, on_connect=lambda: None, will=None, login=None):
         self.host, self.port = host, int(port)
         # The answers of the OS to this client come back here and nowhere else.
         self.answers = f"rpc/response/{name}-{secrets.token_hex(4)}"
@@ -52,6 +52,8 @@ class Broker:
         self.client.reconnect_delay_set(min_delay=1, max_delay=30)
         if will:
             self.client.will_set(will[0], will[1], qos=1, retain=True)
+        if login:
+            self.client.username_pw_set(*login)
 
     def start(self):
         self.client.connect_async(self.host, self.port, keepalive=KEEPALIVE)
@@ -92,18 +94,20 @@ class Broker:
         return True
 
     # A request to the OS whose answer comes back on self.answers.
-    def request(self, payload):
+    def request(self, payload, topic="rpc/request"):
         if not self.connected:
             return False
         props = Properties(PacketTypes.PUBLISH)
         props.ResponseTopic = self.answers
-        self.client.publish("rpc/request", payload, qos=1, properties=props)
+        self.client.publish(topic, payload, qos=1, properties=props)
         return True
 
 
 # The broker of the OS named in the environment files, with system.hold and the health probe on it: (client, rpc,
 # check). Answers go to rpc, robot_state to check, any other message to other.
-def attach(where, name, subscriptions, other=lambda message: None, on_connect=lambda: None, will=None):
+# connection: (port, user, password) instead of the port of the environment and no login.
+def attach(where, name, subscriptions, other=lambda message: None, on_connect=lambda: None, will=None,
+           connection=None):
     from mowbite_host import probe
     env = where.env()
 
@@ -118,8 +122,12 @@ def attach(where, name, subscriptions, other=lambda message: None, on_connect=la
         port = int(env.get("MOWBITE_MQTT_PORT") or 1883)
     except ValueError:
         port = 1883
+    login = None
+    if connection:
+        port, login = connection[0], connection[1:]
     client = Broker(env.get("MOWBITE_MQTT_HOST") or "127.0.0.1", port, name,
-                    [*subscriptions, ("robot_state/json", 0)], on_message=route, on_connect=on_connect, will=will)
+                    [*subscriptions, ("robot_state/json", 0)], on_message=route, on_connect=on_connect, will=will,
+                    login=login)
     rpc = probe.OsRpc(client)
     # As run-os: only false keeps the drivers off; read when judged, os.conf may change meanwhile.
     check = probe.Probe(rpc, hardware=lambda: where.env().get("MOWBITE_HARDWARE") != "false")

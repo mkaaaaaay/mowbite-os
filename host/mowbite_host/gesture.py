@@ -24,6 +24,8 @@ from mowbite_host import files, gate, wifi
 
 PRESSES = 5
 WINDOW_S = 5.0
+# A press with no other within this time before and after is a single press (the window of the login).
+SINGLE_GAP_S = 1.5
 OPEN_S = 30 * 60
 # struct input_event of a 64-bit kernel: time (two longs), type, code, value.
 EVENT = struct.Struct("llHHi")
@@ -104,6 +106,8 @@ class Gesture:
         # The file of the platform, read by start().
         self.config = None
         self._asked = threading.Event()
+        self._downs = []
+        self._lock = threading.Lock()
         self._thread = None
         # The thread that plays the last tone.
         self.player = None
@@ -132,8 +136,12 @@ class Gesture:
                     if len(chunk) < EVENT.size:
                         return
                     _, _, kind, code, value = EVENT.unpack(chunk)
-                    if kind == EV_KEY and code == self.config["code"] and value == KEY_DOWN and counter.press(clock()):
-                        self._asked.set()
+                    if kind == EV_KEY and code == self.config["code"] and value == KEY_DOWN:
+                        now = clock()
+                        with self._lock:
+                            self._downs.append(now)
+                        if counter.press(now):
+                            self._asked.set()
         except OSError:
             return
 
@@ -143,6 +151,22 @@ class Gesture:
             return None
         return {"button": self.config.get("button") or None, "presses": PRESSES, "within_s": WINDOW_S,
                 "open_s": OPEN_S}
+
+    # Whether a single press came: one with no other press SINGLE_GAP_S before or after it, judged once that time is
+    # over; bursts of more presses are dropped.
+    def take_single(self, clock=time.monotonic):
+        now = clock()
+        single = False
+        with self._lock:
+            while self._downs:
+                burst = 1
+                while burst < len(self._downs) and self._downs[burst] - self._downs[burst - 1] <= SINGLE_GAP_S:
+                    burst += 1
+                if now - self._downs[burst - 1] <= SINGLE_GAP_S:
+                    break
+                single = single or burst == 1
+                del self._downs[:burst]
+        return single
 
     def take(self):
         if not self._asked.is_set():
@@ -189,11 +213,19 @@ class Gesture:
         return None
 
     def tone(self, opened):
-        path = self.paths.tone_opened if opened else self.paths.tone_refused
+        self.play(OPENED if opened else REFUSED, self.paths.tone_opened if opened else self.paths.tone_refused)
+
+    # Notes ((Hz, s), ...) on the speaker, written once as a wav file (path, else named after the notes next to the
+    # tones of the gesture).
+    def play(self, notes, path=None):
+        if not notes or not self.config:
+            return
+        name = "tone-" + "-".join(f"{hz}x{int(s * 1000)}" for hz, s in notes) + ".wav"
+        path = path or os.path.join(os.path.dirname(self.paths.tone_opened), name)
         try:
             if not files.regular(path):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
-                files.write_new(path, tone_wav(OPENED if opened else REFUSED))
+                files.write_new(path, tone_wav(notes))
         except OSError:
             return
         argv = ["aplay", "-q", "-D", self.config["tone_device"], path]

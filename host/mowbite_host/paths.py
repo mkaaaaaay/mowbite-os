@@ -73,6 +73,14 @@ class Paths:
         self.setup_ap_until = p + "/run/mowbite/setup-ap.until"
         self.tone_opened = p + "/run/mowbite/tone-opened.wav"
         self.tone_refused = p + "/run/mowbite/tone-refused.wav"
+        # The login (login.py, auth.py): its list outside the data of the OS, root only; the broker's configuration and
+        # the files it names; the key of the bridge, readable by the OS; a press at the mower by a command as root.
+        self.login = p + "/userdata/mowbite-login/login.json"
+        self.mosquitto_conf = p + "/etc/mosquitto/mosquitto.conf"
+        self.mosquitto_unit = p + "/usr/lib/systemd/system/mosquitto.service"
+        self.broker_files = p + "/etc/mosquitto/mowbite"
+        self.bridge_key = p + "/etc/mowbite/broker/bridge.key"
+        self.login_press = p + "/run/mowbite-host/login-press"
         # Written by MowBite OS in its data_dir (mowbite_hold, stack.py).
         data = p + data_dir
         self.data = data

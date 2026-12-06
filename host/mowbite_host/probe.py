@@ -26,19 +26,19 @@ class OsRpc:
         self._lock = threading.Lock()
         self._waiting = {}
 
-    def _send(self, method, params=None):
+    def _send(self, method, params=None, topic="rpc/request"):
         call_id = "host-" + secrets.token_hex(6)
         request = {"jsonrpc": "2.0", "id": call_id, "method": method}
         if params is not None:
             request["params"] = params
-        return call_id, self.broker.request(json.dumps(request))
+        return call_id, self.broker.request(json.dumps(request), topic)
 
-    # The result of method, None without an answer in time or with an error.
-    def call(self, method, params=None, wait=ANSWER_WAIT):
+    # The whole answer of method ({"result"} or {"error"}), None without one in time.
+    def answer(self, method, params=None, wait=ANSWER_WAIT, topic="rpc/request"):
         done = threading.Event()
         box = {}
         with self._lock:
-            call_id, sent = self._send(method, params)
+            call_id, sent = self._send(method, params, topic)
             if not sent:
                 return None
             self._waiting[call_id] = (done, box)
@@ -47,7 +47,12 @@ class OsRpc:
         finally:
             with self._lock:
                 self._waiting.pop(call_id, None)
-        return box.get("result")
+        return box.get("answer")
+
+    # The result of method, None without an answer in time or with an error.
+    def call(self, method, params=None, wait=ANSWER_WAIT):
+        answer = self.answer(method, params, wait)
+        return answer.get("result") if answer else None
 
     def on_answer(self, payload):
         try:
@@ -59,7 +64,7 @@ class OsRpc:
         with self._lock:
             waiting = self._waiting.get(answer.get("id"))
         if waiting:
-            waiting[1]["result"] = answer.get("result")
+            waiting[1]["answer"] = answer
             waiting[0].set()
 
     # The answer of the OS, None without one in time; the gate reads hold.json, the answer only tells why not.
@@ -90,6 +95,11 @@ class Probe:
         if isinstance(state, dict):
             with self._lock:
                 self._state, self._state_t = state, time.time()
+
+    # Whether a robot_state came at or after t (unix s).
+    def seen_since(self, t):
+        with self._lock:
+            return self._state_t is not None and self._state_t >= t
 
     def bits(self):
         with self._lock:

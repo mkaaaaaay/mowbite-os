@@ -52,8 +52,10 @@ PATTERNS = ("pattern read mowbite/auth/response/%c", "pattern read mowbite/stop/
             "pattern read rpc/response/%c", "pattern write mowbite/auth/session/%u")
 DEVICE_WRITES = ("rpc/request", "action", "teleop")
 HA_WRITES = ("rpc/request", "action")
-# No topic a client may read may take in these: requests of others and the anteroom.
-UNREADABLE = ("rpc/request", "mowbite/auth/request", "mowbite/auth/session/x", "mowbite/host/status")
+# No topic a client may read may take in these: requests of others, which carry their client ids, and what only the
+# host and the bridge speak.
+UNREADABLE = ("rpc/request", "mowbite/auth/request", "mowbite/auth/session/x", "mowbite/stop", "mowbite/host/status",
+              "mowbite/host/confirmed", "mowbite/host/event")
 
 
 class AuthRefused(Refused):
@@ -145,10 +147,11 @@ def rights_file(accounts, read_topics):
 class Login:
     """path: the list (its folder root only); at_rest(): None at rest, else why not; quiet(): within the quiet hours
     of the sound; note(event): an event to send; apply_accounts(accounts): the broker takes the list, raises when it
-    did not; info(): name and platform for the status; clock: unix s."""
+    did not; info(): name and platform for the status; clock: unix s; armable(): None when the OS can run behind an
+    armed broker, else why not."""
 
-    def __init__(self, path, at_rest, quiet, note, apply_accounts, info, clock=time.time):
-        self.path, self.at_rest, self.quiet, self.note = path, at_rest, quiet, note
+    def __init__(self, path, at_rest, quiet, note, apply_accounts, info, clock=time.time, armable=lambda: None):
+        self.path, self.at_rest, self.quiet, self.note, self.armable = path, at_rest, quiet, note, armable
         self.apply_accounts, self.info, self.clock = apply_accounts, info, clock
         self.busy = None
         self.request = None
@@ -291,14 +294,14 @@ class Login:
             except Exception as error:  # noqa: BLE001 - tried again on the next tick
                 print(f"login: the broker did not take the list: {error}", flush=True)
 
-    def press(self):
-        """A short press of the key: opens the window of the open request ("opened"), refuses away from rest
+    def press(self, proof="button"):
+        """A short press of the key (proof "button") or its stand-in on a mower without one ("console"): opens the window of the open request ("opened"), refuses away from rest
         ("refused"), and without a request lifts the throttle of the requests ("reset")."""
         now = self.clock()
         if self.request and self.request["until"] > now:
             if self.at_rest() is not None:
                 return "refused"
-            self.window = {"until": int(now) + WINDOW_S, "proof": "button", "commit": self.request["commit"]}
+            self.window = {"until": int(now) + WINDOW_S, "proof": proof, "commit": self.request["commit"]}
             self.request = None
             self.note({"type": "AUTH_WINDOW_OPENED", "severity": "warning"})
             return "opened"
@@ -373,6 +376,9 @@ class Login:
         if self.state != "open":
             raise AuthRefused("AUTH_ARMED")
         self._rest()
+        why = self.armable()
+        if why is not None:
+            raise AuthRefused("LOGIN_NEEDS_NEWER", why)
         self.busy, self.failure = "arming", None
         return {"state": self.state, "busy": self.busy}
 

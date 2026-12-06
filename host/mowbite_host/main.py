@@ -13,7 +13,7 @@ import socket
 import time
 
 import mowbite_boot
-from mowbite_host import broker, carrier, installer, net, origin, os_state, paths, service, updater
+from mowbite_host import auth, broker, carrier, command, gate, installer, net, origin, os_state, paths, service, updater
 
 
 # The socket of systemd for this service (Type=notify, WatchdogSec), none outside one. Taken out of the environment:
@@ -81,10 +81,25 @@ def run():
         os.makedirs(place.opt, exist_ok=True)
 
     host = None
-    client, rpc, check = broker.attach(where, "mowbite-host", [("rpc/request", 1)],
+    rpc = None
+    login = auth.Auth(where, command.run, at_rest=lambda: host.login_rest() if host else "the host starts",
+                      quiet=lambda: bool((rpc.call("sound.list") or {}).get("quiet_now")) if rpc else False,
+                      info=lambda: {"name": None, "platform": tool.platform()},
+                      play=lambda notes: host and host.gesture.play(notes))
+    try:
+        session = gate.session_of_this_boot(where)
+        login.prepare(at_rest=session is None or (session.get("clean") is False and session.get("state") == "IDLE"))
+    except Exception as error:  # noqa: BLE001 - without the login the host still answers update.* and host.*
+        print(f"login: {type(error).__name__}: {error}", flush=True)
+        login.mode = "none"
+    client, rpc, check = broker.attach(where, "mowbite-host", [("rpc/request", 1), *login.subscriptions()],
                                        other=lambda m: host and host.on_request(m),
                                        on_connect=lambda: host and host.connected(),
-                                       will=(service.HOST_STATUS, service.OFFLINE))
+                                       will=(service.HOST_STATUS, service.OFFLINE), connection=login.connection())
+    login.publish, login.rpc = client.publish, rpc
+    login.connected = lambda: client.connected
+    login.os_ready = lambda since: host is not None and (host.watch.read()["state"] != "running"
+                                                          or check.seen_since(since))
     service_os = carrier.of(where)
     inbox = origin.Inbox(where, alive=lambda: notify("WATCHDOG=1"))
     tool = updater.Updater(where, service_os, installer.health_of(where, service_os, check), inbox, rpc,
@@ -101,7 +116,9 @@ def run():
             step()
         except Exception as error:  # noqa: BLE001
             print(f"{name}: {type(error).__name__}: {error}", flush=True)
-    host = service.Host(where, tool, os_state.OsWatch(where, service_os, tool), service_os, client.publish)
+    host = service.Host(where, tool, os_state.OsWatch(where, service_os, tool), service_os, client.publish,
+                        auth=login if login.mode != "none" else None)
+    host.restart_self = lambda: stopping.append(True)
     client.start()
     settle = Settle(tool, client)
 

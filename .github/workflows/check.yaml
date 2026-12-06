@@ -88,7 +88,7 @@ jobs:
           persist-credentials: false
 
       - name: Tools for the end-to-end test
-        run: sudo apt-get install -y --no-install-recommends mosquitto python3-paho-mqtt
+        run: sudo apt-get install -y --no-install-recommends mosquitto python3-paho-mqtt python3-cryptography
 
       - name: Updater and web tests
         run: |
@@ -96,7 +96,8 @@ jobs:
                    platform/tron/rootfs/test_base_packages.py platform/tron/rootfs/test_unpack.py \
                    platform/tron/rootfs/test_setup_ap.py platform/tron/rootfs/test_bluesleep_lock.py \
                    platform/tron/rootfs/test_crash.py \
-                   host/test/test_compat.py host/test/test_updater.py \
+                   host/test/test_compat.py host/test/test_updater.py host/test/test_srp.py \
+                   host/test/test_box.py host/test/test_login.py host/test/test_auth.py \
                    host/test/test_components.py host/test/test_host_update.py host/test/test_service.py \
                    host/test/test_e2e.py web/test/test_web.py; do
             /usr/bin/python3 -I "$t"

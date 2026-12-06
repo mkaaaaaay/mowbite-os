@@ -840,6 +840,79 @@ H: Handlers=kbd event5
 """
 
 
+class SinglePressTest(unittest.TestCase):
+    """A press alone opens the window of the login; a burst of presses does not."""
+
+    def take(self, downs, now):
+        g = gesture.Gesture(None, None)
+        g._downs = list(downs)
+        return g.take_single(clock=lambda: now)
+
+    def test_single(self):
+        self.assertTrue(self.take([10.0], 12.0))
+
+    def test_judged_only_after_the_gap(self):
+        self.assertFalse(self.take([10.0], 11.0))
+
+    def test_burst_is_no_single(self):
+        self.assertFalse(self.take([10.0, 11.0], 20.0))
+        self.assertFalse(self.take([10.0, 10.5, 11.0, 11.5, 12.0], 20.0))
+
+    def test_single_after_a_burst(self):
+        self.assertTrue(self.take([10.0, 10.5, 15.0], 20.0))
+
+
+class LoginServiceTest(CallsBase):
+    """The login inside the service: auth topics go to the login, host.ssh needs the box once a password is set."""
+
+    def setUp(self):
+        super().setUp()
+        from mowbite_host import auth
+        self.auth_mod = auth
+        os.makedirs(os.path.dirname(self.paths.mosquitto_unit), exist_ok=True)
+        self.write(self.paths.mosquitto_unit, "")
+        os.makedirs(os.path.dirname(self.paths.mosquitto_conf), exist_ok=True)
+        self.commands.on(["systemctl"], (0, "", ""))
+        self.auth = auth.Auth(self.paths, self.commands, at_rest=lambda: None, quiet=lambda: False,
+                              info=lambda: {"name": None, "platform": "tron"}, read_topics=lambda: ["robot_state/json"])
+        self.auth.prepare(at_rest=True)
+        self.auth.publish = lambda topic, text, retain: self.published(topic, text or "null", retain)
+        self.auth.connected = lambda: True
+        self.host = service.Host(self.paths, self.updater, self.watch, self.fake, self.published, self.commands,
+                                 auth=self.auth)
+
+    def test_auth_request_through_the_queue(self):
+        request = {"jsonrpc": "2.0", "id": "1", "method": "auth.request_window", "params": {"commit": "x"},
+                   "client": "c1"}
+        self.host.on_request(Message(self.auth_mod.REQUEST, json.dumps(request).encode(), False))
+        item = self.host.requests.get_nowait()
+        self.assertTrue(callable(item))
+        item()
+        answer = self.published.last(self.auth_mod.RESPONSE + "c1")[1]
+        self.assertEqual(answer["error"]["data"]["reason"], "INVALID")
+
+    def test_auth_topic_never_runs_host_methods(self):
+        request = {"jsonrpc": "2.0", "id": "1", "method": "host.ssh", "params": {}, "client": "c1"}
+        self.host.on_request(Message(self.auth_mod.REQUEST, json.dumps(request).encode(), False))
+        self.host.requests.get_nowait()()
+        answer = self.published.last(self.auth_mod.RESPONSE + "c1")[1]
+        self.assertEqual(answer["error"]["code"], -32601)
+
+    def test_host_ssh_needs_the_box_once_set(self):
+        self.auth.login.state = "set"
+        answers = self.ask("host.ssh", {"on": True})
+        self.assertEqual(answers[0][1]["error"]["data"]["reason"], "AUTH_CONFIRM_NEEDED")
+        self.assertEqual(answers[0][1]["error"]["code"], -32001)
+        self.auth.login.state = "unset"
+        self.assertNotIn("AUTH_CONFIRM_NEEDED", json.dumps(self.ask("host.ssh", {"on": True})))
+
+    def test_status_names_the_calls_of_the_box(self):
+        self.auth.mode = "login"
+        confirm = self.host.host_status()["confirm"]
+        self.assertIn("host.wifi_set", confirm)
+        self.assertIn("ntrip.set", confirm)
+
+
 class GestureTest(CallsBase):
     def setUp(self):
         super().setUp()

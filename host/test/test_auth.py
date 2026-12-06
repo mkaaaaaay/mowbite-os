@@ -1,0 +1,463 @@
+"""The login on the broker (auth.py): the files and the start modes, auth.* over the topics of the service, a call that
+needs the box, arming with its broker switch, and (with mosquitto installed) the rights against a real broker.
+
+  python3 -I host/test/test_auth.py
+"""
+import hashlib
+import json
+import os
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.join(HERE, "..", "boot"))
+sys.path.insert(0, HERE)
+from mowbite_host import Refused, auth, box, login, paths, srp  # noqa: E402
+from mowbite_host.broker import Message  # noqa: E402
+import support  # noqa: E402
+from test_login import KDF, PASSWORD, key_line, new_secret  # noqa: E402
+
+TOPICS = ["robot_state/json", "events/json", "sensors/#"]
+
+
+class Run:
+    """systemctl and the rest as the host calls them; reload and restart act on a real mosquitto when one is given."""
+
+    def __init__(self):
+        self.ran = []
+        self.process = None
+        self.start = None
+
+    def __call__(self, argv, timeout=30, input=None):  # noqa: A002
+        self.ran.append(argv)
+        if argv[:2] == ["systemctl", "kill"] and self.process:
+            self.process.send_signal(signal.SIGHUP)
+            time.sleep(0.3)
+        if argv[:2] == ["systemctl", "restart"] and self.start:
+            self.start()
+        return 0, "", ""
+
+    def count(self, verb):
+        return sum(1 for argv in self.ran if argv[:2] == ["systemctl", verb])
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.paths = paths.Paths(self.root)
+        os.makedirs(os.path.dirname(self.paths.mosquitto_unit))
+        open(self.paths.mosquitto_unit, "w").close()
+        os.makedirs(os.path.dirname(self.paths.mosquitto_conf))
+        self.run = Run()
+        self.rest = None
+        self.sent = []
+        self.auth = self.make()
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def make(self):
+        a = auth.Auth(self.paths, self.run, at_rest=lambda: self.rest, quiet=lambda: False,
+                      info=lambda: {"name": None, "platform": "tron"}, read_topics=lambda: TOPICS)
+        a.publish = lambda topic, text, retain: self.sent.append((topic, text, retain)) or True
+        a.connected = lambda: True
+        return a
+
+    def answers(self, client):
+        return [json.loads(text) for topic, text, _ in self.sent if topic == auth.RESPONSE + client]
+
+    def ask(self, method, params=None, user=None, client="c1", host_call=None):
+        topic = auth.REQUEST if user is None else auth.SESSION + user
+        request = {"jsonrpc": "2.0", "id": "7", "method": method, "params": params or {}, "client": client}
+        routed = self.auth.routed(Message(topic, json.dumps(request).encode(), False))
+        self.assertIsNotNone(routed)
+        self.auth.handle(*routed, host_call or (lambda m, p: {"host": m}))
+        return self.answers(client)[-1]
+
+    def status(self):
+        return json.loads([text for topic, text, _ in self.sent if topic == auth.STATUS][-1])
+
+    def wait_switch(self):
+        deadline = time.time() + 10
+        while self.auth.login.busy and time.time() < deadline:
+            self.auth.look()
+            time.sleep(0.05)
+        self.auth.look()
+
+
+class Files(Base):
+    def test_open_until_the_owner_arms(self):
+        self.assertEqual(self.auth.prepare(at_rest=True), "login")
+        with open(self.paths.mosquitto_conf) as f:
+            conf = f.read()
+        self.assertIn("per_listener_settings true", conf)
+        self.assertIn("listener 1884 127.0.0.1", conf)
+        self.assertNotIn("allow_anonymous true\npassword_file", conf.split("listener 1883")[0])
+        with open(os.path.join(self.paths.broker_files, "external.acl")) as f:
+            self.assertIn("topic readwrite #", f.read())
+        self.assertEqual(self.run.count("restart"), 1)
+
+    def test_files_are_not_world_readable(self):
+        self.auth.prepare(at_rest=True)
+        for name in ("internal.passwd", "external.passwd", "external.acl"):
+            mode = os.stat(os.path.join(self.paths.broker_files, name)).st_mode & 0o777
+            self.assertEqual(mode, 0o640, name)
+        self.assertEqual(os.stat(self.paths.bridge_key).st_mode & 0o777, 0o640)
+
+    def test_bridge_keeps_its_key_host_takes_a_new_one(self):
+        self.auth.prepare(at_rest=True)
+        with open(self.paths.bridge_key) as f:
+            bridge = f.read()
+        first = self.auth.host_key
+        again = self.make()
+        self.assertEqual(again.prepare(at_rest=True), "login")
+        with open(self.paths.bridge_key) as f:
+            self.assertEqual(f.read(), bridge)
+        self.assertNotEqual(again.host_key, first)
+        # The same configuration: a reload for the new host key, no restart.
+        self.assertEqual(self.run.count("restart"), 1)
+        self.assertEqual(self.run.count("kill"), 1)
+
+    def test_migrate_waits_for_rest(self):
+        with open(self.paths.mosquitto_conf, "w") as f:
+            f.write("allow_anonymous true\nlistener 1883\n")
+        self.assertEqual(self.auth.prepare(at_rest=False), "migrate")
+        self.assertEqual(self.run.count("restart"), 0)
+        self.assertEqual(self.auth.connection(), None)
+        self.assertFalse(self.auth.migrate_due(False))
+        self.assertTrue(self.auth.migrate_due(True))
+        self.assertEqual(self.run.count("restart"), 1)
+
+    def test_armed_list_restarts_at_once(self):
+        self.auth.prepare(at_rest=True)
+        self.auth.login.state = "unset"
+        self.auth.login._save()
+        with open(self.paths.mosquitto_conf, "w") as f:
+            f.write("allow_anonymous true\nlistener 1883\n")
+        self.assertEqual(self.make().prepare(at_rest=False), "login")
+
+    def test_no_broker_of_the_mower(self):
+        os.remove(self.paths.mosquitto_unit)
+        self.assertEqual(self.auth.prepare(at_rest=True), "none")
+        self.assertEqual(self.run.ran, [])
+
+
+class Flow(Base):
+    def setUp(self):
+        super().setUp()
+        self.auth.prepare(at_rest=True)
+        self.auth.connected_again()
+
+    def arm(self):
+        s, commit = new_secret()
+        self.assertIn("result", self.ask("auth.request_window", {"commit": commit}))
+        self.assertEqual(self.auth.press(), "opened")
+        answer = self.ask("auth.arm")
+        self.assertEqual(answer["result"]["busy"], "arming")
+        self.wait_switch()
+        self.assertEqual(self.status()["state"], "unset")
+        return s
+
+    def set_password(self):
+        s = self.arm()
+        salt = secrets.token_bytes(16)
+        x = srp.password_x(PASSWORD, salt, KDF["n"], 8, 1)
+        answer = self.ask("auth.set_password", {"salt": box.b64(salt), "kdf": KDF, "s": s,
+                                                "verifier": box.b64(srp.PROFILE.pad(srp.PROFILE.verifier(x)))})
+        self.assertEqual(answer["result"]["state"], "set")
+
+    def test_status_retained_and_answers_carry_now(self):
+        status = self.status()
+        self.assertEqual((status["state"], status["platform"]), ("open", "tron"))
+        self.assertTrue(any(topic == auth.STATUS and retain for topic, _, retain in self.sent))
+        answer = self.ask("auth.request_window", {"commit": "x"})
+        self.assertEqual(answer["error"]["data"]["reason"], "INVALID")
+        self.assertIn("now", answer["error"]["data"])
+        answer = self.ask("auth.request_window", {"commit": new_secret()[1]})
+        self.assertIn("now", answer["result"])
+        self.assertEqual(answer["id"], "7")
+
+    def test_drops_what_is_not_a_request(self):
+        for topic, payload in ((auth.REQUEST, b"{}"), (auth.REQUEST, b'{"method":"auth.start","client":"a/b"}'),
+                               (auth.REQUEST, b"no json"), (auth.SESSION + "root", b'{"method":"x","client":"c"}'),
+                               ("rpc/request", b'{"method":"auth.start","client":"c"}')):
+            self.assertIsNone(self.auth.routed(Message(topic, payload, False)), (topic, payload))
+        self.assertIsNone(self.auth.routed(Message(auth.REQUEST, b'{"method":"x","client":"c"}', True)))
+
+    def test_arming_switches_the_broker(self):
+        restarts = self.run.count("restart")
+        self.arm()
+        self.assertEqual(self.run.count("restart"), restarts + 1)
+        with open(os.path.join(self.paths.broker_files, "external.acl")) as f:
+            acl = f.read()
+        self.assertNotIn("topic readwrite #", acl)
+        self.assertIn("topic read mowbite/auth/status", acl)
+
+    def test_arming_that_fails_goes_back(self):
+        s, commit = new_secret()
+        self.ask("auth.request_window", {"commit": commit})
+        self.auth.press()
+        self.auth.os_ready = lambda since: False
+        auth_switch = auth.SWITCH_S
+        auth.SWITCH_S = 0.3
+        try:
+            self.ask("auth.arm")
+            self.wait_switch()
+        finally:
+            auth.SWITCH_S = auth_switch
+        status = self.status()
+        self.assertEqual((status["state"], status["failure"]["reason"]), ("open", "ARMING_FAILED"))
+        with open(os.path.join(self.paths.broker_files, "external.acl")) as f:
+            self.assertIn("topic readwrite #", f.read())
+
+    def test_arming_needs_an_os_that_names_its_topics(self):
+        self.auth.read_topics = lambda: []
+        s, commit = new_secret()
+        self.ask("auth.request_window", {"commit": commit})
+        self.auth.press()
+        self.assertEqual(self.ask("auth.arm")["error"]["data"]["reason"], "LOGIN_NEEDS_NEWER")
+
+    def test_console_press(self):
+        _, commit = new_secret()
+        self.ask("auth.request_window", {"commit": commit})
+        os.makedirs(os.path.dirname(self.paths.login_press), exist_ok=True)
+        open(self.paths.login_press, "w").close()
+        self.auth.look()
+        self.assertEqual(self.status()["window"]["proof"], "console")
+        self.assertFalse(os.path.exists(self.paths.login_press))
+
+    def test_events_go_to_the_bridge(self):
+        self.ask("auth.request_window", {"commit": new_secret()[1]})
+        events = [json.loads(text) for topic, text, _ in self.sent if topic == auth.EVENT]
+        self.assertEqual(events[-1]["type"], "AUTH_WINDOW_REQUESTED")
+
+    def test_signed_in_and_the_box(self):
+        self.set_password()
+        self.assertEqual(self.auth.refusal("host.ssh")["data"]["reason"], "AUTH_CONFIRM_NEEDED")
+        self.assertEqual(self.auth.refusal("host.ssh")["code"], auth.CONFIRM_NEEDED)
+        self.assertIsNone(self.auth.refusal("update.status"))
+        # Sign in over the topics.
+        a = srp.secret()
+        start = self.ask("auth.start", {"a": box.b64(srp.PROFILE.pad(srp.PROFILE.public_a(a)))})["result"]
+        x = srp.password_x(PASSWORD, box.unb64(start["salt"]), KDF["n"], 8, 1)
+        client = srp.PROFILE.client_session(x, a, box.unb64(start["b"]))
+        grant = box.b64(json.dumps({"kind": "device", "name": "Phone", "key_hash": key_line(b"k" * 32)}).encode())
+        done = self.ask("auth.finish", {"session": start["session"], "m1": box.b64(client.m1), "grant": grant,
+                                        "mac": box.grant_mac(client.K, start["session"], grant)})["result"]
+        user = done["user"]
+        with open(os.path.join(self.paths.broker_files, "external.passwd")) as f:
+            self.assertTrue(f.read().startswith(user + ":"))
+        # A confirmation, then host.ssh in the box reaches the host.
+        a = srp.secret()
+        start = self.ask("auth.confirm_start", {"a": box.b64(srp.PROFILE.pad(srp.PROFILE.public_a(a)))},
+                         user=user)["result"]
+        client = srp.PROFILE.client_session(x, a, box.unb64(start["b"]))
+        self.ask("auth.confirm_finish", {"session": start["session"], "m1": box.b64(client.m1)}, user=user)
+        keys = box.keys(client.K)
+        seen = []
+        sealed = box.seal(keys.call, "call", start["session"], 1, {"method": "host.ssh", "params": {"on": False}})
+        answer = self.ask("auth.confirmed", {"session": start["session"], "n": 1, "box": sealed}, user=user,
+                          host_call=lambda m, p: seen.append((m, p)) or {"ssh": "off"})["result"]
+        inner = box.open_box(keys.result, "result", start["session"], 1, answer["box"])
+        self.assertEqual(inner, {"result": {"ssh": "off"}})
+        self.assertEqual(seen, [("host.ssh", {"on": False})])
+        # A refusal of the host comes back inside the box.
+        sealed = box.seal(keys.call, "call", start["session"], 2, {"method": "host.usb_mode", "params": {}})
+
+        def refuse(m, p):
+            raise Refused("UNSUPPORTED", "only a Tron has the USB mode")
+        answer = self.ask("auth.confirmed", {"session": start["session"], "n": 2, "box": sealed}, user=user,
+                          host_call=refuse)["result"]
+        inner = box.open_box(keys.result, "result", start["session"], 2, answer["box"])
+        self.assertEqual(inner["error"]["data"]["reason"], "UNSUPPORTED")
+        # An OS call goes to the bridge's confirmed topic.
+        calls = []
+
+        class Rpc:
+            def answer(self, method, params=None, wait=0, topic=None):
+                calls.append((method, topic))
+                return {"result": {"has_password": True}}
+        self.auth.rpc = Rpc()
+        sealed = box.seal(keys.call, "call", start["session"], 3, {"method": "ntrip.set", "params": {}})
+        answer = self.ask("auth.confirmed", {"session": start["session"], "n": 3, "box": sealed}, user=user)["result"]
+        self.assertEqual(box.open_box(keys.result, "result", start["session"], 3, answer["box"]),
+                         {"result": {"has_password": True}})
+        self.assertEqual(calls, [("ntrip.set", auth.CONFIRMED)])
+        # Not in the list: nowhere.
+        sealed = box.seal(keys.call, "call", start["session"], 4, {"method": "mowing.start", "params": {}})
+        answer = self.ask("auth.confirmed", {"session": start["session"], "n": 4, "box": sealed}, user=user)["result"]
+        inner = box.open_box(keys.result, "result", start["session"], 4, answer["box"])
+        self.assertEqual(inner["error"]["code"], login.NOT_FOUND)
+        self.assertEqual(calls, [("ntrip.set", auth.CONFIRMED)])
+
+
+@unittest.skipUnless(shutil.which("mosquitto"), "mosquitto is not installed")
+class RealBroker(Base):
+    """The files the host writes, on a real mosquitto: who reads and writes what."""
+
+    def setUp(self):
+        super().setUp()
+        import paho.mqtt.client as mqtt
+        self.mqtt = mqtt
+        self.auth.files.ports = (support.free_port(), support.free_port(), support.free_port())
+        self.internal, self.outer, _ = self.auth.files.ports
+        # mosquitto reads its files as the user mosquitto, after it gave up root.
+        os.chmod(self.root, 0o755)
+        self.process = None
+        self.run.start = self.start_broker
+        self.clients = []
+        self.auth.prepare(at_rest=True)
+
+    def tearDown(self):
+        for c in self.clients:
+            c.loop_stop()
+            c.disconnect()
+        if self.process:
+            self.process.terminate()
+            self.process.wait()
+        super().tearDown()
+
+    def start_broker(self):
+        if self.process:
+            self.process.terminate()
+            self.process.wait()
+        self.process = subprocess.Popen(["mosquitto", "-c", self.paths.mosquitto_conf], stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL)
+        self.run.process = self.process
+        deadline = time.time() + 5
+        import socket
+        while time.time() < deadline:
+            try:
+                socket.create_connection(("127.0.0.1", self.outer), 0.2).close()
+                return
+            except OSError:
+                time.sleep(0.05)
+
+    def connect(self, port, user=None, password=None, client_id=None, subscribe=()):
+        got = []
+        state = {"rc": None, "gone": False}
+        c = self.mqtt.Client(client_id=client_id or "t" + secrets.token_hex(4), protocol=self.mqtt.MQTTv311)
+        if user:
+            c.username_pw_set(user, password)
+        c.on_connect = lambda cl, u, f, rc: state.update(rc=rc)
+        c.on_disconnect = lambda cl, u, rc: state.update(gone=True)
+        c.on_message = lambda cl, u, m: got.append((m.topic, m.payload))
+        c.reconnect_delay_set(10, 10)
+        c.connect("127.0.0.1", port)
+        c.loop_start()
+        self.clients.append(c)
+        deadline = time.time() + 3
+        while state["rc"] is None and time.time() < deadline:
+            time.sleep(0.02)
+        for topic in subscribe:
+            c.subscribe(topic, 1)
+        time.sleep(0.3)
+        return c, got, state
+
+    def bridge(self):
+        with open(self.paths.bridge_key) as f:
+            return self.connect(self.internal, "bridge", f.read().strip(), subscribe=["#"])
+
+    def publish(self, c, topic, text="x"):
+        c.publish(topic, text, qos=1)
+        time.sleep(0.3)
+
+    def arm(self, accounts=()):
+        self.auth.login.state = "unset"
+        for account in accounts:
+            self.auth.login._accounts.append(account)
+        self.auth.files.external("unset", self.auth.login.accounts(), TOPICS)
+        self.start_broker()
+
+    def test_open_is_as_without_a_login(self):
+        _, bridge_got, _ = self.bridge()
+        anon, got, _ = self.connect(self.outer, subscribe=["#"])
+        self.publish(anon, "rpc/request")
+        self.assertIn("rpc/request", [t for t, _ in bridge_got])
+        self.assertIn("rpc/request", [t for t, _ in got])
+
+    def test_internal_needs_its_key(self):
+        _, _, state = self.connect(self.internal)
+        self.assertNotEqual(state["rc"], 0)
+        _, _, state = self.connect(self.internal, "bridge", "wrong")
+        self.assertNotEqual(state["rc"], 0)
+        _, _, state = self.connect(self.internal, "host", self.auth.host_key)
+        self.assertEqual(state["rc"], 0)
+        # The key of an outer account does not count inside.
+        self.arm([{"id": "abcdefghij", "kind": "device", "name": "P", "created": 0,
+                   "key_hash": auth.key_line("devicekey")}])
+        _, _, state = self.connect(self.internal, "d-abcdefghij", "devicekey")
+        self.assertNotEqual(state["rc"], 0)
+
+    def test_armed_anteroom_only(self):
+        self.arm()
+        bridge, bridge_got, _ = self.bridge()
+        anon, got, _ = self.connect(self.outer, client_id="anon1",
+                                    subscribe=["#", "robot_state/json", auth.STATUS, auth.RESPONSE + "anon1",
+                                               auth.RESPONSE + "other", "mowbite/stop/response/anon1"])
+        for topic in ("robot_state/json", auth.STATUS, auth.RESPONSE + "anon1", auth.RESPONSE + "other",
+                      "rpc/request", "mowbite/stop/response/anon1"):
+            self.publish(bridge, topic)
+        topics = [t for t, _ in got]
+        self.assertEqual(sorted(set(topics)), sorted([auth.STATUS, auth.RESPONSE + "anon1",
+                                                      "mowbite/stop/response/anon1"]))
+        for topic in ("rpc/request", "action", auth.REQUEST, auth.SESSION + "d-abcdefghij", auth.STATUS,
+                      "mowbite/host/status", auth.CONFIRMED, auth.EVENT):
+            self.publish(anon, topic, "from anon " + topic)
+        self.assertEqual(sorted(t for t, p in bridge_got if p.startswith(b"from anon")), [auth.REQUEST])
+
+    def test_device_and_ha(self):
+        self.arm([{"id": "abcdefghij", "kind": "device", "name": "P", "created": 0,
+                   "key_hash": auth.key_line("devicekey")},
+                  {"id": "klmnopqrst", "kind": "ha", "name": "H", "created": 0, "key_hash": auth.key_line("hakey")}])
+        bridge, bridge_got, _ = self.bridge()
+        dev, got, state = self.connect(self.outer, "d-abcdefghij", "devicekey", client_id="dev1",
+                                       subscribe=["#", "rpc/request", "robot_state/json", "rpc/response/dev1",
+                                                  "rpc/response/other", "mowbite/stop", "mowbite/stop/#"])
+        self.assertEqual(state["rc"], 0)
+        for topic in ("robot_state/json", "rpc/request", "rpc/response/dev1", "rpc/response/other", "sensors/imu",
+                      "mowbite/stop", "mowbite/stop/response/other"):
+            self.publish(bridge, topic)
+        self.assertEqual(sorted(set(t for t, _ in got)), ["robot_state/json", "rpc/response/dev1", "sensors/imu"])
+        for topic in ("rpc/request", "action", "teleop", auth.SESSION + "d-abcdefghij",
+                      auth.SESSION + "d-klmnopqrst", "robot_state/json", auth.CONFIRMED):
+            self.publish(dev, topic, "from dev " + topic)
+        self.assertEqual(sorted(t for t, p in bridge_got if p.startswith(b"from dev")),
+                         sorted(["rpc/request", "action", "teleop", auth.SESSION + "d-abcdefghij"]))
+        ha, _, state = self.connect(self.outer, "ha-klmnopqrst", "hakey")
+        self.assertEqual(state["rc"], 0)
+        for topic in ("teleop", "action"):
+            self.publish(ha, topic, "from ha " + topic)
+        self.assertEqual([t for t, p in bridge_got if p.startswith(b"from ha")], ["action"])
+        _, _, state = self.connect(self.outer, "d-abcdefghij", "wrong")
+        self.assertNotEqual(state["rc"], 0)
+
+    def test_revoke_drops_the_connection(self):
+        self.arm([{"id": "abcdefghij", "kind": "device", "name": "P", "created": 0,
+                   "key_hash": auth.key_line("devicekey")},
+                  {"id": "klmnopqrst", "kind": "device", "name": "Q", "created": 0,
+                   "key_hash": auth.key_line("otherkey")}])
+        self.auth.mode = "login"
+        _, _, gone = self.connect(self.outer, "d-abcdefghij", "devicekey")
+        _, _, stays = self.connect(self.outer, "d-klmnopqrst", "otherkey")
+        self.assertEqual((gone["rc"], stays["rc"]), (0, 0))
+        self.auth.login._drop(self.auth.login._accounts[0])
+        self.auth._apply(self.auth.login.accounts())
+        time.sleep(0.5)
+        self.assertTrue(gone["gone"])
+        self.assertFalse(stays["gone"])
+        _, _, again = self.connect(self.outer, "d-abcdefghij", "devicekey")
+        self.assertNotEqual(again["rc"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

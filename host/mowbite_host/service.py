@@ -12,7 +12,7 @@ import re
 import threading
 import time
 
-from mowbite_host import Refused, command, files, gate, gesture, ssh, trial, wifi
+from mowbite_host import Refused, auth, command, files, gate, gesture, ssh, trial, wifi
 from mowbite_host.updater import COMPONENTS
 
 SCHEMA = 1
@@ -75,8 +75,12 @@ class Host:
     """updater: updater.Updater; watch: os_state.OsWatch; carrier: what runs the OS; publish(topic, text, retain,
     correlation=None) sends when connected; run: command.run."""
 
-    def __init__(self, paths, updater, watch, carrier, publish, run=command.run):
+    def __init__(self, paths, updater, watch, carrier, publish, run=command.run, auth=None):
         self.paths, self.updater, self.watch, self.carrier, self.publish = paths, updater, watch, carrier, publish
+        # The login on the broker (auth.Auth), None where the host has no broker of its own.
+        self.auth = auth
+        # Called once the broker took its configuration after a migration: the host starts again to connect anew.
+        self.restart_self = lambda: None
         self.run_command = run
         self.wifi = wifi.Wifi(paths, run)
         self.gesture = gesture.Gesture(paths, run)
@@ -112,7 +116,8 @@ class Host:
         }
 
     def host_status(self):
-        return {"schema": SCHEMA, "online": True, "t": int(time.time()), "methods": list(METHODS), "os": self._os,
+        confirm = list(auth.CONFIRM_HOST + auth.CONFIRM_OS) if self.auth and self.auth.mode == "login" else []
+        return {"confirm": confirm, "schema": SCHEMA, "online": True, "t": int(time.time()), "methods": list(METHODS), "os": self._os,
                 "trial": trial.active(self.paths), "wifi": self.wifi.status(),
                 "setup_wifi": {"until": self._setup_until} if self._setup_until else None,
                 "setup_wifi_gesture": self.gesture.describe(), "ssh": self.ssh.status(),
@@ -129,12 +134,30 @@ class Host:
         self._os = self.watch.read()
         if self.gesture.take():
             self._on_gesture()
+        if self.auth is not None:
+            if self.gesture.take_single():
+                self.auth.press()
+            self.auth.look()
+            if self.auth.migrate_due(self.login_rest() is None):
+                print("login: the broker runs its configuration now, the host starts again", flush=True)
+                self.restart_self()
         self._setup_until = self.gesture.until()
         shown = (self._os, trial.active(self.paths), self.wifi.status(), self._setup_until, self.usb_mode_failed,
                  self.ssh.status(), self._drivers_on())
         if shown != self._shown:
             self._shown = shown
             self.publish(HOST_STATUS, json.dumps(self.host_status()), True)
+
+    # None when the mower is at rest for the login (the OS off, or idle; an emergency does not count), else why not.
+    def login_rest(self):
+        if (self._os or {}).get("state") != "running":
+            return None
+        session = gate.session_of_this_boot(self.paths)
+        if session is None or session.get("clean") is not False:
+            return "MowBite OS is starting or stopping"
+        if session.get("state") != "IDLE":
+            return f"MowBite OS is {session.get('state')}"
+        return None
 
     # The gesture of the buttons: the setup WLAN, with a tone whether it opened.
     def _on_gesture(self):
@@ -153,11 +176,23 @@ class Host:
         if self._os is None:
             self._os = self.watch.read()
         self.publish(HOST_STATUS, json.dumps(self.host_status()), True)
+        if self.auth is not None:
+            self.auth.connected_again()
         self.publish(UPDATE_STATUS, self._update_text or json.dumps(self.updater.status()), True)
 
     # From the thread of the broker client: requests for the host go to the queue of the main loop.
     def on_request(self, message):
         if message.retained:
+            return
+        if self.auth is not None:
+            routed = self.auth.routed(message)
+            if routed is not None:
+                try:
+                    self.requests.put_nowait(lambda: self.auth.handle(*routed, self.host_call))
+                except queue.Full:
+                    pass
+                return
+        if message.topic != "rpc/request":
             return
         # Whoever sends a request reaches the mower, over the network it is on now.
         self.wifi.reached()
@@ -187,15 +222,12 @@ class Host:
         params = request.get("params")
         if params is None:
             params = {}
+        refusal = self.auth.refusal(method) if self.auth is not None else None
         try:
-            if not isinstance(params, dict):
-                raise Invalid("params has to be an object")
-            if self.rebooting:
-                raise Refused("BUSY", "the mower reboots into the USB mode")
-            if method.startswith("update.") and isinstance(params.get("app_version"), str):
-                self.updater.remember_app(params["app_version"])
-            result = self._methods[method](params)
-            reply = {"jsonrpc": "2.0", "id": call_id, "result": self.updater.status() if result is None else result}
+            if refusal is not None:
+                reply = {"jsonrpc": "2.0", "id": call_id, "error": refusal}
+            else:
+                reply = {"jsonrpc": "2.0", "id": call_id, "result": self._call(method, params)}
         except (Invalid, wifi.Invalid) as why:
             reply = self._error(call_id, INVALID_PARAMS, str(why), "INVALID")
         except Refused as why:
@@ -205,6 +237,25 @@ class Host:
             reply = self._error(call_id, INTERNAL_ERROR, f"{type(error).__name__}: {error}", "INTERNAL")
         if to is not None:
             self.publish(to, json.dumps(reply), False, correlation)
+
+    def _call(self, method, params):
+        if not isinstance(params, dict):
+            raise Invalid("params has to be an object")
+        if self.rebooting:
+            raise Refused("BUSY", "the mower reboots into the USB mode")
+        if method.startswith("update.") and isinstance(params.get("app_version"), str):
+            self.updater.remember_app(params["app_version"])
+        result = self._methods[method](params)
+        return self.updater.status() if result is None else result
+
+    # A method of the host for the login: host.confirm_start in the anteroom, host.* in the box; a refusal as Refused.
+    def host_call(self, method, params):
+        if method not in METHODS:
+            raise Refused("INVALID", f'method "{method}" not found')
+        try:
+            return self._call(method, params)
+        except (Invalid, wifi.Invalid) as why:
+            raise Refused("INVALID", str(why)) from None
 
     @staticmethod
     def _error(call_id, code, message, reason):
@@ -356,4 +407,7 @@ class Host:
                 item = self.requests.get(timeout=max(0.05, min(next_look, next_tick) - time.monotonic()))
             except queue.Empty:
                 continue
-            self.handle(*item)
+            if callable(item):
+                self._step("auth", item)
+            else:
+                self.handle(*item)
