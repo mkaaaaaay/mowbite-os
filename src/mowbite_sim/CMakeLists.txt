@@ -133,6 +133,7 @@ if(BUILD_TESTING)
   add_journaled_launch_test(test/test_blade_locked.py TIMEOUT 300)
   add_journaled_launch_test(test/test_manual_mowing.py TIMEOUT 300)
   add_journaled_launch_test(test/test_home_direct.py TIMEOUT 600)
+  add_journaled_launch_test(test/test_home_escape.py TIMEOUT 600)
   add_journaled_launch_test(test/test_home_drive_on.py TIMEOUT 1200)
   add_journaled_launch_test(test/test_home_turn_away.py TIMEOUT 900)
   add_journaled_launch_test(test/test_home_turn_away.py TARGET test_home_turn_away_real TIMEOUT 900
