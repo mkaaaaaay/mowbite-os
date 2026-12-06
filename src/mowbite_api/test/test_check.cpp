@@ -132,7 +132,9 @@ TEST(CheckEvent, EveryReasonOfTheCatalogPassesWithItsRating) {
         if (field.name == "resume") details["resume"] = reason.resume;
       }
       if (event.emitter == "logic") details.update(Json{{"x", 0.0}, {"y", 0.0}});
-      for (const auto& field : event.fields) {
+      std::vector<Field> fields = event.fields;
+      fields.insert(fields.end(), reason.fields.begin(), reason.fields.end());
+      for (const auto& field : fields) {
         if (!field.required || details.contains(field.name)) continue;
         if (field.name == "action") details["action"] = "collect_point";
         else if (field.type == Type::kString) details[field.name] = field.values.empty() ? "a" : field.values.front();
