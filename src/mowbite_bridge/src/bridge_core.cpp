@@ -116,7 +116,8 @@ BridgeCore::BridgeCore(BridgeConfig config)
 }
 
 const std::vector<std::string>& BridgeCore::CommandTopics() {
-  static const std::vector<std::string> topics = {"action", "teleop", kRequestTopic, kHostStatusTopic, kStopTopic};
+  static const std::vector<std::string> topics = {"action",         "teleop",          kRequestTopic,  kHostStatusTopic,
+                                                  kStopTopic,       kAuthStatusTopic,  kConfirmedTopic, kHostEventTopic};
   return topics;
 }
 
@@ -188,6 +189,10 @@ void BridgeCore::OnMqtt(const std::string& topic, std::string_view payload, bool
     Guard("host status", [&] { OnHostStatus(payload); });
     return;
   }
+  if (topic == kAuthStatusTopic) {
+    Guard("auth status", [&] { OnAuthStatus(payload); });
+    return;
+  }
   // A command the broker kept from earlier would act again at every connect.
   if (retained) return;
   Guard("MQTT input", [&] {
@@ -209,6 +214,10 @@ void BridgeCore::OnMqtt(const std::string& topic, std::string_view payload, bool
       if (auto teleop = ReadTeleop(payload)) out_.teleop.push_back(*teleop);
     } else if (topic == kRequestTopic) {
       Request(payload, route);
+    } else if (topic == kConfirmedTopic) {
+      Request(payload, route, true);
+    } else if (topic == kHostEventTopic) {
+      OnHostEvent(payload);
     } else if (topic == kStopTopic) {
       // Any text stops; only one with a valid client id gets an answer.
       if (open_stops_ >= kMaxOpenStops) {
@@ -228,11 +237,11 @@ void BridgeCore::OnMqtt(const std::string& topic, std::string_view payload, bool
   });
 }
 
-void BridgeCore::Request(std::string_view payload, const ResponseRoute& route) {
+void BridgeCore::Request(std::string_view payload, const ResponseRoute& route, bool confirmed) {
   const RpcReading reading = ReadRequest(payload);
   // meta.* and ext.* stay unanswered, whatever their properties.
   if (reading.kind == RpcReading::Kind::kSilent) return;
-  Reply to{kResponseTopic, std::nullopt};
+  Reply to{kResponseTopic, std::nullopt, confirmed};
   if (route.topic) {
     // Checked before anything else: no request puts an answer on map/json or robot_state/json.
     if (!ValidResponseTopic(*route.topic)) {
@@ -254,9 +263,64 @@ void BridgeCore::Request(std::string_view payload, const ResponseRoute& route) {
   }
   if (reading.kind == RpcReading::Kind::kError) {
     SendReply(to, reading.reply);
+  } else if (!confirmed && login_set_ && confirm_.count(reading.call.method) &&
+             methods_.Find(reading.call.method) != Route::kHost) {
+    // The host refuses its own methods itself.
+    const std::string message = "The login has a password: " + reading.call.method + " goes only confirmed";
+    SendReply(to, ErrorReply(reading.call.id, kConfirmNeeded, message,
+                             RefusalData(kRequestRefused, "AUTH_CONFIRM_NEEDED", message,
+                                         {{"state", state_}, {"sub_state", sub_state_}})));
   } else {
     Answer(reading.call, to);
   }
+}
+
+void BridgeCore::OnAuthStatus(std::string_view payload) {
+  const Json status =
+      NestingDepth(payload) > kMaxDataDepth ? Json() : Json::parse(payload.begin(), payload.end(), nullptr, false);
+  // An empty text clears it: no login, nothing held back.
+  const bool set = status.is_object() && status.value("state", Json()) == Json("set");
+  std::set<std::string> confirm;
+  if (status.is_object() && status.contains("confirm") && status["confirm"].is_array()) {
+    for (const auto& method : status["confirm"]) {
+      if (confirm.size() >= kMaxHostMethods) break;
+      if (method.is_string() && method.get_ref<const std::string&>().size() <= kMaxMethodBytes) {
+        confirm.insert(method.get<std::string>());
+      }
+    }
+  }
+  if (set != login_set_) Log(kLogInfo, std::string("Login: ") + (set ? "a password is set" : "no password set"));
+  login_set_ = set;
+  confirm_ = std::move(confirm);
+}
+
+void BridgeCore::OnHostEvent(std::string_view payload) {
+  const Json event =
+      NestingDepth(payload) > kMaxDataDepth ? Json() : Json::parse(payload.begin(), payload.end(), nullptr, false);
+  if (!event.is_object() || !event.contains("type") || !event["type"].is_string()) return;
+  const std::string type = event["type"].get<std::string>();
+  // Only the events the catalog gives to the host.
+  const auto* entry = mowbite_api::FindEvent(type);
+  if (entry == nullptr || entry->emitter != "host") return;
+  Json details = event;
+  details.erase("type");
+  const double t = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+  const Json built = BuildEvent(type, details, t);
+  Send(kEventsTopic, built.dump(), false);
+  Event(built);
+}
+
+Json BridgeCore::Withheld(Json answer) {
+  if (!answer.is_object()) return answer;
+  if (answer.contains("topic")) {
+    answer["has_topic"] = answer["topic"].is_string() && !answer["topic"].get_ref<const std::string&>().empty();
+    answer.erase("topic");
+  }
+  if (answer.contains("pushes")) {
+    answer["push_count"] = answer["pushes"].is_array() ? answer["pushes"].size() : 0;
+    answer.erase("pushes");
+  }
+  return answer;
 }
 
 void BridgeCore::OnHostStatus(std::string_view payload) {
@@ -511,6 +575,17 @@ void BridgeCore::OnRpcResponse(const std::string& id, std::string_view result) {
     Reply to;
     std::string method;
     if (!Close(id, &client_id, &to, &method)) return;
+    if (login_set_ && !to.confirmed && method.rfind("notify.", 0) == 0) {
+      const Json answer = NestingDepth(result) > kMaxDataDepth
+                              ? Json()
+                              : Json::parse(result.begin(), result.end(), nullptr, false);
+      if (answer.is_discarded() || answer.is_null()) {
+        SendReply(to, ErrorReply(client_id, kInternalError, "The answer of " + method + " is not shown outside the box"));
+      } else {
+        SendResult(to, client_id, ResultReply(client_id, Withheld(answer)));
+      }
+      return;
+    }
     if (ShowsAnswer(method, config_.openmower_names) && NestingDepth(result) <= kMaxDataDepth) {
       const Json answer = Json::parse(result.begin(), result.end(), nullptr, false);
       if (!answer.is_discarded()) {
@@ -555,13 +630,13 @@ void BridgeCore::OnStopAnswer(const std::string& client, const std::optional<Sto
   if (open_stops_ > 0) --open_stops_;
   Guard("stop answer", [&] {
     if (!answer || (!answer->stopped && !answer->at_rest)) {
-      Log(kLogError, "Bridge: the stop without a login of " + (client.empty() ? std::string("a client") : client) +
-                         " got no confirmation: " + (answer ? answer->message : std::string("mowbite_safety did not answer")));
+      // The client id stays out of logs and events: it is the key to the client's answers.
+      Log(kLogError, "Bridge: a stop without a login got no confirmation: " +
+                         (answer ? answer->message : std::string("mowbite_safety did not answer")));
       return;
     }
     if (answer->stopped && answer->first) {
-      const Json event = BuildEvent(
-          "REMOTE_STOP", {{"client", client}, {"severity", "warning"}, {"resume", "user"}}, t);
+      const Json event = BuildEvent("REMOTE_STOP", {{"client", ""}, {"severity", "warning"}, {"resume", "user"}}, t);
       Send(kEventsTopic, event.dump(), false);
       Event(event);
     }

@@ -87,7 +87,8 @@ TEST(BridgeCoreConnection, NothingIsSentWithoutConnectionAndTheRestGoesOn) {
 TEST(BridgeCoreConnection, AfterEachConnectTheRetainedTextsInTheirOrder) {
   BridgeCore core({"", R"({"/a/b":1})"});
   EXPECT_EQ(BridgeCore::CommandTopics(),
-            (std::vector<std::string>{"action", "teleop", "rpc/request", "mowbite/host/status", "mowbite/stop"}));
+            (std::vector<std::string>{"action", "teleop", "rpc/request", "mowbite/host/status", "mowbite/stop",
+                                      "mowbite/auth/status", "mowbite/host/confirmed", "mowbite/host/event"}));
   core.Connected();
   Outbox out = core.Take();
   // Without sensors and map: none of them.
@@ -1302,7 +1303,9 @@ TEST_F(Core, AStoppedOrAtRestAnswerGoesToTheClientAndTheFirstLatchIsOneEvent) {
   ASSERT_TRUE(event);
   const Json e = Json::parse(event->payload);
   EXPECT_EQ(e["type"], "REMOTE_STOP");
-  EXPECT_EQ(e["client"], "app1");
+  // The client id is the key to its answers: never in an event others read.
+  EXPECT_EQ(e["client"], "");
+  EXPECT_EQ(event->payload.find("app1"), std::string::npos);
   EXPECT_TRUE(mowbite_api::CheckEvent("REMOTE_STOP", e, false).empty());
   // A stop of a latch there already: the answer, no event.
   core_.OnStopAnswer("app2", StopAnswer{true, false, false, ""}, 1700000001.0);
@@ -1323,6 +1326,7 @@ TEST_F(Core, AStopWithoutConfirmationIsOnlyLogged) {
   const Outbox out = core_.Take();
   EXPECT_TRUE(out.mqtt.empty());
   ASSERT_EQ(out.logs.size(), 2u);
+  for (const auto& log : out.logs) EXPECT_EQ(log.text.find("app"), std::string::npos) << log.text;
   EXPECT_EQ(out.logs[1].level, kLogError);
   EXPECT_NE(out.logs[1].text.find("hw/status does not show the latch"), std::string::npos);
 }
@@ -1344,4 +1348,112 @@ TEST_F(Core, AtMostSixteenStopsWaitForTheSafetyNode) {
   core_.Take();
   core_.OnMqtt("mowbite/stop", R"({"client":"c"})", false);
   EXPECT_EQ(core_.Take().stops.size(), 1u);
+}
+
+namespace {
+
+// The status of the login as mowbite-host keeps it: a password set, these calls only in the box.
+const std::string kLoginSet = R"({"schema":1,"state":"set","confirm":["ntrip.set","notify.set","host.ssh"]})";
+
+}  // namespace
+
+TEST_F(Core, WithAPasswordTheCallsOfTheBoxAreRefusedOutside) {
+  core_.OnRpcMethods("mowbite_ntrip", {"ntrip.set", "ntrip.get"});
+  core_.OnMqtt("mowbite/auth/status", kLoginSet, true);
+  core_.Take();
+  const Json refused = Call(core_, "ntrip.set", Json{{"password", "secret"}}, "n1");
+  EXPECT_EQ(refused["error"]["code"], kConfirmNeeded);
+  EXPECT_EQ(refused["error"]["data"]["reason"], "AUTH_CONFIRM_NEEDED");
+  EXPECT_EQ(refused["error"]["data"]["event"], "REQUEST_REFUSED");
+  EXPECT_TRUE(core_.Take().requests.empty());
+  // Not in the list: as always.
+  core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"ntrip.get","id":"g"})", false);
+  EXPECT_EQ(core_.Take().requests.size(), 1u);
+  // From the host, confirmed: to the node.
+  core_.OnMqtt("mowbite/host/confirmed", R"({"jsonrpc":"2.0","method":"ntrip.set","params":{"password":"s"},"id":"h"})",
+               false, {std::string("rpc/response/mowbite-host-1"), std::nullopt});
+  const Outbox out = core_.Take();
+  ASSERT_EQ(out.requests.size(), 1u);
+  EXPECT_EQ(out.requests[0].method, "ntrip.set");
+  EXPECT_TRUE(out.mqtt.empty());
+}
+
+TEST_F(Core, WithoutAPasswordNothingIsRefused) {
+  core_.OnRpcMethods("mowbite_ntrip", {"ntrip.set"});
+  for (const char* status : {R"({"schema":1,"state":"unset","confirm":["ntrip.set"]})",
+                             R"({"schema":1,"state":"open","confirm":["ntrip.set"]})", "", "{broken"}) {
+    core_.OnMqtt("mowbite/auth/status", kLoginSet, true);
+    core_.OnMqtt("mowbite/auth/status", status, true);
+    core_.Take();
+    core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"ntrip.set","id":"s"})", false);
+    const Outbox out = core_.Take();
+    EXPECT_EQ(out.requests.size(), 1u) << status;
+    EXPECT_TRUE(out.mqtt.empty()) << status;
+  }
+}
+
+TEST_F(Core, TheHostRefusesItsOwnMethodsTheBridgeStaysSilent) {
+  core_.OnMqtt("mowbite/host/status", R"({"schema":1,"online":true,"methods":["host.ssh"]})", true);
+  core_.OnMqtt("mowbite/auth/status", kLoginSet, true);
+  core_.Take();
+  core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"host.ssh","id":"s"})", false);
+  const Outbox out = core_.Take();
+  EXPECT_TRUE(out.mqtt.empty());
+  EXPECT_TRUE(out.requests.empty());
+}
+
+TEST_F(Core, NotifyAnswersOutsideTheBoxHoldBackTopicAndPhones) {
+  core_.OnRpcMethods("mowbite_net", {"notify.get", "notify.snooze"});
+  core_.OnMqtt("mowbite/auth/status", kLoginSet, true);
+  core_.Take();
+  const std::string full = R"({"enabled":true,"topic":"secret-topic","pushes":["https://push/a","https://push/b"],"snooze":0})";
+  core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"notify.get","id":"o"})", false);
+  std::string id = core_.Take().requests.at(0).id;
+  core_.OnRpcResponse(id, full);
+  Outbox out = core_.Take();
+  ASSERT_EQ(out.mqtt.size(), 1u);
+  const Json outside = Json::parse(out.mqtt[0].payload)["result"];
+  EXPECT_FALSE(outside.contains("topic"));
+  EXPECT_FALSE(outside.contains("pushes"));
+  EXPECT_EQ(outside["has_topic"], true);
+  EXPECT_EQ(outside["push_count"], 2);
+  EXPECT_EQ(out.mqtt[0].payload.find("secret-topic"), std::string::npos);
+  // Confirmed by the host: all of it.
+  core_.OnMqtt("mowbite/host/confirmed", R"({"jsonrpc":"2.0","method":"notify.get","id":"i"})", false,
+               {std::string("rpc/response/mowbite-host-1"), std::nullopt});
+  id = core_.Take().requests.at(0).id;
+  core_.OnRpcResponse(id, full);
+  out = core_.Take();
+  ASSERT_EQ(out.mqtt.size(), 1u);
+  EXPECT_EQ(out.mqtt[0].topic, "rpc/response/mowbite-host-1");
+  EXPECT_EQ(Json::parse(out.mqtt[0].payload)["result"]["topic"], "secret-topic");
+  // No password: all of it, as before.
+  core_.OnMqtt("mowbite/auth/status", R"({"schema":1,"state":"unset"})", true);
+  core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"notify.snooze","id":"z"})", false);
+  id = core_.Take().requests.at(0).id;
+  core_.OnRpcResponse(id, full);
+  EXPECT_EQ(Json::parse(core_.Take().mqtt.at(0).payload)["result"]["topic"], "secret-topic");
+}
+
+TEST_F(Core, EventsOfTheLoginComeFromTheHost) {
+  core_.OnMqtt("mowbite/host/event",
+               R"({"type":"AUTH_DEVICE_ADDED","severity":"info","resume":"auto","device_id":"abcdefghij",)"
+               R"("kind":"device","name":"Phone"})",
+               false);
+  Outbox out = core_.Take();
+  const MqttMessage* event = Find(out, "events/json");
+  ASSERT_TRUE(event);
+  const Json e = Json::parse(event->payload);
+  EXPECT_EQ(e["type"], "AUTH_DEVICE_ADDED");
+  EXPECT_TRUE(e.contains("id"));
+  EXPECT_TRUE(e.contains("t"));
+  EXPECT_TRUE(mowbite_api::CheckEvent("AUTH_DEVICE_ADDED", e, false).empty());
+  // None the catalog gives to another emitter, none it does not know, nothing retained.
+  for (const char* other : {R"({"type":"REMOTE_STOP","severity":"warning","resume":"user"})",
+                            R"({"type":"AUTH_SOMETHING"})", R"({"severity":"info"})", "{broken"}) {
+    core_.OnMqtt("mowbite/host/event", other, false);
+    EXPECT_FALSE(Find(core_.Take(), "events/json")) << other;
+  }
+  core_.OnMqtt("mowbite/host/event", R"({"type":"AUTH_DISARMED","severity":"warning","resume":"auto"})", true);
+  EXPECT_FALSE(Find(core_.Take(), "events/json"));
 }

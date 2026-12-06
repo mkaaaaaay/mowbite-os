@@ -42,6 +42,13 @@ constexpr char kHostStatusTopic[] = "mowbite/host/status";
 // The stop that needs no login, writable for anyone at the broker: {"client": "<id>"} with an id of 1 to 64 of
 // A-Z, a-z, 0-9, '.', '_' and '-'; the answer goes to kStopTopic/response/<id>. Any other text stops without answer.
 constexpr char kStopTopic[] = "mowbite/stop";
+// The login (FP56), all from mowbite-host: its retained status ({state, confirm, ...}); calls it sends here are run as
+// confirmed (only the internal accounts may write once the login is armed); events of the login to send on.
+constexpr char kAuthStatusTopic[] = "mowbite/auth/status";
+constexpr char kConfirmedTopic[] = "mowbite/host/confirmed";
+constexpr char kHostEventTopic[] = "mowbite/host/event";
+// The error code of a call that goes only in the box of a confirmation once the login has a password.
+constexpr int kConfirmNeeded = -32001;
 // Stops sent to mowbite_safety and not answered yet at most; more are dropped.
 constexpr std::size_t kMaxOpenStops = 16;
 
@@ -217,12 +224,18 @@ class BridgeCore {
   struct Reply {
     std::string topic;
     std::optional<std::string> correlation;
+    // Sent by the host on kConfirmedTopic: the full answer, nothing held back.
+    bool confirmed = false;
   };
 
   template <typename F>
   void Guard(const char* where, F&& f);
-  void Request(std::string_view payload, const ResponseRoute& route);
+  void Request(std::string_view payload, const ResponseRoute& route, bool confirmed = false);
   void OnHostStatus(std::string_view payload);
+  void OnAuthStatus(std::string_view payload);
+  void OnHostEvent(std::string_view payload);
+  // A notify.* answer outside the box while a password is set: whether a topic and how many phones, not which.
+  static Json Withheld(Json answer);
   void Answer(const RpcCall& call, const Reply& to);
   // -32600 with data {event REQUEST_REFUSED, reason, ...}.
   std::string RefuseRequest(const Json& id, const std::string& reason, const std::string& message, Json fields = {});
@@ -248,6 +261,9 @@ class BridgeCore {
 
   BridgeConfig config_;
   bool connected_ = false;
+  // From kAuthStatusTopic: a password is set, and the calls that then go only in the box.
+  bool login_set_ = false;
+  std::set<std::string> confirm_;
   int mqtt_version_ = 5;
   std::string platform_;
   Json stop_release_;

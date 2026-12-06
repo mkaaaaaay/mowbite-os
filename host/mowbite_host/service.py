@@ -12,7 +12,7 @@ import re
 import threading
 import time
 
-from mowbite_host import Refused, auth, command, files, gate, gesture, ssh, trial, wifi
+from mowbite_host import Refused, command, files, gate, gesture, ssh, trial, wifi
 from mowbite_host.updater import COMPONENTS
 
 SCHEMA = 1
@@ -116,8 +116,7 @@ class Host:
         }
 
     def host_status(self):
-        confirm = list(auth.CONFIRM_HOST + auth.CONFIRM_OS) if self.auth and self.auth.mode == "login" else []
-        return {"confirm": confirm, "schema": SCHEMA, "online": True, "t": int(time.time()), "methods": list(METHODS), "os": self._os,
+        return {"schema": SCHEMA, "online": True, "t": int(time.time()), "methods": list(METHODS), "os": self._os,
                 "trial": trial.active(self.paths), "wifi": self.wifi.status(),
                 "setup_wifi": {"until": self._setup_until} if self._setup_until else None,
                 "setup_wifi_gesture": self.gesture.describe(), "ssh": self.ssh.status(),

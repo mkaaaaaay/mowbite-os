@@ -370,14 +370,16 @@ class Auth:
     def _after(self):
         """Events out, a switch begun, the status when it changed."""
         while self._events:
-            self.publish(EVENT, json.dumps(self._events.pop(0)), False)
+            # Every event of the login goes on by itself.
+            self.publish(EVENT, json.dumps({**self._events.pop(0), "resume": "auto"}), False)
         if self.login.busy and self._switching is None:
             self._switching = self.login.busy
             thread = threading.Thread(target=self._switch, args=(self.login.busy,), daemon=True)
             thread.start()
         if self.mode != "login":
             return
-        status = self.login.status()
+        # The bridge refuses these outside the box once a password is set; retained, so it holds without the host.
+        status = {**self.login.status(), "confirm": [*CONFIRM_HOST, *CONFIRM_OS]}
         shown = json.dumps({k: v for k, v in status.items() if k != "t"}, sort_keys=True)
         if shown != self._shown and self.publish(STATUS, json.dumps(status), True):
             self._shown = shown

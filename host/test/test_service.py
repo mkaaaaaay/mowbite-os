@@ -907,10 +907,11 @@ class LoginServiceTest(CallsBase):
         self.assertNotIn("AUTH_CONFIRM_NEEDED", json.dumps(self.ask("host.ssh", {"on": True})))
 
     def test_status_names_the_calls_of_the_box(self):
-        self.auth.mode = "login"
-        confirm = self.host.host_status()["confirm"]
+        self.host.connected()
+        confirm = self.published.last(self.auth_mod.STATUS)[1]["confirm"]
         self.assertIn("host.wifi_set", confirm)
         self.assertIn("ntrip.set", confirm)
+        self.assertNotIn("notify.get", confirm)
 
 
 class GestureTest(CallsBase):

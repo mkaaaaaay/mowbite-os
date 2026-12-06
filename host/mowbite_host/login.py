@@ -54,7 +54,7 @@ DEVICE_WRITES = ("rpc/request", "action", "teleop")
 HA_WRITES = ("rpc/request", "action")
 # No topic a client may read may take in these: requests of others, which carry their client ids, and what only the
 # host and the bridge speak.
-UNREADABLE = ("rpc/request", "mowbite/auth/request", "mowbite/auth/session/x", "mowbite/stop", "mowbite/host/status",
+UNREADABLE = ("rpc/request", "mowbite/auth/request", "mowbite/auth/session/x", "mowbite/stop",
               "mowbite/host/confirmed", "mowbite/host/event")
 
 

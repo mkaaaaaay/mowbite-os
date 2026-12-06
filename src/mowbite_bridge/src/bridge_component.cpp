@@ -4,6 +4,7 @@
 #include <chrono>
 #include <deque>
 #include <cmath>
+#include <cctype>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -77,6 +78,9 @@ constexpr char kSensorInfoTopic[] = "bridge/sensor_info";
 constexpr char kActionsTopic[] = "bridge/actions";
 constexpr int kReachableTimeoutMs = 1000;
 constexpr char kClientId[] = "mowbite_bridge";
+// The account of the bridge at the internal listener of the login (FP56); its key is in mqtt_key_file.
+constexpr char kInternalUser[] = "bridge";
+constexpr std::size_t kMaxKeyBytes = 128;
 constexpr char kRestartNote[] = "container_exit.json";
 // Left by the start of the stack after it took data_dir back for an older image.
 constexpr char kRollbackNote[] = "data_rollback.json";
@@ -233,6 +237,8 @@ class BridgeNode : public rclcpp::Node {
         host_(declare_parameter("mqtt_host", std::string("127.0.0.1"))),
         port_(declare_parameter("mqtt_port", 1883)),
         data_dir_(declare_parameter("data_dir", std::string())),
+        key_file_(declare_parameter("mqtt_key_file", std::string())),
+        internal_port_(declare_parameter("mqtt_internal_port", 1884)),
         core_(BridgeConfig{declare_parameter("software_version", std::string()),
                            declare_parameter("params_json", std::string("{}")),
                            declare_parameter("update_path", std::string()), nullptr,
@@ -398,7 +404,7 @@ class BridgeNode : public rclcpp::Node {
   void MakeClient() {
     if (client_) retired_client_ = std::move(client_);
     const int version = version_.version() == 5 ? MQTTVERSION_5 : MQTTVERSION_3_1_1;
-    client_ = std::make_unique<mqtt::async_client>("tcp://" + host_ + ":" + std::to_string(port_), kClientId,
+    client_ = std::make_unique<mqtt::async_client>("tcp://" + host_ + ":" + std::to_string(client_port_), kClientId,
                                                    mqtt::create_options(version));
     // The client's thread only queues and wakes the executor; the client is called from the executor alone.
     client_->set_connected_handler(
@@ -475,7 +481,7 @@ class BridgeNode : public rclcpp::Node {
       const int code = token.get_return_code();
       // Only a failure of the client itself can be a broker that dropped the connect; the probe waits here, not in
       // the executor.
-      const bool reachable = code == MQTTASYNC_FAILURE && TakesTcp(node_.host_, node_.port_);
+      const bool reachable = code == MQTTASYNC_FAILURE && TakesTcp(node_.host_, node_.client_port_);
       node_.Post({Arrival::kConnectFailed, "", "", false, {}, code, reachable});
     }
     void on_success(const mqtt::token&) override {
@@ -622,7 +628,20 @@ class BridgeNode : public rclcpp::Node {
     last_attempt_ = now;
     connecting_ = true;
     try {
+      // With the key of the login the internal listener; after it failed once, or without a key, the outer port
+      // as before the login.
+      const std::string key = ReadKey();
+      on_internal_ = !key.empty() && !internal_failed_;
+      const int64_t port = on_internal_ ? internal_port_ : port_;
+      if (port != client_port_) {
+        client_port_ = port;
+        MakeClient();
+      }
       mqtt::connect_options options;
+      if (on_internal_) {
+        options.set_user_name(kInternalUser);
+        options.set_password(key);
+      }
       if (version_.version() == 5) {
         options.set_mqtt_version(MQTTVERSION_5);
         options.set_clean_start(true);
@@ -646,13 +665,20 @@ class BridgeNode : public rclcpp::Node {
 
   void OnConnectFailed(int code, bool reachable) {
     connecting_ = false;
+    // The internal listener is not there yet (a broker before the login) or took no key: the outer port next, the
+    // internal one again after that.
+    internal_failed_ = on_internal_;
+    if (on_internal_) {
+      RCLCPP_DEBUG(get_logger(), "MQTT connect to the internal listener failed with %d", code);
+      return;
+    }
     const auto failure = MqttVersion::Classify(code, reachable);
     if (stopping_ || !version_.OnFailure(failure)) {
       RCLCPP_DEBUG(get_logger(), "MQTT connect failed with %d", code);
       return;
     }
     RCLCPP_WARN(get_logger(), "MQTT: the broker at %s:%ld %s MQTT 5, the bridge uses 3.1.1 until it restarts: answers "
-                "go to rpc/response only", host_.c_str(), static_cast<long>(port_),
+                "go to rpc/response only", host_.c_str(), static_cast<long>(client_port_),
                 failure == MqttVersion::Failure::kRefused ? "refused" : "twice dropped the connect of");
     MakeClient();
     last_attempt_ = -1e9;
@@ -677,6 +703,7 @@ class BridgeNode : public rclcpp::Node {
   void OnConnectionLost() {
     Locked("connection lost", [&] {
       connected_ = false;
+      internal_failed_ = false;
       core_.ConnectionLost();
     });
   }
@@ -701,9 +728,25 @@ class BridgeNode : public rclcpp::Node {
     return text.str();
   }
 
+  // The key of the bridge for the internal listener, empty without the login.
+  std::string ReadKey() const {
+    if (key_file_.empty()) return "";
+    std::ifstream in(key_file_);
+    std::string key;
+    if (!in || !std::getline(in, key) || key.size() > kMaxKeyBytes) return "";
+    while (!key.empty() && std::isspace(static_cast<unsigned char>(key.back()))) key.pop_back();
+    return key;
+  }
+
   const std::string host_;
   const int64_t port_;
   const std::string data_dir_;
+  const std::string key_file_;
+  const int64_t internal_port_;
+  // The port of client_: the outer one, or the internal one of the login.
+  int64_t client_port_ = port_;
+  bool on_internal_ = false;
+  bool internal_failed_ = false;
   std::mutex mutex_;
   std::mutex inbox_mutex_;
   std::size_t inbox_bytes_ = 0;

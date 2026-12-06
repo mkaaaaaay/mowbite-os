@@ -222,6 +222,11 @@ const std::vector<Method>& Methods();
 // The node that answers a command or method, empty for a name the catalog does not know.
 std::string NodeOf(const std::string& method);
 const std::vector<SensorEntry>& Sensors();
+// The topic filters a signed-in client may read (x-topics): what MowBite OS and mowbite-host send for clients. Never
+// one that takes in a request of others (rpc/request, mowbite/auth/request and session/*, mowbite/stop) or what only
+// the host and the bridge speak; mowbite/auth/status, rpc/response and the answers to the own client id come with the
+// rights of every role.
+const std::vector<std::string>& ReadableTopics();
 // By its own id.
 const SensorEntry* FindSensor(const std::string& id);
 // By its id with openmower_names; null for an own id.

@@ -136,7 +136,7 @@ TEST(Catalog, EntriesAreWellFormed) {
   for (const auto& event : Events()) {
     EXPECT_TRUE(types.insert(event.type).second) << "twice: " << event.type;
     const std::set<std::string> emitters = {"logic", "map", "ntrip", "camera", "bridge", "stats", "setup",
-                                            "obstacles"};
+                                            "obstacles", "host"};
     EXPECT_TRUE(emitters.count(event.emitter)) << event.type;
     EXPECT_FALSE(event.text.empty()) << event.type;
     EXPECT_TRUE(severities.count(event.other_severity)) << event.type;

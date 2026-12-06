@@ -1770,6 +1770,16 @@ std::string NodeOf(const std::string& method) {
   return FindCommand(method) ? "mowbite_logic" : "";
 }
 
+const std::vector<std::string>& ReadableTopics() {
+  static const std::vector<std::string> topics = {
+      "actions/json",           "capabilities/json",        "events/json",             "keep_out/json",
+      "map/json",               "map_overlay/json",         "params/json",             "position/json",
+      "robot_state/json",       "sensor_infos/json",        "sensors/#",               "setup/json",
+      "version/json",           "mowbite/bridge/status",    "mowbite/hold",            "mowbite/host/status",
+      "mowbite/update/status",  "mowbite/planner/progress", "mowbite/schedule/ready"};
+  return topics;
+}
+
 const std::vector<SensorEntry>& Sensors() {
   static const std::vector<SensorEntry> sensors = {
       {"battery_voltage", "Battery Voltage", "V", false, "logic", "Voltage of the battery", "om_v_battery",

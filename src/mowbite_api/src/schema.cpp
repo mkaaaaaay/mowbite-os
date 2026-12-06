@@ -412,7 +412,8 @@ Json BuildSchema(const Json& planner) {
                   "the id with openmower_names; action takes both in either mode), x-methods every RPC method of "
                   "the OS with its node (planner.* are the planner's, "
                   "sim.* only in the simulation), x-sensors the sensors by id and key (an id with "
-                  "openmower_names has the key of its own id), x-settings the settings of params.set "
+                  "openmower_names has the key of its own id), x-topics the topic filters a signed-in client may "
+                  "read once the login is armed, x-settings the settings of params.set "
                   "with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with "
                   "openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the "
                   "words of "
@@ -431,6 +432,7 @@ Json BuildSchema(const Json& planner) {
                  {"x-commands", commands},
                  {"x-methods", methods},
                  {"x-sensors", sensors},
+                 {"x-topics", ReadableTopics()},
                  {"x-settings", settings},
                  {"x-geometry", geometry},
                  {"x-schedule-log", log_words},

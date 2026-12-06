@@ -384,6 +384,10 @@ mowbite_bridge:
   ros__parameters:
     mqtt_host: 127.0.0.1
     mqtt_port: 1883
+    # The login (FP56): with this key, written by mowbite-host, the bridge connects to the internal listener; without
+    # it on mqtt_port as before.
+    mqtt_key_file: /etc/mowbite/broker/bridge.key
+    mqtt_internal_port: 1884
     # Event history on the mower: at most this many days and MB, oldest days go first.
     event_history_days: 60
     event_history_max_mb: 20.0
