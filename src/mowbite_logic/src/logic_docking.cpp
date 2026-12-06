@@ -96,7 +96,7 @@ void DockingPart::BeginDocking(CoreAccess core) {
   watch_waited_ = false;
   watch_told_ = false;
   way_out_.reset();
-  freed_at_.reset();
+  escape_tries_.reset();
   docking_failure_.reset();
   realigned_ = false;
   docking_gps_wait_ = false;
@@ -329,29 +329,25 @@ void DockingPart::OnDockingLegEnded(CoreAccess core, LegEnd end, const Reason& r
       DockingTryFailed(core, Reason("dock_failed", "Docking failed: no contact with the docking station up to " +
                                                  Metres(core.config().dock.overshoot) + " m past it"));
       break;
+    // Ended above (OnWayOutEnded).
+    case DockingLeg::Kind::kEscape: break;
   }
 }
 
 bool DockingPart::GetFree(CoreAccess core, Reason* why) {
-  const double metres = FindWayOut(core, why, freed_at_);
-  if (metres == 0) return false;
+  const std::optional<EscapeWay> way = FindWayOut(core, why, &escape_tries_, -1);
+  if (!way) return false;
   // NOLINTNEXTLINE(bugprone-unchecked-optional-access): FindWayOut found one only with a pose
   const auto& mower = *core.pose();
-  const double h = mower.heading;
   DockingLeg leg;
   leg.kind = DockingLeg::Kind::kEscape;
-  const int count = std::max(2, static_cast<int>(std::ceil(std::fabs(metres) / kBackSpacing - 1e-9)));
-  for (int i = 0; i <= count; ++i) {
-    const double d = metres * i / count;
-    leg.poses.push_back({mower.x + d * std::cos(h), mower.y + d * std::sin(h), h});
-  }
-  leg.straight = true;
-  leg.reverse = metres < 0;
+  leg.poses = WayOutPoses({mower.x, mower.y, mower.heading}, *way);
+  leg.straight = way->curve == 0;
+  leg.reverse = way->metres < 0;
   leg.speed = core.config().stuck.back_speed;
   leg.stall_time = core.config().undock.stall_time;
-  way_out_ = WayOut{*why, DockPose{mower.x, mower.y, h}, std::nullopt, false};
-  core.Notify("Docking: no room to turn here (" + why->message + "), getting free " + Metres(std::fabs(metres)) +
-              (metres > 0 ? " m straight ahead" : " m straight back"));
+  way_out_ = WayOut{*why, std::nullopt, false};
+  core.Notify("Docking: no room to turn here (" + why->message + "), getting free " + WayOutText(*way));
   SetDockingLeg(core, std::move(leg));
   return true;
 }
@@ -360,7 +356,6 @@ void DockingPart::OnWayOutEnded(CoreAccess core, LegEnd end, const Reason& reaso
   if (!way_out_) return NextDockingTry(core);
   const WayOut out = *std::exchange(way_out_, std::nullopt);
   if (end == LegEnd::kDone) {
-    freed_at_ = out.from;
     core.Notify("Docking: got free, asking for the way again from here");
     TellFreed(core, out.why);
     NextDockingTry(core);

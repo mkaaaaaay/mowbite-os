@@ -156,10 +156,20 @@ TEST(Reasons, APathTheLogicStoppedTellsTheCause) {
   EXPECT_EQ(FollowerEndReason("DONE", "done", std::nullopt).code, "DONE");
 }
 
-TEST(Reasons, OutsideTellsWhereTheTurnWouldGoToTheCentimetre) {
-  EXPECT_DOUBLE_EQ(FollowerEndReason("OUTSIDE", "no room", std::nullopt, -0.2f).fields["escape"].get<double>(), -0.2);
-  EXPECT_FALSE(FollowerEndReason("OUTSIDE", "no room", std::nullopt, 0).fields.contains("escape"));
-  EXPECT_FALSE(FollowerEndReason("TIMEOUT", "stuck", std::nullopt, 0.3).fields.contains("escape"));
+TEST(Reasons, OutsideCarriesTheWaysOutButDoesNotTellThem) {
+  Reason outside = FollowerEndReason("OUTSIDE", "no room", std::nullopt);
+  AddWaysOut(&outside, {-0.2f, 0.3f}, {0, 2});
+  ASSERT_EQ(outside.ways.size(), 2u);
+  EXPECT_FLOAT_EQ(outside.ways[0].metres, -0.2f);
+  EXPECT_DOUBLE_EQ(outside.ways[1].curve, 2);
+  EXPECT_TRUE(outside.fields.empty());
+  Reason stuck = FollowerEndReason("TIMEOUT", "stuck", std::nullopt);
+  AddWaysOut(&stuck, {0.3f}, {0});
+  EXPECT_TRUE(stuck.ways.empty());
+  // Lists that do not go together: none.
+  Reason odd = FollowerEndReason("OUTSIDE", "no room", std::nullopt);
+  AddWaysOut(&odd, {0.3f}, {});
+  EXPECT_TRUE(odd.ways.empty());
 }
 
 }  // namespace

@@ -5,10 +5,18 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace mowbite_logic {
 
 using json = nlohmann::ordered_json;
+
+// A way to get free for a turn the follower refused (FollowPath escape): m along it (above 0 ahead, below 0 back) and
+// its curve (1/m, left above 0, 0 straight).
+struct EscapeWay {
+  double metres = 0;
+  double curve = 0;
+};
 
 // Why something was refused, paused or ended (masterplan 3.1a): a fixed name in capitals, numbers as own fields with
 // limit in the unit of the value, and an English message for the log and for apps that do not know the name.
@@ -16,6 +24,8 @@ struct Reason {
   std::string code;
   std::string message;
   json fields = json::object();
+  // OUTSIDE of the follower: the ways out it found, shortest first; not part of what is told.
+  std::vector<EscapeWay> ways;
 
   Reason() = default;
   Reason(std::string code_in, std::string message_in) : code(std::move(code_in)), message(std::move(message_in)) {}
@@ -62,9 +72,11 @@ Reason MapReason(MapDatum datum, const std::string& message);
 
 // How a path of the follower ended; code is the name of its result (DONE, CANCELED, EMERGENCY, ...). A path the logic
 // stopped tells the cause, the follower's message in brackets, also when the follower stopped for the same emergency
-// before the cancel reached it. OUTSIDE carries escape (m, to the cm) where the follower found room for a refused turn.
-Reason FollowerEndReason(const std::string& code, const std::string& message, const std::optional<Reason>& cancel,
-                         double escape = 0);
+// before the cancel reached it.
+Reason FollowerEndReason(const std::string& code, const std::string& message, const std::optional<Reason>& cancel);
+// An OUTSIDE of the follower: the ways where it found room for the turn it refused, m along each and its curve
+// (FollowPath escape, escape_curve); none when the lists do not go together.
+void AddWaysOut(Reason* why, const std::vector<float>& escape, const std::vector<float>& escape_curve);
 
 }  // namespace mowbite_logic
 

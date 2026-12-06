@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -268,21 +270,111 @@ ObstaclePart& CoreAccess::obstacle_part() {
   return core_->obstacle_part_;
 }
 
-double FindWayOut(CoreFacts core, Reason* why, const std::optional<DockPose>& freed_at) {
-  const auto& mower = core.pose();
-  if (freed_at && mower && std::hypot(mower->x - freed_at->x, mower->y - freed_at->y) <= kStuckPlace) {
-    why->WithMessage(why->message + "; getting free did not help").With("escape_result", "failed");
-    return 0;
+namespace {
+
+const char* WayName(const EscapeWay& way) {
+  if (way.metres < 0) return "back";
+  if (way.curve > 0) return "left";
+  return way.curve < 0 ? "right" : "ahead";
+}
+
+DockPose AlongWay(const DockPose& from, const EscapeWay& way) {
+  if (way.curve == 0) {
+    return {from.x + way.metres * std::cos(from.heading), from.y + way.metres * std::sin(from.heading), from.heading};
   }
-  const double metres = why->fields.value("escape", 0.0);
+  const double heading = from.heading + way.metres * way.curve;
+  return {from.x + (std::sin(heading) - std::sin(from.heading)) / way.curve,
+          from.y - (std::cos(heading) - std::cos(from.heading)) / way.curve, heading};
+}
+
+}  // namespace
+
+std::optional<EscapeWay> FindWayOut(CoreFacts core, Reason* why, std::optional<EscapeTries>* tries, int path) {
+  const auto& mower = core.pose();
+  if (!mower || !core.PoseGood()) {
+    why->With("escape_result", "none");
+    return std::nullopt;
+  }
+  const DockPose here{mower->x, mower->y, mower->heading};
+  if (*tries && ((*tries)->path != path ||
+                 std::hypot(here.x - (*tries)->first.x, here.y - (*tries)->first.y) > kStuckPlace)) {
+    tries->reset();
+  }
+  const int count = *tries ? (*tries)->count : 0;
+  const auto failed = [why](const std::string& text) {
+    why->WithMessage(why->message + "; " + text).With("escape_result", "failed");
+    return std::nullopt;
+  };
+  if (count >= kEscapeTries) return failed("getting free did not help");
   const ObstaclePart& obstacles = core.obstacle_part();
   // Backwards only with a watch sensor behind the mower that will see: never blind, as backing out may go.
   const bool watch = !obstacles.watch().empty() && obstacles.Armed() && obstacles.WatchReason() != "NOT_SET_UP";
-  if (metres == 0 || !mower || !core.PoseGood() || (metres < 0 && !watch)) {
-    why->With("escape_result", "none");
-    return 0;
+  for (const EscapeWay& way : why->ways) {
+    if (way.metres == 0 || (way.metres < 0 && !watch)) continue;
+    const DockPose end = AlongWay(here, way);
+    if (*tries && std::any_of((*tries)->points.begin(), (*tries)->points.end(), [&end](const DockPose& p) {
+          return std::hypot(end.x - p.x, end.y - p.y) < kEscapeSeen;
+        })) {
+      continue;
+    }
+    if (!*tries) *tries = EscapeTries{here, path, 0, {}};
+    EscapeTries& counted = **tries;
+    counted.count++;
+    counted.points.push_back(here);
+    counted.points.push_back(end);
+    why->With("escape", std::round(way.metres * 100.0) / 100.0)
+        .With("escape_way", WayName(way))
+        .With("escape_try", counted.count);
+    return way;
   }
-  return metres;
+  if (count > 0) return failed("getting free did not help, no new way out");
+  why->With("escape_result", "none");
+  return std::nullopt;
+}
+
+std::string WayOutText(const EscapeWay& way) {
+  const std::string how = way.metres < 0 ? " m straight back"
+                          : way.curve > 0 ? " m on an arc to the left"
+                          : way.curve < 0 ? " m on an arc to the right"
+                                          : " m straight ahead";
+  return Metres(std::fabs(way.metres)) + how;
+}
+
+std::vector<DockPose> WayOutPoses(const DockPose& from, const EscapeWay& way) {
+  std::vector<DockPose> poses;
+  const int count = std::max(2, static_cast<int>(std::ceil(std::fabs(way.metres) / kBackSpacing - 1e-9)));
+  for (int i = 0; i <= count; ++i) poses.push_back(AlongWay(from, {way.metres * i / count, way.curve}));
+  return poses;
+}
+
+std::vector<DockPose> RestOfWay(const std::vector<DockPose>& way, double x, double y, double* left) {
+  size_t best = 0;
+  double best_t = 0;
+  double best_d = std::numeric_limits<double>::infinity();
+  for (size_t i = 0; i + 1 < way.size(); ++i) {
+    const double dx = way[i + 1].x - way[i].x;
+    const double dy = way[i + 1].y - way[i].y;
+    const double length2 = dx * dx + dy * dy;
+    const double t = length2 > 0 ? std::clamp(((x - way[i].x) * dx + (y - way[i].y) * dy) / length2, 0.0, 1.0) : 0.0;
+    const double d = std::hypot(way[i].x + t * dx - x, way[i].y + t * dy - y);
+    if (d < best_d) {
+      best = i;
+      best_t = t;
+      best_d = d;
+    }
+  }
+  std::vector<DockPose> rest;
+  *left = 0;
+  if (way.size() < 2) return rest;
+  const DockPose& a = way[best];
+  const DockPose& b = way[best + 1];
+  const double turn = std::atan2(std::sin(b.heading - a.heading), std::cos(b.heading - a.heading));
+  rest.push_back({a.x + best_t * (b.x - a.x), a.y + best_t * (b.y - a.y), a.heading + best_t * turn});
+  for (size_t i = best + 1; i < way.size(); ++i) {
+    *left += std::hypot(way[i].x - rest.back().x, way[i].y - rest.back().y);
+    rest.push_back(way[i]);
+  }
+  return rest;
 }
 
 void TellFreed(CoreAccess core, Reason why) {

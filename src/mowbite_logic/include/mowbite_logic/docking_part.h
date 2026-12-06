@@ -194,17 +194,15 @@ class DockingPart {
   bool docking_charge_stopped_ = false;
   // Since when the contact of before is still reported after the way out: it counts only once it went away.
   std::optional<double> stale_contact_since_;
-  // Getting free for the turn at the start of the approach: its reason, where it began, since when a leg backwards
-  // waits for the watch sensors and whether it waited up to watch_wait; where the last one began (once a place per
-  // docking).
+  // Getting free for the turn at the start of the approach: its reason, since when a leg backwards waits for the watch
+  // sensors and whether it waited up to watch_wait; the tries at the place so far in this docking.
   struct WayOut {
     Reason why;
-    DockPose from;
     std::optional<double> watch_since;
     bool waited = false;
   };
   std::optional<WayOut> way_out_;
-  std::optional<DockPose> freed_at_;
+  std::optional<EscapeTries> escape_tries_;
   // Why the planner gave no way for the try that drives straight, and the turning circle of the body for its check.
   std::string docking_direct_cause_;
   double turning_radius_ = 0;

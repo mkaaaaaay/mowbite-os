@@ -433,8 +433,8 @@ struct JobStep {
   std::vector<AvoidCircle> circles;
   // kFollow: the path and the pose to start at. kSkippedPath: the same for a piece of the path a skip left; the path
   // ends with the piece and is a transit all along. kBack: straight backwards out of where a path got stuck, from
-  // where the mower stands along its heading (StuckConfig). kEscape: straight ahead or back along the heading to where
-  // the follower found room for a turn it refused at the start of a way, the blade off.
+  // where the mower stands along its heading (StuckConfig). kEscape: straight ahead or back along the heading, or on an
+  // arc ahead, to where the follower found room for a turn it refused at the start of a way, the blade off.
   JobPath path;
   size_t start_index = 0;
 };

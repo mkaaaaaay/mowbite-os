@@ -216,7 +216,7 @@ void MowingPart::Unpause(CoreAccess core, int why) {
   // The user went on after a fault: a place stuck before has all its tries again.
   if (why & pause_ & kPauseFault) {
     stuck_at_.reset();
-    freed_at_.reset();
+    escape_tries_.reset();
   }
   pause_ &= ~why;
   core.effects().SetDue<ActionsChanged>(true);
@@ -783,18 +783,15 @@ void MowingPart::OnBackEnded(CoreAccess core, LegEnd end, const Reason& reason) 
 }
 
 bool MowingPart::GetFree(CoreAccess core, Reason* why) {
-  const int path = job_.progress().path;
-  const double metres = FindWayOut(core, why, freed_path_ == path ? freed_at_ : std::nullopt);
-  if (metres == 0) return false;
+  const std::optional<EscapeWay> way = FindWayOut(core, why, &escape_tries_, job_.progress().path);
+  if (!way) return false;
   // NOLINTNEXTLINE(bugprone-unchecked-optional-access): FindWayOut found one only with a pose
   const auto& mower = *core.pose();
-  const double h = mower.heading;
-  way_out_ = WayOut{JobPose{mower.x + metres * std::cos(h), mower.y + metres * std::sin(h), h}, metres, *why,
-                    DockPose{mower.x, mower.y, h}, path, std::nullopt};
+  way_out_ = WayOut{WayOutPoses({mower.x, mower.y, mower.heading}, *way), way->metres < 0, *why, std::nullopt};
   blade_carry_ = false;
   spinup_since_.reset();
-  core.Notify("Mowing: no room to turn here (" + why->message + "), getting free " + Metres(std::fabs(metres)) +
-              (metres > 0 ? " m straight ahead" : " m straight back") + ", the blade off");
+  core.Notify("Mowing: no room to turn here (" + why->message + "), getting free " + WayOutText(*way) +
+              ", the blade off");
   return true;
 }
 
@@ -804,15 +801,14 @@ JobStep MowingPart::WayOutStep(CoreAccess core, double now_s) {
   WayOut& out = *way_out_;
   // NOLINTNEXTLINE(bugprone-unchecked-optional-access): as above
   const auto& mower = *core.pose();
-  const double h = mower.heading;
-  const double sign = out.metres < 0 ? -1.0 : 1.0;
-  const double left = sign * ((out.to.x - mower.x) * std::cos(h) + (out.to.y - mower.y) * std::sin(h));
+  double left = 0;
+  const std::vector<DockPose> rest = RestOfWay(out.poses, mower.x, mower.y, &left);
   if (left < kBackDone) {
     Freed(core);
     return step;
   }
   const ObstaclePart& obstacles = core.obstacle_part();
-  if (out.metres < 0 && !obstacles.WatchSees()) {
+  if (out.back && !obstacles.WatchSees()) {
     if (!out.watch_since) out.watch_since = now_s;
     if (now_s - *out.watch_since < core.config().obstacle.watch_wait) return step;
     Reason why = out.why;
@@ -823,11 +819,7 @@ JobStep MowingPart::WayOutStep(CoreAccess core, double now_s) {
     Pause(core, kPauseFault, why);
     return step;
   }
-  const int count = static_cast<int>(std::ceil(left / kBackSpacing));
-  for (int i = 0; i <= count; ++i) {
-    const double d = sign * left * i / count;
-    step.path.poses.push_back(JobPose{mower.x + d * std::cos(h), mower.y + d * std::sin(h), h});
-  }
+  for (const DockPose& pose : rest) step.path.poses.push_back(JobPose{pose.x, pose.y, pose.heading});
   step.kind = JobStep::Kind::kEscape;
   leg_ = Leg::kEscape;
   return step;
@@ -836,8 +828,6 @@ JobStep MowingPart::WayOutStep(CoreAccess core, double now_s) {
 void MowingPart::Freed(CoreAccess core) {
   // NOLINTNEXTLINE(bugprone-unchecked-optional-access): called with way_out_
   const WayOut out = *std::exchange(way_out_, std::nullopt);
-  freed_at_ = out.from;
-  freed_path_ = out.path;
   // The way again from here: the approach to the pose the job stands at.
   approached_ = false;
   core.Notify("Mowing: got free, on with the way from here");
@@ -934,8 +924,7 @@ void MowingPart::Leave(CoreAccess core) {
   stuck_path_ = -1;
   stuck_at_.reset();
   way_out_.reset();
-  freed_at_.reset();
-  freed_path_ = -1;
+  escape_tries_.reset();
   core.obstacle_part().ClearSeen();
   spinup_since_.reset();
   gps_good_since_.reset();

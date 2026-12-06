@@ -58,15 +58,18 @@ Reason MapReason(MapDatum datum, const std::string& message) {
   }
 }
 
-Reason FollowerEndReason(const std::string& code, const std::string& message, const std::optional<Reason>& cancel,
-                         double escape) {
+Reason FollowerEndReason(const std::string& code, const std::string& message, const std::optional<Reason>& cancel) {
   const bool same_emergency = code == "EMERGENCY" && cancel && cancel->code == "EMERGENCY";
   if (cancel && (code == "CANCELED" || same_emergency)) {
     return Reason(*cancel).WithMessage(cancel->message + " (" + message + ")");
   }
   Reason why(code, message);
-  if (code == "OUTSIDE" && escape != 0) why.With("escape", std::round(escape * 100.0) / 100.0);
   return why;
+}
+
+void AddWaysOut(Reason* why, const std::vector<float>& escape, const std::vector<float>& escape_curve) {
+  if (why->code != "OUTSIDE" || escape.size() != escape_curve.size()) return;
+  for (size_t i = 0; i < escape.size(); ++i) why->ways.push_back({escape[i], escape_curve[i]});
 }
 
 }  // namespace mowbite_logic

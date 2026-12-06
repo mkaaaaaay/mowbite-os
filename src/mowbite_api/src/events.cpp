@@ -60,15 +60,24 @@ Field StuckBack() {
 
 // A turn at the start of a way the follower refused (OUTSIDE): where it found room, and what getting free did.
 Field Escape() {
-  return Number("escape", "m",
-                "Where the follower found room for the turn it refused: m straight ahead (above 0) or back (below 0)");
+  return Number("escape", "m", "How far the mower got free along its way: ahead (above 0) or back (below 0)");
+}
+
+Field EscapeWay() {
+  return Text("escape_way",
+              "Which way it got free: straight ahead, on an arc ahead to the left or the right, straight back", false,
+              {"ahead", "left", "right", "back"});
+}
+
+Field EscapeTry() {
+  return Integer("escape_try", "", "Which try to get free at this place, up to 3");
 }
 
 Field EscapeResult() {
   return Text("escape_result",
-              "In mowing and on the way home: freed after getting free there, failed when getting free did not help "
-              "or did not work, none when there was no way out (none found, backwards without a watch sensor that "
-              "sees, no good pose)",
+              "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did "
+              "not help, none was left or getting free did not work, none when there was no way out (none found, "
+              "backwards without a watch sensor that sees, no good pose)",
               false, {"freed", "failed", "none"});
 }
 
@@ -97,7 +106,7 @@ std::vector<Field> DockingTries() {
                            "With a cause of the planner, where the mower may drive straight to the station then: true "
                            "when that way was not free, false when it drove it and failed",
                            false),
-                      MarkerDetail(), Guide(), Escape(), EscapeResult()});
+                      MarkerDetail(), Guide(), Escape(), EscapeWay(), EscapeTry(), EscapeResult()});
 }
 
 // What the app shows of the reasons of the dock camera, by name; the same for every platform and dock_guide.
@@ -958,7 +967,7 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
       {"OUTLIERS", {"Back on GPS after outliers", {Distance()}}},
       {"OUTSIDE",
        {"The mower left the allowed area, or found no room to turn at the start of a way",
-        {Escape(), EscapeResult()}}},
+        {Escape(), EscapeWay(), EscapeTry(), EscapeResult()}}},
       {"OVERSPEED", {"The mower drove faster than it should", {}}},
       {"PART_ORDER",
        {"A part of the upload came out of order",

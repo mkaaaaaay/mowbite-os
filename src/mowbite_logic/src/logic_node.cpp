@@ -926,7 +926,8 @@ void LogicNode::SendFollow(const FollowPath::Goal& goal, const std::string& what
         message = "no result from the follower";
       }
       // Stopped from here: the cause, not the cancel of the follower nor its own stop for the same emergency.
-      Reason why = FollowerEndReason(FollowerCode(reason), message, drive_.cancel_reason, result ? result->escape : 0);
+      Reason why = FollowerEndReason(FollowerCode(reason), message, drive_.cancel_reason);
+      if (result) AddWaysOut(&why, result->escape, result->escape_curve);
       if (reason == FollowPath::Result::REASON_CANCELED && !drive_.cancel_reason) {
         // A cancel the logic did not ask for (G22): the path stops for the user, as when the follower does not answer.
         why = Reason("FOLLOWER_MISSING", "The follower dropped the path (" + message + ")");

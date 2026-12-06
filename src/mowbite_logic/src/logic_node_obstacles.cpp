@@ -126,7 +126,8 @@ void LogicNode::Detour(const JobStep& step) {
 }
 
 // Straight along the heading of the path: backwards out of where a path of the job got stuck (kBack), or ahead or back
-// to get free for a turn (kEscape; backwards when the path leads behind its heading). G41: at most the docking speed,
+// to get free for a turn (kEscape; backwards when the path leads behind its heading, on an arc ahead when its poses
+// turn). G41: at most the docking speed,
 // stands no longer than undock_stall_time; within the drivable areas, kept out of what the path kept out of. Called
 // with the mutex held.
 void LogicNode::BackOut(const JobPath& path, Purpose purpose) {
@@ -149,7 +150,9 @@ void LogicNode::BackOut(const JobPath& path, Purpose purpose) {
   goal.stall_time = static_cast<float>(core_.View().BackStallTime());
   const JobPose& first = path.poses.front();
   const JobPose& end = path.poses.back();
-  goal.straight = true;
+  // An arc to get free steers along its poses; the rest goes straight along the heading.
+  const double turned = std::atan2(std::sin(end.heading - first.heading), std::cos(end.heading - first.heading));
+  goal.straight = std::fabs(turned) < 1e-6;
   goal.reverse = (end.x - first.x) * std::cos(first.heading) + (end.y - first.y) * std::sin(first.heading) < 0;
   drive_ = Drive();
   drive_.purpose = purpose;
@@ -157,8 +160,10 @@ void LogicNode::BackOut(const JobPath& path, Purpose purpose) {
   drive_.active = true;
   drive_.sent = MonotonicSeconds();
   char text[96];
-  std::snprintf(text, sizeof(text), "%.2f m straight %s to (%.2f, %.2f) at %.2f m/s",
-                std::hypot(end.x - first.x, end.y - first.y), goal.reverse ? "back" : "ahead", end.x, end.y, speed);
+  const char* way = goal.straight ? (goal.reverse ? "straight back" : "straight ahead")
+                                  : (turned > 0 ? "on an arc to the left" : "on an arc to the right");
+  std::snprintf(text, sizeof(text), "%.2f m %s to (%.2f, %.2f) at %.2f m/s", std::hypot(end.x - first.x, end.y - first.y),
+                way, end.x, end.y, speed);
   SendFollow(goal, text);
 }
 

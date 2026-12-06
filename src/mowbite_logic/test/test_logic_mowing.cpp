@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <initializer_list>
 #include <string>
@@ -2376,8 +2377,15 @@ TEST(LogicMowing, AnObjectAheadDoesNotHoldBackingOut) {
 
 namespace {
 
-// Following the first lane at its third pose (x 2), the follower refused the turn at the start: OUTSIDE with the way
-// out it found, m ahead (above 0) or behind.
+// The follower refused the turn at the start of a way: OUTSIDE with the ways out it found.
+Reason Outside(std::vector<EscapeWay> ways) {
+  Reason why("OUTSIDE", "the body has no room to turn on the spot here");
+  why.ways = std::move(ways);
+  return why;
+}
+
+// Following the first lane at its third pose (x 2, facing east), the follower refused the turn at the start: OUTSIDE
+// with a way out straight ahead (above 0) or behind, none for 0.
 TestCore RefusedTurn(double escape, std::function<void(TestCore&)> before = {}, LegEnd end = LegEnd::kFailed) {
   LogicConfig config;
   config.mow_with_blade = true;
@@ -2385,9 +2393,7 @@ TestCore RefusedTurn(double escape, std::function<void(TestCore&)> before = {}, 
   if (before) before(core);
   core.OnPose(PoseAt(2, 2));
   core.OnJobProgress(2);
-  Reason why("OUTSIDE", "the body has no room to turn on the spot here");
-  if (escape != 0) why.With("escape", escape);
-  core.OnLegEnded(end, 2, why);
+  core.OnLegEnded(end, 2, Outside(escape != 0 ? std::vector<EscapeWay>{{escape, 0}} : std::vector<EscapeWay>{}));
   return core;
 }
 
@@ -2456,7 +2462,7 @@ TEST(LogicEscape, AnApproachThatCannotTurnGetsFreeAsWell) {
   core.OnPose(PoseAt(2, 2));
   core.OnLegEnded(LegEnd::kDone, 4, Reason("DONE", ""));
   ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kApproach);
-  core.OnLegEnded(LegEnd::kFailed, 0, Reason("OUTSIDE", "no room to turn").With("escape", 0.1));
+  core.OnLegEnded(LegEnd::kFailed, 0, Outside({{0.1, 0}}));
   TakeEscape(core);
 }
 
@@ -2505,24 +2511,114 @@ TEST(LogicEscape, NoneFoundPausesAsBefore) {
   EXPECT_FALSE(state->details.contains("escape"));
 }
 
-TEST(LogicEscape, OnceAPlaceThenGettingFreeDidNotHelp) {
+TEST(LogicEscape, UpToThreeTriesAPlaceThenGettingFreeDidNotHelp) {
   TestCore core = RefusedTurn(0.25);
   TakeEscape(core);
   Escaped(core, 2.25);
+  EXPECT_EQ(Find(core.TakeEvents(), "STUCK")->details["escape_try"], 1);
+  for (const double x : {2.45, 2.65}) {
+    core.NextJobStep(0);
+    core.OnLegEnded(LegEnd::kFailed, 2, Outside({{0.2, 0}}));
+    EXPECT_EQ(core.RobotState().state, "MOWING");
+    const JobStep step = TakeEscape(core);
+    ASSERT_FALSE(step.path.poses.empty());
+    EXPECT_NEAR(step.path.poses.back().x, x, 1e-9);
+    Escaped(core, x);
+    const auto freed = core.TakeEvents();
+    const Event* stuck = Find(freed, "STUCK");
+    ASSERT_TRUE(stuck);
+    EXPECT_EQ(stuck->details["escape_try"], x < 2.5 ? 2 : 3);
+    EXPECT_EQ(stuck->details["escape_way"], "ahead");
+  }
   core.NextJobStep(0);
-  core.TakeEvents();
-  core.OnLegEnded(LegEnd::kFailed, 2, Reason("OUTSIDE", "no room to turn").With("escape", 0.2));
+  core.OnLegEnded(LegEnd::kFailed, 2, Outside({{0.2, 0}}));
   EXPECT_EQ(core.RobotState().state, "PAUSED");
   const auto events = core.TakeEvents();
   EXPECT_FALSE(Find(events, "STUCK"));
   const Event* state = Paused(events, "failed");
   ASSERT_TRUE(state);
   EXPECT_NE(state->details["message"].get<std::string>().find("getting free did not help"), std::string::npos);
-  // Continued by the user: the place has its way out again.
+  // Continued by the user: the place has its tries again.
   core.OnAction("mowing.continue");
   core.NextJobStep(0);
-  core.OnLegEnded(LegEnd::kFailed, 2, Reason("OUTSIDE", "no room to turn").With("escape", 0.2));
+  core.OnLegEnded(LegEnd::kFailed, 2, Outside({{0.2, 0}}));
   TakeEscape(core);
+}
+
+TEST(LogicEscape, NeverToAPointTwiceAndOnAnArcWhereStraightGoesBack) {
+  TestCore core = RefusedTurn(0.25, Watched);
+  core.OnObstacleStatus(Rear(true), 1.0);
+  TakeEscape(core, 1.0);
+  Escaped(core, 2.25);
+  core.TakeEvents();
+  core.NextJobStep(1.0);
+  // Back to where it got stuck first, or 0.4 m on an arc to the left.
+  core.OnLegEnded(LegEnd::kFailed, 2, Outside({{-0.25, 0}, {0.4, 2}}));
+  const JobStep step = TakeEscape(core, 1.0);
+  ASSERT_GE(step.path.poses.size(), 5u);
+  const JobPose& end = step.path.poses.back();
+  EXPECT_NEAR(end.x, 2.25 + std::sin(0.8) / 2, 1e-9);
+  EXPECT_NEAR(end.y, 2 + (1 - std::cos(0.8)) / 2, 1e-9);
+  EXPECT_NEAR(end.heading, 0.8, 1e-9);
+  for (size_t i = 1; i < step.path.poses.size(); ++i) {
+    const JobPose& a = step.path.poses[i - 1];
+    const JobPose& b = step.path.poses[i];
+    EXPECT_LE(std::hypot(b.x - a.x, b.y - a.y), kBackSpacing + 1e-9);
+    EXPECT_GT(b.heading, a.heading);
+  }
+  EXPECT_FALSE(core.BladeWanted());
+  auto there = PoseAt(end.x, end.y);
+  there.heading = end.heading;
+  core.OnPose(there);
+  core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", "done"));
+  const auto freed = core.TakeEvents();
+  const Event* stuck = Find(freed, "STUCK");
+  ASSERT_TRUE(stuck);
+  EXPECT_EQ(stuck->details["escape_way"], "left");
+  EXPECT_EQ(stuck->details["escape_try"], 2);
+  EXPECT_DOUBLE_EQ(stuck->details["escape"].get<double>(), 0.4);
+  EXPECT_EQ(stuck->details["escape_result"], "freed");
+}
+
+TEST(LogicEscape, NoNewPointLeftDidNotHelp) {
+  TestCore core = RefusedTurn(0.25, Watched);
+  core.OnObstacleStatus(Rear(true), 1.0);
+  TakeEscape(core, 1.0);
+  Escaped(core, 2.25);
+  core.TakeEvents();
+  core.NextJobStep(1.0);
+  // Only the way back, ahead of which it was before: 2.0 again.
+  core.OnLegEnded(LegEnd::kFailed, 2, Outside({{-0.25, 0}}));
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+  Paused(core.TakeEvents(), "failed");
+}
+
+TEST(LogicEscape, BackwardsWithoutAWatchTakesTheNextWay) {
+  TestCore core = Following();
+  core.OnPose(PoseAt(2, 2));
+  core.OnLegEnded(LegEnd::kFailed, 2, Outside({{-0.1, 0}, {0.3, -2}}));
+  const JobStep step = TakeEscape(core);
+  ASSERT_FALSE(step.path.poses.empty());
+  EXPECT_NEAR(step.path.poses.back().heading, -0.6, 1e-9);
+  EXPECT_LT(step.path.poses.back().y, 2.0);
+  EXPECT_GT(step.path.poses.back().x, 2.0);
+}
+
+TEST(LogicEscape, TheRestOfAnArcFromWhereTheMowerIs) {
+  const std::vector<DockPose> way = WayOutPoses({1, 1, 0}, {0.4, 2});
+  ASSERT_GE(way.size(), 5u);
+  double left = 0;
+  // Halfway: on from the middle, 0.2 m to go.
+  const DockPose& middle = way[way.size() / 2];
+  const std::vector<DockPose> rest = RestOfWay(way, middle.x, middle.y + 0.01, &left);
+  EXPECT_NEAR(left, 0.2, 0.01);
+  EXPECT_NEAR(rest.front().x, middle.x, 0.01);
+  EXPECT_NEAR(rest.back().heading, 0.8, 1e-9);
+  // At the end: nothing left.
+  RestOfWay(way, way.back().x, way.back().y, &left);
+  EXPECT_NEAR(left, 0.0, 1e-9);
+  // Straight back: the poses keep facing the way the mower faces.
+  for (const DockPose& p : WayOutPoses({1, 1, M_PI / 2}, {-0.3, 0})) EXPECT_NEAR(p.heading, M_PI / 2, 1e-9);
 }
 
 TEST(LogicEscape, AnotherPlaceHasItsOwnWayOut) {
@@ -2531,7 +2627,7 @@ TEST(LogicEscape, AnotherPlaceHasItsOwnWayOut) {
   Escaped(core, 2.25);
   core.NextJobStep(0);
   core.OnPose(PoseAt(3.5, 2));
-  core.OnLegEnded(LegEnd::kFailed, 4, Reason("OUTSIDE", "no room to turn").With("escape", 0.2));
+  core.OnLegEnded(LegEnd::kFailed, 4, Outside({{0.2, 0}}));
   TakeEscape(core);
 }
 
@@ -2572,6 +2668,6 @@ TEST(LogicEscape, NotWithoutAGoodPose) {
   auto bad = PoseAt(2, 2);
   bad.position_accuracy = 1.0;
   core.OnPose(bad);
-  core.OnLegEnded(LegEnd::kFailed, 2, Reason("OUTSIDE", "no room to turn").With("escape", 0.25));
+  core.OnLegEnded(LegEnd::kFailed, 2, Outside({{0.25, 0}}));
   EXPECT_NE(core.NextJobStep(0).kind, JobStep::Kind::kEscape);
 }

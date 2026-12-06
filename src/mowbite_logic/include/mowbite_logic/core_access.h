@@ -99,10 +99,31 @@ class CoreAccess : public CoreFacts {
   LogicCore* core_;
 };
 
-// A turn at the start of a way that the follower refused (OUTSIDE with escape): m straight ahead (above 0) or back to
-// get free, or 0 with escape_result in why: failed where it got free before (within kStuckPlace of freed_at), none
-// without a way out (none found, no good pose, backwards without a watch sensor set up behind the mower).
-double FindWayOut(CoreFacts core, Reason* why, const std::optional<DockPose>& freed_at);
+// Tries to get free at one place (the user 06.12.: up to kEscapeTries): where and on which path the first began, and
+// every point one began or ends at, none of which another may end at.
+struct EscapeTries {
+  DockPose first;
+  int path = -1;
+  int count = 0;
+  std::vector<DockPose> points;
+};
+constexpr int kEscapeTries = 3;
+// m: a way out that ends this near a point of an earlier try at the place goes there twice.
+constexpr double kEscapeSeen = 0.1;
+
+// A turn at the start of a way that the follower refused (OUTSIDE with its ways): the first of them to get free along,
+// told in why (escape, escape_way, escape_try) and counted in tries, or none with escape_result in why: failed after
+// kEscapeTries at the place (within kStuckPlace of the first, on the same path) or when none is left that goes to a
+// new point, none without a way out (none found, no good pose, backwards without a watch sensor set up behind the
+// mower).
+std::optional<EscapeWay> FindWayOut(CoreFacts core, Reason* why, std::optional<EscapeTries>* tries, int path);
+// The poses from the mower along way, at most kBackSpacing apart, facing along it.
+std::vector<DockPose> WayOutPoses(const DockPose& from, const EscapeWay& way);
+// The way out for the log: "0.35 m straight ahead", "0.40 m on an arc to the left", "0.20 m straight back".
+std::string WayOutText(const EscapeWay& way);
+// What is left of a way out from the point on it nearest to (x, y): that point and the poses after it, its length in
+// left.
+std::vector<DockPose> RestOfWay(const std::vector<DockPose>& way, double x, double y, double* left);
 // Got free for the turn of why: STUCK with reason OUTSIDE, escape_result freed.
 void TellFreed(CoreAccess core, Reason why);
 
