@@ -160,6 +160,8 @@ class TestHomeEscape(unittest.TestCase):
         self.assertEqual(stuck["escape_result"], "freed", stuck)
         self.assertGreater(stuck["escape"], 0, stuck)
         self.assertLessEqual(stuck["escape"], 0.5, stuck)
+        self.assertIn(stuck["escape_way"], ("ahead", "left", "right"), stuck)
+        self.assertEqual(stuck["escape_try"], 1, stuck)
         self.assertEqual((stuck["severity"], stuck["resume"]), ("info", "auto"), stuck)
         self.assertIsNotNone(p.event(since, "DOCKED", 300), p.events[since:])
         truth = p.truth()
@@ -174,6 +176,6 @@ class TestHomeEscape(unittest.TestCase):
         # body reach over the edge of the bar, its line being the middle of the mower.
         near = [t for t in track if math.hypot(t["x"] - x, t["y"] - y) <= NEAR]
         deepest = max(depth(t) for t in near)
-        print(f"home escape: {stuck['escape']:.2f} m ahead, the body {DEPTH:.3f} m in the bar where it stood, "
+        print(f"home escape: {stuck['escape']:.2f} m {stuck['escape_way']}, the body {DEPTH:.3f} m in the bar where it stood, "
               f"{deepest:.3f} m at most while it got free and turned")
         self.assertLess(deepest, DEPTH + TURN_ROOM, near[:5])
