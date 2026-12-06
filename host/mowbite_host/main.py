@@ -116,6 +116,7 @@ def run():
             step()
         except Exception as error:  # noqa: BLE001
             print(f"{name}: {type(error).__name__}: {error}", flush=True)
+    tool.login_needs = login.target_refusal
     host = service.Host(where, tool, os_state.OsWatch(where, service_os, tool), service_os, client.publish,
                         auth=login if login.mode != "none" else None)
     host.restart_self = lambda: stopping.append(True)

@@ -934,6 +934,25 @@ class FlowTest(Base):
         status = self.updater.status()["components"][0]
         self.assertEqual((status["running"]["revision"], status["previous"]["revision"]), (A, B))
 
+    # G58: while the login is armed no switch goes to an OS without it, also not back.
+    def test_armed_login_refuses_an_os_without_it(self):
+        self.install(A)
+        self.install(B)
+        seen = []
+        self.updater.login_needs = lambda component, folder: seen.append((component, folder)) or "no login there"
+        self.bundle(C)
+        self.updater.check()
+        last = self.run_update("os")
+        self.assertEqual((last["result"], last["reason"]), ("refused", "LOGIN_NEEDS_NEWER"))
+        self.updater.rollback("os")
+        last = self.updater.join()
+        self.assertEqual((last["result"], last["reason"]), ("refused", "LOGIN_NEEDS_NEWER"))
+        self.assertEqual(self.updater.status()["components"][0]["running"]["revision"], B)
+        self.assertEqual([c for c, _ in seen], ["os", "os"])
+        self.assertTrue(seen[0][1].endswith(C) and seen[1][1].endswith(A))
+        self.updater.login_needs = lambda component, folder: None
+        self.assertEqual(self.run_update("os")["result"], "installed")
+
     def test_status_after_install(self):
         self.install(A)
         status = self.updater.status()

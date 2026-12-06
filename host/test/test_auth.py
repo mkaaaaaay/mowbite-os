@@ -300,6 +300,29 @@ class Flow(Base):
         self.assertEqual(calls, [("ntrip.set", auth.CONFIRMED)])
 
 
+class Targets(Base):
+    """The updater asks whether an OS or host can run behind the login before it switches to it."""
+
+    def test_open_takes_anything(self):
+        self.auth.prepare(at_rest=True)
+        self.assertIsNone(self.auth.target_refusal("os", os.path.join(self.root, "old")))
+
+    def test_armed_needs_both_to_know_the_login(self):
+        self.auth.prepare(at_rest=True)
+        self.auth.login.state = "unset"
+        old, new = os.path.join(self.root, "old"), os.path.join(self.root, "new")
+        os.makedirs(os.path.join(new, os.path.dirname(auth.SCHEMA_PATH)))
+        with open(os.path.join(new, auth.SCHEMA_PATH), "w") as f:
+            json.dump({"x-topics": TOPICS}, f)
+        os.makedirs(os.path.join(new, "mowbite_host"))
+        open(os.path.join(new, "mowbite_host", "auth.py"), "w").close()
+        self.assertIsNotNone(self.auth.target_refusal("os", old))
+        self.assertIsNotNone(self.auth.target_refusal("host", old))
+        self.assertIsNone(self.auth.target_refusal("os", new))
+        self.assertIsNone(self.auth.target_refusal("host", new))
+        self.assertIsNone(self.auth.target_refusal("planner", old))
+
+
 @unittest.skipUnless(shutil.which("mosquitto"), "mosquitto is not installed")
 class RealBroker(Base):
     """The files the host writes, on a real mosquitto: who reads and writes what."""

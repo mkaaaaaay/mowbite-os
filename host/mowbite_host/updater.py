@@ -120,6 +120,8 @@ class Updater:
         # Ends this process after a switch of the host; whether the broker is connected, for its confirmation.
         self.restart_self = lambda: None
         self.connected = lambda: False
+        # Why the installation of component in folder cannot run behind the armed login, None when it can (auth.py).
+        self.login_needs = lambda component, folder: None
         # Whether the health of a switch is judged over the broker (mowbite-host): then no OS switches without it.
         self.judges_by_broker = False
         self._lock = threading.RLock()
@@ -782,6 +784,7 @@ class Updater:
                 installer.prune()
                 bundle.check_space(staged, place.opt)
                 self._unpack(component, staged, place)
+            self._refuse_without_login(component, target)
             self._set_phase("waiting_gate")
             self._wait_gate(component, reset_jobs, gate_until, contacts)
             ok, line = self._switch(component, revision)
@@ -811,6 +814,9 @@ class Updater:
     def _roll_back(self, component, previous, reset_jobs=False):
         current = self.installers[component].current()
         try:
+            if component in ("os", "host"):
+                place = self.installers[component].place
+                self._refuse_without_login(component, place.of(previous) if previous else self.paths.host_seed)
             self._set_phase("waiting_gate", component=component, revision=previous)
             self._wait_gate(component, reset_jobs)
             ok, line = self._switch(component, previous, by_hand_from=current)
@@ -831,6 +837,12 @@ class Updater:
             self._finish("failed", "INTERNAL", f"{type(error).__name__}: {error}", component, previous)
         finally:
             self._release_hold()
+
+    # While the login is armed no switch goes to an OS or host that cannot run behind it (G58).
+    def _refuse_without_login(self, component, folder):
+        why = self.login_needs(component, folder)
+        if why is not None:
+            raise Refused("LOGIN_NEEDS_NEWER", why)
 
     def _env(self):
         return {**self.paths.env(), "PATH": os.environ.get("PATH", "/usr/sbin:/usr/bin:/sbin:/bin"),

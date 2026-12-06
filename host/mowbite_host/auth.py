@@ -60,10 +60,10 @@ def key_line(key, salt=None):
     return f"$7${ROUNDS}${base64.b64encode(salt).decode()}${base64.b64encode(digest).decode()}"
 
 
-# The topic filters a signed-in client may read, from the schema of the installed OS; [] when it names none (an OS
-# from before the login).
-def topics_of_os(paths):
-    schema = files.read_json(os.path.join(paths.os.current, SCHEMA_PATH))
+# The topic filters a signed-in client may read, from the schema of the OS installed in folder (the current one by
+# default); [] when it names none (an OS from before the login).
+def topics_of_os(paths, folder=None):
+    schema = files.read_json(os.path.join(folder or paths.os.current, SCHEMA_PATH))
     topics = (schema or {}).get("x-topics")
     if not isinstance(topics, list) or not all(isinstance(t, str) and t for t in topics):
         return []
@@ -417,6 +417,17 @@ class Auth:
         except Exception as error:  # noqa: BLE001
             why += f"; going back: {type(error).__name__}: {error}"
         self._done.append((False, why))
+
+    def target_refusal(self, component, folder):
+        """For the updater: why the OS or host in folder cannot run behind this login, None when it can or the
+        login is open."""
+        if self.mode == "none" or self.login.state == "open":
+            return None
+        if component == "os" and not topics_of_os(self.paths, folder):
+            return "this OS cannot run behind the login: turn the login off first or take a newer one"
+        if component == "host" and not os.path.exists(os.path.join(folder, "mowbite_host", "auth.py")):
+            return "this host knows no login: turn the login off first or take a newer one"
+        return None
 
     def _armable(self):
         if self.mode != "login":
