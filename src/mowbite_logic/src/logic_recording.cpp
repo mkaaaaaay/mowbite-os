@@ -65,7 +65,8 @@ void RecordingPart::RecordedBodyKept(CoreAccess core, int areas, const std::stri
 std::optional<std::pair<double, double>> RecordingPart::OnTeleop(CoreFacts core, double vx, double vz, double now_s) {
   const double quiet_s = now_s - last_teleop_s_;
   last_teleop_s_ = now_s;
-  if (core.state() != State::kAreaRecording || core.emergency()) {
+  const bool remote = core.state() == State::kAreaRecording || core.state() == State::kManualMowing;
+  if (!remote || core.emergency()) {
     teleop_armed_ = false;
     return std::nullopt;
   }

@@ -79,9 +79,11 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(JobPath, is_outline, poses)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(JobProgress, job_id, area, area_id, path, index, fingerprint, tasks,
                                                 task, angle_offset_deg)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(HardwareSnapshot::Motor, ok, rpm, current, temperature)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(HardwareSnapshot, telemetry_ok, emergency, emergency_reason, rain, dock_contact,
-                                   dock_contact_raw, hold, battery_ok, battery_voltage, battery_current,
-                                   battery_percentage, battery_temperature, blade, left, right, time_s)
+// With defaults: blade_may_turn came later, journals from before stay readable.
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(HardwareSnapshot, telemetry_ok, emergency, emergency_reason, rain,
+                                                dock_contact, dock_contact_raw, hold, battery_ok, blade_may_turn,
+                                                battery_voltage, battery_current, battery_percentage,
+                                                battery_temperature, blade, left, right, time_s)
 // With defaults: journals before position_accuracy_at_heading have none.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(PoseSnapshot, x, y, heading, position_accuracy, orientation_accuracy,
                                                 orientation_valid, position_accuracy_at_heading)
@@ -105,8 +107,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(CutAnswer, ok, code, message, pieces)
 // With defaults: marker and obstacle came later, journals from before stay readable.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(LogicConfig, battery_empty_voltage, battery_full_voltage,
                                                 battery_low_window, dock_charge_voltage, max_position_accuracy,
-                                                recorder, mow_with_blade, mower_spinup_rpm, mower_spinup_timeout,
-                                                blade_running_rpm, gps_wait_time, gps_timeout,
+                                                recorder, mow_with_blade, manual_mowing, mower_spinup_rpm,
+                                                mower_spinup_timeout, blade_running_rpm, gps_wait_time, gps_timeout,
                                                 battery_critical_voltage, battery_critical_time,
                                                 battery_hot_temperature, motor_hot_temperature,
                                                 motor_cold_temperature, rain_mode, rain_check_seconds,
@@ -228,7 +230,7 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::SetShapeOutside, &L::OnSetupMotion, &L::TickSetup, &L::OnSetupBlade, &L::OnObstacleStatus,
       &L::SetObstacleMode, &L::OnCutAnswer, &L::RefuseDockCheck, &L::AgeDockPose, &L::AgeObstacles,
       &L::SetDataRollback, &L::CalibrationStart, &L::OnSetupBladeWithHold, &L::TickAlign,
-      &L::OnBladeAllowed, &L::SetBodyWidth, &L::RestoreDriveOnLock, &L::SetObstacleWatch);
+      &L::OnBladeAllowed, &L::SetBodyWidth, &L::RestoreDriveOnLock, &L::SetObstacleWatch, &L::TickManual);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};

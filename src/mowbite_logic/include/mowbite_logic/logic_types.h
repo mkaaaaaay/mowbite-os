@@ -34,6 +34,8 @@ struct HardwareSnapshot {
   // The driver holds motion and blade for an update (hold.json), also one it cannot read.
   bool hold = false;
   bool battery_ok = false;
+  // The blade is commanded on or its motor reports any rpm (BladeMayTurn of mowbite_msgs).
+  bool blade_may_turn = false;
   float battery_voltage = 0;
   // Positive while discharging.
   float battery_current = 0;
@@ -111,6 +113,8 @@ struct LogicConfig {
   RecorderConfig recorder;
   // Mowing. The blade only with mow_with_blade, and then only on mow segments (perimeter, lanes, turns).
   bool mow_with_blade = false;
+  // The platform offers MANUAL_MOWING (manual_mowing.*).
+  bool manual_mowing = false;
   // Before a path starts on a mow segment the blade has to reach this rpm within mower_spinup_timeout (s); 0: no wait.
   int mower_spinup_rpm = 0;
   double mower_spinup_timeout = 10.0;
@@ -229,6 +233,8 @@ struct RobotStateData {
   bool emergency = false;
   bool is_charging = false;
   bool rain_detected = false;
+  // The blade may turn: commanded on, its motor reports any rpm, or no telemetry tells otherwise.
+  bool blade_running = true;
   // The driver reports: hw/status is recent.
   bool hardware = false;
   // 1 at perfect accuracy, 0 at max_position_accuracy or worse, without a recent pose or without a heading.
@@ -396,6 +402,11 @@ inline std::string EmergencyReasonNames(int reason) {
   return mowbite_api::EmergencyNames(reason);
 }
 
+// Why mowing pauses or a drive ends for an emergency, worded alike whether hw/status or a refused blade told it.
+inline Reason EmergencyWhy(int reason) {
+  return Reason("EMERGENCY", "Emergency: " + EmergencyReasonNames(reason));
+}
+
 // Called with every event the core adds, before it is queued; for the tests against the catalog, none by default.
 using EventObserver = void (*)(const std::string& type, const json& details);
 void SetEventObserver(EventObserver observer);
@@ -497,7 +508,18 @@ bool StartBlocksHold(int64_t next_start, int64_t now);
 constexpr double kTeleopQuietS = 1.0;
 
 // The state of the logic; PAUSED is MOWING with a pause. kAligning: IDLE, straight ahead until the heading comes.
-enum class State { kIdle, kAreaRecording, kDriving, kMowing, kUndocking, kDocking, kCalibrating, kSetup, kAligning };
+enum class State {
+  kIdle,
+  kAreaRecording,
+  kDriving,
+  kMowing,
+  kUndocking,
+  kDocking,
+  kCalibrating,
+  kSetup,
+  kAligning,
+  kManualMowing
+};
 // Why mowing pauses; manual, emergency and fault wait for continue, GPS and an obstacle go on by themselves.
 constexpr int kPauseManual = 1 << 0;
 constexpr int kPauseEmergency = 1 << 1;

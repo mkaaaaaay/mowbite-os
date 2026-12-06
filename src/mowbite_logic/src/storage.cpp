@@ -87,6 +87,9 @@ void LogicCore::AbandonStart(const std::string& file) {
     case State::kSetup:
       setup_.EndSetup(CoreAccess(*this), why.message);
       return;
+    case State::kManualMowing:
+      SetState(State::kIdle);
+      return;
     case State::kAreaRecording: {
       json details = {{"action", "start_area_recording"}};
       PutReason(&details, "RECORDING_REFUSED", why);

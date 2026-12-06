@@ -12,6 +12,8 @@ bool is_charging
 bool rain_detected
 # The driver of the platform reports (hw/status is recent).
 bool hardware
+# The blade may turn: commanded on, its motor reports any rpm, or no telemetry tells otherwise.
+bool blade_running
 # While mowing: the area, the path of its plan and the pose in it; otherwise -1.
 int32 current_area
 int32 current_path

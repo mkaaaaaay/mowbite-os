@@ -98,6 +98,7 @@ void LogicNode::RequestMarker() {
 bool LogicNode::Offered(const std::string& command) const {
   if (command == "docking.start") return core_.View().CanDock();
   if (command == "docking.test") return core_.View().CanDock() && core_.View().MarkerSource();
+  if (command.rfind("manual_mowing.", 0) == 0) return core_.View().ManualOffered();
   return true;
 }
 

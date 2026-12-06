@@ -9,6 +9,7 @@
 #include <utility>
 #include <mowbite_component/node_options.h>
 #include <rclcpp_components/register_node_macro.hpp>
+#include <mowbite_msgs/blade.hpp>
 #include "mowbite_bridge/event_builder.h"
 
 namespace mowbite_logic {
@@ -310,6 +311,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
           TellSafetyLocked();
           core_.Call<&LogicCore::OnBladeAllowed>(static_cast<bool>(msg->blade_allowed));
           blade_lease_max_s_ = msg->blade_lease_max_s;
+          max_linear_ = msg->max_linear_speed;
           blade_height_control_ = msg->blade_height_control;
           blade_height_min_mm_ = msg->blade_height_min_mm;
           blade_height_max_mm_ = msg->blade_height_max_mm;
@@ -404,6 +406,7 @@ void LogicNode::OnHardwareStatus(const mowbite_msgs::msg::HardwareStatus& msg) {
   hw.dock_contact = msg.dock_contact;
   hw.dock_contact_raw = msg.dock_contact_raw;
   hw.hold = msg.hold;
+  hw.blade_may_turn = mowbite_msgs::BladeMayTurn(msg);
   hw.battery_ok = msg.battery_source != mowbite_msgs::msg::HardwareStatus::BATTERY_SOURCE_NONE;
   hw.battery_voltage = msg.battery_voltage;
   hw.battery_current = msg.battery_current;
@@ -495,6 +498,7 @@ void LogicNode::OnCommandRpc(const mowbite_msgs::msg::RpcRequest& request, const
   {
     std::lock_guard<std::mutex> lock(mutex_);
     outcome = core_.Call<&LogicCore::Command>(command.name, params, NodeProblemLocked(command.name));
+    AddManualLimits(command.name, &outcome);
   }
   const std::string client = outcome.invalid.empty() && params.is_object() ? params.value("client", "") : "";
   if (!outcome.invalid.empty()) {
@@ -515,7 +519,10 @@ void LogicNode::PublishOutcome(const std::string& id, const std::string& name, c
                                const CommandOutcome& outcome) {
   const std::string by = ClientSuffix(client);
   if (outcome.accepted) {
-    RCLCPP_INFO(get_logger(), "%s%s: %s", name.c_str(), by.c_str(), outcome.result.dump().c_str());
+    // The sign of life of manual mowing comes every 0.5 s: not in the log.
+    if (name != "manual_mowing.alive") {
+      RCLCPP_INFO(get_logger(), "%s%s: %s", name.c_str(), by.c_str(), outcome.result.dump().c_str());
+    }
     mowbite_msgs::msg::RpcResponse msg;
     msg.result = outcome.result.dump(-1, ' ', false, json::error_handler_t::replace);
     msg.id = id;
@@ -687,19 +694,6 @@ void LogicNode::SendDrive(uint8_t source, const geometry_msgs::msg::Twist& twist
 // A zero command at once instead of waiting for the cmd_vel watchdog of the driver.
 void LogicNode::SendStop() {
   SendDrive(mowbite_msgs::msg::DriveCommand::SOURCE_STOP, geometry_msgs::msg::Twist());
-}
-
-void LogicNode::OnTeleop(const geometry_msgs::msg::Twist& msg) {
-  std::optional<std::pair<double, double>> cmd;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    cmd = core_.Call<&LogicCore::OnTeleop>(msg.linear.x, msg.angular.z, MonotonicSeconds());
-  }
-  if (!cmd) return;
-  geometry_msgs::msg::Twist out;
-  out.linear.x = cmd->first;
-  out.angular.z = cmd->second;
-  SendDrive(mowbite_msgs::msg::DriveCommand::SOURCE_TELEOP, out);
 }
 
 void LogicNode::OnDriveTo(const std::shared_ptr<rmw_request_id_t>& header,

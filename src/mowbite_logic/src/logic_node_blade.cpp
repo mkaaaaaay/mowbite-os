@@ -35,6 +35,8 @@ void LogicNode::UpdateBlade() {
       ended = core_.Call<&LogicCore::TickSetup>(t) || ended;
       // The heading, the distance and the time of the alignment; while it goes on, straight ahead once more.
       ended = core_.Call<&LogicCore::TickAlign>(t) || ended;
+      // The deadlines of the blade of manual mowing.
+      ended = core_.Call<&LogicCore::TickManual>(t) || ended;
       if (core_.View().AlignActive()) {
         geometry_msgs::msg::Twist ahead;
         ahead.linear.x = kAlignMaxLinear;

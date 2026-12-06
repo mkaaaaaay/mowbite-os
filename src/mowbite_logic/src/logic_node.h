@@ -140,6 +140,8 @@ class LogicNode : public rclcpp::Node {
   void SendDrive(uint8_t source, const geometry_msgs::msg::Twist& twist);
   void SendStop();
   void OnTeleop(const geometry_msgs::msg::Twist& msg);
+  // The speeds of manual mowing in the answer of manual_mowing.blade_on.
+  void AddManualLimits(const std::string& name, CommandOutcome* outcome) const;
   void OnDriveTo(const std::shared_ptr<rmw_request_id_t>& header, const mowbite_msgs::srv::DriveTo::Request& request);
   void PlanDrive(const mowbite_msgs::srv::DriveTo::Request& request, const std::shared_ptr<rmw_request_id_t>& header);
   void UpdateDrivableAreas();
@@ -428,6 +430,8 @@ class LogicNode : public rclcpp::Node {
   double blade_lease_s_ = 1.0;
   double blade_renew_s_ = 0.5;
   float blade_lease_max_s_ = 0;
+  // max_linear_speed of hw/capabilities (m/s).
+  double max_linear_ = 0;
   // The safety measurement: the date of hw/capabilities (none until they came), the lock of the setup program in
   // data_dir, and what the core was told last.
   std::optional<std::string> safety_date_;

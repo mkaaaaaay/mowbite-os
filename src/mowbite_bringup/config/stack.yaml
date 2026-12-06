@@ -212,6 +212,9 @@ mowbite_logic:
     # reached over the drivable areas first. The checkpoint in data_dir is written every checkpoint_period s while
     # mowing.
     mow_with_blade: false
+    # MANUAL_MOWING (manual_mowing.*): teleop with the blade on a token kept alive by the app; only where the platform
+    # turns it on.
+    manual_mowing: false
     blade_lease: 1.0
     blade_renew: 0.5
     mower_spinup_rpm: 0

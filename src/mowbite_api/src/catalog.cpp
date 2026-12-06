@@ -63,6 +63,7 @@ Command Logic(std::string name, std::string text, std::vector<Field> params, std
 const std::string kIdle = "mower_logic:idle/";
 const std::string kMow = "mower_logic:mowing/";
 const std::string kRecord = "mower_logic:area_recording/";
+const std::string kManualOffered = "only where the platform offers manual mowing (manual_mowing)";
 
 Field TrimmedPoints() {
   return Integer("trimmed_points", "Points cut off where the ring ran past its start, 0 for none");
@@ -535,7 +536,8 @@ const std::vector<Field>& RobotState() {
       Number("battery_percentage", "", "Charge of the battery from 0 to 1"),
       Number("gps_percentage", "", "Quality of the position from 0 to 1, 0 without a recent pose or heading"),
       Number("current_action_progress", "", "Always 0, kept for the app of OpenMower"),
-      Text("current_state", "State of the logic: IDLE, MOWING, DOCKING, UNDOCKING, AREA_RECORDING and the like"),
+      Text("current_state",
+           "State of the logic: IDLE, MOWING, DOCKING, UNDOCKING, AREA_RECORDING, MANUAL_MOWING and the like"),
       Text("current_sub_state", "What the state does right now, empty for nothing in particular"),
       Integer("current_area", "While mowing the index of the area among the mowing areas of the map, otherwise -1"),
       Integer("current_path", "While mowing the index of the path in the plan of the area, otherwise -1"),
@@ -552,6 +554,8 @@ const std::vector<Field>& RobotState() {
       Switch("is_charging", "1 while the mower charges on the docking station"),
       Switch("rain_detected", "1 while the rain sensor reports rain"),
       Switch("hardware", "1 while the driver of the platform reports, 0 without a platform or while it is silent"),
+      Switch("blade_running",
+             "1 while the blade may turn: commanded on, its motor reports any speed, or no telemetry tells otherwise"),
       {"pose",
        Type::kObject,
        "",
@@ -783,6 +787,31 @@ const std::vector<Command>& Commands() {
                      "failure ends the series without a further try",
                      false)},
             Answer({}, {"DOCKING"}), "DRIVE_REFUSED", {}, "only where the platform has a dock marker"),
+      Logic("manual_mowing.start",
+            "Enters MANUAL_MOWING from IDLE without a sub state, also on the docking station: the mower drives by "
+            "teleop as in the recording, the blade only on manual_mowing.blade_on",
+            {}, Answer({}, {"MANUAL_MOWING"}), "MANUAL_MOWING_REFUSED", {}, kManualOffered),
+      Logic("manual_mowing.stop", "Switches the blade off and leaves MANUAL_MOWING for IDLE", {}, Answer(),
+            "MANUAL_MOWING_REFUSED", {}, kManualOffered),
+      Logic("manual_mowing.blade_on",
+            "Switches the blade on in MANUAL_MOWING for whoever holds the token: it goes off for good without "
+            "manual_mowing.alive within lease_s, without teleop other than zero within idle_s, in an emergency, on "
+            "the docking station, without telemetry and on every way out; only a new blade_on starts it again",
+            {},
+            Answer({Text("token", "Kept alive by manual_mowing.alive"),
+                    Number("lease_s", "s", "manual_mowing.alive within this, else the blade goes off"),
+                    Number("idle_s", "s", "teleop other than zero within this, else the blade goes off"),
+                    Number("max_forward", "m/s", "Forwards at most with the blade, as without it"),
+                    Number("max_reverse", "m/s", "Backwards at most while the blade may turn")}),
+            "MANUAL_MOWING_REFUSED", {}, kManualOffered),
+      Logic("manual_mowing.alive", "The sign of life of the one who switched the blade on, every 0.5 s",
+            {Text("token", "The token of manual_mowing.blade_on")}, Answer(), "MANUAL_MOWING_REFUSED", {},
+            kManualOffered),
+      Logic("manual_mowing.blade_off",
+            "Switches the blade of MANUAL_MOWING off, in every state and from every client; cancels nothing else",
+            {},
+            Answer({Bool("blade_wanted", "The blade is still wanted for another reason, mowing for one")}),
+            "MANUAL_MOWING_REFUSED", {}, kManualOffered),
       Logic("recording.start", "Enters the recording of areas from IDLE", {}, Answer(), "RECORDING_REFUSED",
             {{kIdle + "start_area_recording"}}),
       Logic("recording.exit", "Leaves the recording; what was not saved is gone", {}, Answer(), "COMMAND_REFUSED",

@@ -22,11 +22,6 @@ void SetEventObserver(EventObserver observer) {
 
 namespace {
 
-// Why mowing pauses or a drive ends for an emergency, worded alike whether hw/status or a refused blade told it.
-Reason EmergencyWhy(int reason) {
-  return Reason("EMERGENCY", "Emergency: " + EmergencyReasonNames(reason));
-}
-
 RecorderConfig RecorderConfigOf(const LogicConfig& config) {
   RecorderConfig recorder = config.recorder;
   recorder.max_position_accuracy = config.max_position_accuracy;
@@ -290,6 +285,7 @@ void LogicCore::UpdateEmergency(bool report) {
     AddEvent("EMERGENCY", std::move(details));
     SetDue<ActionsChanged>(true);
   }
+  WatchManual();
 }
 
 ActionResult LogicCore::OnAction(const std::string& action_id) {
@@ -305,7 +301,8 @@ ActionResult LogicCore::OnAction(const std::string& action_id) {
 }
 
 CommandOutcome LogicCore::Command(const std::string& name, const json& params, const Reason& node_problem) {
-  CommandCancels();
+  // Switching the blade off and keeping it alive cancel nothing else.
+  if (name != "manual_mowing.blade_off" && name != "manual_mowing.alive") CommandCancels();
   CommandOutcome out;
   const mowbite_api::Command* command = mowbite_api::FindCommand(name);
   if (!command) {
@@ -370,6 +367,8 @@ Reason LogicCore::WrongState() const {
 Reason LogicCore::RunCommand(const mowbite_api::Command& command, const json& params, const Reason& node_problem,
                              CommandOutcome* out) {
   const std::string& name = command.name;
+  const bool manual_mowing = state_ == State::kManualMowing && (name == "mowing.pause" || name == "mowing.abort");
+  if (manual_mowing || name.rfind("manual_mowing.", 0) == 0) return ManualCommand(name, params, out);
   if (name == "emergency.reset") {
     release_.OnResetRequested(client_);
     out->release = true;
@@ -511,6 +510,7 @@ Reason LogicCore::RecordingCommand(const mowbite_api::Command& command, const js
 void LogicCore::OnCapabilities(bool safety_measured, bool charge_stop) {
   safety_measured_ = safety_measured;
   charge_stop_ = charge_stop;
+  WatchManual();
   if (safety_measured) return;
   const Reason why("NO_SAFETY_MEASUREMENT", "No safety measurement of this platform (hw/capabilities)");
   if (state_ == State::kDriving) CancelDrive(why);
@@ -523,10 +523,6 @@ void LogicCore::OnCapabilities(bool safety_measured, bool charge_stop) {
                         true);
   }
   Pause(kPauseFault, why);
-}
-
-void LogicCore::OnBladeAllowed(bool allowed) {
-  blade_allowed_ = allowed;
 }
 
 Reason LogicCore::DriveProblem() const {
@@ -597,9 +593,11 @@ void LogicCore::SetState(State state) {
   if (state == state_) return;
   if (state_ == State::kAreaRecording || state_ == State::kDriving || state_ == State::kMowing ||
       state_ == State::kUndocking || state_ == State::kDocking || state_ == State::kCalibrating ||
-      state_ == State::kSetup || state_ == State::kAligning) {
+      state_ == State::kSetup || state_ == State::kAligning || state_ == State::kManualMowing) {
     SetDue<StopRequest>(true);
   }
+  // Leaving MANUAL_MOWING another way than manual_mowing.stop ends the blade first.
+  manual_.BladeOff(CoreAccess(*this), Reason("STATE", "Blade off: the mower left manual mowing"));
   // A session is one run of mowing; the job lasts until it is finished or reset.
   if (state == State::kMowing) {
     mowing_.Enter(CoreAccess(*this));
@@ -637,6 +635,7 @@ const char* LogicCore::StateName(State state) {
     case State::kMowing: return "MOWING";
     case State::kUndocking: return "UNDOCKING";
     case State::kDocking: return "DOCKING";
+    case State::kManualMowing: return "MANUAL_MOWING";
     // OpenMower has no state for driving or calibrating without mowing; the sub state tells.
     case State::kDriving:
     case State::kCalibrating:
@@ -669,6 +668,7 @@ RobotStateData LogicCore::RobotState() const {
   s.emergency_reason = reason_;
   s.is_charging = hw_.battery_ok && hw_.dock_contact;
   s.rain_detected = hw_.telemetry_ok && hw_.rain;
+  s.blade_running = !hw_.telemetry_ok || hw_.blade_may_turn;
   s.hardware = hw_.telemetry_ok;
   if (hw_.battery_ok) {
     s.battery_percentage = std::clamp(static_cast<float>(hw_.battery_percentage) / 100.0f, 0.0f, 1.0f);
@@ -706,7 +706,8 @@ std::vector<Action> LogicCore::Actions() const {
       {"mowing.start", "Begin mowing", start.empty() || start.code == "NO_HEADING", start.code},
       {"recording.start", "Record an area", idle && !emergency_ && recording_.map_writable() && HoldProblem().empty()},
       {"mowing.reset_job", "Discard unfinished job", idle && mowing_.job().Unfinished()},
-      {"mowing.pause", "Pause", mowing && !waits},
+      // In MANUAL_MOWING pause takes the blade back.
+      {"mowing.pause", "Pause", (mowing && !waits) || (state_ == State::kManualMowing && manual_.Held())},
       {"mowing.continue", "Resume", mowing && (waits || obstacle) && !emergency_ && !Held()},
       {"mowing.abort", "End mowing", mowing},
       {"mowing.skip_area", "Next area", mowing},
@@ -927,6 +928,7 @@ void LogicCore::OnTick(double now_s) {
 }
 
 bool LogicCore::BladeWanted() const {
+  if (state_ == State::kManualMowing) return manual_.Held() && ManualGate().empty();
   if (state_ == State::kSetup) {
     return setup_.setup_blade() != 0 && !setup_.setup_blade_refused() && !emergency_ && hw_.telemetry_ok &&
            !hw_.dock_contact;
@@ -944,20 +946,6 @@ bool LogicCore::BladeWanted() const {
   const JobPose* pose = mowing_.job().CurrentPose();
   // Backing out of where a path got stuck too, as on that path.
   return (mowing_.leg() == Leg::kFollow || mowing_.Backing()) && pose && IsMowKind(pose->kind);
-}
-
-void LogicCore::OnBladeRefused(const std::string& message, int emergency_reason) {
-  if (!BladeWanted()) return;
-  if (state_ == State::kSetup) {
-    setup_.BladeRefused(CoreAccess(*this), message);
-    return;
-  }
-  // The driver blocked before hw/status showed it: the pause of that emergency, its flag and event follow hw/status.
-  if (emergency_reason != 0) {
-    Pause(kPauseEmergency, EmergencyWhy(emergency_reason));
-    return;
-  }
-  Pause(kPauseFault, Reason("BLADE_REFUSED", "The blade was refused: " + message));
 }
 
 void LogicCore::CheckpointNow() {

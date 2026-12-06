@@ -12,7 +12,7 @@
 namespace mowbite_logic {
 
 // AREA_RECORDING of the logic: the recorder, the wheels it follows, whether the map takes what it records, and
-// teleop. The calls are those of LogicCore with the same names.
+// teleop, which MANUAL_MOWING takes as well. The calls are those of LogicCore with the same names.
 class RecordingPart {
  public:
   explicit RecordingPart(const RecorderConfig& config) : recorder_(config) {}

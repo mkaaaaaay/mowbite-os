@@ -180,6 +180,7 @@ void LogicCore::RecordedBodyKept(int areas, const std::string& code, const std::
 }
 
 std::optional<std::pair<double, double>> LogicCore::OnTeleop(double vx, double vz, double now_s) {
+  if (state_ == State::kManualMowing) manual_.OnTeleop(vx, vz, now_s);
   return recording_.OnTeleop(CoreFacts(*this), vx, vz, now_s);
 }
 
@@ -202,6 +203,11 @@ std::string LogicCore::ButtonCommand(Button button, Press press) const {
   if (hw_.battery_ok && hw_.dock_contact && !start) return "";
   const bool mowing = state_ == State::kMowing;
   const int pause = mowing_.pause();
+  if (state_ == State::kManualMowing) {
+    const bool off = (button == Button::kStart && press == Press::kShort) ||
+                     (button == Button::kPower && press == Press::kHeld);
+    return off && manual_.Held() ? "mowing.pause" : "";
+  }
   if (button == Button::kHome && press == Press::kShort) {
     return mowing ? "mowing.abort" : state_ == State::kIdle ? "docking.start" : "";
   }
@@ -258,6 +264,24 @@ Reason LogicCore::StartRun(const ScheduleRun& run, const Reason& node_problem, d
 
 void LogicCore::WatchAnnouncement() {
   schedule_.WatchAnnouncement(CoreAccess(*this));
+}
+
+void LogicCore::OnBladeRefused(const std::string& message, int emergency_reason) {
+  if (!BladeWanted()) return;
+  if (state_ == State::kSetup) {
+    setup_.BladeRefused(CoreAccess(*this), message);
+    return;
+  }
+  if (state_ == State::kManualMowing) {
+    manual_.BladeOff(CoreAccess(*this), Reason("REFUSED", "Blade off: the driver refused it: " + message));
+    return;
+  }
+  // The driver blocked before hw/status showed it: the pause of that emergency, its flag and event follow hw/status.
+  if (emergency_reason != 0) {
+    Pause(kPauseEmergency, EmergencyWhy(emergency_reason));
+    return;
+  }
+  Pause(kPauseFault, Reason("BLADE_REFUSED", "The blade was refused: " + message));
 }
 
 void LogicCore::CommandCancels() {

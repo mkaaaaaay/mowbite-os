@@ -52,6 +52,7 @@ std::string RobotStateText(const RobotStateView& s) {
                    {"is_charging", Switch(s.is_charging)},
                    {"rain_detected", Switch(s.rain_detected)},
                    {"hardware", Switch(s.hardware)},
+                   {"blade_running", Switch(s.blade_running)},
                    {"pose",
                     {{"x", s.x},
                      {"y", s.y},

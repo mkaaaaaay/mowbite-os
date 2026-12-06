@@ -152,6 +152,7 @@ RobotStateView View(const msg::RobotState& m) {
   v.emergency_reason = m.emergency_reason;
   v.is_charging = m.is_charging;
   v.rain_detected = m.rain_detected;
+  v.blade_running = m.blade_running;
   v.hardware = m.hardware;
   v.x = m.pose_x;
   v.y = m.pose_y;

@@ -36,7 +36,7 @@ add_library(mowbite_logic_core STATIC src/reasons.cpp src/logic_core.cpp src/are
   src/logic_align.cpp src/marker_dock.cpp src/logic_marker.cpp src/logic_release.cpp src/core_access.cpp src/logic_parts.cpp
   src/logic_schedule.cpp src/logic_going_home.cpp
   src/logic_undocking.cpp src/logic_docking.cpp src/logic_mowing.cpp src/logic_obstacle.cpp src/logic_sensors.cpp
-  src/station_keep_out.cpp)
+  src/station_keep_out.cpp src/logic_manual.cpp)
 target_include_directories(mowbite_logic_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -44,7 +44,7 @@ target_link_libraries(mowbite_logic_core mowbite_api::mowbite_api_core mowbite_t
   nlohmann_json::nlohmann_json)
 set_target_properties(mowbite_logic_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-add_library(mowbite_logic_component SHARED src/logic_node.cpp src/logic_node_blade.cpp src/logic_node_run.cpp src/logic_node_calibration.cpp src/logic_node_dock.cpp src/logic_node_obstacles.cpp src/logic_node_hold.cpp src/logic_node_params.cpp src/logic_node_plan.cpp src/logic_messages.cpp src/logic_config.cpp)
+add_library(mowbite_logic_component SHARED src/logic_node.cpp src/logic_node_blade.cpp src/logic_node_run.cpp src/logic_node_calibration.cpp src/logic_node_dock.cpp src/logic_node_obstacles.cpp src/logic_node_hold.cpp src/logic_node_params.cpp src/logic_node_plan.cpp src/logic_node_manual.cpp src/logic_messages.cpp src/logic_config.cpp)
 target_link_libraries(mowbite_logic_component mowbite_logic_core mowbite_bridge::mowbite_bridge_core
   mowbite_hold::mowbite_hold_core mowbite_journal::mowbite_journal mowbite_watch::mowbite_watch)
 ament_target_dependencies(mowbite_logic_component rclcpp rclcpp_components rclcpp_action geometry_msgs std_msgs
@@ -69,7 +69,7 @@ if(BUILD_TESTING)
     test/test_logic_align.cpp test/test_logic_commands.cpp test/test_home_watch.cpp test/test_logic_home.cpp
     test/test_logic_restart.cpp test/test_logic_effects.cpp test/test_direct_route.cpp test/test_logic_run.cpp
     test/test_marker_dock.cpp test/test_logic_marker.cpp test/test_logic_marker_guide.cpp test/test_logic_obstacle.cpp
-    test/test_logic_drive_on.cpp test/test_station_keep_out.cpp)
+    test/test_logic_drive_on.cpp test/test_station_keep_out.cpp test/test_logic_manual.cpp)
   target_link_libraries(mowbite_logic_test mowbite_logic_core)
 endif()
 

@@ -158,6 +158,8 @@ mowbite_logic:
     battery_empty_voltage: 21.0
     # The blade turns only once the setup has released it on this mower (allow_blade of tron_mcu).
     mow_with_blade: true
+    # Manual mowing with the blade: teleop forwards as without it, backwards at most 0.12 m/s (mowbite_safety).
+    manual_mowing: true
     battery_full_voltage: 25.2
     dock_charge_voltage: 28.0
     # The charging contacts lie 0.10 m behind base_link: the Tron backs onto the docking station and faces away from

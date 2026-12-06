@@ -33,6 +33,7 @@ LogicConfig LoadLogicConfig(rclcpp::Node& node) {
       static_cast<size_t>(param("recording_max_points", static_cast<int64_t>(config.recorder.max_points)));
   config.recorder.min_dock_distance = param("recording_min_dock_distance", config.recorder.min_dock_distance);
   config.mow_with_blade = param("mow_with_blade", config.mow_with_blade);
+  config.manual_mowing = param("manual_mowing", config.manual_mowing);
   config.mower_spinup_rpm = static_cast<int>(param("mower_spinup_rpm", static_cast<int64_t>(config.mower_spinup_rpm)));
   config.mower_spinup_timeout = param("mower_spinup_timeout", config.mower_spinup_timeout);
   config.blade_running_rpm =

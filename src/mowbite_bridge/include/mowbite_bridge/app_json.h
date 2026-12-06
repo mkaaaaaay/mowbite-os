@@ -38,6 +38,8 @@ struct RobotStateView {
   bool is_charging = false;
   bool rain_detected = false;
   bool hardware = false;
+  // Unknown counts as turning.
+  bool blade_running = true;
   double x = 0.0;
   double y = 0.0;
   double heading = 0.0;

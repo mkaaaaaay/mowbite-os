@@ -22,6 +22,7 @@
 #include "mowbite_logic/going_home_part.h"
 #include "mowbite_logic/home_watch.h"
 #include "mowbite_logic/logic_types.h"
+#include "mowbite_logic/manual_part.h"
 #include "mowbite_logic/marker_dock.h"
 #include "mowbite_logic/mowing_job.h"
 #include "mowbite_logic/mowing_part.h"
@@ -36,8 +37,8 @@
 
 namespace mowbite_logic {
 
-// Mower states and actions: IDLE, AREA_RECORDING (remote control and recording of areas), driving to a pose,
-// UNDOCKING, MOWING and PAUSED, DOCKING, emergency and sensors.
+// Mower states and actions: IDLE, AREA_RECORDING (remote control and recording of areas), MANUAL_MOWING (remote
+// control with the blade), driving to a pose, UNDOCKING, MOWING and PAUSED, DOCKING, emergency and sensors.
 class LogicCore {
  public:
   explicit LogicCore(const LogicConfig& config);
@@ -73,9 +74,9 @@ class LogicCore {
   void OnMapStatus(MapDatum datum, const std::string& reason);
   // The answer of mowbite_map to a MapEdit a recording asked for.
   void OnMapEditResult(bool ok, const std::string& id, const std::string& code, const std::string& message);
-  // Remote control reaches the wheels only while recording an area, like in OpenMower. After an emergency or a state
-  // change it waits for a zero command or a pause of kTeleopQuietS, so a held joystick does not move the mower.
-  // now_s is a monotonic clock.
+  // Remote control reaches the wheels only while recording an area, like in OpenMower, and in MANUAL_MOWING. After an
+  // emergency or a state change it waits for a zero command or a pause of kTeleopQuietS, so a held joystick does not
+  // move the mower. now_s is a monotonic clock.
   std::optional<std::pair<double, double>> OnTeleop(double vx, double vz, double now_s);
 
   // hw/capabilities: whether the platform has a safety measurement (without one only remote control, no driving) and
@@ -337,8 +338,9 @@ class LogicCore {
   // releases like emergency.reset with source button; false outside of one.
   bool OnStopRelease();
   // The command a button of the mower stands for now, empty for none: HOME short goes home, START held starts or
-  // continues, START short pauses mowing, POWER held stops what drives before the power goes. Nothing in SETUP or in
-  // an emergency, only START held while charging. The node runs it like one from the app, client kButtonClient.
+  // continues, START short pauses mowing, POWER held stops what drives before the power goes; in MANUAL_MOWING
+  // START short and POWER held take the blade back. Nothing in SETUP or in an emergency, only START held while
+  // charging. The node runs it like one from the app, client kButtonClient.
   std::string ButtonCommand(Button button, Press press) const;
   // robot.geometry.set changed the dimensions: event GEOMETRY_CHANGED with the keys that are other now and the keys of
   // the body below the platform's value; with the latter it is a warning with the reason BELOW_DEFAULT, else info. It
@@ -353,6 +355,15 @@ class LogicCore {
   // recorded here keep the old body. areas: how many carry the id of this installation, below 0 when not known.
   void RecordedBodyKept(int areas, const std::string& code, const std::string& message);
   bool Mowing() const;
+  // MANUAL_MOWING (ManualPart): manual_mowing.start enters it from IDLE without a sub state, without emergency and
+  // hold, also on the docking station; manual_mowing.stop and every other way out end the blade first. While in it
+  // nothing starts that drives by itself, mowing.pause and mowing.abort take the blade back and drive nothing. Every
+  // 100 ms: the deadlines of the blade; true when it went off now.
+  bool TickManual(double now_s);
+  // The platform offers manual_mowing.* (manual_mowing of the logic).
+  bool ManualOffered() const {
+    return config_.manual_mowing;
+  }
   // IDLE without a drive: no recording, no job (also paused). Settings change only then.
   bool Idle() const;
   // The hold of an update (system.hold), until in unix s, 0 for none. While it or the hold the driver reports in
@@ -417,7 +428,8 @@ class LogicCore {
   // ends mowing (BATTERY_LOW, IDLE). A pause that waits for the user (manual, emergency, fault) never goes home: there
   // only the battery ends it the same way.
   void OnTick(double now_s);
-  // Whether the blade should turn now: mowing, not paused, a mow segment (or spinning up for one, or between legs and
+  // Whether the blade should turn now: in MANUAL_MOWING on a token of blade_on with the gate of ManualPart open;
+  // mowing, not paused, a mow segment (or spinning up for one, or between legs and
   // on an approach within the area after one), mow_with_blade, a safety measurement, telemetry and not on the dock; or in SETUP as
   // the setup program asks, without emergency, with telemetry and not on the dock. The node keeps the lease of hw/blade alive only while it is.
   bool BladeWanted() const;
@@ -602,6 +614,12 @@ class LogicCore {
   void AreaSkipped(const JobArea& area, const Reason& why);
   // The first deadline of the run that is due: the sunset, then the end of the plan; empty when none is.
   Reason DeadlineDue(double now_s);
+  // manual_mowing.* and what mowing.pause and mowing.abort do in MANUAL_MOWING.
+  Reason ManualCommand(const std::string& name, const json& params, CommandOutcome* out);
+  // The gate of the blade in MANUAL_MOWING now (ManualPart::BladeGate).
+  Reason ManualGate() const;
+  // After a change of what the gate reads: the blade off when it closed.
+  void WatchManual();
   // Continues the open job, or begins the one mowing.start asked for.
   void StartMowing();
   void Pause(int why, const Reason& reason);
@@ -702,6 +720,7 @@ class LogicCore {
   std::string last_start_reason_ = "-";
   SetupPart setup_;
   AlignPart align_;
+  ManualPart manual_;
   // While AlignInstead weighs a command as if the heading were known.
   bool assume_heading_ = false;
   CalibrationPart calibration_;
