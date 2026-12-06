@@ -33,6 +33,14 @@ struct Photo {
   double box_h = 0.0;
 };
 
+// What the owner said an entry is (vision.obstacles.label); class and other empty where not given.
+struct Label {
+  std::string verdict;
+  std::string class_name;
+  std::string other;
+  double t = 0.0;
+};
+
 // One entry as vision.obstacles.list gives it; times are unix s.
 struct Entry {
   uint32_t id = 0;
@@ -49,6 +57,7 @@ struct Entry {
   // One of mowbite_api::ObstacleActions().
   std::string action = "seen";
   std::optional<Photo> photo;
+  std::optional<Label> label;
   // While the mower keeps out of a circle around it: its radius and the m of the job left unmowed for it (m); not
   // kept over a restart.
   std::optional<double> keep_out_r;
@@ -92,6 +101,7 @@ class ObstacleList {
   // The circle the mower keeps out of around it, none once it is gone.
   void SetCircle(uint32_t id, std::optional<double> keep_out_r, std::optional<double> left_out);
   void DropPhoto(uint32_t id);
+  void SetLabel(uint32_t id, std::optional<Label> label);
   // The entry with this photo name, 0 without one.
   uint32_t ByPhoto(const std::string& name) const;
   // Removes one entry or, with 0, all; returns the photos gone with them.
@@ -107,6 +117,7 @@ class ObstacleList {
   // The entries seen after since (all with 0), last seen first, as vision.obstacles.list has them.
   Json ToJson(double since) const;
   static Json EntryJson(const Entry& entry);
+  static Json LabelJson(const std::optional<Label>& label);
   // The kept text and back; Load takes what it can read and returns false for a text that is no list.
   std::string Text() const;
   bool Load(const std::string& text);

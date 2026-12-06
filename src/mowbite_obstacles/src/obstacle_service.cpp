@@ -48,7 +48,7 @@ ObstacleService::ObstacleService(ServiceConfig config, std::function<void(const 
 
 const std::vector<std::string>& ObstacleService::Methods() {
   static const std::vector<std::string> methods = {"vision.obstacles.list", "vision.obstacles.image",
-                                                   "vision.obstacles.clear"};
+                                                   "vision.obstacles.clear", "vision.obstacles.label"};
   return methods;
 }
 
@@ -143,6 +143,7 @@ void ObstacleService::OnRobotState(const std::string& state) {
 }
 
 void ObstacleService::OnFrame(const Tracker& tracker, const FrameResult& frame, double now) {
+  now_ = now;
   if (mode() == Mode::kOff) return;
   bool added = false;
   for (const uint32_t id : frame.confirmed) {
@@ -278,6 +279,7 @@ void ObstacleService::RemovePhotos(const std::vector<std::string>& names) {
 }
 
 void ObstacleService::Tick(double now) {
+  now_ = now;
   for (auto it = pending_.begin(); it != pending_.end();) {
     if (now < it->until) {
       ++it;
@@ -326,6 +328,7 @@ RpcOutcome ObstacleService::Call(const std::string& method, const Json& params) 
   if (method == "vision.obstacles.list") return List(params);
   if (method == "vision.obstacles.image") return Piece(params);
   if (method == "vision.obstacles.clear") return Clear(params);
+  if (method == "vision.obstacles.label") return SetLabel(params);
   return mowbite_bridge::Error(mowbite_bridge::kMethodNotFound, "No method " + method);
 }
 
@@ -394,6 +397,50 @@ RpcOutcome ObstacleService::Clear(const Json& params) {
   Flush();
   events_.push_back({"OBSTACLES_CLEARED", {{"obstacle_id", id == 0 ? Json() : Json(id)}}});
   return mowbite_bridge::Ok({{"removed", before - list_.size()}});
+}
+
+RpcOutcome ObstacleService::SetLabel(const Json& params) {
+  const auto id = params.find("id");
+  if (id == params.end() || !id->is_number_integer() || id->get<int64_t>() <= 0 || id->get<int64_t>() > UINT32_MAX ||
+      !list_.Get(static_cast<uint32_t>(id->get<int64_t>()))) {
+    return Refused("id is the id of an obstacle of the list");
+  }
+  const auto text = [&params](const char* key, std::string* out) {
+    const auto it = params.find(key);
+    if (it == params.end() || it->is_null()) return true;
+    if (!it->is_string()) return false;
+    *out = it->get<std::string>();
+    return true;
+  };
+  Label label;
+  if (!text("verdict", &label.verdict) || !text("class", &label.class_name) || !text("other", &label.other)) {
+    return Refused("verdict, class and other are texts");
+  }
+  const auto& classes = mowbite_api::ObstacleLabelClasses();
+  const uint32_t entry = static_cast<uint32_t>(id->get<int64_t>());
+  if (label.verdict == "none") {
+    list_.SetLabel(entry, std::nullopt);
+  } else {
+    if (label.verdict != "right" && label.verdict != "wrong") return Refused("verdict is right, wrong or none");
+    if (!label.class_name.empty() && std::find(classes.begin(), classes.end(), label.class_name) == classes.end()) {
+      return Refused("No class " + label.class_name);
+    }
+    if (label.verdict == "wrong" && label.class_name.empty()) return Refused("wrong needs the class it really is");
+    const bool other = label.class_name == "other";
+    // Characters, not bytes: every byte that does not continue a UTF-8 sequence.
+    const auto length = static_cast<size_t>(std::count_if(label.other.begin(), label.other.end(), [](char c) {
+      return (static_cast<unsigned char>(c) & 0xC0) != 0x80;
+    }));
+    if (other != !label.other.empty() || length > static_cast<size_t>(mowbite_api::kObstacleLabelText)) {
+      return Refused("other needs a text of 1 to " + std::to_string(mowbite_api::kObstacleLabelText) +
+                     " characters, and only with class other");
+    }
+    label.t = now_;
+    list_.SetLabel(entry, label);
+  }
+  dirty_ = true;
+  Flush();
+  return mowbite_bridge::Ok({{"label", ObstacleList::LabelJson(list_.Get(entry)->label)}});
 }
 
 std::vector<std::pair<std::string, Json>> ObstacleService::TakeEvents() {

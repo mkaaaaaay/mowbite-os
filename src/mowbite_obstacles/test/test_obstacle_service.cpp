@@ -504,5 +504,69 @@ TEST_F(PeopleTest, WithPeopleAllowedAnImageCountsAtOnce) {
   EXPECT_TRUE(Kept());
 }
 
+class LabelTest : public ServiceTest {
+ protected:
+  LabelTest() {
+    service->SetMode(1);
+    Feed(kT, {Ball()});
+    Feed(kT + 0.2, {Ball()});
+    service->Tick(kT + 5.0);
+    id = Call("vision.obstacles.list")["obstacles"][0]["id"];
+  }
+
+  Json Label(Json params) {
+    params["id"] = id;
+    return Call("vision.obstacles.label", params);
+  }
+
+  Json Listed() { return Call("vision.obstacles.list")["obstacles"][0]["label"]; }
+
+  Json id;
+};
+
+TEST_F(LabelTest, AnEntryHasNoLabelUntilTheOwnerGivesOne) {
+  EXPECT_TRUE(Listed().is_null());
+  const Json right = Label({{"verdict", "right"}});
+  EXPECT_EQ(right["label"]["verdict"], "right");
+  EXPECT_TRUE(right["label"]["class"].is_null());
+  EXPECT_EQ(right["label"]["t"], kT + 5.0);
+  EXPECT_EQ(Listed(), right["label"]);
+}
+
+TEST_F(LabelTest, WrongNamesWhatItReallyIs) {
+  EXPECT_EQ(Label({{"verdict", "wrong"}, {"class", "hedgehog"}})["label"]["class"], "hedgehog");
+  const Json other = Label({{"verdict", "wrong"}, {"class", "other"}, {"other", "watering can"}});
+  EXPECT_EQ(other["label"]["other"], "watering can");
+  EXPECT_EQ(Listed()["class"], "other");
+  EXPECT_EQ(Label({{"verdict", "wrong"}, {"class", "nothing"}})["label"]["other"], nullptr);
+}
+
+TEST_F(LabelTest, NoneTakesTheLabelBack) {
+  Label({{"verdict", "right"}});
+  EXPECT_TRUE(Label({{"verdict", "none"}})["label"].is_null());
+  EXPECT_TRUE(Listed().is_null());
+}
+
+TEST_F(LabelTest, WhatDoesNotFitIsRefused) {
+  for (const Json& params : {Json{{"verdict", "maybe"}}, Json{{"verdict", "wrong"}},
+                             Json{{"verdict", "wrong"}, {"class", "unicorn"}},
+                             Json{{"verdict", "wrong"}, {"class", "other"}},
+                             Json{{"verdict", "wrong"}, {"class", "other"}, {"other", std::string(61, 'a')}},
+                             Json{{"verdict", "wrong"}, {"class", "ball"}, {"other", "a ball"}},
+                             Json{{"verdict", "right"}, {"class", 3}}}) {
+    EXPECT_EQ(Label(params)["error"], -32602) << params;
+  }
+  EXPECT_EQ(Call("vision.obstacles.label", {{"id", 99}, {"verdict", "right"}})["error"], -32602);
+  EXPECT_TRUE(Listed().is_null());
+}
+
+TEST_F(LabelTest, TheLabelOutlivesARestart) {
+  Label({{"verdict", "wrong"}, {"class", "other"}, {"other", "watering can"}});
+  service->Flush();
+  const Json before = Listed();
+  Make();
+  EXPECT_EQ(Listed(), before);
+}
+
 }  // namespace
 }  // namespace mowbite_obstacles

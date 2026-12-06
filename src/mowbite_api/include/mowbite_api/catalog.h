@@ -291,6 +291,10 @@ constexpr int kObstacleImageBytes = 65536;
 const std::vector<std::string>& ObstacleModes();
 const std::vector<std::string>& ObstacleKinds();
 const std::vector<std::string>& ObstacleActions();
+// vision.obstacles.label: what the owner says an entry is, nothing for no obstacle there, other with a text of at most
+// kObstacleLabelText characters.
+const std::vector<std::string>& ObstacleLabelClasses();
+constexpr int kObstacleLabelText = 60;
 // The highest obstacle_mode built: avoid, driving around objects.
 constexpr int kObstacleModeBuilt = 3;
 // obstacle_mode as it acts: the setting, at most mode_max of the platform and what is built, at least off.

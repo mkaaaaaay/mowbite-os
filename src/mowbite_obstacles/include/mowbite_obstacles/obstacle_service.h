@@ -111,6 +111,7 @@ class ObstacleService {
   RpcOutcome List(const Json& params) const;
   RpcOutcome Piece(const Json& params) const;
   RpcOutcome Clear(const Json& params);
+  RpcOutcome SetLabel(const Json& params);
 
   ServiceConfig config_;
   std::function<void(const std::string&)> warn_;
@@ -147,6 +148,8 @@ class ObstacleService {
   bool touched_ = false;
   double saved_at_ = -1e18;
   double pruned_at_ = -1e18;
+  // The clock of the last Tick or frame, for the time of a label.
+  double now_ = 0.0;
 };
 
 }  // namespace mowbite_obstacles

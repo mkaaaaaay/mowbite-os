@@ -80,6 +80,17 @@ void ObstacleList::SetAction(uint32_t id, const std::string& action) {
   if (Entry* entry = Mutable(id)) entry->action = action;
 }
 
+void ObstacleList::SetLabel(uint32_t id, std::optional<Label> label) {
+  if (Entry* entry = Mutable(id)) entry->label = std::move(label);
+}
+
+Json ObstacleList::LabelJson(const std::optional<Label>& label) {
+  if (!label) return nullptr;
+  const auto text = [](const std::string& value) { return value.empty() ? Json() : Json(value); };
+  return {{"verdict", label->verdict}, {"class", text(label->class_name)}, {"other", text(label->other)},
+          {"t", Round(label->t, 0.001)}};
+}
+
 void ObstacleList::SetCircle(uint32_t id, std::optional<double> keep_out_r, std::optional<double> left_out) {
   if (Entry* entry = Mutable(id)) {
     entry->keep_out_r = keep_out_r;
@@ -169,7 +180,8 @@ Json ObstacleList::EntryJson(const Entry& entry) {
           {"action", entry.action},
           {"keep_out_r", entry.keep_out_r ? Json(Round(*entry.keep_out_r, 0.001)) : Json(nullptr)},
           {"left_out", entry.left_out ? Json(Round(*entry.left_out, 0.01)) : Json(nullptr)},
-          {"image", photo}};
+          {"image", photo},
+          {"label", LabelJson(entry.label)}};
 }
 
 Json ObstacleList::ToJson(double since) const {
@@ -228,6 +240,15 @@ bool ObstacleList::Load(const std::string& text) {
         photo.box_h = box.at("h").get<double>();
         // Only a photo by the name the service gives this entry: the name is read and deleted later.
         if (photo.name == PhotoName(entry.id)) entry.photo = photo;
+      }
+      const auto label = item.find("label");
+      if (label != item.end() && label->is_object()) {
+        Label kept;
+        kept.verdict = label->at("verdict").get<std::string>();
+        if (label->at("class").is_string()) kept.class_name = label->at("class").get<std::string>();
+        if (label->at("other").is_string()) kept.other = label->at("other").get<std::string>();
+        kept.t = label->at("t").get<double>();
+        entry.label = kept;
       }
       next_id = std::max(next_id, entry.id + 1);
       entries[entry.id] = std::move(entry);

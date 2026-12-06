@@ -182,6 +182,16 @@ Field UnixTime(std::string name, std::string text) {
   return {std::move(name), Type::kInteger, "unix s", true, std::move(text), {}, false, {}, ""};
 }
 
+// What the owner said an entry is (vision.obstacles.label); kept on the mower with the entry only.
+Field ObstacleLabel() {
+  return Object("label", "What the owner said it is, null without a label",
+                {Text("verdict", "right: the kind is right, wrong: it is something else", true, {"right", "wrong"}),
+                 Nullable(Text("class", "What it really is; with right null where not given", true,
+                               ObstacleLabelClasses())),
+                 Nullable(Text("other", "With class other: what it is, in the owner's words")),
+                 UnixTime("t", "When it was given")});
+}
+
 // An obstacle as vision.obstacles.list has it; x, y and r in the map frame as map/json.
 Field ObstacleRow() {
   return Rows(
@@ -205,7 +215,8 @@ Field ObstacleRow() {
                         Integer("width", "Width in pixels"), Integer("height", "Height in pixels"),
                         Object("box", "Where it is in the photo, pixels from the top left",
                                {Number("x", "px", "Left edge"), Number("y", "px", "Upper edge"),
-                                Number("w", "px", "Width"), Number("h", "px", "Height")})}))});
+                                Number("w", "px", "Width"), Number("h", "px", "Height")})})),
+       Nullable(ObstacleLabel())});
 }
 
 // unix s, or null when it is not known.
@@ -1538,6 +1549,18 @@ const std::vector<Method>& Methods() {
        "id the list does not have",
        Object("params", "Which", {Client(), Integer("id", "The entry; all without", false)}),
        Object("result", "What went", {Integer("removed", "Entries removed")}), kObstaclesOffered},
+      {"vision.obstacles.label", "mowbite_obstacles",
+       "What the owner says an entry is, for checking the model by hand: right, or wrong with what it really is; "
+       "none takes the label back. Kept with the entry on the mower only, gone with it; nothing leaves the mower by "
+       "it. -32602 for an id the list does not have, a class not in the list, wrong without a class, other without "
+       "a text or a text with another class",
+       Object("params", "The label",
+              {Client(), Integer("id", "The entry"),
+               Text("verdict", "right, wrong, or none to take it back", true, {"right", "wrong", "none"}),
+               Text("class", "What it really is; needed with wrong", false, ObstacleLabelClasses()),
+               Text("other", "With class other: what it is, 1 to " + std::to_string(kObstacleLabelText) +
+                                 " characters", false)}),
+       Object("result", "The entry now", {Nullable(ObstacleLabel())}), kObstaclesOffered},
       {"map.replace", "mowbite_map",
        "Replaces the map with the one given, in the shape of map/json. With a second parameter {\"expected_sha256\": "
        "sha256 of the map/json text the client last read} another map stored meanwhile is not replaced (-32001 map "
@@ -1809,6 +1832,13 @@ const std::vector<std::string>& ObstacleKinds() {
 const std::vector<std::string>& ObstacleActions() {
   static const std::vector<std::string> actions = {"seen", "slowed", "would_stop", "stopped", "avoided"};
   return actions;
+}
+
+const std::vector<std::string>& ObstacleLabelClasses() {
+  static const std::vector<std::string> classes = {
+      "person", "dog",  "cat",  "hedgehog", "rabbit", "bird",      "other_animal", "ball",    "toy",     "hose",
+      "tool",   "shoe", "bucket", "pot",    "furniture", "stone", "branch",       "molehill", "nothing", "other"};
+  return classes;
 }
 
 int EffectiveObstacleMode(int setting, int mode_max) {
