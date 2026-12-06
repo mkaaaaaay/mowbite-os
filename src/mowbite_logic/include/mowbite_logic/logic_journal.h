@@ -10,7 +10,23 @@
 
 namespace mowbite_logic {
 
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Reason, code, message, fields)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(EscapeWay, metres, curve)
+
+// ways only where the follower gave some, so journals without them read as before.
+template <typename Json>
+void to_json(Json& j, const Reason& why) {
+  j["code"] = why.code;
+  j["message"] = why.message;
+  j["fields"] = why.fields;
+  if (!why.ways.empty()) j["ways"] = why.ways;
+}
+template <typename Json>
+void from_json(const Json& j, Reason& why) {
+  j.at("code").get_to(why.code);
+  j.at("message").get_to(why.message);
+  j.at("fields").get_to(why.fields);
+  why.ways = j.contains("ways") ? j.at("ways").template get<std::vector<EscapeWay>>() : std::vector<EscapeWay>{};
+}
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Event, type, details, id)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Point2, x, y)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(DockPose, x, y, heading)
@@ -153,7 +169,7 @@ void to_json(Json& j, const Effect& effect) {
   j["effect"] = EffectName(effect);
 }
 
-static_assert(sizeof(Reason) == 80);
+static_assert(sizeof(Reason) == 104);
 static_assert(sizeof(Event) == 80);
 static_assert(sizeof(RecorderConfig) == 64);
 static_assert(sizeof(MapEdit) == 168);
@@ -177,11 +193,11 @@ static_assert(sizeof(DockPoseSample) == 56);
 static_assert(sizeof(CalibrationStatus) == 80);
 static_assert(sizeof(CalibrationGoal) == 16);
 static_assert(sizeof(CalibrationOutcome) == 128);
-static_assert(sizeof(UndockOutcome) == 88);
-static_assert(sizeof(CommandOutcome) == 184);
+static_assert(sizeof(UndockOutcome) == 112);
+static_assert(sizeof(CommandOutcome) == 208);
 static_assert(sizeof(JobStep) == 160);
 static_assert(sizeof(RestartReport) == 160);
-static_assert(sizeof(DriveCancel) == 80);
+static_assert(sizeof(DriveCancel) == 104);
 static_assert(sizeof(ReferenceCheck) == 8);
 static_assert(sizeof(Notice) == 32);
 static_assert(sizeof(Checkpoint) == 32);
