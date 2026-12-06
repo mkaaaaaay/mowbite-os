@@ -41,6 +41,7 @@ const char* DockingLegName(DockingLeg::Kind kind) {
     case DockingLeg::Kind::kDirect: return "direct";
     case DockingLeg::Kind::kClose: return "close";
     case DockingLeg::Kind::kRealign: return "realign";
+    case DockingLeg::Kind::kEscape: return "escape";
     case DockingLeg::Kind::kApproach:
     default: return "approach";
   }

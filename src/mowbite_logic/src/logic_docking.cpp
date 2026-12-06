@@ -95,6 +95,8 @@ void DockingPart::BeginDocking(CoreAccess core) {
   watch_since_.reset();
   watch_waited_ = false;
   watch_told_ = false;
+  way_out_.reset();
+  freed_at_.reset();
   docking_failure_.reset();
   realigned_ = false;
   docking_gps_wait_ = false;
@@ -147,6 +149,18 @@ std::optional<DockingLeg> DockingPart::TakeDockingLeg(CoreAccess core) {
     if (!docking_leg_due_) return std::nullopt;
   }
   const ObstaclePart& obstacles = core.obstacle_part();
+  // Getting free backwards only while the watch sees (FindWayOut): else the try fails for the turn.
+  if (docking_leg_due_->kind == DockingLeg::Kind::kEscape && docking_leg_due_->reverse && !obstacles.WatchSees()) {
+    if (way_out_ && !way_out_->waited) return std::nullopt;
+    Reason why = way_out_ ? way_out_->why : Reason("OUTSIDE", "no room to turn");
+    docking_leg_due_.reset();
+    way_out_.reset();
+    why.WithMessage(why.message + "; no sight behind the mower to get free backwards (" + obstacles.WatchSource() +
+                    ": " + obstacles.WatchReason() + ")")
+        .With("escape_result", "none");
+    TurnFailed(core, why);
+    return std::nullopt;
+  }
   const bool watched = docking_leg_due_->reverse && !obstacles.watch().empty() && obstacles.Armed();
   // A watch sensor that is not set up is no sensor of this mower: nothing to wait for or tell.
   const bool set_up = obstacles.WatchReason() != "NOT_SET_UP";
@@ -246,12 +260,19 @@ void DockingPart::OnDockingLegEnded(CoreAccess core, LegEnd end, const Reason& r
     AllowChargeAgain(core);
     if (core.DockContact()) stale_contact_since_ = core.hw().time_s;
   }
+  if (kind == DockingLeg::Kind::kEscape) {
+    OnWayOutEnded(core, end, reason);
+    return;
+  }
   if (end == LegEnd::kGps) {
     WaitForDockingGps(core);
     return;
   }
   if (end != LegEnd::kDone) {
-    if (kind == DockingLeg::Kind::kApproach && PlannerSilent(reason)) {
+    if (kind == DockingLeg::Kind::kApproach && reason.code == "OUTSIDE") {
+      Reason why = reason;
+      if (!GetFree(core, &why)) TurnFailed(core, why);
+    } else if (kind == DockingLeg::Kind::kApproach && PlannerSilent(reason)) {
       DockingWithoutPlanner(core, reason);
     } else if (kind == DockingLeg::Kind::kApproach) {
       DockingTryFailed(core, Reason("approach_failed", "The way to the docking station failed: " + reason.message));
@@ -309,6 +330,55 @@ void DockingPart::OnDockingLegEnded(CoreAccess core, LegEnd end, const Reason& r
                                                  Metres(core.config().dock.overshoot) + " m past it"));
       break;
   }
+}
+
+bool DockingPart::GetFree(CoreAccess core, Reason* why) {
+  const double metres = FindWayOut(core, why, freed_at_);
+  if (metres == 0) return false;
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): FindWayOut found one only with a pose
+  const auto& mower = *core.pose();
+  const double h = mower.heading;
+  DockingLeg leg;
+  leg.kind = DockingLeg::Kind::kEscape;
+  const int count = std::max(2, static_cast<int>(std::ceil(std::fabs(metres) / kBackSpacing - 1e-9)));
+  for (int i = 0; i <= count; ++i) {
+    const double d = metres * i / count;
+    leg.poses.push_back({mower.x + d * std::cos(h), mower.y + d * std::sin(h), h});
+  }
+  leg.straight = true;
+  leg.reverse = metres < 0;
+  leg.speed = core.config().stuck.back_speed;
+  leg.stall_time = core.config().undock.stall_time;
+  way_out_ = WayOut{*why, DockPose{mower.x, mower.y, h}, std::nullopt, false};
+  core.Notify("Docking: no room to turn here (" + why->message + "), getting free " + Metres(std::fabs(metres)) +
+              (metres > 0 ? " m straight ahead" : " m straight back"));
+  SetDockingLeg(core, std::move(leg));
+  return true;
+}
+
+void DockingPart::OnWayOutEnded(CoreAccess core, LegEnd end, const Reason& reason) {
+  if (!way_out_) return NextDockingTry(core);
+  const WayOut out = *std::exchange(way_out_, std::nullopt);
+  if (end == LegEnd::kDone) {
+    freed_at_ = out.from;
+    core.Notify("Docking: got free, asking for the way again from here");
+    TellFreed(core, out.why);
+    NextDockingTry(core);
+    return;
+  }
+  if (end == LegEnd::kGps) {
+    WaitForDockingGps(core);
+    return;
+  }
+  Reason why = out.why;
+  why.WithMessage(why.message + "; getting free did not work (" + reason.message + ")").With("escape_result", "failed");
+  TurnFailed(core, why);
+}
+
+void DockingPart::TurnFailed(CoreAccess core, const Reason& why) {
+  Reason failed("approach_failed", "The way to the docking station failed: " + why.message);
+  failed.fields = why.fields;
+  DockingTryFailed(core, failed.With("cause", "OUTSIDE"));
 }
 
 void DockingPart::DockingWithoutPlanner(CoreAccess core, const Reason& silent) {
@@ -548,7 +618,8 @@ std::optional<DockingPart::ObstacleLeg> DockingPart::ObstacleLegNow() const {
   // While docking waits, the leg it stopped: a thing behind a leg backwards holds until it is seen free behind.
   if (docking_obstacle_wait_) return obstacle_wait_leg_;
   const auto near = [](DockingLeg::Kind kind) {
-    return kind != DockingLeg::Kind::kApproach && kind != DockingLeg::Kind::kDirect;
+    return kind != DockingLeg::Kind::kApproach && kind != DockingLeg::Kind::kDirect &&
+           kind != DockingLeg::Kind::kEscape;
   };
   if (docking_leg_) {
     if (docking_hold_) return std::nullopt;
@@ -571,6 +642,10 @@ void DockingPart::TickWatch(CoreFacts core, double now_s) {
   if (!WatchWanted(core)) return;
   if (!watch_since_) watch_since_ = now_s;
   if (now_s - *watch_since_ >= core.config().obstacle.watch_wait) watch_waited_ = true;
+  if (way_out_ && docking_leg_due_ && docking_leg_due_->kind == DockingLeg::Kind::kEscape) {
+    if (!way_out_->watch_since) way_out_->watch_since = now_s;
+    if (now_s - *way_out_->watch_since >= core.config().obstacle.watch_wait) way_out_->waited = true;
+  }
 }
 
 void DockingPart::ObstacleHold(CoreAccess core, bool hold, const Reason& why) {

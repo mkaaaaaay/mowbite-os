@@ -783,25 +783,14 @@ void MowingPart::OnBackEnded(CoreAccess core, LegEnd end, const Reason& reason) 
 }
 
 bool MowingPart::GetFree(CoreAccess core, Reason* why) {
-  const auto& mower = core.pose();
   const int path = job_.progress().path;
-  if (freed_at_ && freed_path_ == path && mower &&
-      std::hypot(mower->x - freed_at_->x, mower->y - freed_at_->y) <= kStuckPlace) {
-    why->WithMessage(why->message + "; getting free did not help").With("escape_result", "failed");
-    return false;
-  }
-  const double metres = why->fields.value("escape", 0.0);
-  const ObstaclePart& obstacles = core.obstacle_part();
-  // Backwards only with a watch sensor behind the mower that will see (B1): never blind as backing out may go.
-  const bool watch = !obstacles.watch().empty() && obstacles.Armed() && obstacles.WatchReason() != "NOT_SET_UP";
-  if (metres == 0 || !mower || !core.PoseGood() || (metres < 0 && !watch)) {
-    why->With("escape_result", "none");
-    return false;
-  }
-  const double h = mower->heading;
-  const JobPose from{mower->x, mower->y, h};
-  way_out_ = WayOut{JobPose{from.x + metres * std::cos(h), from.y + metres * std::sin(h), h}, metres, *why, from,
-                    path, std::nullopt};
+  const double metres = FindWayOut(core, why, freed_path_ == path ? freed_at_ : std::nullopt);
+  if (metres == 0) return false;
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): FindWayOut found one only with a pose
+  const auto& mower = *core.pose();
+  const double h = mower.heading;
+  way_out_ = WayOut{JobPose{mower.x + metres * std::cos(h), mower.y + metres * std::sin(h), h}, metres, *why,
+                    DockPose{mower.x, mower.y, h}, path, std::nullopt};
   blade_carry_ = false;
   spinup_since_.reset();
   core.Notify("Mowing: no room to turn here (" + why->message + "), getting free " + Metres(std::fabs(metres)) +
@@ -852,10 +841,7 @@ void MowingPart::Freed(CoreAccess core) {
   // The way again from here: the approach to the pose the job stands at.
   approached_ = false;
   core.Notify("Mowing: got free, on with the way from here");
-  json details = {{"try", 1}, {"tries", 1}};
-  Reason why = out.why;
-  PutReason(&details, "STUCK", why.With("escape_result", "freed"));
-  core.AddEvent("STUCK", std::move(details));
+  TellFreed(core, out.why);
 }
 
 void MowingPart::OnWayOutEnded(CoreAccess core, LegEnd end, const Reason& reason) {

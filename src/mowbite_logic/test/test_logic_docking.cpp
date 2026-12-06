@@ -1773,3 +1773,114 @@ TEST(Docking, WithoutAWatchSensorNothingWaits) {
   EXPECT_FALSE(core.WatchWanted());
   Take(core, DockingLeg::Kind::kLine);
 }
+
+namespace {
+
+// Docking after the job, 2 m east of the station facing west: the follower refused the turn at the start of the way
+// home, OUTSIDE with where it found room for it (m ahead above 0, behind below). mode: of a watch behind, none below 0.
+TestCore HomeRefused(double escape, int mode = -1) {
+  TestCore core = Ready();
+  if (mode >= 0) {
+    core.SetObstacleWatch("rear");
+    core.SetObstacleMode(mode, 3);
+  }
+  CompleteJob(core);
+  Take(core, DockingLeg::Kind::kApproach);
+  core.TakeEvents();
+  Reason why("OUTSIDE", "the body has no room to turn on the spot here");
+  if (escape != 0) why.With("escape", escape);
+  core.OnDockingLegEnded(LegEnd::kFailed, why);
+  return core;
+}
+
+void Retried(const std::vector<Event>& events, const std::string& result) {
+  ASSERT_EQ(Types(events), (std::vector<std::string>{"DOCKING_RETRY"}));
+  const auto& retry = events[0].details;
+  EXPECT_EQ(retry["reason"], "approach_failed");
+  EXPECT_EQ(retry["cause"], "OUTSIDE");
+  EXPECT_EQ(retry["escape_result"], result);
+}
+
+}  // namespace
+
+TEST(DockingEscape, TheWayHomeGetsFreeStraightAheadThenAsksForTheWayAgain) {
+  TestCore core = HomeRefused(0.2);
+  EXPECT_TRUE(core.TakeEvents().empty());
+  const DockingLeg leg = Take(core, DockingLeg::Kind::kEscape);
+  EXPECT_TRUE(leg.straight);
+  EXPECT_FALSE(leg.reverse);
+  EXPECT_EQ(leg.frame, LegFrame::kMap);
+  EXPECT_DOUBLE_EQ(leg.speed, 0.1);
+  EXPECT_TRUE(leg.corridor.empty());
+  ASSERT_GE(leg.poses.size(), 3u);
+  EXPECT_NEAR(leg.poses.front().x, 2.0, 1e-9);
+  EXPECT_NEAR(leg.poses.back().x, 1.8, 1e-9);
+  for (size_t i = 0; i < leg.poses.size(); ++i) {
+    EXPECT_NEAR(leg.poses[i].y, 0.5, 1e-9);
+    EXPECT_NEAR(Angle(leg.poses[i].heading - M_PI), 0.0, 1e-9);
+    if (i > 0) EXPECT_LE(leg.poses[i - 1].x - leg.poses[i].x, 0.1 + 1e-9);
+  }
+  core.OnPose(PoseAt(1.8, 0.5, M_PI));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  const auto events = core.TakeEvents();
+  ASSERT_EQ(Types(events), (std::vector<std::string>{"STUCK"}));
+  EXPECT_EQ(events[0].details["reason"], "OUTSIDE");
+  EXPECT_EQ(events[0].details["escape_result"], "freed");
+  EXPECT_DOUBLE_EQ(events[0].details["escape"].get<double>(), 0.2);
+  EXPECT_EQ(events[0].details["severity"], "info");
+  Take(core, DockingLeg::Kind::kApproach);
+}
+
+TEST(DockingEscape, BackwardsOnlyWhileTheWatchSees) {
+  TestCore core = HomeRefused(-0.2, 2);
+  core.OnObstacleStatus(Watch(true), 1.0);
+  core.OnTick(1.0);
+  EXPECT_TRUE(core.WatchWanted());
+  const DockingLeg leg = Take(core, DockingLeg::Kind::kEscape);
+  EXPECT_TRUE(leg.reverse);
+  EXPECT_NEAR(leg.poses.back().x, 2.2, 1e-9);
+}
+
+TEST(DockingEscape, BackwardsWithoutSightCountsTheTryInstead) {
+  TestCore core = HomeRefused(-0.2, 2);
+  core.OnObstacleStatus(Watch(false, "TOO_DARK"), 1.0);
+  core.OnTick(1.0);
+  EXPECT_FALSE(core.TakeDockingLeg());
+  EXPECT_TRUE(core.TakeEvents().empty());
+  core.OnObstacleStatus(Watch(false, "TOO_DARK"), 6.0);
+  core.OnTick(6.0);
+  EXPECT_FALSE(core.TakeDockingLeg());
+  Retried(core.TakeEvents(), "none");
+  Take(core, DockingLeg::Kind::kApproach);
+}
+
+TEST(DockingEscape, NeverBackwardsWithoutAWatch) {
+  TestCore core = HomeRefused(-0.2);
+  Retried(core.TakeEvents(), "none");
+  Take(core, DockingLeg::Kind::kApproach);
+}
+
+TEST(DockingEscape, NoneFoundCountsTheTryAsBefore) {
+  TestCore core = HomeRefused(0);
+  Retried(core.TakeEvents(), "none");
+}
+
+TEST(DockingEscape, OnceAPlace) {
+  TestCore core = HomeRefused(0.2);
+  Take(core, DockingLeg::Kind::kEscape);
+  core.OnPose(PoseAt(1.8, 0.5, M_PI));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  Take(core, DockingLeg::Kind::kApproach);
+  core.TakeEvents();
+  core.OnDockingLegEnded(LegEnd::kFailed, Reason("OUTSIDE", "no room to turn").With("escape", 0.2));
+  const auto events = core.TakeEvents();
+  Retried(events, "failed");
+  EXPECT_NE(events[0].details["message"].get<std::string>().find("getting free did not help"), std::string::npos);
+}
+
+TEST(DockingEscape, ALegThatFailsCountsTheTry) {
+  TestCore core = HomeRefused(0.2);
+  Take(core, DockingLeg::Kind::kEscape);
+  core.OnDockingLegEnded(LegEnd::kFailed, Reason("TIMEOUT", "the mower does not move"));
+  Retried(core.TakeEvents(), "failed");
+}

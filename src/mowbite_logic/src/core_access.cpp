@@ -1,3 +1,4 @@
+#include <cmath>
 #include <optional>
 #include <string>
 #include <utility>
@@ -265,6 +266,29 @@ const ObstaclePart& CoreFacts::obstacle_part() const {
 
 ObstaclePart& CoreAccess::obstacle_part() {
   return core_->obstacle_part_;
+}
+
+double FindWayOut(CoreFacts core, Reason* why, const std::optional<DockPose>& freed_at) {
+  const auto& mower = core.pose();
+  if (freed_at && mower && std::hypot(mower->x - freed_at->x, mower->y - freed_at->y) <= kStuckPlace) {
+    why->WithMessage(why->message + "; getting free did not help").With("escape_result", "failed");
+    return 0;
+  }
+  const double metres = why->fields.value("escape", 0.0);
+  const ObstaclePart& obstacles = core.obstacle_part();
+  // Backwards only with a watch sensor behind the mower that will see: never blind, as backing out may go.
+  const bool watch = !obstacles.watch().empty() && obstacles.Armed() && obstacles.WatchReason() != "NOT_SET_UP";
+  if (metres == 0 || !mower || !core.PoseGood() || (metres < 0 && !watch)) {
+    why->With("escape_result", "none");
+    return 0;
+  }
+  return metres;
+}
+
+void TellFreed(CoreAccess core, Reason why) {
+  json details = {{"try", 1}, {"tries", 1}};
+  PutReason(&details, "STUCK", why.With("escape_result", "freed"));
+  core.AddEvent("STUCK", std::move(details));
 }
 
 }  // namespace mowbite_logic

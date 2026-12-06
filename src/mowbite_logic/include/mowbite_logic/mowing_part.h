@@ -204,12 +204,12 @@ class MowingPart {
     JobPose to;
     double metres = 0;
     Reason why;
-    JobPose from;
+    DockPose from;
     int path = -1;
     std::optional<double> watch_since;
   };
   std::optional<WayOut> way_out_;
-  std::optional<JobPose> freed_at_;
+  std::optional<DockPose> freed_at_;
   int freed_path_ = -1;
   // Where the job stood when backing out ended: its next path goes on from beside the mower (StartAtFoot).
   std::optional<JobProgress> resume_at_;

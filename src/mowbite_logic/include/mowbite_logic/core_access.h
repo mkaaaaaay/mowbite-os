@@ -99,6 +99,13 @@ class CoreAccess : public CoreFacts {
   LogicCore* core_;
 };
 
+// A turn at the start of a way that the follower refused (OUTSIDE with escape): m straight ahead (above 0) or back to
+// get free, or 0 with escape_result in why: failed where it got free before (within kStuckPlace of freed_at), none
+// without a way out (none found, no good pose, backwards without a watch sensor set up behind the mower).
+double FindWayOut(CoreFacts core, Reason* why, const std::optional<DockPose>& freed_at);
+// Got free for the turn of why: STUCK with reason OUTSIDE, escape_result freed.
+void TellFreed(CoreAccess core, Reason why);
+
 }  // namespace mowbite_logic
 
 #endif  // MOWBITE_LOGIC_CORE_ACCESS_H

@@ -58,6 +58,20 @@ Field StuckBack() {
   return Text("back", "Why backing out did not free it: how that leg ended");
 }
 
+// A turn at the start of a way the follower refused (OUTSIDE): where it found room, and what getting free did.
+Field Escape() {
+  return Number("escape", "m",
+                "Where the follower found room for the turn it refused: m straight ahead (above 0) or back (below 0)");
+}
+
+Field EscapeResult() {
+  return Text("escape_result",
+              "In mowing and on the way home: freed after getting free there, failed when getting free did not help "
+              "or did not work, none when there was no way out (none found, backwards without a watch sensor that "
+              "sees, no good pose)",
+              false, {"freed", "failed", "none"});
+}
+
 Field Temperature() {
   return Number("temperature", "°C", "The temperature it measured");
 }
@@ -83,7 +97,7 @@ std::vector<Field> DockingTries() {
                            "With a cause of the planner, where the mower may drive straight to the station then: true "
                            "when that way was not free, false when it drove it and failed",
                            false),
-                      MarkerDetail(), Guide()});
+                      MarkerDetail(), Guide(), Escape(), EscapeResult()});
 }
 
 // What the app shows of the reasons of the dock camera, by name; the same for every platform and dock_guide.
@@ -944,12 +958,7 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
       {"OUTLIERS", {"Back on GPS after outliers", {Distance()}}},
       {"OUTSIDE",
        {"The mower left the allowed area, or found no room to turn at the start of a way",
-        {Number("escape", "m",
-                "Where the follower found room for the turn it refused: m straight ahead (above 0) or back (below 0)"),
-         Text("escape_result",
-              "In mowing: freed after getting free there, failed when getting free did not help or did not work, "
-              "none when there was no way out (none found, backwards without a watch sensor that sees, no good pose)",
-              false, {"freed", "failed", "none"})}}},
+        {Escape(), EscapeResult()}}},
       {"OVERSPEED", {"The mower drove faster than it should", {}}},
       {"PART_ORDER",
        {"A part of the upload came out of order",
@@ -1379,6 +1388,27 @@ ReasonEntry EscapeFreed() {
                       "Nothing to do."}}});
 }
 
+// The way home found no room for its first turn, and getting free did not help or did not work.
+ReasonEntry DockingEscapeFailed(std::string severity, std::string resume) {
+  return WithTexts(R("approach_failed", std::move(severity), std::move(resume),
+                     {{"cause", "OUTSIDE"}, {"escape_result", "failed"}}),
+                   {{"de",
+                     {"Befreiung half nicht",
+                      "Am Anfang des Wegs zur Ladestation war kein Platz zum Drehen. Der Mäher ist schon ein Stück "
+                      "gerade vor oder zurück gefahren, das hat nicht gereicht.",
+                      "Den Mäher von Hand ein Stück auf freie Fläche schieben."}},
+                    {"en",
+                     {"Getting free didn't help",
+                      "At the start of the way to the docking station there was no room to turn. The mower already "
+                      "drove a little way straight ahead or back, that wasn't enough.",
+                      "Push the mower a little way onto open lawn."}}});
+}
+
+std::vector<ReasonEntry> Prepend(ReasonEntry first, std::vector<ReasonEntry> rest) {
+  rest.insert(rest.begin(), std::move(first));
+  return rest;
+}
+
 // Getting free did not help or did not work: the pause for OUTSIDE (STATE).
 ReasonEntry EscapeFailed() {
   return WithTexts(R("OUTSIDE", "error", "user", {{"escape_result", "failed"}}),
@@ -1604,10 +1634,11 @@ Field DockingCause() {
   Field field = Text("cause",
                      "Why: the planner gave no way (with approach_failed, a reason in x-reasons), the dock camera did "
                      "not guide the mower, or a docking test started where it cannot measure (with dock_failed, texts "
-                     "here)",
+                     "here); OUTSIDE with approach_failed: no room for the turn at the start of the way, escape and "
+                     "escape_result tell whether getting free helped",
                      false,
                      {"PLANNER_TIMEOUT", "PLANNER_MISSING", "MARKER_UNAVAILABLE", "MARKER_NOT_SEEN", "MARKER_LOST",
-                      "MARKER_MISMATCH", "TEST_START"});
+                      "MARKER_MISMATCH", "TEST_START", "OUTSIDE"});
   for (const char* code : {"MARKER_UNAVAILABLE", "MARKER_NOT_SEEN", "MARKER_LOST", "MARKER_MISMATCH"}) {
     field.value_texts[code] = MarkerTexts(code);
   }
@@ -1622,6 +1653,15 @@ Field DockingCause() {
         "The mower does not stand right in front of the docking station for the docking test; the message names the "
         "reason. This is no fault of the hardware.",
         "Place the mower closer, straight and centered in front of the docking station and start the test again."}}};
+  field.value_texts["OUTSIDE"] = {
+      {"de",
+       {"Kein Platz zum Drehen",
+        "Am Anfang des Wegs zur Ladestation war kein Platz, um auf der Stelle zu drehen.",
+        "Den Mäher von Hand ein Stück auf freie Fläche schieben."}},
+      {"en",
+       {"No room to turn",
+        "At the start of the way to the docking station there was no room to turn on the spot.",
+        "Push the mower a little way onto open lawn."}}};
   return field;
 }
 
@@ -2081,16 +2121,18 @@ const std::vector<EventEntry>& Events() {
                   {"STOPPED", "info"}}),
             "info", "user"),
       Event("DOCKING_RETRY", "logic", "Docking failed, the next try follows by itself", DockingTries(),
-            {R("approach_failed", "warning", "auto"), R("dock_failed", "warning", "auto"),
+            {DockingEscapeFailed("warning", "auto"), R("approach_failed", "warning", "auto"),
+             R("dock_failed", "warning", "auto"),
              R("NO_CHARGE_CURRENT", "warning", "auto")},
             "warning", "auto"),
       Event("DOCKING_FAILED", "logic", "Docking failed for good; the mower waits", DockingTries(),
-            User({{"approach_failed", "error"},
-                  {"dock_failed", "error"},
-                  {"NO_CHARGE_CURRENT", "error"},
-                  {"NO_POSITION", "error"},
-                  {"NO_HEADING", "error"},
-                  {"POSITION_ACCURACY", "error"}}),
+            Prepend(DockingEscapeFailed("error", "user"),
+                    User({{"approach_failed", "error"},
+                          {"dock_failed", "error"},
+                          {"NO_CHARGE_CURRENT", "error"},
+                          {"NO_POSITION", "error"},
+                          {"NO_HEADING", "error"},
+                          {"POSITION_ACCURACY", "error"}})),
             "error", "user"),
       Event("CHARGING_LOST", "logic", "Charging stopped while the mower stood on the docking station; it stays there",
             Rated(true, {Integer("battery_percentage", "%", "Charge of the battery")}),
@@ -2241,8 +2283,9 @@ const std::vector<EventEntry>& Events() {
             "reason instead. OUTSIDE: the follower refused the turn at the start of a way and found room for it up "
             "to 0.5 m straight ahead or back (escape); the mower drove there at stuck_back_speed, the blade off, "
             "objects ahead holding it, backwards only while a watch sensor sees, and goes on along the way from "
-            "there (escape_result freed, try and tries 1). Once at a place; refused there again, mowing pauses with "
-            "OUTSIDE and escape_result failed",
+            "there (escape_result freed, try and tries 1); the way home the same, then it asks for the way again. Once "
+            "at a place; refused there again, mowing pauses with OUTSIDE and escape_result failed, the way home counts "
+            "a try of docking (approach_failed, cause OUTSIDE)",
             Rated(true, {Integer("try", "", "This try at the place, from 1", true),
                          Integer("tries", "", "Tries at one place at most", true)}),
             {R("TIMEOUT", "info", "auto"), R("WHEELS_SLIPPING", "info", "auto"), EscapeFreed()}, "info", "auto"),

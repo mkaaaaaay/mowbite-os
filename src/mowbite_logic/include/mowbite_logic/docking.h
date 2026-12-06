@@ -50,8 +50,10 @@ struct DockingLeg {
   // the mower's own heading against the way in, out to that point. kLine: along the line to the gate. kContact: from
   // the gate onto the contacts, or blind from the end of kClose. kDirect: straight to the point in front of the
   // station, without the planner. kClose: in the station frame from the gate to where the marker leaves the image.
-  // kRealign: by the marker, from beside the start of the line away from the station along it, onto it.
-  enum class Kind { kApproach, kOut, kLine, kContact, kDirect, kClose, kRealign };
+  // kRealign: by the marker, from beside the start of the line away from the station along it, onto it. kEscape:
+  // straight ahead or back along the heading, to where the follower found room for the turn it refused at the start of
+  // kApproach.
+  enum class Kind { kApproach, kOut, kLine, kContact, kDirect, kClose, kRealign, kEscape };
   Kind kind = Kind::kApproach;
   // kApproach: the point in front of the station, facing the way the mower faces on it.
   DockPose goal;

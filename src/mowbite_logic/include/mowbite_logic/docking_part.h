@@ -149,6 +149,11 @@ class DockingPart {
   bool StaleContact(CoreAccess core);
   // The planner gave no answer for the approach of a try: the straight way, or the try failed.
   void DockingWithoutPlanner(CoreAccess core, const Reason& silent);
+  // The follower refused the first turn of the approach (OUTSIDE): true when a leg to get free is due, else the try
+  // failed for it (approach_failed with cause OUTSIDE); how that leg ended.
+  bool GetFree(CoreAccess core, Reason* why);
+  void OnWayOutEnded(CoreAccess core, LegEnd end, const Reason& reason);
+  void TurnFailed(CoreAccess core, const Reason& why);
   // The leg for the node; a way out from the contacts waits until charging is off, where the driver can stop it.
   void SetDockingLeg(CoreAccess core, DockingLeg leg);
   // Once the docking switched charging off: allowed again after the way out and when docking ends.
@@ -189,6 +194,17 @@ class DockingPart {
   bool docking_charge_stopped_ = false;
   // Since when the contact of before is still reported after the way out: it counts only once it went away.
   std::optional<double> stale_contact_since_;
+  // Getting free for the turn at the start of the approach: its reason, where it began, since when a leg backwards
+  // waits for the watch sensors and whether it waited up to watch_wait; where the last one began (once a place per
+  // docking).
+  struct WayOut {
+    Reason why;
+    DockPose from;
+    std::optional<double> watch_since;
+    bool waited = false;
+  };
+  std::optional<WayOut> way_out_;
+  std::optional<DockPose> freed_at_;
   // Why the planner gave no way for the try that drives straight, and the turning circle of the body for its check.
   std::string docking_direct_cause_;
   double turning_radius_ = 0;
