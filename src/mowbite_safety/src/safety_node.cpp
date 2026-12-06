@@ -55,6 +55,7 @@ constexpr double kMaxDockAccuracyPerM = 0.2;
 static_assert(kReasonTilt == HardwareStatus::REASON_TILT);
 static_assert(kReasonFence == HardwareStatus::REASON_FENCE);
 static_assert(kReasonHighLevel == HardwareStatus::REASON_HIGH_LEVEL);
+static_assert(kReasonRemoteStop == HardwareStatus::REASON_REMOTE_STOP);
 static_assert(static_cast<uint8_t>(Source::kStop) == DriveCommand::SOURCE_STOP);
 static_assert(static_cast<uint8_t>(Source::kTeleop) == DriveCommand::SOURCE_TELEOP);
 static_assert(static_cast<uint8_t>(Source::kFollower) == DriveCommand::SOURCE_FOLLOWER);
@@ -82,6 +83,7 @@ std::string BitNames(uint32_t bits) {
   if (bits & kReasonTilt) names += names.empty() ? "TILT" : ", TILT";
   if (bits & kReasonFence) names += names.empty() ? "FENCE" : ", FENCE";
   if (bits & kReasonUnexpectedRestart) names += names.empty() ? "UNEXPECTED_RESTART" : ", UNEXPECTED_RESTART";
+  if (bits & kReasonRemoteStop) names += names.empty() ? "REMOTE_STOP" : ", REMOTE_STOP";
   return names;
 }
 
@@ -90,7 +92,7 @@ std::string BitNames(uint32_t bits) {
 // S2, the only writer of hw/cmd_vel: passes the drive commands of the logic (safety/drive) that SafetyFilter allows,
 // latches TILT, FENCE, UNEXPECTED_RESTART and HIGH_LEVEL (a safety check failed) over hw/emergency, and lets a release
 // of the logic (safety/release_emergency) through to the driver only while the mower is not tilted; the driver's answer
-// is the answer to the logic. safety/stop is the stop without a login: HIGH_LEVEL unless the mower is proven at rest.
+// is the answer to the logic. safety/stop is the stop without a login: REMOTE_STOP unless the mower is proven at rest.
 class SafetyNode : public rclcpp::Node {
  public:
   explicit SafetyNode(const rclcpp::NodeOptions& options)
@@ -112,7 +114,7 @@ class SafetyNode : public rclcpp::Node {
       filter_.Call<&SafetyFilter::OnHardware>(msg->emergency || !msg->telemetry_ok, msg->emergency_reason, now);
       filter_.Call<&SafetyFilter::OnRest>(msg->wheels_at_rest, msg->blade_at_rest, mowbite_msgs::BladeMayTurn(*msg),
                                           now);
-      if (!pending_stops_.empty() && filter_.View().HighLevelShown(now)) AnswerStops(true, "");
+      if (!pending_stops_.empty() && filter_.View().RemoteStopShown(now)) AnswerStops(true, "");
     });
     state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(
         "bridge/robot_state", 10, [this](const mowbite_msgs::msg::RobotState::ConstSharedPtr& msg) {
@@ -357,7 +359,7 @@ class SafetyNode : public rclcpp::Node {
     pending_.push_back({header, sent.request_id, now});
   }
 
-  // Answered at once at rest or when hw/status shows HIGH_LEVEL already, else by AnswerStops.
+  // Answered at once at rest or when hw/status shows REMOTE_STOP already, else by AnswerStops.
   void OnStop(const std::shared_ptr<rmw_request_id_t>& header, const RemoteStop::Request& req) {
     const std::string client = req.client.substr(0, kMaxClientLog);
     std::optional<Twist2> stop;
@@ -373,7 +375,7 @@ class SafetyNode : public rclcpp::Node {
       res.at_rest = !decision.latch;
       res.first = decision.first;
       res.message = decision.why;
-      if (decision.latch && filter_.View().HighLevelShown(now)) {
+      if (decision.latch && filter_.View().RemoteStopShown(now)) {
         res.stopped = true;
       } else if (decision.latch) {
         pending_stops_.push_back({header, now, decision.first, decision.why});
@@ -386,7 +388,7 @@ class SafetyNode : public rclcpp::Node {
       RCLCPP_INFO(get_logger(), "Stop without a login from %s: the mower is at rest, nothing latched", client.c_str());
     } else {
       RCLCPP_WARN(get_logger(), "Stop without a login from %s: %s", client.c_str(),
-                  res.message.empty() ? "HIGH_LEVEL is latched already" : res.message.c_str());
+                  res.message.empty() ? "REMOTE_STOP is latched already" : res.message.c_str());
     }
     if (answer) stop_srv_->send_response(*header, res);
   }
@@ -406,7 +408,7 @@ class SafetyNode : public rclcpp::Node {
   // Called with mutex_ held.
   void ExpireStops(double now) {
     if (pending_stops_.empty() || now - pending_stops_.front().since <= kStopAnswerS) return;
-    RCLCPP_ERROR(get_logger(), "hw/status does not show the HIGH_LEVEL of a stop without a login, the latch stays");
+    RCLCPP_ERROR(get_logger(), "hw/status does not show the REMOTE_STOP of a stop without a login, the latch stays");
     AnswerStops(false, "hw/status does not show the latch");
   }
 

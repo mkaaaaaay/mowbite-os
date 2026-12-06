@@ -33,6 +33,8 @@ uint32 REASON_INPUTS_LEARNING = 4194304
 # it has sent nothing there and sends nothing until one comes (a mower chosen wrong talks to no other board). Not
 # latched: the first valid frame ends it; a port opened again starts it anew.
 uint32 REASON_BOARD_NOT_HEARD = 8388608
+# Latched by mowbite_safety for a stop over mowbite/stop, which needs no login, while the mower was not at rest.
+uint32 REASON_REMOTE_STOP = 16777216
 
 # Motion and blade are blocked by the driver: latched, stale telemetry or incompatible firmware.
 bool emergency

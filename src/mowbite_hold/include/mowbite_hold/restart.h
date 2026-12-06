@@ -13,12 +13,16 @@ namespace mowbite_hold {
 
 // Emergency bit of hw/status and robot_state while the restart hold stands.
 constexpr uint32_t kReasonUnexpectedRestart = 1u << 21;
-// The bits a node above the driver may latch with over hw/emergency: HIGH_LEVEL, TILT, FENCE, STUCK and
-// UNEXPECTED_RESTART.
-constexpr uint32_t kHostLatchReasons = (1u << 7) | (1u << 13) | (1u << 14) | (1u << 15) | kReasonUnexpectedRestart;
+// Emergency bit of hw/status and robot_state for a stop over mowbite/stop, which needs no login (FP56 L4): only
+// mowbite_safety latches it.
+constexpr uint32_t kReasonRemoteStop = 1u << 24;
+// The bits a node above the driver may latch with over hw/emergency: HIGH_LEVEL, TILT, FENCE, STUCK,
+// UNEXPECTED_RESTART and REMOTE_STOP.
+constexpr uint32_t kHostLatchReasons =
+    (1u << 7) | (1u << 13) | (1u << 14) | (1u << 15) | kReasonUnexpectedRestart | kReasonRemoteStop;
 // What every driver answers to a latch with another bit.
 constexpr char kHostLatchRefusal[] =
-    "only HIGH_LEVEL, TILT, FENCE, STUCK and UNEXPECTED_RESTART can be latched by request";
+    "only HIGH_LEVEL, TILT, FENCE, STUCK, UNEXPECTED_RESTART and REMOTE_STOP can be latched by request";
 
 // In data_dir.
 constexpr char kSessionFile[] = "os-session.json";

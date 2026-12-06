@@ -1614,10 +1614,10 @@ class StopTest : public FilterTest {
     EXPECT_TRUE(d.latch);
     EXPECT_TRUE(d.first);
     EXPECT_EQ(d.why, why);
-    EXPECT_EQ(filter_.Latched(), kReasonHighLevel);
+    EXPECT_EQ(filter_.Latched(), kReasonRemoteStop);
     const auto request = filter_.TakeLatchRequest(now_);
     ASSERT_TRUE(request.has_value());
-    EXPECT_EQ(request->bits, kReasonHighLevel);
+    EXPECT_EQ(request->bits, kReasonRemoteStop);
     EXPECT_FALSE(request->again);
     EXPECT_EQ(request->reason, "stop without a login: " + why);
     EXPECT_FALSE(Moves(Cmd(Source::kTeleop, 0.2)));
@@ -1758,20 +1758,20 @@ TEST_F(StopTest, TenStopsGiveOneLatchAndOneFirst) {
   EXPECT_FALSE(filter_.TakeLatchRequest(now_).has_value());
   // Shown by the driver, at rest at last: still stopped, not first.
   hw_emergency_ = true;
-  hw_reason_ = kReasonHighLevel;
+  hw_reason_ = kReasonRemoteStop;
   blade_ = true;
   Rest(now_ + 0.1);
-  EXPECT_TRUE(filter_.HighLevelShown(now_));
+  EXPECT_TRUE(filter_.RemoteStopShown(now_));
   const StopDecision d = filter_.OnStop(now_);
   EXPECT_TRUE(d.latch);
   EXPECT_FALSE(d.first);
   EXPECT_EQ(d.why, "");
-  EXPECT_EQ(filter_.Latched(), kReasonHighLevel);
+  EXPECT_EQ(filter_.Latched(), kReasonRemoteStop);
 }
 
-TEST_F(StopTest, AHighLevelTheDriverShowsAtRestNeedsNoOwnLatch) {
+TEST_F(StopTest, ARemoteStopTheDriverShowsAtRestNeedsNoOwnLatch) {
   hw_emergency_ = true;
-  hw_reason_ = kReasonHighLevel | kReasonTilt;
+  hw_reason_ = kReasonRemoteStop | kReasonTilt;
   Rest(now_ + 0.1);
   const StopDecision d = filter_.OnStop(now_);
   EXPECT_TRUE(d.latch);
@@ -1781,7 +1781,7 @@ TEST_F(StopTest, AHighLevelTheDriverShowsAtRestNeedsNoOwnLatch) {
   // A stale hw/status shows nothing.
   hw_ = false;
   Rest(now_ + SafetyConfig{}.hw_timeout + 0.1);
-  EXPECT_FALSE(filter_.HighLevelShown(now_));
+  EXPECT_FALSE(filter_.RemoteStopShown(now_));
 }
 
 TEST_F(StopTest, OnlyAReleaseEndsTheLatchOfAStop) {
@@ -1792,14 +1792,14 @@ TEST_F(StopTest, OnlyAReleaseEndsTheLatchOfAStop) {
   Rest(now_ + 0.5);
   // At rest now: a stop does not release, the latch stays.
   EXPECT_TRUE(filter_.OnStop(now_).latch);
-  EXPECT_EQ(filter_.Latched(), kReasonHighLevel);
+  EXPECT_EQ(filter_.Latched(), kReasonRemoteStop);
   EXPECT_TRUE(filter_.OnRelease(now_).allowed);
   EXPECT_EQ(filter_.Latched(), 0u);
 }
 
 TEST_F(StopTest, AStopDuringAReleaseOutlastsIt) {
   hw_emergency_ = true;
-  hw_reason_ = kReasonHighLevel;
+  hw_reason_ = kReasonRemoteStop;
   idle_ = false;
   Rest(now_ + 0.1);
   ASSERT_TRUE(filter_.OnRelease(now_).allowed);
@@ -1807,8 +1807,21 @@ TEST_F(StopTest, AStopDuringAReleaseOutlastsIt) {
   const StopDecision d = filter_.OnStop(now_);
   EXPECT_TRUE(d.latch);
   EXPECT_FALSE(d.first);
-  EXPECT_EQ(filter_.Latched(), kReasonHighLevel);
+  EXPECT_EQ(filter_.Latched(), kReasonRemoteStop);
   ASSERT_TRUE(filter_.TakeLatchRequest(now_).has_value());
   filter_.OnReleaseAnswer(true, now_);
-  EXPECT_EQ(filter_.Latched(), kReasonHighLevel);
+  EXPECT_EQ(filter_.Latched(), kReasonRemoteStop);
+}
+
+TEST_F(StopTest, AHighLevelOfAnotherCauseIsNoStopOfItsOwn) {
+  // HIGH_LEVEL of another cause shown, the mower still drives: the stop latches its own bit, told as the first.
+  hw_emergency_ = true;
+  hw_reason_ = kReasonHighLevel;
+  idle_ = false;
+  Rest(now_ + 0.1);
+  EXPECT_FALSE(filter_.RemoteStopShown(now_));
+  const StopDecision d = filter_.OnStop(now_);
+  EXPECT_TRUE(d.latch);
+  EXPECT_TRUE(d.first);
+  EXPECT_EQ(filter_.Latched(), kReasonRemoteStop);
 }

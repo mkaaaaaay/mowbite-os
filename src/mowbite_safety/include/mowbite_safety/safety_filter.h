@@ -53,6 +53,7 @@ constexpr double kAlignMaxMove = 8.0;
 constexpr uint32_t kReasonTilt = 1u << 13;
 constexpr uint32_t kReasonFence = 1u << 14;
 constexpr uint32_t kReasonHighLevel = 1u << 7;
+using mowbite_hold::kReasonRemoteStop;
 using mowbite_hold::kReasonUnexpectedRestart;
 
 // robot_state of the logic comes once a second; older, the stop without a login does not know the job and latches.
@@ -116,9 +117,9 @@ struct LatchRequest {
   bool again = false;
 };
 
-// A stop of mowbite/stop, which needs no login: HIGH_LEVEL latches unless the mower is proven at rest.
+// A stop of mowbite/stop, which needs no login: REMOTE_STOP latches unless the mower is proven at rest.
 struct StopDecision {
-  // HIGH_LEVEL latches or was latched already: answered once hw/status shows it.
+  // REMOTE_STOP latches or was latched already: answered once hw/status shows it.
   bool latch = false;
   // This stop latched it, nothing had it latched before: one event for each latch.
   bool first = false;
@@ -190,10 +191,10 @@ class SafetyFilter {
   void OnLogicState(bool idle, double now);
   // The stop without a login (G51, N1): at rest only with a recent hw/status that proves wheels and blade at rest, the
   // blade not commanded, a recent robot_state of an idle logic, no source driving and no step of the setup program;
-  // anything else or unknown latches HIGH_LEVEL like the others. A release goes the usual way only.
+  // anything else or unknown latches REMOTE_STOP. A release goes the usual way only.
   StopDecision OnStop(double now);
-  // A recent hw/status shows HIGH_LEVEL latched.
-  bool HighLevelShown(double now) const;
+  // A recent hw/status shows REMOTE_STOP latched.
+  bool RemoteStopShown(double now) const;
 
   uint32_t Latched() const;
   bool LockClosed() const;

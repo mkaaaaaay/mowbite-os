@@ -1844,7 +1844,7 @@ const std::vector<EventEntry>& Events() {
       Event("BOOTED", "bridge", "The OS started; sent again with the same id after the first connect"),
       Event("SHUTDOWN", "bridge", "The OS stops"),
       Event("REMOTE_STOP", "bridge",
-            "A stop on mowbite/stop, which needs no login, latched the emergency (bit HIGH_LEVEL) while the mower "
+            "A stop on mowbite/stop, which needs no login, latched the emergency (bit REMOTE_STOP) while the mower "
             "moved, its blade ran or a job went on: once for each latch, further stops of the same latch give none. "
             "It goes only with emergency.reset or STOP held at the mower",
             {Text("client", "Always empty: the client id of a stop is the key to its answers and stays out of events",

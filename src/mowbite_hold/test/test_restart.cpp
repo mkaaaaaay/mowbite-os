@@ -208,6 +208,11 @@ TEST(HostLatch, UnexpectedRestartIsBit21AndLatchable) {
   EXPECT_EQ(kHostLatchReasons & ((1u << 0) | (1u << 1) | (1u << 2) | (1u << 3) | (1u << 5) | (1u << 16)), 0u);
 }
 
+TEST(HostLatch, RemoteStopIsBit24AndLatchable) {
+  EXPECT_EQ(kReasonRemoteStop, 16777216u);
+  EXPECT_TRUE(kHostLatchReasons & kReasonRemoteStop);
+}
+
 class RestartDir : public ::testing::Test {
  protected:
   void SetUp() override {

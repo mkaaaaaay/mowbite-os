@@ -1,14 +1,14 @@
-# safety/stop, the stop of mowbite/stop that needs no login: mowbite_safety latches HIGH_LEVEL over hw/emergency unless
-# the mower is proven at rest. It answers at once at rest or when HIGH_LEVEL was latched already, else once hw/status
+# safety/stop, the stop of mowbite/stop that needs no login: mowbite_safety latches REMOTE_STOP over hw/emergency unless
+# the mower is proven at rest. It answers at once at rest or when REMOTE_STOP was latched already, else once hw/status
 # shows the latch; without that within a few seconds it answers with neither, the latch of the filter stays.
 # Who sent the stop, for the log.
 string client
 ---
-# hw/status shows HIGH_LEVEL latched.
+# hw/status shows REMOTE_STOP latched.
 bool stopped
 # Proven at rest: nothing latched.
 bool at_rest
-# This stop latched HIGH_LEVEL, no stop or other cause had it latched before: one event for each latch.
+# This stop latched REMOTE_STOP, no stop had it latched before: one event for each latch.
 bool first
 # Why the mower was not at rest, or why no answer came; empty at rest.
 string message

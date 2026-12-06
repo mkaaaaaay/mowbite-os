@@ -567,22 +567,22 @@ std::string SafetyFilter::RestProblem(double now) const {
 StopDecision SafetyFilter::OnStop(double now) {
   UpdateEmergency(now);
   StopDecision decision;
-  const bool before = (latched_ & kReasonHighLevel) || HighLevelShown(now);
+  const bool before = (latched_ & kReasonRemoteStop) || RemoteStopShown(now);
   decision.why = RestProblem(now);
   if (decision.why.empty() && !before) return decision;
   decision.latch = true;
   decision.first = !before;
   // Also while hw/status shows it: a release asked for meanwhile must not end this stop.
   if (!decision.why.empty()) {
-    Latch(kReasonHighLevel, "stop without a login: " + decision.why);
+    Latch(kReasonRemoteStop, "stop without a login: " + decision.why);
     UpdateEmergency(now);
   }
   return decision;
 }
 
-bool SafetyFilter::HighLevelShown(double now) const {
+bool SafetyFilter::RemoteStopShown(double now) const {
   return hw_s_ && now - *hw_s_ <= config_.hw_timeout + kTimeEpsilon && hw_emergency_ &&
-         (hw_reason_ & kReasonHighLevel) != 0;
+         (hw_reason_ & kReasonRemoteStop) != 0;
 }
 
 uint32_t SafetyFilter::Latched() const {

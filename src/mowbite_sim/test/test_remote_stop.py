@@ -1,7 +1,7 @@
 """The stop without a login (mowbite/stop, FP56 L4) in the whole stack of sim.launch.py on a private mosquitto: a stop
 of a mower proven at rest on the station or on the lawn latches nothing and is answered at_rest; a pushed mower, one
 that mows, one on its way home, one whose blade ran down 0.2 s or 1.0 s ago and one driven by remote control latch
-HIGH_LEVEL, the answer stopped comes once hw/status shows it, the mower stands and the blade is off. Each latch gives
+REMOTE_STOP, the answer stopped comes once hw/status shows it, the mower stands and the blade is off. Each latch gives
 one REMOTE_STOP however many stops follow; only emergency.reset ends it.
 
 Run in a sourced workspace with mosquitto installed: launch_test /ws/src/mowbite_sim/test/test_remote_stop.py
@@ -33,7 +33,7 @@ STATE, FLAGS, RX, _ = sim_files(WORK)
 CONFIG = os.path.join(WORK, "remote_stop.yaml")
 MQTT_PORT = 18865
 RESET = "emergency.reset"
-HIGH_LEVEL = HardwareStatus.REASON_HIGH_LEVEL
+REMOTE_STOP = HardwareStatus.REASON_REMOTE_STOP
 # The answer stopped waits for hw/status; the app gives up after 2 s.
 ANSWER_S = 2.0
 
@@ -138,7 +138,7 @@ class TestRemoteStop(unittest.TestCase):
         return self.broker.events("REMOTE_STOP", since)
 
     def assert_stopped(self, what):
-        """A stop now latches HIGH_LEVEL: answered stopped, one REMOTE_STOP, the mower stands, the blade is off;
+        """A stop now latches REMOTE_STOP: answered stopped, one REMOTE_STOP, the mower stands, the blade is off;
         then emergency.reset ends it."""
         p = self.probe
         since = len(self.broker.msgs)
@@ -146,7 +146,7 @@ class TestRemoteStop(unittest.TestCase):
         self.assertIsNotNone(answer, f"{what}: no answer within {ANSWER_S} s")
         self.assertTrue(answer["stopped"], (what, answer))
         self.assertNotIn("at_rest", answer)
-        self.assertTrue(p.hw.emergency and p.hw.emergency_reason & HIGH_LEVEL, (what, p.hw))
+        self.assertTrue(p.hw.emergency and p.hw.emergency_reason & REMOTE_STOP, (what, p.hw))
         print(f"{what}: stopped after {took:.3f} s", flush=True)
         self.assertTrue(p.wait(lambda: not p.hw.blade_on, 1.0), f"{what}: blade still on")
         # It brakes from up to 0.55 m/s, then stands.
