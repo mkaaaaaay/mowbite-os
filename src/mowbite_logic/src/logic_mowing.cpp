@@ -134,6 +134,7 @@ void MowingPart::ApplySkips(CoreAccess core) {
   skipped_.reset();
   drive_on_ = false;
   back_.reset();
+  way_out_.reset();
   resume_at_.reset();
   blade_carry_ = false;
   if (skip_area_) {
@@ -180,7 +181,10 @@ void MowingPart::Pause(CoreAccess core, int why, const Reason& reason) {
   blade_carry_ = false;
   if (why == kPauseGps) gps_good_since_.reset();
   // An obstacle behind holds the leg backwards until it is seen free; any other pause ends backing out.
-  if (why & ~kPauseObstacle) back_.reset();
+  if (why & ~kPauseObstacle) {
+    back_.reset();
+    way_out_.reset();
+  }
   resume_at_.reset();
   if (LegDrives()) {
     stopping_ = true;
@@ -210,7 +214,10 @@ void MowingPart::Unpause(CoreAccess core, int why) {
   if (pause_ == 0) return;
   if (why & pause_ & kPauseObstacle) avoid_failed_ = false;
   // The user went on after a fault: a place stuck before has all its tries again.
-  if (why & pause_ & kPauseFault) stuck_at_.reset();
+  if (why & pause_ & kPauseFault) {
+    stuck_at_.reset();
+    freed_at_.reset();
+  }
   pause_ &= ~why;
   core.effects().SetDue<ActionsChanged>(true);
   if (pause_ != 0) return;
@@ -261,6 +268,10 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
   if (back_) {
     step = BackStep(core, now_s);
     if (back_) return step;
+  }
+  if (way_out_) {
+    step = WayOutStep(core, now_s);
+    if (way_out_ || pause_ != 0) return step;
   }
   if (recut_) {
     recut_ = false;
@@ -567,6 +578,7 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
   const bool follow = leg_ == Leg::kFollow;
   const bool detour = leg_ == Leg::kDetour;
   const bool back = leg_ == Leg::kBack;
+  const bool way_out = leg_ == Leg::kEscape;
   // A detour is an approach within the area with the blade on.
   const bool approach = leg_ == Leg::kApproach || detour;
   // An approach within the area the blade ran on along.
@@ -578,6 +590,14 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
       return;
     }
     OnBackEnded(core, end, reason);
+    return;
+  }
+  if (way_out) {
+    if (skip_area_ || skip_path_) {
+      ApplySkips(core);
+      return;
+    }
+    OnWayOutEnded(core, end, reason);
     return;
   }
   if (follow) job_.OnIndex(index);
@@ -660,6 +680,7 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
       approached_ = false;
       Reason why = reason;
       if (follow && (why.code == "TIMEOUT" || why.code == "WHEELS_SLIPPING") && BackOut(core, &why)) break;
+      if (why.code == "OUTSIDE" && GetFree(core, &why)) break;
       Pause(core, kPauseFault, why);
       break;
     }
@@ -761,9 +782,107 @@ void MowingPart::OnBackEnded(CoreAccess core, LegEnd end, const Reason& reason) 
   core.CheckpointNow();
 }
 
+bool MowingPart::GetFree(CoreAccess core, Reason* why) {
+  const auto& mower = core.pose();
+  const int path = job_.progress().path;
+  if (freed_at_ && freed_path_ == path && mower &&
+      std::hypot(mower->x - freed_at_->x, mower->y - freed_at_->y) <= kStuckPlace) {
+    why->WithMessage(why->message + "; getting free did not help").With("escape_result", "failed");
+    return false;
+  }
+  const double metres = why->fields.value("escape", 0.0);
+  const ObstaclePart& obstacles = core.obstacle_part();
+  // Backwards only with a watch sensor behind the mower that will see (B1): never blind as backing out may go.
+  const bool watch = !obstacles.watch().empty() && obstacles.Armed() && obstacles.WatchReason() != "NOT_SET_UP";
+  if (metres == 0 || !mower || !core.PoseGood() || (metres < 0 && !watch)) {
+    why->With("escape_result", "none");
+    return false;
+  }
+  const double h = mower->heading;
+  const JobPose from{mower->x, mower->y, h};
+  way_out_ = WayOut{JobPose{from.x + metres * std::cos(h), from.y + metres * std::sin(h), h}, metres, *why, from,
+                    path, std::nullopt};
+  blade_carry_ = false;
+  spinup_since_.reset();
+  core.Notify("Mowing: no room to turn here (" + why->message + "), getting free " + Metres(std::fabs(metres)) +
+              (metres > 0 ? " m straight ahead" : " m straight back") + ", the blade off");
+  return true;
+}
+
+JobStep MowingPart::WayOutStep(CoreAccess core, double now_s) {
+  JobStep step;
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): NextJobStep calls it with way_out_ and a pose
+  WayOut& out = *way_out_;
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): as above
+  const auto& mower = *core.pose();
+  const double h = mower.heading;
+  const double sign = out.metres < 0 ? -1.0 : 1.0;
+  const double left = sign * ((out.to.x - mower.x) * std::cos(h) + (out.to.y - mower.y) * std::sin(h));
+  if (left < kBackDone) {
+    Freed(core);
+    return step;
+  }
+  const ObstaclePart& obstacles = core.obstacle_part();
+  if (out.metres < 0 && !obstacles.WatchSees()) {
+    if (!out.watch_since) out.watch_since = now_s;
+    if (now_s - *out.watch_since < core.config().obstacle.watch_wait) return step;
+    Reason why = out.why;
+    way_out_.reset();
+    why.WithMessage(why.message + "; no sight behind the mower to get free backwards (" + obstacles.WatchSource() +
+                    ": " + obstacles.WatchReason() + ")")
+        .With("escape_result", "none");
+    Pause(core, kPauseFault, why);
+    return step;
+  }
+  const int count = static_cast<int>(std::ceil(left / kBackSpacing));
+  for (int i = 0; i <= count; ++i) {
+    const double d = sign * left * i / count;
+    step.path.poses.push_back(JobPose{mower.x + d * std::cos(h), mower.y + d * std::sin(h), h});
+  }
+  step.kind = JobStep::Kind::kEscape;
+  leg_ = Leg::kEscape;
+  return step;
+}
+
+void MowingPart::Freed(CoreAccess core) {
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): called with way_out_
+  const WayOut out = *std::exchange(way_out_, std::nullopt);
+  freed_at_ = out.from;
+  freed_path_ = out.path;
+  // The way again from here: the approach to the pose the job stands at.
+  approached_ = false;
+  core.Notify("Mowing: got free, on with the way from here");
+  json details = {{"try", 1}, {"tries", 1}};
+  Reason why = out.why;
+  PutReason(&details, "STUCK", why.With("escape_result", "freed"));
+  core.AddEvent("STUCK", std::move(details));
+}
+
+void MowingPart::OnWayOutEnded(CoreAccess core, LegEnd end, const Reason& reason) {
+  switch (end) {
+    case LegEnd::kDone:
+      if (way_out_) Freed(core);
+      break;
+    // Stopped by a pause: one for an obstacle keeps the leg due (Pause).
+    case LegEnd::kCanceled: break;
+    case LegEnd::kGps: Pause(core, kPauseGps, reason); break;
+    case LegEnd::kEmergency: Pause(core, kPauseEmergency, reason); break;
+    case LegEnd::kNoWay:
+    case LegEnd::kFailed: {
+      Reason why = way_out_ ? way_out_->why : reason;
+      way_out_.reset();
+      why.WithMessage(why.message + "; getting free did not work (" + reason.message + ")")
+          .With("escape_result", "failed");
+      Pause(core, kPauseFault, why);
+      break;
+    }
+  }
+  core.CheckpointNow();
+}
+
 bool MowingPart::LegDrives() const {
   return leg_ == Leg::kApproach || leg_ == Leg::kFollow || leg_ == Leg::kSkippedPath || leg_ == Leg::kDetour ||
-         leg_ == Leg::kBack;
+         leg_ == Leg::kBack || leg_ == Leg::kEscape;
 }
 
 const JobPath* MowingPart::SkippedPathHere(CoreFacts core) const {
@@ -828,6 +947,9 @@ void MowingPart::Leave(CoreAccess core) {
   stuck_tries_ = 0;
   stuck_path_ = -1;
   stuck_at_.reset();
+  way_out_.reset();
+  freed_at_.reset();
+  freed_path_ = -1;
   core.obstacle_part().ClearSeen();
   spinup_since_.reset();
   gps_good_since_.reset();

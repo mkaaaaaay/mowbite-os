@@ -420,7 +420,7 @@ enum class LegEnd { kDone, kCanceled, kGps, kEmergency, kFailed, kNoWay };
 
 // What the node does next for the job.
 struct JobStep {
-  enum class Kind { kNone, kPlan, kApproach, kFollow, kSkippedPath, kCut, kDetour, kBack };
+  enum class Kind { kNone, kPlan, kApproach, kFollow, kSkippedPath, kCut, kDetour, kBack, kEscape };
   Kind kind = Kind::kNone;
   // kPlan: the area to plan. kCut, kDetour: the area of the job, the only one they drive in; kApproach the same when
   // the blade runs on from the path before, else none.
@@ -433,7 +433,8 @@ struct JobStep {
   std::vector<AvoidCircle> circles;
   // kFollow: the path and the pose to start at. kSkippedPath: the same for a piece of the path a skip left; the path
   // ends with the piece and is a transit all along. kBack: straight backwards out of where a path got stuck, from
-  // where the mower stands along its heading (StuckConfig).
+  // where the mower stands along its heading (StuckConfig). kEscape: straight ahead or back along the heading to where
+  // the follower found room for a turn it refused at the start of a way, the blade off.
   JobPath path;
   size_t start_index = 0;
 };
@@ -533,7 +534,7 @@ constexpr int kPauseKeepsPlace = kPauseWaitsForUser | kPauseObstacle;
 enum class Button { kStop = 1, kHome = 2, kStart = 3, kPower = 4 };
 enum class Press { kHeld = 1, kLong = 2, kCanceled = 3, kShort = 4 };
 inline constexpr const char* kButtonClient = "button";
-enum class Leg { kNone, kPlanning, kApproach, kFollow, kSkippedPath, kCutting, kDetour, kBack };
+enum class Leg { kNone, kPlanning, kApproach, kFollow, kSkippedPath, kCutting, kDetour, kBack, kEscape };
 
 // A stretch of a path of the plan the mower mows while it keeps out of the circles: poses first to last of path.
 struct JobPiece {

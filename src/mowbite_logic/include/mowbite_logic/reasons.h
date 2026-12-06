@@ -62,8 +62,9 @@ Reason MapReason(MapDatum datum, const std::string& message);
 
 // How a path of the follower ended; code is the name of its result (DONE, CANCELED, EMERGENCY, ...). A path the logic
 // stopped tells the cause, the follower's message in brackets, also when the follower stopped for the same emergency
-// before the cancel reached it.
-Reason FollowerEndReason(const std::string& code, const std::string& message, const std::optional<Reason>& cancel);
+// before the cancel reached it. OUTSIDE carries escape (m, to the cm) where the follower found room for a refused turn.
+Reason FollowerEndReason(const std::string& code, const std::string& message, const std::optional<Reason>& cancel,
+                         double escape = 0);
 
 }  // namespace mowbite_logic
 

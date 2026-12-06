@@ -125,9 +125,11 @@ void LogicNode::Detour(const JobStep& step) {
   RCLCPP_INFO(get_logger(), "Mowing: around the obstacle to (%.2f, %.2f), the blade on", step.goal.x, step.goal.y);
 }
 
-// Backwards straight out of where a path of the job got stuck (G41: at most the docking speed, stands no longer than
-// undock_stall_time), within the drivable areas and kept out of what the path kept out of. Called with the mutex held.
-void LogicNode::BackOut(const JobPath& path) {
+// Straight along the heading of the path: backwards out of where a path of the job got stuck (kBack), or ahead or back
+// to get free for a turn (kEscape; backwards when the path leads behind its heading). G41: at most the docking speed,
+// stands no longer than undock_stall_time; within the drivable areas, kept out of what the path kept out of. Called
+// with the mutex held.
+void LogicNode::BackOut(const JobPath& path, Purpose purpose) {
   std::vector<Ring> drivable;
   std::vector<Ring> obstacles;
   const Reason why = planner_.TransitAreas(&drivable, &obstacles);
@@ -145,17 +147,18 @@ void LogicNode::BackOut(const JobPath& path) {
   const double speed = core_.View().BackSpeed();
   goal.max_speed = static_cast<float>(speed);
   goal.stall_time = static_cast<float>(core_.View().BackStallTime());
+  const JobPose& first = path.poses.front();
+  const JobPose& end = path.poses.back();
   goal.straight = true;
-  goal.reverse = true;
+  goal.reverse = (end.x - first.x) * std::cos(first.heading) + (end.y - first.y) * std::sin(first.heading) < 0;
   drive_ = Drive();
-  drive_.purpose = Purpose::kBack;
+  drive_.purpose = purpose;
   drive_.seq = ++drive_seq_;
   drive_.active = true;
   drive_.sent = MonotonicSeconds();
-  const JobPose& end = path.poses.back();
   char text[96];
-  std::snprintf(text, sizeof(text), "%.2f m straight back to (%.2f, %.2f) at %.2f m/s",
-                std::hypot(end.x - path.poses.front().x, end.y - path.poses.front().y), end.x, end.y, speed);
+  std::snprintf(text, sizeof(text), "%.2f m straight %s to (%.2f, %.2f) at %.2f m/s",
+                std::hypot(end.x - first.x, end.y - first.y), goal.reverse ? "back" : "ahead", end.x, end.y, speed);
   SendFollow(goal, text);
 }
 

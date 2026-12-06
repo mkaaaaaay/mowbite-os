@@ -92,6 +92,10 @@ class MowingPart {
   bool Backing() const {
     return back_.has_value();
   }
+  // Backing out, or getting free backwards: due or on its way; the watch sensors look and objects behind hold.
+  bool Reversing() const {
+    return back_ || (way_out_ && way_out_->metres < 0);
+  }
   bool& skip_path() {
     return skip_path_;
   }
@@ -135,6 +139,11 @@ class MowingPart {
   // The leg backwards, once the watch sensors see or obstacle_watch_wait s after it first waited for them; none while
   // it waits or once the mower is back that far.
   JobStep BackStep(CoreAccess core, double now_s);
+  // A way the follower ended with OUTSIDE: true when a leg to get free is due; else why tells escape_result.
+  bool GetFree(CoreAccess core, Reason* why);
+  JobStep WayOutStep(CoreAccess core, double now_s);
+  void OnWayOutEnded(CoreAccess core, LegEnd end, const Reason& reason);
+  void Freed(CoreAccess core);
   void OnBackEnded(CoreAccess core, LegEnd end, const Reason& reason);
 
   MowingJob job_;
@@ -188,6 +197,20 @@ class MowingPart {
     bool told = false;
   };
   std::optional<Back> back_;
+  // Getting free of a place where the follower refused the turn at the start of a way (OUTSIDE with escape): where the
+  // leg ends, metres ahead (above 0) or back, the reason of the way, where and on which path it began, since when it
+  // waits for the watch sensors. Once a place and path: freed_at_ is where the last one began.
+  struct WayOut {
+    JobPose to;
+    double metres = 0;
+    Reason why;
+    JobPose from;
+    int path = -1;
+    std::optional<double> watch_since;
+  };
+  std::optional<WayOut> way_out_;
+  std::optional<JobPose> freed_at_;
+  int freed_path_ = -1;
   // Where the job stood when backing out ended: its next path goes on from beside the mower (StartAtFoot).
   std::optional<JobProgress> resume_at_;
   int stuck_tries_ = 0;

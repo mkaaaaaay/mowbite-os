@@ -156,5 +156,11 @@ TEST(Reasons, APathTheLogicStoppedTellsTheCause) {
   EXPECT_EQ(FollowerEndReason("DONE", "done", std::nullopt).code, "DONE");
 }
 
+TEST(Reasons, OutsideTellsWhereTheTurnWouldGoToTheCentimetre) {
+  EXPECT_DOUBLE_EQ(FollowerEndReason("OUTSIDE", "no room", std::nullopt, -0.2f).fields["escape"].get<double>(), -0.2);
+  EXPECT_FALSE(FollowerEndReason("OUTSIDE", "no room", std::nullopt, 0).fields.contains("escape"));
+  EXPECT_FALSE(FollowerEndReason("TIMEOUT", "stuck", std::nullopt, 0.3).fields.contains("escape"));
+}
+
 }  // namespace
 }  // namespace mowbite_logic

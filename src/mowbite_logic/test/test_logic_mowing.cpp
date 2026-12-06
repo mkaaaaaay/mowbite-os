@@ -2373,3 +2373,205 @@ TEST(LogicMowing, AnObjectAheadDoesNotHoldBackingOut) {
   core.OnObstacleStatus(ahead, 1.0);
   TakeBack(core, 1.0);
 }
+
+namespace {
+
+// Following the first lane at its third pose (x 2), the follower refused the turn at the start: OUTSIDE with the way
+// out it found, m ahead (above 0) or behind.
+TestCore RefusedTurn(double escape, std::function<void(TestCore&)> before = {}, LegEnd end = LegEnd::kFailed) {
+  LogicConfig config;
+  config.mow_with_blade = true;
+  TestCore core = Following(config);
+  if (before) before(core);
+  core.OnPose(PoseAt(2, 2));
+  core.OnJobProgress(2);
+  Reason why("OUTSIDE", "the body has no room to turn on the spot here");
+  if (escape != 0) why.With("escape", escape);
+  core.OnLegEnded(end, 2, why);
+  return core;
+}
+
+JobStep TakeEscape(TestCore& core, double now_s = 0) {
+  const JobStep step = core.NextJobStep(now_s);
+  EXPECT_EQ(step.kind, JobStep::Kind::kEscape);
+  return step;
+}
+
+void Escaped(TestCore& core, double x) {
+  core.OnPose(PoseAt(x, 2));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", "done"));
+}
+
+const Event* Paused(const std::vector<Event>& events, const std::string& result) {
+  const Event* state = Find(events, "STATE");
+  EXPECT_TRUE(state);
+  if (!state) return nullptr;
+  EXPECT_EQ(state->details["state"], "PAUSED");
+  EXPECT_EQ(state->details["reason"], "OUTSIDE");
+  EXPECT_EQ(state->details["escape_result"], result);
+  return state;
+}
+
+}  // namespace
+
+TEST(LogicEscape, ARefusedTurnGetsFreeStraightAheadWithTheBladeOffThenApproachesAgain) {
+  TestCore core = RefusedTurn(0.25);
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+  EXPECT_FALSE(Find(core.TakeEvents(), "STATE"));
+  EXPECT_FALSE(core.BladeWanted());
+  const JobStep step = TakeEscape(core);
+  ASSERT_GE(step.path.poses.size(), 3u);
+  EXPECT_NEAR(step.path.poses.front().x, 2.0, 1e-9);
+  EXPECT_NEAR(step.path.poses.back().x, 2.25, 1e-9);
+  for (const JobPose& pose : step.path.poses) {
+    EXPECT_NEAR(pose.y, 2.0, 1e-9);
+    EXPECT_NEAR(pose.heading, 0.0, 1e-9);
+  }
+  for (size_t i = 1; i < step.path.poses.size(); ++i) {
+    EXPECT_LE(step.path.poses[i].x - step.path.poses[i - 1].x, kBackSpacing + 1e-9);
+  }
+  EXPECT_FALSE(core.BladeWanted());
+  EXPECT_FALSE(core.WatchWanted());
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kNone);
+  Escaped(core, 2.25);
+  const auto events = core.TakeEvents();
+  const Event* stuck = Find(events, "STUCK");
+  ASSERT_TRUE(stuck);
+  EXPECT_EQ(stuck->details["reason"], "OUTSIDE");
+  EXPECT_DOUBLE_EQ(stuck->details["escape"].get<double>(), 0.25);
+  EXPECT_EQ(stuck->details["escape_result"], "freed");
+  EXPECT_EQ(stuck->details["try"], 1);
+  EXPECT_EQ(stuck->details["tries"], 1);
+  EXPECT_EQ(stuck->details["severity"], "info");
+  EXPECT_EQ(stuck->details["resume"], "auto");
+  // The same path again from where the mower stands now, the blade off until it is back on a pose to mow.
+  const JobStep again = core.NextJobStep(0);
+  EXPECT_TRUE(again.kind == JobStep::Kind::kApproach || again.kind == JobStep::Kind::kFollow);
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+}
+
+TEST(LogicEscape, AnApproachThatCannotTurnGetsFreeAsWell) {
+  LogicConfig config;
+  TestCore core = Following(config);
+  core.OnPose(PoseAt(2, 2));
+  core.OnLegEnded(LegEnd::kDone, 4, Reason("DONE", ""));
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kApproach);
+  core.OnLegEnded(LegEnd::kFailed, 0, Reason("OUTSIDE", "no room to turn").With("escape", 0.1));
+  TakeEscape(core);
+}
+
+TEST(LogicEscape, BackwardsOnlyWhileTheWatchSees) {
+  TestCore core = RefusedTurn(-0.2, Watched);
+  core.OnObstacleStatus(Rear(true), 1.0);
+  EXPECT_TRUE(core.WatchWanted());
+  const JobStep step = TakeEscape(core, 1.0);
+  EXPECT_NEAR(step.path.poses.front().x, 2.0, 1e-9);
+  EXPECT_NEAR(step.path.poses.back().x, 1.8, 1e-9);
+  EXPECT_FALSE(core.BladeWanted());
+  Escaped(core, 1.8);
+  EXPECT_DOUBLE_EQ(Find(core.TakeEvents(), "STUCK")->details["escape"].get<double>(), -0.2);
+  EXPECT_FALSE(core.WatchWanted());
+}
+
+TEST(LogicEscape, NeverBackwardsWithoutAWatch) {
+  TestCore core = RefusedTurn(-0.2);
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+  const auto events = core.TakeEvents();
+  EXPECT_FALSE(Find(events, "STUCK"));
+  Paused(events, "none");
+  EXPECT_NE(core.NextJobStep(0).kind, JobStep::Kind::kEscape);
+}
+
+TEST(LogicEscape, BackwardsWaitsForSightThenPausesWithoutGoing) {
+  TestCore core = RefusedTurn(-0.2, Watched);
+  core.OnObstacleStatus(Rear(false, "TOO_DARK"), 1.0);
+  EXPECT_EQ(core.NextJobStep(1.0).kind, JobStep::Kind::kNone);
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+  core.OnObstacleStatus(Rear(false, "TOO_DARK"), 6.0);
+  EXPECT_EQ(core.NextJobStep(6.0).kind, JobStep::Kind::kNone);
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+  const auto events = core.TakeEvents();
+  EXPECT_FALSE(Find(events, "REVERSING_WITHOUT_SIGHT"));
+  Paused(events, "none");
+}
+
+TEST(LogicEscape, NoneFoundPausesAsBefore) {
+  TestCore core = RefusedTurn(0);
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+  const auto events = core.TakeEvents();
+  EXPECT_FALSE(Find(events, "STUCK"));
+  const Event* state = Paused(events, "none");
+  ASSERT_TRUE(state);
+  EXPECT_FALSE(state->details.contains("escape"));
+}
+
+TEST(LogicEscape, OnceAPlaceThenGettingFreeDidNotHelp) {
+  TestCore core = RefusedTurn(0.25);
+  TakeEscape(core);
+  Escaped(core, 2.25);
+  core.NextJobStep(0);
+  core.TakeEvents();
+  core.OnLegEnded(LegEnd::kFailed, 2, Reason("OUTSIDE", "no room to turn").With("escape", 0.2));
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+  const auto events = core.TakeEvents();
+  EXPECT_FALSE(Find(events, "STUCK"));
+  const Event* state = Paused(events, "failed");
+  ASSERT_TRUE(state);
+  EXPECT_NE(state->details["message"].get<std::string>().find("getting free did not help"), std::string::npos);
+  // Continued by the user: the place has its way out again.
+  core.OnAction("mowing.continue");
+  core.NextJobStep(0);
+  core.OnLegEnded(LegEnd::kFailed, 2, Reason("OUTSIDE", "no room to turn").With("escape", 0.2));
+  TakeEscape(core);
+}
+
+TEST(LogicEscape, AnotherPlaceHasItsOwnWayOut) {
+  TestCore core = RefusedTurn(0.25);
+  TakeEscape(core);
+  Escaped(core, 2.25);
+  core.NextJobStep(0);
+  core.OnPose(PoseAt(3.5, 2));
+  core.OnLegEnded(LegEnd::kFailed, 4, Reason("OUTSIDE", "no room to turn").With("escape", 0.2));
+  TakeEscape(core);
+}
+
+TEST(LogicEscape, ALegThatFailsPausesForTheTurn) {
+  TestCore core = RefusedTurn(0.25);
+  TakeEscape(core);
+  core.TakeEvents();
+  core.OnLegEnded(LegEnd::kFailed, 0, Reason("TIMEOUT", "the mower does not move"));
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+  const auto events = core.TakeEvents();
+  EXPECT_FALSE(Find(events, "STUCK"));
+  Paused(events, "failed");
+  core.OnAction("mowing.continue");
+  EXPECT_NE(core.NextJobStep(0).kind, JobStep::Kind::kEscape);
+}
+
+TEST(LogicEscape, AnotherPauseEndsIt) {
+  TestCore core = RefusedTurn(0.25);
+  TakeEscape(core);
+  core.OnAction("mowing.pause");
+  core.OnLegEnded(LegEnd::kCanceled, 0, Reason("CANCELED", "canceled"));
+  core.OnAction("mowing.continue");
+  EXPECT_NE(core.NextJobStep(0).kind, JobStep::Kind::kEscape);
+}
+
+TEST(LogicEscape, AnObjectAheadHoldsItForwardsNotBackwards) {
+  const ObstacleSample ahead{true, {{7, "OBJECT", true, true, 0.2, 2, 2.6, 2.0, 0.1, 0.02, -0.8, 0}}, true, "", ""};
+  TestCore forward = RefusedTurn(0.25, Watched);
+  forward.OnObstacleStatus(ahead, 1.0);
+  EXPECT_EQ(forward.NextJobStep(1.0).kind, JobStep::Kind::kNone);
+  TestCore backward = RefusedTurn(-0.2, Watched);
+  backward.OnObstacleStatus(ahead, 1.0);
+  TakeEscape(backward, 1.0);
+}
+
+TEST(LogicEscape, NotWithoutAGoodPose) {
+  TestCore core = Following();
+  auto bad = PoseAt(2, 2);
+  bad.position_accuracy = 1.0;
+  core.OnPose(bad);
+  core.OnLegEnded(LegEnd::kFailed, 2, Reason("OUTSIDE", "no room to turn").With("escape", 0.25));
+  EXPECT_NE(core.NextJobStep(0).kind, JobStep::Kind::kEscape);
+}

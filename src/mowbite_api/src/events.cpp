@@ -942,7 +942,14 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "This version of the app needs a newer MowBite OS and is only used after that.",
            "Update MowBite OS first."}}}}},
       {"OUTLIERS", {"Back on GPS after outliers", {Distance()}}},
-      {"OUTSIDE", {"The mower left the allowed area", {}}},
+      {"OUTSIDE",
+       {"The mower left the allowed area, or found no room to turn at the start of a way",
+        {Number("escape", "m",
+                "Where the follower found room for the turn it refused: m straight ahead (above 0) or back (below 0)"),
+         Text("escape_result",
+              "In mowing: freed after getting free there, failed when getting free did not help or did not work, "
+              "none when there was no way out (none found, backwards without a watch sensor that sees, no good pose)",
+              false, {"freed", "failed", "none"})}}},
       {"OVERSPEED", {"The mower drove faster than it should", {}}},
       {"PART_ORDER",
        {"A part of the upload came out of order",
@@ -1357,6 +1364,37 @@ ReasonEntry WithTexts(ReasonEntry reason, UserTexts texts) {
   return reason;
 }
 
+// The follower refused a turn at the start of a way: got free straight ahead or back, on along the way (STUCK).
+ReasonEntry EscapeFreed() {
+  return WithTexts(R("OUTSIDE", "info", "auto", {{"escape_result", "freed"}}),
+                   {{"de",
+                     {"Freigefahren",
+                      "Zum Drehen war kein Platz. Der Mäher ist ein Stück gerade vor oder zurück gefahren und macht "
+                      "dort weiter.",
+                      "Nichts zu tun."}},
+                    {"en",
+                     {"Got free",
+                      "There was no room to turn. The mower drove a little way straight ahead or back and goes on "
+                      "from there.",
+                      "Nothing to do."}}});
+}
+
+// Getting free did not help or did not work: the pause for OUTSIDE (STATE).
+ReasonEntry EscapeFailed() {
+  return WithTexts(R("OUTSIDE", "error", "user", {{"escape_result", "failed"}}),
+                   {{"de",
+                     {"Befreiung half nicht",
+                      "Zum Drehen war kein Platz. Der Mäher ist schon ein Stück gerade vor oder zurück gefahren, das "
+                      "hat nicht gereicht.",
+                      "Den Mäher von Hand ein Stück auf freie Fläche schieben und fortsetzen, oder die Stelle "
+                      "auslassen."}},
+                    {"en",
+                     {"Getting free didn't help",
+                      "There was no room to turn. The mower already drove a little way straight ahead or back, that "
+                      "wasn't enough.",
+                      "Push the mower a little way onto open lawn and continue, or leave the spot out."}}});
+}
+
 // A planner that gives no answer as the reason mowing ends and the mower goes home.
 ReasonEntry PlannerHome(const std::string& code) {
   return WithTexts(R(code, "warning", "user"),
@@ -1734,7 +1772,8 @@ const std::vector<EventEntry>& Events() {
              R("NO_MOWING_AREA", "error", "user"), R("MAP_MISMATCH", "error", "user"),
              R("MAP_UNREADABLE", "error", "user"), R("BLADE_SPINUP_FAILED", "error", "user"),
              R("BLADE_REFUSED", "error", "user"), R("PLANNING_FAILED", "error", "user"), R("INVALID", "error", "user"),
-             R("NOT_ALLOWED", "error", "user"), R("CROSS_TRACK", "error", "user"), R("OUTSIDE", "error", "user"),
+             R("NOT_ALLOWED", "error", "user"), R("CROSS_TRACK", "error", "user"), EscapeFailed(),
+             R("OUTSIDE", "error", "user"),
              R("TIMEOUT", "error", "user"), R("TURN_SLIDE", "error", "user"), R("WHEELS_SLIPPING", "error", "user"),
              R("APPROACH_FAILED", "error", "user"),
              R("FOLLOWER_MISSING", "error", "user"), R("BATTERY_HOT", "warning", "user"),
@@ -2199,10 +2238,14 @@ const std::vector<EventEntry>& Events() {
             "stuck_back_distance m straight along its heading, the blade on as on the path, the watch sensors asked "
             "like a leg backwards of docking and things behind holding it, then goes on along the path from there. "
             "Without the pose changing backwards, or after stuck_tries tries at one place, mowing pauses for the "
-            "reason instead",
+            "reason instead. OUTSIDE: the follower refused the turn at the start of a way and found room for it up "
+            "to 0.5 m straight ahead or back (escape); the mower drove there at stuck_back_speed, the blade off, "
+            "objects ahead holding it, backwards only while a watch sensor sees, and goes on along the way from "
+            "there (escape_result freed, try and tries 1). Once at a place; refused there again, mowing pauses with "
+            "OUTSIDE and escape_result failed",
             Rated(true, {Integer("try", "", "This try at the place, from 1", true),
                          Integer("tries", "", "Tries at one place at most", true)}),
-            {R("TIMEOUT", "info", "auto"), R("WHEELS_SLIPPING", "info", "auto")}, "info", "auto"),
+            {R("TIMEOUT", "info", "auto"), R("WHEELS_SLIPPING", "info", "auto"), EscapeFreed()}, "info", "auto"),
       Event("METHODS_CHANGED", "bridge",
             "rpc.methods lists other methods than before: the changes of one second together, also those of the start",
             Notice({Names("added", "Methods offered now"), Names("removed", "Methods no longer offered")})),
