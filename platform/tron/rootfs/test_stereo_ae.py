@@ -235,8 +235,14 @@ class GainLevel(unittest.TestCase):
     def test_day_is_the_fine_range(self):
         self.set_level("night")
         self.assertEqual(self.set_level("day"), "set")
-        self.assertEqual(self.limits(), [(0x00, 0x20)] * 2 + [(0x00, 0x7F)] * 2)
+        self.assertEqual(self.limits(), [(0x00, 0x40)] * 2 + [(0x00, 0x7F)] * 2)
         self.assertEqual([self.bridge.pair(reg) for reg in EXPOSURE], [(0x53, 0x00)] * 2)
+
+    # Below 40 the sensor clips before its converter: a bright sky comes out grey and pink.
+    def test_the_smallest_gain_of_the_bridge_table_gets_day(self):
+        self.assertEqual(self.limits()[:2], [(0x00, 0x20)] * 2)
+        self.assertEqual(self.set_level("day"), "set")
+        self.assertEqual(self.limits(), [(0x00, 0x40)] * 2 + [(0x00, 0x7F)] * 2)
 
     def test_the_limits_change_with_the_control_off_and_one_take_over(self):
         self.set_level("dusk")
@@ -249,6 +255,8 @@ class GainLevel(unittest.TestCase):
         self.assertEqual(writes[-1], (BYPASS_PAGE, 0x004D, 0x00))
 
     def test_a_level_that_is_there_writes_no_register(self):
+        for reg in GAIN_MIN:
+            self.bridge.set_pair(reg, (0x00, 0x40))
         self.assertEqual(self.set_level("day"), "kept")
         self.assertEqual(self.bridge.writes, [])
         self.assert_left_clean()
@@ -269,7 +277,7 @@ class GainLevel(unittest.TestCase):
         self.bridge.set_pair(GAIN_MIN[0], (0x27, 0x3F))
         self.bridge.set_pair(GAIN[1], (0x27, 0x7F))
         self.assertEqual(self.set_level("day"), "set")
-        self.assertEqual(self.limits(), [(0x00, 0x20)] * 2 + [(0x00, 0x7F)] * 2)
+        self.assertEqual(self.limits(), [(0x00, 0x40)] * 2 + [(0x00, 0x7F)] * 2)
 
     def test_a_value_that_does_not_read_back_leaves_the_control_on(self):
         self.bridge.stuck.add((LIMITS_PAGE, 0x0AB0))
@@ -359,7 +367,7 @@ class Watching(unittest.TestCase):
     def test_follows_the_wish_and_names_the_level(self):
         self.assertIsNone(self.step())
         self.assertEqual(self.level_set(), "day")
-        self.assertEqual(self.bridge.writes, [])
+        self.assertEqual([self.bridge.pair(reg) for reg in GAIN_MIN], [(0x00, 0x40)] * 2)
         self.wish("dusk")
         self.assertIsNone(self.step(31.0))
         self.assertEqual(self.gain_max(), [(0x27, 0x3F)] * 2)

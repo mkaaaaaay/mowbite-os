@@ -31,15 +31,16 @@ XC9080, SC132 = 0x1B, 0x30
 # Gain levels as (smallest, largest) of the control. A coarse step of the sensor (27, 2f) is quiet only with both limits
 # on it, the control then works by the exposure alone; day is the fine range.
 LEVELS = {
-    "day": ((0x00, 0x20), (0x00, 0x7F)),
+    "day": ((0x00, 0x40), (0x00, 0x7F)),
     "dusk": ((0x27, 0x3F), (0x27, 0x3F)),
     "night": ((0x2F, 0x3F), (0x2F, 0x3F)),
 }
 BASE_LEVEL = "day"
-GAIN_MIN, GAIN_MAX, GAIN_MAX_TABLE = (0x00FC, 0x0AB0), (0x00FA, 0x0AAE), (0x00, 0x40)
+GAIN_MIN, GAIN_MAX, GAIN_MIN_TABLE, GAIN_MAX_TABLE = (0x00FC, 0x0AB0), (0x00FA, 0x0AAE), (0x00, 0x20), (0x00, 0x40)
 # High and low bytes this file writes into a gain limit. Per byte, so that limits left half written by a failed try
 # can be written again.
-GAIN_BYTES = [{pair[i] for limits in LEVELS.values() for pair in limits} | {GAIN_MAX_TABLE[i]} for i in (0, 1)]
+GAIN_BYTES = [{pair[i] for limits in LEVELS.values() for pair in limits} | {GAIN_MIN_TABLE[i], GAIN_MAX_TABLE[i]}
+              for i in (0, 1)]
 LIMITS = (
     ("exposure", (0x00E2, 0x0A96), (0x20, 0x00), (0x53, 0x00)),
     ("gain", GAIN_MAX, GAIN_MAX_TABLE, LEVELS[BASE_LEVEL][1]),
