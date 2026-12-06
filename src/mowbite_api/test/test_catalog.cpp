@@ -223,7 +223,7 @@ TEST(Catalog, DrivenReasonsInTheOrderOfTheCheck) {
 }
 
 TEST(Catalog, EmergencyBits) {
-  ASSERT_EQ(EmergencyBits().size(), 24u);
+  ASSERT_EQ(EmergencyBits().size(), 25u);
   for (size_t i = 0; i < EmergencyBits().size(); i++) {
     EXPECT_EQ(EmergencyBits()[i].bit, static_cast<int>(i));
     EXPECT_FALSE(EmergencyBits()[i].text.empty()) << i;
@@ -235,6 +235,7 @@ TEST(Catalog, EmergencyBits) {
   EXPECT_EQ(EmergencyNames((1 << 0) | (1 << 21)), "LATCH, UNEXPECTED_RESTART");
   EXPECT_EQ(EmergencyNames((1 << 0) | (1 << 22)), "LATCH, INPUTS_LEARNING");
   EXPECT_EQ(EmergencyNames(1 << 23), "BOARD_NOT_HEARD");
+  EXPECT_EQ(EmergencyNames(1 << 24), "REMOTE_STOP");
 }
 
 // Every reason and bit has a class; the table of symptoms names only reasons there are (FP23 B2c, Master 15.11.).
@@ -292,7 +293,7 @@ TEST(Catalog, EmergencyNamesOfEachBit) {
     EXPECT_TRUE(std::regex_match(EmergencyNames(bits), line)) << i;
   }
   // One UNKNOWN for any number of bits without a name, after the named ones.
-  EXPECT_EQ(EmergencyNames((1 << 24) | (1 << 25) | static_cast<int>(1u << 31)), "UNKNOWN");
+  EXPECT_EQ(EmergencyNames((1 << 25) | (1 << 26) | static_cast<int>(1u << 31)), "UNKNOWN");
   EXPECT_EQ(EmergencyNames((1 << 0) | (1 << 25) | (1 << 3) | (1 << 30)), "LATCH, LIFT, UNKNOWN");
   const std::string all = EmergencyNames(-1);
   EXPECT_TRUE(std::regex_match(all, line));
@@ -393,10 +394,10 @@ TEST(Catalog, EveryReasonOfTheSources) {
   EXPECT_GT(found, 40);
 }
 
-// COMMAND_REFUSED, REQUEST_REFUSED, SOUND_REFUSED, CAMERA_REFUSED, CAMERA_UNLOCK_REFUSED, MANUAL_MOWING_REFUSED and
-// the others are groups of answers only: rated like an event, but never one.
+// COMMAND_REFUSED, REQUEST_REFUSED, SOUND_REFUSED, CAMERA_REFUSED, CAMERA_UNLOCK_REFUSED, MANUAL_MOWING_REFUSED,
+// AUTH_REFUSED and the others are groups of answers only: rated like an event, but never one.
 TEST(Catalog, RefusalsAreNoEvents) {
-  ASSERT_EQ(Refusals().size(), 11u);
+  ASSERT_EQ(Refusals().size(), 12u);
   const EventEntry& answers = Refusals().front();
   EXPECT_EQ(answers.type, "COMMAND_REFUSED");
   EXPECT_EQ(FindEvent("COMMAND_REFUSED"), nullptr);
