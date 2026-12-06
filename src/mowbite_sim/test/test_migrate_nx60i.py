@@ -175,7 +175,7 @@ class TestMigrate(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(ntrip).st_mode), 0o600)
         # The lock stays shut: no date of a safety measurement came over.
         self.assertEqual(p.capabilities.safety_measurement_date, "")
-        answer = p.rpc("setup.get")
+        answer = p.rpc("setup.get", timeout=30.0)
         self.assertIn("result", answer, answer)
         safety = answer["result"]["safety"]
         self.assertEqual((safety["open"], safety["why"]), (False, "NO_SAFETY_MEASUREMENT"), safety)
