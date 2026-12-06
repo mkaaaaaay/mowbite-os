@@ -86,8 +86,21 @@ class BodyRoom {
   // m the body at pose is beyond the band of the obstacles of the map: how far its deepest such point is from their
   // lines, 0 within it.
   double BeyondBand(const Pose2& pose) const;
+  // Where the turn by delta that Check refuses at at is allowed straight ahead or behind, in steps of kEscapeStep up
+  // to max_m: m along the heading (ahead first, below 0 behind), 0 for nowhere. On the way base_link stays in the
+  // allowed areas, out of the obstacles and no deeper in an obstacle of the map, and the body gets no deeper out of
+  // the allowed areas, into an obstacle or beyond a band at any step.
+  double Escape(const Pose2& at, double delta, double max_m) const;
 
  private:
+  // The most the body gets out of the allowed areas, into an obstacle and beyond a band of an obstacle of the map.
+  struct Depth {
+    double out = 0;
+    double into = 0;
+    double beyond = 0;
+  };
+  // Over the turn by delta from at, and at its start in at_start.
+  Depth Measure(const Pose2& at, double delta, Depth* at_start) const;
   // The obstacles of the map within reach of (x, y) that have a band, and those that are edges themselves.
   void LinesInReach(double x, double y, std::vector<std::pair<const Ring*, const LineBand*>>* banded,
                     std::vector<const Ring*>* edges) const;
@@ -108,6 +121,9 @@ class BodyRoom {
 
 // m^2: an obstacle of the map with less than this beyond its band is an edge of itself (the planner's DRAWN).
 constexpr double kRestArea = 1e-4;
+// m between the places Escape tries, and what a depth may grow by on the way as noise of the measure.
+constexpr double kEscapeStep = 0.05;
+constexpr double kDepthNoise = 0.005;
 
 // The user 03.12.: a path whose first pose lies within tolerance (m) of the obstacles of the map may start with
 // base_link deeper in one, up to max_escape m, and get out of it never deeper than it was plus noise m, until it is

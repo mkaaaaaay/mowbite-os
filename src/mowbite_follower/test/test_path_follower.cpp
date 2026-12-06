@@ -1574,6 +1574,37 @@ TEST(PathFollower, AStartTurnWithoutRoomDrivesBackToTheStartFirst) {
   EXPECT_LT(asked[2].x, 0.05);
 }
 
+TEST(PathFollower, ARefusedStartTurnTellsTheWayOutOfTheRoom) {
+  PathFollower follower{SlideConfig(3)};
+  follower.SetTurnRoom([](const Pose2&, double) { return std::string("the body would reach into an obstacle"); });
+  std::vector<double> deltas;
+  follower.SetEscape([&deltas](const Pose2&, double delta) {
+    deltas.push_back(delta);
+    return -0.35;
+  });
+  ASSERT_EQ(follower.Start(Line(0, 0, M_PI / 2, 2.0), {}, 0), "");
+  Robot robot;
+  robot.pose = {0.15, 0.0, 0.0};
+  DriveGuarded(follower, robot);
+  EXPECT_EQ(follower.failure_kind(), Failure::kTurnRoom);
+  EXPECT_DOUBLE_EQ(follower.escape(), -0.35);
+  ASSERT_EQ(deltas.size(), 1u);
+  // The turn it refused: left, towards the path.
+  EXPECT_GT(deltas[0], 0.0);
+  // A new path starts without it.
+  ASSERT_EQ(follower.Start(Line(0, 0, 0, 2.0), {}, 0), "");
+  EXPECT_DOUBLE_EQ(follower.escape(), 0.0);
+  // Without a way out of the room: 0, as without the question.
+  PathFollower none{SlideConfig(3)};
+  none.SetTurnRoom([](const Pose2&, double) { return std::string("no room"); });
+  ASSERT_EQ(none.Start(Line(0, 0, M_PI / 2, 2.0), {}, 0), "");
+  Robot away;
+  away.pose = {0.3, 0.0, 0.0};
+  DriveGuarded(none, away);
+  EXPECT_EQ(none.failure_kind(), Failure::kTurnRoom);
+  EXPECT_DOUBLE_EQ(none.escape(), 0.0);
+}
+
 TEST(PathFollower, AStartTurnWithoutRoomAnywhereEndsAsBefore) {
   PathFollower follower{SlideConfig(3)};
   follower.SetTurnRoom([](const Pose2&, double) { return std::string("the body would reach into an obstacle"); });

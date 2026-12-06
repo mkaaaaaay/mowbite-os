@@ -418,7 +418,7 @@ double BodyRoom::BeyondBand(const Pose2& pose) const {
   return beyond;
 }
 
-std::string BodyRoom::Check(const Pose2& at, double delta) const {
+BodyRoom::Depth BodyRoom::Measure(const Pose2& at, double delta, Depth* at_start) const {
   const double reach = radius_ + tolerance_;
   std::vector<const Ring*> allowed;
   std::vector<const Ring*> obstacles;
@@ -432,14 +432,7 @@ std::string BodyRoom::Check(const Pose2& at, double delta) const {
   LinesInReach(at.x, at.y, &banded, &obstacles);
   const BandCells cells(at.x, at.y, radius_ + kRoomStep, banded, grown_);
   const std::vector<Point2> edge = EdgePoints(body_);
-  // The most the body gets out of the allowed areas, into an obstacle and beyond a band, at the start and over the
-  // whole turn.
-  double out_at_start = 0;
-  double out = 0;
-  double into_at_start = 0;
-  double into = 0;
-  double beyond_at_start = 0;
-  double beyond = 0;
+  Depth most;
   const int steps = std::max(1, static_cast<int>(std::ceil(std::abs(delta) / kTurnStep)));
   for (int k = 0; k <= steps; k++) {
     const double yaw = at.yaw + delta * k / steps;
@@ -449,45 +442,77 @@ std::string BodyRoom::Check(const Pose2& at, double delta) const {
     for (const Point2& local : edge) {
       const Point2 p = place(local);
       for (const Ring* ring : obstacles) {
-        if (InsideRing(*ring, p.x, p.y)) into = std::max(into, DistanceToRing(*ring, p.x, p.y));
+        if (InsideRing(*ring, p.x, p.y)) most.into = std::max(most.into, DistanceToRing(*ring, p.x, p.y));
       }
       double outside = reach;
       for (const Ring* ring : allowed) {
         outside = InsideRing(*ring, p.x, p.y) ? 0.0 : std::min(outside, DistanceToRing(*ring, p.x, p.y));
         if (outside == 0.0) break;
       }
-      out = std::max(out, outside);
-      if (k == 0) out_at_start = out;
+      most.out = std::max(most.out, outside);
     }
     // An obstacle smaller than the body: its corners inside the body.
     Ring placed;
     for (const Point2& p : body_) placed.push_back(place(p));
     for (const Ring* ring : obstacles) {
       for (const Point2& p : *ring) {
-        if (InsideRing(placed, p.x, p.y)) into = std::max(into, DistanceToRing(placed, p.x, p.y));
+        if (InsideRing(placed, p.x, p.y)) most.into = std::max(most.into, DistanceToRing(placed, p.x, p.y));
       }
     }
-    if (k == 0) into_at_start = into;
     // Inside the body too: what is left of an obstacle of the map beyond its band may be smaller than the body.
-    for (const Point2& local : samples_) beyond = std::max(beyond, cells.At(place(local)));
-    if (k == 0) beyond_at_start = beyond;
+    for (const Point2& local : samples_) most.beyond = std::max(most.beyond, cells.At(place(local)));
+    if (k == 0) *at_start = most;
   }
+  return most;
+}
+
+std::string BodyRoom::Check(const Pose2& at, double delta) const {
+  Depth start;
+  const Depth most = Measure(at, delta, &start);
   const double degrees = std::abs(delta) * 180.0 / M_PI;
   // Lines are the centre of the mower, the planner lets the body reach over the edges of obstacles and areas: only
   // what the turn adds counts.
-  if (into - into_at_start > tolerance_) {
+  if (most.into - start.into > tolerance_) {
     return Format("turning on the spot by %.0f deg, the body would reach %.2f m further into an obstacle", degrees,
-                  into - into_at_start);
+                  most.into - start.into);
   }
-  if (beyond - beyond_at_start > tolerance_) {
+  if (most.beyond - start.beyond > tolerance_) {
     return Format("turning on the spot by %.0f deg, the body would reach %.2f m further beyond the band of an obstacle of "
-                  "the map", degrees, beyond - beyond_at_start);
+                  "the map", degrees, most.beyond - start.beyond);
   }
-  if (out - out_at_start > tolerance_) {
+  if (most.out - start.out > tolerance_) {
     return Format("turning on the spot by %.0f deg, the body would get %.2f m further out of the allowed areas",
-                  degrees, out - out_at_start);
+                  degrees, most.out - start.out);
   }
   return "";
+}
+
+double BodyRoom::Escape(const Pose2& at, double delta, double max_m) const {
+  // base_link stays in the allowed areas and out of hard obstacles on the way, and no deeper in an obstacle of the map.
+  Geofence areas = fence_;
+  areas.SetLineAllowance(std::numeric_limits<double>::infinity());
+  for (const double way : {1.0, -1.0}) {
+    Depth last;
+    Measure(at, 0, &last);
+    double line = fence_.LineDepth(at.x, at.y);
+    for (int n = 1; n * kEscapeStep <= max_m + 1e-9; n++) {
+      const double d = way * n * kEscapeStep;
+      const Pose2 p{at.x + d * std::cos(at.yaw), at.y + d * std::sin(at.yaw), at.yaw};
+      const double line_here = fence_.LineDepth(p.x, p.y);
+      if (!areas.Check(p.x, p.y).empty() || line_here > line + kDepthNoise) break;
+      Depth here;
+      Measure(p, 0, &here);
+      // Never deeper out of the room on the way, at no step.
+      if (here.out > last.out + kDepthNoise || here.into > last.into + kDepthNoise ||
+          here.beyond > last.beyond + kDepthNoise) {
+        break;
+      }
+      last = here;
+      line = line_here;
+      if (Check(p, delta).empty()) return d;
+    }
+  }
+  return 0;
 }
 
 double LineEscape::Step(double depth) {

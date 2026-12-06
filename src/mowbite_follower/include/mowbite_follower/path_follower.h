@@ -137,11 +137,15 @@ class PathFollower {
 
   // Empty if the body may turn on the spot at the place of at from its heading by delta rad, else why not.
   using TurnRoom = std::function<std::string(const Pose2& at, double delta)>;
+  // m straight ahead (above 0) or behind where that turn would be allowed, 0 for nowhere.
+  using Escape = std::function<double(const Pose2& at, double delta)>;
 
   explicit PathFollower(const FollowerConfig& config) : config_(config) {}
 
   // Asked once at the start of every turn on the spot but those at corners of the path; without it no such check.
   void SetTurnRoom(TurnRoom turn_room) { turn_room_ = std::move(turn_room); }
+  // Asked when the room refuses the turn at the start of the path: the way out of escape() for the logic.
+  void SetEscape(Escape escape) { escape_ = std::move(escape); }
 
   // Empty if the path can be followed from start_index, else why not.
   std::string Start(const std::vector<Pose2>& poses, const std::vector<Kind>& kinds, size_t start_index);
@@ -159,6 +163,8 @@ class PathFollower {
   Phase phase() const { return phase_; }
   Failure failure_kind() const { return failure_kind_; }
   const std::string& failure() const { return failure_; }
+  // After kTurnRoom at the start of the path: m straight ahead (above 0) or behind where the turn would go, 0 for none.
+  double escape() const { return escape_m_; }
   // The pose the mower got to: a path started from here goes on where this one stopped.
   size_t index() const;
   // The mower came onto the path (a straight one from its start) and has not left it by finishing or failing.
@@ -228,6 +234,8 @@ class PathFollower {
   // The turn on the spot going on was asked about its room.
   bool room_checked_ = false;
   TurnRoom turn_room_;
+  Escape escape_;
+  double escape_m_ = 0;
   double speed_ = 0;
   double step_dt_ = 0;
   // Of this step: the pose, the turn of the wheels, a fresh fix behind the pose and the travel of the wheels.

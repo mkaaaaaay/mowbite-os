@@ -43,6 +43,9 @@ constexpr int kMaxSlideRetries = 5;
 constexpr double kWheelGap = 0.2;
 // m the pose may move deeper into an obstacle of the map while the mower gets out of it.
 constexpr double kLineNoise = 0.02;
+// m straight ahead or behind the follower looks for a place where a refused turn at the start of a path goes (the user
+// 05.12.: up to 0.5 m).
+constexpr double kEscapeMax = 0.5;
 
 double MonotonicSeconds() {
   using namespace std::chrono;
@@ -340,8 +343,9 @@ class FollowerNode : public rclcpp::Node {
     line_first_ = true;
     // In the map only: in the station frame the guides and the marker lead the turns.
     if (body.size() >= 3 && !dock) {
-      follower_->SetTurnRoom([room = std::make_shared<const BodyRoom>(fence_, body, turn_room_tolerance_)](
-                                 const Pose2& at, double delta) { return room->Check(at, delta); });
+      auto room = std::make_shared<const BodyRoom>(fence_, body, turn_room_tolerance_);
+      follower_->SetTurnRoom([room](const Pose2& at, double delta) { return room->Check(at, delta); });
+      follower_->SetEscape([room](const Pose2& at, double delta) { return room->Escape(at, delta, kEscapeMax); });
     }
     if (problem.empty()) problem = follower_->Start(poses, kinds, goal->start_index);
     active_ = handle;
@@ -514,6 +518,7 @@ class FollowerNode : public rclcpp::Node {
     result->reason = reason;
     result->message = message;
     result->index = static_cast<uint32_t>(index);
+    if (reason == FollowPath::Result::REASON_OUTSIDE) result->escape = static_cast<float>(follower_->escape());
     if (reason == FollowPath::Result::REASON_DONE) {
       RCLCPP_INFO(get_logger(), "Path done at pose %zu", index);
       active_->succeed(result);

@@ -458,3 +458,63 @@ TEST(BodyRoom, BeyondTheBandAlreadyATurnMayTakeItNoDeeper) {
   EXPECT_EQ(room.Check({25, 3.3, 0}, -M_PI / 2), "");
   EXPECT_NE(room.Check({25, 3.3, 0}, M_PI / 2), "");
 }
+
+namespace {
+
+// Whether base_link keeps to the lawn and out of the obstacles at every 0.01 m from at to escape m along its heading.
+bool BaseStaysIn(const Geofence& fence, const mowbite_follower::Pose2& at, double escape) {
+  Geofence areas = fence;
+  areas.SetLineAllowance(1e9);
+  for (int i = 0; i <= 100; i++) {
+    const double d = escape * i / 100;
+    if (!areas.Check(at.x + d * std::cos(at.yaw), at.y + d * std::sin(at.yaw)).empty()) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+TEST(Escape, AheadToWhereTheTurnGoesAwayFromTheEdge) {
+  const Geofence fence({kLawn}, {}, 0.5);
+  const BodyRoom room(fence, kBody, 0.05);
+  // Backed up to the top edge, facing south: turning round swings the nose 0.49 m out of the lawn.
+  const mowbite_follower::Pose2 at{5, 5.85, -M_PI / 2};
+  ASSERT_NE(room.Check(at, M_PI), "");
+  const double escape = room.Escape(at, M_PI, 0.5);
+  EXPECT_NEAR(escape, 0.45, 1e-9);
+  EXPECT_EQ(room.Check({5, 5.85 - escape, -M_PI / 2}, M_PI), "");
+  EXPECT_TRUE(BaseStaysIn(fence, at, escape));
+  // Not within 0.4 m.
+  EXPECT_EQ(room.Escape(at, M_PI, 0.4), 0.0);
+}
+
+TEST(Escape, BehindWhenAheadOnlyGoesDeeper) {
+  // An obstacle beside the nose: turning left sweeps it in, ahead stays in it.
+  const Ring box{{5.0, 3.1}, {6.0, 3.1}, {6.0, 4.0}, {5.0, 4.0}};
+  const Geofence fence({kLawn}, {box}, 0.5);
+  const BodyRoom room(fence, kBody, 0.05);
+  const mowbite_follower::Pose2 at{5.0, 3.0, 0};
+  ASSERT_NE(room.Check(at, M_PI / 2), "");
+  const double escape = room.Escape(at, M_PI / 2, 0.5);
+  EXPECT_LT(escape, 0.0);
+  EXPECT_GE(escape, -0.5);
+  EXPECT_EQ(room.Check({5.0 + escape, 3.0, 0}, M_PI / 2), "");
+  EXPECT_NE(room.Check({5.0 + escape + mowbite_follower::kEscapeStep, 3.0, 0}, M_PI / 2), "");
+  EXPECT_TRUE(BaseStaysIn(fence, at, escape));
+}
+
+TEST(Escape, NoneAlongAnEdgeAndNeverOutOfTheLawn) {
+  const Geofence fence({kLawn}, {}, 0.5);
+  const BodyRoom room(fence, kBody, 0.05);
+  // Along the top edge: ahead and behind the turn towards it stays as refused.
+  ASSERT_NE(room.Check({5, 5.7, 0}, M_PI / 2), "");
+  EXPECT_EQ(room.Escape({5, 5.7, 0}, M_PI / 2, 0.5), 0.0);
+  // Facing out at the top edge with an obstacle beside: ahead would take base_link out of the lawn.
+  const Ring box{{4.0, 5.0}, {4.9, 5.0}, {4.9, 5.6}, {4.0, 5.6}};
+  const Geofence boxed({kLawn}, {box}, 0.0);
+  const BodyRoom tight(boxed, kBody, 0.05);
+  const mowbite_follower::Pose2 at{5.1, 5.9, M_PI / 2};
+  const double escape = tight.Escape(at, M_PI / 2, 0.5);
+  EXPECT_LE(escape, 0.0);
+  EXPECT_TRUE(BaseStaysIn(boxed, at, escape));
+}
