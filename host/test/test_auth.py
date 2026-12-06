@@ -186,6 +186,17 @@ class Flow(Base):
         self.assertIn("now", answer["result"])
         self.assertEqual(answer["id"], "7")
 
+    def test_clients_from_outside_while_open(self):
+        self.assertIsNone(self.status()["clients"])
+        self.assertIsNone(self.auth.routed(Message(auth.CLIENTS, b"5", True)))
+        self.assertIsNone(self.auth.routed(Message(auth.BRIDGE_STATUS, b'{"online":true}', True)))
+        self.auth.look()
+        self.assertEqual(self.status()["clients"], 3)
+        self.auth.routed(Message(auth.BRIDGE_STATUS, b'{"online":false}', True))
+        self.auth.routed(Message(auth.CLIENTS, b"x", False))
+        self.auth.look()
+        self.assertEqual(self.status()["clients"], 4)
+
     def test_drops_what_is_not_a_request(self):
         for topic, payload in ((auth.REQUEST, b"{}"), (auth.REQUEST, b'{"method":"auth.start","client":"a/b"}'),
                                (auth.REQUEST, b"no json"), (auth.SESSION + "root", b'{"method":"x","client":"c"}'),
@@ -201,6 +212,7 @@ class Flow(Base):
             acl = f.read()
         self.assertNotIn("topic readwrite #", acl)
         self.assertIn("topic read mowbite/auth/status", acl)
+        self.assertNotIn("clients", self.status())
 
     def test_arming_that_fails_goes_back(self):
         s, commit = new_secret()
@@ -407,6 +419,16 @@ class RealBroker(Base):
         self.publish(anon, "rpc/request")
         self.assertIn("rpc/request", [t for t, _ in bridge_got])
         self.assertIn("rpc/request", [t for t, _ in got])
+
+    def test_host_reads_the_count_of_clients(self):
+        self.connect(self.outer)
+        _, got, state = self.connect(self.internal, "host", self.auth.host_key, subscribe=[auth.CLIENTS])
+        self.assertEqual(state["rc"], 0)
+        # mosquitto tells it every 10 s (sys_interval); the retained value may be from before both connected.
+        deadline = time.time() + 15
+        while not any(int(p) >= 2 for _, p in got) and time.time() < deadline:
+            time.sleep(0.2)
+        self.assertTrue(any(int(p) >= 2 for _, p in got), got)
 
     def test_internal_needs_its_key(self):
         _, _, state = self.connect(self.internal)

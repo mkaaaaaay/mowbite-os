@@ -33,6 +33,9 @@ CLIENT = re.compile(r"[A-Za-z0-9._-]{1,64}")
 SESSION_USER = re.compile(r"(?:d|ha)-[a-z0-9]{10}")
 INTERNAL_PORT = 1884
 INTERNAL_USERS = ("bridge", "host")
+# How many clients the broker has; with the status of the bridge the count of clients from outside while open.
+CLIENTS = "$SYS/broker/clients/connected"
+BRIDGE_STATUS = "mowbite/bridge/status"
 # Calls only in the box once a password is set: of the host itself and of the OS. notify.get goes both ways, outside
 # without the topic and the phones (the bridge holds them back).
 CONFIRM_HOST = ("host.ssh", "host.usb_mode", "host.wifi_set")
@@ -139,7 +142,9 @@ class BrokerFiles:
         if bridge_line is None or not self._fits(bridge_key, bridge_line):
             bridge_line = key_line(bridge_key)
         self._write(self.path("internal.passwd"), f"bridge:{bridge_line}\nhost:{key_line(host_key)}\n")
-        self._write(self.path("internal.acl"), "".join(f"user {u}\ntopic readwrite #\n\n" for u in INTERNAL_USERS))
+        # '#' takes in no $SYS topic: the host reads the count of clients there.
+        self._write(self.path("internal.acl"), "user bridge\ntopic readwrite #\n\n"
+                                               "user host\ntopic readwrite #\ntopic read $SYS/broker/clients/#\n")
 
     @staticmethod
     def _fits(key, line):
@@ -201,6 +206,8 @@ class Auth:
         self.mode = "none"
         self.host_key = None
         self._shown = None
+        self._sys_clients = None
+        self._bridge_online = False
         self._beeped = 0.0
         self._started = time.monotonic()
         self._switching = None
@@ -235,7 +242,7 @@ class Auth:
         return (INTERNAL_PORT, "host", self.host_key) if self.mode == "login" else None
 
     def subscriptions(self):
-        return [(REQUEST, 1), (SESSION + "+", 1)] if self.mode == "login" else []
+        return [(REQUEST, 1), (SESSION + "+", 1), (CLIENTS, 0), (BRIDGE_STATUS, 0)] if self.mode == "login" else []
 
     def _apply(self, accounts):
         if self.mode == "none":
@@ -248,7 +255,10 @@ class Auth:
     # Messages ------------------------------------------------------------------------------------------------------
 
     def routed(self, message):
-        """(user or None, request) of a message on an auth topic, None for any other or one to drop."""
+        """(user or None, request) of a message on an auth topic, None for any other or one to drop. The count of
+        clients is taken on the way."""
+        if self._counted(message):
+            return None
         if self.mode != "login" or message.retained:
             return None
         if message.topic == REQUEST:
@@ -265,6 +275,24 @@ class Auth:
                 or not CLIENT.fullmatch(request["client"]) or not isinstance(request.get("method"), str):
             return None
         return user, request
+
+    def _counted(self, message):
+        try:
+            if message.topic == CLIENTS:
+                self._sys_clients = int(message.payload)
+            elif message.topic == BRIDGE_STATUS:
+                self._bridge_online = json.loads(message.payload).get("online") is True
+            else:
+                return False
+        except (ValueError, AttributeError, UnicodeDecodeError, RecursionError):
+            pass
+        return True
+
+    def clients(self):
+        """Clients connected from outside: all but the host and the bridge; None before the broker told."""
+        if self._sys_clients is None:
+            return None
+        return max(0, self._sys_clients - 1 - (1 if self._bridge_online else 0))
 
     def handle(self, user, request, host_call):
         """Answers on the client's own topic; host_call(method, params) runs host.* of the service."""
@@ -380,6 +408,8 @@ class Auth:
             return
         # The bridge refuses these outside the box once a password is set; retained, so it holds without the host.
         status = {**self.login.status(), "confirm": [*CONFIRM_HOST, *CONFIRM_OS]}
+        if status["state"] == "open":
+            status["clients"] = self.clients()
         shown = json.dumps({k: v for k, v in status.items() if k != "t"}, sort_keys=True)
         if shown != self._shown and self.publish(STATUS, json.dumps(status), True):
             self._shown = shown
