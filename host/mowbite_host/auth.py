@@ -33,9 +33,11 @@ CLIENT = re.compile(r"[A-Za-z0-9._-]{1,64}")
 SESSION_USER = re.compile(r"(?:d|ha)-[a-z0-9]{10}")
 INTERNAL_PORT = 1884
 INTERNAL_USERS = ("bridge", "host")
-# Calls only in the box once a password is set: of the host itself and of the OS.
+# Calls only in the box once a password is set: of the host itself and of the OS. notify.get goes both ways, outside
+# without the topic and the phones (the bridge holds them back).
 CONFIRM_HOST = ("host.ssh", "host.usb_mode", "host.wifi_set")
-CONFIRM_OS = ("ntrip.set", "notify.get", "notify.set", "notify.push_add", "notify.push_remove")
+CONFIRM_OS = ("ntrip.set", "notify.set", "notify.push_add", "notify.push_remove")
+IN_BOX_OS = (*CONFIRM_OS, "notify.get")
 CONFIRM_NEEDED = -32001
 # How long the broker and the OS may take to come back after a restart of arming or disarming.
 SWITCH_S = 30.0
@@ -301,7 +303,7 @@ class Auth:
     def _inside(self, host_call, method, params):
         if method in CONFIRM_HOST:
             return self._host(host_call, method, params)
-        if method in CONFIRM_OS:
+        if method in IN_BOX_OS:
             if self.rpc is None:
                 raise login.AuthRefused("BUSY", "the OS cannot be reached")
             answer = self.rpc.answer(method, params, wait=OS_ANSWER_S, topic=CONFIRMED)
