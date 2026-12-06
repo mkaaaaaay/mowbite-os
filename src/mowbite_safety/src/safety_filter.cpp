@@ -6,6 +6,8 @@
 #include <limits>
 #include <utility>
 
+#include "mowbite_hold/drive_limits.h"
+
 namespace mowbite_safety {
 
 namespace {
@@ -16,9 +18,6 @@ constexpr double kRadToDeg = 180.0 / M_PI;
 // s between two requests of a latch that hw/status does not show yet.
 constexpr double kLatchResend = 1.0;
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
-// m/s the follower may reverse at most in either frame, whatever the driver allows: nothing watches behind the mower
-// (G41).
-constexpr double kFollowerMaxReverse = 0.12;
 // m/s forwards in the station frame at most: the pose from the dock marker holds for 5 cm past an image (G42).
 constexpr double kDockMaxForward = 0.17;
 // s of growth a command may take at most: the follower sends every 0.05 s, the app every 0.1 s.
@@ -393,7 +392,8 @@ Decision SafetyFilter::OnCommand(Source source, double linear, double angular, d
   const double forward = source == Source::kDock    ? std::min(max_linear_, kDockMaxForward)
                          : source == Source::kAlign ? std::min(max_linear_, kAlignMaxLinear)
                                                     : max_linear_;
-  const double reverse = follower ? std::min(max_linear_, kFollowerMaxReverse) : max_linear_;
+  const bool blind = follower || (source == Source::kTeleop && BladeMayTurn(now));
+  const double reverse = blind ? std::min(max_linear_, mowbite_hold::kBlindMaxReverse) : max_linear_;
   Twist2 out{std::clamp(linear, -reverse, forward), std::clamp(angular, -max_angular_, max_angular_)};
   if (source == Source::kSetup) {
     // SetupProblem passed, so setup_ is there.
@@ -541,6 +541,10 @@ void SafetyFilter::OnRest(bool wheels_at_rest, bool blade_at_rest, bool blade_ma
 void SafetyFilter::OnLogicState(bool idle, double now) {
   logic_s_ = now;
   logic_idle_ = idle;
+}
+
+bool SafetyFilter::BladeMayTurn(double now) const {
+  return !rest_s_ || now - *rest_s_ > config_.hw_timeout + kTimeEpsilon || blade_may_turn_;
 }
 
 std::string SafetyFilter::RestProblem(double now) const {

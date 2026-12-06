@@ -140,7 +140,7 @@ struct Release {
 // tilt limit for all of them, and for autonomous drives a recent accurate pose with a heading and the fence of the
 // map; the alignment drive goes without a heading within its circle (kAlign*). Drives in the station frame (kDock) need neither map nor map pose: a recent accurate pose from the dock marker
 // with a heading, the zone of the station in that frame, at most 0.17 m/s forwards. The follower reverses at most
-// 0.12 m/s in either frame. Time is passed in (monotonic s), nothing here talks to ROS.
+// 0.12 m/s in either frame, the remote control too while the blade may turn. Time is passed in (monotonic s), nothing here talks to ROS.
 class SafetyFilter {
  public:
   explicit SafetyFilter(const SafetyConfig& config);
@@ -232,6 +232,8 @@ class SafetyFilter {
   void UpdateEmergency(double now);
   void DisarmAll();
   bool ImuFresh(double now) const;
+  // The blade may turn by the last hw/status, or none is recent.
+  bool BladeMayTurn(double now) const;
   // Why the mower is not proven at rest for OnStop, empty when it is.
   std::string RestProblem(double now) const;
   std::string AutonomousProblem(double now) const;

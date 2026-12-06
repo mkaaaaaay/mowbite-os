@@ -193,13 +193,39 @@ TEST_F(FilterTest, TheFollowerReversesAtMostTwelveCentimetresASecond) {
   // A driver limit below it holds.
   filter_.OnCapabilities(true, 0.05, 0.3);
   EXPECT_DOUBLE_EQ(Cmd(Source::kFollower, -0.25).out->linear, -0.05);
-  // The remote control reverses up to the limit of the driver.
+  // The remote control reverses up to the limit of the driver while the blade is still.
   filter_.OnCapabilities(true, 0.3, 0.3);
+  filter_.OnRest(true, true, false, now_);
   EXPECT_TRUE(Stops(Cmd(Source::kFollower, 0)));
   Run(now_ + 1.1);
+  filter_.OnRest(true, true, false, now_);
   d = Cmd(Source::kTeleop, -0.25);
   ASSERT_TRUE(Moves(d)) << d.refusal;
   EXPECT_DOUBLE_EQ(d.out->linear, -0.25);
+}
+
+TEST_F(FilterTest, TheRemoteControlReversesSlowlyWhileTheBladeMayTurn) {
+  filter_.OnRest(false, false, true, now_);
+  Decision d = Cmd(Source::kTeleop, -0.25, 0.2);
+  ASSERT_TRUE(Moves(d)) << d.refusal;
+  EXPECT_DOUBLE_EQ(d.out->linear, -0.12);
+  EXPECT_DOUBLE_EQ(d.out->angular, 0.2);
+  // Forwards as without the blade.
+  EXPECT_DOUBLE_EQ(Cmd(Source::kTeleop, 0.3).out->linear, 0.3);
+  // The blade runs down: still slow; still, fast again.
+  filter_.OnRest(false, false, true, now_);
+  EXPECT_DOUBLE_EQ(Cmd(Source::kTeleop, -0.25).out->linear, -0.12);
+  filter_.OnRest(false, true, false, now_);
+  EXPECT_DOUBLE_EQ(Cmd(Source::kTeleop, -0.25).out->linear, -0.25);
+  // Blade on while reversing: slow at the next command.
+  filter_.OnRest(false, false, true, now_);
+  EXPECT_DOUBLE_EQ(Cmd(Source::kTeleop, -0.25).out->linear, -0.12);
+  // Without a recent word on the blade it counts as turning.
+  filter_.OnRest(false, true, false, now_);
+  EXPECT_DOUBLE_EQ(Cmd(Source::kTeleop, -0.25).out->linear, -0.25);
+  Run(now_ + SafetyConfig{}.hw_timeout + 0.1);
+  EXPECT_DOUBLE_EQ(Cmd(Source::kTeleop, -0.25).out->linear, -0.12);
+  EXPECT_EQ(filter_.Refused(), 0u);
 }
 
 TEST_F(FilterTest, NothingMovesWithoutHardwareStatusCapabilitiesOrImu) {
