@@ -487,17 +487,28 @@ std::string BodyRoom::Check(const Pose2& at, double delta) const {
   return "";
 }
 
-double BodyRoom::Escape(const Pose2& at, double delta, double max_m) const {
+Pose2 AlongWay(const Pose2& at, const EscapeWay& way) {
+  if (way.curve == 0) {
+    return {at.x + way.metres * std::cos(at.yaw), at.y + way.metres * std::sin(at.yaw), at.yaw};
+  }
+  const double yaw = at.yaw + way.metres * way.curve;
+  return {at.x + (std::sin(yaw) - std::sin(at.yaw)) / way.curve, at.y - (std::cos(yaw) - std::cos(at.yaw)) / way.curve,
+          yaw};
+}
+
+std::vector<EscapeWay> BodyRoom::Escapes(const Pose2& at, double delta, double max_m) const {
   // base_link stays in the allowed areas and out of hard obstacles on the way, and no deeper in an obstacle of the map.
   Geofence areas = fence_;
   areas.SetLineAllowance(std::numeric_limits<double>::infinity());
-  for (const double way : {1.0, -1.0}) {
+  std::vector<EscapeWay> found;
+  for (const EscapeWay way : {EscapeWay{1, 0}, EscapeWay{1, 1 / kEscapeRadius}, EscapeWay{1, -1 / kEscapeRadius},
+                              EscapeWay{-1, 0}}) {
     Depth last;
     Measure(at, 0, &last);
     double line = fence_.LineDepth(at.x, at.y);
     for (int n = 1; n * kEscapeStep <= max_m + 1e-9; n++) {
-      const double d = way * n * kEscapeStep;
-      const Pose2 p{at.x + d * std::cos(at.yaw), at.y + d * std::sin(at.yaw), at.yaw};
+      const EscapeWay here_way{way.metres * n * kEscapeStep, way.curve};
+      const Pose2 p = AlongWay(at, here_way);
       const double line_here = fence_.LineDepth(p.x, p.y);
       if (!areas.Check(p.x, p.y).empty() || line_here > line + kDepthNoise) break;
       Depth here;
@@ -509,10 +520,18 @@ double BodyRoom::Escape(const Pose2& at, double delta, double max_m) const {
       }
       last = here;
       line = line_here;
-      if (Check(p, delta).empty()) return d;
+      // On an arc the heading changed: what is left of the turn onto the heading it was to reach.
+      const double turn = way.curve == 0 ? delta : NormalizeAngle(delta - (p.yaw - at.yaw));
+      if (Check(p, turn).empty()) {
+        found.push_back(here_way);
+        break;
+      }
     }
   }
-  return 0;
+  std::stable_sort(found.begin(), found.end(), [](const EscapeWay& a, const EscapeWay& b) {
+    return std::abs(a.metres) < std::abs(b.metres) - 1e-9;
+  });
+  return found;
 }
 
 double LineEscape::Step(double depth) {

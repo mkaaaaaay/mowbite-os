@@ -76,9 +76,11 @@ uint8 reason
 string message
 # The pose the mower got to; a new goal with this start_index goes on from there.
 uint32 index
-# With REASON_OUTSIDE at the start of the path: m straight ahead (above 0) or behind (below 0) where the turn on the
-# spot would be allowed, 0 for nowhere (BodyRoom::Escape).
-float32 escape
+# With REASON_OUTSIDE at the start of the path: the ways to where the turn on the spot would be allowed
+# (BodyRoom::Escapes), shortest first, empty for none: m along each (above 0 ahead, below 0 back) and its curve (1/m,
+# left above 0, 0 straight).
+float32[] escape
+float32[] escape_curve
 ---
 uint32 index
 # m, left of the path positive

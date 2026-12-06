@@ -15,6 +15,13 @@ struct Pose2 {
   double yaw = 0;
 };
 
+// A way to get free for a refused turn: m along it (above 0 ahead, below 0 back) and its curve (1/m, left above 0).
+struct EscapeWay {
+  double metres = 0;
+  double curve = 0;
+  bool operator==(const EscapeWay& other) const { return metres == other.metres && curve == other.curve; }
+};
+
 // rad in (-pi, pi].
 double NormalizeAngle(double angle);
 

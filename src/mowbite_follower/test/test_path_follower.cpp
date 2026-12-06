@@ -8,6 +8,7 @@
 #include "mowbite_follower/path_follower.h"
 #include "paths.h"
 
+using mowbite_follower::EscapeWay;
 using mowbite_follower::Failure;
 using mowbite_follower::FollowerConfig;
 using mowbite_follower::Kind;
@@ -1578,22 +1579,23 @@ TEST(PathFollower, ARefusedStartTurnTellsTheWayOutOfTheRoom) {
   PathFollower follower{SlideConfig(3)};
   follower.SetTurnRoom([](const Pose2&, double) { return std::string("the body would reach into an obstacle"); });
   std::vector<double> deltas;
-  follower.SetEscape([&deltas](const Pose2&, double delta) {
+  const std::vector<EscapeWay> ways{{0.2, 2.0}, {-0.35, 0}};
+  follower.SetEscape([&deltas, &ways](const Pose2&, double delta) {
     deltas.push_back(delta);
-    return -0.35;
+    return ways;
   });
   ASSERT_EQ(follower.Start(Line(0, 0, M_PI / 2, 2.0), {}, 0), "");
   Robot robot;
   robot.pose = {0.15, 0.0, 0.0};
   DriveGuarded(follower, robot);
   EXPECT_EQ(follower.failure_kind(), Failure::kTurnRoom);
-  EXPECT_DOUBLE_EQ(follower.escape(), -0.35);
+  EXPECT_EQ(follower.escape(), ways);
   ASSERT_EQ(deltas.size(), 1u);
   // The turn it refused: left, towards the path.
   EXPECT_GT(deltas[0], 0.0);
   // A new path starts without it.
   ASSERT_EQ(follower.Start(Line(0, 0, 0, 2.0), {}, 0), "");
-  EXPECT_DOUBLE_EQ(follower.escape(), 0.0);
+  EXPECT_TRUE(follower.escape().empty());
   // Without a way out of the room: 0, as without the question.
   PathFollower none{SlideConfig(3)};
   none.SetTurnRoom([](const Pose2&, double) { return std::string("no room"); });
@@ -1602,7 +1604,7 @@ TEST(PathFollower, ARefusedStartTurnTellsTheWayOutOfTheRoom) {
   away.pose = {0.3, 0.0, 0.0};
   DriveGuarded(none, away);
   EXPECT_EQ(none.failure_kind(), Failure::kTurnRoom);
-  EXPECT_DOUBLE_EQ(none.escape(), 0.0);
+  EXPECT_TRUE(none.escape().empty());
 }
 
 TEST(PathFollower, AStartTurnWithoutRoomAnywhereEndsAsBefore) {

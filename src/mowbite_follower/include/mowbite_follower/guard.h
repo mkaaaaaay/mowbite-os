@@ -76,6 +76,9 @@ struct LineBand {
 // middle on that line either way round (its band); of one smaller than that band nothing is (less than kRestArea
 // left), its line is its edge then, as with obstacles. The band here is that of the body grown by tolerance, for the
 // noise of the pose.
+// The pose metres along way from at.
+Pose2 AlongWay(const Pose2& at, const EscapeWay& way);
+
 class BodyRoom {
  public:
   BodyRoom(Geofence fence, Ring body, double tolerance);
@@ -86,11 +89,12 @@ class BodyRoom {
   // m the body at pose is beyond the band of the obstacles of the map: how far its deepest such point is from their
   // lines, 0 within it.
   double BeyondBand(const Pose2& pose) const;
-  // Where the turn by delta that Check refuses at at is allowed straight ahead or behind, in steps of kEscapeStep up
-  // to max_m: m along the heading (ahead first, below 0 behind), 0 for nowhere. On the way base_link stays in the
-  // allowed areas, out of the obstacles and no deeper in an obstacle of the map, and the body gets no deeper out of
-  // the allowed areas, into an obstacle or beyond a band at any step.
-  double Escape(const Pose2& at, double delta, double max_m) const;
+  // The ways to where the turn by delta that Check refuses at at, onto the heading it was to reach, is allowed:
+  // straight ahead, an arc of kEscapeRadius ahead to the left and to the right, straight back. Along each the nearest
+  // such place in steps of kEscapeStep up to max_m; shortest first, in that order when equal; empty for none. On the
+  // way base_link stays in the allowed areas, out of the obstacles and no deeper in an obstacle of the map, and the
+  // body gets no deeper out of the allowed areas, into an obstacle or beyond a band at any step.
+  std::vector<EscapeWay> Escapes(const Pose2& at, double delta, double max_m) const;
 
  private:
   // The most the body gets out of the allowed areas, into an obstacle and beyond a band of an obstacle of the map.
@@ -123,6 +127,8 @@ class BodyRoom {
 constexpr double kRestArea = 1e-4;
 // m between the places Escape tries, and what a depth may grow by on the way as noise of the measure.
 constexpr double kEscapeStep = 0.05;
+// m: the radius of the arcs Escapes tries, wider than the follower's min_arc_radius.
+constexpr double kEscapeRadius = 0.5;
 constexpr double kDepthNoise = 0.005;
 
 // The user 03.12.: a path whose first pose lies within tolerance (m) of the obstacles of the map may start with

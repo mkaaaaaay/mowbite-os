@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <string>
+#include <vector>
 
 #include "mowbite_follower/guard.h"
 
@@ -461,31 +464,62 @@ TEST(BodyRoom, BeyondTheBandAlreadyATurnMayTakeItNoDeeper) {
 
 namespace {
 
-// Whether base_link keeps to the lawn and out of the obstacles at every 0.01 m from at to escape m along its heading.
-bool BaseStaysIn(const Geofence& fence, const mowbite_follower::Pose2& at, double escape) {
+using mowbite_follower::AlongWay;
+using mowbite_follower::EscapeWay;
+using mowbite_follower::kEscapeStep;
+using mowbite_follower::NormalizeAngle;
+
+// Whether base_link keeps to the lawn and out of the obstacles at every 0.01 m from at along way.
+bool BaseStaysIn(const Geofence& fence, const mowbite_follower::Pose2& at, const EscapeWay& way) {
   Geofence areas = fence;
   areas.SetLineAllowance(1e9);
   for (int i = 0; i <= 100; i++) {
-    const double d = escape * i / 100;
-    if (!areas.Check(at.x + d * std::cos(at.yaw), at.y + d * std::sin(at.yaw)).empty()) return false;
+    const mowbite_follower::Pose2 p = AlongWay(at, {way.metres * i / 100, way.curve});
+    if (!areas.Check(p.x, p.y).empty()) return false;
   }
   return true;
 }
 
+// The turn of delta at at, still to go at the end of way: onto the heading it was to reach.
+std::string TurnAtEnd(const BodyRoom& room, const mowbite_follower::Pose2& at, double delta, const EscapeWay& way) {
+  const mowbite_follower::Pose2 p = AlongWay(at, way);
+  return room.Check(p, way.curve == 0 ? delta : NormalizeAngle(delta - (p.yaw - at.yaw)));
+}
+
 }  // namespace
+
+TEST(Escape, AlongAWayStraightOrOnAnArc) {
+  const mowbite_follower::Pose2 at{1, 2, M_PI / 2};
+  const mowbite_follower::Pose2 back = AlongWay(at, {-0.3, 0});
+  EXPECT_NEAR(back.x, 1, 1e-9);
+  EXPECT_NEAR(back.y, 1.7, 1e-9);
+  EXPECT_NEAR(back.yaw, M_PI / 2, 1e-9);
+  // A quarter of a circle of 0.5 m to the left: from facing north to facing west, 0.5 m left and ahead.
+  const mowbite_follower::Pose2 left = AlongWay(at, {M_PI / 4, 2});
+  EXPECT_NEAR(left.x, 0.5, 1e-9);
+  EXPECT_NEAR(left.y, 2.5, 1e-9);
+  EXPECT_NEAR(left.yaw, M_PI, 1e-9);
+  const mowbite_follower::Pose2 right = AlongWay(at, {M_PI / 4, -2});
+  EXPECT_NEAR(right.x, 1.5, 1e-9);
+  EXPECT_NEAR(right.y, 2.5, 1e-9);
+  EXPECT_NEAR(right.yaw, 0, 1e-9);
+}
 
 TEST(Escape, AheadToWhereTheTurnGoesAwayFromTheEdge) {
   const Geofence fence({kLawn}, {}, 0.5);
   const BodyRoom room(fence, kBody, 0.05);
-  // Backed up to the top edge, facing south: turning round swings the nose 0.49 m out of the lawn.
+  // Backed up to the top edge, facing south: turning round swings the nose 0.49 m out of the lawn. The arcs get away
+  // from the edge too slowly, back goes nearer.
   const mowbite_follower::Pose2 at{5, 5.85, -M_PI / 2};
   ASSERT_NE(room.Check(at, M_PI), "");
-  const double escape = room.Escape(at, M_PI, 0.5);
-  EXPECT_NEAR(escape, 0.45, 1e-9);
-  EXPECT_EQ(room.Check({5, 5.85 - escape, -M_PI / 2}, M_PI), "");
-  EXPECT_TRUE(BaseStaysIn(fence, at, escape));
+  const std::vector<EscapeWay> ways = room.Escapes(at, M_PI, 0.5);
+  ASSERT_EQ(ways.size(), 1u);
+  EXPECT_NEAR(ways[0].metres, 0.45, 1e-9);
+  EXPECT_EQ(ways[0].curve, 0.0);
+  EXPECT_EQ(TurnAtEnd(room, at, M_PI, ways[0]), "");
+  EXPECT_TRUE(BaseStaysIn(fence, at, ways[0]));
   // Not within 0.4 m.
-  EXPECT_EQ(room.Escape(at, M_PI, 0.4), 0.0);
+  EXPECT_TRUE(room.Escapes(at, M_PI, 0.4).empty());
 }
 
 TEST(Escape, BehindWhenAheadOnlyGoesDeeper) {
@@ -495,26 +529,55 @@ TEST(Escape, BehindWhenAheadOnlyGoesDeeper) {
   const BodyRoom room(fence, kBody, 0.05);
   const mowbite_follower::Pose2 at{5.0, 3.0, 0};
   ASSERT_NE(room.Check(at, M_PI / 2), "");
-  const double escape = room.Escape(at, M_PI / 2, 0.5);
-  EXPECT_LT(escape, 0.0);
-  EXPECT_GE(escape, -0.5);
-  EXPECT_EQ(room.Check({5.0 + escape, 3.0, 0}, M_PI / 2), "");
-  EXPECT_NE(room.Check({5.0 + escape + mowbite_follower::kEscapeStep, 3.0, 0}, M_PI / 2), "");
-  EXPECT_TRUE(BaseStaysIn(fence, at, escape));
+  const std::vector<EscapeWay> ways = room.Escapes(at, M_PI / 2, 0.5);
+  ASSERT_FALSE(ways.empty());
+  const auto back = std::find_if(ways.begin(), ways.end(), [](const EscapeWay& w) { return w.metres < 0; });
+  ASSERT_NE(back, ways.end());
+  EXPECT_EQ(back->curve, 0.0);
+  EXPECT_GE(back->metres, -0.5);
+  EXPECT_EQ(TurnAtEnd(room, at, M_PI / 2, *back), "");
+  EXPECT_NE(TurnAtEnd(room, at, M_PI / 2, {back->metres + kEscapeStep, 0}), "");
+  EXPECT_EQ(std::count_if(ways.begin(), ways.end(), [](const EscapeWay& w) { return w.metres > 0 && w.curve == 0; }),
+            0);
+  for (size_t i = 0; i < ways.size(); i++) {
+    EXPECT_TRUE(BaseStaysIn(fence, at, ways[i]));
+    EXPECT_EQ(TurnAtEnd(room, at, M_PI / 2, ways[i]), "");
+    if (i > 0) {
+      EXPECT_LE(std::abs(ways[i - 1].metres), std::abs(ways[i].metres));
+    }
+  }
+}
+
+TEST(Escape, AnArcAwayFromAnEdgeWhereStraightStaysAlongIt) {
+  const Geofence fence({kLawn}, {}, 0.5);
+  const BodyRoom room(fence, kBody, 0.05);
+  // Along the top edge facing east: turning towards it swings the nose out, straight on it stays as near, the arc to
+  // the left goes nearer, the one to the right gets away from it.
+  const mowbite_follower::Pose2 at{5, 5.55, 0};
+  ASSERT_NE(room.Check(at, M_PI / 2), "");
+  const std::vector<EscapeWay> ways = room.Escapes(at, M_PI / 2, 0.5);
+  ASSERT_EQ(ways.size(), 1u);
+  EXPECT_LT(ways[0].curve, 0.0);
+  EXPECT_GT(ways[0].metres, 0.0);
+  EXPECT_LE(ways[0].metres, 0.5);
+  EXPECT_EQ(TurnAtEnd(room, at, M_PI / 2, ways[0]), "");
+  EXPECT_NE(TurnAtEnd(room, at, M_PI / 2, {ways[0].metres - kEscapeStep, ways[0].curve}), "");
+  EXPECT_TRUE(BaseStaysIn(fence, at, ways[0]));
 }
 
 TEST(Escape, NoneAlongAnEdgeAndNeverOutOfTheLawn) {
   const Geofence fence({kLawn}, {}, 0.5);
   const BodyRoom room(fence, kBody, 0.05);
-  // Along the top edge: ahead and behind the turn towards it stays as refused.
+  // Along the top edge, nearer: no way gets far enough from it within 0.5 m.
   ASSERT_NE(room.Check({5, 5.7, 0}, M_PI / 2), "");
-  EXPECT_EQ(room.Escape({5, 5.7, 0}, M_PI / 2, 0.5), 0.0);
+  EXPECT_TRUE(room.Escapes({5, 5.7, 0}, M_PI / 2, 0.5).empty());
   // Facing out at the top edge with an obstacle beside: ahead would take base_link out of the lawn.
   const Ring box{{4.0, 5.0}, {4.9, 5.0}, {4.9, 5.6}, {4.0, 5.6}};
   const Geofence boxed({kLawn}, {box}, 0.0);
   const BodyRoom tight(boxed, kBody, 0.05);
   const mowbite_follower::Pose2 at{5.1, 5.9, M_PI / 2};
-  const double escape = tight.Escape(at, M_PI / 2, 0.5);
-  EXPECT_LE(escape, 0.0);
-  EXPECT_TRUE(BaseStaysIn(boxed, at, escape));
+  for (const EscapeWay& way : tight.Escapes(at, M_PI / 2, 0.5)) {
+    EXPECT_FALSE(way.metres > 0 && way.curve == 0);
+    EXPECT_TRUE(BaseStaysIn(boxed, at, way));
+  }
 }

@@ -345,7 +345,7 @@ class FollowerNode : public rclcpp::Node {
     if (body.size() >= 3 && !dock) {
       auto room = std::make_shared<const BodyRoom>(fence_, body, turn_room_tolerance_);
       follower_->SetTurnRoom([room](const Pose2& at, double delta) { return room->Check(at, delta); });
-      follower_->SetEscape([room](const Pose2& at, double delta) { return room->Escape(at, delta, kEscapeMax); });
+      follower_->SetEscape([room](const Pose2& at, double delta) { return room->Escapes(at, delta, kEscapeMax); });
     }
     if (problem.empty()) problem = follower_->Start(poses, kinds, goal->start_index);
     active_ = handle;
@@ -518,7 +518,12 @@ class FollowerNode : public rclcpp::Node {
     result->reason = reason;
     result->message = message;
     result->index = static_cast<uint32_t>(index);
-    if (reason == FollowPath::Result::REASON_OUTSIDE) result->escape = static_cast<float>(follower_->escape());
+    if (reason == FollowPath::Result::REASON_OUTSIDE) {
+      for (const EscapeWay& way : follower_->escape()) {
+        result->escape.push_back(static_cast<float>(way.metres));
+        result->escape_curve.push_back(static_cast<float>(way.curve));
+      }
+    }
     if (reason == FollowPath::Result::REASON_DONE) {
       RCLCPP_INFO(get_logger(), "Path done at pose %zu", index);
       active_->succeed(result);

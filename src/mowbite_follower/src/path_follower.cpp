@@ -80,7 +80,7 @@ std::string PathFollower::Start(const std::vector<Pose2>& poses, const std::vect
   plan_ = SpeedPlan(path_, config_.speed);
   failure_kind_ = Failure::kNone;
   failure_.clear();
-  escape_m_ = 0;
+  escape_ways_.clear();
   begun_ = false;
   joined_ = false;
   segment_ = std::min(path_.Merged(start_index), path_.size() - 2);
@@ -301,7 +301,7 @@ std::optional<PathFollower::Command> PathFollower::TurnTowards(double heading, d
         start_returned_ = true;
         return BackTo(start, phase_, error, Failure::kTurnRoom, problem);
       }
-      if (phase_ == Phase::kStartTurn && escape_) escape_m_ = escape_(at_, error);
+      if (phase_ == Phase::kStartTurn && escape_) escape_ways_ = escape_(at_, error);
       return Fail(Failure::kTurnRoom, problem);
     }
   }
@@ -339,7 +339,7 @@ PathFollower::Command PathFollower::BackTo(const Pose2& target, Phase phase, dou
   const Pose2 end{at_.x + c * along, at_.y + s * along, at_.yaw};
   const std::string problem = turn_room_ ? turn_room_(end, delta) : "";
   if (!problem.empty()) {
-    if (kind == Failure::kTurnRoom && phase == Phase::kStartTurn && escape_) escape_m_ = escape_(at_, delta);
+    if (kind == Failure::kTurnRoom && phase == Phase::kStartTurn && escape_) escape_ways_ = escape_(at_, delta);
     return Fail(kind, why + "; no way back to the place of the turn: " + problem);
   }
   Enter(Phase::kReturn);
