@@ -60,8 +60,9 @@ latches, without real_rates sensor and speed come at 50 Hz and no BMS version.
 charge current only after the host sent Charge 1: charge_current A (3.0; 0 for a contact that does not charge), none
 once battery_percentage (80) reaches 100. Its wheels leave the hollows of the station only at
 --dock-hollow-speed or faster. The flag dock forces the contact anywhere; dock_shift_x and dock_shift_y move the station
-(m), the mower with it while it has contact; dock_hollow_speed overrides --dock-hollow-speed. place [x, y, yaw_deg]
-puts the mower there by hand, once per new value.
+(m), the mower with it while it has contact; dock_hollow_speed overrides --dock-hollow-speed. dock_ok stays set
+--dock-release s (6.0) after the contacts parted, the flag dock_release overrides it; the state file has the contact
+itself. place [x, y, yaw_deg] puts the mower there by hand, once per new value, the contact then at once.
 """
 import argparse
 import atexit
@@ -409,6 +410,10 @@ DOCK_PUSH_TIME = 1.0
 DOCK_CONTACT_GAP = 0.005
 DOCK_HOLLOW = 0.05
 DOCK_HOLLOW_SPEED = 0.10
+# dock_ok of the battery report stays set this long after the contacts parted; the charge current goes at once. Measured
+# once on the Tron (tron-geraet.md 04.12. 22:0x): still set 6.0 s after it began to drive off at 0.15 m/s, gone 0.6 s
+# later; when within that the contacts parted is not known, so it counts from the start.
+DOCK_RELEASE = 6.0
 
 
 def stall(pose, drive):
@@ -428,6 +433,7 @@ class Dock:
         self.shift = (0.0, 0.0)
         self.contact = False
         self.pushing_since = None
+        self.parted_at = None
 
     def docked_yaw(self):
         return self.heading + (math.pi if self.contact_x < 0 else 0.0)
@@ -470,6 +476,8 @@ class Dock:
         """The contact for the mower at pose; pushing: the station stopped it just now."""
         along, across, error = self.place(pose)
         if abs(along) > DOCK_CONTACT_GAP or abs(across) > DOCK_CONTACT_ACROSS or abs(error) > DOCK_CONTACT_YAW:
+            if self.contact:
+                self.parted_at = now
             self.contact = False
             self.pushing_since = None
         elif not self.contact and pushing:
@@ -480,8 +488,13 @@ class Dock:
             self.pushing_since = None
         return self.contact
 
+    def reported(self, now, release):
+        """dock_ok as the board reports it: the contact, and release s after it parted."""
+        return self.contact or (self.parted_at is not None and now - self.parted_at < release)
+
     def settle(self, pose):
-        """A mower placed on the station has contact at once."""
+        """A mower placed on the station has contact at once; carried off it, none at once."""
+        self.parted_at = None
         along, across, error = self.place(pose)
         self.contact = (abs(along) <= DOCK_CONTACT_GAP and abs(across) <= DOCK_CONTACT_ACROSS and
                         abs(error) <= DOCK_CONTACT_YAW)
@@ -920,6 +933,8 @@ def main():
                         help="the mower's contacts ahead of base_link (m), negative: it backs onto the station")
     parser.add_argument("--dock-hollow-speed", type=float, default=DOCK_HOLLOW_SPEED,
                         help="m/s the slower wheel needs to climb out of the hollows of the station")
+    parser.add_argument("--dock-release", type=float, default=DOCK_RELEASE,
+                        help="s dock_ok stays set after the contacts parted")
     args = parser.parse_args()
 
     # SIGTERM from launch or docker has to reach the finally block that removes the symlinks.
@@ -1017,9 +1032,12 @@ def main():
                 had_contact = dock.contact
                 if dock.update(now, pose, pushing) != had_contact:
                     log.write({"t": round(now, 3), "dock": "contact" if dock.contact else "free"})
-            dock_ok = bool(flags.get("dock", 0)) or bool(dock and dock.contact)
+            forced = bool(flags.get("dock", 0))
+            dock_ok = forced or bool(dock and dock.contact)
             if not dock_ok:
                 charging = False
+            release = float(flags.get("dock_release", args.dock_release))
+            reported_ok = forced or bool(dock and dock.reported(now, release))
             if pose.moving() or (pose.x, pose.y) != stood_at:
                 stood_at, moved = (pose.x, pose.y), now + t0
             lever = antenna_lever(args.antenna_offset, args.antenna_height, pose, tilt, args.slope)
@@ -1050,7 +1068,7 @@ def main():
                 amps = float(flags.get("charge_current", 3.0)) if charging and percentage < 100 else 0.0
                 current = -int(round(amps * 10)) if amps > 0 else 12
                 decivolts = max(0, min(0xFFFF, int(round(float(flags.get("battery_voltage", 24.5)) * 10))))
-                battery = struct.pack("<HhBbbI", decivolts, current, percentage, int(dock_ok),
+                battery = struct.pack("<HhBbbI", decivolts, current, percentage, int(reported_ok),
                                       celsius(flags.get("battery_temperature", 30)), 0)
                 cutter_fw, chassis_fw = flags.get("firmware", ("0.6.36", "0.6.34"))
                 version = version_bytes(cutter_fw) + version_bytes(chassis_fw) + bytes(3)

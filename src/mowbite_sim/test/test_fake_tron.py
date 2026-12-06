@@ -1086,6 +1086,21 @@ class DockProcessTest(unittest.TestCase):
         self.assertGreater(out["x"], -0.9)
         self.assertFalse(out["dock_ok"])
 
+    def test_off_the_station_dock_ok_follows_late(self):
+        write_flags(self.paths["flags"], {"place": [-1.0, 0.0, 0.0], "dock_release": 2.5})
+        for _ in range(10):
+            if abs(self.state()["x"] + 1.0) < 1e-6:
+                break
+        self.drive(0.15, 1.5)
+        self.drive(0.0, 0.1)
+        self.assertFalse(self.state()["dock_ok"])
+        reports = self.batteries(2.5)
+        write_flags(self.paths["flags"], {})
+        # Set a while after the contacts parted, without a charge current, then gone.
+        self.assertEqual(reports[0][1], 1, reports)
+        self.assertEqual(reports[-1][1], 0, reports)
+        self.assertTrue(all(current > 0 for current, _ in reports), reports)
+
     def test_placed_back_on_the_station_by_hand(self):
         write_flags(self.paths["flags"], {"place": [-1.0, 0.0, 0.0]})
         # A thread of its own reads the flags: under load not within the first wait.
