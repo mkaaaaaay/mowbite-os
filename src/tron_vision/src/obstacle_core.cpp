@@ -15,6 +15,8 @@ namespace {
 constexpr size_t kLastShown = 3;
 constexpr int kLowestQuality = 30;
 constexpr int kQualityStep = 15;
+// s before and after the frame of a photo without photos of persons in which no frame may show a person or lack sight.
+constexpr double kPeopleWindow = 1.0;
 
 bool Exists(const std::string& path) {
   struct stat st {};
@@ -61,6 +63,7 @@ ObstacleCore::ObstacleCore(ObstacleConfig config, std::function<double()> now)
       ground_(mowbite_obstacles::FlatGround(config_.wheel_radius)),
       sight_(config_.sight) {
   config_.rate = std::clamp(config_.rate, 1.0, 10.0);
+  Blind(now_());
 }
 
 ObstacleCore::~ObstacleCore() {
@@ -215,6 +218,7 @@ void ObstacleCore::OnFrame(const CapturedFrame& frame, double now, const FrameCo
 
 void ObstacleCore::OnStop() {
   capturing_ = false;
+  Blind(now_());
   sight_.Reset();
   last_result_ = -1.0;
   last_submit_ = -1.0;
@@ -257,7 +261,7 @@ bool ObstacleCore::Poll(double now, const StereoStatus& camera, ObstacleReport& 
         report = ObstacleReport{};
         report.taken = job_.taken;
         report.view = view_;
-        Analyse(result.detections, report);
+        Photos(Analyse(result.detections, report), report);
         last_report_ = now;
         return true;
       }
@@ -280,6 +284,7 @@ bool ObstacleCore::Poll(double now, const StereoStatus& camera, ObstacleReport& 
   }
   // With sight the next analysis brings the report.
   if (reason == SightReason::kNone) return false;
+  Blind(now);
   if (last_report_ >= 0.0 && now - last_report_ < 1.0 / config_.rate) return false;
   NoSight(now, reason, detail, report);
   last_report_ = now;
@@ -294,14 +299,16 @@ void ObstacleCore::NoSight(double now, SightReason reason, const std::string& de
   report.view = view_;
 }
 
-void ObstacleCore::Analyse(const std::vector<Detection>& detections, ObstacleReport& report) {
+bool ObstacleCore::Analyse(const std::vector<Detection>& detections, ObstacleReport& report) {
   const StereoPair pair = PairOf(job_.frame.data(), config_.eye_width, config_.eye_height, job_.line_bytes);
   std::string text;
+  bool person = false;
   for (const Detection& d : detections) {
     const Detection box = ToSource(d, place_);
     const std::string name = box.class_id < names_.size() ? names_[box.class_id] : std::to_string(box.class_id);
     FoundObstacle found;
     found.kind = KindOf(name);
+    person = person || found.kind == ObstacleKind::kPerson;
     if (found.kind == ObstacleKind::kIgnore) continue;
     found.class_name = name;
     found.score = box.score;
@@ -342,12 +349,34 @@ void ObstacleCore::Analyse(const std::vector<Detection>& detections, ObstacleRep
   }
   status_.last = text.empty() ? "none" : text;
   status_.analyses++;
-  const double now = now_();
-  if (photos_wanted_ && !report.obstacles.empty() &&
-      (last_photo_ < 0.0 || now - last_photo_ >= config_.photo_interval_s)) {
-    MakePhoto(report);
-    if (!report.jpeg.empty()) last_photo_ = now;
+  return person;
+}
+
+void ObstacleCore::Photos(bool person, ObstacleReport& report) {
+  if (person) last_person_ = report.taken;
+  const bool wanted = photos_wanted_;
+  const bool people = photos_people_;
+  if (!wanted || people || person) held_.reset();
+  if (held_ && report.taken >= held_->taken + kPeopleWindow) {
+    report.photo = std::move(*held_);
+    held_.reset();
   }
+  const double now = now_();
+  if (!wanted || report.obstacles.empty() || held_ || !report.photo.jpeg.empty() ||
+      (last_photo_ >= 0.0 && now - last_photo_ < config_.photo_interval_s)) {
+    return;
+  }
+  // A person or a camera without sight within the window before the frame, or in it: no photo of it.
+  if (!people && (report.taken - last_person_ <= kPeopleWindow || report.taken - last_blind_ <= kPeopleWindow)) return;
+  MakePhoto(report);
+  if (report.photo.jpeg.empty()) return;
+  last_photo_ = now;
+  if (!people) held_ = std::exchange(report.photo, {});
+}
+
+void ObstacleCore::Blind(double now) {
+  last_blind_ = now;
+  held_.reset();
 }
 
 UnplacedSight ObstacleCore::DirectionsOf(const Detection& d, ObstacleKind kind,
@@ -451,17 +480,18 @@ ObstacleCore::Placing ObstacleCore::Locate(const Detection& d, const StereoPair&
 void ObstacleCore::MakePhoto(ObstacleReport& report) {
   std::string error;
   for (int quality = config_.photo_quality; quality >= kLowestQuality; quality -= kQualityStep) {
-    if (!jpeg_.Encode(job_.frame.data(), config_.eye_width, config_.eye_height, job_.line_bytes, quality, report.jpeg,
-                      error)) {
+    if (!jpeg_.Encode(job_.frame.data(), config_.eye_width, config_.eye_height, job_.line_bytes, quality,
+                      report.photo.jpeg, error)) {
       break;
     }
-    if (report.jpeg.size() <= config_.photo_max_bytes) {
-      report.width = config_.eye_width;
-      report.height = config_.eye_height;
+    if (report.photo.jpeg.size() <= config_.photo_max_bytes) {
+      report.photo.width = config_.eye_width;
+      report.photo.height = config_.eye_height;
+      report.photo.taken = report.taken;
       return;
     }
   }
-  report.jpeg.clear();
+  report.photo.jpeg.clear();
 }
 
 }  // namespace tron_vision

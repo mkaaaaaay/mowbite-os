@@ -2,9 +2,11 @@
 #define TRON_VISION_STEREO_NODE_H
 
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <mowbite_msgs/msg/camera.hpp>
 #include <mowbite_msgs/msg/hardware_status.hpp>
 #include <mowbite_msgs/msg/obstacle_image.hpp>
@@ -89,7 +91,11 @@ class StereoNode : public rclcpp::Node {
   rclcpp::Publisher<mowbite_msgs::msg::Obstacles>::SharedPtr obstacles_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::ObstacleImage>::SharedPtr images_pub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr photos_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr photos_people_sub_;
   std::string reported_obstacles_;
+  // Frame time and stamp of the last reports on hw/obstacles, for a photo held back up to about 1.4 s.
+  static constexpr size_t kSentStamps = 16;
+  std::deque<std::pair<double, rclcpp::Time>> sent_stamps_;
   uint64_t logged_unplaced_ = 0;
   double unplaced_logged_at_ = -60.0;
   // From the ROS thread to the loop thread.

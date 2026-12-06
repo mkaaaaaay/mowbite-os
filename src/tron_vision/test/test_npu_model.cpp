@@ -1,4 +1,3 @@
-#include <dlfcn.h>
 #include <gtest/gtest.h>
 
 #include "test_util.h"
@@ -12,14 +11,7 @@ namespace {
 using CoreMaskFn = int (*)(abi::Context);
 using OpenFn = size_t (*)();
 
-// Test hooks of the stand-in library, from the same handle the model uses.
-template <typename Fn>
-Fn Hook(const char* name) {
-  void* lib = dlopen(FAKE_NPU_LIB, RTLD_NOW | RTLD_NOLOAD);
-  Fn fn = lib != nullptr ? reinterpret_cast<Fn>(dlsym(lib, name)) : nullptr;
-  if (lib != nullptr) dlclose(lib);
-  return fn;
-}
+using test::Hook;
 
 TEST(NpuModel, OpensQueriesAndRuns) {
   test::TempDir dir;

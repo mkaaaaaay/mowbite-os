@@ -7,7 +7,8 @@
 //   fail_init               rknn_init fails
 //   fail_run                rknn_run fails
 //   run_ms <ms>             rknn_run sleeps that long
-// The last input is kept for checks through fake_last_input().
+// The last input is kept for checks through fake_last_input(); fake_hide_class() leaves out the hits of a class.
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -48,10 +49,13 @@ struct Fake {
   std::vector<std::vector<int8_t>> data;
   std::vector<uint8_t> last_input;
   int core_mask = -1;
+  int hidden = -1;
 };
 
 std::map<Context, Fake> fakes;
 Context next_context = 1;
+// Set by a test while the model runs on its own thread.
+std::atomic<int> hidden_class{-1};
 
 constexpr uint32_t kStrides[] = {8, 16, 32};
 constexpr int32_t kBoxZp = 0;
@@ -92,7 +96,9 @@ void Fill(Fake& f) {
     const TensorAttr a = Attr(f, i);
     f.data.emplace_back(a.elements, static_cast<int8_t>(i % 3 == 0 ? Quant(-8.0F, kBoxZp, kBoxScale) : -128));
   }
+  f.hidden = hidden_class;
   for (const Hit& h : f.hits) {
+    if (static_cast<int>(h.cls) == f.hidden) continue;
     uint32_t b = 0;
     while (b < 3 && kStrides[b] != h.stride) b++;
     if (b == 3 || 3 * b + 2 >= f.outputs) continue;
@@ -210,6 +216,7 @@ int rknn_run(Context context, void*) {
   auto it = fakes.find(context);
   if (it == fakes.end() || it->second.fail_run) return -1;
   if (it->second.run_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(it->second.run_ms));
+  if (it->second.hidden != hidden_class) Fill(it->second);
   return 0;
 }
 
@@ -236,6 +243,11 @@ int rknn_destroy(Context context) {
 int fake_core_mask(Context context) {
   auto it = fakes.find(context);
   return it == fakes.end() ? -1 : it->second.core_mask;
+}
+
+// -1 shows all again.
+void fake_hide_class(int cls) {
+  hidden_class = cls;
 }
 
 size_t fake_open_contexts() {

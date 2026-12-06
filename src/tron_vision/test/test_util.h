@@ -1,6 +1,7 @@
 #ifndef TRON_VISION_TEST_UTIL_H
 #define TRON_VISION_TEST_UTIL_H
 
+#include <dlfcn.h>
 #include <unistd.h>
 
 #include <cstdint>
@@ -70,6 +71,17 @@ inline std::string Lines(size_t n) {
   for (size_t i = 0; i < n; i++) s += "class" + std::to_string(i) + "\n";
   return s;
 }
+
+#ifdef FAKE_NPU_LIB
+// Test hooks of the stand-in NPU library, from the same handle the model uses; null while it is not loaded.
+template <typename Fn>
+Fn Hook(const char* name) {
+  void* lib = dlopen(FAKE_NPU_LIB, RTLD_NOW | RTLD_NOLOAD);
+  Fn fn = lib != nullptr ? reinterpret_cast<Fn>(dlsym(lib, name)) : nullptr;
+  if (lib != nullptr) dlclose(lib);
+  return fn;
+}
+#endif
 
 }  // namespace tron_vision::test
 

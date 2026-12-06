@@ -4,8 +4,10 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -123,6 +125,14 @@ struct UnplacedSight {
 // A report tells at most this many, more are merged into one per kind (UNPLACED_MAX of Obstacles.msg).
 constexpr size_t kMaxUnplaced = 16;
 
+// The left eye as JPEG and when its frame was taken; empty without a photo.
+struct ObstaclePhoto {
+  std::vector<uint8_t> jpeg;
+  uint32_t width = 0;
+  uint32_t height = 0;
+  double taken = 0.0;
+};
+
 struct ObstacleReport {
   // When the frame was taken on the monotonic clock (s); without sight the time of the report.
   double taken = 0.0;
@@ -133,10 +143,8 @@ struct ObstacleReport {
   std::vector<FoundObstacle> obstacles;
   // No obstacles: they stop nothing, but a track of their kind in their direction is not seen free.
   std::vector<UnplacedSight> unplaced;
-  // The left eye as JPEG, when one was wanted and something was found.
-  std::vector<uint8_t> jpeg;
-  uint32_t width = 0;
-  uint32_t height = 0;
+  // When one was wanted and something was found; without photos of persons of an earlier frame than this report.
+  ObstaclePhoto photo;
 };
 
 struct ObstacleStatus {
@@ -172,6 +180,9 @@ class ObstacleCore : public FrameSink {
   void SetPhotosWanted(bool wanted) {
     photos_wanted_ = wanted;
   }
+  void SetPhotosPeople(bool people) {
+    photos_people_ = people;
+  }
   // The next report when one is due: after each analysis, and without sight once per 1 / rate.
   bool Poll(double now, const StereoStatus& camera, ObstacleReport& report);
 
@@ -191,7 +202,8 @@ class ObstacleCore : public FrameSink {
   };
 
   bool CheckWorker(double now);
-  void Analyse(const std::vector<Detection>& detections, ObstacleReport& report);
+  // Whether the model saw a box of a person class, placed or not.
+  bool Analyse(const std::vector<Detection>& detections, ObstacleReport& report);
   // kTooFar: the ground under the box lies beyond range_max and stereo gives no depth.
   enum class Placing { kPlaced, kNone, kTooFar };
   Placing Locate(const Detection& d, const StereoPair& pair, FoundObstacle& found) const;
@@ -199,6 +211,10 @@ class ObstacleCore : public FrameSink {
   // whole view where none of them has a ray.
   UnplacedSight DirectionsOf(const Detection& d, ObstacleKind kind, const mowbite_obstacles::View& view) const;
   void MakePhoto(ObstacleReport& report);
+  // After the analysis of a frame: the held photo goes into the report or is dropped, then a new one when due.
+  void Photos(bool person, ObstacleReport& report);
+  // The camera without sight: no photo of a frame around now.
+  void Blind(double now);
   void NoSight(double now, SightReason reason, const std::string& detail, ObstacleReport& report);
   void StopWorker();
 
@@ -225,6 +241,12 @@ class ObstacleCore : public FrameSink {
   double last_submit_ = -1.0;
   int slow_runs_ = 0;
   std::atomic<bool> photos_wanted_{false};
+  std::atomic<bool> photos_people_{false};
+  // Without photos of persons: the photo held back and the last times a frame showed a person and the camera had no
+  // sight, both on the monotonic clock; the start counts as without sight.
+  std::optional<ObstaclePhoto> held_;
+  double last_person_ = -std::numeric_limits<double>::infinity();
+  double last_blind_ = 0.0;
   YuyvJpeg jpeg_;
   ObstacleStatus status_;
 };

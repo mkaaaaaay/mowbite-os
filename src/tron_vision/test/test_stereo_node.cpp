@@ -530,7 +530,8 @@ TEST(StereoAvailability, ReasonsOfTheStates) {
   }
 }
 
-// With obstacles on, hw/obstacles and hw/obstacle_images come out and obstacles/photos_wanted goes in; nothing else.
+// With obstacles on, hw/obstacles and hw/obstacle_images come out and obstacles/photos_wanted and
+// obstacles/photos_people go in, both latched; nothing else.
 TEST_F(StereoNodeTest, ObstaclesAddOnlyTheirTopics) {
   test::TempDir dir;
   rclcpp::NodeOptions options = Options(dir.Path(), FreePort(), "/nonexistent/librockchip_mpp.so.1");
@@ -544,14 +545,18 @@ TEST_F(StereoNodeTest, ObstaclesAddOnlyTheirTopics) {
   EXPECT_TRUE(publishers.count("/hw/obstacle_images"));
   for (const auto& [topic, types] : publishers) EXPECT_TRUE(allowed.count(topic)) << topic;
   const auto subscribers = graph->get_subscriber_names_and_types_by_node("tron_stereo", "/");
-  EXPECT_TRUE(subscribers.count("/obstacles/photos_wanted"));
+  const std::set<std::string> photo_topics = {"/obstacles/photos_wanted", "/obstacles/photos_people"};
   for (const auto& [topic, types] : subscribers) {
-    EXPECT_TRUE(topic == "/hw/status" || topic == "/parameter_events" || topic == "/obstacles/photos_wanted") << topic;
+    EXPECT_TRUE(topic == "/hw/status" || topic == "/parameter_events" || photo_topics.count(topic)) << topic;
   }
   EXPECT_TRUE(graph->get_client_names_and_types_by_node("tron_stereo", "/").empty());
-  const auto photos = node->get_subscriptions_info_by_topic("/obstacles/photos_wanted");
-  ASSERT_EQ(photos.size(), 1U);
-  EXPECT_EQ(photos[0].qos_profile().durability(), rclcpp::DurabilityPolicy::TransientLocal);
+  for (const std::string& topic : photo_topics) {
+    EXPECT_TRUE(subscribers.count(topic)) << topic;
+    const auto photos = node->get_subscriptions_info_by_topic(topic);
+    ASSERT_EQ(photos.size(), 1U) << topic;
+    EXPECT_EQ(photos[0].qos_profile().durability(), rclcpp::DurabilityPolicy::TransientLocal) << topic;
+    EXPECT_EQ(photos[0].qos_profile().reliability(), rclcpp::ReliabilityPolicy::Reliable) << topic;
+  }
 }
 
 // Without its setup the camera says so on hw/obstacles at the fixed rate, without sight and without obstacles.

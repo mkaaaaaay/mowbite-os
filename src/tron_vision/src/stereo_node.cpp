@@ -1,5 +1,6 @@
 #include "tron_vision/stereo_node.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -168,7 +169,7 @@ StereoNode::StereoNode(const rclcpp::NodeOptions& options, const StereoNodeSeams
   camera_entry_.protocols = {Camera::PROTOCOL_WEBRTC};
   camera_entry_.source = "rtsp://127.0.0.1:" + std::to_string(rtsp.port) + "/" + config.camera_id;
 
-  // The only publishers and the only subscription of this process; test_stereo_node checks the lists.
+  // The only publishers and subscriptions of this process; test_stereo_node checks the lists.
   sensor_info_pub_ = create_publisher<mowbite_msgs::msg::SensorSpec>(
       "bridge/sensor_info", rclcpp::QoS(rclcpp::KeepLast(10)).reliable().transient_local());
   sensor_value_pub_ = create_publisher<mowbite_msgs::msg::SensorValue>("bridge/sensor_value", 100);
@@ -180,10 +181,14 @@ StereoNode::StereoNode(const rclcpp::NodeOptions& options, const StereoNodeSeams
     sensor_info_pub_->publish(PlainSensor(kObstaclesSensor, "Stereo Camera Obstacles", SensorSpec::KIND_TEXT, ""));
     obstacles_pub_ = create_publisher<mowbite_msgs::msg::Obstacles>("hw/obstacles", 10);
     images_pub_ = create_publisher<mowbite_msgs::msg::ObstacleImage>("hw/obstacle_images", 2);
-    // Latched by the OS; without a message no photo leaves the process.
+    // Latched by the OS; without a message no photo leaves the process, and none of a person.
+    const auto latched = rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local();
     photos_sub_ = create_subscription<std_msgs::msg::Bool>(
-        "obstacles/photos_wanted", rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local(),
+        "obstacles/photos_wanted", latched,
         [this](const std_msgs::msg::Bool& msg) { obstacles_->SetPhotosWanted(msg.data); });
+    photos_people_sub_ = create_subscription<std_msgs::msg::Bool>(
+        "obstacles/photos_people", latched,
+        [this](const std_msgs::msg::Bool& msg) { obstacles_->SetPhotosPeople(msg.data); });
   }
 
   camera_ = std::make_unique<TronStereoCamera>(std::move(camera), seams.device);
@@ -326,6 +331,8 @@ void StereoNode::PublishObstacles(const ObstacleReport& report, double now) {
   // The frame was taken this long before now on the monotonic clock of the driver.
   const rclcpp::Time stamp = this->now() - rclcpp::Duration::from_seconds(std::max(0.0, now - report.taken));
   obstacles_pub_->publish(ObstaclesMessage(report, camera_id_, stamp));
+  sent_stamps_.emplace_back(report.taken, stamp);
+  while (sent_stamps_.size() > kSentStamps) sent_stamps_.pop_front();
   const ObstacleStatus& core = obstacles_->Status();
   // At most once a minute: how often the model saw a person or an animal the camera could not place.
   if (core.unplaced > logged_unplaced_ && now - unplaced_logged_at_ >= 60.0) {
@@ -341,14 +348,19 @@ void StereoNode::PublishObstacles(const ObstacleReport& report, double now) {
   } else {
     reported_obstacles_ = ObstacleReasonName(report.reason) + ": " + report.detail;
   }
-  if (report.jpeg.empty()) return;
+  const ObstaclePhoto& photo = report.photo;
+  if (photo.jpeg.empty()) return;
+  // The stamp hw/obstacles gave the frame of the photo, else the OS cannot tie it to a find.
+  const auto sent = std::find_if(sent_stamps_.rbegin(), sent_stamps_.rend(),
+                                 [&photo](const auto& s) { return s.first == photo.taken; });
+  if (sent == sent_stamps_.rend()) return;
   mowbite_msgs::msg::ObstacleImage image;
-  image.header.stamp = stamp;
+  image.header.stamp = sent->second;
   image.header.frame_id = "base_link";
   image.source = camera_id_;
-  image.width = report.width;
-  image.height = report.height;
-  image.jpeg = report.jpeg;
+  image.width = photo.width;
+  image.height = photo.height;
+  image.jpeg = photo.jpeg;
   images_pub_->publish(image);
 }
 

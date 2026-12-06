@@ -834,27 +834,172 @@ TEST(ObstacleCore, PhotosOnlyWhenWantedAndAtMostOnceASecond) {
   ASSERT_TRUE(rig.Core().Load());
   ObstacleReport report;
   ASSERT_TRUE(rig.Analyse(report));
-  EXPECT_TRUE(report.jpeg.empty());
+  EXPECT_TRUE(report.photo.jpeg.empty());
   rig.Core().SetPhotosWanted(true);
+  rig.Core().SetPhotosPeople(true);
   rig.clock += 0.3;
   ASSERT_TRUE(rig.Analyse(report));
-  ASSERT_FALSE(report.jpeg.empty());
-  EXPECT_LE(report.jpeg.size(), 100U * 1024);
-  EXPECT_EQ(report.width, 640U);
-  EXPECT_EQ(report.height, 480U);
+  ASSERT_FALSE(report.photo.jpeg.empty());
+  EXPECT_LE(report.photo.jpeg.size(), 100U * 1024);
+  EXPECT_EQ(report.photo.width, 640U);
+  EXPECT_EQ(report.photo.height, 480U);
+  EXPECT_EQ(report.photo.taken, report.taken);
   rig.clock += 0.3;
   ASSERT_TRUE(rig.Analyse(report));
-  EXPECT_TRUE(report.jpeg.empty());
+  EXPECT_TRUE(report.photo.jpeg.empty());
   rig.clock += 1.0;
   ASSERT_TRUE(rig.Analyse(report));
-  EXPECT_FALSE(report.jpeg.empty());
+  EXPECT_FALSE(report.photo.jpeg.empty());
   // Nothing found, no photo.
   CoreRig empty;
   ASSERT_TRUE(empty.Core().Load());
   empty.Core().SetPhotosWanted(true);
+  empty.Core().SetPhotosPeople(true);
   ASSERT_TRUE(empty.Analyse(report));
   EXPECT_TRUE(report.obstacles.empty());
-  EXPECT_TRUE(report.jpeg.empty());
+  EXPECT_TRUE(report.photo.jpeg.empty());
+}
+
+// Leaves out the hits of a class of the stand-in model while it lives; the model has to be loaded.
+class HiddenClass {
+ public:
+  explicit HiddenClass(int cls) {
+    Set(cls);
+  }
+  ~HiddenClass() {
+    Set(-1);
+  }
+  HiddenClass(const HiddenClass&) = delete;
+  HiddenClass& operator=(const HiddenClass&) = delete;
+  static void Set(int cls) {
+    const auto hide = test::Hook<void (*)(int)>("fake_hide_class");
+    ASSERT_NE(hide, nullptr);
+    hide(cls);
+  }
+};
+
+// A thing on the ground (stone) and a person somewhere else in the picture, both seen by the model.
+struct PeopleRig {
+  explicit PeopleRig(const PixelBox& person) : rig(HitFor(BoxOf(StoneScene(), kBlock), 4) + HitFor(person, 0)) {
+    rig.scene = StoneScene();
+  }
+  static Scene StoneScene() {
+    Scene scene;
+    scene.blocks = {kBlock};
+    return scene;
+  }
+  // One frame a quarter second after the last; the frame time of a report with a photo and of its photo.
+  void Step(bool person, std::vector<double>& persons, std::vector<std::pair<double, double>>& photos) {
+    HiddenClass::Set(person ? -1 : 0);
+    rig.clock += 0.25;
+    ObstacleReport report;
+    ASSERT_TRUE(rig.Analyse(report));
+    ASSERT_FALSE(report.obstacles.empty());
+    if (person) {
+      persons.push_back(report.taken);
+      seen = report;
+    }
+    if (!report.photo.jpeg.empty()) photos.emplace_back(report.taken, report.photo.taken);
+  }
+
+  static constexpr Block kBlock{1.5, 1.8, -0.15, 0.15, 0.4};
+  CoreRig rig;
+  // The last report of a frame with the person.
+  ObstacleReport seen;
+};
+
+// High up beside the thing (no place), beyond the range (too far) and on the thing itself (placed).
+std::vector<PixelBox> PersonBoxes() {
+  const Scene scene = PeopleRig::StoneScene();
+  Point2 far;
+  EXPECT_TRUE(scene.Project({scene.mount.x + 6.0, 1.5, scene.ground_z}, far));
+  return {{450.0, 20.0, 530.0, 90.0},
+          {far.x - 30.0, far.y - 100.0, far.x + 30.0, far.y},
+          BoxOf(scene, PeopleRig::kBlock)};
+}
+
+// Without photos of persons a photo waits a second after its frame and keeps the time of that frame.
+TEST(ObstacleCore, WithoutPersonsAPhotoWaitsASecond) {
+  PeopleRig people(PersonBoxes()[0]);
+  ASSERT_TRUE(people.rig.Core().Load());
+  HiddenClass hidden(0);
+  people.rig.Core().SetPhotosWanted(true);
+  const double start = people.rig.clock;
+  std::vector<double> persons;
+  std::vector<std::pair<double, double>> photos;
+  for (int i = 0; i < 24; i++) ASSERT_NO_FATAL_FAILURE(people.Step(false, persons, photos));
+  // The start counts as without sight.
+  ASSERT_GE(photos.size(), 2U);
+  EXPECT_GT(photos[0].second, start + 1.0);
+  for (const auto& [taken, photo] : photos) {
+    EXPECT_GE(taken - photo, 1.0);
+    EXPECT_LT(taken - photo, 1.3);
+  }
+  EXPECT_GE(photos[1].second - photos[0].second, 1.0);
+}
+
+// A person a second before or after the frame of a photo, with or without a place: the photo never goes.
+TEST(ObstacleCore, NoPhotoWithinASecondOfAPerson) {
+  const std::vector<PixelBox> boxes = PersonBoxes();
+  for (size_t b = 0; b < boxes.size(); b++) {
+    const PixelBox& box = boxes[b];
+    SCOPED_TRACE(::testing::Message() << "person box " << b);
+    PeopleRig people(box);
+    ASSERT_TRUE(people.rig.Core().Load());
+    HiddenClass hidden(0);
+    people.rig.Core().SetPhotosWanted(true);
+    std::vector<double> persons;
+    std::vector<std::pair<double, double>> photos;
+    // A person in frame 7 comes after the first photo (frame 5) and in frame 18 after another; each holds off the
+    // photos of the frames for a second after it.
+    for (int i = 0; i < 28; i++) ASSERT_NO_FATAL_FAILURE(people.Step(i == 7 || i == 18, persons, photos));
+    ASSERT_EQ(persons.size(), 2U);
+    const auto placed = std::count_if(people.seen.obstacles.begin(), people.seen.obstacles.end(),
+                                      [](const FoundObstacle& o) { return o.kind == ObstacleKind::kPerson; });
+    EXPECT_EQ(people.seen.unplaced.size(), b == 0 ? 1U : 0U);
+    EXPECT_EQ(placed, b == 2 ? 1 : 0);
+    ASSERT_GE(photos.size(), 2U);
+    for (const auto& [taken, photo] : photos) {
+      for (const double person : persons) EXPECT_GT(std::abs(photo - person), 1.0) << photo - person;
+    }
+    // Without them the frame after the start window would have gone.
+    EXPECT_GT(photos[0].second, persons[0] + 1.0);
+  }
+}
+
+// The camera without sight: the photo held is dropped, the next one comes a second after the sight came back.
+TEST(ObstacleCore, NoPhotoAroundALossOfSight) {
+  PeopleRig people(PersonBoxes()[0]);
+  ASSERT_TRUE(people.rig.Core().Load());
+  HiddenClass hidden(0);
+  people.rig.Core().SetPhotosWanted(true);
+  std::vector<double> persons;
+  std::vector<std::pair<double, double>> photos;
+  for (int i = 0; i < 7; i++) ASSERT_NO_FATAL_FAILURE(people.Step(false, persons, photos));
+  ASSERT_TRUE(photos.empty());
+  people.rig.camera.capturing = false;
+  people.rig.clock += 0.25;
+  ObstacleReport report;
+  ASSERT_TRUE(people.rig.Core().Poll(people.rig.clock, people.rig.camera, report));
+  ASSERT_NE(report.reason, SightReason::kNone);
+  const double blind = people.rig.clock;
+  people.rig.camera.capturing = true;
+  for (int i = 0; i < 20; i++) ASSERT_NO_FATAL_FAILURE(people.Step(false, persons, photos));
+  ASSERT_FALSE(photos.empty());
+  for (const auto& [taken, photo] : photos) EXPECT_GT(photo - blind, 1.0);
+}
+
+// With photos of persons wanted, a photo of a person goes at once as before.
+TEST(ObstacleCore, WithPhotosOfPersonsAPhotoGoesAtOnce) {
+  PeopleRig people(PersonBoxes()[0]);
+  ASSERT_TRUE(people.rig.Core().Load());
+  people.rig.Core().SetPhotosWanted(true);
+  people.rig.Core().SetPhotosPeople(true);
+  ObstacleReport report;
+  ASSERT_TRUE(people.rig.Analyse(report));
+  ASSERT_FALSE(report.photo.jpeg.empty());
+  EXPECT_EQ(report.photo.taken, report.taken);
+  EXPECT_EQ(report.unplaced.size(), 1U);
 }
 
 TEST(ObstacleCore, AtTheFixedRate) {
