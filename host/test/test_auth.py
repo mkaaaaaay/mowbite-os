@@ -335,9 +335,8 @@ class Targets(Base):
         self.assertIsNone(self.auth.target_refusal("planner", old))
 
 
-@unittest.skipUnless(shutil.which("mosquitto"), "mosquitto is not installed")
-class RealBroker(Base):
-    """The files the host writes, on a real mosquitto: who reads and writes what."""
+class BrokerBase(Base):
+    """A real mosquitto with the files the host writes."""
 
     def setUp(self):
         super().setUp()
@@ -419,6 +418,12 @@ class RealBroker(Base):
         self.publish(anon, "rpc/request")
         self.assertIn("rpc/request", [t for t, _ in bridge_got])
         self.assertIn("rpc/request", [t for t, _ in got])
+
+
+
+@unittest.skipUnless(shutil.which("mosquitto"), "mosquitto is not installed")
+class RealBroker(BrokerBase):
+    """Who reads and writes what."""
 
     def test_host_reads_the_count_of_clients(self):
         self.connect(self.outer)
@@ -502,6 +507,118 @@ class RealBroker(Base):
         self.assertFalse(stays["gone"])
         _, _, again = self.connect(self.outer, "d-abcdefghij", "devicekey")
         self.assertNotEqual(again["rc"], 0)
+
+
+@unittest.skipUnless(shutil.which("mosquitto"), "mosquitto is not installed")
+class EndToEnd(BrokerBase):
+    """The whole way over a real broker: a device in the WLAN that reads along and sends its own secret gets
+    neither the window nor the password (FP56 finding 4), and the probe over auth/request tells open from armed
+    (finding 2)."""
+
+    def setUp(self):
+        super().setUp()
+        import queue
+        from mowbite_host.broker import Broker
+        self.inbox = queue.Queue()
+        self.auth.mode = "login"
+        self.auth.os_ready = lambda since: True
+        self.host = Broker("127.0.0.1", self.internal, "mowbite-host", self.auth.subscriptions(),
+                           on_message=self.inbox.put, login=("host", self.auth.host_key))
+        self.host.client.reconnect_delay_set(min_delay=1, max_delay=1)
+        self.host.start()
+        self.auth.publish = lambda topic, text, retain: self.host.publish(topic, text, retain)
+        self.auth.connected = lambda: self.host.connected
+        self.wait(lambda: self.host.connected)
+        self.auth.connected_again()
+
+    def tearDown(self):
+        self.host.stop()
+        super().tearDown()
+
+    def wait(self, test, seconds=10):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            self.pump()
+            if test():
+                return True
+            time.sleep(0.05)
+        return False
+
+    def pump(self):
+        while not self.inbox.empty():
+            routed = self.auth.routed(self.inbox.get())
+            if routed:
+                self.auth.handle(*routed, lambda m, p: {})
+        self.auth.look()
+
+    def client(self, client_id, subscribe=(), user=None, password=None):
+        c, got, state = self.connect(self.outer, user, password, client_id=client_id,
+                                     subscribe=[auth.RESPONSE + client_id, *subscribe])
+        c.reconnect_delay_set(1, 1)
+        c.on_connect = lambda cl, u, f, rc: (state.update(rc=rc), [cl.subscribe(s, 1) for s in
+                                                                     [auth.RESPONSE + client_id, *subscribe]])
+        return c, got
+
+    def call(self, c, got, client_id, method, params=None, topic=auth.REQUEST):
+        before = len(got)
+        c.publish(topic, json.dumps({"jsonrpc": "2.0", "id": method, "method": method, "params": params or {},
+                                     "client": client_id}), qos=1)
+        self.assertTrue(self.wait(lambda: any(t == auth.RESPONSE + client_id for t, _ in got[before:])), method)
+        return json.loads([p for t, p in got[before:] if t == auth.RESPONSE + client_id][-1])
+
+    def test_a_device_that_reads_along_gets_nothing(self):
+        owner, owner_got = self.client("owner1")
+        evil, evil_got = self.client("evil1", ["#"])
+        # Open: the probe comes back, anyone reads anything.
+        probe, probe_got = self.client("probe1", [auth.REQUEST])
+        probe.publish(auth.REQUEST, '{"probe":1}', qos=1)
+        self.assertTrue(self.wait(lambda: any(t == auth.REQUEST for t, _ in probe_got)))
+        s, commit = new_secret()
+        self.assertIn("result", self.call(owner, owner_got, "owner1", "auth.request_window", {"commit": commit}))
+        self.assertEqual(self.auth.press(), "opened")
+        self.assertEqual(self.call(owner, owner_got, "owner1", "auth.arm")["result"]["busy"], "arming")
+        self.assertTrue(self.wait(lambda: self.auth.login.state == "unset", 20))
+        self.assertTrue(self.wait(lambda: self.host.connected, 10))
+        # Armed: the probe does not come back, the reader sees no request of the owner.
+        time.sleep(1.5)
+        probe_got.clear()
+        evil_got.clear()
+        probe.publish(auth.REQUEST, '{"probe":2}', qos=1)
+        time.sleep(1)
+        self.assertFalse(any(t == auth.REQUEST for t, _ in probe_got))
+        salt = secrets.token_bytes(16)
+        verifier = srp.PROFILE.pad(srp.PROFILE.verifier(srp.password_x(PASSWORD, salt, KDF["n"], 8, 1)))
+        theirs, _ = new_secret()
+        refused = self.call(evil, evil_got, "evil1", "auth.set_password",
+                            {"salt": box.b64(salt), "verifier": box.b64(verifier), "kdf": KDF, "s": theirs})
+        self.assertEqual(refused["error"]["data"]["reason"], "AUTH_NOT_YOURS")
+        answer = self.call(owner, owner_got, "owner1", "auth.set_password",
+                           {"salt": box.b64(salt), "verifier": box.b64(verifier), "kdf": KDF, "s": s})
+        self.assertEqual(answer["result"]["state"], "set")
+        topics = {t for t, _ in evil_got}
+        self.assertNotIn(auth.REQUEST, topics)
+        self.assertNotIn(auth.RESPONSE + "owner1", topics)
+        self.assertFalse(any(s.encode() in p for _, p in evil_got))
+        # The owner signs in and reads; the reader stays in the anteroom.
+        a = srp.secret()
+        start = self.call(owner, owner_got, "owner1", "auth.start",
+                          {"a": box.b64(srp.PROFILE.pad(srp.PROFILE.public_a(a)))})["result"]
+        x = srp.password_x(PASSWORD, box.unb64(start["salt"]), KDF["n"], 8, 1)
+        proof = srp.PROFILE.client_session(x, a, box.unb64(start["b"]))
+        key = box.b64(secrets.token_bytes(32))
+        grant = box.b64(json.dumps({"kind": "device", "name": "Phone", "key_hash": key_line(key.encode())}).encode())
+        done = self.call(owner, owner_got, "owner1", "auth.finish",
+                         {"session": start["session"], "m1": box.b64(proof.m1), "grant": grant,
+                          "mac": box.grant_mac(proof.K, start["session"], grant)})["result"]
+        self.assertTrue(proof.check_m2(box.unb64(done["m2"])))
+        _, device_got, state = self.connect(self.outer, done["user"], key, client_id="owner1d",
+                                            subscribe=["robot_state/json"])
+        self.assertEqual(state["rc"], 0)
+        evil_got.clear()
+        self.host.publish("robot_state/json", '{"x":1}')
+        self.assertTrue(self.wait(lambda: any(t == "robot_state/json" for t, _ in device_got)))
+        time.sleep(0.5)
+        self.assertFalse(any(t == "robot_state/json" for t, _ in evil_got))
 
 
 if __name__ == "__main__":
