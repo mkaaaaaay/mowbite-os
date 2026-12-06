@@ -131,6 +131,7 @@ class ObstaclesNode : public rclcpp::Node {
 
     status_pub_ = create_publisher<mowbite_msgs::msg::ObstacleStatus>("obstacles/status", 10);
     photos_pub_ = create_publisher<std_msgs::msg::Bool>("obstacles/photos_wanted", LatchedQos(1));
+    people_pub_ = create_publisher<std_msgs::msg::Bool>("obstacles/photos_people", LatchedQos(1));
     publish_pub_ = create_publisher<mowbite_msgs::msg::MqttPublish>("bridge/publish", 100);
     FollowImages();
     capabilities_sub_ = create_subscription<mowbite_msgs::msg::HardwareCapabilities>(
@@ -269,6 +270,7 @@ class ObstaclesNode : public rclcpp::Node {
     if (node == mowbite_api::kSettingsNode) {
       if (const auto mode = number("obstacle_mode")) service_->SetMode(static_cast<int>(*mode));
       if (const auto photos = number("obstacle_photos")) service_->SetPhotos(*photos != 0.0);
+      if (const auto people = number("obstacle_photos_people")) service_->SetPhotosPeople(*people != 0.0);
       FollowImages();
     } else if (node == "/mowbite_geometry") {
       const auto front = number("robot_front"), rear = number("robot_rear"), width = number("robot_width");
@@ -280,6 +282,14 @@ class ObstaclesNode : public rclcpp::Node {
   // otherwise.
   void FollowImages() {
     const bool wanted = service_->PhotosWanted() && !tracker_.sources().empty();
+    // Before the photos: a sensor that hears wanted first holds back images with persons.
+    const bool people = service_->PhotosPeople();
+    if (!photos_people_ || *photos_people_ != people) {
+      photos_people_ = people;
+      std_msgs::msg::Bool msg;
+      msg.data = people;
+      people_pub_->publish(msg);
+    }
     if (!photos_wanted_ || *photos_wanted_ != wanted) {
       photos_wanted_ = wanted;
       std_msgs::msg::Bool msg;
@@ -301,7 +311,9 @@ class ObstaclesNode : public rclcpp::Node {
   }
 
   void OnObstacles(const mowbite_msgs::msg::Obstacles& msg) {
-    const FrameResult result = tracker_.OnFrame(ToFrame(msg), Steady());
+    const Frame frame = ToFrame(msg);
+    service_->OnSensorFrame(frame);
+    const FrameResult result = tracker_.OnFrame(frame, Steady());
     if (result.no_pose) {
       no_pose_++;
       RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, 60000, "Frames of %s without a pose (%llu left out so far)",
@@ -403,10 +415,12 @@ class ObstaclesNode : public rclcpp::Node {
   uint64_t unreadable_ = 0;
   std::unique_ptr<ObstacleService> service_;
   std::optional<bool> photos_wanted_;
+  std::optional<bool> photos_people_;
   std::vector<Json> pending_events_;
 
   rclcpp::Publisher<mowbite_msgs::msg::ObstacleStatus>::SharedPtr status_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr photos_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr people_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::MqttPublish>::SharedPtr publish_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::RpcMethods>::SharedPtr methods_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::RpcResponse>::SharedPtr response_pub_;

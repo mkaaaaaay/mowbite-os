@@ -628,7 +628,7 @@ TEST(Catalog, MethodsSensorsSettingsAndGeometry) {
     EXPECT_LE(setting.min, setting.def) << setting.name;
     EXPECT_LE(setting.def, setting.max) << setting.name;
   }
-  EXPECT_EQ(settings.size(), 18u);
+  EXPECT_EQ(settings.size(), 19u);
   std::set<std::string> keys;
   for (const auto& key : GeometryKeys()) {
     EXPECT_TRUE(keys.insert(key.name).second) << key.name;

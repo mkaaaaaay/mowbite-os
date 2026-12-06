@@ -988,6 +988,11 @@ shows it on the simulated Tron.
 - Photos only while `obstacles/photos_wanted` (latched) is true: then at most one `hw/obstacle_images` a second, the
   whole image of a frame with finds as JPEG under 100 KB, with the stamp and source of that frame; the boxes are in
   its pixels. While it is false, no image leaves the process of the sensor.
+- Persons in photos only while `obstacles/photos_people` (latched, `obstacle_photos_people`) is true; without a
+  message it counts as false. Then the sensor sends no image of a frame in which its model found a person (every box
+  of a person class above its score threshold, placed or not), nor of one within 1 s before or after such a frame
+  of the same camera, nor one around which the camera lost its sight: it holds the image that second and drops it.
+  The OS checks the same once more on `hw/obstacles` before it keeps an image.
 - The OS keeps the list and the photos in `<data_dir>/obstacles` (200 entries, 20 MB, 14 days by default:
   `list_entries`, `list_max_mb`, `list_days` of `mowbite_obstacles`); nothing of it goes into incidents, logs or MQTT
   topics. The zones and the confirmation are parameters of `mowbite_obstacles` as well; leave them until the sensor

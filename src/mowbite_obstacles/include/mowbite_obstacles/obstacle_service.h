@@ -5,6 +5,8 @@
 
 #include <deque>
 #include <functional>
+#include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -58,6 +60,10 @@ class ObstacleService {
   void SetMode(int mode);
   void SetModeMax(int mode_max);
   void SetPhotos(bool on);
+  // obstacle_photos_people: with false an image counts only once the frames of its camera a second before and after
+  // it all see and show no person (also without a place); one that does is dropped unsaved.
+  void SetPhotosPeople(bool on) { photos_people_ = on; }
+  bool PhotosPeople() const { return photos_people_; }
   Mode mode() const { return static_cast<Mode>(mowbite_api::EffectiveObstacleMode(setting_, mode_max_)); }
   // Whether the sensors are to send images: photos on and the obstacles shown.
   bool PhotosWanted() const { return photos_ && mode() != Mode::kOff; }
@@ -71,6 +77,8 @@ class ObstacleService {
 
   // After a frame: confirmed tracks become entries, the seen ones move their entries, ended ones are forgotten.
   void OnFrame(const Tracker& tracker, const FrameResult& frame, double now);
+  // Every frame of hw/obstacles as it came, before OnFrame: whether it saw and showed a person, for the images.
+  void OnSensorFrame(const Frame& frame);
   void OnEnded(const std::vector<uint32_t>& tracks);
   void OnImage(const Tracker& tracker, Image image);
   // What the mower did about a track (obstacles/action), for its entry. avoided with keep_out_r above 0: the circle
@@ -94,6 +102,9 @@ class ObstacleService {
   };
 
   void TryPhotos(const Tracker& tracker);
+  // Without photos_people: whether the frames of its camera show no person within kPeopleWindow of the image and all
+  // saw; nullopt while the frames after it have not come yet.
+  std::optional<bool> FreeOfPeople(const Image& image) const;
   void SavePhoto(uint32_t entry, const Image& image, const Shot& shot);
   void Seen(uint32_t entry);
   void RemovePhotos(const std::vector<std::string>& names);
@@ -107,6 +118,14 @@ class ObstacleService {
   int setting_ = 0;
   int mode_max_ = 1;
   bool photos_ = false;
+  bool photos_people_ = false;
+  // The frames of each camera of the last seconds: stamp, whether it saw and whether it showed a person.
+  struct Look {
+    double stamp = 0.0;
+    bool sight = false;
+    bool person = false;
+  };
+  std::map<std::string, std::deque<Look>> looks_;
   struct Sight {
     bool ok = true;
     std::string reason;

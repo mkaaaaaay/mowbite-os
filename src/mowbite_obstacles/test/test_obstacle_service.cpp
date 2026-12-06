@@ -68,9 +68,13 @@ class ServiceTest : public ::testing::Test {
     tracker.SetSources({"stereo"});
   }
 
-  void Feed(double t, std::vector<Find> finds = {}) {
+  void Feed(double t, std::vector<Find> finds = {}) { FeedFrame(At(t, std::move(finds))); }
+
+  void FeedFrame(const Frame& frame) {
+    const double t = frame.stamp;
     tracker.OnPose({t, 0.0, 0.0, 0.0, 0.0}, t);
-    service->OnFrame(tracker, tracker.OnFrame(At(t, std::move(finds)), t), t);
+    service->OnSensorFrame(frame);
+    service->OnFrame(tracker, tracker.OnFrame(frame, t), t);
   }
 
   Json Call(const std::string& method, const Json& params = Json::object()) {
@@ -183,6 +187,7 @@ TEST_F(ServiceTest, ACircleDrivenAroundStandsInTheEntryUntilItGoes) {
 TEST_F(ServiceTest, ThePhotoOfTheFrameComesWithTheEventAndStays) {
   service->SetMode(1);
   service->SetPhotos(true);
+  service->SetPhotosPeople(true);
   EXPECT_TRUE(service->PhotosWanted());
   Feed(kT, {Ball()});
   Feed(kT + 0.2, {Ball()});
@@ -226,6 +231,7 @@ TEST_F(ServiceTest, WithoutAPhotoTheEventComesLate) {
 TEST_F(ServiceTest, AnImageOfAnotherFrameIsNoPhoto) {
   service->SetMode(1);
   service->SetPhotos(true);
+  service->SetPhotosPeople(true);
   Feed(kT, {Ball()});
   Feed(kT + 0.2, {Ball()});
   service->OnImage(tracker, {"stereo", kT + 0.1, 640, 480, "x"});
@@ -245,6 +251,7 @@ TEST_F(ServiceTest, ImagesAreTakenOnlyWhileWanted) {
 TEST_F(ServiceTest, TheListOutlivesARestartAndStrayPhotosGo) {
   service->SetMode(1);
   service->SetPhotos(true);
+  service->SetPhotosPeople(true);
   Feed(kT, {Ball()});
   Feed(kT + 0.2, {Ball()});
   service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "jpeg"});
@@ -260,6 +267,7 @@ TEST_F(ServiceTest, TheListOutlivesARestartAndStrayPhotosGo) {
 TEST_F(ServiceTest, AnEntryWhosePhotoIsGoneLosesIt) {
   service->SetMode(1);
   service->SetPhotos(true);
+  service->SetPhotosPeople(true);
   Feed(kT, {Ball()});
   Feed(kT + 0.2, {Ball()});
   service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "jpeg"});
@@ -274,6 +282,7 @@ TEST_F(ServiceTest, AnEntryWhosePhotoIsGoneLosesIt) {
 TEST_F(ServiceTest, ClearRemovesEntriesWithTheirPhotos) {
   service->SetMode(1);
   service->SetPhotos(true);
+  service->SetPhotosPeople(true);
   Feed(kT, {Ball()});
   Feed(kT + 0.2, {Ball()});
   service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "jpeg"});
@@ -394,6 +403,105 @@ TEST_F(ServiceTest, ANewEntryIsWrittenSoonAFollowingOneSeldom) {
   EXPECT_EQ(ReadFile(file), followed);
   service->Tick(kT + 65.5);
   EXPECT_NE(ReadFile(file), followed);
+}
+
+Find Person(double x = 2.5) {
+  Find find = Ball(x);
+  find.kind = Kind::kPerson;
+  find.class_name = "person";
+  return find;
+}
+
+class PeopleTest : public ServiceTest {
+ protected:
+  PeopleTest() {
+    service->SetMode(1);
+    service->SetPhotos(true);
+    Feed(kT, {Ball()});
+    Feed(kT + 0.2, {Ball()});
+    Types();
+  }
+
+  bool Kept() {
+    return !Call("vision.obstacles.list")["obstacles"][0]["image"].is_null() &&
+           fs::exists(fs::path(dir.path()) / "obstacles" / "o1.jpg");
+  }
+};
+
+TEST_F(PeopleTest, PhotosOfPeopleAreOffUntilSet) {
+  EXPECT_FALSE(service->PhotosPeople());
+  service->SetPhotosPeople(true);
+  EXPECT_TRUE(service->PhotosPeople());
+}
+
+TEST_F(PeopleTest, AnImageCountsOnceASecondOfFramesAfterItShowedNoPerson) {
+  service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "x"});
+  EXPECT_FALSE(Kept());
+  Feed(kT + 0.7, {Ball()});
+  Feed(kT + 1.1, {Ball()});
+  EXPECT_FALSE(Kept());
+  Feed(kT + 1.25, {Ball()});
+  EXPECT_TRUE(Kept());
+  auto events = service->TakeEvents();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].second["image"], true);
+}
+
+TEST_F(PeopleTest, APersonWithinASecondOfTheImageOnTheSameCameraDropsIt) {
+  service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "x"});
+  Feed(kT + 1.0, {Ball(), Person()});
+  Feed(kT + 1.5, {Ball()});
+  Feed(kT + 2.5, {Ball()});
+  EXPECT_FALSE(Kept());
+  // The next image is a second after the person.
+  service->OnImage(tracker, {"stereo", kT + 2.5, 640, 480, "y"});
+  Feed(kT + 3.6, {Ball()});
+  EXPECT_TRUE(Kept());
+  EXPECT_EQ(ReadFile(fs::path(dir.path()) / "obstacles" / "o1.jpg"), "y");
+}
+
+TEST_F(PeopleTest, APersonBeforeTheImageDropsItAsWell) {
+  Feed(kT + 0.4, {Ball(), Person()});
+  Feed(kT + 0.9, {Ball()});
+  service->OnImage(tracker, {"stereo", kT + 0.9, 640, 480, "x"});
+  Feed(kT + 1.5, {Ball()});
+  Feed(kT + 2.0, {Ball()});
+  EXPECT_FALSE(Kept());
+}
+
+TEST_F(PeopleTest, APersonWithoutAPlaceCounts) {
+  service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "x"});
+  Frame frame = At(kT + 0.5, {Ball()});
+  frame.unplaced.push_back({Kind::kPerson, 0.3, 0.1});
+  FeedFrame(frame);
+  Feed(kT + 1.3, {Ball()});
+  EXPECT_FALSE(Kept());
+}
+
+TEST_F(PeopleTest, AFrameWithoutSightInTheWindowDropsIt) {
+  service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "x"});
+  Frame blind = At(kT + 0.6);
+  blind.sight = false;
+  blind.reason = "TOO_DARK";
+  FeedFrame(blind);
+  Feed(kT + 1.3, {Ball()});
+  EXPECT_FALSE(Kept());
+}
+
+TEST_F(PeopleTest, APersonOfAnotherCameraDoesNotCount) {
+  service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "x"});
+  Frame rear = At(kT + 0.5, {Person()});
+  rear.source = "rear";
+  service->OnSensorFrame(rear);
+  Feed(kT + 1.3, {Ball()});
+  EXPECT_TRUE(Kept());
+}
+
+TEST_F(PeopleTest, WithPeopleAllowedAnImageCountsAtOnce) {
+  service->SetPhotosPeople(true);
+  Feed(kT + 0.3, {Ball(), Person()});
+  service->OnImage(tracker, {"stereo", kT + 0.3, 640, 480, "x"});
+  EXPECT_TRUE(Kept());
 }
 
 }  // namespace

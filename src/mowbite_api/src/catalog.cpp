@@ -1858,6 +1858,9 @@ const std::vector<SettingEntry>& LogicSettings() {
        ObstacleModes()},
       {"obstacle_photos", true, 0, 1, 1, "",
        "Whether a new entry of the obstacles gets a photo of the whole image, kept on the mower only"},
+      {"obstacle_photos_people", true, 0, 1, 0, "",
+       "Whether a photo may show persons: with 0 an image in which the sensor saw a person, also a second before or "
+       "after it on the same camera, is not kept, nor one around which the camera did not see; photos kept stay"},
   };
   return settings;
 }
