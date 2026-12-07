@@ -158,7 +158,8 @@ class TestRemoteStop(unittest.TestCase):
         print(f"{what}: {math.hypot(after['x'] - before['x'], after['y'] - before['y']):.3f} m after the answer",
               flush=True)
         self.assertTrue(self.broker.wait(lambda: len(self.remote_stops(since)) == 1, 2), what)
-        self.assertEqual(self.remote_stops(since)[0]["client"], f"stop-{self.count}")
+        # The client id is the key to the answers and stays out of the event.
+        self.assertEqual(self.remote_stops(since)[0]["client"], "")
         self.assertTrue(p.reset(), f"{what}: no release")
 
     def test_01_on_the_station_at_rest(self):
@@ -213,7 +214,7 @@ class TestRemoteStop(unittest.TestCase):
             self.assertTrue(answer and answer["stopped"], answer)
         time.sleep(1.0)
         stops = self.remote_stops(mqtt_since)
-        self.assertEqual([e["client"] for e in stops], ["mower"])
+        self.assertEqual([e["client"] for e in stops], [""])
         self.assertEqual((stops[0]["severity"], stops[0]["resume"]), ("warning", "user"))
         still, poses = p.standing()
         self.assertTrue(still, poses)
