@@ -115,6 +115,11 @@ class TestMqttRecord(unittest.TestCase):
 
     def test_1_the_app_sees_what_it_saw_before(self):
         self.assertTrue(wait_until(self.logic_sensors_live, 120), self.latest("sensor_infos/json"))
+        # Components still load after the logic is up (slow under ASan); a method still missing after this is lost.
+        if os.path.exists(REFERENCE):
+            with open(REFERENCE) as f:
+                wanted = set(json.load(f).get("rpc.methods", []))
+            wait_until(lambda: wanted <= set(self.rpc("rpc.methods")), 120, poll=1.0)
         time.sleep(3.0)
         record = {}
         for topic in ("capabilities/json", "params/json", "sensor_infos/json", "actions/json"):
