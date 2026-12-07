@@ -14,7 +14,10 @@ if(BUILD_TESTING)
   find_program(MOWBITE_REPLAY mowbite_replay HINTS "${mowbite_replay_DIR}/../../../bin" REQUIRED)
 
   # Every node of a launch test writes its journal into a folder of the test (MOWBITE_JOURNAL_DIR); after the test the
-  # journal has to replay bit-identically. Folder cleared before, replay after: ctest fixtures keep the order.
+  # journal has to replay bit-identically. Folder cleared before, replay after: ctest fixtures keep the order. The
+  # nodes make the folder of the test, not the one above it: that one is a fixture of every such test.
+  add_test(NAME journal_folder COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/journal)
+  set_tests_properties(journal_folder PROPERTIES FIXTURES_SETUP journal_folder)
   function(add_journaled_launch_test file)
     cmake_parse_arguments(ARG "" "TARGET;TIMEOUT" "ENV" ${ARGN})
     if(NOT ARG_TARGET)
@@ -26,7 +29,7 @@ if(BUILD_TESTING)
       ENV ${ARG_ENV} MOWBITE_JOURNAL_DIR=${dir})
     add_test(NAME ${ARG_TARGET}_replay COMMAND ${MOWBITE_REPLAY} check --if-any ${dir})
     set_tests_properties(${ARG_TARGET}_journal_clear PROPERTIES FIXTURES_SETUP ${ARG_TARGET}_clear)
-    set_tests_properties(${ARG_TARGET} PROPERTIES FIXTURES_REQUIRED ${ARG_TARGET}_clear
+    set_tests_properties(${ARG_TARGET} PROPERTIES FIXTURES_REQUIRED "${ARG_TARGET}_clear;journal_folder"
                                                  FIXTURES_SETUP ${ARG_TARGET}_journal)
     set_tests_properties(${ARG_TARGET}_replay PROPERTIES FIXTURES_REQUIRED ${ARG_TARGET}_journal)
   endfunction()
