@@ -922,6 +922,18 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
          Number("station_clearance", "m", "Distance the strip keeps from the docking station"),
          Text("blocked_by", "What ends the longest strip short; the remedy is to drive the mower away from it",
               false, {"station", "obstacle", "edge"})}}},
+      {"NO_POSE",
+       {"The obstacle sensors give pictures, but the mower does not know where it is or which way it faces, so "
+        "nothing they see can be put into the map; the heading comes once the mower drives off",
+        {},
+        {{"de", {"Richtung noch unbekannt",
+                 "Der Mäher kennt seine Position oder Richtung gerade nicht. Die Hinderniserkennung läuft, sobald "
+                 "beides da ist; die Richtung kommt mit dem Losfahren.",
+                 "Nichts zu tun."}},
+         {"en", {"Heading not known yet",
+                 "The mower doesn't know its position or heading right now. Obstacle detection runs once it has "
+                 "both; the heading comes as it sets off.",
+                 "Nothing to do."}}}}},
       {"NO_RTK", {"No RTK fix", {Limit("m")}}},
       {"NO_SPACE",
        {"No room for the file: all sounds together have a limit, and the journal keeps its reserve free",
@@ -1581,8 +1593,8 @@ std::vector<ReasonEntry> CameraReasons(bool notice) {
 // Why the obstacle sensors do not see, in the order of Obstacles.msg; a notice, a warning as a job starts without sight.
 std::vector<ReasonEntry> SightReasons() {
   std::vector<ReasonEntry> reasons;
-  for (const char* code : {"NOT_SET_UP", "TOO_DARK", "TOO_BRIGHT", "COVERED", "NO_SIGNAL", "TOO_HOT", "SELF_TEST",
-                           "LOCKED_AFTER_CRASH"}) {
+  for (const char* code : {"NOT_SET_UP", "TOO_DARK", "TOO_BRIGHT", "COVERED", "NO_SIGNAL", "NO_POSE", "TOO_HOT",
+                           "SELF_TEST", "LOCKED_AFTER_CRASH"}) {
     reasons.push_back(R(code, "warning", "auto", {{"at_start", true}}));
     reasons.push_back(R(code, "info", "auto"));
   }
@@ -1593,7 +1605,7 @@ std::vector<ReasonEntry> SightReasons() {
 std::vector<ReasonEntry> WatchReasons() {
   std::vector<ReasonEntry> reasons;
   for (const char* code :
-       {"TOO_DARK", "TOO_BRIGHT", "COVERED", "NO_SIGNAL", "TOO_HOT", "SELF_TEST", "LOCKED_AFTER_CRASH"}) {
+       {"TOO_DARK", "TOO_BRIGHT", "COVERED", "NO_SIGNAL", "NO_POSE", "TOO_HOT", "SELF_TEST", "LOCKED_AFTER_CRASH"}) {
     reasons.push_back(R(code, "warning", "auto"));
   }
   return reasons;
@@ -1761,10 +1773,10 @@ const std::map<std::string, std::set<std::string>>& ReasonSymptoms() {
       {"MANUAL_BLADE_OFF", {"EMERGENCY", "TELEMETRY"}},
       {"MANUAL_MOWING_REFUSED", {"EMERGENCY"}},
       {"MOWING_REFUSED", {"EMERGENCY", "FOLLOWER_MISSING", "PLANNER_MISSING"}},
-      {"OBSTACLE_SIGHT", {"NO_SIGNAL"}},
+      {"OBSTACLE_SIGHT", {"NO_POSE", "NO_SIGNAL"}},
       {"RECORDED_BODY_KEPT", {"SAVE_FAILED"}},
       {"RECORDING_REFUSED", {"EMERGENCY", "SAVE_FAILED"}},
-      {"REVERSING_WITHOUT_SIGHT", {"NO_SIGNAL"}},
+      {"REVERSING_WITHOUT_SIGHT", {"NO_POSE", "NO_SIGNAL"}},
       {"SETUP_BLOCKED", {"DRIVER_MISSING", "EMERGENCY", "NO_DATA"}},
       {"SETUP_REFUSED", {"DRIVER_MISSING", "EMERGENCY"}},
       {"SETUP_STEP",

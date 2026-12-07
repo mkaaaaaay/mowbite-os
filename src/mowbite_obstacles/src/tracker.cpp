@@ -278,8 +278,8 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
   }
   Pose pose;
   if (!PoseAt(frame.stamp, &pose)) {
-    // A frame that cannot be put into the map sees nothing.
-    Blind(sensor->second, frame.source, "NO_SIGNAL");
+    // A frame that cannot be put into the map sees nothing: the picture is there, the pose is not.
+    Blind(sensor->second, frame.source, "NO_POSE");
     result.no_pose = true;
     return result;
   }
@@ -515,7 +515,7 @@ Status Tracker::StatusAt(double now) const {
       *reason = "NOT_SET_UP";
     } else if (poses_.empty() || now - pose_at_ > config_.stale) {
       *sight = false;
-      *reason = "NO_SIGNAL";
+      *reason = "NO_POSE";
     }
   };
   zones(sources_, &status.sight, &status.reason);

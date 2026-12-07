@@ -94,7 +94,8 @@ TEST_F(TrackerTest, FramesWithoutAPoseOrAnOldPoseLeaveNoSight) {
   tracker.OnFrame(At(1.6), 1.65);
   Status status = tracker.StatusAt(1.7);
   EXPECT_FALSE(status.sight);
-  EXPECT_EQ(status.reason, "NO_SIGNAL");
+  // The picture is there, the pose is not: its own reason.
+  EXPECT_EQ(status.reason, "NO_POSE");
   // A frame with its pose again sees.
   Feed(1.8);
   EXPECT_TRUE(tracker.StatusAt(1.9).sight);
@@ -600,7 +601,7 @@ TEST_F(ClockTest, ASensorOrPoseThatStoppedIsOldWhateverTheStampsSay) {
     for (double t = 12.2; t < 14.0; t += 0.2) tracker.OnFrame(At(12.0 + offset), t);
     const Status status = tracker.StatusAt(14.0);
     EXPECT_FALSE(status.sight) << offset;
-    EXPECT_EQ(status.reason, "NO_SIGNAL") << offset;
+    EXPECT_EQ(status.reason, "NO_POSE") << offset;
   }
 }
 
@@ -853,7 +854,7 @@ TEST_F(WatchTest, WithoutAPoseTheWatchDoesNotSeeEither) {
   const Status status = tracker.StatusAt(2.1);
   EXPECT_FALSE(status.sight);
   EXPECT_FALSE(status.watch_sight);
-  EXPECT_EQ(status.watch_reason, "NO_SIGNAL");
+  EXPECT_EQ(status.watch_reason, "NO_POSE");
 }
 
 TEST_F(WatchTest, AnObjectBehindTheBackStopsOnlyBackwards) {

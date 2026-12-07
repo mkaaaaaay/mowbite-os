@@ -249,8 +249,8 @@ class Tracker {
   }
   // A pose with a value that is not finite is left out. now: when it arrived.
   void OnPose(const Pose& pose, double now);
-  // now: when the frame arrived. A frame without sight, without a pose or not readable leaves its sensor without sight
-  // (NO_SIGNAL for the last two) until the next one, and the tracks it had in view start their time seen free over.
+  // now: when the frame arrived. A frame without sight, without a pose (NO_POSE) or not readable (NO_SIGNAL) leaves
+  // its sensor without sight until the next one, and the tracks it had in view start their time seen free over.
   FrameResult OnFrame(const Frame& frame, double now);
   // Ends tracks that ran out of time and keeps which lie in the stop zone; returns the ids of those that ended.
   std::vector<uint32_t> Tick(double now);
