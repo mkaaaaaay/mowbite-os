@@ -113,8 +113,8 @@ if(BUILD_TESTING)
                   test/test_h264_encoder.cpp test/test_stereo_camera.cpp test/test_stereo_loop.cpp
                   test/test_rear_camera.cpp test/test_preview_loop.cpp test/test_dma_frames.cpp
                   test/test_gain_level.cpp test/test_stereo_obstacles.cpp
-                  # The loops are tested in real time, about a minute in all.
-                  TIMEOUT 180)
+                  # The loops are tested in real time, about a minute in all and three with the sanitizers.
+                  TIMEOUT 300)
   target_link_libraries(tron_vision_test tron_vision_core)
   target_compile_definitions(tron_vision_test PRIVATE FAKE_NPU_LIB="$<TARGET_FILE:tron_vision_fake_npu>"
                              FAKE_MPP_LIB="$<TARGET_FILE:tron_vision_fake_mpp>")
