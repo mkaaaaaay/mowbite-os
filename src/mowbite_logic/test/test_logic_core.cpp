@@ -185,7 +185,7 @@ TEST(Logic, ReasonNamesAsOpenMowerLogsThem) {
   EXPECT_EQ(EmergencyReasonNames(kEmergencyLatch | kEmergencyUnexpectedRestart), "LATCH, UNEXPECTED_RESTART");
   EXPECT_EQ(EmergencyReasonNames(kEmergencyLatch | (1 << 22)), "LATCH, INPUTS_LEARNING");
   EXPECT_EQ(EmergencyReasonNames(1 << 23), "BOARD_NOT_HEARD");
-  EXPECT_EQ(EmergencyReasonNames(kEmergencyLatch | (1 << 24) | (1 << 28)), "LATCH, UNKNOWN");
+  EXPECT_EQ(EmergencyReasonNames(kEmergencyLatch | (1 << 24) | (1 << 28)), "LATCH, REMOTE_STOP, UNKNOWN");
 }
 
 TEST(Logic, OwnReasonBitsReachTheRobotState) {

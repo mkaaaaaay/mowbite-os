@@ -382,7 +382,7 @@ class TestDriverContract(unittest.TestCase):
         self.assertEqual(p.status.emergency_reason, 0)
         answer = p.set_emergency(True, HardwareStatus.REASON_LIFT)
         self.assertFalse(answer.success)
-        self.assertIn("only HIGH_LEVEL, TILT, FENCE, STUCK and UNEXPECTED_RESTART", answer.message)
+        self.assertIn("only HIGH_LEVEL, TILT, FENCE, STUCK, UNEXPECTED_RESTART and REMOTE_STOP", answer.message)
         time.sleep(0.3)
         self.assertFalse(p.status.emergency)
 
