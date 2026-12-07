@@ -718,6 +718,27 @@
           "$ref": "#/$defs/event.REMOTE_STOP"
         },
         {
+          "$ref": "#/$defs/event.AUTH_WINDOW_REQUESTED"
+        },
+        {
+          "$ref": "#/$defs/event.AUTH_REQUEST_EXPIRED"
+        },
+        {
+          "$ref": "#/$defs/event.AUTH_WINDOW_OPENED"
+        },
+        {
+          "$ref": "#/$defs/event.AUTH_PASSWORD_SET"
+        },
+        {
+          "$ref": "#/$defs/event.AUTH_DEVICE_ADDED"
+        },
+        {
+          "$ref": "#/$defs/event.AUTH_DEVICE_REVOKED"
+        },
+        {
+          "$ref": "#/$defs/event.AUTH_DISARMED"
+        },
+        {
           "$ref": "#/$defs/event.STATE"
         },
         {
@@ -1281,6 +1302,338 @@
       ],
       "type": "object",
       "x-emitter": "logic"
+    },
+    "event.AUTH_DEVICE_ADDED": {
+      "additionalProperties": false,
+      "description": "An account was added: a device signed in, or Home Assistant got one",
+      "properties": {
+        "device_id": {
+          "description": "Id of the account, 10 of a-z and 0-9",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "kind": {
+          "description": "device or ha",
+          "enum": [
+            "device",
+            "ha"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "AUTH_DEVICE_ADDED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "device_id",
+        "kind",
+        "name",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "host"
+    },
+    "event.AUTH_DEVICE_REVOKED": {
+      "additionalProperties": false,
+      "description": "An account was taken back, or its device signed out",
+      "properties": {
+        "device_id": {
+          "description": "Id of the account, 10 of a-z and 0-9",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "kind": {
+          "description": "device or ha",
+          "enum": [
+            "device",
+            "ha"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "AUTH_DEVICE_REVOKED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "device_id",
+        "kind",
+        "name",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "host"
+    },
+    "event.AUTH_DISARMED": {
+      "additionalProperties": false,
+      "description": "The login was turned off: the broker is open again to anyone on the network, every account is gone",
+      "properties": {
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always warning",
+          "enum": [
+            "warning"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "AUTH_DISARMED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "host"
+    },
+    "event.AUTH_PASSWORD_SET": {
+      "additionalProperties": false,
+      "description": "The password of the login was set at the mower or changed in the app; set at the mower, every device signs in again, Home Assistant stays",
+      "properties": {
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always warning",
+          "enum": [
+            "warning"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "AUTH_PASSWORD_SET",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "host"
+    },
+    "event.AUTH_REQUEST_EXPIRED": {
+      "additionalProperties": false,
+      "description": "A request for the window lapsed: no press in time, the mower left its rest, or a second request let both lapse",
+      "properties": {
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "AUTH_REQUEST_EXPIRED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "host"
+    },
+    "event.AUTH_WINDOW_OPENED": {
+      "additionalProperties": false,
+      "description": "A press at the mower (a command as root where it has no key) opened the window of the login: for 10 min the device that asked for it may arm the login or set the password",
+      "properties": {
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always warning",
+          "enum": [
+            "warning"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "AUTH_WINDOW_OPENED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "host"
+    },
+    "event.AUTH_WINDOW_REQUESTED": {
+      "additionalProperties": false,
+      "description": "A device asked for the window of the login: the mower beeps until a press of its key, at most 2 min",
+      "properties": {
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "AUTH_WINDOW_REQUESTED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "host"
     },
     "event.BATTERY_LOW": {
       "additionalProperties": false,
@@ -6602,10 +6955,10 @@
     },
     "event.REMOTE_STOP": {
       "additionalProperties": false,
-      "description": "A stop on mowbite/stop, which needs no login, latched the emergency (bit HIGH_LEVEL) while the mower moved, its blade ran or a job went on: once for each latch, further stops of the same latch give none. It goes only with emergency.reset or STOP held at the mower",
+      "description": "A stop on mowbite/stop, which needs no login, latched the emergency (bit REMOTE_STOP) while the mower moved, its blade ran or a job went on: once for each latch, further stops of the same latch give none. It goes only with emergency.reset or STOP held at the mower",
       "properties": {
         "client": {
-          "description": "The client id the stop carried, empty without a valid one",
+          "description": "Always empty: the client id of a stop is the key to its answers and stays out of events",
           "type": "string"
         },
         "id": {
@@ -7999,6 +8352,13 @@
               "BOOTED",
               "SHUTDOWN",
               "REMOTE_STOP",
+              "AUTH_WINDOW_REQUESTED",
+              "AUTH_REQUEST_EXPIRED",
+              "AUTH_WINDOW_OPENED",
+              "AUTH_PASSWORD_SET",
+              "AUTH_DEVICE_ADDED",
+              "AUTH_DEVICE_REVOKED",
+              "AUTH_DISARMED",
               "STATE",
               "MOWING_REFUSED",
               "DRIVE_REFUSED",
@@ -20198,11 +20558,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:85",
+  "$id": "urn:mowbite-os:api:86",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
+  "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 85,
+  "x-api": 86,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -20754,6 +21114,24 @@
           "fix": "Check that the right mower is chosen and the board has power. Else choose another mower in the setup.",
           "help": "No board of the chosen mower reports at its port. MowBite OS sends nothing there.",
           "name": "Board not answering"
+        }
+      }
+    },
+    {
+      "bit": 24,
+      "class": "cause",
+      "description": "A stop over mowbite/stop, which needs no login, latched it while the mower moved, its blade ran or a job went on; only the OS sets it. It goes with emergency.reset or STOP held at the mower",
+      "name": "REMOTE_STOP",
+      "texts": {
+        "de": {
+          "fix": "Mäher und Umgebung ansehen, dann den Notaus zurücksetzen.",
+          "help": "Ein Stopp über das Netz hat den Notaus ausgelöst, während der Mäher fuhr, mähte oder arbeitete.",
+          "name": "Notaus über das Netz"
+        },
+        "en": {
+          "fix": "Check the mower and its surroundings, then reset the emergency.",
+          "help": "A stop over the network latched the emergency while the mower drove, mowed or worked.",
+          "name": "Stopped over the network"
         }
       }
     }
@@ -21912,6 +22290,145 @@
             "name": "Area out of reach"
           }
         }
+      }
+    },
+    "AUTH_REFUSED": {
+      "ARMING_FAILED": {
+        "class": "cause",
+        "description": "The broker or the OS did not come back after the login was armed: the login is open again",
+        "fields": {},
+        "resume": "user",
+        "severity": "error"
+      },
+      "AUTH_ARMED": {
+        "class": "cause",
+        "description": "The login is armed already",
+        "fields": {},
+        "resume": "user",
+        "severity": "info"
+      },
+      "AUTH_CONFIRM_NEEDED": {
+        "class": "cause",
+        "description": "The login has a password: this call goes only in the box of a fresh confirmation (auth.confirmed)",
+        "fields": {},
+        "resume": "user",
+        "severity": "info"
+      },
+      "AUTH_EXPIRED": {
+        "class": "cause",
+        "description": "The proof, the confirmation or the account is unknown, used or its time is up",
+        "fields": {},
+        "resume": "user",
+        "severity": "info"
+      },
+      "AUTH_FAILED": {
+        "class": "cause",
+        "description": "The password was wrong; it counts for the throttle",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning"
+      },
+      "AUTH_FULL": {
+        "class": "cause",
+        "description": "All accounts are taken: one has to go first (m2 and devices in data)",
+        "fields": {},
+        "resume": "user",
+        "severity": "info"
+      },
+      "AUTH_NOT_ARMED": {
+        "class": "cause",
+        "description": "The login is open: it has to be armed first",
+        "fields": {},
+        "resume": "user",
+        "severity": "info"
+      },
+      "AUTH_NOT_AT_REST": {
+        "class": "cause",
+        "description": "Only while the mower is at rest: idle or MowBite OS off",
+        "fields": {},
+        "resume": "user",
+        "severity": "info"
+      },
+      "AUTH_NOT_SET": {
+        "class": "cause",
+        "description": "The login has no password yet",
+        "fields": {},
+        "resume": "user",
+        "severity": "info"
+      },
+      "AUTH_NOT_YOURS": {
+        "class": "cause",
+        "description": "The window at the mower belongs to the device that asked for it: the secret sent does not fit its commit",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning"
+      },
+      "AUTH_NO_WINDOW": {
+        "class": "cause",
+        "description": "Only while the window opened by a press at the mower is open",
+        "fields": {},
+        "resume": "user",
+        "severity": "info"
+      },
+      "AUTH_QUIET_HOURS": {
+        "class": "cause",
+        "description": "Not within the quiet time of the sounds: the mower would beep",
+        "fields": {},
+        "resume": "user",
+        "severity": "info"
+      },
+      "AUTH_REPLAY": {
+        "class": "cause",
+        "description": "The number of the confirmed call is not higher than the one before",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning"
+      },
+      "AUTH_REQUEST_CONFLICT": {
+        "class": "cause",
+        "description": "Two devices asked for the window at the same time: both requests lapsed",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning"
+      },
+      "AUTH_THROTTLED": {
+        "class": "cause",
+        "description": "Too many tries: the next is taken from retry_at on",
+        "fields": {
+          "retry_at": "s"
+        },
+        "resume": "user",
+        "severity": "warning"
+      },
+      "BUSY": {
+        "class": "cause",
+        "description": "The mower is busy with something else",
+        "fields": {
+          "state": ""
+        },
+        "resume": "user",
+        "severity": "info"
+      },
+      "DISARMING_FAILED": {
+        "class": "cause",
+        "description": "The broker or the OS did not come back open after the login was turned off: the login stays as it was",
+        "fields": {},
+        "resume": "user",
+        "severity": "error"
+      },
+      "INVALID": {
+        "class": "cause",
+        "description": "The path or the request was not valid",
+        "fields": {},
+        "resume": "user",
+        "severity": "info"
+      },
+      "LOGIN_NEEDS_NEWER": {
+        "class": "cause",
+        "description": "The installed MowBite OS or mowbite-host cannot run behind the login, or a switch would go to one that cannot: update first",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning"
       }
     },
     "CALIBRATION_FAILED": {
@@ -25194,6 +25711,13 @@
       }
     },
     "REQUEST_REFUSED": {
+      "AUTH_CONFIRM_NEEDED": {
+        "class": "cause",
+        "description": "The login has a password: this call goes only in the box of a fresh confirmation (auth.confirmed)",
+        "fields": {},
+        "resume": "user",
+        "severity": "info"
+      },
       "CORRELATION_DATA": {
         "class": "cause",
         "description": "The correlation data of the request is longer than 1024 bytes: nothing was done",
@@ -29279,7 +29803,8 @@
               "DRIVER_STALL",
               "UNEXPECTED_RESTART",
               "INPUTS_LEARNING",
-              "BOARD_NOT_HEARD"
+              "BOARD_NOT_HEARD",
+              "REMOTE_STOP"
             ]
           },
           "height": {
@@ -29744,7 +30269,8 @@
               "DRIVER_STALL",
               "UNEXPECTED_RESTART",
               "INPUTS_LEARNING",
-              "BOARD_NOT_HEARD"
+              "BOARD_NOT_HEARD",
+              "REMOTE_STOP"
             ]
           },
           "hold": {
@@ -31082,7 +31608,8 @@
               "DRIVER_STALL",
               "UNEXPECTED_RESTART",
               "INPUTS_LEARNING",
-              "BOARD_NOT_HEARD"
+              "BOARD_NOT_HEARD",
+              "REMOTE_STOP"
             ]
           },
           "hold": {
@@ -32643,5 +33170,26 @@
         }
       }
     }
-  }
+  },
+  "x-topics": [
+    "actions/json",
+    "capabilities/json",
+    "events/json",
+    "keep_out/json",
+    "map/json",
+    "map_overlay/json",
+    "params/json",
+    "position/json",
+    "robot_state/json",
+    "sensor_infos/json",
+    "sensors/#",
+    "setup/json",
+    "version/json",
+    "mowbite/bridge/status",
+    "mowbite/hold",
+    "mowbite/host/status",
+    "mowbite/update/status",
+    "mowbite/planner/progress",
+    "mowbite/schedule/ready"
+  ]
 }
