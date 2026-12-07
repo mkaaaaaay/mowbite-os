@@ -1,10 +1,10 @@
-"""Getting free for the first turn of the way home, in the simulation: the whole stack of sim.launch.py. The mower
-stands facing south with its right side 0.09 m in an obstacle of the map, a bar west of it, as a slide on the spot can
-leave it. docking.start: the follower refuses the turn the way home begins with, the body would reach further into the
-bar, and names room for it straight ahead. The mower drives there with STUCK (OUTSIDE, escape_result freed), asks for
-the way again and docks, without a try of docking counted. Checked on the true pose of fake_tron: the body never
-reaches further into the bar than where it stood while it gets free and turns, up to the room the follower allows a
-turn.
+"""Getting free at the start of the way home, in the simulation: the whole stack of sim.launch.py. The mower stands
+facing south with its right side in an obstacle of the map, a bar west of it narrower than the body, as a slide on the
+spot can leave it: 0.09 m deep (Tron 1, 05.12.) and 0.20 m deep. docking.start: the planner refuses the start
+(START_OUTSIDE) or the follower the turn the way home begins with, and the follower names the way to get free straight
+ahead. The mower drives there with STUCK (OUTSIDE, escape_result freed), asks for the way again and docks, without a
+try of docking counted. Checked on the true pose of fake_tron: the body never reaches further into the bar than where
+it stood while it gets free and turns, up to the room the follower allows a turn.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_home_escape.py
 """
@@ -34,9 +34,12 @@ CONFIG = os.path.join(WORK, "home_escape.yaml")
 YARD = [(-2.2, -2.5), (1.2, -2.5), (1.2, 2.5), (-2.2, 2.5)]
 LAWN = [(0.8, -2.5), (5.0, -2.5), (5.0, 2.5), (0.8, 2.5)]
 BAR = [(2.4, 1.0), (2.855, 1.0), (2.855, 2.0), (2.4, 2.0)]
-# Facing south, the right side 0.09 m into the bar (base_link 0.235 m from it), its back 0.32 m along it.
+# Facing south, the right side 0.09 m into the bar (base_link 0.235 m from it), its back 0.32 m along it; and 0.20 m
+# into it, deeper than any planner plans a way out of.
 START = (3.0, 1.2, -90.0)
 DEPTH = 0.09
+DEEP_START = (2.89, 1.2, -90.0)
+DEEP = 0.20
 # m the follower lets the body get further into an obstacle in a turn on the spot. Worked out without ROS by BodyRoom
 # for this place: turns of 30 to 90 deg clockwise refused, room for them 0.15 to 0.40 m ahead.
 TURN_ROOM = 0.05
@@ -135,8 +138,14 @@ class TestHomeEscape(unittest.TestCase):
         self.assertIsNotNone(p.event(since, "DOCKED", 30), p.events[since:])
 
     def test_02_the_way_home_gets_free_straight_ahead_and_docks(self):
+        self.gets_free_and_docks(START, DEPTH)
+
+    def test_03_deeper_in_the_bar_it_gets_free_the_same(self):
+        self.gets_free_and_docks(DEEP_START, DEEP)
+
+    def gets_free_and_docks(self, start, deep):
         p = self.probe
-        x, y, yaw_deg = START
+        x, y, yaw_deg = start
         # Carried there, and the localization told, as the gyro of the simulation does not see the turn.
         p.flags(place=[x, y, yaw_deg])
         request = SetPose.Request()
@@ -149,7 +158,7 @@ class TestHomeEscape(unittest.TestCase):
         p.flags()
         self.assertTrue(p.wait(lambda: p.hw and not p.hw.dock_contact, 5), "still on the contacts")
         stood = p.truth()
-        self.assertAlmostEqual(depth(stood), DEPTH, delta=0.01, msg=stood)
+        self.assertAlmostEqual(depth(stood), deep, delta=0.01, msg=stood)
         with p.lock:
             index = len(p.track)
         since, answer = p.started(lambda: p.rpc("docking.start"))
@@ -169,13 +178,14 @@ class TestHomeEscape(unittest.TestCase):
         types = [e["type"] for e in p.events[since:]]
         for absent in ("EMERGENCY", "DOCKING_RETRY", "DOCKING_FAILED", "OBSTACLE_BUMPED"):
             self.assertNotIn(absent, types, p.events[since:])
-        self.assertEqual(types.count("STUCK"), 1, p.events[since:])
+        # Once for the start the planner refuses, at most once more for the turn the way then begins with.
+        self.assertIn(types.count("STUCK"), (1, 2), p.events[since:])
         with p.lock:
             track = list(p.track[index:])
         # Getting free and the turn after it: within NEAR of where it stood. Further on the planner's way may let the
         # body reach over the edge of the bar, its line being the middle of the mower.
         near = [t for t in track if math.hypot(t["x"] - x, t["y"] - y) <= NEAR]
         deepest = max(depth(t) for t in near)
-        print(f"home escape: {stuck['escape']:.2f} m {stuck['escape_way']}, the body {DEPTH:.3f} m in the bar where it stood, "
+        print(f"home escape: {stuck['escape']:.2f} m {stuck['escape_way']}, the body {deep:.3f} m in the bar where it stood, "
               f"{deepest:.3f} m at most while it got free and turned")
-        self.assertLess(deepest, DEPTH + TURN_ROOM, near[:5])
+        self.assertLess(deepest, deep + TURN_ROOM, near[:5])

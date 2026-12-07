@@ -67,9 +67,29 @@ Reason FollowerEndReason(const std::string& code, const std::string& message, co
   return why;
 }
 
-void AddWaysOut(Reason* why, const std::vector<float>& escape, const std::vector<float>& escape_curve) {
-  if (why->code != "OUTSIDE" || escape.size() != escape_curve.size()) return;
+namespace {
+
+void AddWays(Reason* why, const std::vector<float>& escape, const std::vector<float>& escape_curve) {
+  if (escape.size() != escape_curve.size()) return;
   for (size_t i = 0; i < escape.size(); ++i) why->ways.push_back({escape[i], escape_curve[i]});
+}
+
+}  // namespace
+
+void AddWaysOut(Reason* why, const std::vector<float>& escape, const std::vector<float>& escape_curve) {
+  if (why->code == "OUTSIDE") AddWays(why, escape, escape_curve);
+}
+
+void AddStartWays(Reason* why, const std::vector<float>& escape, const std::vector<float>& escape_curve) {
+  const auto cause = why->fields.find("cause");
+  if (cause == why->fields.end() || *cause != "START_OUTSIDE") return;
+  AddWays(why, escape, escape_curve);
+}
+
+Reason StartOutside(const Reason& refused) {
+  Reason why("OUTSIDE", refused.message);
+  why.ways = refused.ways;
+  return why;
 }
 
 }  // namespace mowbite_logic

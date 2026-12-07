@@ -655,6 +655,14 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
       break;
     case LegEnd::kEmergency: Pause(core, kPauseEmergency, reason); break;
     case LegEnd::kNoWay:
+      // The planner refused the start with the body out of its room and the follower found ways back into it:
+      // getting free comes first, any way from here would be refused the same.
+      if (!reason.ways.empty()) {
+        approached_ = false;
+        Reason why = StartOutside(reason);
+        if (!GetFree(core, &why)) Pause(core, kPauseFault, why);
+        break;
+      }
       // No way within the area with the blade on: the next approach goes over the drivable areas, the blade off.
       if (carried) {
         approached_ = false;
@@ -790,8 +798,7 @@ bool MowingPart::GetFree(CoreAccess core, Reason* why) {
   way_out_ = WayOut{WayOutPoses({mower.x, mower.y, mower.heading}, *way), way->metres < 0, *why, std::nullopt};
   blade_carry_ = false;
   spinup_since_.reset();
-  core.Notify("Mowing: no room to turn here (" + why->message + "), getting free " + WayOutText(*way) +
-              ", the blade off");
+  core.Notify("Mowing: no room here (" + why->message + "), getting free " + WayOutText(*way) + ", the blade off");
   return true;
 }
 

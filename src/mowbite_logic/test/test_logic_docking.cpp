@@ -1838,6 +1838,58 @@ TEST(DockingEscape, TheWayHomeGetsFreeStraightAheadThenAsksForTheWayAgain) {
   Take(core, DockingLeg::Kind::kApproach);
 }
 
+namespace {
+
+// The planner refused the start of the way home (START_OUTSIDE) 2 m east of the station facing west, and the follower
+// found the body out of its room there, with these ways to get free.
+TestCore HomeStartRefused(std::vector<EscapeWay> ways) {
+  TestCore core = Ready();
+  CompleteJob(core);
+  Take(core, DockingLeg::Kind::kApproach);
+  core.TakeEvents();
+  Reason refused = Reason("TRANSIT_FAILED", "Transit planning failed: the start (2.00, 0.50): the body is 0.09 m "
+                                            "inside an obstacle or past an edge of the map")
+                       .With("cause", "START_OUTSIDE");
+  refused.ways = std::move(ways);
+  core.OnDockingLegEnded(LegEnd::kFailed, refused);
+  return core;
+}
+
+}  // namespace
+
+TEST(DockingEscape, AStartThePlannerRefusesGetsFreeThenAsksForTheWayAgain) {
+  TestCore core = HomeStartRefused({{0.2, 0}});
+  EXPECT_TRUE(core.TakeEvents().empty());
+  const DockingLeg leg = Take(core, DockingLeg::Kind::kEscape);
+  EXPECT_TRUE(leg.straight);
+  EXPECT_FALSE(leg.reverse);
+  EXPECT_DOUBLE_EQ(leg.speed, 0.1);
+  EXPECT_NEAR(leg.poses.back().x, 1.8, 1e-9);
+  core.OnPose(PoseAt(1.8, 0.5, M_PI));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  const auto events = core.TakeEvents();
+  ASSERT_EQ(Types(events), (std::vector<std::string>{"STUCK"}));
+  EXPECT_EQ(events[0].details["reason"], "OUTSIDE");
+  EXPECT_EQ(events[0].details["escape_way"], "ahead");
+  EXPECT_EQ(events[0].details["escape_result"], "freed");
+  EXPECT_NE(events[0].details["message"].get<std::string>().find("0.09 m inside an obstacle"), std::string::npos);
+  Take(core, DockingLeg::Kind::kApproach);
+}
+
+TEST(DockingEscape, AStartRefusedWithoutAWayCountsTheTryAsBefore) {
+  TestCore core = HomeStartRefused({});
+  const auto events = core.TakeEvents();
+  ASSERT_EQ(Types(events), (std::vector<std::string>{"DOCKING_RETRY"}));
+  EXPECT_EQ(events[0].details["reason"], "approach_failed");
+  EXPECT_FALSE(events[0].details.contains("cause"));
+  EXPECT_FALSE(events[0].details.contains("escape_result"));
+}
+
+TEST(DockingEscape, AStartRefusedBackwardsOnlyNeedsAWatch) {
+  TestCore core = HomeStartRefused({{-0.2, 0}});
+  Retried(core.TakeEvents(), "none");
+}
+
 TEST(DockingEscape, BackwardsOnlyWhileTheWatchSees) {
   TestCore core = HomeRefused(-0.2, 2);
   core.OnObstacleStatus(Watch(true), 1.0);

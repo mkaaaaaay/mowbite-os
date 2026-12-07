@@ -77,6 +77,11 @@ Reason FollowerEndReason(const std::string& code, const std::string& message, co
 // An OUTSIDE of the follower: the ways where it found room for the turn it refused, m along each and its curve
 // (FollowPath escape, escape_curve); none when the lists do not go together.
 void AddWaysOut(Reason* why, const std::vector<float>& escape, const std::vector<float>& escape_curve);
+// A start the planner refused (cause START_OUTSIDE) where the follower found the body out of its room: its ways to
+// get free there (WaysOut escape, escape_curve); none for any other reason or lists that do not go together.
+void AddStartWays(Reason* why, const std::vector<float>& escape, const std::vector<float>& escape_curve);
+// Getting free for such a start: OUTSIDE in the planner's words with those ways, as for a turn the follower refused.
+Reason StartOutside(const Reason& refused);
 
 }  // namespace mowbite_logic
 

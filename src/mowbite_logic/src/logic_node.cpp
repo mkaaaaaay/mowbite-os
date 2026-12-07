@@ -46,17 +46,6 @@ Reason FollowerMissing() {
   return Reason("FOLLOWER_MISSING", "The follower is not running");
 }
 
-// TRANSIT_FAILED with the code of the planner as cause and what the user can do about it.
-Reason TransitFailed(const std::string& code, const std::string& message) {
-  std::string remedy;
-  if (code == "NO_WAY") remedy = ": record the areas or a navigation area wider where it drives, obstacle areas off it";
-  if (code == "START_OUTSIDE") remedy = ": drive the mower into an area";
-  if (code == "GOAL_OUTSIDE") remedy = ": record the area or a navigation area up to the goal, around a docking station";
-  Reason why("TRANSIT_FAILED", "Transit planning failed: " + message + remedy);
-  if (!code.empty()) why.With("cause", code);
-  return why;
-}
-
 }  // namespace
 
 std::string ClientSuffix(const std::string& client) {
@@ -328,6 +317,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
   // Driving to a pose: the planner plans the way, the follower drives it. A ROS service only, not for the app yet.
   transit_max_outside_ = declare_parameter("transit_max_outside", 0.3);
   transit_client_ = create_client<PlanTransit>("mowbite_planner/plan_transit");
+  ways_out_client_ = create_client<WaysOut>("follower/ways_out");
   cut_client_ = create_client<CutPlan>("mowbite_planner/cut_plan");
   follow_client_ = rclcpp_action::create_client<FollowPath>(this, "follow_path");
   drive_srv_ = create_service<mowbite_msgs::srv::DriveTo>(
@@ -832,48 +822,6 @@ void LogicNode::UpdateDrivableAreas() {
   core_.Call<&LogicCore::OnDrivableAreas>(std::move(drivable), std::move(obstacles), problem);
 }
 
-void LogicNode::OnTransit(uint64_t seq, const PlanTransit::Response& response) {
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (seq != drive_.seq || !drive_.planning) return;
-    drive_.planning = false;
-    if (!response.success) {
-      drive_.no_way = response.code == "NO_WAY" || response.code == "START_OUTSIDE";
-      EndDrive(false, TransitFailed(response.code, response.message), FollowPath::Result::REASON_INVALID, 0);
-    } else if (!DriveOnAnswerFits(response.drive_on_length, drive_.drive_on && core_.View().DriveOnAllowed())) {
-      // Never driven: only the core allows a drive-on, by the poses of the request and still when the answer comes.
-      char text[96];
-      std::snprintf(text, sizeof(text), "a drive-on of %.2f m that is not allowed", response.drive_on_length);
-      EndDrive(false, TransitFailed("INTERNAL", text), FollowPath::Result::REASON_INVALID, 0);
-    } else if (const std::string station = StationProblem(response); !station.empty()) {
-      // G67, never driven: the way is checked here again, whatever the planner made of the station.
-      EndDrive(false, TransitFailed("INTERNAL", "a way into the docking station, " + station),
-               FollowPath::Result::REASON_INVALID, 0);
-    } else if (response.path.poses.empty()) {
-      // Already there; the planner says so in its message.
-      RespondDrive(drive_.header, true, "already there: " + response.message);
-      drive_.header.reset();
-      EndDrive(true, Reason("ALREADY_THERE", "Already there"), FollowPath::Result::REASON_DONE, 0);
-    } else {
-      FollowPath::Goal goal;
-      for (const auto& pose : response.path.poses) goal.poses.push_back(pose.pose);
-      goal.allowed_areas = drive_.allowed;
-      goal.obstacles = drive_.obstacles;
-      goal.line_obstacles = drive_.lines;
-      goal.max_speed = drive_.max_speed;
-      char text[96];
-      if (response.drive_on_length > 0) {
-        std::snprintf(text, sizeof(text), "driving %.1f m, the first %.2f m on along the lane", response.path_length,
-                      response.drive_on_length);
-      } else {
-        std::snprintf(text, sizeof(text), "driving %.1f m", response.path_length);
-      }
-      SendFollow(goal, text);
-    }
-  }
-  Step();
-}
-
 // Hands a path to the follower for the current drive. Called with the mutex held.
 void LogicNode::SendFollow(const FollowPath::Goal& goal, const std::string& what) {
   const uint64_t seq = drive_.seq;
@@ -982,6 +930,9 @@ void LogicNode::CancelDrive(const Reason& why) {
   if (drive_.planning) {
     transit_client_->remove_pending_request(drive_.request_id);
     drive_.planning = false;
+    EndDrive(false, why, FollowPath::Result::REASON_CANCELED, 0);
+  } else if (drive_.refused) {
+    ways_out_client_->remove_pending_request(drive_.request_id);
     EndDrive(false, why, FollowPath::Result::REASON_CANCELED, 0);
   } else if (drive_.handle) {
     follow_client_->async_cancel_goal(drive_.handle);
@@ -1152,6 +1103,7 @@ Reason LogicNode::PlanWay(Purpose purpose, double x, double y, double heading, c
   plan->max_outside = transit_max_outside_;
   drive_ = Drive();
   drive_.purpose = purpose;
+  drive_.start = plan->start;
   drive_.drive_on = !plan->drive_on.empty();
   drive_.max_speed = static_cast<float>(max_speed);
   drive_.seq = ++drive_seq_;

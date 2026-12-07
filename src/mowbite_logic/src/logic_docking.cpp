@@ -269,8 +269,9 @@ void DockingPart::OnDockingLegEnded(CoreAccess core, LegEnd end, const Reason& r
     return;
   }
   if (end != LegEnd::kDone) {
-    if (kind == DockingLeg::Kind::kApproach && reason.code == "OUTSIDE") {
-      Reason why = reason;
+    if (kind == DockingLeg::Kind::kApproach && (reason.code == "OUTSIDE" || !reason.ways.empty())) {
+      // A turn the follower refused, or a start the planner refused with the follower's ways back into the room.
+      Reason why = reason.code == "OUTSIDE" ? reason : StartOutside(reason);
       if (!GetFree(core, &why)) TurnFailed(core, why);
     } else if (kind == DockingLeg::Kind::kApproach && PlannerSilent(reason)) {
       DockingWithoutPlanner(core, reason);
@@ -347,7 +348,7 @@ bool DockingPart::GetFree(CoreAccess core, Reason* why) {
   leg.speed = core.config().stuck.back_speed;
   leg.stall_time = core.config().undock.stall_time;
   way_out_ = WayOut{*why, std::nullopt, false};
-  core.Notify("Docking: no room to turn here (" + why->message + "), getting free " + WayOutText(*way));
+  core.Notify("Docking: no room here (" + why->message + "), getting free " + WayOutText(*way));
   SetDockingLeg(core, std::move(leg));
   return true;
 }

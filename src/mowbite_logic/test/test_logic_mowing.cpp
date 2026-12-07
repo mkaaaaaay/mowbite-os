@@ -2466,6 +2466,93 @@ TEST(LogicEscape, AnApproachThatCannotTurnGetsFreeAsWell) {
   TakeEscape(core);
 }
 
+namespace {
+
+// The planner refused the start of an approach (START_OUTSIDE) and the follower found the body out of its room there,
+// with these ways to get free.
+Reason StartRefused(std::vector<EscapeWay> ways) {
+  Reason why("APPROACH_FAILED", "Transit planning failed: the start (2.00, 2.00): the body is 0.09 m inside an "
+                                "obstacle or past an edge of the map");
+  why.ways = std::move(ways);
+  return why;
+}
+
+// At x 2 on the first lane, facing east, the approach to the rest of the job asked for.
+TestCore Approaching() {
+  LogicConfig config;
+  TestCore core = Following(config);
+  core.OnPose(PoseAt(2, 2));
+  core.OnLegEnded(LegEnd::kDone, 4, Reason("DONE", ""));
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kApproach);
+  core.TakeEvents();
+  return core;
+}
+
+}  // namespace
+
+TEST(LogicEscape, AStartThePlannerRefusesGetsFreeThenAsksForTheWayAgain) {
+  TestCore core = Approaching();
+  core.OnLegEnded(LegEnd::kNoWay, 0, StartRefused({{0.15, -2}, {-0.25, 0}}));
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+  EXPECT_FALSE(Find(core.TakeEvents(), "STATE"));
+  EXPECT_FALSE(core.BladeWanted());
+  // On the arc to the right, the first of the ways: backwards needs a watch that sees.
+  const JobStep step = TakeEscape(core);
+  ASSERT_GE(step.path.poses.size(), 3u);
+  EXPECT_NEAR(step.path.poses.front().x, 2.0, 1e-9);
+  EXPECT_NEAR(step.path.poses.back().heading, -0.3, 1e-9);
+  EXPECT_LT(step.path.poses.back().y, 2.0);
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnPose(PoseAt(step.path.poses.back().x, step.path.poses.back().y));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", "done"));
+  const auto events = core.TakeEvents();
+  const Event* stuck = Find(events, "STUCK");
+  ASSERT_TRUE(stuck);
+  EXPECT_EQ(stuck->details["reason"], "OUTSIDE");
+  EXPECT_EQ(stuck->details["escape_way"], "right");
+  EXPECT_DOUBLE_EQ(stuck->details["escape"].get<double>(), 0.15);
+  EXPECT_EQ(stuck->details["escape_try"], 1);
+  EXPECT_EQ(stuck->details["escape_result"], "freed");
+  EXPECT_NE(stuck->details["message"].get<std::string>().find("0.09 m inside an obstacle"), std::string::npos);
+  // The planner is asked again from where the mower stands now.
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kApproach);
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+}
+
+TEST(LogicEscape, AStartRefusedWithoutAWayPausesAsBefore) {
+  TestCore core = Approaching();
+  core.OnLegEnded(LegEnd::kNoWay, 0, StartRefused({}));
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+  const auto events = core.TakeEvents();
+  EXPECT_FALSE(Find(events, "STUCK"));
+  const Event* state = Find(events, "STATE");
+  ASSERT_TRUE(state);
+  EXPECT_EQ(state->details["reason"], "APPROACH_FAILED");
+  EXPECT_FALSE(state->details.contains("escape_result"));
+}
+
+TEST(LogicEscape, AStartStillRefusedAfterThreeTriesPausesWithGettingFreeDidNotHelp) {
+  TestCore core = Approaching();
+  double x = 2.0;
+  for (int i = 1; i <= 3; i++) {
+    core.OnLegEnded(LegEnd::kNoWay, 0, StartRefused({{0.2, 0}}));
+    TakeEscape(core);
+    x += 0.2;
+    Escaped(core, x);
+    const auto freed = core.TakeEvents();
+    const Event* stuck = Find(freed, "STUCK");
+    ASSERT_TRUE(stuck);
+    EXPECT_EQ(stuck->details["escape_try"], i);
+    ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kApproach);
+  }
+  core.OnLegEnded(LegEnd::kNoWay, 0, StartRefused({{0.2, 0}}));
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+  const auto events = core.TakeEvents();
+  const Event* state = Paused(events, "failed");
+  ASSERT_TRUE(state);
+  EXPECT_NE(state->details["message"].get<std::string>().find("getting free did not help"), std::string::npos);
+}
+
 TEST(LogicEscape, BackwardsOnlyWhileTheWatchSees) {
   TestCore core = RefusedTurn(-0.2, Watched);
   core.OnObstacleStatus(Rear(true), 1.0);

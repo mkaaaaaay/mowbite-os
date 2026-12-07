@@ -58,7 +58,8 @@ Field StuckBack() {
   return Text("back", "Why backing out did not free it: how that leg ended");
 }
 
-// A turn at the start of a way the follower refused (OUTSIDE): where it found room, and what getting free did.
+// A turn at the start of a way the follower refused, or a start the planner refused with the body out of its room
+// (OUTSIDE): where the follower found room, and what getting free did.
 Field Escape() {
   return Number("escape", "m", "How far the mower got free along its way: ahead (above 0) or back (below 0)");
 }
@@ -966,7 +967,8 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "Update MowBite OS first."}}}}},
       {"OUTLIERS", {"Back on GPS after outliers", {Distance()}}},
       {"OUTSIDE",
-       {"The mower left the allowed area, or found no room to turn at the start of a way",
+       {"The mower left the allowed area, or stood too close to an obstacle or an edge to start a way: no room to turn "
+        "there, or the body too far in for the planner",
         {Escape(), EscapeWay(), EscapeTry(), EscapeResult()}}},
       {"OVERSPEED", {"The mower drove faster than it should", {}}},
       {"PART_ORDER",
@@ -1382,34 +1384,35 @@ ReasonEntry WithTexts(ReasonEntry reason, UserTexts texts) {
   return reason;
 }
 
-// The follower refused a turn at the start of a way: got free straight ahead or back, on along the way (STUCK).
+// No room to start a way (a turn the follower refused, a start the planner refused): got free, on along the way
+// (STUCK).
 ReasonEntry EscapeFreed() {
   return WithTexts(R("OUTSIDE", "info", "auto", {{"escape_result", "freed"}}),
                    {{"de",
                      {"Freigefahren",
-                      "Zum Drehen war kein Platz. Der Mäher ist ein Stück gerade vor oder zurück gefahren und macht "
-                      "dort weiter.",
+                      "Der Mäher stand zu dicht an einem Hindernis oder am Rand, um loszufahren. Er ist ein Stück "
+                      "freigefahren und macht dort weiter.",
                       "Nichts zu tun."}},
                     {"en",
                      {"Got free",
-                      "There was no room to turn. The mower drove a little way straight ahead or back and goes on "
-                      "from there.",
+                      "The mower stood too close to an obstacle or the edge to set off. It drove a little way to get "
+                      "free and goes on from there.",
                       "Nothing to do."}}});
 }
 
-// The way home found no room for its first turn, and getting free did not help or did not work.
+// The way home found no room to start, and getting free did not help or did not work.
 ReasonEntry DockingEscapeFailed(std::string severity, std::string resume) {
   return WithTexts(R("approach_failed", std::move(severity), std::move(resume),
                      {{"cause", "OUTSIDE"}, {"escape_result", "failed"}}),
                    {{"de",
                      {"Befreiung half nicht",
-                      "Am Anfang des Wegs zur Ladestation war kein Platz zum Drehen. Der Mäher ist schon ein Stück "
-                      "gerade vor oder zurück gefahren, das hat nicht gereicht.",
+                      "Am Anfang des Wegs zur Ladestation stand der Mäher zu dicht an einem Hindernis oder am Rand. "
+                      "Er ist schon ein Stück gefahren, um freizukommen, das hat nicht gereicht.",
                       "Den Mäher von Hand ein Stück auf freie Fläche schieben."}},
                     {"en",
                      {"Getting free didn't help",
-                      "At the start of the way to the docking station there was no room to turn. The mower already "
-                      "drove a little way straight ahead or back, that wasn't enough.",
+                      "At the start of the way to the docking station the mower stood too close to an obstacle or "
+                      "the edge. It already drove a little way to get free, that wasn't enough.",
                       "Push the mower a little way onto open lawn."}}});
 }
 
@@ -1423,14 +1426,14 @@ ReasonEntry EscapeFailed() {
   return WithTexts(R("OUTSIDE", "error", "user", {{"escape_result", "failed"}}),
                    {{"de",
                      {"Befreiung half nicht",
-                      "Zum Drehen war kein Platz. Der Mäher ist schon ein Stück gerade vor oder zurück gefahren, das "
-                      "hat nicht gereicht.",
+                      "Der Mäher steht zu dicht an einem Hindernis oder am Rand, um loszufahren. Er ist schon ein "
+                      "Stück gefahren, um freizukommen, das hat nicht gereicht.",
                       "Den Mäher von Hand ein Stück auf freie Fläche schieben und fortsetzen, oder die Stelle "
                       "auslassen."}},
                     {"en",
                      {"Getting free didn't help",
-                      "There was no room to turn. The mower already drove a little way straight ahead or back, that "
-                      "wasn't enough.",
+                      "The mower stands too close to an obstacle or the edge to set off. It already drove a little "
+                      "way to get free, that wasn't enough.",
                       "Push the mower a little way onto open lawn and continue, or leave the spot out."}}});
 }
 
@@ -1643,7 +1646,8 @@ Field DockingCause() {
   Field field = Text("cause",
                      "Why: the planner gave no way (with approach_failed, a reason in x-reasons), the dock camera did "
                      "not guide the mower, or a docking test started where it cannot measure (with dock_failed, texts "
-                     "here); OUTSIDE with approach_failed: no room for the turn at the start of the way, escape and "
+                     "here); OUTSIDE with approach_failed: no room at the start of the way (for its first turn, or "
+                     "the planner refused the start with the body too far in an obstacle or past an edge), escape and "
                      "escape_result tell whether getting free helped",
                      false,
                      {"PLANNER_TIMEOUT", "PLANNER_MISSING", "MARKER_UNAVAILABLE", "MARKER_NOT_SEEN", "MARKER_LOST",
@@ -1664,12 +1668,12 @@ Field DockingCause() {
         "Place the mower closer, straight and centered in front of the docking station and start the test again."}}};
   field.value_texts["OUTSIDE"] = {
       {"de",
-       {"Kein Platz zum Drehen",
-        "Am Anfang des Wegs zur Ladestation war kein Platz, um auf der Stelle zu drehen.",
+       {"Kein Platz zum Losfahren",
+        "Am Anfang des Wegs zur Ladestation stand der Mäher zu dicht an einem Hindernis oder am Rand.",
         "Den Mäher von Hand ein Stück auf freie Fläche schieben."}},
       {"en",
-       {"No room to turn",
-        "At the start of the way to the docking station there was no room to turn on the spot.",
+       {"No room to set off",
+        "At the start of the way to the docking station the mower stood too close to an obstacle or the edge.",
         "Push the mower a little way onto open lawn."}}};
   return field;
 }
@@ -2289,12 +2293,13 @@ const std::vector<EventEntry>& Events() {
             "stuck_back_distance m straight along its heading, the blade on as on the path, the watch sensors asked "
             "like a leg backwards of docking and things behind holding it, then goes on along the path from there. "
             "Without the pose changing backwards, or after stuck_tries tries at one place, mowing pauses for the "
-            "reason instead. OUTSIDE: the follower refused the turn at the start of a way and found room for it up "
-            "to 0.5 m straight ahead or back (escape); the mower drove there at stuck_back_speed, the blade off, "
-            "objects ahead holding it, backwards only while a watch sensor sees, and goes on along the way from "
-            "there (escape_result freed, try and tries 1); the way home the same, then it asks for the way again. Once "
-            "at a place; refused there again, mowing pauses with OUTSIDE and escape_result failed, the way home counts "
-            "a try of docking (approach_failed, cause OUTSIDE)",
+            "reason instead. OUTSIDE: the follower refused the turn at the start of a way, or the planner the start "
+            "itself with the body too far in an obstacle of the map or past an edge, and the follower found room up "
+            "to 0.5 m straight ahead, on an arc ahead or straight back (escape, escape_way); the mower drove there at "
+            "stuck_back_speed, the blade off, objects ahead holding it, backwards only while a watch sensor sees, and "
+            "goes on along the way from there (escape_result freed, try and tries 1); the way home the same, then it "
+            "asks for the way again. Up to 3 tries at a place (escape_try); refused there again, mowing pauses with "
+            "OUTSIDE and escape_result failed, the way home counts a try of docking (approach_failed, cause OUTSIDE)",
             Rated(true, {Integer("try", "", "This try at the place, from 1", true),
                          Integer("tries", "", "Tries at one place at most", true)}),
             {R("TIMEOUT", "info", "auto"), R("WHEELS_SLIPPING", "info", "auto"), EscapeFreed()}, "info", "auto"),

@@ -54,6 +54,7 @@
 #include <mowbite_msgs/srv/set_heading.hpp>
 #include <mowbite_msgs/srv/set_recorded_body.hpp>
 #include <mowbite_msgs/srv/start_run.hpp>
+#include <mowbite_msgs/srv/ways_out.hpp>
 #include <mowbite_hold/file_io.h>
 #include <mowbite_hold/file_writer.h>
 #include <mowbite_hold/hold.h>
@@ -97,6 +98,7 @@ class LogicNode : public rclcpp::Node {
   using PlanTransit = mowbite_planner_os_interfaces::srv::PlanTransit;
   using CutPlan = mowbite_planner_os_interfaces::srv::CutPlan;
   using FollowPath = mowbite_msgs::action::FollowPath;
+  using WaysOut = mowbite_msgs::srv::WaysOut;
   using FollowHandle = rclcpp_action::ClientGoalHandle<FollowPath>;
   using Calibrate = mowbite_msgs::action::Calibrate;
   using CalibrateHandle = rclcpp_action::ClientGoalHandle<Calibrate>;
@@ -146,6 +148,8 @@ class LogicNode : public rclcpp::Node {
   void PlanDrive(const mowbite_msgs::srv::DriveTo::Request& request, const std::shared_ptr<rmw_request_id_t>& header);
   void UpdateDrivableAreas();
   void OnTransit(uint64_t seq, const PlanTransit::Response& response);
+  bool AskWaysOut(const Reason& refused);
+  void OnWaysOut(uint64_t seq, const WaysOut::Response& response);
   void SendFollow(const FollowPath::Goal& goal, const std::string& what);
   bool CheckFollowerLocked();
   void CancelGoal(const FollowHandle::SharedPtr& handle);
@@ -306,6 +310,10 @@ class LogicNode : public rclcpp::Node {
     std::shared_ptr<rmw_request_id_t> header;
     bool planning = false;
     bool no_way = false;  // the planner refused the way with NO_WAY or START_OUTSIDE
+    // The pose the way was asked from, and the refusal of the planner while the follower is asked for the ways to get
+    // free there (WaysOut).
+    geometry_msgs::msg::Pose start;
+    std::optional<Reason> refused;
     bool drive_on = false;  // the request had poses to drive on along (PlanTransit drive_on)
     int64_t request_id = 0;
     // MonotonicSeconds() when the request went out, like every time the node measures against a limit.
@@ -548,6 +556,7 @@ class LogicNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::HardwareCapabilities>::SharedPtr caps_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::ButtonEvent>::SharedPtr button_sub_;
   rclcpp::Client<PlanTransit>::SharedPtr transit_client_;
+  rclcpp::Client<WaysOut>::SharedPtr ways_out_client_;
   rclcpp::Client<CutPlan>::SharedPtr cut_client_;
   rclcpp_action::Client<FollowPath>::SharedPtr follow_client_;
   rclcpp_action::Client<Calibrate>::SharedPtr calibration_client_;

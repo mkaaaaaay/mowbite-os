@@ -172,5 +172,31 @@ TEST(Reasons, OutsideCarriesTheWaysOutButDoesNotTellThem) {
   EXPECT_TRUE(odd.ways.empty());
 }
 
+TEST(Reasons, AStartThePlannerRefusedCarriesTheWaysToGetFree) {
+  const Reason planner = Reason("TRANSIT_FAILED", "Transit planning failed: the start (2.00, 2.00): the body is 0.09 m "
+                                                  "inside an obstacle").With("cause", "START_OUTSIDE");
+  Reason refused = planner;
+  AddStartWays(&refused, {0.15f, -0.25f}, {-2, 0});
+  ASSERT_EQ(refused.ways.size(), 2u);
+  EXPECT_FLOAT_EQ(refused.ways[0].metres, 0.15f);
+  EXPECT_DOUBLE_EQ(refused.ways[0].curve, -2);
+  EXPECT_EQ(refused.code, "TRANSIT_FAILED");
+  EXPECT_EQ(refused.fields, planner.fields);
+  // Getting free for it is an OUTSIDE in the planner's words, as for a turn the follower refused.
+  const Reason outside = StartOutside(refused);
+  EXPECT_EQ(outside.code, "OUTSIDE");
+  EXPECT_EQ(outside.message, planner.message);
+  ASSERT_EQ(outside.ways.size(), 2u);
+  EXPECT_DOUBLE_EQ(outside.ways[1].metres, refused.ways[1].metres);
+  EXPECT_TRUE(outside.fields.empty());
+  // Any other refusal of the planner, and lists that do not go together: none.
+  Reason no_way = Reason("TRANSIT_FAILED", "no way").With("cause", "NO_WAY");
+  AddStartWays(&no_way, {0.15f}, {0});
+  EXPECT_TRUE(no_way.ways.empty());
+  Reason odd = planner;
+  AddStartWays(&odd, {0.15f}, {});
+  EXPECT_TRUE(odd.ways.empty());
+}
+
 }  // namespace
 }  // namespace mowbite_logic

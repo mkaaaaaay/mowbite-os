@@ -1,4 +1,7 @@
-// Coverage plans at the node: the request to the planner, its answer, and those that wait too long.
+// Plans at the node: the request for a coverage plan and its answer, the answer for a way (PlanTransit) with the
+// follower's ways to get free where the planner refuses the start, and those that wait too long.
+#include <cstdio>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -14,7 +17,107 @@ rcl_interfaces::msg::Parameter Override(const std::string& name, T value) {
   return rclcpp::Parameter(name, value).to_parameter_msg();
 }
 
+// s the follower has for the ways to get free (WaysOut) before the refusal of the planner counts as it came.
+constexpr double kWaysOutTimeoutS = 5.0;
+
+// TRANSIT_FAILED with the code of the planner as cause and what the user can do about it.
+Reason TransitFailed(const std::string& code, const std::string& message) {
+  std::string remedy;
+  if (code == "NO_WAY") remedy = ": record the areas or a navigation area wider where it drives, obstacle areas off it";
+  if (code == "START_OUTSIDE") remedy = ": drive the mower into an area";
+  if (code == "GOAL_OUTSIDE") remedy = ": record the area or a navigation area up to the goal, around a docking station";
+  Reason why("TRANSIT_FAILED", "Transit planning failed: " + message + remedy);
+  if (!code.empty()) why.With("cause", code);
+  return why;
+}
+
 }  // namespace
+
+void LogicNode::OnTransit(uint64_t seq, const PlanTransit::Response& response) {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (seq != drive_.seq || !drive_.planning) return;
+    drive_.planning = false;
+    if (!response.success) {
+      drive_.no_way = response.code == "NO_WAY" || response.code == "START_OUTSIDE";
+      const Reason refused = TransitFailed(response.code, response.message);
+      // A start refused on a way of the job or home: the follower's answer ends the drive (OnWaysOut).
+      if (response.code != "START_OUTSIDE" || !AskWaysOut(refused)) {
+        EndDrive(false, refused, FollowPath::Result::REASON_INVALID, 0);
+      }
+    } else if (!DriveOnAnswerFits(response.drive_on_length, drive_.drive_on && core_.View().DriveOnAllowed())) {
+      // Never driven: only the core allows a drive-on, by the poses of the request and still when the answer comes.
+      char text[96];
+      std::snprintf(text, sizeof(text), "a drive-on of %.2f m that is not allowed", response.drive_on_length);
+      EndDrive(false, TransitFailed("INTERNAL", text), FollowPath::Result::REASON_INVALID, 0);
+    } else if (const std::string station = StationProblem(response); !station.empty()) {
+      // G67, never driven: the way is checked here again, whatever the planner made of the station.
+      EndDrive(false, TransitFailed("INTERNAL", "a way into the docking station, " + station),
+               FollowPath::Result::REASON_INVALID, 0);
+    } else if (response.path.poses.empty()) {
+      // Already there; the planner says so in its message.
+      RespondDrive(drive_.header, true, "already there: " + response.message);
+      drive_.header.reset();
+      EndDrive(true, Reason("ALREADY_THERE", "Already there"), FollowPath::Result::REASON_DONE, 0);
+    } else {
+      FollowPath::Goal goal;
+      for (const auto& pose : response.path.poses) goal.poses.push_back(pose.pose);
+      goal.allowed_areas = drive_.allowed;
+      goal.obstacles = drive_.obstacles;
+      goal.line_obstacles = drive_.lines;
+      goal.max_speed = drive_.max_speed;
+      char text[96];
+      if (response.drive_on_length > 0) {
+        std::snprintf(text, sizeof(text), "driving %.1f m, the first %.2f m on along the lane", response.path_length,
+                      response.drive_on_length);
+      } else {
+        std::snprintf(text, sizeof(text), "driving %.1f m", response.path_length);
+      }
+      SendFollow(goal, text);
+    }
+  }
+  Step();
+}
+
+// Where the planner refused the start of the current way (START_OUTSIDE), asks the follower whether the body is out
+// of its room there and for the ways back into it; its answer ends the drive (OnWaysOut). False when it is not asked:
+// a drive of the user (drive_to gets nobody free), no follower. Called with the mutex held.
+bool LogicNode::AskWaysOut(const Reason& refused) {
+  if (drive_.purpose != Purpose::kApproach && drive_.purpose != Purpose::kDock) return false;
+  if (!ways_out_client_->service_is_ready()) return false;
+  auto ask = std::make_shared<WaysOut::Request>();
+  ask->pose = drive_.start;
+  ask->allowed_areas = drive_.allowed;
+  ask->obstacles = drive_.obstacles;
+  ask->line_obstacles = drive_.lines;
+  Ring body;
+  for (const auto& p : geometry_.BodyOutline()) body.push_back({p[0], p[1]});
+  ask->body = ToPolygon(body);
+  drive_.refused = refused;
+  drive_.sent = MonotonicSeconds();
+  const uint64_t seq = drive_.seq;
+  drive_.request_id =
+      ways_out_client_
+          ->async_send_request(ask, [this, seq](rclcpp::Client<WaysOut>::SharedFuture f) { OnWaysOut(seq, *f.get()); })
+          .request_id;
+  return true;
+}
+
+// Ends the drive the planner refused the start of: with the follower's ways to get free where it found the body out
+// of its room, else as the planner refused it.
+void LogicNode::OnWaysOut(uint64_t seq, const WaysOut::Response& response) {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (seq != drive_.seq || !drive_.refused) return;
+    Reason why = *drive_.refused;
+    if (response.success && response.outside) AddStartWays(&why, response.escape, response.escape_curve);
+    if (!response.success) {
+      RCLCPP_WARN(get_logger(), "No ways to get free from the follower: %s", response.message.c_str());
+    }
+    EndDrive(false, why, FollowPath::Result::REASON_INVALID, 0);
+  }
+  Step();
+}
 
 void LogicNode::SendPlan(uint64_t seq, PendingPlan& pending) {
   pending.sent = MonotonicSeconds();
@@ -72,6 +175,12 @@ void LogicNode::ExpirePlans() {
     if (drive_.planning && t - drive_.sent > plan_timeout_s_) {
       CancelDrive(Reason("PLANNER_TIMEOUT",
                          "No answer from the planner in " + std::to_string(static_cast<int>(plan_timeout_s_)) + " s"));
+    }
+    if (drive_.refused && t - drive_.sent > kWaysOutTimeoutS) {
+      // The follower did not answer: the refusal of the planner as it came.
+      ways_out_client_->remove_pending_request(drive_.request_id);
+      const Reason refused = *drive_.refused;
+      EndDrive(false, refused, FollowPath::Result::REASON_INVALID, 0);
     }
     if (job_cut_.active && t - job_cut_.sent > plan_timeout_s_) {
       cut_client_->remove_pending_request(job_cut_.request_id);
