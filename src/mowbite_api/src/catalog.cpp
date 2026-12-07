@@ -683,15 +683,18 @@ const std::vector<EmergencyBit>& EmergencyBits() {
           "Check that the right mower is chosen and the board has power. Else choose another mower in the setup."}}}},
       {24, "REMOTE_STOP",
        "A stop over mowbite/stop, which needs no login, latched it while the mower moved, its blade ran or a job went "
-       "on; only the OS sets it. It goes with emergency.reset or STOP held at the mower",
+       "on; only the OS sets it. Look at the mower and around it first; then it goes with emergency.reset or STOP "
+       "held at the mower",
        {{"de",
          {"Notaus über das Netz",
           "Ein Stopp über das Netz hat den Notaus ausgelöst, während der Mäher fuhr, mähte oder arbeitete.",
-          "Mäher und Umgebung ansehen, dann den Notaus zurücksetzen."}},
+          "Mäher und Umgebung ansehen, bevor es weitergeht. Danach den Notaus in der App zurücksetzen oder STOP am "
+          "Mäher halten."}},
         {"en",
          {"Stopped over the network",
           "A stop over the network latched the emergency while the mower drove, mowed or worked.",
-          "Check the mower and its surroundings, then reset the emergency."}}}},
+          "Look at the mower and around it before it goes on. Then reset the emergency in the app or hold STOP at "
+          "the mower."}}}},
   });
   return bits;
 }
