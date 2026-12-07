@@ -226,9 +226,9 @@ has one.
   leaves it forwards), above 0 in front (forwards onto it, straight back off it, never faster than `docking_speed`;
   the safety filter cuts every reversing of the follower to 0.12 m/s), 0 none (no docking, `docking.start` is not
   offered). Set `contact_speed` and `dock_overshoot` to how late the board reports the contact (`platform.yaml` of the
-  NX60i). A board whose contact ends late after leaving (the Tron: about 6 s after charging went off) is waited for at
-  the end of the way out, up to `undock_contact_end_time` s (5), then undocking fails; measure the drop once and raise
-  the value if it takes longer.
+  NX60i). A board whose contact ends late after leaving (the Tron: about 6 s after the contacts lifted off) is waited for at
+  the end of the way out, up to `undock_contact_end_time` s (5), then undocking fails; measure the drop once and set
+  the value above it (the Tron: 8), as a way out may end early and the wait counts from its end.
   In the same file under `mowbite_localization`: `antenna_height`, the GPS antenna above the ground (m, 0 to 1). On a
   slope the localization tilts the lever (`antenna_x`, `antenna_y`, `antenna_height`) by roll and pitch from
   `imu/data` (its orientation, or gravity when `orientation_covariance[0]` is -1), so the pose stays over the ground
