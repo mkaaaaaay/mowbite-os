@@ -1,8 +1,8 @@
 """Getting free at the start of the way home, in the simulation: the whole stack of sim.launch.py. The mower stands
 facing south with its right side in an obstacle of the map, a bar west of it narrower than the body, as a slide on the
-spot can leave it: 0.09 m deep (Tron 1, 05.12.) and 0.20 m deep. docking.start: the planner refuses the start
-(START_OUTSIDE) or the follower the turn the way home begins with, and the follower names the way to get free straight
-ahead. The mower drives there with STUCK (OUTSIDE, escape_result freed), asks for the way again and docks, without a
+spot can leave it: 0.09 m deep (Tron 1, 05.12.) and 0.20 m deep. docking.start: 0.09 m deep the planner plans the way
+out itself; deeper it refuses the start (START_OUTSIDE), or the follower refuses the turn the way home begins with, and
+the follower names the way to get free straight ahead. The mower drives there with STUCK (OUTSIDE, escape_result freed), asks for the way again and docks, without a
 try of docking counted. Checked on the true pose of fake_tron: the body never reaches further into the bar than where
 it stood while it gets free and turns, up to the room the follower allows a turn.
 
@@ -138,12 +138,13 @@ class TestHomeEscape(unittest.TestCase):
         self.assertIsNotNone(p.event(since, "DOCKED", 30), p.events[since:])
 
     def test_02_the_way_home_gets_free_straight_ahead_and_docks(self):
-        self.gets_free_and_docks(START, DEPTH)
+        # The planner plans the way out of this depth itself; STUCK only if the follower still refuses a turn.
+        self.gets_free_and_docks(START, DEPTH, planner_frees=True)
 
     def test_03_deeper_in_the_bar_it_gets_free_the_same(self):
         self.gets_free_and_docks(DEEP_START, DEEP)
 
-    def gets_free_and_docks(self, start, deep):
+    def gets_free_and_docks(self, start, deep, planner_frees=False):
         p = self.probe
         x, y, yaw_deg = start
         # Carried there, and the localization told, as the gyro of the simulation does not see the turn.
@@ -163,29 +164,31 @@ class TestHomeEscape(unittest.TestCase):
             index = len(p.track)
         since, answer = p.started(lambda: p.rpc("docking.start"))
         self.assertEqual(answer, {"result": {"state": "DOCKING", "sub_state": ""}})
-        stuck = p.event(since, "STUCK", 60)
-        self.assertIsNotNone(stuck, p.events[since:])
-        self.assertEqual(stuck["reason"], "OUTSIDE", stuck)
-        self.assertEqual(stuck["escape_result"], "freed", stuck)
-        self.assertGreater(stuck["escape"], 0, stuck)
-        self.assertLessEqual(stuck["escape"], 0.5, stuck)
-        self.assertIn(stuck["escape_way"], ("ahead", "left", "right"), stuck)
-        self.assertEqual(stuck["escape_try"], 1, stuck)
-        self.assertEqual((stuck["severity"], stuck["resume"]), ("info", "auto"), stuck)
         self.assertIsNotNone(p.event(since, "DOCKED", 300), p.events[since:])
+        stuck = next((e for e in p.events[since:] if e["type"] == "STUCK"), None)
+        if stuck is not None or not planner_frees:
+            self.assertIsNotNone(stuck, p.events[since:])
+            self.assertEqual(stuck["reason"], "OUTSIDE", stuck)
+            self.assertEqual(stuck["escape_result"], "freed", stuck)
+            self.assertGreater(stuck["escape"], 0, stuck)
+            self.assertLessEqual(stuck["escape"], 0.5, stuck)
+            self.assertIn(stuck["escape_way"], ("ahead", "left", "right"), stuck)
+            self.assertEqual(stuck["escape_try"], 1, stuck)
+            self.assertEqual((stuck["severity"], stuck["resume"]), ("info", "auto"), stuck)
         truth = p.truth()
         self.assertTrue(truth["dock_ok"], truth)
         types = [e["type"] for e in p.events[since:]]
         for absent in ("EMERGENCY", "DOCKING_RETRY", "DOCKING_FAILED", "OBSTACLE_BUMPED"):
             self.assertNotIn(absent, types, p.events[since:])
         # Once for the start the planner refuses, at most once more for the turn the way then begins with.
-        self.assertIn(types.count("STUCK"), (1, 2), p.events[since:])
+        self.assertIn(types.count("STUCK"), (0, 1, 2) if planner_frees else (1, 2), p.events[since:])
         with p.lock:
             track = list(p.track[index:])
         # Getting free and the turn after it: within NEAR of where it stood. Further on the planner's way may let the
         # body reach over the edge of the bar, its line being the middle of the mower.
         near = [t for t in track if math.hypot(t["x"] - x, t["y"] - y) <= NEAR]
         deepest = max(depth(t) for t in near)
-        print(f"home escape: {stuck['escape']:.2f} m {stuck['escape_way']}, the body {deep:.3f} m in the bar where it stood, "
+        way = f"{stuck['escape']:.2f} m {stuck['escape_way']}" if stuck else "planned by the planner"
+        print(f"home escape: {way}, the body {deep:.3f} m in the bar where it stood, "
               f"{deepest:.3f} m at most while it got free and turned")
         self.assertLess(deepest, deep + TURN_ROOM, near[:5])
