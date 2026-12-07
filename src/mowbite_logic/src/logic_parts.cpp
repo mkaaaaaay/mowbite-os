@@ -700,4 +700,53 @@ bool LogicCore::AlignInstead(const std::string& name, const json& params, const 
   return true;
 }
 
+Reason LogicCore::ManualGate() const {
+  return ManualPart::BladeGate(CoreFacts(*this), safety_measured_, blade_allowed_);
+}
+
+void LogicCore::WatchManual() {
+  if (state_ == State::kManualMowing) manual_.Watch(CoreAccess(*this), ManualGate());
+}
+
+void LogicCore::OnBladeAllowed(bool allowed) {
+  blade_allowed_ = allowed;
+  WatchManual();
+}
+
+bool LogicCore::TickManual(double now_s) {
+  return state_ == State::kManualMowing && manual_.Tick(CoreAccess(*this), ManualGate(), now_s);
+}
+
+Reason LogicCore::ManualCommand(const std::string& name, const json& params, CommandOutcome* out) {
+  const bool manual = state_ == State::kManualMowing;
+  if (name == "manual_mowing.start") {
+    if (!config_.manual_mowing) return Reason("NOT_OFFERED", "This mower has no manual mowing");
+    if (manual) return Reason("ALREADY_THERE", "In manual mowing already");
+    Reason why = Busy();
+    if (why.empty() && emergency_) why = Reason("EMERGENCY", "Emergency: reset it first");
+    if (why.empty()) why = HoldProblem();
+    if (!why.empty()) return why;
+    SetState(State::kManualMowing);
+    return {};
+  }
+  if (name == "manual_mowing.blade_off") {
+    manual_.BladeOff(CoreAccess(*this), Reason("REQUESTED", "Blade off: asked for"));
+    out->result["blade_wanted"] = BladeWanted();
+    return {};
+  }
+  if (!manual) return Reason("NOT_MANUAL", "Not in manual mowing");
+  if (name == "manual_mowing.stop") {
+    manual_.BladeOff(CoreAccess(*this), Reason("STOP", "Blade off: manual mowing ended"));
+    SetState(State::kIdle);
+    return {};
+  }
+  if (name == "manual_mowing.blade_on") return manual_.BladeOn(CoreAccess(*this), ManualGate(), &out->result);
+  if (name == "manual_mowing.alive") return manual_.Alive(CoreFacts(*this), params);
+  // mowing.pause and mowing.abort (also of HA and the buttons) take the blade back and drive nothing.
+  const bool pause = name == "mowing.pause";
+  manual_.BladeOff(CoreAccess(*this),
+                   pause ? Reason("PAUSE", "Blade off: paused") : Reason("ABORT", "Blade off: mowing ended"));
+  return {};
+}
+
 }  // namespace mowbite_logic
