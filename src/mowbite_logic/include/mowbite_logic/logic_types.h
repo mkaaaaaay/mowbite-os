@@ -455,6 +455,9 @@ constexpr double kStuckPlace = 1.0;
 // Backing out: m the poses of its leg lie apart at most, and m short of its end at which it counts as done.
 constexpr double kBackSpacing = 0.1;
 constexpr double kBackDone = 0.05;
+// s the mower stands before the leg backwards is laid: wheels that slipped left the pose ahead of the GPS, and the
+// localization sets it back within that time (a run of GPS fixes against the estimate).
+constexpr double kBackSettle = 2.0;
 
 // m of the path a skip left that the mower drives on at a time, the blade off, while the planner finds no way from
 // there to the next path; after each piece the job asks for that way again.

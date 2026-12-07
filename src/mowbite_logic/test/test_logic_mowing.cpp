@@ -2162,13 +2162,30 @@ TestCore StuckAt(LogicConfig config = LogicConfig{}, const std::string& code = "
   return core;
 }
 
+// The leg backwards at now_s, asked for kBackSettle before unless a test asked earlier: the pose settles first.
 JobStep TakeBack(TestCore& core, double now_s = 0) {
+  core.NextJobStep(now_s - kBackSettle);
   const JobStep step = core.NextJobStep(now_s);
   EXPECT_EQ(step.kind, JobStep::Kind::kBack);
   return step;
 }
 
 }  // namespace
+
+TEST(LogicMowing, TheWayBackIsLaidFromWhereThePoseSettled) {
+  // Wheels that slip run the pose ahead of the GPS (the simulation, 07.12.: by 0.36 m): stuck at x 2 by the estimate,
+  // the localization sets it back to 1.64 right after. The leg goes 0.3 m back from there, not from the estimate.
+  TestCore core = StuckAt();
+  EXPECT_EQ(core.NextJobStep(10.0).kind, JobStep::Kind::kNone);
+  core.OnPose(PoseAt(1.64, 2));
+  EXPECT_EQ(core.NextJobStep(10.0 + kBackSettle - 0.1).kind, JobStep::Kind::kNone);
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+  EXPECT_TRUE(core.BladeWanted());
+  const JobStep back = core.NextJobStep(10.0 + kBackSettle);
+  ASSERT_EQ(back.kind, JobStep::Kind::kBack);
+  EXPECT_NEAR(back.path.poses.front().x, 1.64, 1e-9);
+  EXPECT_NEAR(back.path.poses.back().x, 1.34, 1e-9);
+}
 
 TEST(LogicMowing, AStuckPathBacksOutStraightWithTheBladeOnThenGoesOn) {
   TestCore core = StuckAt();

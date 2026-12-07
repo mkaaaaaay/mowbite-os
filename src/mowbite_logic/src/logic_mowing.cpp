@@ -713,9 +713,7 @@ bool MowingPart::BackOut(CoreAccess core, Reason* why) {
     return false;
   }
   ++stuck_tries_;
-  const double h = mower->heading;
-  back_ = Back{JobPose{mower->x - config.back_distance * std::cos(h), mower->y - config.back_distance * std::sin(h), h},
-               *why, std::nullopt, false};
+  back_ = Back{*why, std::nullopt, std::nullopt, std::nullopt, false};
   core.Notify("Mowing: the path got stuck (" + why->message + "), backing out " + Metres(config.back_distance) +
               " m, try " + std::to_string(stuck_tries_) + " of " + std::to_string(config.tries));
   json details = {{"try", stuck_tries_}, {"tries", config.tries}};
@@ -730,10 +728,18 @@ JobStep MowingPart::BackStep(CoreAccess core, double now_s) {
   Back& back = *back_;
   // NOLINTNEXTLINE(bugprone-unchecked-optional-access): as above
   const auto& mower = *core.pose();
-  // Straight back along the heading the mower has now, as far as the end of the leg lies behind it.
   const double h = mower.heading;
-  const double left = (mower.x - back.to.x) * std::cos(h) + (mower.y - back.to.y) * std::sin(h);
-  if (left < kBackDone) {
+  // The pose settles first (kBackSettle), the watch sensors are asked meanwhile; then the leg ends back_distance
+  // behind where the mower stands.
+  if (!back.since) back.since = now_s;
+  const bool settled = now_s - *back.since >= kBackSettle;
+  if (settled && !back.to) {
+    const double d = core.config().stuck.back_distance;
+    back.to = JobPose{mower.x - d * std::cos(h), mower.y - d * std::sin(h), h};
+  }
+  // Straight back along the heading the mower has now, as far as the end of the leg lies behind it.
+  const double left = back.to ? (mower.x - back.to->x) * std::cos(h) + (mower.y - back.to->y) * std::sin(h) : 0.0;
+  if (back.to && left < kBackDone) {
     back_.reset();
     resume_at_ = job_.progress();
     core.Notify("Mowing: backed out, on along the path");
@@ -745,7 +751,7 @@ JobStep MowingPart::BackStep(CoreAccess core, double now_s) {
   const bool set_up = obstacles.WatchReason() != "NOT_SET_UP";
   if (watched && set_up && !obstacles.WatchSees()) {
     if (!back.watch_since) back.watch_since = now_s;
-    if (now_s - *back.watch_since < core.config().obstacle.watch_wait) return step;
+    if (now_s - *back.watch_since < core.config().obstacle.watch_wait || !settled) return step;
     if (!std::exchange(back.told, true)) {
       core.AddEvent("REVERSING_WITHOUT_SIGHT", {{"reason", obstacles.WatchReason()},
                                                 {"source", obstacles.WatchSource()},
@@ -755,6 +761,7 @@ JobStep MowingPart::BackStep(CoreAccess core, double now_s) {
                   obstacles.WatchReason() + ")");
     }
   }
+  if (!settled) return step;
   const int count = static_cast<int>(std::ceil(left / kBackSpacing));
   for (int i = 0; i <= count; ++i) {
     const double d = left * i / count;

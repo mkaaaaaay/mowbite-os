@@ -187,12 +187,13 @@ class MowingPart {
   bool avoid_failed_ = false;
   // The map changed since the plan was made while the plan stayed (out of MOWING): until the next plan.
   bool plan_outdated_ = false;
-  // Backing out of where a path got stuck: where the leg ends, why the path stuck, since when it waits for the watch
-  // sensors and whether it told that it went without them. The tries at the place a path stuck last (its path in the
-  // plan and where the mower stood).
+  // Backing out of where a path got stuck: why the path stuck, since when the pose settles (kBackSettle), where the
+  // leg ends (laid once it has), since when it waits for the watch sensors and whether it told that it went without
+  // them. The tries at the place a path stuck last (its path in the plan and where the mower stood).
   struct Back {
-    JobPose to;
     Reason why;
+    std::optional<double> since;
+    std::optional<JobPose> to;
     std::optional<double> watch_since;
     bool told = false;
   };
