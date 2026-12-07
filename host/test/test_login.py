@@ -273,6 +273,59 @@ class Window(Base):
         self.assertIsNone(self.login.status()["window"])
         self.refused("AUTH_NO_WINDOW", self.anteroom, "auth.arm")
 
+    def test_status_names_why_the_last_window_ended(self):
+        self.assertIsNone(self.login.status()["closed"])
+        self.window()
+        self.assertIsNone(self.login.status()["closed"])
+        self.clock.t += 5
+        self.login.press()
+        self.assertEqual(self.login.status()["closed"], {"reason": "key", "t": int(self.clock.t)})
+        # The next window empties it.
+        self.window()
+        self.assertIsNone(self.login.status()["closed"])
+        self.world.rest = "the mower mows"
+        self.login.tick()
+        self.assertEqual(self.login.status()["closed"], {"reason": "moved", "t": int(self.clock.t)})
+        self.world.rest = None
+        self.window()
+        until = self.login.status()["window"]["until"]
+        self.clock.t += login.WINDOW_S + 3
+        # Away from rest as well by then: the time ended it first.
+        self.world.rest = "the mower mows"
+        self.login.tick()
+        self.assertEqual(self.login.status()["closed"], {"reason": "expired", "t": until})
+        self.world.rest = None
+        self.assertEqual(self.login.press(), "reset")
+        self.arm()
+        self.clock.t += 7
+        self.anteroom("auth.set_password", self.password_params(self.window_s))
+        self.assertEqual(self.login.status()["closed"], {"reason": "used", "t": int(self.clock.t)})
+
+    def test_why_the_window_ended_lapses(self):
+        self.window()
+        self.login.press()
+        self.clock.t += login.WINDOW_S - 1
+        self.login.tick()
+        self.assertEqual(self.login.status()["closed"]["reason"], "key")
+        self.clock.t += 1
+        self.assertIsNone(self.login.status()["closed"])
+        # A restart of the host forgets it as well.
+        self.window()
+        self.login.press()
+        self.assertIsNone(self.make().status()["closed"])
+
+    def test_a_request_that_ends_names_nothing(self):
+        _, commit = new_secret()
+        self.anteroom("auth.request_window", {"commit": commit})
+        self.world.rest = "the mower mows"
+        self.login.tick()
+        self.assertIsNone(self.login.status()["closed"])
+        self.world.rest = None
+        self.anteroom("auth.request_window", {"commit": new_secret()[1]})
+        self.clock.t += login.REQUEST_S + 1
+        self.login.tick()
+        self.assertIsNone(self.login.status()["closed"])
+
     def test_only_at_rest(self):
         self.world.rest = "the mower mows"
         self.refused("AUTH_NOT_AT_REST", self.anteroom, "auth.request_window", {"commit": new_secret()[1]})

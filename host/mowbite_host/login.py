@@ -156,6 +156,8 @@ class Login:
         self.busy = None
         self.request = None
         self.window = None
+        # How the last window ended, shown for WINDOW_S: {"reason": "key" | "moved" | "expired" | "used", "t": unix s}.
+        self.closed = None
         self.failure = None
         # Times of the requests of the last hour.
         self._asked = []
@@ -268,10 +270,12 @@ class Login:
         now = self.clock()
         retry = self._buckets.get("")
         info = self.info()
+        closed = self.closed if self.closed and self.closed["t"] + WINDOW_S > now else None
         return {"schema": SCHEMA, "mower_id": self.mower_id, "name": info.get("name"),
                 "platform": info.get("platform"), "state": self.state, "busy": self.busy,
                 "request": dict(self.request) if self.request else None,
                 "window": dict(self.window) if self.window else None,
+                "closed": dict(closed) if closed else None,
                 "retry_at": retry[1] if retry and retry[1] > now else None, "failure": self.failure,
                 "srp": dict(SRP_PROFILE), "t": int(now)}
 
@@ -282,9 +286,11 @@ class Login:
             self.request = None
             self.note({"type": "AUTH_REQUEST_EXPIRED", "severity": "info"})
         if self.window and self.window["until"] <= now:
-            self.window = None
+            self._close("expired", self.window["until"])
         if self.busy is None and (self.request or self.window) and self.at_rest() is not None:
-            self.request = self.window = None
+            if self.window:
+                self._close("moved", now)
+            self.request = None
         for table in (self._starts, self._confirmations):
             for key in [k for k, v in table.items() if v["until"] <= now]:
                 del table[key]
@@ -300,14 +306,14 @@ class Login:
         it away from rest ("refused"), and without either lifts the throttle of the requests ("reset")."""
         now = self.clock()
         if self._window_open():
-            self.window = None
+            self._close("key", now)
             self.note({"type": "AUTH_WINDOW_CLOSED", "severity": "info"})
             return "closed"
         if self.request and self.request["until"] > now:
             if self.at_rest() is not None:
                 return "refused"
             self.window = {"until": int(now) + WINDOW_S, "proof": proof, "commit": self.request["commit"]}
-            self.request = None
+            self.request = self.closed = None
             self.note({"type": "AUTH_WINDOW_OPENED", "severity": "warning"})
             return "opened"
         self._asked = []
@@ -315,6 +321,11 @@ class Login:
 
     def _window_open(self):
         return self.window is not None and self.window["until"] > self.clock()
+
+    def _close(self, reason, t):
+        """The window ends; the status names no one, only why and when."""
+        self.window = None
+        self.closed = {"reason": reason, "t": int(t)}
 
     def _rest(self):
         why = self.at_rest()
@@ -407,7 +418,8 @@ class Login:
             for account in [a for a in self._accounts if a["kind"] == "device"]:
                 self._drop(account)
         self._new_password(password)
-        self.state, self.window = "set", None
+        self.state = "set"
+        self._close("used", self.clock())
         self._save()
         self._apply()
         return {"state": "set"}
