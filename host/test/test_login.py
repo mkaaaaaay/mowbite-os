@@ -230,6 +230,24 @@ class Window(Base):
         self.assertIsNone(self.login.status()["request"])
         self.assertIn("AUTH_WINDOW_OPENED", self.world.types())
 
+    def test_a_second_press_closes_the_window_of_another_device(self):
+        # Someone else asked, a press opened the window for them: the next press takes it away again.
+        theirs = self.window()
+        self.assertEqual(self.login.press(), "closed")
+        self.assertIsNone(self.login.status()["window"])
+        self.assertEqual(self.world.types()[-1], "AUTH_WINDOW_CLOSED")
+        self.refused("AUTH_NO_WINDOW", self.anteroom, "auth.arm")
+        # Armed and without a password it is the same: no window, no password.
+        self.arm()
+        self.assertEqual(self.login.press(), "closed")
+        self.refused("AUTH_NO_WINDOW", self.anteroom, "auth.set_password", self.password_params(self.window_s))
+        self.assertEqual(self.login.status()["state"], "unset")
+        # A press after that is the usual one without a request, and a new request gets its window as before.
+        self.assertEqual(self.login.press(), "reset")
+        s = self.window()
+        self.anteroom("auth.set_password", self.password_params(s))
+        self.assertEqual(self.login.status()["state"], "set")
+
     def test_request_while_a_window_is_open_takes_nothing(self):
         s = self.window()
         _, theirs = new_secret()

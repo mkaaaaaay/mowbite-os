@@ -1861,6 +1861,10 @@ const std::vector<EventEntry>& Events() {
             "A press at the mower (a command as root where it has no key) opened the window of the login: for 10 min "
             "the device that asked for it may arm the login or set the password",
             {Text("severity", "Always warning", true, {"warning"}), Text("resume", "Always auto", true, {"auto"})}),
+      Event("AUTH_WINDOW_CLOSED", "host",
+            "A press at the mower (a command as root where it has no key) closed the open window of the login before "
+            "its time: whoever asked for it can no longer arm the login or set the password",
+            Notice({})),
       Event("AUTH_PASSWORD_SET", "host",
             "The password of the login was set at the mower or changed in the app; set at the mower, every device "
             "signs in again, Home Assistant stays",

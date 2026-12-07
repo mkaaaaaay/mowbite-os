@@ -186,6 +186,7 @@ class Tones:
     REQUEST = ((1175, 0.08),)
     OPENED = ((784, 0.12), (1175, 0.12), (784, 0.12), (1175, 0.3))
     REFUSED = ((440, 0.25), (330, 0.4))
+    CLOSED = ((1175, 0.12), (784, 0.3))
 
 
 class Auth:
@@ -385,7 +386,7 @@ class Auth:
 
     def press(self, proof="button"):
         what = self.login.press(proof)
-        self.play({"opened": Tones.OPENED, "refused": Tones.REFUSED}.get(what, Tones.REQUEST))
+        self.play({"opened": Tones.OPENED, "refused": Tones.REFUSED, "closed": Tones.CLOSED}.get(what, Tones.REQUEST))
         self._after()
         return what
 

@@ -295,9 +295,14 @@ class Login:
                 print(f"login: the broker did not take the list: {error}", flush=True)
 
     def press(self, proof="button"):
-        """A short press of the key (proof "button") or its stand-in on a mower without one ("console"): opens the window of the open request ("opened"), refuses away from rest
-        ("refused"), and without a request lifts the throttle of the requests ("reset")."""
+        """A short press of the key (proof "button") or its stand-in on a mower without one ("console"): closes an
+        open window, whoever asked for it ("closed"), else opens the window of the open request ("opened") or refuses
+        it away from rest ("refused"), and without either lifts the throttle of the requests ("reset")."""
         now = self.clock()
+        if self._window_open():
+            self.window = None
+            self.note({"type": "AUTH_WINDOW_CLOSED", "severity": "info"})
+            return "closed"
         if self.request and self.request["until"] > now:
             if self.at_rest() is not None:
                 return "refused"

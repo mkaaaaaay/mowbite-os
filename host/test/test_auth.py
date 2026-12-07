@@ -247,6 +247,18 @@ class Flow(Base):
         self.assertEqual(self.status()["window"]["proof"], "console")
         self.assertFalse(os.path.exists(self.paths.login_press))
 
+    def test_a_press_with_the_window_open_closes_it_with_its_own_tone(self):
+        self.ask("auth.request_window", {"commit": new_secret()[1]})
+        played = []
+        self.auth.play = played.append
+        self.assertEqual(self.auth.press(), "opened")
+        self.assertEqual(self.auth.press(), "closed")
+        self.assertIsNone(self.status()["window"])
+        self.assertEqual(played, [auth.Tones.OPENED, auth.Tones.CLOSED])
+        self.assertNotIn(auth.Tones.CLOSED, (auth.Tones.OPENED, auth.Tones.REFUSED, auth.Tones.REQUEST))
+        events = [json.loads(text) for topic, text, _ in self.sent if topic == auth.EVENT]
+        self.assertEqual(events[-1], {"type": "AUTH_WINDOW_CLOSED", "severity": "info", "resume": "auto"})
+
     def test_events_go_to_the_bridge(self):
         self.ask("auth.request_window", {"commit": new_secret()[1]})
         events = [json.loads(text) for topic, text, _ in self.sent if topic == auth.EVENT]
