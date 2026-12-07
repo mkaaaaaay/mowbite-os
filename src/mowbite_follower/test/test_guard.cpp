@@ -309,9 +309,11 @@ TEST(TurnRoom, TheSweptBodyStaysInTheLawnOrTheTurnIsRefused) {
   const std::string left = BodyRoom(fence, kBody, 0.05).Check({5, 5.7, 0}, M_PI / 2);
   EXPECT_NE(left.find("0.34 m further out of the allowed areas"), std::string::npos) << left;
   EXPECT_EQ(BodyRoom(fence, kBody, 0.05).Check({5, 5.7, 0}, -M_PI / 2), "");
-  // Start and end in the lawn, the nose over the edge half way.
-  EXPECT_NE(BodyRoom(fence, kBody, 0.05).Check({5, 5.5, 0}, M_PI), "");
-  EXPECT_EQ(BodyRoom(fence, kBody, 0.05).Check({5, 5.5, 0}, -M_PI), "");
+  // Start and end in the lawn, the nose over the edge half way: 0.34 m, more than the side reaches over it along the
+  // edge. 0.5 m from the edge it is 0.14 m, within that band.
+  EXPECT_NE(BodyRoom(fence, kBody, 0.05).Check({5, 5.7, 0}, M_PI), "");
+  EXPECT_EQ(BodyRoom(fence, kBody, 0.05).Check({5, 5.7, 0}, -M_PI), "");
+  EXPECT_EQ(BodyRoom(fence, kBody, 0.05).Check({5, 5.5, 0}, M_PI), "");
 }
 
 TEST(TurnRoom, ABodyOverTheEdgeAlreadyMayTurnAsLongAsItGetsNoFurtherOut) {
@@ -320,16 +322,16 @@ TEST(TurnRoom, ABodyOverTheEdgeAlreadyMayTurnAsLongAsItGetsNoFurtherOut) {
   // 3 degrees towards it add 0.03 m at the front corner.
   EXPECT_EQ(BodyRoom(fence, kBody, 0.05).Check({5, 5.9, 0}, 3.0 * M_PI / 180.0), "");
   EXPECT_EQ(BodyRoom(fence, kBody, 0.05).Check({5, 5.9, 0}, -M_PI / 2), "");
-  // Towards the edge the nose gets 0.41 m further out.
+  // Towards the edge the nose gets 0.54 m over it, from within the band of the edge.
   const std::string left = BodyRoom(fence, kBody, 0.05).Check({5, 5.9, 0}, M_PI / 2);
-  EXPECT_NE(left.find("0.41 m further out of the allowed areas"), std::string::npos) << left;
+  EXPECT_NE(left.find("0.54 m further out of the allowed areas"), std::string::npos) << left;
 }
 
 TEST(TurnRoom, TheToleranceCountsForTheCornerOfTheBody) {
   const Geofence fence({kLawn}, {}, 0.5);
-  // The front corner reaches 0.644 m: 0.024 m over the edge.
-  EXPECT_EQ(BodyRoom(fence, kBody, 0.05).Check({5, 5.38, 0}, M_PI / 2), "");
-  EXPECT_NE(BodyRoom(fence, kBody, 0.01).Check({5, 5.38, 0}, M_PI / 2), "");
+  // The front corner reaches 0.644 m: 0.26 m over the edge, 0.025 m beyond what the side reaches over it.
+  EXPECT_EQ(BodyRoom(fence, kBody, 0.05).Check({5, 5.616, 0}, M_PI / 2), "");
+  EXPECT_NE(BodyRoom(fence, kBody, 0.01).Check({5, 5.616, 0}, M_PI / 2), "");
 }
 
 TEST(TurnRoom, NeighbouringAreasAreOneRoom) {
@@ -462,6 +464,25 @@ TEST(BodyRoom, BeyondTheBandAlreadyATurnMayTakeItNoDeeper) {
   EXPECT_NE(room.Check({25, 3.3, 0}, M_PI / 2), "");
 }
 
+TEST(TurnRoom, PastAnEdgeOfTheAreasTheBodyTurnsWithinTheBandOfThatEdge) {
+  // The edge of an area is a line of the mower's middle like an obstacle of the map (Tron 1, 07.12.: the turn the
+  // way home ends with 0.24 m from the edge, and one at the start of a path 0.48 m from it, were refused for 0.07
+  // and 0.12 m over the edge, where the planner had planned them).
+  const Geofence fence({kLawn}, {}, 0.5);
+  const BodyRoom room(fence, kTron, 0.05);
+  // 0.48 m from the top edge: the front corner (0.65 m) sweeps 0.17 m over it, the side goes 0.235 m over it.
+  EXPECT_EQ(room.Check({5, 5.52, 0}, 129.0 * M_PI / 180.0), "");
+  EXPECT_EQ(room.Check({5, 5.52, M_PI}, -129.0 * M_PI / 180.0), "");
+  // 0.24 m from it facing along it: round over the lawn, and round over the edge, where the nose gets 0.37 m over it.
+  EXPECT_EQ(room.Check({5, 5.76, 0}, -175.0 * M_PI / 180.0), "");
+  const std::string over = room.Check({5, 5.76, 0}, 175.0 * M_PI / 180.0);
+  EXPECT_NE(over.find("further out of the allowed areas"), std::string::npos) << over;
+  // At a corner of the lawn the band is the body turning there from one edge to the next, not round the outside of
+  // the corner.
+  EXPECT_EQ(room.Check({9.95, 5.95, M_PI / 2}, M_PI / 2), "");
+  EXPECT_NE(room.Check({9.9, 5.9, 0}, M_PI / 2), "");
+}
+
 namespace {
 
 using mowbite_follower::AlongWay;
@@ -508,18 +529,21 @@ TEST(Escape, AlongAWayStraightOrOnAnArc) {
 TEST(Escape, AheadToWhereTheTurnGoesAwayFromTheEdge) {
   const Geofence fence({kLawn}, {}, 0.5);
   const BodyRoom room(fence, kBody, 0.05);
-  // Backed up to the top edge, facing south: turning round swings the nose 0.49 m out of the lawn. The arcs get away
-  // from the edge too slowly, back goes nearer.
+  // Backed up to the top edge, facing south: turning round swings the nose 0.49 m out of the lawn, 0.21 m beyond the
+  // band of the edge. Straight ahead is the shortest way to where it stays within it, back goes nearer.
   const mowbite_follower::Pose2 at{5, 5.85, -M_PI / 2};
   ASSERT_NE(room.Check(at, M_PI), "");
   const std::vector<EscapeWay> ways = room.Escapes(at, M_PI, 0.5);
-  ASSERT_EQ(ways.size(), 1u);
-  EXPECT_NEAR(ways[0].metres, 0.45, 1e-9);
+  ASSERT_FALSE(ways.empty());
+  EXPECT_NEAR(ways[0].metres, 0.25, 1e-9);
   EXPECT_EQ(ways[0].curve, 0.0);
-  EXPECT_EQ(TurnAtEnd(room, at, M_PI, ways[0]), "");
-  EXPECT_TRUE(BaseStaysIn(fence, at, ways[0]));
-  // Not within 0.4 m.
-  EXPECT_TRUE(room.Escapes(at, M_PI, 0.4).empty());
+  for (const EscapeWay& way : ways) {
+    EXPECT_GT(way.metres, 0.0);
+    EXPECT_EQ(TurnAtEnd(room, at, M_PI, way), "");
+    EXPECT_TRUE(BaseStaysIn(fence, at, way));
+  }
+  // Not within 0.2 m.
+  EXPECT_TRUE(room.Escapes(at, M_PI, 0.2).empty());
 }
 
 TEST(Escape, BehindWhenAheadOnlyGoesDeeper) {
@@ -551,9 +575,9 @@ TEST(Escape, BehindWhenAheadOnlyGoesDeeper) {
 TEST(Escape, AnArcAwayFromAnEdgeWhereStraightStaysAlongIt) {
   const Geofence fence({kLawn}, {}, 0.5);
   const BodyRoom room(fence, kBody, 0.05);
-  // Along the top edge facing east: turning towards it swings the nose out, straight on it stays as near, the arc to
-  // the left goes nearer, the one to the right gets away from it.
-  const mowbite_follower::Pose2 at{5, 5.55, 0};
+  // Along the top edge facing east: turning towards it swings the nose out beyond the band of the edge, straight on
+  // it stays as near, the arc to the left goes nearer, the one to the right gets away from it.
+  const mowbite_follower::Pose2 at{5, 5.75, 0};
   ASSERT_NE(room.Check(at, M_PI / 2), "");
   const std::vector<EscapeWay> ways = room.Escapes(at, M_PI / 2, 0.5);
   ASSERT_EQ(ways.size(), 1u);
@@ -569,8 +593,8 @@ TEST(Escape, NoneAlongAnEdgeAndNeverOutOfTheLawn) {
   const Geofence fence({kLawn}, {}, 0.5);
   const BodyRoom room(fence, kBody, 0.05);
   // Along the top edge, nearer: no way gets far enough from it within 0.5 m.
-  ASSERT_NE(room.Check({5, 5.7, 0}, M_PI / 2), "");
-  EXPECT_TRUE(room.Escapes({5, 5.7, 0}, M_PI / 2, 0.5).empty());
+  ASSERT_NE(room.Check({5, 5.9, 0}, M_PI / 2), "");
+  EXPECT_TRUE(room.Escapes({5, 5.9, 0}, M_PI / 2, 0.5).empty());
   // Facing out at the top edge with an obstacle beside: ahead would take base_link out of the lawn.
   const Ring box{{4.0, 5.0}, {4.9, 5.0}, {4.9, 5.6}, {4.0, 5.6}};
   const Geofence boxed({kLawn}, {box}, 0.0);

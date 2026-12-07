@@ -402,6 +402,16 @@ void BodyRoom::LinesInReach(double x, double y, std::vector<std::pair<const Ring
   }
 }
 
+bool BodyRoom::InAreaBand(const Point2& q) const {
+  const auto& allowed = fence_.allowed();
+  for (size_t i = 0; i < allowed.size(); i++) {
+    if (!InReach(allowed[i], q.x, q.y, grown_radius_)) continue;
+    if (!area_bands_[i]) area_bands_[i] = std::make_shared<const LineBand>(allowed[i], grown_radius_);
+    if (area_bands_[i]->Covers(grown_, q)) return true;
+  }
+  return false;
+}
+
 double BodyRoom::BeyondBand(const Pose2& pose) const {
   std::vector<std::pair<const Ring*, const LineBand*>> banded;
   std::vector<const Ring*> edges;
@@ -452,6 +462,7 @@ BodyRoom::Depth BodyRoom::Measure(const Pose2& at, double delta, Depth* at_start
         if (outside == 0.0) break;
       }
       most.out = std::max(most.out, outside);
+      if (outside > most.past && !InAreaBand(p)) most.past = outside;
     }
     // An obstacle smaller than the body: its corners inside the body.
     Ring placed;
@@ -482,9 +493,10 @@ std::string BodyRoom::Check(const Pose2& at, double delta) const {
     return Format("turning on the spot by %.0f deg, the body would reach %.2f m further beyond the band of an obstacle of "
                   "the map", degrees, most.beyond - start.beyond);
   }
-  if (most.out - start.out > tolerance_) {
+  // The edge of an area is a line of the mower's middle as well: what its band covers is no further out.
+  if (most.past - start.past > tolerance_) {
     return Format("turning on the spot by %.0f deg, the body would get %.2f m further out of the allowed areas",
-                  degrees, most.out - start.out);
+                  degrees, most.past - start.past);
   }
   return "";
 }
@@ -547,20 +559,11 @@ bool BodyRoom::InRoom(const Pose2& pose) const {
   std::vector<const Ring*> edges;
   LinesInReach(pose.x, pose.y, &banded, &edges);
   const BandCells cells(pose.x, pose.y, radius_ + kRoomStep, banded, grown_);
-  const auto& allowed = fence_.allowed();
-  std::vector<size_t> areas;
-  for (size_t i = 0; i < allowed.size(); i++) {
-    if (InReach(allowed[i], pose.x, pose.y, grown_radius_)) areas.push_back(i);
-  }
   const auto in_areas = [&](const Point2& q) {
-    for (const size_t i : areas) {
-      if (InsideRing(allowed[i], q.x, q.y)) return true;
+    for (const Ring& ring : fence_.allowed()) {
+      if (InReach(ring, q.x, q.y, 0) && InsideRing(ring, q.x, q.y)) return true;
     }
-    for (const size_t i : areas) {
-      if (!area_bands_[i]) area_bands_[i] = std::make_shared<const LineBand>(allowed[i], grown_radius_);
-      if (area_bands_[i]->Covers(grown_, q)) return true;
-    }
-    return false;
+    return InAreaBand(q);
   };
   const double c = std::cos(pose.yaw);
   const double s = std::sin(pose.yaw);

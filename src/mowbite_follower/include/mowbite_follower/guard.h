@@ -75,8 +75,9 @@ struct LineBand {
 // The room of the body (base_link) for turns on the spot within a geofence. The rule of the planner (space._body_space,
 // the user 05.12.): an obstacle of the map is a line of the mower's middle, the body may be where it was with its
 // middle on that line either way round (its band); of one smaller than that band nothing is (less than kRestArea
-// left), its line is its edge then, as with obstacles. The band here is that of the body grown by tolerance, for the
-// noise of the pose.
+// left), its line is its edge then, as with obstacles. The edge of an allowed area is such a line too: a turn may
+// take the body over it within its band. The band here is that of the body grown by tolerance, for the noise of the
+// pose.
 // The pose metres along way from at.
 Pose2 AlongWay(const Pose2& at, const EscapeWay& way);
 
@@ -84,8 +85,9 @@ class BodyRoom {
  public:
   BodyRoom(Geofence fence, Ring body, double tolerance);
   // Empty if the body, turned on the spot at the place of at from its heading by delta rad, gets at most tolerance m
-  // further out of the allowed areas, into an obstacle and beyond the band of an obstacle of the map than it is before
-  // the turn; else by how much more. Not for more than one thread at a time (it keeps what it worked out).
+  // further out of the allowed areas beyond the band of their edges, into an obstacle and beyond the band of an
+  // obstacle of the map than it is before the turn; else by how much more. Not for more than one thread at a time (it
+  // keeps what it worked out).
   std::string Check(const Pose2& at, double delta) const;
   // m the body at pose is beyond the band of the obstacles of the map: how far its deepest such point is from their
   // lines, 0 within it.
@@ -105,17 +107,21 @@ class BodyRoom {
   std::vector<EscapeWay> WaysIn(const Pose2& at, double max_m) const;
 
  private:
-  // The most the body gets out of the allowed areas, into an obstacle and beyond a band of an obstacle of the map.
+  // The most the body gets out of the allowed areas, into an obstacle and beyond a band of an obstacle of the map;
+  // past: out of the allowed areas where the band of their edges does not reach.
   struct Depth {
     double out = 0;
     double into = 0;
     double beyond = 0;
+    double past = 0;
   };
   // Over the turn by delta from at, and at its start in at_start.
   Depth Measure(const Pose2& at, double delta, Depth* at_start) const;
   // The obstacles of the map within reach of (x, y) that have a band, and those that are edges themselves.
   void LinesInReach(double x, double y, std::vector<std::pair<const Ring*, const LineBand*>>* banded,
                     std::vector<const Ring*>* edges) const;
+  // Whether the band of the edge of an allowed area within reach of q covers it.
+  bool InAreaBand(const Point2& q) const;
   // The ways of Escapes to the nearest place along each where there holds.
   std::vector<EscapeWay> Ways(const Pose2& at, double max_m, const std::function<bool(const Pose2&)>& there) const;
 
