@@ -16,7 +16,7 @@ Checks: >
   clang-analyzer-*,
   -clang-analyzer-optin.performance.Padding
 WarningsAsErrors: ''
-HeaderFilterRegex: '/src/(mowbite_[a-z_]+|tron_[a-z_]+|xcore_driver)/(include|src)/'
+HeaderFilterRegex: '/src/(mowbite_[a-z_]+|tron_[a-z_]+|xcore_driver|om_v1_board|xesc_link)/(include|src)/'
 FormatStyle: none
 CheckOptions:
   # rclcpp takes the callback of async_send_request only with the future by value

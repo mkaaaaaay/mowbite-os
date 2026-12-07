@@ -15,7 +15,9 @@ without ROS in a library of its own with gtests; the node stays thin. Build the 
 with `mowbite_component_register` instead of `rclcpp_components_register_node` (hidden symbols, several MB less RSS)
 and give the base class `mowbite_component::StartupOnly(options)`: parameters are read once at the start, there are
 no parameter services. A driver on a serial port takes it from `mowbite_serial` (`SerialPort`: raw 8N1, exclusive;
-`ProcessesUsing`: who else holds the device, asked before the port is opened).
+`ProcessesUsing`: who else holds the device, asked before the port is opened). It also has what several boards
+frame their bytes with: `cobs.h` (COBS blocks with a CRC-16, a parser that counts what it drops) and `bytes.h`
+(fields low or high byte first), so a codec holds only the fields of its board.
 
 | What | Name | Type |
 |---|---|---|
@@ -62,7 +64,9 @@ Duties:
   flags to drop; a new reason within it ends the window without releasing.
 - A new emergency bit goes into `EmergencyBits()` of `mowbite_api/src/catalog.cpp` with its class: symptom (in
   `ClassifiedBits`) when it only tells that a part went silent or timed out, else cause; the stop book explains a stop
-  only by a bit of class cause.
+  only by a bit of class cause. Constants named `kReason<Name> = 1 << n` or `kEmergency<Name> = 1 << n` are checked
+  against that list in every source (`test_catalog.cpp`), so the bits of your board's own frames get another name
+  (`kBoardEmergencyStop`).
 - `latch_count` of `hw/status` goes up with every reason that latches and is never 0 once one did. A release that
   carries it is refused with `LATCH_CHANGED` when another reason latched since: so the setup program releases the
   emergency of an input it just checked and never one that came meanwhile. A driver that leaves it 0 gets no such

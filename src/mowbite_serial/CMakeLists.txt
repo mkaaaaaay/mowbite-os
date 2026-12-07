@@ -8,9 +8,9 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 find_package(ament_cmake REQUIRED)
 find_package(mowbite_hold REQUIRED)
 
-# The port of a driver, the processes that hold a device, the serial devices of the machine and what a port sends,
-# without ROS.
-add_library(mowbite_serial STATIC src/serial_port.cpp src/ports.cpp src/recognize.cpp)
+# The port of a driver, the processes that hold a device, the serial devices of the machine, what a port sends and
+# the framing boards share (COBS with a CRC-16, fields by byte order), without ROS.
+add_library(mowbite_serial STATIC src/serial_port.cpp src/ports.cpp src/recognize.cpp src/cobs.cpp)
 target_include_directories(mowbite_serial PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -26,7 +26,7 @@ install(TARGETS mowbite_serial
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  ament_add_gtest(mowbite_serial_test test/test_serial_port.cpp)
+  ament_add_gtest(mowbite_serial_test test/test_serial_port.cpp test/test_cobs.cpp)
   target_link_libraries(mowbite_serial_test mowbite_serial util)
   find_package(mowbite_gnss REQUIRED)
   find_package(mowbite_ntrip REQUIRED)
