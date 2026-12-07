@@ -1,0 +1,6 @@
+# The mowers on OpenMower this release is offered to by the MowBite Updater, a model per line:
+#   <key> platform=<platform of the OS> confirm=owner <field>=<value[,value]>...
+# A line fits a mower while each field has one of its values there: a key of OpenMower's .env, or a path of
+# mower_params.yaml with / between its levels. The owner picks the model among those that fit; names and pictures
+# are in models.json and <key>.svg or <key>.png.
+nx60i platform=nx60i confirm=owner HARDWARE_PLATFORM=2 ll/board=YardForce

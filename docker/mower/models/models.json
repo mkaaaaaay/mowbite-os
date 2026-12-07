@@ -1,0 +1,8 @@
+{
+  "nx60i": {
+    "texts": {
+      "en": {"name": "YardForce NX60i", "text": "NX60i with the OpenMower board (xCore) built in."},
+      "de": {"name": "YardForce NX60i", "text": "NX60i mit eingebauter OpenMower-Platine (xCore)."}
+    }
+  }
+}

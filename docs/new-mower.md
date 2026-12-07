@@ -624,6 +624,16 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   `docker exec <container> mowbite-migrate export /export` while the mower rests (exit 0 written, 2 not at rest,
   1 error) writes `map.json` in OpenMower's fields and `report.json`, whose `lost` lists what OpenMower cannot hold
   (other area types, inactive areas, properties, dimensions or NTRIP changed since the import).
+- Offered by the MowBite Updater to a mower on OpenMower with Docker: the image of `docker/os.Dockerfile` carries the
+  stack of such a mower under `/usr/share/mowbite-os/mower` (the compose file, `mosquitto.conf`, `env.example`; the
+  updater takes `nx60i.compose.yaml` for each of them today). The compose file reads `MOWBITE_OS_TAG`,
+  `MOWBITE_PLATFORM` and `MOWBITE_MODEL` from `.env`, mounts OpenMower's folders read only and has `./export` for the
+  way back. A line of `docker/mower/models/models.txt` names the model, its platform and the values that tell it on
+  OpenMower (keys of its `.env`, paths of `mower_params.yaml`); `models.json` has its name and a sentence in `en` and
+  `de`, `<key>.svg` or `<key>.png` a square picture in fixed colours that reads on a light and on a dark ground.
+  `publish.py --image` (`platform/tron/bundle`) puts these files into the release of the OS and the image with the
+  platforms of the models into its entry of the index. The updater offers the release to a mower whose values fit a
+  line, and the owner picks the model.
 - Map and settings live in the data dir, never in a container volume. The journal has a folder of its own outside it
   (`journal_dir`, a bind mount like the data dir); its incidents lie in `journal_dir/incidents`.
 - The data dir has to stay writable for the OS: while `os-session.json` or `restart-hold.json` cannot be written
@@ -1073,6 +1083,8 @@ shows it on the simulated Tron.
 - [ ] Every node of your own in the container attached to the watch (`test_stack.py`)
 - [ ] Simulation: mowing, going home, docking; `app_interface_check`
 - [ ] Way onto the mower chosen, limits for logs and journal, data dir writable (a start works)
+- [ ] From OpenMower by the MowBite Updater: a line in `docker/mower/models/models.txt`, texts and a picture beside
+      it, `platform/tron/bundle/test_update.py` green
 - [ ] mowbite-host with its carrier: base version, two keys in allowed_signers, `test_e2e.py` green
 - [ ] The app served (mowbite-web or the like) without root, `/cgi-bin/*` 404, the cross-origin header as above,
       broker WebSocket open

@@ -4,11 +4,13 @@ its session file.
   python3 -I platform/tron/bundle/test_update.py
 """
 import contextlib
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1026,6 +1028,123 @@ class PublishTest(Base):
         result, taken = self.taken("preview")
         self.assertEqual((result["result"], taken), ("ok", [("os", A)]))
 
+    # An OS for the Tron in the index, docker answering for image as for a list of images (answer: instead of it).
+    def os_with_image(self, answer=None):
+        meta = {"format": 2, "component": "os", "revision": R, "commit": R + "0" * 28, "serial": 5, "base": 1,
+                "runtime_packages": [], "platforms": ["tron"]}
+        self.assertEqual(self.publish(self.key, self.bundle(R, meta=meta)).returncode, 0)
+        labels = {"org.opencontainers.image.revision": R + "0" * 28, "mowbite.min_app": "1.4.0",
+                  "mowbite.xcore.firmware.major": "1"}
+        if answer is None:
+            answer = {f"linux/{arch}": {"architecture": arch, "os": "linux", "config": {"Labels": labels}}
+                      for arch in ("amd64", "arm64")}
+        self.write(os.path.join(self.root, "docker.json"), json.dumps(answer))
+        docker = os.path.join(self.root, "bin", "docker")
+        self.write(docker, '#!/bin/sh\n[ "$3 $4" = "inspect $IMAGE" ] && cat "$(dirname "$0")/../docker.json"\n', 0o755)
+        os.environ.update(DOCKER=docker, IMAGE=IMAGE)
+        return labels
+
+    # A copy of the models of the repo with change(folder) applied.
+    def models(self, change=lambda folder: None):
+        folder = os.path.join(self.root, "models")
+        shutil.rmtree(folder, ignore_errors=True)
+        shutil.copytree(MODELS, folder)
+        change(folder)
+        return folder
+
+    def test_an_image_and_its_models_join_the_entry_of_the_os(self):
+        self.os_with_image()
+        done = self.publish("--image", self.key, f"os-{R}", IMAGE, MODELS)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        entry, = self.index()["bundles"]
+        self.assertEqual((entry["image"], entry["platforms"], entry["channel"]), (IMAGE, ["tron", "nx60i"], "preview"))
+        # The line as the MowBite Updater reads it: the OS, its platforms, release, serial and image.
+        with open(os.path.join(self.store, "index", "index.json")) as f:
+            line, = [line for line in f if re.match(r' *\{"component": *"os"', line)]
+        for pattern in (r'"platforms": *\["tron","nx60i"\]', rf'"release": *"os-{R}"', r'"serial": *5[,}]',
+                        rf'"image": *"{re.escape(IMAGE)}"'):
+            self.assertRegex(line, pattern)
+        release = os.path.join(self.store, f"os-{R}")
+        with open(os.path.join(release, "models.txt")) as f:
+            key, *fields = [line for line in f if not line.startswith("#")][0].split()
+        self.assertEqual((key, fields[:2]), ("nx60i", ["platform=nx60i", "confirm=owner"]))
+        # A model per line, with the picture of the release.
+        with open(os.path.join(release, "models.json")) as f:
+            text = f.read()
+        line, = [line for line in text.splitlines() if re.match(r'"nx60i": *\{.*\},?$', line)]
+        model = json.loads(text)["nx60i"]
+        with open(os.path.join(release, "nx60i.svg"), "rb") as f:
+            picture = f.read()
+        self.assertEqual(model["image"], {"type": "image/svg+xml", "sha256": hashlib.sha256(picture).hexdigest(),
+                                          "bytes": len(picture)})
+        self.assertTrue(model["texts"]["en"]["name"] and model["texts"]["de"]["name"])
+        # The compose file of the mower pulls from the repo the index names.
+        with open(os.path.join(MODELS, "..", "nx60i.compose.yaml")) as f:
+            self.assertIn(f"image: {IMAGE.split(':')[0]}:", f.read())
+        # The Tron still takes the bundle, and the same image and models go once more.
+        self.assertEqual(self.taken("preview")[1], [("os", R)])
+        self.assertEqual(self.publish("--image", self.key, f"os-{R}", IMAGE, MODELS).returncode, 0)
+        self.assertEqual(self.index()["bundles"][0]["platforms"], ["tron", "nx60i"])
+
+    def test_an_image_that_is_not_the_one_of_the_release_is_refused(self):
+        labels = self.os_with_image()
+        arm64 = {"architecture": "arm64", "os": "linux", "config": {"Labels": labels}}
+        other = {**labels, "org.opencontainers.image.revision": "f" * 40}
+        for why, answer in (("not from", {"linux/arm64": {**arm64, "config": {"Labels": other}}}),
+                            ("linux/arm64", {"linux/amd64": {**arm64, "architecture": "amd64"}}),
+                            ("label", {**arm64, "config": {"Labels": {k: v for k, v in labels.items()
+                                                                      if k != "mowbite.xcore.firmware.major"}}}),
+                            ("cannot be read", "x")):
+            self.write(os.path.join(self.root, "docker.json"), json.dumps(answer))
+            done = self.publish("--image", self.key, f"os-{R}", IMAGE, MODELS)
+            self.assertNotEqual(done.returncode, 0, why)
+            self.assertIn(why, done.stderr)
+        # Not public, another repo, no digest, an entry that is not there.
+        self.write(os.path.join(self.root, "docker.json"), json.dumps(arm64))
+        for tag, image in ((f"os-{R}", IMAGE.replace("sha256:1", "sha256:2")),
+                           (f"os-{R}", IMAGE.replace("mkaaaaaay", "other")), (f"os-{R}", IMAGE.split("@")[0]),
+                           (f"os-{'9' * 12}", IMAGE)):
+            self.assertNotEqual(self.publish("--image", self.key, tag, image, MODELS).returncode, 0, image)
+        self.assertNotIn("image", self.index()["bundles"][0])
+        self.assertNotIn("models.txt", os.listdir(os.path.join(self.store, f"os-{R}")))
+        # A single image for arm64 goes; another one for the same release then does not.
+        self.assertEqual(self.publish("--image", self.key, f"os-{R}", IMAGE, MODELS).returncode, 0)
+        os.environ["IMAGE"] = IMAGE.replace("sha256:1", "sha256:2")
+        done = self.publish("--image", self.key, f"os-{R}", os.environ["IMAGE"], MODELS)
+        self.assertIn("already", done.stderr)
+
+    def test_models_the_updater_or_the_app_would_leave_out_are_refused(self):
+        self.os_with_image()
+
+        def line(text):
+            return lambda folder: self.write(os.path.join(folder, "models.txt"), text + "\n")
+
+        def said(texts):
+            return lambda folder: self.write(os.path.join(folder, "models.json"), json.dumps(texts))
+        good = "nx60i platform=nx60i confirm=owner HARDWARE_PLATFORM=2"
+        for why, change in (
+                ("fits every mower", line("nx60i platform=nx60i confirm=owner")),
+                ("no confirm", line("nx60i platform=nx60i HARDWARE_PLATFORM=2")),
+                ("no platform of the tree", line(good.replace("platform=nx60i", "platform=other"))),
+                ("no value", line(good + " ll/board")),
+                ("no field the updater reads", line(good + " board=YardForce")),
+                ("a key the app drops", line(good.replace("nx60i ", "nx_60i ", 1))),
+                ("twice", line(good + "\n" + good)),
+                ("no model", line("# none")),
+                ("no texts", said({})),
+                ("no english name", said({"nx60i": {"texts": {"de": {"name": "NX60i"}}}})),
+                ("a text that is no string", said({"nx60i": {"texts": {"en": {"name": "NX60i", "text": 1}}}})),
+                ("a model without a line", said({"nx60i": {"texts": {"en": {"name": "a"}}},
+                                                 "other": {"texts": {"en": {"name": "b"}}}})),
+                ("no picture", lambda folder: os.remove(os.path.join(folder, "nx60i.svg"))),
+                ("two pictures", lambda folder: self.write(os.path.join(folder, "nx60i.png"), "png")),
+                ("a picture too large", lambda folder: self.write(os.path.join(folder, "nx60i.svg"), "x" * 262145))):
+            done = self.publish("--image", self.key, f"os-{R}", IMAGE, self.models(change))
+            self.assertNotEqual(done.returncode, 0, why)
+            self.assertTrue(done.stderr.startswith("publish: "), (why, done.stderr))
+        self.assertNotIn("image", self.index()["bundles"][0])
+        self.assertEqual(self.publish("--image", self.key, f"os-{R}", IMAGE, self.models()).returncode, 0)
+
     def test_vendor_files_are_never_published(self):
         for name in ("install/share/models/x.rknn", "install/lib/librknnrt.so"):
             done = self.publish(self.key, self.bundle(A, extra={f"{A}/{name}": b"x"}))
@@ -1040,6 +1159,10 @@ class PublishTest(Base):
 
 
 A, B, C, D, E = "aaaaaaa", "bbbbbbb", "ccccccc", "ddddddd", "eeeeeee"
+# An OS release by the twelve places of its commit, with an image for mowers that run it with Docker.
+R = "0123456789ab"
+IMAGE = "ghcr.io/mkaaaaaay/mowbite-os:0123456@sha256:" + "1" * 64
+MODELS = os.path.join(HERE, "..", "..", "..", "docker", "mower", "models")
 PLANNER, APP, HOST = "opt/mowbite-planner", "opt/mowbite-app", "opt/mowbite-host"
 
 if __name__ == "__main__":

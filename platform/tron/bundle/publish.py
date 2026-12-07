@@ -5,6 +5,7 @@
   python3 -I publish.py --listed [--stable] <private key> <bundle.tar.gz>...
   python3 -I publish.py --base [--stable] <private key> <platform>-base-<revision>...
   python3 -I publish.py --promote <private key> <component>-<revision>
+  python3 -I publish.py --image <private key> os-<revision> <image> <folder of models>
 
 preview by default, --stable and --promote (preview to stable) only on the owner's word. Each bundle of any component
 has to hold for allowed_signers of the rootfs (or MOWBITE_SIGNERS); one with a model or the NPU runtime of the vendor
@@ -14,6 +15,11 @@ component; releases stay. Needs gh logged in with write access to the repo; GH r
 --listed names bundles whose release is already there with the same file. --base names base systems of the installer
 by their release, from its base.json (<platform>-base, base number); updaters take no such entry, the installer takes
 the newest base an OS bundle fits from it.
+--image adds the container image of an OS in the index (IMAGE, by its digest) to its entry, for mowers that run the
+OS with Docker: the MowBite Updater of a mower on OpenMower offers it to the mowers models.txt of the folder names
+(docker/mower/models). The image has to be public, built from the commit of the entry and for arm64; the files of the
+folder go into the release first (models.json with each picture's type, sum and size), then the entry gets image and
+the platforms of the models. A stable entry with an image is offered to every such mower.
 """
 import argparse
 import fcntl
@@ -40,6 +46,17 @@ KEEP = 10
 LOCK = os.path.expanduser(os.environ.get("MOWBITE_PUBLISH_LOCK", "~/.local/state/mowbite-sign/publish.lock"))
 # Never published: models and the NPU runtime of the vendor.
 VENDOR = re.compile(r"\.rknn$|librknnrt", re.IGNORECASE)
+# The image of an OS release and the name of the release as the MowBite Updater reads them from the index.
+IMAGE = re.compile(r"ghcr\.io/mkaaaaaay/mowbite-os:[A-Za-z0-9][A-Za-z0-9._-]*@sha256:[0-9a-f]{64}")
+OS_RELEASE = re.compile(r"os-[0-9a-f]{12}")
+# What the MowBite Updater takes of a release, in bytes: models.txt, models.json, a picture, the pictures together.
+MAX_MODELS_TXT, MAX_MODELS_JSON, MAX_PICTURE, MAX_PICTURES = 16384, 65536, 262144, 1048576
+PICTURES = {".svg": "image/svg+xml", ".png": "image/png"}
+MODEL_KEY = re.compile(r"[a-z0-9-]{1,32}")
+MODEL_VALUE = re.compile(r"[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*")
+# What a model is told by: a key of OpenMower's .env or a path of mower_params.yaml.
+MODEL_FACT = re.compile(r"[A-Z][A-Z0-9_]{0,63}|[a-z0-9_]+(/[a-z0-9_]+)+")
+SRC = os.path.join(HERE, "..", "..", "..", "src")
 
 
 class Stop(Exception):
@@ -137,6 +154,100 @@ def base_entry_of(tag, channel, work):
             "release": tag, "channel": channel, "base": number}
 
 
+# Stops unless image is public, has a linux/arm64 part and was built from the commit revision names.
+def check_image(image, revision):
+    if not IMAGE.fullmatch(image):
+        raise Stop(f"{image} is no {IMAGE.pattern}")
+    result = subprocess.run([os.environ.get("DOCKER", "docker"), "buildx", "imagetools", "inspect", image,
+                             "--format", "{{json .Image}}"], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Stop(f"{image} cannot be read without a login: {result.stderr.strip()}")
+    try:
+        found = json.loads(result.stdout)
+        # A list of images answers with one entry per platform, a single image with its own.
+        one = found.get("linux/arm64", found)
+        built_for = (one.get("os"), one.get("architecture"))
+        labels = (one["config"].get("Labels") or {}) if built_for == ("linux", "arm64") else None
+    except (ValueError, AttributeError, KeyError, TypeError) as why:
+        raise Stop(f"{image}: its configuration cannot be read: {why!r}")
+    if labels is None:
+        raise Stop(f"{image} has no image for linux/arm64")
+    commit = labels.get("org.opencontainers.image.revision", "")
+    if not commit.startswith(revision):
+        raise Stop(f"{image} is built from {commit or 'an unknown commit'}, not from {revision}")
+    for label in ("mowbite.min_app", "mowbite.xcore.firmware.major"):
+        if not labels.get(label):
+            raise Stop(f"{image} has no label {label}")
+
+
+# The files of folder for a release, written to work: models.txt as it is, models.json with a line per model (its
+# texts and its picture's type, sum and size) and the pictures. Returns their paths and the platforms of the models.
+# What the updater or the app would leave out stops here.
+def models_of(folder, work):
+    try:
+        with open(os.path.join(folder, "models.txt")) as f:
+            lines = f.read().splitlines()
+        with open(os.path.join(folder, "models.json")) as f:
+            texts = json.load(f)
+    except (OSError, ValueError) as why:
+        raise Stop(f"{folder}: {why}")
+    rows, pictures, platforms = [], [], []
+    for line in lines:
+        fields = line.split()
+        if not fields or fields[0].startswith("#"):
+            continue
+        key = fields.pop(0)
+        pairs = [field.partition("=") for field in fields]
+        names = [name for name, _, _ in pairs]
+        facts = {name: value for name, _, value in pairs}
+        if not MODEL_KEY.fullmatch(key) or any(key == row[0] for row in rows):
+            raise Stop(f"models.txt: {key} is no key or there twice")
+        if len(set(names)) != len(names) or not all(MODEL_VALUE.fullmatch(value) for value in facts.values()):
+            raise Stop(f"models.txt: {key} has a field twice or one without <name>=<value[,value]>")
+        platform = facts.pop("platform", "")
+        if not os.path.isdir(os.path.join(SRC, "platform_" + platform)):
+            raise Stop(f"models.txt: {key} names no platform of this tree")
+        if facts.pop("confirm", "") != "owner" or not facts or not all(map(MODEL_FACT.fullmatch, facts)):
+            raise Stop(f"models.txt: {key} needs confirm=owner and values of the mower to fit, by .env key or path")
+        said = texts.get(key) if isinstance(texts, dict) else None
+        try:
+            ok = bool(said["texts"]["en"]["name"]) and all(
+                isinstance(text, str) for language in said["texts"].values() for text in language.values())
+        except (KeyError, TypeError, AttributeError):
+            ok = False
+        if not ok:
+            raise Stop(f"models.json: {key} needs texts of strings per language, at least en with name")
+        found = [key + ending for ending in PICTURES if os.path.isfile(os.path.join(folder, key + ending))]
+        if len(found) != 1:
+            raise Stop(f"{folder}: {key} needs one picture, {' or '.join(key + ending for ending in PICTURES)}")
+        picture = os.path.join(folder, found[0])
+        size = os.path.getsize(picture)
+        if size > MAX_PICTURE:
+            raise Stop(f"{picture} has more than {MAX_PICTURE} bytes")
+        pictures.append(picture)
+        rows.append((key, {"texts": said["texts"],
+                           "image": {"type": PICTURES[os.path.splitext(picture)[1]], "sha256": sha256(picture),
+                                     "bytes": size}}))
+        if platform not in platforms:
+            platforms.append(platform)
+    if not rows or set(texts) != {key for key, _ in rows}:
+        raise Stop("models.txt and models.json do not name the same models, at least one")
+    if sum(model["image"]["bytes"] for _, model in rows) > MAX_PICTURES:
+        raise Stop(f"the pictures have more than {MAX_PICTURES} bytes together")
+    out = os.path.join(work, "models")
+    os.makedirs(out)
+    written = [os.path.join(out, "models.txt"), os.path.join(out, "models.json")]
+    with open(written[0], "w") as f:
+        f.write("\n".join(lines) + "\n")
+    # A model per line: the updater reads it without a parser.
+    with open(written[1], "w") as f:
+        f.write("{\n" + ",\n".join(f"{json.dumps(key)}: {json.dumps(model)}" for key, model in rows) + "\n}\n")
+    for path, limit in zip(written, (MAX_MODELS_TXT, MAX_MODELS_JSON)):
+        if os.path.getsize(path) > limit:
+            raise Stop(f"{os.path.basename(path)} has more than {limit} bytes")
+    return written + pictures, platforms
+
+
 def keep_newest(entries):
     kept = []
     for component in sorted({e["component"] for e in entries}):
@@ -186,11 +297,14 @@ def main(argv):
     parser.add_argument("--promote", action="store_true")
     parser.add_argument("--listed", action="store_true")
     parser.add_argument("--base", action="store_true")
+    parser.add_argument("--image", action="store_true")
     parser.add_argument("key")
     parser.add_argument("items", nargs="+")
     args = parser.parse_args(argv)
-    if args.promote + args.listed + args.base > 1:
-        parser.error("one of --promote, --listed and --base")
+    if args.promote + args.listed + args.base + args.image > 1:
+        parser.error("one of --promote, --listed, --base and --image")
+    if args.image and len(args.items) != 3:
+        parser.error("--image takes os-<revision>, the image and the folder of models")
     os.makedirs(os.path.dirname(LOCK), exist_ok=True)
     try:
         with open(LOCK, "w") as lock, tempfile.TemporaryDirectory(prefix="mowbite-publish-") as work:
@@ -204,6 +318,18 @@ def main(argv):
                         raise Stop(f"{tag} is not in the index")
                     named[tag]["channel"] = "stable"
                     gh("release", "edit", tag, "--prerelease=false", "--latest=false")
+            elif args.image:
+                tag, image, folder = args.items
+                entry = named.get(tag)
+                if not OS_RELEASE.fullmatch(tag) or entry is None or not entry.get("platforms"):
+                    raise Stop(f"{tag} is no OS with platforms in the index")
+                if entry.get("image", image) != image:
+                    raise Stop(f"{tag} names the image {entry['image']} already")
+                check_image(image, entry["revision"])
+                files, platforms = models_of(folder, work)
+                gh("release", "upload", tag, *files, "--clobber")
+                entry["image"] = image
+                entry["platforms"] += [name for name in platforms if name not in entry["platforms"]]
             elif args.listed or args.base:
                 channel = "stable" if args.stable else "preview"
                 for item in args.items:
