@@ -763,6 +763,12 @@
           "$ref": "#/$defs/event.BLADES"
         },
         {
+          "$ref": "#/$defs/event.MANUAL_BLADE_ON"
+        },
+        {
+          "$ref": "#/$defs/event.MANUAL_BLADE_OFF"
+        },
+        {
           "$ref": "#/$defs/event.BATTERY_LOW"
         },
         {
@@ -2766,7 +2772,7 @@
           "type": "integer"
         },
         "cause": {
-          "description": "Why: the planner gave no way (with approach_failed, a reason in x-reasons), the dock camera did not guide the mower, or a docking test started where it cannot measure (with dock_failed, texts here)",
+          "description": "Why: the planner gave no way (with approach_failed, a reason in x-reasons), the dock camera did not guide the mower, or a docking test started where it cannot measure (with dock_failed, texts here); OUTSIDE with approach_failed: no room at the start of the way (for its first turn, or the planner refused the start with the body too far in an obstacle or past an edge), escape and escape_result tell whether getting free helped",
           "enum": [
             "PLANNER_TIMEOUT",
             "PLANNER_MISSING",
@@ -2774,7 +2780,8 @@
             "MARKER_NOT_SEEN",
             "MARKER_LOST",
             "MARKER_MISMATCH",
-            "TEST_START"
+            "TEST_START",
+            "OUTSIDE"
           ],
           "type": "string",
           "x-texts": {
@@ -2824,6 +2831,18 @@
                 "fix": "Check the camera and its setup; the detail names the cause.",
                 "help": "The camera towards the docking station cannot measure the marker right now.",
                 "name": "Dock camera not measuring"
+              }
+            },
+            "OUTSIDE": {
+              "de": {
+                "fix": "Den Mäher von Hand ein Stück auf freie Fläche schieben.",
+                "help": "Am Anfang des Wegs zur Ladestation stand der Mäher zu dicht an einem Hindernis oder am Rand.",
+                "name": "Kein Platz zum Losfahren"
+              },
+              "en": {
+                "fix": "Push the mower a little way onto open lawn.",
+                "help": "At the start of the way to the docking station the mower stood too close to an obstacle or the edge.",
+                "name": "No room to set off"
               }
             },
             "TEST_START": {
@@ -3049,6 +3068,34 @@
           "type": "number",
           "x-unit": "m"
         },
+        "escape": {
+          "description": "How far the mower got free along its way: ahead (above 0) or back (below 0)",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "escape_result": {
+          "description": "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did not help, none was left or getting free did not work, none when there was no way out (none found, backwards without a watch sensor that sees, no good pose)",
+          "enum": [
+            "freed",
+            "failed",
+            "none"
+          ],
+          "type": "string"
+        },
+        "escape_try": {
+          "description": "Which try to get free at this place, up to 3",
+          "type": "integer"
+        },
+        "escape_way": {
+          "description": "Which way it got free: straight ahead, on an arc ahead to the left or the right, straight back",
+          "enum": [
+            "ahead",
+            "left",
+            "right",
+            "back"
+          ],
+          "type": "string"
+        },
         "guide": {
           "description": "What guided the mower onto the station: marker by the dock camera, position by the map",
           "enum": [
@@ -3165,7 +3212,7 @@
           "type": "integer"
         },
         "cause": {
-          "description": "Why: the planner gave no way (with approach_failed, a reason in x-reasons), the dock camera did not guide the mower, or a docking test started where it cannot measure (with dock_failed, texts here)",
+          "description": "Why: the planner gave no way (with approach_failed, a reason in x-reasons), the dock camera did not guide the mower, or a docking test started where it cannot measure (with dock_failed, texts here); OUTSIDE with approach_failed: no room at the start of the way (for its first turn, or the planner refused the start with the body too far in an obstacle or past an edge), escape and escape_result tell whether getting free helped",
           "enum": [
             "PLANNER_TIMEOUT",
             "PLANNER_MISSING",
@@ -3173,7 +3220,8 @@
             "MARKER_NOT_SEEN",
             "MARKER_LOST",
             "MARKER_MISMATCH",
-            "TEST_START"
+            "TEST_START",
+            "OUTSIDE"
           ],
           "type": "string",
           "x-texts": {
@@ -3223,6 +3271,18 @@
                 "fix": "Check the camera and its setup; the detail names the cause.",
                 "help": "The camera towards the docking station cannot measure the marker right now.",
                 "name": "Dock camera not measuring"
+              }
+            },
+            "OUTSIDE": {
+              "de": {
+                "fix": "Den Mäher von Hand ein Stück auf freie Fläche schieben.",
+                "help": "Am Anfang des Wegs zur Ladestation stand der Mäher zu dicht an einem Hindernis oder am Rand.",
+                "name": "Kein Platz zum Losfahren"
+              },
+              "en": {
+                "fix": "Push the mower a little way onto open lawn.",
+                "help": "At the start of the way to the docking station the mower stood too close to an obstacle or the edge.",
+                "name": "No room to set off"
               }
             },
             "TEST_START": {
@@ -3443,6 +3503,34 @@
           "description": "With a cause of the planner, where the mower may drive straight to the station then: true when that way was not free, false when it drove it and failed",
           "type": "boolean"
         },
+        "escape": {
+          "description": "How far the mower got free along its way: ahead (above 0) or back (below 0)",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "escape_result": {
+          "description": "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did not help, none was left or getting free did not work, none when there was no way out (none found, backwards without a watch sensor that sees, no good pose)",
+          "enum": [
+            "freed",
+            "failed",
+            "none"
+          ],
+          "type": "string"
+        },
+        "escape_try": {
+          "description": "Which try to get free at this place, up to 3",
+          "type": "integer"
+        },
+        "escape_way": {
+          "description": "Which way it got free: straight ahead, on an arc ahead to the left or the right, straight back",
+          "enum": [
+            "ahead",
+            "left",
+            "right",
+            "back"
+          ],
+          "type": "string"
+        },
         "guide": {
           "description": "What guided the mower onto the station: marker by the dock camera, position by the map",
           "enum": [
@@ -3558,7 +3646,7 @@
           "type": "string"
         },
         "cause": {
-          "description": "Why: the planner gave no way (with approach_failed, a reason in x-reasons), the dock camera did not guide the mower, or a docking test started where it cannot measure (with dock_failed, texts here)",
+          "description": "Why: the planner gave no way (with approach_failed, a reason in x-reasons), the dock camera did not guide the mower, or a docking test started where it cannot measure (with dock_failed, texts here); OUTSIDE with approach_failed: no room at the start of the way (for its first turn, or the planner refused the start with the body too far in an obstacle or past an edge), escape and escape_result tell whether getting free helped",
           "enum": [
             "PLANNER_TIMEOUT",
             "PLANNER_MISSING",
@@ -3566,7 +3654,8 @@
             "MARKER_NOT_SEEN",
             "MARKER_LOST",
             "MARKER_MISMATCH",
-            "TEST_START"
+            "TEST_START",
+            "OUTSIDE"
           ],
           "type": "string",
           "x-texts": {
@@ -3616,6 +3705,18 @@
                 "fix": "Check the camera and its setup; the detail names the cause.",
                 "help": "The camera towards the docking station cannot measure the marker right now.",
                 "name": "Dock camera not measuring"
+              }
+            },
+            "OUTSIDE": {
+              "de": {
+                "fix": "Den Mäher von Hand ein Stück auf freie Fläche schieben.",
+                "help": "Am Anfang des Wegs zur Ladestation stand der Mäher zu dicht an einem Hindernis oder am Rand.",
+                "name": "Kein Platz zum Losfahren"
+              },
+              "en": {
+                "fix": "Push the mower a little way onto open lawn.",
+                "help": "At the start of the way to the docking station the mower stood too close to an obstacle or the edge.",
+                "name": "No room to set off"
               }
             },
             "TEST_START": {
@@ -4252,6 +4353,34 @@
           "description": "unbound when the map has no recorded datum",
           "enum": [
             "unbound"
+          ],
+          "type": "string"
+        },
+        "escape": {
+          "description": "How far the mower got free along its way: ahead (above 0) or back (below 0)",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "escape_result": {
+          "description": "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did not help, none was left or getting free did not work, none when there was no way out (none found, backwards without a watch sensor that sees, no good pose)",
+          "enum": [
+            "freed",
+            "failed",
+            "none"
+          ],
+          "type": "string"
+        },
+        "escape_try": {
+          "description": "Which try to get free at this place, up to 3",
+          "type": "integer"
+        },
+        "escape_way": {
+          "description": "Which way it got free: straight ahead, on an arc ahead to the left or the right, straight back",
+          "enum": [
+            "ahead",
+            "left",
+            "right",
+            "back"
           ],
           "type": "string"
         },
@@ -5099,6 +5228,177 @@
       "type": "object",
       "x-emitter": "logic"
     },
+    "event.MANUAL_BLADE_OFF": {
+      "additionalProperties": false,
+      "description": "The blade of MANUAL_MOWING went off, and stays off until the next manual_mowing.blade_on",
+      "properties": {
+        "cause": {
+          "description": "What keeps it off",
+          "enum": [
+            "emergency",
+            "telemetry",
+            "dock_contact",
+            "safety_measurement",
+            "mow_with_blade",
+            "not_released"
+          ],
+          "type": "string"
+        },
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "message": {
+          "description": "English text for the log and for apps that do not know the reason",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why: a fixed name in capitals, rated in x-reasons",
+          "enum": [
+            "REQUESTED",
+            "STOP",
+            "STATE",
+            "PAUSE",
+            "ABORT",
+            "IDLE_TIMEOUT",
+            "ALIVE_TIMEOUT",
+            "EMERGENCY",
+            "DOCK_CONTACT",
+            "TELEMETRY",
+            "REFUSED",
+            "BLADE_NOT_ALLOWED"
+          ],
+          "type": "string"
+        },
+        "resume": {
+          "description": "auto when it goes on by itself, user when it waits for the user",
+          "enum": [
+            "auto",
+            "user"
+          ],
+          "type": "string"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "How bad it is",
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "MANUAL_BLADE_OFF",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "reason",
+        "severity",
+        "resume",
+        "cause"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
+    "event.MANUAL_BLADE_ON": {
+      "additionalProperties": false,
+      "description": "manual_mowing.blade_on switched the blade of MANUAL_MOWING on; client names who holds it",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "MANUAL_BLADE_ON",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
     "event.MAP_DATUM": {
       "additionalProperties": false,
       "description": "The map does not fit the datum of the GNSS: no mowing",
@@ -5851,6 +6151,7 @@
             "TOO_BRIGHT",
             "COVERED",
             "NO_SIGNAL",
+            "NO_POSE",
             "TOO_HOT",
             "SELF_TEST",
             "LOCKED_AFTER_CRASH"
@@ -6370,6 +6671,7 @@
             "TOO_BRIGHT",
             "COVERED",
             "NO_SIGNAL",
+            "NO_POSE",
             "TOO_HOT",
             "SELF_TEST",
             "LOCKED_AFTER_CRASH"
@@ -6930,6 +7232,34 @@
           "type": "number",
           "x-unit": "m"
         },
+        "escape": {
+          "description": "How far the mower got free along its way: ahead (above 0) or back (below 0)",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "escape_result": {
+          "description": "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did not help, none was left or getting free did not work, none when there was no way out (none found, backwards without a watch sensor that sees, no good pose)",
+          "enum": [
+            "freed",
+            "failed",
+            "none"
+          ],
+          "type": "string"
+        },
+        "escape_try": {
+          "description": "Which try to get free at this place, up to 3",
+          "type": "integer"
+        },
+        "escape_way": {
+          "description": "Which way it got free: straight ahead, on an arc ahead to the left or the right, straight back",
+          "enum": [
+            "ahead",
+            "left",
+            "right",
+            "back"
+          ],
+          "type": "string"
+        },
         "id": {
           "description": "Random id of the event, 32 letters and digits",
           "type": "string"
@@ -7047,7 +7377,8 @@
             "MOWING",
             "PAUSED",
             "UNDOCKING",
-            "DOCKING"
+            "DOCKING",
+            "MANUAL_MOWING"
           ],
           "type": "string"
         },
@@ -7201,7 +7532,7 @@
     },
     "event.STUCK": {
       "additionalProperties": false,
-      "description": "A path of mowing got stuck (no progress, or the wheels turned while the mower stood): the mower backs out stuck_back_distance m straight along its heading, the blade on as on the path, the watch sensors asked like a leg backwards of docking and things behind holding it, then goes on along the path from there. Without the pose changing backwards, or after stuck_tries tries at one place, mowing pauses for the reason instead",
+      "description": "A path of mowing got stuck (no progress, or the wheels turned while the mower stood): the mower backs out stuck_back_distance m straight along its heading, the blade on as on the path, the watch sensors asked like a leg backwards of docking and things behind holding it, then goes on along the path from there. Without the pose changing backwards, or after stuck_tries tries at one place, mowing pauses for the reason instead. OUTSIDE: the follower refused the turn at the start of a way, or the planner the start itself with the body too far in an obstacle of the map or past an edge, and the follower found room up to 0.5 m straight ahead, on an arc ahead or straight back (escape, escape_way); the mower drove there at stuck_back_speed, the blade off, objects ahead holding it, backwards only while a watch sensor sees, and goes on along the way from there (escape_result freed, try and tries 1); the way home the same, then it asks for the way again. Up to 3 tries at a place (escape_try); refused there again, mowing pauses with OUTSIDE and escape_result failed, the way home counts a try of docking (approach_failed, cause OUTSIDE)",
       "properties": {
         "back": {
           "description": "Why backing out did not free it: how that leg ended",
@@ -7214,6 +7545,34 @@
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
           "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "escape": {
+          "description": "How far the mower got free along its way: ahead (above 0) or back (below 0)",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "escape_result": {
+          "description": "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did not help, none was left or getting free did not work, none when there was no way out (none found, backwards without a watch sensor that sees, no good pose)",
+          "enum": [
+            "freed",
+            "failed",
+            "none"
+          ],
+          "type": "string"
+        },
+        "escape_try": {
+          "description": "Which try to get free at this place, up to 3",
+          "type": "integer"
+        },
+        "escape_way": {
+          "description": "Which way it got free: straight ahead, on an arc ahead to the left or the right, straight back",
+          "enum": [
+            "ahead",
+            "left",
+            "right",
+            "back"
+          ],
           "type": "string"
         },
         "id": {
@@ -7232,7 +7591,8 @@
           "description": "Why: a fixed name in capitals, rated in x-reasons",
           "enum": [
             "TIMEOUT",
-            "WHEELS_SLIPPING"
+            "WHEELS_SLIPPING",
+            "OUTSIDE"
           ],
           "type": "string"
         },
@@ -7654,6 +8014,8 @@
               "EMERGENCY_RESET_REFUSED",
               "UNEXPECTED_RESTART",
               "BLADES",
+              "MANUAL_BLADE_ON",
+              "MANUAL_BLADE_OFF",
               "BATTERY_LOW",
               "AREA",
               "AREA_SKIPPED",
@@ -8989,6 +9351,209 @@
         "type": "object"
       },
       "type": "array"
+    },
+    "manual_mowing.alive.params": {
+      "additionalProperties": false,
+      "description": "The params of manual_mowing.alive",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "token": {
+          "description": "The token of manual_mowing.blade_on",
+          "type": "string"
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "type": "object"
+    },
+    "manual_mowing.alive.result": {
+      "additionalProperties": false,
+      "description": "The result of manual_mowing.alive",
+      "properties": {
+        "state": {
+          "description": "current_state of robot_state right after the command",
+          "type": "string"
+        },
+        "sub_state": {
+          "description": "current_sub_state of robot_state right after the command",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "sub_state"
+      ],
+      "type": "object"
+    },
+    "manual_mowing.blade_off.params": {
+      "additionalProperties": false,
+      "description": "The params of manual_mowing.blade_off",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "manual_mowing.blade_off.result": {
+      "additionalProperties": false,
+      "description": "The result of manual_mowing.blade_off",
+      "properties": {
+        "blade_wanted": {
+          "description": "The blade is still wanted for another reason, mowing for one",
+          "type": "boolean"
+        },
+        "state": {
+          "description": "current_state of robot_state right after the command",
+          "type": "string"
+        },
+        "sub_state": {
+          "description": "current_sub_state of robot_state right after the command",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "sub_state",
+        "blade_wanted"
+      ],
+      "type": "object"
+    },
+    "manual_mowing.blade_on.params": {
+      "additionalProperties": false,
+      "description": "The params of manual_mowing.blade_on",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "manual_mowing.blade_on.result": {
+      "additionalProperties": false,
+      "description": "The result of manual_mowing.blade_on",
+      "properties": {
+        "idle_s": {
+          "description": "teleop other than zero within this, else the blade goes off",
+          "type": "number",
+          "x-unit": "s"
+        },
+        "lease_s": {
+          "description": "manual_mowing.alive within this, else the blade goes off",
+          "type": "number",
+          "x-unit": "s"
+        },
+        "max_forward": {
+          "description": "Forwards at most with the blade, as without it",
+          "type": "number",
+          "x-unit": "m/s"
+        },
+        "max_reverse": {
+          "description": "Backwards at most while the blade may turn",
+          "type": "number",
+          "x-unit": "m/s"
+        },
+        "state": {
+          "description": "current_state of robot_state right after the command",
+          "type": "string"
+        },
+        "sub_state": {
+          "description": "current_sub_state of robot_state right after the command",
+          "type": "string"
+        },
+        "token": {
+          "description": "Kept alive by manual_mowing.alive",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "sub_state",
+        "token",
+        "lease_s",
+        "idle_s",
+        "max_forward",
+        "max_reverse"
+      ],
+      "type": "object"
+    },
+    "manual_mowing.start.params": {
+      "additionalProperties": false,
+      "description": "The params of manual_mowing.start",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "manual_mowing.start.result": {
+      "additionalProperties": false,
+      "description": "The result of manual_mowing.start",
+      "properties": {
+        "state": {
+          "description": "current_state of robot_state right after the command",
+          "enum": [
+            "MANUAL_MOWING"
+          ],
+          "type": "string"
+        },
+        "sub_state": {
+          "description": "current_sub_state of robot_state right after the command",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "sub_state"
+      ],
+      "type": "object"
+    },
+    "manual_mowing.stop.params": {
+      "additionalProperties": false,
+      "description": "The params of manual_mowing.stop",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "manual_mowing.stop.result": {
+      "additionalProperties": false,
+      "description": "The result of manual_mowing.stop",
+      "properties": {
+        "state": {
+          "description": "current_state of robot_state right after the command",
+          "type": "string"
+        },
+        "sub_state": {
+          "description": "current_sub_state of robot_state right after the command",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "sub_state"
+      ],
+      "type": "object"
     },
     "map.area_properties.params": {
       "description": "The params of map.area_properties: None",
@@ -10989,6 +11554,10 @@
           "description": "Charge of the battery from 0 to 1",
           "type": "number"
         },
+        "blade_running": {
+          "description": "1 while the blade may turn: commanded on, its motor reports any speed, or no telemetry tells otherwise",
+          "type": "integer"
+        },
         "current_action_progress": {
           "description": "Always 0, kept for the app of OpenMower",
           "type": "number"
@@ -11006,7 +11575,7 @@
           "type": "integer"
         },
         "current_state": {
-          "description": "State of the logic: IDLE, MOWING, DOCKING, UNDOCKING, AREA_RECORDING and the like",
+          "description": "State of the logic: IDLE, MOWING, DOCKING, UNDOCKING, AREA_RECORDING, MANUAL_MOWING and the like",
           "type": "string"
         },
         "current_sub_state": {
@@ -11116,6 +11685,7 @@
         "is_charging",
         "rain_detected",
         "hardware",
+        "blade_running",
         "pose"
       ],
       "type": "object"
@@ -19140,6 +19710,141 @@
       ],
       "type": "object"
     },
+    "vision.obstacles.label.params": {
+      "additionalProperties": false,
+      "description": "The params of vision.obstacles.label: The label",
+      "properties": {
+        "class": {
+          "description": "What it really is; needed with wrong",
+          "enum": [
+            "person",
+            "dog",
+            "cat",
+            "hedgehog",
+            "rabbit",
+            "bird",
+            "other_animal",
+            "ball",
+            "toy",
+            "hose",
+            "tool",
+            "shoe",
+            "bucket",
+            "pot",
+            "furniture",
+            "stone",
+            "branch",
+            "molehill",
+            "nothing",
+            "other"
+          ],
+          "type": "string"
+        },
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "id": {
+          "description": "The entry",
+          "type": "integer"
+        },
+        "other": {
+          "description": "With class other: what it is, 1 to 60 characters",
+          "type": "string"
+        },
+        "verdict": {
+          "description": "right, wrong, or none to take it back",
+          "enum": [
+            "right",
+            "wrong",
+            "none"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "verdict"
+      ],
+      "type": "object"
+    },
+    "vision.obstacles.label.result": {
+      "additionalProperties": false,
+      "description": "The result of vision.obstacles.label: The entry now",
+      "properties": {
+        "label": {
+          "additionalProperties": false,
+          "description": "What the owner said it is, null without a label",
+          "properties": {
+            "class": {
+              "description": "What it really is; with right null where not given",
+              "enum": [
+                "person",
+                "dog",
+                "cat",
+                "hedgehog",
+                "rabbit",
+                "bird",
+                "other_animal",
+                "ball",
+                "toy",
+                "hose",
+                "tool",
+                "shoe",
+                "bucket",
+                "pot",
+                "furniture",
+                "stone",
+                "branch",
+                "molehill",
+                "nothing",
+                "other",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "other": {
+              "description": "With class other: what it is, in the owner's words",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "t": {
+              "description": "When it was given",
+              "type": "integer",
+              "x-unit": "unix s"
+            },
+            "verdict": {
+              "description": "right: the kind is right, wrong: it is something else",
+              "enum": [
+                "right",
+                "wrong"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "verdict",
+            "class",
+            "other",
+            "t"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
     "vision.obstacles.list.params": {
       "additionalProperties": false,
       "description": "The params of vision.obstacles.list: Which",
@@ -19333,6 +20038,72 @@
                 ],
                 "type": "string"
               },
+              "label": {
+                "additionalProperties": false,
+                "description": "What the owner said it is, null without a label",
+                "properties": {
+                  "class": {
+                    "description": "What it really is; with right null where not given",
+                    "enum": [
+                      "person",
+                      "dog",
+                      "cat",
+                      "hedgehog",
+                      "rabbit",
+                      "bird",
+                      "other_animal",
+                      "ball",
+                      "toy",
+                      "hose",
+                      "tool",
+                      "shoe",
+                      "bucket",
+                      "pot",
+                      "furniture",
+                      "stone",
+                      "branch",
+                      "molehill",
+                      "nothing",
+                      "other",
+                      null
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "other": {
+                    "description": "With class other: what it is, in the owner's words",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "t": {
+                    "description": "When it was given",
+                    "type": "integer",
+                    "x-unit": "unix s"
+                  },
+                  "verdict": {
+                    "description": "right: the kind is right, wrong: it is something else",
+                    "enum": [
+                      "right",
+                      "wrong"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "verdict",
+                  "class",
+                  "other",
+                  "t"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "last_t": {
                 "description": "When it was last seen",
                 "type": "integer",
@@ -19382,7 +20153,8 @@
               "action",
               "keep_out_r",
               "left_out",
-              "image"
+              "image",
+              "label"
             ],
             "type": "object"
           },
@@ -19426,11 +20198,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:82",
+  "$id": "urn:mowbite-os:api:85",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 82,
+  "x-api": 85,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -19476,6 +20248,46 @@
       "params": "#/$defs/emergency.reset.params",
       "refused": "EMERGENCY_RESET_REFUSED",
       "result": "#/$defs/emergency.reset.result"
+    },
+    "manual_mowing.alive": {
+      "action": null,
+      "actions": [],
+      "description": "The sign of life of the one who switched the blade on, every 0.5 s",
+      "params": "#/$defs/manual_mowing.alive.params",
+      "refused": "MANUAL_MOWING_REFUSED",
+      "result": "#/$defs/manual_mowing.alive.result"
+    },
+    "manual_mowing.blade_off": {
+      "action": null,
+      "actions": [],
+      "description": "Switches the blade of MANUAL_MOWING off, in every state and from every client; cancels nothing else",
+      "params": "#/$defs/manual_mowing.blade_off.params",
+      "refused": "MANUAL_MOWING_REFUSED",
+      "result": "#/$defs/manual_mowing.blade_off.result"
+    },
+    "manual_mowing.blade_on": {
+      "action": null,
+      "actions": [],
+      "description": "Switches the blade on in MANUAL_MOWING for whoever holds the token: it goes off for good without manual_mowing.alive within lease_s, without teleop other than zero within idle_s, in an emergency, on the docking station, without telemetry and on every way out; only a new blade_on starts it again",
+      "params": "#/$defs/manual_mowing.blade_on.params",
+      "refused": "MANUAL_MOWING_REFUSED",
+      "result": "#/$defs/manual_mowing.blade_on.result"
+    },
+    "manual_mowing.start": {
+      "action": null,
+      "actions": [],
+      "description": "Enters MANUAL_MOWING from IDLE without a sub state, also on the docking station: the mower drives by teleop as in the recording, the blade only on manual_mowing.blade_on",
+      "params": "#/$defs/manual_mowing.start.params",
+      "refused": "MANUAL_MOWING_REFUSED",
+      "result": "#/$defs/manual_mowing.start.result"
+    },
+    "manual_mowing.stop": {
+      "action": null,
+      "actions": [],
+      "description": "Switches the blade off and leaves MANUAL_MOWING for IDLE",
+      "params": "#/$defs/manual_mowing.stop.params",
+      "refused": "MANUAL_MOWING_REFUSED",
+      "result": "#/$defs/manual_mowing.stop.result"
     },
     "mowing.abort": {
       "action": "mower_logic:mowing/abort_mowing",
@@ -20365,6 +21177,41 @@
       "params": "#/$defs/logs.recent.params",
       "result": "#/$defs/logs.recent.result"
     },
+    "manual_mowing.alive": {
+      "description": "The sign of life of the one who switched the blade on, every 0.5 s",
+      "node": "mowbite_logic",
+      "offered": "only where the platform offers manual mowing (manual_mowing)",
+      "params": "#/$defs/manual_mowing.alive.params",
+      "result": "#/$defs/manual_mowing.alive.result"
+    },
+    "manual_mowing.blade_off": {
+      "description": "Switches the blade of MANUAL_MOWING off, in every state and from every client; cancels nothing else",
+      "node": "mowbite_logic",
+      "offered": "only where the platform offers manual mowing (manual_mowing)",
+      "params": "#/$defs/manual_mowing.blade_off.params",
+      "result": "#/$defs/manual_mowing.blade_off.result"
+    },
+    "manual_mowing.blade_on": {
+      "description": "Switches the blade on in MANUAL_MOWING for whoever holds the token: it goes off for good without manual_mowing.alive within lease_s, without teleop other than zero within idle_s, in an emergency, on the docking station, without telemetry and on every way out; only a new blade_on starts it again",
+      "node": "mowbite_logic",
+      "offered": "only where the platform offers manual mowing (manual_mowing)",
+      "params": "#/$defs/manual_mowing.blade_on.params",
+      "result": "#/$defs/manual_mowing.blade_on.result"
+    },
+    "manual_mowing.start": {
+      "description": "Enters MANUAL_MOWING from IDLE without a sub state, also on the docking station: the mower drives by teleop as in the recording, the blade only on manual_mowing.blade_on",
+      "node": "mowbite_logic",
+      "offered": "only where the platform offers manual mowing (manual_mowing)",
+      "params": "#/$defs/manual_mowing.start.params",
+      "result": "#/$defs/manual_mowing.start.result"
+    },
+    "manual_mowing.stop": {
+      "description": "Switches the blade off and leaves MANUAL_MOWING for IDLE",
+      "node": "mowbite_logic",
+      "offered": "only where the platform offers manual mowing (manual_mowing)",
+      "params": "#/$defs/manual_mowing.stop.params",
+      "result": "#/$defs/manual_mowing.stop.result"
+    },
     "map.area_properties": {
       "description": "The properties an area of the map may have. mow_height_mm: the cutting height of a mowing area in mm instead of /logic/mow_height_mm while the blade cuts in it, a change at once; map.replace takes it as params.set takes that setting, rounded and within its range; no effect where system.info.blade_height is null",
       "node": "mowbite_map",
@@ -20938,6 +21785,13 @@
       "offered": "where the platform has an obstacle sensor (obstacle_sources of hw/capabilities)",
       "params": "#/$defs/vision.obstacles.image.params",
       "result": "#/$defs/vision.obstacles.image.result"
+    },
+    "vision.obstacles.label": {
+      "description": "What the owner says an entry is, for checking the model by hand: right, or wrong with what it really is; none takes the label back. Kept with the entry on the mower only, gone with it; nothing leaves the mower by it. -32602 for an id the list does not have, a class not in the list, wrong without a class, other without a text or a text with another class",
+      "node": "mowbite_obstacles",
+      "offered": "where the platform has an obstacle sensor (obstacle_sources of hw/capabilities)",
+      "params": "#/$defs/vision.obstacles.label.params",
+      "result": "#/$defs/vision.obstacles.label.result"
     },
     "vision.obstacles.list": {
       "description": "The obstacles the sensors of the mower saw, kept on the mower only: at most limit.entries, limit.bytes with the photos and limit.days since last seen, the least recently seen go first. Things of one place (objects within 0.5 m) or of one kind within 30 s are one entry; OBSTACLE_SEEN tells of a new one",
@@ -22161,7 +23015,15 @@
         "description": "The approach to the docking station failed (value of OpenMower)",
         "fields": {},
         "resume": "user",
-        "severity": "error"
+        "severity": "error",
+        "when": [
+          {
+            "cause": "OUTSIDE",
+            "escape_result": "failed",
+            "resume": "user",
+            "severity": "error"
+          }
+        ]
       },
       "dock_failed": {
         "class": "symptom",
@@ -22187,7 +23049,15 @@
         "description": "The approach to the docking station failed (value of OpenMower)",
         "fields": {},
         "resume": "auto",
-        "severity": "warning"
+        "severity": "warning",
+        "when": [
+          {
+            "cause": "OUTSIDE",
+            "escape_result": "failed",
+            "resume": "auto",
+            "severity": "warning"
+          }
+        ]
       },
       "dock_failed": {
         "class": "symptom",
@@ -22414,8 +23284,13 @@
       },
       "OUTSIDE": {
         "class": "cause",
-        "description": "The mower left the allowed area",
-        "fields": {},
+        "description": "The mower left the allowed area, or stood too close to an obstacle or an edge to start a way: no room to turn there, or the body too far in for the planner",
+        "fields": {
+          "escape": "m",
+          "escape_result": "",
+          "escape_try": "",
+          "escape_way": ""
+        },
         "resume": "user",
         "severity": "error"
       },
@@ -23174,6 +24049,366 @@
         "severity": "info"
       }
     },
+    "MANUAL_BLADE_OFF": {
+      "ABORT": {
+        "class": "cause",
+        "description": "The blade was taken back by mowing.abort",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Zum Weitermähen das Messer wieder einschalten.",
+            "help": "Beenden, etwa aus Home Assistant, hat das Messer ausgeschaltet. Der Mäher bleibt im Handmähen.",
+            "name": "Messer aus: Beenden"
+          },
+          "en": {
+            "fix": "Switch the blade on again to go on mowing.",
+            "help": "End, for example from Home Assistant, switched the blade off. The mower stays in manual mowing.",
+            "name": "Blade off: end"
+          }
+        }
+      },
+      "ALIVE_TIMEOUT": {
+        "class": "cause",
+        "description": "No sign of the app within the lease of the blade",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Verbindung prüfen und das Messer wieder einschalten.",
+            "help": "Der Mäher hat 2 Sekunden lang nichts von der App gehört und das Messer ausgeschaltet.",
+            "name": "Verbindung zur App weg"
+          },
+          "en": {
+            "fix": "Check the connection and switch the blade on again.",
+            "help": "The mower heard nothing from the app for 2 seconds and switched the blade off.",
+            "name": "Connection to the app lost"
+          }
+        }
+      },
+      "BLADE_NOT_ALLOWED": {
+        "class": "cause",
+        "description": "The blade may not turn now",
+        "fields": {
+          "cause": ""
+        },
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Den Grund beheben, dann das Messer wieder einschalten.",
+            "help": "Das Messer darf gerade nicht laufen: Notaus, keine Verbindung zur Platine, auf der Ladestation, keine Sicherheitsmessung, Mähen mit Messer aus oder das Messer bei der Einrichtung nicht freigegeben.",
+            "name": "Messer gesperrt"
+          },
+          "en": {
+            "fix": "Fix the cause, then switch the blade on again.",
+            "help": "The blade may not turn right now: emergency, no connection to the board, on the docking station, no safety measurement, mowing with the blade off, or the blade not released in the setup.",
+            "name": "Blade blocked"
+          }
+        }
+      },
+      "DOCK_CONTACT": {
+        "class": "cause",
+        "description": "Contact with the docking station while mowing",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning"
+      },
+      "EMERGENCY": {
+        "class": "symptom",
+        "description": "An emergency stops the mower",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning"
+      },
+      "IDLE_TIMEOUT": {
+        "class": "cause",
+        "description": "No drive command for 30 s while the blade ran",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Zum Weitermähen das Messer wieder einschalten.",
+            "help": "Der Mäher stand 30 Sekunden ohne Fahrbefehl. Das Messer wurde ausgeschaltet.",
+            "name": "30 Sekunden nicht gefahren"
+          },
+          "en": {
+            "fix": "Switch the blade on again to go on mowing.",
+            "help": "The mower stood for 30 seconds without a drive command. The blade was switched off.",
+            "name": "30 seconds without driving"
+          }
+        }
+      },
+      "PAUSE": {
+        "class": "cause",
+        "description": "The blade was taken back by mowing.pause",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Zum Weitermähen das Messer wieder einschalten.",
+            "help": "Pause, am Mäher, in der App oder aus Home Assistant, hat das Messer ausgeschaltet. Der Mäher bleibt im Handmähen.",
+            "name": "Messer aus: Pause"
+          },
+          "en": {
+            "fix": "Switch the blade on again to go on mowing.",
+            "help": "Pause, at the mower, in the app or from Home Assistant, switched the blade off. The mower stays in manual mowing.",
+            "name": "Blade off: pause"
+          }
+        }
+      },
+      "REFUSED": {
+        "class": "cause",
+        "description": "The driver refused the blade or reported a fault of its motor",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Prüfen, ob sich das Messer frei dreht, dann wieder einschalten. Bleibt es dabei, das Protokoll sichern.",
+            "help": "Die Platine hat das Messer abgelehnt oder einen Fehler des Messermotors gemeldet.",
+            "name": "Messer abgelehnt"
+          },
+          "en": {
+            "fix": "Check that the blade turns freely, then switch it on again. If it stays so, save the log.",
+            "help": "The board refused the blade or reported a fault of the blade motor.",
+            "name": "Blade refused"
+          }
+        }
+      },
+      "REQUESTED": {
+        "class": "cause",
+        "description": "Switched off on request",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun.",
+            "help": "Das Messer wurde ausgeschaltet.",
+            "name": "Messer ausgeschaltet"
+          },
+          "en": {
+            "fix": "Nothing to do.",
+            "help": "The blade was switched off.",
+            "name": "Blade switched off"
+          }
+        }
+      },
+      "STATE": {
+        "class": "cause",
+        "description": "The mower left manual mowing",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun.",
+            "help": "Der Mäher hat das Handmähen verlassen, das Messer ist aus.",
+            "name": "Handmähen verlassen"
+          },
+          "en": {
+            "fix": "Nothing to do.",
+            "help": "The mower left manual mowing, the blade is off.",
+            "name": "Left manual mowing"
+          }
+        }
+      },
+      "STOP": {
+        "class": "cause",
+        "description": "Manual mowing ended",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun.",
+            "help": "Das Handmähen wurde beendet, das Messer ist aus.",
+            "name": "Handmähen beendet"
+          },
+          "en": {
+            "fix": "Nothing to do.",
+            "help": "Manual mowing was ended, the blade is off.",
+            "name": "Manual mowing ended"
+          }
+        }
+      },
+      "TELEMETRY": {
+        "class": "symptom",
+        "description": "No telemetry from the driver",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Warten, bis sie sich wieder meldet. Bleibt sie stumm, MowBite OS neu starten.",
+            "help": "Die Platine des Mähers meldet sich nicht. Das Messer wurde ausgeschaltet.",
+            "name": "Keine Verbindung zur Platine"
+          },
+          "en": {
+            "fix": "Wait until it reports again. If it stays silent, restart MowBite OS.",
+            "help": "The board of the mower isn't reporting. The blade was switched off.",
+            "name": "No connection to the board"
+          }
+        }
+      }
+    },
+    "MANUAL_MOWING_REFUSED": {
+      "ALREADY_THERE": {
+        "class": "cause",
+        "description": "The mower is there already",
+        "fields": {},
+        "resume": "user",
+        "severity": "info"
+      },
+      "BLADE_HELD": {
+        "class": "cause",
+        "description": "The blade is on already, kept alive by the one who switched it on",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Das Messer erst ausschalten, dann hier wieder einschalten.",
+            "help": "Das Messer wurde schon eingeschaltet. Nur das Gerät, das es eingeschaltet hat, hält es am Laufen.",
+            "name": "Messer läuft schon"
+          },
+          "en": {
+            "fix": "Switch the blade off first, then switch it on here.",
+            "help": "The blade is on already. Only the device that switched it on keeps it running.",
+            "name": "Blade already on"
+          }
+        }
+      },
+      "BLADE_NOT_ALLOWED": {
+        "class": "cause",
+        "description": "The blade may not turn now",
+        "fields": {
+          "cause": ""
+        },
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Den Grund beheben, dann das Messer wieder einschalten.",
+            "help": "Das Messer darf gerade nicht laufen: Notaus, keine Verbindung zur Platine, auf der Ladestation, keine Sicherheitsmessung, Mähen mit Messer aus oder das Messer bei der Einrichtung nicht freigegeben.",
+            "name": "Messer gesperrt"
+          },
+          "en": {
+            "fix": "Fix the cause, then switch the blade on again.",
+            "help": "The blade may not turn right now: emergency, no connection to the board, on the docking station, no safety measurement, mowing with the blade off, or the blade not released in the setup.",
+            "name": "Blade blocked"
+          }
+        }
+      },
+      "BLADE_TOKEN_EXPIRED": {
+        "class": "cause",
+        "description": "The blade went off meanwhile: its token holds no more",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Das Messer wieder einschalten, wenn gewünscht.",
+            "help": "Das Messer wurde inzwischen ausgeschaltet.",
+            "name": "Messer ist aus"
+          },
+          "en": {
+            "fix": "Switch the blade on again if wanted.",
+            "help": "The blade was switched off meanwhile.",
+            "name": "Blade is off"
+          }
+        }
+      },
+      "BUSY": {
+        "class": "cause",
+        "description": "The mower is busy with something else",
+        "fields": {
+          "state": ""
+        },
+        "resume": "user",
+        "severity": "info"
+      },
+      "EMERGENCY": {
+        "class": "symptom",
+        "description": "An emergency stops the mower",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning"
+      },
+      "HOLD": {
+        "class": "cause",
+        "description": "An update holds the mower: nothing starts until it is done",
+        "fields": {
+          "until": "unix s"
+        },
+        "resume": "user",
+        "severity": "info"
+      },
+      "NOT_MANUAL": {
+        "class": "cause",
+        "description": "Not in manual mowing",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Erst das Handmähen starten.",
+            "help": "Der Mäher ist nicht im Handmähen.",
+            "name": "Nicht im Handmähen"
+          },
+          "en": {
+            "fix": "Start manual mowing first.",
+            "help": "The mower is not in manual mowing.",
+            "name": "Not in manual mowing"
+          }
+        }
+      },
+      "NOT_OFFERED": {
+        "class": "cause",
+        "description": "This mower does not offer it",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun.",
+            "help": "Dieser Mäher bietet das nicht an.",
+            "name": "Nicht verfügbar"
+          },
+          "en": {
+            "fix": "Nothing to do.",
+            "help": "This mower doesn't offer it.",
+            "name": "Not available"
+          }
+        }
+      },
+      "STORAGE_NOT_WRITABLE": {
+        "class": "cause",
+        "description": "A file in data_dir cannot be written: nothing starts until it can",
+        "fields": {
+          "file": ""
+        },
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Den Mäher neu starten. Bleibt es so, ist der Speicher voll oder defekt: das Protokoll für eine Meldung sichern.",
+            "help": "Der Speicher des Mähers lässt sich nicht beschreiben. Starten ist gesperrt, bis das Schreiben wieder gelingt.",
+            "name": "Speicher nicht beschreibbar"
+          },
+          "en": {
+            "fix": "Restart the mower. If it stays, the storage is full or broken: keep the log for a report.",
+            "help": "The storage of the mower cannot be written. Starting is blocked until writing works again.",
+            "name": "Storage not writable"
+          }
+        }
+      }
+    },
     "MAP_DATUM": {
       "MAP_MISMATCH": {
         "class": "cause",
@@ -23584,6 +24819,32 @@
           }
         ]
       },
+      "NO_POSE": {
+        "class": "symptom",
+        "description": "The obstacle sensors give pictures, but the mower does not know where it is or which way it faces, so nothing they see can be put into the map; the heading comes once the mower drives off",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun.",
+            "help": "Der Mäher kennt seine Position oder Richtung gerade nicht. Die Hinderniserkennung läuft, sobald beides da ist; die Richtung kommt mit dem Losfahren.",
+            "name": "Richtung noch unbekannt"
+          },
+          "en": {
+            "fix": "Nothing to do.",
+            "help": "The mower doesn't know its position or heading right now. Obstacle detection runs once it has both; the heading comes as it sets off.",
+            "name": "Heading not known yet"
+          }
+        },
+        "when": [
+          {
+            "at_start": true,
+            "resume": "auto",
+            "severity": "warning"
+          }
+        ]
+      },
       "NO_SIGNAL": {
         "class": "symptom",
         "description": "The camera gives no picture, or its process ended",
@@ -23974,6 +25235,25 @@
             "fix": "Keep the log for a report. Unlock it in the app only once it is clear the crash didn't come from the camera.",
             "help": "The operating system of the mower crashed while this camera ran. It stays off until the lock on the mower is deleted.",
             "name": "Camera locked"
+          }
+        }
+      },
+      "NO_POSE": {
+        "class": "symptom",
+        "description": "The obstacle sensors give pictures, but the mower does not know where it is or which way it faces, so nothing they see can be put into the map; the heading comes once the mower drives off",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun.",
+            "help": "Der Mäher kennt seine Position oder Richtung gerade nicht. Die Hinderniserkennung läuft, sobald beides da ist; die Richtung kommt mit dem Losfahren.",
+            "name": "Richtung noch unbekannt"
+          },
+          "en": {
+            "fix": "Nothing to do.",
+            "help": "The mower doesn't know its position or heading right now. Obstacle detection runs once it has both; the heading comes as it sets off.",
+            "name": "Heading not known yet"
           }
         }
       },
@@ -26115,10 +27395,22 @@
       },
       "OUTSIDE": {
         "class": "cause",
-        "description": "The mower left the allowed area",
-        "fields": {},
+        "description": "The mower left the allowed area, or stood too close to an obstacle or an edge to start a way: no room to turn there, or the body too far in for the planner",
+        "fields": {
+          "escape": "m",
+          "escape_result": "",
+          "escape_try": "",
+          "escape_way": ""
+        },
         "resume": "user",
-        "severity": "error"
+        "severity": "error",
+        "when": [
+          {
+            "escape_result": "failed",
+            "resume": "user",
+            "severity": "error"
+          }
+        ]
       },
       "PLANNING_FAILED": {
         "class": "symptom",
@@ -26257,6 +27549,15 @@
       }
     },
     "STUCK": {
+      "OUTSIDE": {
+        "when": [
+          {
+            "escape_result": "freed",
+            "resume": "auto",
+            "severity": "info"
+          }
+        ]
+      },
       "TIMEOUT": {
         "class": "cause",
         "description": "It took too long",
@@ -27751,6 +29052,14 @@
     "obstacle_photos": {
       "default": 1.0,
       "description": "Whether a new entry of the obstacles gets a photo of the whole image, kept on the mower only",
+      "max": 1.0,
+      "min": 0.0,
+      "type": "integer",
+      "unit": ""
+    },
+    "obstacle_photos_people": {
+      "default": 0.0,
+      "description": "Whether a photo may show persons: with 0 an image in which the sensor saw a person, also a second before or after it on the same camera, is not kept, nor one around which the camera did not see; photos kept stay",
       "max": 1.0,
       "min": 0.0,
       "type": "integer",
