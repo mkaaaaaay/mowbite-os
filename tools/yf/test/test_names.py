@@ -65,7 +65,7 @@ class Names(unittest.TestCase):
         self.assertEqual(reason_text(1 << 21), "UNEXPECTED_RESTART")
         self.assertEqual(reason_text(1 << 22), "INPUTS_LEARNING")
         self.assertEqual(reason_text(1 << 23), "BOARD_NOT_HEARD")
-        self.assertEqual(reason_text(1 << 24), "UNKNOWN")
+        self.assertEqual(reason_text(1 << 25), "UNKNOWN")
         self.assertEqual(reason_text(1 | 1 << 25 | 8 | 1 << 30), "LATCH|LIFT|UNKNOWN")
         every = reason_text(0xFFFFFFFF).split("|")
         self.assertEqual(every, [BITS[bit] for bit in sorted(BITS)] + ["UNKNOWN"])

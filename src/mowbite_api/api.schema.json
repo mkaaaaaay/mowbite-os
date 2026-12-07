@@ -6955,7 +6955,7 @@
     },
     "event.REMOTE_STOP": {
       "additionalProperties": false,
-      "description": "A stop on mowbite/stop, which needs no login, latched the emergency (bit REMOTE_STOP) while the mower moved, its blade ran or a job went on: once for each latch, further stops of the same latch give none. It goes only with emergency.reset or STOP held at the mower",
+      "description": "A stop on mowbite/stop, which needs no login, latched the emergency (bit REMOTE_STOP) while the mower moved, its blade ran or a job went on: once for each latch, further stops of the same latch give none. Look at the mower and around it first; only then emergency.reset or STOP held at the mower ends it",
       "properties": {
         "client": {
           "description": "Always empty: the client id of a stop is the key to its answers and stays out of events",
@@ -21120,16 +21120,16 @@
     {
       "bit": 24,
       "class": "cause",
-      "description": "A stop over mowbite/stop, which needs no login, latched it while the mower moved, its blade ran or a job went on; only the OS sets it. It goes with emergency.reset or STOP held at the mower",
+      "description": "A stop over mowbite/stop, which needs no login, latched it while the mower moved, its blade ran or a job went on; only the OS sets it. Look at the mower and around it first; then it goes with emergency.reset or STOP held at the mower",
       "name": "REMOTE_STOP",
       "texts": {
         "de": {
-          "fix": "Mäher und Umgebung ansehen, dann den Notaus zurücksetzen.",
+          "fix": "Mäher und Umgebung ansehen, bevor es weitergeht. Danach den Notaus in der App zurücksetzen oder STOP am Mäher halten.",
           "help": "Ein Stopp über das Netz hat den Notaus ausgelöst, während der Mäher fuhr, mähte oder arbeitete.",
           "name": "Notaus über das Netz"
         },
         "en": {
-          "fix": "Check the mower and its surroundings, then reset the emergency.",
+          "fix": "Look at the mower and around it before it goes on. Then reset the emergency in the app or hold STOP at the mower.",
           "help": "A stop over the network latched the emergency while the mower drove, mowed or worked.",
           "name": "Stopped over the network"
         }
