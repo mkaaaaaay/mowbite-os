@@ -14,6 +14,7 @@
 #include <mowbite_msgs/msg/hardware_capabilities.hpp>
 #include <mowbite_msgs/msg/hardware_status.hpp>
 #include <mowbite_msgs/msg/spot_turn.hpp>
+#include <mowbite_msgs/srv/ways_out.hpp>
 #include <mutex>
 #include <optional>
 #include <rclcpp/rclcpp.hpp>
@@ -32,6 +33,7 @@ namespace {
 
 using FollowPath = mowbite_msgs::action::FollowPath;
 using GoalHandle = rclcpp_action::ServerGoalHandle<FollowPath>;
+using WaysOut = mowbite_msgs::srv::WaysOut;
 // turn_feedback at most: up to 1 the loop of command and turn cannot swing up, whatever the delay of the wheels.
 constexpr double kMaxTurnFeedback = 1.0;
 // turn_hold_gain at most (1/s): above, the pose that comes a few tenths of a second late lets the hold swing.
@@ -43,8 +45,8 @@ constexpr int kMaxSlideRetries = 5;
 constexpr double kWheelGap = 0.2;
 // m the pose may move deeper into an obstacle of the map while the mower gets out of it.
 constexpr double kLineNoise = 0.02;
-// m straight ahead or behind the follower looks for a place where a refused turn at the start of a path goes (the user
-// 05.12.: up to 0.5 m).
+// m along a way the follower looks for a place where a refused turn at the start of a path goes, or where a body out
+// of its room is in it again (the user 05.12. and 07.12.: up to 0.5 m).
 constexpr double kEscapeMax = 0.5;
 
 double MonotonicSeconds() {
@@ -259,6 +261,11 @@ class FollowerNode : public rclcpp::Node {
         },
         [](const std::shared_ptr<GoalHandle>&) { return rclcpp_action::CancelResponse::ACCEPT; },
         [this](const std::shared_ptr<GoalHandle>& handle) { OnAccepted(handle); });
+    ways_out_srv_ = create_service<WaysOut>(
+        "follower/ways_out",
+        [this](const std::shared_ptr<WaysOut::Request> request, std::shared_ptr<WaysOut::Response> response) {
+          OnWaysOut(*request, response.get());
+        });
 
     RCLCPP_INFO(get_logger(), "Turns on the spot at %.2f to %.2f rad/s, hold gain %.1f, wheels at least %.2f m/s, "
                 "fix at most %.1f s old, at most %.2f m from their place", c.min_turn_rate,
@@ -278,6 +285,45 @@ class FollowerNode : public rclcpp::Node {
     last_params_ = msg.data;
     params_pub_->publish(msg);
     RCLCPP_INFO(get_logger(), "Planner speeds %s", msg.data.c_str());
+  }
+
+  // The ways to get free for a start the planner refused: worked out only, and only while no path is followed, as
+  // the bands take the thread of the node for a while.
+  void OnWaysOut(const WaysOut::Request& request, WaysOut::Response* response) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (active_) {
+        response->message = "a path is being followed";
+        return;
+      }
+    }
+    std::vector<Ring> allowed;
+    std::vector<Ring> obstacles;
+    std::vector<Ring> lines;
+    for (const auto& p : request.allowed_areas) allowed.push_back(ToRing(p));
+    for (const auto& p : request.obstacles) obstacles.push_back(ToRing(p));
+    for (const auto& p : request.line_obstacles) lines.push_back(ToRing(p));
+    const Ring body = ToRing(request.body);
+    const Pose2 at{request.pose.position.x, request.pose.position.y, Yaw(request.pose.orientation)};
+    const auto finite = [](const Point2& p) { return std::isfinite(p.x) && std::isfinite(p.y); };
+    Geofence fence(std::move(allowed), std::move(obstacles), geofence_margin_, std::move(lines), line_tolerance_);
+    response->message = fence.Problem();
+    if (body.size() < 3) response->message = "a body needs at least 3 points";
+    if (!std::all_of(body.begin(), body.end(), finite)) response->message = "a point of the body is no number";
+    if (!std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(at.yaw)) {
+      response->message = "the pose is no number";
+    }
+    if (!response->message.empty()) return;
+    const BodyRoom room(std::move(fence), body, kStartDepth - kStartMargin);
+    response->success = true;
+    response->outside = !room.InRoom(at);
+    if (!response->outside) return;
+    for (const EscapeWay& way : room.WaysIn(at, kEscapeMax)) {
+      response->escape.push_back(static_cast<float>(way.metres));
+      response->escape_curve.push_back(static_cast<float>(way.curve));
+    }
+    RCLCPP_INFO(get_logger(), "The body is out of its room at (%.2f, %.2f): %zu way(s) to get free", at.x, at.y,
+                response->escape.size());
   }
 
   void OnAccepted(const std::shared_ptr<GoalHandle>& handle) {
@@ -641,6 +687,7 @@ class FollowerNode : public rclcpp::Node {
   bool gated_ = false;
   double speed_slow_ = 0;
   rclcpp_action::Server<FollowPath>::SharedPtr server_;
+  rclcpp::Service<WaysOut>::SharedPtr ways_out_srv_;
   rclcpp::TimerBase::SharedPtr timer_;
   std::unique_ptr<mowbite_watch::Attached> watch_;
 };

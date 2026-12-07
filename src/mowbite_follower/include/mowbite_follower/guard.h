@@ -1,6 +1,7 @@
 #ifndef MOWBITE_FOLLOWER_GUARD_H
 #define MOWBITE_FOLLOWER_GUARD_H
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -95,6 +96,13 @@ class BodyRoom {
   // way base_link stays in the allowed areas, out of the obstacles and no deeper in an obstacle of the map, and the
   // body gets no deeper out of the allowed areas, into an obstacle or beyond a band at any step.
   std::vector<EscapeWay> Escapes(const Pose2& at, double delta, double max_m) const;
+  // Whether the body at pose is where a way may start, as the planner has it: no point of it beyond the band of an
+  // obstacle of the map, more than tolerance m in one that is an edge itself, or out of the allowed areas beyond the
+  // band of their edges (the body with its middle on the edge, as with the obstacles).
+  bool InRoom(const Pose2& pose) const;
+  // The ways for a body that is not InRoom at at to where it is: those of Escapes with the same rules on the way.
+  // Empty for none, also for a body in room already.
+  std::vector<EscapeWay> WaysIn(const Pose2& at, double max_m) const;
 
  private:
   // The most the body gets out of the allowed areas, into an obstacle and beyond a band of an obstacle of the map.
@@ -108,6 +116,8 @@ class BodyRoom {
   // The obstacles of the map within reach of (x, y) that have a band, and those that are edges themselves.
   void LinesInReach(double x, double y, std::vector<std::pair<const Ring*, const LineBand*>>* banded,
                     std::vector<const Ring*>* edges) const;
+  // The ways of Escapes to the nearest place along each where there holds.
+  std::vector<EscapeWay> Ways(const Pose2& at, double max_m, const std::function<bool(const Pose2&)>& there) const;
 
   Geofence fence_;
   Ring body_;
@@ -121,6 +131,8 @@ class BodyRoom {
   // body.
   mutable std::vector<signed char> whole_;
   mutable std::vector<std::shared_ptr<const LineBand>> bands_;
+  // Per allowed area, once it is in reach: the band of the grown body along its edge.
+  mutable std::vector<std::shared_ptr<const LineBand>> area_bands_;
 };
 
 // m^2: an obstacle of the map with less than this beyond its band is an edge of itself (the planner's DRAWN).
@@ -130,6 +142,11 @@ constexpr double kEscapeStep = 0.05;
 // m: the radius of the arcs Escapes tries, wider than the follower's min_arc_radius.
 constexpr double kEscapeRadius = 0.5;
 constexpr double kDepthNoise = 0.005;
+// m the body may be out of its room where the planner still plans a way from (its START_DEPTH), and how much less
+// the follower takes for in room (BodyRoom::InRoom with their difference as tolerance): where a way to get free ends
+// the planner has to take the start, with the noise of the pose and the end of that way.
+constexpr double kStartDepth = 0.05;
+constexpr double kStartMargin = 0.02;
 
 // The user 03.12.: a path whose first pose lies within tolerance (m) of the obstacles of the map may start with
 // base_link deeper in one, up to max_escape m, and get out of it never deeper than it was plus noise m, until it is

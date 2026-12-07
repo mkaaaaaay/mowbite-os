@@ -80,6 +80,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/SilenceDriver.srv"
   "srv/EndDriver.srv"
   "srv/RemoteStop.srv"
+  "srv/WaysOut.srv"
   "action/FollowPath.action"
   "action/Calibrate.action"
   DEPENDENCIES builtin_interfaces std_msgs geometry_msgs diagnostic_msgs action_msgs

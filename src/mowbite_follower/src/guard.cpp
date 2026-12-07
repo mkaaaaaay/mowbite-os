@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <vector>
 
@@ -369,7 +370,8 @@ BodyRoom::BodyRoom(Geofence fence, Ring body, double tolerance)
       radius_(Radius(body_)),
       grown_radius_(Radius(grown_)),
       whole_(fence_.lines().size(), -1),
-      bands_(fence_.lines().size()) {
+      bands_(fence_.lines().size()),
+      area_bands_(fence_.allowed().size()) {
   samples_ = EdgePoints(body_);
   double x_min = 0, x_max = 0, y_min = 0, y_max = 0;
   for (const Point2& p : body_) {
@@ -496,7 +498,8 @@ Pose2 AlongWay(const Pose2& at, const EscapeWay& way) {
           yaw};
 }
 
-std::vector<EscapeWay> BodyRoom::Escapes(const Pose2& at, double delta, double max_m) const {
+std::vector<EscapeWay> BodyRoom::Ways(const Pose2& at, double max_m,
+                                      const std::function<bool(const Pose2&)>& there) const {
   // base_link stays in the allowed areas and out of hard obstacles on the way, and no deeper in an obstacle of the map.
   Geofence areas = fence_;
   areas.SetLineAllowance(std::numeric_limits<double>::infinity());
@@ -520,9 +523,7 @@ std::vector<EscapeWay> BodyRoom::Escapes(const Pose2& at, double delta, double m
       }
       last = here;
       line = line_here;
-      // On an arc the heading changed: what is left of the turn onto the heading it was to reach.
-      const double turn = way.curve == 0 ? delta : NormalizeAngle(delta - (p.yaw - at.yaw));
-      if (Check(p, turn).empty()) {
+      if (there(p)) {
         found.push_back(here_way);
         break;
       }
@@ -532,6 +533,51 @@ std::vector<EscapeWay> BodyRoom::Escapes(const Pose2& at, double delta, double m
     return std::abs(a.metres) < std::abs(b.metres) - 1e-9;
   });
   return found;
+}
+
+std::vector<EscapeWay> BodyRoom::Escapes(const Pose2& at, double delta, double max_m) const {
+  return Ways(at, max_m, [&](const Pose2& p) {
+    // On an arc the heading changed: what is left of the turn onto the heading it was to reach.
+    return Check(p, p.yaw == at.yaw ? delta : NormalizeAngle(delta - (p.yaw - at.yaw))).empty();
+  });
+}
+
+bool BodyRoom::InRoom(const Pose2& pose) const {
+  std::vector<std::pair<const Ring*, const LineBand*>> banded;
+  std::vector<const Ring*> edges;
+  LinesInReach(pose.x, pose.y, &banded, &edges);
+  const BandCells cells(pose.x, pose.y, radius_ + kRoomStep, banded, grown_);
+  const auto& allowed = fence_.allowed();
+  std::vector<size_t> areas;
+  for (size_t i = 0; i < allowed.size(); i++) {
+    if (InReach(allowed[i], pose.x, pose.y, grown_radius_)) areas.push_back(i);
+  }
+  const auto in_areas = [&](const Point2& q) {
+    for (const size_t i : areas) {
+      if (InsideRing(allowed[i], q.x, q.y)) return true;
+    }
+    for (const size_t i : areas) {
+      if (!area_bands_[i]) area_bands_[i] = std::make_shared<const LineBand>(allowed[i], grown_radius_);
+      if (area_bands_[i]->Covers(grown_, q)) return true;
+    }
+    return false;
+  };
+  const double c = std::cos(pose.yaw);
+  const double s = std::sin(pose.yaw);
+  for (const Point2& p : samples_) {
+    const Point2 q{pose.x + c * p.x - s * p.y, pose.y + s * p.x + c * p.y};
+    if (cells.At(q) > 0) return false;
+    for (const Ring* ring : edges) {
+      if (InsideRing(*ring, q.x, q.y) && DistanceToRing(*ring, q.x, q.y) > tolerance_) return false;
+    }
+    if (!in_areas(q)) return false;
+  }
+  return true;
+}
+
+std::vector<EscapeWay> BodyRoom::WaysIn(const Pose2& at, double max_m) const {
+  if (InRoom(at)) return {};
+  return Ways(at, max_m, [this](const Pose2& p) { return InRoom(p); });
 }
 
 double LineEscape::Step(double depth) {

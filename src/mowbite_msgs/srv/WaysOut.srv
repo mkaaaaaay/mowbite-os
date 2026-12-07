@@ -1,0 +1,18 @@
+# follower/ways_out: where the mower may get free to when the planner refuses the start of a way (START_OUTSIDE of
+# PlanTransit). mowbite_follower only works it out, the logic drives the way as a path of its own.
+# base_link in the map, facing the way the mower faces.
+geometry_msgs/Pose pose
+# As in FollowPath.action, what the way from there would have had.
+geometry_msgs/Polygon[] allowed_areas
+geometry_msgs/Polygon[] obstacles
+geometry_msgs/Polygon[] line_obstacles
+geometry_msgs/Polygon body
+---
+# False: not worked out (a path is being followed, the areas or the body are no good), message says why.
+bool success
+string message
+# The body is out of the room a way may start in (BodyRoom::InRoom).
+bool outside
+# The ways to where it is in that room (BodyRoom::WaysIn), as escape and escape_curve of FollowPath.action.
+float32[] escape
+float32[] escape_curve

@@ -581,3 +581,114 @@ TEST(Escape, NoneAlongAnEdgeAndNeverOutOfTheLawn) {
     EXPECT_TRUE(BaseStaysIn(boxed, at, way));
   }
 }
+
+namespace {
+
+using mowbite_follower::kStartDepth;
+using mowbite_follower::kStartMargin;
+
+// The room a way may start in, round an obstacle of the map in the field.
+BodyRoom StartRoomOf(const Ring& line, std::vector<Ring> hard = {}) {
+  return BodyRoom(Geofence({kField}, std::move(hard), 0.5, {line}, 0.1), kTron, kStartDepth - kStartMargin);
+}
+
+bool EndsInRoom(const BodyRoom& room, const mowbite_follower::Pose2& at, const EscapeWay& way) {
+  return room.InRoom(AlongWay(at, way));
+}
+
+}  // namespace
+
+TEST(StartRoom, TheBodyIsInRoomWithinTheBandsOfTheObstaclesOfTheMap) {
+  const BodyRoom room = StartRoomOf(kBed);
+  EXPECT_TRUE(room.InRoom({25, 1, 0}));
+  // Along the line, the middle on it: the side 0.235 m in, as it was recorded. 0.09 m over it (Tron 1, 05.12.): not.
+  EXPECT_TRUE(room.InRoom({25, 3.0, 0}));
+  EXPECT_FALSE(room.InRoom({25, 3.09, 0}));
+  // Facing it: the nose as deep as the side goes along it, 0.12 m deeper not.
+  EXPECT_TRUE(room.InRoom({25, 2.6, M_PI / 2}));
+  EXPECT_FALSE(room.InRoom({25, 2.75, M_PI / 2}));
+  // One narrower than the band is an edge itself: the side 0.015 m over its line, and 0.085 m.
+  const BodyRoom narrow = StartRoomOf(kNarrow);
+  EXPECT_TRUE(narrow.InRoom({22.78, 11, M_PI / 2}));
+  EXPECT_FALSE(narrow.InRoom({22.85, 11, M_PI / 2}));
+}
+
+TEST(StartRoom, PastAnEdgeOfTheAreasTheBodyIsInRoomWithinTheBandOfThatEdge) {
+  const BodyRoom room(Geofence({kLawn}, {}, 0.5), kTron, kStartDepth - kStartMargin);
+  EXPECT_TRUE(room.InRoom({5, 3, 1}));
+  // Along the top edge the side reaches over it, also with the middle on it.
+  EXPECT_TRUE(room.InRoom({5, 5.95, 0}));
+  EXPECT_TRUE(room.InRoom({5, 6.0, M_PI}));
+  // Facing it: the nose 0.225 m over it as the side goes, 0.305 m not.
+  EXPECT_TRUE(room.InRoom({5, 5.62, M_PI / 2}));
+  EXPECT_FALSE(room.InRoom({5, 5.7, M_PI / 2}));
+  // The edge between two areas is none.
+  const Ring west = {{0, 0}, {5, 0}, {5, 6}, {0, 6}};
+  const Ring east = {{5, 0}, {10, 0}, {10, 6}, {5, 6}};
+  const BodyRoom both(Geofence({west, east}, {}, 0.5), kTron, kStartDepth - kStartMargin);
+  EXPECT_TRUE(both.InRoom({4.7, 3, 0}));
+  EXPECT_TRUE(both.InRoom({5.2, 3, M_PI}));
+}
+
+TEST(WaysIn, BackOutOfAnObstacleOfTheMapFacedHeadOn) {
+  const Geofence fence({kField}, {}, 0.5, {kBed}, 0.1);
+  const BodyRoom room = StartRoomOf(kBed);
+  // The nose 0.12 m beyond the band: ahead and both arcs take it deeper.
+  const mowbite_follower::Pose2 at{25, 2.75, M_PI / 2};
+  const std::vector<EscapeWay> ways = room.WaysIn(at, 0.5);
+  ASSERT_EQ(ways.size(), 1u);
+  EXPECT_EQ(ways[0].curve, 0.0);
+  EXPECT_LE(ways[0].metres, -0.1);
+  EXPECT_GE(ways[0].metres, -0.2);
+  EXPECT_TRUE(EndsInRoom(room, at, ways[0]));
+  EXPECT_FALSE(EndsInRoom(room, at, {ways[0].metres + kEscapeStep, 0}));
+  EXPECT_TRUE(BaseStaysIn(fence, at, ways[0]));
+  // Not within one step.
+  EXPECT_TRUE(room.WaysIn(at, 0.05).empty());
+}
+
+TEST(WaysIn, OnAnArcThatTurnsTheCornerOutShortestFirst) {
+  const Geofence fence({kField}, {}, 0.5, {kBed}, 0.1);
+  const BodyRoom room = StartRoomOf(kBed);
+  // Before the line at 17 degrees towards it, the front left corner 0.1 m beyond the band: the arc to the right turns
+  // it out within 0.15 m, straight back takes 0.25 m, ahead and the arc to the left go deeper.
+  const mowbite_follower::Pose2 at{25, 2.95, 0.3};
+  ASSERT_FALSE(room.InRoom(at));
+  const std::vector<EscapeWay> ways = room.WaysIn(at, 0.5);
+  ASSERT_EQ(ways.size(), 2u);
+  EXPECT_LT(ways[0].curve, 0.0);
+  EXPECT_GT(ways[0].metres, 0.0);
+  EXPECT_LE(ways[0].metres, 0.2);
+  EXPECT_EQ(ways[1].curve, 0.0);
+  EXPECT_LT(ways[1].metres, -ways[0].metres);
+  for (const EscapeWay& way : ways) {
+    EXPECT_TRUE(EndsInRoom(room, at, way));
+    EXPECT_FALSE(EndsInRoom(room, at, {way.metres - std::copysign(kEscapeStep, way.metres), way.curve}));
+    EXPECT_TRUE(BaseStaysIn(fence, at, way));
+  }
+}
+
+TEST(WaysIn, BackFromAnEdgeOfTheAreasTheNoseIsPast) {
+  const Geofence fence({kLawn}, {}, 0.5);
+  const BodyRoom room(fence, kTron, kStartDepth - kStartMargin);
+  // Facing the top edge, the nose 0.07 m beyond its band: nothing ahead gets it back.
+  const mowbite_follower::Pose2 at{5, 5.7, M_PI / 2};
+  const std::vector<EscapeWay> ways = room.WaysIn(at, 0.5);
+  ASSERT_EQ(ways.size(), 1u);
+  EXPECT_EQ(ways[0].curve, 0.0);
+  EXPECT_LT(ways[0].metres, 0.0);
+  EXPECT_GE(ways[0].metres, -0.15);
+  EXPECT_TRUE(EndsInRoom(room, at, ways[0]));
+  EXPECT_TRUE(BaseStaysIn(fence, at, ways[0]));
+}
+
+TEST(WaysIn, NoneForABodyInRoomAndNoneIntoWhatBaseLinkKeepsOutOf) {
+  const BodyRoom room = StartRoomOf(kBed);
+  EXPECT_TRUE(room.WaysIn({25, 2.6, M_PI / 2}, 0.5).empty());
+  // The way back of the mower head on ends in a hard obstacle (the station, an object) right behind it: the body
+  // would get into it at the first step.
+  const Ring behind = {{24.5, 2.3}, {25.5, 2.3}, {25.5, 2.6}, {24.5, 2.6}};
+  const BodyRoom barred = StartRoomOf(kBed, {behind});
+  ASSERT_FALSE(barred.InRoom({25, 2.75, M_PI / 2}));
+  EXPECT_TRUE(barred.WaysIn({25, 2.75, M_PI / 2}, 0.5).empty());
+}
