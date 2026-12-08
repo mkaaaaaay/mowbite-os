@@ -21,6 +21,8 @@ int32 current_path_index
 # While mowing: the place of the area in the areas of the job and their number; otherwise -1.
 int32 task_index
 int32 task_count
+# The job of the trip: undocking for it, mowing (MOWING or PAUSED) and the way home after it; otherwise empty.
+string job_id
 # In PAUSED the code of the reason that holds the mower (an emergency, a fault, the user, an obstacle, then GPS) and
 # its kind with OBSTACLE; else empty.
 string pause_reason

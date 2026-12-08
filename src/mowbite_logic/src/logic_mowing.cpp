@@ -82,9 +82,9 @@ Reason MowingPart::RequestStart(CoreAccess core, StartRequest request, const Rea
 }
 
 void MowingPart::PrepareStart(CoreAccess core) {
-  // Another list of areas, or a restart, begins a new job; the planner learns of the dropped one by JOB_RESET.
+  // The planner learns of a dropped job by JOB_RESET.
   const StartRequest request = std::exchange(start_request_, StartRequest());
-  if (request.restart || job_.TaskIds(request.tasks) != job_.TaskIds(job_.progress().tasks)) {
+  if (BeginsNewJob(request)) {
     if (!core.JobId().empty()) core.AddEvent("JOB_RESET", json::object());
     job_.Reset();
   }
@@ -914,9 +914,26 @@ JobStep MowingPart::SkippedPiece(CoreAccess core, const JobPath& path) {
   return step;
 }
 
+bool MowingPart::BeginsNewJob(const StartRequest& request) const {
+  return request.restart || job_.TaskIds(request.tasks) != job_.TaskIds(job_.progress().tasks);
+}
+
 void MowingPart::Enter(CoreAccess core) {
-  if (job_.progress().job_id.empty()) job_.SetJobId(core.NewId());
+  if (job_.progress().job_id.empty()) job_.SetJobId(new_job_id_.empty() ? core.NewId() : new_job_id_);
+  new_job_id_.clear();
+  trip_job_id_ = job_.progress().job_id;
   session_id_ = core.NewId();
+}
+
+void MowingPart::BeginTrip(CoreAccess core) {
+  const bool goes_on = !BeginsNewJob(start_request_) && !job_.progress().job_id.empty();
+  trip_job_id_ = goes_on ? job_.progress().job_id : core.NewId();
+  new_job_id_ = goes_on ? "" : trip_job_id_;
+}
+
+void MowingPart::EndTrip() {
+  trip_job_id_.clear();
+  new_job_id_.clear();
 }
 
 void MowingPart::Leave(CoreAccess core) {

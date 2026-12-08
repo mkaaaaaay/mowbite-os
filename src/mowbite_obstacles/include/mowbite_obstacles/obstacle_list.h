@@ -56,6 +56,8 @@ struct Entry {
   std::string camera_id;
   // One of mowbite_api::ObstacleActions().
   std::string action = "seen";
+  // The job of mowing it was last seen in; sightings outside a job leave it. Empty while never seen in one.
+  std::string job_id;
   std::optional<Photo> photo;
   std::optional<Label> label;
   // While the mower keeps out of a circle around it: its radius and the m of the job left unmowed for it (m); not
@@ -90,6 +92,8 @@ class ObstacleList {
   Seen OnConfirmed(const Track& track);
   // A confirmed track seen again: its entry follows it. False when nothing changed.
   bool Follow(const Track& track);
+  // The job of the sightings from now on, empty outside a job.
+  void SetJob(const std::string& job_id);
   // The entry of a track while it lasts; 0 without one.
   uint32_t EntryOf(uint32_t track) const;
   void ForgetTrack(uint32_t track) { by_track_.erase(track); }
@@ -124,11 +128,14 @@ class ObstacleList {
 
  private:
   Entry* Mutable(uint32_t id);
+  // A sighting of the entry now: in a job it takes the job.
+  void Sighted(Entry* entry);
 
   ListLimits limits_;
   std::map<uint32_t, Entry> entries_;
   std::map<uint32_t, uint32_t> by_track_;
   uint32_t next_id_ = 1;
+  std::string job_;
 };
 
 }  // namespace mowbite_obstacles

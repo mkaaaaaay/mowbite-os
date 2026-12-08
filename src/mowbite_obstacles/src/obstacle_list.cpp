@@ -13,6 +13,10 @@ double Round(double value, double step) {
   return std::round(value / step) * step;
 }
 
+Json TextOrNull(const std::string& value) {
+  return value.empty() ? Json() : Json(value);
+}
+
 }  // namespace
 
 ObstacleList::ObstacleList(ListLimits limits) : limits_(limits) {}
@@ -30,6 +34,7 @@ ObstacleList::Seen ObstacleList::OnConfirmed(const Track& track) {
     ++same->count;
     by_track_[track.id] = same->id;
     Follow(track);
+    Sighted(same);
     return {same->id, false};
   }
   Entry entry;
@@ -43,6 +48,7 @@ ObstacleList::Seen ObstacleList::OnConfirmed(const Track& track) {
   entries_[entry.id] = entry;
   by_track_[track.id] = entry.id;
   Follow(track);
+  Sighted(&entries_[entry.id]);
   return {entry.id, true};
 }
 
@@ -59,7 +65,16 @@ bool ObstacleList::Follow(const Track& track) {
     entry->class_name = track.class_name;
   }
   if (entry->camera_id.empty()) entry->camera_id = track.source;
+  if (entry->last_t != last_t) Sighted(entry);
   return entry->last_t != last_t || entry->x != x || entry->y != y || entry->r != r || entry->confidence != confidence;
+}
+
+void ObstacleList::Sighted(Entry* entry) {
+  if (!job_.empty()) entry->job_id = job_;
+}
+
+void ObstacleList::SetJob(const std::string& job_id) {
+  job_ = job_id;
 }
 
 uint32_t ObstacleList::EntryOf(uint32_t track) const {
@@ -86,8 +101,7 @@ void ObstacleList::SetLabel(uint32_t id, std::optional<Label> label) {
 
 Json ObstacleList::LabelJson(const std::optional<Label>& label) {
   if (!label) return nullptr;
-  const auto text = [](const std::string& value) { return value.empty() ? Json() : Json(value); };
-  return {{"verdict", label->verdict}, {"class", text(label->class_name)}, {"other", text(label->other)},
+  return {{"verdict", label->verdict}, {"class", TextOrNull(label->class_name)}, {"other", TextOrNull(label->other)},
           {"t", Round(label->t, 0.001)}};
 }
 
@@ -178,6 +192,7 @@ Json ObstacleList::EntryJson(const Entry& entry) {
           {"confidence", Round(entry.confidence, 0.001)},
           {"camera_id", entry.camera_id},
           {"action", entry.action},
+          {"job_id", TextOrNull(entry.job_id)},
           {"keep_out_r", entry.keep_out_r ? Json(Round(*entry.keep_out_r, 0.001)) : Json(nullptr)},
           {"left_out", entry.left_out ? Json(Round(*entry.left_out, 0.01)) : Json(nullptr)},
           {"image", photo},
@@ -225,6 +240,9 @@ bool ObstacleList::Load(const std::string& text) {
       entry.confidence = item.at("confidence").get<double>();
       entry.camera_id = item.at("camera_id").get<std::string>();
       entry.action = item.at("action").get<std::string>();
+      // A list kept before the entries had it has none.
+      const auto job = item.find("job_id");
+      if (job != item.end() && job->is_string()) entry.job_id = job->get<std::string>();
       const Json& image = item.at("image");
       if (image.is_object()) {
         Photo photo;

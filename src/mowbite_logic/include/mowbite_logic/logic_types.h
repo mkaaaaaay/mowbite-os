@@ -256,6 +256,8 @@ struct RobotStateData {
   // While mowing: the place of the area in the areas of the job and their number; else -1.
   int task_index = -1;
   int task_count = -1;
+  // The job of the trip: undocking for it, mowing, the way home after it; else empty.
+  std::string job_id;
   // In PAUSED: the code of the reason that holds the mower (PauseReason) and its kind with OBSTACLE; else empty.
   std::string pause_reason;
   std::string pause_kind;

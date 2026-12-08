@@ -608,6 +608,11 @@ void LogicCore::SetState(State state) {
   if (state_ == State::kMowing || state == State::kMowing) {
     home_.StartOver();
   }
+  if (state == State::kUndocking && undocking_.undock_for() == DockCheck::kMowing) {
+    mowing_.BeginTrip(CoreAccess(*this));
+  } else if (state != State::kMowing && !(state == State::kDocking && state_ == State::kMowing)) {
+    mowing_.EndTrip();
+  }
   // Entering and leaving both start from nothing; what was not saved is gone, like with OpenMower.
   recording_.recorder().Reset();
   recording_.recorder().TakeActionsChanged();
@@ -649,6 +654,7 @@ const char* LogicCore::StateName(State state) {
 RobotStateData LogicCore::RobotState() const {
   RobotStateData s;
   s.state = CurrentStateName();
+  s.job_id = mowing_.trip_job_id();
   if (state_ == State::kMowing) {
     s.current_area = mowing_.job().progress().area;
     s.current_path = mowing_.job().progress().path;

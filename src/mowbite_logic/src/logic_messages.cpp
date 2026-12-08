@@ -124,6 +124,7 @@ mowbite_msgs::msg::RobotState ToMessage(const RobotStateData& state) {
   msg.current_path_index = state.current_path_index;
   msg.task_index = state.task_index;
   msg.task_count = state.task_count;
+  msg.job_id = state.job_id;
   msg.pause_reason = state.pause_reason;
   msg.pause_kind = state.pause_kind;
   msg.battery_percentage = state.battery_percentage;

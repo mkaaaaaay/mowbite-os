@@ -244,6 +244,7 @@ class TestObstacles(unittest.TestCase):
         self.assertEqual(listed["limit"], {"entries": 200, "bytes": 20 * 1024 * 1024, "days": 14.0})
         [ball] = listed["obstacles"]
         self.assertEqual(ball["id"], seen["obstacle_id"])
+        self.assertIsNone(ball["job_id"])
         image = ball["image"]
         self.assertTrue(os.path.isfile(os.path.join(PHOTOS, image["name"])))
         data, last = self.download(image["name"])

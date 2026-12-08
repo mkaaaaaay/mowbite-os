@@ -428,6 +428,52 @@ TEST_F(ServiceTest, TheSensorShowsTheSightOrOff) {
   EXPECT_EQ(service->SightText(), "off");
 }
 
+// job_id of an entry: the job robot_state names at its last sighting; without one an entry keeps its job.
+TEST_F(ServiceTest, AnEntryNamesTheJobItWasLastSeenIn) {
+  service->SetMode(1);
+  const auto job_of = [this](int id) {
+    const Json list = Call("vision.obstacles.list")["obstacles"];
+    for (const Json& entry : list) {
+      if (entry["id"] == id) return entry["job_id"];
+    }
+    return Json("no entry");
+  };
+  service->OnRobotState("IDLE");
+  Feed(kT, {Ball(2.0)});
+  Feed(kT + 0.2, {Ball(2.0)});
+  EXPECT_TRUE(job_of(1).is_null());
+  // Off the station for a job, and home after it.
+  service->OnRobotState("UNDOCKING", "job-a");
+  Feed(kT + 0.4, {Ball(2.0)});
+  EXPECT_EQ(job_of(1), "job-a");
+  service->OnRobotState("PAUSED", "job-a");
+  service->OnRobotState("DOCKING", "job-a");
+  Feed(kT + 0.6, {Ball(2.0), Ball(3.0)});
+  Feed(kT + 0.8, {Ball(2.0), Ball(3.0)});
+  EXPECT_EQ(job_of(2), "job-a");
+  // Docking by command, and leaving the station for a drive.
+  service->OnRobotState("IDLE");
+  service->OnRobotState("DOCKING");
+  Feed(kT + 1.0, {Ball(2.0), Ball(1.2)});
+  Feed(kT + 1.2, {Ball(2.0), Ball(1.2)});
+  service->OnRobotState("UNDOCKING");
+  Feed(kT + 1.4, {Ball(2.0), Ball(1.2)});
+  service->OnRobotState("IDLE");
+  service->OnRobotState("MOWING", "job-b");
+  EXPECT_TRUE(job_of(3).is_null());
+  EXPECT_EQ(job_of(1), "job-a");
+  // The next job sees one of them again.
+  Feed(kT + 1.6, {Ball(2.0)});
+  EXPECT_EQ(job_of(1), "job-b");
+  EXPECT_EQ(job_of(2), "job-a");
+  EXPECT_TRUE(job_of(3).is_null());
+  // The list keeps it over a restart.
+  service->Flush();
+  const Json before = Call("vision.obstacles.list")["obstacles"];
+  Make();
+  EXPECT_EQ(Call("vision.obstacles.list")["obstacles"], before);
+}
+
 // A job that starts without sight tells it once more as a warning, with the reason and source of the list.
 TEST_F(ServiceTest, AJobStartingWithoutSightIsToldAgain) {
   service->SetMode(1);

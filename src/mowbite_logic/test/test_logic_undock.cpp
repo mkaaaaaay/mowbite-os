@@ -333,6 +333,38 @@ TEST(Undock, UndockedThenMowing) {
   EXPECT_TRUE(core.Mowing());
 }
 
+// robot_state names the job from undocking for it on: a new job takes the id it showed, an aborted way out drops it.
+TEST(Undock, TheStateNamesTheJobFromUndockingOn) {
+  TestCore core = Docked();
+  StartUndocking(core);
+  const std::string job = core.RobotState().job_id;
+  EXPECT_EQ(core.RobotState().state, "UNDOCKING");
+  ASSERT_FALSE(job.empty());
+  EXPECT_TRUE(core.JobId().empty());
+  ChargedOff(core);
+  Out(core);
+  core.OnUndockEnded(LegEnd::kDone, Reason("DONE", "done"));
+  ASSERT_TRUE(core.Mowing());
+  EXPECT_EQ(core.JobId(), job);
+  EXPECT_EQ(core.RobotState().job_id, job);
+  // Back on the station with the job open: the next way out names it again.
+  core.OnHardwareStatus(Healthy(true));
+  core.OnPose(PoseAt(kDock.x, kDock.y, 0.02f, false));
+  ASSERT_TRUE(core.Command("mowing.abort", json::object()).accepted);
+  ASSERT_TRUE(core.Idle());
+  EXPECT_EQ(core.RobotState().job_id, "");
+  StartUndocking(core);
+  EXPECT_EQ(core.RobotState().job_id, job);
+
+  TestCore other = Docked();
+  StartUndocking(other);
+  EXPECT_FALSE(other.RobotState().job_id.empty());
+  ASSERT_EQ(other.OnAction(kAbort), ActionResult::kDone);
+  EXPECT_TRUE(other.Idle());
+  EXPECT_EQ(other.RobotState().job_id, "");
+  EXPECT_TRUE(other.JobId().empty());
+}
+
 TEST(Undock, WhatChangedMeanwhileKeepsMowingFromStarting) {
   TestCore core = Docked();
   StartUndocking(core);

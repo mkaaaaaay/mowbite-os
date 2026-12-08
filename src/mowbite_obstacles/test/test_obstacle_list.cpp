@@ -156,8 +156,34 @@ TEST(ObstacleList, TheListIsLastSeenFirstAndSince) {
   EXPECT_EQ(list.ToJson(250.0).size(), 1u);
 }
 
+// The job of an entry is the one of its last sighting in a job; a sighting outside one leaves it.
+TEST(ObstacleList, AnEntryTakesTheJobItIsSeenIn) {
+  ObstacleList list;
+  list.OnConfirmed(Confirmed(1, Kind::kObject, 1.0, 1.0, 100.0, 100.0));
+  EXPECT_EQ(list.Get(1)->job_id, "");
+  EXPECT_TRUE(list.ToJson(0.0)[0]["job_id"].is_null());
+  list.SetJob("job-a");
+  EXPECT_TRUE(list.Follow(Confirmed(1, Kind::kObject, 1.0, 1.0, 100.0, 101.0)));
+  EXPECT_EQ(list.ToJson(0.0)[0]["job_id"], "job-a");
+  // Its track lasts into the next job without a new sighting.
+  list.SetJob("job-b");
+  list.Follow(Confirmed(1, Kind::kObject, 1.0, 1.0, 100.0, 101.0));
+  EXPECT_EQ(list.Get(1)->job_id, "job-a");
+  list.SetJob("");
+  list.Follow(Confirmed(1, Kind::kObject, 1.0, 1.0, 100.0, 102.0));
+  EXPECT_EQ(list.Get(1)->job_id, "job-a");
+  // Seen anew at its place, and a new entry.
+  list.SetJob("job-b");
+  list.ForgetTrack(1);
+  EXPECT_FALSE(list.OnConfirmed(Confirmed(2, Kind::kObject, 1.1, 1.0, 200.0, 200.0)).added);
+  EXPECT_EQ(list.Get(1)->job_id, "job-b");
+  EXPECT_TRUE(list.OnConfirmed(Confirmed(3, Kind::kObject, 9.0, 1.0, 200.0, 200.0)).added);
+  EXPECT_EQ(list.Get(2)->job_id, "job-b");
+}
+
 TEST(ObstacleList, TheTextKeepsEverything) {
   ObstacleList list;
+  list.SetJob("job-a");
   list.OnConfirmed(Confirmed(1, Kind::kPerson, 1.0, 2.0, 100.0, 130.0));
   list.SetPhoto(1, PhotoOf(1, 1234));
   list.OnConfirmed(Confirmed(2, Kind::kObject, 5.0, 0.0, 200.0, 200.0));
@@ -165,6 +191,7 @@ TEST(ObstacleList, TheTextKeepsEverything) {
   ObstacleList read;
   ASSERT_TRUE(read.Load(list.Text()));
   EXPECT_EQ(read.ToJson(0.0), list.ToJson(0.0));
+  EXPECT_EQ(read.Get(1)->job_id, "job-a");
   EXPECT_EQ(read.OnConfirmed(Confirmed(9, Kind::kObject, 50.0, 0.0, 300.0, 300.0)).id, 3u);
   EXPECT_FALSE(read.Load("[]"));
   EXPECT_FALSE(read.Load("no json"));
@@ -172,18 +199,22 @@ TEST(ObstacleList, TheTextKeepsEverything) {
   EXPECT_EQ(read.size(), 0u);
 }
 
-// A file changed by hand: a next_id of another type is no crash, a photo of another name is not taken.
+// A file changed by hand: a next_id of another type is no crash, a photo of another name is not taken. A file from
+// before the entries had a job loads without one.
 TEST(ObstacleList, ATextOfOtherValuesLoadsWhatFits) {
   ObstacleList list;
+  list.SetJob("job-a");
   list.OnConfirmed(Confirmed(1, Kind::kObject, 1.0, 2.0, 100.0, 130.0));
   list.SetPhoto(1, PhotoOf(1, 1234));
   Json text = Json::parse(list.Text());
   text["next_id"] = "seven";
   text["entries"][0]["image"]["name"] = "../setup.json";
+  text["entries"][0].erase("job_id");
   ObstacleList read;
   ASSERT_TRUE(read.Load(text.dump()));
   ASSERT_NE(read.Get(1), nullptr);
   EXPECT_FALSE(read.Get(1)->photo.has_value());
+  EXPECT_EQ(read.Get(1)->job_id, "");
   EXPECT_EQ(read.OnConfirmed(Confirmed(9, Kind::kObject, 50.0, 0.0, 300.0, 300.0)).id, 2u);
 }
 

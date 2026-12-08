@@ -152,6 +152,7 @@ class TestObstacleAvoid(ObstacleSim, unittest.TestCase):
         entry = next(e for e in entries if e["id"] == avoided["obstacle_id"])
         self.assertEqual(entry["action"], "avoided", entry)
         self.assertEqual(entry["keep_out_r"], avoided["keep_out_r"], entry)
+        self.assertEqual(entry["job_id"], on["job_id"], entry)
         print(f"ball: around {way:.2f} m, nearest {nearest:.2f} m, {avoided['left_out']:.1f} m left out")
         STAGE.place()
 

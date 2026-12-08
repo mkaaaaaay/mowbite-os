@@ -1298,6 +1298,8 @@ TEST(LogicTasks, MowsTheListInItsOrderAndCompletesAfterIt) {
   auto saved = ParseCheckpoint(*core.TakeCheckpoint());
   ASSERT_TRUE(saved);
   EXPECT_EQ(saved->tasks, (std::vector<std::string>{"back", "front"}));
+  EXPECT_FALSE(saved->job_id.empty());
+  EXPECT_EQ(core.RobotState().job_id, saved->job_id);
   core.OnJobPlanned({}, "fp");
   step = core.NextJobStep(0);
   ASSERT_EQ(step.kind, JobStep::Kind::kPlan);
@@ -1311,6 +1313,7 @@ TEST(LogicTasks, MowsTheListInItsOrderAndCompletesAfterIt) {
   EXPECT_EQ(Types(core.TakeEvents()), (std::vector<std::string>{"JOB_COMPLETE", "STATE"}));
   EXPECT_EQ(core.RobotState().task_index, -1);
   EXPECT_EQ(core.RobotState().task_count, -1);
+  EXPECT_EQ(core.RobotState().job_id, "");
   saved = ParseCheckpoint(*core.TakeCheckpoint());
   EXPECT_TRUE(saved->tasks.empty());
 }

@@ -45,6 +45,10 @@ class MowingPart {
   bool LegDrives() const;
   // SetState into MOWING: the job id once, a new session.
   void Enter(CoreAccess core);
+  // SetState into UNDOCKING for mowing: the trip takes the id of the job the start goes on with or begins.
+  void BeginTrip(CoreAccess core);
+  // The trip of a job ends out of undocking for it, mowing and the way home after it.
+  void EndTrip();
   // SetState out of MOWING: the session, the leg, pauses and skips end.
   void Leave(CoreAccess core);
   // In a pause for GPS: mowing goes on once the position stayed good for gps_wait_time.
@@ -66,6 +70,9 @@ class MowingPart {
   }
   const std::string& session_id() const {
     return session_id_;
+  }
+  const std::string& trip_job_id() const {
+    return trip_job_id_;
   }
   int pause() const {
     return pause_;
@@ -145,11 +152,16 @@ class MowingPart {
   void OnWayOutEnded(CoreAccess core, LegEnd end, const Reason& reason);
   void Freed(CoreAccess core);
   void OnBackEnded(CoreAccess core, LegEnd end, const Reason& reason);
+  // Another list of areas, or a restart, begins a new job.
+  bool BeginsNewJob(const StartRequest& request) const;
 
   MowingJob job_;
   // The start accepted last, until mowing begins.
   StartRequest start_request_;
   std::string session_id_;
+  // The job of the trip out and home; the id a job begun by it takes.
+  std::string trip_job_id_;
+  std::string new_job_id_;
   int pause_ = 0;
   // The reason each kind of pause came with, by its bit.
   std::array<Reason, 5> pause_reasons_;

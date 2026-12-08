@@ -165,7 +165,7 @@ class ObstaclesNode : public rclcpp::Node {
         "bridge/params", LatchedQos(50), [this](const std_msgs::msg::String& msg) { OnParams(msg.data); });
     state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(
         "bridge/robot_state", 10, [this](const mowbite_msgs::msg::RobotState& msg) {
-          service_->OnRobotState(msg.current_state);
+          service_->OnRobotState(msg.current_state, msg.job_id);
           Publish();
         });
     status_timer_ = create_wall_timer(kStatusPeriod, [this] { OnStatus(); });

@@ -185,8 +185,9 @@ std::string ObstacleService::SightText() const {
   return sight_.ok ? "ok" : sight_.reason;
 }
 
-void ObstacleService::OnRobotState(const std::string& state) {
+void ObstacleService::OnRobotState(const std::string& state, const std::string& job_id) {
   const bool start = robot_state_ == "IDLE" && (state == "UNDOCKING" || state == "MOWING" || state == "PAUSED");
+  list_.SetJob(job_id);
   robot_state_ = state;
   if (!start || sight_.ok || mode() == Mode::kOff) return;
   events_.push_back(

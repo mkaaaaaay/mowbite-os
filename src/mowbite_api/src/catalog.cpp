@@ -205,6 +205,10 @@ Field ObstacleRow() {
        Number("confidence", "", "Best score of the model, 0 to 1; 1 for UNKNOWN"),
        Text("camera_id", "The sensor that saw it, an id of camera.list for a camera"),
        Text("action", "What the mower did", true, ObstacleActions()),
+       Nullable(Text("job_id",
+                     "The job of mowing it was last seen in, the job_id of the events: while that job mowed, on the "
+                     "way off the station before it or home after it. A sighting outside a job leaves it; null while "
+                     "it was never seen in one")),
        Nullable(Number("keep_out_r", "m",
                        "While the mower keeps out of a circle around it (action avoided): its radius around x, y; "
                        "null without one")),

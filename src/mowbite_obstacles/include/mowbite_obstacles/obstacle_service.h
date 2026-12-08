@@ -78,9 +78,9 @@ class ObstacleService {
   void SetSight(bool ok, const std::string& reason, const std::string& source, double now);
   // The sensor os_obstacle_sight: ok, the reason why not, or off with the obstacles off.
   std::string SightText() const;
-  // current_state of robot_state: a job starts when it leaves IDLE for UNDOCKING, MOWING or PAUSED; without sight
-  // then OBSTACLE_SIGHT once more with at_start.
-  void OnRobotState(const std::string& state);
+  // current_state and job_id of robot_state: a job starts when it leaves IDLE for UNDOCKING, MOWING or PAUSED; without
+  // sight then OBSTACLE_SIGHT once more with at_start. The sightings from now on belong to job_id.
+  void OnRobotState(const std::string& state, const std::string& job_id = "");
 
   // After a frame: confirmed tracks become entries, the seen ones move their entries, ended ones are forgotten.
   void OnFrame(const Tracker& tracker, const FrameResult& frame, double now);

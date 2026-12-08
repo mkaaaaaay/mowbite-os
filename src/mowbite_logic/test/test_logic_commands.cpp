@@ -480,6 +480,20 @@ TEST(LogicCommands, DockingStart) {
   EXPECT_EQ(outcome.data["event_id"], events[0].id);
 }
 
+// robot_state names the job on the way home after it, not on a way home by command.
+TEST(LogicCommands, TheStateNamesTheJobOnTheWayHomeAfterIt) {
+  TestCore core = Docking();
+  const std::string job = core.JobId();
+  ASSERT_FALSE(job.empty());
+  EXPECT_EQ(core.RobotState().state, "DOCKING");
+  EXPECT_EQ(core.RobotState().job_id, job);
+  ASSERT_EQ(core.OnAction("docking.abort"), ActionResult::kDone);
+  EXPECT_EQ(core.RobotState().job_id, "");
+  ASSERT_TRUE(Rpc(core, "docking.start").accepted);
+  EXPECT_EQ(core.RobotState().state, "DOCKING");
+  EXPECT_EQ(core.RobotState().job_id, "");
+}
+
 TEST(LogicCommands, TheHoldRefusesEveryStartWithHold) {
   TestCore core = Held(Idle());
   for (const auto& [name, group] : std::vector<std::pair<std::string, std::string>>{
