@@ -50,7 +50,14 @@ struct Image {
 
 class ObstacleService {
  public:
-  ObstacleService(ServiceConfig config, std::function<void(const std::string&)> warn);
+  // Writes bytes to path, or removes path with none, away from the thread of the caller; OnDisk tells how it went.
+  // Without one the service does the work itself, at once.
+  using Disk = std::function<void(const std::string& path, std::string bytes)>;
+  ObstacleService(ServiceConfig config, std::function<void(const std::string&)> warn, Disk disk = nullptr);
+  // The work of a Disk.
+  static bool DiskWork(const std::string& path, const std::string& bytes, std::string* error);
+  // A piece of work of the Disk ended. A photo is listed only once it is written.
+  void OnDisk(const std::string& path, bool ok, const std::string& error);
 
   static const std::vector<std::string>& Methods();
 
@@ -108,6 +115,8 @@ class ObstacleService {
   void SavePhoto(uint32_t entry, const Image& image, const Shot& shot);
   void Seen(uint32_t entry);
   void RemovePhotos(const std::vector<std::string>& names);
+  std::string PathOf(const std::string& name) const;
+  void ToDisk(const std::string& path, std::string bytes);
   RpcOutcome List(const Json& params) const;
   RpcOutcome Piece(const Json& params) const;
   RpcOutcome Clear(const Json& params);
@@ -115,6 +124,9 @@ class ObstacleService {
 
   ServiceConfig config_;
   std::function<void(const std::string&)> warn_;
+  Disk disk_;
+  // Photos on their way to the disk, by path, with their entries.
+  std::map<std::string, std::pair<uint32_t, Photo>> writing_;
   ObstacleList list_;
   int setting_ = 0;
   int mode_max_ = 1;

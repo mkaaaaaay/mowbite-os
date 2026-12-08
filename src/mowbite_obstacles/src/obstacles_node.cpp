@@ -18,6 +18,7 @@
 #include <mowbite_msgs/msg/sensor_spec.hpp>
 #include <mowbite_msgs/msg/sensor_value.hpp>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <rclcpp/rclcpp.hpp>
@@ -30,6 +31,7 @@
 #include "mowbite_bridge/event_builder.h"
 #include "mowbite_bridge/json_rpc.h"
 #include "mowbite_bridge/rpc_reply.h"
+#include "mowbite_hold/file_writer.h"
 #include "mowbite_obstacles/obstacle_service.h"
 #include "mowbite_obstacles/tracker.h"
 #include "mowbite_watch/attach.h"
@@ -125,8 +127,15 @@ class ObstaclesNode : public rclcpp::Node {
         declare_parameter("list_max_mb", static_cast<double>(service.limits.bytes) / (1024.0 * 1024.0)) * 1024.0 *
         1024.0);
     service.limits.days = declare_parameter("list_days", service.limits.days);
+    // The disk never holds up the status: files are written and removed in a thread of their own.
+    writer_ = std::make_unique<mowbite_hold::FileWriter>(
+        ObstacleService::DiskWork, [this](const mowbite_hold::FileWriter::Done& done) {
+          const std::lock_guard<std::mutex> lock(done_mutex_);
+          done_.push_back(done);
+        });
     service_ = std::make_unique<ObstacleService>(
-        service, [this](const std::string& text) { RCLCPP_WARN(get_logger(), "%s", text.c_str()); });
+        service, [this](const std::string& text) { RCLCPP_WARN(get_logger(), "%s", text.c_str()); },
+        [this](const std::string& path, std::string bytes) { writer_->Submit(path, std::move(bytes)); });
     service_->Load(Now());
 
     status_pub_ = create_publisher<mowbite_msgs::msg::ObstacleStatus>("obstacles/status", 10);
@@ -164,7 +173,11 @@ class ObstaclesNode : public rclcpp::Node {
     watch_ = mowbite_watch::Attach(*this);
   }
 
-  ~ObstaclesNode() override { service_->Flush(); }
+  ~ObstaclesNode() override {
+    service_->Flush();
+    // Writes what is queued; its reports come to nothing from here on.
+    writer_.reset();
+  }
 
  private:
   TrackerConfig ReadConfig() {
@@ -330,7 +343,19 @@ class ObstaclesNode : public rclcpp::Node {
     Publish();
   }
 
+  // What the writer ended since the last status, in the thread of the node.
+  void TakeWritten() {
+    std::vector<mowbite_hold::FileWriter::Done> done;
+    {
+      const std::lock_guard<std::mutex> lock(done_mutex_);
+      done.swap(done_);
+    }
+    for (const auto& file : done) service_->OnDisk(file.path, file.ok, file.error);
+    if (!done.empty()) Publish();
+  }
+
   void OnStatus() {
+    TakeWritten();
     const double now = Steady();
     service_->OnEnded(tracker_.Tick(now));
     const Status status = tracker_.StatusAt(now);
@@ -413,6 +438,9 @@ class ObstaclesNode : public rclcpp::Node {
   // Frames left out since the start, for the log.
   uint64_t no_pose_ = 0;
   uint64_t unreadable_ = 0;
+  std::mutex done_mutex_;
+  std::vector<mowbite_hold::FileWriter::Done> done_;
+  std::unique_ptr<mowbite_hold::FileWriter> writer_;
   std::unique_ptr<ObstacleService> service_;
   std::optional<bool> photos_wanted_;
   std::optional<bool> photos_people_;

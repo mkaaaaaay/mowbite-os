@@ -3,6 +3,8 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "mowbite_obstacles/obstacle_service.h"
 
@@ -57,12 +59,16 @@ Find Ball(double x = 2.0) {
 
 class ServiceTest : public ::testing::Test {
  protected:
+  using Job = std::pair<std::string, std::string>;
+
   ServiceTest() { Make(); }
 
-  void Make() {
+  void Make(ObstacleService::Disk disk = nullptr, size_t images = ServiceConfig().images) {
     ServiceConfig config;
     config.dir = (fs::path(dir.path()) / "obstacles").string();
-    service = std::make_unique<ObstacleService>(config, [this](const std::string& text) { warnings.push_back(text); });
+    config.images = images;
+    service = std::make_unique<ObstacleService>(
+        config, [this](const std::string& text) { warnings.push_back(text); }, std::move(disk));
     service->Load(1.0e9);
     tracker = Tracker();
     tracker.SetSources({"stereo"});
@@ -83,6 +89,24 @@ class ServiceTest : public ::testing::Test {
     return outcome.result;
   }
 
+  // A service whose work for the disk waits in jobs until the test does it.
+  void MakeQueued(size_t images = ServiceConfig().images) {
+    Make([this](const std::string& path, std::string bytes) { jobs.emplace_back(path, std::move(bytes)); }, images);
+    service->SetMode(1);
+    service->SetPhotos(true);
+    service->SetPhotosPeople(true);
+  }
+
+  void Work(size_t job) {
+    std::string error;
+    const bool ok = ObstacleService::DiskWork(jobs[job].first, jobs[job].second, &error);
+    service->OnDisk(jobs[job].first, ok, error);
+  }
+
+  std::string PhotoPath(const std::string& name) const {
+    return (fs::path(dir.path()) / "obstacles" / name).string();
+  }
+
   std::vector<std::string> Types() {
     std::vector<std::string> types;
     for (const auto& [type, details] : service->TakeEvents()) types.push_back(type);
@@ -91,6 +115,7 @@ class ServiceTest : public ::testing::Test {
 
   TempDir dir;
   std::vector<std::string> warnings;
+  std::vector<Job> jobs;
   std::unique_ptr<ObstacleService> service;
   Tracker tracker;
 };
@@ -213,6 +238,73 @@ TEST_F(ServiceTest, ThePhotoOfTheFrameComesWithTheEventAndStays) {
   EXPECT_EQ(piece["type"], "image/jpeg");
   EXPECT_EQ(piece["sha256"], entry["image"]["sha256"]);
   EXPECT_EQ(Call("vision.obstacles.image", {{"name", "o1.jpg"}, {"offset", jpeg.size()}})["data"], "");
+}
+
+// With a disk of its own the service does no file work in the thread of its caller, so a slow disk holds up no
+// status: the photo waits there and is listed once it is written.
+TEST_F(ServiceTest, APhotoIsHandedToTheDiskAndListedOnceWritten) {
+  MakeQueued();
+  Feed(kT, {Ball()});
+  Feed(kT + 0.2, {Ball()});
+  service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "jpeg"});
+  ASSERT_EQ(jobs.size(), 1u);
+  EXPECT_EQ(jobs[0], (Job{PhotoPath("o1.jpg"), "jpeg"}));
+  EXPECT_FALSE(fs::exists(PhotoPath("o1.jpg")));
+  EXPECT_TRUE(Call("vision.obstacles.list")["obstacles"][0]["image"].is_null());
+  EXPECT_EQ(Call("vision.obstacles.image", {{"name", "o1.jpg"}})["error"], -32602);
+  EXPECT_TRUE(Types().empty());
+  // On its way it is not handed over again.
+  service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "jpeg"});
+  EXPECT_EQ(jobs.size(), 1u);
+  Work(0);
+  EXPECT_EQ(Types(), (std::vector<std::string>{"OBSTACLE_SEEN"}));
+  EXPECT_EQ(Call("vision.obstacles.list")["obstacles"][0]["image"]["name"], "o1.jpg");
+  EXPECT_EQ(ReadFile(PhotoPath("o1.jpg")), "jpeg");
+  EXPECT_TRUE(warnings.empty());
+}
+
+TEST_F(ServiceTest, APhotoTheDiskCouldNotWriteIsNotListedAndTriedAgain) {
+  MakeQueued();
+  Feed(kT, {Ball()});
+  Feed(kT + 0.2, {Ball()});
+  service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "jpeg"});
+  ASSERT_EQ(jobs.size(), 1u);
+  service->OnDisk(jobs[0].first, false, "no space");
+  ASSERT_EQ(warnings.size(), 1u);
+  EXPECT_EQ(warnings[0], "Cannot keep the photo of obstacle 1: no space");
+  EXPECT_TRUE(Call("vision.obstacles.list")["obstacles"][0]["image"].is_null());
+  service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "jpeg"});
+  EXPECT_EQ(jobs.size(), 2u);
+}
+
+TEST_F(ServiceTest, APhotoWrittenAfterItsEntryWentIsRemoved) {
+  MakeQueued();
+  Feed(kT, {Ball()});
+  Feed(kT + 0.2, {Ball()});
+  service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "jpeg"});
+  ASSERT_EQ(jobs.size(), 1u);
+  EXPECT_EQ(Call("vision.obstacles.clear", {{"id", 1}})["removed"], 1);
+  Work(0);
+  EXPECT_TRUE(fs::exists(PhotoPath("o1.jpg")));
+  ASSERT_EQ(jobs.back(), (Job{PhotoPath("o1.jpg"), ""}));
+  Work(jobs.size() - 1);
+  EXPECT_FALSE(fs::exists(PhotoPath("o1.jpg")));
+  EXPECT_TRUE(warnings.empty());
+}
+
+// A disk that does not keep up: no more photos wait in memory than there are images.
+TEST_F(ServiceTest, PhotosOnTheirWayAreLimited) {
+  MakeQueued(1);
+  Feed(kT, {Ball(1.2), Ball(3.0)});
+  Feed(kT + 0.2, {Ball(1.2), Ball(3.0)});
+  ASSERT_EQ(Call("vision.obstacles.list")["obstacles"].size(), 2u);
+  service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "jpeg"});
+  ASSERT_EQ(jobs.size(), 1u);
+  Work(0);
+  service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "jpeg"});
+  // The other photo, and the list is not among the jobs before its time.
+  ASSERT_EQ(jobs.size(), 2u);
+  EXPECT_NE(jobs[1].first, jobs[0].first);
 }
 
 TEST_F(ServiceTest, WithoutAPhotoTheEventComesLate) {

@@ -311,7 +311,9 @@ class TestObstacles(unittest.TestCase):
         self.assertEqual(self.result("vision.obstacles.clear"), {"removed": len(listed) - 1})
         self.assertIsNone(self.wait_event("OBSTACLES_CLEARED", before, obstacle_id=None)["obstacle_id"])
         self.assertEqual(self.result("vision.obstacles.list")["obstacles"], [])
-        self.assertEqual([name for name in os.listdir(PHOTOS) if name.endswith(".jpg")], [])
+        # The files go in the thread that writes them, after the answer.
+        self.assertTrue(wait_until(lambda: not any(name.endswith(".jpg") for name in os.listdir(PHOTOS)), 5.0),
+                        os.listdir(PHOTOS))
 
     def test_6_off_lists_nothing_and_wants_no_photos(self):
         self.settings(mode=0, photos=1)

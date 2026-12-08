@@ -43,8 +43,59 @@ bool Whole(const Json& params, const char* name, int64_t fallback, int64_t* valu
 
 }  // namespace
 
-ObstacleService::ObstacleService(ServiceConfig config, std::function<void(const std::string&)> warn)
-    : config_(std::move(config)), warn_(std::move(warn)), list_(config_.limits) {}
+ObstacleService::ObstacleService(ServiceConfig config, std::function<void(const std::string&)> warn, Disk disk)
+    : config_(std::move(config)), warn_(std::move(warn)), disk_(std::move(disk)), list_(config_.limits) {}
+
+bool ObstacleService::DiskWork(const std::string& path, const std::string& bytes, std::string* error) {
+  return bytes.empty() ? mowbite_hold::RemoveFileSynced(path, error)
+                       : mowbite_hold::WriteFileSafely(path, bytes, error);
+}
+
+std::string ObstacleService::PathOf(const std::string& name) const {
+  return (std::filesystem::path(config_.dir) / name).string();
+}
+
+void ObstacleService::ToDisk(const std::string& path, std::string bytes) {
+  if (disk_) {
+    disk_(path, std::move(bytes));
+    return;
+  }
+  std::string error;
+  const bool ok = DiskWork(path, bytes, &error);
+  OnDisk(path, ok, error);
+}
+
+void ObstacleService::OnDisk(const std::string& path, bool ok, const std::string& error) {
+  const std::string name = std::filesystem::path(path).filename().string();
+  const auto photo = writing_.find(path);
+  if (photo == writing_.end()) {
+    if (ok) return;
+    warn_(name == kListFile ? "Cannot keep the list of obstacles: " + error
+                            : "Cannot remove the photo " + name + ": " + error);
+    return;
+  }
+  const auto [entry, written] = std::move(photo->second);
+  writing_.erase(photo);
+  if (!ok) {
+    warn_("Cannot keep the photo of obstacle " + std::to_string(entry) + ": " + error);
+    return;
+  }
+  // Its entry went meanwhile.
+  if (!list_.Get(entry)) {
+    ToDisk(path, "");
+    return;
+  }
+  list_.SetPhoto(entry, written);
+  dirty_ = true;
+  RemovePhotos(list_.Prune(0.0));
+  const auto waiting = std::find_if(pending_.begin(), pending_.end(), [entry = entry](const Pending& p) {
+    return p.entry == entry;
+  });
+  if (waiting != pending_.end()) {
+    pending_.erase(waiting);
+    Seen(entry);
+  }
+}
 
 const std::vector<std::string>& ObstacleService::Methods() {
   static const std::vector<std::string> methods = {"vision.obstacles.list", "vision.obstacles.image",
@@ -213,7 +264,7 @@ void ObstacleService::TryPhotos(const Tracker& tracker) {
   for (const auto& [id, track] : tracker.tracks()) {
     const uint32_t entry_id = list_.EntryOf(id);
     const Entry* entry = list_.Get(entry_id);
-    if (!entry || entry->photo) continue;
+    if (!entry || entry->photo || writing_.count(PathOf(PhotoName(entry_id)))) continue;
     for (auto shot = track.shots.rbegin(); shot != track.shots.rend(); ++shot) {
       const auto image = std::find_if(images_.begin(), images_.end(), [this, &shot](const Image& i) {
         return i.source == shot->source && std::abs(i.stamp - shot->stamp) <= kSameStamp && FreeOfPeople(i) == true;
@@ -236,22 +287,15 @@ void ObstacleService::SavePhoto(uint32_t entry, const Image& image, const Shot& 
   photo.box_y = shot.box_y;
   photo.box_w = shot.box_w;
   photo.box_h = shot.box_h;
-  std::string error;
-  const std::string path = (std::filesystem::path(config_.dir) / photo.name).string();
-  if (photo.sha256.empty() || !mowbite_hold::WriteFileSafely(path, image.jpeg, &error)) {
-    warn_("Cannot keep the photo of obstacle " + std::to_string(entry) + ": " + error);
+  if (photo.sha256.empty()) {
+    warn_("Cannot keep the photo of obstacle " + std::to_string(entry) + ": no checksum");
     return;
   }
-  list_.SetPhoto(entry, photo);
-  dirty_ = true;
-  RemovePhotos(list_.Prune(0.0));
-  const auto waiting = std::find_if(pending_.begin(), pending_.end(), [entry](const Pending& p) {
-    return p.entry == entry;
-  });
-  if (waiting != pending_.end()) {
-    pending_.erase(waiting);
-    Seen(entry);
-  }
+  // A disk that does not keep up holds no more photos in memory than there are images.
+  if (writing_.size() >= config_.images) return;
+  const std::string path = PathOf(photo.name);
+  writing_[path] = {entry, std::move(photo)};
+  ToDisk(path, image.jpeg);
 }
 
 void ObstacleService::Seen(uint32_t id) {
@@ -270,12 +314,7 @@ void ObstacleService::Seen(uint32_t id) {
 void ObstacleService::RemovePhotos(const std::vector<std::string>& names) {
   if (!names.empty()) dirty_ = true;
   if (config_.dir.empty()) return;
-  for (const std::string& name : names) {
-    std::string error;
-    if (!mowbite_hold::RemoveFileSynced((std::filesystem::path(config_.dir) / name).string(), &error)) {
-      warn_("Cannot remove the photo " + name + ": " + error);
-    }
-  }
+  for (const std::string& name : names) ToDisk(PathOf(name), "");
 }
 
 void ObstacleService::Tick(double now) {
@@ -316,11 +355,7 @@ void ObstacleService::Flush() {
   dirty_ = false;
   touched_ = false;
   if (config_.dir.empty()) return;
-  std::string error;
-  if (!mowbite_hold::WriteFileSafely((std::filesystem::path(config_.dir) / kListFile).string(), list_.Text(),
-                                     &error)) {
-    warn_("Cannot keep the list of obstacles: " + error);
-  }
+  ToDisk(PathOf(kListFile), list_.Text());
 }
 
 RpcOutcome ObstacleService::Call(const std::string& method, const Json& params) {
