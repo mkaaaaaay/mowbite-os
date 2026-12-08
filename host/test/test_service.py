@@ -3,6 +3,7 @@
 
   python3 -I host/test/test_service.py
 """
+import array
 import hashlib
 import hmac
 import json
@@ -13,8 +14,9 @@ import tempfile
 import threading
 import time
 import unittest
+import wave
 from contextlib import redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
@@ -985,6 +987,19 @@ class GestureTest(CallsBase):
         self.host.look()
         self.assertIsNone(self.host.host_status()["setup_wifi"])
         self.assertFalse(os.path.exists(self.paths.setup_ap_until))
+
+    def test_the_tones_are_low_and_a_file_of_another_level_is_written_anew(self):
+        wav = gesture.tone_wav(gesture.OPENED)
+        with wave.open(BytesIO(wav)) as w:
+            peak = max(abs(v) for v in array.array("h", w.readframes(w.getnframes())))
+        self.assertTrue(3000 < peak <= 4000, peak)
+        # The file of the host before lies in /run until the next boot.
+        os.makedirs(os.path.dirname(self.paths.tone_opened), exist_ok=True)
+        with open(self.paths.tone_opened, "wb") as f:
+            f.write(b"RIFF of the host before")
+        self.gesture()
+        with open(self.paths.tone_opened, "rb") as f:
+            self.assertEqual(f.read(), wav)
 
     def test_a_deadline_that_passed_closes_it(self):
         self.gesture()

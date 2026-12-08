@@ -34,6 +34,8 @@ KEY_DOWN = 1
 # A device that is missing or cannot be read is looked for again this often.
 RETRY_S = 10.0
 TONE_RATE = 16000
+# The peak of the tones, of 32767.
+TONE_LEVEL = 4000
 # (Hz, s) of the tones: rising when the access point opens, low when the gesture is refused.
 OPENED = ((660, 0.15), (880, 0.15), (1320, 0.3))
 REFUSED = ((440, 0.25), (330, 0.4))
@@ -83,7 +85,7 @@ def tone_wav(notes):
     for frequency, seconds in notes:
         count = int(TONE_RATE * seconds)
         # A short fade at both ends keeps the speaker from clicking.
-        samples.extend(int(12000 * min(1.0, i / 200, (count - i) / 200) *
+        samples.extend(int(TONE_LEVEL * min(1.0, i / 200, (count - i) / 200) *
                            math.sin(2 * math.pi * frequency * i / TONE_RATE)) for i in range(count))
         samples.extend([0] * int(TONE_RATE * 0.05))
     if sys.byteorder == "big":
@@ -95,6 +97,14 @@ def tone_wav(notes):
         w.setframerate(TONE_RATE)
         w.writeframes(samples.tobytes())
     return out.getvalue()
+
+
+def _holds(path, data):
+    try:
+        with open(path, "rb") as f:
+            return f.read(len(data) + 1) == data
+    except OSError:
+        return False
 
 
 class Gesture:
@@ -215,17 +225,18 @@ class Gesture:
     def tone(self, opened):
         self.play(OPENED if opened else REFUSED, self.paths.tone_opened if opened else self.paths.tone_refused)
 
-    # Notes ((Hz, s), ...) on the speaker, written once as a wav file (path, else named after the notes next to the
-    # tones of the gesture).
+    # Notes ((Hz, s), ...) on the speaker, kept as a wav file (path, else named after the notes next to the tones of
+    # the gesture); a file with other content, as of a host with another level, is written anew.
     def play(self, notes, path=None):
         if not notes or not self.config:
             return
         name = "tone-" + "-".join(f"{hz}x{int(s * 1000)}" for hz, s in notes) + ".wav"
         path = path or os.path.join(os.path.dirname(self.paths.tone_opened), name)
+        wav = tone_wav(notes)
         try:
-            if not files.regular(path):
+            if not (files.regular(path) and _holds(path, wav)):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
-                files.write_new(path, tone_wav(notes))
+                files.write_new(path, wav)
         except OSError:
             return
         argv = ["aplay", "-q", "-D", self.config["tone_device"], path]
