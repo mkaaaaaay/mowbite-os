@@ -6,6 +6,9 @@ COPY src/mowbite_bringup/config/fastdds_loopback.xml /etc/mowbite/fastdds_loopba
 ENV ROS_AUTOMATIC_DISCOVERY_RANGE=SYSTEM_DEFAULT FASTRTPS_DEFAULT_PROFILES_FILE=/etc/mowbite/fastdds_loopback.xml
 RUN . /opt/ros/jazzy/setup.sh && . /opt/mowbite_planner/setup.sh && cd /ws && colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release \
  && rm -rf /ws/build /ws/log
+# For the login simulation (sim/compose.login.yaml): mowbite-host and what makes this container a mower for it.
+COPY host /usr/lib/mowbite-host
+COPY docker/sim/login /usr/lib/mowbite-sim/login
 # ros2 launch catches only SIGINT; as PID 1 it ignores SIGTERM and docker stop would kill it without blade off.
 STOPSIGNAL SIGINT
 ENTRYPOINT ["/bin/bash", "-c", "source /ws/install/setup.bash && exec \"$@\"", "--"]

@@ -1,0 +1,14 @@
+#!/bin/bash
+# systemctl of the login simulation: only what mowbite-host asks of mosquitto.service, without systemd.
+[ "${!#}" = mosquitto.service ] || exit 1
+case " $* " in
+*" restart "*)
+    pkill -x mosquitto
+    while pgrep -x mosquitto > /dev/null; do sleep 0.1; done
+    exec mosquitto -c /etc/mosquitto/mosquitto.conf -d
+    ;;
+*" kill "*)
+    exec pkill -HUP -x mosquitto
+    ;;
+esac
+exit 1

@@ -1,0 +1,7 @@
+#!/bin/bash
+# The simulated MowBite OS in the foreground, started by mowbite-host as on a mower (carrier process).
+set -e
+# The host passes its own environment on; the logs of the launch go to the home of the user.
+export HOME=/home/mowbite
+source /ws/install/setup.bash
+exec ros2 launch mowbite_sim sim.launch.py data_dir:=/userdata/mowbite

@@ -1,0 +1,17 @@
+# The simulation as a mower with the login (FP56): mowbite-host, the broker it configures and the OS it starts, in
+# the container that holds the ports. The login starts open; removing the container makes it open again.
+#   docker compose -f compose.yaml -f compose.login.yaml up -d --no-build
+# A press of the key at the mower:
+#   docker compose -f compose.yaml -f compose.login.yaml exec mosquitto touch /run/mowbite-host/login-press
+# Check from inside (add --arm to arm the login):
+#   docker compose -f compose.yaml -f compose.login.yaml exec mosquitto /usr/lib/mowbite-sim/login/check
+services:
+  mosquitto:
+    image: local/mowbite-os-sim:dev
+    entrypoint: ["/usr/lib/mowbite-sim/login/start"]
+    environment:
+      - MOWBITE_JOURNAL_DIR=/tmp/mowbite_sim_journal
+    stop_signal: SIGINT
+    stop_grace_period: 30s
+  mowbite_os:
+    profiles: ["plain"]

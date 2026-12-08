@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Checks the login simulation from inside its container as an anonymous client: the status is open, a request and
+a press open the window (proof console), a second press closes it (reason key). With --arm it then arms the login:
+the state becomes unset and an anonymous client no longer reads the topics of the OS. Removing the container makes
+the login open again.
+"""
+import base64
+import hashlib
+import json
+import os
+import sys
+import threading
+import time
+
+import paho.mqtt.client as mqtt
+
+PRESS = "/run/mowbite-host/login-press"
+CLIENT = "login-sim-check"
+RESPONSE = "mowbite/auth/response/" + CLIENT
+
+
+def b64(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+class Probe:
+    def __init__(self):
+        self.status = {}
+        self.answers = {}
+        self.others = 0
+        self.changed = threading.Condition()
+        self.client = mqtt.Client(client_id=CLIENT)
+        self.client.on_connect = lambda client, *_: client.subscribe([("#", 0)])
+        self.client.on_message = self.on_message
+        self.client.connect_async("127.0.0.1", 1883)
+        self.client.loop_start()
+
+    def on_message(self, _client, _userdata, message):
+        with self.changed:
+            if message.topic == "mowbite/auth/status":
+                self.status = json.loads(message.payload)
+            elif message.topic == RESPONSE:
+                answer = json.loads(message.payload)
+                self.answers[answer.get("id")] = answer
+            else:
+                self.others += 1
+            self.changed.notify_all()
+
+    def wait(self, what, test, seconds=60.0):
+        end = time.monotonic() + seconds
+        with self.changed:
+            while not test():
+                left = end - time.monotonic()
+                if left <= 0:
+                    sys.exit(f"FAIL {what}; status {json.dumps(self.status)}")
+                self.changed.wait(left)
+        print(f"ok   {what}", flush=True)
+
+    def call(self, method, params):
+        request = {"jsonrpc": "2.0", "id": method, "client": CLIENT, "method": method, "params": params}
+        self.answers.pop(method, None)
+        self.client.publish("mowbite/auth/request", json.dumps(request), qos=1)
+        self.wait(f"{method} answered", lambda: method in self.answers, 15.0)
+        answer = self.answers[method]
+        if "error" in answer:
+            sys.exit(f"FAIL {method}: {json.dumps(answer['error'])}")
+        return answer["result"]
+
+
+def press():
+    with open(PRESS, "w"):
+        pass
+
+
+def main():
+    probe = Probe()
+    secret = os.urandom(32)
+    commit = {"commit": b64(hashlib.sha256(secret).digest())}
+    probe.wait("status open", lambda: probe.status.get("state") == "open")
+    probe.wait("topics of the OS readable", lambda: probe.others > 0)
+    probe.call("auth.request_window", commit)
+    press()
+    probe.wait("window open by console", lambda: (probe.status.get("window") or {}).get("proof") == "console")
+    press()
+    probe.wait("window closed by the key", lambda: probe.status.get("window") is None
+               and (probe.status.get("closed") or {}).get("reason") == "key")
+    if "--arm" not in sys.argv[1:]:
+        return
+    probe.call("auth.request_window", commit)
+    press()
+    probe.wait("window open again", lambda: probe.status.get("window") is not None)
+    probe.call("auth.arm", {})
+    probe.wait("state unset", lambda: probe.status.get("state") == "unset" and probe.status.get("busy") is None, 90.0)
+    time.sleep(3.0)
+    probe.others = 0
+    time.sleep(5.0)
+    if probe.others:
+        sys.exit(f"FAIL an anonymous client still reads {probe.others} messages of other topics")
+    print("ok   nothing but the status for an anonymous client", flush=True)
+
+
+if __name__ == "__main__":
+    main()

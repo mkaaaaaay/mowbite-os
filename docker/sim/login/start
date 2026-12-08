@@ -1,0 +1,29 @@
+#!/bin/bash
+# Entry of the login simulation: this container as a mower with mowbite-host, the broker it configures and the
+# simulated OS it starts. A press of the key: touch /run/mowbite-host/login-press
+set -euo pipefail
+here=$(dirname "$(readlink -f "$0")")
+id mowbite > /dev/null 2>&1 || useradd --system --create-home mowbite
+install -m 0755 "$here/systemctl" /usr/local/bin/systemctl
+install -D -m 0755 "$here/run-os" /usr/lib/mowbite/run-os
+echo MOWBITE_HOST_CARRIER=process > /usr/lib/mowbite/os.defaults
+# The installed OS as the host looks for it: its API schema names the topics behind the login.
+mkdir -p /opt/mowbite/sim /userdata/mowbite /etc/mowbite
+ln -sfn /ws/install /opt/mowbite/sim/install
+ln -sfn sim /opt/mowbite/current
+chown mowbite: /userdata/mowbite
+export PYTHONPATH=/usr/lib/mowbite-host:/usr/lib/mowbite-host/boot
+os_service() { python3 -c "from mowbite_host import carrier, paths; carrier.of(paths.Paths()).$1()"; }
+python3 -c 'import sys; from mowbite_host import main; sys.exit(main.run())' &
+host=$!
+# SIGINT reaches the OS first, as systemd stops it on a mower: the driver switches the blade off.
+trap 'os_service stop; kill "$host"' INT TERM
+# The OS starts once the host wrote the key of the bridge and the broker runs its configuration.
+until [ -s /etc/mowbite/broker/bridge.key ] && pgrep -x mosquitto > /dev/null; do
+    kill -0 "$host"
+    sleep 0.2
+done
+os_service start
+# wait returns early when the trap runs; the second one waits for the end of the host.
+wait "$host" || true
+wait "$host"
