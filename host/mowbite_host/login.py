@@ -485,9 +485,15 @@ class Login:
         elif len(self._accounts) >= ACCOUNTS:
             raise AuthRefused("AUTH_FULL", data={"m2": box.b64(m2), "devices": self._listed()})
         account = self._add("device", name, key_hash)
+        self._seen(user_of(account))
         self._save()
         self._apply()
         return {"m2": box.b64(m2), "user": user_of(account), "device_id": account["id"]}
+
+    def _seen(self, user):
+        """last_seen of the account: its sign-in or a call on its session topic, to the minute, until the host
+        restarts."""
+        self._last_seen[user] = int(self.clock()) // 60 * 60
 
     # Signed in -----------------------------------------------------------------------------------------------------
 
@@ -495,7 +501,7 @@ class Login:
         """A call on the session topic of user; call(method, params, user) runs what a box holds besides auth.*."""
         if self.state == "open" or self._account(user) is None:
             raise AuthRefused("AUTH_EXPIRED", "no such account")
-        self._last_seen[user] = int(self.clock()) // 60 * 60
+        self._seen(user)
         if method == "auth.devices":
             return {"devices": self._listed(user)}
         if method == "auth.logout":

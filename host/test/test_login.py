@@ -612,6 +612,19 @@ class Session(Base):
         self.login.session("auth.logout", {}, one)
         self.assertEqual(self.world.accounts, [two])
 
+    def test_last_seen_from_the_sign_in_and_each_call(self):
+        self.set()
+        start = int(self.clock.t)
+        one = self.sign_in("one")["user"]
+        self.clock.t += 600
+        two = self.sign_in("two")["user"]
+        self.clock.t += 615
+        devices = self.login.session("auth.devices", {}, two)["devices"]
+        self.assertEqual({d["name"]: d["last_seen"] for d in devices}, {"one": start, "two": start + 1200})
+        self.clock.t += 600
+        devices = self.login.session("auth.devices", {}, one)["devices"]
+        self.assertEqual({d["name"]: d["last_seen"] for d in devices}, {"one": start + 1800, "two": start + 1200})
+
     def test_unknown_user(self):
         self.set()
         self.refused("AUTH_EXPIRED", self.login.session, "auth.devices", {}, "d-0123456789")
