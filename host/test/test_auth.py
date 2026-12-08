@@ -336,9 +336,9 @@ class Targets(Base):
     def test_armed_needs_both_to_know_the_login(self):
         self.auth.prepare(at_rest=True)
         self.auth.login.state = "unset"
-        old, new = os.path.join(self.root, "old"), os.path.join(self.root, "new")
-        os.makedirs(os.path.join(new, os.path.dirname(auth.SCHEMA_PATH)))
-        with open(os.path.join(new, auth.SCHEMA_PATH), "w") as f:
+        old = os.path.join(self.root, "old")
+        new, schema = self.os_folder("new")
+        with open(schema, "w") as f:
             json.dump({"x-topics": TOPICS}, f)
         os.makedirs(os.path.join(new, "mowbite_host"))
         open(os.path.join(new, "mowbite_host", "auth.py"), "w").close()
@@ -348,18 +348,23 @@ class Targets(Base):
         self.assertIsNone(self.auth.target_refusal("host", new))
         self.assertIsNone(self.auth.target_refusal("planner", old))
 
+    def os_folder(self, name):
+        """A new folder of an OS and the path of its API schema in it."""
+        folder = os.path.join(self.root, name)
+        schema = os.path.join(folder, auth.SCHEMA_PATH)
+        os.makedirs(os.path.dirname(schema))
+        return folder, schema
+
     def test_the_schema_of_the_os_is_read_whole(self):
-        folder = os.path.join(self.root, "os")
-        os.makedirs(os.path.join(folder, os.path.dirname(auth.SCHEMA_PATH)))
-        with open(os.path.join(folder, auth.SCHEMA_PATH), "w") as f:
+        folder, schema = self.os_folder("os")
+        with open(schema, "w") as f:
             json.dump({"x-topics": TOPICS, "properties": {"filler": "x" * 2 * files.MAX_TEXT}}, f)
         self.assertEqual(auth.topics_of_os(self.auth.paths, folder), TOPICS)
 
     @unittest.skipUnless(os.path.exists(SCHEMA), "the tree of the OS is not beside the host")
     def test_the_schema_of_this_os_gives_its_topics(self):
-        folder = os.path.join(self.root, "os")
-        os.makedirs(os.path.join(folder, os.path.dirname(auth.SCHEMA_PATH)))
-        shutil.copy(SCHEMA, os.path.join(folder, auth.SCHEMA_PATH))
+        folder, schema = self.os_folder("os")
+        shutil.copy(SCHEMA, schema)
         self.assertIn("robot_state/json", auth.topics_of_os(self.auth.paths, folder))
 
 
