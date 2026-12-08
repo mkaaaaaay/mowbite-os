@@ -52,6 +52,8 @@ BEEP_EVERY = 10.0
 UNREACHED_S = 30.0
 # Where the installed OS names the topics a signed-in client may read (x-topics of its API schema).
 SCHEMA_PATH = "install/mowbite_api/share/mowbite_api/api.schema.json"
+# The schema is far bigger than the small files of files.MAX_TEXT.
+SCHEMA_MAX = 16 * 1024 * 1024
 KEY_BYTES = 32
 ROUNDS = 101
 
@@ -66,7 +68,7 @@ def key_line(key, salt=None):
 # The topic filters a signed-in client may read, from the schema of the OS installed in folder (the current one by
 # default); [] when it names none (an OS from before the login).
 def topics_of_os(paths, folder=None):
-    schema = files.read_json(os.path.join(folder or paths.os.current, SCHEMA_PATH))
+    schema = files.read_json(os.path.join(folder or paths.os.current, SCHEMA_PATH), SCHEMA_MAX)
     topics = (schema or {}).get("x-topics")
     if not isinstance(topics, list) or not all(isinstance(t, str) and t for t in topics):
         return []

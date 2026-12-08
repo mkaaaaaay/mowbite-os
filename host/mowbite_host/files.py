@@ -83,8 +83,8 @@ def set_env(path, key, value):
 
 
 # The JSON object at path; None when it is missing, unreadable or no object.
-def read_json(path):
-    text = read_text(path)
+def read_json(path, limit=MAX_TEXT):
+    text = read_text(path, limit)
     try:
         value = json.loads(text) if text is not None else None
     except ValueError:

@@ -21,12 +21,14 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "..", "boot"))
 sys.path.insert(0, HERE)
-from mowbite_host import Refused, auth, box, login, paths, srp  # noqa: E402
+from mowbite_host import Refused, auth, box, files, login, paths, srp  # noqa: E402
 from mowbite_host.broker import Message  # noqa: E402
 import support  # noqa: E402
 from test_login import KDF, PASSWORD, key_line, new_secret  # noqa: E402
 
 TOPICS = ["robot_state/json", "events/json", "sensors/#"]
+# The API schema of the OS in this tree.
+SCHEMA = os.path.join(HERE, "..", "..", "src", "mowbite_api", "api.schema.json")
 
 
 class Run:
@@ -345,6 +347,20 @@ class Targets(Base):
         self.assertIsNone(self.auth.target_refusal("os", new))
         self.assertIsNone(self.auth.target_refusal("host", new))
         self.assertIsNone(self.auth.target_refusal("planner", old))
+
+    def test_the_schema_of_the_os_is_read_whole(self):
+        folder = os.path.join(self.root, "os")
+        os.makedirs(os.path.join(folder, os.path.dirname(auth.SCHEMA_PATH)))
+        with open(os.path.join(folder, auth.SCHEMA_PATH), "w") as f:
+            json.dump({"x-topics": TOPICS, "properties": {"filler": "x" * 2 * files.MAX_TEXT}}, f)
+        self.assertEqual(auth.topics_of_os(self.auth.paths, folder), TOPICS)
+
+    @unittest.skipUnless(os.path.exists(SCHEMA), "the tree of the OS is not beside the host")
+    def test_the_schema_of_this_os_gives_its_topics(self):
+        folder = os.path.join(self.root, "os")
+        os.makedirs(os.path.join(folder, os.path.dirname(auth.SCHEMA_PATH)))
+        shutil.copy(SCHEMA, os.path.join(folder, auth.SCHEMA_PATH))
+        self.assertIn("robot_state/json", auth.topics_of_os(self.auth.paths, folder))
 
 
 class BrokerBase(Base):
