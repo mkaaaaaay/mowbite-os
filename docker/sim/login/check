@@ -14,9 +14,12 @@ import time
 
 import paho.mqtt.client as mqtt
 
-PRESS = "/run/mowbite-host/login-press"
+sys.path[:0] = ["/usr/lib/mowbite-host", "/usr/lib/mowbite-host/boot"]
+from mowbite_host import auth, paths  # noqa: E402
+
+PRESS = paths.Paths().login_press
 CLIENT = "login-sim-check"
-RESPONSE = "mowbite/auth/response/" + CLIENT
+RESPONSE = auth.RESPONSE + CLIENT
 
 
 def b64(data):
@@ -37,7 +40,7 @@ class Probe:
 
     def on_message(self, _client, _userdata, message):
         with self.changed:
-            if message.topic == "mowbite/auth/status":
+            if message.topic == auth.STATUS:
                 self.status = json.loads(message.payload)
             elif message.topic == RESPONSE:
                 answer = json.loads(message.payload)
@@ -59,7 +62,7 @@ class Probe:
     def call(self, method, params):
         request = {"jsonrpc": "2.0", "id": method, "client": CLIENT, "method": method, "params": params}
         self.answers.pop(method, None)
-        self.client.publish("mowbite/auth/request", json.dumps(request), qos=1)
+        self.client.publish(auth.REQUEST, json.dumps(request), qos=1)
         self.wait(f"{method} answered", lambda: method in self.answers, 15.0)
         answer = self.answers[method]
         if "error" in answer:
