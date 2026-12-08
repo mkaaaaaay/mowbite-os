@@ -5,7 +5,9 @@ case " $* " in
 *" restart "*)
     pkill -x mosquitto
     while pgrep -x mosquitto > /dev/null; do sleep 0.1; done
-    exec mosquitto -c /etc/mosquitto/mosquitto.conf -d
+    # Its log goes where the log of the container goes.
+    setsid mosquitto -c /etc/mosquitto/mosquitto.conf > /proc/1/fd/1 2>&1 &
+    exit 0
     ;;
 *" kill "*)
     exec pkill -HUP -x mosquitto
