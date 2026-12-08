@@ -249,6 +249,27 @@ class Flow(Base):
         self.assertEqual(self.status()["window"]["proof"], "console")
         self.assertFalse(os.path.exists(self.paths.login_press))
 
+    def test_a_drop_falls_evenly_while_a_request_waits_and_more_slowly_with_the_window_open(self):
+        now = [time.time()]
+        self.auth.clock = lambda: now[0]
+        played = []
+        self.auth.play = played.append
+
+        def looks(seconds):
+            del played[:]
+            for _ in range(seconds // 2):
+                now[0] += 2.0
+                self.auth.look()
+            return played
+
+        self.assertEqual(looks(10), [])
+        self.ask("auth.request_window", {"commit": new_secret()[1]})
+        self.assertEqual(looks(10), [auth.Tones.REQUEST] * 5)
+        self.assertEqual(self.auth.press(), "opened")
+        self.assertEqual(looks(30), [auth.Tones.REQUEST] * 3)
+        self.assertEqual(self.auth.press(), "closed")
+        self.assertEqual(looks(10), [])
+
     def test_a_press_with_the_window_open_closes_it_with_its_own_tone(self):
         self.ask("auth.request_window", {"commit": new_secret()[1]})
         played = []

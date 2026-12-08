@@ -11,6 +11,7 @@ device for aplay; unit, the systemd unit of the access point, which reads the de
 of the key for the app (the Tron: on_ok). Without the file there is no gesture.
 """
 import array
+import collections
 import io
 import math
 import os
@@ -40,6 +41,12 @@ TONE_LEVEL = 4000
 OPENED = ((660, 0.15), (880, 0.15), (1320, 0.3))
 REFUSED = ((440, 0.25), (330, 0.4))
 KEYS = ("device", "code", "tone_device", "unit", "profile")
+# A sound of sine notes that ring out: name (of its file) and notes ((start s, Hz, Hz it glides to, time of its
+# decay s, share), ...).
+Chime = collections.namedtuple("Chime", "name notes")
+# A note of a chime sets in within the first time and reaches its second pitch within the other (s).
+CHIME_ATTACK = 0.002
+CHIME_GLIDE = 0.05
 
 
 # The file of the platform, None without it or with a key missing.
@@ -88,6 +95,37 @@ def tone_wav(notes):
         samples.extend(int(TONE_LEVEL * min(1.0, i / 200, (count - i) / 200) *
                            math.sin(2 * math.pi * frequency * i / TONE_RATE)) for i in range(count))
         samples.extend([0] * int(TONE_RATE * 0.05))
+    return _wav(samples)
+
+
+# The notes of a drop of water at a start (s): the bubble that rises from low to high (Hz) and rings out with decay
+# (s), with splash the short bright one before it, and a smaller bubble after it.
+def drop(at, low, high, decay, splash=True):
+    notes = [(at, low, high, decay, 1.0)]
+    if splash:
+        notes.append((at, high * 1.1, high * 1.9, decay * 0.22, 0.45))
+    notes.append((at + decay * 1.7, low * 0.62, high * 0.6, decay * 0.7, 0.3))
+    return tuple(notes)
+
+
+def chime_wav(chime):
+    mix = []
+    for at, pitch, glide_to, decay, share in chime.notes:
+        first = int(TONE_RATE * at)
+        # After five times its decay a note is below a hundredth; the fade at its end keeps the speaker from clicking.
+        count = int(TONE_RATE * decay * 5)
+        mix.extend([0.0] * (first + count - len(mix)))
+        phase = 0.0
+        for i in range(count):
+            t = i / TONE_RATE
+            phase += 2 * math.pi * pitch * (glide_to / pitch) ** min(1.0, t / CHIME_GLIDE) / TONE_RATE
+            mix[first + i] += (share * min(1.0, t / CHIME_ATTACK, (count - i) / 200) * math.exp(-t / decay) *
+                               math.sin(phase))
+    peak = max(map(abs, mix), default=0.0) or 1.0
+    return _wav(array.array("h", (int(TONE_LEVEL * value / peak) for value in mix)))
+
+
+def _wav(samples):
     if sys.byteorder == "big":
         samples.byteswap()
     out = io.BytesIO()
@@ -121,6 +159,8 @@ class Gesture:
         self._thread = None
         # The thread that plays the last tone.
         self.player = None
+        # The wav of each sound played, made once.
+        self._wavs = {}
 
     def start(self):
         self.config = read_config(self.paths.wifi_gesture)
@@ -225,14 +265,18 @@ class Gesture:
     def tone(self, opened):
         self.play(OPENED if opened else REFUSED, self.paths.tone_opened if opened else self.paths.tone_refused)
 
-    # Notes ((Hz, s), ...) on the speaker, kept as a wav file (path, else named after the notes next to the tones of
-    # the gesture); a file with other content, as of a host with another level, is written anew.
+    # Notes ((Hz, s), ...) or a Chime on the speaker, kept as a wav file (path, else named after the notes or the
+    # chime next to the tones of the gesture); a file with other content, as of a host with another level, is written
+    # anew.
     def play(self, notes, path=None):
         if not notes or not self.config:
             return
-        name = "tone-" + "-".join(f"{hz}x{int(s * 1000)}" for hz, s in notes) + ".wav"
-        path = path or os.path.join(os.path.dirname(self.paths.tone_opened), name)
-        wav = tone_wav(notes)
+        chime = isinstance(notes, Chime)
+        name = notes.name if chime else "-".join(f"{hz}x{int(s * 1000)}" for hz, s in notes)
+        path = path or os.path.join(os.path.dirname(self.paths.tone_opened), f"tone-{name}.wav")
+        if notes not in self._wavs:
+            self._wavs[notes] = chime_wav(notes) if chime else tone_wav(notes)
+        wav = self._wavs[notes]
         try:
             if not (files.regular(path) and _holds(path, wav)):
                 os.makedirs(os.path.dirname(path), exist_ok=True)

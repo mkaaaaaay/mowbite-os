@@ -19,7 +19,7 @@ import re
 import threading
 import time
 
-from mowbite_host import Refused, box, files, login
+from mowbite_host import Refused, box, files, gesture, login
 
 STATUS = "mowbite/auth/status"
 REQUEST = "mowbite/auth/request"
@@ -46,8 +46,10 @@ CONFIRM_NEEDED = -32001
 SWITCH_S = 30.0
 # The OS answers a confirmed call within this time.
 OS_ANSWER_S = 10.0
-# A tone while a request waits for the press and while the window is open.
-BEEP_EVERY = 10.0
+# A drop falls this often while a request waits for the press, and this often while the window is open (s). The
+# service looks every 2 s: a time counts as passed one second early, so each is met at the look it falls on.
+REQUEST_EVERY = 2.0
+WINDOW_EVERY = 10.0
 # Not connected this long after the start while the configuration is in place: the broker runs another one.
 UNREACHED_S = 30.0
 # Where the installed OS names the topics a signed-in client may read (x-topics of its API schema).
@@ -184,11 +186,14 @@ class BrokerFiles:
 
 
 class Tones:
-    """The tones of the login over the player of the gesture: its own pattern, never the one of STOP."""
-    REQUEST = ((1175, 0.08),)
-    OPENED = ((784, 0.12), (1175, 0.12), (784, 0.12), (1175, 0.3))
-    REFUSED = ((440, 0.25), (330, 0.4))
-    CLOSED = ((1175, 0.12), (784, 0.3))
+    """The sounds of the login over the player of the gesture, drops of water: one for a request and an open window,
+    two that rise when the window opens, two that fall when it closes, two dull ones for a refusal. Never the pattern
+    of STOP."""
+    REQUEST = gesture.Chime("login-request", gesture.drop(0.0, 800, 2000, 0.035))
+    OPENED = gesture.Chime("login-opened", gesture.drop(0.0, 800, 2000, 0.032) + gesture.drop(0.19, 1050, 2600, 0.038))
+    REFUSED = gesture.Chime("login-refused", gesture.drop(0.0, 480, 900, 0.04, splash=False) +
+                            gesture.drop(0.26, 480, 900, 0.04, splash=False))
+    CLOSED = gesture.Chime("login-closed", gesture.drop(0.0, 1050, 2600, 0.032) + gesture.drop(0.19, 700, 1700, 0.042))
 
 
 class Auth:
@@ -393,7 +398,8 @@ class Auth:
         return what
 
     def _beep(self):
-        if not (self.login.request or self.login.window) or self.clock() - self._beeped < BEEP_EVERY:
+        every = WINDOW_EVERY if self.login.window else REQUEST_EVERY if self.login.request else None
+        if every is None or self.clock() - self._beeped < every - 1.0:
             return
         self._beeped = self.clock()
         self.play(Tones.REQUEST)

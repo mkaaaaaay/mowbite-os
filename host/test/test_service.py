@@ -22,7 +22,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "boot"))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from mowbite_host import files, gesture, installer, os_state, probe, service, updater, wifi  # noqa: E402
+from mowbite_host import auth, files, gesture, installer, os_state, probe, service, updater, wifi  # noqa: E402
 from mowbite_host.command import nmcli_fields  # noqa: E402
 from mowbite_host.broker import Message  # noqa: E402
 import support  # noqa: E402
@@ -1000,6 +1000,20 @@ class GestureTest(CallsBase):
         self.gesture()
         with open(self.paths.tone_opened, "rb") as f:
             self.assertEqual(f.read(), wav)
+
+    def test_the_sounds_of_the_login_are_drops_that_ring_out(self):
+        for chime in (auth.Tones.REQUEST, auth.Tones.OPENED, auth.Tones.CLOSED, auth.Tones.REFUSED):
+            with wave.open(BytesIO(gesture.chime_wav(chime))) as w:
+                samples = array.array("h", w.readframes(w.getnframes()))
+            self.assertEqual(max(abs(v) for v in samples), gesture.TONE_LEVEL, chime.name)
+            self.assertLess(abs(samples[-1]), 20, chime.name)
+            self.assertLess(len(samples) / gesture.TONE_RATE, 0.6, chime.name)
+        self.host.gesture.play(auth.Tones.OPENED)
+        self.host.gesture.player.join(5)
+        path = os.path.join(os.path.dirname(self.paths.tone_opened), "tone-login-opened.wav")
+        self.assertEqual(self.commands.ran("aplay"), [["aplay", "-q", "-D", "plughw:CARD=x", path]])
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), gesture.chime_wav(auth.Tones.OPENED))
 
     def test_a_deadline_that_passed_closes_it(self):
         self.gesture()
