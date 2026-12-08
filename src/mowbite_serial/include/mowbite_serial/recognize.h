@@ -37,7 +37,7 @@ struct Heard {
 // counts the rest.
 class Recognizer {
  public:
-  static constexpr size_t kKeep = 64 * 1024;
+  static constexpr size_t kKeep = size_t{64} * 1024;
 
   void Feed(const uint8_t* data, size_t size);
   // A kind counts when enough frames of it came and the frames recognized make up at least half of the bytes kept;

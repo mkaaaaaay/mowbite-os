@@ -77,6 +77,16 @@ TEST(Recognize, NmeaWithTalkersRateAndFix) {
   EXPECT_EQ(heard.fix, 4);
 }
 
+TEST(Recognize, QualityThatIsNoNumberCountsAsNoFix) {
+  for (const char* quality : {"", "x", "99999999999"}) {
+    const std::string line =
+        Nmea(std::string("GNGGA,120000.00,5200.0,N,00800.0,E,") + quality + ",12,0.8,60.0,M,47.0,M,,");
+    const Heard heard = Hear(line + line, 2);
+    EXPECT_EQ(heard.kind, Kind::kNmea) << quality;
+    EXPECT_EQ(heard.fix, 0) << quality;
+  }
+}
+
 TEST(Recognize, NmeaWithAWrongChecksumIsNotCounted) {
   std::string line = Nmea("GNGGA,1,2,3,4,5,1,7,8,9");
   line[line.size() - 3] = line[line.size() - 3] == '0' ? '1' : '0';

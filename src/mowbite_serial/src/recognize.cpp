@@ -1,7 +1,7 @@
 #include "mowbite_serial/recognize.h"
 
 #include <algorithm>
-#include <cstdlib>
+#include <charconv>
 #include <set>
 
 namespace mowbite_serial {
@@ -128,7 +128,10 @@ Heard Recognizer::Result(double seconds) const {
       if (!proprietary && address.size() == 5 && address.compare(2, 3, "GGA") == 0) {
         gga++;
         const std::string quality = Field(line, 6);
-        heard.fix = quality.empty() ? 0 : std::atoi(quality.c_str());
+        // A quality that is empty or no number counts as 0.
+        int fix = 0;
+        std::from_chars(quality.data(), quality.data() + quality.size(), fix);
+        heard.fix = fix;
       }
       heard.nmea_lines++;
       nmea_bytes += n;
