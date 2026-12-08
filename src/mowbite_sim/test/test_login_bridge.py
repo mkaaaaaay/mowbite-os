@@ -4,11 +4,14 @@ listener with its key, a signed-in device and an anonymous client outside.
 The host itself is stood in for by a client with its internal key: it sends the status of the login, a confirmed call
 and an event. Checked: the bridge connects inside; the device reads every topic of x-topics and gets its answers, the
 anonymous client reads none of it and reaches no method; a call of the box is refused outside once a password is set
-and goes through from the host; an event of the host comes out on events/json.
+and goes through from the host; an event of the host comes out on events/json. The bridge reaches the broker through
+two doors: a connect that ends before its answer keeps it at the internal listener, and from the outer port an armed
+login brings it back inside.
 Run in a sourced workspace with mosquitto installed: launch_test /ws/src/mowbite_sim/test/test_login_bridge.py
 """
 import json
 import os
+import socket
 import sys
 import tempfile
 import threading
@@ -34,6 +37,8 @@ WORK = tempfile.mkdtemp(prefix="mowbite_login_")
 # mosquitto reads its files as the user mosquitto when it started as root.
 os.chmod(WORK, 0o755)
 INTERNAL, OUTER, WS = 18871, 18872, 18873
+# The ports of the bridge: doors in front of the two listeners.
+INSIDE, OUTSIDE = 18874, 18875
 DEVICE = {"id": "abcdefghij", "kind": "device", "name": "Phone", "created": 0, "key_hash": auth.key_line("devicekey")}
 CONFIRM = ["ntrip.set", "notify.set"]
 with open(os.path.join(get_package_share_directory("mowbite_api"), "api.schema.json")) as f:
@@ -69,9 +74,88 @@ def files():
 WHERE, HOST_KEY, BRIDGE_KEY = files()
 
 
+class Door:
+    """A port in front of a listener of the broker: shut, or open; open it passes connections on, after ending the
+    next `drop` of them unanswered. Passed counts the connections that sent something, not a mere probe of the port."""
+
+    def __init__(self, port, target):
+        self.port, self.target = port, target
+        self.lock = threading.Lock()
+        self.drop = self.dropped = self.passed = 0
+        self.sockets = []
+        self.thread = None
+        self.open()
+
+    def open(self):
+        server = socket.create_server(("127.0.0.1", self.port))
+        server.settimeout(0.1)
+        self.is_open = True
+        self.thread = threading.Thread(target=self._accept, args=(server,), daemon=True)
+        self.thread.start()
+
+    def _accept(self, server):
+        while self.is_open:
+            try:
+                near = server.accept()[0]
+            except socket.timeout:
+                continue
+            with self.lock:
+                if self.drop:
+                    self.drop -= 1
+                    self.dropped += 1
+                    near.close()
+                    continue
+                far = socket.create_connection(("127.0.0.1", self.target))
+                self.sockets += [near, far]
+            for source, sink in ((near, far), (far, near)):
+                threading.Thread(target=self._pump, args=(source, sink, source is near), daemon=True).start()
+        server.close()
+
+    def _pump(self, source, sink, count):
+        try:
+            while data := source.recv(65536):
+                if count:
+                    with self.lock:
+                        self.passed += 1
+                    count = False
+                sink.sendall(data)
+        except OSError:
+            pass
+        self._end(source, sink)
+
+    @staticmethod
+    def _end(*sockets):
+        for s in sockets:
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def cut(self, drop=0):
+        """Ends the connections through the door; the next `drop` new ones end unanswered."""
+        with self.lock:
+            self.drop = drop
+            sockets, self.sockets = self.sockets, []
+        self._end(*sockets)
+        for s in sockets:
+            s.close()
+
+    def shut(self):
+        self.is_open = False
+        self.thread.join()
+        self.cut()
+
+    def count(self, name):
+        with self.lock:
+            return getattr(self, name)
+
+
+DOOR_INSIDE, DOOR_OUTSIDE = Door(INSIDE, INTERNAL), Door(OUTSIDE, OUTER)
+
+
 def generate_test_description():
     bridge = Node(package="mowbite_bridge", executable="mowbite_bridge_node", output="screen",
-                  parameters=[{"mqtt_host": "127.0.0.1", "mqtt_port": OUTER, "mqtt_internal_port": INTERNAL,
+                  parameters=[{"mqtt_host": "127.0.0.1", "mqtt_port": OUTSIDE, "mqtt_internal_port": INSIDE,
                                "mqtt_key_file": WHERE.bridge_key, "software_version": "login-test",
                                "data_dir": os.path.join(WORK, "bridge")}])
     return launch.LaunchDescription([
@@ -196,6 +280,36 @@ class LoginBridge(unittest.TestCase):
         time.sleep(1.5)
         with self.device.lock:
             self.assertFalse(any(b"AUTH_DISARMED" in p for _, p in self.device.got))
+
+    def bridge_online(self):
+        """Online of the last status of the bridge the device read; only inside the bridge may write it."""
+        with self.device.lock:
+            status = [p for t, p in self.device.got if t == "mowbite/bridge/status"]
+        return json.loads(status[-1]).get("online") if status else None
+
+    def test_5_a_connect_without_answer_stays_inside(self):
+        inside, outside = DOOR_INSIDE, DOOR_OUTSIDE
+        # Without a status of the login nothing calls the bridge back from the outer port.
+        self.host.c.publish(auth.STATUS, "", 1, retain=True)
+        time.sleep(0.5)
+        inside.cut(drop=1)
+        self.assertTrue(wait_until(lambda: self.bridge_online() is False, 10),
+                        "the bridge did not lose its connection")
+        self.assertTrue(wait_until(self.bridge_online, 20), "the bridge did not come back inside")
+        self.assertEqual((inside.count("dropped"), outside.count("passed")), (1, 0))
+
+    def test_6_an_armed_login_calls_it_back_from_the_outer_port(self):
+        inside, outside = DOOR_INSIDE, DOOR_OUTSIDE
+        # Without the internal listener the bridge takes the outer port, as at a broker before the login.
+        inside.shut()
+        self.assertTrue(wait_until(lambda: outside.count("passed") == 1, 20), "the bridge did not take the outer port")
+        self.host.c.publish(auth.STATUS, json.dumps({"schema": 1, "state": "unset", "confirm": CONFIRM}), 1,
+                            retain=True)
+        time.sleep(3.0)
+        self.assertFalse(self.bridge_online())
+        self.assertEqual(outside.count("passed"), 1, "the bridge left the outer port with nowhere to go")
+        inside.open()
+        self.assertTrue(wait_until(self.bridge_online, 20), "the bridge did not come back inside")
 
 
 @launch_testing.post_shutdown_test()

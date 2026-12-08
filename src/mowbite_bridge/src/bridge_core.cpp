@@ -279,7 +279,8 @@ void BridgeCore::OnAuthStatus(std::string_view payload) {
   const Json status =
       NestingDepth(payload) > kMaxDataDepth ? Json() : Json::parse(payload.begin(), payload.end(), nullptr, false);
   // An empty text clears it: no login, nothing held back.
-  const bool set = status.is_object() && status.value("state", Json()) == Json("set");
+  const Json state = status.is_object() ? status.value("state", Json()) : Json();
+  const bool set = state == Json("set");
   std::set<std::string> confirm;
   if (status.is_object() && status.contains("confirm") && status["confirm"].is_array()) {
     for (const auto& method : status["confirm"]) {
@@ -291,6 +292,8 @@ void BridgeCore::OnAuthStatus(std::string_view payload) {
   }
   if (set != login_set_) Log(kLogInfo, std::string("Login: ") + (set ? "a password is set" : "no password set"));
   login_set_ = set;
+  // Any state but open, also one this bridge does not know.
+  login_armed_ = state.is_string() && state != Json("open");
   confirm_ = std::move(confirm);
 }
 

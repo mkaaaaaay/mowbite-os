@@ -173,6 +173,10 @@ class BridgeCore {
   bool connected() const {
     return connected_;
   }
+  // The last status of the login is armed: an anonymous client at the outer port then reads only that status.
+  bool login_armed() const {
+    return login_armed_;
+  }
 
   // A message from the broker; retained marks one the broker kept, not one sent live. A request with a response topic
   // is answered only there, with its correlation data; one with an invalid response topic is refused on rpc/response.
@@ -261,7 +265,8 @@ class BridgeCore {
 
   BridgeConfig config_;
   bool connected_ = false;
-  // From kAuthStatusTopic: a password is set, and the calls that then go only in the box.
+  // From kAuthStatusTopic: the login is armed, a password is set, and the calls that then go only in the box.
+  bool login_armed_ = false;
   bool login_set_ = false;
   std::set<std::string> confirm_;
   int mqtt_version_ = 5;

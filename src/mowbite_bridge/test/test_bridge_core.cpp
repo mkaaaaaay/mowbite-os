@@ -1392,6 +1392,21 @@ TEST_F(Core, WithoutAPasswordNothingIsRefused) {
   }
 }
 
+TEST_F(Core, TheLoginIsArmedInEveryStateButOpen) {
+  EXPECT_FALSE(core_.login_armed());
+  for (const char* status : {R"({"schema":1,"state":"unset"})", R"({"schema":1,"state":"set"})",
+                             R"({"schema":1,"state":"later"})"}) {
+    core_.OnMqtt("mowbite/auth/status", status, true);
+    EXPECT_TRUE(core_.login_armed()) << status;
+  }
+  for (const char* status : {R"({"schema":1,"state":"open"})", R"({"schema":1,"state":7})", R"({"schema":1})",
+                             R"(["set"])", "", "{broken"}) {
+    core_.OnMqtt("mowbite/auth/status", kLoginSet, true);
+    core_.OnMqtt("mowbite/auth/status", status, true);
+    EXPECT_FALSE(core_.login_armed()) << status;
+  }
+}
+
 TEST_F(Core, TheHostRefusesItsOwnMethodsTheBridgeStaysSilent) {
   core_.OnMqtt("mowbite/host/status", R"({"schema":1,"online":true,"methods":["host.ssh"]})", true);
   core_.OnMqtt("mowbite/auth/status", kLoginSet, true);

@@ -367,7 +367,10 @@ class BridgeNode : public rclcpp::Node {
     wakeup_ = std::make_shared<Wakeup>(get_node_base_interface()->get_context(), [this] { Drain(); });
     get_node_waitables_interface()->add_waitable(wakeup_, nullptr);
     MakeClient();
-    retry_timer_ = create_wall_timer(kRetryCheck, [this] { TryConnect(); });
+    retry_timer_ = create_wall_timer(kRetryCheck, [this] {
+      LeaveOuterPort();
+      TryConnect();
+    });
     TryConnect();
     watch_ = mowbite_watch::Attach(*this);
   }
@@ -389,7 +392,8 @@ class BridgeNode : public rclcpp::Node {
   }
 
  private:
-  // What the MQTT client's thread hands over to the executor; code and reachable only with kConnectFailed.
+  // What the MQTT client's thread hands over to the executor; code, reachable and outer_next only with
+  // kConnectFailed.
   struct Arrival {
     enum Kind { kMessage, kConnected, kLost, kConnectFailed } kind;
     std::string topic;
@@ -398,6 +402,7 @@ class BridgeNode : public rclcpp::Node {
     ResponseRoute route;
     int code = 0;
     bool reachable = false;
+    bool outer_next = false;
   };
 
   // A client for version_; the old one of a fallback is kept until the end, its thread may still be in a callback.
@@ -464,9 +469,12 @@ class BridgeNode : public rclcpp::Node {
       switch (a.kind) {
         case Arrival::kConnected: OnConnected(); break;
         case Arrival::kLost: OnConnectionLost(); break;
-        case Arrival::kConnectFailed: OnConnectFailed(a.code, a.reachable); break;
+        case Arrival::kConnectFailed: OnConnectFailed(a.code, a.reachable, a.outer_next); break;
         case Arrival::kMessage:
-          Locked("MQTT input", [&] { core_.OnMqtt(a.topic, a.payload, a.retained, a.route); });
+          Locked("MQTT input", [&] {
+            core_.OnMqtt(a.topic, a.payload, a.retained, a.route);
+            if (a.topic == kAuthStatusTopic) armed_at_outer_ = connected_ && !on_internal_ && core_.login_armed();
+          });
           break;
       }
     }
@@ -479,10 +487,17 @@ class BridgeNode : public rclcpp::Node {
     explicit ConnectWatch(BridgeNode& node) : node_(node) {}
     void on_failure(const mqtt::token& token) override {
       const int code = token.get_return_code();
-      // Only a failure of the client itself can be a broker that dropped the connect; the probe waits here, not in
-      // the executor.
-      const bool reachable = code == MQTTASYNC_FAILURE && TakesTcp(node_.host_, node_.client_port_);
-      node_.Post({Arrival::kConnectFailed, "", "", false, {}, code, reachable});
+      // The probes wait here, not in the executor.
+      bool reachable = false;
+      bool outer_next = false;
+      if (node_.on_internal_) {
+        // The internal listener refused in its CONNACK, or it is not there at a broker that takes the outer port.
+        outer_next = code > 0 || (!TakesTcp(node_.host_, node_.internal_port_) && TakesTcp(node_.host_, node_.port_));
+      } else {
+        // Only a failure of the client itself can be a broker that dropped the connect.
+        reachable = code == MQTTASYNC_FAILURE && TakesTcp(node_.host_, node_.client_port_);
+      }
+      node_.Post({Arrival::kConnectFailed, "", "", false, {}, code, reachable, outer_next});
     }
     void on_success(const mqtt::token&) override {
       node_.connecting_ = false;
@@ -628,8 +643,8 @@ class BridgeNode : public rclcpp::Node {
     last_attempt_ = now;
     connecting_ = true;
     try {
-      // With the key of the login the internal listener; after it failed once, or without a key, the outer port
-      // as before the login.
+      // With the key of the login the internal listener; without a key, or after that listener was not there or
+      // refused, the outer port as before the login.
       const std::string key = ReadKey();
       on_internal_ = !key.empty() && !internal_failed_;
       const int64_t port = on_internal_ ? internal_port_ : port_;
@@ -663,11 +678,12 @@ class BridgeNode : public rclcpp::Node {
     }
   }
 
-  void OnConnectFailed(int code, bool reachable) {
+  void OnConnectFailed(int code, bool reachable, bool outer_next) {
     connecting_ = false;
-    // The internal listener is not there yet (a broker before the login) or took no key: the outer port next, the
-    // internal one again after that.
-    internal_failed_ = on_internal_;
+    // The internal listener is not there (a broker before the login) or refused: the outer port next, the internal
+    // one again after that. Any other failure tries the internal listener again: behind an armed login the outer
+    // port gives the bridge no topic.
+    internal_failed_ = on_internal_ && outer_next;
     if (on_internal_) {
       RCLCPP_DEBUG(get_logger(), "MQTT connect to the internal listener failed with %d", code);
       return;
@@ -704,8 +720,24 @@ class BridgeNode : public rclcpp::Node {
     Locked("connection lost", [&] {
       connected_ = false;
       internal_failed_ = false;
+      armed_at_outer_ = false;
       core_.ConnectionLost();
     });
+  }
+
+  // At the outer port behind an armed login the bridge reads and writes nothing, not even the stop that needs no
+  // login: back to the internal listener as soon as it takes connections.
+  void LeaveOuterPort() {
+    if (!armed_at_outer_ || stopping_ || ReadKey().empty() || !TakesTcp(host_, internal_port_)) return;
+    RCLCPP_WARN(get_logger(), "MQTT: the login is armed, from port %ld back to the internal listener",
+                static_cast<long>(client_port_));
+    try {
+      client_->disconnect();
+    } catch (const std::exception& e) {
+      RCLCPP_DEBUG(get_logger(), "MQTT disconnect: %s", e.what());
+    }
+    OnConnectionLost();
+    last_attempt_ = -1e9;
   }
 
   void ReportRestart() {
@@ -747,6 +779,8 @@ class BridgeNode : public rclcpp::Node {
   int64_t client_port_ = port_;
   bool on_internal_ = false;
   bool internal_failed_ = false;
+  // The status of the login came in armed over the outer port of this connection.
+  bool armed_at_outer_ = false;
   std::mutex mutex_;
   std::mutex inbox_mutex_;
   std::size_t inbox_bytes_ = 0;
