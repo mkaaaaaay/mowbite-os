@@ -13,6 +13,10 @@ ln -sfn /ws/install /opt/mowbite/sim/install
 ln -sfn sim /opt/mowbite/current
 chown mowbite: /userdata/mowbite
 export PYTHONPATH=/usr/lib/mowbite-host:/usr/lib/mowbite-host/boot
+# A container that ran before starts like a mower that boots: /run is empty and the broker already runs the
+# configuration the host left.
+rm -rf /run/mowbite-host
+[ ! -s /etc/mowbite/broker/bridge.key ] || systemctl restart mosquitto.service
 os_service() { python3 -c "from mowbite_host import carrier, paths; carrier.of(paths.Paths()).$1()"; }
 python3 -c 'import sys; from mowbite_host import main; sys.exit(main.run())' &
 host=$!
