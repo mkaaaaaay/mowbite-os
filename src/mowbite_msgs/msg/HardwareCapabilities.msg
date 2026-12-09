@@ -35,6 +35,11 @@ string[] obstacle_watch_sources
 # Highest obstacle_mode the obstacle sensors are proven for on this platform: 1 shows them, 2 may stop the mower,
 # 3 may drive around them. 0 without obstacle sources.
 uint8 obstacle_mode_max
+# How readily the obstacle sensors report an object, as the levels the platform has measured thresholds for, of
+# careful, normal, relaxed in this order; the logic names the one to use on hw/obstacle_sensitivity (std_msgs/String,
+# latched), a sensor takes anything else and no message as normal. A person or an animal is never reported less
+# readily. Empty where the platform offers no choice.
+string[] obstacle_sensitivities
 bool separate_bumpers
 bool wheel_ticks
 # Nodes that provide imu/data and gps/absolute_pose.
