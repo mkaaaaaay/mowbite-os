@@ -530,8 +530,8 @@ TEST(StereoAvailability, ReasonsOfTheStates) {
   }
 }
 
-// With obstacles on, hw/obstacles and hw/obstacle_images come out and obstacles/photos_wanted and
-// obstacles/photos_people go in, both latched; nothing else.
+// With obstacles on, hw/obstacles and hw/obstacle_images come out and obstacles/photos_wanted,
+// obstacles/photos_people and hw/obstacle_sensitivity go in, all latched; nothing else.
 TEST_F(StereoNodeTest, ObstaclesAddOnlyTheirTopics) {
   test::TempDir dir;
   rclcpp::NodeOptions options = Options(dir.Path(), FreePort(), "/nonexistent/librockchip_mpp.so.1");
@@ -545,17 +545,18 @@ TEST_F(StereoNodeTest, ObstaclesAddOnlyTheirTopics) {
   EXPECT_TRUE(publishers.count("/hw/obstacle_images"));
   for (const auto& [topic, types] : publishers) EXPECT_TRUE(allowed.count(topic)) << topic;
   const auto subscribers = graph->get_subscriber_names_and_types_by_node("tron_stereo", "/");
-  const std::set<std::string> photo_topics = {"/obstacles/photos_wanted", "/obstacles/photos_people"};
+  const std::set<std::string> latched = {"/obstacles/photos_wanted", "/obstacles/photos_people",
+                                         "/hw/obstacle_sensitivity"};
   for (const auto& [topic, types] : subscribers) {
-    EXPECT_TRUE(topic == "/hw/status" || topic == "/parameter_events" || photo_topics.count(topic)) << topic;
+    EXPECT_TRUE(topic == "/hw/status" || topic == "/parameter_events" || latched.count(topic)) << topic;
   }
   EXPECT_TRUE(graph->get_client_names_and_types_by_node("tron_stereo", "/").empty());
-  for (const std::string& topic : photo_topics) {
+  for (const std::string& topic : latched) {
     EXPECT_TRUE(subscribers.count(topic)) << topic;
-    const auto photos = node->get_subscriptions_info_by_topic(topic);
-    ASSERT_EQ(photos.size(), 1U) << topic;
-    EXPECT_EQ(photos[0].qos_profile().durability(), rclcpp::DurabilityPolicy::TransientLocal) << topic;
-    EXPECT_EQ(photos[0].qos_profile().reliability(), rclcpp::ReliabilityPolicy::Reliable) << topic;
+    const auto info = node->get_subscriptions_info_by_topic(topic);
+    ASSERT_EQ(info.size(), 1U) << topic;
+    EXPECT_EQ(info[0].qos_profile().durability(), rclcpp::DurabilityPolicy::TransientLocal) << topic;
+    EXPECT_EQ(info[0].qos_profile().reliability(), rclcpp::ReliabilityPolicy::Reliable) << topic;
   }
 }
 

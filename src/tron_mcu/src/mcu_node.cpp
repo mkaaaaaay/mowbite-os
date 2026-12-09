@@ -264,6 +264,8 @@ class McuNode : public rclcpp::Node {
     obstacle_watch_sources_ = declare_parameter("obstacle_watch_sources", std::vector<std::string>{});
     // The highest obstacle_mode they are proven for here (1 show, 2 stop, 3 avoid).
     obstacle_mode_max_ = declare_parameter("obstacle_mode_max", 1);
+    // The levels of hw/obstacle_sensitivity the obstacle sensors have measured scores for.
+    obstacle_sensitivities_ = declare_parameter("obstacle_sensitivities", std::vector<std::string>{});
     safety_measurement_date_ = read_only_ ? "" : declare_parameter("safety_measurement_date", "");
     if (safety_measurement_date_.empty()) {
       RCLCPP_WARN(get_logger(), "No safety measurement of this Tron yet: remote control only");
@@ -998,6 +1000,7 @@ class McuNode : public rclcpp::Node {
     msg.obstacle_watch_sources = obstacle_watch_sources_;
     msg.obstacle_mode_max =
         obstacle_sources_.empty() ? 0 : static_cast<uint8_t>(std::clamp<int64_t>(obstacle_mode_max_, 0, 3));
+    if (!obstacle_sources_.empty()) msg.obstacle_sensitivities = obstacle_sensitivities_;
     capabilities_pub_->publish(msg);
   }
 
@@ -1464,6 +1467,7 @@ class McuNode : public rclcpp::Node {
   std::vector<std::string> obstacle_sources_;
   std::vector<std::string> obstacle_watch_sources_;
   int64_t obstacle_mode_max_ = 1;
+  std::vector<std::string> obstacle_sensitivities_;
   bool blade_on_logged_ = false;
   uint32_t logged_reason_ = 0;
   // BlockOf the last hw/status, under mutex_.

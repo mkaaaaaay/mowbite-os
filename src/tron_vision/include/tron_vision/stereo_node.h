@@ -16,6 +16,7 @@
 #include <mutex>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/bool.hpp>
+#include <std_msgs/msg/string.hpp>
 #include <string>
 #include <thread>
 
@@ -92,6 +93,7 @@ class StereoNode : public rclcpp::Node {
   rclcpp::Publisher<mowbite_msgs::msg::ObstacleImage>::SharedPtr images_pub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr photos_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr photos_people_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr sensitivity_sub_;
   std::string reported_obstacles_;
   // Frame time and stamp of the last reports on hw/obstacles, for a photo held back up to about 1.4 s.
   static constexpr size_t kSentStamps = 16;

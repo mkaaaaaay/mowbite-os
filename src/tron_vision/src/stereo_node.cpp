@@ -47,6 +47,10 @@ void ReadObstacleConfig(rclcpp::Node& node, ObstacleConfig& config) {
   config.swap_rb = node.declare_parameter("swap_rb", config.swap_rb);
   config.decode.score_threshold = static_cast<float>(
       node.declare_parameter("score_threshold", static_cast<double>(config.decode.score_threshold)));
+  for (size_t i = 0; i < kSensitivityNames.size(); ++i) {
+    config.object_score[i] =
+        node.declare_parameter(std::string("object_score.") + kSensitivityNames[i], config.object_score[i]);
+  }
   config.rate = node.declare_parameter("obstacle_rate", config.rate);
   config.range_max = node.declare_parameter("range_max", config.range_max);
   config.kinds = ReadClassKinds(node);
@@ -189,6 +193,13 @@ StereoNode::StereoNode(const rclcpp::NodeOptions& options, const StereoNodeSeams
     photos_people_sub_ = create_subscription<std_msgs::msg::Bool>(
         "obstacles/photos_people", latched,
         [this](const std_msgs::msg::Bool& msg) { obstacles_->SetPhotosPeople(msg.data); });
+    // Latched by the logic; without a message normal.
+    sensitivity_sub_ = create_subscription<std_msgs::msg::String>(
+        "hw/obstacle_sensitivity", latched, [this](const std_msgs::msg::String& msg) {
+          const Sensitivity level = obstacles_->SetSensitivity(msg.data);
+          RCLCPP_INFO(get_logger(), "Obstacle sensitivity %s (asked for %s)",
+                      kSensitivityNames[static_cast<size_t>(level)], msg.data.c_str());
+        });
   }
 
   camera_ = std::make_unique<TronStereoCamera>(std::move(camera), seams.device);

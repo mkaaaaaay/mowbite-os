@@ -1058,6 +1058,12 @@ shows it on the simulated Tron.
   the mower (person, animal, object, also lying and crouching) and the stops in the grass of show were counted; to 3
   only after the stops of stop were watched on the mower and the braking distance and the clearance around a thing
   were measured.
+- `obstacle_sensitivities` of the driver (in `hw/capabilities`) lists the levels of careful, normal and relaxed the
+  sensor has measured thresholds for, in this order; empty or only normal offers no choice. The sensor follows
+  `hw/obstacle_sensitivity` (std_msgs/String, latched, from the logic) and takes any other name and no message as
+  normal. Only objects move: a person or an animal needs the same score at every level. Offer a level only once its
+  missed things and its stops without cause were measured. The Tron sets `object_score.<level>` of `tron_stereo` and
+  derives the list from them in platform.py.
 - With stop the logic pauses MOWING with the reason OBSTACLE (blade off) and holds a leg of docking towards the
   station while a confirmed thing lies in the stop zone, and goes on by itself once the zone is seen free for
   `obstacle_free_wait` (10 s; `obstacle_near_wait` 30 s after a thing within `obstacle_near_ahead` 0.5 m of the nose).

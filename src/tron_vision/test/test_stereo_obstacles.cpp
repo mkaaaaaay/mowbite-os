@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <thread>
 #include <memory>
@@ -767,6 +768,72 @@ TEST(ObstacleCore, AnAnimalWithoutAPlaceIsToldAnObjectIsNot) {
   ASSERT_EQ(report.unplaced.size(), 1U);
   EXPECT_EQ(report.unplaced[0].kind, ObstacleKind::kAnimal);
   EXPECT_EQ(rig.Core().Status().unplaced, 1U);
+}
+
+TEST(ObstacleCore, ObjectScoresRiseFromCarefulToRelaxed) {
+  constexpr double kNone = std::numeric_limits<double>::quiet_NaN();
+  ObstacleConfig config;
+  std::string error;
+  EXPECT_TRUE(CheckObjectScores(config, error));
+  config.object_score = {0.15, kNone, 0.45};
+  EXPECT_TRUE(CheckObjectScores(config, error));
+  config.object_score = {0.3, kNone, kNone};
+  EXPECT_FALSE(CheckObjectScores(config, error));
+  EXPECT_EQ(error, "object_score.normal must be above that of careful");
+  config.object_score = {kNone, 0.3, 0.3};
+  EXPECT_FALSE(CheckObjectScores(config, error));
+  EXPECT_EQ(error, "object_score.relaxed must be above that of normal");
+  config.object_score = {kNone, kNone, 1.0};
+  EXPECT_FALSE(CheckObjectScores(config, error));
+  EXPECT_EQ(error, "object_score.relaxed must lie between 0 and 1");
+  config.object_score = {0.0, kNone, kNone};
+  EXPECT_FALSE(CheckObjectScores(config, error));
+
+  CoreRig rig;
+  rig.config.object_score = {0.3, kNone, kNone};
+  EXPECT_FALSE(rig.Core().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Core().Poll(1.0, rig.camera, report));
+  EXPECT_EQ(report.reason, SightReason::kNotSetUp);
+  EXPECT_EQ(report.detail, "object_score.normal must be above that of careful");
+}
+
+// The level moves the score an object needs; a person needs score_threshold at every level.
+TEST(ObstacleCore, TheSensitivityMovesTheScoreOfObjectsOnly) {
+  Scene scene;
+  const Block block{1.5, 1.8, -0.15, 0.15, 0.4};
+  scene.blocks = {block};
+  const auto found = [&](int cls, double score, const std::string& level) {
+    CoreRig rig(HitFor(BoxOf(scene, block), cls, score));
+    rig.scene = scene;
+    rig.config.object_score = {0.18, std::numeric_limits<double>::quiet_NaN(), 0.4};
+    EXPECT_TRUE(rig.Core().Load());
+    rig.Core().SetSensitivity(level);
+    ObstacleReport report;
+    EXPECT_TRUE(rig.Analyse(report));
+    EXPECT_TRUE(report.unplaced.empty());
+    return report.obstacles.size();
+  };
+  EXPECT_EQ(found(4, 0.3, "careful"), 1U);
+  EXPECT_EQ(found(4, 0.3, "normal"), 1U);
+  EXPECT_EQ(found(4, 0.3, "relaxed"), 0U);
+  EXPECT_EQ(found(4, 0.22, "careful"), 1U);
+  EXPECT_EQ(found(4, 0.22, "normal"), 0U);
+  // Unknown names are normal.
+  EXPECT_EQ(found(4, 0.22, "very careful"), 0U);
+  EXPECT_EQ(found(0, 0.22, "careful"), 0U);
+  EXPECT_EQ(found(1, 0.22, "careful"), 0U);
+  EXPECT_EQ(found(0, 0.3, "relaxed"), 1U);
+  EXPECT_EQ(found(1, 0.3, "relaxed"), 1U);
+}
+
+TEST(ObstacleCore, ALevelWithoutAScoreIsNormal) {
+  CoreRig rig;
+  rig.config.object_score[static_cast<size_t>(Sensitivity::kCareful)] = 0.2;
+  EXPECT_EQ(rig.Core().SetSensitivity("careful"), Sensitivity::kCareful);
+  EXPECT_EQ(rig.Core().SetSensitivity("relaxed"), Sensitivity::kNormal);
+  EXPECT_EQ(rig.Core().SetSensitivity(""), Sensitivity::kNormal);
+  EXPECT_EQ(rig.Core().SetSensitivity("Careful"), Sensitivity::kNormal);
 }
 
 // Beyond range_max it is no obstacle and keeps no track.

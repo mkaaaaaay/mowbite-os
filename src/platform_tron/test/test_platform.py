@@ -179,6 +179,17 @@ def test_the_file_of_the_mower_comes_last(launched, tmp_path):
     assert driver_files()[:4] == [layers.STACK, PLATFORM_FILE, PLATFORM_FILE, str(device)]
 
 
+# hw/capabilities offers normal and each level tron_stereo has an object score for, also one of the file of the mower.
+def test_the_sensitivities_follow_the_object_scores_of_the_stereo_camera(launched, tmp_path):
+    def levels():
+        return launched().node(platform.DRIVER)["parameters"][-1]["obstacle_sensitivities"]
+
+    assert levels() == ["normal"]
+    (tmp_path / "tron.yaml").write_text(
+        "tron_stereo:\n  ros__parameters:\n    object_score:\n      relaxed: 0.45\n      careful: 0.15\n")
+    assert levels() == ["careful", "normal", "relaxed"]
+
+
 # The driver names the stereo camera as the obstacle sensor by the id the camera reports itself under.
 def test_the_obstacle_source_is_the_stereo_camera():
     with open(PLATFORM_FILE) as f:

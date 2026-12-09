@@ -1,6 +1,7 @@
 #ifndef TRON_VISION_OBSTACLE_CORE_H
 #define TRON_VISION_OBSTACLE_CORE_H
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -25,6 +26,10 @@ namespace tron_vision {
 
 enum class ObstacleKind { kPerson, kAnimal, kObject, kIgnore };
 
+// How readily an object is reported (hw/obstacle_sensitivity), in the order of hw/capabilities.
+enum class Sensitivity { kCareful, kNormal, kRelaxed };
+constexpr std::array<const char*, 3> kSensitivityNames{"careful", "normal", "relaxed"};
+
 // Class names of the model by kind; any other class of the model is an object.
 struct ClassKinds {
   std::vector<std::string> person;
@@ -46,7 +51,13 @@ struct ObstacleConfig {
   std::string labels_path;
   int npu_core = 2;
   bool swap_rb = false;
+  // score_threshold is what a person or an animal needs at every level.
   DecodeParams decode;
+  // Lowest score of an object per Sensitivity, NaN where the platform measured none; normal without one takes
+  // decode.score_threshold. Each in (0, 1), careful below normal below relaxed, else NOT_SET_UP.
+  std::array<double, 3> object_score{std::numeric_limits<double>::quiet_NaN(),
+                                     std::numeric_limits<double>::quiet_NaN(),
+                                     std::numeric_limits<double>::quiet_NaN()};
   // Checked by CheckKinds, else NOT_SET_UP.
   ClassKinds kinds;
   // Heights of things of an object class (m) for the size probe; a person or an animal is never moved farther away.
@@ -183,6 +194,9 @@ class ObstacleCore : public FrameSink {
   void SetPhotosPeople(bool people) {
     photos_people_ = people;
   }
+  // From any thread: the level by its name; one the platform has no score for, or any other name, is normal. The
+  // level taken.
+  Sensitivity SetSensitivity(const std::string& name);
   // The next report when one is due: after each analysis, and without sight once per 1 / rate.
   bool Poll(double now, const StereoStatus& camera, ObstacleReport& report);
 
@@ -242,6 +256,7 @@ class ObstacleCore : public FrameSink {
   int slow_runs_ = 0;
   std::atomic<bool> photos_wanted_{false};
   std::atomic<bool> photos_people_{false};
+  std::atomic<Sensitivity> sensitivity_{Sensitivity::kNormal};
   // Without photos of persons: the photo held back and the last times a frame showed a person and the camera had no
   // sight, both on the monotonic clock; the start counts as without sight.
   std::optional<ObstaclePhoto> held_;
@@ -250,6 +265,9 @@ class ObstacleCore : public FrameSink {
   YuyvJpeg jpeg_;
   ObstacleStatus status_;
 };
+
+// Whether the object scores of the config hold (see ObstacleConfig::object_score); false with why.
+bool CheckObjectScores(const ObstacleConfig& config, std::string& error);
 
 // Why the camera does not see while it does not run, from the state of StereoLoop.
 SightReason CameraReason(StereoState state);

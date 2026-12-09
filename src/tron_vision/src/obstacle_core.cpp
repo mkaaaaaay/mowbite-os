@@ -33,7 +33,37 @@ bool Contains(const std::vector<std::string>& list, const std::string& name) {
   return std::find(list.begin(), list.end(), name) != list.end();
 }
 
+// The score an object needs at a level: its own, else that of normal, else that of a person.
+double ObjectScore(const ObstacleConfig& config, Sensitivity level) {
+  const double own = config.object_score[static_cast<size_t>(level)];
+  if (!std::isnan(own)) return own;
+  const double normal = config.object_score[static_cast<size_t>(Sensitivity::kNormal)];
+  return std::isnan(normal) ? config.decode.score_threshold : normal;
+}
+
 }  // namespace
+
+bool CheckObjectScores(const ObstacleConfig& config, std::string& error) {
+  double below = 0.0;
+  std::string below_name;
+  for (size_t i = 0; i < kSensitivityNames.size(); ++i) {
+    const auto level = static_cast<Sensitivity>(i);
+    const double score = level == Sensitivity::kNormal ? ObjectScore(config, level) : config.object_score[i];
+    if (std::isnan(score)) continue;
+    const std::string name = kSensitivityNames[i];
+    if (!(score > 0.0 && score < 1.0)) {
+      error = "object_score." + name + " must lie between 0 and 1";
+      return false;
+    }
+    if (score <= below) {
+      error = "object_score." + name + " must be above that of " + below_name;
+      return false;
+    }
+    below = score;
+    below_name = name;
+  }
+  return true;
+}
 
 SightReason CameraReason(StereoState state) {
   switch (state) {
@@ -94,6 +124,15 @@ bool CheckKinds(const ClassKinds& kinds, const std::vector<std::string>& classes
   return true;
 }
 
+Sensitivity ObstacleCore::SetSensitivity(const std::string& name) {
+  Sensitivity level = Sensitivity::kNormal;
+  for (size_t i = 0; i < kSensitivityNames.size(); ++i) {
+    if (name == kSensitivityNames[i] && !std::isnan(config_.object_score[i])) level = static_cast<Sensitivity>(i);
+  }
+  sensitivity_ = level;
+  return level;
+}
+
 ObstacleKind ObstacleCore::KindOf(const std::string& class_name) const {
   return config_.kinds.KindOf(class_name);
 }
@@ -102,6 +141,7 @@ bool ObstacleCore::Load() {
   StopWorker();
   not_set_up_ = config_.not_set_up;
   if (!not_set_up_.empty()) return false;
+  if (!CheckObjectScores(config_, not_set_up_)) return false;
   std::string error;
   if (Exists(config_.calibration_path) || config_.factory_calibration_path.empty()) {
     if (!ReadStereoCalibration(config_.calibration_path, calibration_, error)) {
@@ -171,7 +211,12 @@ bool ObstacleCore::Load() {
     return false;
   }
   place_ = PlaceFrame(config_.eye_width, config_.eye_height, Fit::kPad, kModelWidth, kModelHeight);
-  worker->Start(layout_, config_.decode);
+  // The decoder keeps what the lowest level takes; Analyse holds each kind to its own score.
+  DecodeParams decode = config_.decode;
+  for (const double score : config_.object_score) {
+    if (!std::isnan(score)) decode.score_threshold = std::min(decode.score_threshold, static_cast<float>(score));
+  }
+  worker->Start(layout_, decode);
   worker_ = std::move(worker);
   return true;
 }
@@ -303,11 +348,13 @@ bool ObstacleCore::Analyse(const std::vector<Detection>& detections, ObstacleRep
   const StereoPair pair = PairOf(job_.frame.data(), config_.eye_width, config_.eye_height, job_.line_bytes);
   std::string text;
   bool person = false;
+  const auto object_score = static_cast<float>(ObjectScore(config_, sensitivity_));
   for (const Detection& d : detections) {
     const Detection box = ToSource(d, place_);
     const std::string name = box.class_id < names_.size() ? names_[box.class_id] : std::to_string(box.class_id);
     FoundObstacle found;
     found.kind = KindOf(name);
+    if (box.score < (found.kind == ObstacleKind::kObject ? object_score : config_.decode.score_threshold)) continue;
     person = person || found.kind == ObstacleKind::kPerson;
     if (found.kind == ObstacleKind::kIgnore) continue;
     found.class_name = name;

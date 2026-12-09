@@ -31,6 +31,8 @@ ABOUT = {
            "board": "MCU on /dev/ttyS9, GNSS on /dev/ttyS4, IMU on /dev/ttyS1: MowBite OS sends only once the MCU "
                     "answers."},
 }
+# The levels of hw/obstacle_sensitivity in their order; tron_stereo offers those it has object_score.<level> for.
+SENSITIVITIES = ("careful", "normal", "relaxed")
 # Where the rootfs of the Tron keeps the data of the OS.
 DATA_DIR = "/userdata/mowbite"
 
@@ -53,6 +55,12 @@ VENDOR_AI = {
     "labels_path": ("det_ros/model/best_large_list.txt",
                     "bfac1dab7bcc95a3b28bb2f47407c094d926cc07c0467de4270079017854a30a"),
 }
+
+
+def obstacle_sensitivities(start):
+    """The levels for hw/capabilities: normal and each one with an object score of tron_stereo in the files."""
+    stereo = start.parameters("tron_stereo")
+    return [level for level in SENSITIVITIES if level == "normal" or f"object_score.{level}" in stereo]
 
 
 def sha256(path):
@@ -125,7 +133,7 @@ def parts(start):
     # The driver reads the hold of an update itself, also without the logic and right after its own restart.
     mcu_values = {"port": arg("mcu_port"), "hold_file": start.hold_file, "journal_dir": start.journal,
                   "stop_clear_mark": start.data_file(start.data_store.STOP_CLEAR_MARK_FILE),
-                  "read_only": hardware == "read"}
+                  "read_only": hardware == "read", "obstacle_sensitivities": obstacle_sensitivities(start)}
 
     # Also with hardware:=read; the driver takes no latch there.
     def mcu(restart):

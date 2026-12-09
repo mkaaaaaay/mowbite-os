@@ -328,7 +328,9 @@ tron_stereo:
     # tron_vision looks at the left eye on NPU core 2. Calibration of both eyes: calibration_path where the owner put
     # one, else the vendor's calibration from the EEPROM of the module, copied by tron-hwinit at boot. Without either
     # or without mount (x, y, z in m and yaw, pitch, roll in rad of the left eye in base_link) it reports NOT_SET_UP.
-    # obstacle_rate, range_max, score_threshold: the defaults of the node.
+    # obstacle_rate, range_max, score_threshold: the defaults of the node. object_score.<careful|normal|relaxed>: the
+    # lowest score of an object at that level of hw/obstacle_sensitivity, set only once measured (platform.py offers
+    # normal and these in hw/capabilities); a person or an animal needs score_threshold at every level.
     obstacles: true
     camera_id: stereo
     calibration_path: /userdata/mowbite-vision/stereo-calibration.txt
