@@ -907,6 +907,9 @@
           "$ref": "#/$defs/event.SETUP"
         },
         {
+          "$ref": "#/$defs/event.SETUP_NOTE"
+        },
+        {
           "$ref": "#/$defs/event.other"
         }
       ]
@@ -7364,6 +7367,79 @@
       "type": "object",
       "x-emitter": "setup"
     },
+    "event.SETUP_NOTE": {
+      "additionalProperties": false,
+      "description": "The setup program has something to tell that closes nothing",
+      "properties": {
+        "firmware": {
+          "description": "With OTHER_FIRMWARE: the firmware of the boards now",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "measured": {
+          "description": "With OTHER_FIRMWARE: the firmware the summary passed with",
+          "type": "string"
+        },
+        "message": {
+          "description": "English text for the log and for apps that do not know the reason",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why: a fixed name in capitals, rated in x-reasons",
+          "enum": [
+            "OTHER_FIRMWARE"
+          ],
+          "type": "string"
+        },
+        "resume": {
+          "description": "auto when it goes on by itself, user when it waits for the user",
+          "enum": [
+            "auto",
+            "user"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "How bad it is",
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ],
+          "type": "string"
+        },
+        "steps": {
+          "description": "With OTHER_FIRMWARE: other_firmware of safety in the state",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "SETUP_NOTE",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "reason",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "setup"
+    },
     "event.SETUP_STEP": {
       "additionalProperties": false,
       "description": "A step of the setup program ended",
@@ -8459,7 +8535,8 @@
               "STUCK",
               "METHODS_CHANGED",
               "SETUP_STEP",
-              "SETUP"
+              "SETUP",
+              "SETUP_NOTE"
             ]
           },
           "type": "string"
@@ -12157,7 +12234,7 @@
           "x-unit": "unix s"
         },
         "reason": {
-          "description": "Why not, else null: platform_off (not released yet: the setup releases it once its lock is open and dock_test passed, the platform file can too), data_rollback (the data went back to an older backup and the map waits for data.rollback.confirm; schedule.set still takes changes)",
+          "description": "Why not, else null: platform_off (not released yet: the setup releases it once its lock is open, dock_test passed and so did every step the mower chosen may not skip; the platform file can too), data_rollback (the data went back to an older backup and the map waits for data.rollback.confirm; schedule.set still takes changes)",
           "enum": [
             "platform_off",
             "data_rollback",
@@ -12629,7 +12706,7 @@
           "x-unit": "unix s"
         },
         "reason": {
-          "description": "Why not, else null: platform_off (not released yet: the setup releases it once its lock is open and dock_test passed, the platform file can too), data_rollback (the data went back to an older backup and the map waits for data.rollback.confirm; schedule.set still takes changes)",
+          "description": "Why not, else null: platform_off (not released yet: the setup releases it once its lock is open, dock_test passed and so did every step the mower chosen may not skip; the platform file can too), data_rollback (the data went back to an older backup and the map waits for data.rollback.confirm; schedule.set still takes changes)",
           "enum": [
             "platform_off",
             "data_rollback",
@@ -13248,6 +13325,14 @@
               "description": "The platform has a safety measurement and no safety step closed the lock",
               "type": "boolean"
             },
+            "other_firmware": {
+              "description": "The safety steps that are ok and the summary that passed with other firmware than the boards report now, ids in the order of steps; SETUP_NOTE with OTHER_FIRMWARE tells it once. A note only: the lock stays as it is. Empty while the firmware is the same or a board has not told it, without a summary of the program that passed, and where the driver judges the firmware itself (firmware_source not empty)",
+              "items": {
+                "description": "One item",
+                "type": "string"
+              },
+              "type": "array"
+            },
             "source": {
               "description": "Who gave the date: hand (the file kept by hand or the platform) or program (the summary of the setup program); null without one",
               "enum": [
@@ -13278,6 +13363,7 @@
             "open",
             "date",
             "firmware",
+            "other_firmware",
             "why",
             "source",
             "closed",
@@ -13878,7 +13964,7 @@
                 "type": "array"
               },
               "skippable": {
-                "description": "setup.skip takes it",
+                "description": "setup.skip takes it: false also for a step the mower chosen has to do (value_required of a choice of the step list)",
                 "type": "boolean"
               },
               "stage": {
@@ -16247,6 +16333,31 @@
             "min_mm",
             "max_mm",
             "default_mm"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "board": {
+          "additionalProperties": false,
+          "description": "The board the driver speaks to; null or missing where it names none",
+          "properties": {
+            "type": {
+              "description": "The family of the board, as its driver names it: xcore for the boards of OpenMower v2",
+              "type": "string"
+            },
+            "variant": {
+              "description": "Where one board runs several mowers: as which of them, for xcore the variant of its firmware such as YardForce; null where there is none",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "variant"
           ],
           "type": [
             "object",
@@ -20682,11 +20793,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:89",
+  "$id": "urn:mowbite-os:api:90",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 89,
+  "x-api": 90,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -26332,6 +26443,27 @@
             "fix": "Check the storage of the mower, then restart MowBite OS.",
             "help": "The mower can't save the state of the setup.",
             "name": "Storage not writable"
+          }
+        }
+      }
+    },
+    "SETUP_NOTE": {
+      "OTHER_FIRMWARE": {
+        "class": "cause",
+        "description": "The boards report other firmware than the safety steps and the summary ran with: once for every such firmware. Driving and mowing stay as they are; the note goes once the safety steps and the summary passed with this firmware",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Die Sicherheitsschritte und die Zusammenfassung der Einrichtung wiederholen.",
+            "help": "Die Platine meldet eine andere Firmware als bei der Sicherheitsmessung dieses Mähers. Fahren und Mähen bleiben frei, gemessen ist diese Firmware aber nicht.",
+            "name": "Andere Firmware"
+          },
+          "en": {
+            "fix": "Repeat the safety steps and the summary of the setup.",
+            "help": "The board reports other firmware than the safety measurement of this mower ran with. Driving and mowing stay free, but this firmware is not measured.",
+            "name": "Other firmware"
           }
         }
       }
@@ -32012,7 +32144,7 @@
       },
       "summary": {
         "auto": false,
-        "description": "Opens the lock of autonomous driving and mowing with one tap: blocked while a safety step of the list is not ok (SAFETY_STEPS, skipped ones named apart) or the clock is not safe (CLOCK_UNSAFE). setup.start confirms seen_myself, writes into the parameter file of the program for node the date of today (UTC) as safety_measurement_date and the longest stand time of the step silence as failsafe_without_host, and restarts the OS (restart of the step list). After the restart hw/capabilities has to show the date written, or a date the file kept by hand sets, and the stand time unless that file sets it: then the step is ok, a reset of the lock goes and the lock opens (SETUP safety_opened). Else NOT_APPLIED, naming the setting of the file kept by hand. Until it passes, a date the program wrote does not open the lock. A safety step that fails later makes it open again; the lock itself only closes for that step",
+        "description": "Opens the lock of autonomous driving and mowing with one tap: blocked while a safety step of the list is not ok (SAFETY_STEPS, skipped ones named apart) or the clock is not safe (CLOCK_UNSAFE). setup.start confirms seen_myself, writes into the parameter file of the program for node the date of today (UTC) as safety_measurement_date and the longest stand time of the step silence as failsafe_without_host, and restarts the OS (restart of the step list). After the restart every board has to name its firmware (the result of the step holds it, other_firmware of safety compares it) and hw/capabilities has to show the date written, or a date the file kept by hand sets, and the stand time unless that file sets it: then the step is ok, a reset of the lock goes and the lock opens (SETUP safety_opened). Else NOT_APPLIED, naming the setting of the file kept by hand. Until it passes, a date the program wrote does not open the lock. A safety step that fails later makes it open again; the lock itself only closes for that step",
         "kind": "confirm",
         "params": {
           "node": {
