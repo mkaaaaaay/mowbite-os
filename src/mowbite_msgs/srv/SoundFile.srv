@@ -1,0 +1,11 @@
+# hw/sound/put: a file for the storage of the board, replacing one of the same name. The answer says whether the
+# driver took it; the transfer runs afterwards, one file at a time and only while the mower stands with the blade off,
+# and ends in hw/sound/state (transfer, then last_name and last_code).
+# hw/sound/remove: removes the file of this name; data stays empty. It ends in hw/sound/state as well.
+# 1 to 40 of a-z, 0-9, '.', '_' and '-', not starting with a dot.
+string name
+# The whole file in the format the board plays, for the xCore an MP3 with 16 kHz mono.
+uint8[] data
+---
+# Empty when taken, else UNAVAILABLE, BUSY (another file is on its way), INVALID, TOO_LARGE, NO_SPACE or MOVING.
+string code

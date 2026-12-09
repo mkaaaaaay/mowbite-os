@@ -20,11 +20,15 @@
 #include <mowbite_msgs/msg/sensor_spec.hpp>
 #include <mowbite_msgs/msg/sensor_value.hpp>
 #include <mowbite_msgs/msg/setup_motion.hpp>
+#include <mowbite_msgs/msg/sound_play.hpp>
+#include <mowbite_msgs/msg/sound_state.hpp>
+#include <mowbite_msgs/msg/sound_tone.hpp>
 #include <mowbite_msgs/srv/end_driver.hpp>
 #include <mowbite_msgs/srv/set_blade.hpp>
 #include <mowbite_msgs/srv/set_charge.hpp>
 #include <mowbite_msgs/srv/set_emergency.hpp>
 #include <mowbite_msgs/srv/silence_driver.hpp>
+#include <mowbite_msgs/srv/sound_file.hpp>
 #include <mowbite_hold/hold.h>
 #include <mowbite_watch/attach.h>
 #include <mowbite_watch/watch.h>
@@ -34,6 +38,7 @@
 #include <rclcpp_components/register_node_macro.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/nav_sat_fix.hpp>
+#include <std_msgs/msg/empty.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <stdexcept>
 #include <thread>
@@ -185,6 +190,10 @@ class XcoreNode : public rclcpp::Node {
     bind_ip_ = io.bind_ip;
     group_port_ = io.group_port;
     io.services = LoadServices();
+    // The file and the sound service of the board behind hw/sound, where its firmware has them. With
+    // sound_quiet_firmware the firmware plays nothing of its own but its ping before a host is there.
+    io.sound = declare_parameter("sound", true);
+    io.quiet_firmware_sounds = declare_parameter("sound_quiet_firmware", true);
     // A configuration longer than one datagram would go out empty and the service would wait for it for ever.
     for (const auto& [id, sections] : io.services) {
       if (xcore::EncodeSections(sections).size() > xcore::kMaxPayload) {
@@ -215,6 +224,7 @@ class XcoreNode : public rclcpp::Node {
     io.watch.sign = [this] { io_watch_->Sign(); };
     io.watch.mark = [this](const char* where) { io_watch_->Mark(where); };
     io_.emplace(io, control, xcore::InputMapOf(inputs_));
+    if (io.sound) SetUpSound();
     // Started again by the launch after the last driver ended: it took the board without a latch (M4), so this one
     // holds it from the first frame until a release by the app or a key.
     if (declare_parameter("start_latched", false)) {
@@ -570,6 +580,59 @@ class XcoreNode : public rclcpp::Node {
     return services;
   }
 
+  void SetUpSound() {
+    sound_state_pub_ = create_publisher<mowbite_msgs::msg::SoundState>("hw/sound/state", LatchedQos());
+    PublishSoundState();
+    sound_put_srv_ = create_service<mowbite_msgs::srv::SoundFile>(
+        "hw/sound/put", [this](const mowbite_msgs::srv::SoundFile::Request::SharedPtr& req,
+                               const mowbite_msgs::srv::SoundFile::Response::SharedPtr& res) {
+          res->code = Io().SoundPut(req->name, req->data);
+        });
+    sound_remove_srv_ = create_service<mowbite_msgs::srv::SoundFile>(
+        "hw/sound/remove", [this](const mowbite_msgs::srv::SoundFile::Request::SharedPtr& req,
+                                  const mowbite_msgs::srv::SoundFile::Response::SharedPtr& res) {
+          res->code = Io().SoundRemove(req->name);
+        });
+    sound_play_sub_ = create_subscription<mowbite_msgs::msg::SoundPlay>(
+        "hw/sound/play", 4, [this](const mowbite_msgs::msg::SoundPlay::ConstSharedPtr& msg) {
+          SoundRefused("play", Io().SoundPlay(msg->name, msg->volume, msg->preempt));
+        });
+    sound_tone_sub_ = create_subscription<mowbite_msgs::msg::SoundTone>(
+        "hw/sound/tone", 4, [this](const mowbite_msgs::msg::SoundTone::ConstSharedPtr& msg) {
+          std::vector<xcore::SoundNote> notes;
+          for (size_t i = 0; i < msg->hz.size() && i < msg->ms.size(); i++) notes.push_back({msg->hz[i], msg->ms[i]});
+          const bool even = msg->hz.size() == msg->ms.size();
+          SoundRefused("tone", even ? Io().SoundTone(notes, msg->volume, msg->preempt) : xcore::sound_code::kInvalid);
+        });
+    sound_stop_sub_ = create_subscription<std_msgs::msg::Empty>(
+        "hw/sound/stop", 1, [this](const std_msgs::msg::Empty::ConstSharedPtr&) { Io().SoundStop(); });
+  }
+
+  void SoundRefused(const char* what, const std::string& code) {
+    if (code.empty()) return;
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 10000, "hw/sound/%s refused: %s", what, code.c_str());
+  }
+
+  // hw/sound/state, and hw/capabilities when the sound came or went.
+  void PublishSoundState() {
+    const xcore::BoardSoundState state = Io().SoundState();
+    mowbite_msgs::msg::SoundState msg;
+    msg.available = state.available;
+    msg.listed = state.listed;
+    msg.files = state.files;
+    msg.free_bytes = state.free_bytes;
+    msg.total_bytes = state.total_bytes;
+    msg.transfer = state.transfer;
+    msg.transfer_done = state.transfer_done;
+    msg.transfer_bytes = state.transfer_bytes;
+    msg.last_name = state.last_name;
+    msg.last_code = state.last_code;
+    sound_state_pub_->publish(msg);
+    if (sound_available_.exchange(state.available) != state.available) {
+      PublishCapabilities(Io().Snapshot().firmware_version);
+    }
+  }
+
   // Publishes, logs and makes the slow checks, in this order of each round: a changed block first, then the
   // capabilities, the readings in their order, the log lines, the counts, hold.json and the sockets of other programs.
   void OutputLoop() {
@@ -590,6 +653,7 @@ class XcoreNode : public rclcpp::Node {
         PublishStatus(Io().Snapshot());
       }
       if (out.capabilities_due.exchange(false)) PublishCapabilities(Io().Snapshot().firmware_version);
+      if (out.sound_due.exchange(false)) PublishSoundState();
       for (const auto& reading : out.twists.TakeAll()) PublishTwist(reading);
       for (const auto& reading : out.imu.TakeAll()) PublishImu(reading);
       for (const auto& reading : out.gps.TakeAll()) OnGnss(reading);
@@ -805,6 +869,7 @@ class XcoreNode : public rclcpp::Node {
     msg.failsafe_without_host_s = static_cast<float>(failsafe_without_host_s_);
     msg.silence_max_s = static_cast<float>(silence_max_s_);
     msg.driver_end = true;
+    msg.sound = sound_available_ ? "files" : "";
     msg.safety_measurement_date = safety_measurement_date_;
     msg.blade_allowed = allow_blade_;
     msg.obstacle_sources = obstacle_sources_;
@@ -1085,6 +1150,14 @@ class XcoreNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::SetupMotion>::SharedPtr setup_motion_sub_;
   rclcpp::Service<mowbite_msgs::srv::SilenceDriver>::SharedPtr silence_srv_;
   rclcpp::Service<mowbite_msgs::srv::EndDriver>::SharedPtr end_srv_;
+  // The board takes and plays files now, as hw/capabilities went out last.
+  std::atomic<bool> sound_available_{false};
+  rclcpp::Publisher<mowbite_msgs::msg::SoundState>::SharedPtr sound_state_pub_;
+  rclcpp::Service<mowbite_msgs::srv::SoundFile>::SharedPtr sound_put_srv_;
+  rclcpp::Service<mowbite_msgs::srv::SoundFile>::SharedPtr sound_remove_srv_;
+  rclcpp::Subscription<mowbite_msgs::msg::SoundPlay>::SharedPtr sound_play_sub_;
+  rclcpp::Subscription<mowbite_msgs::msg::SoundTone>::SharedPtr sound_tone_sub_;
+  rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr sound_stop_sub_;
   rclcpp::TimerBase::SharedPtr end_timer_;
 };
 

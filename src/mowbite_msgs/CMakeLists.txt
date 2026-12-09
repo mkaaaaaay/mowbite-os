@@ -64,6 +64,9 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/SetupMotion.msg"
   "msg/FirmwareMeasure.msg"
   "msg/LinkStats.msg"
+  "msg/SoundState.msg"
+  "msg/SoundPlay.msg"
+  "msg/SoundTone.msg"
   "srv/AddArea.srv"
   "srv/ReplaceMap.srv"
   "srv/SetBlade.srv"
@@ -81,6 +84,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/EndDriver.srv"
   "srv/RemoteStop.srv"
   "srv/WaysOut.srv"
+  "srv/SoundFile.srv"
   "action/FollowPath.action"
   "action/Calibrate.action"
   DEPENDENCIES builtin_interfaces std_msgs geometry_msgs diagnostic_msgs action_msgs

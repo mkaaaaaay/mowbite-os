@@ -65,6 +65,9 @@ float32 silence_max_s
 float32 silence_last_setpoint_max_s
 # The driver offers hw/end.
 bool driver_end
+# The sound of the board: empty for none, files where it plays files the host puts on its storage (hw/sound/put,
+# remove, play, tone and stop, hw/sound/state). It may change while the driver runs.
+string sound
 # Date of the safety measurement of this platform (YYYY-MM-DD), empty without one. Without it the logic stays with
 # remote control: no autonomous driving, no blade.
 string safety_measurement_date
