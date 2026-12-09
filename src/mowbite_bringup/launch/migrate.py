@@ -10,7 +10,7 @@ No date of the safety measurement and no allow_blade: the lock stays shut.
 
 Export, the way back while the OS runs and rests:
   mowbite-migrate export <folder> [--data-dir <data_dir>]     (default: MOWBITE_DATA_DIR)
-writes <folder>/map.json in the fields OpenMower has and <folder>/report.json with what it cannot take in lost.
+writes <folder>/map.json for OpenMower and <folder>/report.json with what it cannot take in lost.
 Exit 0 done, 2 refused because the mower is not at rest (IDLE without sub state), 1 error.
 """
 import hashlib
@@ -66,11 +66,7 @@ LEFT = [
 # Shown as a whole: its keys hold an access.
 COLLAPSED = ("xbot_monitoring",)
 
-# What OpenMower's map.json has; the rest of an area is lost on the way back.
-AREA_PROPERTIES = ("name", "type", "angle", "outline_count")
 OPENMOWER_TYPES = ("mow", "nav", "obstacle")
-# Properties OpenMower lacks that lose nothing at this value.
-DEFAULT_PROPERTIES = {"active": True, "mowable": True}
 
 
 def under(key, prefix):
@@ -316,11 +312,9 @@ def openmower_map(stored):
         if properties.get("active") is False:
             lost.append({"kind": "inactive", **where})
             continue
-        for key, value in properties.items():
-            if key not in AREA_PROPERTIES and key != "active" and DEFAULT_PROPERTIES.get(key) is not value:
-                lost.append({"kind": "property", **where, "key": key})
+        # Every property goes along: OpenMower reads those it knows (mowable among them) and drops the others.
         areas.append({"id": where["id"],
-                      "properties": {k: properties[k] for k in AREA_PROPERTIES if k in properties},
+                      "properties": {k: v for k, v in properties.items() if k != "active"},
                       "outline": [{"x": p["x"], "y": p["y"]} for p in area.get("outline", [])]})
     for dock in stored.get("docking_stations", []):
         properties = dock.get("properties", {})

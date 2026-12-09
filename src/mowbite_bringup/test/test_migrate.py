@@ -272,6 +272,7 @@ def test_the_export_names_what_openmower_cannot_hold(tmp_path):
     data_dir = str(tmp_path / "data")
     stored = json.loads(json.dumps(MAP))
     stored["areas"][0]["properties"].update({"active": False, "outline_offset": 0.1, "mowable": True})
+    stored["areas"][1]["properties"].update({"active": True, "mowable": False, "planner": {"pattern": "lanes"}})
     stored["areas"].append({"id": "a3", "properties": {"name": "Bed", "type": "decor"}, "outline": []})
     os.makedirs(data_dir)
     write(os.path.join(data_dir, "map.json"), json.dumps(stored))
@@ -279,8 +280,10 @@ def test_the_export_names_what_openmower_cannot_hold(tmp_path):
     write(os.path.join(data_dir, "ntrip.yaml"), "host: 'x'\n")
     code, _, out = export(tmp_path, data_dir)
     assert code == 0
-    # The inactive area stays out of map.json: OpenMower would mow it.
-    assert read_json(os.path.join(out, "map.json"))["areas"] == [MAP["areas"][1]]
+    # The inactive area stays out of map.json: OpenMower would mow it. The other keeps mowable and the rest.
+    kept = json.loads(json.dumps(MAP["areas"][1]))
+    kept["properties"].update({"mowable": False, "planner": {"pattern": "lanes"}})
+    assert read_json(os.path.join(out, "map.json"))["areas"] == [kept]
     assert read_json(os.path.join(out, "report.json"))["lost"] == [
         {"kind": "inactive", "id": "a1", "name": "Front"},
         {"kind": "area", "id": "a3", "name": "Bed", "type": "decor"},
