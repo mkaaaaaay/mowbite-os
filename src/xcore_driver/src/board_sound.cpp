@@ -459,4 +459,28 @@ void BoardSound::EndFile(const std::string& code, double now) {
   }
 }
 
+FirmwareQuiet::Step FirmwareQuiet::Tick(double now, bool standing, bool sound_runs, bool file_runs) {
+  switch (state_) {
+    case State::kIdle:
+      if (!host_sounds_ || !standing || !sound_runs) return Step::kNone;
+      state_ = State::kSending;
+      sent_s_ = now;
+      return Step::kSend;
+    case State::kSending:
+      if (sound_runs) {
+        state_ = State::kDone;
+        return Step::kTaken;
+      }
+      if (now - sent_s_ < take_s_) return Step::kNone;
+      state_ = file_runs ? State::kRefused : State::kIdle;
+      return file_runs ? Step::kRefused : Step::kAway;
+    case State::kDone:
+    case State::kRefused:
+      // The next yes of the host sends them again.
+      if (!host_sounds_) state_ = State::kIdle;
+      return Step::kNone;
+  }
+  return Step::kNone;
+}
+
 }  // namespace xcore

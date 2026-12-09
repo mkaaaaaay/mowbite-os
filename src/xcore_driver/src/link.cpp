@@ -23,6 +23,12 @@ LinkEvent Event(LinkEvent::Kind kind, uint16_t service_id, const std::string& te
   return e;
 }
 
+void DropForbidden(uint16_t id, std::vector<Section>& sections) {
+  sections.erase(std::remove_if(sections.begin(), sections.end(),
+                                [id](const Section& s) { return ForbiddenRegister(id, s.id); }),
+                 sections.end());
+}
+
 }  // namespace
 
 const char* ServiceStateText(ServiceState state) {
@@ -42,17 +48,12 @@ const char* ServiceStateText(ServiceState state) {
 }
 
 XcoreLink::XcoreLink(const LinkConfig& config) : config_(config) {
-  auto drop_forbidden = [](uint16_t id, std::vector<Section>& sections) {
-    sections.erase(std::remove_if(sections.begin(), sections.end(),
-                                  [id](const Section& s) { return ForbiddenRegister(id, s.id); }),
-                   sections.end());
-  };
   for (auto& [id, sections] : config_.services) {
-    drop_forbidden(id, sections);
+    DropForbidden(id, sections);
     services_[id];
   }
   for (auto& [id, versions] : config_.versioned) {
-    for (auto& entry : versions) drop_forbidden(id, entry.second);
+    for (auto& entry : versions) DropForbidden(id, entry.second);
   }
 }
 
@@ -158,8 +159,12 @@ void XcoreLink::Lose(uint16_t id, Service& s, const std::string& why, double now
       losses.clear();
     }
   }
+  Release(id, s, "service lost", events);
+}
+
+void XcoreLink::Release(uint16_t id, Service& s, const std::string& why, std::vector<LinkEvent>& events) {
   for (const auto& rpc : s.rpcs) {
-    LinkEvent e = Event(LinkEvent::Kind::kRpcFailed, id, "service lost");
+    LinkEvent e = Event(LinkEvent::Kind::kRpcFailed, id, why);
     e.call_id = rpc.call_id;
     e.function_id = rpc.call.function_id;
     events.push_back(e);
@@ -168,6 +173,32 @@ void XcoreLink::Lose(uint16_t id, Service& s, const std::string& why, double now
   s.config_sent_s.reset();
   // The endpoint stays: a service that only missed messages takes the claim again, a restarted one announces anew.
   s.state = ServiceState::kClaiming;
+}
+
+bool XcoreLink::SetVersioned(uint16_t id, std::map<uint32_t, std::vector<Section>> versions) {
+  auto it = services_.find(id);
+  if (it == services_.end() || !Optional(id)) return false;
+  for (auto& entry : versions) DropForbidden(id, entry.second);
+  const Service& s = it->second;
+  const bool claimable = s.state != ServiceState::kUnseen && s.state != ServiceState::kIncompatible;
+  std::swap(config_.versioned[id], versions);
+  // An announcement checks the registers before a claim; those of a service already claimable are checked here.
+  if (claimable && !CheckConfig(id, *s.description).empty()) {
+    std::swap(config_.versioned[id], versions);
+    return false;
+  }
+  if (config_.versioned[id].empty()) config_.versioned.erase(id);
+  return true;
+}
+
+bool XcoreLink::ClaimAgain(uint16_t id, double now, std::vector<LinkEvent>& events) {
+  auto it = services_.find(id);
+  if (it == services_.end() || !Optional(id)) return false;
+  Service& s = it->second;
+  if (s.state != ServiceState::kConfiguring && s.state != ServiceState::kRunning) return false;
+  Release(id, s, "claimed again", events);
+  s.next_claim_s = now;
+  return true;
 }
 
 void XcoreLink::OnDatagram(const uint8_t* data, size_t size, const Endpoint& from, double now,

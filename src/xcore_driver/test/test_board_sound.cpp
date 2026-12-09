@@ -506,3 +506,66 @@ TEST(BoardSound, ACallWithoutAnAnswerEndsTheTransfer) {
   EXPECT_EQ(rig.sound.state().last_code, sound_code::kFailed);
   EXPECT_EQ(rig.sound.state().transfer, "");
 }
+
+TEST(FirmwareQuiet, WaitsForTheHostTheStandAndTheService) {
+  using Step = FirmwareQuiet::Step;
+  FirmwareQuiet quiet(6.0);
+  // Without a word of the host nothing goes to the board.
+  EXPECT_EQ(quiet.Tick(0, true, true, true), Step::kNone);
+  quiet.SetHostSounds(false);
+  EXPECT_EQ(quiet.Tick(1, true, true, true), Step::kNone);
+  quiet.SetHostSounds(true);
+  // Driving or mowing: the board would write its flash meanwhile.
+  EXPECT_EQ(quiet.Tick(2, false, true, true), Step::kNone);
+  EXPECT_EQ(quiet.Tick(3, true, false, true), Step::kNone);
+  EXPECT_EQ(quiet.Tick(4, true, true, true), Step::kSend);
+}
+
+TEST(FirmwareQuiet, GoesOutOnce) {
+  using Step = FirmwareQuiet::Step;
+  FirmwareQuiet quiet(6.0);
+  quiet.SetHostSounds(true);
+  ASSERT_EQ(quiet.Tick(0, true, true, true), Step::kSend);
+  EXPECT_EQ(quiet.Tick(0.1, true, false, true), Step::kNone);
+  // Moving off meanwhile takes nothing back.
+  EXPECT_EQ(quiet.Tick(1.0, false, false, true), Step::kNone);
+  EXPECT_EQ(quiet.Tick(2.0, false, true, true), Step::kTaken);
+  // The board has them: a restart of the service or of the board sends nothing again.
+  EXPECT_EQ(quiet.Tick(3.0, true, false, false), Step::kNone);
+  EXPECT_EQ(quiet.Tick(20.0, true, true, true), Step::kNone);
+  // A no of the host sends nothing; its next yes does.
+  quiet.SetHostSounds(false);
+  EXPECT_EQ(quiet.Tick(21.0, true, true, true), Step::kNone);
+  quiet.SetHostSounds(true);
+  EXPECT_EQ(quiet.Tick(22.0, true, true, true), Step::kSend);
+}
+
+TEST(FirmwareQuiet, ARefusalLeavesTheSoundsOfTheFirmware) {
+  using Step = FirmwareQuiet::Step;
+  FirmwareQuiet quiet(6.0);
+  quiet.SetHostSounds(true);
+  ASSERT_EQ(quiet.Tick(0, true, true, true), Step::kSend);
+  EXPECT_EQ(quiet.Tick(5.9, true, false, true), Step::kNone);
+  EXPECT_EQ(quiet.Tick(6.0, true, false, true), Step::kRefused);
+  // Not tried again while the host stays with its yes.
+  EXPECT_EQ(quiet.Tick(8.0, true, true, true), Step::kNone);
+  EXPECT_EQ(quiet.Tick(60.0, true, true, true), Step::kNone);
+
+  FirmwareQuiet unsent(6.0);
+  unsent.SetHostSounds(true);
+  ASSERT_EQ(unsent.Tick(0, true, true, true), Step::kSend);
+  unsent.NotSent();
+  EXPECT_EQ(unsent.Tick(0.1, true, true, true), Step::kNone);
+  EXPECT_EQ(unsent.Tick(10.0, true, true, true), Step::kNone);
+}
+
+TEST(FirmwareQuiet, ABoardThatWentAwayIsAskedAgain) {
+  using Step = FirmwareQuiet::Step;
+  FirmwareQuiet quiet(6.0);
+  quiet.SetHostSounds(true);
+  ASSERT_EQ(quiet.Tick(0, true, true, true), Step::kSend);
+  EXPECT_EQ(quiet.Tick(6.0, true, false, false), Step::kAway);
+  EXPECT_EQ(quiet.Tick(7.0, true, false, true), Step::kNone);
+  EXPECT_EQ(quiet.Tick(9.0, true, true, true), Step::kSend);
+  EXPECT_EQ(quiet.Tick(10.0, true, true, true), Step::kTaken);
+}

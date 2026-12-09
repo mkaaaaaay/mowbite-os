@@ -24,6 +24,8 @@ struct BoardSoundConfig {
   // A busy service is asked again this often, each after busy_pause_s.
   int busy_retries = 20;
   double busy_pause_s = 0.25;
+  // How long the sound service may take to run again with the quiet definitions before they count as refused.
+  double quiet_take_s = 6.0;
 };
 
 struct SoundNote {
@@ -170,6 +172,45 @@ class BoardSound {
   std::optional<uint8_t> board_volume_;
   std::optional<uint8_t> volume_due_;
   std::vector<std::string> log_;
+};
+
+// When the definitions that keep the firmware from playing sounds of its own go to the board: once after the host
+// said that it plays the sounds, and only while the mower stands with the blade off, because the board writes every
+// set it takes to its flash. They stay there; nothing here brings the sounds of the firmware back.
+class FirmwareQuiet {
+ public:
+  explicit FirmwareQuiet(double take_s) : take_s_(take_s) {
+  }
+
+  // The last word on hw/sound/host_sounds.
+  void SetHostSounds(bool on) {
+    host_sounds_ = on;
+  }
+
+  enum class Step {
+    kNone,
+    // Give the sound service the definitions and claim it again.
+    kSend,
+    // The service runs with them: later claims go without, the board has them.
+    kTaken,
+    // The service does not run with them: claim it again without, the firmware keeps its sounds.
+    kRefused,
+    // The board went away meanwhile: later claims go without, the next try waits for the service.
+    kAway,
+  };
+  // sound_runs, file_runs: the two services run. The file service tells a board that refuses from one that is gone.
+  Step Tick(double now, bool standing, bool sound_runs, bool file_runs);
+  // The definitions of kSend did not go out.
+  void NotSent() {
+    state_ = State::kRefused;
+  }
+
+ private:
+  enum class State { kIdle, kSending, kDone, kRefused };
+  double take_s_;
+  bool host_sounds_ = false;
+  State state_ = State::kIdle;
+  double sent_s_ = 0;
 };
 
 }  // namespace xcore

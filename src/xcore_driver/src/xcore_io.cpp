@@ -141,7 +141,10 @@ std::optional<std::string> ForeignHosts(uint32_t bind_ip, uint16_t group_port) {
 }
 
 XcoreIo::XcoreIo(const IoConfig& config, const ControlConfig& control, const InputMap& inputs)
-    : config_(config), control_(control, inputs), sound_(config.board_sound) {
+    : config_(config),
+      control_(control, inputs),
+      sound_(config.board_sound),
+      quiet_(config.board_sound.quiet_take_s) {
 }
 
 XcoreIo::~XcoreIo() {
@@ -264,6 +267,45 @@ BoardSoundState XcoreIo::SoundState() {
   return sound_.state();
 }
 
+void XcoreIo::SetHostSounds(bool on) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  quiet_.SetHostSounds(on);
+}
+
+void XcoreIo::QuietFirmware(double now, std::vector<LinkEvent>& events) {
+  auto runs = [&](uint16_t id) { return Link().State(id) == ServiceState::kRunning; };
+  switch (quiet_.Tick(now, control_.Standing(), runs(kSoundService), runs(kFileService))) {
+    case FirmwareQuiet::Step::kNone:
+      break;
+    case FirmwareQuiet::Step::kSend: {
+      std::map<uint32_t, std::vector<Section>> registers;
+      for (uint32_t version : {1u, 2u}) {
+        registers[version] = {{sound::kRegDefinitions, HeatshrinkEncode(QuietSoundsJson(version))}};
+      }
+      if (Link().SetVersioned(kSoundService, std::move(registers)) && Link().ClaimAgain(kSoundService, now, events)) {
+        outbox_.log.Info("The host plays the sounds: the board gets definitions that turn off its own");
+      } else {
+        Link().SetVersioned(kSoundService, {});
+        quiet_.NotSent();
+        outbox_.log.Warn("The sound service takes no sound definitions: the board keeps its own sounds");
+      }
+      break;
+    }
+    case FirmwareQuiet::Step::kTaken:
+      Link().SetVersioned(kSoundService, {});
+      outbox_.log.Info("The board took the sound definitions and stores them");
+      break;
+    case FirmwareQuiet::Step::kRefused:
+      Link().SetVersioned(kSoundService, {});
+      Link().ClaimAgain(kSoundService, now, events);
+      outbox_.log.Warn("The board did not take the sound definitions: it keeps its own sounds");
+      break;
+    case FirmwareQuiet::Step::kAway:
+      Link().SetVersioned(kSoundService, {});
+      break;
+  }
+}
+
 void XcoreIo::NoteSound(double now) {
   for (auto& line : sound_.TakeLog()) outbox_.log.Info(std::move(line));
   const BoardSoundState& state = sound_.state();
@@ -323,12 +365,6 @@ bool XcoreIo::Open(double now) {
     for (uint16_t id : {kFileService, kSoundService}) {
       link.services[id] = {};
       link.optional.insert(id);
-    }
-    if (config_.quiet_firmware_sounds) {
-      for (uint32_t version : {1u, 2u}) {
-        link.versioned[kSoundService][version] = {
-            {sound::kRegDefinitions, HeatshrinkEncode(QuietSoundsJson(version))}};
-      }
     }
   }
   {
@@ -506,6 +542,7 @@ void XcoreIo::Tick(double now) {
     }
     errors = control_.TakeErrors();
     if (config_.sound && !silent_ && !muted_) {
+      if (config_.quiet_firmware_sounds) QuietFirmware(now, events);
       auto running = [&](uint16_t id) {
         return Link().State(id) == ServiceState::kRunning ? Link().Version(id) : std::nullopt;
       };

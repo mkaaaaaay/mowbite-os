@@ -5,10 +5,13 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <functional>
+#include <map>
 #include <random>
 #include <set>
 #include <thread>
 
+#include "xcore_driver/input_config.h"
 #include "xcore_driver/schema.h"
 #include "xcore_driver/services.h"
 #include "xcore_driver/wire.h"
@@ -49,6 +52,20 @@ class LoopbackBoard {
   size_t written() {
     std::lock_guard<std::mutex> lock(mutex_);
     return written_;
+  }
+  // While set the sound service sends no heartbeat, as if it hung.
+  void HangSound(bool on) {
+    sound_hangs_ = on;
+  }
+  // Claims of a service so far.
+  size_t claims(uint16_t service_id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return claims_[service_id];
+  }
+  // The sound definitions of each configuration of the sound service, empty for one without them.
+  std::vector<Bytes> definitions() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return definitions_;
   }
 
  private:
@@ -118,7 +135,9 @@ class LoopbackBoard {
       }
       if (now >= next_heartbeat) {
         next_heartbeat = now + 0.2;
-        for (uint16_t id : Services()) Reply(id, MessageType::kHeartbeat, 0);
+        for (uint16_t id : Services()) {
+          if (id != kSoundService || !sound_hangs_) Reply(id, MessageType::kHeartbeat, 0);
+        }
       }
       Endpoint from;
       const long n = socket_.Receive(buffer, sizeof(buffer), from, 10);
@@ -127,7 +146,22 @@ class LoopbackBoard {
       if (!packet) continue;
       const uint16_t id = packet->header.service_id;
       host_ = from;
-      if (packet->header.type == MessageType::kClaim) Reply(id, MessageType::kClaim, kClaimAck);
+      if (packet->header.type == MessageType::kClaim) {
+        Reply(id, MessageType::kClaim, kClaimAck);
+        std::lock_guard<std::mutex> lock(mutex_);
+        claims_[id]++;
+      }
+      if (id == kSoundService && packet->header.type == MessageType::kTransaction &&
+          packet->header.arg1 == kTransactionConfig) {
+        Bytes definitions;
+        if (auto sections = DecodeSections(packet->payload)) {
+          for (const auto& section : *sections) {
+            if (section.id == sound::kRegDefinitions) definitions = section.value;
+          }
+        }
+        std::lock_guard<std::mutex> lock(mutex_);
+        definitions_.push_back(definitions);
+      }
       if (packet->header.type == MessageType::kRpcRequest) Answer(*packet);
       if (id != kEmergencyService) continue;
       if (packet->header.type == MessageType::kData && packet->header.arg2 == emergency::kInHighLevel) {
@@ -143,10 +177,13 @@ class LoopbackBoard {
   int sender_ = -1;
   std::optional<Endpoint> host_;
   std::atomic<bool> running_{true};
+  std::atomic<bool> sound_hangs_{false};
   std::thread thread_;
   std::mutex mutex_;
   std::vector<double> inputs_;
   size_t written_ = 0;
+  std::map<uint16_t, size_t> claims_;
+  std::vector<Bytes> definitions_;
 };
 
 // The longest time between two emergency inputs at the board within [from, to], counted from `from`.
@@ -261,6 +298,69 @@ TEST(XcoreIo, KeepsThePeriodDuringATransfer) {
 
   io.Stop();
   EXPECT_FALSE(io.SoundState().available);
+}
+
+// The definitions that turn off the sounds of the firmware reach the board once, after the host said that it plays
+// the sounds, with a new claim of the sound service alone; the emergency input keeps its period.
+TEST(XcoreIo, QuietsTheFirmwareOnTheWordOfTheHost) {
+  IoConfig config = LoopbackConfig();
+  config.sound = true;
+  LoopbackBoard board(config.group_port, true);
+  XcoreIo io(config, ControlConfig{}, InputMap{});
+  auto& out = io.outbox();
+  io.Start();
+
+  const auto poll = std::chrono::milliseconds(15);
+  auto wait = [&](double seconds, const std::function<bool()>& done) {
+    const double start = MonotonicSeconds();
+    while (!done() && MonotonicSeconds() - start < seconds) std::this_thread::sleep_for(poll);
+    return done();
+  };
+  ASSERT_TRUE(wait(15.0, [&] { return io.SoundState().listed; })) << "file and sound service were not claimed";
+  // Before the word of the host the board keeps what it has.
+  io.SetHostSounds(false);
+  std::this_thread::sleep_for(std::chrono::seconds(1));
+  ASSERT_FALSE(board.definitions().empty());
+  for (const Bytes& definitions : board.definitions()) EXPECT_TRUE(definitions.empty());
+  const size_t configurations = board.definitions().size();
+  const size_t sound_claims = board.claims(kSoundService);
+  const size_t emergency_claims = board.claims(kEmergencyService);
+  const size_t file_claims = board.claims(kFileService);
+  out.late_ticks.Take();
+  out.log.TakeAll();
+
+  const double start = MonotonicSeconds();
+  io.SetHostSounds(true);
+  ASSERT_TRUE(wait(5.0, [&] { return board.definitions().size() > configurations; }));
+  EXPECT_EQ(board.definitions().back(), HeatshrinkEncode(QuietSoundsJson(2)));
+  EXPECT_EQ(board.claims(kSoundService), sound_claims + 1);
+  bool taken = false;
+  ASSERT_TRUE(wait(10.0, [&] {
+    for (const auto& line : out.log.TakeAll()) {
+      taken |= line.text == "The board took the sound definitions and stores them";
+    }
+    return taken && io.SoundState().listed;
+  }));
+  const double end = MonotonicSeconds();
+
+  // Once: a second yes of the host and the rounds after it send nothing.
+  io.SetHostSounds(true);
+  std::this_thread::sleep_for(std::chrono::seconds(1));
+  EXPECT_EQ(board.definitions().size(), configurations + 1);
+  EXPECT_EQ(board.claims(kSoundService), sound_claims + 1);
+  // A sound service lost and claimed again gets no definitions: the board has them on its flash.
+  board.HangSound(true);
+  ASSERT_TRUE(wait(5.0, [&] { return board.claims(kSoundService) > sound_claims + 1; }));
+  board.HangSound(false);
+  ASSERT_TRUE(wait(10.0, [&] { return io.SoundState().listed; }));
+  ASSERT_GT(board.definitions().size(), configurations + 1);
+  for (size_t i = configurations + 1; i < board.definitions().size(); i++) EXPECT_TRUE(board.definitions()[i].empty());
+  EXPECT_EQ(board.claims(kEmergencyService), emergency_claims);
+  EXPECT_EQ(board.claims(kFileService), file_claims);
+  EXPECT_LE(LargestGap(board.inputs(), start, end), 0.35);
+  EXPECT_EQ(out.late_ticks.Take().count, 0u);
+  EXPECT_EQ(out.send_failed.Take(), 0u);
+  io.Stop();
 }
 
 // What the I/O thread has to say lands in the outbox: the service runs, and the block changed from the start.

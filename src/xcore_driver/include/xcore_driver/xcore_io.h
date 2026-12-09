@@ -42,7 +42,8 @@ struct IoConfig {
   bool gnss = false;
   // Claims the file and the sound service where the board has them, for hw/sound.
   bool sound = false;
-  // With sound: the firmware gets definitions that keep it from playing sounds of its own. The board stores them.
+  // With sound: once the host plays the sounds (SetHostSounds), the firmware gets definitions that keep it from
+  // playing sounds of its own. The board stores them.
   bool quiet_firmware_sounds = true;
   BoardSoundConfig board_sound;
   IoWatch watch;
@@ -160,6 +161,8 @@ class XcoreIo {
   std::string SoundTone(const std::vector<SoundNote>& notes, uint8_t volume, bool preempt);
   std::string SoundStop();
   BoardSoundState SoundState();
+  // hw/sound/host_sounds: the host plays the sounds of the mower. False leaves the board as it is.
+  void SetHostSounds(bool on);
   // While the sockets are open, i.e. the board is or is being claimed.
   bool open() const {
     return open_;
@@ -183,6 +186,8 @@ class XcoreIo {
   void CheckBlock();
   // Log lines and a changed state of the sound to the outbox; called with mutex_ held.
   void NoteSound(double now);
+  // The step of quiet_ due in this round; called with mutex_ held.
+  void QuietFirmware(double now, std::vector<LinkEvent>& events);
   void Shutdown();
 
   const IoConfig config_;
@@ -196,6 +201,7 @@ class XcoreIo {
   RtcmQueue rtcm_;
   std::optional<double> last_rtcm_s_;
   BoardSound sound_;
+  FirmwareQuiet quiet_;
   BoardSoundState sound_noted_;
   double sound_noted_s_ = 0;
 

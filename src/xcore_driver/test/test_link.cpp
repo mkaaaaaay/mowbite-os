@@ -553,3 +553,133 @@ TEST(Link, OptionalServicesDoNotCountAndGoOutMarked) {
   // The datagrams of a needed service are not marked.
   EXPECT_FALSE(h.link.Input(kEmergencyService, emergency::kInHighLevel, Bytes{0, 0, 0, 0})->deferred);
 }
+
+namespace {
+
+LinkConfig SoundConfig() {
+  LinkConfig c;
+  c.host = kHost;
+  c.services[kEmergencyService] = {};
+  c.services[kSoundService] = {};
+  c.optional = {kSoundService};
+  return c;
+}
+
+// Emergency and sound service of version 2 claimed and running at 2.0.
+void RunBoth(Harness& h) {
+  h.Announce(kEmergencyService, ExpectedEmergency(), 0);
+  h.Announce(kSoundService, ExpectedSound(2), 0);
+  h.Tick(0);
+  h.Receive(FromBoard(kEmergencyService, MessageType::kClaim, kClaimAck), 0);
+  h.Receive(FromBoard(kSoundService, MessageType::kClaim, kClaimAck), 0);
+  auto config = h.Tick(0.1);
+  ASSERT_EQ(config.size(), 1u);
+  EXPECT_TRUE(config[0].payload.empty());
+  h.Receive(FromBoard(kEmergencyService, MessageType::kHeartbeat), 1.0);
+  h.Receive(FromBoard(kSoundService, MessageType::kHeartbeat), 1.0);
+  h.Tick(2.0);
+  ASSERT_EQ(h.link.State(kSoundService), ServiceState::kRunning);
+  ASSERT_TRUE(h.link.AllRunning());
+  h.events.clear();
+}
+
+}  // namespace
+
+TEST(Link, AnOptionalServiceTakesNewRegistersWithANewClaim) {
+  Harness h(SoundConfig());
+  RunBoth(h);
+  RpcCall call;
+  call.function_id = sound::kFnStop;
+  const uint16_t call_id = h.link.CallRpc(kSoundService, call, 2.0);
+  ASSERT_NE(call_id, 0);
+  h.Tick(2.0);
+
+  // New registers alone send nothing.
+  ASSERT_TRUE(h.link.SetVersioned(kSoundService, {{2, {{sound::kRegDefinitions, Bytes{7, 8, 9}}}}}));
+  h.Receive(FromBoard(kEmergencyService, MessageType::kHeartbeat), 2.1);
+  h.Receive(FromBoard(kSoundService, MessageType::kHeartbeat), 2.1);
+  EXPECT_TRUE(h.Tick(2.1).empty());
+  EXPECT_EQ(h.link.State(kSoundService), ServiceState::kRunning);
+
+  ASSERT_TRUE(h.link.ClaimAgain(kSoundService, 2.2, h.events));
+  EXPECT_EQ(h.link.State(kSoundService), ServiceState::kClaiming);
+  // The call on its way fails; the service is neither lost nor contested, and the mower still has what it needs.
+  ASSERT_EQ(h.events.size(), 1u);
+  EXPECT_EQ(h.events[0].kind, LinkEvent::Kind::kRpcFailed);
+  EXPECT_EQ(h.events[0].call_id, call_id);
+  EXPECT_EQ(h.events[0].text, "claimed again");
+  EXPECT_TRUE(h.link.AllRunning());
+  EXPECT_EQ(h.link.State(kEmergencyService), ServiceState::kRunning);
+
+  auto claim = h.link.Tick(2.2, h.events);
+  ASSERT_EQ(claim.size(), 1u);
+  EXPECT_TRUE(claim[0].deferred);
+  auto packet = DecodePacket(claim[0].bytes.data(), claim[0].bytes.size());
+  EXPECT_EQ(packet->header.type, MessageType::kClaim);
+  EXPECT_EQ(packet->header.service_id, kSoundService);
+  h.Receive(FromBoard(kSoundService, MessageType::kClaim, kClaimAck), 2.3);
+  auto config = h.Tick(2.3);
+  ASSERT_EQ(config.size(), 1u);
+  EXPECT_EQ(config[0].header.service_id, kSoundService);
+  EXPECT_EQ(config[0].header.type, MessageType::kTransaction);
+  auto sections = DecodeSections(config[0].payload);
+  ASSERT_TRUE(sections);
+  ASSERT_EQ(sections->size(), 1u);
+  EXPECT_EQ((*sections)[0].id, sound::kRegDefinitions);
+  EXPECT_EQ((*sections)[0].value, (Bytes{7, 8, 9}));
+  h.Receive(FromBoard(kEmergencyService, MessageType::kHeartbeat), 3.0);
+  h.Receive(FromBoard(kSoundService, MessageType::kHeartbeat), 3.0);
+  h.Tick(3.9);
+  EXPECT_EQ(h.link.State(kSoundService), ServiceState::kRunning);
+  EXPECT_FALSE(h.Has(LinkEvent::Kind::kLost, kSoundService));
+  EXPECT_FALSE(h.Has(LinkEvent::Kind::kContested, kSoundService));
+
+  // Without versions the entry in services counts again, from the next claim on.
+  ASSERT_TRUE(h.link.SetVersioned(kSoundService, {}));
+  h.Receive(FromBoard(kEmergencyService, MessageType::kHeartbeat), 4.0);
+  EXPECT_TRUE(h.Tick(4.0).empty());
+  ASSERT_TRUE(h.link.ClaimAgain(kSoundService, 4.0, h.events));
+  h.Tick(4.0);
+  h.Receive(FromBoard(kSoundService, MessageType::kClaim, kClaimAck), 4.1);
+  config = h.Tick(4.1);
+  ASSERT_EQ(config.size(), 1u);
+  EXPECT_TRUE(config[0].payload.empty());
+}
+
+TEST(Link, OnlyAnOptionalServiceIsClaimedAgain) {
+  Harness h(SoundConfig());
+  // Not claimed yet: the registers wait for the announcement, there is nothing to claim again.
+  EXPECT_FALSE(h.link.ClaimAgain(kSoundService, 0, h.events));
+  RunBoth(h);
+
+  EXPECT_FALSE(h.link.SetVersioned(kEmergencyService, {{1, {{0, Bytes{1}}}}}));
+  EXPECT_FALSE(h.link.ClaimAgain(kEmergencyService, 2.0, h.events));
+  EXPECT_FALSE(h.link.SetVersioned(kDiffDriveService, {}));
+  EXPECT_FALSE(h.link.ClaimAgain(kDiffDriveService, 2.0, h.events));
+  EXPECT_EQ(h.link.State(kEmergencyService), ServiceState::kRunning);
+  EXPECT_TRUE(h.events.empty());
+  h.Receive(FromBoard(kEmergencyService, MessageType::kHeartbeat), 2.1);
+  h.Receive(FromBoard(kSoundService, MessageType::kHeartbeat), 2.1);
+  EXPECT_TRUE(h.Tick(2.1).empty());
+
+  // Registers the claimed service does not announce are refused and the old ones stay.
+  EXPECT_FALSE(h.link.SetVersioned(kSoundService, {{2, {{9, Bytes{1}}}}}));
+  ASSERT_TRUE(h.link.ClaimAgain(kSoundService, 2.2, h.events));
+  h.Tick(2.2);
+  h.Receive(FromBoard(kSoundService, MessageType::kClaim, kClaimAck), 2.3);
+  auto config = h.Tick(2.3);
+  ASSERT_EQ(config.size(), 1u);
+  EXPECT_TRUE(config[0].payload.empty());
+}
+
+TEST(Link, RegistersSetBeforeTheAnnouncementAreCheckedByIt) {
+  Harness h(SoundConfig());
+  ASSERT_TRUE(h.link.SetVersioned(kSoundService, {{2, {{9, Bytes{1}}}}}));
+  h.Announce(kSoundService, ExpectedSound(2), 0);
+  EXPECT_EQ(h.link.State(kSoundService), ServiceState::kIncompatible);
+  EXPECT_TRUE(h.Tick(0).empty());
+  // Announced again with registers it takes, it is claimed.
+  ASSERT_TRUE(h.link.SetVersioned(kSoundService, {{2, {{sound::kRegDefinitions, Bytes{1}}}}}));
+  h.Announce(kSoundService, ExpectedSound(2), 1);
+  EXPECT_EQ(h.link.State(kSoundService), ServiceState::kClaiming);
+}

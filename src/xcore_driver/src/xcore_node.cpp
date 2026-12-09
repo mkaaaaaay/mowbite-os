@@ -38,6 +38,7 @@
 #include <rclcpp_components/register_node_macro.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/nav_sat_fix.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/empty.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <stdexcept>
@@ -191,7 +192,8 @@ class XcoreNode : public rclcpp::Node {
     group_port_ = io.group_port;
     io.services = LoadServices();
     // The file and the sound service of the board behind hw/sound, where its firmware has them. With
-    // sound_quiet_firmware the firmware plays nothing of its own but its ping before a host is there.
+    // sound_quiet_firmware the firmware plays nothing of its own but its ping before a host is there, from the first
+    // true on hw/sound/host_sounds on.
     io.sound = declare_parameter("sound", true);
     io.quiet_firmware_sounds = declare_parameter("sound_quiet_firmware", true);
     // A configuration longer than one datagram would go out empty and the service would wait for it for ever.
@@ -606,6 +608,9 @@ class XcoreNode : public rclcpp::Node {
         });
     sound_stop_sub_ = create_subscription<std_msgs::msg::Empty>(
         "hw/sound/stop", 1, [this](const std_msgs::msg::Empty::ConstSharedPtr&) { Io().SoundStop(); });
+    host_sounds_sub_ = create_subscription<std_msgs::msg::Bool>(
+        "hw/sound/host_sounds", LatchedQos(),
+        [this](const std_msgs::msg::Bool::ConstSharedPtr& msg) { Io().SetHostSounds(msg->data); });
   }
 
   void SoundRefused(const char* what, const std::string& code) {
@@ -1158,6 +1163,7 @@ class XcoreNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::SoundPlay>::SharedPtr sound_play_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::SoundTone>::SharedPtr sound_tone_sub_;
   rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr sound_stop_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr host_sounds_sub_;
   rclcpp::TimerBase::SharedPtr end_timer_;
 };
 

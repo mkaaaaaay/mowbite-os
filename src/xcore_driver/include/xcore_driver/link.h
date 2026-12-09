@@ -107,6 +107,14 @@ class XcoreLink {
   // A call without parameters.
   bool CallRpc(uint16_t service_id, uint8_t function_id, double now);
 
+  // Replaces the registers of an optional service per announced version; they go out with its next claim. Empty
+  // leaves its entry in services. False for a service the mower needs and for registers the claimed service does
+  // not take.
+  bool SetVersioned(uint16_t service_id, std::map<uint32_t, std::vector<Section>> versions);
+  // Claims a claimed optional service again, so that the board takes its registers the way it does at a start.
+  // Calls on their way fail. False for a service the mower needs or one not claimed.
+  bool ClaimAgain(uint16_t service_id, double now, std::vector<LinkEvent>& events);
+
   ServiceState State(uint16_t service_id) const;
   // The announced version of a claimed service.
   std::optional<uint32_t> Version(uint16_t service_id) const;
@@ -146,6 +154,8 @@ class XcoreLink {
                 const Bytes& payload);
   void SetRunning(uint16_t id, Service& service, std::vector<LinkEvent>& events);
   void Lose(uint16_t id, Service& service, const std::string& why, double now, std::vector<LinkEvent>& events);
+  // Back to claiming at the same endpoint; the calls on their way fail with why.
+  void Release(uint16_t id, Service& service, const std::string& why, std::vector<LinkEvent>& events);
   bool NeedsConfig(uint16_t id) const;
   bool Optional(uint16_t id) const {
     return config_.optional.count(id) != 0;

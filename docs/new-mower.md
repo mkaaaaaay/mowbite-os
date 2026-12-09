@@ -33,6 +33,12 @@ frame their bytes with: `cobs.h` (COBS blocks with a CRC-16, a parser that count
 | service, optional | `hw/silence` | `mowbite_msgs/SilenceDriver` |
 | service, optional | `hw/end` | `mowbite_msgs/EndDriver` |
 | publishes, optional | `hw/link_stats` | `mowbite_msgs/LinkStats` |
+| publishes, latched, optional | `hw/sound/state` | `mowbite_msgs/SoundState` |
+| service, optional | `hw/sound/put`, `hw/sound/remove` | `mowbite_msgs/SoundFile` |
+| subscribes, optional | `hw/sound/play` | `mowbite_msgs/SoundPlay` |
+| subscribes, optional | `hw/sound/tone` | `mowbite_msgs/SoundTone` |
+| subscribes, optional | `hw/sound/stop` | `std_msgs/Empty` |
+| subscribes, latched, optional | `hw/sound/host_sounds` | `std_msgs/Bool` |
 | subscribes, optional | `setup/firmware_measure` | `mowbite_msgs/FirmwareMeasure` |
 | publishes | `imu/data` | `sensor_msgs/Imu` |
 | publishes | `gps/absolute_pose` | `mowbite_msgs/GnssFix` |
@@ -121,6 +127,20 @@ Duties:
   and while charging all but START held; a start by button passes the same checks as one from the app. Where holding POWER cuts the power
   in hardware (the Tron, after about 3 s), HELD of POWER comes just before: switching the blade off and stopping then
   is only an attempt, what is written has to be written before.
+- Sound of the board (optional): a board with a speaker of its own that plays files from its storage says
+  `sound: files` in `hw/capabilities` and offers `hw/sound/*`. `put` takes a whole file under a flat name and answers
+  at once; the driver moves it at its own pace, one file at a time, and only while the mower stands with the blade
+  off. Heartbeat, wheels, blade and emergency always leave before a piece of a file, and a test holds the period of
+  the emergency message during a transfer against the period without one (`KeepsThePeriodDuringATransfer` of
+  `xcore_driver`). A transfer the mower drives away from ends with `MOVING` in `hw/sound/state`; nothing waits in
+  the driver, the host puts the file again. `files` of the state names only complete files. `play` and `tone` carry
+  the level of that sound (0 to 100); where the board has one main volume that it stores, set it only when the level
+  changes. A loss of the sound of the board never stops the mower and never latches. A board that plays sounds of
+  its own (start, emergency) leaves them alone until `hw/sound/host_sounds` says true: the owner has confirmed a
+  speaker and the host plays the sounds from then on. Without a message or with false the driver changes nothing
+  at the board. Where turning them off writes the flash of the board, do it once and only while the mower stands
+  with the blade off (`FirmwareQuiet` of `xcore_driver`); what the board stores stays when the word goes back to
+  false. A mower with a sound card at the computer needs none of this (ALSA, `output: alsa`).
 - Capabilities: `platform` is the same name as in the geometry file; set `gnss_receiver_time` only where
   `receiver_time_ms` of `gps/absolute_pose` is the UTC time of day of the receiver (Tron), not a clock of the board
   (xCore). `mowbite_clock` compares it with the wall clock: off by more than 60 s, date and sun count as unknown
