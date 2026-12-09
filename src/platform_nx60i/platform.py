@@ -1,7 +1,8 @@
 """The YardForce NX60i (OpenMower v2 carrier, xCore board on Ethernet) for mowbite.launch.py: xcore_driver in a process
 of its own, so that a crash of any other node leaves its watchdogs running (G25); it passes IMU and GNSS of the board
-on. A driver that ends outside the shutdown starts again at most DRIVER_RESTARTS times, each new one latched from its
-first frame (start_latched): a new driver would otherwise take the board without a latch (M4).
+on. mowbite_sound plays through the speaker of the board (hw/sound of the driver). A driver that ends outside the
+shutdown starts again at most DRIVER_RESTARTS times, each new one latched from its first frame (start_latched): a new
+driver would otherwise take the board without a latch (M4).
 """
 import os
 import sys
@@ -9,13 +10,14 @@ import sys
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.descriptions import ComposableNode
 from launch_ros.substitutions import FindPackageShare
 
 sys.path.insert(0, os.path.join(FindPackageShare("xcore_driver").find("xcore_driver"), "launch"))
 import logic_params  # noqa: E402
 
-# The NX60i has no node beside its driver and those of the stack.
-NODES = ()
+# Beside its driver and the nodes of the stack.
+NODES = ("mowbite_sound",)
 DRIVER = "xcore_driver"
 DRIVER_RESTARTS = 3
 # What setup.platforms tells of this mower, by language.
@@ -64,4 +66,8 @@ def parts(start):
         return Node(package="xcore_driver", executable="xcore_driver_node", name=DRIVER, namespace="/",
                     parameters=[*driver_files, {**overrides, "start_latched": restart > 0}], output="screen")
 
-    return start.Parts(driver=driver)
+    # The speaker of the board, where its owner connected one; output in the files.
+    sound = ComposableNode(
+        package="mowbite_sound", plugin="mowbite_sound::SoundNode", name="mowbite_sound",
+        parameters=[*start.files, {"data_dir": start.data_dir}])
+    return start.Parts(driver=driver, after=[sound])

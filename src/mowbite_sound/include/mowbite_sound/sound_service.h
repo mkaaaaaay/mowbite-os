@@ -63,6 +63,8 @@ struct Cue {
   double gain = 0;
   // An alarm: without a file that can be read (also an empty path) AlarmTone plays.
   bool alarm = false;
+  // SHA-256 of the original of path, empty without a file.
+  std::string sha256;
 };
 
 // What plays the cues, never waiting for the sound: one at a time, a newer cue replaces one that waits; Stop ends the one
@@ -72,11 +74,14 @@ class Sink {
   virtual ~Sink() = default;
   virtual void Play(const Cue& cue) = 0;
   virtual void Stop() = 0;
-  // Whether the cue would play now; false while its file is on its way to the device or the device does not answer.
-  // An empty path asks for a tone.
+  // Whether the cue would play now; false while its file is on its way to the device or the device does not
+  // answer. An empty path asks for a tone.
   virtual bool Ready(const Cue&) const { return true; }
   // A short tone that tells the owner whether a speaker is there; the s it lasts.
   virtual double Test(double /*gain*/) { return 0; }
+  // Whether the Play of an alarm also ends the sound that plays; then no Stop goes before it, which could reach the
+  // device after it.
+  virtual bool AlarmEndsTheSound() const { return false; }
 };
 
 // Free bytes for unprivileged users on the file system of a path, -1 when unknown.
@@ -157,11 +162,13 @@ class SoundService {
   int volume() const { return volume_; }
   const SoundQuiet& quiet() const { return quiet_; }
   // The owner said that the speaker he was asked for is there: the host plays the sounds of the mower.
-  bool HostSounds() const { return config_.ask_speaker && speaker_ == true; }
+  bool HostSounds() const { return config_.ask_speaker && MayPlay(); }
+  // The sound of every situation that has one: SHA-256 of its original -> its WAV.
+  std::map<std::string, std::string> ActiveWavs() const;
 
   // Every method; sound.test and sound.speaker are offered only where the speaker is asked for.
   static const std::vector<std::string>& Methods();
-  std::vector<std::string> Offered() const;
+  const std::vector<std::string>& Offered() const { return offered_; }
   // nullopt for a method of another node; now in monotonic s.
   std::optional<RpcOutcome> Call(const std::string& method, const Json& params, double now);
   // Takes the result of FinishUpload into sounds.json and gives the answer to the last part; until then every upload
@@ -206,7 +213,8 @@ class SoundService {
   // Plays the situation's file unless the emergency, volume 0 or its last play min_gap ago keep it quiet. An alarm
   // (EMERGENCY, LIFT_TRIGGERED) plays every time: LIFT_TRIGGERED without a file of its own as EMERGENCY, without
   // either as the tone of the player.
-  void Announce(const std::string& situation, double now);
+  // Whether the sink got the cue.
+  bool Announce(const std::string& situation, double now);
   void OnState(const std::string& state, const std::string& sub_state, double now);
   // The gain of a volume of 0 to 100.
   double Gain(double volume) const;
@@ -215,6 +223,8 @@ class SoundService {
   // The upload of the situation, else the vendor's file; null for none.
   const SoundFile* Active(const std::string& situation) const;
   std::string WavOf(const std::string& situation) const;
+  // The cue of a situation with a sound.
+  Cue CueOf(const std::string& situation, double gain, bool alarm = false) const;
   std::string UploadDir() const;
   void RemoveUpload(const std::string& situation, const std::string& sha256) const;
   // Bytes of all originals and WAVs but those of the upload of situation.
@@ -238,6 +248,7 @@ class SoundService {
 
   SoundConfig config_;
   Sink* sink_;
+  std::vector<std::string> offered_;
   // The vendor's announcements and the uploads, by situation.
   std::map<std::string, SoundFile> files_;
   std::map<std::string, SoundFile> uploads_;

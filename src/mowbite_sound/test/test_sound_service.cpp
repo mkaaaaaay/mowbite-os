@@ -24,6 +24,7 @@ struct FakeSink : Sink {
   }
   void Stop() override { calls.push_back("stop"); }
   bool Ready(const Cue&) const override { return ready; }
+  bool AlarmEndsTheSound() const override { return alarm_ends; }
   double Test(double gain) override {
     calls.push_back("test");
     test_gain = gain;
@@ -32,6 +33,7 @@ struct FakeSink : Sink {
   std::vector<std::string> calls;
   std::vector<Cue> cues;
   bool ready = true;
+  bool alarm_ends = false;
   double test_gain = 0;
 };
 
@@ -198,6 +200,31 @@ TEST(SoundService, ALiftIsAnnouncedAlsoWhenItJoinsAnEmergency) {
                                                      "play LIFT_TRIGGERED"}));
 }
 
+// A Stop and the alarm after it may reach a device in the other order (two topics): where the alarm ends the sound
+// itself, only it goes out, and the Stop only where no alarm plays.
+TEST(SoundService, AnAlarmThatEndsTheSoundGoesOutWithoutAStop) {
+  Fixture f;
+  f.sink.alarm_ends = true;
+  f.service->OnEvent(f.Event("JOB_COMPLETE"), 1);
+  f.service->OnDriverEmergency(true, 1, 2);
+  f.service->OnDriverEmergency(true, 1 | (1u << 3), 3);
+  EXPECT_EQ(f.sink.calls, (std::vector<std::string>{"play MOWING_COMPLETE", "play EMERGENCY", "play LIFT_TRIGGERED"}));
+  f.service->OnDriverEmergency(false, 0, 4);
+  f.service->OnRobotState("IDLE", false, 0, false, 0.5, 5);
+
+  f.sink.calls.clear();
+  ASSERT_TRUE(f.service->Call("sound.volume", {{"volume", 0}}, 6)->ok);
+  f.service->OnDriverEmergency(true, 1, 7);
+  EXPECT_EQ(f.sink.calls, (std::vector<std::string>{"stop"}));
+
+  // Held since before the start: only the Stop.
+  Fixture held;
+  held.sink.alarm_ends = true;
+  SoundService fresh(held.config, &held.sink);
+  fresh.OnDriverEmergency(true, 1, 0);
+  EXPECT_EQ(held.sink.calls, (std::vector<std::string>{"stop"}));
+}
+
 TEST(SoundService, AnAlarmPlaysEveryTimeAndAlwaysWithASound) {
   Fixture f;
   f.service->OnDriverEmergency(true, 1, 1);
@@ -361,6 +388,29 @@ TEST(SoundService, ListShowsEverySituationAndPlayAndStopReachTheSink) {
   EXPECT_EQ(f.sink.calls, (std::vector<std::string>{"play MOWING_START", "stop"}));
   EXPECT_EQ(f.service->Call("sound.play", {{"situation", "NOPE"}}, 0)->code, mowbite_bridge::kInvalidParams);
   EXPECT_FALSE(f.service->Call("light.preview", Json::object(), 0));
+}
+
+TEST(SoundService, ACueNamesTheOriginalOfItsSound) {
+  Fixture f;
+  const std::string other(64, '1');
+  f.service->SetFiles({{"MOWING_START", Vendor("900001")}, {"EMERGENCY", {"vendor", "900017", 1000, other, 1.0}}});
+  EXPECT_EQ(f.service->ActiveWavs(), (std::map<std::string, std::string>{
+                                         {kSha, SoundPath(f.config.dir, "MOWING_START", ".wav")},
+                                         {other, SoundPath(f.config.dir, "EMERGENCY", ".wav")}}));
+  ASSERT_TRUE(f.service->Call("sound.play", {{"situation", "MOWING_START"}}, 0)->ok);
+  EXPECT_EQ(f.sink.cues.back().sha256, kSha);
+  // A lift without a sound of its own plays the one of the emergency.
+  f.service->OnDriverEmergency(true, kLiftBits, 1);
+  EXPECT_EQ(f.sink.cues.back().situation, "LIFT_TRIGGERED");
+  EXPECT_EQ(f.sink.cues.back().sha256, other);
+  EXPECT_EQ(f.sink.cues.back().path, SoundPath(f.config.dir, "EMERGENCY", ".wav"));
+  // An alarm without any file is a cue without one.
+  f.service->OnDriverEmergency(false, 0, 2);
+  f.service->SetFiles({});
+  f.service->OnDriverEmergency(true, 1, 3);
+  EXPECT_TRUE(f.sink.cues.back().alarm);
+  EXPECT_EQ(f.sink.cues.back().path, "");
+  EXPECT_EQ(f.sink.cues.back().sha256, "");
 }
 
 TEST(SoundService, WithoutAQuestionTheSpeakerIsNullAndItsMethodsAreNotOffered) {

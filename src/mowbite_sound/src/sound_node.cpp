@@ -13,16 +13,24 @@
 #include <mowbite_msgs/msg/rpc_methods.hpp>
 #include <mowbite_msgs/msg/rpc_request.hpp>
 #include <mowbite_msgs/msg/rpc_response.hpp>
+#include <mowbite_msgs/msg/sound_play.hpp>
+#include <mowbite_msgs/msg/sound_state.hpp>
+#include <mowbite_msgs/msg/sound_tone.hpp>
+#include <mowbite_msgs/srv/sound_file.hpp>
 #include <optional>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
+#include <std_msgs/msg/bool.hpp>
+#include <std_msgs/msg/empty.hpp>
 #include <std_msgs/msg/int64.hpp>
 #include <string>
 #include <vector>
 
 #include "mowbite_bridge/json_rpc.h"
 #include "mowbite_bridge/rpc_reply.h"
+#include "mowbite_hold/file_io.h"
 #include "mowbite_journal/journal.h"
+#include "mowbite_sound/board_sink.h"
 #include "mowbite_sound/convert.h"
 #include "mowbite_sound/player.h"
 #include "mowbite_sound/sound_service.h"
@@ -38,6 +46,10 @@ constexpr double kConvertTimeout = 30.0;
 // How often the executor looks whether the import or the check of an upload is done, in s.
 constexpr double kImportPoll = 0.5;
 constexpr double kUploadPoll = 0.1;
+// How often the files of the board are compared with the sounds, in s.
+constexpr double kBoardPoll = 0.5;
+// Largest file for the board in bytes; 30 s at 32 kbit/s are 120 KB.
+constexpr size_t kMaxBoardBytes = 512 << 10;
 // s until an import that found no sound card is tried again.
 constexpr double kImportRetry = 30.0;
 constexpr int kLogEveryMs = 10000;
@@ -58,9 +70,18 @@ struct NodeConfig {
   std::string device;
   std::string file;
   std::string converter;
+  // The program that makes the MP3 a board plays from a WAV (output hw).
+  std::string encoder;
   std::vector<std::string> vendor_dirs;
   // Situation -> the vendor's code of its announcement.
   std::map<std::string, std::string> vendor_codes;
+};
+
+// A file encoded for the board, or why not.
+struct Encoded {
+  std::string name;
+  std::optional<std::string> bytes;
+  std::string error;
 };
 
 // What the import found, or why sound.* stays off.
@@ -77,16 +98,19 @@ struct Imported {
 // vendor's MP3 are converted by mowbite_sound_convert, a process of its own, once at the start, an upload after its
 // last part in a thread of its own. With output none it offers no method and plays nothing. The alarms play from the
 // start, without a file as the tone of the player; sound.* comes once the card answered and a file is there. The quiet
-// time with the time zone of schedule/tz, time/clock and gps/datum.
+// time with the time zone of schedule/tz, time/clock and gps/datum. With output hw the speaker is the one of a board
+// behind hw/sound: sound.* comes once the board offers its sound, also without a file; the owner says whether a
+// speaker is connected (hw/sound/host_sounds tells the driver), and from then on the files of the board follow the
+// sounds, each encoded by the program encoder in a thread of its own.
 class SoundNode : public rclcpp::Node {
  public:
   explicit SoundNode(const rclcpp::NodeOptions& options)
       : rclcpp::Node("mowbite_sound", mowbite_component::StartupOnly(options)),
         config_(LoadConfig()),
-        player_(MakePlayer()),
-        service_(config_.sound, player_.get()) {
+        sink_(MakeSink()),
+        service_(config_.sound, sink_.get()) {
     watch_ = mowbite_watch::Attach(*this);
-    if (!player_) {
+    if (!sink_) {
       RCLCPP_INFO(get_logger(), "output none: no sound.* methods, no sound");
       return;
     }
@@ -94,6 +118,8 @@ class SoundNode : public rclcpp::Node {
     std::filesystem::create_directories(config_.sound.dir, error);
     const std::string problem = service_.Load();
     if (!problem.empty()) RCLCPP_ERROR(get_logger(), "%s; the vendor's sounds are taken again", problem.c_str());
+    board_ = dynamic_cast<BoardSink*>(sink_.get());
+    if (board_) ListenToBoard();
 
     // The alarms do not wait for the card or the import: without a file they play the tone of the player.
     Listen();
@@ -112,6 +138,7 @@ class SoundNode : public rclcpp::Node {
     config.device = declare_parameter("device", std::string());
     config.file = declare_parameter("file", std::string());
     config.converter = declare_parameter("converter", std::string());
+    config.encoder = declare_parameter("encoder", std::string("/usr/bin/lame"));
     sound.max_volume = declare_parameter("max_volume", sound.max_volume);
     const int64_t volume = declare_parameter("volume", static_cast<int64_t>(sound.volume));
     sound.min_gap = declare_parameter("min_gap", sound.min_gap);
@@ -131,6 +158,8 @@ class SoundNode : public rclcpp::Node {
 
     std::string why;
     for (const auto& entry : codes) {
+      // A platform without announcements of a vendor names one empty entry.
+      if (entry.empty()) continue;
       const size_t equals = entry.find('=');
       const std::string situation = entry.substr(0, equals);
       if (equals == std::string::npos || !IsSituation(situation) || equals + 1 == entry.size()) {
@@ -139,8 +168,8 @@ class SoundNode : public rclcpp::Node {
       }
       config.vendor_codes[situation] = entry.substr(equals + 1);
     }
-    if (config.output != "none" && config.output != "alsa" && config.output != "file") {
-      why = "output is none, alsa or file";
+    if (config.output != "none" && config.output != "alsa" && config.output != "file" && config.output != "hw") {
+      why = "output is none, alsa, file or hw";
     } else if (config.output == "file" && config.file.empty()) {
       why = "output file needs file";
     } else if (config.output != "none" && data_dir.empty()) {
@@ -154,11 +183,14 @@ class SoundNode : public rclcpp::Node {
       config.output = "none";
     }
     sound.volume = static_cast<int>(std::clamp<int64_t>(volume, 0, 100));
+    // Whether a speaker is connected to the board only its owner knows.
+    sound.ask_speaker = config.output == "hw";
     return config;
   }
 
-  std::unique_ptr<Player> MakePlayer() {
+  std::unique_ptr<Sink> MakeSink() {
     if (config_.output == "none") return nullptr;
+    if (config_.output == "hw") return std::make_unique<BoardSink>(BoardWays());
     auto output = config_.output == "alsa" ? MakeAlsaOutput(config_.device) : MakeFileOutput(config_.file);
     return std::make_unique<Player>(std::move(output), [this](const std::string& problem) {
       RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, kLogEveryMs, "%s", problem.c_str());
@@ -207,13 +239,127 @@ class SoundNode : public rclcpp::Node {
     for (const auto& note : imported.notes) RCLCPP_WARN(get_logger(), "%s", note.c_str());
     const std::string problem = service_.SetFiles(std::move(imported.files));
     if (!problem.empty()) RCLCPP_ERROR(get_logger(), "Cannot keep sounds.json: %s", problem.c_str());
-    if (service_.files().empty() && service_.uploads().empty()) {
+    // A board starts without a sound: its first ones are uploads.
+    if (!board_ && service_.files().empty() && service_.uploads().empty()) {
       RCLCPP_ERROR(get_logger(), "No sound file: no sound.* methods, no sound");
       return;
     }
     RCLCPP_INFO(get_logger(), "%zu sounds and %zu uploads at volume %d", service_.files().size(),
                 service_.uploads().size(), service_.volume());
+    imported_done_ = true;
+    StartOnce();
+  }
+
+  // sound.* once the import is done and, with a board, once it offered its sound.
+  void StartOnce() {
+    if (started_ || !imported_done_ || (board_ && !board_seen_)) return;
+    started_ = true;
     Start();
+  }
+
+  // hw/sound of the driver as the sink uses it.
+  BoardPort BoardWays() {
+    BoardPort port;
+    port.play = [this](const std::string& name, int volume, bool preempt) {
+      mowbite_msgs::msg::SoundPlay msg;
+      msg.name = name;
+      msg.volume = static_cast<uint8_t>(volume);
+      msg.preempt = preempt;
+      play_pub_->publish(msg);
+    };
+    port.tone = [this](const std::vector<BoardNote>& notes, int volume, bool preempt) {
+      mowbite_msgs::msg::SoundTone msg;
+      for (const auto& note : notes) {
+        msg.hz.push_back(note.hz);
+        msg.ms.push_back(note.ms);
+      }
+      msg.volume = static_cast<uint8_t>(volume);
+      msg.preempt = preempt;
+      tone_pub_->publish(msg);
+    };
+    port.stop = [this] { stop_pub_->publish(std_msgs::msg::Empty()); };
+    port.encode = [this](const std::string& name, const std::string& wav) {
+      encoding_ = std::async(std::launch::async, [this, name, wav] { return Encode(name, wav); });
+    };
+    port.put = [this](const std::string& name, const std::string& bytes) { SendFile(*put_client_, name, bytes); };
+    port.remove = [this](const std::string& name) { SendFile(*remove_client_, name, ""); };
+    port.log = [this](const std::string& line) { RCLCPP_INFO(get_logger(), "%s", line.c_str()); };
+    return port;
+  }
+
+  void ListenToBoard() {
+    play_pub_ = create_publisher<mowbite_msgs::msg::SoundPlay>("hw/sound/play", 4);
+    tone_pub_ = create_publisher<mowbite_msgs::msg::SoundTone>("hw/sound/tone", 4);
+    stop_pub_ = create_publisher<std_msgs::msg::Empty>("hw/sound/stop", 1);
+    host_sounds_pub_ = create_publisher<std_msgs::msg::Bool>("hw/sound/host_sounds", LatchedQos(1));
+    put_client_ = create_client<mowbite_msgs::srv::SoundFile>("hw/sound/put");
+    remove_client_ = create_client<mowbite_msgs::srv::SoundFile>("hw/sound/remove");
+    board_state_sub_ = create_subscription<mowbite_msgs::msg::SoundState>(
+        "hw/sound/state", LatchedQos(1), [this](mowbite_msgs::msg::SoundState::ConstSharedPtr msg) {
+          board_->OnState({msg->available, msg->listed, msg->files, msg->transfer, msg->last_name, msg->last_code},
+                          MonotonicSeconds());
+          if (!msg->available) return;
+          board_seen_ = true;
+          StartOnce();
+        });
+    board_timer_ = create_wall_timer(std::chrono::duration<double>(kBoardPoll), [this] { OnBoardPoll(); });
+    OnBoardPoll();
+  }
+
+  // The word of the owner to the driver, the files the board should hold, and the next step towards them.
+  void OnBoardPoll() {
+    if (encoding_.valid() && encoding_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+      Encoded encoded = encoding_.get();
+      board_->OnEncoded(encoded.name, std::move(encoded.bytes), encoded.error);
+    }
+    const bool host_sounds = service_.HostSounds();
+    if (host_sounds_sent_ != host_sounds) {
+      std_msgs::msg::Bool msg;
+      msg.data = host_sounds;
+      host_sounds_pub_->publish(msg);
+      host_sounds_sent_ = host_sounds;
+    }
+    std::map<std::string, std::string> wanted;
+    for (const auto& [sha256, wav] : service_.ActiveWavs()) wanted[BoardName(sha256)] = wav;
+    board_->SetWanted(std::move(wanted), host_sounds);
+    board_->Tick(MonotonicSeconds());
+  }
+
+  // In a thread of its own: the WAV as the MP3 with 16 kHz and one channel that the board plays.
+  Encoded Encode(const std::string& name, const std::string& wav) {
+    Encoded out{name, std::nullopt, ""};
+    if (stopping_) {
+      out.error = "the node stops";
+      return out;
+    }
+    const std::string path = config_.sound.dir + "/" + name + ".new";
+    std::string bytes;
+    if (RunProgram({config_.encoder, "--quiet", "-m", "m", "--resample", "16", "--cbr", "-b", "32", wav, path},
+                   kConvertTimeout, &out.error) &&
+        mowbite_hold::ReadSmallFile(path, kMaxBoardBytes, &bytes, &out.error) == mowbite_hold::FileRead::kText) {
+      out.bytes = std::move(bytes);
+    } else if (out.error.empty()) {
+      out.error = "the encoded file is larger than " + std::to_string(kMaxBoardBytes) + " bytes";
+    }
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+    return out;
+  }
+
+  // hw/sound/put or remove; the answer goes to the sink, UNAVAILABLE without the driver.
+  void SendFile(rclcpp::Client<mowbite_msgs::srv::SoundFile>& client, const std::string& name,
+                const std::string& bytes) {
+    client.prune_pending_requests();
+    if (!client.service_is_ready()) {
+      board_->OnAnswer(name, "UNAVAILABLE", MonotonicSeconds());
+      return;
+    }
+    auto request = std::make_shared<mowbite_msgs::srv::SoundFile::Request>();
+    request->name = name;
+    request->data.assign(bytes.begin(), bytes.end());
+    client.async_send_request(request, [this, name](rclcpp::Client<mowbite_msgs::srv::SoundFile>::SharedFuture answer) {
+      board_->OnAnswer(name, answer.get()->code, MonotonicSeconds());
+    });
   }
 
   // The emergency, the state, the events and the hold, from the start of the node.
@@ -254,7 +400,7 @@ class SoundNode : public rclcpp::Node {
 
   void OnRequest(const mowbite_msgs::msg::RpcRequest& request) {
     // A method of another node, which answers it; its params (a map, say) are not parsed here.
-    const auto methods = service_.Offered();
+    const auto& methods = service_.Offered();
     if (std::find(methods.begin(), methods.end(), request.method) == methods.end()) return;
     Json params = Json::object();
     if (!request.params.empty()) params = Json::parse(request.params, nullptr, false);
@@ -288,8 +434,15 @@ class SoundNode : public rclcpp::Node {
 
   rclcpp::Clock steady_clock_{RCL_STEADY_TIME};
   NodeConfig config_;
-  std::unique_ptr<Player> player_;
+  std::unique_ptr<Sink> sink_;
   SoundService service_;
+  // sink_ when the speaker is the one of a board (output hw).
+  BoardSink* board_ = nullptr;
+  bool board_seen_ = false;
+  bool imported_done_ = false;
+  bool started_ = false;
+  std::optional<bool> host_sounds_sent_;
+  std::future<Encoded> encoding_;
   std::atomic<bool> stopping_{false};
   std::future<Imported> imported_;
   // When an import that found no card is tried again (monotonic s).
@@ -300,6 +453,14 @@ class SoundNode : public rclcpp::Node {
 
   rclcpp::TimerBase::SharedPtr import_timer_;
   rclcpp::TimerBase::SharedPtr upload_timer_;
+  rclcpp::TimerBase::SharedPtr board_timer_;
+  rclcpp::Publisher<mowbite_msgs::msg::SoundPlay>::SharedPtr play_pub_;
+  rclcpp::Publisher<mowbite_msgs::msg::SoundTone>::SharedPtr tone_pub_;
+  rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr stop_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr host_sounds_pub_;
+  rclcpp::Client<mowbite_msgs::srv::SoundFile>::SharedPtr put_client_;
+  rclcpp::Client<mowbite_msgs::srv::SoundFile>::SharedPtr remove_client_;
+  rclcpp::Subscription<mowbite_msgs::msg::SoundState>::SharedPtr board_state_sub_;
   rclcpp::Publisher<mowbite_msgs::msg::RpcMethods>::SharedPtr methods_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::RpcResponse>::SharedPtr response_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::RpcError>::SharedPtr error_pub_;

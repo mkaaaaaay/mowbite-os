@@ -243,7 +243,11 @@ UploadResult FinishUpload(const UploadJob& job, const Convert& convert) {
 }
 
 SoundService::SoundService(SoundConfig config, Sink* sink)
-    : config_(std::move(config)), sink_(sink), volume_(config_.volume) {}
+    : config_(std::move(config)), sink_(sink), volume_(config_.volume) {
+  for (const auto& method : Methods()) {
+    if (config_.ask_speaker || (method != kTestMethod && method != kSpeakerMethod)) offered_.push_back(method);
+  }
+}
 
 std::string SoundService::Load() {
   files_.clear();
@@ -347,13 +351,6 @@ const std::vector<std::string>& SoundService::Methods() {
   return methods;
 }
 
-std::vector<std::string> SoundService::Offered() const {
-  std::vector<std::string> offered;
-  for (const auto& method : Methods()) {
-    if (config_.ask_speaker || (method != kTestMethod && method != kSpeakerMethod)) offered.push_back(method);
-  }
-  return offered;
-}
 
 std::optional<RpcOutcome> SoundService::Call(const std::string& method, const Json& params, double now) {
   if (config_.ask_speaker && method == kTestMethod) return Test();
@@ -460,30 +457,36 @@ void SoundService::UpdateEmergency(Emergency* source, bool emergency, uint32_t b
   if (was && !lift_joined) return;
   // Every sound ends at the emergency; an emergency held since before the start is not announced. Without a
   // confirmed speaker nothing of the OS plays and what the device plays by itself is not its business.
-  if (MayPlay()) sink_->Stop();
+  if (!MayPlay()) return;
+  const bool alarm_ends = !first && sink_->AlarmEndsTheSound();
+  if (!alarm_ends) sink_->Stop();
   if (first) return;
-  Announce((EmergencyBits() & kLiftBits) ? "LIFT_TRIGGERED" : "EMERGENCY", now);
+  const bool played = Announce((EmergencyBits() & kLiftBits) ? "LIFT_TRIGGERED" : "EMERGENCY", now);
+  if (alarm_ends && !played) sink_->Stop();
 }
 
-void SoundService::Announce(const std::string& situation, double now) {
-  if (!MayPlay()) return;
+bool SoundService::Announce(const std::string& situation, double now) {
+  if (!MayPlay()) return false;
   const bool alarm = situation == "EMERGENCY" || situation == "LIFT_TRIGGERED";
-  if (InEmergency() && !alarm) return;
-  if (volume_ == 0) return;
+  if (InEmergency() && !alarm) return false;
+  if (volume_ == 0) return false;
   const bool warning = alarm || situation == "SCHEDULE_START";
   const bool quiet = Quiet() && (!warning || quiet_.warnings_quiet);
-  if (quiet && quiet_.mute) return;
+  if (quiet && quiet_.mute) return false;
   const double gain = Gain(quiet ? volume_ * quiet_.volume / 100.0 : volume_);
   if (alarm) {
     const std::string played = Active(situation) || !Active("EMERGENCY") ? situation : "EMERGENCY";
-    sink_->Play({situation, Active(played) ? WavOf(played) : "", gain, true});
-    return;
+    Cue cue = Active(played) ? CueOf(played, gain, true) : Cue{situation, "", gain, true, ""};
+    cue.situation = situation;
+    sink_->Play(cue);
+    return true;
   }
-  if (!Active(situation)) return;
+  if (!Active(situation)) return false;
   const auto last = last_played_.find(situation);
-  if (last != last_played_.end() && now - last->second < config_.min_gap) return;
+  if (last != last_played_.end() && now - last->second < config_.min_gap) return false;
   last_played_[situation] = now;
-  sink_->Play({situation, WavOf(situation), gain});
+  sink_->Play(CueOf(situation, gain));
+  return true;
 }
 
 double SoundService::Gain(double volume) const {
@@ -510,6 +513,18 @@ std::string SoundService::WavOf(const std::string& situation) const {
   const auto upload = uploads_.find(situation);
   if (upload == uploads_.end()) return SoundPath(config_.dir, situation, ".wav");
   return UploadPath(UploadDir(), situation, upload->second.sha256, ".wav");
+}
+
+Cue SoundService::CueOf(const std::string& situation, double gain, bool alarm) const {
+  return {situation, WavOf(situation), gain, alarm, Active(situation)->sha256};
+}
+
+std::map<std::string, std::string> SoundService::ActiveWavs() const {
+  std::map<std::string, std::string> wavs;
+  for (const auto& situation : mowbite_api::SoundSituations()) {
+    if (const SoundFile* file = Active(situation.name)) wavs[file->sha256] = WavOf(situation.name);
+  }
+  return wavs;
 }
 
 std::string SoundService::UploadDir() const {
@@ -562,7 +577,7 @@ RpcOutcome SoundService::Play(const Json& params) {
   if (!MayPlay()) return Refuse("NO_SPEAKER", "No speaker is confirmed for this mower");
   const SoundFile* file = Active(name);
   if (!file) return Refuse("NO_FILE", name + " has no sound");
-  const Cue cue{name, WavOf(name), Gain(volume_)};
+  const Cue cue = CueOf(name, Gain(volume_));
   if (!sink_->Ready(cue)) return Refuse("NOT_READY", name + " is not at the speaker yet");
   if (volume_ > 0) sink_->Play(cue);
   return Ok(Json{{"situation", name}, {"seconds", file->seconds}});

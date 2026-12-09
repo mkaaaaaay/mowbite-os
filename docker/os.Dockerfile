@@ -208,7 +208,7 @@ RUN rosdep keys --from-paths /ws/install/*/ /opt/mowbite_planner/*/ --ignore-src
         libcurl-dev) echo libcurl4t64 ;; \
         zlib) echo zlib1g ;; \
         libzstd-dev) echo libzstd1 ;; \
-        python3-shapely|python3-numpy|python3-paho-mqtt|python3-yaml|libturbojpeg) echo $k ;; \
+        python3-shapely|python3-numpy|python3-paho-mqtt|python3-yaml|libturbojpeg|lame) echo $k ;; \
         nlohmann-json-dev|eigen) ;; \
         *) echo "unknown runtime key $k" >&2; exit 1 ;; \
       esac; fi; \

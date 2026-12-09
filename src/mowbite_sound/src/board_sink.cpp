@@ -1,0 +1,208 @@
+#include "mowbite_sound/board_sink.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace mowbite_sound {
+
+std::string BoardName(const std::string& sha256) {
+  return sha256.substr(0, 16) + ".mp3";
+}
+
+int BoardVolume(double gain) {
+  return std::clamp(static_cast<int>(std::lround(gain * 100.0)), 1, 100);
+}
+
+const std::vector<BoardNote>& AlarmNotes() {
+  static const std::vector<BoardNote> notes = {{2000, 150}, {0, 100}, {2000, 150}, {0, 100}, {2000, 150}, {0, 100}};
+  return notes;
+}
+
+const std::vector<BoardNote>& TestNotes() {
+  static const std::vector<BoardNote> notes = {{660, 150}, {880, 150}, {1320, 300}};
+  return notes;
+}
+
+BoardSink::BoardSink(BoardPort port) : port_(std::move(port)) {}
+
+bool BoardSink::Has(const std::string& name) const {
+  return std::find(state_.files.begin(), state_.files.end(), name) != state_.files.end();
+}
+
+void BoardSink::Play(const Cue& cue) {
+  if (!state_.available) return;
+  if (!(cue.gain > 0)) {
+    // An alarm stands for the Stop that did not go before it.
+    if (cue.alarm) port_.stop();
+    return;
+  }
+  const int volume = BoardVolume(cue.gain);
+  if (!cue.sha256.empty() && Has(BoardName(cue.sha256))) {
+    port_.play(BoardName(cue.sha256), volume, cue.alarm);
+  } else if (cue.alarm) {
+    port_.tone(AlarmNotes(), volume, true);
+  }
+}
+
+void BoardSink::Stop() {
+  if (state_.available) port_.stop();
+}
+
+bool BoardSink::Ready(const Cue& cue) const {
+  return state_.available && (cue.path.empty() || Has(BoardName(cue.sha256)));
+}
+
+double BoardSink::Test(double gain) {
+  port_.tone(TestNotes(), BoardVolume(gain), true);
+  double ms = 0;
+  for (const auto& note : TestNotes()) ms += note.ms;
+  return ms / 1000.0;
+}
+
+void BoardSink::SetWanted(std::map<std::string, std::string> wanted, bool sync) {
+  sync_ = sync;
+  if (wanted == wanted_) return;
+  wanted_ = std::move(wanted);
+  ForgetFailures();
+  if (!wanted_.count(encoded_name_)) DropEncoded();
+}
+
+void BoardSink::ForgetFailures() {
+  failed_.clear();
+  retry_at_ = 0;
+  retry_s_ = kBoardRetry;
+}
+
+void BoardSink::DropEncoded() {
+  encoded_name_.clear();
+  encoded_bytes_.clear();
+}
+
+void BoardSink::Begin(Busy busy, const std::string& name, double now) {
+  busy_ = busy;
+  busy_name_ = name;
+  busy_since_ = now;
+  moving_seen_ = false;
+}
+
+void BoardSink::Retry(double now) {
+  busy_ = Busy::kNone;
+  retry_at_ = now + retry_s_;
+  retry_s_ = std::min(retry_s_ * 2, kBoardRetryMax);
+}
+
+void BoardSink::GiveUp(const std::string& name, const std::string& why) {
+  busy_ = Busy::kNone;
+  failed_.insert(name);
+  if (name == encoded_name_) DropEncoded();
+  port_.log(name + " does not get to the speaker: " + why);
+}
+
+void BoardSink::OnState(BoardState state, double now) {
+  const bool came = state.available && !state_.available;
+  state_ = std::move(state);
+  if (came) {
+    // Another device, or the same after a restart: what it refused before is tried again.
+    ForgetFailures();
+  }
+  if (!state_.available) {
+    // The encoder ends by itself; the answers of a driver that left do not come.
+    if (busy_ != Busy::kEncoding) busy_ = Busy::kNone;
+    return;
+  }
+  if (busy_ != Busy::kMoving) return;
+  if (state_.transfer == busy_name_) {
+    moving_seen_ = true;
+  } else if (moving_seen_) {
+    EndMoving(now);
+  }
+}
+
+void BoardSink::EndMoving(double now) {
+  const bool told = state_.last_name == busy_name_;
+  if (Has(busy_name_) || (told && state_.last_code.empty())) {
+    busy_ = Busy::kNone;
+    retry_s_ = kBoardRetry;
+    // The list of the device may follow its last piece.
+    retry_at_ = now + kBoardSettle;
+    port_.log(busy_name_ + " is at the speaker");
+    if (encoded_name_ == busy_name_) DropEncoded();
+  } else if (told && state_.last_code == "NO_SPACE") {
+    GiveUp(busy_name_, "the storage of the device is full");
+  } else {
+    // MOVING or FAILED: the mower drove off or the device did not answer.
+    Retry(now);
+  }
+}
+
+void BoardSink::OnEncoded(const std::string& name, std::optional<std::string> bytes, const std::string& error) {
+  if (busy_ != Busy::kEncoding || name != busy_name_) return;
+  busy_ = Busy::kNone;
+  if (!bytes) {
+    GiveUp(name, "not encoded, " + error);
+    return;
+  }
+  encoded_name_ = name;
+  encoded_bytes_ = std::move(*bytes);
+}
+
+void BoardSink::OnAnswer(const std::string& name, const std::string& code, double now) {
+  if (name != busy_name_) return;
+  if (busy_ == Busy::kRemoving) {
+    busy_ = Busy::kNone;
+    retry_at_ = now + kBoardSettle;
+  } else if (busy_ == Busy::kAsking) {
+    if (code.empty()) {
+      Begin(Busy::kMoving, name, now);
+    } else if (code == "INVALID" || code == "TOO_LARGE" || code == "NO_SPACE") {
+      GiveUp(name, "the driver answers " + code);
+    } else {
+      Retry(now);
+    }
+  }
+}
+
+void BoardSink::Tick(double now) {
+  const double waited = now - busy_since_;
+  switch (busy_) {
+    case Busy::kNone:
+      break;
+    case Busy::kEncoding:
+      if (waited > kBoardEncode) GiveUp(busy_name_, "the encoder did not end");
+      break;
+    case Busy::kAsking:
+    case Busy::kRemoving:
+      if (waited > kBoardAnswer) Retry(now);
+      break;
+    case Busy::kMoving:
+      // A transfer the state never showed ended before its first state, or was never begun.
+      if ((!moving_seen_ && waited > kBoardSettle && state_.transfer.empty()) || waited > kBoardTransfer) {
+        EndMoving(now);
+      }
+      break;
+  }
+  if (!sync_ || !state_.available || !state_.listed || busy_ != Busy::kNone || !state_.transfer.empty() ||
+      now < retry_at_) {
+    return;
+  }
+  // Removals first: they make room.
+  for (const auto& file : state_.files) {
+    if (wanted_.count(file)) continue;
+    Begin(Busy::kRemoving, file, now);
+    port_.remove(file);
+    return;
+  }
+  for (const auto& [name, wav] : wanted_) {
+    if (Has(name) || failed_.count(name)) continue;
+    if (encoded_name_ != name) {
+      Begin(Busy::kEncoding, name, now);
+      port_.encode(name, wav);
+    } else {
+      Begin(Busy::kAsking, name, now);
+      port_.put(name, encoded_bytes_);
+    }
+    return;
+  }
+}
+
+}  // namespace mowbite_sound

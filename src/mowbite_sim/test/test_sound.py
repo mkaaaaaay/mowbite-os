@@ -4,7 +4,6 @@ reads the start and end of every sound from the file. Uploads go through the rea
 
 Run in a sourced workspace with mosquitto installed: launch_test /ws/src/mowbite_sim/test/test_sound.py
 """
-import base64
 import hashlib
 import json
 import os
@@ -20,14 +19,13 @@ import launch
 import launch_testing.actions
 import rclpy
 from launch.actions import TimerAction
-from launch_ros.substitutions import FindPackageShare
 from mowbite_msgs.msg import ClockStatus, HardwareStatus, MqttPublish, RobotState
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from sim_common import (bridge_node, mosquitto, mqtt_connect, mqtt_rpc, package_program, stop_process,  # noqa: E402
-                        store_answer)
+from sim_common import (bridge_node, event_message, mosquitto, mqtt_connect, mqtt_rpc, package_program,  # noqa: E402
+                        sound_upload, stop_process, store_answer, tone_path)
 
 MQTT_PORT = 18835
 WORK = tempfile.mkdtemp(prefix="mowbite_sound_")
@@ -49,10 +47,6 @@ def generate_test_description():
         broker,
         TimerAction(period=1.0, actions=[bridge, launch_testing.actions.ReadyToTest()]),
     ]), {}
-
-
-def tone_path():
-    return os.path.join(FindPackageShare("mowbite_sound").find("mowbite_sound"), "test_data", "tone.mp3")
 
 
 class TestSound(unittest.TestCase):
@@ -110,10 +104,7 @@ class TestSound(unittest.TestCase):
         self.status_pub.publish(msg)
 
     def publish_event(self, event_type, **details):
-        msg = MqttPublish()
-        msg.topic = "events/json"
-        msg.payload = json.dumps({"id": str(time.time_ns()), "t": time.time(), "type": event_type, **details})
-        self.event_pub.publish(msg)
+        self.event_pub.publish(event_message(event_type, **details))
 
     def played(self):
         try:
@@ -220,15 +211,10 @@ class TestSound(unittest.TestCase):
 
     def upload(self, situation, data, parts=2):
         """All parts of data, the answer to the last one."""
-        size = -(-len(data) // parts)
-        sha256 = hashlib.sha256(data).hexdigest()
-        for part in range(parts):
-            answer = self.rpc("sound.upload", {"situation": situation, "part": part, "parts": parts, "sha256": sha256,
-                                               "data": base64.b64encode(data[part * size:(part + 1) * size]).decode()},
-                              timeout=40.0)
-            if part + 1 < parts:
-                self.assertEqual(answer.get("result"), {"received": part}, answer)
-        return answer
+        answers = sound_upload(self.rpc, situation, data, parts)
+        for part, answer in enumerate(answers[:-1]):
+            self.assertEqual(answer.get("result"), {"received": part}, answer)
+        return answers[-1]
 
     def test_5_an_upload_plays_until_it_is_deleted(self):
         self.assertEqual(self.rpc("sound.volume", {"volume": 60})["result"], {"volume": 60})

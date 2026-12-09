@@ -361,7 +361,8 @@ mowbite_light:
 # The speaker of a platform that starts mowbite_sound.
 mowbite_sound:
   ros__parameters:
-    # none: no sound.* methods, no sound. alsa or file (sim).
+    # none: no sound.* methods, no sound. alsa, file (sim) or hw: the speaker of a board behind hw/sound, where
+    # the owner says whether one is connected (sound.speaker).
     output: none
     device: <platform>
     # Gain at volume 100 (0 to 1); the mixer stays as the platform sets it.
@@ -369,7 +370,7 @@ mowbite_sound:
     volume: 60
     min_gap: 10.0
     # The announcements the platform brings (MP3), the folder searched first at the top; converted once into
-    # <data_dir>/sounds. vendor_codes: situation=code of their list.
+    # <data_dir>/sounds. vendor_codes: situation=code of their list. A platform without them: [""] for both.
     vendor_dirs: [<platform>]
     vendor_codes: [<platform>]
 

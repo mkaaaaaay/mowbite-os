@@ -3,8 +3,10 @@ the simulated boards.
 
 A test imports it after `sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))`.
 """
+import base64
 import bisect
 import ctypes
+import hashlib
 import json
 import math
 import os
@@ -29,7 +31,7 @@ from launch.events.process import ProcessStarted
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackagePrefix, FindPackageShare
-from mowbite_msgs.msg import HardwareCapabilities, HardwareStatus, RobotPose, RpcRequest
+from mowbite_msgs.msg import HardwareCapabilities, HardwareStatus, MqttPublish, RobotPose, RpcRequest
 from mowbite_msgs.srv import SetBlade, SetEmergency
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
@@ -195,6 +197,26 @@ def sim_description(work, mqtt_port, **arguments):
 def package_program(package, name):
     """Path of a program a package installs in its lib directory."""
     return os.path.join(FindPackagePrefix(package).find(package), "lib", package, name)
+
+
+def tone_path():
+    """The test tone of mowbite_sound, an MP3 of 1 s."""
+    return os.path.join(FindPackageShare("mowbite_sound").find("mowbite_sound"), "test_data", "tone.mp3")
+
+
+def sound_upload(rpc, situation, data, parts=2):
+    """sound.upload of data in parts through rpc(method, params, timeout): the answers, one per part."""
+    size = -(-len(data) // parts)
+    sha256 = hashlib.sha256(data).hexdigest()
+    return [rpc("sound.upload", {"situation": situation, "part": part, "parts": parts, "sha256": sha256,
+                                 "data": base64.b64encode(data[part * size:(part + 1) * size]).decode()}, 40.0)
+            for part in range(parts)]
+
+
+def event_message(event_type, **details):
+    """An event on events/json as the logic tells it, for bridge/publish."""
+    return MqttPublish(topic="events/json", payload=json.dumps(
+        {"id": str(time.time_ns()), "t": time.time(), "type": event_type, **details}))
 
 
 def sim_program(name):

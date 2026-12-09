@@ -140,7 +140,13 @@ Duties:
   speaker and the host plays the sounds from then on. Without a message or with false the driver changes nothing
   at the board. Where turning them off writes the flash of the board, do it once and only while the mower stands
   with the blade off (`FirmwareQuiet` of `xcore_driver`); what the board stores stays when the word goes back to
-  false. A mower with a sound card at the computer needs none of this (ALSA, `output: alsa`).
+  false. To use it, start `mowbite_sound` in `platform.py` with `output: hw` in `platform.yaml` (as the NX60i):
+  `sound.*` comes once the board offers its sound, nothing plays and nothing reaches the board until the owner says
+  with `sound.speaker` that a speaker is connected (`sound.test` plays a tone before), then the files of the board
+  follow the sounds of the OS, each encoded from its WAV by `lame` (parameter `encoder`, a program of its own in the
+  image) as a 16 kHz mono MP3; `test_nx60i_sound.py` of `mowbite_sim` runs this against `fake_xcore` with both
+  versions of the services and without them. A mower with a sound card at the computer needs none of this (ALSA,
+  `output: alsa`).
 - Capabilities: `platform` is the same name as in the geometry file; set `gnss_receiver_time` only where
   `receiver_time_ms` of `gps/absolute_pose` is the UTC time of day of the receiver (Tron), not a clock of the board
   (xCore). `mowbite_clock` compares it with the wall clock: off by more than 60 s, date and sun count as unknown

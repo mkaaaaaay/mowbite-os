@@ -112,3 +112,12 @@ mowbite_planner:
   ros__parameters:
     # Of the Tron:
     turn_radius: 0.44
+
+mowbite_sound:
+  ros__parameters:
+    # The speaker of the xCore board (hw/sound of the driver), an option its owner connects: sound.speaker says
+    # whether it is there. Not heard on a mower yet: the max_volume of stack.yaml is an assumption.
+    output: hw
+    device: ""
+    vendor_dirs: [""]
+    vendor_codes: [""]
