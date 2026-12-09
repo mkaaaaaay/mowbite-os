@@ -26,6 +26,8 @@ constexpr char kStoreFile[] = "sounds.json";
 // The group of x-reasons whose reasons the refusals of sound.* carry.
 constexpr char kRefused[] = "SOUND_REFUSED";
 constexpr char kUploadFolder[] = "upload";
+constexpr char kTestMethod[] = "sound.test";
+constexpr char kSpeakerMethod[] = "sound.speaker";
 // Parts of kMaxPartBytes that hold the largest MP3.
 constexpr int64_t kMaxParts = (static_cast<int64_t>(kMaxMp3Bytes) + kMaxPartBytes - 1) / kMaxPartBytes;
 // Base64 of a part of kMaxPartBytes.
@@ -64,6 +66,12 @@ Json ListedFile(const SoundFile* file) {
   Json json = ToJson(*file);
   json.erase("code");
   return json;
+}
+
+// What the owner said of the speaker, as sounds.json and sound.list have it.
+const char* SpeakerText(const std::optional<bool>& speaker) {
+  if (!speaker) return "unset";
+  return *speaker ? "present" : "absent";
 }
 
 Json QuietToJson(const SoundQuiet& quiet) {
@@ -242,6 +250,7 @@ std::string SoundService::Load() {
   uploads_.clear();
   upload_.reset();
   volume_ = config_.volume;
+  speaker_.reset();
   quiet_ = SoundQuiet{};
   const std::string problem = LoadStore();
   // Files of the upload folder sounds.json does not name: leftovers of an upload or a crash.
@@ -291,6 +300,12 @@ std::string SoundService::LoadStore() {
     std::error_code error;
     if (fs::is_regular_file(UploadPath(UploadDir(), name, file->sha256, ".wav"), error)) kept[name] = *file;
   }
+  std::optional<bool> speaker;
+  if (parsed.contains("speaker")) {
+    const Json& said = parsed["speaker"];
+    if (said != "present" && said != "absent") return path + ": speaker is present or absent";
+    speaker = said == "present";
+  }
   SoundQuiet quiet;
   if (parsed.contains("quiet")) {
     mowbite_time::QuietProblem problem;
@@ -301,6 +316,7 @@ std::string SoundService::LoadStore() {
   files_ = std::move(files);
   uploads_ = std::move(kept);
   volume_ = volume.get<int>();
+  speaker_ = speaker;
   quiet_ = quiet;
   return "";
 }
@@ -315,21 +331,33 @@ std::string SoundService::Save() {
   for (const auto& [name, file] : files_) situations[name] = ToJson(file);
   Json uploads = Json::object();
   for (const auto& [name, file] : uploads_) uploads[name] = ToJson(file);
-  const Json store = {{"schema", kStoreSchema}, {"volume", volume_},
-                      {"situations", situations}, {"uploads", uploads},
-                      {"quiet", QuietToJson(quiet_)}};
+  Json store = {{"schema", kStoreSchema}, {"volume", volume_},
+                {"situations", situations}, {"uploads", uploads},
+                {"quiet", QuietToJson(quiet_)}};
+  if (speaker_) store["speaker"] = SpeakerText(speaker_);
   std::string error;
   if (!mowbite_hold::WriteFileAtomic(StorePath(), store.dump(2) + "\n", &error)) return error;
   return "";
 }
 
 const std::vector<std::string>& SoundService::Methods() {
-  static const std::vector<std::string> methods = {"sound.list",   "sound.play",   "sound.stop",     "sound.volume",
-                                                   "sound.upload", "sound.delete", "sound.set_quiet"};
+  static const std::vector<std::string> methods = {"sound.list",   "sound.play",      "sound.stop",
+                                                   "sound.volume", "sound.upload",    "sound.delete",
+                                                   "sound.set_quiet", kTestMethod, kSpeakerMethod};
   return methods;
 }
 
+std::vector<std::string> SoundService::Offered() const {
+  std::vector<std::string> offered;
+  for (const auto& method : Methods()) {
+    if (config_.ask_speaker || (method != kTestMethod && method != kSpeakerMethod)) offered.push_back(method);
+  }
+  return offered;
+}
+
 std::optional<RpcOutcome> SoundService::Call(const std::string& method, const Json& params, double now) {
+  if (config_.ask_speaker && method == kTestMethod) return Test();
+  if (config_.ask_speaker && method == kSpeakerMethod) return SetSpeaker(params);
   if (method == "sound.list") return List();
   if (method == "sound.play") return Play(params);
   if (method == "sound.stop") return Stop();
@@ -430,13 +458,15 @@ void SoundService::UpdateEmergency(Emergency* source, bool emergency, uint32_t b
   if (!InEmergency()) return;
   const bool lift_joined = (EmergencyBits() & kLiftBits) && !(was_bits & kLiftBits);
   if (was && !lift_joined) return;
-  // Every sound ends at the emergency; an emergency held since before the start is not announced.
-  sink_->Stop();
+  // Every sound ends at the emergency; an emergency held since before the start is not announced. Without a
+  // confirmed speaker nothing of the OS plays and what the device plays by itself is not its business.
+  if (MayPlay()) sink_->Stop();
   if (first) return;
   Announce((EmergencyBits() & kLiftBits) ? "LIFT_TRIGGERED" : "EMERGENCY", now);
 }
 
 void SoundService::Announce(const std::string& situation, double now) {
+  if (!MayPlay()) return;
   const bool alarm = situation == "EMERGENCY" || situation == "LIFT_TRIGGERED";
   if (InEmergency() && !alarm) return;
   if (volume_ == 0) return;
@@ -514,7 +544,10 @@ RpcOutcome SoundService::List() const {
     situations.push_back(
         {{"name", situation.name}, {"event", situation.event}, {"file", ListedFile(Active(situation.name))}});
   }
-  Json result{{"situations", situations}, {"volume", volume_}, {"quiet", QuietToJson(quiet_)}};
+  Json result{{"situations", situations},
+              {"volume", volume_},
+              {"speaker", config_.ask_speaker ? Json(SpeakerText(speaker_)) : Json()},
+              {"quiet", QuietToJson(quiet_)}};
   quiet_clock_.StatusToJson(&result);
   return Ok(result);
 }
@@ -526,15 +559,41 @@ RpcOutcome SoundService::Play(const Json& params) {
   }
   const std::string name = situation.get<std::string>();
   if (InEmergency()) return Refuse("EMERGENCY", "No sound during an emergency");
+  if (!MayPlay()) return Refuse("NO_SPEAKER", "No speaker is confirmed for this mower");
   const SoundFile* file = Active(name);
   if (!file) return Refuse("NO_FILE", name + " has no sound");
-  if (volume_ > 0) sink_->Play({name, WavOf(name), Gain(volume_)});
+  const Cue cue{name, WavOf(name), Gain(volume_)};
+  if (!sink_->Ready(cue)) return Refuse("NOT_READY", name + " is not at the speaker yet");
+  if (volume_ > 0) sink_->Play(cue);
   return Ok(Json{{"situation", name}, {"seconds", file->seconds}});
+}
+
+RpcOutcome SoundService::Test() {
+  if (InEmergency()) return Refuse("EMERGENCY", "No sound during an emergency");
+  if (!sink_->Ready(Cue{})) return Refuse("NOT_READY", "The speaker does not answer yet");
+  const int volume = volume_ > 0 ? volume_ : kTestVolume;
+  const double seconds = sink_->Test(Gain(volume));
+  return Ok(Json{{"seconds", seconds}, {"volume", volume}});
+}
+
+RpcOutcome SoundService::SetSpeaker(const Json& params) {
+  const Json present = params.is_object() ? params.value("present", Json()) : Json();
+  if (!present.is_boolean()) return Invalid("params are {\"present\": true or false}");
+  if (hold_until_ > 0) return RefuseInHold("The speaker changes");
+  const std::optional<bool> before = speaker_;
+  speaker_ = present.get<bool>();
+  const std::string error = Save();
+  if (!error.empty()) {
+    speaker_ = before;
+    return Internal(error);
+  }
+  if (!*speaker_) sink_->Stop();
+  return Ok(Json{{"speaker", SpeakerText(speaker_)}});
 }
 
 RpcOutcome SoundService::Stop() {
   if (InEmergency()) return Refuse("EMERGENCY", "No sound.stop during an emergency");
-  sink_->Stop();
+  if (MayPlay()) sink_->Stop();
   return Ok(Json::object());
 }
 

@@ -28,6 +28,8 @@ constexpr int64_t kMaxStoreBytes = 40 << 20;
 constexpr int64_t kMaxPartBytes = 512 << 10;
 // An unfinished upload is dropped this long after its last part, in s.
 constexpr double kUploadExpiry = 60.0;
+// Volume of the test tone while the volume is 0: the owner has to hear it to answer.
+constexpr int kTestVolume = 60;
 
 // A situation of the catalog (mowbite_api::SoundSituations); which file each has is the platform's.
 bool IsSituation(const std::string& name);
@@ -70,6 +72,11 @@ class Sink {
   virtual ~Sink() = default;
   virtual void Play(const Cue& cue) = 0;
   virtual void Stop() = 0;
+  // Whether the cue would play now; false while its file is on its way to the device or the device does not answer.
+  // An empty path asks for a tone.
+  virtual bool Ready(const Cue&) const { return true; }
+  // A short tone that tells the owner whether a speaker is there; the s it lasts.
+  virtual double Test(double /*gain*/) { return 0; }
 };
 
 // Free bytes for unprivileged users on the file system of a path, -1 when unknown.
@@ -114,6 +121,9 @@ struct SoundConfig {
   // Bytes an upload leaves free on the file system of dir: the reserve of the journal.
   int64_t reserve_bytes = 0;
   FreeBytes free_bytes = FreeBytesOf;
+  // The OS cannot tell whether a speaker is connected (a board that takes one as an option): nothing plays but the
+  // test tone until the owner said so with sound.speaker.
+  bool ask_speaker = false;
 };
 
 // What FinishUpload found: the file when it is good, else the refusal or error to answer with.
@@ -146,8 +156,12 @@ class SoundService {
   const std::map<std::string, SoundFile>& uploads() const { return uploads_; }
   int volume() const { return volume_; }
   const SoundQuiet& quiet() const { return quiet_; }
+  // The owner said that the speaker he was asked for is there: the host plays the sounds of the mower.
+  bool HostSounds() const { return config_.ask_speaker && speaker_ == true; }
 
+  // Every method; sound.test and sound.speaker are offered only where the speaker is asked for.
   static const std::vector<std::string>& Methods();
+  std::vector<std::string> Offered() const;
   // nullopt for a method of another node; now in monotonic s.
   std::optional<RpcOutcome> Call(const std::string& method, const Json& params, double now);
   // Takes the result of FinishUpload into sounds.json and gives the answer to the last part; until then every upload
@@ -214,6 +228,10 @@ class SoundService {
   RpcOutcome Stop();
   RpcOutcome Volume(const Json& params);
   RpcOutcome SetQuiet(const Json& params);
+  RpcOutcome Test();
+  RpcOutcome SetSpeaker(const Json& params);
+  // No speaker is asked for, or the owner said it is there.
+  bool MayPlay() const { return !config_.ask_speaker || speaker_ == true; }
   RpcOutcome ReceivePart(const Json& params, double now);
   RpcOutcome Delete(const Json& params);
   RpcOutcome RefuseInHold(const std::string& what) const;
@@ -226,6 +244,8 @@ class SoundService {
   std::optional<Upload> upload_;
   std::optional<UploadJob> upload_job_;
   int volume_;
+  // What the owner said of the speaker, nothing yet without a value.
+  std::optional<bool> speaker_;
   SoundQuiet quiet_;
   mowbite_time::QuietClock quiet_clock_;
   int64_t hold_until_ = 0;

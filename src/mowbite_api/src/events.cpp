@@ -773,6 +773,7 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
         {},
         {{"de", {"Keine MP3", "Die Datei ist keine MP3, die der Mäher abspielen kann.", "Eine MP3-Datei wählen."}},
          {"en", {"Not an MP3", "The file is not an MP3 the mower can play.", "Choose an MP3 file."}}}}},
+      {"NOT_READY", {"Not ready yet", {}}},
       {"NOT_SET_UP",
        {"Something the camera needs is not set up on the mower: a model, an encoder or the stream server",
         {},
@@ -955,6 +956,15 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
                  "both; the heading comes as it sets off.",
                  "Nothing to do."}}}}},
       {"NO_RTK", {"No RTK fix", {Limit("m")}}},
+      {"NO_SPEAKER",
+       {"No speaker is confirmed for the mower",
+        {},
+        {{"de",
+          {"Kein Lautsprecher", "Für diesen Mäher ist kein Lautsprecher bestätigt, deshalb spielt er keine Töne.",
+           "Den Lautsprecher in den Ton-Einstellungen bestätigen."}},
+         {"en",
+          {"No speaker", "No speaker is confirmed for this mower, so it plays no sounds.",
+           "Confirm the speaker in the sound settings."}}}}},
       {"NO_SPACE",
        {"No room for the file: all sounds together have a limit, and the journal keeps its reserve free",
         {},
@@ -2423,7 +2433,18 @@ std::vector<ReasonEntry> CameraUnlockRefusals() {
 std::vector<ReasonEntry> SoundRefusals() {
   std::vector<ReasonEntry> reasons =
       User({{"NO_FILE", "info"}, {"EMERGENCY", "info"}, {"NOT_MP3", "info"}, {"TOO_LARGE", "info"},
-            {"TOO_LONG", "info"}, {"CHECKSUM", "info"}, {"PART_ORDER", "info"}, {"NO_SPACE", "warning"}});
+            {"TOO_LONG", "info"}, {"CHECKSUM", "info"}, {"PART_ORDER", "info"}, {"NO_SPACE", "warning"},
+            {"NO_SPEAKER", "info"}});
+  reasons.push_back(WithTexts(
+      R("NOT_READY", "info", "user"),
+      {{"de",
+        {"Ton noch nicht bereit",
+         "Der Ton wird noch zum Lautsprecher des Mähers übertragen, oder der Lautsprecher antwortet noch nicht.",
+         "Kurz warten und noch einmal versuchen."}},
+       {"en",
+        {"Sound not ready",
+         "The sound is still being copied to the speaker of the mower, or the speaker does not answer yet.",
+         "Wait a moment and try again."}}}));
   reasons.push_back(WithTexts(
       R("BUSY", "info", "user"),
       {{"de",

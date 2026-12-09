@@ -15031,6 +15031,19 @@
           },
           "type": "array"
         },
+        "speaker": {
+          "description": "What the owner said of the speaker (sound.speaker), unset before he did; until it is present the OS plays nothing but the test tone of sound.test. null where the OS knows its speaker and does not ask",
+          "enum": [
+            "unset",
+            "present",
+            "absent",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "volume": {
           "description": "0 to 100; 0 is silent",
           "type": "integer"
@@ -15039,6 +15052,7 @@
       "required": [
         "situations",
         "volume",
+        "speaker",
         "quiet",
         "quiet_now",
         "quiet_next"
@@ -15236,12 +15250,68 @@
       ],
       "type": "object"
     },
+    "sound.speaker.params": {
+      "additionalProperties": false,
+      "description": "The params of sound.speaker: The answer of the owner",
+      "properties": {
+        "present": {
+          "description": "A speaker is connected",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "present"
+      ],
+      "type": "object"
+    },
+    "sound.speaker.result": {
+      "additionalProperties": false,
+      "description": "The result of sound.speaker: The speaker now",
+      "properties": {
+        "speaker": {
+          "description": "As in sound.list",
+          "enum": [
+            "present",
+            "absent"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "speaker"
+      ],
+      "type": "object"
+    },
     "sound.stop.params": {
       "description": "The params of sound.stop: None",
       "type": "object"
     },
     "sound.stop.result": {
       "description": "The result of sound.stop: Empty",
+      "type": "object"
+    },
+    "sound.test.params": {
+      "description": "The params of sound.test: None",
+      "type": "object"
+    },
+    "sound.test.result": {
+      "additionalProperties": false,
+      "description": "The result of sound.test: The tone that plays",
+      "properties": {
+        "seconds": {
+          "description": "How long it plays",
+          "type": "number",
+          "x-unit": "s"
+        },
+        "volume": {
+          "description": "0 to 100, the volume it plays at",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seconds",
+        "volume"
+      ],
       "type": "object"
     },
     "sound.upload.params": {
@@ -20612,11 +20682,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:88",
+  "$id": "urn:mowbite-os:api:89",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 88,
+  "x-api": 89,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -22046,49 +22116,63 @@
     "sound.delete": {
       "description": "Deletes the upload of a situation, so that the vendor's sound plays again, or none without one; nothing to delete is no error. -32004 while an update holds the mower",
       "node": "mowbite_sound",
-      "offered": "with a speaker and at least one sound",
+      "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
       "params": "#/$defs/sound.delete.params",
       "result": "#/$defs/sound.delete.result"
     },
     "sound.list": {
       "description": "The situations the OS has a sound for, the sound of each and the volume",
       "node": "mowbite_sound",
-      "offered": "with a speaker and at least one sound",
+      "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
       "params": "#/$defs/sound.list.params",
       "result": "#/$defs/sound.list.result"
     },
     "sound.play": {
-      "description": "Plays the sound of a situation once, to listen to it; refused (SOUND_REFUSED) in an emergency and without a sound (NO_FILE)",
+      "description": "Plays the sound of a situation once, to listen to it; refused (SOUND_REFUSED) in an emergency (EMERGENCY), without a confirmed speaker (NO_SPEAKER), without a sound (NO_FILE) and while the sound is on its way to the speaker (NOT_READY)",
       "node": "mowbite_sound",
-      "offered": "with a speaker and at least one sound",
+      "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
       "params": "#/$defs/sound.play.params",
       "result": "#/$defs/sound.play.result"
     },
     "sound.set_quiet": {
       "description": "Stores the quiet time of the sounds; sound.play plays as ever, volume 0 stays silent. -32602 with data field and reason (missing, value, time, same); -32004 while an update holds the mower",
       "node": "mowbite_sound",
-      "offered": "with a speaker and at least one sound",
+      "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
       "params": "#/$defs/sound.set_quiet.params",
       "result": "#/$defs/sound.set_quiet.result"
+    },
+    "sound.speaker": {
+      "description": "Stores whether a speaker is connected, as the owner says; the OS asks for no test and takes false at any time. With true the OS plays its sounds and turns off those the mower played by itself; these do not come back with false. -32004 while an update holds the mower",
+      "node": "mowbite_sound",
+      "offered": "where the OS cannot tell whether a speaker is connected: speaker of sound.list is not null",
+      "params": "#/$defs/sound.speaker.params",
+      "result": "#/$defs/sound.speaker.result"
     },
     "sound.stop": {
       "description": "Ends the sound that plays; refused (SOUND_REFUSED) in an emergency",
       "node": "mowbite_sound",
-      "offered": "with a speaker and at least one sound",
+      "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
       "params": "#/$defs/sound.stop.params",
       "result": "#/$defs/sound.stop.result"
+    },
+    "sound.test": {
+      "description": "Plays a short test tone, so that the owner can tell whether a speaker is connected; also before sound.speaker and in the quiet time, at the volume of sound.volume or at 60 while that is 0. It changes nothing at the mower. Refused (SOUND_REFUSED) in an emergency (EMERGENCY) and while the speaker does not answer (NOT_READY)",
+      "node": "mowbite_sound",
+      "offered": "where the OS cannot tell whether a speaker is connected: speaker of sound.list is not null",
+      "params": "#/$defs/sound.test.params",
+      "result": "#/$defs/sound.test.result"
     },
     "sound.upload": {
       "description": "Uploads an MP3 of at most 2 MB and 30 s for a situation in parts, one upload at a time, also in an emergency; part 0 starts it, the same file from part 0 starts it again. The OS checks it after the last part and only then plays it instead of the vendor's sound. Refused (SOUND_REFUSED) for a wrong file, order or size and while another upload runs; an unfinished upload is dropped 60 s after its last part; -32004 while an update holds the mower",
       "node": "mowbite_sound",
-      "offered": "with a speaker and at least one sound",
+      "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
       "params": "#/$defs/sound.upload.params",
       "result": "#/$defs/sound.upload.result"
     },
     "sound.volume": {
       "description": "Reads the volume, or sets it with volume; 0 is silent, also in an emergency. A change while an update holds the mower is refused with -32004",
       "node": "mowbite_sound",
-      "offered": "with a speaker and at least one sound",
+      "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
       "params": "#/$defs/sound.volume.params",
       "result": "#/$defs/sound.volume.result"
     },
@@ -27652,6 +27736,25 @@
           }
         }
       },
+      "NOT_READY": {
+        "class": "cause",
+        "description": "Not ready yet",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Kurz warten und noch einmal versuchen.",
+            "help": "Der Ton wird noch zum Lautsprecher des Mähers übertragen, oder der Lautsprecher antwortet noch nicht.",
+            "name": "Ton noch nicht bereit"
+          },
+          "en": {
+            "fix": "Wait a moment and try again.",
+            "help": "The sound is still being copied to the speaker of the mower, or the speaker does not answer yet.",
+            "name": "Sound not ready"
+          }
+        }
+      },
       "NO_FILE": {
         "class": "cause",
         "description": "The situation has no sound",
@@ -27687,6 +27790,25 @@
             "fix": "Delete another sound of your own or choose a smaller file.",
             "help": "The mower has no space left for this sound.",
             "name": "No space"
+          }
+        }
+      },
+      "NO_SPEAKER": {
+        "class": "cause",
+        "description": "No speaker is confirmed for the mower",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Den Lautsprecher in den Ton-Einstellungen bestätigen.",
+            "help": "Für diesen Mäher ist kein Lautsprecher bestätigt, deshalb spielt er keine Töne.",
+            "name": "Kein Lautsprecher"
+          },
+          "en": {
+            "fix": "Confirm the speaker in the sound settings.",
+            "help": "No speaker is confirmed for this mower, so it plays no sounds.",
+            "name": "No speaker"
           }
         }
       },

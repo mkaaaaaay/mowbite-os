@@ -248,13 +248,13 @@ class SoundNode : public rclcpp::Node {
 
     mowbite_msgs::msg::RpcMethods methods;
     methods.node_id = "mowbite_sound";
-    methods.methods = SoundService::Methods();
+    methods.methods = service_.Offered();
     methods_pub_->publish(methods);
   }
 
   void OnRequest(const mowbite_msgs::msg::RpcRequest& request) {
     // A method of another node, which answers it; its params (a map, say) are not parsed here.
-    const auto& methods = SoundService::Methods();
+    const auto methods = service_.Offered();
     if (std::find(methods.begin(), methods.end(), request.method) == methods.end()) return;
     Json params = Json::object();
     if (!request.params.empty()) params = Json::parse(request.params, nullptr, false);

@@ -141,7 +141,10 @@ std::vector<std::string> SoundSituationNames() {
   return names;
 }
 
-const char kSoundOffered[] = "with a speaker and at least one sound";
+const char kSoundOffered[] =
+    "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers";
+const char kSpeakerAsked[] =
+    "where the OS cannot tell whether a speaker is connected: speaker of sound.list is not null";
 
 // update.* and host.* are answered by mowbite-host on the broker, also while the OS is off.
 const char kHostOffered[] = "while mowbite/host/status says online";
@@ -1426,11 +1429,18 @@ const std::vector<Method>& Methods() {
                                       Integer("size", "Bytes of the original"),
                                       Text("sha256", "SHA-256 of the original"),
                                       Number("seconds", "s", "How long it plays")}))}),
-               Integer("volume", "0 to 100; 0 is silent"), SoundQuiet(true)})),
+               Integer("volume", "0 to 100; 0 is silent"),
+               Nullable(Text("speaker",
+                             "What the owner said of the speaker (sound.speaker), unset before he did; until it is "
+                             "present the OS plays nothing but the test tone of sound.test. null where the OS knows "
+                             "its speaker and does not ask",
+                             true, {"unset", "present", "absent"})),
+               SoundQuiet(true)})),
        kSoundOffered},
       {"sound.play", "mowbite_sound",
-       "Plays the sound of a situation once, to listen to it; refused (SOUND_REFUSED) in an emergency and without a "
-       "sound (NO_FILE)",
+       "Plays the sound of a situation once, to listen to it; refused (SOUND_REFUSED) in an emergency (EMERGENCY), "
+       "without a confirmed speaker (NO_SPEAKER), without a sound (NO_FILE) and while the sound is on its way to the "
+       "speaker (NOT_READY)",
        Object("params", "The situation", {Text("situation", "A name of sound.list", true, SoundSituationNames())}),
        Object("result", "What plays",
               {Text("situation", "The situation"), Number("seconds", "s", "How long it plays")}),
@@ -1448,6 +1458,21 @@ const std::vector<Method>& Methods() {
        Object("params", "The quiet time", {SoundQuiet(false)}),
        Object("result", "The quiet time now", {SoundQuiet(true)}),
        kSoundOffered},
+      {"sound.test", "mowbite_sound",
+       "Plays a short test tone, so that the owner can tell whether a speaker is connected; also before sound.speaker "
+       "and in the quiet time, at the volume of sound.volume or at 60 while that is 0. It changes nothing at the "
+       "mower. Refused (SOUND_REFUSED) in an emergency (EMERGENCY) and while the speaker does not answer (NOT_READY)",
+       NoParams(),
+       Object("result", "The tone that plays",
+              {Number("seconds", "s", "How long it plays"), Integer("volume", "0 to 100, the volume it plays at")}),
+       kSpeakerAsked},
+      {"sound.speaker", "mowbite_sound",
+       "Stores whether a speaker is connected, as the owner says; the OS asks for no test and takes false at any "
+       "time. With true the OS plays its sounds and turns off those the mower played by itself; these do not come "
+       "back with false. -32004 while an update holds the mower",
+       Object("params", "The answer of the owner", {Bool("present", "A speaker is connected")}),
+       Object("result", "The speaker now", {Text("speaker", "As in sound.list", true, {"present", "absent"})}),
+       kSpeakerAsked},
       {"sound.upload", "mowbite_sound",
        "Uploads an MP3 of at most 2 MB and 30 s for a situation in parts, one upload at a time, also in an emergency; "
        "part 0 starts it, the same file from part 0 starts it again. The OS checks it after the last part and only "

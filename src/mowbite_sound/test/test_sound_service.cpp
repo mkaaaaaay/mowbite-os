@@ -23,8 +23,16 @@ struct FakeSink : Sink {
     cues.push_back(cue);
   }
   void Stop() override { calls.push_back("stop"); }
+  bool Ready(const Cue&) const override { return ready; }
+  double Test(double gain) override {
+    calls.push_back("test");
+    test_gain = gain;
+    return 0.6;
+  }
   std::vector<std::string> calls;
   std::vector<Cue> cues;
+  bool ready = true;
+  double test_gain = 0;
 };
 
 constexpr char kSha[] = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -41,10 +49,11 @@ std::map<std::string, SoundFile> AllFiles() {
 }
 
 struct Fixture {
-  explicit Fixture(int volume = 60) {
+  explicit Fixture(int volume = 60, bool ask_speaker = false) {
     config.dir = dir.path;
     config.max_volume = 0.8;
     config.volume = volume;
+    config.ask_speaker = ask_speaker;
     service = std::make_unique<SoundService>(config, &sink);
     service->SetFiles(AllFiles());
     // The first values after the start only set the scene.
@@ -354,6 +363,124 @@ TEST(SoundService, ListShowsEverySituationAndPlayAndStopReachTheSink) {
   EXPECT_FALSE(f.service->Call("light.preview", Json::object(), 0));
 }
 
+TEST(SoundService, WithoutAQuestionTheSpeakerIsNullAndItsMethodsAreNotOffered) {
+  Fixture f;
+  const auto list = f.service->Call("sound.list", Json::object(), 0);
+  ASSERT_TRUE(list && list->ok);
+  ASSERT_TRUE(list->result.contains("speaker"));
+  EXPECT_TRUE(list->result["speaker"].is_null());
+  const auto offered = f.service->Offered();
+  EXPECT_EQ(offered.size() + 2, SoundService::Methods().size());
+  for (const char* method : {"sound.test", "sound.speaker"}) {
+    EXPECT_EQ(std::count(offered.begin(), offered.end(), method), 0) << method;
+    EXPECT_FALSE(f.service->Call(method, {{"present", true}}, 0)) << method;
+  }
+  EXPECT_FALSE(f.service->HostSounds());
+  EXPECT_TRUE(f.sink.calls.empty());
+}
+
+TEST(SoundService, NothingPlaysButTheTestToneUntilTheOwnerConfirmsTheSpeaker) {
+  Fixture f(60, true);
+  EXPECT_EQ(f.service->Offered(), SoundService::Methods());
+  EXPECT_EQ(f.service->Call("sound.list", Json::object(), 0)->result["speaker"], "unset");
+  EXPECT_FALSE(f.service->HostSounds());
+
+  // Events, alarms and the stop of an emergency stay away from the device: what it plays by itself is untouched.
+  f.service->OnEvent(f.Event("JOB_COMPLETE"), 1);
+  f.service->OnDriverEmergency(true, 1, 2);
+  f.service->OnDriverEmergency(false, 0, 3);
+  EXPECT_TRUE(f.service->Call("sound.stop", Json::object(), 3)->ok);
+  const auto refused = f.service->Call("sound.play", {{"situation", "MOWING_START"}}, 3);
+  ASSERT_TRUE(refused && !refused->ok);
+  EXPECT_EQ(refused->data["reason"], "NO_SPEAKER");
+  EXPECT_TRUE(f.sink.calls.empty());
+
+  const auto test = f.service->Call("sound.test", Json::object(), 4);
+  ASSERT_TRUE(test && test->ok);
+  EXPECT_EQ(test->result, (Json{{"seconds", 0.6}, {"volume", 60}}));
+  EXPECT_EQ(f.sink.calls, (std::vector<std::string>{"test"}));
+  EXPECT_NEAR(f.sink.test_gain, 0.8 * 0.36, 1e-9);
+  // The test alone stores nothing.
+  EXPECT_EQ(f.service->Call("sound.list", Json::object(), 4)->result["speaker"], "unset");
+
+  const auto present = f.service->Call("sound.speaker", {{"present", true}}, 5);
+  ASSERT_TRUE(present && present->ok);
+  EXPECT_EQ(present->result, (Json{{"speaker", "present"}}));
+  EXPECT_TRUE(f.service->HostSounds());
+  EXPECT_EQ(f.service->Call("sound.list", Json::object(), 5)->result["speaker"], "present");
+  EXPECT_TRUE(f.service->Call("sound.play", {{"situation", "MOWING_START"}}, 5)->ok);
+  f.service->OnDriverEmergency(true, 1, 6);
+  EXPECT_EQ(f.sink.calls, (std::vector<std::string>{"test", "play MOWING_START", "stop", "play EMERGENCY"}));
+  f.service->OnDriverEmergency(false, 0, 7);
+
+  // Kept over a restart.
+  SoundService again(f.config, &f.sink);
+  EXPECT_EQ(again.Load(), "");
+  EXPECT_TRUE(again.HostSounds());
+
+  // No at any time, without a test; the sound that plays ends.
+  f.sink.calls.clear();
+  const auto absent = f.service->Call("sound.speaker", {{"present", false}}, 8);
+  ASSERT_TRUE(absent && absent->ok);
+  EXPECT_EQ(absent->result, (Json{{"speaker", "absent"}}));
+  EXPECT_FALSE(f.service->HostSounds());
+  EXPECT_EQ(f.sink.calls, (std::vector<std::string>{"stop"}));
+  EXPECT_EQ(f.service->Call("sound.play", {{"situation", "MOWING_START"}}, 9)->data["reason"], "NO_SPEAKER");
+  f.service->OnEvent(f.Event("JOB_COMPLETE"), 30);
+  EXPECT_EQ(f.sink.calls, (std::vector<std::string>{"stop"}));
+  EXPECT_TRUE(f.service->Call("sound.test", Json::object(), 31)->ok);
+  SoundService third(f.config, &f.sink);
+  EXPECT_EQ(third.Load(), "");
+  EXPECT_FALSE(third.HostSounds());
+}
+
+TEST(SoundService, TheTestToneAndPlayWaitForTheSpeaker) {
+  Fixture f(0, true);
+  ASSERT_TRUE(f.service->Call("sound.speaker", {{"present", true}}, 0)->ok);
+  // At volume 0 the tone still has to be heard.
+  const auto test = f.service->Call("sound.test", Json::object(), 0);
+  ASSERT_TRUE(test && test->ok);
+  EXPECT_EQ(test->result["volume"], kTestVolume);
+  EXPECT_NEAR(f.sink.test_gain, 0.8 * 0.36, 1e-9);
+  f.sink.calls.clear();
+  // In the quiet time as well: the owner asked for it.
+  ASSERT_TRUE(f.service->Call("sound.volume", {{"volume", 50}}, 0)->ok);
+  const Json mute = Json::parse(R"({"mode":"time","from":"22:00","to":"07:00","effect":"mute"})");
+  ASSERT_TRUE(f.service->Call("sound.set_quiet", {{"quiet", mute}}, 0)->ok);
+  f.service->SetQuietFacts(SafeClock(), kNight);
+  f.service->OnEvent(f.Event("JOB_COMPLETE"), 1);
+  EXPECT_TRUE(f.sink.calls.empty());
+  EXPECT_TRUE(f.service->Call("sound.test", Json::object(), 1)->ok);
+  EXPECT_EQ(f.sink.calls, (std::vector<std::string>{"test"}));
+
+  f.sink.ready = false;
+  for (const auto& refused : {f.service->Call("sound.test", Json::object(), 2),
+                              f.service->Call("sound.play", {{"situation", "MOWING_START"}}, 2)}) {
+    ASSERT_TRUE(refused && !refused->ok);
+    EXPECT_EQ(refused->data["event"], "SOUND_REFUSED");
+    EXPECT_EQ(refused->data["reason"], "NOT_READY");
+  }
+  f.sink.ready = true;
+  f.service->OnDriverEmergency(true, 1, 3);
+  f.sink.calls.clear();
+  const auto emergency = f.service->Call("sound.test", Json::object(), 3);
+  ASSERT_TRUE(emergency && !emergency->ok);
+  EXPECT_EQ(emergency->data["reason"], "EMERGENCY");
+  EXPECT_TRUE(f.sink.calls.empty());
+}
+
+TEST(SoundService, TheSpeakerTakesABooleanAndNoChangeInAHold) {
+  Fixture f(60, true);
+  for (const Json& bad : {Json::object(), Json{{"present", "yes"}}, Json{{"present", 1}}, Json("x")}) {
+    EXPECT_EQ(f.service->Call("sound.speaker", bad, 0)->code, mowbite_bridge::kInvalidParams) << bad;
+  }
+  f.service->SetHold(1800000000);
+  const auto refused = f.service->Call("sound.speaker", {{"present", true}}, 0);
+  ASSERT_TRUE(refused && !refused->ok);
+  EXPECT_EQ(refused->code, mowbite_bridge::kHold);
+  EXPECT_EQ(f.service->Call("sound.list", Json::object(), 0)->result["speaker"], "unset");
+}
+
 TEST(SoundService, LoadRefusesABrokenStore) {
   TempDir dir;
   FakeSink sink;
@@ -362,6 +489,9 @@ TEST(SoundService, LoadRefusesABrokenStore) {
   EXPECT_NE(service.Load(), "");
   EXPECT_TRUE(service.files().empty());
   EXPECT_EQ(service.volume(), 60);
+  std::ofstream(dir.path + "/sounds.json") << R"({"schema":1,"volume":60,"speaker":"maybe"})";
+  EXPECT_NE(service.Load(), "");
+  EXPECT_FALSE(service.HostSounds());
 }
 
 namespace {
@@ -752,7 +882,8 @@ TEST(SoundUpload, InvalidParamsAreRefusedWithInvalidParams) {
 }
 
 TEST(SoundUpload, EveryReasonIsInTheCatalogWithTexts) {
-  for (const char* code : {"NOT_MP3", "TOO_LARGE", "TOO_LONG", "CHECKSUM", "PART_ORDER", "BUSY", "NO_SPACE"}) {
+  for (const char* code : {"NOT_MP3", "TOO_LARGE", "TOO_LONG", "CHECKSUM", "PART_ORDER", "BUSY", "NO_SPACE",
+                           "NO_SPEAKER", "NOT_READY"}) {
     const auto* group = mowbite_api::FindReasonGroup("SOUND_REFUSED");
     ASSERT_NE(group, nullptr);
     const auto reason = std::find_if(group->reasons.begin(), group->reasons.end(),
