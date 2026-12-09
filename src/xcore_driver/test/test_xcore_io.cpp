@@ -18,11 +18,12 @@ using namespace xcore;
 
 namespace {
 
-// A board with only the emergency service on the loopback: announces it, acknowledges the claim, sends its
-// heartbeat and notes when the host's emergency input arrives.
+// A board with the emergency service on the loopback, with `sound` also the file and the sound service: announces
+// them, acknowledges the claims, sends the heartbeats, answers calls and notes when the host's emergency input
+// arrives.
 class LoopbackBoard {
  public:
-  explicit LoopbackBoard(uint16_t group_port) : group_port_(group_port) {
+  explicit LoopbackBoard(uint16_t group_port, bool sound = false) : group_port_(group_port), sound_(sound) {
     std::string error;
     EXPECT_TRUE(socket_.Bind(0x7F000001, 0, false, error)) << error;
     sender_ = ::socket(AF_INET, SOCK_DGRAM, 0);
@@ -44,14 +45,24 @@ class LoopbackBoard {
     std::lock_guard<std::mutex> lock(mutex_);
     return inputs_;
   }
+  // Bytes of the writes to the file service so far.
+  size_t written() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return written_;
+  }
 
  private:
-  void Announce() {
+  std::vector<uint16_t> Services() const {
+    if (sound_) return {kEmergencyService, kFileService, kSoundService};
+    return {kEmergencyService};
+  }
+
+  void Announce(uint16_t service_id) {
     Announcement a;
-    a.service_id = kEmergencyService;
+    a.service_id = service_id;
     a.ip = "127.0.0.1";
     a.port = socket_.LocalPort();
-    a.description = ExpectedEmergency();
+    a.description = service_id == kEmergencyService ? ExpectedEmergency() : *ExpectedFor(service_id, 2);
     Header h;
     h.type = MessageType::kAdvertisement;
     Bytes bytes = EncodePacket(h, EncodeAnnouncement(a));
@@ -62,14 +73,37 @@ class LoopbackBoard {
     sendto(sender_, bytes.data(), bytes.size(), 0, reinterpret_cast<sockaddr*>(&to), sizeof(to));
   }
 
-  void Reply(MessageType type, uint8_t arg1) {
+  void Reply(uint16_t service_id, MessageType type, uint8_t arg1, uint16_t arg2 = 0, const Bytes& payload = {}) {
     if (!host_) return;
     Header h;
     h.type = type;
-    h.service_id = kEmergencyService;
+    h.service_id = service_id;
     h.arg1 = arg1;
-    Bytes bytes = EncodePacket(h, {});
+    h.arg2 = arg2;
+    Bytes bytes = EncodePacket(h, payload);
     socket_.Send(bytes.data(), bytes.size(), *host_);
+  }
+
+  // The answers of a board with nothing on its flash that takes every write.
+  void Answer(const Packet& packet) {
+    Writer w;
+    if (packet.header.service_id == kSoundService) {
+      w.U8(1);
+    } else if (packet.header.arg1 == files::kFnStats) {
+      for (uint32_t value : {16000000u, 0u, 16000000u, 4096u}) w.U32(value);
+    } else if (packet.header.arg1 == files::kFnList) {
+      w.U32(0);
+      w.U32(0);
+    } else if (packet.header.arg1 == files::kFnWrite) {
+      auto params = DecodeSections(packet.payload);
+      const size_t size = params && params->size() == 4 ? (*params)[2].value.size() : 0;
+      w.U32(static_cast<uint32_t>(size));
+      std::lock_guard<std::mutex> lock(mutex_);
+      written_ += size;
+    } else {
+      w.U8(0);
+    }
+    Reply(packet.header.service_id, MessageType::kRpcResponse, 0, packet.header.arg2, w.Take());
   }
 
   void Run() {
@@ -80,19 +114,22 @@ class LoopbackBoard {
       const double now = MonotonicSeconds();
       if (now >= next_announce) {
         next_announce = now + 0.5;
-        Announce();
+        for (uint16_t id : Services()) Announce(id);
       }
       if (now >= next_heartbeat) {
         next_heartbeat = now + 0.2;
-        Reply(MessageType::kHeartbeat, 0);
+        for (uint16_t id : Services()) Reply(id, MessageType::kHeartbeat, 0);
       }
       Endpoint from;
       const long n = socket_.Receive(buffer, sizeof(buffer), from, 10);
       if (n <= 0) continue;
       auto packet = DecodePacket(buffer, static_cast<size_t>(n));
-      if (!packet || packet->header.service_id != kEmergencyService) continue;
+      if (!packet) continue;
+      const uint16_t id = packet->header.service_id;
       host_ = from;
-      if (packet->header.type == MessageType::kClaim) Reply(MessageType::kClaim, kClaimAck);
+      if (packet->header.type == MessageType::kClaim) Reply(id, MessageType::kClaim, kClaimAck);
+      if (packet->header.type == MessageType::kRpcRequest) Answer(*packet);
+      if (id != kEmergencyService) continue;
       if (packet->header.type == MessageType::kData && packet->header.arg2 == emergency::kInHighLevel) {
         std::lock_guard<std::mutex> lock(mutex_);
         inputs_.push_back(MonotonicSeconds());
@@ -101,6 +138,7 @@ class LoopbackBoard {
   }
 
   uint16_t group_port_;
+  bool sound_;
   UdpSocket socket_;
   int sender_ = -1;
   std::optional<Endpoint> host_;
@@ -108,7 +146,20 @@ class LoopbackBoard {
   std::thread thread_;
   std::mutex mutex_;
   std::vector<double> inputs_;
+  size_t written_ = 0;
 };
+
+// The longest time between two emergency inputs at the board within [from, to], counted from `from`.
+double LargestGap(const std::vector<double>& inputs, double from, double to) {
+  double largest = 0;
+  double last = from;
+  for (double t : inputs) {
+    if (t < from || t > to) continue;
+    largest = std::max(largest, t - last);
+    last = t;
+  }
+  return largest;
+}
 
 IoConfig LoopbackConfig() {
   std::mt19937 random(std::random_device{}());
@@ -162,6 +213,54 @@ TEST(XcoreIo, KeepsThePeriodWhileTheOutputHangs) {
 
   io.Stop();
   EXPECT_FALSE(io.open());
+}
+
+// A file on its way to the board changes nothing for the emergency input: same period, no late tick.
+TEST(XcoreIo, KeepsThePeriodDuringATransfer) {
+  IoConfig config = LoopbackConfig();
+  config.sound = true;
+  LoopbackBoard board(config.group_port, true);
+  XcoreIo io(config, ControlConfig{}, InputMap{});
+  auto& out = io.outbox();
+  io.Start();
+
+  const auto poll = std::chrono::milliseconds(15);
+  const double start = MonotonicSeconds();
+  while (!io.SoundState().listed && MonotonicSeconds() - start < 15.0) std::this_thread::sleep_for(poll);
+  ASSERT_TRUE(io.SoundState().listed) << "file and sound service were not claimed";
+  EXPECT_EQ(io.SoundState().free_bytes, 16000000u);
+  EXPECT_TRUE(out.sound_due.exchange(false));
+  out.late_ticks.Take();
+
+  const double quiet_start = MonotonicSeconds();
+  std::this_thread::sleep_for(std::chrono::seconds(2));
+  const double quiet_end = MonotonicSeconds();
+
+  Bytes data(60000);
+  for (size_t i = 0; i < data.size(); i++) data[i] = static_cast<uint8_t>(i * 31);
+  ASSERT_EQ(io.SoundPut("a.mp3", data), sound_code::kOk);
+  const double transfer_start = MonotonicSeconds();
+  while (!io.SoundState().transfer.empty() && MonotonicSeconds() - transfer_start < 30.0) {
+    std::this_thread::sleep_for(poll);
+  }
+  const double transfer_end = MonotonicSeconds();
+  EXPECT_EQ(io.SoundState().transfer, "");
+  EXPECT_EQ(io.SoundState().last_name, "a.mp3");
+  EXPECT_EQ(io.SoundState().last_code, "");
+  EXPECT_EQ(board.written(), data.size());
+  // 59 chunks, each a round trip and the pause.
+  EXPECT_GE(transfer_end - transfer_start, 2.9);
+
+  const auto inputs = board.inputs();
+  // The board's period plus 0.1 s for a loaded machine, with and without the transfer.
+  EXPECT_LE(LargestGap(inputs, quiet_start, quiet_end), 0.35);
+  EXPECT_LE(LargestGap(inputs, transfer_start, transfer_end), 0.35);
+  EXPECT_EQ(out.late_ticks.Take().count, 0u);
+  EXPECT_EQ(out.send_failed.Take(), 0u);
+  EXPECT_TRUE(out.sound_due.load());
+
+  io.Stop();
+  EXPECT_FALSE(io.SoundState().available);
 }
 
 // What the I/O thread has to say lands in the outbox: the service runs, and the block changed from the start.

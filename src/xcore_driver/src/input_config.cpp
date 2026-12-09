@@ -1,5 +1,7 @@
 #include "xcore_driver/input_config.h"
 
+#include <algorithm>
+
 namespace xcore {
 
 namespace {
@@ -136,6 +138,40 @@ Bytes HeatshrinkLiterals(const std::string& text) {
   for (unsigned char c : text) {
     w.Put(1, 1);
     w.Put(c, 8);
+  }
+  return w.Finish();
+}
+
+Bytes HeatshrinkEncode(const std::string& text) {
+  const size_t window = size_t{1} << kWindowBits;
+  const size_t longest = size_t{1} << kLookaheadBits;
+  BitWriter w;
+  size_t at = 0;
+  while (at < text.size()) {
+    // The longest repeat of what follows within the window; it may run into the bytes it produces.
+    size_t best = 0;
+    size_t best_distance = 0;
+    for (size_t distance = 1; distance <= std::min(at, window); distance++) {
+      size_t length = 0;
+      while (length < longest && at + length < text.size() && text[at + length - distance] == text[at + length]) {
+        length++;
+      }
+      if (length > best) {
+        best = length;
+        best_distance = distance;
+      }
+    }
+    // A reference takes 1 + window + lookahead bits, a literal 9: worth it from two bytes on.
+    if (best >= 2) {
+      w.Put(0, 1);
+      w.Put(static_cast<uint32_t>(best_distance - 1), kWindowBits);
+      w.Put(static_cast<uint32_t>(best - 1), kLookaheadBits);
+      at += best;
+    } else {
+      w.Put(1, 1);
+      w.Put(static_cast<unsigned char>(text[at]), 8);
+      at++;
+    }
   }
   return w.Finish();
 }

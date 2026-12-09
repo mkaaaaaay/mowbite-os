@@ -101,7 +101,62 @@ const ExpectedService& ExpectedMeta() {
   return s;
 }
 
-const ExpectedService* ExpectedFor(uint16_t service_id) {
+const ExpectedService& ExpectedFile(uint32_t version) {
+  static const ExpectedService v1{"FileService", 1, {}, {}, {}};
+  static const ExpectedService v2{"FileService", 2, {}, {}, {}};
+  return version == 1 ? v1 : v2;
+}
+
+const ExpectedService& ExpectedSound(uint32_t version) {
+  static const ExpectedService v1{"SoundService",
+                                  1,
+                                  {C(sound::kInVolume, "volume", "uint8_t")},
+                                  {},
+                                  {C(sound::kRegDefinitions, "sound definitions", "blob")}};
+  static const ExpectedService v2{"SoundService",
+                                  2,
+                                  {C(sound::kInVolume, "volume", "int8_t")},
+                                  {},
+                                  {C(sound::kRegDefinitions, "sound definitions", "blob")}};
+  return version == 1 ? v1 : v2;
+}
+
+std::optional<SoundDialect> SoundDialectOf(uint32_t file_version) {
+  if (file_version == 1) return SoundDialect{256, 128, false};
+  if (file_version == 2) return SoundDialect{1024, 132, true};
+  return std::nullopt;
+}
+
+std::string QuietSoundsJson(uint32_t sound_version) {
+  // The sounds with a default in the firmware, without BOOT_PING.
+  static const char* const v1[] = {"BOOT_COMPLETE", "SUCCESS", "WARNING", "ERROR", "EMERGENCY", "LOW_BATTERY",
+                                   "CHARGING_START", "CHARGING_DONE", "ROS_CONNECTED", "ROS_DISCONNECTED",
+                                   "GPS_RTK_FIX", "GPS_RTK_LOST"};
+  static const char* const v2[] = {"BOOT_COMPLETE", "SUCCESS", "WARNING", "ERROR", "EMERGENCY", "EMERGENCY_CLEARED",
+                                   "ROS_CONNECTED", "ROS_DISCONNECTED", "GPS_RTK_FIX", "GPS_RTK_LOST",
+                                   "AUTONOMOUS_NOTICE", "VOLUME_UP", "VOLUME_DOWN", "LOW_BATTERY", "CHARGING_START",
+                                   "CHARGING_DONE"};
+  const char* const* names = nullptr;
+  size_t count = 0;
+  if (sound_version == 1) {
+    names = v1;
+    count = sizeof(v1) / sizeof(v1[0]);
+  } else if (sound_version == 2) {
+    names = v2;
+    count = sizeof(v2) / sizeof(v2[0]);
+  } else {
+    return "";
+  }
+  std::string json = "{\"sounds\":{";
+  for (size_t i = 0; i < count; i++) {
+    if (i) json += ",";
+    json += std::string("\"") + names[i] +
+            "\":{\"type\":\"TONE\",\"volume\":0,\"tone\":{\"freq\":1,\"duration_ms\":1}}";
+  }
+  return json + "}}";
+}
+
+const ExpectedService* ExpectedFor(uint16_t service_id, uint32_t announced_version) {
   switch (service_id) {
     case kEmergencyService:
       return &ExpectedEmergency();
@@ -119,6 +174,10 @@ const ExpectedService* ExpectedFor(uint16_t service_id) {
       return &ExpectedInput();
     case kMetaService:
       return &ExpectedMeta();
+    case kFileService:
+      return &ExpectedFile(announced_version);
+    case kSoundService:
+      return &ExpectedSound(announced_version);
     default:
       return nullptr;
   }

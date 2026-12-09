@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
 
+#include "xcore_driver/input_config.h"
 #include "xcore_driver/schema.h"
 #include "xcore_driver/services.h"
+#include "xcore_driver/wire.h"
 
 using namespace xcore;
 
@@ -118,4 +120,32 @@ TEST(Schema, EveryClaimedServiceIsKnown) {
   }
   EXPECT_EQ(ExpectedFor(kHighLevelService), nullptr);
   EXPECT_EQ(ExpectedFor(kBmsService), nullptr);
+}
+
+TEST(Services, FileAndSoundInBothVersions) {
+  for (uint32_t version : {1u, 2u}) {
+    EXPECT_EQ(ExpectedFor(kFileService, version)->version, version);
+    EXPECT_EQ(ExpectedFor(kSoundService, version)->version, version);
+    EXPECT_TRUE(CheckDescription(*ExpectedFor(kSoundService, version), ExpectedSound(version)).empty());
+  }
+  // The volume is a signed byte from version 2 on.
+  EXPECT_FALSE(CheckDescription(ExpectedSound(1), ExpectedSound(2)).empty());
+  ServiceDescription newer = ExpectedFile(2);
+  newer.version = 3;
+  EXPECT_FALSE(CheckDescription(*ExpectedFor(kFileService, 3), newer).empty());
+}
+
+TEST(Services, QuietSoundsFitOneConfiguration) {
+  for (uint32_t version : {1u, 2u}) {
+    const std::string json = QuietSoundsJson(version);
+    EXPECT_EQ(json.find("BOOT_PING"), std::string::npos);
+    EXPECT_NE(json.find("\"EMERGENCY\":{\"type\":\"TONE\",\"volume\":0,"), std::string::npos);
+    const Bytes stream = HeatshrinkEncode(json);
+    EXPECT_EQ(HeatshrinkDecode(stream), json);
+    // One datagram with its section header, with room to spare.
+    EXPECT_LT(stream.size(), kMaxPayload / 2);
+  }
+  EXPECT_NE(QuietSoundsJson(2).find("AUTONOMOUS_NOTICE"), std::string::npos);
+  EXPECT_EQ(QuietSoundsJson(1).find("AUTONOMOUS_NOTICE"), std::string::npos);
+  EXPECT_TRUE(QuietSoundsJson(3).empty());
 }

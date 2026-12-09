@@ -47,6 +47,10 @@ Bytes FromBoard(uint16_t sid, MessageType type, uint8_t arg1 = 0, uint16_t arg2 
 }
 
 struct Harness {
+  Harness() = default;
+  explicit Harness(const LinkConfig& config) : link(config) {
+  }
+
   XcoreLink link{Config()};
   std::vector<LinkEvent> events;
   std::vector<Output> outputs;
@@ -431,4 +435,121 @@ TEST(Link, AnAnnouncementNamesItsSender) {
   EXPECT_EQ(h.link.State(kDiffDriveService), ServiceState::kUnseen);
   h.link.OnAnnouncement(bytes.data(), bytes.size(), kBoard.ip, 0, h.events);
   EXPECT_EQ(h.link.State(kDiffDriveService), ServiceState::kClaiming);
+}
+
+TEST(Link, RpcCarriesItsParametersOnEveryAttempt) {
+  Harness h;
+  h.Announce(kEmergencyService, ExpectedEmergency(), 0);
+  h.Tick(0);
+  h.Receive(FromBoard(kEmergencyService, MessageType::kClaim, kClaimAck), 0);
+  RpcCall call;
+  call.function_id = 2;
+  call.params = Bytes{1, 2, 3, 4};
+  call.timeout_s = 3.0;
+  call.attempts = 2;
+  const uint16_t id = h.link.CallRpc(kEmergencyService, call, 0.1);
+  ASSERT_NE(id, 0);
+  auto out = h.Tick(0.1);
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(out[0].header.type, MessageType::kRpcRequest);
+  EXPECT_EQ(out[0].header.arg1, 2);
+  EXPECT_EQ(out[0].header.arg2, id);
+  EXPECT_EQ(out[0].payload, call.params);
+  // Its own timeout, not the one of the config.
+  h.Receive(FromBoard(kEmergencyService, MessageType::kHeartbeat), 1.2);
+  EXPECT_TRUE(h.Tick(1.2).empty());
+  h.Receive(FromBoard(kEmergencyService, MessageType::kHeartbeat), 2.4);
+  h.Receive(FromBoard(kEmergencyService, MessageType::kHeartbeat), 3.1);
+  out = h.Tick(3.1);
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(out[0].header.arg2, id);
+  EXPECT_EQ(out[0].payload, call.params);
+  h.Receive(FromBoard(kEmergencyService, MessageType::kHeartbeat), 4.5);
+  h.Receive(FromBoard(kEmergencyService, MessageType::kHeartbeat), 5.5);
+  h.Receive(FromBoard(kEmergencyService, MessageType::kHeartbeat), 6.1);
+  h.events.clear();
+  EXPECT_TRUE(h.Tick(6.1).empty());
+  ASSERT_EQ(h.events.size(), 1u);
+  EXPECT_EQ(h.events[0].kind, LinkEvent::Kind::kRpcFailed);
+  EXPECT_EQ(h.events[0].call_id, id);
+
+  // A result names its call; a busy answer ends the call like any other.
+  const uint16_t second = h.link.CallRpc(kEmergencyService, call, 6.2);
+  ASSERT_NE(second, 0);
+  EXPECT_NE(second, id);
+  h.Tick(6.2);
+  h.events.clear();
+  h.Receive(FromBoard(kEmergencyService, MessageType::kRpcResponse, kRpcBusy, second), 6.3);
+  ASSERT_EQ(h.events.size(), 1u);
+  EXPECT_EQ(h.events[0].kind, LinkEvent::Kind::kRpcResult);
+  EXPECT_EQ(h.events[0].call_id, second);
+  EXPECT_EQ(h.events[0].status, kRpcBusy);
+
+  // Parameters that do not fit one datagram are refused.
+  call.params = Bytes(kMaxPayload + 1, 0);
+  EXPECT_EQ(h.link.CallRpc(kEmergencyService, call, 6.4), 0);
+}
+
+TEST(Link, OptionalServicesDoNotCountAndGoOutMarked) {
+  LinkConfig c;
+  c.host = kHost;
+  c.services[kEmergencyService] = {};
+  c.services[kSoundService] = {};
+  c.services[kFileService] = {};
+  c.optional = {kSoundService, kFileService};
+  c.versioned[kSoundService][1] = {{sound::kRegDefinitions, Bytes{0x11}}};
+  c.versioned[kSoundService][2] = {{sound::kRegDefinitions, Bytes{0x22, 0x22}}};
+  Harness h(c);
+  h.Announce(kEmergencyService, ExpectedEmergency(), 0);
+  h.Tick(0);
+  h.Receive(FromBoard(kEmergencyService, MessageType::kClaim, kClaimAck), 0);
+  // The mower runs without them.
+  EXPECT_TRUE(h.link.AllRunning());
+  EXPECT_FALSE(h.link.Version(kSoundService));
+
+  for (uint32_t version : {1u, 2u}) {
+    Harness v(c);
+    v.Announce(kSoundService, ExpectedSound(version), 0);
+    auto claim = v.link.Tick(0, v.events);
+    ASSERT_EQ(claim.size(), 1u);
+    EXPECT_TRUE(claim[0].deferred);
+    v.Receive(FromBoard(kSoundService, MessageType::kClaim, kClaimAck), 0);
+    EXPECT_EQ(v.link.State(kSoundService), ServiceState::kConfiguring);
+    // The registers of the announced version.
+    auto out = v.Tick(0.01);
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0].header.type, MessageType::kTransaction);
+    auto sections = DecodeSections(out[0].payload);
+    ASSERT_TRUE(sections);
+    ASSERT_EQ(sections->size(), 1u);
+    EXPECT_EQ((*sections)[0].value.size(), version);
+    v.Receive(FromBoard(kSoundService, MessageType::kHeartbeat), 1.0);
+    v.Tick(1.6);
+    EXPECT_EQ(v.link.State(kSoundService), ServiceState::kRunning);
+    EXPECT_EQ(v.link.Version(kSoundService), version);
+    auto input = v.link.Input(kSoundService, sound::kInVolume, Bytes{40});
+    ASSERT_TRUE(input);
+    EXPECT_TRUE(input->deferred);
+    // Lost twice in a row is no contest for a service the mower does not need.
+    v.events.clear();
+    v.Tick(3.2);
+    EXPECT_TRUE(v.Has(LinkEvent::Kind::kLost, kSoundService));
+    v.Tick(3.3);
+    v.Receive(FromBoard(kSoundService, MessageType::kClaim, kClaimAck), 3.3);
+    v.Tick(3.4);
+    v.Receive(FromBoard(kSoundService, MessageType::kHeartbeat), 3.5);
+    v.Tick(5.0);
+    ASSERT_EQ(v.link.State(kSoundService), ServiceState::kRunning);
+    v.Tick(6.6);
+    EXPECT_FALSE(v.Has(LinkEvent::Kind::kContested, kSoundService));
+  }
+
+  // A version the driver does not know is left alone.
+  ServiceDescription newer = ExpectedSound(2);
+  newer.version = 3;
+  h.Announce(kSoundService, newer, 1);
+  EXPECT_EQ(h.link.State(kSoundService), ServiceState::kIncompatible);
+  EXPECT_TRUE(h.link.AllRunning());
+  // The datagrams of a needed service are not marked.
+  EXPECT_FALSE(h.link.Input(kEmergencyService, emergency::kInHighLevel, Bytes{0, 0, 0, 0})->deferred);
 }

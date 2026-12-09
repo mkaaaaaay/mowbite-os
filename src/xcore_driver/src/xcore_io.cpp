@@ -12,6 +12,7 @@
 #include <sstream>
 #include <string_view>
 
+#include "xcore_driver/input_config.h"
 #include "xcore_driver/services.h"
 #include "xcore_driver/socket_table.h"
 
@@ -30,6 +31,12 @@ constexpr double kRpcRetryS = 5.0;
 constexpr double kStaleSendS = 0.1;
 // Without a socket the loop waits this long before it tries again.
 constexpr double kClosedWaitS = 0.05;
+// hw/sound/state goes out this often at most while only the progress of a transfer changes.
+constexpr double kSoundProgressS = 0.5;
+
+bool OptionalService(uint16_t id) {
+  return id == kFileService || id == kSoundService;
+}
 
 const char* ServiceName(uint16_t id) {
   switch (id) {
@@ -41,6 +48,8 @@ const char* ServiceName(uint16_t id) {
     case kGpsService: return "gps";
     case kInputService: return "input";
     case kMetaService: return "meta";
+    case kFileService: return "file";
+    case kSoundService: return "sound";
     default: return "unknown";
   }
 }
@@ -132,7 +141,7 @@ std::optional<std::string> ForeignHosts(uint32_t bind_ip, uint16_t group_port) {
 }
 
 XcoreIo::XcoreIo(const IoConfig& config, const ControlConfig& control, const InputMap& inputs)
-    : config_(config), control_(control, inputs) {
+    : config_(config), control_(control, inputs), sound_(config.board_sound) {
 }
 
 XcoreIo::~XcoreIo() {
@@ -225,6 +234,50 @@ IoSnapshot XcoreIo::Snapshot() {
   return snapshot;
 }
 
+std::string XcoreIo::SoundPut(const std::string& name, Bytes data) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return sound_.Put(name, std::move(data), control_.Standing());
+}
+
+std::string XcoreIo::SoundRemove(const std::string& name) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return sound_.Remove(name, control_.Standing());
+}
+
+std::string XcoreIo::SoundPlay(const std::string& name, uint8_t volume, bool preempt) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return sound_.Play(name, volume, preempt);
+}
+
+std::string XcoreIo::SoundTone(const std::vector<SoundNote>& notes, uint8_t volume, bool preempt) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return sound_.Tone(notes, volume, preempt);
+}
+
+std::string XcoreIo::SoundStop() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return sound_.Stop();
+}
+
+BoardSoundState XcoreIo::SoundState() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return sound_.state();
+}
+
+void XcoreIo::NoteSound(double now) {
+  for (auto& line : sound_.TakeLog()) outbox_.log.Info(std::move(line));
+  const BoardSoundState& state = sound_.state();
+  if (state == sound_noted_) return;
+  const bool only_progress = state.transfer == sound_noted_.transfer && state.files == sound_noted_.files &&
+                             state.last_name == sound_noted_.last_name && state.last_code == sound_noted_.last_code &&
+                             state.available == sound_noted_.available && state.listed == sound_noted_.listed;
+  if (only_progress && now - sound_noted_s_ < kSoundProgressS) return;
+  sound_noted_ = state;
+  sound_noted_s_ = now;
+  outbox_.sound_due = true;
+  outbox_.wakeup.Notify();
+}
+
 void XcoreIo::CheckBlock() {
   uint64_t block;
   {
@@ -266,6 +319,18 @@ bool XcoreIo::Open(double now) {
   link.services = config_.services;
   link.contest_losses = config_.contest_losses;
   link.contest_window_s = config_.contest_window_s;
+  if (config_.sound) {
+    for (uint16_t id : {kFileService, kSoundService}) {
+      link.services[id] = {};
+      link.optional.insert(id);
+    }
+    if (config_.quiet_firmware_sounds) {
+      for (uint32_t version : {1u, 2u}) {
+        link.versioned[kSoundService][version] = {
+            {sound::kRegDefinitions, HeatshrinkEncode(QuietSoundsJson(version))}};
+      }
+    }
+  }
   {
     std::lock_guard<std::mutex> lock(mutex_);
     link_.emplace(link);
@@ -290,6 +355,8 @@ void XcoreIo::Close() {
   control_.SetServicesReady(false, true);
   major_.reset();
   next_rpc_s_.reset();
+  sound_.SetServices(std::nullopt, std::nullopt, now);
+  NoteSound(now);
 }
 
 void XcoreIo::Mark(const char* where) const {
@@ -438,6 +505,23 @@ void XcoreIo::Tick(double now) {
       }
     }
     errors = control_.TakeErrors();
+    if (config_.sound && !silent_ && !muted_) {
+      auto running = [&](uint16_t id) {
+        return Link().State(id) == ServiceState::kRunning ? Link().Version(id) : std::nullopt;
+      };
+      sound_.SetServices(running(kFileService), running(kSoundService), now);
+      if (auto call = sound_.Next(now, control_.Standing())) {
+        if (auto volume = sound_.TakeVolume()) {
+          if (auto datagram = Link().Input(kSoundService, sound::kInVolume, Bytes{*volume})) {
+            datagrams.push_back(*datagram);
+          }
+        }
+        sound_.OnQueued(Link().CallRpc(call->service_id, call->call, now), now);
+      }
+      NoteSound(now);
+    }
+    // Heartbeat, wheels, blade and emergency first: what goes to an optional service leaves last.
+    std::stable_partition(datagrams.begin(), datagrams.end(), [](const Datagram& d) { return !d.deferred; });
   }
   if (rtcm_dropped > 0) outbox_.rtcm_dropped_closed.Add(rtcm_dropped);
   for (const auto& error : errors) outbox_.log.Error("Emergency latched: " + error);
@@ -500,7 +584,8 @@ void XcoreIo::HandleEvents(const std::vector<LinkEvent>& events) {
           }
           break;
         case Kind::kIncompatible:
-          lines.push_back({mowbite_outbox::LogLine::Level::kError,
+          lines.push_back({OptionalService(e.service_id) ? mowbite_outbox::LogLine::Level::kWarn
+                                                         : mowbite_outbox::LogLine::Level::kError,
                            Format("Service %s (%u) is not claimed: %s", name, e.service_id, e.text.c_str())});
           break;
         case Kind::kContested:
@@ -509,15 +594,24 @@ void XcoreIo::HandleEvents(const std::vector<LinkEvent>& events) {
           control_.LatchForeignHost(std::string("service ") + name + " " + e.text, now);
           break;
         case Kind::kRpcResult:
-          capabilities |= OnFirmwareAnswer(e, now);
+          if (OptionalService(e.service_id)) {
+            sound_.OnResult(e, now);
+          } else {
+            capabilities |= OnFirmwareAnswer(e, now);
+          }
           break;
         case Kind::kRpcFailed:
+          if (OptionalService(e.service_id)) {
+            sound_.OnResult(e, now);
+            break;
+          }
           lines.push_back({mowbite_outbox::LogLine::Level::kWarn,
                            Format("Firmware question %u to the board failed: %s", e.function_id, e.text.c_str())});
           if (!next_rpc_s_) next_rpc_s_ = now + kRpcRetryS;
           break;
       }
     }
+    if (config_.sound) NoteSound(now);
   }
   for (auto& line : lines) outbox_.log.Add(line.level, std::move(line.text));
   if (capabilities) {

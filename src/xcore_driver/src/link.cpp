@@ -42,12 +42,25 @@ const char* ServiceStateText(ServiceState state) {
 }
 
 XcoreLink::XcoreLink(const LinkConfig& config) : config_(config) {
-  for (auto& [id, sections] : config_.services) {
+  auto drop_forbidden = [](uint16_t id, std::vector<Section>& sections) {
     sections.erase(std::remove_if(sections.begin(), sections.end(),
-                                  [id = id](const Section& s) { return ForbiddenRegister(id, s.id); }),
+                                  [id](const Section& s) { return ForbiddenRegister(id, s.id); }),
                    sections.end());
+  };
+  for (auto& [id, sections] : config_.services) {
+    drop_forbidden(id, sections);
     services_[id];
   }
+  for (auto& [id, versions] : config_.versioned) {
+    for (auto& entry : versions) drop_forbidden(id, entry.second);
+  }
+}
+
+const std::vector<Section>& XcoreLink::ConfigFor(uint16_t id, uint32_t version) const {
+  if (auto versions = config_.versioned.find(id); versions != config_.versioned.end()) {
+    if (auto sections = versions->second.find(version); sections != versions->second.end()) return sections->second;
+  }
+  return config_.services.at(id);
 }
 
 bool XcoreLink::NeedsConfig(uint16_t id) const {
@@ -60,7 +73,7 @@ bool XcoreLink::NeedsConfig(uint16_t id) const {
 
 std::vector<std::string> XcoreLink::CheckConfig(uint16_t id, const ServiceDescription& description) const {
   std::vector<std::string> problems;
-  for (const auto& section : config_.services.at(id)) {
+  for (const auto& section : ConfigFor(id, description.version)) {
     const Channel* reg = Find(description.registers, section.id);
     if (!reg) {
       problems.push_back("register " + std::to_string(section.id) + " is not announced");
@@ -99,7 +112,7 @@ void XcoreLink::OnAnnouncement(const uint8_t* data, size_t size, uint32_t sender
   std::vector<std::string> problems;
   if (ForbiddenPort(endpoint.port)) problems.push_back("announced on port " + std::to_string(endpoint.port) +
                                                         ", a debug or boot channel of the board");
-  const ExpectedService* expected = ExpectedFor(id);
+  const ExpectedService* expected = ExpectedFor(id, announcement->description.version);
   if (expected && problems.empty()) problems = CheckDescription(*expected, announcement->description);
   if (problems.empty()) problems = CheckConfig(id, announcement->description);
   if (!problems.empty()) {
@@ -131,7 +144,7 @@ void XcoreLink::SetRunning(uint16_t id, Service& s, std::vector<LinkEvent>& even
 
 void XcoreLink::Lose(uint16_t id, Service& s, const std::string& why, double now, std::vector<LinkEvent>& events) {
   events.push_back(Event(LinkEvent::Kind::kLost, id, why));
-  if (s.state == ServiceState::kRunning) {
+  if (s.state == ServiceState::kRunning && !Optional(id)) {
     auto& losses = s.running_losses_s;
     losses.erase(std::remove_if(losses.begin(), losses.end(),
                                 [&](double t) { return now - t > config_.contest_window_s; }),
@@ -147,7 +160,8 @@ void XcoreLink::Lose(uint16_t id, Service& s, const std::string& why, double now
   }
   for (const auto& rpc : s.rpcs) {
     LinkEvent e = Event(LinkEvent::Kind::kRpcFailed, id, "service lost");
-    e.function_id = rpc.function_id;
+    e.call_id = rpc.call_id;
+    e.function_id = rpc.call.function_id;
     events.push_back(e);
   }
   s.rpcs.clear();
@@ -229,7 +243,8 @@ void XcoreLink::OnDatagram(const uint8_t* data, size_t size, const Endpoint& fro
       auto rpc = std::find_if(s.rpcs.begin(), s.rpcs.end(), [&](const Rpc& r) { return r.call_id == h.arg2; });
       if (rpc == s.rpcs.end()) break;
       LinkEvent e = Event(LinkEvent::Kind::kRpcResult, id, "");
-      e.function_id = rpc->function_id;
+      e.call_id = rpc->call_id;
+      e.function_id = rpc->call.function_id;
       e.status = h.arg1;
       e.value = packet->payload;
       events.push_back(e);
@@ -249,7 +264,7 @@ Datagram XcoreLink::Make(const Service& s, uint16_t service_id, MessageType type
   h.arg1 = arg1;
   h.arg2 = arg2;
   h.sequence = ++sequence_;
-  return Datagram{s.endpoint, EncodePacket(h, payload)};
+  return Datagram{s.endpoint, EncodePacket(h, payload), Optional(service_id)};
 }
 
 std::vector<Datagram> XcoreLink::Tick(double now, std::vector<LinkEvent>& events) {
@@ -270,7 +285,7 @@ std::vector<Datagram> XcoreLink::Tick(double now, std::vector<LinkEvent>& events
     if (s.state == ServiceState::kConfiguring) {
       if (!s.config_sent_s || s.last_request_s > *s.config_sent_s) {
         out.push_back(Make(s, id, MessageType::kTransaction, kTransactionConfig, 0,
-                           EncodeSections(config_.services.at(id))));
+                           EncodeSections(ConfigFor(id, s.description->version))));
         s.config_sent_s = now;
       } else if (now - std::max(*s.config_sent_s, s.last_request_s) >= config_.config_settle_s) {
         SetRunning(id, s, events);
@@ -278,17 +293,19 @@ std::vector<Datagram> XcoreLink::Tick(double now, std::vector<LinkEvent>& events
     }
     if (s.state != ServiceState::kRunning) continue;
     for (auto rpc = s.rpcs.begin(); rpc != s.rpcs.end();) {
+      const int attempts = rpc->call.attempts > 0 ? rpc->call.attempts : config_.rpc_attempts;
       if (now < rpc->next_s) {
         ++rpc;
-      } else if (rpc->attempts >= config_.rpc_attempts) {
+      } else if (rpc->attempts >= attempts) {
         LinkEvent e = Event(LinkEvent::Kind::kRpcFailed, id, "no answer");
-        e.function_id = rpc->function_id;
+        e.call_id = rpc->call_id;
+        e.function_id = rpc->call.function_id;
         events.push_back(e);
         rpc = s.rpcs.erase(rpc);
       } else {
-        out.push_back(Make(s, id, MessageType::kRpcRequest, rpc->function_id, rpc->call_id, {}));
+        out.push_back(Make(s, id, MessageType::kRpcRequest, rpc->call.function_id, rpc->call_id, rpc->call.params));
         rpc->attempts++;
-        rpc->next_s = now + config_.rpc_timeout_s;
+        rpc->next_s = now + (rpc->call.timeout_s > 0 ? rpc->call.timeout_s : config_.rpc_timeout_s);
         ++rpc;
       }
     }
@@ -310,14 +327,21 @@ std::optional<Datagram> XcoreLink::Input(uint16_t service_id, uint16_t channel_i
   return Make(it->second, service_id, MessageType::kData, 0, channel_id, value);
 }
 
-bool XcoreLink::CallRpc(uint16_t service_id, uint8_t function_id, double now) {
+uint16_t XcoreLink::CallRpc(uint16_t service_id, const RpcCall& call, double now) {
   auto it = services_.find(service_id);
-  if (it == services_.end()) return false;
+  if (it == services_.end() || call.params.size() > kMaxPayload) return 0;
   ServiceState state = it->second.state;
-  if (state != ServiceState::kRunning && state != ServiceState::kConfiguring) return false;
-  it->second.rpcs.push_back(Rpc{function_id, next_call_id_++, 0, now});
+  if (state != ServiceState::kRunning && state != ServiceState::kConfiguring) return 0;
+  const uint16_t call_id = next_call_id_++;
   if (next_call_id_ == 0) next_call_id_ = 1;
-  return true;
+  it->second.rpcs.push_back(Rpc{call, call_id, 0, now});
+  return call_id;
+}
+
+bool XcoreLink::CallRpc(uint16_t service_id, uint8_t function_id, double now) {
+  RpcCall call;
+  call.function_id = function_id;
+  return CallRpc(service_id, call, now) != 0;
 }
 
 ServiceState XcoreLink::State(uint16_t service_id) const {
@@ -325,11 +349,22 @@ ServiceState XcoreLink::State(uint16_t service_id) const {
   return it == services_.end() ? ServiceState::kUnseen : it->second.state;
 }
 
+std::optional<uint32_t> XcoreLink::Version(uint16_t service_id) const {
+  auto it = services_.find(service_id);
+  if (it == services_.end() || !it->second.description) return std::nullopt;
+  const ServiceState state = it->second.state;
+  if (state != ServiceState::kRunning && state != ServiceState::kConfiguring) return std::nullopt;
+  return it->second.description->version;
+}
+
 bool XcoreLink::AllRunning() const {
+  bool any = false;
   for (const auto& entry : services_) {
+    if (Optional(entry.first)) continue;
     if (entry.second.state != ServiceState::kRunning) return false;
+    any = true;
   }
-  return !services_.empty();
+  return any;
 }
 
 }  // namespace xcore

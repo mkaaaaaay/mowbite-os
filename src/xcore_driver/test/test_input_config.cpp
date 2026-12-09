@@ -70,3 +70,17 @@ TEST(Heatshrink, DecodesBackReferences) {
   // A reference before the start.
   EXPECT_FALSE(HeatshrinkDecode(Bytes{0x00, 0x80, 0x00}));
 }
+
+TEST(Heatshrink, EncodeUsesBackReferences) {
+  const std::string text = "abcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabc-xyz";
+  const Bytes stream = HeatshrinkEncode(text);
+  EXPECT_LT(stream.size(), text.size() / 2);
+  EXPECT_EQ(HeatshrinkDecode(stream), text);
+  EXPECT_TRUE(HeatshrinkEncode("").empty());
+  EXPECT_EQ(HeatshrinkEncode("AB"), HeatshrinkLiterals("AB"));
+  // A run longer than one reference holds, and text further back than the window.
+  std::string far = std::string(100, 'a') + "0123456789";
+  for (int i = 0; i < 700; i++) far.push_back(static_cast<char>('A' + (i * 7 + i / 13) % 26));
+  far += "0123456789";
+  EXPECT_EQ(HeatshrinkDecode(HeatshrinkEncode(far)), far);
+}

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "mowbite_outbox/outbox.h"
+#include "xcore_driver/board_sound.h"
 #include "xcore_driver/gnss.h"
 #include "xcore_driver/link.h"
 #include "xcore_driver/udp.h"
@@ -39,6 +40,11 @@ struct IoConfig {
   std::map<uint16_t, std::vector<Section>> services;
   // The outputs of the GPS service go to the output thread; without it they are dropped.
   bool gnss = false;
+  // Claims the file and the sound service where the board has them, for hw/sound.
+  bool sound = false;
+  // With sound: the firmware gets definitions that keep it from playing sounds of its own. The board stores them.
+  bool quiet_firmware_sounds = true;
+  BoardSoundConfig board_sound;
   IoWatch watch;
 };
 
@@ -102,6 +108,8 @@ struct IoOutbox {
   // hw/status at once (a block changed) and hw/capabilities (the firmware answered).
   std::atomic<bool> status_due{false};
   std::atomic<bool> capabilities_due{false};
+  // hw/sound/state: the state of the files and sounds of the board changed.
+  std::atomic<bool> sound_due{false};
 };
 
 // The I/O thread of the driver without ROS: owns both sockets, reads announcements and service datagrams, runs link
@@ -145,6 +153,13 @@ class XcoreIo {
   // hw/end: empty when it may end, then from now on no datagram goes out, also not the stops at the end of the
   // loop; else why not, as XcoreControl::EndRefusal.
   std::string Mute();
+  // hw/sound: a code of sound_code, empty when taken. A put and a remove end in SoundState.
+  std::string SoundPut(const std::string& name, Bytes data);
+  std::string SoundRemove(const std::string& name);
+  std::string SoundPlay(const std::string& name, uint8_t volume, bool preempt);
+  std::string SoundTone(const std::vector<SoundNote>& notes, uint8_t volume, bool preempt);
+  std::string SoundStop();
+  BoardSoundState SoundState();
   // While the sockets are open, i.e. the board is or is being claimed.
   bool open() const {
     return open_;
@@ -166,6 +181,8 @@ class XcoreIo {
   bool OnFirmwareAnswer(const LinkEvent& e, double now);
   // Wakes the output thread for hw/status when the block changed since the last request.
   void CheckBlock();
+  // Log lines and a changed state of the sound to the outbox; called with mutex_ held.
+  void NoteSound(double now);
   void Shutdown();
 
   const IoConfig config_;
@@ -178,6 +195,9 @@ class XcoreIo {
   std::string firmware_version_;
   RtcmQueue rtcm_;
   std::optional<double> last_rtcm_s_;
+  BoardSound sound_;
+  BoardSoundState sound_noted_;
+  double sound_noted_s_ = 0;
 
   // Only the I/O thread.
   UdpSocket announcements_;

@@ -48,6 +48,8 @@ InputMap InputMapOf(const InputConfig& config);
 
 // A heatshrink stream (window 9, lookahead 5) of literals only, which every decoder of these parameters reads.
 Bytes HeatshrinkLiterals(const std::string& text);
+// The same stream with back references where text repeats, for the larger blobs.
+Bytes HeatshrinkEncode(const std::string& text);
 // Decodes literals and back references; nullopt on a reference before the start.
 std::optional<std::string> HeatshrinkDecode(const Bytes& stream);
 

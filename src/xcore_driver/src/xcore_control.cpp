@@ -491,7 +491,7 @@ std::optional<WheelTwist> XcoreControl::OnOutput(uint16_t service_id, uint16_t c
 void XcoreControl::OnServiceRestart(uint16_t service_id, double now) {
   // A service that drives or mows, lost while commanded: the board took setpoints of a host it no longer heard, and it
   // lets go once they come again. The host latches as for a lost link.
-  const bool busy = command_ || moving_ || blade_;
+  const bool busy = !Standing();
   const bool drives = service_id == kEmergencyService || service_id == kDiffDriveService || service_id == kMowerService;
   if (busy && drives && !link_lost_) {
     char text[120];

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,11 @@ struct LinkConfig {
   // The services to claim, each with its configuration in register order; an empty list for services without
   // registers. Services not listed are left alone. Forbidden registers (ForbiddenRegister) are dropped.
   std::map<uint16_t, std::vector<Section>> services;
+  // The configuration of a service announced in this version, in place of its entry in services.
+  std::map<uint16_t, std::map<uint32_t, std::vector<Section>>> versioned;
+  // Services the mower runs without: they do not count for AllRunning, a loss is never a contest, and their
+  // datagrams are marked deferred.
+  std::set<uint16_t> optional;
 };
 
 enum class ServiceState { kUnseen, kClaiming, kConfiguring, kRunning, kIncompatible };
@@ -43,7 +49,8 @@ struct LinkEvent {
   Kind kind = Kind::kRunning;
   uint16_t service_id = 0;
   std::string text;
-  // RPC: function, status (0 ok, 1 busy, 2 error) and the raw return value.
+  // RPC: the id CallRpc returned, function, status (0 ok, 1 busy, 2 error) and the raw return value.
+  uint16_t call_id = 0;
   uint8_t function_id = 0;
   uint8_t status = 0;
   Bytes value;
@@ -59,6 +66,22 @@ struct Output {
 struct Datagram {
   Endpoint to;
   Bytes bytes;
+  // To an optional service: goes out after everything else of the round.
+  bool deferred = false;
+};
+
+constexpr uint8_t kRpcOk = 0;
+constexpr uint8_t kRpcBusy = 1;
+constexpr uint8_t kRpcError = 2;
+
+struct RpcCall {
+  uint8_t function_id = 0;
+  // The parameters as sections (EncodeSections), each under the id of its parameter.
+  Bytes params;
+  // 0 takes rpc_timeout_s and rpc_attempts of the config. A repeat carries the same call id; a service still at
+  // work on the call answers it busy, and that answer ends the call.
+  double timeout_s = 0;
+  int attempts = 0;
 };
 
 // The host side of the services of one xCore: claims the services listed in the config once their announcement
@@ -78,10 +101,17 @@ class XcoreLink {
 
   // A value for an input; nullopt unless the service runs and the value fits the input's announced type.
   std::optional<Datagram> Input(uint16_t service_id, uint16_t channel_id, const Bytes& value);
-  // Queues a call without parameters; the result comes as an event. False unless the service is claimed.
+  // Queues a call; the result comes as an event with the call id returned here. 0 unless the service is claimed and
+  // the parameters fit one datagram.
+  uint16_t CallRpc(uint16_t service_id, const RpcCall& call, double now);
+  // A call without parameters.
   bool CallRpc(uint16_t service_id, uint8_t function_id, double now);
 
   ServiceState State(uint16_t service_id) const;
+  // The announced version of a claimed service.
+  std::optional<uint32_t> Version(uint16_t service_id) const;
+
+  // Every service that is not optional runs.
   bool AllRunning() const;
   uint64_t received() const {
     return received_;
@@ -92,7 +122,7 @@ class XcoreLink {
 
  private:
   struct Rpc {
-    uint8_t function_id;
+    RpcCall call;
     uint16_t call_id;
     int attempts;
     double next_s;
@@ -117,6 +147,11 @@ class XcoreLink {
   void SetRunning(uint16_t id, Service& service, std::vector<LinkEvent>& events);
   void Lose(uint16_t id, Service& service, const std::string& why, double now, std::vector<LinkEvent>& events);
   bool NeedsConfig(uint16_t id) const;
+  bool Optional(uint16_t id) const {
+    return config_.optional.count(id) != 0;
+  }
+  // The registers to send to a service of this version.
+  const std::vector<Section>& ConfigFor(uint16_t id, uint32_t version) const;
   // Problems of the configuration against the announced registers.
   std::vector<std::string> CheckConfig(uint16_t id, const ServiceDescription& description) const;
 

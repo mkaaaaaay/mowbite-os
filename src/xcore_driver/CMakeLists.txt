@@ -21,7 +21,7 @@ find_package(mowbite_outbox REQUIRED)
 find_package(mowbite_watch REQUIRED)
 
 # Frames, CBOR, service descriptions and control logic without ROS, testable on any machine.
-add_library(xcore_core STATIC src/wire.cpp src/cbor.cpp src/schema.cpp src/services.cpp src/odometry.cpp src/xcore_control.cpp src/udp.cpp src/drive_regulator.cpp src/input_config.cpp src/link.cpp src/gnss.cpp src/socket_table.cpp)
+add_library(xcore_core STATIC src/wire.cpp src/cbor.cpp src/schema.cpp src/services.cpp src/odometry.cpp src/xcore_control.cpp src/udp.cpp src/drive_regulator.cpp src/input_config.cpp src/link.cpp src/board_sound.cpp src/gnss.cpp src/socket_table.cpp)
 target_include_directories(xcore_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -54,7 +54,7 @@ install(TARGETS xcore_core xcore_io xcore_driver_component
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  ament_add_gtest(xcore_test test/test_wire.cpp test/test_cbor.cpp test/test_schema.cpp test/test_odometry.cpp test/test_xcore_control.cpp test/test_udp.cpp test/test_drive_regulator.cpp test/test_input_config.cpp test/test_link.cpp test/test_gnss.cpp test/test_socket_table.cpp)
+  ament_add_gtest(xcore_test test/test_wire.cpp test/test_cbor.cpp test/test_schema.cpp test/test_odometry.cpp test/test_xcore_control.cpp test/test_udp.cpp test/test_drive_regulator.cpp test/test_input_config.cpp test/test_link.cpp test/test_board_sound.cpp test/test_gnss.cpp test/test_socket_table.cpp)
   target_link_libraries(xcore_test xcore_core)
   ament_add_gtest(xcore_io_test test/test_xcore_io.cpp TIMEOUT 120)
   target_link_libraries(xcore_io_test xcore_io)

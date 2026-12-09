@@ -292,6 +292,10 @@ class XcoreControl {
   // OUT_OF_RANGE, NO_SETUP (no active setup/motion within kSetupMotionFreshS), CHARGING or BLADE.
   std::string Silence(double seconds, double now, bool blade = false);
   bool Silent(double now) const;
+  // Wheels not commanded and not turning by a command, blade off.
+  bool Standing() const {
+    return !command_ && !moving_ && !blade_;
+  }
   // Why hw/end is refused now, empty if it may end: CHARGING or BLADE.
   std::string EndRefusal() const;
 
