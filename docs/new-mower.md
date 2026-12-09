@@ -659,7 +659,8 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   value; an import cut off runs again on the next start, a later start never imports. The way back:
   `docker exec <container> mowbite-migrate export /export` while the mower rests (exit 0 written, 2 not at rest,
   1 error) writes `map.json` in OpenMower's fields and `report.json`, whose `lost` lists what OpenMower cannot hold
-  (other area types, inactive areas, properties, dimensions or NTRIP changed since the import).
+  (other area types, inactive areas, properties, dimensions or NTRIP changed since the import). An inactive area
+  stays out of `map.json`: OpenMower has no such state and would mow it.
 - Offered by the MowBite Updater to a mower on OpenMower with Docker: the image of `docker/os.Dockerfile` carries the
   stack of such a mower under `/usr/share/mowbite-os/mower` (the compose file, `mosquitto.conf`, `env.example`; the
   updater takes `nx60i.compose.yaml` for each of them today). The compose file reads `MOWBITE_OS_TAG`,

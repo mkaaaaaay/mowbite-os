@@ -312,8 +312,10 @@ def openmower_map(stored):
         if properties.get("type") not in OPENMOWER_TYPES:
             lost.append({"kind": "area", **where, "type": properties.get("type")})
             continue
+        # OpenMower knows no inactive area: one left in would be mowed or driven, so it stays out.
         if properties.get("active") is False:
             lost.append({"kind": "inactive", **where})
+            continue
         for key, value in properties.items():
             if key not in AREA_PROPERTIES and key != "active" and DEFAULT_PROPERTIES.get(key) is not value:
                 lost.append({"kind": "property", **where, "key": key})

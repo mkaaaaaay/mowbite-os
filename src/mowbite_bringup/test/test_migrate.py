@@ -279,11 +279,10 @@ def test_the_export_names_what_openmower_cannot_hold(tmp_path):
     write(os.path.join(data_dir, "ntrip.yaml"), "host: 'x'\n")
     code, _, out = export(tmp_path, data_dir)
     assert code == 0
-    assert read_json(os.path.join(out, "map.json"))["areas"] == [
-        MAP["areas"][0], MAP["areas"][1]]
+    # The inactive area stays out of map.json: OpenMower would mow it.
+    assert read_json(os.path.join(out, "map.json"))["areas"] == [MAP["areas"][1]]
     assert read_json(os.path.join(out, "report.json"))["lost"] == [
         {"kind": "inactive", "id": "a1", "name": "Front"},
-        {"kind": "property", "id": "a1", "name": "Front", "key": "outline_offset"},
         {"kind": "area", "id": "a3", "name": "Bed", "type": "decor"},
         {"kind": "data", "key": "geometry"},
         {"kind": "data", "key": "ntrip"},
