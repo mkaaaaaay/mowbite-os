@@ -67,7 +67,9 @@ tree = f"{work}/{revision}"
 for name in platforms.split():
     if not glob.glob(f"{tree}/install/*/share/ament_index/resource_index/mowbite_platform/{name}"):
         sys.exit(f"the image has no platform {name}")
-packages = sorted({line.strip() for line in open(f"{work}/runtime-packages.txt") if line.strip()})
+# lame encodes the sounds for the speaker of an xCore board (output hw); the Tron plays through alsa.
+not_on_tron = {"lame"}
+packages = sorted({line.strip() for line in open(f"{work}/runtime-packages.txt") if line.strip()} - not_on_tron)
 # A fresh rootfs of this base has to run the bundle; the host checks the packages again before installing.
 with open(f"{work}/base-packages.txt") as f:
     lacking = base_packages.missing(packages, f.read(), base.strip())
