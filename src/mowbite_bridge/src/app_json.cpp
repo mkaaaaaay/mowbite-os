@@ -170,10 +170,11 @@ std::string VersionText(const std::string& version) {
 
 Json SystemInfo(const std::string& version, const std::string& platform, int mqtt_version, const Json& stop_release,
                 const Json& blade_height, const std::string& update_path, bool openmower_names,
-                const Json& data_rollback, const Json& setup_wifi_gesture) {
+                const Json& data_rollback, const Json& setup_wifi_gesture, const Json& board) {
   return Json{{"name", "mowbite-os"},
               {"version", version.empty() ? "UNKNOWN VERSION" : version},
               {"platform", platform},
+              {"board", board},
               {"schema", DataSchema()},
               {"api", mowbite_api::kApi},
               {"api_break", mowbite_api::kApiBreak},
@@ -222,6 +223,11 @@ Json StopRelease(double free_s, double hold_s, double max_hold_s) {
 Json BladeHeight(bool control, int min_mm, int max_mm, int default_mm) {
   if (!control) return Json();
   return Json{{"min_mm", min_mm}, {"max_mm", max_mm}, {"default_mm", default_mm}};
+}
+
+Json Board(const std::string& type, const std::string& variant) {
+  if (type.empty()) return Json();
+  return Json{{"type", type}, {"variant", variant.empty() ? Json() : Json(variant)}};
 }
 
 int DataSchema() {

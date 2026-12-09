@@ -2,6 +2,10 @@
 
 # e.g. "airseekers_tron"
 string platform
+# The board the driver speaks to, e.g. "xcore", and, where one board runs several mowers, as which of them, e.g. the
+# variant "YardForce" of its firmware. Each empty where the driver names none.
+string board
+string board_variant
 # Firmware per board as reported by the hardware; an empty value until it is known.
 diagnostic_msgs/KeyValue[] firmware
 

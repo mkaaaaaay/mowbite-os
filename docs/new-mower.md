@@ -147,9 +147,11 @@ Duties:
   image) as a 16 kHz mono MP3; `test_nx60i_sound.py` of `mowbite_sim` runs this against `fake_xcore` with both
   versions of the services and without them. A mower with a sound card at the computer needs none of this (ALSA,
   `output: alsa`).
-- Capabilities: `platform` is the same name as in the geometry file; set `gnss_receiver_time` only where
-  `receiver_time_ms` of `gps/absolute_pose` is the UTC time of day of the receiver (Tron), not a clock of the board
-  (xCore). `mowbite_clock` compares it with the wall clock: off by more than 60 s, date and sun count as unknown
+- Capabilities: `board` names the board the driver speaks to (`xcore`) and `board_variant` as which mower it runs
+  where one board runs several (the variant of the xCore firmware, `YardForce`); `system.info` shows both as `board`
+  with `type` and `variant`, null where the driver names none. `platform` is the same name as in the geometry file;
+  set `gnss_receiver_time` only where `receiver_time_ms` of `gps/absolute_pose` is the UTC time of day of the
+  receiver (Tron), not a clock of the board (xCore). `mowbite_clock` compares it with the wall clock: off by more than 60 s, date and sun count as unknown
   (`time/clock`, `gnss_mismatch`). Nothing in the code asks for a platform name.
 - Limits until driving tests show more: 0.3 m/s and 0.3 rad/s.
 - Before opening a port: no other process holds it.

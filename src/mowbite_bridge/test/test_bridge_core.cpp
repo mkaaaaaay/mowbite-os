@@ -255,7 +255,7 @@ TEST_F(Core, LocalMethods) {
   EXPECT_EQ(Ask(core_, R"({"jsonrpc":"2.0","method":"rpc.ping"})").dump(),
             R"({"jsonrpc":"2.0","result":"pong","id":null})");
   const Json info = Call(core_, "system.info", Json{{"x", 1}})["result"];
-  EXPECT_EQ(info.dump(), R"({"name":"mowbite-os","version":"1.2.3","platform":"","schema":)" +
+  EXPECT_EQ(info.dump(), R"({"name":"mowbite-os","version":"1.2.3","platform":"","board":null,"schema":)" +
                              std::to_string(DataSchema()) + R"(,"api":)" + std::to_string(mowbite_api::kApi) +
                              R"(,"api_break":)" + std::to_string(mowbite_api::kApiBreak) +
                              R"(,"mqtt":5,"stop_release":null,"blade_height":null,"update_path":null,)"
@@ -265,6 +265,9 @@ TEST_F(Core, LocalMethods) {
   EXPECT_EQ(tron["platform"], "airseekers_tron");
   EXPECT_EQ(tron["stop_release"].dump(), R"({"free_s":2.0,"hold_s":3.0,"max_hold_s":10.0})");
   EXPECT_EQ(tron["blade_height"].dump(), R"({"min_mm":30,"max_mm":90,"default_mm":60})");
+  EXPECT_TRUE(tron["board"].is_null());
+  core_.OnPlatform("yardforce_nx60i", Json(), Json(), Board("xcore", "YardForce"));
+  EXPECT_EQ(Call(core_, "system.info")["result"]["board"].dump(), R"({"type":"xcore","variant":"YardForce"})");
   core_.OnPlatform("airseekers_tron", StopRelease(0.0, 0.0, 0.0));
   EXPECT_TRUE(Call(core_, "system.info")["result"]["stop_release"].is_null());
   EXPECT_TRUE(Call(core_, "system.info")["result"]["blade_height"].is_null());

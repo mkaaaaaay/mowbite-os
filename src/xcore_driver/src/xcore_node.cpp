@@ -520,6 +520,7 @@ class XcoreNode : public rclcpp::Node {
     if (firmware.empty() || firmware.size() > 50) throw std::invalid_argument("robot_firmware takes 1 to 50 characters");
     // Without a null byte: the board compares the name with exactly the bytes it gets.
     services[kMetaService] = {{meta::kRegRobotFirmware, Bytes(firmware.begin(), firmware.end())}};
+    robot_variant_ = firmware;
 
     services[kEmergencyService] = {};
     services[kMowerService] = {};
@@ -849,6 +850,8 @@ class XcoreNode : public rclcpp::Node {
   void PublishCapabilities(const std::string& firmware_version) {
     mowbite_msgs::msg::HardwareCapabilities msg;
     msg.platform = platform_;
+    msg.board = "xcore";
+    msg.board_variant = robot_variant_;
     diagnostic_msgs::msg::KeyValue firmware;
     firmware.key = "xcore";
     firmware.value = firmware_version;
@@ -1085,6 +1088,8 @@ class XcoreNode : public rclcpp::Node {
   rclcpp::OnShutdownCallbackHandle on_shutdown_;
 
   std::string platform_;
+  // robot_firmware: the variant of the firmware the board runs as.
+  std::string robot_variant_;
   uint32_t bind_ip_ = 0;
   uint16_t group_port_ = 0;
   std::string imu_frame_id_;

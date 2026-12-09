@@ -267,6 +267,7 @@ class TestNx60iStack(unittest.TestCase):
         self.assertEqual(p.wait(lambda: p.methods.get("mowbite_setup"), 10), SETUP_METHODS)
         state = p.setup_state()
         self.assertEqual(state["platform"], p.caps.platform)
+        self.assertEqual((p.caps.board, p.caps.board_variant), ("xcore", "YardForce"))
         self.assertTrue(state["steps"])
         # Sent on every change and every 30 s, always retained for an app that comes later.
         self.assertTrue(p.wait(lambda: p.setup_states, 35), "no setup/json")

@@ -190,12 +190,16 @@ TEST(Fixed, CapabilitiesVersionAndSystemInfo) {
   EXPECT_EQ(VersionText(""), R"({"version":"UNKNOWN VERSION"})");
   EXPECT_EQ(VersionText("1.2.3"), R"({"version":"1.2.3"})");
   EXPECT_EQ(SystemInfo("", "airseekers_tron", 5).dump(),
-            R"({"name":"mowbite-os","version":"UNKNOWN VERSION","platform":"airseekers_tron","schema":)" +
+            R"({"name":"mowbite-os","version":"UNKNOWN VERSION","platform":"airseekers_tron","board":null,"schema":)" +
                 std::to_string(DataSchema()) + R"(,"api":)" + std::to_string(mowbite_api::kApi) +
                 R"(,"api_break":)" + std::to_string(mowbite_api::kApiBreak) +
                 R"(,"mqtt":5,"stop_release":null,"blade_height":null,"update_path":null,"names":"openmower",)"
                 R"("data_rollback":null,"setup_wifi_gesture":null})");
   EXPECT_EQ(SystemInfo("1.2.3", "", 3, Json(), Json(), "", false)["names"], "own");
+  EXPECT_TRUE(Board("", "YardForce").is_null());
+  EXPECT_EQ(Board("xcore", "YardForce").dump(), R"({"type":"xcore","variant":"YardForce"})");
+  EXPECT_EQ(SystemInfo("1.2.3", "", 3, Json(), Json(), "", true, Json(), Json(), Board("tron", ""))["board"].dump(),
+            R"({"type":"tron","variant":null})");
   EXPECT_EQ(SystemInfo("1.2.3", "", 3)["platform"], "");
   EXPECT_TRUE(SystemInfo("1.2.3", "", 3)["data_rollback"].is_null());
   const std::string note =

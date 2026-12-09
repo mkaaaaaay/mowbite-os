@@ -118,11 +118,11 @@ std::string VersionText(const std::string& version);
 
 // system.info; stop_release and blade_height are null where the platform offers no release with STOP or no height,
 // update_path where it is empty; names openmower or own; data_rollback the note of the last way back of the data or
-// null; setup_wifi_gesture as SetupWifiGesture gives it.
+// null; setup_wifi_gesture as SetupWifiGesture gives it; board as Board gives it.
 Json SystemInfo(const std::string& version, const std::string& platform, int mqtt_version,
                 const Json& stop_release = Json(), const Json& blade_height = Json(),
                 const std::string& update_path = "", bool openmower_names = true, const Json& data_rollback = Json(),
-                const Json& setup_wifi_gesture = Json());
+                const Json& setup_wifi_gesture = Json(), const Json& board = Json());
 
 // setup_wifi_gesture of system.info from that of mowbite/host/status: null unless all fields are there and plausible.
 Json SetupWifiGesture(const Json& from_host);
@@ -133,6 +133,9 @@ Json DataRollbackInfo(const std::optional<std::string>& text);
 
 // stop_release of system.info from the times of hw/capabilities: null without a free time.
 Json StopRelease(double free_s, double hold_s, double max_hold_s);
+
+// board of system.info from hw/capabilities: null without a type, variant null where the driver names none.
+Json Board(const std::string& type, const std::string& variant);
 
 // blade_height of system.info from hw/capabilities: null without blade_height_control.
 Json BladeHeight(bool control, int min_mm, int max_mm, int default_mm);

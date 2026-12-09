@@ -274,9 +274,8 @@ Field ScheduleAnswer() {
        Nullable(Text("reason",
                      "Why not, else null: platform_off (not released yet: the setup releases it once its lock is open, "
                      "dock_test passed and so did every step the mower chosen may not skip; the platform file can "
-                     "too), data_rollback (the data went "
-                     "back to an older backup and the map waits for data.rollback.confirm; schedule.set still takes "
-                     "changes)",
+                     "too), data_rollback (the data went back to an older backup and the map waits for "
+                     "data.rollback.confirm; schedule.set still takes changes)",
                      true, {"platform_off", "data_rollback"})),
        Bool("clock_ok", "Whether the wall clock is safe for date, weekday and sun"),
        Nullable(Text("clock_reason", "Why it is not safe, null when it is", true,
@@ -714,6 +713,14 @@ const std::vector<Command>& Commands() {
        {},
        {Text("name", "Always mowbite-os"), Text("version", "Version of the OS image"),
         Text("platform", "The platform its driver reports, empty until it did"),
+        Nullable(Object("board",
+                        "The board the driver speaks to; null or missing where it names none",
+                        {Text("type", "The family of the board, as its driver names it: xcore for the boards of "
+                                      "OpenMower v2"),
+                         Nullable(Text("variant",
+                                       "Where one board runs several mowers: as which of them, for xcore the "
+                                       "variant of its firmware such as YardForce; null where there is none"))},
+                        false)),
         Integer("schema", "Version of the data in data_dir"),
         Integer("api", "Version of this interface, the x-api of the schema system.api gives"),
         Integer("api_break", "Break of this interface, the x-api-break of the schema system.api gives"),

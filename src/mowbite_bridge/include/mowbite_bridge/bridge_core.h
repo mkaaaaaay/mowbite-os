@@ -195,8 +195,9 @@ class BridgeCore {
   void OnParams(std::string_view message);
   void OnPublish(const std::string& topic, const std::string& payload, bool retain);
   void OnMap(const std::string& text);
-  // From hw/capabilities: the platform, stop_release and blade_height of system.info.
-  void OnPlatform(const std::string& platform, const Json& stop_release = Json(), const Json& blade_height = Json());
+  // From hw/capabilities: the platform, stop_release, blade_height and board of system.info.
+  void OnPlatform(const std::string& platform, const Json& stop_release = Json(), const Json& blade_height = Json(),
+                  const Json& board = Json());
   // provider as for OnSensor. Another provider under the name of a node is a new instance of it: the calls its old
   // one still owes an answer get -32601.
   void OnRpcMethods(const std::string& node, const std::vector<std::string>& methods,
@@ -273,6 +274,7 @@ class BridgeCore {
   std::string platform_;
   Json stop_release_;
   Json blade_height_;
+  Json board_;
   // From the last mowbite/host/status of an online host; an offline host leaves it as it was.
   Json setup_wifi_gesture_;
   // current_state and current_sub_state of the last robot_state, for refused requests.
