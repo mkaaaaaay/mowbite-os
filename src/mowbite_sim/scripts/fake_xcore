@@ -36,8 +36,20 @@ towards a heading), --wheel-deadband and --gyro-scale.
 Every datagram from the host goes to a JSON lines log, --state writes the board as JSON, --pcap every datagram in both
 directions with one clock, as tcpdump would see it on the host's interface. A thread of its own does all of this file
 work, so a slow disk never holds the board (Files).
+The file and the sound service (--sound-services: 1 as the NX60i announces them, 2 as the firmware v1.5.0 defines
+them, 0 for a board without them): files live in memory on a flash of --flash-kb that survives a restart of the board,
+as do the main volume and the sound definitions. A call carries its parameters as sections, each exactly once and no
+longer than its type allows; a service works on one call at a time and answers busy to any other, a write takes
+--file-write-ms. An upload is staged as <path>.tmp and moves into place with the first write that carries a mark; the
+list names staged files too (an assumption, not seen on a board). Only an MP3 with 16 kHz mono plays, one sound after
+the other unless a call preempts. The firmware's own sounds are reduced to BOOT_PING at the start, ROS_CONNECTED and
+ROS_DISCONNECTED with the host's emergency messages and EMERGENCY with a stop, lift or collision (assumed triggers),
+each with the volume of its stored definition or 100 for a default of the firmware. Flags: file_busy (the file service
+answers busy), file_silent and sound_silent (no answer at all), file_write_ms. The state holds the flash, what played
+and the last calls of both services.
 """
 import argparse
+import collections
 import json
 import math
 import os
@@ -60,6 +72,8 @@ DATA, CONFIG_REQUEST, CLAIM, HEARTBEAT, TRANSACTION, RPC_REQUEST, RPC_RESPONSE, 
     0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x7F, 0x80)
 
 EMERGENCY, DIFF_DRIVE, MOWER, IMU, POWER, GPS, INPUT, HIGH_LEVEL, META = 1, 2, 3, 4, 5, 6, 7, 8, 11
+FILE, SOUND = 12, 13
+RPC_OK, RPC_BUSY, RPC_ERROR = 0, 1, 2
 
 LATCH, TIMEOUT_INPUTS, STOP, LIFT, LIFT_MULTIPLE, COLLISION = 1, 2, 4, 8, 16, 32
 TIMEOUT_HIGH_LEVEL, HIGH_LEVEL, SERVICE_NOT_READY, COLLISION_MULTIPLE = 64, 128, 256, 512
@@ -191,6 +205,159 @@ def read_flags(path):
             return json.load(f)
     except (OSError, ValueError):
         return {}
+
+
+def named(*names):
+    return [{"id": i, "name": name} for i, name in enumerate(names)]
+
+
+# Version 2 of both services with what the driver reads of a description; not observed on a board.
+FILE_V2 = {"type": "FileService", "version": 2,
+           "functions": named("FileExists", "FileRemove", "FileWrite", "FileList", "FileStats")}
+SOUND_V2 = {"type": "SoundService", "version": 2, "inputs": [{"id": 0, "name": "Volume", "type": "int8_t"}],
+            "outputs": [{"id": 0, "name": "Volume", "type": "uint8_t"}],
+            "registers": [{"id": 0, "name": "Sound Definitions", "type": "blob"}],
+            "functions": named("PlaySound", "PlayTone", "PlaySequence", "PlayMp3", "Stop"),
+            "enums": [{"id": "SoundId", "base_type": "uint8_t"}]}
+
+SOUNDS = {
+    1: ("BOOT_PING", "BOOT_COMPLETE", "SUCCESS", "WARNING", "ERROR", "EMERGENCY", "LOW_BATTERY", "CHARGING_START",
+        "CHARGING_DONE", "ROS_CONNECTED", "ROS_DISCONNECTED", "GPS_RTK_FIX", "GPS_RTK_LOST"),
+    2: ("BOOT_PING", "BOOT_COMPLETE", "SUCCESS", "WARNING", "ERROR", "EMERGENCY", "EMERGENCY_CLEARED",
+        "ROS_CONNECTED", "ROS_DISCONNECTED", "GPS_RTK_FIX", "GPS_RTK_LOST", "AUTONOMOUS_NOTICE", "VOLUME_UP",
+        "VOLUME_DOWN", "LOW_BATTERY", "CHARGING_START", "CHARGING_DONE", "SHUTDOWN_SAFE", "MOWING_START",
+        "MOWING_PAUSED", "MOWING_RESUMED", "MOWING_COMPLETE", "MOWING_AMBIENCE", "DOCKING_START",
+        "AREA_RECORDING_MODE", "RAIN_DETECTED", "LIFT_TRIGGERED", "STOP_BUTTON", "COLLISION_TRIGGERED",
+        "MOWER_RPM_TIMEOUT", "MOWER_RPM_LIMIT", "RECOVERED")}
+# How many of them the firmware plays without a definition.
+DEFAULT_SOUNDS = {1: 13, 2: 17}
+BOARD_MP3 = (16000, 1)
+SOUND_QUEUE = 8
+SEQUENCE_NOTES = 8
+# Errors of the board's file system.
+NO_SPACE, INVALID = -28, -22
+BLOCK = 4096
+LIST_PAGE = {1: (128, 1), 2: (132, 10)}
+
+
+def file_calls(version):
+    """Per function its name and parameters: a number's struct format, or text or bytes with their most bytes."""
+    path = ("text", 128)
+    data = ("bytes", 256 if version == 1 else None)
+    calls = {0: ("FileExists", (path, "I")), 1: ("FileRemove", (path,)), 2: ("FileWrite", (path, "I", data, "I")),
+             3: ("FileList", (path, "I"))}
+    if version >= 2:
+        calls[4] = ("FileStats", ())
+    return calls
+
+
+def sound_calls(version):
+    sequence = ("text", 160) if version == 1 else ("bytes", None)
+    return {0: ("PlaySound", ("B",)), 1: ("PlayTone", ("H", "H", "B", "B")),
+            2: ("PlaySequence", (sequence, "B", "B", "B", "H", "B", "B", "B", "H")),
+            3: ("PlayMp3", (("text", 128 if version == 1 else 63), "B")), 4: ("Stop", ())}
+
+
+def decode_params(kinds, payload):
+    """The parameters of a call in their order; None unless each is there exactly once and fits its type."""
+    parts = sections(payload)
+    if parts is None or sorted(i for i, _ in parts) != list(range(len(kinds))):
+        return None
+    out = [None] * len(kinds)
+    for i, raw in parts:
+        kind = kinds[i]
+        if isinstance(kind, str):
+            if len(raw) != struct.calcsize("<" + kind):
+                return None
+            out[i] = struct.unpack("<" + kind, raw)[0]
+        elif (kind[1] is not None and len(raw) > kind[1]) or (kind[0] == "text" and b"\0" in raw):
+            return None
+        else:
+            out[i] = raw.decode("ascii", "replace") if kind[0] == "text" else raw
+    return out
+
+
+def mp3_format(data):
+    """(sample rate, channels) of the first MPEG layer 3 frame, None without one."""
+    at = 0
+    if data[:3] == b"ID3" and len(data) >= 10:
+        at = 10 + (data[6] << 21 | data[7] << 14 | data[8] << 7 | data[9])
+    rates = {3: (44100, 48000, 32000), 2: (22050, 24000, 16000), 0: (11025, 12000, 8000)}
+    while at + 4 <= len(data):
+        b1, b2, b3 = data[at + 1], data[at + 2], data[at + 3]
+        version, layer, bitrate, rate = b1 >> 3 & 3, b1 >> 1 & 3, b2 >> 4, b2 >> 2 & 3
+        if data[at] == 0xFF and b1 & 0xE0 == 0xE0 and version != 1 and layer == 1 and 0 < bitrate < 15 and rate != 3:
+            return rates[version][rate], 1 if b3 >> 6 == 3 else 2
+        at += 1
+    return None
+
+
+def parse_notes(text):
+    """[(Hz, ms), ...] of "Hz:ms Hz:ms", None for anything else."""
+    notes = []
+    for word in text.split():
+        hz, _, ms = word.partition(":")
+        if not (hz.isdigit() and ms.isdigit()):
+            return None
+        notes.append((int(hz), int(ms)))
+    return notes if 0 < len(notes) <= SEQUENCE_NOTES else None
+
+
+class Flash:
+    """The file system of the board: files by path, the mark stored beside a complete one, uploads as <path>.tmp."""
+
+    def __init__(self, total):
+        self.total = total
+        self.files = {}
+        self.marks = {}
+
+    @staticmethod
+    def blocks(data):
+        return max(1, -(-len(data) // BLOCK)) * BLOCK
+
+    def used(self, without=None):
+        return sum(self.blocks(data) for path, data in self.files.items() if path != without)
+
+    def free(self):
+        return max(0, self.total - self.used())
+
+    def exists(self, path, mark):
+        return path in self.files and (mark == 0 or self.marks.get(path) == mark)
+
+    def remove(self, path):
+        self.files.pop(path, None)
+        self.marks.pop(path, None)
+
+    def write(self, version, path, offset, data, mark):
+        """The bytes written or an error; a mark other than 0 ends the upload and puts the file in place."""
+        tmp = path + ".tmp"
+        staged = self.files.get(tmp, b"")
+        if version == 1:
+            # Written at the offset of a file that is not cut: what lies behind stays, a gap reads as zeros.
+            staged = staged.ljust(offset, b"\0")
+            staged = staged[:offset] + data + staged[offset + len(data):]
+        elif len(staged) < offset:
+            self.files.pop(tmp, None)
+            return INVALID
+        else:
+            staged = staged[:offset] + data
+        if self.used(without=tmp) + self.blocks(staged) > self.total:
+            return NO_SPACE
+        self.files[tmp] = staged
+        if mark:
+            self.files[path] = self.files.pop(tmp)
+            self.marks[path] = mark
+        return len(data)
+
+    def page(self, version, folder, start):
+        """Count of all entries below the folder, count of the ones here, then per entry its path and mark."""
+        width, most = LIST_PAGE[version]
+        paths = sorted(path for path in self.files if path.startswith(folder.rstrip("/") + "/"))
+        here = paths[start:start + most]
+        out = struct.pack("<II", len(paths), len(here))
+        for path in here:
+            out += path.encode()[:width].ljust(width, b"\0") + struct.pack("<I", self.marks.get(path, 0))
+        return out
 
 
 FILES_PERIOD = 0.01
@@ -333,6 +500,9 @@ class Service:
         self.values = {}
         self.configured = not self.registers
         self.sequence = 0
+        # The call the service works on: when its answer is due, status, call id and value.
+        self.pending = None
+        self.calls = {FILE: file_calls, SOUND: sound_calls}.get(sid, lambda version: {})(desc.get("version"))
 
     @property
     def running(self):
@@ -374,6 +544,20 @@ class Board:
         self.args = args
         self.files = files
         self.descriptions = {int(k): v for k, v in json.load(open(args.services))["services"].items()}
+        if args.sound_services == 0:
+            self.descriptions.pop(FILE, None)
+            self.descriptions.pop(SOUND, None)
+        elif args.sound_services == 2:
+            self.descriptions.update({FILE: FILE_V2, SOUND: SOUND_V2})
+        self.file_version = self.descriptions.get(FILE, {}).get("version")
+        self.sound_version = self.descriptions.get(SOUND, {}).get("version")
+        # On the flash: files, main volume and sound definitions outlive a restart of the board.
+        self.flash = Flash(args.flash_kb * 1024)
+        self.volume = args.board_volume
+        self.definitions = None
+        self.played = collections.deque(maxlen=40)
+        self.firmware_sounds = collections.deque(maxlen=100)
+        self.calls = {FILE: collections.deque(maxlen=60), SOUND: collections.deque(maxlen=60)}
         self.log = Log(args.log, args.log_max_mb * 1024 * 1024, files)
         self.pcap = Pcap(args.pcap, int(args.pcap_max_mb * 1024 * 1024), files)
         self.t0 = time.monotonic()
@@ -382,7 +566,8 @@ class Board:
         self.socket = None
         self.counters = {"claims": {}, "short_emergency_inputs": 0, "rejected_configs": 0, "gps_restarts": 0,
                          "resumed_setpoints": 0, "foreign_claims": 0,
-                         "rtcm_bytes": 0, "rtcm_datagrams": 0, "rtcm_max_datagram": 0, "rtcm_crc": 0, "rpc_calls": 0, "meta_names": []}
+                         "rtcm_bytes": 0, "rtcm_datagrams": 0, "rtcm_max_datagram": 0, "rtcm_crc": 0, "rpc_calls": 0, "meta_names": [],
+                         "rpc_busy": 0, "volume_sets": 0, "rejected_calls": 0}
         self.x = self.y = self.yaw = 0.0
         self.ticks = [args.ticks_start % 2**32 + 0.0, args.ticks_start % 2**32 + 0.0]
         self.rng = random.Random(args.seed)
@@ -437,7 +622,12 @@ class Board:
         self.next_power_out = 0.0
         self.next_gps_out = 0.0
         self.next_imu = 0.0
+        self.playing = None
+        self.sound_queue = collections.deque()
+        self.next_volume_out = 0.0
+        self.reported_volume = None
         self.log.write({"t": now, "event": "boot", "port": self.port})
+        self.firmware_sound("BOOT_PING", now)
 
     def board_time(self):
         """µs since the start, in steps of 100 µs, 32 bits wide."""
@@ -508,7 +698,7 @@ class Board:
         elif msg_type == DATA and service.running:
             self.input(service, arg2, payload, now)
         elif msg_type == RPC_REQUEST and service.running:
-            self.rpc(service, arg1, arg2)
+            self.rpc(service, arg1, arg2, payload, now)
 
     def claim(self, service, payload, now):
         if len(payload) != 10:
@@ -523,6 +713,7 @@ class Board:
         service.next_heartbeat = now + service.heartbeat if period else None
         self.send(service, CLAIM, 1)
         service.values = {}
+        service.pending = None
         if service.registers:
             service.configured = False
             service.next_request = now + 1.0
@@ -538,6 +729,9 @@ class Board:
             self.drive_sent_once = False
         elif service.sid == MOWER:
             self.mower_speed = 0.0
+        elif service.sid == SOUND:
+            self.playing = None
+            self.sound_queue.clear()
 
     def configure(self, service, payload, now):
         parts = sections(payload)
@@ -605,7 +799,32 @@ class Board:
                 if problem:
                     return problem
                 self.input_config = config
+        elif service.sid == SOUND and 0 in values:
+            definitions, problem = self.parse_sounds(values[0])
+            if problem:
+                return problem
+            self.definitions = definitions
         return None
+
+    def parse_sounds(self, blob):
+        """The definitions by sound; only the keys known to be taken, anything else is refused like an unknown one."""
+        try:
+            doc = json.loads(heatshrink_decode(blob).decode())
+        except (ValueError, UnicodeDecodeError) as e:
+            return None, f"sounds: {e}"
+        if not isinstance(doc, dict) or set(doc) != {"sounds"} or not isinstance(doc["sounds"], dict):
+            return None, "sounds: no object of sounds"
+        for name, entry in doc["sounds"].items():
+            if name not in SOUNDS[self.sound_version]:
+                return None, f"sounds: unknown sound {name}"
+            if not isinstance(entry, dict) or set(entry) - {"type", "volume", "tone"}:
+                return None, f"sounds: unknown keys in {name}"
+            if entry.get("type") not in ("TONE", "SEQUENCE", "MP3"):
+                return None, f"sounds: type of {name}"
+            tone = entry.get("tone", {})
+            if not isinstance(tone, dict) or set(tone) - {"freq", "duration_ms"}:
+                return None, f"sounds: tone of {name}"
+        return doc["sounds"], None
 
     def parse_inputs(self, blob):
         try:
@@ -659,12 +878,20 @@ class Board:
             self.counters["rtcm_datagrams"] += 1
             self.counters["rtcm_max_datagram"] = max(self.counters["rtcm_max_datagram"], len(value))
             self.counters["rtcm_crc"] = zlib.crc32(value, self.counters["rtcm_crc"])
+        elif sid == SOUND and channel == 0 and len(value) == 1:
+            # Version 2 takes a signed value, a negative one keeps the volume.
+            volume = struct.unpack("<b" if self.sound_version >= 2 else "<B", value)[0]
+            self.counters["volume_sets"] += 1
+            if volume >= 0:
+                self.volume = min(100, volume)
 
-    def rpc(self, service, function, call):
+    def rpc(self, service, function, call, payload, now):
         self.counters["rpc_calls"] += 1
         flags = self.files.flags
         if function not in service.functions:
             self.send(service, RPC_RESPONSE, 2, call)
+        elif service.sid in (FILE, SOUND):
+            self.board_call(service, function, call, payload, flags, now)
         elif service.sid == META and function == 0:
             self.send(service, RPC_RESPONSE, 0, call, flags.get("firmware", self.args.firmware).encode())
         elif service.sid == META and function == 1:
@@ -672,6 +899,138 @@ class Board:
                                                                                       self.args.major))))
         else:
             self.send(service, RPC_RESPONSE, 2, call)
+
+    # Files and sounds ---------------------------------------------------------------------------------------------
+
+    def board_call(self, service, function, call, payload, flags, now):
+        """A call to the file or the sound service: one at a time, the answer goes out once the work is done."""
+        if flags.get("file_silent" if service.sid == FILE else "sound_silent"):
+            return
+        if service.pending or (service.sid == FILE and flags.get("file_busy")):
+            self.counters["rpc_busy"] += 1
+            self.send(service, RPC_RESPONSE, RPC_BUSY, call)
+            return
+        name, kinds = service.calls[function]
+        params = decode_params(kinds, payload)
+        entry = {"t": round(now, 3), "fn": name}
+        status, value, wait = RPC_OK, b"", 0.0
+        if params is None:
+            status = RPC_ERROR
+            self.counters["rejected_calls"] += 1
+        elif service.sid == FILE:
+            value, wait = self.file_call(function, params, entry, flags)
+        else:
+            entry["taken"] = self.sound_call(function, params, entry)
+            value = bytes([entry["taken"]])
+        entry["status"] = status
+        self.calls[service.sid].append(entry)
+        service.pending = (now + wait, status, call, value)
+
+    def file_call(self, function, params, entry, flags):
+        """The value the file service returns and how long the flash takes."""
+        if function == 0:
+            entry["path"], entry["mark"] = params
+            return bytes([self.flash.exists(*params)]), 0.0
+        if function == 1:
+            entry["path"] = params[0]
+            self.flash.remove(params[0])
+            return b"\0", 0.0
+        if function == 2:
+            path, offset, data, mark = params
+            written = self.flash.write(self.file_version, path, offset, data, mark)
+            entry.update(path=path, offset=offset, bytes=len(data), mark=mark, written=written)
+            return struct.pack("<i", written), float(flags.get("file_write_ms", self.args.file_write_ms)) / 1000.0
+        if function == 3:
+            entry["path"], entry["start"] = params
+            return self.flash.page(self.file_version, *params), 0.0
+        return struct.pack("<4I", self.flash.total, self.flash.used(), self.flash.free(), BLOCK), 0.0
+
+    def sound_call(self, function, params, entry):
+        """1 if the sound service takes the call."""
+        if function == 4:
+            self.playing = None
+            self.sound_queue.clear()
+            return 1
+        if function == 0:
+            entry["sound"] = params[0]
+            if params[0] >= len(SOUNDS[self.sound_version]):
+                return 0
+            return self.enqueue({"kind": "sound", "what": SOUNDS[self.sound_version][params[0]], "ms": 500}, False)
+        if function == 1:
+            hz, ms, volume, preempt = params
+            entry.update(hz=hz, ms=ms, volume=volume, preempt=preempt)
+            if hz == 0 or ms == 0:
+                return 0
+            return self.enqueue({"kind": "tone", "what": f"{hz}:{ms}", "volume": volume, "ms": ms}, preempt)
+        if function == 2:
+            text = params[0] if isinstance(params[0], str) else params[0].decode("ascii", "replace")
+            entry.update(sequence=text, wave=params[1], volume=params[2], preempt=params[7], repeat_ms=params[8])
+            notes = parse_notes(text)
+            if notes is None:
+                return 0
+            return self.enqueue({"kind": "sequence", "what": text, "volume": params[2],
+                                 "ms": sum(ms for _, ms in notes)}, params[7])
+        path, preempt = params
+        entry.update(path=path, preempt=preempt)
+        if path not in self.flash.files:
+            return 0
+        data = self.flash.files[path]
+        # The length at 24 kbit/s, the bitrate is not read.
+        return self.enqueue({"kind": "mp3", "what": path, "ms": max(200, len(data) // 3),
+                             "format": mp3_format(data)}, preempt)
+
+    def enqueue(self, item, preempt):
+        if preempt:
+            self.playing = None
+            self.sound_queue.clear()
+        if len(self.sound_queue) >= SOUND_QUEUE:
+            return 0
+        self.sound_queue.append(item)
+        return 1
+
+    def firmware_sound(self, name, now):
+        """A sound the firmware plays by itself: as its stored definition says, else with its default if it has one."""
+        if self.sound_version is None or name not in SOUNDS[self.sound_version]:
+            return
+        entry = (self.definitions or {}).get(name)
+        if entry is None and SOUNDS[self.sound_version].index(name) >= DEFAULT_SOUNDS[self.sound_version]:
+            return
+        self.firmware_sounds.append({"t": round(now, 3), "sound": name,
+                                     "volume": entry.get("volume", 100) if entry else 100})
+
+    def reason_sounds(self, old, new, now):
+        stops = STOP | LIFT | LIFT_MULTIPLE | COLLISION | COLLISION_MULTIPLE
+        if old & TIMEOUT_HIGH_LEVEL and not new & TIMEOUT_HIGH_LEVEL:
+            self.firmware_sound("ROS_CONNECTED", now)
+        elif new & TIMEOUT_HIGH_LEVEL and not old & TIMEOUT_HIGH_LEVEL:
+            self.firmware_sound("ROS_DISCONNECTED", now)
+        if new & stops and not old & stops:
+            self.firmware_sound("EMERGENCY", now)
+
+    def update_sound(self, now):
+        for service in self.services.values():
+            if service.pending and now >= service.pending[0]:
+                _, status, call, value = service.pending
+                service.pending = None
+                self.send(service, RPC_RESPONSE, status, call, value)
+        if self.playing and now >= self.playing["until"]:
+            self.playing = None
+        if not self.playing and self.sound_queue:
+            item = self.sound_queue.popleft()
+            record = {"t": round(now, 3), "kind": item["kind"], "what": item["what"], "main_volume": self.volume}
+            if "volume" in item:
+                record["volume"] = item["volume"]
+            if item["kind"] == "mp3" and item["format"] != BOARD_MP3:
+                record["rejected"] = "no MP3" if item["format"] is None else "%d Hz, %d channels" % item["format"]
+            else:
+                self.playing = dict(record, until=now + item["ms"] / 1000.0)
+            self.played.append(record)
+        service = self.services.get(SOUND)
+        if (service and "outputs" in service.desc and service.running and service.target
+                and (self.volume != self.reported_volume or now >= self.next_volume_out)):
+            self.reported_volume = self.volume
+            self.next_volume_out = now + 1.0
+            self.output_data(SOUND, 0, bytes([self.volume]))
 
     # Cycle --------------------------------------------------------------------------------------------------------
 
@@ -743,6 +1102,7 @@ class Board:
         elif not reason and self.reason and (any(self.duty) or self.mower_speed):
             self.counters["resumed_setpoints"] += 1
             self.log.write({"t": now, "event": "setpoints resumed", "duty": self.duty, "mower": self.mower_speed})
+        self.reason_sounds(self.reason, reason, now)
         self.reason = reason
         service = self.services[EMERGENCY]
         if service.target and (reason != self.reported_reason or now >= self.next_reason_out):
@@ -960,6 +1320,7 @@ class Board:
         self.update_imu(flags, now)
         self.update_power(flags, now)
         self.update_gps(now, flags)
+        self.update_sound(now)
 
     def state(self):
         def reg(sid, rid, fmt):
@@ -984,7 +1345,15 @@ class Board:
             "imu_remap": reg(IMU, 0, "<3b"), "diff_drive": [reg(DIFF_DRIVE, 0, "<d"), reg(DIFF_DRIVE, 1, "<d")],
             "power": {str(rid): reg(POWER, rid, "<f") for rid in range(0, 9)},
             "power_override": reg(POWER, 10, "<B"),
-            "inputs": input_json, "inputs_mask": self.inputs_mask, **self.counters}
+            "inputs": input_json, "inputs_mask": self.inputs_mask,
+            "flash": {"total": self.flash.total, "free": self.flash.free(),
+                      "files": {path: [len(data), self.flash.marks.get(path, 0)]
+                                for path, data in sorted(self.flash.files.items())}},
+            "sound": {"file_version": self.file_version, "sound_version": self.sound_version, "volume": self.volume,
+                      "playing": self.playing and {k: self.playing[k] for k in ("kind", "what")},
+                      "played": list(self.played), "definitions": self.definitions,
+                      "firmware": list(self.firmware_sounds)},
+            "file_calls": list(self.calls[FILE]), "sound_calls": list(self.calls[SOUND]), **self.counters}
 
 
 def main():
@@ -1018,6 +1387,11 @@ def main():
     parser.add_argument("--blade-decel", type=float, default=2000.0, help="rpm/s the blade slows down")
     parser.add_argument("--gyro-scale", type=float, default=1.0, help="measured / true yaw rate")
     parser.add_argument("--seed", type=int, default=1, help="seed of the position noise")
+    parser.add_argument("--sound-services", type=int, choices=(0, 1, 2), default=1,
+                        help="version of the file and the sound service, 0 for a board without them")
+    parser.add_argument("--flash-kb", type=int, default=8192, help="size of the board's file system")
+    parser.add_argument("--file-write-ms", type=float, default=20.0, help="time the flash takes for a write")
+    parser.add_argument("--board-volume", type=int, default=70, help="main volume stored on the board")
     parser.add_argument("--origin", type=float, nargs=2, default=[52.0, 7.6])
     parser.add_argument("--flags")
     parser.add_argument("--log")
