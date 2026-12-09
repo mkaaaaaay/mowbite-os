@@ -54,6 +54,9 @@ struct Step {
   // A choice: what each value writes into the parameter file, {value: {node: {key: value}}}; see value_params of
   // ParseSteps.
   json value_params = json::object();
+  // A choice: the steps setup.skip does not take while a value is its answer, by value; see value_required of
+  // ParseSteps.
+  std::map<std::string, std::vector<std::string>> value_required;
   std::string open;
   std::string image;
   std::string accent;
@@ -84,7 +87,8 @@ struct StepList {
 // The list as {"catalog": N, "restart": way, "steps": [...]}. Nothing with the first problem in why: a field the
 // catalog does not know, a value outside of the bounds of the code, a step that needs a later one, a text missing in
 // de or en. A choice can give value_params: the parameters the answer writes into the parameter file, only those of
-// MayWrite, and the list then needs restart.
+// MayWrite, and the list then needs restart. And value_required: steps of the list, skippable by themselves, that
+// a mower of this value has to do.
 std::optional<StepList> ParseSteps(const json& list, std::string* why);
 
 // What is wrong with an image of a step, empty for none: SVG of one colour without text, raster images, scripts,

@@ -1,7 +1,7 @@
 // The step summary: once every safety step passed, it writes the date of the safety measurement and the stand time
 // without the host into the parameter file of the program, restarts the OS and holds hw/capabilities against it. A
 // date the program wrote opens the lock only with a summary that passed: until then a reset in the lock keeps it
-// closed.
+// closed. The firmware of the boards then stays in its result: other firmware later is a note, never a lock.
 #include <algorithm>
 #include <cmath>
 #include <ctime>
@@ -26,6 +26,18 @@ std::string UtcDate(double wall) {
   char text[16];
   std::strftime(text, sizeof(text), "%Y-%m-%d", &parts);
   return text;
+}
+
+constexpr const char* kNoteEvent = "SETUP_NOTE";
+constexpr const char* kOtherFirmware = "OTHER_FIRMWARE";
+
+// The firmware a result names, empty unless every board had told it (FirmwareText of boards without a version).
+std::string FirmwareOf(const json& result) {
+  const json text = result.is_object() ? result.value("firmware", json()) : json();
+  if (!text.is_string()) return "";
+  const std::string firmware = text.get<std::string>();
+  const bool told = !firmware.empty() && firmware.back() != ' ' && firmware.find(" ,") == std::string::npos;
+  return told ? firmware : "";
 }
 
 json ValueOf(const json& applied, const char* key) {
@@ -172,9 +184,13 @@ void Program::TickSummary(double now, double wall) {
     return;
   }
   if (run.began < 0) run.began = now;
-  if (!capabilities_known_) {
+  // The result holds the firmware the measurement counts for: it waits for every board to name it.
+  if (!FirmwareTold()) {
     if (now - run.began > restart_time) {
-      Fail("NO_DATA", "No hw/capabilities after the restart", {{"source", "hw/capabilities"}}, now, wall);
+      Fail("NO_DATA",
+           capabilities_known_ ? "A board did not name its firmware after the restart"
+                               : "No hw/capabilities after the restart",
+           {{"source", "hw/capabilities"}}, now, wall);
     }
     return;
   }
@@ -234,6 +250,48 @@ void Program::ReopenSummary() {
   for (const Step& step : list_.steps) {
     if (IsSummary(step) && RecordOf(step).state == "ok") RecordOf(step).state = "open";
   }
+}
+
+json Program::OtherFirmware() const {
+  json other = json::array();
+  const std::string now = FirmwareText();
+  if (!FirmwareTold() || now.empty() || !capabilities_.firmware_source.empty() || SafetySource() != "program") {
+    return other;
+  }
+  const Step* summary = SummaryStep();
+  if (!summary || records_.at(summary->id).state != "ok") return other;
+  for (const Step& step : list_.steps) {
+    const bool measured = IsSummary(step) || (mowbite_api::FindSetupCheck(step.check)->safety && !step.firmware);
+    const Record& record = records_.at(step.id);
+    if (!measured || record.state != "ok") continue;
+    const std::string then = FirmwareOf(record.result);
+    if (!then.empty() && then != now) other.push_back(step.id);
+  }
+  return other;
+}
+
+void Program::TickFirmwareNote() {
+  json other = OtherFirmware();
+  if (other != other_firmware_) {
+    other_firmware_ = other;
+    Changed();
+  }
+  // A driver that starts names no firmware for a while: what was noted stays until every board told.
+  if (!writable_ || !FirmwareTold()) return;
+  const std::string noted = other.empty() ? "" : FirmwareText();
+  if (noted == firmware_noted_) return;
+  firmware_noted_ = noted;
+  Changed();
+  if (noted.empty()) return;
+  const mowbite_api::Rating rating = mowbite_api::RateReason(kNoteEvent, kOtherFirmware);
+  events_.push_back({kNoteEvent,
+                     {{"reason", kOtherFirmware},
+                      {"message", "The boards report other firmware than the safety measurement ran with"},
+                      {"severity", rating.severity},
+                      {"resume", rating.resume},
+                      {"firmware", noted},
+                      {"measured", FirmwareOf(records_.at(SummaryStep()->id).result)},
+                      {"steps", std::move(other)}}});
 }
 
 std::string Program::SafetySource() const {

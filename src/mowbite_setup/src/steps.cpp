@@ -328,6 +328,23 @@ json ValueParams(const json& given, const std::vector<std::string>& values, cons
   return given;
 }
 
+// {value: [step ids]} of a choice: every value one of its values. ParseSteps holds the ids against the list.
+std::map<std::string, std::vector<std::string>> ValueRequired(const json& given, const std::vector<std::string>& values,
+                                                              const std::string& where) {
+  if (!given.is_object()) throw Wrong(where + ": value_required is no object");
+  std::map<std::string, std::vector<std::string>> required;
+  for (const auto& item : given.items()) {
+    const std::string at = where + ".value_required." + item.key();
+    if (std::find(values.begin(), values.end(), item.key()) == values.end()) throw Wrong(at + " is no value");
+    if (!item.value().is_array() || item.value().empty()) throw Wrong(at + " is no list of steps");
+    for (const auto& id : item.value()) {
+      if (!id.is_string()) throw Wrong(at + " is no list of steps");
+      required[item.key()].push_back(id.get<std::string>());
+    }
+  }
+  return required;
+}
+
 Step ReadStep(const json& entry, const std::vector<Step>& before, size_t* stage_index) {
   if (!entry.is_object()) throw Wrong("a step is no object");
   Step step;
@@ -336,7 +353,8 @@ Step ReadStep(const json& entry, const std::vector<Step>& before, size_t* stage_
   const std::string where = step.id;
   OnlyKeys(entry,
            {"id", "stage", "check", "params", "parts", "confirm", "needs", "skippable", "skip_reasons", "image",
-            "accent", "symbol", "mark", "open", "texts", "note", "value_texts", "value_params", "firmware"},
+            "accent", "symbol", "mark", "open", "texts", "note", "value_texts", "value_params", "value_required",
+            "firmware"},
            where);
   for (const Step& other : before) {
     if (other.id == step.id) throw Wrong(where + " comes twice");
@@ -392,8 +410,11 @@ Step ReadStep(const json& entry, const std::vector<Step>& before, size_t* stage_
       step.choices.push_back(std::move(named));
     }
     if (entry.contains("value_params")) step.value_params = ValueParams(entry["value_params"], values, where);
-  } else if (entry.contains("value_texts") || entry.contains("value_params")) {
-    throw Wrong(where + ": value_texts and value_params go with choice only");
+    if (entry.contains("value_required")) {
+      step.value_required = ValueRequired(entry["value_required"], values, where);
+    }
+  } else if (entry.contains("value_texts") || entry.contains("value_params") || entry.contains("value_required")) {
+    throw Wrong(where + ": value_texts, value_params and value_required go with choice only");
   }
   if (step.check == "geometry") {
     auto& keys = step.lists["keys"];
@@ -562,6 +583,16 @@ std::optional<StepList> ParseSteps(const json& list, std::string* why) {
       if (!node && step.value_params.empty()) continue;
       if (out.restart.empty()) throw Wrong(step.id + " needs restart at the top of the list");
       if (node && !Layer::IsNode(step.Word("node"))) throw Wrong(step.id + ": node is no name of a node");
+    }
+    for (const Step& step : out.steps) {
+      for (const auto& [value, ids] : step.value_required) {
+        for (const std::string& id : ids) {
+          const Step* required = out.Find(id);
+          const std::string at = step.id + ".value_required." + value + ": " + id;
+          if (!required || required == &step) throw Wrong(at + " is no other step");
+          if (!required->skippable) throw Wrong(at + " is not skippable anyway");
+        }
+      }
     }
     // summary writes the stand time of a step silence: one has to come before it, and only one summary.
     const auto summaries = std::count_if(out.steps.begin(), out.steps.end(),

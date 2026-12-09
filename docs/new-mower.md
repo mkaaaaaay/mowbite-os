@@ -452,6 +452,7 @@ shows them:
 | `parts` | of `input`: `id`, optional `mode` (press, short), `role` and `texts`; of `inputs_assign`: `id`, `role`, `delay_ms`, optional `texts`; of `imu`: the moves in their order; of `stop_moving`: `id`, `role`, optional `texts`; none of `wheels`, `ground` and `blade` (fixed) |
 | `value_texts` | of `choice`: `de` and `en` with `name` for every value |
 | `value_params` | of `choice`: `{value: {node: {key: value}}}`, what the answer writes into the parameter file |
+| `value_required` | of `choice`: `{value: [step ids]}`, steps a mower of this value may not skip |
 | `from` | `profiles`: the start puts the profiles of `profiles/` in front of `values` (below) |
 | `confirm` | points the user ticks before the step begins (`x-setup.points`, or own ones with texts) |
 | `needs` | steps ahead of it that have to be ok first |
@@ -489,8 +490,11 @@ as the role has one left, and at the end every line of the roles of the step has
 
 Another mower with the same board needs no driver of its own, only its values: a file `profiles/<name>.yaml` in the
 package (installed with the share folder) with `texts` (`de`, `en`: `name`, `help`), `parameters` (a parameter file
-with the values of that mower) and `measured` (`<node>.<key>` of the values measured on such a mower; every other one
-is an assumption). A step `choice` with `from: profiles` offers every profile in front of its own values, such as
+with the values of that mower), `measured` (`<node>.<key>` of the values measured on such a mower; every other one
+is an assumption) and optionally `required` (ids of steps of the list this mower may not skip, such as
+`calibration` where the values of a profile are too rough to mow with: `setup.skip` refuses them with
+`NOT_SKIPPABLE` while the profile is the answer, one skipped before is open again, and `setup/schedule_ready` waits
+for them). A step `choice` with `from: profiles` offers every profile in front of its own values, such as
 `own` on the NX60i (step `model`): another mower that keeps the values of the platform and gets its dimensions from
 the step `geometry`. The answer
 writes the values of its profile into `<data_dir>/<name>.setup.yaml` and restarts the OS; another answer, `setup.reset`
@@ -829,6 +833,14 @@ step whose cause did not reach the file before the OS stopped goes into it again
 `safety_lock.json` stays as it is through a way back of the data (`data_store.py`). `setup.reset` takes date, stand time and `allow_blade` out of
 the file of the setup program and, when the program had opened the lock, closes it with a reset until the next
 summary passes; a date of the file kept by hand stays as it is.
+
+The summary waits after the restart until every board in `hw/capabilities` names its firmware (`NO_DATA` after
+`restart_time`), and its result keeps that firmware like the result of every step. Where the driver does not judge the
+firmware itself (`firmware_source` empty, as `xcore_driver`, which only checks the major version), other firmware
+later is a note and never a lock: `safety.other_firmware` of the state lists the safety steps and the summary that
+passed with other firmware than the boards report now, and the event `SETUP_NOTE` with `OTHER_FIRMWARE` tells it once
+for every such firmware. Driving and mowing stay as they are; the note goes once those steps and the summary passed
+with the firmware of now. A driver with lists of measured firmware (`tron_mcu`) blocks instead and gets no note.
 
 ## 7. Lights (optional)
 

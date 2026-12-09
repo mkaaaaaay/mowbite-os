@@ -1066,7 +1066,9 @@ const std::vector<SetupCheck>& SetupChecks() {
        "ok (SAFETY_STEPS, skipped ones named apart) or the clock is not safe (CLOCK_UNSAFE). setup.start confirms "
        "seen_myself, writes into the parameter file of the program for node the date of today (UTC) as " +
            std::string(kSafetyDate) + " and the longest stand time of the step silence as " + kFailsafeWithoutHost +
-           ", and restarts the OS (restart of the step list). After the restart hw/capabilities has to show the date "
+           ", and restarts the OS (restart of the step list). After the restart every board has to name its firmware "
+           "(the result of the step holds it, other_firmware of safety compares it) and hw/capabilities has to show "
+           "the date "
            "written, or a date the file kept by hand sets, and the stand time unless that file sets it: then the step "
            "is ok, a reset of the lock goes and the lock opens (SETUP safety_opened). Else NOT_APPLIED, naming the "
            "setting of the file kept by hand. Until it passes, a date the program wrote does not open the lock. A "
@@ -1298,7 +1300,8 @@ Field SetupState() {
        Rows("confirm", "Points setup.start has to name in confirm", {Text("id", "Name of the point"), TextsField()}),
        Bool("start", "setup.start begins it"),
        Bool("auto", "Its ticks come without a tap"),
-       Bool("skippable", "setup.skip takes it"),
+       Bool("skippable", "setup.skip takes it: false also for a step the mower chosen has to do (value_required "
+                         "of a choice of the step list)"),
        Rows("skip_reasons", "Reasons setup.skip takes", {Text("id", "Name of the reason"), TextsField()}),
        Rows("inputs", "What setup.answer takes in values",
             {Text("name", "Key in values; in a step inputs_assign accept and delay_<part>, see x-setup.accept and "
@@ -1376,6 +1379,13 @@ Field SetupState() {
                Nullable(Text("date", "Its date, YYYY-MM-DD")),
                Nullable(Text("firmware", "With source program: the firmware of the boards when the summary passed; "
                                          "null else")),
+               List("other_firmware",
+                    "The safety steps that are ok and the summary that passed with other firmware than the boards "
+                    "report now, ids in the order of steps; SETUP_NOTE with OTHER_FIRMWARE tells it once. A note "
+                    "only: the lock stays as it is. Empty while the firmware is the same or a board has not told "
+                    "it, without a summary of the program that passed, and where the driver judges the firmware "
+                    "itself (firmware_source not empty)",
+                    Type::kString),
                Nullable(Text("why", "While closed: NO_SAFETY_MEASUREMENT (no date), CHECK_FAILED (a safety step "
                                     "failed) or RESET (the program was reset, a summary did not pass after it wrote a date, or its file "
                                     "could not be read)",
@@ -1723,6 +1733,28 @@ EventEntry SetupProgramEvent() {
            Text("from", "With platform: the mower before, empty in the stage of the choice", false),
            Text("entry", "With firmware_measured and firmware_revoked: the entry of measured_firmware", false)},
           {}};
+}
+
+EventEntry SetupNoteEvent() {
+  return {"SETUP_NOTE", "setup", "The setup program has something to tell that closes nothing",
+          Rated(true, {Text("firmware", "With OTHER_FIRMWARE: the firmware of the boards now", false),
+                       Text("measured", "With OTHER_FIRMWARE: the firmware the summary passed with", false),
+                       List("steps", "With OTHER_FIRMWARE: other_firmware of safety in the state", Type::kString,
+                            false)}),
+          {Reason("OTHER_FIRMWARE", "warning", "auto",
+                  "The boards report other firmware than the safety steps and the summary ran with: once for every "
+                  "such firmware. Driving and mowing stay as they are; the note goes once the safety steps and the "
+                  "summary passed with this firmware",
+                  {},
+                  Both({"Andere Firmware",
+                        "Die Platine meldet eine andere Firmware als bei der Sicherheitsmessung dieses Mähers. "
+                        "Fahren und Mähen bleiben frei, gemessen ist diese Firmware aber nicht.",
+                        "Die Sicherheitsschritte und die Zusammenfassung der Einrichtung wiederholen."},
+                       {"Other firmware",
+                        "The board reports other firmware than the safety measurement of this mower ran with. "
+                        "Driving and mowing stay free, but this firmware is not measured.",
+                        "Repeat the safety steps and the summary of the setup."}))},
+          "warning", "auto"};
 }
 
 EventEntry SetupRefused() {

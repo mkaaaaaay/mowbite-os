@@ -208,7 +208,7 @@ parameters:
 
 def test_a_step_from_profiles_offers_every_profile_and_another_mower(tmp_path):
     (tmp_path / "profiles").mkdir()
-    write(tmp_path / "profiles" / "big.yaml", PROFILE)
+    write(tmp_path / "profiles" / "big.yaml", PROFILE + "required: [calibration]\n")
     write(tmp_path / "profiles" / "plain.yaml", "texts: {de: {name: P}, en: {name: P}}\nmeasured: []\nparameters: {}\n")
     own = {"de": {"name": "Anderer"}, "en": {"name": "Other"}}
     steps = {"steps": [{"id": "model", "check": "choice", "from": "profiles",
@@ -220,12 +220,16 @@ def test_a_step_from_profiles_offers_every_profile_and_another_mower(tmp_path):
     assert step["value_texts"]["big"]["en"]["name"] == "Big" and step["value_texts"]["own"] == own
     # Only a profile with values writes some.
     assert step["value_params"] == {"big": {"mowbite_logic": {"geometry.robot_width": 0.6, "geometry.track": 0.4}}}
+    # Only a profile with steps it may not skip names some.
+    assert step["value_required"] == {"big": ["calibration"]}
     assert layers.expanded({"steps": [{"id": "x", "from": "profiles", "params": {"values": ["own"]}}]},
                            str(tmp_path / "none"))["steps"][0]["params"]["values"] == ["own"]
 
 
 @pytest.mark.parametrize("content, problem", [
     (PROFILE + "extra: 1\n", "nothing else"),
+    (PROFILE + "required: calibration\n", "required is no list"),
+    (PROFILE + "required: [1]\n", "required is no list"),
     (PROFILE.replace("measured: [mowbite_logic.geometry.robot_width]", "measured: [mowbite_logic.geometry.x]"),
      "measured names"),
     (PROFILE.replace("    ros__parameters:\n", "    values:\n"), "no parameter file"),

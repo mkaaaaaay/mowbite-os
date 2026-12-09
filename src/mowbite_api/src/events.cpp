@@ -2386,6 +2386,7 @@ const std::vector<EventEntry>& Events() {
             Notice({Names("added", "Methods offered now"), Names("removed", "Methods no longer offered")})),
       SetupStepEvent(),
       SetupProgramEvent(),
+      SetupNoteEvent(),
   });
   return events;
 }

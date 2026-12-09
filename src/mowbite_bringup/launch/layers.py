@@ -54,11 +54,11 @@ def images(home):
 
 
 def profiles(home):
-    """[(value, texts, parameters)] of the files profiles/<name>.yaml in the share folder home of a platform: a
-    mower of the board of the platform with values of its own. A file has texts (de, en: name, help), parameters (a
-    parameter file: the values of this mower, the setup program writes them when it is chosen) and measured
-    (<node>.<key> of those measured on such a mower, every other one an assumption). ValueError for a file that is
-    not one."""
+    """[(value, texts, parameters, required)] of the files profiles/<name>.yaml in the share folder home of a
+    platform: a mower of the board of the platform with values of its own. A file has texts (de, en: name, help),
+    parameters (a parameter file: the values of this mower, the setup program writes them when it is chosen),
+    measured (<node>.<key> of those measured on such a mower, every other one an assumption) and optionally
+    required (ids of steps of the setup program this mower may not skip). ValueError for a file that is not one."""
     folder = os.path.join(home, "profiles")
     names = sorted(name for name in os.listdir(folder) if name.endswith(".yaml")) if os.path.isdir(folder) else []
     choices = []
@@ -69,8 +69,9 @@ def profiles(home):
                 content = yaml.safe_load(f)
         except yaml.YAMLError as error:
             raise ValueError(f"{path}: {error}")
-        if not isinstance(content, dict) or set(content) != {"texts", "measured", "parameters"}:
-            raise ValueError(f"{path}: texts, measured and parameters are needed, nothing else")
+        needed = {"texts", "measured", "parameters"}
+        if not isinstance(content, dict) or not needed <= set(content) <= needed | {"required"}:
+            raise ValueError(f"{path}: texts, measured and parameters are needed, nothing else but required")
         try:
             parameters = {node: flat((section or {})["ros__parameters"] or {})
                           for node, section in (content["parameters"] or {}).items()}
@@ -80,13 +81,17 @@ def profiles(home):
         measured = content["measured"] or []
         if not isinstance(measured, list) or not set(measured) <= given:
             raise ValueError(f"{path}: measured names a value that parameters does not have")
-        choices.append((name[:-len(".yaml")], content["texts"], {node: v for node, v in parameters.items() if v}))
+        required = content.get("required") or []
+        if not isinstance(required, list) or not all(isinstance(step, str) for step in required):
+            raise ValueError(f"{path}: required is no list of steps")
+        choices.append((name[:-len(".yaml")], content["texts"], {node: v for node, v in parameters.items() if v},
+                        required))
     return choices
 
 
 def expanded(steps, home):
     """The step list with the profiles (profiles()) in front of the values of a step with from: profiles, with their
-    texts in value_texts and their parameters in value_params."""
+    texts in value_texts, their parameters in value_params and their required steps in value_required."""
     for step in steps.get("steps") or []:
         source = step.pop("from", None) if isinstance(step, dict) else None
         if source is None:
@@ -95,9 +100,10 @@ def expanded(steps, home):
             raise ValueError(f"{step.get('id')}: from {source!r} is not profiles")
         choices = profiles(home)
         params = step.get("params") or {}
-        step["params"] = {**params, "values": [value for value, _, _ in choices] + (params.get("values") or [])}
-        step["value_texts"] = {**{value: texts for value, texts, _ in choices}, **(step.get("value_texts") or {})}
-        step["value_params"] = {value: parameters for value, _, parameters in choices if parameters}
+        step["params"] = {**params, "values": [value for value, *_ in choices] + (params.get("values") or [])}
+        step["value_texts"] = {**{value: texts for value, texts, *_ in choices}, **(step.get("value_texts") or {})}
+        step["value_params"] = {value: parameters for value, _, parameters, _ in choices if parameters}
+        step["value_required"] = {value: required for value, *_, required in choices if required}
     return steps
 
 

@@ -262,7 +262,36 @@ class TestSetupSummary(unittest.TestCase):
         self.assertTrue(p.wait(lambda: p.robot.current_state == "IDLE" and p.status.emergency_reason == 0, 30),
                         (p.robot, p.status.emergency_reason))
 
-    def test_4_reset_takes_the_date_back_and_closes(self):
+    def test_4_other_firmware_of_the_board_is_a_note_and_closes_nothing(self):
+        p = self.probe
+        safety = p.get()["safety"]
+        self.assertEqual((safety["firmware"], safety["other_firmware"]), ("xcore v1.4.3", []), safety)
+        events = len(p.events)
+        # The board comes back with other firmware and the driver asks for it again.
+        write_json(FLAGS, {"gps_fix": "fix", "firmware": "v1.4.4", "restart": 1})
+        self.assertTrue(p.wait(lambda: [entry.value for entry in p.capabilities.firmware] == ["v1.4.4"], 30),
+                        p.capabilities.firmware)
+        told = wait_until(lambda: [e for e in list(p.events)[events:] if e["type"] == "SETUP_NOTE"], 10)
+        self.assertTrue(told, p.events[events:])
+        self.assertEqual((told[0]["reason"], told[0]["severity"], told[0]["resume"], told[0]["firmware"],
+                          told[0]["measured"]),
+                         ("OTHER_FIRMWARE", "warning", "auto", "xcore v1.4.4", "xcore v1.4.3"), told)
+        safety = p.get()["safety"]
+        self.assertIn(STEP, safety["other_firmware"], safety)
+        self.assertEqual(told[0]["steps"], safety["other_firmware"])
+        self.assertEqual((safety["open"], safety["why"], safety["firmware"]), (True, None, "xcore v1.4.3"), safety)
+        self.assertEqual((p.step()["state"], lock_causes()), ("ok", []))
+        self.assertFalse(p.safety.lock_closed)
+        # The restart of the board is an emergency of its own; once it is released nothing stands.
+        self.assertTrue(p.wait(lambda: p.robot.current_state == "IDLE", 30), p.robot)
+        if p.status.emergency_reason:
+            self.assertIn("result", p.rpc("emergency.reset"))
+        self.assertTrue(p.wait(lambda: p.status.emergency_reason == 0, 30), p.status.emergency_reason)
+        # Told once.
+        time.sleep(3.0)
+        self.assertEqual(len([e for e in list(p.events)[events:] if e["type"] == "SETUP_NOTE"]), 1)
+
+    def test_5_reset_takes_the_date_back_and_closes(self):
         p = self.probe
         answer = p.rpc("setup.reset", {"version": p.get()["version"]})
         self.assertIn("result", answer, answer)

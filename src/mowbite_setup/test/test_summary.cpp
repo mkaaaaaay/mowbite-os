@@ -59,7 +59,7 @@ struct Bench {
       EXPECT_TRUE(layer.Parse(layer_text, nullptr));
     }
     program->SetLayer(layer, hand);
-    capabilities.firmware = {{"chassis", "0.6.36"}};
+    capabilities.firmware = firmware;
     if (!hand.count(kDateKey)) {
       const json date = layer.Get("tron_mcu", mowbite_api::kSafetyDate);
       capabilities.safety_measurement_date = date.is_string() && driver_takes ? date.get<std::string>() : "";
@@ -136,6 +136,12 @@ struct Bench {
     for (const auto& entry : step["blocked"]) reasons.push_back(entry["reason"].get<std::string>());
     return reasons;
   }
+  void Report(const std::string& version) {
+    firmware = {{"chassis", version}};
+    capabilities.firmware = firmware;
+    program->OnCapabilities(capabilities);
+    Run(0.2);
+  }
   bool Resets() {
     if (!lock_text) return false;
     const auto record = mowbite_hold::ParseSafetyLock(*lock_text);
@@ -154,6 +160,8 @@ struct Bench {
   std::optional<std::string> lock_text;
   std::string layer_text;
   Capabilities capabilities;
+  // What the board names after a restart of the OS.
+  std::vector<std::pair<std::string, std::string>> firmware = {{"chassis", "0.6.36"}};
   Hardware hardware;
   bool clock_ok = true;
   bool driver_takes = true;
@@ -497,4 +505,124 @@ TEST(Summary, ASilenceWithoutStandTimeNamesTheOwnerStepsOnly) {
   ASSERT_FALSE(blocked.empty());
   EXPECT_EQ(blocked[0]["reason"], "SAFETY_STEPS") << blocked.dump();
   EXPECT_EQ(blocked[0]["steps"], json::array({"silence"})) << blocked.dump();
+}
+
+TEST(Summary, WaitsForTheFirmwareOfEveryBoard) {
+  Bench bench;
+  ASSERT_EQ(bench.Start(), "");
+  bench.Run(0.2);
+  bench.firmware = {{"chassis", ""}};
+  bench.Boot();
+  bench.Run(5.0);
+  EXPECT_EQ(bench.Step("summary")["state"], "running");
+  EXPECT_EQ(bench.Safety()["open"], false);
+  bench.Report("0.6.36");
+  json step = bench.Step("summary");
+  EXPECT_EQ(step["state"], "ok");
+  EXPECT_EQ(step["result"]["firmware"], "chassis 0.6.36");
+  EXPECT_EQ(bench.Safety()["firmware"], "chassis 0.6.36");
+  EXPECT_EQ(bench.Safety()["open"], true);
+
+  // A board that never names it: the summary fails and the lock stays closed.
+  Bench silent;
+  ASSERT_EQ(silent.Start(), "");
+  silent.Run(0.2);
+  silent.firmware = {{"chassis", ""}};
+  silent.Boot();
+  silent.Run(20.5);
+  step = silent.Step("summary");
+  EXPECT_EQ(step["state"], "failed");
+  EXPECT_EQ(step["result"]["reason"], "NO_DATA");
+  EXPECT_EQ(silent.Safety()["open"], false);
+}
+
+TEST(Summary, OtherFirmwareLaterIsANoteAndClosesNothing) {
+  Bench bench;
+  ASSERT_EQ(bench.Start(), "");
+  bench.Run(0.2);
+  bench.Boot();
+  ASSERT_EQ(bench.Step("summary")["state"], "ok");
+  EXPECT_EQ(bench.Safety()["other_firmware"], json::array());
+  EXPECT_TRUE(bench.Events("SETUP_NOTE").empty());
+
+  bench.Report("0.7.0");
+  json safety = bench.Safety();
+  EXPECT_EQ(safety["other_firmware"], json::array({"summary"}));
+  EXPECT_EQ(safety["firmware"], "chassis 0.6.36");
+  EXPECT_EQ(safety["open"], true);
+  EXPECT_FALSE(bench.lock_text);
+  EXPECT_EQ(bench.Step("summary")["state"], "ok");
+  auto notes = bench.Events("SETUP_NOTE");
+  ASSERT_EQ(notes.size(), 1u);
+  EXPECT_EQ(notes[0]["reason"], "OTHER_FIRMWARE");
+  EXPECT_EQ(notes[0]["severity"], "warning");
+  EXPECT_EQ(notes[0]["resume"], "auto");
+  EXPECT_EQ(notes[0]["firmware"], "chassis 0.7.0");
+  EXPECT_EQ(notes[0]["measured"], "chassis 0.6.36");
+  EXPECT_EQ(notes[0]["steps"], json::array({"summary"}));
+
+  // Once for a firmware: not with time, not after a restart of the OS, not while the driver names none yet.
+  bench.Run(5.0);
+  bench.Boot();
+  EXPECT_EQ(bench.Safety()["other_firmware"], json::array({"summary"}));
+  bench.Report("");
+  EXPECT_EQ(bench.Safety()["other_firmware"], json::array());
+  bench.Report("0.7.0");
+  EXPECT_TRUE(bench.Events("SETUP_NOTE").empty());
+  EXPECT_EQ(bench.Safety()["open"], true);
+
+  // Another one is told again, the measured one ends the note.
+  bench.Report("0.7.1");
+  notes = bench.Events("SETUP_NOTE");
+  ASSERT_EQ(notes.size(), 1u);
+  EXPECT_EQ(notes[0]["firmware"], "chassis 0.7.1");
+  bench.Report("0.6.36");
+  EXPECT_EQ(bench.Safety()["other_firmware"], json::array());
+  bench.Report("0.7.1");
+  EXPECT_EQ(bench.Events("SETUP_NOTE").size(), 1u);
+  EXPECT_EQ(bench.Safety()["open"], true);
+}
+
+TEST(Summary, ASafetyStepOfOtherFirmwareIsNamedInTheNote) {
+  // blade passed with 0.6.30, stop before the board had told: only blade counts.
+  json record = json::parse(kPassed);
+  record["steps"]["blade"]["result"] = {{"ok", true}, {"firmware", "chassis 0.6.30"}};
+  record["steps"]["stop"]["result"] = {{"ok", true}, {"firmware", "chassis "}};
+  const std::string text = record.dump();
+  Bench bench(text.c_str());
+  EXPECT_EQ(bench.Safety()["other_firmware"], json::array());
+  ASSERT_EQ(bench.Start(), "");
+  bench.Run(0.2);
+  bench.Boot();
+  ASSERT_EQ(bench.Step("summary")["state"], "ok");
+  EXPECT_EQ(bench.Safety()["other_firmware"], json::array({"blade"}));
+  EXPECT_EQ(bench.Safety()["open"], true);
+  const auto notes = bench.Events("SETUP_NOTE");
+  ASSERT_EQ(notes.size(), 1u);
+  EXPECT_EQ(notes[0]["steps"], json::array({"blade"}));
+  EXPECT_EQ(notes[0]["measured"], "chassis 0.6.36");
+}
+
+TEST(Summary, NoNoteWhereTheDriverJudgesTheFirmwareOrTheDateIsByHand) {
+  Bench listed;
+  ASSERT_EQ(listed.Start(), "");
+  listed.Run(0.2);
+  listed.Boot();
+  ASSERT_EQ(listed.Step("summary")["state"], "ok");
+  listed.capabilities.firmware_source = "listed";
+  listed.Report("0.7.0");
+  EXPECT_EQ(listed.Safety()["other_firmware"], json::array());
+  EXPECT_TRUE(listed.Events("SETUP_NOTE").empty());
+
+  Bench hand(kPassed, {kDateKey});
+  hand.capabilities.safety_measurement_date = "2023-01-02";
+  hand.program->OnCapabilities(hand.capabilities);
+  ASSERT_EQ(hand.Start(), "");
+  hand.Run(0.2);
+  hand.Boot();
+  ASSERT_EQ(hand.Step("summary")["state"], "ok");
+  ASSERT_EQ(hand.Safety()["source"], "hand");
+  hand.Report("0.7.0");
+  EXPECT_EQ(hand.Safety()["other_firmware"], json::array());
+  EXPECT_TRUE(hand.Events("SETUP_NOTE").empty());
 }

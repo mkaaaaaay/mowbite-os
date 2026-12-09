@@ -167,6 +167,9 @@ bool Program::Load(const std::string& text, double wall, std::string* why) {
   MarkHardware();
   reset_date_ = file.contains("reset_date") && file["reset_date"].is_string() ? file["reset_date"].get<std::string>()
                                                                               : "";
+  firmware_noted_ = file.contains("firmware_noted") && file["firmware_noted"].is_string()
+                        ? file["firmware_noted"].get<std::string>()
+                        : "";
   if (file.contains("lock_failures") && file["lock_failures"].is_number_unsigned()) {
     lock_.failures = static_cast<uint32_t>(std::min<uint64_t>(file["lock_failures"].get<uint64_t>(), UINT32_MAX));
   }
@@ -237,6 +240,7 @@ std::string Program::Text() const {
                {"version", version_},
                {"steps", std::move(steps)}};
   if (!reset_date_.empty()) file["reset_date"] = reset_date_;
+  if (!firmware_noted_.empty()) file["firmware_noted"] = firmware_noted_;
   // The lock file goes while it is open; its count of failures stays here.
   file["lock_failures"] = lock_.failures;
   // Texts of a board (firmware) may hold bytes that are no UTF-8.
@@ -522,6 +526,11 @@ std::string Program::FirmwareText() const {
     text += (text.empty() ? "" : ", ") + board + " " + version;
   }
   return text;
+}
+
+bool Program::FirmwareTold() const {
+  return capabilities_known_ && std::none_of(capabilities_.firmware.begin(), capabilities_.firmware.end(),
+                                             [](const auto& entry) { return entry.second.empty(); });
 }
 
 void Program::Changed() {
@@ -890,7 +899,10 @@ void Program::CloseWithReset(double wall) {
 
 bool Program::ScheduleReady() const {
   const auto dock_test = records_.find("dock_test");
-  return LockOpen() && dock_test != records_.end() && dock_test->second.state == "ok";
+  const bool required = std::all_of(list_.steps.begin(), list_.steps.end(), [this](const Step& step) {
+    return !Required(step) || records_.at(step.id).state == "ok";
+  });
+  return LockOpen() && required && dock_test != records_.end() && dock_test->second.state == "ok";
 }
 
 bool Program::LockOpen() const {
@@ -924,6 +936,7 @@ json Program::SafetyState() const {
   return {{"open", LockOpen()},
           {"date", date.empty() ? json() : json(date)},
           {"firmware", std::move(firmware)},
+          {"other_firmware", OtherFirmware()},
           {"why", std::move(why)},
           {"source", source.empty() ? json() : json(source)},
           {"closed", std::move(closed)},
@@ -1150,15 +1163,36 @@ std::optional<Refusal> Program::Answer(const json& params, double now, double wa
   return std::nullopt;
 }
 
+std::string Program::ChoiceOf(const Step& choice) const {
+  const Record& record = records_.at(choice.id);
+  if (choice.check != "choice" || record.state != "ok") return "";
+  const json answer = record.answers.value(choice.Word("name"), json());
+  return answer.is_string() ? answer.get<std::string>() : "";
+}
+
+bool Program::Required(const Step& step) const {
+  for (const Step& choice : list_.steps) {
+    if (choice.value_required.empty()) continue;
+    const auto required = choice.value_required.find(ChoiceOf(choice));
+    if (required == choice.value_required.end()) continue;
+    if (std::find(required->second.begin(), required->second.end(), step.id) != required->second.end()) return true;
+  }
+  return false;
+}
+
+void Program::ReopenRequired() {
+  for (const Step& step : list_.steps) {
+    if (RecordOf(step).state != "skipped" || !Required(step)) continue;
+    RecordOf(step) = Record();
+    Changed();
+  }
+}
+
 json Program::ChoiceParams() const {
   json params = json::object();
   for (const Step& step : list_.steps) {
-    const Record& record = records_.at(step.id);
-    if (step.value_params.empty() || record.state != "ok") continue;
-    const json& answer = record.answers.value(step.Word("name"), json());
-    if (answer.is_string() && step.value_params.contains(answer.get<std::string>())) {
-      params.merge_patch(step.value_params[answer.get<std::string>()]);
-    }
+    const std::string answer = ChoiceOf(step);
+    if (!answer.empty() && step.value_params.contains(answer)) params.merge_patch(step.value_params[answer]);
   }
   return params;
 }
@@ -1289,7 +1323,7 @@ std::optional<Refusal> Program::Skip(const json& params, double wall) {
   const Step* found = nullptr;
   if (auto refusal = Common(params, &found)) return refusal;
   const Step& step = *found;
-  if (!step.skippable) return Refuse("NOT_SKIPPABLE", step.id + " cannot be skipped");
+  if (!step.skippable || Required(step)) return Refuse("NOT_SKIPPABLE", step.id + " cannot be skipped");
   if (IsRun(step)) return Refuse("BUSY", step.id + " is running", {{"step", step.id}});
   if (!params.contains("reason") || !params["reason"].is_string()) return BadParam("reason", "reason is no text");
   const std::string reason = params["reason"].get<std::string>();
@@ -1438,7 +1472,9 @@ void Program::Tick(double now, double wall) {
   TickLearning(now);
   TickChoiceParams(now, wall);
   TickRelease(now);
+  ReopenRequired();
   TickWaiting(wall);
+  TickFirmwareNote();
 }
 
 json Program::BoardValues(const Run& run, const Step& step, double elapsed, bool final) const {
@@ -2336,6 +2372,7 @@ json Program::State(double now, const std::map<std::string, std::pair<std::strin
     if (is_run && run_->pressed_at >= 0) ends_at = std::floor(run_->pressed_wall + mowbite_api::kSetupPressedTime);
     if (is_run && AsksGoOn()) ends_at = std::floor(run_->drive_wall + mowbite_api::kSetupPressedTime);
     json picture = ImageOf(images, step.image, false);
+    const bool skippable = step.skippable && !Required(step);
     if (!picture.is_null()) picture["accent"] = ImageOf(images, step.accent, true);
     steps.push_back({{"id", step.id},
                      {"stage", step.stage},
@@ -2351,8 +2388,8 @@ json Program::State(double now, const std::map<std::string, std::pair<std::strin
                      {"confirm", named(step.confirm)},
                      {"start", step.start},
                      {"auto", step.automatic},
-                     {"skippable", step.skippable},
-                     {"skip_reasons", named(step.skip_reasons)},
+                     {"skippable", skippable},
+                     {"skip_reasons", skippable ? named(step.skip_reasons) : json::array()},
                      {"inputs", std::move(inputs)},
                      {"values", Values(step, now, false)},
                      {"parts", std::move(parts)},

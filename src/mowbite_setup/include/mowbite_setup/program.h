@@ -286,7 +286,8 @@ class Program {
   int version() const {
     return version_;
   }
-  // The user may turn the schedule on (setup/schedule_ready): the lock is open and the step dock_test is ok.
+  // The user may turn the schedule on (setup/schedule_ready): the lock is open, the step dock_test is ok and so is
+  // every step the mower chosen has to do (Required).
   bool ScheduleReady() const;
   bool running() const {
     return run_.has_value();
@@ -573,6 +574,8 @@ class Program {
   bool StageDone(const std::string& stage) const;
   bool Complete() const;
   std::string FirmwareText() const;
+  // hw/capabilities came and every board in it names its firmware.
+  bool FirmwareTold() const;
   static bool Fresh(double last, double now, double limit);
   bool Signal(const std::string& role) const;
   // The assigned lines a part of this role can switch.
@@ -589,6 +592,12 @@ class Program {
   bool RestartAllowed(double now) const;
   void WantRestart();
   void TickLearning(double now);
+  // The answer of a choice that is ok, empty else.
+  std::string ChoiceOf(const Step& choice) const;
+  // An answered choice names the step in value_required: setup.skip does not take it.
+  bool Required(const Step& step) const;
+  // A step skipped before it was required is open again.
+  void ReopenRequired();
   // What the answered choices with value_params write, {node: {key: value}}, a later step winning.
   json ChoiceParams() const;
   // The parameter file holds what ChoiceParams gives and nothing else of value_params; after a change the OS restarts
@@ -740,6 +749,12 @@ class Program {
   void ResetSettings(double wall);
   // Takes the settings of the program out of layer_; true when one was there. Again after a write that failed.
   bool EraseSettings();
+  // The safety steps that are ok and the summary that passed, where their result names other firmware than the
+  // boards report now: ids in the order of the list. Empty while a board has not told, with a date by hand, and for a
+  // driver that judges the firmware itself (firmware_source). A result written before every board told does not count.
+  json OtherFirmware() const;
+  // The event SETUP_NOTE once for every firmware the boards report other than the measured one. Nothing closes.
+  void TickFirmwareNote();
   // Who gave the date of hw/capabilities: hand, program, or empty without a date.
   std::string SafetySource() const;
   const Step* SummaryStep() const;
@@ -857,6 +872,10 @@ class Program {
   std::string clock_reason_ = "never_synced";
   // The date setup.reset took out of the parameter file: the driver keeps it until the next restart.
   std::string reset_date_;
+  // The firmware the last SETUP_NOTE of OtherFirmware named, kept in the record; empty while none stands.
+  std::string firmware_noted_;
+  // OtherFirmware of the last tick.
+  json other_firmware_ = json::array();
   // The step blade whose allow_blade waits for the parameter file to be written.
   std::string allow_step_;
   // The owner measurement: firmware_measure_force, the last clear asked for and the last one the driver sent with

@@ -316,8 +316,8 @@ TEST(Program, AFreshProgramShowsItsSteps) {
   EXPECT_EQ(state["current"], "variant");
   EXPECT_FALSE(state["complete"].get<bool>());
   EXPECT_EQ(state["safety"], (json{{"open", false}, {"date", nullptr}, {"firmware", nullptr},
-                                   {"why", "NO_SAFETY_MEASUREMENT"}, {"source", nullptr},
-                                   {"closed", json::array()}, {"firmware_source", ""}}));
+                                   {"other_firmware", json::array()}, {"why", "NO_SAFETY_MEASUREMENT"},
+                                   {"source", nullptr}, {"closed", json::array()}, {"firmware_source", ""}}));
   ASSERT_EQ(state["stages"].size(), 7u);
   EXPECT_EQ(state["stages"][1]["texts"]["de"]["name"], "Eingänge");
   EXPECT_EQ(state["stages"][0]["state"], "open");
@@ -1286,6 +1286,65 @@ TEST(Program, WhatIsRefused) {
   }
 }
 
+TEST(Program, AStepTheMowerChosenRequiresIsNotSkipped) {
+  json list = json::parse(kList);
+  list["steps"][0]["value_required"] = {{"b", json::array({"area"})}};
+  list["steps"][13]["id"] = "dock_test";
+  const std::string text = list.dump();
+  Bench bench(text.c_str());
+  const auto skip = [&](const char* step) {
+    return bench.Refused(
+        bench.program.Skip({{"step", step}, {"version", bench.program.version()}, {"reason", "later"}}, kWall));
+  };
+  const auto answer = [&](const char* value) {
+    return bench.Refused(bench.program.Answer(
+        {{"step", "variant"}, {"version", bench.program.version()}, {"values", {{"variant", value}}}}, bench.now,
+        kWall + bench.now));
+  };
+  // Before the choice every mower may skip it.
+  EXPECT_EQ(bench.StepState("area")["skippable"], true);
+  ASSERT_EQ(skip("area"), "");
+  EXPECT_EQ(bench.StepState("area")["state"], "skipped");
+
+  // The mower of b has to do it: what was skipped is open again.
+  ASSERT_EQ(answer("b"), "");
+  bench.Run(0.2);
+  json area = bench.StepState("area");
+  EXPECT_EQ(area["state"], "open");
+  EXPECT_EQ(area["skippable"], false);
+  EXPECT_EQ(area["skip_reasons"], json::array());
+  EXPECT_EQ(skip("area"), "NOT_SKIPPABLE");
+  EXPECT_EQ(bench.StepState("area")["state"], "open");
+  EXPECT_EQ(skip("station"), "");
+
+  // The schedule waits for it as well.
+  bench.capabilities.safety_measurement_date = "2026-01-01";
+  bench.program.OnCapabilities(bench.capabilities);
+  json record = json::parse(bench.program.Text());
+  record["steps"]["dock_test"]["state"] = "ok";
+  ASSERT_TRUE(bench.program.Load(record.dump(), kWall, nullptr));
+  bench.Run(0.2);
+  ASSERT_EQ(bench.StepState("dock_test")["state"], "ok");
+  EXPECT_FALSE(bench.program.ScheduleReady());
+  World world;
+  world.state = "IDLE";
+  world.areas = 1;
+  world.mowing_allowed = true;
+  bench.program.OnWorld(world);
+  bench.Run(0.2);
+  ASSERT_EQ(bench.StepState("area")["state"], "ok");
+  EXPECT_TRUE(bench.program.ScheduleReady());
+
+  // Another mower: free again, and the schedule does not wait.
+  world.areas = 0;
+  bench.program.OnWorld(world);
+  ASSERT_EQ(answer("a"), "");
+  bench.Run(0.2);
+  EXPECT_EQ(bench.StepState("area")["skippable"], true);
+  EXPECT_EQ(skip("area"), "");
+  EXPECT_TRUE(bench.program.ScheduleReady());
+}
+
 TEST(Program, SkippingAbortingAndResetting) {
   Bench bench;
   const auto skip = [&](const std::string& step, const std::string& reason, json note = nullptr) {
@@ -2003,6 +2062,7 @@ TEST(Lock, AFailedSafetyStepClosesTheLockUntilItPassesAgain) {
   EXPECT_EQ(bench.Safety(), (json{{"open", true},
                                   {"date", "2026-11-17"},
                                   {"firmware", nullptr},
+                                  {"other_firmware", json::array()},
                                   {"why", nullptr},
                                   {"source", "hand"},
                                   {"closed", json::array()}, {"firmware_source", ""}}));

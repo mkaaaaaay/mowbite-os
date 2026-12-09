@@ -12,6 +12,7 @@ namespace mowbite_api {
 // The events and groups of reasons of the setup program (setup.cpp), listed by Events() and Refusals().
 EventEntry SetupStepEvent();
 EventEntry SetupProgramEvent();
+EventEntry SetupNoteEvent();
 EventEntry SetupRefused();
 EventEntry SetupBlocked();
 

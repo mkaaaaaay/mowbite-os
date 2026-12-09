@@ -243,3 +243,29 @@ TEST(Steps, AChoiceWritesOnlyDimensionsBatteryAndCharge) {
   EXPECT_FALSE(ParseSteps(other, &why).has_value());
   EXPECT_NE(why.find("go with choice only"), std::string::npos) << why;
 }
+
+TEST(Steps, AValueOfAChoiceCanRequireSteps) {
+  json list = json::parse(kList);
+  std::string why;
+  const std::string last = list["steps"].back()["id"].get<std::string>();
+  list["steps"][0]["value_required"] = {{"rebuilt", json::array({last})}};
+  const auto read = ParseSteps(list, &why);
+  ASSERT_TRUE(read.has_value()) << why;
+  EXPECT_EQ(read->steps[0].value_required.at("rebuilt"), std::vector<std::string>{last});
+  const auto refused = [&](json required, const char* with) {
+    json other = list;
+    other["steps"][0]["value_required"] = required;
+    EXPECT_FALSE(ParseSteps(other, &why).has_value()) << required.dump();
+    EXPECT_NE(why.find(with), std::string::npos) << why;
+  };
+  refused({{"older", json::array({last})}}, "older is no value");
+  refused({{"rebuilt", last}}, "is no list of steps");
+  refused({{"rebuilt", json::array()}}, "is no list of steps");
+  refused({{"rebuilt", json::array({"nowhere"})}}, "nowhere is no other step");
+  refused({{"rebuilt", json::array({"variant"})}}, "variant is no other step");
+  refused({{"rebuilt", json::array({"raised"})}}, "raised is not skippable anyway");
+  json other = list;
+  other["steps"][8]["value_required"] = json::object();
+  EXPECT_FALSE(ParseSteps(other, &why).has_value());
+  EXPECT_NE(why.find("go with choice only"), std::string::npos) << why;
+}
