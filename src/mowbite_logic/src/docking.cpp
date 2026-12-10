@@ -13,6 +13,8 @@ constexpr double kPoseSpacing = 0.1;
 constexpr double kLineEndTolerance = 0.02;
 // m before its end, 0.05 m past the station, where the contact leg is done without contact.
 constexpr double kContactEndTolerance = 0.005;
+// m back along the line before the contacts are tried once more.
+constexpr double kNudgeBack = 0.05;
 // A try begins by driving out when base_link stands at most kOnLineAcross m beside the line, more than kOutMin m past
 // the approach point and at most kOutMin m past the end of the line, facing along the line within kOnLineAngle either
 // way. Within kOutMin of the approach point there is no straight way to drive.
@@ -42,6 +44,7 @@ const char* DockingLegName(DockingLeg::Kind kind) {
     case DockingLeg::Kind::kClose: return "close";
     case DockingLeg::Kind::kRealign: return "realign";
     case DockingLeg::Kind::kEscape: return "escape";
+    case DockingLeg::Kind::kNudge: return "nudge";
     case DockingLeg::Kind::kApproach:
     default: return "approach";
   }
@@ -216,14 +219,29 @@ DockingLeg DockingSequence::Close() const {
   return leg;
 }
 
-DockingLeg DockingSequence::Contact() const {
-  DockingLeg leg = Onto(DockingLeg::Kind::kContact, Split() ? BlindAlong() : GateAlong(),
-                        config_.approach_distance + config_.overshoot);
+DockingLeg DockingSequence::Contact(double from) const {
+  if (from < 0) from = Split() ? BlindAlong() : GateAlong();
+  DockingLeg leg = Onto(DockingLeg::Kind::kContact, from, config_.approach_distance + config_.overshoot);
   leg.speed = config_.contact_speed;
   // At the station the contacts need some pushing.
   leg.stall_time = config_.contact_timeout;
   leg.end_tolerance = kContactEndTolerance;
   return leg;
+}
+
+DockingLeg DockingSequence::Nudge() const {
+  const double end = config_.approach_distance + config_.overshoot;
+  DockingLeg leg = Onto(DockingLeg::Kind::kNudge, end, end - kNudgeBack);
+  // Away from the station, at the speed onto the contacts.
+  leg.reverse = !contacts_back_;
+  leg.speed = config_.contact_speed;
+  leg.stall_time = out_.stall_time;
+  leg.end_tolerance = kContactEndTolerance;
+  return leg;
+}
+
+DockingLeg DockingSequence::ContactAfterNudge() const {
+  return Contact(config_.approach_distance + config_.overshoot - kNudgeBack);
 }
 
 std::optional<DockingLeg> DockingSequence::Direct(double x, double y) const {

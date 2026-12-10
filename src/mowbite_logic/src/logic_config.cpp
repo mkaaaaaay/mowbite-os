@@ -77,6 +77,7 @@ LogicConfig LoadLogicConfig(rclcpp::Node& node) {
   // The straight way to the station where the planner gives no answer, the platform's.
   config.dock.direct = param("docking_direct", config.dock.direct);
   config.dock.direct_margin = param("direct_margin", config.dock.direct_margin);
+  config.dock.fix_wait = param("dock_fix_wait", config.dock.fix_wait);
   if (!(config.dock.direct_margin > 0) || !std::isfinite(config.dock.direct_margin)) {
     throw std::invalid_argument("direct_margin needs to be above 0");
   }

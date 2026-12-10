@@ -170,6 +170,25 @@ TestCore OntoTheContacts(LogicConfig config = Tron()) {
 
 }  // namespace
 
+TEST(DockingSequence, ANudgeBacksOffAndTriesTheLastPartAgain) {
+  DockConfig config;
+  const DockingSequence docking(config, UndockConfig(), kDock, true);
+  const double end = config.approach_distance + config.overshoot;
+  const DockingLeg nudge = docking.Nudge();
+  EXPECT_EQ(nudge.kind, DockingLeg::Kind::kNudge);
+  // Away from the station: forwards where the mower backs onto it.
+  EXPECT_FALSE(nudge.reverse);
+  EXPECT_DOUBLE_EQ(nudge.speed, config.contact_speed);
+  ASSERT_GE(nudge.poses.size(), 3u);
+  EXPECT_NEAR(docking.Along(nudge.poses.front().x, nudge.poses.front().y), end, 1e-9);
+  EXPECT_NEAR(docking.Along(nudge.poses.back().x, nudge.poses.back().y), end - 0.05, 1e-9);
+  const DockingLeg again = docking.ContactAfterNudge();
+  EXPECT_EQ(again.kind, DockingLeg::Kind::kContact);
+  EXPECT_TRUE(again.reverse);
+  EXPECT_NEAR(docking.Along(again.poses.front().x, again.poses.front().y), end - 0.05, 1e-9);
+  EXPECT_NEAR(docking.Along(again.poses.back().x, again.poses.back().y), end, 1e-9);
+}
+
 TEST(DockingSequence, TheLineOntoTheStation) {
   DockConfig config;
   const DockingSequence docking(config, UndockConfig(), kDock, true);
@@ -667,8 +686,12 @@ TEST(Docking, TheEndOfTheLineWithoutAContactFailsTheTry) {
   LogicConfig config = Tron();
   config.dock.retry_count = 0;
   TestCore core = OntoTheContacts(config);
-  // Past where the station should be: it is not there.
+  // Past where the station should be: it is not there, also not after backing off once.
   core.OnPose(PoseAt(-1.045, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  Take(core, DockingLeg::Kind::kNudge);
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  Take(core, DockingLeg::Kind::kContact);
   core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
   Take(core, DockingLeg::Kind::kOut);
   core.OnPose(PoseAt(-0.22, 0.0, 0.0));
@@ -1099,6 +1122,36 @@ TEST(Docking, ABadPositionWaitsAndGoesOn) {
   EXPECT_FALSE(Find(core.TakeEvents(), "DOCKING_RETRY"));
 }
 
+TEST(Docking, NoContactAtTheEndBacksOffOnceAndTriesAgain) {
+  TestCore core = OntoTheContacts();
+  core.OnPose(PoseAt(-1.04, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  const DockingLeg nudge = Take(core, DockingLeg::Kind::kNudge);
+  EXPECT_FALSE(nudge.reverse);
+  EXPECT_FALSE(Find(core.TakeEvents(), "DOCKING_RETRY"));
+  core.OnPose(PoseAt(-0.99, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  EXPECT_TRUE(Take(core, DockingLeg::Kind::kContact).reverse);
+  // Once a try: no contact again fails the try, out to the approach point first.
+  core.OnPose(PoseAt(-1.04, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  Take(core, DockingLeg::Kind::kOut);
+  core.OnPose(PoseAt(-0.22, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  const auto events = core.TakeEvents();
+  const Event* retry = Find(events, "DOCKING_RETRY");
+  ASSERT_TRUE(retry);
+  EXPECT_NE(retry->details["message"].get<std::string>().find("no contact"), std::string::npos) << retry->details;
+  // The next try may back off once again.
+  Take(core, DockingLeg::Kind::kLine);
+  core.OnPose(PoseAt(-0.74, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  Take(core, DockingLeg::Kind::kContact);
+  core.OnPose(PoseAt(-1.04, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  Take(core, DockingLeg::Kind::kNudge);
+}
+
 TEST(Docking, APositionThatStaysBadEndsDocking) {
   TestCore core = AtTheGate();
   core.OnPoseTimeout();
@@ -1110,10 +1163,12 @@ TEST(Docking, APositionThatStaysBadEndsDocking) {
   core.OnDockingLegEnded(LegEnd::kCanceled, Reason("POSE_LOST", "canceled"));
   EXPECT_TRUE(core.Docking());
   core.TakeEvents();
+  // Not after gps_timeout (10 s): docking waits dock_fix_wait (60 s), RTK often comes back near the station.
   core.OnTick(10.0);
-  core.OnTick(19.0);
-  EXPECT_TRUE(core.Docking());
   core.OnTick(20.0);
+  core.OnTick(69.0);
+  EXPECT_TRUE(core.Docking());
+  core.OnTick(70.0);
   EXPECT_TRUE(core.Idle());
   const auto events = core.TakeEvents();
   const Event* failed = Find(events, "DOCKING_FAILED");
@@ -1121,7 +1176,7 @@ TEST(Docking, APositionThatStaysBadEndsDocking) {
   EXPECT_EQ(failed->details["reason"], "NO_POSITION");
   EXPECT_EQ(failed->details["severity"], "error");
   EXPECT_EQ(failed->details["attempts"], 1);
-  EXPECT_NE(failed->details["message"].get<std::string>().find("no good position for 10 s"), std::string::npos);
+  EXPECT_NE(failed->details["message"].get<std::string>().find("no good position for 60 s"), std::string::npos);
 }
 
 TEST(Docking, WithoutTheSafetyMeasurementDockingFails) {

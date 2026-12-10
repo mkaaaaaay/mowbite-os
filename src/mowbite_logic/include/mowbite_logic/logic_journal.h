@@ -53,8 +53,10 @@ inline void from_json(const nlohmann::json& j, UndockPath& path) {
   j.at("stall_time").get_to(path.stall_time);
   path.reverse = j.value("reverse", false);
 }
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(DockConfig, approach_distance, speed, contact_speed, gate_distance, gate_lateral,
-                                   gate_heading, overshoot, contact_timeout, retry_count, direct, direct_margin)
+// fix_wait only from journals since it came.
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(DockConfig, approach_distance, speed, contact_speed, gate_distance,
+                                                gate_lateral, gate_heading, overshoot, contact_timeout, retry_count,
+                                                direct, direct_margin, fix_wait)
 // frame only where it is the station frame, so that journals of legs in the map stay as they were.
 inline void to_json(nlohmann::json& j, const DockingLeg& leg) {
   j = nlohmann::json{{"kind", leg.kind},
@@ -176,7 +178,7 @@ static_assert(sizeof(MapEdit) == 168);
 static_assert(sizeof(JobArea) == 80);
 static_assert(sizeof(UndockConfig) == 56);
 static_assert(sizeof(UndockPath) == 72);
-static_assert(sizeof(DockConfig) == 80);
+static_assert(sizeof(DockConfig) == 88);
 static_assert(sizeof(DockingLeg) == 120);
 static_assert(sizeof(ChargeConfig) == 40);
 static_assert(sizeof(JobPose) == 32);
@@ -185,7 +187,7 @@ static_assert(sizeof(JobProgress) == 160);
 static_assert(sizeof(HardwareSnapshot) == 72);
 static_assert(sizeof(PoseSnapshot) == 40);
 static_assert(sizeof(CalibrationConfig) == 32);
-static_assert(sizeof(LogicConfig) == 688);
+static_assert(sizeof(LogicConfig) == 696);
 static_assert(sizeof(StuckConfig) == 24);
 static_assert(sizeof(MarkerConfig) == 64);
 static_assert(sizeof(DockMarkerSample) == 48);

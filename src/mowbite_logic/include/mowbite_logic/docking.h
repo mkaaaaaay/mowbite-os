@@ -39,6 +39,8 @@ struct DockConfig {
   // there where CheckDirectRoute finds that way free, base_link at most direct_margin m off it; off: the try fails.
   bool direct = true;
   double direct_margin = 0.15;
+  // s docking waits for a good position before it fails, at least gps_timeout: RTK often comes back near the station.
+  double fix_wait = 60.0;
 };
 
 // The frame of a leg: the map (localization/pose) or the station frame (localization/dock_pose, SOURCE_DOCK).
@@ -52,8 +54,9 @@ struct DockingLeg {
   // station, without the planner. kClose: in the station frame from the gate to where the marker leaves the image.
   // kRealign: by the marker, from beside the start of the line away from the station along it, onto it. kEscape:
   // straight ahead or back along the heading, or on an arc ahead, to where the follower found room for the turn it
-  // refused at the start of kApproach.
-  enum class Kind { kApproach, kOut, kLine, kContact, kDirect, kClose, kRealign, kEscape };
+  // refused at the start of kApproach. kNudge: from the end of kContact without a contact kNudgeBack m back along the
+  // line, before kContact once more.
+  enum class Kind { kApproach, kOut, kLine, kContact, kDirect, kClose, kRealign, kEscape, kNudge };
   Kind kind = Kind::kApproach;
   // kApproach: the point in front of the station, facing the way the mower faces on it.
   DockPose goal;
@@ -125,7 +128,11 @@ class DockingSequence {
   // From the gate: kClose where the contact stretch is split, else kContact.
   DockingLeg AfterGate() const;
   DockingLeg Close() const;
-  DockingLeg Contact() const;
+  // From from m along the line (below 0: where the contact stretch begins) to the end of the line.
+  DockingLeg Contact(double from = -1.0) const;
+  // Back from the end of the line, and where it ends along the line (ContactAfterNudge).
+  DockingLeg Nudge() const;
+  DockingLeg ContactAfterNudge() const;
   // The straight way from base_link at (x, y) to the approach point: poses along it, the last one facing the way the
   // mower faces on the station, base_link at most direct_margin off them. None from within 0.1 m of the approach
   // point: the line begins there.

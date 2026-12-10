@@ -99,6 +99,7 @@ void DockingPart::BeginDocking(CoreAccess core) {
   escape_tries_.reset();
   docking_failure_.reset();
   realigned_ = false;
+  nudged_ = false;
   docking_gps_wait_ = false;
   docking_obstacle_wait_ = false;
   docking_gps_since_.reset();
@@ -326,10 +327,20 @@ void DockingPart::OnDockingLegEnded(CoreAccess core, LegEnd end, const Reason& r
     }
     case DockingLeg::Kind::kClose: docking_leg_due_ = Legs().Contact(); break;
     case DockingLeg::Kind::kRealign: docking_leg_due_ = marker_legs_.Line(-marker_legs_.RealignBack()); break;
-    case DockingLeg::Kind::kContact:
+    case DockingLeg::Kind::kContact: {
+      // Once a try, and only without any contact reported: a little back and onto the contacts again.
+      const auto& hw = core.hw();
+      const bool no_contact = hw.telemetry_ok && !hw.dock_contact && !hw.dock_contact_raw;
+      if (no_contact && !std::exchange(nudged_, true)) {
+        core.Notify("Docking: no contact at the end of the line, a little back and onto the contacts once more");
+        docking_leg_due_ = Legs().Nudge();
+        break;
+      }
       DockingTryFailed(core, Reason("dock_failed", "Docking failed: no contact with the docking station up to " +
                                                  Metres(core.config().dock.overshoot) + " m past it"));
       break;
+    }
+    case DockingLeg::Kind::kNudge: docking_leg_due_ = Legs().ContactAfterNudge(); break;
     // Ended above (OnWayOutEnded).
     case DockingLeg::Kind::kEscape: break;
   }
@@ -538,6 +549,7 @@ void DockingPart::OnChargeResult(CoreAccess core, ChargeCheck::Result result) {
 void DockingPart::CountDockingFailure(CoreAccess core, Reason why, bool last) {
   docking_failure_.reset();
   realigned_ = false;
+  nudged_ = false;
   // In a series of docking.test the first failure ends it.
   const bool again = docking_.Failed() && !last && !Series();
   const char* type = again ? "DOCKING_RETRY" : "DOCKING_FAILED";
@@ -587,10 +599,11 @@ void DockingPart::TickDocking(CoreAccess core, double now_s) {
     return;
   }
   docking_gps_good_since_.reset();
-  if (now_s - *docking_gps_since_ < core.config().gps_timeout) return;
+  const double wait = std::max(core.config().gps_timeout, core.config().dock.fix_wait);
+  if (now_s - *docking_gps_since_ < wait) return;
   // Why it waited in vain, with the names of a refused start.
   char text[128];
-  std::snprintf(text, sizeof(text), "Docking failed: no good position for %.0f s", core.config().gps_timeout);
+  std::snprintf(text, sizeof(text), "Docking failed: no good position for %.0f s", wait);
   Reason why;
   if (!mower) {
     why = Reason("NO_POSITION", std::string(text) + ": no position from the localization");
@@ -670,6 +683,7 @@ void DockingPart::CancelDockingLeg(CoreAccess core, const Reason& why) {
 }
 
 void DockingPart::Docked(CoreAccess core) {
+  nudged_ = false;
   charge_watch_.Confirm();
   core.AddEvent("DOCKED", {{"guide", Guide()}});
   core.Notify("Docked");

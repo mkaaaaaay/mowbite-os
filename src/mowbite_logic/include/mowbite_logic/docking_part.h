@@ -220,8 +220,9 @@ class DockingPart {
   // gave a direction.
   double test_start_along_ = 0.0;
   bool marker_started_ = false;
-  // The try backed off from beside the start of the line by the marker already.
+  // The try backed off from beside the start of the line by the marker already, and once from the end of the line.
   bool realigned_ = false;
+  bool nudged_ = false;
   bool marker_untrusted_ = false;
   bool marker_sight_ = false;
   // The legs in the station frame; the try chose the marker or the position; docking asks for the marker; the frame of

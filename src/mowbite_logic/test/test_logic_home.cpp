@@ -376,6 +376,9 @@ TEST(GoingHome, DockingFailsWithTheReasonOfThePosition) {
     core.TakeEvents();
     core.OnTick(0);
     core.OnTick(10);
+    // Docking waits dock_fix_wait (60 s), not gps_timeout.
+    EXPECT_TRUE(core.Docking()) << c.code;
+    core.OnTick(60);
     EXPECT_TRUE(core.Idle()) << c.code;
     const auto taken = core.TakeEvents();
     const Event* failed = Find(taken, "DOCKING_FAILED");

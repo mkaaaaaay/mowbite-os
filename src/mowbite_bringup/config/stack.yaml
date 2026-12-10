@@ -177,6 +177,9 @@ mowbite_logic:
     # params.set.
     docking_direct: true
     direct_margin: 0.15
+    # Without a good position docking waits up to dock_fix_wait s (at least gps_timeout) where it stands, the blade
+    # off, before it fails: near the station RTK often comes back within a minute.
+    dock_fix_wait: 60.0
     # docking.test docks by the dock marker alone (marker_range under /**), every leg in the station frame: it waits
     # up to marker_wait s for a good pose from the marker before a try fails, and when the marker was lost on the way
     # in; base_link may be marker_cross_track m off each path there; at the gate the way along the line by the marker
