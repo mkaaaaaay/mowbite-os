@@ -1266,6 +1266,9 @@
           "$ref": "#/$defs/event.CORRECTIONS"
         },
         {
+          "$ref": "#/$defs/event.OPENMOWER_SWITCH"
+        },
+        {
           "$ref": "#/$defs/event.CAMERA_CHANGED"
         },
         {
@@ -7707,6 +7710,63 @@
       "type": "object",
       "x-emitter": "obstacles"
     },
+    "event.OPENMOWER_SWITCH": {
+      "additionalProperties": false,
+      "description": "The MowBite Updater took openmower.back: it switches back to OpenMower, MowBite OS stops on the way; how it went is in openmower.status",
+      "properties": {
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "message": {
+          "description": "English text",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Always BACK",
+          "enum": [
+            "BACK"
+          ],
+          "type": "string"
+        },
+        "resume": {
+          "description": "auto when it goes on by itself, user when it waits for the user",
+          "enum": [
+            "auto",
+            "user"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "How bad it is",
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "OPENMOWER_SWITCH",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "reason",
+        "message",
+        "severity"
+      ],
+      "type": "object",
+      "x-emitter": "net"
+    },
     "event.POSITION_JUMP": {
       "additionalProperties": false,
       "description": "The position jumped back onto GPS",
@@ -9639,6 +9699,7 @@
               "INCIDENT",
               "MAP_DATUM",
               "CORRECTIONS",
+              "OPENMOWER_SWITCH",
               "CAMERA_CHANGED",
               "OBSTACLE_SEEN",
               "OBSTACLE_AVOIDED",
@@ -13893,6 +13954,136 @@
       },
       "required": [
         "configured"
+      ],
+      "type": "object"
+    },
+    "openmower.back.params": {
+      "description": "The params of openmower.back: None",
+      "type": "object"
+    },
+    "openmower.back.result": {
+      "additionalProperties": false,
+      "description": "The result of openmower.back: Taken by the updater",
+      "properties": {
+        "accepted": {
+          "description": "Always true",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "accepted"
+      ],
+      "type": "object"
+    },
+    "openmower.status.params": {
+      "description": "The params of openmower.status: None",
+      "type": "object"
+    },
+    "openmower.status.result": {
+      "additionalProperties": false,
+      "description": "The result of openmower.status: The way back",
+      "properties": {
+        "last_back": {
+          "additionalProperties": false,
+          "description": "The last way back the updater noted, null for none",
+          "properties": {
+            "map": {
+              "description": "os: OpenMower got the map of MowBite OS; os_lost: so, without what it could not take; old: OpenMower kept its map from before; old_unsafe: so, the export of MowBite OS was refused as unsafe",
+              "enum": [
+                "os",
+                "os_lost",
+                "old",
+                "old_unsafe"
+              ],
+              "type": "string"
+            },
+            "t": {
+              "description": "When, unix time in s",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "t",
+            "map"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "progress": {
+          "additionalProperties": false,
+          "description": "With running: the step of the updater; null else",
+          "properties": {
+            "percent": {
+              "description": "How far in %, null where the step tells none",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "since": {
+              "description": "Since when the step runs, unix time in s",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "step": {
+              "description": "The step of the updater, e.g. back",
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "percent",
+            "since"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "With failed: not_docked or busy (the updater found the mower off the station or busy), stop, back or keep (it stopped halfway; openmower.back goes on from there), other; null else",
+          "enum": [
+            "not_docked",
+            "busy",
+            "stop",
+            "back",
+            "keep",
+            "other",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "description": "ready: it can go back; running: a switch is on its way; failed: the last one stopped, reason says why and MowBite OS goes on; unavailable: the updater gave no answer at its last look",
+          "enum": [
+            "ready",
+            "running",
+            "failed",
+            "unavailable"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When the updater noted its last outcome, unix time in s; null for none",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "reason",
+        "progress",
+        "t",
+        "last_back"
       ],
       "type": "object"
     },
@@ -23679,11 +23870,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:96",
+  "$id": "urn:mowbite-os:api:97",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 96,
+  "x-api": 97,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -24976,6 +25167,20 @@
       "offered": "only with access_over_rpc",
       "params": "#/$defs/ntrip.set.params",
       "result": "#/$defs/ntrip.set.result"
+    },
+    "openmower.back": {
+      "description": "Hands the switch back to OpenMower to the MowBite Updater: only at rest, on the docking station and with the blade still, else OPENMOWER_REFUSED; OPENMOWER_SWITCH once it took it. The updater checks rest and dock again when it runs the switch; its outcome is in openmower.status. No login yet: AUTH_CONFIRM_NEEDED comes once mowbite-host with its login runs in the compose stack",
+      "node": "mowbite_net",
+      "offered": "while the MowBite Updater on 127.0.0.1:8083 says MowBite OS runs in OpenMower's place (os_switch on)",
+      "params": "#/$defs/openmower.back.params",
+      "result": "#/$defs/openmower.back.result"
+    },
+    "openmower.status": {
+      "description": "The way back to OpenMower as the MowBite Updater beside the OS gave it at its last look (every 30 s, every 5 s while a switch is on its way)",
+      "node": "mowbite_net",
+      "offered": "while the MowBite Updater on 127.0.0.1:8083 says MowBite OS runs in OpenMower's place (os_switch on)",
+      "params": "#/$defs/openmower.status.params",
+      "result": "#/$defs/openmower.status.result"
     },
     "params.set": {
       "description": "Changes settings of x-settings in IDLE, mow_height_mm alone at any time; all or nothing, a value outside its range is set to the bound",
@@ -28909,6 +29114,112 @@
             "severity": "warning"
           }
         ]
+      }
+    },
+    "OPENMOWER_REFUSED": {
+      "BLADE_ON": {
+        "class": "cause",
+        "description": "The blade runs, or it is not known to stand still",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Warten, bis das Messer steht, dann noch einmal versuchen.",
+            "help": "Das Messer läuft oder es ist nicht bekannt, dass es steht.",
+            "name": "Messer läuft"
+          },
+          "en": {
+            "fix": "Wait until the blade has stopped, then try again.",
+            "help": "The blade runs, or it isn't known to stand still.",
+            "name": "Blade running"
+          }
+        }
+      },
+      "NOT_AT_REST": {
+        "class": "cause",
+        "description": "The mower is not at rest: it works, is driven or calibrated, or its blade runs",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Warten, bis der Mäher fertig ist und im Dock steht, dann noch einmal versuchen.",
+            "help": "Zurück zu OpenMower geht nur, wenn der Mäher nichts tut und kein Notaus aktiv ist.",
+            "name": "Mäher nicht in Ruhe"
+          },
+          "en": {
+            "fix": "Wait until the mower is done and in the dock, then try again.",
+            "help": "Going back to OpenMower only works while the mower does nothing and no emergency is active.",
+            "name": "Mower not at rest"
+          }
+        }
+      },
+      "NOT_DOCKED": {
+        "class": "cause",
+        "description": "The mower is not on the docking station: a plan of the schedule starts only from there",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Den Mäher zur Ladestation schicken, dann noch einmal versuchen.",
+            "help": "Zurück zu OpenMower geht nur, wenn der Mäher auf der Ladestation steht.",
+            "name": "Nicht im Dock"
+          },
+          "en": {
+            "fix": "Send the mower to the docking station, then try again.",
+            "help": "Going back to OpenMower only works while the mower is on the docking station.",
+            "name": "Not docked"
+          }
+        }
+      },
+      "SWITCHING": {
+        "class": "cause",
+        "description": "A switch between MowBite OS and OpenMower is on its way already",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Warten, bis er fertig ist.",
+            "help": "Ein Wechsel läuft schon.",
+            "name": "Wechsel läuft"
+          },
+          "en": {
+            "fix": "Wait until it has finished.",
+            "help": "A switch is already running.",
+            "name": "Switch running"
+          }
+        }
+      },
+      "UPDATER": {
+        "class": "cause",
+        "description": "The MowBite Updater does not answer, offers no way back or did not take the switch",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Kurz warten und noch einmal versuchen. Hilft das nicht, den Updater im Browser öffnen.",
+            "help": "Der MowBite Updater antwortet nicht oder hat den Wechsel nicht angenommen.",
+            "name": "Updater nicht bereit"
+          },
+          "en": {
+            "fix": "Wait a moment and try again. If that doesn't help, open the updater in the browser.",
+            "help": "The MowBite Updater doesn't answer or didn't take the switch.",
+            "name": "Updater not ready"
+          }
+        }
+      }
+    },
+    "OPENMOWER_SWITCH": {
+      "BACK": {
+        "class": "cause",
+        "description": "The MowBite Updater took openmower.back and switches back to OpenMower",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info"
       }
     },
     "POSITION_JUMP": {
