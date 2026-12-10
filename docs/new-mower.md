@@ -766,8 +766,8 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   result against an expected diff; replace closed vendor drivers with own or mainline ones and list in the symbol
   comparison what is left. Give the kernel its own release name, so vendor modules never load into it. Test it in
   qemu `-M virt,virtualization=on` before the mower: the Rockchip drivers call the secure firmware through SMC, which
-  needs EL2. A hardware watchdog that cannot stop keeps a halted board resetting: a rootfs that halts after a crash
-  loop needs another way out.
+  needs EL2. A hardware watchdog that cannot stop resets a halted board too: to end a crash loop, switch off instead of
+  halting (the Tron: `mowbite-crash` after three crashes within an hour).
 - The app comes from `mowbite-web` (`web/mowbite_web.py`, standard library only): port 80 from
   `mowbite-web.socket`, the service as its own user `mowbite-web` in no group, no root, no capability, nothing to
   write. GET and HEAD only, `/cgi-bin/*` is always 404 (the app reads that as "no container"); only `/app.json`,

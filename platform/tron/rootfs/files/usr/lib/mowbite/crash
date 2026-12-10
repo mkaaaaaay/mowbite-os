@@ -3,8 +3,8 @@
 # see, or such a console record with a panic line, means that boot ended in an oops or a panic. On the Tron the first
 # dmesg zone does not survive the reset, so a panic without an oops before it leaves only the console record. Then
 # /run/mowbite/crash ("<unix time> <reason>") keeps MowBite OS from resuming on its own and the crash goes into
-# /var/lib/mowbite/crashes. After three crashes within an hour the next panic halts instead of rebooting
-# (/run/mowbite/crash-latch), except during the trial period, whose fallback needs the reboots.
+# /var/lib/mowbite/crashes. After three crashes within an hour the mower switches itself off, so a crash loop ends;
+# switched on again by hand it starts as usual. Not during the trial period, whose fallback needs the reboots.
 # The reason ends in " at <function>" when the record shows where the last oops happened (tron_vision reads it).
 set -eu
 # CRASH_ROOT only for the test.
@@ -13,7 +13,6 @@ PSTORE=$R/var/lib/systemd/pstore
 SEEN=$R/var/lib/mowbite/pstore-seen
 CRASHES=$R/var/lib/mowbite/crashes
 FLAG=$R/run/mowbite/crash
-LATCH=$R/run/mowbite/crash-latch
 TRIAL=$R/etc/mowbite/probezeit
 KEEP=10
 LOOP=3
@@ -21,6 +20,7 @@ WINDOW=3600
 # Age is limited by tmpfiles (14 days for this directory), size here.
 MAX_KB=20480
 export LC_ALL=C
+off=
 
 # One line per record: path, size and mtime, which systemd-pstore copies from the record (dmesg: the crash time,
 # console: this boot).
@@ -65,11 +65,10 @@ if [ -n "$crashed" ]; then
     n=$(awk -v since=$(($(date +%s) - WINDOW)) '$1 >= since' "$CRASHES" | wc -l)
     if [ "$n" -ge "$LOOP" ]; then
         if [ -e "$TRIAL" ]; then
-            echo "crash: $n crashes within an hour, trial period: a panic still reboots"
+            echo "crash: $n crashes within an hour, trial period: it keeps rebooting"
         else
-            sysctl -q kernel.panic=0
-            echo "$n crashes within an hour, a panic halts in this boot" > "$LATCH"
-            echo "crash: $n crashes within an hour, a panic halts in this boot"
+            echo "crash: $n crashes within an hour, the mower switches off"
+            off=1
         fi
     fi
 fi
@@ -83,3 +82,7 @@ if [ -d "$PSTORE" ]; then
     find "$PSTORE" -mindepth 1 -type d -empty -delete
 fi
 records | replace "$SEEN"
+# Only now, with the records of this crash seen: the next start by hand counts no crash and runs as usual.
+if [ -n "$off" ] && [ -z "$R" ]; then
+    systemctl --no-block poweroff
+fi
