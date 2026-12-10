@@ -1143,9 +1143,12 @@ adds a `Hardware` entry to `HARDWARE` in `modem.py`:
 - `hold` and `pulses`: the pins that switch the modem on, as sysfs numbers: held high, then each pulse at its level
   for its seconds. Measure the order from the vendor's start before writing it down; `boot_wait` is how long the AT
   port takes to show.
-- Over `net` nothing comes in that the mower did not start (nftables, table `mowbite_cellular`); without the program
-  `nft` the host uses libnftables, without both the modem stays off. Add `interface-name:<net>` to
-  `no-auto-default` of NetworkManager (`30-mobile.conf` of the Tron) so no automatic profile comes up before it.
+- Over `net` nothing opens a connection to the mower: the host loads its rules into the mangle table of ip_tables
+  through the socket options (`xtables.py`, no program needed; without connection tracking only answers by their
+  flags and ports). The kernel needs `IP_NF_IPTABLES` and `IP_NF_MANGLE` (check `/proc/net/ip_tables_names`); a
+  table that holds rules of someone else is left alone. Without the rules, with IPv6 on `net` or with a public
+  address from the network there is no data. Add `interface-name:<net>` to `no-auto-default` of NetworkManager
+  (`30-mobile.conf` of the Tron) so no automatic profile comes up before it.
 - eSIM: lpac as its own program under `/usr/lib/mowbite/lpac` (AGPL-3.0, its source with the patches is published),
   driver `at_csim`; check first that the modem passes long chip steps through `AT+CSIM` (`AT+CGLA` broke off after
   3 s on the EG25-G). After a switch of profile the modem is restarted: it reads the SIM only when it starts.

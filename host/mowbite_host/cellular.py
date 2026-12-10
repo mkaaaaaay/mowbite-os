@@ -2,7 +2,8 @@
 a firewall that lets nothing in from outside, the profiles of the eSIM (lpac), SMS to send, a watchdog and the data
 used.
 
-Rules: Over the mobile interface nothing connects from outside (nftables, fail closed: without the firewall no data).
+Rules: Over the mobile interface nothing connects from outside (rules in ip_tables, xtables.py; fail closed: without
+them no modem), no IPv6 and data only with a private address of the network (NAT of the operator as a second wall).
 The activation code of an eSIM profile is a secret: it goes to lpac over stdin only, never into argv, a file, the log or
 a status. SMS only go out; what comes in is read, counted and deleted, never executed. Changes that cut the connection
 (switching or deleting a profile, restart) wait while a mowing job runs (may_change).
@@ -11,7 +12,7 @@ One thread does all the work (run); the calls of the service only queue a job or
 on when the service stops; its next start takes it over (adopt).
 """
 import contextlib
-import ctypes
+import ipaddress
 import json
 import os
 import queue
@@ -20,7 +21,7 @@ import threading
 import time
 import uuid
 
-from mowbite_host import Refused, command, files, modem
+from mowbite_host import Refused, command, files, modem, xtables
 from mowbite_host.modem import AtError, AtPort, AtTimeout
 
 MODES = ("off", "always", "no_wifi")
@@ -41,6 +42,7 @@ RESTARTS_PER_HOUR = 3
 UNREGISTERED_RESTART = 900.0
 REGISTER_WAIT = 120.0
 DATA_RETRY = 60.0
+EXPOSED_RETRY = 3600.0
 MAX_JOBS = 8
 LPAC_TIMEOUT = {"add": 900, "enable": 180, "disable": 180, "delete": 180, "rename": 60, "list": 120,
                 "notification": 120}
@@ -49,7 +51,6 @@ ESIM_JOBS = ("add", "enable", "disable", "delete", "rename")
 CUTTING = ("enable", "disable", "delete", "restart")
 CONNECTION = "mowbite-cellular"
 CONNECTION_UUID = str(uuid.uuid5(uuid.NAMESPACE_DNS, "mowbite-cellular"))
-TABLE = "mowbite_cellular"
 # Behind the WLAN (NetworkManager: 600) and the cable (100).
 METRIC = 900
 ACTIVATION = re.compile(r"(?:LPA:)?1\$[A-Za-z0-9.\-]{1,100}\$[A-Za-z0-9\-]{0,100}(?:\$[0-9.]{0,40})?(?:\$1)?", re.I)
@@ -58,6 +59,9 @@ ICCID = re.compile(r"[0-9]{18,20}")
 INTERFACE = re.compile(r"[a-z][a-z0-9]{0,14}")
 APN = re.compile(r"[A-Za-z0-9._\-]{0,63}")
 ADDRESS = re.compile(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}")
+# Addresses behind the NAT of an operator; any other address means the mower is reachable from the internet.
+PRIVATE = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")]
+PORTS = (32768, 60999)
 
 
 class Invalid(Exception):
@@ -109,50 +113,10 @@ def check_limit(limit):
     return limit
 
 
-def firewall_rules(net):
-    if not INTERFACE.fullmatch(net):
-        raise ValueError(net)
-    # Only answers to what the mower started come in over the mobile interface. The DHCP client takes its first lease
-    # over a packet socket, which this hook does not see; later renewals are answers.
-    return (f"table inet {TABLE}\ndelete table inet {TABLE}\n"
-            f"table inet {TABLE} {{\n"
-            "  chain input {\n    type filter hook input priority -10; policy accept;\n"
-            f'    iifname "{net}" ct state established,related accept\n'
-            f'    iifname "{net}" drop\n  }}\n'
-            "  chain forward {\n    type filter hook forward priority -10; policy accept;\n"
-            f'    iifname "{net}" drop\n  }}\n}}\n')
-
-
-# (exit code, output, first error line) of nft commands through libnftables, for a system that has the library (a
-# dependency of NetworkManager) but not the program nft. FileNotFoundError without the library.
-def libnft(commands):
-    try:
-        lib = ctypes.CDLL("libnftables.so.1")
-    except OSError:
-        raise FileNotFoundError("libnftables.so.1") from None
-    lib.nft_ctx_new.restype = ctypes.c_void_p
-    for name in ("nft_ctx_free", "nft_ctx_buffer_output", "nft_ctx_buffer_error"):
-        getattr(lib, name).argtypes = [ctypes.c_void_p]
-    lib.nft_run_cmd_from_buffer.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
-    for name in ("nft_ctx_get_output_buffer", "nft_ctx_get_error_buffer"):
-        getattr(lib, name).argtypes = [ctypes.c_void_p]
-        getattr(lib, name).restype = ctypes.c_char_p
-    ctx = lib.nft_ctx_new(0)
-    try:
-        lib.nft_ctx_buffer_output(ctx)
-        lib.nft_ctx_buffer_error(ctx)
-        code = lib.nft_run_cmd_from_buffer(ctx, commands.encode())
-        out = (lib.nft_ctx_get_output_buffer(ctx) or b"").decode(errors="replace")
-        err = (lib.nft_ctx_get_error_buffer(ctx) or b"").decode(errors="replace").strip()
-    finally:
-        lib.nft_ctx_free(ctx)
-    return (0 if code == 0 else 1), out, err.splitlines()[0] if err else ""
-
-
 def connection_profile(net, metric=METRIC):
     return "\n".join(["[connection]", f"id={CONNECTION}", f"uuid={CONNECTION_UUID}", "type=ethernet",
                       f"interface-name={net}", "autoconnect=false", "", "[ethernet]", "",
-                      "[ipv4]", "method=auto", f"route-metric={metric}", "", "[ipv6]", "method=ignore", ""])
+                      "[ipv4]", "method=auto", f"route-metric={metric}", "", "[ipv6]", "method=disabled", ""])
 
 
 def profile_view(item):
@@ -173,9 +137,9 @@ class Cellular:
 
     def __init__(self, paths, run=command.run, hardware=modem.TRON, wifi_up=None, may_change=lambda: True,
                  sleep=time.sleep, clock=time.monotonic, wall=time.time, gpio_write=None, at_scale=1.0,
-                 on_change=None, on_route=None):
+                 on_change=None, on_route=None, firewall=None):
         self.paths, self.command, self.hw = paths, run, hardware
-        self.libnft = libnft
+        self.firewall = firewall or xtables.Table("mangle")
         self.wifi_up = wifi_up or (lambda: True)
         self.may_change = may_change
         self.on_change = on_change or (lambda status: None)
@@ -547,7 +511,8 @@ class Cellular:
             with self._lock:
                 self._data = False
             return
-        self._check_route()
+        if not self._refused_exposed():
+            self._check_route()
 
     # (address, gateway) of the interface from NetworkManager; None while it has none.
     def _address(self):
@@ -761,24 +726,60 @@ class Cellular:
 
     # ---- data ------------------------------------------------------------------------------------------------
 
-    def _nft(self, commands):
+    # The range of ports the kernel hands out to outgoing sockets: answers over UDP come back to these.
+    def _ports(self):
         try:
-            return self.command(["nft", "-f", "-"], input=commands)
-        except FileNotFoundError:
-            return self.libnft(commands)
+            with open(self.paths.prefix + "/proc/sys/net/ipv4/ip_local_port_range") as f:
+                low, high = (int(x) for x in f.read().split())
+            return low, high
+        except (OSError, ValueError):
+            return PORTS
 
-    # Loads the rules and reads them back; False (and no data, no modem) when that does not work.
+    # Loads the rules unless they are there and checks them; False (and no data, no modem) when that does not work.
     def _firewall(self):
         try:
-            code, _, err = self._nft(firewall_rules(self.hw.net))
-            if code != 0:
-                self.log.line(f"firewall: {err or code}")
-                return False
-            code, out, _ = self._nft(f"list table inet {TABLE}")
-        except FileNotFoundError:
-            self.log.line("firewall: neither nft nor libnftables on this mower")
+            if self.firewall.hold(xtables.rules(self.hw.net, self._ports())):
+                self.log.line("firewall loaded")
+            return True
+        except (xtables.Unavailable, xtables.Foreign, OSError, ValueError) as error:
+            self.log.line(f"firewall: {error}")
             return False
-        return code == 0 and f'iifname "{self.hw.net}" drop' in out
+
+    # No IPv6 over the interface (ip_tables does not see it): NetworkManager switches it off, this checks and insists.
+    def _no_ipv6(self):
+        path = f"{self.paths.prefix}/proc/sys/net/ipv6/conf/{self.hw.net}/disable_ipv6"
+        if not os.path.exists(path):
+            return True
+        with contextlib.suppress(OSError):
+            with open(path) as f:
+                if f.read().strip() == "1":
+                    return True
+            with open(path, "w") as f:
+                f.write("1")
+            with open(path) as f:
+                return f.read().strip() == "1"
+        return False
+
+    # Takes the data connection down when it is exposed; tries again in an hour.
+    def _refused_exposed(self):
+        why = self._exposed()
+        if not why:
+            return False
+        self.log.line(f"data off: {why}")
+        self._undial()
+        with self._lock:
+            self._message = f"no data: {why}"
+        self._next_data = self._clock() + EXPOSED_RETRY
+        return True
+
+    # Why the data connection that came up must not stay, or None.
+    def _exposed(self):
+        if not self._no_ipv6():
+            return f"IPv6 stays on over {self.hw.net}"
+        found = self._address()
+        if found and not any(ipaddress.ip_address(found[0]) in net for net in PRIVATE):
+            return "the network gave a public address, reachable from the internet"
+        return None
 
     def _nmcli(self, *args, timeout=60):
         try:
@@ -813,6 +814,8 @@ class Cellular:
         if code != 0:
             self._message = f"no address over {self.hw.net}: {err or code}"
             self.log.line(f"nmcli up failed: {err or code}")
+            return
+        if self._refused_exposed():
             return
         with self._lock:
             self._data, self._message = True, None

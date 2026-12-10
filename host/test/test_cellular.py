@@ -18,7 +18,9 @@ import unittest
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "boot"))
-from mowbite_host import Refused, alerts, cellular, modem  # noqa: E402
+import struct  # noqa: E402
+
+from mowbite_host import Refused, alerts, cellular, modem, xtables  # noqa: E402
 from mowbite_host.modem import AtError, AtPort, AtTimeout  # noqa: E402
 from mowbite_host.paths import Paths  # noqa: E402
 
@@ -153,8 +155,7 @@ class Base(unittest.TestCase):
         self.commands = []
         self.profiles = [self.profile(ICCID_MAKER, "provisioning", False), self.profile(ICCID_OPERATOR, "operational", True)]
         self.lpac_fail = None
-        self.nft = True
-        self.nft_loads = True
+        self.firewall_ok = True
         self.nmcli_code = 0
         self.usb0 = "connected"
         self.address = "10.74.1.2"
@@ -164,16 +165,15 @@ class Base(unittest.TestCase):
         self.may_change = True
         self.cell = cellular.Cellular(self.paths, self.execute, modem.TRON, lambda: self.wifi, lambda: self.may_change,
                                       self.clock.sleep, self.clock, self.clock.wall, self.gpio_write, at_scale=0.1,
-                                      on_change=self.events.append, on_route=self.routes.append)
-        self.cell.libnft = self.libnft
-        self.lib = False
+                                      on_change=self.events.append, on_route=self.routes.append, firewall=self)
         self.addCleanup(self.cleanup)
 
-    def libnft(self, commands):
-        self.commands.append((["libnftables"], commands, None))
-        if not self.lib:
-            raise FileNotFoundError("libnftables.so.1")
-        return self.execute(["nft", "-f", "-"], input=commands) if self.nft else (0, 'iifname "usb0" drop', "")
+    # The firewall (xtables.Table.hold) as the service sees it.
+    def hold(self, chains):
+        self.commands.append((["firewall", "hold"], None, None))
+        if not self.firewall_ok:
+            raise xtables.Unavailable("no table mangle")
+        return True
 
     def cleanup(self):
         self.modem.close()
@@ -200,14 +200,6 @@ class Base(unittest.TestCase):
 
     def execute(self, argv, timeout=30, input=None, env=None):
         self.commands.append((list(argv), input, env))
-        if argv[0] == "nft":
-            if not self.nft:
-                raise FileNotFoundError("nft")
-            if not self.nft_loads:
-                return 1, "", "Error: Could not process rule"
-            if input.startswith("list"):
-                return 0, 'chain input { iifname "usb0" drop }', ""
-            return 0, "", ""
         if argv[0] == "nmcli":
             if argv[1:3] == ["-g", "IP4.ADDRESS,IP4.GATEWAY"]:
                 return 0, f"{self.address}/24\n10.74.0.1\n" if self.address else "\n\n", ""
@@ -416,7 +408,7 @@ class PortAndPower(Base):
         self.assertFalse([n for n in os.listdir(self.paths.gpio) if n.startswith("gpio")])
 
     def test_without_firewall_no_power(self):
-        self.nft = False
+        self.firewall_ok = False
         with self.assertRaises(Refused) as why:
             self.cell._power_on()
         self.assertEqual(why.exception.reason, "UNSUPPORTED")
@@ -435,43 +427,113 @@ class PortAndPower(Base):
         self.assertFalse([n for n in os.listdir(self.paths.gpio) if n.startswith("gpio")])
 
 
+class FakeKernel:
+    """The socket options of ip_tables for one table, as the kernel answers them."""
+
+    def __init__(self, table="mangle", blob=None):
+        self.table = table
+        self.blob = blob if blob is not None else xtables.build(table, {})[3]
+        self.count = self.entries_in(self.blob)
+        self.replaced = []
+
+    @staticmethod
+    def entries_in(blob):
+        count, offset = 0, 0
+        while offset < len(blob):
+            offset += struct.unpack_from("<H", blob, offset + 90)[0]
+            count += 1
+        return count
+
+    def __call__(self):
+        return self
+
+    def close(self):
+        pass
+
+    def get(self, option, request, size):
+        if option == xtables.SO_GET_INFO:
+            assert len(request) == 32 and size == xtables.INFO
+            return request + struct.pack("<I5I5III", xtables.VALID_HOOKS[self.table], *[0] * 10, self.count,
+                                         len(self.blob))
+        name, wanted = struct.unpack_from("<32sI", request)
+        assert wanted == len(self.blob) and size == xtables.GET_ENTRIES + wanted
+        return request + self.blob
+
+    def set(self, option, data):
+        name, valid, count, size = struct.unpack_from("<32sIII", data)
+        counters = struct.unpack_from("<I", data, 84)[0]
+        assert option == xtables.SO_SET_REPLACE and counters == self.count and len(data) == xtables.REPLACE + size
+        self.blob, self.count = data[xtables.REPLACE:], count
+        self.replaced.append(self.blob)
+
+
 class Firewall(unittest.TestCase):
-    def test_rules(self):
-        rules = cellular.firewall_rules("usb0")
-        self.assertIn('iifname "usb0" ct state established,related accept', rules)
-        self.assertIn('iifname "usb0" drop', rules)
-        self.assertEqual(rules.count("drop"), 2)
-        self.assertEqual(rules.count("accept\n"), 1)
-        self.assertLess(rules.index("established"), rules.index('"usb0" drop'))
-        self.assertLess(rules.index("delete table"), rules.index("chain input"))
-        with self.assertRaises(ValueError):
-            cellular.firewall_rules('usb0" accept #')
+    def test_layout(self):
+        chains = xtables.rules("usb0", (32768, 60999))
+        self.assertEqual(len(chains[xtables.INPUT]), 10)
+        for entry in chains[xtables.INPUT] + chains[xtables.FORWARD]:
+            self.assertEqual(len(entry) % 8, 0)
+            target, following = struct.unpack_from("<HH", entry, 88)
+            self.assertEqual(following, len(entry))
+            self.assertIn(following - target, (40,))
+            self.assertEqual(entry[16:21], b"usb0\0")
+            self.assertEqual(entry[48:53], b"\xff" * 5)
+        # the last rule of the input drops everything else, the verdict of every rule as the kernel reads it
+        verdicts = [struct.unpack_from("<i", e, struct.unpack_from("<H", e, 88)[0] + 32)[0]
+                    for e in chains[xtables.INPUT]]
+        self.assertEqual(verdicts, [xtables.DROP, xtables.DROP] + [xtables.ACCEPT] * 7 + [xtables.DROP])
+        hooks, under, count, blob = xtables.build("mangle", chains)
+        self.assertEqual(count, 5 + 11 + 1)
+        self.assertEqual(hooks[0], 0)
+        self.assertEqual(under[1] - hooks[1], sum(map(len, chains[xtables.INPUT])))
+        self.assertEqual(blob[-62:-33].rstrip(b"\0"), b"ERROR")
+
+    def test_bad_values(self):
+        for net, ports in (('usb0" -j ACCEPT', (32768, 60999)), ("usb0", (80, 60999)), ("usb0", (60999, 32768))):
+            with self.assertRaises(ValueError):
+                xtables.rules(net, ports)
+
+    def test_hold_loads_once_and_keeps_foreign_rules(self):
+        chains = xtables.rules("usb0", (32768, 60999))
+        kernel = FakeKernel()
+        table = xtables.Table("mangle", kernel)
+        self.assertTrue(table.hold(chains))
+        self.assertFalse(table.hold(chains))
+        self.assertEqual(len(kernel.replaced), 1)
+        # rules of someone else: left alone, no protection
+        other = FakeKernel(blob=xtables.build("mangle", {3: [xtables._entry(xtables._standard(xtables.DROP))]})[3])
+        with self.assertRaises(xtables.Foreign):
+            xtables.Table("mangle", other).hold(chains)
+        self.assertEqual(other.replaced, [])
+        # counters and marks of the kernel do not count as a difference
+        kernel.blob = bytearray(kernel.blob)
+        kernel.blob[100] = 7
+        self.assertFalse(table.hold(chains))
 
     def test_rules_load_in_a_kernel(self):
+        # The PC has the table filter loaded, not mangle; both are built alike.
         script = ("import sys; sys.path[:0] = [sys.argv[1], sys.argv[1] + '/boot']\n"
-                  "from mowbite_host import cellular\n"
-                  "for _ in (1, 2):\n"
-                  "    code, out, err = cellular.libnft(cellular.firewall_rules('usb0'))\n"
-                  "    assert code == 0, err\n"
-                  "print(cellular.libnft('list table inet mowbite_cellular')[1])\n")
+                  "from mowbite_host import xtables\n"
+                  "table = xtables.Table('filter')\n"
+                  "chains = xtables.rules('usb0', (32768, 60999))\n"
+                  "print(table.hold(chains), table.hold(chains))\n")
         host = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..")
         try:
             done = subprocess.run(["unshare", "-rn", sys.executable, "-I", "-c", script, host], capture_output=True,
                                   text=True, timeout=30)
         except (FileNotFoundError, subprocess.TimeoutExpired):
             self.skipTest("no unshare")
-        if "libnftables" in done.stderr or "Operation not permitted" in done.stderr:
+        if "Unavailable" in done.stderr or "Operation not permitted" in done.stderr:
             self.skipTest(done.stderr.strip().splitlines()[-1])
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn('iifname "usb0" ct state established,related accept', done.stdout)
-        self.assertIn('iifname "usb0" drop', done.stdout)
+        self.assertEqual(done.stdout.split(), ["True", "False"])
 
     def test_profile(self):
         text = cellular.connection_profile("usb0")
         self.assertIn("interface-name=usb0", text)
         self.assertIn("route-metric=900", text)
         self.assertIn("autoconnect=false", text)
-        self.assertIn("[ipv6]\nmethod=ignore", text)
+        self.assertIn("[ipv6]\nmethod=disabled", text)
 
 
 class DataAndModes(Base):
@@ -483,12 +545,64 @@ class DataAndModes(Base):
         self.assertEqual((status["operator"], status["tech"], status["signal"]["rsrp"]), ("Telekom.de", "LTE", -105))
         self.assertEqual(status["usage"]["rx"], 0)
         names = [c[0][0] + " " + " ".join(c[0][1:3]) for c in self.commands]
-        self.assertLess(names.index("nft -f -"), names.index("nmcli --wait 45"))
+        self.assertLess(names.index("firewall hold"), names.index("nmcli --wait 45"))
         profile = os.path.join(self.paths.nm_connections, "mowbite-cellular.nmconnection")
         self.assertEqual(os.stat(profile).st_mode & 0o777, 0o600)
         self.assertIn("route-metric=900", open(profile).read())
         self.assertIn("AT+QIACT=1", self.modem.calls)
         self.assertIn('AT+CGDCONT=1,"IPV4V6","INTERNET.TELEKOM"', self.modem.calls)
+
+    def test_public_address_keeps_data_off(self):
+        self.address = "80.187.1.2"
+        self.cell.set(mode="always")
+        self.pump(5)
+        status = self.cell.get()
+        self.assertEqual((status["state"], status["route"]), ("registered", False))
+        self.assertIn("public address", status["message"])
+        self.assertIn(["nmcli", "connection", "down", "id", "mowbite-cellular"], [c[0] for c in self.commands])
+        # not dialed again within the hour
+        ups = lambda: sum(1 for c in self.commands if c[0][1:3] == ["--wait", "45"])  # noqa: E731
+        before = ups()
+        self.pump(cellular.EXPOSED_RETRY - 120, 10.0)
+        self.assertEqual(ups(), before)
+
+    def test_address_turning_public_takes_data_down(self):
+        self.cell.set(mode="always")
+        self.pump(3)
+        self.assertTrue(self.cell.get()["route"])
+        self.address = "80.187.1.2"
+        self.pump(cellular.WATCH_EVERY + 1)
+        self.assertFalse(self.cell.get()["route"])
+        self.assertIn("public address", self.cell.get()["message"])
+
+    def test_ipv6_is_switched_off_or_no_data(self):
+        conf = os.path.join(self.tmp, "proc/sys/net/ipv6/conf/usb0")
+        os.makedirs(conf)
+        flag = os.path.join(conf, "disable_ipv6")
+        with open(flag, "w") as f:
+            f.write("0\n")
+        self.cell.set(mode="always")
+        self.pump(3)
+        self.assertTrue(self.cell.get()["route"])
+        with open(flag) as f:
+            self.assertEqual(f.read(), "1")
+
+    def test_ipv6_that_stays_on_keeps_data_off(self):
+        # a flag that cannot be read or written
+        os.makedirs(os.path.join(self.tmp, "proc/sys/net/ipv6/conf/usb0/disable_ipv6"))
+        self.cell.set(mode="always")
+        self.pump(5)
+        self.assertFalse(self.cell.get()["route"])
+        self.assertIn("IPv6", self.cell.get()["message"])
+
+    def test_ports_for_answers_from_the_kernel(self):
+        path = os.path.join(self.tmp, "proc/sys/net/ipv4")
+        os.makedirs(path)
+        with open(os.path.join(path, "ip_local_port_range"), "w") as f:
+            f.write("40000\t50000\n")
+        self.assertEqual(self.cell._ports(), (40000, 50000))
+        os.remove(os.path.join(path, "ip_local_port_range"))
+        self.assertEqual(self.cell._ports(), cellular.PORTS)
 
     def test_not_ready_before_the_profiles_are_read(self):
         self.assertFalse(self.cell.get()["esim_ready"])
@@ -550,15 +664,8 @@ class DataAndModes(Base):
         with self.assertRaises(cellular.Invalid):
             self.cell.set(apn='x"; AT+QPOWD=1')
 
-    def test_library_when_the_program_is_missing(self):
-        self.nft, self.lib = False, True
-        self.cell.set(mode="always")
-        self.pump(5)
-        self.assertEqual(self.cell.get()["state"], "data")
-        self.assertIn(["libnftables"], [c[0] for c in self.commands])
-
-    def test_without_nft_no_modem(self):
-        self.nft = False
+    def test_without_firewall_no_modem(self):
+        self.firewall_ok = False
         self.cell.set(mode="always")
         self.pump(5)
         self.assertEqual(self.cell.get()["state"], "off")
@@ -672,7 +779,7 @@ class Watchdog(Base):
         self.cell.set(mode="always")
         self.pump(3)
         self.assertTrue(self.cell.get()["route"])
-        self.nft_loads = False
+        self.firewall_ok = False
         self.pump(cellular.WATCH_EVERY + 1)
         status = self.cell.get()
         self.assertEqual((status["state"], status["route"]), ("off", False))
@@ -683,7 +790,7 @@ class Watchdog(Base):
         for pin in (130, 59, 142, 139):
             os.makedirs(os.path.join(self.paths.gpio, f"gpio{pin}"))
         self.modem.appear()
-        self.nft_loads = False
+        self.firewall_ok = False
         self.cell.adopt()
         self.assertFalse(self.cell._powered)
         self.assertFalse([n for n in os.listdir(self.paths.gpio) if n.startswith("gpio")])
@@ -900,7 +1007,7 @@ class Sms(Base):
         self.assertNotIn("STOP", log)
         self.assertNotIn("4915100000001", log)
         # no command from a message: nothing but the known AT commands and the programs of the service
-        self.assertFalse([c for c in self.commands if c[0][0] not in ("nft", "nmcli")])
+        self.assertFalse([c for c in self.commands if c[0][0] not in ("firewall", "nmcli")])
 
 
 class Usage(Base):
