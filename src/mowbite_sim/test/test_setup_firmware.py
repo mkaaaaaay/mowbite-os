@@ -152,8 +152,12 @@ class TestSetupFirmware(unittest.TestCase):
                 p.step(step)), timeout)
 
     def press(self, flag, hold=0.3):
+        """As the owner: held at least hold s and until the driver counted the press (latch_count), at most 3 s."""
+        count = self.probe.status.latch_count
         set_flags(**{flag: 1})
         time.sleep(hold)
+        if not wait_until(lambda: self.probe.status.latch_count != count, 3):
+            print(f"{flag}: no press counted within 3 s", file=sys.stderr)
         set_flags()
 
     def ended(self, step, timeout):
@@ -234,6 +238,8 @@ class TestSetupFirmware(unittest.TestCase):
         driver ended the measurement (NOT_OPENED, a stall of its link under load), as the owner would."""
         entry = self.run_once(step)
         if entry["state"] != "ok" and (entry.get("result") or {}).get("reason") == "NOT_OPENED":
+            # The new start opens the window again and releases the latch itself.
+            print(f"{step}: NOT_OPENED, once more", file=sys.stderr)
             entry = self.run_once(step)
         return entry
 
@@ -272,6 +278,9 @@ class TestSetupFirmware(unittest.TestCase):
             if step == "fw_release":
                 break
             entry = self.run_step(step)
+            if STEPS[step]["check"] == "blade":
+                # The fake stops the blade at once: these times are the way through the OS and the report rates.
+                print(f"{step} values: {entry.get('values')}", file=sys.stderr)
             if step == FAILS:
                 self.assertEqual((entry["state"], entry["result"]["reason"]), ("failed", REASON), entry["result"])
                 runs = p.rpc("setup.firmware.export")["result"]["runs"]
