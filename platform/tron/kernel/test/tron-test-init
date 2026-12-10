@@ -1,0 +1,172 @@
+#!/bin/sh
+# PID 1 of the qemu tests: runs the test named by tron.test= on the kernel command line and prints
+# "TRON-TEST: <test>: PASS|FAIL <why>" lines and "TRON-TEST: END"; the runner on the host reads the console.
+# Tests that end in a panic or a watchdog reset print "TRON-TEST: <test>: TRIGGERED" and the host judges the rest.
+export PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev 2>/dev/null
+mkdir -p /dev/pts /dev/mqueue /run /tmp
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /tmp
+mount -t cgroup2 cgroup2 /sys/fs/cgroup
+mount -t debugfs debugfs /sys/kernel/debug
+hostname tron-test
+ip link set lo up
+
+TEST=$(sed -n 's/.*tron\.test=\([a-z0-9_-]*\).*/\1/p' /proc/cmdline)
+MINUTES=$(sed -n 's/.*tron\.minutes=\([0-9]*\).*/\1/p' /proc/cmdline)
+
+say() { echo "TRON-TEST: $TEST: $*" > /dev/console; }
+pass() { say "PASS $*"; }
+fail() { say "FAIL $*"; FAILED=1; }
+check() { desc=$1; shift; if "$@" > /tmp/out 2>&1; then pass "$desc"; else fail "$desc: $(tail -c 300 /tmp/out | tr '\n' ' ')"; fi; }
+finish() { say "END"; echo "TRON-TEST: END" > /dev/console; sync; echo o > /proc/sysrq-trigger; sleep 30; }
+refused() { ! "$@"; }
+# Kernel trouble since boot: warnings, bugs, oopses, lockups, hung tasks, call traces; an out-of-memory kill the test
+# provoked prints a call trace too and counts as none.
+kernel_clean() {
+    dmesg > /tmp/dmesg
+    ! grep -E 'WARNING:|BUG:|Oops|lockup|blocked for more than|Kernel panic' /tmp/dmesg &&
+        { [ "$(grep -c 'Call trace:' /tmp/dmesg)" = "$(grep -c 'invoked oom-killer' /tmp/dmesg)" ] ||
+          { grep -B3 'Call trace:' /tmp/dmesg | head -20; false; }; }
+}
+
+# The test file of the web server on the host, over nc: wget of the static busybox of Debian bookworm crashes.
+FETCH='printf "GET /ok HTTP/1.0\r\n\r\n" | busybox nc -w 15 10.0.2.2 8000 | grep -q tron-ok'
+export FETCH
+fetch() { sh -c "$FETCH"; }
+
+net_up() {
+    ip link set eth0 up
+    ip addr add 10.0.2.15/24 dev eth0
+    ip route add default via 10.0.2.2
+}
+
+start_docker() {
+    net_up
+    dockerd --log-level=warn > /tmp/dockerd.log 2>&1 &
+    i=0
+    until docker info > /dev/null 2>&1; do
+        i=$((i + 1))
+        [ $i -lt 180 ] || { fail "dockerd did not start: $(tail -c 300 /tmp/dockerd.log)"; return 1; }
+        sleep 1
+    done
+    # The container image: the static busybox of the root file system with all its applets.
+    mkdir -p /tmp/bb/bin
+    cp /bin/busybox /tmp/bb/bin/
+    for a in $(/bin/busybox --list); do [ -e /tmp/bb/bin/$a ] || ln -s busybox /tmp/bb/bin/$a; done
+    tar -C /tmp/bb -c . | docker import -c 'CMD ["/bin/sh"]' - busybox > /tmp/import 2>&1 ||
+        { fail "docker import: $(tail -c 300 /tmp/import) | $(tail -c 300 /tmp/dockerd.log)"; return 1; }
+}
+
+# The panic settings the rootfs sets (60-mowbite-panic.conf) plus lockup panics, as after the measurement phase.
+lkdtm() {
+    sysctl -q kernel.panic=10 kernel.panic_on_oops=1 kernel.softlockup_panic=1 kernel.hardlockup_panic=1
+    sysctl -q kernel.hung_task_timeout_secs=10
+    say "TRIGGERED $1 at $(cut -d' ' -f1 /proc/uptime)"
+    echo "$1" > /sys/kernel/debug/provoke-crash/DIRECT
+}
+
+case $TEST in
+boot)
+    check "no kernel warnings since boot" kernel_clean
+    check "release name" sh -c 'uname -r | grep -qx "5.10.209-mowbite"'
+    check "cgroup controllers memory pids io cpu" sh -c 'c=$(cat /sys/fs/cgroup/cgroup.controllers); for x in memory pids io cpu cpuset; do echo " $c " | grep -q " $x " || exit 1; done'
+    check "overlay and mqueue file systems" sh -c 'grep -qw overlay /proc/filesystems && grep -qw mqueue /proc/filesystems'
+    # The hard lockup detector of this tree (each CPU checks the next) runs with the soft one and leaves nmi_watchdog
+    # at 0; lkdtm-hardlockup shows it works.
+    check "hang detectors on, panics left to the rootfs" sh -c 'cd /proc/sys/kernel && v=$(for f in watchdog hung_task_timeout_secs softlockup_panic hardlockup_panic hung_task_panic panic_on_oops panic; do printf "%s=%s " $f "$(cat $f)"; done) && echo "$v" && test "$v" = "watchdog=1 hung_task_timeout_secs=120 softlockup_panic=0 hardlockup_panic=0 hung_task_panic=0 panic_on_oops=0 panic=0 "'
+    check "unprivileged BPF off" sh -c 'test "$(cat /proc/sys/kernel/unprivileged_bpf_disabled)" = 2'
+    ;;
+kunit)
+    # KUnit ran at boot; every suite line must say ok.
+    dmesg | grep -E '^\[ *[0-9.]+\] +(not )?ok [0-9]+ - ' > /tmp/kunit
+    check "suites ran" grep -q 'metoak-xc9080' /tmp/kunit
+    check "suites ran" grep -q 'metoak-mosimor' /tmp/kunit
+    check "all tests ok" sh -c '! dmesg | grep -q "not ok"'
+    dmesg | grep -E '# |ok [0-9]' | grep -E 'metoak|ok [0-9]+ - ' > /dev/console
+    ;;
+rfkill | rfkill-unfixed)
+    for f in lpm btwrite powerupkey; do
+        check "read $f as nobody" setpriv --reuid=65534 --regid=65534 --clear-groups cat /proc/bluetooth/sleep/$f
+    done
+    check "lpm text" sh -c 'test "$(cat /proc/bluetooth/sleep/lpm)" = "unsupported to read"'
+    check "short reads" sh -c 'test "$(dd if=/proc/bluetooth/sleep/btwrite bs=3 2>/dev/null)" = "unsupported to read"'
+    check "powerupkey one byte at a time" sh -c 'test "$(dd if=/proc/bluetooth/sleep/powerupkey bs=1 2>/dev/null | wc -c)" = 2'
+    check "no kernel warnings" kernel_clean
+    ;;
+lkdtm-exception) lkdtm EXCEPTION ;;
+lkdtm-softlockup) lkdtm SOFTLOCKUP ;;
+lkdtm-hardlockup) lkdtm HARDLOCKUP ;;
+lkdtm-warning)
+    lkdtm WARNING
+    sleep 15
+    check "alive after a warning" true
+    ;;
+lkdtm-hungtask)
+    lkdtm HUNG_TASK &
+    sleep 45
+    check "hung task reported" sh -c 'dmesg | grep -q "blocked for more than"'
+    check "alive after a hung task" sh -c '! dmesg | grep -q "Kernel panic"'
+    ;;
+watchdog-reset)
+    busybox watchdog -F -T 10 -t 2 /dev/watchdog0 &
+    sleep 20
+    say "TRIGGERED watchdog stops being fed at $(cut -d' ' -f1 /proc/uptime)"
+    kill -9 $!
+    sleep 120
+    fail "no reset within 120 s"
+    ;;
+net)
+    net_up
+    check "nftables with conntrack and nat" sh -c 'nft -f - <<EOF
+table inet t {
+  chain in { type filter hook input priority 0; ct state established,related accept; iif lo accept; }
+  chain post { type nat hook postrouting priority 100; oifname "eth0" masquerade; }
+}
+EOF
+nft list ruleset | grep -q masquerade'
+    check "iptables (nft) and ip6tables" sh -c 'iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE && ip6tables -A INPUT -m conntrack --ctstate ESTABLISHED -j ACCEPT && iptables -S -t nat | grep -q MASQUERADE'
+    check "iptables legacy mangle" sh -c 'iptables-legacy -t mangle -A INPUT -p tcp --syn -j DROP && iptables-legacy -t mangle -S | grep -q DROP'
+    check "web server of the host" fetch
+    check "conntrack table" sh -c 'conntrack -L 2>&1 | grep -q 10.0.2.2'
+    check "policy routing" sh -c 'ip rule add fwmark 0x1 table 100 && ip route add default via 10.0.2.2 dev eth0 table 100 && ip -6 rule add fwmark 0x1 table 100 && ip rule show | grep -q "lookup 100"'
+    check "wireguard" sh -c 'ip link add wg0 type wireguard && wg genkey > /tmp/k && wg set wg0 private-key /tmp/k listen-port 51820 && ip link set wg0 up && wg show wg0 | grep -q "listening port: 51820"'
+    check "tun" sh -c 'ip tuntap add dev tun0 mode tun && ip link show tun0'
+    check "no kernel warnings" kernel_clean
+    ;;
+docker)
+    # The kernel offers user namespaces; the rootfs switches them off (60-mowbite-userns.conf) and Docker still runs.
+    nobody_userns() { setpriv --reuid=65534 --regid=65534 --clear-groups unshare -Urn true; }
+    check "user namespace for nobody by default" nobody_userns
+    sysctl -q user.max_user_namespaces=0
+    check "no user namespace for nobody with the rootfs setting" refused nobody_userns
+    start_docker || finish
+    check "overlay2 and cgroup v2" sh -c 'docker info 2>/dev/null | grep -q "Storage Driver: overlay2" && docker info 2>/dev/null | grep -q "Cgroup Version: 2"'
+    check "container runs" sh -c 'test "$(docker run --rm busybox echo ok)" = ok'
+    check "memory limit kills inside the container" sh -c 'docker run --name memtest -m 32m --memory-swap 32m busybox sh -c "head -c 100m /dev/zero | tail > /dev/null"; test "$(docker inspect -f "{{.State.OOMKilled}}" memtest)" = true'
+    check "pids limit holds" sh -c 'docker run --rm --pids-limit 8 busybox sh -c "for i in \$(seq 30); do sleep 3 & done; wait" 2>&1 | grep -q "can.t fork"'
+    # A block device node needs no capability to open, only the device rules of the cgroup stop it.
+    major=$(( 0x$(stat -c %t /dev/vda) ))
+    check "device rules (cgroup BPF)" sh -c "! docker run --rm busybox sh -c 'mknod /tmp/disk b $major 0 && head -c 1 /tmp/disk > /dev/null' 2>/dev/null"
+    check "device rules allow what is granted" sh -c "docker run --rm --device /dev/vda busybox head -c 1 /dev/vda > /dev/null"
+    check "bridge network with nat" sh -c 'docker run --rm busybox sh -c "$FETCH"'
+    check "message queues" sh -c 'docker run --rm busybox sh -c "grep -q mqueue /proc/mounts"'
+    check "no kernel warnings" kernel_clean
+    ;;
+stress)
+    start_docker || finish
+    M=${MINUTES:-10}
+    (while :; do docker run --rm busybox sh -c "$FETCH" > /dev/null 2>&1; done) &
+    churn=$!
+    check "stress $M min" stress-ng --cpu 2 --vm 1 --vm-bytes 256M --fork 1 --timer 1 --iomix 1 --timeout "${M}m" --quiet
+    kill $churn
+    check "no kernel warnings after $M min" kernel_clean
+    ;;
+*)
+    fail "unknown test '$TEST'"
+    ;;
+esac
+finish
