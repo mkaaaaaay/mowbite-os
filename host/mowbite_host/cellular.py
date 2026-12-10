@@ -24,6 +24,15 @@ from mowbite_host import Refused, command, files, modem
 from mowbite_host.modem import AtError, AtPort, AtTimeout
 
 MODES = ("off", "always", "no_wifi")
+# Which way the NTRIP corrections take: auto goes over the modem when none came over the WLAN for NTRIP_STALL and back
+# once the WLAN was up for NTRIP_BACK (doubled when it fails again soon, up to an hour).
+NTRIP_WAYS = ("wifi", "cellular", "auto")
+NTRIP_STALL = 10.0
+NTRIP_BACK = 300.0
+NTRIP_BACK_MAX = 3600.0
+# Policy routing for the NTRIP socket bound to the address of the modem.
+ROUTE_TABLE = "900"
+RULE_PRIORITY = "900"
 # The modem comes up after the WLAN was gone this long, and goes down after it was back this long.
 WIFI_GONE_FOR = 60.0
 WIFI_BACK_FOR = 120.0
@@ -36,9 +45,9 @@ UNREGISTERED_RESTART = 900.0
 REGISTER_WAIT = 120.0
 DATA_RETRY = 60.0
 MAX_JOBS = 8
-LPAC_TIMEOUT = {"download": 900, "enable": 180, "disable": 180, "delete": 180, "nickname": 60, "list": 120,
+LPAC_TIMEOUT = {"add": 900, "enable": 180, "disable": 180, "delete": 180, "rename": 60, "list": 120,
                 "notification": 120}
-ESIM_JOBS = ("download", "enable", "disable", "delete", "nickname")
+ESIM_JOBS = ("add", "enable", "disable", "delete", "rename")
 # Jobs that cut the connection: not while a mowing job runs.
 CUTTING = ("enable", "disable", "delete", "restart")
 CONNECTION = "mowbite-cellular"
@@ -51,6 +60,7 @@ CONFIRMATION = re.compile(r"[\x21-\x7e]{1,32}")
 ICCID = re.compile(r"[0-9]{18,20}")
 INTERFACE = re.compile(r"[a-z][a-z0-9]{0,14}")
 APN = re.compile(r"[A-Za-z0-9._\-]{0,63}")
+ADDRESS = re.compile(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}")
 
 
 class Invalid(Exception):
@@ -83,11 +93,23 @@ def check_iccid(iccid):
     return iccid
 
 
-def check_nickname(name):
-    if not isinstance(name, str) or not 1 <= len(name.encode()) <= 64 or any(ord(c) < 0x20 for c in name) or \
-            name.startswith("-"):
-        raise Invalid("a name has 1 to 64 bytes without control characters and does not start with -")
+# "" takes the own name of a profile away.
+def check_name(name):
+    if not isinstance(name, str) or len(name) > 32 or any(ord(c) < 0x20 for c in name) or name.startswith("-"):
+        raise Invalid("a name has up to 32 characters without control characters and does not start with -")
     return name
+
+
+def check_ntrip(way):
+    if way not in NTRIP_WAYS:
+        raise Invalid(f"ntrip has to be one of {', '.join(NTRIP_WAYS)}")
+    return way
+
+
+def check_limit(limit):
+    if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 10_000_000):
+        raise Invalid("limit_mb is a whole number of MB from 1, or null")
+    return limit
 
 
 def firewall_rules(net):
@@ -137,26 +159,29 @@ def connection_profile(net, metric=METRIC):
 
 
 def profile_view(item):
-    iccid = str(item.get("iccid") or "")
     cls = item.get("profileClass")
     state = item.get("profileState") == "enabled"
-    return {"iccid": iccid, "iccid_tail": iccid[-4:], "name": item.get("profileName") or item.get("serviceProviderName"),
-            "provider": item.get("serviceProviderName"), "nickname": item.get("profileNickname"), "class": cls,
-            "enabled": state,
+    return {"iccid": str(item.get("iccid") or ""),
+            "name": item.get("profileNickname") or item.get("profileName") or item.get("serviceProviderName"),
+            "provider": item.get("serviceProviderName"), "class": cls, "enabled": state,
             # The profile of the maker (provisioning) stays; an enabled profile has to be switched off first.
             "deletable": cls != "provisioning" and not state}
 
 
 class Cellular:
     """paths: Paths; run: command.run; hardware: modem.Hardware; wifi_up: whether a WLAN connection is up now;
-    may_change: False while a mowing job runs; sleep and clock: tests give their own."""
+    may_change: whether the mower is at rest; on_change(get()) when state, job or way change (event CELLULAR);
+    on_route(address or None): the source address for NTRIP (host/route); sleep and clock: tests give their own."""
 
     def __init__(self, paths, run=command.run, hardware=modem.TRON, wifi_up=None, may_change=lambda: True,
-                 sleep=time.sleep, clock=time.monotonic, wall=time.time, gpio_write=None, at_scale=1.0):
+                 sleep=time.sleep, clock=time.monotonic, wall=time.time, gpio_write=None, at_scale=1.0,
+                 on_change=None, on_route=None):
         self.paths, self.command, self.hw = paths, run, hardware
         self.libnft = libnft
         self.wifi_up = wifi_up or (lambda: True)
         self.may_change = may_change
+        self.on_change = on_change or (lambda status: None)
+        self.on_route = on_route or (lambda address: None)
         self._sleep, self._clock, self._wall = sleep, clock, wall
         self.at_scale = at_scale
         self.dir = paths.cellular_dir
@@ -170,6 +195,18 @@ class Cellular:
         cfg = files.read_json(os.path.join(self.dir, "config.json")) or {}
         self._mode = cfg.get("mode") if cfg.get("mode") in MODES else "off"
         self._apn = cfg.get("apn") if isinstance(cfg.get("apn"), str) and APN.fullmatch(cfg["apn"]) else ""
+        try:
+            self._limit_mb = check_limit(cfg.get("limit_mb"))
+        except Invalid:
+            self._limit_mb = None
+        self._ntrip = cfg.get("ntrip") if cfg.get("ntrip") in NTRIP_WAYS else "auto"
+        self._via = "wifi"
+        self._stalled_since = None
+        self._back_after = NTRIP_BACK
+        self._went_back = None
+        self._route_ip = None
+        self._published = None
+        self._shown = None
         self._powered = False
         self._data = False
         self._fault = None
@@ -191,37 +228,42 @@ class Cellular:
         self._wifi_state = (True, self._clock())
         self._wifi_checked = -WIFI_CHECK_EVERY
         self._unregistered_since = None
-        self._sms = {"sent": 0, "failed": 0, "received": 0, "last": None}
         self._usage = self._load_usage()
         self._usage_saved = 0.0
 
-    # ---- what the service reads ------------------------------------------------------------------------------
+    # ---- what the service reads (host.cellular_get, host.esim_list) -----------------------------------------
 
-    def status(self):
+    def get(self):
         with self._lock:
-            state = ("fault" if self._fault else "off" if not self._powered else "data" if self._data
-                     else "registered" if self._registered else "searching")
             profile = next((p for p in self._profiles or [] if p["enabled"]), None)
-            return {"supported": True, "mode": self._mode, "state": state, "message": self._message,
-                    "fault": self._fault, "registered": self._registered, "data": self._data,
+            return {"mode": self._mode, "state": self._state(), "message": self._fault or self._message,
                     "operator": self._seen.get("operator"), "tech": self._seen.get("tech"),
-                    "rssi": self._seen.get("rssi"), "rsrp": self._seen.get("rsrp"), "rsrq": self._seen.get("rsrq"),
-                    "apn": self._apn, "profile": {"name": profile["name"], "iccid_tail": profile["iccid_tail"]}
-                    if profile else None, "esim": dict(self._op) if self._op else None,
-                    "sms": dict(self._sms), "usage": self.usage(), "restarts_last_hour": len(self._recent()),
-                    "t": int(self._wall())}
+                    "signal": {key: self._seen.get(key) for key in ("rssi", "rsrp", "rsrq")},
+                    "apn": self._apn,
+                    "profile": {"name": profile["name"], "iccid_tail": profile["iccid"][-4:]} if profile else None,
+                    # An own profile is set up and on: the app offers settings that need the SIM only then.
+                    "esim_ready": bool(profile and profile["class"] == "operational"),
+                    "route": self._data, "ntrip": self._ntrip, "ntrip_via": self._via, "usage": self._usage_view(),
+                    "job": dict(self._op) if self._op else None, "restarts_last_hour": len(self._recent())}
+
+    def _state(self):
+        return ("fault" if self._fault else "off" if not self._powered else "data" if self._data
+                else "registered" if self._registered else "searching")
 
     def config(self):
         with self._lock:
-            return {"mode": self._mode, "apn": self._apn}
+            return {"mode": self._mode, "apn": self._apn, "limit_mb": self._limit_mb, "ntrip": self._ntrip}
 
-    def usage(self):
+    def _usage_view(self):
         with self._lock:
             u = self._usage
-            return {"month": u["month"], "rx": u["rx"], "tx": u["tx"], "total_rx": u["total_rx"],
-                    "total_tx": u["total_tx"], "since": u["since"]}
+            return {"month": u["month"], "rx": u["rx"], "tx": u["tx"], "limit_mb": self._limit_mb,
+                    "over": self._over_limit()}
 
-    # The profiles last read; None before the first read (a job reads them: esim_list(refresh=True)).
+    def _over_limit(self):
+        return self._limit_mb is not None and self._usage["rx"] + self._usage["tx"] >= self._limit_mb * 1_000_000
+
+    # The profiles last read; None before the first read (a job reads them, the call does not wait).
     def esim_list(self, refresh=False):
         if (refresh or self._profiles is None) and not self._list_queued:
             self._list_queued = True
@@ -233,12 +275,19 @@ class Cellular:
         with self._lock:
             return {"profiles": [dict(p) for p in self._profiles] if self._profiles is not None else None}
 
-    # ---- what the service asks for ---------------------------------------------------------------------------
+    # ---- what the service asks for -------------------------------------------------------------------------
 
-    def set(self, mode=None, apn=None):
+    _UNSET = object()
+
+    # host.cellular_set; limit_mb None takes the limit away.
+    def set(self, mode=None, apn=None, limit_mb=_UNSET, ntrip=None):
         with self._lock:
             mode = check_mode(mode) if mode is not None else None
             apn = check_apn(apn) if apn is not None else None
+            ntrip = check_ntrip(ntrip) if ntrip is not None else None
+            if ntrip is not None:
+                self._ntrip = ntrip
+            limit = check_limit(limit_mb) if limit_mb is not self._UNSET else self._UNSET
             if mode is not None:
                 self._mode = mode
                 # Setting the mode is how the owner tries again after a fault.
@@ -246,49 +295,62 @@ class Cellular:
                     self._fault, self._fails, self._restarts = None, 0, []
             if apn is not None:
                 self._apn = apn
+            if limit is not self._UNSET:
+                self._limit_mb = limit
             self._save_config()
-        self.log.line(f"config mode={self._mode} apn={'set' if self._apn else 'modem'}")
+        self.log.line(f"config mode={self._mode} apn={'set' if self._apn else 'modem'} limit={self._limit_mb} "
+                      f"ntrip={self._ntrip}")
         if apn is not None and self._powered:
             self._submit("apn")
-        return self.config()
+        return self.get()
 
     def _save_config(self):
         os.makedirs(self.dir, 0o700, exist_ok=True)
-        files.write_json(os.path.join(self.dir, "config.json"), {"mode": self._mode, "apn": self._apn})
+        files.write_json(os.path.join(self.dir, "config.json"),
+                         {"mode": self._mode, "apn": self._apn, "limit_mb": self._limit_mb, "ntrip": self._ntrip})
 
     def restart(self):
         self._submit("restart")
-        return {"queued": True}
+        return {"accepted": True}
 
-    def esim_download(self, code, confirmation=None):
+    def esim_add(self, code, confirmation=None):
         code, confirmation = check_code(code, confirmation)
-        self._submit("download", code=code, confirmation=confirmation)
-        return {"queued": True}
+        self._submit("add", code=code, confirmation=confirmation)
+        return {"accepted": True}
 
     def esim_enable(self, iccid):
         self._submit("enable", iccid=check_iccid(iccid))
-        return {"queued": True}
+        return {"accepted": True}
 
     def esim_disable(self, iccid):
         self._submit("disable", iccid=check_iccid(iccid))
-        return {"queued": True}
+        return {"accepted": True}
 
     def esim_delete(self, iccid):
         self._submit("delete", iccid=check_iccid(iccid))
-        return {"queued": True}
+        return {"accepted": True}
 
-    def esim_nickname(self, iccid, name):
-        self._submit("nickname", iccid=check_iccid(iccid), name=check_nickname(name))
-        return {"queued": True}
+    def esim_rename(self, iccid, name):
+        self._submit("rename", iccid=check_iccid(iccid), name=check_name(name))
+        return {"accepted": True}
 
-    # An SMS to number; the text is cut to what fits. It goes out as soon as the modem is registered.
+    # From the status of mowbite_ntrip: whether corrections come in over the way they take now.
+    def corrections(self, receiving):
+        with self._lock:
+            if receiving:
+                self._stalled_since = None
+            elif self._stalled_since is None:
+                self._stalled_since = self._clock()
+
+    # An SMS to number (mowbite_net and the gate of alerts.py decide who and how often); it goes out once the modem
+    # is registered.
     def sms_send(self, number, text, kind="message"):
-        self._submit("sms", number=modem.check_number(number), text=modem.sms_text(text), kind=str(kind)[:20])
-        return {"queued": True}
+        self._submit("sms", number=modem.check_number(number), text=modem.sms_text(text), kind=str(kind)[:24])
+        return {"accepted": True}
 
     def _submit(self, job, **args):
         if job in CUTTING and not self.may_change():
-            raise Refused("BUSY", "a mowing job runs; the connection is not changed now")
+            raise Refused("NOT_AT_REST", "the mower is not at rest; the connection is not changed now")
         if job in ESIM_JOBS and self._op and self._op["state"] == "running":
             raise Refused("BUSY", f"the eSIM is busy with {self._op['op']}")
         try:
@@ -323,9 +385,26 @@ class Cellular:
             kind, args = self._jobs.get_nowait()
         except queue.Empty:
             self._periodic()
+            self._tell()
             return False
         self._do(kind, args)
+        self._tell()
         return True
+
+    # The event on a change of state, job, way or limit, and the address on host/route.
+    def _tell(self):
+        with self._lock:
+            shown = (self._state(), self._op and self._op["state"], self._op and self._op["op"], self._data,
+                     self._via, self._over_limit())
+            address = self._route_ip if self._via == "cellular" else None
+        if address != self._published:
+            self._published = address
+            with contextlib.suppress(Exception):
+                self.on_route(address)
+        if shown != self._shown:
+            self._shown = shown
+            with contextlib.suppress(Exception):
+                self.on_change(self.get())
 
     # A start of the service finds the pins as they were left: modem up and port there → carry on, else free them.
     def adopt(self):
@@ -342,23 +421,51 @@ class Cellular:
 
     # ---- periodic work ---------------------------------------------------------------------------------------
 
-    def _wanted(self):
-        if self._mode == "always":
-            return True
-        if self._mode == "off":
-            return False
+    # (up, seconds in that state) of the WLAN, asked at most every WIFI_CHECK_EVERY.
+    def _wifi(self):
         up, since = self._wifi_state
         if self._clock() >= self._wifi_checked + WIFI_CHECK_EVERY:
             self._wifi_checked = self._clock()
             now_up = bool(self.wifi_up())
-        else:
-            now_up = up
-        if now_up != up:
-            self._wifi_state = up, since = now_up, self._clock()
-        held = self._clock() - since
+            if now_up != up:
+                self._wifi_state = up, since = now_up, self._clock()
+        return up, self._clock() - since
+
+    def _wanted(self):
+        if self._mode == "off":
+            return False
+        if self._mode == "always" or self._ntrip in ("cellular", "auto"):
+            return True
+        up, held = self._wifi()
         if up:
             return self._powered and held < WIFI_BACK_FOR
         return self._powered or held >= WIFI_GONE_FOR
+
+    # The way of the NTRIP corrections; over the modem only while its data and its address for the rule are there.
+    def _choose_way(self):
+        now = self._clock()
+        ready = self._data and self._route_ip is not None
+        stalled = self._stalled_since is not None and now - self._stalled_since >= NTRIP_STALL
+        way = self._via
+        if self._ntrip == "wifi" or not ready:
+            way = "wifi"
+        elif self._ntrip == "cellular":
+            way = "cellular"
+        elif self._via == "wifi" and stalled:
+            if self._went_back is not None and now - self._went_back < 2 * NTRIP_BACK:
+                self._back_after = min(NTRIP_BACK_MAX, self._back_after * 2)
+            else:
+                self._back_after = NTRIP_BACK
+            way = "cellular"
+        elif self._via == "cellular":
+            up, held = self._wifi()
+            if (up and held >= self._back_after) or (stalled and up):
+                way = "wifi"
+                self._went_back = now
+        if way != self._via:
+            self.log.line(f"ntrip: over {way}")
+            with self._lock:
+                self._via, self._stalled_since = way, None
 
     def _periodic(self):
         now = self._clock()
@@ -374,20 +481,31 @@ class Cellular:
             self._shutdown("not wanted")
             return
         if not self._powered:
+            self._choose_way()
             return
         if now >= self._next_watch:
             self._next_watch = now + WATCH_EVERY
             self._watch()
-        if self._powered and want and not self._data and self._registered and now >= self._next_data:
+        if self._data and self._over_limit():
+            self.log.line("data limit reached: data off, SMS go on")
+            self._undial()
+            with self._lock:
+                self._message = "the data limit of the month is reached"
+        if self._powered and want and not self._data and self._registered and now >= self._next_data and \
+                not self._over_limit():
             self._next_data = now + DATA_RETRY
             self._dial()
         if self._powered and self._redial and self.may_change():
             self._redial = False
             self._undial()
+            with contextlib.suppress(AtTimeout, AtError, Refused):
+                with self._exclusive(), self._port() as at:
+                    self._set_apn(at)
             self._next_data = 0.0
         if self._powered and self._data and now >= self._next_usage:
             self._next_usage = now + 10.0
             self._count_usage()
+        self._choose_way()
 
     def _watch(self):
         if not self._firewall():
@@ -427,8 +545,58 @@ class Cellular:
         code, out, _ = self._nmcli("-t", "-f", "DEVICE,STATE", "device", timeout=15)
         if code == 0 and f"{self.hw.net}:connected" not in out.splitlines():
             self.log.line("data lost")
+            self._drop_rule()
             with self._lock:
                 self._data = False
+            return
+        self._set_rule()
+
+    def _ip(self, *args):
+        try:
+            return self.command(["ip", *args], timeout=15)
+        except FileNotFoundError:
+            return 127, "", "no ip"
+
+    # (address, gateway) of the interface from NetworkManager; None while it has none.
+    def _address(self):
+        code, out, _ = self._nmcli("-g", "IP4.ADDRESS,IP4.GATEWAY", "device", "show", self.hw.net, timeout=15)
+        if code != 0:
+            return None
+        lines = [line.strip() for line in out.splitlines()]
+        address = next((line.split("|")[0].split("/")[0] for line in lines if "/" in line), None)
+        gateway = next((line for line in lines if line and "/" not in line), None)
+        if not (address and gateway and ADDRESS.fullmatch(address) and ADDRESS.fullmatch(gateway)):
+            return None
+        return address, gateway
+
+    # The NTRIP socket bound to the modem's address goes out over the modem: a table with its default route and a
+    # rule for that source address, made anew when the address changes.
+    def _set_rule(self):
+        found = self._address()
+        if found is None:
+            self._drop_rule()
+            return
+        address, gateway = found
+        if address == self._route_ip:
+            return
+        self._drop_rule()
+        code, _, err = self._ip("route", "replace", "default", "via", gateway, "dev", self.hw.net, "table", ROUTE_TABLE)
+        if code == 0:
+            code, _, err = self._ip("rule", "add", "from", address, "lookup", ROUTE_TABLE, "priority", RULE_PRIORITY)
+        if code != 0:
+            self.log.line(f"route for ntrip: {err or code}")
+            return
+        with self._lock:
+            self._route_ip = address
+        self.log.line("route for ntrip set")
+
+    def _drop_rule(self):
+        for _ in range(5):
+            if self._ip("rule", "del", "priority", RULE_PRIORITY)[0] != 0:
+                break
+        self._ip("route", "flush", "table", ROUTE_TABLE)
+        with self._lock:
+            self._route_ip = None
 
     def _read_state(self, at):
         seen, registered = {}, None
@@ -460,7 +628,6 @@ class Cellular:
                 with contextlib.suppress(AtError):
                     at.command(f"AT+CMGD={message['index']}", 5.0)
             if messages:
-                self._sms["received"] += len(messages)
                 self.log.line(f"sms: {len(messages)} received and deleted, none acted on")
 
     # ---- power and the AT port -------------------------------------------------------------------------------
@@ -590,7 +757,7 @@ class Cellular:
         with self._lock:
             self._powered = self._data = False
             self._registered, self._seen = False, {}
-            self._fails, self._unregistered_since = 0, None
+            self._fails, self._unregistered_since, self._redial = 0, None, False
 
     def _recent(self):
         now = self._clock()
@@ -674,9 +841,11 @@ class Cellular:
         with self._lock:
             self._data, self._message = True, None
         self._base_usage()
+        self._set_rule()
         self.log.line("data up")
 
     def _undial(self):
+        self._drop_rule()
         if os.path.exists(os.path.join(self.paths.nm_connections, CONNECTION + ".nmconnection")):
             self._nmcli("connection", "down", "id", CONNECTION, timeout=30)
         with contextlib.suppress(Refused, AtTimeout, AtError):
@@ -701,9 +870,7 @@ class Cellular:
             return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
         month = saved.get("month") if isinstance(saved.get("month"), str) else self._month()
-        return {"month": month, "rx": number("rx") or 0, "tx": number("tx") or 0,
-                "total_rx": number("total_rx") or 0, "total_tx": number("total_tx") or 0,
-                "since": number("since") or int(self._wall()), "last_rx": number("last_rx"),
+        return {"month": month, "rx": number("rx") or 0, "tx": number("tx") or 0, "last_rx": number("last_rx"),
                 "last_tx": number("last_tx")}
 
     def _month(self):
@@ -736,7 +903,6 @@ class Cellular:
                 last = u[f"last_{key}"]
                 delta = now - last if last is not None and now >= last else now
                 u[key] += delta
-                u[f"total_{key}"] += delta
                 u[f"last_{key}"] = now
             if self._clock() - self._usage_saved >= 60:
                 self._usage_saved = self._clock()
@@ -789,24 +955,19 @@ class Cellular:
             self._restart_modem("asked for")
         self._finish("restart", "done")
 
-    # The new APN goes into the modem now; the data connection takes it when it is dialed again, which waits while a
-    # mowing job runs.
+    # The new APN goes into the modem when the data connection is dialed again, which waits while a mowing job runs
+    # (the modem may refuse a change of an active context).
     def _job_apn(self):
-        if self._powered:
-            with self._exclusive(), self._port() as at:
-                self._set_apn(at)
-            self._redial = True
+        self._redial = self._powered
         self._finish("apn", "done")
 
     def _may_cut(self):
         if not self.may_change():
-            raise Refused("BUSY", "a mowing job runs; the connection is not changed now")
+            raise Refused("NOT_AT_REST", "the mower is not at rest; the connection is not changed now")
 
     def _job_sms(self, number, text, kind):
         with self._modem():
             if not self._registered and not self._wait_registered(REGISTER_WAIT):
-                self._sms["failed"] += 1
-                self._sms["last"] = {"t": int(self._wall()), "state": "failed", "kind": kind}
                 raise Refused("MODEM_FAILED", "no network for an SMS")
             last = None
             for attempt in range(3):
@@ -815,8 +976,6 @@ class Cellular:
                         at.command("AT+CMGF=1", 3.0)
                         at.command('AT+CSCS="IRA"', 3.0)
                         at.send_text(f'AT+CMGS="{number}"', text, label="AT+CMGS")
-                    self._sms["sent"] += 1
-                    self._sms["last"] = {"t": int(self._wall()), "state": "sent", "kind": kind}
                     self.log.line(f"sms {kind} to {modem.tail(number)}: sent ({len(text)} characters)")
                     return
                 except (AtTimeout, AtError, Refused) as error:
@@ -824,8 +983,6 @@ class Cellular:
                     self.log.line(f"sms {kind} to {modem.tail(number)}: try {attempt + 1} failed")
                     if attempt < 2:
                         self._sleep(20.0)
-            self._sms["failed"] += 1
-            self._sms["last"] = {"t": int(self._wall()), "state": "failed", "kind": kind}
             raise Refused("MODEM_FAILED", f"the SMS did not go out: {last}")
 
     # ---- lpac ------------------------------------------------------------------------------------------------
@@ -885,19 +1042,19 @@ class Cellular:
         with self._modem():
             self._read_profiles()
 
-    def _job_download(self, code, confirmation):
+    def _job_add(self, code, confirmation):
         with self.log.hiding(code, confirmation, *code.split("$")[1:3]):
-            self._finish("download", "running")
+            self._finish("add", "running")
             stdin = code + "\n" + (confirmation + "\n" if confirmation else "")
             args = ["profile", "download", "-a", "-"] + (["-c", "-"] if confirmation else [])
             with self._modem():
                 before = {p["iccid"] for p in self._read_profiles()}
                 try:
-                    self._lpac(*args, stdin=stdin, kind="download")
+                    self._lpac(*args, stdin=stdin, kind="add")
                 finally:
                     code = confirmation = stdin = None
                 self._notifications({p["iccid"] for p in self._read_profiles()} - before)
-        self._finish("download", "done")
+        self._finish("add", "done")
 
     def _switch(self, kind, iccid):
         self._may_cut()
@@ -910,7 +1067,7 @@ class Cellular:
                 raise Refused("INVALID", "this profile is off already")
             self._may_cut()
             self._lpac("profile", kind, iccid, kind=kind)
-            self.log.line(f"esim: profile {kind}d ({found['iccid_tail']})")
+            self.log.line(f"esim: profile {kind}d ({found['iccid'][-4:]})")
             self._notifications({iccid})
             # The modem reads the SIM only when it starts; the APN of the old operator is not taken over.
             with self._lock:
@@ -943,10 +1100,10 @@ class Cellular:
             self._read_profiles()
         self._finish("delete", "done")
 
-    def _job_nickname(self, iccid, name):
-        self._finish("nickname", "running")
+    def _job_rename(self, iccid, name):
+        self._finish("rename", "running")
         with self._modem():
             self._profile(iccid)
-            self._lpac("profile", "nickname", iccid, name, kind="nickname")
+            self._lpac("profile", "nickname", iccid, *([name] if name else []), kind="rename")
             self._read_profiles()
-        self._finish("nickname", "done")
+        self._finish("rename", "done")

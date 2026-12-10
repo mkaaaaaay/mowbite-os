@@ -1,82 +1,25 @@
-"""Alarms of the mower as SMS: who gets which alarm, quiet hours and how many SMS may go out.
+"""The last gate before an SMS of an alarm leaves the mower: a cooldown per recipient and kind, at most MAX_PER_DAY a
+day, and a position (its numbers and a link to a map) only for a recipient marked as owner.
 
-Each recipient names the kinds of alarm they get and may have quiet hours (local time of the mower); theft and the
-emergency stop go out in quiet hours as well. A position (as a link to a map, no account behind it) goes only to a
-recipient marked as owner. SMS only go out: nothing that comes in is acted on (cellular.py).
+Who gets which alarm and the quiet hours are kept by notify in mowbite_net; it hands each SMS to the host. SMS only go
+out: nothing that comes in is acted on (cellular.py).
 """
-import os
 import re
 import threading
 import time
 
-from mowbite_host import Refused, files, modem
+from mowbite_host import Refused, modem
 
-KINDS = ("theft", "estop", "stuck", "rain", "test")
-# Alarms that wake a recipient in quiet hours.
-URGENT = ("theft", "estop")
-# The same kind to the same recipient again only after this many seconds: theft repeats as the position moves.
-COOLDOWN = {"theft": 300, "estop": 900, "stuck": 1800, "rain": 3600, "test": 60}
-MAX_RECIPIENTS = 5
+# The same kind to the same recipient again only after this many seconds; theft repeats as the position moves.
+COOLDOWN = {"theft": 300, "moved": 300, "taken": 300, "estop": 900}
+DEFAULT_COOLDOWN = 600
 MAX_PER_DAY = 40
 MAP_LINK = "https://maps.google.com/?q={lat:.6f},{lon:.6f}"
-HOUR_MINUTE = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
+KIND = re.compile(r"[a-z_]{1,24}")
 
 
 class Invalid(Exception):
     pass
-
-
-def _minutes(text):
-    match = HOUR_MINUTE.fullmatch(text) if isinstance(text, str) else None
-    if match is None:
-        raise Invalid("a time of the quiet hours is HH:MM")
-    return int(match.group(1)) * 60 + int(match.group(2))
-
-
-def check_recipient(item):
-    if not isinstance(item, dict):
-        raise Invalid("a recipient is an object")
-    try:
-        number = modem.check_number(item.get("number"))
-    except Refused as why:
-        raise Invalid(str(why)) from None
-    kinds = item.get("kinds", list(KINDS))
-    if not isinstance(kinds, list) or any(kind not in KINDS for kind in kinds):
-        raise Invalid(f"kinds are some of {', '.join(KINDS)}")
-    quiet = item.get("quiet")
-    if quiet is not None:
-        if not isinstance(quiet, dict):
-            raise Invalid("quiet is {from, to}")
-        _minutes(quiet.get("from"))
-        _minutes(quiet.get("to"))
-        quiet = {"from": quiet["from"], "to": quiet["to"]}
-    owner = item.get("owner", False)
-    if not isinstance(owner, bool):
-        raise Invalid("owner is true or false")
-    name = item.get("name", "")
-    if not isinstance(name, str) or len(name) > 40 or any(ord(c) < 0x20 for c in name):
-        raise Invalid("a name has up to 40 characters")
-    return {"number": number, "name": name, "kinds": sorted(set(kinds), key=KINDS.index), "quiet": quiet,
-            "owner": owner}
-
-
-def check_recipients(items):
-    if not isinstance(items, list) or len(items) > MAX_RECIPIENTS:
-        raise Invalid(f"up to {MAX_RECIPIENTS} recipients")
-    recipients = [check_recipient(item) for item in items]
-    if len({r["number"] for r in recipients}) != len(recipients):
-        raise Invalid("a number is there twice")
-    return recipients
-
-
-# Whether the minute of the day lies in the quiet hours (which may go over midnight).
-def in_quiet(quiet, minute):
-    if not quiet:
-        return False
-    start, end = _minutes(quiet["from"]), _minutes(quiet["to"])
-    if start == end:
-        return False
-    return start <= minute < end if start < end else minute >= start or minute < end
 
 
 def check_position(position):
@@ -91,83 +34,44 @@ def check_position(position):
     return lat, lon
 
 
-# The text of the SMS: with the link at its end when there is a position, cut so that the link stays whole.
+# The text of the SMS; with a position its numbers and the link at the end, the text cut so that both stay whole.
 def compose(text, position):
     if position is None:
         return modem.sms_text(text)
-    link = MAP_LINK.format(lat=position[0], lon=position[1])
-    room = modem.SMS_MAX - len(link) - 1
+    place = f"{position[0]:.6f},{position[1]:.6f} " + MAP_LINK.format(lat=position[0], lon=position[1])
+    room = modem.SMS_MAX - len(place) - 1
     body = modem.sms_text(text)
     if len(body) > room:
         body = body[:room - 3] + "..."
-    return f"{body} {link}"
+    return f"{body} {place}"
 
 
-class Alerts:
-    """send: cellular.Cellular.sms_send; the list of recipients lies in folder (root only)."""
+class SmsGate:
+    """send: cellular.Cellular.sms_send."""
 
-    def __init__(self, folder, send, wall=time.time, local=time.localtime):
-        self.path = os.path.join(folder, "alerts.json")
-        self.folder, self.send, self.wall, self.local = folder, send, wall, local
+    def __init__(self, send, wall=time.time):
+        self.send, self.wall = send, wall
         self._lock = threading.Lock()
-        saved = files.read_json(self.path) or {}
-        try:
-            self._recipients = check_recipients(saved.get("recipients", []))
-        except Invalid:
-            self._recipients = []
         self._last = {}
         self._sent = []
 
-    def recipients(self):
-        with self._lock:
-            return [dict(r) for r in self._recipients]
-
-    # The list shown without the full numbers (for a status that others may read).
-    def summary(self):
-        with self._lock:
-            return [{"name": r["name"], "number": modem.tail(r["number"]), "kinds": r["kinds"], "quiet": r["quiet"],
-                     "owner": r["owner"]} for r in self._recipients]
-
-    def set_recipients(self, items):
-        recipients = check_recipients(items)
-        with self._lock:
-            self._recipients = recipients
-            os.makedirs(self.folder, 0o700, exist_ok=True)
-            files.write_json(self.path, {"recipients": recipients})
-        return self.summary()
-
-    # Queues the SMS of an alarm; the answer counts recipients by what happened: queued, skipped in quiet hours,
-    # waiting for the cooldown of the kind, over the limit of a day, refused by the modem service.
-    def alert(self, kind, text, position=None):
-        if kind not in KINDS:
-            raise Invalid(f"kind is one of {', '.join(KINDS)}")
-        point = check_position(position)
+    # "queued", or why not: "waiting" (cooldown of the kind), "limit" (of the day), "refused" (by the modem service).
+    def sms(self, number, kind, text, position=None, owner=False):
+        number = modem.check_number(number)
+        if not isinstance(kind, str) or not KIND.fullmatch(kind):
+            raise Invalid("kind is a name of lower case letters")
+        point = check_position(position) if owner else None
         now = self.wall()
-        local = self.local(now)
-        minute = local.tm_hour * 60 + local.tm_min
-        result = {"queued": 0, "quiet": 0, "waiting": 0, "limit": 0, "refused": 0}
         with self._lock:
             self._sent = [t for t in self._sent if now - t < 86400]
-            for recipient in self._recipients:
-                if kind not in recipient["kinds"]:
-                    continue
-                if kind not in URGENT and in_quiet(recipient["quiet"], minute):
-                    result["quiet"] += 1
-                    continue
-                key = (recipient["number"], kind)
-                if now - self._last.get(key, -1e12) < COOLDOWN[kind]:
-                    result["waiting"] += 1
-                    continue
-                if len(self._sent) >= MAX_PER_DAY:
-                    result["limit"] += 1
-                    continue
-                body = compose(text, point if recipient["owner"] else None)
-                try:
-                    self.send(recipient["number"], body, kind)
-                except Refused:
-                    result["refused"] += 1
-                    continue
-                self._last[key] = now
-                self._sent.append(now)
-                result["queued"] += 1
-        return result
+            if now - self._last.get((number, kind), -1e12) < COOLDOWN.get(kind, DEFAULT_COOLDOWN):
+                return "waiting"
+            if len(self._sent) >= MAX_PER_DAY:
+                return "limit"
+            try:
+                self.send(number, compose(text, point), kind)
+            except Refused:
+                return "refused"
+            self._last[(number, kind)] = now
+            self._sent.append(now)
+            return "queued"
