@@ -39,7 +39,8 @@ BRIDGE_STATUS = "mowbite/bridge/status"
 # Calls only in the box once a password is set: of the host itself and of the OS. notify.get goes both ways, outside
 # without the topic and the phones (the bridge holds them back).
 CONFIRM_HOST = ("host.esim_add", "host.ssh", "host.usb_mode", "host.wifi_set")
-CONFIRM_OS = ("ntrip.set", "notify.set", "notify.push_add", "notify.push_remove")
+CONFIRM_OS = ("ntrip.set", "notify.set", "notify.push_add", "notify.push_remove", "notify.sms_add",
+              "notify.sms_remove")
 IN_BOX_OS = (*CONFIRM_OS, "notify.get")
 CONFIRM_NEEDED = -32001
 # How long the broker and the OS may take to come back after a restart of arming or disarming.

@@ -1535,7 +1535,10 @@ const std::vector<Method>& Methods() {
                           "weighted by the values in it; a step without values is left out",
                           Type::kArray)})}),
        ""},
-      {"notify.get", "mowbite_net", "The settings of the pushes; of the token only whether there is one", NoParams(),
+      {"notify.get", "mowbite_net",
+       "The settings of the pushes; of the token only whether there is one. Outside the box of a confirmation once "
+       "the login has a password, topic, pushes and sms are held back: has_topic, push_count and sms_count instead",
+       NoParams(),
        NotifyAnswer(), ""},
       {"notify.set", "mowbite_net",
        "Changes settings, all or nothing: -32602 with data {field, reason}. A push says so to the targets of before",

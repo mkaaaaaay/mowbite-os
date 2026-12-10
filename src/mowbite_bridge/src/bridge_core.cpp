@@ -357,6 +357,10 @@ Json BridgeCore::Withheld(Json answer) {
     answer["push_count"] = answer["pushes"].is_array() ? answer["pushes"].size() : 0;
     answer.erase("pushes");
   }
+  if (answer.contains("sms")) {
+    answer["sms_count"] = answer["sms"].is_array() ? answer["sms"].size() : 0;
+    answer.erase("sms");
+  }
   return answer;
 }
 

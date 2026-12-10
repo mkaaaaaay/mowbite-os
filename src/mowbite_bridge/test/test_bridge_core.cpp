@@ -1425,7 +1425,8 @@ TEST_F(Core, NotifyAnswersOutsideTheBoxHoldBackTopicAndPhones) {
   core_.OnRpcMethods("mowbite_net", {"notify.get", "notify.snooze"});
   core_.OnMqtt("mowbite/auth/status", kLoginSet, true);
   core_.Take();
-  const std::string full = R"({"enabled":true,"topic":"secret-topic","pushes":["https://push/a","https://push/b"],"snooze":0})";
+  const std::string full = R"({"enabled":true,"topic":"secret-topic","pushes":["https://push/a","https://push/b"],
+      "sms":[{"number":"+490000000001","name":"A"}],"snooze":0})";
   core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"notify.get","id":"o"})", false);
   std::string id = core_.Take().requests.at(0).id;
   core_.OnRpcResponse(id, full);
@@ -1436,7 +1437,10 @@ TEST_F(Core, NotifyAnswersOutsideTheBoxHoldBackTopicAndPhones) {
   EXPECT_FALSE(outside.contains("pushes"));
   EXPECT_EQ(outside["has_topic"], true);
   EXPECT_EQ(outside["push_count"], 2);
+  EXPECT_FALSE(outside.contains("sms"));
+  EXPECT_EQ(outside["sms_count"], 1);
   EXPECT_EQ(out.mqtt[0].payload.find("secret-topic"), std::string::npos);
+  EXPECT_EQ(out.mqtt[0].payload.find("+490000000001"), std::string::npos);
   // Confirmed by the host: all of it.
   core_.OnMqtt("mowbite/host/confirmed", R"({"jsonrpc":"2.0","method":"notify.get","id":"i"})", false,
                {std::string("rpc/response/mowbite-host-1"), std::nullopt});
