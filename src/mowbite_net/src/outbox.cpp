@@ -49,10 +49,8 @@ HttpRequest PhoneRequest(const Push& push, const NotifyConfig& config, const std
 }
 
 std::string EventOf(const std::string& kind) {
-  for (const char* event : {"maintenance", "alarm"}) {
-    if (kind.rfind(std::string(event) + "_", 0) == 0) return event;
-  }
-  return kind;
+  static const std::string maintenance = "maintenance";
+  return kind.rfind(maintenance + "_", 0) == 0 ? maintenance : kind;
 }
 
 std::vector<Sms> SmsOf(const std::vector<Push>& pushes, const NotifyConfig& config,
@@ -67,15 +65,10 @@ std::vector<Sms> SmsOf(const std::vector<Push>& pushes, const NotifyConfig& conf
     for (const SmsTarget& target : config.sms) {
       if (std::find(target.events.begin(), target.events.end(), event) == target.events.end()) continue;
       if (!urgent && quiet(target)) continue;
-      out.push_back({target.number, SmsKind(push), push.title + ": " + push.message, target.owner, where});
+      out.push_back({target.number, push.kind, push.phase, push.title + ": " + push.message, target.owner, where});
     }
   }
   return out;
-}
-
-std::string SmsKind(const Push& push) {
-  if (push.kind != "alarm" || push.phase == "new") return push.kind;
-  return push.phase == "again" ? "alarm_taken" : "alarm_clear";
 }
 
 std::vector<Sms> AlarmRepeat(const NotifyConfig& config, const std::string& text, const Position& position) {
@@ -83,13 +76,14 @@ std::vector<Sms> AlarmRepeat(const NotifyConfig& config, const std::string& text
   for (const SmsTarget& target : config.sms) {
     const bool alarm = std::find(target.events.begin(), target.events.end(), "alarm") != target.events.end();
     if (!target.owner || !alarm) continue;
-    out.push_back({target.number, "alarm_taken", text, true, position});
+    out.push_back({target.number, "alarm", "again", text, true, position});
   }
   return out;
 }
 
 std::string SmsPayload(const Sms& sms) {
   nlohmann::ordered_json payload{{"number", sms.number}, {"kind", sms.kind}, {"text", sms.text}, {"owner", sms.owner}};
+  if (!sms.phase.empty()) payload["phase"] = sms.phase;
   if (sms.owner && sms.position) payload["position"] = {{"lat", sms.position->first}, {"lon", sms.position->second}};
   return payload.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace);
 }

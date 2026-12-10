@@ -172,7 +172,7 @@ TEST(Outbox, SmsToTheNumbersThatPickedTheEvent) {
 }
 
 TEST(Outbox, SmsPayloadForTheHost) {
-  const json payload = json::parse(SmsPayload({"+49151000001", "emergency", "Notaus: steht", true, std::nullopt}));
+  const json payload = json::parse(SmsPayload({"+49151000001", "emergency", "", "Notaus: steht", true, std::nullopt}));
   EXPECT_EQ(payload, json::parse(R"({"number": "+49151000001", "kind": "emergency", "text": "Notaus: steht",
                                      "owner": true})"));
 }
@@ -192,19 +192,18 @@ TEST(Outbox, AlarmSmsHaveKindsOfTheirOwnAndThePositionGoesToTheOwnerOnly) {
   const Position at = std::pair{52.1, 7.6};
   const std::vector<Sms> out = SmsOf(pushes, c, [](const SmsTarget& target) { return target.name == "Anna"; }, at);
   ASSERT_EQ(out.size(), 6u);
-  EXPECT_EQ(out[0].kind, "alarm");
+  EXPECT_EQ((out[0].kind + " " + out[0].phase), "alarm new");
   EXPECT_EQ(out[0].position, at);
-  EXPECT_EQ(out[2].kind, "alarm_taken");
+  EXPECT_EQ(out[2].phase, "again");
   EXPECT_EQ(out[2].position, at);
-  EXPECT_EQ(out[4].kind, "alarm_clear");
+  EXPECT_EQ(out[4].phase, "clear");
   EXPECT_FALSE(out[4].position);
-  EXPECT_EQ(EventOf("alarm_taken"), "alarm");
-  EXPECT_EQ(EventOf("alarm_clear"), "alarm");
+  EXPECT_EQ(json::parse(SmsPayload(out[2]))["phase"], "again");
 
   const std::vector<Sms> again = AlarmRepeat(c, "Alarm: still away", at);
   ASSERT_EQ(again.size(), 1u);
   EXPECT_EQ(again[0].number, anna.number);
-  EXPECT_EQ(again[0].kind, "alarm_taken");
+  EXPECT_EQ((again[0].kind + " " + again[0].phase), "alarm again");
 
   const Sms& owner = again[0];
   EXPECT_EQ(json::parse(SmsPayload(owner))["position"], json::parse(R"({"lat": 52.1, "lon": 7.6})"));

@@ -1282,8 +1282,12 @@ class Gate(unittest.TestCase):
     def test_cooldown_per_recipient_and_kind_and_day_limit(self):
         self.assertEqual(self.gate.sms(self.OWNER, "alarm", "a"), "queued")
         self.assertEqual(self.gate.sms(self.OWNER, "alarm", "b"), "waiting")
-        # taken right after moved is a kind of its own.
-        self.assertEqual(self.gate.sms(self.OWNER, "alarm_taken", "b"), "queued")
+        # Another phase of the same kind is not held back: taken after moved, the clear of an emergency.
+        self.assertEqual(self.gate.sms(self.OWNER, "alarm", "b", phase="again"), "queued")
+        self.assertEqual(self.gate.sms(self.OWNER, "emergency", "c", phase="new"), "queued")
+        self.assertEqual(self.gate.sms(self.OWNER, "emergency", "c", phase="clear"), "queued")
+        with self.assertRaises(alerts.Invalid):
+            self.gate.sms(self.OWNER, "alarm", "x", phase="later")
         self.assertEqual(self.gate.sms(self.OWNER, "emergency", "c"), "queued")
         self.assertEqual(self.gate.sms(self.OTHER, "alarm", "d"), "queued")
         self.now += alerts.COOLDOWN["alarm"]

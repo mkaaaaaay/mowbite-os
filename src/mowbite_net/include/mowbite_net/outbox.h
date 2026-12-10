@@ -25,10 +25,13 @@ std::optional<HttpRequest> NtfyRequest(const Push& push, const NotifyConfig& con
 // The request to one phone: the JSON MowBite's app reads; t in unix s.
 HttpRequest PhoneRequest(const Push& push, const NotifyConfig& config, const std::string& address, double t);
 
-// One SMS for the host on mowbite/host/sms; it keeps the last gates (cooldown per number and kind, a day's limit).
+// One SMS for the host on mowbite/host/sms; it keeps the last gates (cooldown per number, kind and phase, a day's
+// limit).
 struct Sms {
   std::string number;
   std::string kind;
+  // As the push has it: new, again or clear of a problem, empty for one that comes once.
+  std::string phase;
   std::string text;
   bool owner = false;
   // Of an alarm, which the host adds for an owner only.
@@ -38,8 +41,7 @@ struct Sms {
 // s between the SMS of an alarm that stays taken, to the owners.
 constexpr double kAlarmRepeatS = 300.0;
 
-// The event key a push or SMS of this kind belongs to: maintenance_<part> to maintenance, alarm_taken and
-// alarm_clear (SmsKind) to alarm.
+// The event key a push of this kind belongs to: maintenance_<part> to maintenance.
 std::string EventOf(const std::string& kind);
 // lat, lon (deg) of the mower during an alarm.
 using Position = std::optional<std::pair<double, double>>;
@@ -48,9 +50,6 @@ using Position = std::optional<std::pair<double, double>>;
 // holds now) only for an urgent event; moved and taken of an alarm carry position.
 std::vector<Sms> SmsOf(const std::vector<Push>& pushes, const NotifyConfig& config,
                        const std::function<bool(const SmsTarget&)>& quiet, const Position& position = std::nullopt);
-// The kind of an SMS at the host, whose cooldown goes by number and kind: taken (again) and the clear of an alarm are
-// kinds of their own, so the cooldown of moved holds back neither.
-std::string SmsKind(const Push& push);
 // The SMS of an alarm that stays taken: to each owner whose events hold alarm, in the quiet time too.
 std::vector<Sms> AlarmRepeat(const NotifyConfig& config, const std::string& text, const Position& position);
 // The payload of mowbite/host/sms; the position only for an owner.

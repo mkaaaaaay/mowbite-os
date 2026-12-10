@@ -29,7 +29,7 @@ CELLULAR_KEYS = ("mode", "apn", "limit_mb", "ntrip")
 HOST_ROUTE = "mowbite/host/route"
 # From the OS, retained: {"receiving": bool} of the corrections over the way NTRIP takes now (mowbite_ntrip).
 CORRECTIONS = "mowbite/host/corrections"
-# From the OS: {number, kind, text, position?, owner?}, one SMS of an alarm (notify of mowbite_net).
+# From the OS: {number, kind, phase?, text, position?, owner?}, one SMS of an alarm (notify of mowbite_net).
 SMS = "mowbite/host/sms"
 # What the host listens to besides rpc/request on a mower with a modem.
 CELLULAR_TOPICS = (CORRECTIONS, SMS)
@@ -269,7 +269,7 @@ class Host:
             # Kept by the broker from earlier it would go out again at every connect.
             try:
                 outcome = self.sms_gate.sms(data.get("number"), data.get("kind"), str(data.get("text", "")),
-                                            data.get("position"), data.get("owner") is True)
+                                            data.get("position"), data.get("owner") is True, data.get("phase", ""))
             except (alerts.Invalid, Refused) as why:
                 outcome = f"invalid: {why}"
             if outcome != "queued":

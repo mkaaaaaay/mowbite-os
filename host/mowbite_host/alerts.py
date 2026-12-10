@@ -10,14 +10,15 @@ import time
 
 from mowbite_host import Refused, modem
 
-# The same kind (an event of notify) to the same recipient again only after this many seconds; an alarm repeats as the
-# position moves. taken and the clear of an alarm are kinds of their own, so the cooldown of moved holds neither back;
-# taken repeats every 300 s from notify, so its cooldown stays below that.
-COOLDOWN = {"alarm": 300, "alarm_taken": 270, "alarm_clear": 60, "emergency": 900}
+# The same kind (an event of notify) in the same phase to the same recipient again only after this many seconds, so
+# the clear of a problem and taken after moved get through. An alarm that stays taken repeats every 300 s from
+# notify, so its cooldown stays below that.
+COOLDOWN = {"alarm": 270, "emergency": 900}
 DEFAULT_COOLDOWN = 600
 MAX_PER_DAY = 40
 MAP_LINK = "https://maps.google.com/?q={lat:.6f},{lon:.6f}"
 KIND = re.compile(r"[a-z_]{1,24}")
+PHASES = ("", "new", "again", "clear")
 
 
 class Invalid(Exception):
@@ -57,16 +58,19 @@ class SmsGate:
         self._last = {}
         self._sent = []
 
-    # "queued", or why not: "waiting" (cooldown of the kind), "limit" (of the day), "refused" (by the modem service).
-    def sms(self, number, kind, text, position=None, owner=False):
+    # "queued", or why not: "waiting" (cooldown of the kind and phase), "limit" (of the day), "refused" (by the modem
+    # service).
+    def sms(self, number, kind, text, position=None, owner=False, phase=""):
         number = modem.check_number(number)
         if not isinstance(kind, str) or not KIND.fullmatch(kind):
             raise Invalid("kind is a name of lower case letters")
+        if phase not in PHASES:
+            raise Invalid("phase is new, again, clear or empty")
         point = check_position(position) if owner else None
         now = self.wall()
         with self._lock:
             self._sent = [t for t in self._sent if now - t < 86400]
-            if now - self._last.get((number, kind), -1e12) < COOLDOWN.get(kind, DEFAULT_COOLDOWN):
+            if now - self._last.get((number, kind, phase), -1e12) < COOLDOWN.get(kind, DEFAULT_COOLDOWN):
                 return "waiting"
             if len(self._sent) >= MAX_PER_DAY:
                 return "limit"
@@ -74,6 +78,6 @@ class SmsGate:
                 self.send(number, compose(text, point), kind)
             except Refused:
                 return "refused"
-            self._last[(number, kind)] = now
+            self._last[(number, kind, phase)] = now
             self._sent.append(now)
             return "queued"

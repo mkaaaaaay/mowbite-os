@@ -656,7 +656,7 @@ class NetNode : public rclcpp::Node {
     const std::string text = Say(lang, "test.title") + ": " + Say(lang, "test", {{"n", MowerName(lang, config_.name)}});
     std::vector<Sms> all;
     for (const SmsTarget& target : config_.sms) {
-      if (!only || target.number == *only) all.push_back({target.number, "test", text, target.owner, std::nullopt});
+      if (!only || target.number == *only) all.push_back({target.number, "test", "", text, target.owner, std::nullopt});
     }
     SendSms(all);
     return all.empty() ? "no_target" : "sent";
