@@ -325,6 +325,14 @@ const DockingHistory& LogicCore::DockingHistoryNow() const {
   return docking_part_.history();
 }
 
+void LogicCore::RestoreAlarm(const json& saved) {
+  alarm_.Restore(saved);
+}
+
+bool LogicCore::ClearAlarm(const std::string& client) {
+  return alarm_.Clear(CoreAccess(*this), client);
+}
+
 void LogicCore::BeginDockCheck(DockCheck purpose) {
   undocking_.BeginDockCheck(CoreAccess(*this), purpose);
 }

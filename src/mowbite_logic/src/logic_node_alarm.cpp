@@ -1,0 +1,113 @@
+// The alarm at the node: alarm.json over a restart, alarm.get and alarm.clear, and logic/alarm for mowbite_net with
+// the last position of the localization in WGS84.
+#include <chrono>
+#include <cmath>
+#include <string>
+
+#include "logic_node.h"
+
+namespace mowbite_logic {
+
+namespace {
+
+// s between two messages on logic/alarm while there is an alarm, for a position that moves.
+constexpr int kAlarmPeriodS = 10;
+
+}  // namespace
+
+void LogicNode::SetUpAlarm() {
+  alarm_pub_ = create_publisher<std_msgs::msg::String>("logic/alarm", LatchedQos(1));
+  alarm_timer_ = create_wall_timer(std::chrono::seconds(kAlarmPeriodS), [this] { PublishAlarm(); });
+  PublishAlarm();
+}
+
+// The alarm from before the restart; a file that cannot be read leaves none.
+void LogicNode::RestoreAlarm() {
+  if (data_dir_.empty()) return;
+  alarm_path_ = data_dir_ + "/" + AlarmPart::kFile;
+  std::string text;
+  std::string error;
+  const mowbite_hold::FileRead read = mowbite_hold::ReadSmallFile(alarm_path_, 4096, &text, &error);
+  if (read == mowbite_hold::FileRead::kMissing) return;
+  if (read != mowbite_hold::FileRead::kText) {
+    RCLCPP_ERROR(get_logger(), "%s cannot be read%s", alarm_path_.c_str(), error.empty() ? "" : (": " + error).c_str());
+    return;
+  }
+  core_.Call<&LogicCore::RestoreAlarm>(json::parse(text, nullptr, false));
+  alarm_saved_ = core_.View().Alarm().version();
+  if (core_.View().Alarm().state() != AlarmState::kNone) {
+    RCLCPP_WARN(get_logger(), "The alarm stands: %s", AlarmStateName(core_.View().Alarm().state()));
+  }
+}
+
+// alarm.json follows the alarm of the core, logic/alarm with it; a write that failed is queued again. Without the
+// mutex.
+void LogicNode::SaveAlarmIfChanged() {
+  std::string text;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const AlarmPart& alarm = core_.View().Alarm();
+    if (alarm.version() == alarm_saved_ && !alarm_failed_.exchange(false)) return;
+    alarm_saved_ = alarm.version();
+    text = alarm.ToJson().dump();
+  }
+  if (!alarm_path_.empty() && writer_) writer_->Submit(alarm_path_, text);
+  PublishAlarm();
+}
+
+// {state, since, position}: position {lat, lon, accuracy m, t unix s of the pose} only with an alarm, a datum and a
+// pose, else null. Called with the mutex held.
+json LogicNode::AlarmJsonLocked() const {
+  json out = core_.View().Alarm().ToJson();
+  out["position"] = nullptr;
+  if (core_.View().Alarm().state() == AlarmState::kNone || !frame_ || !alarm_fix_) return out;
+  const mowbite_gnss::Geodetic where = frame_->ToGeodetic(alarm_fix_->x, alarm_fix_->y, 0.0);
+  if (!std::isfinite(where.lat) || !std::isfinite(where.lon)) return out;
+  const double age = MonotonicSeconds() - alarm_fix_->t;
+  const double wall = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+  out["position"] = json{{"lat", where.lat},
+                         {"lon", where.lon},
+                         {"accuracy", alarm_fix_->accuracy},
+                         {"t", static_cast<int64_t>(std::floor(wall - age))}};
+  return out;
+}
+
+// logic/alarm when it changed: on a change of the alarm and, while there is one, every kAlarmPeriodS.
+void LogicNode::PublishAlarm() {
+  std_msgs::msg::String msg;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    msg.data = AlarmJsonLocked().dump();
+    if (msg.data == alarm_published_) return;
+    alarm_published_ = msg.data;
+  }
+  alarm_pub_->publish(msg);
+}
+
+void LogicNode::OnAlarmGet(const mowbite_msgs::msg::RpcRequest& request) {
+  mowbite_msgs::msg::RpcResponse msg;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    msg.result = AlarmJsonLocked().dump();
+  }
+  msg.id = request.id;
+  rpc_response_pub_->publish(msg);
+}
+
+void LogicNode::OnAlarmClear(const mowbite_msgs::msg::RpcRequest& request) {
+  json params;
+  if (!ReadMethodParams(request, &params)) return;
+  bool cleared;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    cleared = core_.Call<&LogicCore::ClearAlarm>(params.value("client", ""));
+  }
+  if (cleared) RCLCPP_INFO(get_logger(), "alarm.clear: the alarm is cleared");
+  mowbite_msgs::msg::RpcResponse msg;
+  msg.result = json{{"cleared", cleared}}.dump();
+  msg.id = request.id;
+  rpc_response_pub_->publish(msg);
+  Step();
+}
+
+}  // namespace mowbite_logic

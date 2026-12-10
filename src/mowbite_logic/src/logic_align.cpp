@@ -3,7 +3,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
-#include <limits>
 #include <string>
 #include <utility>
 
@@ -13,20 +12,6 @@
 namespace mowbite_logic {
 
 namespace {
-
-double DistanceToRing(const Ring& ring, double x, double y) {
-  double best = std::numeric_limits<double>::infinity();
-  for (size_t i = 0; i < ring.size(); i++) {
-    const Point2& a = ring[i];
-    const Point2& b = ring[(i + 1) % ring.size()];
-    const double dx = b.x - a.x;
-    const double dy = b.y - a.y;
-    const double length2 = dx * dx + dy * dy;
-    const double t = length2 > 0 ? std::clamp(((x - a.x) * dx + (y - a.y) * dy) / length2, 0.0, 1.0) : 0.0;
-    best = std::min(best, std::hypot(x - (a.x + t * dx), y - (a.y + t * dy)));
-  }
-  return best;
-}
 
 Reason NoHeading(const char* align, const std::string& message) {
   return Reason("NO_HEADING", "The heading is not known yet: " + message).With("align", align);

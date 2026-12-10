@@ -920,6 +920,7 @@ void LogicCore::OnTick(double now_s) {
   obstacle_part_.Tick(now_s);
   SettleBump(now_s);
   ApplyObstacleHold();
+  alarm_.Watch(CoreAccess(*this), now_s);
   if (active && active->phase == RunPhase::kAnnouncing &&
       now_s >= active->announce_until) {
     EndAnnouncement(now_s);

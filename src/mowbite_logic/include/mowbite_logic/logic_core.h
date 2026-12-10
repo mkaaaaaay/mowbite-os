@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "mowbite_api/catalog.h"
+#include "mowbite_logic/alarm_part.h"
 #include "mowbite_logic/area_recorder.h"
 #include "mowbite_logic/align_part.h"
 #include "mowbite_logic/calibration_part.h"
@@ -107,6 +108,13 @@ class LogicCore {
   // The tries of docking the node kept in data_dir (ParseDockingHistory), and the ring for it to write.
   void RestoreDockingHistory(const json& tries);
   const DockingHistory& DockingHistoryNow() const;
+  // The alarm (AlarmPart): the node keeps it in data_dir/alarm.json, restores it at the start and clears it on
+  // alarm.clear of client (true when there was one).
+  void RestoreAlarm(const json& saved);
+  bool ClearAlarm(const std::string& client = "");
+  const AlarmPart& Alarm() const {
+    return alarm_;
+  }
   // Why a drive cannot start now (BUSY, EMERGENCY, NO_SAFETY_MEASUREMENT, position), empty if it can.
   Reason DriveProblem() const;
   // Starts a drive to (x, y): empty if it may start, else why not (event DRIVE_REFUSED). Shown as IDLE with the sub
@@ -737,6 +745,7 @@ class LogicCore {
   // The client of the command being run, for its events.
   std::string client_;
   ReleasePart release_;
+  AlarmPart alarm_;
 };
 
 template <typename T>

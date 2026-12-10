@@ -49,6 +49,8 @@ UndockPath PlanUndock(double x, double y, double heading, bool reverse, const Un
 
 // Whether (x, y) lies in the open ring.
 bool InsideRing(const Ring& ring, double x, double y);
+// m from (x, y) to the nearest edge of the closed ring; infinity for an empty ring.
+double DistanceToRing(const Ring& ring, double x, double y);
 
 // Whether base_link may end there: in one of the drivable areas and in none of the obstacles.
 bool Reachable(const std::vector<Ring>& drivable, const std::vector<Ring>& obstacles, double x, double y);

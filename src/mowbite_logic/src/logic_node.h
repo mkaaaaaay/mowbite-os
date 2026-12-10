@@ -55,6 +55,7 @@
 #include <mowbite_msgs/srv/set_recorded_body.hpp>
 #include <mowbite_msgs/srv/start_run.hpp>
 #include <mowbite_msgs/srv/ways_out.hpp>
+#include <mowbite_gnss/geodesy.h>
 #include <mowbite_hold/file_io.h>
 #include <mowbite_hold/file_writer.h>
 #include <mowbite_hold/hold.h>
@@ -222,6 +223,13 @@ class LogicNode : public rclcpp::Node {
   void SaveDriveOnLockIfChanged();
   void RestoreDockingHistory();
   void SaveDockingHistoryIfChanged();
+  void SetUpAlarm();
+  void RestoreAlarm();
+  void SaveAlarmIfChanged();
+  json AlarmJsonLocked() const;
+  void PublishAlarm();
+  void OnAlarmGet(const mowbite_msgs::msg::RpcRequest& request);
+  void OnAlarmClear(const mowbite_msgs::msg::RpcRequest& request);
   static bool Ours(const mowbite_api::Command& command);
   void PublishRpcMethods();
   void OnCalibrationStatus(const mowbite_msgs::msg::CalibrationStatus& msg);
@@ -430,6 +438,23 @@ class LogicNode : public rclcpp::Node {
   std::string docking_history_path_;
   uint64_t docking_history_saved_ = 0;
   std::atomic<bool> docking_history_failed_{false};
+  // The alarm: alarm.json (empty without data_dir), the version last queued and whether its last write failed; the
+  // frame of gps/datum and the last pose (x, y, accuracy m, monotonic s) for its position on logic/alarm, the text last
+  // published there.
+  std::string alarm_path_;
+  uint64_t alarm_saved_ = 0;
+  std::atomic<bool> alarm_failed_{false};
+  std::optional<mowbite_gnss::LocalFrame> frame_;
+  struct AlarmFix {
+    double x = 0;
+    double y = 0;
+    float accuracy = 0;
+    double t = 0;
+  };
+  std::optional<AlarmFix> alarm_fix_;
+  std::string alarm_published_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr alarm_pub_;
+  rclcpp::TimerBase::SharedPtr alarm_timer_;
   // os-session.json and checkpoint.json after the start; null without data_dir and during the stop.
   std::unique_ptr<mowbite_hold::FileWriter> writer_;
   mowbite_hold::HoldTimer hold_;

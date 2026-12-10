@@ -101,6 +101,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
   // Before the restart hold, which drops the place of the lock.
   RestoreDriveOnLock();
   RestoreDockingHistory();
+  RestoreAlarm();
   // The kernel record of the platform ("<unix s> <reason>"), empty where it has none.
   JudgeRestart(declare_parameter("crash_record", std::string()));
   StartWriter();
@@ -244,6 +245,9 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
       "gps/datum", LatchedQos(1), [this](const sensor_msgs::msg::NavSatFix::ConstSharedPtr& msg) {
         std::lock_guard<std::mutex> lock(mutex_);
         core_.Call<&LogicCore::OnDatum>(msg->latitude, msg->longitude);
+        const double height = std::isfinite(msg->altitude) ? msg->altitude : 0.0;
+        const mowbite_gnss::Datum datum{msg->latitude, msg->longitude, height};
+        if (mowbite_gnss::IsValid(datum)) frame_.emplace(datum);
       });
   jump_sub_ = create_subscription<mowbite_msgs::msg::PositionJump>(
       "localization/jump", 10, [this](const mowbite_msgs::msg::PositionJump::ConstSharedPtr& msg) {
@@ -382,6 +386,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
   PublishDataRollbackIfChanged();
   SaveDriveOnLockIfChanged();
   SaveDockingHistoryIfChanged();
+  SetUpAlarm();
   watch_ = mowbite_watch::Attach(*this);
 }
 
@@ -423,6 +428,7 @@ void LogicNode::OnPose(const mowbite_msgs::msg::RobotPose& msg) {
   std::lock_guard<std::mutex> lock(mutex_);
   core_.Call<&LogicCore::OnPose>(ToPose(msg));
   last_pose_ = MonotonicSeconds();
+  alarm_fix_ = AlarmFix{msg.x, msg.y, msg.position_accuracy, *last_pose_};
   pose_late_ = false;
 }
 
@@ -1256,8 +1262,8 @@ bool LogicNode::WriteSession(bool clean) {
   return session_holds_;
 }
 
-// The writer of os-session.json, checkpoint.json, drive-on-lock.json and docking_history.jsonl, after the start has
-// written its session.
+// The writer of os-session.json, checkpoint.json, drive-on-lock.json, docking_history.jsonl and alarm.json, after the
+// start has written its session.
 void LogicNode::StartWriter() {
   if (data_dir_.empty()) return;
   writer_ = std::make_unique<mowbite_hold::FileWriter>(
@@ -1275,12 +1281,15 @@ void LogicNode::OnWritten(const mowbite_hold::FileWriter::Done& done) {
   if (done.path == restart_hold_path_) hold_failed_ = !done.ok;
   if (done.path == drive_on_path_) drive_on_failed_ = !done.ok;
   if (done.path == docking_history_path_) docking_history_failed_ = !done.ok;
+  if (done.path == alarm_path_) alarm_failed_ = !done.ok;
   if (!done.ok && (done.path == session_path_ || done.path == restart_hold_path_)) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Restart hold: %s", done.error.c_str());
   } else if (!done.ok && done.path == drive_on_path_) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Lock of the drive-on: %s", done.error.c_str());
   } else if (!done.ok && done.path == docking_history_path_) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "History of docking: %s", done.error.c_str());
+  } else if (!done.ok && done.path == alarm_path_) {
+    RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Alarm: %s", done.error.c_str());
   } else if (!done.ok) {
     RCLCPP_ERROR(get_logger(), "Checkpoint: %s", done.error.c_str());
   }
@@ -1448,6 +1457,14 @@ void LogicNode::OnRpcRequest(const mowbite_msgs::msg::RpcRequest& request) {
   }
   if (request.method == "data.rollback.confirm") {
     OnDataRollbackConfirm(request);
+    return;
+  }
+  if (request.method == "alarm.get") {
+    OnAlarmGet(request);
+    return;
+  }
+  if (request.method == "alarm.clear") {
+    OnAlarmClear(request);
     return;
   }
   if (request.method == "calibration.check") {
@@ -2252,6 +2269,7 @@ void LogicNode::Record(const std::vector<Effect>& effects) {
   PublishDataRollbackIfChanged();
   SaveDriveOnLockIfChanged();
   SaveDockingHistoryIfChanged();
+  SaveAlarmIfChanged();
 }
 
 void LogicNode::PublishIdleIfChanged() {

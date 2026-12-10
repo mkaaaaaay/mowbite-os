@@ -1,6 +1,8 @@
 #include "mowbite_logic/undocking.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace mowbite_logic {
 
@@ -45,6 +47,20 @@ bool InsideRing(const Ring& ring, double x, double y) {
     if ((a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside;
   }
   return inside;
+}
+
+double DistanceToRing(const Ring& ring, double x, double y) {
+  double best = std::numeric_limits<double>::infinity();
+  for (size_t i = 0; i < ring.size(); i++) {
+    const Point2& a = ring[i];
+    const Point2& b = ring[(i + 1) % ring.size()];
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    const double length2 = dx * dx + dy * dy;
+    const double t = length2 > 0 ? std::clamp(((x - a.x) * dx + (y - a.y) * dy) / length2, 0.0, 1.0) : 0.0;
+    best = std::min(best, std::hypot(x - (a.x + t * dx), y - (a.y + t * dy)));
+  }
+  return best;
 }
 
 bool Reachable(const std::vector<Ring>& drivable, const std::vector<Ring>& obstacles, double x, double y) {

@@ -249,14 +249,14 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::SetObstacleMode, &L::OnCutAnswer, &L::RefuseDockCheck, &L::AgeDockPose, &L::AgeObstacles,
       &L::SetDataRollback, &L::CalibrationStart, &L::OnSetupBladeWithHold, &L::TickAlign,
       &L::OnBladeAllowed, &L::SetBodyWidth, &L::RestoreDriveOnLock, &L::SetObstacleWatch, &L::TickManual,
-      &L::RestoreDockingHistory);
+      &L::RestoreDockingHistory, &L::RestoreAlarm, &L::ClearAlarm);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};
   }
 
   // Fields of details and reasons in unix s.
-  static inline const std::vector<std::string> kUnixKeys = {"until", "crashed_at", "backup_of"};
+  static inline const std::vector<std::string> kUnixKeys = {"until", "crashed_at", "backup_of", "since"};
   template <typename O>
   static void AnonymizeReason(const O& o, mowbite_logic::Reason& why) {
     why.message = o.ShiftDates(why.message);
@@ -281,6 +281,8 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
     });
     a.template Args<&L::RestoreDockingHistory>(
         [](const auto& o, mowbite_logic::json& tries) { o.ShiftWallIn(&tries, {"t"}); });
+    a.template Args<&L::RestoreAlarm>(
+        [](const auto& o, mowbite_logic::json& saved) { o.ShiftWallIn(&saved, {"since"}); });
     a.template Args<&L::ReportRestart>([](const auto& o, mowbite_logic::RestartReport& report) {
       if (report.crashed_at > 0) report.crashed_at += o.shift_s();
     });
