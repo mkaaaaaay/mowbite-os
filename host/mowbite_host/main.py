@@ -58,8 +58,8 @@ class Settle:
 
 
 def mobile_of(where, platform, publish, at_rest):
-    """The modem service of a platform with a modem, else None: its event CELLULAR and the way of NTRIP go out on the
-    broker; profile changes and restarts only at rest."""
+    """The modem service of a platform with a modem, else None: its events CELLULAR and CELLULAR_LIMIT, the way of NTRIP
+    and host/cellular go out on the broker; profile changes and restarts only at rest."""
     hardware = modem.HARDWARE.get(platform)
     if hardware is None:
         return None
@@ -68,9 +68,15 @@ def mobile_of(where, platform, publish, at_rest):
         severity = "warning" if status["state"] == "fault" else "info"
         publish(auth.EVENT, json.dumps({"type": "CELLULAR", "severity": severity, "resume": "auto",
                                                   "cellular": status}), False)
+    def limit(percent, month, used_mb, limit_mb):
+        publish(auth.EVENT, json.dumps({"type": "CELLULAR_LIMIT", "percent": percent, "month": month,
+                                        "used_mb": used_mb, "limit_mb": limit_mb,
+                                        "severity": "warning" if percent >= 100 else "info", "resume": "auto"}), False)
     return cellular.Cellular(where, hardware=hardware, wifi_up=lambda: wifi.link_up(where), may_change=at_rest,
                              on_change=changed,
-                             on_route=lambda net: publish(service.HOST_ROUTE, json.dumps({"interface": net}), True))
+                             on_route=lambda net: publish(service.HOST_ROUTE, json.dumps({"interface": net}), True),
+                             on_limit=limit,
+                             on_cellular=lambda flags: publish(service.HOST_CELLULAR, json.dumps(flags), True))
 
 
 def run():
@@ -144,6 +150,8 @@ def run():
             print(f"{name}: {type(error).__name__}: {error}", flush=True)
     tool.login_needs = login.target_refusal
     mobile = mobile_of(where, tool.platform(), client.publish, lambda: host.login_rest() is None)
+    if mobile and tool.net:
+        tool.net.may_download = mobile.downloads_allowed
     host = service.Host(where, tool, os_state.OsWatch(where, service_os, tool), service_os, client.publish,
                         auth=login if login.mode != "none" else None, cellular=mobile)
     host.restart_self = lambda: stopping.append(True)

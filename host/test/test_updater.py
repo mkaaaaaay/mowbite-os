@@ -321,6 +321,18 @@ class NetTest(Base):
     def available(self):
         return self.updater.status()["components"][0]["available"]
 
+    # Over the modem without updates_cellular: the index comes, the bundle waits for WLAN.
+    def test_bundle_waits_for_wlan(self):
+        self.index([self.publish(A, "stable")])
+        self.net.may_download = lambda: False
+        status = self.refresh()
+        self.assertEqual(status["origin"]["result"], "wifi_wait")
+        self.assertFalse(any(path.startswith(f"os-{A}/") for path in self.fetched))
+        self.assertIsNone(self.available())
+        self.net.may_download = lambda: True
+        self.assertEqual(self.refresh()["origin"]["result"], "ok")
+        self.assertEqual(self.available()["revision"], A)
+
     # A newer bundle of another platform neither comes down nor hides the one that fits.
     def test_only_bundles_of_this_platform(self):
         self.write(self.paths.env_files[1], "MOWBITE_PLATFORM=tron\n")

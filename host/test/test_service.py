@@ -924,6 +924,7 @@ class LoginServiceTest(CallsBase):
 class FakeCellular:
     def __init__(self):
         self.calls = []
+        self.allowed = True
 
     def get(self):
         return {"state": "off", "mode": "off"}
@@ -952,6 +953,9 @@ class FakeCellular:
     def corrections(self, receiving):
         self.calls.append(("corrections", receiving))
 
+    def downloads_allowed(self):
+        return self.allowed
+
     def sms_send(self, number, text, kind="message"):
         self.calls.append(("sms", number, text, kind))
         return {"accepted": True}
@@ -978,6 +982,29 @@ class CellularTest(HostBase):
         self.assertEqual((error["code"], error["data"]["reason"]), (-32602, "INVALID"))
         error = self.answer("host.cellular_set", {"mode": "sometimes"})["error"]
         self.assertEqual((error["code"], error["data"]["reason"]), (-32602, "INVALID"))
+        switches = {"updates_cellular": True, "live_cellular": False, "roaming": True}
+        self.answer("host.cellular_set", switches)
+        self.assertEqual(self.mobile.calls[-1], ("set", switches))
+
+    # A bundle that waited for WLAN is asked for again once the way allows it, not while the net works.
+    def test_a_waiting_download_is_asked_again(self):
+        class Net:
+            working = False
+
+            def busy(self):
+                return self.working
+        self.updater.net = Net()
+        self.assertFalse(self.host._download_waits())
+        self.updater.state["origin"]["last"] = {"result": "wifi_wait", "message": "x"}
+        self.mobile.allowed = False
+        self.assertFalse(self.host._download_waits())
+        self.mobile.allowed = True
+        self.assertTrue(self.host._download_waits())
+        self.updater.net.working = True
+        self.assertFalse(self.host._download_waits())
+        self.host.cellular = None
+        self.updater.net.working = False
+        self.assertFalse(self.host._download_waits())
 
     def test_refusals_and_calls(self):
         error = self.answer("host.cellular_restart")["error"]

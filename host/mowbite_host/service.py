@@ -24,7 +24,9 @@ METHODS = ("host.confirm_start", "host.hardware", "host.restart_os", "host.ssh",
 # Only on a mower with a modem (modem.HARDWARE of its platform).
 CELLULAR_METHODS = ("host.cellular_get", "host.cellular_restart", "host.cellular_set", "host.esim_add",
                     "host.esim_delete", "host.esim_disable", "host.esim_enable", "host.esim_list", "host.esim_rename")
-CELLULAR_KEYS = ("mode", "apn", "limit_mb", "ntrip")
+CELLULAR_KEYS = ("mode", "apn", "limit_mb", "ntrip") + cellular.SWITCHES
+# Retained for the camera: {"route": data over the modem now, "live_cellular": the owner allows the live picture there}.
+HOST_CELLULAR = "mowbite/host/cellular"
 # Where NTRIP binds its socket: {"interface": "usb0"} while the corrections go over the modem, else null.
 HOST_ROUTE = "mowbite/host/route"
 # From the OS, retained: {"receiving": bool} of the corrections over the way NTRIP takes now (mowbite_ntrip).
@@ -36,6 +38,8 @@ CELLULAR_TOPICS = (CORRECTIONS, SMS)
 OFFLINE = json.dumps({"schema": SCHEMA, "online": False})
 TICK_EVERY = 5 * 60.0
 CHECK_EVERY = 6 * 3600.0
+# A bundle that waited for WLAN is asked for again this long after the way allows it at the earliest.
+WIFI_WAIT_RETRY = 60.0
 # How often the state of the OS is read from its files.
 LOOK_EVERY = 2.0
 # How often the trial period is held while the first installation runs; the tool lets it go after 30 min.
@@ -321,6 +325,13 @@ class Host:
                 "error": {"code": code, "message": message,
                           "data": {"event": "UPDATE_REFUSED", "reason": reason, "message": message}}}
 
+    # A bundle of the net waits for WLAN (wifi_wait) and the way allows it now.
+    def _download_waits(self):
+        if self.cellular is None or self.updater.net is None or self.updater.net.busy():
+            return False
+        last = self.updater.state["origin"].get("last") or {}
+        return last.get("result") == "wifi_wait" and self.cellular.downloads_allowed()
+
     def _cellular_set(self, params):
         unknown = set(params) - set(CELLULAR_KEYS)
         if unknown:
@@ -448,6 +459,7 @@ class Host:
         next_tick = time.monotonic() + TICK_EVERY
         next_check = time.monotonic()
         next_look = 0.0
+        next_wifi_wait = 0.0
         while not stop():
             alive()
             now = time.monotonic()
@@ -467,6 +479,9 @@ class Host:
                 self._step("first", self.updater.first_install)
                 self._step("trial", self._hold_trial)
                 self._step("wifi", self.wifi.look)
+                if now >= next_wifi_wait and self._download_waits():
+                    next_wifi_wait = now + WIFI_WAIT_RETRY
+                    self._step("check", lambda: self.updater.check(fetch=True))
             try:
                 item = self.requests.get(timeout=max(0.05, min(next_look, next_tick) - time.monotonic()))
             except queue.Empty:

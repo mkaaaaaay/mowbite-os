@@ -1170,7 +1170,12 @@ adds a `Hardware` entry to `HARDWARE` in `modem.py`:
   so no automatic profile comes up before it.
 - eSIM: lpac as its own program under `/usr/lib/mowbite/lpac` (AGPL-3.0, its source with the patches is published),
   driver `at_csim`; check first that the modem passes long chip steps through `AT+CSIM` (`AT+CGLA` broke off after
-  3 s on the EG25-G). After a switch of profile the modem is restarted: it reads the SIM only when it starts.
+  3 s on the EG25-G). After a switch of profile the modem is restarted: it reads the SIM only when it starts. The EID
+  comes from `lpac chip info` and stays in memory.
+- Roaming is set in the modem at each start (Quectel `AT+QCFG="roamservice"`); give the command of your modem.
+- `route` means the default route with the lowest metric goes over `net` (read from `/proc/net/route`), not only that
+  the modem has data: with the WLAN up nothing is held back. Updates and the live picture wait for WLAN while
+  `route` is set unless the owner allows them over the modem.
 - `test_cellular.py` holds a fake modem on a pseudo terminal: give it the answers of your modem where they differ.
 
 ## Check list

@@ -64,6 +64,11 @@ ADDRESS = re.compile(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}")
 # Addresses behind the NAT of an operator; any other address means the mower is reachable from the internet.
 PRIVATE = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")]
 PORTS = (32768, 60999)
+# Switches of the owner, all off from the start: updates and the live picture over the modem, networks abroad.
+SWITCHES = ("updates_cellular", "live_cellular", "roaming")
+# Warnings at these shares of limit_mb, each once a month (CELLULAR_LIMIT).
+LIMIT_LEVELS = (80, 100)
+EID = re.compile(r"[0-9]{32}")
 
 
 class Invalid(Exception):
@@ -109,6 +114,12 @@ def check_ntrip(way):
     return way
 
 
+def check_switch(name, value):
+    if not isinstance(value, bool):
+        raise Invalid(f"{name} is true or false")
+    return value
+
+
 def check_limit(limit):
     if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 10_000_000):
         raise Invalid("limit_mb is a whole number of MB from 1, or null")
@@ -119,6 +130,23 @@ def connection_profile(net, metric=METRIC):
     return "\n".join(["[connection]", f"id={CONNECTION}", f"uuid={CONNECTION_UUID}", "type=ethernet",
                       f"interface-name={net}", "autoconnect=false", "", "[ethernet]", "",
                       "[ipv4]", "method=auto", f"route-metric={metric}", "", "[ipv6]", "method=disabled", ""])
+
+
+# Whether the default route with the lowest metric goes over net (/proc/net/route: Iface, Destination, Gateway, Flags,
+# RefCnt, Use, Metric, Mask, all hex but the names and counts).
+def default_over(table, net):
+    best = None
+    for line in table.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) < 8 or fields[1] != "00000000" or fields[7] != "00000000":
+            continue
+        try:
+            up, metric = int(fields[3], 16) & 1, int(fields[6])
+        except ValueError:
+            continue
+        if up and (best is None or metric < best[0]):
+            best = (metric, fields[0])
+    return best is not None and best[1] == net
 
 
 def profile_view(item):
@@ -134,18 +162,22 @@ def profile_view(item):
 class Cellular:
     """paths: Paths; run: command.run; hardware: modem.Hardware; wifi_up: whether a WLAN connection is up now;
     may_change: whether the mower is at rest; on_change(get()) when state, job or way change (event CELLULAR);
-    on_route(interface or None): where NTRIP binds its socket (host/route, SO_BINDTODEVICE); sleep and clock: tests
-    give their own."""
+    on_route(interface or None): where NTRIP binds its socket (host/route, SO_BINDTODEVICE); on_limit(percent, month,
+    used_mb, limit_mb) once a month per level of LIMIT_LEVELS (event CELLULAR_LIMIT); on_cellular({route,
+    live_cellular}) at the first tick and on each change of either (host/cellular, for the camera); sleep and clock:
+    tests give their own."""
 
     def __init__(self, paths, run=command.run, hardware=modem.TRON, wifi_up=None, may_change=lambda: True,
                  sleep=time.sleep, clock=time.monotonic, wall=time.time, gpio_write=None, at_scale=1.0,
-                 on_change=None, on_route=None, firewall=None):
+                 on_change=None, on_route=None, firewall=None, on_limit=None, on_cellular=None):
         self.paths, self.command, self.hw = paths, run, hardware
         self.firewall = firewall or xtables.Table("mangle")
         self.wifi_up = wifi_up or (lambda: True)
         self.may_change = may_change
         self.on_change = on_change or (lambda status: None)
         self.on_route = on_route or (lambda address: None)
+        self.on_limit = on_limit or (lambda percent, month, used_mb, limit_mb: None)
+        self.on_cellular = on_cellular or (lambda flags: None)
         self._sleep, self._clock, self._wall = sleep, clock, wall
         self.at_scale = at_scale
         self.dir = paths.cellular_dir
@@ -164,6 +196,11 @@ class Cellular:
         except Invalid:
             self._limit_mb = None
         self._ntrip = cfg.get("ntrip") if cfg.get("ntrip") in NTRIP_WAYS else "auto"
+        self._switches = {name: cfg.get(name) is True for name in SWITCHES}
+        self._over_modem = False
+        self._flags_published = None
+        # The EID names the device: only in memory and in host.esim_list, never in the log.
+        self._eid = None
         self._via = "wifi"
         self._stalled_since = None
         self._back_after = NTRIP_BACK
@@ -209,8 +246,18 @@ class Cellular:
                     "profile": {"name": profile["name"], "iccid_tail": profile["iccid"][-4:]} if profile else None,
                     # An own profile is set up and on: the app offers settings that need the SIM only then.
                     "esim_ready": bool(profile and profile["class"] == "operational"),
-                    "route": self._data, "ntrip": self._ntrip, "ntrip_via": self._via, "usage": self._usage_view(),
+                    "route": self._route(), **self._switches,
+                    "ntrip": self._ntrip, "ntrip_via": self._via, "usage": self._usage_view(),
                     "job": dict(self._op) if self._op else None, "restarts_last_hour": len(self._recent())}
+
+    # Data go over the modem now: its connection is up and the default route takes it (not the WLAN or the cable).
+    def _route(self):
+        return self._data and self._over_modem
+
+    # Whether an update may download now: not over the modem unless updates_cellular.
+    def downloads_allowed(self):
+        with self._lock:
+            return not self._route() or self._switches["updates_cellular"]
 
     def _state(self):
         return ("fault" if self._fault else "off" if not self._powered else "data" if self._data
@@ -218,7 +265,8 @@ class Cellular:
 
     def config(self):
         with self._lock:
-            return {"mode": self._mode, "apn": self._apn, "limit_mb": self._limit_mb, "ntrip": self._ntrip}
+            return {"mode": self._mode, "apn": self._apn, "limit_mb": self._limit_mb, "ntrip": self._ntrip,
+                    **self._switches}
 
     def _usage_view(self):
         with self._lock:
@@ -229,9 +277,9 @@ class Cellular:
     def _over_limit(self):
         return self._limit_mb is not None and self._usage["rx"] + self._usage["tx"] >= self._limit_mb * 1_000_000
 
-    # The profiles last read; None before the first read (a job reads them, the call does not wait).
+    # The EID and the profiles last read; None before the first read (a job reads them, the call does not wait).
     def esim_list(self, refresh=False):
-        if (refresh or self._profiles is None) and not self._list_queued:
+        if (refresh or self._profiles is None or self._eid is None) and not self._list_queued:
             self._list_queued = True
             try:
                 self._submit("esim_list")
@@ -239,15 +287,21 @@ class Cellular:
                 self._list_queued = False
                 raise
         with self._lock:
-            return {"profiles": [dict(p) for p in self._profiles] if self._profiles is not None else None}
+            return {"eid": self._eid,
+                    "profiles": [dict(p) for p in self._profiles] if self._profiles is not None else None}
 
     # ---- what the service asks for -------------------------------------------------------------------------
 
     _UNSET = object()
 
     # host.cellular_set; limit_mb None takes the limit away.
-    def set(self, mode=None, apn=None, limit_mb=_UNSET, ntrip=None):
+    def set(self, mode=None, apn=None, limit_mb=_UNSET, ntrip=None, **switches):
         with self._lock:
+            unknown = set(switches) - set(SWITCHES)
+            if unknown:
+                raise Invalid(f"unknown setting {', '.join(sorted(unknown))}")
+            switches = {name: check_switch(name, value) for name, value in switches.items()}
+            roaming_before = self._switches["roaming"]
             mode = check_mode(mode) if mode is not None else None
             apn = check_apn(apn) if apn is not None else None
             ntrip = check_ntrip(ntrip) if ntrip is not None else None
@@ -263,17 +317,21 @@ class Cellular:
                 self._apn = apn
             if limit is not self._UNSET:
                 self._limit_mb = limit
+            self._switches.update(switches)
             self._save_config()
         self.log.line(f"config mode={self._mode} apn={'set' if self._apn else 'modem'} limit={self._limit_mb} "
-                      f"ntrip={self._ntrip}")
+                      f"ntrip={self._ntrip} " + " ".join(f"{k}={v}" for k, v in self._switches.items()))
         if apn is not None and self._powered:
             self._submit("apn")
+        if self._switches["roaming"] != roaming_before and self._powered:
+            self._submit("roaming")
         return self.get()
 
     def _save_config(self):
         os.makedirs(self.dir, 0o700, exist_ok=True)
         files.write_json(os.path.join(self.dir, "config.json"),
-                         {"mode": self._mode, "apn": self._apn, "limit_mb": self._limit_mb, "ntrip": self._ntrip})
+                         {"mode": self._mode, "apn": self._apn, "limit_mb": self._limit_mb, "ntrip": self._ntrip,
+                          **self._switches})
 
     def restart(self):
         self._submit("restart")
@@ -358,12 +416,17 @@ class Cellular:
         self._tell()
         return True
 
-    # The event on a change of state, job, way or limit, and the interface on host/route.
+    # The event on a change of state, job, way, limit or switch, the interface on host/route and host/cellular.
     def _tell(self):
         with self._lock:
-            shown = (self._state(), self._op and self._op["state"], self._op and self._op["op"], self._data,
-                     self._via, self._over_limit())
+            shown = (self._state(), self._op and self._op["state"], self._op and self._op["op"], self._route(),
+                     self._via, self._over_limit(), tuple(self._switches.values()))
+            flags = {"route": self._route(), "live_cellular": self._switches["live_cellular"]}
             interface = self.hw.net if self._via == "cellular" and self._route_ready else None
+        if flags != self._flags_published:
+            self._flags_published = flags
+            with contextlib.suppress(Exception):
+                self.on_cellular(flags)
         if interface != self._published:
             self._published = interface
             with contextlib.suppress(Exception):
@@ -472,6 +535,8 @@ class Cellular:
         if self._powered and self._data and now >= self._next_usage:
             self._next_usage = now + 10.0
             self._count_usage()
+        self._check_default()
+        self._check_limit()
         self._choose_way()
 
     def _watch(self):
@@ -499,6 +564,18 @@ class Cellular:
             self._unregistered_since = self._clock()
         elif self._clock() - self._unregistered_since > UNREGISTERED_RESTART:
             self._restart_modem("no network for a long time")
+
+    # Which way the default route takes; read each tick while the data connection is up.
+    def _check_default(self):
+        over = False
+        if self._data:
+            with contextlib.suppress(OSError):
+                with open(self.paths.prefix + "/proc/net/route") as f:
+                    over = default_over(f.read(), self.hw.net)
+        if over != self._over_modem:
+            self.log.line(f"default route over {self.hw.net if over else 'another interface'}")
+        with self._lock:
+            self._over_modem = over
 
     # The data connection counts while NetworkManager holds it up on the interface.
     def _check_data(self):
@@ -672,6 +749,17 @@ class Cellular:
         at.command("AT+CMEE=1", 3.0)
         at.command("AT+CFUN=1", 10.0)
         self._set_apn(at)
+        self._set_roaming(at)
+
+    # Quectel: roamservice 1 off, 2 on; the last 1 takes effect at once.
+    def _set_roaming(self, at):
+        on = self._switches["roaming"]
+        try:
+            at.command(f'AT+QCFG="roamservice",{2 if on else 1},1', 5.0)
+        except AtError as error:
+            self.log.line(f"roaming not set: {error}")
+            with self._lock:
+                self._message = "the modem did not take the roaming setting"
 
     def _set_apn(self, at):
         apn = self._apn
@@ -915,8 +1003,9 @@ class Cellular:
             return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
         month = saved.get("month") if isinstance(saved.get("month"), str) else self._month()
+        warned = saved.get("warned") if isinstance(saved.get("warned"), list) else []
         return {"month": month, "rx": number("rx") or 0, "tx": number("tx") or 0, "last_rx": number("last_rx"),
-                "last_tx": number("last_tx")}
+                "last_tx": number("last_tx"), "warned": [level for level in LIMIT_LEVELS if level in warned]}
 
     def _month(self):
         return time.strftime("%Y-%m", time.localtime(self._wall()))
@@ -943,7 +1032,7 @@ class Cellular:
             u = self._usage
             month = self._month()
             if u["month"] != month:
-                u["month"], u["rx"], u["tx"] = month, 0, 0
+                u["month"], u["rx"], u["tx"], u["warned"] = month, 0, 0, []
             for key, now in (("rx", counters[0]), ("tx", counters[1])):
                 last = u[f"last_{key}"]
                 delta = now - last if last is not None and now >= last else now
@@ -953,6 +1042,31 @@ class Cellular:
                 self._usage_saved = self._clock()
                 os.makedirs(self.dir, 0o700, exist_ok=True)
                 files.write_json(self._usage_path(), u)
+
+    # CELLULAR_LIMIT once a month per level reached; a level the data fall below again (a higher limit) is armed again.
+    def _check_limit(self):
+        reached = []
+        with self._lock:
+            u, limit = self._usage, self._limit_mb
+            used = u["rx"] + u["tx"]
+            changed = False
+            for level in LIMIT_LEVELS:
+                over = limit is not None and used * 100 >= limit * 1_000_000 * level
+                if over and level not in u["warned"]:
+                    u["warned"].append(level)
+                    reached.append(level)
+                    changed = True
+                elif not over and level in u["warned"]:
+                    u["warned"].remove(level)
+                    changed = True
+            if changed:
+                os.makedirs(self.dir, 0o700, exist_ok=True)
+                files.write_json(self._usage_path(), u)
+            month = u["month"]
+        for level in reached:
+            self.log.line(f"data limit: {level} % reached")
+            with contextlib.suppress(Exception):
+                self.on_limit(level, month, used // 1_000_000, limit)
 
     # ---- jobs ------------------------------------------------------------------------------------------------
 
@@ -968,7 +1082,7 @@ class Cellular:
 
     def _finish(self, kind, state, message=None):
         message = self.log.clean(message) if message else None
-        if kind not in ("sms", "apn", "restart", "esim_list"):
+        if kind not in ("sms", "apn", "roaming", "restart", "esim_list"):
             with self._lock:
                 self._op = {"op": kind, "state": state, "message": message, "t": int(self._wall())}
         self.log.line(f"{kind}: {state}" + (f": {message}" if message else ""))
@@ -1005,6 +1119,12 @@ class Cellular:
     def _job_apn(self):
         self._redial = self._powered
         self._finish("apn", "done")
+
+    def _job_roaming(self):
+        if self._powered:
+            with self._exclusive(), self._port() as at:
+                self._set_roaming(at)
+        self._finish("roaming", "done")
 
     def _may_cut(self):
         if not self.may_change():
@@ -1085,7 +1205,20 @@ class Cellular:
     def _job_esim_list(self):
         self._list_queued = False
         with self._modem():
+            if self._eid is None:
+                self._read_eid()
             self._read_profiles()
+
+    def _read_eid(self):
+        try:
+            data = self._lpac("chip", "info", kind="list")
+        except Refused as why:
+            self.log.line(f"esim: no EID: {why}")
+            return
+        eid = data.get("eidValue") if isinstance(data, dict) else None
+        if isinstance(eid, str) and EID.fullmatch(eid):
+            with self._lock:
+                self._eid = eid
 
     def _job_add(self, code, confirmation):
         with self.log.hiding(code, confirmation, *code.split("$")[1:3]):

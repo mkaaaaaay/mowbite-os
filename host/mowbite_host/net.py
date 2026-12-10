@@ -37,7 +37,7 @@ NEW = ".new"
 
 
 class Failed(Exception):
-    """result: unreachable, bad_index, too_large, no_space or bad_bundle."""
+    """result: unreachable, bad_index, too_large, no_space, bad_bundle or wifi_wait."""
 
     def __init__(self, result, message):
         super().__init__(message)
@@ -117,6 +117,8 @@ class Net:
         self.done = threading.Event()
         self.result = None
         self._thread = None
+        # False while data go over the modem and the owner keeps updates off it (cellular.downloads_allowed).
+        self.may_download = lambda: True
 
     def busy(self):
         return bool(self._thread and self._thread.is_alive())
@@ -202,6 +204,8 @@ class Net:
             raise Failed("too_large", f"{entry['file']} has {entry['size']} bytes, more than a bundle may")
         if shutil.disk_usage(self.folder).free < entry["size"] + SPARE:
             raise Failed("no_space", f"{entry['file']} needs {entry['size'] + SPARE} bytes free")
+        if not self.may_download():
+            raise Failed("wifi_wait", f"{entry['file']} waits for WLAN: updates over the modem are off")
         path = os.path.join(new, entry["file"])
         self.fetch(BASE + entry["url"], path, entry["size"], BUNDLE_S)
         if os.path.getsize(path) != entry["size"] or _sha256(path) != entry["sha256"]:

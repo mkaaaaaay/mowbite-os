@@ -166,10 +166,25 @@ class Base(unittest.TestCase):
         self.events = []
         self.wifi = True
         self.may_change = True
+        self.limits = []
+        self.flags = []
+        # The default route of the kernel goes over the modem unless a test puts the WLAN before it.
+        self.default_routes(("usb0", 900))
         self.cell = cellular.Cellular(self.paths, self.execute, modem.TRON, lambda: self.wifi, lambda: self.may_change,
                                       self.clock.sleep, self.clock, self.clock.wall, self.gpio_write, at_scale=0.1,
-                                      on_change=self.events.append, on_route=self.routes.append, firewall=self)
+                                      on_change=self.events.append, on_route=self.routes.append, firewall=self,
+                                      on_limit=lambda *a: self.limits.append(a), on_cellular=self.flags.append)
         self.addCleanup(self.cleanup)
+
+    # /proc/net/route with a default route per (interface, metric).
+    def default_routes(self, *routes):
+        lines = ["Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT"]
+        for net, metric in routes:
+            lines.append(f"{net}\t00000000\t0100A8C0\t0003\t0\t0\t{metric}\t00000000\t0\t0\t0")
+            lines.append(f"{net}\t0000A8C0\t00000000\t0001\t0\t0\t{metric}\t00FFFFFF\t0\t0\t0")
+        os.makedirs(os.path.join(self.tmp, "proc/net"), exist_ok=True)
+        with open(os.path.join(self.tmp, "proc/net/route"), "w") as f:
+            f.write("\n".join(lines) + "\n")
 
     # The firewall (xtables.Table.hold) as the service sees it.
     def hold(self, net, ports):
@@ -728,11 +743,17 @@ class DataAndModes(Base):
         self.assertIn("no address over usb0", status["message"])
 
     def test_mode_is_kept(self):
-        self.cell.set(mode="always", apn="internet.example")
+        self.assertEqual({k: self.cell.get()[k] for k in cellular.SWITCHES},
+                         {"updates_cellular": False, "live_cellular": False, "roaming": False})
+        self.cell.set(mode="always", apn="internet.example", live_cellular=True)
         again = cellular.Cellular(self.paths, self.execute, modem.TRON, lambda: True, lambda: True, self.clock.sleep,
                                   self.clock, self.clock.wall, self.gpio_write)
         self.assertEqual(again.config(), {"mode": "always", "apn": "internet.example", "limit_mb": None,
-                                          "ntrip": "auto"})
+                                          "ntrip": "auto", "updates_cellular": False, "live_cellular": True,
+                                          "roaming": False})
+        for bad in ({"roaming": 1}, {"live_cellular": "true"}, {"updates_cellular": None}, {"other": True}):
+            with self.assertRaises(cellular.Invalid):
+                self.cell.set(**bad)
         with self.assertRaises(cellular.Invalid):
             self.cell.set(mode="sometimes")
         with self.assertRaises(cellular.Invalid):
@@ -1157,6 +1178,144 @@ class Usage(Base):
         self.assertTrue(self.cell.get()["route"])
         with self.assertRaises(cellular.Invalid):
             self.cell.set(limit_mb=0)
+
+
+class Api98(Base):
+    """EID, the switches for the modem, the way of the default route and the warnings of the data limit."""
+
+    def lpac(self, args, stdin):
+        if args[:2] == ["chip", "info"] and not self.lpac_fail:
+            return 0, json.dumps({"type": "lpa", "payload": {"code": 0, "message": "success", "data": {
+                "eidValue": "89049032000001000000123456789012", "EUICCInfo2": {}}}}) + "\n", ""
+        return super().lpac(args, stdin)
+
+    def counters(self, rx, tx):
+        base = os.path.join(self.tmp, "sys/class/net/usb0/statistics")
+        os.makedirs(base, exist_ok=True)
+        for name, value in (("rx_bytes", rx), ("tx_bytes", tx)):
+            with open(os.path.join(base, name), "w") as f:
+                f.write(str(value))
+
+    def test_eid_read_once_and_never_logged(self):
+        self.assertEqual(self.cell.esim_list(), {"eid": None, "profiles": None})
+        self.pump(5)
+        listed = self.cell.esim_list()
+        self.assertEqual(listed["eid"], "89049032000001000000123456789012")
+        self.assertEqual(len(listed["profiles"]), 2)
+        self.cell.esim_list(refresh=True)
+        self.pump(5)
+        self.assertEqual(sum(1 for argv, _, _ in self.lpac_calls() if argv[1:3] == ["chip", "info"]), 1)
+        for path, text in self.all_text():
+            self.assertNotIn("123456789012", text, path)
+        for event in self.events:
+            self.assertNotIn("123456789012", json.dumps(event))
+
+    def test_eid_failure_keeps_the_list(self):
+        self.lpac_fail = "no chip"
+        self.cell.esim_list()
+        self.pump(5)
+        self.lpac_fail = None
+        self.cell.esim_list()
+        self.pump(5)
+        self.assertEqual(self.cell.esim_list()["eid"], "89049032000001000000123456789012")
+
+    def test_route_only_with_the_default_over_the_modem(self):
+        self.default_routes(("wlan0", 600), ("usb0", 900))
+        self.cell.set(mode="always")
+        self.pump(3)
+        status = self.cell.get()
+        self.assertEqual((status["state"], status["route"]), ("data", False))
+        self.assertTrue(self.cell.downloads_allowed())
+        self.assertEqual(self.flags, [{"route": False, "live_cellular": False}])
+        # the WLAN goes: the default takes the modem
+        self.default_routes(("usb0", 900))
+        self.pump(2)
+        self.assertTrue(self.cell.get()["route"])
+        self.assertFalse(self.cell.downloads_allowed())
+        self.assertEqual(self.flags[-1], {"route": True, "live_cellular": False})
+        self.assertTrue(self.events[-1]["route"])
+        self.cell.set(updates_cellular=True, live_cellular=True)
+        self.pump(1)
+        self.assertTrue(self.cell.downloads_allowed())
+        self.assertEqual(self.flags[-1], {"route": True, "live_cellular": True})
+        self.assertTrue(self.events[-1]["live_cellular"])
+        # a route that is down does not count
+        self.default_routes(("wlan0", 600), ("usb0", 900))
+        self.pump(2)
+        self.assertEqual(self.flags[-1], {"route": False, "live_cellular": True})
+        # no data, no route, whatever the table says
+        self.default_routes(("usb0", 900))
+        self.cell.set(mode="off")
+        self.pump(3)
+        self.assertFalse(self.cell.get()["route"])
+
+    def test_default_over(self):
+        table = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n"
+        self.assertFalse(cellular.default_over(table, "usb0"))
+        down = table + "wlan0\t00000000\t0100A8C0\t0002\t0\t0\t600\t00000000\n"
+        self.assertTrue(cellular.default_over(down + "usb0\t00000000\t0100A8C0\t0003\t0\t0\t900\t00000000\n",
+                                              "usb0"))
+        self.assertFalse(cellular.default_over(table + "eth0\t00000000\t01\t0003\t0\t0\t100\t00000000\n"
+                                               "usb0\t00000000\t01\t0003\t0\t0\t900\t00000000\n", "usb0"))
+
+    def test_roaming_goes_into_the_modem(self):
+        self.cell.set(mode="always")
+        self.pump(3)
+        self.assertIn('AT+QCFG="roamservice",1,1', self.modem.calls)
+        self.cell.set(roaming=True)
+        self.pump(1)
+        self.assertEqual(self.modem.calls[-1], 'AT+QCFG="roamservice",2,1')
+        self.assertTrue(self.cell.get()["roaming"])
+        # the fake modem refuses it: logged, and the modem still comes up with data
+        self.cell.set(mode="off")
+        self.pump(3)
+        self.cell.set(mode="always")
+        self.pump(cellular.DATA_RETRY + 1)
+        self.assertEqual(self.cell.get()["state"], "data")
+        self.assertIn("roaming not set", self.cell.log.read())
+
+    def test_limit_warns_at_80_and_100_once_a_month(self):
+        self.counters(0, 0)
+        self.cell.set(mode="always", limit_mb=10)
+        self.pump(3)
+        self.counters(7_000_000, 500_000)
+        self.pump(11)
+        self.assertEqual(self.limits, [])
+        self.counters(7_500_000, 600_000)
+        self.pump(11)
+        month = self.cell.get()["usage"]["month"]
+        self.assertEqual(self.limits, [(80, month, 8, 10)])
+        self.counters(7_900_000, 700_000)
+        self.pump(11)
+        self.assertEqual(len(self.limits), 1)
+        self.counters(9_000_000, 1_000_000)
+        self.pump(11)
+        self.assertEqual(self.limits[-1], (100, month, 10, 10))
+        self.assertFalse(self.cell.get()["route"])
+        # a service started again does not warn twice
+        again = cellular.Cellular(self.paths, self.execute, modem.TRON, lambda: True, lambda: True, self.clock.sleep,
+                                  self.clock, self.clock.wall, self.gpio_write, on_limit=lambda *a: self.limits.append(a))
+        again._check_limit()
+        self.assertEqual(len(self.limits), 2)
+        # a higher limit arms both again
+        self.cell.set(limit_mb=100)
+        self.pump(1)
+        self.assertEqual(self.cell._usage["warned"], [])
+        self.cell.set(limit_mb=10)
+        self.pump(1)
+        self.assertEqual([level for level, *_ in self.limits[2:]], [80, 100])
+
+    def test_new_month_warns_again(self):
+        self.counters(0, 0)
+        self.cell.set(mode="always", limit_mb=1)
+        self.pump(3)
+        self.counters(850_000, 0)
+        self.pump(11)
+        self.assertEqual([level for level, *_ in self.limits], [80])
+        self.cell._usage["month"] = "2026-11"
+        self.counters(1_700_000, 0)
+        self.pump(11)
+        self.assertEqual([level for level, *_ in self.limits], [80, 80])
 
 
 class Ntrip(Base):
