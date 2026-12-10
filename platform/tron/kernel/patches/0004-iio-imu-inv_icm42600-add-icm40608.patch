@@ -1,0 +1,73 @@
+iio: imu: inv_icm42600: add ICM-40608
+
+WHO_AM_I 0x39; bank 0 registers, ODR and full scale codes as the
+ICM-42605. The I2C setup writes the same interface registers
+(INTF_CONFIG6/4 in bank 1, DRIVE_CONFIG, INTF_CONFIG0) as the vendor's
+module does on this chip. The camera module of the Tron carries one on
+i2c-8.
+
+diff --git a/drivers/iio/imu/inv_icm42600/inv_icm42600.h b/drivers/iio/imu/inv_icm42600/inv_icm42600.h
+index 995a9dc..bb902db 100644
+--- a/drivers/iio/imu/inv_icm42600/inv_icm42600.h
++++ b/drivers/iio/imu/inv_icm42600/inv_icm42600.h
+@@ -22,6 +22,7 @@ enum inv_icm42600_chip {
+ 	INV_CHIP_ICM42602,
+ 	INV_CHIP_ICM42605,
+ 	INV_CHIP_ICM42622,
++	INV_CHIP_ICM40608,
+ 	INV_CHIP_NB,
+ };
+ 
+@@ -303,6 +304,7 @@ struct inv_icm42600_state {
+ #define INV_ICM42600_WHOAMI_ICM42602			0x41
+ #define INV_ICM42600_WHOAMI_ICM42605			0x42
+ #define INV_ICM42600_WHOAMI_ICM42622			0x46
++#define INV_ICM42600_WHOAMI_ICM40608			0x39
+ 
+ /* User bank 1 (MSB 0x10) */
+ #define INV_ICM42600_REG_SENSOR_CONFIG0			0x1003
+diff --git a/drivers/iio/imu/inv_icm42600/inv_icm42600_core.c b/drivers/iio/imu/inv_icm42600/inv_icm42600_core.c
+index dcbd4e9..6b30926 100644
+--- a/drivers/iio/imu/inv_icm42600/inv_icm42600_core.c
++++ b/drivers/iio/imu/inv_icm42600/inv_icm42600_core.c
+@@ -87,6 +87,12 @@ static const struct inv_icm42600_hw inv_icm42600_hw[INV_CHIP_NB] = {
+ 		.name = "icm42622",
+ 		.conf = &inv_icm42600_default_conf,
+ 	},
++	/* Bank 0 as the ICM-42605; INTF_CONFIG1 bit 3, reserved here, is never set. */
++	[INV_CHIP_ICM40608] = {
++		.whoami = INV_ICM42600_WHOAMI_ICM40608,
++		.name = "icm40608",
++		.conf = &inv_icm42600_default_conf,
++	},
+ };
+ 
+ const struct iio_mount_matrix *
+diff --git a/drivers/iio/imu/inv_icm42600/inv_icm42600_i2c.c b/drivers/iio/imu/inv_icm42600/inv_icm42600_i2c.c
+index 5389101..f6acc1b 100644
+--- a/drivers/iio/imu/inv_icm42600/inv_icm42600_i2c.c
++++ b/drivers/iio/imu/inv_icm42600/inv_icm42600_i2c.c
+@@ -84,6 +84,9 @@ static const struct of_device_id inv_icm42600_of_matches[] = {
+ 	}, {
+ 		.compatible = "invensense,icm42622",
+ 		.data = (void *)INV_CHIP_ICM42622,
++	}, {
++		.compatible = "invensense,icm40608",
++		.data = (void *)INV_CHIP_ICM40608,
+ 	},
+ 	{}
+ };
+diff --git a/drivers/iio/imu/inv_icm42600/inv_icm42600_spi.c b/drivers/iio/imu/inv_icm42600/inv_icm42600_spi.c
+index 3237896..441462b 100644
+--- a/drivers/iio/imu/inv_icm42600/inv_icm42600_spi.c
++++ b/drivers/iio/imu/inv_icm42600/inv_icm42600_spi.c
+@@ -80,6 +80,9 @@ static const struct of_device_id inv_icm42600_of_matches[] = {
+ 	}, {
+ 		.compatible = "invensense,icm42622",
+ 		.data = (void *)INV_CHIP_ICM42622,
++	}, {
++		.compatible = "invensense,icm40608",
++		.data = (void *)INV_CHIP_ICM40608,
+ 	},
+ 	{}
+ };
