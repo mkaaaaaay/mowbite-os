@@ -1,6 +1,6 @@
 """Undocking in the simulation (stage 4, step 2): the whole stack of sim.launch.py with the station of fake_tron 1 m
 behind the start and in the map. The mower is put on the station by hand (flag place). A start there checks the
-reference, switches charging off, leaves the station 0.8 m straight ahead at no more than 0.15 m/s and then mows; a
+reference, switches charging off, leaves the station 1.2 m straight ahead at no more than 0.15 m/s and then mows; a
 drive from the station goes on after it. Refused when the way out ends outside of the areas (DOCK_UNREACHABLE), stopped
 by abort_undocking, UNDOCKING_FAILED when the wheels cannot climb out of the hollows (charging goes on again) and when
 the mower leaves at an angle to the station in the map (the course probe, once more from where it stopped).
@@ -35,7 +35,8 @@ ABORT = "undocking.abort"
 # The lawn reaches to 0.5 m in front of the station, where the way out ends 0.2 m inside it; the far one begins 1 m in
 # front of the station.
 LAWN = [(-0.5, -2.0), (4.0, -2.0), (4.0, 2.0), (-0.5, 2.0)]
-FAR_LAWN = [(0.0, -2.0), (4.0, -2.0), (4.0, 2.0), (0.0, 2.0)]
+# Beyond the 1.2 m of the way out of the Tron from the station at x -1.
+FAR_LAWN = [(0.3, -2.0), (4.0, -2.0), (4.0, 2.0), (0.3, 2.0)]
 DOCKED = [-1.0, 0.0, 0.0]
 
 
@@ -172,9 +173,9 @@ class TestUndock(unittest.TestCase):
         self.assertLessEqual(max(v[0] for v in out), 0.15 + 1e-3, out)
         self.assertEqual(max(abs(v[1]) for v in out), 0.0, out)
         self.assertGreater(max(v[0] for v in out), 0.14, out)
-        # Out by 0.7 to 0.8 m along the line, off the contacts.
-        self.assertGreater(truth["x"], -0.32, truth)
-        self.assertLess(truth["x"], -0.18, truth)
+        # Out by 1.1 to 1.2 m along the line, off the contacts.
+        self.assertGreater(truth["x"], 0.08, truth)
+        self.assertLess(truth["x"], 0.22, truth)
         self.assertLess(abs(truth["y"]), 0.01, truth)
         self.assertFalse(truth["dock_ok"], truth)
         # Stopping the job docks again (test_dock.py); here it is stopped on the way.

@@ -8,7 +8,8 @@ map gets DOCKING_RETRY and DOCKING_FAILED (docking_retry_count of params.set), t
 DOCKED comes only once the charge current held on the contacts (G19): contacts that do not charge fail the try with
 NO_CHARGE_CURRENT, the way out begins after Charge 0, and the last try leaves the mower on them; a current that comes later
 docks it after all, as does a nearly full battery with the contact alone. Taken off the station by hand it tells
-CHARGING_LOST.
+CHARGING_LOST. RTK lost after the gate: the mower goes on by dead reckoning no farther than the contact stretch, at
+contact_speed with the blade off, and stands while the accuracy is worse than max_position_accuracy.
 
 MOWBITE_DOCK_RATE=20 instead counts how many of 20 tries dock with the faults of a real Tron in fake_tron (RTK noise, a
 late fix, wheels reporting too little, a dead band, slip): a first answer to open question 10, for the simulation only.
@@ -401,6 +402,40 @@ class TestDock(Base):
         self.assertFalse([e for e in p.events[since:] if e["type"] in ("DOCKING_RETRY", "DOCKING_FAILED")])
         self.on_the_station()
         p.flags()
+
+    def test_10_without_a_fix_after_the_gate(self):
+        p = self.probe
+        self.assertIsNotNone(p.drive(1.5, 0.8), "the drive did not end")
+        since = len(p.events)
+        self.assertEqual(p.rpc("docking.start"), {"result": {"state": "DOCKING", "sub_state": ""}})
+        # Through the gate 0.25 m in front of the station, then RTK float only: the localization goes on by the wheels
+        # and the IMU, its accuracy grows.
+        self.assertTrue(p.wait(lambda: p.truth()["x"] < -0.77, 150), p.events[since:])
+        sim_since, cutters, start = sim_time(), len(p.cutter_frames()), p.truth()
+        p.flags(gnss_quality=5)
+        try:
+            # Above max_position_accuracy (0.1 m) the mower stands: sampled while it docks on dead reckoning.
+            moving_bad = []
+            end = time.monotonic() + 60
+            while time.monotonic() < end and not p.event(since, "DOCKED", 0):
+                truth, pose = p.truth(), p.pose
+                if pose and pose.position_accuracy > 0.11 and abs(truth["linear"]) > 0.005:
+                    moving_bad.append((round(pose.position_accuracy, 3), truth["linear"]))
+                time.sleep(0.2)
+            self.assertFalse(moving_bad, moving_bad)
+            truth = p.truth()
+            # Without a fix at most the contact stretch, 0.25 m to the station and dock_overshoot past it.
+            self.assertLess(math.hypot(truth["x"] - start["x"], truth["y"] - start["y"]), 0.25 + 0.05 + 0.03, truth)
+            self.assertGreater(truth["x"], -1.0 - 0.05 - 0.02, truth)
+            # At contact_speed (0.06 m/s), the blade off.
+            rx = [e for e in received(sim_since) if moving(e)]
+            self.assertTrue(all(abs(e["speed"][0]) <= 0.06 + 1e-3 for e in rx), rx)
+            self.assertFalse(any(f["cutter"] > 0 for f in p.cutter_frames()[cutters:]))
+        finally:
+            p.flags()
+        # Docked on dead reckoning, or standing until the fix came back.
+        self.assertIsNotNone(p.event(since, "DOCKED", 150), p.events[since:])
+        self.on_the_station()
 
 
 @unittest.skipUnless(RATE, "MOWBITE_DOCK_RATE only")
