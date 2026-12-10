@@ -395,9 +395,9 @@ TEST(Catalog, EveryReasonOfTheSources) {
 }
 
 // COMMAND_REFUSED, REQUEST_REFUSED, SOUND_REFUSED, CAMERA_REFUSED, CAMERA_UNLOCK_REFUSED, MANUAL_MOWING_REFUSED,
-// AUTH_REFUSED and the others are groups of answers only: rated like an event, but never one.
+// AUTH_REFUSED, OPENMOWER_REFUSED and the others are groups of answers only: rated like an event, but never one.
 TEST(Catalog, RefusalsAreNoEvents) {
-  ASSERT_EQ(Refusals().size(), 12u);
+  ASSERT_EQ(Refusals().size(), 13u);
   const EventEntry& answers = Refusals().front();
   EXPECT_EQ(answers.type, "COMMAND_REFUSED");
   EXPECT_EQ(FindEvent("COMMAND_REFUSED"), nullptr);
