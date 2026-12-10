@@ -80,13 +80,14 @@ class FakeModem:
 
     def _answer(self, command):
         table = {
-            "AT": [], "ATE0": [], "AT+CMEE=1": [], "AT+CFUN=1": [], "AT+CMGF=1": [], 'AT+CSCS="IRA"': [],
+            "AT": [], "ATE0": [], "AT+CMEE=1": [], "AT+CFUN=1": [], "AT+CMGF=1": [], "AT+CMGF=0": [],
+            'AT+CSCS="IRA"': [],
             "AT+CGDCONT?": ['+CGDCONT: 1,"IPV4V6","","0.0.0.0",0,0,0,0',
                             '+CGDCONT: 2,"IPV4V6","INTERNET.TELEKOM","0.0.0.0",0,0,0,0',
                             '+CGDCONT: 3,"IPV4V6","ims","0.0.0.0",0,0,0,0'],
             "AT+CEREG?": [self.registered], 'AT+COPS?': ['+COPS: 0,0,"Telekom.de Telekom.de",7'],
             "AT+QCSQ": ['+QCSQ: "LTE",72,-105,75,-13'], "AT+QIACT?": [], "AT+QIACT=1": [], "AT+QIDEACT=1": [],
-            'AT+CMGL="ALL"': self.inbox_lines(),
+            "AT+CMGL=4": self.inbox_lines(),
         }
         if command in table:
             return table[command]
@@ -98,10 +99,12 @@ class FakeModem:
             return []
         return None
 
+    # PDU mode: the sender and the text only as hex digits.
     def inbox_lines(self):
         lines = []
         for index, (sender, text) in enumerate(self.inbox, 1):
-            lines += [f'+CMGL: {index},"REC UNREAD","{sender}",,"26/12/10,01:23:45+04"', text]
+            pdu = (sender + text).encode().hex().upper()
+            lines += [f"+CMGL: {index},0,,{len(pdu) // 2}", pdu]
         return lines
 
     def _loop(self):
@@ -151,6 +154,7 @@ class Base(unittest.TestCase):
         self.profiles = [self.profile(ICCID_MAKER, "provisioning", False), self.profile(ICCID_OPERATOR, "operational", True)]
         self.lpac_fail = None
         self.nft = True
+        self.nft_loads = True
         self.nmcli_code = 0
         self.usb0 = "connected"
         self.wifi = True
@@ -195,6 +199,8 @@ class Base(unittest.TestCase):
         if argv[0] == "nft":
             if not self.nft:
                 raise FileNotFoundError("nft")
+            if not self.nft_loads:
+                return 1, "", "Error: Could not process rule"
             if input.startswith("list"):
                 return 0, 'chain input { iifname "usb0" drop }', ""
             return 0, "", ""
@@ -280,10 +286,8 @@ class Parsers(unittest.TestCase):
         self.assertFalse(modem.parse_qiact([]))
 
     def test_inbox_keeps_no_text(self):
-        got = modem.parse_cmgl(['+CMGL: 1,"REC UNREAD","+4915112345678",,"26/12/10,01:23:45+04"', "home now",
-                                '+CMGL: 2,"REC READ","+4915112345678",,"x"', "stop"])
-        self.assertEqual([(m["index"], m["length"]) for m in got], [(1, 8), (2, 4)])
-        self.assertNotIn("text", got[0])
+        got = modem.parse_cmgl(["+CMGL: 1,0,,24", "0791947106004034040D91", "+CMGL: 2,1,,5", "4F4B"])
+        self.assertEqual(got, [{"index": 1, "length": 24}, {"index": 2, "length": 5}])
 
     def test_numbers_and_text(self):
         self.assertEqual(modem.check_number("+4915112345678"), "+4915112345678")
@@ -345,6 +349,22 @@ class PortAndPower(Base):
         log = self.cell.log.read()
         self.assertIn("at AT+CEREG -> OK (1 lines)", log)
         self.assertNotIn("+CEREG: 0,1", log)
+
+    def test_a_result_code_counts_only_as_a_whole_line(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        tty.setraw(slave)
+
+        def answer():
+            select.select([master], [], [], 2)
+            os.read(master, 100)
+            os.write(master, b"\r\n+CSQ: 21,99\r\nO")
+            time.sleep(0.3)
+            os.write(master, b"K\r\n")
+        threading.Thread(target=answer, daemon=True).start()
+        with AtPort(os.ttyname(slave), self.cell.log) as at:
+            self.assertEqual(at.command("AT+CSQ", 3), ["+CSQ: 21,99"])
 
     def test_missing_port(self):
         with self.assertRaises(AtTimeout):
@@ -408,6 +428,7 @@ class Firewall(unittest.TestCase):
         self.assertIn('iifname "usb0" ct state established,related accept', rules)
         self.assertIn('iifname "usb0" drop', rules)
         self.assertEqual(rules.count("drop"), 2)
+        self.assertEqual(rules.count("accept\n"), 1)
         self.assertLess(rules.index("established"), rules.index('"usb0" drop'))
         self.assertLess(rules.index("delete table"), rules.index("chain input"))
         with self.assertRaises(ValueError):
@@ -553,6 +574,100 @@ class Watchdog(Base):
         self.pump(5)
         self.assertEqual(self.cell.status()["state"], "data")
 
+    def test_the_thread_runs(self):
+        self.cell.set(mode="always")
+        self.cell.start()
+        try:
+            end = time.monotonic() + 10
+            while time.monotonic() < end and self.cell.status()["state"] != "data":
+                time.sleep(0.05)
+            self.assertEqual(self.cell.status()["state"], "data")
+            self.assertTrue(self.cell._thread.is_alive())
+        finally:
+            self.cell.stop()
+        self.assertFalse(self.cell._thread.is_alive())
+
+    def test_a_broken_log_loses_lines_not_pins(self):
+        os.makedirs(self.paths.cellular_dir, exist_ok=True)
+        self.cell.log.path = os.path.join(self.paths.cellular_dir, "config.json", "x.log")
+        with open(os.path.join(self.paths.cellular_dir, "config.json"), "w") as f:
+            f.write("{}")
+        self.cell.log.line("nothing")
+        self.modem.appear = lambda: None
+        self.assertFalse(self.cell._bring_up())
+        self.assertFalse([n for n in os.listdir(self.paths.gpio) if n.startswith("gpio")])
+
+    def test_settings_do_not_reset_the_budget(self):
+        self.cell._restarts = [self.clock.now - 10, self.clock.now - 5]
+        self.cell.set(apn="")
+        self.cell.set(mode="off")
+        self.assertEqual(len(self.cell._recent()), 2)
+        self.cell._fault = "x"
+        self.cell.set(apn="a.b")
+        self.assertEqual(self.cell._fault, "x")
+        self.cell.set(mode="off")
+        self.assertIsNone(self.cell._fault)
+        self.assertEqual(self.cell._recent(), [])
+
+    def test_restart_waits_for_mowing_and_has_a_budget(self):
+        self.cell.set(mode="always")
+        self.pump(3)
+        self.may_change = False
+        with self.assertRaises(Refused):
+            self.cell.restart()
+        self.may_change = True
+        self.cell.restart()
+        self.may_change = False
+        before = self.modem.calls.count("AT+QPOWD=1")
+        self.cell.tick()
+        self.assertEqual(self.modem.calls.count("AT+QPOWD=1"), before)
+        self.may_change = True
+        self.cell._restarts = [self.clock.now] * 3
+        self.cell.restart()
+        self.cell.tick()
+        self.assertEqual(self.modem.calls.count("AT+QPOWD=1"), before)
+        self.cell._restarts = []
+        self.cell.restart()
+        self.cell.tick()
+        self.assertEqual(self.modem.calls.count("AT+QPOWD=1"), before + 1)
+        self.assertEqual(len(self.cell._recent()), 1)
+
+    def test_apn_redials_only_when_allowed(self):
+        self.cell.set(mode="always")
+        self.pump(3)
+        self.may_change = False
+        self.cell.set(apn="other.apn")
+        self.pump(5)
+        self.assertIn('AT+CGDCONT=1,"IPV4V6","other.apn"', self.modem.calls)
+        self.assertTrue(self.cell.status()["data"])
+        downs = [c for c in self.commands if c[0][:2] == ["nmcli", "connection"] and "down" in c[0]]
+        self.assertEqual(downs, [])
+        self.may_change = True
+        self.pump(cellular.DATA_RETRY + 5)
+        downs = [c for c in self.commands if c[0][:2] == ["nmcli", "connection"] and "down" in c[0]]
+        self.assertEqual(len(downs), 1)
+        self.assertTrue(self.cell.status()["data"])
+
+    def test_firewall_gone_turns_the_modem_off(self):
+        self.cell.set(mode="always")
+        self.pump(3)
+        self.assertTrue(self.cell.status()["data"])
+        self.nft_loads = False
+        self.pump(cellular.WATCH_EVERY + 1)
+        status = self.cell.status()
+        self.assertEqual((status["state"], status["data"]), ("off", False))
+        self.assertIn("no firewall", status["message"])
+        self.assertFalse(os.path.exists(self.cell.port_path))
+
+    def test_adopt_without_firewall_turns_off(self):
+        for pin in (130, 59, 142, 139):
+            os.makedirs(os.path.join(self.paths.gpio, f"gpio{pin}"))
+        self.modem.appear()
+        self.nft_loads = False
+        self.cell.adopt()
+        self.assertFalse(self.cell._powered)
+        self.assertFalse([n for n in os.listdir(self.paths.gpio) if n.startswith("gpio")])
+
     def test_restart_budget_is_per_hour(self):
         self.cell._restarts = [self.clock.now - 3000, self.clock.now - 2000]
         self.assertEqual(len(self.cell._recent()), 2)
@@ -683,18 +798,38 @@ class ESim(Base):
         self.assertEqual(self.cell.status()["esim"]["state"], "failed")
         self.assertEqual(self.lpac_calls(), [])
 
+    def test_mowing_started_during_the_job(self):
+        calls = []
+
+        def may_change():
+            calls.append(1)
+            return len(calls) < 3
+        self.cell.may_change = may_change
+        self.job(self.cell.esim_enable, ICCID_MAKER)
+        self.assertEqual(self.cell.status()["esim"]["state"], "failed")
+        self.assertNotIn(["profile", "enable", ICCID_MAKER], [c[0][1:] for c in self.lpac_calls()])
+
+    def test_lpac_gets_a_fixed_environment(self):
+        os.environ["LIBEUICC_DEBUG_HTTP"] = "1"
+        self.addCleanup(os.environ.pop, "LIBEUICC_DEBUG_HTTP", None)
+        self.cell.esim_list()
+        self.cell.tick()
+        env = self.lpac_calls()[0][2]
+        self.assertEqual(sorted(env), ["LD_LIBRARY_PATH", "LPAC_APDU", "LPAC_APDU_AT_DEVICE", "PATH"])
+
     def test_nickname(self):
         self.job(self.cell.esim_nickname, ICCID_OPERATOR, "Telekom Zuhause")
         self.assertIn(["profile", "nickname", ICCID_OPERATOR, "Telekom Zuhause"], [c[0][1:] for c in self.lpac_calls()])
-        with self.assertRaises(cellular.Invalid):
-            self.cell.esim_nickname(ICCID_OPERATOR, "a\nb")
+        for bad in ("a\nb", "-x", ""):
+            with self.assertRaises(cellular.Invalid):
+                self.cell.esim_nickname(ICCID_OPERATOR, bad)
 
     def test_without_lpac(self):
         def run(argv, timeout=30, input=None, env=None):
             if argv[0].endswith("/lpac"):
                 raise FileNotFoundError
             return self.execute(argv, timeout, input, env)
-        self.cell.run = run
+        self.cell.command = run
         self.job(self.cell.esim_nickname, ICCID_OPERATOR, "x")
         self.assertIn("not on this mower", self.cell.status()["esim"]["message"])
 
@@ -731,15 +866,15 @@ class Sms(Base):
             self.cell.sms_send("+4915112345678", "")
 
     def test_incoming_is_read_counted_deleted_never_acted_on(self):
-        self.modem.inbox = [("+4915100000001", "STOP"), ("+4915100000002", "home now; reboot")]
+        self.modem.inbox = [("+4915100000001", "STOP"), ("+4915100000002", "OK"), ("+4915100000003", "ERROR")]
         self.cell.set(mode="always")
         self.pump(3)
-        self.assertEqual(self.cell.status()["sms"]["received"], 2)
-        self.assertIn("AT+CMGD=1", self.modem.calls)
-        self.assertIn("AT+CMGD=2", self.modem.calls)
+        self.assertEqual(self.cell.status()["sms"]["received"], 3)
+        for index in (1, 2, 3):
+            self.assertIn(f"AT+CMGD={index}", self.modem.calls)
         log = self.cell.log.read()
-        self.assertIn("2 received and deleted", log)
-        self.assertNotIn("reboot", log)
+        self.assertIn("3 received and deleted", log)
+        self.assertNotIn("STOP", log)
         self.assertNotIn("4915100000001", log)
         # no command from a message: nothing but the known AT commands and the programs of the service
         self.assertFalse([c for c in self.commands if c[0][0] not in ("nft", "nmcli")])

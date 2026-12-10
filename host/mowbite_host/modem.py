@@ -56,17 +56,21 @@ class Log:
             text = text.replace(value, "***")
         return " ".join(text.split())[:300]
 
+    # Never raises: a full or broken disk loses the line, not the work around it (pins, the thread).
     def line(self, text):
         now = self.clock()
         row = f"{time.strftime(STAMP, time.gmtime(now))} {self.clean(text)}\n"
         with self._lock:
-            os.makedirs(os.path.dirname(self.path), 0o700, exist_ok=True)
-            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(fd, "w") as f:
-                f.write(row)
-            self._added += len(row)
-            if self._trimmed is None or self._added > 64 * 1024 or now - self._trimmed > 3600:
-                self._trim(now)
+            try:
+                os.makedirs(os.path.dirname(self.path), 0o700, exist_ok=True)
+                fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, "w") as f:
+                    f.write(row)
+                self._added += len(row)
+                if self._trimmed is None or self._added > 64 * 1024 or now - self._trimmed > 3600:
+                    self._trim(now)
+            except OSError:
+                pass
 
     def _trim(self, now):
         self._added, self._trimmed = 0, now
@@ -222,9 +226,10 @@ class AtPort:
         except OSError as error:
             raise AtTimeout(f"the AT port failed: {error.strerror}") from None
 
+    # The complete lines received so far (a line without its end may still grow, as "O" into "OK").
     def _lines(self):
         text = self._buffer.decode(errors="replace").replace("\r", "")
-        return [line for line in text.split("\n") if line.strip()]
+        return [line for line in text.split("\n")[:-1] if line.strip()]
 
     def write(self, text):
         try:
@@ -409,16 +414,15 @@ def parse_qiact(lines):
         _fields(line.split(":", 1)[1]) for line in lines if line.startswith("+QIACT")))
 
 
-# [{"index", "sender", "length"}] of the messages in the store: the text itself is never kept.
+# [{"index", "length"}] of the messages in the store, from the answer to AT+CMGL=4 in PDU mode
+# (+CMGL: <index>,<stat>,[<alpha>],<length>, then the PDU); nothing of the message itself is kept.
 def parse_cmgl(lines):
     messages = []
     for line in lines:
         if line.startswith("+CMGL"):
             fields = _fields(line.split(":", 1)[1])
-            if len(fields) >= 3 and _int(fields[0]) is not None:
-                messages.append({"index": _int(fields[0]), "sender": fields[2], "length": 0})
-        elif messages:
-            messages[-1]["length"] += len(line)
+            if len(fields) >= 4 and _int(fields[0]) is not None:
+                messages.append({"index": _int(fields[0]), "length": _int(fields[3]) or 0})
     return messages
 
 

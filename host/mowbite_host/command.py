@@ -1,13 +1,13 @@
 """Programs of the system the host calls (systemctl, nmcli, the trial tool of the rootfs); tests give their own run."""
-import os
 import subprocess
 
 
 # (exit code, stdout, first line of stderr); 124 when it ran out of time. FileNotFoundError when it is not there.
-# input: text for stdin (a password never goes into argv), else stdin is empty. env: variables added to the own ones.
+# input: text for stdin (a password never goes into argv), else stdin is empty. env: the whole environment of the
+# program instead of the own one.
 def run(argv, timeout=30, input=None, env=None):  # noqa: A002 - the name subprocess uses
     stdin = {"input": input} if input is not None else {"stdin": subprocess.DEVNULL}
-    environment = {"env": {**os.environ, **env}} if env else {}
+    environment = {"env": env} if env is not None else {}
     try:
         done = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=timeout, **stdin,
                               **environment)

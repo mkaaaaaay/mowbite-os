@@ -39,6 +39,8 @@ MAX_JOBS = 8
 LPAC_TIMEOUT = {"download": 900, "enable": 180, "disable": 180, "delete": 180, "nickname": 60, "list": 120,
                 "notification": 120}
 ESIM_JOBS = ("download", "enable", "disable", "delete", "nickname")
+# Jobs that cut the connection: not while a mowing job runs.
+CUTTING = ("enable", "disable", "delete", "restart")
 CONNECTION = "mowbite-cellular"
 CONNECTION_UUID = str(uuid.uuid5(uuid.NAMESPACE_DNS, "mowbite-cellular"))
 TABLE = "mowbite_cellular"
@@ -82,21 +84,21 @@ def check_iccid(iccid):
 
 
 def check_nickname(name):
-    if not isinstance(name, str) or not 1 <= len(name.encode()) <= 64 or any(ord(c) < 0x20 for c in name):
-        raise Invalid("a name has 1 to 64 bytes without control characters")
+    if not isinstance(name, str) or not 1 <= len(name.encode()) <= 64 or any(ord(c) < 0x20 for c in name) or \
+            name.startswith("-"):
+        raise Invalid("a name has 1 to 64 bytes without control characters and does not start with -")
     return name
 
 
 def firewall_rules(net):
     if not INTERFACE.fullmatch(net):
         raise ValueError(net)
-    # Only answers to what the mower started come in over the mobile interface; the DHCP answer of the modem (on the
-    # cable of the USB, the only thing that is not an answer to a flow) has its own narrow rule.
+    # Only answers to what the mower started come in over the mobile interface. The DHCP client takes its first lease
+    # over a packet socket, which this hook does not see; later renewals are answers.
     return (f"table inet {TABLE}\ndelete table inet {TABLE}\n"
             f"table inet {TABLE} {{\n"
             "  chain input {\n    type filter hook input priority -10; policy accept;\n"
             f'    iifname "{net}" ct state established,related accept\n'
-            f'    iifname "{net}" udp sport 67 udp dport 68 accept\n'
             f'    iifname "{net}" drop\n  }}\n'
             "  chain forward {\n    type filter hook forward priority -10; policy accept;\n"
             f'    iifname "{net}" drop\n  }}\n}}\n')
@@ -151,7 +153,7 @@ class Cellular:
 
     def __init__(self, paths, run=command.run, hardware=modem.TRON, wifi_up=None, may_change=lambda: True,
                  sleep=time.sleep, clock=time.monotonic, wall=time.time, gpio_write=None, at_scale=1.0):
-        self.paths, self.run, self.hw = paths, run, hardware
+        self.paths, self.command, self.hw = paths, run, hardware
         self.libnft = libnft
         self.wifi_up = wifi_up or (lambda: True)
         self.may_change = may_change
@@ -180,6 +182,7 @@ class Cellular:
         self._restarts = []
         self._keep = False
         self._list_queued = False
+        self._redial = False
         self._retry_at = 0.0
         self._next_usage = 0.0
         self._next_watch = 0.0
@@ -234,13 +237,15 @@ class Cellular:
 
     def set(self, mode=None, apn=None):
         with self._lock:
+            mode = check_mode(mode) if mode is not None else None
+            apn = check_apn(apn) if apn is not None else None
             if mode is not None:
-                self._mode = check_mode(mode)
+                self._mode = mode
+                # Setting the mode is how the owner tries again after a fault.
+                if self._fault:
+                    self._fault, self._fails, self._restarts = None, 0, []
             if apn is not None:
-                self._apn = check_apn(apn)
-            self._fault = None
-            self._fails = 0
-            self._restarts = []
+                self._apn = apn
             self._save_config()
         self.log.line(f"config mode={self._mode} apn={'set' if self._apn else 'modem'}")
         if apn is not None and self._powered:
@@ -282,7 +287,7 @@ class Cellular:
         return {"queued": True}
 
     def _submit(self, job, **args):
-        if job in ("enable", "disable", "delete") and not self.may_change():
+        if job in CUTTING and not self.may_change():
             raise Refused("BUSY", "a mowing job runs; the connection is not changed now")
         if job in ESIM_JOBS and self._op and self._op["state"] == "running":
             raise Refused("BUSY", f"the eSIM is busy with {self._op['op']}")
@@ -329,6 +334,8 @@ class Cellular:
             self._powered = True
             self.log.line("adopt: modem was on")
             self._next_watch = 0.0
+            if not self._firewall():
+                self._shutdown("no firewall")
         else:
             for pin in claimed:
                 self.gpio.release(pin)
@@ -374,11 +381,22 @@ class Cellular:
         if self._powered and want and not self._data and self._registered and now >= self._next_data:
             self._next_data = now + DATA_RETRY
             self._dial()
+        if self._powered and self._redial and self.may_change():
+            self._redial = False
+            self._undial()
+            self._next_data = 0.0
         if self._powered and self._data and now >= self._next_usage:
             self._next_usage = now + 10.0
             self._count_usage()
 
     def _watch(self):
+        if not self._firewall():
+            self.log.line("firewall gone and not loaded again: modem off")
+            self._shutdown("no firewall")
+            with self._lock:
+                self._message = "no firewall for the mobile interface"
+            self._retry_at = self._clock() + 60.0
+            return
         try:
             with self._exclusive(), self._port() as at:
                 at.command("AT", 3.0)
@@ -434,9 +452,10 @@ class Cellular:
 
     # Reads the messages that came in, counts them and deletes them; nothing of them is kept or acted on.
     def _read_inbox(self, at):
+        # PDU mode: a message is one line of hex digits, so no text can look like a result code.
         with contextlib.suppress(AtError):
-            at.command("AT+CMGF=1", 3.0)
-            messages = modem.parse_cmgl(at.command('AT+CMGL="ALL"', 15.0, label="AT+CMGL"))
+            at.command("AT+CMGF=0", 3.0)
+            messages = modem.parse_cmgl(at.command("AT+CMGL=4", 15.0, label="AT+CMGL"))
             for message in messages:
                 with contextlib.suppress(AtError):
                     at.command(f"AT+CMGD={message['index']}", 5.0)
@@ -578,7 +597,8 @@ class Cellular:
         self._restarts = [t for t in self._restarts if now - t < 3600]
         return self._restarts
 
-    # A restart of the modem; counted, at most RESTARTS_PER_HOUR, then the service stops trying (fault).
+    # A restart of the modem; counted ones at most RESTARTS_PER_HOUR, then the service stops trying (fault). Uncounted:
+    # the restart after a switch of profile, which the eSIM job already allowed.
     def _restart_modem(self, why, counted=True):
         if counted:
             if len(self._recent()) >= RESTARTS_PER_HOUR:
@@ -600,7 +620,7 @@ class Cellular:
 
     def _nft(self, commands):
         try:
-            return self.run(["nft", "-f", "-"], input=commands)
+            return self.command(["nft", "-f", "-"], input=commands)
         except FileNotFoundError:
             return self.libnft(commands)
 
@@ -619,13 +639,16 @@ class Cellular:
 
     def _nmcli(self, *args, timeout=60):
         try:
-            return self.run(["nmcli", *args], timeout=timeout)
+            return self.command(["nmcli", *args], timeout=timeout)
         except FileNotFoundError:
             return 127, "", "no NetworkManager"
 
     def _dial(self):
         if not self._firewall():
-            self._message = "no firewall for the mobile interface"
+            self._shutdown("no firewall")
+            with self._lock:
+                self._message = "no firewall for the mobile interface"
+            self._retry_at = self._clock() + 60.0
             return
         try:
             with self._exclusive(), self._port() as at:
@@ -759,18 +782,25 @@ class Cellular:
                 self._shutdown("job done")
 
     def _job_restart(self):
-        self._fault = None
+        self._may_cut()
+        if len(self._recent()) >= RESTARTS_PER_HOUR:
+            raise Refused("BUSY", f"the modem was restarted {RESTARTS_PER_HOUR} times within an hour")
         if self._powered:
-            self._restart_modem("asked for", counted=False)
+            self._restart_modem("asked for")
         self._finish("restart", "done")
 
+    # The new APN goes into the modem now; the data connection takes it when it is dialed again, which waits while a
+    # mowing job runs.
     def _job_apn(self):
         if self._powered:
             with self._exclusive(), self._port() as at:
                 self._set_apn(at)
-            self._undial()
-            self._next_data = 0.0
+            self._redial = True
         self._finish("apn", "done")
+
+    def _may_cut(self):
+        if not self.may_change():
+            raise Refused("BUSY", "a mowing job runs; the connection is not changed now")
 
     def _job_sms(self, number, text, kind):
         with self._modem():
@@ -802,11 +832,12 @@ class Cellular:
 
     def _lpac(self, *args, stdin=None, kind="list"):
         binary = os.path.join(self.paths.lpac, "bin", "lpac")
-        env = {"LPAC_APDU": "at_csim", "LPAC_APDU_AT_DEVICE": self.port_path,
+        # Its whole environment: no debug switch of the service's own may make it print what it sends.
+        env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LPAC_APDU": "at_csim", "LPAC_APDU_AT_DEVICE": self.port_path,
                "LD_LIBRARY_PATH": os.path.join(self.paths.lpac, "lib")}
         with self._exclusive():
             try:
-                code, out, err = self.run([binary, *args], timeout=LPAC_TIMEOUT[kind], input=stdin, env=env)
+                code, out, err = self.command([binary, *args], timeout=LPAC_TIMEOUT[kind], input=stdin, env=env)
             except FileNotFoundError:
                 raise Refused("UNSUPPORTED", "lpac is not on this mower") from None
         payload = None
@@ -869,8 +900,7 @@ class Cellular:
         self._finish("download", "done")
 
     def _switch(self, kind, iccid):
-        if not self.may_change():
-            raise Refused("BUSY", "a mowing job runs; the connection is not changed now")
+        self._may_cut()
         self._finish(kind, "running")
         with self._modem():
             found = self._profile(iccid)
@@ -878,6 +908,7 @@ class Cellular:
                 raise Refused("INVALID", "this profile is on already")
             if kind == "disable" and not found["enabled"]:
                 raise Refused("INVALID", "this profile is off already")
+            self._may_cut()
             self._lpac("profile", kind, iccid, kind=kind)
             self.log.line(f"esim: profile {kind}d ({found['iccid_tail']})")
             self._notifications({iccid})
@@ -885,6 +916,7 @@ class Cellular:
             with self._lock:
                 self._apn = ""
                 self._save_config()
+            # The profile is switched already: the restart that makes the modem read it does not wait for the mowing.
             self._restart_modem(f"profile {kind}d", counted=False)
             if self._powered:
                 self._read_profiles()
@@ -897,8 +929,7 @@ class Cellular:
         self._switch("disable", iccid)
 
     def _job_delete(self, iccid):
-        if not self.may_change():
-            raise Refused("BUSY", "a mowing job runs; the connection is not changed now")
+        self._may_cut()
         self._finish("delete", "running")
         with self._modem():
             found = self._profile(iccid)
@@ -906,6 +937,7 @@ class Cellular:
                 raise Refused("PROTECTED", "the profile of the maker stays on the eSIM")
             if found["enabled"]:
                 raise Refused("INVALID", "an enabled profile cannot be deleted; switch it off first")
+            self._may_cut()
             self._lpac("profile", "delete", iccid, kind="delete")
             self._notifications({iccid})
             self._read_profiles()
