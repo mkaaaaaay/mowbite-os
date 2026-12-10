@@ -563,8 +563,8 @@ class TestDock(Base):
         time.sleep(1.5)
         before = p.truth()
         since = len(p.events)
-        # The station steps 3 cm back: the contacts part without the mower moving.
-        p.flags(dock_shift_x=-0.03)
+        # Set 3 cm off the contacts by hand, within dock_redock_distance (a shift of the station would carry it along).
+        p.flags(place=[before["x"] + 0.03, before["y"], math.degrees(before["yaw"])])
         lost = p.event(since, "CHARGING_LOST", 30)
         self.assertIsNotNone(lost, p.events[since:])
         self.assertEqual(lost["reason"], "NO_DOCK_CONTACT")
@@ -580,7 +580,7 @@ class TestDock(Base):
         self.assertTrue(history()[-1]["redock"], history()[-1])
         # A second loss in the same stay is only told.
         since = len(p.events)
-        p.flags(dock_shift_x=-0.07)
+        p.flags(place=[after["x"] + 0.03, after["y"], math.degrees(after["yaw"])])
         self.assertIsNotNone(p.event(since, "CHARGING_LOST", 30), p.events[since:])
         time.sleep(4.0)
         self.assertNotIn("DOCKING", [e["type"] for e in p.events[since:]])
