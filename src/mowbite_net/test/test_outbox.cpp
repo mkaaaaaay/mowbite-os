@@ -141,3 +141,74 @@ TEST(Outbox, ThreeTriesAndTwentyAtMost) {
   for (int i = 0; i < 25; ++i) box.Add(Problem(), Config(), i, 0);
   EXPECT_EQ(box.dropped(), 6u);
 }
+
+TEST(Outbox, SmsToTheNumbersThatPickedTheEvent) {
+  NotifyConfig c = Config();
+  SmsTarget anna{"+49151000001", "Anna", {"emergency", "maintenance"}, std::nullopt, true};
+  SmsTarget ben{"+49151000002", "Ben", {"done", "emergency"}, std::pair{22 * 60, 7 * 60}, false};
+  c.sms = {anna, ben};
+  std::vector<Push> pushes(3);
+  pushes[0].kind = "emergency";
+  pushes[0].title = "Notaus";
+  pushes[0].message = "Der Mäher steht.";
+  pushes[1].kind = "done";
+  pushes[2].kind = "maintenance_blade";
+  // Ben is in his quiet time: only the urgent emergency reaches him.
+  const auto quiet = [](const SmsTarget& target) { return target.name == "Ben"; };
+  const std::vector<Sms> out = SmsOf(pushes, c, quiet);
+  ASSERT_EQ(out.size(), 3u);
+  EXPECT_EQ(out[0].number, anna.number);
+  EXPECT_EQ(out[0].text, "Notaus: Der Mäher steht.");
+  EXPECT_TRUE(out[0].owner);
+  EXPECT_EQ(out[1].number, ben.number);
+  EXPECT_EQ(out[1].kind, "emergency");
+  EXPECT_FALSE(out[1].owner);
+  EXPECT_EQ(out[2].number, anna.number);
+  EXPECT_EQ(out[2].kind, "maintenance_blade");
+  // Out of his quiet time done reaches him too.
+  EXPECT_EQ(SmsOf(pushes, c, [](const SmsTarget&) { return false; }).size(), 4u);
+  EXPECT_EQ(EventOf("maintenance_blade"), "maintenance");
+  EXPECT_EQ(EventOf("dock_failed"), "dock_failed");
+}
+
+TEST(Outbox, SmsPayloadForTheHost) {
+  const json payload = json::parse(SmsPayload({"+49151000001", "emergency", "Notaus: steht", true, std::nullopt}));
+  EXPECT_EQ(payload, json::parse(R"({"number": "+49151000001", "kind": "emergency", "text": "Notaus: steht",
+                                     "owner": true})"));
+}
+
+TEST(Outbox, AlarmSmsHaveKindsOfTheirOwnAndThePositionGoesToTheOwnerOnly) {
+  NotifyConfig c = Config();
+  SmsTarget anna{"+49151000001", "Anna", {"alarm"}, std::pair{22 * 60, 7 * 60}, true};
+  SmsTarget ben{"+49151000002", "Ben", {"alarm"}, std::nullopt, false};
+  SmsTarget cleo{"+49151000003", "Cleo", {"emergency"}, std::nullopt, true};
+  c.sms = {anna, ben, cleo};
+  std::vector<Push> pushes(3);
+  for (auto& push : pushes) push.kind = "alarm";
+  pushes[0].phase = "new";
+  pushes[1].phase = "again";
+  pushes[2].phase = "clear";
+  // urgent: Anna in her quiet time gets them too; moved and taken carry the position.
+  const Position at = std::pair{52.1, 7.6};
+  const std::vector<Sms> out = SmsOf(pushes, c, [](const SmsTarget& target) { return target.name == "Anna"; }, at);
+  ASSERT_EQ(out.size(), 6u);
+  EXPECT_EQ(out[0].kind, "alarm");
+  EXPECT_EQ(out[0].position, at);
+  EXPECT_EQ(out[2].kind, "alarm_taken");
+  EXPECT_EQ(out[2].position, at);
+  EXPECT_EQ(out[4].kind, "alarm_clear");
+  EXPECT_FALSE(out[4].position);
+  EXPECT_EQ(EventOf("alarm_taken"), "alarm");
+  EXPECT_EQ(EventOf("alarm_clear"), "alarm");
+
+  const std::vector<Sms> again = AlarmRepeat(c, "Alarm: still away", at);
+  ASSERT_EQ(again.size(), 1u);
+  EXPECT_EQ(again[0].number, anna.number);
+  EXPECT_EQ(again[0].kind, "alarm_taken");
+
+  const Sms& owner = again[0];
+  EXPECT_EQ(json::parse(SmsPayload(owner))["position"], json::parse(R"({"lat": 52.1, "lon": 7.6})"));
+  Sms other = owner;
+  other.owner = false;
+  EXPECT_FALSE(json::parse(SmsPayload(other)).contains("position"));
+}

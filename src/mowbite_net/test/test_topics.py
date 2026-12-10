@@ -1,5 +1,6 @@
 """mowbite_net is the only node that talks to the internet. What net_node.cpp publishes and reads is this list, nothing
-under hw/, safety/ or logic/ is written, and no log line names the token, the topic or an address of a phone.
+under hw/, safety/ or logic/ is written, and no log line names the token, the topic, an address of a phone or a whole
+number of the SMS.
 
 Run: python3 test_topics.py
 """
@@ -9,9 +10,9 @@ import unittest
 
 HERE = os.path.dirname(__file__)
 NODE = os.path.join(HERE, "..", "src", "net_node.cpp")
-OUT = {"bridge/rpc/response", "bridge/rpc/error", "bridge/rpc/methods", "net/weather"}
+OUT = {"bridge/rpc/response", "bridge/rpc/error", "bridge/rpc/methods", "net/weather", "bridge/publish"}
 IN = {"bridge/rpc/request", "bridge/publish", "bridge/robot_state", "stats/parts", "schedule/notice",
-      "net/weather/request"}
+      "net/weather/request", "logic/alarm"}
 
 
 class Topics(unittest.TestCase):
@@ -30,7 +31,7 @@ class Topics(unittest.TestCase):
         calls = re.findall(r"RCLCPP_[A-Z]+\((.*?)\);", self.text, re.S)
         self.assertGreater(len(calls), 3)
         for call in calls:
-            for secret in ("token", ".topic.c_str", "address", "pushes[", "server"):
+            for secret in ("token", ".topic.c_str", "address", "pushes[", "server", ".number.c_str", "sms["):
                 self.assertNotIn(secret, call, call)
 
 

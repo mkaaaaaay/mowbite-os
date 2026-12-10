@@ -6,6 +6,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace mowbite_net {
@@ -13,6 +14,20 @@ namespace mowbite_net {
 using json = nlohmann::ordered_json;
 
 constexpr char kDefaultServer[] = "https://ntfy.sh";
+
+// A number of notify.sms_add: its events, a quiet time in minutes of the local day (none: never quiet) and owner, who
+// gets the position of an alarm. The host sends the SMS; the number goes into no log line.
+struct SmsTarget {
+  std::string number;
+  std::string name;
+  std::vector<std::string> events;
+  std::optional<std::pair<int, int>> quiet;  // from, to
+  bool owner = false;
+  bool operator==(const SmsTarget& other) const {
+    return number == other.number && name == other.name && events == other.events && quiet == other.quiet &&
+           owner == other.owner;
+  }
+};
 
 // notify.json: where the pushes go and which. The token never leaves the file but towards the ntfy server.
 struct NotifyConfig {
@@ -27,6 +42,7 @@ struct NotifyConfig {
   int remind = 30;           // min, 0 none
   int emergency_wait = 10;   // s
   std::vector<std::string> pushes;
+  std::vector<SmsTarget> sms;
   bool stored = false;       // saved by notify.set once
   bool operator==(const NotifyConfig& other) const;
   bool operator!=(const NotifyConfig& other) const { return !(*this == other); }
@@ -58,10 +74,20 @@ std::optional<Rejection> ApplySet(const json& params, NotifyConfig* config);
 // notify.push_add and notify.push_remove; the address of params checked.
 std::optional<Rejection> AddPush(const json& params, NotifyConfig* config);
 std::optional<Rejection> RemovePush(const json& params, NotifyConfig* config);
+// notify.sms_add: a number already there is replaced in its place; refused past kNotifyMaxSms. notify.sms_remove.
+std::optional<Rejection> AddSms(const json& params, NotifyConfig* config);
+std::optional<Rejection> RemoveSms(const json& params, NotifyConfig* config);
+// A number of the SMS as it may go into a log line: the last three digits.
+std::string NumberTail(const std::string& number);
 // notify.snooze: seconds from 0 to 86400.
 std::optional<Rejection> CheckSnooze(const json& params, int64_t* seconds);
-// notify.test: an address of pushes, or none for all.
-std::optional<Rejection> CheckTest(const json& params, const NotifyConfig& config, std::optional<std::string>* address);
+// notify.test: channel push (without) with an address of pushes or none for all, or channel sms with a number of sms
+// or none for all.
+struct TestTarget {
+  bool sms = false;
+  std::optional<std::string> only;  // an address or a number
+};
+std::optional<Rejection> CheckTest(const json& params, const NotifyConfig& config, TestTarget* target);
 // notify.log: limit 1 to 50, 50 without.
 std::optional<Rejection> CheckLog(const json& params, size_t* limit);
 

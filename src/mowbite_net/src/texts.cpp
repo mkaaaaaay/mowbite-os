@@ -14,6 +14,17 @@ namespace {
 const std::map<std::string, std::pair<std::string, std::string>>& Table() {
   static const std::map<std::string, std::pair<std::string, std::string>> table = {
       {"mower", {"Der Mäher", "The mower"}},
+      {"alarm.moved.title", {"Alarm: Mäher bewegt", "Alarm: mower moved"}},
+      {"alarm.moved",
+       {"{n} wurde an der Ladestation angehoben oder von ihr weggenommen.",
+        "{n} was lifted at the docking station or taken off it."}},
+      {"alarm.taken.title", {"Alarm: Mäher weggetragen?", "Alarm: mower carried off?"}},
+      {"alarm.taken",
+       {"{n} ist weit weg von der Ladestation oder außerhalb seiner Flächen.",
+        "{n} is far from its docking station or outside of its areas."}},
+      {"alarm.again", {"{n} ist immer noch nicht an seinem Platz.", "{n} is still not in its place."}},
+      {"alarm.clear.title", {"Alarm aufgehoben", "Alarm cleared"}},
+      {"alarm.clear", {"Der Alarm von {n} ist aufgehoben.", "The alarm of {n} is cleared."}},
       {"emergency.title", {"Notaus", "Emergency stop"}},
       {"emergency.new", {"{n} steht im Notaus.", "{n} is in emergency stop."}},
       {"emergency.again",
@@ -139,6 +150,10 @@ std::string Small(std::string code) {
 }
 
 }  // namespace
+
+std::string MowerName(const std::string& lang, const std::string& name) {
+  return name.empty() ? Say(lang, "mower") : name;
+}
 
 std::string Say(const std::string& lang, const std::string& id, const Vars& vars) {
   const auto it = Table().find(id);

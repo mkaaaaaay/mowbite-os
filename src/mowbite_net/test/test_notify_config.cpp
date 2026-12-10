@@ -23,8 +23,8 @@ TEST(NotifyConfig, Defaults) {
   EXPECT_TRUE(config.enabled);
   EXPECT_FALSE(config.stored);
   EXPECT_EQ(config.server, "https://ntfy.sh");
-  EXPECT_EQ(config.events, (std::vector<std::string>{"emergency", "dock_failed", "undock_failed", "nav_error",
-                                                     "spinup", "standstill", "refused", "maintenance"}));
+  EXPECT_EQ(config.events, (std::vector<std::string>{"emergency", "alarm", "dock_failed", "undock_failed",
+                                                     "nav_error", "spinup", "standstill", "refused", "maintenance"}));
   EXPECT_EQ(config.remind, 30);
   EXPECT_EQ(config.emergency_wait, 10);
 }
@@ -139,13 +139,93 @@ TEST(NotifyConfig, PushesTenAtMostOldestGoes) {
   EXPECT_EQ(Field(AddPush(json::parse(R"({})"), &c)), "address/missing");
   ASSERT_FALSE(RemovePush({{"address", "https://up.example/5"}}, &c));
   EXPECT_EQ(c.pushes.size(), 9u);
-  std::optional<std::string> address;
-  EXPECT_EQ(Field(CheckTest({{"address", "https://up.example/5"}}, c, &address)), "address/unknown");
-  EXPECT_FALSE(CheckTest({{"address", "https://up.example/6"}}, c, &address));
-  EXPECT_EQ(address, "https://up.example/6");
-  address.reset();
-  EXPECT_FALSE(CheckTest(nullptr, c, &address));
-  EXPECT_FALSE(address);
+  TestTarget target;
+  EXPECT_EQ(Field(CheckTest({{"address", "https://up.example/5"}}, c, &target)), "address/unknown");
+  EXPECT_FALSE(CheckTest({{"address", "https://up.example/6"}}, c, &target));
+  EXPECT_FALSE(target.sms);
+  EXPECT_EQ(target.only, "https://up.example/6");
+  EXPECT_FALSE(CheckTest(nullptr, c, &target));
+  EXPECT_FALSE(target.only);
+}
+
+TEST(NotifyConfig, SmsFiveAtMostEachNumberOnce) {
+  NotifyConfig c = DefaultConfig();
+  for (int i = 0; i < 5; ++i) {
+    ASSERT_FALSE(AddSms({{"number", "+4915550000" + std::to_string(i)}, {"events", {"emergency"}}}, &c));
+  }
+  EXPECT_EQ(Field(AddSms({{"number", "+49155500009"}, {"events", {"emergency"}}}, &c)), "number/range");
+  // The same number again takes the new settings in its place.
+  ASSERT_FALSE(AddSms(json::parse(R"({"number": "+49155500002", "name": "Anna", "events": ["emergency", "done"],
+                                      "quiet": {"from": "22:00", "to": "07:00"}, "owner": true})"),
+                      &c));
+  ASSERT_EQ(c.sms.size(), 5u);
+  const SmsTarget& anna = c.sms[2];
+  EXPECT_EQ(anna.name, "Anna");
+  EXPECT_EQ(anna.events, (std::vector<std::string>{"emergency", "done"}));
+  EXPECT_EQ(anna.quiet, (std::pair{22 * 60, 7 * 60}));
+  EXPECT_TRUE(anna.owner);
+  ASSERT_FALSE(RemoveSms({{"number", "+49155500000"}}, &c));
+  EXPECT_EQ(c.sms.size(), 4u);
+  EXPECT_EQ(c.sms.front().number, "+49155500001");
+}
+
+TEST(NotifyConfig, SmsRefusals) {
+  NotifyConfig c = DefaultConfig();
+  const auto add = [&](const char* params) { return Field(AddSms(json::parse(params), &c)); };
+  EXPECT_EQ(add(R"({"events": []})"), "number/missing");
+  EXPECT_EQ(add(R"({"number": "0151123456", "events": []})"), "number/format");
+  EXPECT_EQ(add(R"({"number": "+0151123456", "events": []})"), "number/format");
+  EXPECT_EQ(add(R"({"number": "+49151123456"})"), "events/missing");
+  EXPECT_EQ(add(R"({"number": "+49151123456", "events": ["fire"]})"), "events/unknown");
+  EXPECT_EQ(add(R"({"number": "+49151123456", "events": ["done", "done"]})"), "events/duplicate");
+  EXPECT_EQ(add(R"({"number": "+49151123456", "events": [], "quiet": {"from": "22:00"}})"), "quiet.to/missing");
+  EXPECT_EQ(add(R"({"number": "+49151123456", "events": [], "quiet": {"from": "25:00", "to": "07:00"}})"),
+            "quiet.from/format");
+  EXPECT_EQ(add(R"({"number": "+49151123456", "events": [], "quiet": {"from": "07:00", "to": "07:00"}})"),
+            "quiet.to/same");
+  EXPECT_EQ(add(R"({"number": "+49151123456", "events": [], "quiet": {"from": "22:00", "to": "07:00", "x": 1}})"),
+            "quiet.x/unknown");
+  EXPECT_EQ(add(R"({"number": "+49151123456", "events": [], "owner": 1})"), "owner/type");
+  EXPECT_EQ(add(R"({"number": "+49151123456", "events": [], "name": "a\nb"})"), "name/type");
+  EXPECT_TRUE(c.sms.empty());
+  EXPECT_EQ(add(R"({"number": "+49151123456", "events": [], "quiet": null})"), "");
+  EXPECT_FALSE(c.sms.front().quiet);
+}
+
+TEST(NotifyConfig, SmsInTheFileAndTheAnswer) {
+  NotifyConfig c = Set(R"({"topic": "t1"})");
+  ASSERT_FALSE(AddSms(json::parse(R"({"number": "+49151123456", "events": ["emergency"],
+                                      "quiet": {"from": "22:30", "to": "06:15"}, "owner": true})"),
+                      &c));
+  std::string error;
+  EXPECT_EQ(ConfigFromJson(ConfigToJson(c), &error), c);
+  EXPECT_EQ(error, "");
+  const json answer = ConfigAnswer(c, 0);
+  ASSERT_EQ(answer["sms"].size(), 1u);
+  EXPECT_EQ(answer["sms"][0], json::parse(R"({"number": "+49151123456", "name": "", "events": ["emergency"],
+                                              "quiet": {"from": "22:30", "to": "06:15"}, "owner": true})"));
+  // A number broken by hand is left out, the rest holds.
+  json file = ConfigToJson(c);
+  file["sms"].push_back({{"number", "12"}, {"events", json::array()}});
+  const NotifyConfig read = ConfigFromJson(file, &error);
+  EXPECT_EQ(read.sms.size(), 1u);
+  EXPECT_FALSE(error.empty());
+}
+
+TEST(NotifyConfig, TestOfTheSms) {
+  NotifyConfig c = DefaultConfig();
+  ASSERT_FALSE(AddSms({{"number", "+49151123456"}, {"events", {"emergency"}}}, &c));
+  TestTarget target;
+  EXPECT_FALSE(CheckTest({{"channel", "sms"}}, c, &target));
+  EXPECT_TRUE(target.sms);
+  EXPECT_FALSE(target.only);
+  EXPECT_FALSE(CheckTest({{"channel", "sms"}, {"number", "+49151123456"}}, c, &target));
+  EXPECT_EQ(target.only, "+49151123456");
+  EXPECT_EQ(Field(CheckTest({{"channel", "sms"}, {"number", "+49151000000"}}, c, &target)), "number/unknown");
+  EXPECT_EQ(Field(CheckTest({{"channel", "sms"}, {"address", "https://up.example/1"}}, c, &target)),
+            "address/unknown");
+  EXPECT_EQ(Field(CheckTest({{"channel", "mail"}}, c, &target)), "channel/range");
+  EXPECT_EQ(NumberTail("+49151123456"), "***456");
 }
 
 TEST(NotifyConfig, SnoozeAndLog) {

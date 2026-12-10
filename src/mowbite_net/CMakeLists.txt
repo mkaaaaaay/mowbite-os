@@ -17,6 +17,9 @@ find_package(mowbite_msgs REQUIRED)
 find_package(mowbite_api REQUIRED)
 find_package(mowbite_hold REQUIRED)
 find_package(mowbite_watch REQUIRED)
+find_package(mowbite_time REQUIRED)
+find_package(std_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
 
 # Settings, notifier, outbox, weather and count without network, clock, files or ROS.
 add_library(mowbite_net_core STATIC src/texts.cpp src/notify_config.cpp src/notifier.cpp src/outbox.cpp
@@ -24,13 +27,14 @@ add_library(mowbite_net_core STATIC src/texts.cpp src/notify_config.cpp src/noti
 target_include_directories(mowbite_net_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
-target_link_libraries(mowbite_net_core PUBLIC nlohmann_json::nlohmann_json mowbite_api::mowbite_api_core)
+target_link_libraries(mowbite_net_core PUBLIC nlohmann_json::nlohmann_json mowbite_api::mowbite_api_core
+  mowbite_time::mowbite_time_core)
 set_target_properties(mowbite_net_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(mowbite_net_component SHARED src/net_node.cpp src/curl_http.cpp)
 target_link_libraries(mowbite_net_component mowbite_net_core CURL::libcurl mowbite_hold::mowbite_hold_core
   mowbite_watch::mowbite_watch)
-ament_target_dependencies(mowbite_net_component rclcpp rclcpp_components mowbite_msgs)
+ament_target_dependencies(mowbite_net_component rclcpp rclcpp_components mowbite_msgs std_msgs sensor_msgs)
 mowbite_component_register(mowbite_net_component
   PLUGIN "mowbite_net::NetNode"
   EXECUTABLE mowbite_net_node)

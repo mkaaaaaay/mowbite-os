@@ -315,3 +315,35 @@ TEST(Notifier, EveryPushWordAndPartHasItsTexts) {
     }
   }
 }
+
+TEST(Notifier, AlarmMovedTakenAndClearApartFromTheOpenProblem) {
+  NotifyRules rules = All("de");
+  rules.events.insert("alarm");
+  Notifier n = Make(rules);
+  n.OnState(At(0, "IDLE", true, false));
+  n.OnState(At(10, "IDLE", true, false));
+  ASSERT_EQ(n.Take().size(), 1u);
+  n.OnEvent(json{{"type", "ALARM"}, {"state", "moved"}, {"reason", "LIFTED"}}, 11);
+  n.OnEvent(json{{"type", "ALARM"}, {"state", "taken"}, {"reason", "FAR_FROM_DOCK"}}, 40);
+  n.OnEvent(json{{"type", "ALARM"}, {"state", "none"}, {"reason", "CLEARED"}}, 900);
+  const std::vector<Push> out = n.Take();
+  ASSERT_EQ(out.size(), 3u);
+  EXPECT_EQ(out[0].kind, "alarm");
+  EXPECT_EQ(out[0].phase, "new");
+  EXPECT_EQ(out[0].prio, 5);
+  EXPECT_TRUE(out[0].problem);
+  EXPECT_EQ(out[0].title, "Alarm: Mäher bewegt");
+  EXPECT_EQ(out[0].message, "Robi wurde an der Ladestation angehoben oder von ihr weggenommen.");
+  EXPECT_EQ(out[1].phase, "again");
+  EXPECT_EQ(out[1].title, "Alarm: Mäher weggetragen?");
+  EXPECT_EQ(out[2].phase, "clear");
+  EXPECT_EQ(out[2].message, "Der Alarm von Robi ist aufgehoben.");
+  // The emergency stays the open problem.
+  EXPECT_EQ(n.open_problem(), "emergency");
+}
+
+TEST(Notifier, AlarmOnlyWhenPicked) {
+  Notifier n = Make();
+  n.OnEvent(json{{"type", "ALARM"}, {"state", "moved"}, {"reason", "LEFT_DOCK"}}, 1);
+  EXPECT_TRUE(n.Take().empty());
+}

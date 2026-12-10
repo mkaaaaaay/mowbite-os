@@ -45,7 +45,7 @@ void Notifier::SetRules(const NotifyRules& rules) {
 }
 
 std::string Notifier::Name() const {
-  return rules_.name.empty() ? Say(rules_.lang, "mower") : rules_.name;
+  return MowerName(rules_.lang, rules_.name);
 }
 
 void Notifier::Emit(const std::string& kind, const std::string& phase, int prio, const std::string& tag,
@@ -80,6 +80,17 @@ void Notifier::OnEvent(const json& event, double mono) {
   const std::string& lang = rules_.lang;
   if (type == "STATE") {
     OnStateEvent(event);
+  } else if (type == "ALARM") {
+    // Apart from the open problem: moved is new, taken the same alarm again, none its clear.
+    if (!Wanted("alarm")) return;
+    const std::string state = Text(event, "state");
+    if (state == "moved" || state == "taken") {
+      Emit("alarm", state == "moved" ? "new" : "again", kPrioEmergency, "rotating_light",
+           Say(lang, "alarm." + state + ".title"), Say(lang, "alarm." + state, N()));
+    } else if (state == "none") {
+      Emit("alarm", "clear", kPrioClear, "white_check_mark", Say(lang, "alarm.clear.title"),
+           Say(lang, "alarm.clear", N()));
+    }
   } else if (type == "MOW_MOTOR_SPINUP_FAILED") {
     spinup_at_ = mono;
     // With emergency picked, its text says it.

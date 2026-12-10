@@ -6,6 +6,7 @@
 #include <set>
 
 #include "mowbite_api/catalog.h"
+#include "mowbite_time/tz.h"
 
 namespace mowbite_net {
 
@@ -69,6 +70,52 @@ std::optional<Rejection> Address(const json& params, std::string* address) {
   return std::nullopt;
 }
 
+// A list of event keys of the catalog, each once.
+std::optional<Rejection> Events(const json& value, std::vector<std::string>* out) {
+  if (!value.is_array()) return Bad("events", "type", "a list of event keys");
+  const auto& known = mowbite_api::NotifyEvents();
+  std::vector<std::string> events;
+  for (const json& event : value) {
+    if (!event.is_string()) return Bad("events", "type", "a list of event keys");
+    const std::string name = event.get<std::string>();
+    if (std::none_of(known.begin(), known.end(), [&](const auto& e) { return e.key == name; })) {
+      return Bad("events", "unknown", "no event " + name);
+    }
+    if (std::find(events.begin(), events.end(), name) != events.end()) {
+      return Bad("events", "duplicate", name + " twice");
+    }
+    events.push_back(name);
+  }
+  *out = events;
+  return std::nullopt;
+}
+
+std::optional<Rejection> Number(const json& params, std::string* number) {
+  if (!params.contains("number")) return Bad("number", "missing", "a phone number");
+  static const std::regex re(mowbite_api::kSmsNumberPattern);
+  if (!params["number"].is_string() || !std::regex_match(params["number"].get<std::string>(), re)) {
+    return Bad("number", "format", "+ and the country code, 7 to 15 digits");
+  }
+  *number = params["number"].get<std::string>();
+  return std::nullopt;
+}
+
+json SmsToJson(const SmsTarget& target) {
+  json quiet = nullptr;
+  if (target.quiet) {
+    quiet = {{"from", mowbite_time::FormatClockTime(target.quiet->first)},
+             {"to", mowbite_time::FormatClockTime(target.quiet->second)}};
+  }
+  return {{"number", target.number}, {"name", target.name}, {"events", target.events}, {"quiet", quiet},
+          {"owner", target.owner}};
+}
+
+json SmsList(const NotifyConfig& config) {
+  json list = json::array();
+  for (const SmsTarget& target : config.sms) list.push_back(SmsToJson(target));
+  return list;
+}
+
 std::vector<std::string> Strings(const json& value) {
   std::vector<std::string> out;
   if (!value.is_array()) return out;
@@ -96,7 +143,7 @@ std::optional<Rejection> CheckKeys(const json& params, const std::set<std::strin
 bool NotifyConfig::operator==(const NotifyConfig& o) const {
   return enabled == o.enabled && server == o.server && topic == o.topic && token == o.token && lang == o.lang &&
          name == o.name && url == o.url && events == o.events && remind == o.remind &&
-         emergency_wait == o.emergency_wait && pushes == o.pushes && stored == o.stored;
+         emergency_wait == o.emergency_wait && pushes == o.pushes && sms == o.sms && stored == o.stored;
 }
 
 std::vector<std::string> DefaultEvents() {
@@ -126,12 +173,17 @@ NotifyConfig ConfigFromJson(const json& file, std::string* error) {
   params.erase("stored");
   const json pushes = params.contains("pushes") ? params["pushes"] : json::array();
   params.erase("pushes");
+  const json sms = params.contains("sms") ? params["sms"] : json::array();
+  params.erase("sms");
   if (const std::optional<Rejection> bad = ApplySet(params, &config)) {
     *error = bad->field + ": " + bad->message;
     return DefaultConfig();
   }
   for (const std::string& address : Strings(pushes)) {
     if (AddPush({{"address", address}}, &config)) *error = "a push address is not an http(s) URL";
+  }
+  for (const json& target : sms.is_array() ? sms : json::array()) {
+    if (auto bad = AddSms(target, &config)) *error = "an SMS number: " + bad->field + ": " + bad->message;
   }
   config.stored = file.contains("stored") && file["stored"].is_boolean() && file["stored"].get<bool>();
   return config;
@@ -141,7 +193,7 @@ json ConfigToJson(const NotifyConfig& c) {
   return {{"schema", 1},       {"enabled", c.enabled}, {"server", c.server}, {"topic", c.topic},
           {"token", c.token},  {"lang", c.lang},       {"name", c.name},     {"url", c.url},
           {"events", c.events}, {"remind", c.remind},  {"emergency_wait", c.emergency_wait},
-          {"pushes", c.pushes}, {"stored", c.stored}};
+          {"pushes", c.pushes}, {"sms", SmsList(c)}, {"stored", c.stored}};
 }
 
 json ConfigAnswer(const NotifyConfig& c, int64_t snooze) {
@@ -157,6 +209,7 @@ json ConfigAnswer(const NotifyConfig& c, int64_t snooze) {
           {"emergency_wait", c.emergency_wait},
           {"has_token", !c.token.empty()},
           {"pushes", c.pushes},
+          {"sms", SmsList(c)},
           {"snooze", snooze},
           {"stored", c.stored}};
 }
@@ -181,21 +234,7 @@ std::optional<Rejection> ApplySet(const json& params, NotifyConfig* config) {
       if (auto bad = CheckWhole(params, key.c_str(), 0, max, &n)) return bad;
       (remind ? next.remind : next.emergency_wait) = static_cast<int>(n);
     } else if (key == "events") {
-      if (!value.is_array()) return Bad(key, "type", "a list of event keys");
-      const auto& known = mowbite_api::NotifyEvents();
-      std::vector<std::string> events;
-      for (const json& event : value) {
-        if (!event.is_string()) return Bad(key, "type", "a list of event keys");
-        const std::string name = event.get<std::string>();
-        if (std::none_of(known.begin(), known.end(), [&](const auto& e) { return e.key == name; })) {
-          return Bad(key, "unknown", "no event " + name);
-        }
-        if (std::find(events.begin(), events.end(), name) != events.end()) {
-          return Bad(key, "duplicate", name + " twice");
-        }
-        events.push_back(name);
-      }
-      next.events = events;
+      if (auto bad = Events(value, &next.events)) return bad;
     } else {
       if (!value.is_string()) return Bad(key, "type", "a text");
       const std::string text = value.get<std::string>();
@@ -261,16 +300,86 @@ std::optional<Rejection> CheckSnooze(const json& params, int64_t* seconds) {
   return CheckWhole(params, "seconds", 0, mowbite_api::kNotifyMaxSnooze, seconds);
 }
 
-std::optional<Rejection> CheckTest(const json& params, const NotifyConfig& config,
-                                   std::optional<std::string>* address) {
-  if (auto bad = CheckKeys(params, {"address"}, true)) return bad;
-  if (params.is_null() || !params.contains("address")) return std::nullopt;
-  if (!params["address"].is_string()) return Bad("address", "type", "an address of pushes");
-  const std::string text = params["address"].get<std::string>();
-  if (std::find(config.pushes.begin(), config.pushes.end(), text) == config.pushes.end()) {
-    return Bad("address", "unknown", "not an address of pushes");
+std::optional<Rejection> AddSms(const json& params, NotifyConfig* config) {
+  if (auto bad = CheckKeys(params, {"number", "name", "events", "quiet", "owner"}, false)) return bad;
+  SmsTarget target;
+  if (auto bad = Number(params, &target.number)) return bad;
+  if (!params.contains("events")) return Bad("events", "missing", "a list of event keys");
+  if (auto bad = Events(params["events"], &target.events)) return bad;
+  if (params.contains("name")) {
+    const json& name = params["name"];
+    if (!name.is_string() || !Printable(name.get<std::string>())) return Bad("name", "type", "a text");
+    if (Length(name.get<std::string>()) > mowbite_api::kNotifyMaxName) {
+      return Bad("name", "range", "at most " + std::to_string(mowbite_api::kNotifyMaxName) + " characters");
+    }
+    target.name = name.get<std::string>();
   }
-  *address = text;
+  if (params.contains("quiet") && !params["quiet"].is_null()) {
+    const json& quiet = params["quiet"];
+    if (auto bad = CheckKeys(quiet, {"from", "to"}, false)) {
+      return Bad("quiet." + bad->field, bad->reason, bad->message);
+    }
+    std::optional<int> from, to;
+    for (const auto& [field, minutes] : {std::pair{"from", &from}, std::pair{"to", &to}}) {
+      const auto it = quiet.find(field);
+      if (it != quiet.end() && it->is_string()) *minutes = mowbite_time::ParseClockTime(it->get<std::string>());
+      if (!*minutes) return Bad(std::string("quiet.") + field, it == quiet.end() ? "missing" : "format", "HH:MM");
+    }
+    if (*from == *to) return Bad("quiet.to", "same", "not the same as from");
+    target.quiet = std::pair{*from, *to};
+  }
+  if (params.contains("owner")) {
+    if (!params["owner"].is_boolean()) return Bad("owner", "type", "true or false");
+    target.owner = params["owner"].get<bool>();
+  }
+  auto& sms = config->sms;
+  const auto same = std::find_if(sms.begin(), sms.end(), [&](const SmsTarget& t) { return t.number == target.number; });
+  if (same != sms.end()) {
+    *same = target;
+  } else if (sms.size() >= static_cast<size_t>(mowbite_api::kNotifyMaxSms)) {
+    return Bad("number", "range", "at most " + std::to_string(mowbite_api::kNotifyMaxSms) + " numbers");
+  } else {
+    sms.push_back(target);
+  }
+  return std::nullopt;
+}
+
+std::optional<Rejection> RemoveSms(const json& params, NotifyConfig* config) {
+  if (auto bad = CheckKeys(params, {"number"}, false)) return bad;
+  if (!params.contains("number")) return Bad("number", "missing", "a number of sms");
+  if (!params["number"].is_string()) return Bad("number", "type", "a number of sms");
+  const std::string number = params["number"].get<std::string>();
+  auto& sms = config->sms;
+  sms.erase(std::remove_if(sms.begin(), sms.end(), [&](const SmsTarget& t) { return t.number == number; }), sms.end());
+  return std::nullopt;
+}
+
+std::string NumberTail(const std::string& number) {
+  return "***" + number.substr(number.size() > 3 ? number.size() - 3 : 0);
+}
+
+std::optional<Rejection> CheckTest(const json& params, const NotifyConfig& config, TestTarget* target) {
+  *target = TestTarget();
+  if (auto bad = CheckKeys(params, {"channel", "address", "number"}, true)) return bad;
+  if (params.is_null()) return std::nullopt;
+  if (params.contains("channel")) {
+    if (params["channel"] != "push" && params["channel"] != "sms") return Bad("channel", "range", "push or sms");
+    target->sms = params["channel"] == "sms";
+  }
+  const char* key = target->sms ? "number" : "address";
+  const char* other = target->sms ? "address" : "number";
+  if (params.contains(other)) {
+    return Bad(other, "unknown", std::string("not a key of channel ") + (target->sms ? "sms" : "push"));
+  }
+  if (!params.contains(key)) return std::nullopt;
+  const std::string what = target->sms ? "a number of sms" : "an address of pushes";
+  if (!params[key].is_string()) return Bad(key, "type", what);
+  const std::string text = params[key].get<std::string>();
+  const bool known = target->sms ? std::any_of(config.sms.begin(), config.sms.end(),
+                                               [&](const SmsTarget& t) { return t.number == text; })
+                                 : std::find(config.pushes.begin(), config.pushes.end(), text) != config.pushes.end();
+  if (!known) return Bad(key, "unknown", "not " + what);
+  target->only = text;
   return std::nullopt;
 }
 

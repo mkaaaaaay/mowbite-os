@@ -26,6 +26,7 @@
 #include <mowbite_msgs/msg/weather.hpp>
 #include <mowbite_msgs/msg/weather_request.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/string.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
 
 #include "mowbite_hold/file_io.h"
@@ -37,6 +38,8 @@
 #include "mowbite_net/outbox.h"
 #include "mowbite_net/texts.h"
 #include "mowbite_net/weather.h"
+#include "mowbite_time/quiet.h"
+#include "mowbite_time/quiet_source.h"
 #include "mowbite_watch/attach.h"
 
 namespace mowbite_net {
@@ -53,6 +56,7 @@ constexpr double kCountEvery = 3600.0;
 constexpr size_t kMaxFileBytes = size_t{64} * 1024;
 constexpr size_t kLogSize = 50;
 constexpr size_t kWeatherQueue = 8;
+constexpr char kSmsTopic[] = "mowbite/host/sms";
 // notify.test calls that may wait; more are refused, so that they cannot hold up real pushes.
 constexpr size_t kMaxTests = 4;
 constexpr int kInvalidParams = -32602;
@@ -72,9 +76,10 @@ rclcpp::QoS LatchedQos(size_t depth) {
 }
 
 const std::vector<std::string>& NetMethods() {
-  static const std::vector<std::string> methods = {"notify.get",    "notify.set",         "notify.test",
-                                                   "notify.push_add", "notify.push_remove", "notify.snooze",
-                                                   "notify.log",    "count.get",          "count.set"};
+  static const std::vector<std::string> methods = {
+      "notify.get",    "notify.set",       "notify.test",       "notify.push_add", "notify.push_remove",
+      "notify.sms_add", "notify.sms_remove", "notify.snooze", "notify.log",      "count.get",
+      "count.set"};
   return methods;
 }
 
@@ -88,9 +93,10 @@ bool WriteByName(const std::string& path, const std::string& text, std::string* 
 
 // The only node of the OS that talks to the internet, in a process of its own: the weather of open-meteo for the
 // schedule (net/weather/request, net/weather), the pushes of notify.* to an ntfy topic and the phones signed up in
-// MowBite, and the count of mowers (count.*, counter.h). Files in data_dir: notify.json (0600, holds the token),
-// notify-state.json, notify-log.json and count.json. Neither the token, an address of a phone nor the id of the count
-// goes into a log line or an answer.
+// MowBite, the SMS of notify.sms_* through the host (mowbite/host/sms) and the count of mowers (count.*, counter.h).
+// Files in data_dir: notify.json (0600, holds the token and the numbers), notify-state.json, notify-log.json and
+// count.json. Neither the token, an address of a phone, a whole number nor the id of the count goes into a log line;
+// the token and the id into no answer.
 class NetNode : public rclcpp::Node {
  public:
   explicit NetNode(const rclcpp::NodeOptions& options)
@@ -111,24 +117,38 @@ class NetNode : public rclcpp::Node {
     error_pub_ = create_publisher<mowbite_msgs::msg::RpcError>("bridge/rpc/error", 100);
     methods_pub_ = create_publisher<mowbite_msgs::msg::RpcMethods>("bridge/rpc/methods", LatchedQos(50));
     weather_pub_ = create_publisher<mowbite_msgs::msg::Weather>("net/weather", 10);
+    publish_pub_ = create_publisher<mowbite_msgs::msg::MqttPublish>("bridge/publish", 100);
+    quiet_source_ = std::make_unique<mowbite_time::QuietSource>(
+        *this, [this](const mowbite_time::QuietFacts& facts, int64_t wall) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          quiet_facts_ = facts;
+          quiet_wall_ = wall;
+        });
     request_sub_ = create_subscription<mowbite_msgs::msg::RpcRequest>(
         "bridge/rpc/request", 100, [this](const mowbite_msgs::msg::RpcRequest& msg) { OnRequest(msg); });
     publish_sub_ = create_subscription<mowbite_msgs::msg::MqttPublish>(
         "bridge/publish", 100, [this](const mowbite_msgs::msg::MqttPublish& msg) {
           if (msg.topic != "events/json") return;
-          notifier_.OnEvent(json::parse(msg.payload, nullptr, false), MonotonicSeconds());
+          const json event = json::parse(msg.payload, nullptr, false);
+          const double mono = MonotonicSeconds();
+          notifier_.OnEvent(event, mono);
+          sms_notifier_.OnEvent(event, mono);
           Flush();
         });
+    alarm_sub_ = create_subscription<std_msgs::msg::String>(
+        "logic/alarm", LatchedQos(1), [this](const std_msgs::msg::String& msg) { OnAlarm(msg.data); });
     state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(
         "bridge/robot_state", 10, [this](const mowbite_msgs::msg::RobotState& msg) { OnState(msg); });
     parts_sub_ = create_subscription<mowbite_msgs::msg::PartsUse>(
         "stats/parts", LatchedQos(1), [this](const mowbite_msgs::msg::PartsUse& msg) { OnParts(msg); });
     notice_sub_ = create_subscription<mowbite_msgs::msg::ScheduleNotice>(
         "schedule/notice", 20, [this](const mowbite_msgs::msg::ScheduleNotice& msg) {
-          if (msg.kind == mowbite_msgs::msg::ScheduleNotice::KIND_CHANGED) {
-            notifier_.OnScheduleChanged();
-          } else {
-            notifier_.OnScheduleLogged(msg.what, msg.at);
+          for (Notifier* notifier : {&notifier_, &sms_notifier_}) {
+            if (msg.kind == mowbite_msgs::msg::ScheduleNotice::KIND_CHANGED) {
+              notifier->OnScheduleChanged();
+            } else {
+              notifier->OnScheduleLogged(msg.what, msg.at);
+            }
           }
           Flush();
         });
@@ -175,6 +195,23 @@ class NetNode : public rclcpp::Node {
     std::optional<std::string> address;
   };
 
+  // Maintenance told per part as it goes into notify-state.json.
+  static json Told(const Notifier& notifier) {
+    json told = json::object();
+    for (const auto& [key, due] : notifier.maintenance_told()) told[key] = due;
+    return told;
+  }
+
+  static std::map<std::string, double> Told(const json& state, const char* key) {
+    std::map<std::string, double> told;
+    const auto found = state.find(key);
+    if (found == state.end() || !found->is_object()) return told;
+    for (const auto& item : found->items()) {
+      if (item.value().is_number()) told[item.key()] = item.value().get<double>();
+    }
+    return told;
+  }
+
   std::string PathOf(const char* name) const { return (std::filesystem::path(data_dir_) / name).string(); }
 
   // The file, or null for none; one that cannot be read is logged and kept as <name>.bad for the user, since the next
@@ -211,13 +248,8 @@ class NetNode : public rclcpp::Node {
     if (state.is_object()) {
       const auto snooze = state.find("snooze");
       snooze_ = snooze != state.end() && snooze->is_number_integer() ? snooze->get<int64_t>() : 0;
-      std::map<std::string, double> told;
-      const auto found = state.find("maintenance");
-      const json maintenance = found != state.end() && found->is_object() ? *found : json::object();
-      for (const auto& item : maintenance.items()) {
-        if (item.value().is_number()) told[item.key()] = item.value().get<double>();
-      }
-      notifier_.RestoreMaintenance(told);
+      notifier_.RestoreMaintenance(Told(state, "maintenance"));
+      sms_notifier_.RestoreMaintenance(Told(state, "maintenance_sms"));
     }
     const json log = Read(kLogFile);
     if (log.is_array()) {
@@ -229,8 +261,9 @@ class NetNode : public rclcpp::Node {
     Rules();
     count_ = CountFromJson(Read(kCountFile));
     RCLCPP_INFO(get_logger(), "Count %s", count_.enabled ? "on" : "off");
-    RCLCPP_INFO(get_logger(), "Pushes %s: %s, %zu phone(s), %zu event(s)", config_.enabled ? "on" : "off",
-                config_.topic.empty() ? "no topic" : "a topic", config_.pushes.size(), config_.events.size());
+    RCLCPP_INFO(get_logger(), "Pushes %s: %s, %zu phone(s), %zu event(s), %zu SMS number(s)",
+                config_.enabled ? "on" : "off", config_.topic.empty() ? "no topic" : "a topic", config_.pushes.size(),
+                config_.events.size(), config_.sms.size());
   }
 
   // The notifier's view of config_ and snooze_; mutex_ held or the threads not yet started.
@@ -243,12 +276,18 @@ class NetNode : public rclcpp::Node {
     rules.emergency_wait_s = config_.emergency_wait;
     rules.snooze_until = static_cast<double>(snooze_);
     notifier_.SetRules(rules);
+    // The SMS: the events of all numbers, no reminders (each one costs).
+    rules.events.clear();
+    for (const SmsTarget& target : config_.sms) rules.events.insert(target.events.begin(), target.events.end());
+    rules.remind_s = 0;
+    sms_notifier_.SetRules(rules);
   }
 
   void SaveState() {
-    json told = json::object();
-    for (const auto& [key, due] : notifier_.maintenance_told()) told[key] = due;
-    Write(kStateFile, {{"schema", 1}, {"snooze", snooze_}, {"maintenance", told}});
+    Write(kStateFile, {{"schema", 1},
+                       {"snooze", snooze_},
+                       {"maintenance", Told(notifier_)},
+                       {"maintenance_sms", Told(sms_notifier_)}});
   }
 
   void OnState(const mowbite_msgs::msg::RobotState& msg) {
@@ -264,31 +303,102 @@ class NetNode : public rclcpp::Node {
     state.pause_reason = msg.pause_reason;
     state.pause_kind = msg.pause_kind;
     notifier_.OnState(state);
+    sms_notifier_.OnState(state);
     Flush();
+    RepeatAlarm(state.mono);
+  }
+
+  // logic/alarm {state, since, position}: the position for the SMS of an alarm, and the repeat while it is taken.
+  void OnAlarm(const std::string& text) {
+    const json alarm = json::parse(text, nullptr, false);
+    if (!alarm.is_object()) return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::string state = alarm.value("state", "");
+    alarm_position_.reset();
+    const auto position = alarm.find("position");
+    if (position != alarm.end() && position->is_object() && position->value("lat", json()).is_number() &&
+        position->value("lon", json()).is_number()) {
+      alarm_position_ = std::pair{(*position)["lat"].get<double>(), (*position)["lon"].get<double>()};
+    }
+    if (state != "taken") {
+      alarm_repeat_at_.reset();
+    } else if (!alarm_repeat_at_) {
+      alarm_repeat_at_ = MonotonicSeconds() + kAlarmRepeatS;
+    }
+  }
+
+  // The SMS of an alarm that stays taken to the owners, every kAlarmRepeatS.
+  void RepeatAlarm(double mono) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!alarm_repeat_at_ || mono < *alarm_repeat_at_) return;
+    alarm_repeat_at_ = mono + kAlarmRepeatS;
+    if (!config_.enabled) return;
+    const std::string& lang = config_.lang;
+    const std::string text =
+        Say(lang, "alarm.taken.title") + ": " + Say(lang, "alarm.again", {{"n", MowerName(lang, config_.name)}});
+    SendSms(AlarmRepeat(config_, text, alarm_position_));
   }
 
   void OnParts(const mowbite_msgs::msg::PartsUse& msg) {
     std::vector<PartView> parts;
     for (const auto& part : msg.parts) parts.push_back({part.key, part.used_h, part.due_h, part.due});
     const auto before = notifier_.maintenance_told();
+    const auto sms_before = sms_notifier_.maintenance_told();
     notifier_.OnParts(parts);
-    if (notifier_.maintenance_told() != before) {
+    sms_notifier_.OnParts(parts);
+    if (notifier_.maintenance_told() != before || sms_notifier_.maintenance_told() != sms_before) {
       std::lock_guard<std::mutex> lock(mutex_);
       SaveState();
     }
     Flush();
   }
 
-  // The pushes of the notifier into the outbox, with the settings now (or before, for a change of them).
+  // The pushes of the notifier into the outbox, with the settings now (or before, for a change of them), and the SMS
+  // of its own notifier to the host.
   void Flush(const std::optional<NotifyConfig>& before = std::nullopt) {
     const std::vector<Push> pushes = notifier_.Take();
-    if (pushes.empty()) return;
+    const std::vector<Push> sms = sms_notifier_.Take();
+    if (pushes.empty() && sms.empty()) return;
     std::lock_guard<std::mutex> lock(mutex_);
+    if (config_.enabled) {
+      const auto quiet = [this](const SmsTarget& target) { return QuietNow(target); };
+      SendSms(SmsOf(sms, config_, quiet, alarm_position_));
+    }
     const NotifyConfig& config = before ? *before : config_;
-    if (!config.enabled || !config.stored || (config.topic.empty() && config.pushes.empty())) return;
+    if (pushes.empty() || !config.enabled || !config.stored || (config.topic.empty() && config.pushes.empty())) {
+      return;
+    }
     const double t = WallSeconds(), mono = MonotonicSeconds();
     for (const Push& push : pushes) outbox_.Add(push, config, t, mono);
     push_wake_.notify_one();
+  }
+
+  // Whether the quiet time of a number holds now, in the time zone of the schedule; never without a safe clock.
+  // mutex_ held.
+  bool QuietNow(const SmsTarget& target) const {
+    if (!target.quiet) return false;
+    mowbite_time::QuietTime quiet;
+    quiet.mode = mowbite_time::QuietMode::kTime;
+    quiet.from = target.quiet->first;
+    quiet.to = target.quiet->second;
+    quiet.always = true;
+    return mowbite_time::QuietAt(quiet, quiet_facts_, quiet_wall_).now;
+  }
+
+  // To the host, which sends them or not (its gates); into the log as handed over. mutex_ held.
+  void SendSms(const std::vector<Sms>& all) {
+    if (all.empty()) return;
+    for (const Sms& sms : all) {
+      mowbite_msgs::msg::MqttPublish msg;
+      msg.topic = kSmsTopic;
+      msg.payload = SmsPayload(sms);
+      msg.retain = false;
+      publish_pub_->publish(msg);
+      AddLog({{"t", static_cast<int64_t>(WallSeconds())}, {"sent", true}, {"kind", sms.kind}, {"title", sms.text},
+              {"channel", "sms"}});
+      RCLCPP_INFO(get_logger(), "SMS %s to %s handed to the host", sms.kind.c_str(), NumberTail(sms.number).c_str());
+    }
+    Write(kLogFile, json(log_));
   }
 
   void OnRequest(const mowbite_msgs::msg::RpcRequest& request) {
@@ -316,6 +426,10 @@ class NetNode : public rclcpp::Node {
       bad = AddPush(params, &next);
     } else if (method == "notify.push_remove") {
       bad = RemovePush(params, &next);
+    } else if (method == "notify.sms_add") {
+      bad = AddSms(params, &next);
+    } else if (method == "notify.sms_remove") {
+      bad = RemoveSms(params, &next);
     } else if (method == "notify.snooze") {
       int64_t seconds = 0;
       bad = CheckSnooze(params, &seconds);
@@ -335,13 +449,19 @@ class NetNode : public rclcpp::Node {
         return;
       }
     } else {
-      std::optional<std::string> address;
-      bad = CheckTest(params, config_, &address);
+      TestTarget target;
+      bad = CheckTest(params, config_, &target);
+      if (!bad && target.sms) {
+        const std::string result = TestSms(target.only);
+        lock.unlock();
+        Answer(request.id, {{"result", result}});
+        return;
+      }
       if (!bad && tests_.size() >= kMaxTests) {
         bad = Rejection{"params", "range", "at most " + std::to_string(kMaxTests) + " tests wait at a time"};
       }
       if (!bad) {
-        tests_.push_back({request.id, config_, address});
+        tests_.push_back({request.id, config_, target.only});
         push_wake_.notify_one();
         return;
       }
@@ -356,9 +476,9 @@ class NetNode : public rclcpp::Node {
       config_ = next;
       Write(kConfigFile, ConfigToJson(config_));
       Rules();
-      RCLCPP_INFO(get_logger(), "%s: pushes %s, %s, %zu phone(s), %zu event(s)", method.c_str(),
+      RCLCPP_INFO(get_logger(), "%s: pushes %s, %s, %zu phone(s), %zu event(s), %zu SMS number(s)", method.c_str(),
                   config_.enabled ? "on" : "off", config_.topic.empty() ? "no topic" : "a topic",
-                  config_.pushes.size(), config_.events.size());
+                  config_.pushes.size(), config_.events.size(), config_.sms.size());
     }
     const json answer = ConfigAnswer(config_, snooze_);
     lock.unlock();
@@ -518,8 +638,7 @@ class NetNode : public rclcpp::Node {
     push.tag = "seedling";
     push.path = "/settings/";
     push.title = Say(job.config.lang, "test.title");
-    const std::string name = job.config.name.empty() ? Say(job.config.lang, "mower") : job.config.name;
-    push.message = Say(job.config.lang, "test", {{"n", name}});
+    push.message = Say(job.config.lang, "test", {{"n", MowerName(job.config.lang, job.config.name)}});
     const Delivery delivery = Deliver(http, push, job.config, WallSeconds(), job.address, Stopping());
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -530,6 +649,19 @@ class NetNode : public rclcpp::Node {
     Answer(job.id, {{"result", !delivery.targets ? "no_target" : delivery.sent ? "sent" : "failed"}});
   }
 
+  // notify.test {channel: sms}: the probe to one number or all, in their quiet time too; handed (sent) or no_target.
+  // mutex_ held.
+  std::string TestSms(const std::optional<std::string>& only) {
+    const std::string& lang = config_.lang;
+    const std::string text = Say(lang, "test.title") + ": " + Say(lang, "test", {{"n", MowerName(lang, config_.name)}});
+    std::vector<Sms> all;
+    for (const SmsTarget& target : config_.sms) {
+      if (!only || target.number == *only) all.push_back({target.number, "test", text, target.owner, std::nullopt});
+    }
+    SendSms(all);
+    return all.empty() ? "no_target" : "sent";
+  }
+
   // For Deliver: whether the node is being stopped.
   std::function<bool()> Stopping() const {
     return [this] { return stop_.load(); };
@@ -537,10 +669,14 @@ class NetNode : public rclcpp::Node {
 
   // mutex_ held.
   void Logged(const Push& push, bool sent) {
-    log_.push_back({{"t", static_cast<int64_t>(WallSeconds())}, {"sent", sent}, {"kind", push.kind},
-                    {"title", push.title}});
-    while (log_.size() > kLogSize) log_.pop_front();
+    AddLog({{"t", static_cast<int64_t>(WallSeconds())}, {"sent", sent}, {"kind", push.kind}, {"title", push.title}});
     Write(kLogFile, json(log_));
+  }
+
+  // One entry of notify.log, the oldest dropped beyond kLogSize; the caller writes the file. mutex_ held.
+  void AddLog(json entry) {
+    log_.push_back(std::move(entry));
+    while (log_.size() > kLogSize) log_.pop_front();
   }
 
   // Phones that are no longer signed up; mutex_ held.
@@ -559,14 +695,20 @@ class NetNode : public rclcpp::Node {
   const std::string platform_;
   mowbite_hold::FileWriter writer_;
   Notifier notifier_;
+  Notifier sms_notifier_;
 
-  std::mutex mutex_;  // config_, snooze_, log_, outbox_, tests_, count_
+  std::mutex mutex_;  // config_, snooze_, log_, outbox_, tests_, count_, quiet_facts_, quiet_wall_, alarm_*
   NotifyConfig config_;
   CountState count_;
   int64_t snooze_ = 0;
   std::deque<json> log_;
   Outbox outbox_;
   std::deque<TestJob> tests_;
+  mowbite_time::QuietFacts quiet_facts_;
+  int64_t quiet_wall_ = 0;
+  // Of logic/alarm: the last position (lat, lon) and, while taken, when its SMS repeats (mono).
+  std::optional<std::pair<double, double>> alarm_position_;
+  std::optional<double> alarm_repeat_at_;
   std::condition_variable push_wake_;
   std::condition_variable count_wake_;
 
@@ -583,8 +725,11 @@ class NetNode : public rclcpp::Node {
   rclcpp::Publisher<mowbite_msgs::msg::RpcError>::SharedPtr error_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::RpcMethods>::SharedPtr methods_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::Weather>::SharedPtr weather_pub_;
+  rclcpp::Publisher<mowbite_msgs::msg::MqttPublish>::SharedPtr publish_pub_;
+  std::unique_ptr<mowbite_time::QuietSource> quiet_source_;
   rclcpp::Subscription<mowbite_msgs::msg::RpcRequest>::SharedPtr request_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::MqttPublish>::SharedPtr publish_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr alarm_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::RobotState>::SharedPtr state_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::PartsUse>::SharedPtr parts_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::ScheduleNotice>::SharedPtr notice_sub_;

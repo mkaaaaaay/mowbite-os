@@ -4,6 +4,7 @@
 #include <cmath>
 #include <nlohmann/json.hpp>
 
+#include "mowbite_api/catalog.h"
 #include "mowbite_net/texts.h"
 
 namespace mowbite_net {
@@ -45,6 +46,52 @@ HttpRequest PhoneRequest(const Push& push, const NotifyConfig& config, const std
                                        {"path", push.path},
                                        {"api", config.url}};
   return {address, {kJsonHeader}, body.dump()};
+}
+
+std::string EventOf(const std::string& kind) {
+  for (const char* event : {"maintenance", "alarm"}) {
+    if (kind.rfind(std::string(event) + "_", 0) == 0) return event;
+  }
+  return kind;
+}
+
+std::vector<Sms> SmsOf(const std::vector<Push>& pushes, const NotifyConfig& config,
+                       const std::function<bool(const SmsTarget&)>& quiet, const Position& position) {
+  std::vector<Sms> out;
+  const auto& known = mowbite_api::NotifyEvents();
+  for (const Push& push : pushes) {
+    const std::string event = EventOf(push.kind);
+    const auto found = std::find_if(known.begin(), known.end(), [&](const auto& e) { return e.key == event; });
+    const bool urgent = found != known.end() && found->urgent;
+    const Position where = push.kind == "alarm" && push.phase != "clear" ? position : std::nullopt;
+    for (const SmsTarget& target : config.sms) {
+      if (std::find(target.events.begin(), target.events.end(), event) == target.events.end()) continue;
+      if (!urgent && quiet(target)) continue;
+      out.push_back({target.number, SmsKind(push), push.title + ": " + push.message, target.owner, where});
+    }
+  }
+  return out;
+}
+
+std::string SmsKind(const Push& push) {
+  if (push.kind != "alarm" || push.phase == "new") return push.kind;
+  return push.phase == "again" ? "alarm_taken" : "alarm_clear";
+}
+
+std::vector<Sms> AlarmRepeat(const NotifyConfig& config, const std::string& text, const Position& position) {
+  std::vector<Sms> out;
+  for (const SmsTarget& target : config.sms) {
+    const bool alarm = std::find(target.events.begin(), target.events.end(), "alarm") != target.events.end();
+    if (!target.owner || !alarm) continue;
+    out.push_back({target.number, "alarm_taken", text, true, position});
+  }
+  return out;
+}
+
+std::string SmsPayload(const Sms& sms) {
+  nlohmann::ordered_json payload{{"number", sms.number}, {"kind", sms.kind}, {"text", sms.text}, {"owner", sms.owner}};
+  if (sms.owner && sms.position) payload["position"] = {{"lat", sms.position->first}, {"lon", sms.position->second}};
+  return payload.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace);
 }
 
 Delivery Deliver(Http& http, const Push& push, const NotifyConfig& config, double t,
