@@ -544,6 +544,52 @@
       ],
       "type": "object"
     },
+    "count.get.params": {
+      "description": "The params of count.get: None",
+      "type": "object"
+    },
+    "count.get.result": {
+      "additionalProperties": false,
+      "description": "The result of count.get: The state",
+      "properties": {
+        "enabled": {
+          "description": "The count is on",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "count.set.params": {
+      "additionalProperties": false,
+      "description": "The params of count.set: The switch",
+      "properties": {
+        "enabled": {
+          "description": "true: on, false: off",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "count.set.result": {
+      "additionalProperties": false,
+      "description": "The result of count.set: The state after the call",
+      "properties": {
+        "enabled": {
+          "description": "The count is on",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
+    },
     "data.rollback.confirm.params": {
       "description": "The params of data.rollback.confirm: None",
       "type": "object"
@@ -21086,11 +21132,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:92",
+  "$id": "urn:mowbite-os:api:93",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 92,
+  "x-api": 93,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -21893,6 +21939,20 @@
       "offered": "with at least one camera",
       "params": "#/$defs/camera.unlock.params",
       "result": "#/$defs/camera.unlock.result"
+    },
+    "count.get": {
+      "description": "The count of mowers, on from the start: at most once on a UTC day the OS sends a random id (128 bits made on the mower, from nothing of it), mowbite-os, the platform, the version of the OS and its channel to the counter of MowBite; nothing else, no retry. Where no OS runs the MowBite Updater counts instead",
+      "node": "mowbite_net",
+      "offered": "",
+      "params": "#/$defs/count.get.params",
+      "result": "#/$defs/count.get.result"
+    },
+    "count.set": {
+      "description": "Turns the count on or off: off sends nothing more and deletes the id, on makes a new one at the next report. -32602 with data {field, reason} for other params",
+      "node": "mowbite_net",
+      "offered": "",
+      "params": "#/$defs/count.set.params",
+      "result": "#/$defs/count.set.result"
     },
     "data.rollback.confirm": {
       "description": "The user checked the map after a way back of the data: the note goes and mowing by itself is free again (DATA_ROLLBACK confirmed); without a note nothing happens",
