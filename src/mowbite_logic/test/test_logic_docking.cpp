@@ -603,22 +603,35 @@ TEST(Docking, AtTheGateWithoutAHeadingNothingDrivesOutByIt) {
   EXPECT_TRUE(!leg || leg->kind != DockingLeg::Kind::kOut);
 }
 
-TEST(Docking, MissingTheGateDrivesOutAndTriesAgain) {
+TEST(Docking, MissingTheGateBesideTheLineGoesBackTwiceThenCountsTheTry) {
   TestCore core = AtTheGate();
-  // 3 cm beside the line at the gate.
+  for (int correction = 1; correction <= 2; correction++) {
+    // 3 cm beside the line at the gate: back to the approach point and along the line again, no failed try.
+    core.OnPose(PoseAt(-0.74, 0.03, Rad(2)));
+    core.TakeEvents();
+    core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+    const auto events = core.TakeEvents();
+    ASSERT_EQ(Types(events), (std::vector<std::string>{"DOCKING_REALIGN"}));
+    EXPECT_EQ(events[0].details["cause"], "gate");
+    EXPECT_EQ(events[0].details["correction"], correction);
+    EXPECT_EQ(events[0].details["of"], 2);
+    EXPECT_EQ(events[0].details["severity"], "info");
+    const DockingLeg out = Take(core, DockingLeg::Kind::kOut);
+    EXPECT_TRUE(out.straight);
+    EXPECT_FALSE(out.reverse);
+    EXPECT_NEAR(out.poses.front().x, -0.74, 1e-9);
+    EXPECT_NEAR(out.poses.back().x, -0.74 + 0.54 * std::cos(Rad(2)), 1e-9);
+    core.OnPose(PoseAt(-0.22, 0.04, Rad(2)));
+    core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+    EXPECT_TRUE(core.TakeEvents().empty());
+    Take(core, DockingLeg::Kind::kLine);
+  }
+  // The third miss counts the try, out first as before.
   core.OnPose(PoseAt(-0.74, 0.03, Rad(2)));
   core.TakeEvents();
   core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
-  // Out first, counted once there.
-  const DockingLeg out = Take(core, DockingLeg::Kind::kOut);
-  EXPECT_TRUE(out.straight);
-  EXPECT_FALSE(out.reverse);
-  EXPECT_NEAR(out.poses.front().x, -0.74, 1e-9);
-  EXPECT_NEAR(out.poses.front().y, 0.03, 1e-9);
-  EXPECT_NEAR(out.poses.back().x, -0.74 + 0.54 * std::cos(Rad(2)), 1e-9);
-  EXPECT_TRUE(InsideRing(out.corridor, -0.74, 0.03));
+  Take(core, DockingLeg::Kind::kOut);
   EXPECT_TRUE(core.TakeEvents().empty());
-  EXPECT_TRUE(core.Docking());
   core.OnPose(PoseAt(-0.22, 0.04, Rad(2)));
   core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
   const auto events = core.TakeEvents();
@@ -626,11 +639,36 @@ TEST(Docking, MissingTheGateDrivesOutAndTriesAgain) {
   const auto& retry = events[0].details;
   EXPECT_EQ(retry["reason"], "dock_failed");
   EXPECT_EQ(retry["attempts"], 1);
-  EXPECT_EQ(retry["severity"], "warning");
-  EXPECT_EQ(retry["resume"], "auto");
   EXPECT_NE(retry["message"].get<std::string>().find("0.030 m beside the line"), std::string::npos) << retry;
-  // From the approach point straight onto the line again.
+  const auto& tries = core.DockingHistoryNow().tries();
+  ASSERT_EQ(tries.size(), 1u);
+  EXPECT_EQ(tries.back()["realigns"], json::array({"gate", "gate"})) << tries.back();
+  // The corrections count for the whole docking: the next miss counts at once.
   Take(core, DockingLeg::Kind::kLine);
+  core.OnPose(PoseAt(-0.74, 0.0, Rad(10)));
+  core.TakeEvents();
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  Take(core, DockingLeg::Kind::kOut);
+  EXPECT_FALSE(Find(core.TakeEvents(), "DOCKING_REALIGN"));
+}
+
+TEST(Docking, TurnedOffTheLineAtTheGateGoesBackToo) {
+  TestCore core = AtTheGate();
+  core.OnPose(PoseAt(-0.74, 0.0, Rad(10)));
+  core.TakeEvents();
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  const auto events = core.TakeEvents();
+  ASSERT_EQ(Types(events), (std::vector<std::string>{"DOCKING_REALIGN"}));
+  EXPECT_NE(events[0].details["message"].get<std::string>().find("faced 10.0 deg off"), std::string::npos);
+  Take(core, DockingLeg::Kind::kOut);
+}
+
+TEST(Docking, ABadPositionAtTheGateCountsTheTryWithoutGoingBack) {
+  TestCore core = AtTheGate();
+  core.OnPose(PoseAt(-0.74, 0.0, 0.0, 0.05f));
+  core.TakeEvents();
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  EXPECT_FALSE(Find(core.TakeEvents(), "DOCKING_REALIGN"));
 }
 
 TEST(Docking, AFailedTryFacingAcrossTheLineDoesNotDriveOut) {
@@ -2124,4 +2162,321 @@ TEST(DockingHistory, TheTriesOfTheFileComeFirst) {
   ASSERT_EQ(core.DockingHistoryNow().tries().size(), 3u);
   EXPECT_GT(core.DockingHistoryNow().version(), version);
   EXPECT_EQ(core.DockingHistoryNow().tries().front()["result"], "docked");
+}
+
+namespace {
+
+// The learned values of the file for the station of the simulation.
+json LearnedFile(json fields) {
+  fields["for"] = {kDock.x, kDock.y, kDock.heading};
+  return fields;
+}
+
+// On the contact stretch, got going 0.03 m from the gate at t s.
+void GoingOnTheContacts(TestCore& core, double t) {
+  core.OnPose(PoseAt(-0.75, 0.0, 0.0));
+  core.OnTick(t);
+  core.OnPose(PoseAt(-0.78, 0.0, 0.0));
+  core.OnTick(t + 0.5);
+}
+
+// Docked by docking at -1.02 with the charge confirmed, IDLE; fixed: RTK fixed at the confirmation.
+TestCore DockedAt(double x = -1.02, bool fixed = false, LogicConfig config = Tron()) {
+  TestCore core = OntoTheContacts(config);
+  core.OnHardwareStatus(At(Healthy(), 90.0));
+  core.OnPose(PoseAt(x, 0.0, 0.0));
+  core.OnHardwareStatus(At(Healthy(false, true), 95.0));
+  core.OnHardwareStatus(At(Healthy(true), 96.0));
+  core.OnHardwareStatus(Charging(97.0, 2.5f));
+  core.OnHardwareStatus(Charging(101.5, 2.5f));
+  if (fixed) core.OnGnssFix(x, 0.0);
+  core.OnHardwareStatus(Charging(102.5, 2.5f));
+  EXPECT_TRUE(core.Idle());
+  core.TakeEvents();
+  core.TakeNotices();
+  return core;
+}
+
+// The contact gone at t s and lost lost_time later, the tone of docking playing then when tone.
+void LoseTheContact(TestCore& core, double t, bool tone = true) {
+  core.OnHardwareStatus(At(Healthy(), t));
+  core.OnHardwareStatus(At(Healthy(), t + 9.0));
+  if (tone) core.OnDockingTone(true);
+  core.OnHardwareStatus(At(Healthy(), t + 10.5));
+}
+
+}  // namespace
+
+TEST(DockingRunup, NoWayAlongTheLineGoesBackToTheStartOfTheLine) {
+  TestCore core = OntoTheContacts();
+  GoingOnTheContacts(core, 10.0);
+  core.OnPose(PoseAt(-0.785, 0.0, 0.0));
+  core.OnTick(11.0);
+  EXPECT_FALSE(core.TakeDriveCancel());
+  core.OnTick(12.1);
+  ASSERT_TRUE(core.TakeDriveCancel());
+  const auto events = core.TakeEvents();
+  ASSERT_EQ(Types(events), (std::vector<std::string>{"DOCKING_REALIGN"}));
+  EXPECT_EQ(events[0].details["cause"], "runup");
+  EXPECT_NE(events[0].details["message"].get<std::string>().find("no way along the line"), std::string::npos);
+  Take(core, DockingLeg::Kind::kOut);
+}
+
+TEST(DockingRunup, NotBeforeTheMowerGotGoingNorAtTheEndOfTheLeg) {
+  TestCore core = OntoTheContacts();
+  // Standing at the gate: the stall time of the follower holds for that.
+  core.OnPose(PoseAt(-0.75, 0.0, 0.0));
+  core.OnTick(10.0);
+  core.OnTick(13.0);
+  EXPECT_FALSE(core.TakeDriveCancel());
+  // Within 0.02 m of the end of the stretch.
+  core.OnPose(PoseAt(-0.78, 0.0, 0.0));
+  core.OnTick(13.5);
+  core.OnPose(PoseAt(-1.04, 0.0, 0.0));
+  core.OnTick(14.0);
+  core.OnTick(16.0);
+  EXPECT_FALSE(core.TakeDriveCancel());
+  EXPECT_FALSE(Find(core.TakeEvents(), "DOCKING_REALIGN"));
+}
+
+TEST(DockingRunup, AWheelCurrentOverTheLimitOfThePlatform) {
+  LogicConfig config = Tron();
+  config.dock.wheel_current = 2.0;
+  TestCore core = OntoTheContacts(config);
+  HardwareSnapshot hw = Healthy();
+  hw.left.current = 2.5f;
+  core.OnPose(PoseAt(-0.76, 0.0, 0.0));
+  core.OnHardwareStatus(At(hw, 20.0));
+  core.OnTick(20.0);
+  core.OnTick(20.3);
+  EXPECT_FALSE(core.TakeDriveCancel());
+  core.OnTick(20.6);
+  ASSERT_TRUE(core.TakeDriveCancel());
+  const auto events = core.TakeEvents();
+  const Event* realign = Find(events, "DOCKING_REALIGN");
+  ASSERT_TRUE(realign);
+  EXPECT_NE(realign->details["message"].get<std::string>().find("wheel current over 2.0 A"), std::string::npos);
+  // Off until measured: nothing.
+  TestCore off = OntoTheContacts();
+  off.OnPose(PoseAt(-0.76, 0.0, 0.0));
+  off.OnHardwareStatus(At(hw, 20.0));
+  off.OnTick(20.0);
+  off.OnTick(21.0);
+  EXPECT_FALSE(off.TakeDriveCancel());
+}
+
+TEST(DockingRunup, AContactStopsTheWatch) {
+  TestCore core = OntoTheContacts();
+  GoingOnTheContacts(core, 10.0);
+  core.OnHardwareStatus(At(Healthy(false, true), 10.6));
+  core.TakeStopRequest();
+  core.OnTick(12.5);
+  EXPECT_FALSE(Find(core.TakeEvents(), "DOCKING_REALIGN"));
+}
+
+TEST(DockingLearned, TheFirstContactShortensTheContactStretch) {
+  TestCore core = Ready();
+  core.RestoreDockLearner(LearnedFile({{"contact", {-0.02, -0.02, -0.025}}}));
+  CompleteJob(core);
+  Take(core, DockingLeg::Kind::kApproach);
+  core.OnPose(PoseAt(-0.21, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  Take(core, DockingLeg::Kind::kLine);
+  core.OnPose(PoseAt(-0.74, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  const DockingLeg contact = Take(core, DockingLeg::Kind::kContact);
+  // 0.02 m before the station plus 0.03 m: 0.01 m past it instead of 0.05.
+  EXPECT_NEAR(contact.poses.back().x, -1.01, 1e-9);
+  // Without a contact there: back and on to the whole overshoot.
+  core.OnPose(PoseAt(-1.01, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  const DockingLeg nudge = Take(core, DockingLeg::Kind::kNudge);
+  EXPECT_NEAR(nudge.poses.front().x, -1.01, 1e-9);
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  const DockingLeg again = Take(core, DockingLeg::Kind::kContact);
+  EXPECT_NEAR(again.poses.back().x, -1.05, 1e-9);
+}
+
+TEST(DockingLearned, TheLearnedStationMovesTheLineWithinItsLimits) {
+  TestCore core = Ready();
+  // 0.02 m left of the line on the station: left of the way in (west) is south.
+  core.RestoreDockLearner(LearnedFile({{"station", {{0.0, 0.02, 0.0}, {0.0, 0.02, 0.0}, {0.0, 0.02, 0.0}}}}));
+  CompleteJob(core);
+  const DockingLeg approach = Take(core, DockingLeg::Kind::kApproach);
+  EXPECT_NEAR(approach.goal.x, -0.2, 1e-9);
+  EXPECT_NEAR(approach.goal.y, -0.02, 1e-9);
+  EXPECT_DOUBLE_EQ(core.DockingLearned()["station"]["across"].get<double>(), 0.02);
+  // Beyond the limits nothing moves, and learning off leaves it unused.
+  TestCore far = Ready();
+  far.RestoreDockLearner(LearnedFile({{"station", {{0.0, 0.04, 0.0}, {0.0, 0.04, 0.0}, {0.0, 0.04, 0.0}}}}));
+  CompleteJob(far);
+  EXPECT_NEAR(Take(far, DockingLeg::Kind::kApproach).goal.y, 0.0, 1e-9);
+  EXPECT_TRUE(far.DockingLearned()["station"].is_null());
+  EXPECT_DOUBLE_EQ(far.DockingLearned()["station_median"]["across"].get<double>(), 0.04);
+  TestCore off = Ready();
+  off.RestoreDockLearner(LearnedFile({{"station", {{0.0, 0.02, 0.0}, {0.0, 0.02, 0.0}, {0.0, 0.02, 0.0}}}}));
+  off.SetDockingSettings(0.8, 4, false);
+  CompleteJob(off);
+  EXPECT_NEAR(Take(off, DockingLeg::Kind::kApproach).goal.y, 0.0, 1e-9);
+}
+
+TEST(DockingLearned, LearnsOnlyFromADockingWithRtkFixed) {
+  TestCore loose = DockedAt(-1.02, false);
+  EXPECT_TRUE(loose.DockLearnerNow().ToJson()["station"].empty());
+  TestCore core = DockedAt(-1.02, true);
+  const json saved = core.DockLearnerNow().ToJson();
+  ASSERT_EQ(saved["station"].size(), 1u) << saved;
+  // 0.02 m past the station; neither the gate nor the first contact had a fix: no other sample.
+  EXPECT_NEAR(saved["station"][0][0].get<double>(), 0.02, 1e-9);
+  EXPECT_NEAR(saved["station"][0][1].get<double>(), 0.0, 1e-9);
+  EXPECT_TRUE(saved["contact"].empty());
+  EXPECT_TRUE(saved["odometry"].empty());
+}
+
+TEST(DockingLearned, WithoutAFixOnTheContactStretchItsEndMovesForTheOdometry) {
+  TestCore core = Ready();
+  core.RestoreDockLearner(LearnedFile({{"odometry", {0.01, 0.012, 0.011}}}));
+  CompleteJob(core);
+  Take(core, DockingLeg::Kind::kApproach);
+  core.OnPose(PoseAt(-0.21, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  Take(core, DockingLeg::Kind::kLine);
+  core.OnPose(PoseAt(-0.74, 0.0, 0.0));
+  core.OnGnssFix(-0.74, 0.0);
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  Take(core, DockingLeg::Kind::kContact);
+  core.TakeDriveCancel();
+  // With the fix nothing moves.
+  core.OnTick(1.0);
+  EXPECT_FALSE(core.TakeDriveCancel());
+  // The fix went: the end 0.011 m on, once a try.
+  core.OnHardwareStatus(At(Healthy(), 5.0));
+  core.OnPose(PoseAt(-0.9, 0.0, 0.0));
+  core.OnTick(5.0);
+  ASSERT_TRUE(core.TakeDriveCancel());
+  const DockingLeg moved = Take(core, DockingLeg::Kind::kContact);
+  EXPECT_NEAR(moved.poses.front().x, -0.9, 1e-9);
+  EXPECT_NEAR(moved.poses.back().x, -1.061, 1e-9);
+  core.OnTick(6.0);
+  EXPECT_FALSE(core.TakeDriveCancel());
+}
+
+TEST(DockingLearned, ThreeDockingsBeyondTheLimitsTellDockMoved) {
+  TestCore core = OntoTheContacts();
+  core.RestoreDockLearner(LearnedFile({{"station", {{0.0, 0.05, 0.0}, {0.0, 0.05, 0.0}}}, {"moved_in_row", 2}}));
+  core.OnPose(PoseAt(-1.0, -0.06, 0.0));
+  core.OnHardwareStatus(At(Healthy(false, true), 95.0));
+  core.OnHardwareStatus(At(Healthy(true), 96.0));
+  core.OnHardwareStatus(Charging(97.0, 2.5f));
+  core.OnHardwareStatus(Charging(101.5, 2.5f));
+  core.OnGnssFix(-1.0, -0.06);
+  core.OnHardwareStatus(Charging(102.5, 2.5f));
+  const auto events = core.TakeEvents();
+  const Event* moved = Find(events, "DOCK_MOVED");
+  ASSERT_TRUE(moved);
+  EXPECT_EQ(moved->details["reason"], "STATION_MOVED");
+  EXPECT_EQ(moved->details["severity"], "warning");
+  EXPECT_EQ(moved->details["resume"], "user");
+  EXPECT_DOUBLE_EQ(moved->details["across"].get<double>(), 0.06);
+}
+
+TEST(DockingLearned, ResetAndANewStationForgetIt) {
+  TestCore core = Ready();
+  core.RestoreDockLearner(LearnedFile({{"station", {{0.0, 0.02, 0.0}, {0.0, 0.02, 0.0}, {0.0, 0.02, 0.0}}}}));
+  EXPECT_FALSE(core.DockingLearned()["station"].is_null());
+  core.ResetDockLearner();
+  EXPECT_TRUE(core.DockingLearned()["station"].is_null());
+  core.RestoreDockLearner(LearnedFile({{"station", {{0.0, 0.02, 0.0}, {0.0, 0.02, 0.0}, {0.0, 0.02, 0.0}}}}));
+  core.OnMapDock(DockPose{-1.5, 0.0, M_PI});
+  EXPECT_TRUE(core.DockingLearned()["station"].is_null());
+}
+
+TEST(Redock, TheContactGoneInIdleDocksOnceMoreAfterTheTone) {
+  TestCore core = DockedAt();
+  LoseTheContact(core, 110.0);
+  const auto events = core.TakeEvents();
+  ASSERT_EQ(Types(events), (std::vector<std::string>{"CHARGING_LOST", "DOCKING", "STATE"})) << events.size();
+  EXPECT_EQ(events[1].details["reason"], "CONTACT_LOST");
+  EXPECT_EQ(events[1].details["resume"], "auto");
+  EXPECT_TRUE(core.Docking());
+  // Nothing drives while the tone plays.
+  core.OnTick(121.0);
+  EXPECT_FALSE(core.TakeDockingLeg());
+  core.OnTick(122.6);
+  const DockingLeg contact = Take(core, DockingLeg::Kind::kContact);
+  EXPECT_TRUE(contact.reverse);
+  EXPECT_DOUBLE_EQ(contact.speed, DockConfig().contact_speed);
+  EXPECT_NEAR(contact.poses.front().x, -1.02, 1e-9);
+  EXPECT_NEAR(contact.poses.back().x, -1.05, 1e-9);
+  // Docked again, a second loss in the same stay is only told.
+  core.OnHardwareStatus(At(Healthy(false, true), 124.0));
+  core.OnHardwareStatus(At(Healthy(true), 125.0));
+  core.OnHardwareStatus(Charging(126.0, 2.5f));
+  core.OnHardwareStatus(Charging(131.5, 2.5f));
+  ASSERT_TRUE(core.Idle());
+  EXPECT_EQ(core.DockingHistoryNow().tries().back()["redock"], true);
+  core.TakeEvents();
+  LoseTheContact(core, 140.0);
+  EXPECT_EQ(Types(core.TakeEvents()), (std::vector<std::string>{"CHARGING_LOST"}));
+  EXPECT_TRUE(core.Idle());
+}
+
+TEST(Redock, NotWithoutTheToneAfterACallOfTheAppOrMoved) {
+  TestCore silent = DockedAt();
+  LoseTheContact(silent, 110.0, false);
+  EXPECT_EQ(Types(silent.TakeEvents()), (std::vector<std::string>{"CHARGING_LOST"}));
+  TestCore touched = DockedAt();
+  touched.OnAppAction();
+  LoseTheContact(touched, 110.0);
+  EXPECT_EQ(Types(touched.TakeEvents()), (std::vector<std::string>{"CHARGING_LOST"}));
+  TestCore moved = DockedAt();
+  moved.OnPose(PoseAt(-0.95, 0.0, 0.0));
+  LoseTheContact(moved, 110.0);
+  EXPECT_EQ(Types(moved.TakeEvents()), (std::vector<std::string>{"CHARGING_LOST"}));
+}
+
+TEST(Redock, CarriedOffAndPutBackByHandIsANewStay) {
+  TestCore core = DockedAt();
+  core.OnAppAction();
+  core.OnHardwareStatus(At(Healthy(), 110.0));
+  core.OnPose(PoseAt(1.5, 0.0, 0.0));
+  core.OnHardwareStatus(At(Healthy(), 121.0));
+  EXPECT_EQ(Types(core.TakeEvents()), (std::vector<std::string>{"CHARGING_LOST"}));
+  core.OnPose(PoseAt(-1.02, 0.0, 0.0));
+  core.OnHardwareStatus(At(Healthy(false, true), 122.0));
+  core.OnHardwareStatus(At(Healthy(true), 123.0));
+  core.OnHardwareStatus(Charging(124.0, 2.5f));
+  core.OnHardwareStatus(Charging(129.5, 2.5f));
+  ASSERT_TRUE(Find(core.TakeEvents(), "DOCKED"));
+  LoseTheContact(core, 140.0);
+  EXPECT_TRUE(core.Docking());
+}
+
+TEST(Redock, AFailureEndsItWithoutAnotherTry) {
+  TestCore core = DockedAt();
+  LoseTheContact(core, 110.0);
+  core.OnTick(122.6);
+  Take(core, DockingLeg::Kind::kContact);
+  core.TakeEvents();
+  core.OnPose(PoseAt(-1.05, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  const auto events = core.TakeEvents();
+  const Event* failed = Find(events, "DOCKING_FAILED");
+  ASSERT_TRUE(failed);
+  EXPECT_FALSE(core.TakeDockingLeg());
+  EXPECT_TRUE(core.Idle());
+}
+
+TEST(DockContacts, ThreeLossesInAWeekAskForALook) {
+  TestCore core = DockedAt();
+  core.OnClock(true, "", 1.8e9);
+  const auto now = static_cast<int64_t>(1.8e9 + 110.0);
+  core.RestoreDockLearner(LearnedFile({{"losses", {now - 3 * 86400, now - 86400}}}));
+  LoseTheContact(core, 110.0, false);
+  const auto events = core.TakeEvents();
+  const Event* check = Find(events, "DOCK_CONTACTS_CHECK");
+  ASSERT_TRUE(check);
+  EXPECT_EQ(check->details["reason"], "CONTACTS_CHECK");
+  EXPECT_EQ(check->details["losses"], 3);
+  EXPECT_EQ(check->details["severity"], "warning");
 }

@@ -37,6 +37,8 @@ class CoreFacts {
   bool clock_safe() const;
   // An RTK fixed position came within the last kRtkFixAge s of the hardware status.
   bool RtkFixed() const;
+  // LogicCore::DockingTone.
+  bool DockingTone() const;
   const std::string& clock_reason() const;
   const std::optional<std::pair<double, double>>& datum() const;
   const std::optional<DockPose>& dock() const;

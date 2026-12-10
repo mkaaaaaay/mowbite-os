@@ -6,6 +6,7 @@
 #include <string>
 
 #include "mowbite_logic/core_access.h"
+#include "mowbite_logic/dock_learner.h"
 #include "mowbite_logic/docking_history.h"
 
 namespace mowbite_logic {
@@ -104,8 +105,51 @@ class DockingPart {
   const DockingHistory& history() const {
     return history_;
   }
+  // What docking by the position learned at the station (D4, D8) and the losses of the contact there (D10).
+  DockLearner& learner() {
+    return learner_;
+  }
+  const DockLearner& learner() const {
+    return learner_;
+  }
+  // docking_learning of params.set: off, nothing is learned or used; the history goes on.
+  void SetLearning(bool on) {
+    learning_ = on;
+  }
+  bool learning() const {
+    return learning_;
+  }
+  // docking.learned_reset, a station recorded anew or another map.
+  void ResetLearned() {
+    learner_.Reset();
+  }
+  // A call of the app that changes something: no docking again by itself in this stay on the station (D5).
+  void OnAppAction() {
+    stay_.disturbed = true;
+  }
+  // After CHARGING_LOST for the contact in IDLE (D5): DOCKING with CONTACT_LOST where RedockProblem finds nothing.
+  void Redock(CoreAccess core);
 
  private:
+  // Back to the approach point and along the line again instead of a failed try (D3 gate, D9 runup), at most
+  // kMaxRealigns in a docking; false when none is left.
+  bool Realign(CoreAccess core, const char* cause, const std::string& text);
+  // D9 on the line and the contact stretch before the contact: no way along it or a wheel current over the limit.
+  void TickRunup(CoreAccess core, double now_s);
+  // D8 (b): the fix went on the contact stretch, its end moved by the learned odometry offset, once a try.
+  void TickOdometry(CoreAccess core);
+  // The station of the map, moved by what was learned while learning is on and the try goes by the position.
+  DockPose StationForDocking(CoreFacts core) const;
+  // What a confirmed docking teaches (D4, D8) and the check of the contacts (D10), at Docked().
+  void Learn(CoreAccess core);
+  void CheckContacts(CoreAccess core);
+  // The learned values a try uses, for its record; null without any.
+  json Learned(CoreFacts core) const;
+  // A confirmed charge on the station (DOCKED), by_docking: at the end of docking, else by the watch in IDLE.
+  void BeginStay(CoreFacts core, bool by_docking);
+  // D5: after CHARGING_LOST for the contact in IDLE, docking once more onto the contacts where nothing stands against.
+  std::string RedockProblem(CoreFacts core) const;
+  void TickRedock(CoreAccess core, double now_s);
   // The reason of the last DOCK_OUTSIDE_AREAS while it holds, empty while the station fits.
   std::string dock_outside_;
   // Docking with the current settings onto the station of the map, the line within marker_range where Guided; in
@@ -139,7 +183,7 @@ class DockingPart {
   void WaitForMarker(CoreAccess core, bool sight);
   void MarkerTryFailed(CoreAccess core, const Reason& why);
   void TickMarkerDocking(CoreAccess core, double now_s);
-  Reason GateProblem(CoreAccess core);
+  Reason GateProblem(CoreAccess core, GateMiss* miss = nullptr);
   void MarkerFailed(CoreAccess core, const std::string& cause, const std::string& text);
   // Why the marker is unavailable: no dock camera runs, or it cannot measure.
   const char* UnavailableText() const;
@@ -170,6 +214,8 @@ class DockingPart {
   ChargeSample ChargeSampleNow(CoreFacts core) const;
   void OnChargeResult(CoreAccess core, ChargeCheck::Result result);
   void ChargingLost(CoreAccess core, const Reason& why);
+  // The contact went in IDLE: a loss for the contacts (D10) and docking again (D5).
+  void ContactLost(CoreAccess core);
   void Docked(CoreAccess core);
   // The record of the try (history_): opened once per try, its gate, RTK at the approach point and the gate, its first
   // contact and the confirmed charge, closed with the result.
@@ -255,6 +301,39 @@ class DockingPart {
   DockingHistory history_;
   std::optional<double> try_gate_s_;
   std::optional<double> try_contact_s_;
+  // What was learned, whether it is used; the corrections of this docking (D3, D9) and whether the way out to the
+  // approach point is one.
+  DockLearner learner_;
+  bool learning_ = true;
+  int realigns_ = 0;
+  bool realign_out_ = false;
+  // D9 on the leg on its way: where it began along the line, whether it got going, the last progress and since when a
+  // wheel current is over the limit; the end of the leg along the line.
+  struct Runup {
+    std::optional<double> start;
+    bool moving = false;
+    double anchor_s = 0;
+    double anchor_along = 0;
+    std::optional<double> current_since;
+    double end_along = 0;
+  };
+  Runup runup_;
+  // D8: the first raw contact of the try in the frame of the recorded station and whether RTK was fixed then and at
+  // the gate; the end of the contact leg moved for the odometry.
+  std::optional<double> contact_along_;
+  bool contact_fixed_ = false;
+  bool gate_fixed_ = false;
+  bool odometry_moved_ = false;
+  // D5: the stay on the station since DOCKED: where the mower stood, whether anything happened since (emergency, lift,
+  // a call of the app) and whether it docked again once already; the docking again and since when its tone plays.
+  struct Stay {
+    std::optional<Point2> docked_at;
+    bool disturbed = false;
+    bool redocked = false;
+  };
+  Stay stay_;
+  bool redock_ = false;
+  std::optional<double> redock_since_;
 };
 
 }  // namespace mowbite_logic

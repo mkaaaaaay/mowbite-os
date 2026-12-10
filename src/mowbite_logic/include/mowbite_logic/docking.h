@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "mowbite_logic/area_recorder.h"
+#include "mowbite_logic/dock_learner.h"
 #include "mowbite_logic/undocking.h"
 
 namespace mowbite_logic {
@@ -41,7 +42,22 @@ struct DockConfig {
   double direct_margin = 0.15;
   // s docking waits for a good position before it fails, at least gps_timeout: RTK often comes back near the station.
   double fix_wait = 60.0;
+  // What docking learns at the station may move the line only within these.
+  DockLearnLimits learn;
+  // m base_link may have moved since DOCKED for docking again after the contact went in IDLE.
+  double redock_distance = 0.05;
+  // A on a wheel motor before the contact that count as running up against something, 0: off until measured.
+  double wheel_current = 0.0;
 };
+
+// Why the gate refuses the mower: beside the line, turned off it, or the position accuracy.
+enum class GateMiss : uint8_t { kNone, kAcross, kHeading, kAccuracy };
+
+// base_link at (x, y) facing heading in the frame of station (heading: the way in) where the mower faces the other way
+// on it with contacts_back.
+StationOffset OffsetOnStation(const DockPose& station, bool contacts_back, double x, double y, double heading);
+// The station moved by a learned offset of base_link on it.
+DockPose ShiftedStation(const DockPose& station, const StationOffset& offset);
 
 // The frame of a leg: the map (localization/pose) or the station frame (localization/dock_pose, SOURCE_DOCK).
 enum class LegFrame : uint8_t { kMap = 0, kDock = 1 };
@@ -131,8 +147,17 @@ class DockingSequence {
   DockingLeg AfterGate() const;
   DockingLeg Close() const;
   // From from m along the line (below 0: where the contact stretch begins) to the end of the line.
-  DockingLeg Contact(double from = -1.0) const;
-  // Back from the end of the line, and where it ends along the line (ContactAfterNudge).
+  // From from m along the line (below 0: where the contact stretch begins) to end_past m past the station (below
+  // -1: ContactEnd()).
+  DockingLeg Contact(double from = -1.0, double end_past = -2.0) const;
+  // m past the station the contact stretch ends: the overshoot, or less where the first contact was learned.
+  double ContactEnd() const {
+    return contact_end_.value_or(config_.overshoot);
+  }
+  void SetContactEnd(std::optional<double> end_past) {
+    contact_end_ = end_past;
+  }
+  // Back from the end of the contact stretch, then on to the whole overshoot.
   DockingLeg Nudge() const;
   DockingLeg ContactAfterNudge() const;
   // The straight way from base_link at (x, y) to the approach point: poses along it, the last one facing the way the
@@ -142,7 +167,8 @@ class DockingSequence {
 
   // Why the mower may not go on from where it stands at the gate, empty if it may: across (m) beside the line, the
   // heading off, or the position accuracy worse than accuracy_limit.
-  std::string CheckGate(double across, double heading, float accuracy, double accuracy_limit) const;
+  std::string CheckGate(double across, double heading, float accuracy, double accuracy_limit,
+                        GateMiss* miss = nullptr) const;
 
   // Counts a failed try; true when another one follows.
   bool Failed();
@@ -182,6 +208,7 @@ class DockingSequence {
   std::optional<StationLegs> station_frame_;
   double facing_ = 0;
   int failures_ = 0;
+  std::optional<double> contact_end_;
 };
 
 // The charge on the contacts confirms docking (G19): the contact and a charge current of at least current A without a

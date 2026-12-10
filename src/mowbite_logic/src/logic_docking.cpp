@@ -11,6 +11,22 @@
 
 namespace mowbite_logic {
 
+namespace {
+// Corrections back to the approach point in one docking (D3, D9).
+constexpr int kMaxRealigns = 2;
+// D9: m the mower has to get along the leg before a stand counts, at most kRunupProgress m in kRunupTime s then; not
+// within kRunupEnd m of the end of the leg; a wheel current over the limit for kRunupCurrentTime s.
+constexpr double kRunupGoing = 0.02;
+constexpr double kRunupProgress = 0.01;
+constexpr double kRunupTime = 1.5;
+constexpr double kRunupEnd = 0.02;
+constexpr double kRunupCurrentTime = 0.5;
+// D8 (b): a smaller correction of the odometry moves no leg.
+constexpr double kOdometryMin = 0.005;
+// D5: s the tone of DOCKING plays before the mower moves.
+constexpr double kRedockTone = 2.0;
+}  // namespace
+
 void DockingPart::SetTurningRadius(double radius) {
   turning_radius_ = radius;
 }
@@ -22,7 +38,19 @@ DockingSequence DockingPart::NewDocking(CoreFacts core) const {
   DockConfig dock = core.config().dock;
   // The line by the marker begins where the camera finds it, and so does the one by the position.
   if (Guided(core)) dock.approach_distance = std::min(dock.approach_distance, core.config().marker.range);
-  return DockingSequence(dock, core.config().undock, core.dock().value_or(DockPose()), core.ContactsBack());
+  DockingSequence docking(dock, core.config().undock, StationForDocking(core), core.ContactsBack());
+  if (learning_) {
+    const auto offset = learner_.Station();
+    docking.SetContactEnd(learner_.ContactEnd(dock.overshoot, offset ? offset->along : 0.0));
+  }
+  return docking;
+}
+
+DockPose DockingPart::StationForDocking(CoreFacts core) const {
+  const DockPose station = core.dock().value_or(DockPose());
+  if (!learning_ || !core.dock()) return station;
+  const auto offset = learner_.Station();
+  return offset ? ShiftedStation(station, *offset) : station;
 }
 
 Reason DockingPart::ApproachProblem(CoreFacts core) const {
@@ -100,6 +128,8 @@ void DockingPart::BeginDocking(CoreAccess core) {
   docking_failure_.reset();
   realigned_ = false;
   nudged_ = false;
+  realigns_ = 0;
+  realign_out_ = false;
   docking_gps_wait_ = false;
   docking_obstacle_wait_ = false;
   docking_gps_since_.reset();
@@ -112,16 +142,27 @@ void DockingPart::BeginDocking(CoreAccess core) {
   stale_contact_since_.reset();
   docking_direct_cause_.clear();
   core.SetState(State::kDocking);
+  OpenTry(core);
+  if (redock_) {
+    // Once onto the contacts from where the mower stands, after the tone of DOCKING (TickRedock).
+    nudged_ = true;
+    redock_since_ = core.hw().time_s;
+    core.Notify("Docking: the contact went, onto the contacts once more");
+    return;
+  }
   const Point2 p = docking_.ApproachPoint();
   core.Notify("Docking: to (" + Metres(p.x) + ", " + Metres(p.y) + ") in front of the docking station, then " +
          (core.ContactsBack() ? "backwards" : "forwards") + " onto it");
-  OpenTry(core);
   NextDockingTry(core);
 }
 
 void DockingPart::NextDockingTry(CoreAccess core) {
   const auto& pose_now = core.pose();
   if (marker_docking_) return NextMarkerTry(core);
+  if (redock_) {
+    redock_since_ = core.hw().time_s - kRedockTone;
+    return;
+  }
   const bool may_use_marker = Guided(core) && !try_by_position_;
   if (!pose_now || !core.PoseGood()) {
     // A marker in sight may guide the try without the map, then without the comparison.
@@ -180,6 +221,8 @@ std::optional<DockingLeg> DockingPart::TakeDockingLeg(CoreAccess core) {
   std::optional<DockingLeg> leg;
   leg.swap(docking_leg_due_);
   if (leg->kind == DockingLeg::Kind::kLine) NoteRtk(core, "approach");
+  runup_ = Runup();
+  if (!leg->poses.empty()) runup_.end_along = Legs().Along(leg->poses.back().x, leg->poses.back().y);
   docking_leg_ = leg->kind;
   docking_leg_reverse_ = leg->reverse;
   docking_leg_frame_ = leg->frame;
@@ -260,6 +303,7 @@ void DockingPart::OnDockingLegEnded(CoreAccess core, LegEnd end, const Reason& r
     EndDocking(core, reason);
     return;
   }
+  const bool realign_out = kind == DockingLeg::Kind::kOut && std::exchange(realign_out_, false);
   if (kind == DockingLeg::Kind::kOut) {
     AllowChargeAgain(core);
     if (core.DockContact()) stale_contact_since_ = core.hw().time_s;
@@ -309,7 +353,10 @@ void DockingPart::OnDockingLegEnded(CoreAccess core, LegEnd end, const Reason& r
       }
       break;
     case DockingLeg::Kind::kOut:
-      if (docking_failure_) {
+      if (realign_out) {
+        core.Notify("Docking: back at the start of the line, onto it again");
+        NextDockingTry(core);
+      } else if (docking_failure_) {
         CountDockingFailure(core, *docking_failure_);
       } else if (std::exchange(test_next_run_, false)) {
         // The next run of the series begins at the start of the line with a sight of the marker.
@@ -319,11 +366,13 @@ void DockingPart::OnDockingLegEnded(CoreAccess core, LegEnd end, const Reason& r
       }
       break;
     case DockingLeg::Kind::kLine: {
-      const Reason gate = GateProblem(core);
+      GateMiss miss = GateMiss::kNone;
+      const Reason gate = GateProblem(core, &miss);
       if (gate.empty()) {
         core.Notify("Docking: through the gate, onto the contacts");
         docking_leg_due_ = Legs().AfterGate();
-      } else {
+      } else if (miss == GateMiss::kAccuracy || miss == GateMiss::kNone || !Realign(core, "gate", gate.message)) {
+        // Only beside the line or turned off it the way back helps, not a bad position.
         DockingTryFailed(core, gate);
       }
       break;
@@ -438,6 +487,8 @@ void DockingPart::DockingWithoutPlanner(CoreAccess core, const Reason& silent) {
 void DockingPart::DockingTryFailed(CoreAccess core, const Reason& why) {
   core.Notify(why.message);
   if (marker_docking_) return MarkerTryFailed(core, why);
+  // Docking again after a lost contact is one stretch, no try follows.
+  if (redock_) return CountDockingFailure(core, why, true);
   // Out to the approach point first, by a good pose; the try counts once the mower got there.
   if (core.PoseGood() && docking_last_kind_ != DockingLeg::Kind::kOut &&
       docking_.OnLine(core.pose()->x, core.pose()->y, core.pose()->heading)) {
@@ -557,6 +608,7 @@ void DockingPart::CountDockingFailure(CoreAccess core, Reason why, bool last) {
   docking_failure_.reset();
   realigned_ = false;
   nudged_ = false;
+  realign_out_ = false;
   // In a series of docking.test the first failure ends it.
   const bool again = docking_.Failed() && !last && !Series();
   const char* type = again ? "DOCKING_RETRY" : "DOCKING_FAILED";
@@ -591,6 +643,11 @@ void DockingPart::TickDocking(CoreAccess core, double now_s) {
   const auto& mower = core.pose();
   // Poses of the marker age also while a leg in the map drives.
   AgeDockPose(now_s);
+  if (redock_since_) return TickRedock(core, now_s);
+  if (LegActive()) {
+    TickRunup(core, now_s);
+    TickOdometry(core);
+  }
   if (docking_charge_) {
     OnChargeResult(core, docking_charge_->OnTick(now_s));
     return;
@@ -695,7 +752,10 @@ void DockingPart::Docked(CoreAccess core) {
   nudged_ = false;
   charge_watch_.Confirm();
   core.AddEvent("DOCKED", {{"guide", Guide()}});
+  BeginStay(core, true);
+  Learn(core);
   CloseTry("docked", "");
+  CheckContacts(core);
   core.Notify("Docked");
   if (Series()) {
     TestRunEnded(core, Reason());
@@ -716,6 +776,9 @@ void DockingPart::EndDocking(CoreAccess core, const Reason& why) {
   docking_out_after_charge_off_.reset();
   AllowChargeAgain(core);
   EndMarkerDocking();
+  redock_ = false;
+  redock_since_.reset();
+  realign_out_ = false;
   core.SetState(State::kIdle);
 }
 
@@ -739,7 +802,14 @@ void DockingPart::OpenTry(CoreFacts core) {
                       {"gate", nullptr},
                       {"rtk", {{"approach", nullptr}, {"gate", nullptr}}},
                       {"contact", nullptr},
-                      {"nudges", 0}});
+                      {"nudges", 0},
+                      {"realigns", json::array()},
+                      {"redock", redock_},
+                      {"learned", Learned(core)}});
+  contact_along_.reset();
+  contact_fixed_ = false;
+  gate_fixed_ = false;
+  odometry_moved_ = false;
 }
 
 void DockingPart::CloseTry(const std::string& result, const std::string& reason) {
@@ -755,6 +825,7 @@ void DockingPart::NoteRtk(CoreFacts core, const char* where) {
 
 void DockingPart::NoteGate(CoreFacts core, double across, double heading_off, float accuracy) {
   try_gate_s_ = core.hw().time_s;
+  gate_fixed_ = core.RtkFixed();
   NoteRtk(core, "gate");
   if (json* record = history_.open()) {
     (*record)["gate"] = {{"across", Rounded(across, 3)},
@@ -769,9 +840,11 @@ void DockingPart::NoteContact(CoreFacts core) {
   try_contact_s_ = core.hw().time_s;
   const auto& pose = core.pose();
   json contact = {{"along", nullptr}, {"gate_s", nullptr}, {"charge_s", nullptr}, {"current", nullptr}};
-  // Along the line in the map: past the station positive.
-  if (pose && !marker_docking_) {
-    contact["along"] = Rounded(docking_.Along(pose->x, pose->y) - docking_.config().approach_distance, 3);
+  // Along the line of the station in the map, as recorded: past it positive.
+  if (pose && !marker_docking_ && core.dock()) {
+    contact_along_ = OffsetOnStation(*core.dock(), core.ContactsBack(), pose->x, pose->y, pose->heading).along;
+    contact_fixed_ = core.RtkFixed();
+    contact["along"] = Rounded(*contact_along_, 3);
   }
   if (try_gate_s_) contact["gate_s"] = Rounded(*try_contact_s_ - *try_gate_s_, 1);
   (*record)["contact"] = std::move(contact);
@@ -782,6 +855,215 @@ void DockingPart::NoteCharge(CoreFacts core, double current) {
   if (!record || !try_contact_s_ || !(*record)["contact"].is_object()) return;
   (*record)["contact"]["charge_s"] = Rounded(core.hw().time_s - *try_contact_s_, 1);
   (*record)["contact"]["current"] = Rounded(current, 2);
+}
+
+bool DockingPart::Realign(CoreAccess core, const char* cause, const std::string& text) {
+  const auto& pose = core.pose();
+  if (realigns_ >= kMaxRealigns || marker_docking_ || redock_ || !pose || !core.PoseGood() ||
+      !docking_.OnLine(pose->x, pose->y, pose->heading)) {
+    return false;
+  }
+  realigns_++;
+  core.AddEvent("DOCKING_REALIGN", {{"cause", cause},
+                                    {"correction", realigns_},
+                                    {"of", kMaxRealigns},
+                                    {"message", text},
+                                    {"severity", "info"},
+                                    {"resume", "auto"}});
+  core.Notify("Docking: " + text + "; back to the start of the line (" + std::to_string(realigns_) + " of " +
+              std::to_string(kMaxRealigns) + ")");
+  if (json* record = history_.open()) (*record)["realigns"].push_back(cause);
+  realign_out_ = true;
+  SetDockingLeg(core, docking_.Out(pose->x, pose->y, pose->heading));
+  return true;
+}
+
+void DockingPart::TickRunup(CoreAccess core, double now_s) {
+  if (marker_docking_ || docking_leg_frame_ != LegFrame::kMap || !docking_leg_ ||
+      (*docking_leg_ != DockingLeg::Kind::kLine && *docking_leg_ != DockingLeg::Kind::kContact)) {
+    return;
+  }
+  const auto& hw = core.hw();
+  const auto& pose = core.pose();
+  if (!pose || (hw.telemetry_ok && (hw.dock_contact || hw.dock_contact_raw))) return;
+  const double limit = core.config().dock.wheel_current;
+  const bool over =
+      limit > 0 && hw.telemetry_ok && std::max(std::abs(hw.left.current), std::abs(hw.right.current)) > limit;
+  if (!over) {
+    runup_.current_since.reset();
+  } else if (!runup_.current_since) {
+    runup_.current_since = now_s;
+  }
+  const double along = docking_.Along(pose->x, pose->y);
+  if (!runup_.start) runup_.start = along;
+  if (!runup_.moving && along - *runup_.start >= kRunupGoing) {
+    runup_.moving = true;
+    runup_.anchor_s = now_s;
+    runup_.anchor_along = along;
+  }
+  char text[160];
+  text[0] = '\0';
+  if (runup_.current_since && now_s - *runup_.current_since >= kRunupCurrentTime) {
+    std::snprintf(text, sizeof(text), "a wheel current over %.1f A before the contact, running up against something",
+                  limit);
+  } else if (runup_.moving && along - runup_.anchor_along > kRunupProgress) {
+    runup_.anchor_s = now_s;
+    runup_.anchor_along = along;
+  } else if (runup_.moving && now_s - runup_.anchor_s >= kRunupTime && runup_.end_along - along > kRunupEnd) {
+    std::snprintf(text, sizeof(text), "no way along the line for %.1f s before the contact, running up against "
+                  "something", now_s - runup_.anchor_s);
+  }
+  if (text[0] == '\0') return;
+  CancelDockingLeg(core, Reason("STOPPED", text));
+  if (Realign(core, "runup", text)) return;
+  DockingTryFailed(core, Reason("dock_failed", std::string("Docking failed: ") + text));
+}
+
+void DockingPart::TickOdometry(CoreAccess core) {
+  if (odometry_moved_ || !gate_fixed_ || !learning_ || marker_docking_ || redock_ ||
+      docking_leg_frame_ != LegFrame::kMap || docking_leg_ != DockingLeg::Kind::kContact || core.RtkFixed()) {
+    return;
+  }
+  const auto offset = learner_.OdometryOffset();
+  const auto& pose = core.pose();
+  if (!offset || std::abs(*offset) < kOdometryMin || !pose) return;
+  odometry_moved_ = true;
+  const double end = runup_.end_along - docking_.config().approach_distance + *offset;
+  const double from = docking_.Along(pose->x, pose->y);
+  if (docking_.config().approach_distance + end - from < 2 * kRunupEnd) return;
+  CancelDockingLeg(core, Reason("STOPPED", "The fix went on the contact stretch, its end moved for the odometry"));
+  core.Notify("Docking: without a fix, the end of the contact stretch moved by " + Metres(*offset) +
+              " m for the odometry");
+  if (json* record = history_.open()) (*record)["learned"]["odometry"] = Rounded(*offset, 3);
+  docking_leg_due_ = docking_.Contact(from, end);
+}
+
+json DockingPart::Learned(CoreFacts core) const {
+  if (!learning_ || redock_ || marker_docking_ || !core.dock()) return nullptr;
+  json learned = json::object();
+  if (const auto station = learner_.Station()) {
+    learned["along"] = Rounded(station->along, 3);
+    learned["across"] = Rounded(station->across, 3);
+    learned["heading"] = Rounded(station->heading * 180.0 / M_PI, 1);
+  }
+  const auto station = learner_.Station();
+  if (const auto end = learner_.ContactEnd(core.config().dock.overshoot, station ? station->along : 0.0)) {
+    learned["contact_end"] = Rounded(*end, 3);
+  }
+  return learned.empty() ? json() : learned;
+}
+
+void DockingPart::Learn(CoreAccess core) {
+  const auto& pose = core.pose();
+  if (!learning_ || redock_ || docking_test_ || marker_docking_ || try_by_marker_ || !pose || !core.dock()) return;
+  // Only where the position was as good as the station needs, RTK fixed (G19 confirmed the charge already).
+  if (!core.RtkFixed() || !pose->orientation_valid || !(pose->position_accuracy <= core.DockAccuracyLimit())) return;
+  DockedSample sample;
+  sample.station = OffsetOnStation(*core.dock(), core.ContactsBack(), pose->x, pose->y, pose->heading);
+  if (contact_along_ && contact_fixed_) sample.contact_along = contact_along_;
+  if (contact_along_ && !contact_fixed_ && gate_fixed_) sample.odometry = *contact_along_ - sample.station->along;
+  if (!learner_.AddDocked(sample)) return;
+  const StationOffset& at = *sample.station;
+  char text[220];
+  std::snprintf(text, sizeof(text),
+                "The mower docked %.3f m along, %.3f m beside and %.1f deg turned off the recorded station %zu times "
+                "in a row: was the docking station moved? Record it anew",
+                at.along, at.across, at.heading * 180.0 / M_PI, DockLearner::kMovedInRow);
+  json details = {{"along", Rounded(at.along, 3)},
+                  {"across", Rounded(at.across, 3)},
+                  {"heading", Rounded(at.heading * 180.0 / M_PI, 1)}};
+  PutReason(&details, "DOCK_MOVED", Reason("STATION_MOVED", text));
+  core.AddEvent("DOCK_MOVED", std::move(details));
+  core.Notify(text);
+}
+
+void DockingPart::CheckContacts(CoreAccess core) {
+  if (!core.clock_safe()) return;
+  const auto unix_s = static_cast<int64_t>(std::llround(core.hw().time_s + core.clock_offset()));
+  const ContactQuality quality = ContactQualityOf(history_.tries(), learner_, unix_s);
+  const double expected = core.config().charge.time;
+  if (!learner_.ContactsCheckDue(quality, expected, unix_s)) return;
+  char text[240];
+  std::snprintf(text, sizeof(text),
+                "The contacts of the docking station want a look: the charge confirmed after %s s (expected %.0f s), "
+                "%d losses on the station in 7 days, %d of the last 10 tries backed off once. Clean the contacts",
+                quality.confirm_time ? Metres(*quality.confirm_time).c_str() : "-", expected, quality.losses,
+                quality.nudges);
+  json details = {{"confirm_time", quality.confirm_time ? json(Rounded(*quality.confirm_time, 1)) : json()},
+                  {"current", quality.current ? json(Rounded(*quality.current, 2)) : json()},
+                  {"losses", quality.losses},
+                  {"nudges", quality.nudges}};
+  PutReason(&details, "DOCK_CONTACTS_CHECK", Reason("CONTACTS_CHECK", text));
+  core.AddEvent("DOCK_CONTACTS_CHECK", std::move(details));
+  core.Notify(text);
+}
+
+std::string DockingPart::RedockProblem(CoreFacts core) const {
+  if (stay_.redocked) return "it docked again once in this stay already";
+  if (stay_.disturbed) return "an emergency, a lift or a call of the app came since DOCKED";
+  if (core.emergency()) return "an emergency is on";
+  if (core.hw().blade_may_turn) return "the blade may turn";
+  const auto& pose = core.pose();
+  if (!stay_.docked_at || !pose) return "no position from DOCKED or now";
+  const double moved = std::hypot(pose->x - stay_.docked_at->x, pose->y - stay_.docked_at->y);
+  const double limit = core.config().dock.redock_distance;
+  if (!(moved <= limit)) {
+    return "the mower moved " + Metres(moved) + " m since DOCKED, more than " + Metres(limit) + " m";
+  }
+  if (!core.DockingTone()) return "no confirmed speaker for the tone, or the quiet time";
+  Reason why = DockingProblem(core);
+  if (!why.empty()) return why.message;
+  // At most redock_distance and the overshoot onto the contacts.
+  const DockingSequence docking = NewDocking(core);
+  const double way = docking.config().approach_distance + docking.config().overshoot -
+                     docking.Along(pose->x, pose->y);
+  if (way < kRunupEnd || way > limit + docking.config().overshoot) {
+    return "the contacts are " + Metres(way) + " m along the line from here";
+  }
+  return {};
+}
+
+void DockingPart::Redock(CoreAccess core) {
+  const std::string no = RedockProblem(core);
+  if (!no.empty()) {
+    core.Notify("Charging lost, no docking again: " + no);
+    return;
+  }
+  stay_.redocked = true;
+  json details = json::object();
+  PutReason(&details, "DOCKING",
+            Reason("CONTACT_LOST", "The contact with the docking station went while the mower stood on it: once "
+                                   "more onto the contacts"));
+  core.AddEvent("DOCKING", std::move(details));
+  redock_ = true;
+  BeginDocking(core);
+}
+
+void DockingPart::TickRedock(CoreAccess core, double now_s) {
+  if (now_s - *redock_since_ < kRedockTone) return;  // NOLINT(bugprone-unchecked-optional-access): checked by caller
+  redock_since_.reset();
+  const auto& pose = core.pose();
+  if (!pose || !core.PoseGood()) return WaitForDockingGps(core);
+  const double end = docking_.config().overshoot;
+  const double way = docking_.config().approach_distance + end - docking_.Along(pose->x, pose->y);
+  if (way < kRunupEnd || way > core.config().dock.redock_distance + end) {
+    CountDockingFailure(core, Reason("dock_failed", "Docking again failed: the contacts are " + Metres(way) +
+                                                        " m along the line from here"),
+                        true);
+    return;
+  }
+  SetDockingLeg(core, docking_.Contact(docking_.Along(pose->x, pose->y), end));
+}
+
+void DockingPart::BeginStay(CoreFacts core, bool by_docking) {
+  const auto& pose = core.pose();
+  const auto here = pose ? std::optional<Point2>(Point2{pose->x, pose->y}) : std::nullopt;
+  const bool same_place = stay_.docked_at && here &&
+                          std::hypot(here->x - stay_.docked_at->x, here->y - stay_.docked_at->y) <=
+                              core.config().dock.redock_distance;
+  // A docking of its own or another place begins a stay; docking again after a lost contact stays in the one before.
+  if ((by_docking && !redock_) || !same_place) stay_ = Stay();
+  stay_.docked_at = here;
 }
 
 }  // namespace mowbite_logic

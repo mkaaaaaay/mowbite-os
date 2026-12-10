@@ -32,7 +32,7 @@ import rclpy
 from mowbite_msgs.msg import HardwareStatus, MapStatus, MqttPublish, RobotPose, RobotState, RpcError, RpcRequest
 from mowbite_msgs.msg import RpcResponse
 from mowbite_msgs.srv import DriveTo, ReplaceMap
-from std_msgs.msg import String
+from std_msgs.msg import Bool, String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sim_common import (LATCHED, REAL_FAULTS, SimProbe, host_packets, last_time, moving, sim_description,  # noqa: E402
@@ -112,6 +112,10 @@ class Probe(SimProbe):
         self.rpc_pub = self.node.create_publisher(RpcRequest, "bridge/rpc/request", 10)
         self.replace_map = self.node.create_client(ReplaceMap, "map/replace")
         self.drive_to = self.node.create_client(DriveTo, "logic/drive_to")
+        # mowbite_sound is not in the stack: the probe tells whether the tone of docking plays, as it does each second.
+        self.tone = False
+        self.tone_pub = self.node.create_publisher(Bool, "sound/docking_tone", LATCHED)
+        self.node.create_timer(1.0, lambda: self.tone_pub.publish(Bool(data=self.tone)))
         self.start()
 
     def replace(self, station=True, yard=YARD):
@@ -339,14 +343,19 @@ class TestDock(Base):
         p.flags(dock_shift_y=0.04)
         sim_since, since = sim_time(), len(p.events)
         self.assertEqual(p.rpc("docking.start"), {"result": {"state": "DOCKING", "sub_state": ""}})
+        # Running up against the station on the contact stretch: twice back to the start of the line, then the try
+        # counts, and in the next one at once (the corrections count for the whole docking).
         retry = p.event(since, "DOCKING_RETRY", 120)
         self.assertIsNotNone(retry, p.events[since:])
+        realigns = [e for e in p.events[since:] if e["type"] == "DOCKING_REALIGN"]
+        self.assertEqual([(e["cause"], e["correction"]) for e in realigns], [("runup", 1), ("runup", 2)], realigns)
         self.assertEqual((retry["reason"], retry["attempts"]), ("dock_failed", 1), retry)
         self.assertEqual((retry["severity"], retry["resume"]), ("warning", "auto"))
-        self.assertIn("does not move", retry["message"])
+        self.assertIn("running up against something", retry["message"])
         failed = p.event(since, "DOCKING_FAILED", 120)
         self.assertIsNotNone(failed, p.events[since:])
         self.assertEqual((failed["reason"], failed["attempts"]), ("dock_failed", 2), failed)
+        self.assertEqual(len([e for e in p.events[since:] if e["type"] == "DOCKING_REALIGN"]), 2)
         self.assertEqual((failed["severity"], failed["resume"]), ("error", "user"))
         self.assertIsNotNone(p.event(since, "STATE", 5, state="IDLE"))
         # It waits at the approach point, without contact; it pushed no faster than contact_speed at the station.
@@ -543,6 +552,50 @@ class TestDock(Base):
         p.flags()
         p.act("emergency.reset")
         self.assertTrue(p.wait(lambda: not p.robot.emergency, 5))
+
+    def test_13_the_contact_gone_on_the_station_docks_once_more(self):
+        p = self.probe
+        p.put_on_the_station()
+        p.tone = True
+        time.sleep(1.5)
+        before = p.truth()
+        since = len(p.events)
+        # The station steps 3 cm back: the contacts part without the mower moving.
+        p.flags(dock_shift_x=-0.03)
+        lost = p.event(since, "CHARGING_LOST", 30)
+        self.assertIsNotNone(lost, p.events[since:])
+        self.assertEqual(lost["reason"], "NO_DOCK_CONTACT")
+        docking = p.event(since, "DOCKING", 5)
+        self.assertIsNotNone(docking, p.events[since:])
+        self.assertEqual((docking["reason"], docking["severity"], docking["resume"]), ("CONTACT_LOST", "info", "auto"))
+        self.assertIsNotNone(p.event(since, "DOCKED", 60), p.events[since:])
+        self.assertIsNotNone(p.event(since, "STATE", 10, state="IDLE"))
+        after = p.truth()
+        self.assertTrue(after["dock_ok"], after)
+        # Onto the contacts only, no more than 0.05 m and the overshoot.
+        self.assertLess(math.hypot(after["x"] - before["x"], after["y"] - before["y"]), 0.10, (before, after))
+        self.assertTrue(history()[-1]["redock"], history()[-1])
+        # A second loss in the same stay is only told.
+        since = len(p.events)
+        p.flags(dock_shift_x=-0.07)
+        self.assertIsNotNone(p.event(since, "CHARGING_LOST", 30), p.events[since:])
+        time.sleep(4.0)
+        self.assertNotIn("DOCKING", [e["type"] for e in p.events[since:]])
+        self.assertEqual(p.robot.current_state, "IDLE")
+        p.tone = False
+
+    def test_14_docking_learned_and_its_history(self):
+        p = self.probe
+        tries = p.rpc("docking.history", {"limit": 2})["result"]["tries"]
+        self.assertEqual(len(tries), 2, tries)
+        self.assertEqual(tries[-1], history()[-1])
+        self.assertEqual(p.rpc("docking.history", {"limit": 0})["error"]["code"], -32602)
+        learned = p.rpc("docking.learned")["result"]
+        self.assertTrue(learned["active"], learned)
+        self.assertEqual(learned["limits"]["across"], 0.03, learned)
+        self.assertEqual(p.rpc("docking.learned_reset"), {"result": {}})
+        self.assertEqual(p.rpc("docking.learned")["result"]["samples"]["station"], 0)
+
 
 @unittest.skipUnless(RATE, "MOWBITE_DOCK_RATE only")
 class TestDockRate(Base):

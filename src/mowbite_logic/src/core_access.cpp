@@ -67,6 +67,10 @@ bool CoreFacts::RtkFixed() const {
   return read_->rtk_fix_s_ && read_->hw_.time_s - *read_->rtk_fix_s_ <= kRtkFixAge;
 }
 
+bool CoreFacts::DockingTone() const {
+  return read_->DockingTone();
+}
+
 std::string CoreFacts::InvalidRun(const ScheduleRun& run) const {
   return read_->InvalidRun(run);
 }

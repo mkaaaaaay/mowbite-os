@@ -1,11 +1,14 @@
 // Docking at the node: the legs for the follower, and docking by the dock marker (hw/dock_marker,
 // localization/dock_pose, follower/dock_cmd_vel).
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 #include <mowbite_msgs/msg/dock_hint.hpp>
 #include <mowbite_msgs/msg/dock_marker.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/empty.hpp>
 
 #include "logic_node.h"
@@ -15,6 +18,12 @@ namespace mowbite_logic {
 using DockMarkerMsg = mowbite_msgs::msg::DockMarker;
 
 void LogicNode::SetUpDocking() {
+  // Latched by mowbite_sound and sent again once a second; without it docking does not start again by itself.
+  docking_tone_sub_ = create_subscription<std_msgs::msg::Bool>(
+      "sound/docking_tone", LatchedQos(1), [this](const std_msgs::msg::Bool::ConstSharedPtr& msg) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        core_.Call<&LogicCore::OnDockingTone>(msg->data);
+      });
   if (!core_.View().MarkerSource()) return;
   const auto volatile_qos = rclcpp::QoS(rclcpp::KeepLast(10)).reliable().durability_volatile();
   marker_request_pub_ = create_publisher<std_msgs::msg::Empty>("hw/dock_marker_request", volatile_qos);
@@ -163,6 +172,86 @@ void LogicNode::SendDockingLeg(const DockingLeg& leg) {
                 std::hypot(to.x - from.x, to.y - from.y), leg.reverse ? "backwards" : "forwards", to.x, to.y, speed,
                 station ? " in the station frame" : "");
   SendFollow(goal, text);
+}
+
+// What docking learned from before the restart; a file that cannot be read starts with nothing learned.
+void LogicNode::RestoreDockLearner() {
+  if (data_dir_.empty()) return;
+  dock_learner_path_ = data_dir_ + "/" + DockLearner::kFile;
+  std::string text;
+  std::string error;
+  const mowbite_hold::FileRead read = mowbite_hold::ReadSmallFile(dock_learner_path_, 16384, &text, &error);
+  if (read == mowbite_hold::FileRead::kMissing) return;
+  if (read != mowbite_hold::FileRead::kText) {
+    RCLCPP_ERROR(get_logger(), "%s cannot be read%s", dock_learner_path_.c_str(),
+                 error.empty() ? "" : (": " + error).c_str());
+    return;
+  }
+  core_.Call<&LogicCore::RestoreDockLearner>(json::parse(text, nullptr, false));
+  dock_learner_saved_ = core_.View().DockLearnerNow().version();
+}
+
+// docking_learned.json follows the learner of the core; a write that failed is queued again. Without the mutex.
+void LogicNode::SaveDockLearnerIfChanged() {
+  if (dock_learner_path_.empty() || !writer_) return;
+  std::string text;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const DockLearner& learner = core_.View().DockLearnerNow();
+    if (learner.version() == dock_learner_saved_ && !dock_learner_failed_.exchange(false)) return;
+    dock_learner_saved_ = learner.version();
+    text = learner.ToJson().dump();
+  }
+  writer_->Submit(dock_learner_path_, std::move(text));
+}
+
+// docking.history {limit?: 1 to 50, default 50}: the newest tries, oldest first.
+void LogicNode::OnDockingHistory(const mowbite_msgs::msg::RpcRequest& request) {
+  json params;
+  if (!ReadMethodParams(request, &params)) return;
+  int64_t limit = static_cast<int64_t>(DockingHistory::kMaxTries);
+  if (params.contains("limit")) {
+    if (!params["limit"].is_number_integer() || params["limit"].get<int64_t>() < 1 ||
+        params["limit"].get<int64_t>() > static_cast<int64_t>(DockingHistory::kMaxTries)) {
+      PublishRpcError(request.id, mowbite_msgs::msg::RpcError::ERROR_INVALID_PARAMS, "limit is 1 to 50");
+      return;
+    }
+    limit = params["limit"].get<int64_t>();
+  }
+  json tries = json::array();
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto& all = core_.View().DockingHistoryNow().tries();
+    const size_t skip = all.size() > static_cast<size_t>(limit) ? all.size() - static_cast<size_t>(limit) : 0;
+    for (size_t i = skip; i < all.size(); i++) tries.push_back(all[i]);
+  }
+  mowbite_msgs::msg::RpcResponse msg;
+  msg.id = request.id;
+  msg.result = json{{"tries", std::move(tries)}}.dump();
+  rpc_response_pub_->publish(msg);
+}
+
+void LogicNode::OnDockingLearned(const mowbite_msgs::msg::RpcRequest& request) {
+  mowbite_msgs::msg::RpcResponse msg;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    msg.result = core_.View().DockingLearned().dump();
+  }
+  msg.id = request.id;
+  rpc_response_pub_->publish(msg);
+}
+
+void LogicNode::OnDockingLearnedReset(const mowbite_msgs::msg::RpcRequest& request) {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    core_.Call<&LogicCore::ResetDockLearner>();
+  }
+  RCLCPP_INFO(get_logger(), "docking.learned_reset: what docking learned at the station is forgotten");
+  mowbite_msgs::msg::RpcResponse msg;
+  msg.result = json::object().dump();
+  msg.id = request.id;
+  rpc_response_pub_->publish(msg);
+  Step();
 }
 
 }  // namespace mowbite_logic

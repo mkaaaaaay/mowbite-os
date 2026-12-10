@@ -264,6 +264,11 @@ has one.
   NX60i). A board whose contact ends late after leaving (the Tron: about 6 s after the contacts lifted off) is waited for at
   the end of the way out, up to `undock_contact_end_time` s (5), then undocking fails; measure the drop once and set
   the value above it (the Tron: 8), as a way out may end early and the wait counts from its end.
+  `dock_wheel_current` (A on a wheel motor before the contact) makes docking turn back to the start of the line where
+  the mower runs up against something on it; 0 (off) until measured: drive onto the station a few times, note the
+  highest wheel current on the ramp and set the value well above it. Without it a stand of 1.5 s on the line counts
+  all the same. `dock_learn_along`, `dock_learn_across` and `dock_learn_heading` bound how far what docking learns
+  moves the line (0.05 m, 0.03 m, 3 deg); keep them below the gate of the platform.
   In the same file under `mowbite_localization`: `antenna_height`, the GPS antenna above the ground (m, 0 to 1). On a
   slope the localization tilts the lever (`antenna_x`, `antenna_y`, `antenna_height`) by roll and pitch from
   `imu/data` (its orientation, or gravity when `orientation_covariance[0]` is -1), so the pose stays over the ground

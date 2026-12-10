@@ -53,10 +53,11 @@ inline void from_json(const nlohmann::json& j, UndockPath& path) {
   j.at("stall_time").get_to(path.stall_time);
   path.reverse = j.value("reverse", false);
 }
-// fix_wait only from journals since it came.
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(DockLearnLimits, along, across, heading, contact_margin, odometry)
+// fix_wait, learn, redock_distance and wheel_current only from journals since they came.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(DockConfig, approach_distance, speed, contact_speed, gate_distance,
                                                 gate_lateral, gate_heading, overshoot, contact_timeout, retry_count,
-                                                direct, direct_margin, fix_wait)
+                                                direct, direct_margin, fix_wait, learn, redock_distance, wheel_current)
 // frame only where it is the station frame, so that journals of legs in the map stay as they were.
 inline void to_json(nlohmann::json& j, const DockingLeg& leg) {
   j = nlohmann::json{{"kind", leg.kind},
@@ -178,7 +179,8 @@ static_assert(sizeof(MapEdit) == 168);
 static_assert(sizeof(JobArea) == 80);
 static_assert(sizeof(UndockConfig) == 56);
 static_assert(sizeof(UndockPath) == 72);
-static_assert(sizeof(DockConfig) == 88);
+static_assert(sizeof(DockConfig) == 144);
+static_assert(sizeof(DockLearnLimits) == 40);
 static_assert(sizeof(DockingLeg) == 120);
 static_assert(sizeof(ChargeConfig) == 40);
 static_assert(sizeof(JobPose) == 32);
@@ -187,7 +189,7 @@ static_assert(sizeof(JobProgress) == 160);
 static_assert(sizeof(HardwareSnapshot) == 72);
 static_assert(sizeof(PoseSnapshot) == 40);
 static_assert(sizeof(CalibrationConfig) == 32);
-static_assert(sizeof(LogicConfig) == 696);
+static_assert(sizeof(LogicConfig) == 752);
 static_assert(sizeof(StuckConfig) == 24);
 static_assert(sizeof(MarkerConfig) == 64);
 static_assert(sizeof(DockMarkerSample) == 48);
@@ -249,7 +251,8 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::SetObstacleMode, &L::OnCutAnswer, &L::RefuseDockCheck, &L::AgeDockPose, &L::AgeObstacles,
       &L::SetDataRollback, &L::CalibrationStart, &L::OnSetupBladeWithHold, &L::TickAlign,
       &L::OnBladeAllowed, &L::SetBodyWidth, &L::RestoreDriveOnLock, &L::SetObstacleWatch, &L::TickManual,
-      &L::RestoreDockingHistory, &L::RestoreAlarm, &L::ClearAlarm);
+      &L::RestoreDockingHistory, &L::RestoreAlarm, &L::ClearAlarm, &L::RestoreDockLearner, &L::ResetDockLearner,
+      &L::OnAppAction, &L::OnDockingTone);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};
@@ -283,6 +286,15 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
         [](const auto& o, mowbite_logic::json& tries) { o.ShiftWallIn(&tries, {"t"}); });
     a.template Args<&L::RestoreAlarm>(
         [](const auto& o, mowbite_logic::json& saved) { o.ShiftWallIn(&saved, {"since"}); });
+    a.template Args<&L::RestoreDockLearner>([](const auto& o, mowbite_logic::json& saved) {
+      if (!saved.is_object()) return;
+      if (saved.contains("losses") && saved["losses"].is_array()) {
+        for (auto& t : saved["losses"]) {
+          if (t.is_number_integer()) t = t.template get<int64_t>() + o.shift_s();
+        }
+      }
+      o.ShiftWallIn(&saved, {"contacts_told"});
+    });
     a.template Args<&L::ReportRestart>([](const auto& o, mowbite_logic::RestartReport& report) {
       if (report.crashed_at > 0) report.crashed_at += o.shift_s();
     });

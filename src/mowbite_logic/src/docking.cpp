@@ -54,6 +54,21 @@ bool OntoStation(DockingLeg::Kind kind) {
   return kind == DockingLeg::Kind::kLine || kind == DockingLeg::Kind::kClose || kind == DockingLeg::Kind::kContact;
 }
 
+StationOffset OffsetOnStation(const DockPose& station, bool contacts_back, double x, double y, double heading) {
+  const double c = std::cos(station.heading);
+  const double s = std::sin(station.heading);
+  const double facing = contacts_back ? station.heading + M_PI : station.heading;
+  return {(x - station.x) * c + (y - station.y) * s, (y - station.y) * c - (x - station.x) * s,
+          Normalize(heading - facing)};
+}
+
+DockPose ShiftedStation(const DockPose& station, const StationOffset& offset) {
+  const double c = std::cos(station.heading);
+  const double s = std::sin(station.heading);
+  return {station.x + offset.along * c - offset.across * s, station.y + offset.along * s + offset.across * c,
+          Normalize(station.heading + offset.heading)};
+}
+
 UndockPath PlanLeave(double x, double y, double heading, bool reverse, UndockConfig out, const DockConfig& dock) {
   if (reverse) out.speed = std::min(out.speed, dock.speed);
   return PlanUndock(x, y, heading, reverse, out);
@@ -223,9 +238,10 @@ DockingLeg DockingSequence::Close() const {
   return leg;
 }
 
-DockingLeg DockingSequence::Contact(double from) const {
+DockingLeg DockingSequence::Contact(double from, double end_past) const {
   if (from < 0) from = Split() ? BlindAlong() : GateAlong();
-  DockingLeg leg = Onto(DockingLeg::Kind::kContact, from, config_.approach_distance + config_.overshoot);
+  if (end_past < -1.0) end_past = ContactEnd();
+  DockingLeg leg = Onto(DockingLeg::Kind::kContact, from, config_.approach_distance + end_past);
   leg.speed = config_.contact_speed;
   // At the station the contacts need some pushing.
   leg.stall_time = config_.contact_timeout;
@@ -234,7 +250,7 @@ DockingLeg DockingSequence::Contact(double from) const {
 }
 
 DockingLeg DockingSequence::Nudge() const {
-  const double end = config_.approach_distance + config_.overshoot;
+  const double end = config_.approach_distance + ContactEnd();
   DockingLeg leg = Onto(DockingLeg::Kind::kNudge, end, end - kNudgeBack);
   // Away from the station, at the speed onto the contacts.
   leg.reverse = !contacts_back_;
@@ -245,7 +261,7 @@ DockingLeg DockingSequence::Nudge() const {
 }
 
 DockingLeg DockingSequence::ContactAfterNudge() const {
-  return Contact(config_.approach_distance + config_.overshoot - kNudgeBack);
+  return Contact(config_.approach_distance + ContactEnd() - kNudgeBack, config_.overshoot);
 }
 
 std::optional<DockingLeg> DockingSequence::Direct(double x, double y) const {
@@ -266,9 +282,14 @@ std::optional<DockingLeg> DockingSequence::Direct(double x, double y) const {
   return leg;
 }
 
-std::string DockingSequence::CheckGate(double across, double heading, float accuracy, double accuracy_limit) const {
+std::string DockingSequence::CheckGate(double across, double heading, float accuracy, double accuracy_limit,
+                                       GateMiss* miss) const {
   char text[200];
+  GateMiss unused;
+  if (!miss) miss = &unused;
+  *miss = GateMiss::kNone;
   if (std::abs(across) > config_.gate_lateral) {
+    *miss = GateMiss::kAcross;
     std::snprintf(text, sizeof(text),
                   "at the gate the mower stood %.3f m beside the line of the docking station, at most %.3f m allowed",
                   std::abs(across), config_.gate_lateral);
@@ -276,12 +297,14 @@ std::string DockingSequence::CheckGate(double across, double heading, float accu
   }
   const double off = std::abs(HeadingOff(heading));
   if (off > config_.gate_heading) {
+    *miss = GateMiss::kHeading;
     std::snprintf(text, sizeof(text),
                   "at the gate the mower faced %.1f deg off the line of the docking station, at most %.1f deg allowed",
                   off * 180.0 / M_PI, config_.gate_heading * 180.0 / M_PI);
     return text;
   }
   if (!(accuracy <= accuracy_limit)) {
+    *miss = GateMiss::kAccuracy;
     std::snprintf(text, sizeof(text), "at the gate the position accuracy %.3f m was worse than %.3f m", accuracy,
                   accuracy_limit);
     return text;

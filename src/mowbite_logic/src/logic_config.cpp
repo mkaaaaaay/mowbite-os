@@ -78,6 +78,12 @@ LogicConfig LoadLogicConfig(rclcpp::Node& node) {
   config.dock.direct = param("docking_direct", config.dock.direct);
   config.dock.direct_margin = param("direct_margin", config.dock.direct_margin);
   config.dock.fix_wait = param("dock_fix_wait", config.dock.fix_wait);
+  config.dock.learn.along = param("dock_learn_along", config.dock.learn.along);
+  config.dock.learn.across = param("dock_learn_across", config.dock.learn.across);
+  config.dock.learn.heading =
+      param("dock_learn_heading", config.dock.learn.heading * 180.0 / M_PI) * M_PI / 180.0;
+  config.dock.redock_distance = param("dock_redock_distance", config.dock.redock_distance);
+  config.dock.wheel_current = param("dock_wheel_current", config.dock.wheel_current);
   if (!(config.dock.direct_margin > 0) || !std::isfinite(config.dock.direct_margin)) {
     throw std::invalid_argument("direct_margin needs to be above 0");
   }

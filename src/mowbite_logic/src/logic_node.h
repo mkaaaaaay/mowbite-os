@@ -223,6 +223,11 @@ class LogicNode : public rclcpp::Node {
   void SaveDriveOnLockIfChanged();
   void RestoreDockingHistory();
   void SaveDockingHistoryIfChanged();
+  void RestoreDockLearner();
+  void SaveDockLearnerIfChanged();
+  void OnDockingHistory(const mowbite_msgs::msg::RpcRequest& request);
+  void OnDockingLearned(const mowbite_msgs::msg::RpcRequest& request);
+  void OnDockingLearnedReset(const mowbite_msgs::msg::RpcRequest& request);
   void SetUpAlarm();
   void RestoreAlarm();
   void SaveAlarmIfChanged();
@@ -438,6 +443,12 @@ class LogicNode : public rclcpp::Node {
   std::string docking_history_path_;
   uint64_t docking_history_saved_ = 0;
   std::atomic<bool> docking_history_failed_{false};
+  // What docking learned: docking_learned.json (empty without data_dir), as for the history.
+  std::string dock_learner_path_;
+  uint64_t dock_learner_saved_ = 0;
+  std::atomic<bool> dock_learner_failed_{false};
+  // sound/docking_tone of mowbite_sound for docking again after a lost contact.
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr docking_tone_sub_;
   // The alarm: alarm.json (empty without data_dir), the version last queued and whether its last write failed; the
   // frame of gps/datum and the last pose (x, y, accuracy m, monotonic s) for its position on logic/alarm, the text last
   // published there.

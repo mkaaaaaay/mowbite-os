@@ -396,7 +396,7 @@ void DockingPart::MarkerFailed(CoreAccess core, const std::string& cause, const 
   DockingTryFailed(core, why);
 }
 
-Reason DockingPart::GateProblem(CoreAccess core) {
+Reason DockingPart::GateProblem(CoreAccess core, GateMiss* miss) {
   const auto& mower = core.pose();
   const auto failed = [](const std::string& text) {
     return text.empty() ? Reason() : Reason("dock_failed", "Docking failed: " + text);
@@ -405,7 +405,8 @@ Reason DockingPart::GateProblem(CoreAccess core) {
     if (!mower || !mower->orientation_valid) return failed("at the gate there was no position with a heading");
     const double across = docking_.Across(mower->x, mower->y);
     NoteGate(core, across, docking_.HeadingOff(mower->heading), mower->position_accuracy);
-    return failed(docking_.CheckGate(across, mower->heading, mower->position_accuracy, core.DockAccuracyLimit()));
+    return failed(
+        docking_.CheckGate(across, mower->heading, mower->position_accuracy, core.DockAccuracyLimit(), miss));
   }
   if (!DockPoseGood(core)) return failed("at the gate the marker gave no good pose");
   // The scale and the map first: a marker of the wrong size or at the wrong place guides nothing, whatever else fails.

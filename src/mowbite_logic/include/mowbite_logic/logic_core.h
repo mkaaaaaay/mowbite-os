@@ -108,6 +108,18 @@ class LogicCore {
   // The tries of docking the node kept in data_dir (ParseDockingHistory), and the ring for it to write.
   void RestoreDockingHistory(const json& tries);
   const DockingHistory& DockingHistoryNow() const;
+  // What docking learned at the station (data_dir/docking_learned.json), docking.learned and docking.learned_reset.
+  void RestoreDockLearner(const json& saved);
+  const DockLearner& DockLearnerNow() const;
+  json DockingLearned() const;
+  void ResetDockLearner();
+  // A call of the app that changes something (any but reading): docking again after a lost contact waits for the
+  // next stay on the station.
+  void OnAppAction();
+  // sound/docking_tone: the tone of DOCKING plays now (a speaker the owner confirmed or one of the platform, a sound
+  // for it, a volume, no quiet time); true counts for kDockingToneFor s of the hardware status.
+  void OnDockingTone(bool plays);
+  bool DockingTone() const;
   // The alarm (AlarmPart): the node keeps it in data_dir/alarm.json, restores it at the start and clears it on
   // alarm.clear of client (true when there was one).
   void RestoreAlarm(const json& saved);
@@ -285,8 +297,8 @@ class LogicCore {
   // hw/dock_marker and localization/dock_pose, which the node passes only while MarkerWanted.
   void OnDockMarker(const DockMarkerSample& sample);
   void OnDockPose(const DockPoseSample& pose);
-  // docking_approach_distance and docking_retry_count of params.set, for the next docking.
-  void SetDockingSettings(double approach_distance, int retry_count);
+  // docking_approach_distance, docking_retry_count and docking_learning of params.set, for the next docking.
+  void SetDockingSettings(double approach_distance, int retry_count, bool learning = true);
   // m from base_link to the farthest point of the body (Geometry::TurningRadius), once the dimensions are loaded and
   // after every change; until then no straight way counts as free.
   void SetTurningRadius(double radius);
@@ -729,8 +741,9 @@ class LogicCore {
   std::string clock_reason_ = "no_report";
   double clock_offset_ = 0;
   std::optional<std::pair<double, double>> datum_;
-  // s of the hardware status at the last RTK fixed position (OnGnssFix).
+  // s of the hardware status at the last RTK fixed position (OnGnssFix), and at the last sound/docking_tone true.
   std::optional<double> rtk_fix_s_;
+  std::optional<double> docking_tone_s_;
   bool blades_running_ = false;
   // The reason of StartProblem() at the last actions, empty while a start would go.
   std::string last_start_reason_ = "-";

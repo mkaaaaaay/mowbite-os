@@ -180,6 +180,18 @@ mowbite_logic:
     # Without a good position docking waits up to dock_fix_wait s (at least gps_timeout) where it stands, the blade
     # off, before it fails: near the station RTK often comes back within a minute.
     dock_fix_wait: 60.0
+    # Docking by the position learns from each docking confirmed with RTK fixed where base_link stands on the station
+    # and where the first contact comes (docking_learning of params.set): the median of the last 5 moves the line only
+    # within dock_learn_along and dock_learn_across (m) and dock_learn_heading (deg), 3 in a row beyond tell DOCK_MOVED.
+    dock_learn_along: 0.05
+    dock_learn_across: 0.03
+    dock_learn_heading: 3.0
+    # The contact gone in IDLE: docking once more onto it (DOCKING with CONTACT_LOST) where base_link moved at most
+    # dock_redock_distance m since DOCKED, nothing happened since, a speaker plays and no quiet time holds.
+    dock_redock_distance: 0.05
+    # A on a wheel motor before the contact that count as running up against something on the line, 0: off until
+    # measured on the platform; no way along the line for 1.5 s counts all the same.
+    dock_wheel_current: 0.0
     # docking.test docks by the dock marker alone (marker_range under /**), every leg in the station frame: it waits
     # up to marker_wait s for a good pose from the marker before a try fails, and when the marker was lost on the way
     # in; base_link may be marker_cross_track m off each path there; at the gate the way along the line by the marker

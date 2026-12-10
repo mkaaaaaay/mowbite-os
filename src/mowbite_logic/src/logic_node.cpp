@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -101,6 +102,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
   // Before the restart hold, which drops the place of the lock.
   RestoreDriveOnLock();
   RestoreDockingHistory();
+  RestoreDockLearner();
   RestoreAlarm();
   // The kernel record of the platform ("<unix s> <reason>"), empty where it has none.
   JudgeRestart(declare_parameter("crash_record", std::string()));
@@ -386,6 +388,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
   PublishDataRollbackIfChanged();
   SaveDriveOnLockIfChanged();
   SaveDockingHistoryIfChanged();
+  SaveDockLearnerIfChanged();
   SetUpAlarm();
   watch_ = mowbite_watch::Attach(*this);
 }
@@ -1281,6 +1284,7 @@ void LogicNode::OnWritten(const mowbite_hold::FileWriter::Done& done) {
   if (done.path == restart_hold_path_) hold_failed_ = !done.ok;
   if (done.path == drive_on_path_) drive_on_failed_ = !done.ok;
   if (done.path == docking_history_path_) docking_history_failed_ = !done.ok;
+  if (done.path == dock_learner_path_) dock_learner_failed_ = !done.ok;
   if (done.path == alarm_path_) alarm_failed_ = !done.ok;
   if (!done.ok && (done.path == session_path_ || done.path == restart_hold_path_)) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Restart hold: %s", done.error.c_str());
@@ -1288,6 +1292,8 @@ void LogicNode::OnWritten(const mowbite_hold::FileWriter::Done& done) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Lock of the drive-on: %s", done.error.c_str());
   } else if (!done.ok && done.path == docking_history_path_) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "History of docking: %s", done.error.c_str());
+  } else if (!done.ok && done.path == dock_learner_path_) {
+    RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Learned values of docking: %s", done.error.c_str());
   } else if (!done.ok && done.path == alarm_path_) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Alarm: %s", done.error.c_str());
   } else if (!done.ok) {
@@ -1434,9 +1440,30 @@ void LogicNode::OnStateTimer() {
 }
 
 void LogicNode::OnRpcRequest(const mowbite_msgs::msg::RpcRequest& request) {
+  // A call that changes something keeps docking again after a lost contact off for this stay on the station (D5).
+  static const std::set<std::string> kChanges = {
+      "params.set",        "robot.geometry.set", "system.hold",       "data.rollback.confirm", "alarm.clear",
+      "calibration.start", "calibration.abort",  "calibration.apply", "docking.learned_reset"};
+  const mowbite_api::Command* command = mowbite_api::FindCommand(request.method);
+  if ((command && Ours(*command)) || kChanges.count(request.method) > 0) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    core_.Call<&LogicCore::OnAppAction>();
+  }
   // The bridge hands every registered method to every node, the others answer theirs.
-  if (const mowbite_api::Command* command = mowbite_api::FindCommand(request.method); command && Ours(*command)) {
+  if (command && Ours(*command)) {
     OnCommandRpc(request, *command);
+    return;
+  }
+  if (request.method == "docking.history") {
+    OnDockingHistory(request);
+    return;
+  }
+  if (request.method == "docking.learned") {
+    OnDockingLearned(request);
+    return;
+  }
+  if (request.method == "docking.learned_reset") {
+    OnDockingLearnedReset(request);
     return;
   }
   if (request.method == "params.set") {
@@ -2269,6 +2296,7 @@ void LogicNode::Record(const std::vector<Effect>& effects) {
   PublishDataRollbackIfChanged();
   SaveDriveOnLockIfChanged();
   SaveDockingHistoryIfChanged();
+  SaveDockLearnerIfChanged();
   SaveAlarmIfChanged();
 }
 

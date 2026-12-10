@@ -47,6 +47,7 @@ LogicCore::LogicCore(const LogicConfig& config)
       docking_part_(config.charge, config.marker),
       home_(HomeRules()),
       obstacle_part_(config.obstacle) {
+  docking_part_.learner().SetLimits(config.dock.learn);
   // Without telemetry the mower counts as stopped until the driver reports.
   emergency_ = true;
   effects_.push_back(ActionsChanged{});
