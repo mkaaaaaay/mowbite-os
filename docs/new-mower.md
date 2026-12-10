@@ -759,6 +759,15 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   `sysinit.target`) takes every mode bit off that folder and lays an empty read-only tmpfs over it. Tools and scripts
   of the rootfs read only single entries of `/proc` (a process's `cmdline`, `fd`, `stat`), never walk, grep or pack
   it; `check-image.sh` refuses a file of `files/` that does.
+- An own kernel, when the vendor's lacks something or has faults (the Tron: `platform/tron/kernel`, GPL-2.0-only):
+  find the source the vendor built from (the Tron: Rockchip rkr8, found by comparing the code symbols of
+  `/proc/kallsyms` with a build, `test/compare-syms.py`), take the vendor's configuration as it is and keep every
+  change in a file of its own with the reason; change the vendor device tree only through an overlay and check the
+  result against an expected diff; replace closed vendor drivers with own or mainline ones and list in the symbol
+  comparison what is left. Give the kernel its own release name, so vendor modules never load into it. Test it in
+  qemu `-M virt,virtualization=on` before the mower: the Rockchip drivers call the secure firmware through SMC, which
+  needs EL2. A hardware watchdog that cannot stop keeps a halted board resetting: a rootfs that halts after a crash
+  loop needs another way out.
 - The app comes from `mowbite-web` (`web/mowbite_web.py`, standard library only): port 80 from
   `mowbite-web.socket`, the service as its own user `mowbite-web` in no group, no root, no capability, nothing to
   write. GET and HEAD only, `/cgi-bin/*` is always 404 (the app reads that as "no container"); only `/app.json`,

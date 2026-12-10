@@ -333,6 +333,8 @@ needs a separate license from the licensor, for contact see the profile of
 [mkaaaaaay](https://github.com/mkaaaaaay). MowBite OS comes without any warranty.
 
 - `src/mowbite_sound/third_party/minimp3` is [minimp3](https://github.com/lieff/minimp3) under CC0 1.0.
+- `platform/tron/kernel` (drivers, patches, configuration and scripts that build and test the kernel of the Tron) is
+  under GPL-2.0-only, as the Linux kernel it changes.
 - Images and bundles also bring programs of their own under their own licenses: the MowBite Planner and the MowBite
   app (PolyForm Noncommercial 1.0.0), MediaMTX (MIT) for the camera streams and, on arm64, Rockchip MPP (Apache-2.0 or
   MIT). Images also hold the encoder LAME (LGPL) from the packages of Ubuntu, run as a program of its own for the
