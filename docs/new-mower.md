@@ -1164,7 +1164,9 @@ adds a `Hardware` entry to `HARDWARE` in `modem.py`:
 
 - `at_port` and `net`: the AT port and the network interface of the modem's data (a USB interface the kernel knows
   without QMI or MBIM, as RNDIS or ECM). `dial` and `hangup`: the AT commands that start and end the data in the
-  modem; the host then takes an address over `net` with a NetworkManager profile behind the WLAN (metric 900).
+  modem; the host then takes an address over `net` with a NetworkManager profile behind the WLAN (metric 900). udev
+  names USB network interfaces after their MAC, so the platform's rootfs keeps the name of `net` with a `.link` file
+  (the Tron: `etc/systemd/network/10-mowbite-modem.link`).
 - `hold` and `pulses`: the pins that switch the modem on, as sysfs numbers: held high, then each pulse at its level
   for its seconds. Measure the order from the vendor's start before writing it down; `boot_wait` is how long the AT
   port takes to show.
