@@ -53,6 +53,15 @@ PATCH = [(1.0, -0.5), (2.6, -0.5), (2.6, 0.5), (1.0, 0.5)]
 DOCKED = [-1.0, 0.0, 0.0]
 
 
+def history():
+    """The tries of docking in data_dir, oldest first."""
+    try:
+        with open(os.path.join(DATA, "docking_history.jsonl")) as f:
+            return [json.loads(line) for line in f]
+    except FileNotFoundError:
+        return []
+
+
 def garden(station=True, yard=YARD):
     return {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                        "outline": [{"x": x, "y": y} for x, y in yard]},
@@ -436,6 +445,59 @@ class TestDock(Base):
         # Docked on dead reckoning, or standing until the fix came back.
         self.assertIsNotNone(p.event(since, "DOCKED", 150), p.events[since:])
         self.on_the_station()
+
+    def test_11_without_a_fix_the_mower_stands_above_the_accuracy_limit(self):
+        p = self.probe
+        # After test_10 the localization warms up again.
+        self.assertTrue(p.wait(lambda: p.pose and p.pose.position_accuracy < 0.05, 90), p.pose)
+        self.assertIsNotNone(p.drive(1.5, 0.8), "the drive did not end")
+        tried = len(history())
+        # The station 0.1 m further back: the contact stretch ends without contact, the nudge drives on.
+        p.flags(dock_shift_x=-0.10)
+        since = len(p.events)
+        self.assertEqual(p.rpc("docking.start"), {"result": {"state": "DOCKING", "sub_state": ""}})
+        self.assertTrue(p.wait(lambda: p.truth()["x"] < -0.77, 150), p.events[since:])
+        sim_since, cutters, start = sim_time(), len(p.cutter_frames()), p.truth()
+        p.flags(dock_shift_x=-0.10, gnss_quality=5)
+        try:
+            # Samples of (accuracy, speed); above max_position_accuracy (0.1 m) the mower stands.
+            samples, crossed = [], None
+            end = time.monotonic() + 40
+            while time.monotonic() < end:
+                truth, pose = p.truth(), p.pose
+                if pose:
+                    samples.append((pose.position_accuracy, abs(truth["linear"])))
+                    if crossed is None and pose.position_accuracy > 0.1:
+                        crossed = len(samples) - 1
+                    if crossed is not None and len(samples) - crossed > 50:
+                        break
+                time.sleep(0.1)
+            self.assertIsNotNone(crossed, max(a for a, _ in samples))
+            # It was driving within the second before the limit was crossed, so the limit stopped it.
+            self.assertTrue(any(v > 0.005 for _, v in samples[max(0, crossed - 10):crossed + 1]), samples[-60:])
+            moving_bad = [(round(a, 3), v) for a, v in samples if a > 0.11 and v > 0.005]
+            self.assertFalse(moving_bad, moving_bad)
+            truth = p.truth()
+            # Without a fix at most the contact stretch, the nudge included.
+            self.assertLess(math.hypot(truth["x"] - start["x"], truth["y"] - start["y"]), 0.25 + 0.05 + 0.03, truth)
+            rx = [e for e in received(sim_since) if moving(e)]
+            self.assertTrue(all(abs(e["speed"][0]) <= 0.06 + 1e-3 for e in rx), rx)
+            self.assertFalse(any(f["cutter"] > 0 for f in p.cutter_frames()[cutters:]))
+            peak = max(a for a, _ in samples)
+            print(f"test_11: accuracy over 0.1 m from sample {crossed}, peak {peak:.3f} m", file=sys.stderr)
+        finally:
+            p.flags()
+        self.assertIsNotNone(p.event(since, "DOCKED", 240), p.events[since:])
+        self.on_the_station()
+        # The tries in data_dir: this docking ended docked, its first try with the nudge.
+        retries = len([e for e in p.events[since:] if e["type"] == "DOCKING_RETRY"])
+        self.assertTrue(p.wait(lambda: len(history()) == tried + retries + 1, 10), history()[tried:])
+        docking = history()[tried:]
+        self.assertEqual(docking[-1]["result"], "docked", docking)
+        self.assertEqual(docking[0]["nudges"], 1, docking)
+        self.assertEqual(docking[0]["rtk"]["approach"], "fixed", docking)
+        self.assertIsNotNone(docking[0]["gate"], docking)
+        self.assertIsNotNone(docking[-1]["contact"]["charge_s"], docking)
 
 
 @unittest.skipUnless(RATE, "MOWBITE_DOCK_RATE only")
