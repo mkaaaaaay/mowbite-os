@@ -17,3 +17,6 @@ uint32 transfer_bytes
 # on: put it again), NO_SPACE or FAILED.
 string last_name
 string last_code
+# What the board took of hw/sound/firmware_sounds in this run of the driver: quiet (definitions that keep the firmware
+# from playing sounds of its own), own (its sounds are back, or it refused to keep quiet), empty before either.
+string firmware_sounds

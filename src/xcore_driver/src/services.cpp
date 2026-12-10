@@ -127,6 +127,10 @@ std::optional<SoundDialect> SoundDialectOf(uint32_t file_version) {
   return std::nullopt;
 }
 
+std::string OwnSoundsJson() {
+  return "{\"sounds\":{}}";
+}
+
 std::string QuietSoundsJson(uint32_t sound_version) {
   // The sounds with a default in the firmware, without BOOT_PING.
   static const char* const v1[] = {"BOOT_COMPLETE", "SUCCESS", "WARNING", "ERROR", "EMERGENCY", "LOW_BATTERY",

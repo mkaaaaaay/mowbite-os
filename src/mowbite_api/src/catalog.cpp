@@ -141,6 +141,14 @@ std::vector<std::string> SoundSituationNames() {
   return names;
 }
 
+Field BoardSounds() {
+  return Nullable(Text("board_sounds",
+                       "The sounds the mower plays by itself: own (they play), quiet (turned off while the OS plays "
+                       "its sounds), pending (the board did not take the last word of sound.speaker yet); null where "
+                       "the OS does not ask for the speaker",
+                       true, {"own", "quiet", "pending"}));
+}
+
 const char kSoundOffered[] =
     "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers";
 const char kSpeakerAsked[] =
@@ -1478,6 +1486,7 @@ const std::vector<Method>& Methods() {
                              "present the OS plays nothing but the test tone of sound.test. null where the OS knows "
                              "its speaker and does not ask",
                              true, {"unset", "present", "absent"})),
+               BoardSounds(),
                SoundQuiet(true)})),
        kSoundOffered},
       {"sound.play", "mowbite_sound",
@@ -1511,10 +1520,20 @@ const std::vector<Method>& Methods() {
        kSpeakerAsked},
       {"sound.speaker", "mowbite_sound",
        "Stores whether a speaker is connected, as the owner says; the OS asks for no test and takes false at any "
-       "time. With true the OS plays its sounds and turns off those the mower played by itself; these do not come "
-       "back with false. -32004 while an update holds the mower",
+       "time. With true the OS plays its sounds and turns off those the mower played by itself; false gives them "
+       "back. The board takes either only while the mower stands with the blade off (board_sounds pending until "
+       "then). -32004 while an update holds the mower",
        Object("params", "The answer of the owner", {Bool("present", "A speaker is connected")}),
-       Object("result", "The speaker now", {Text("speaker", "As in sound.list", true, {"present", "absent"})}),
+       Object("result", "The speaker now",
+              {Text("speaker", "As in sound.list", true, {"present", "absent"}), BoardSounds()}),
+       kSpeakerAsked},
+      {"sound.login_tone", "mowbite_sound",
+       "For mowbite-host: plays a tone of its login on the speaker of the OS, at the volume of sound.volume (silent at "
+       "0), also in the quiet time; the host leaves out the tones of a waiting request there. Refused "
+       "(SOUND_REFUSED) in an emergency (EMERGENCY), without a confirmed speaker (NO_SPEAKER) and while the speaker "
+       "does not answer (NOT_READY)",
+       Object("params", "The tone", {Text("tone", "Which one", true, LoginTones())}),
+       Object("result", "What plays", {Number("seconds", "s", "How long it plays, 0 at volume 0")}),
        kSpeakerAsked},
       {"sound.upload", "mowbite_sound",
        "Uploads an MP3 of at most 2 MB and 30 s for a situation in parts, one upload at a time, also in an emergency; "
@@ -1829,9 +1848,15 @@ const std::vector<ScheduleLogWord>& ScheduleLogWords() {
   return words;
 }
 
+const std::vector<std::string>& LoginTones() {
+  static const std::vector<std::string> tones = {"login-request", "login-opened", "login-refused", "login-closed"};
+  return tones;
+}
+
 const std::vector<SoundSituation>& SoundSituations() {
   static const std::vector<SoundSituation> situations = {
       {"MOWING_START", "STATE MOWING, not after PAUSED"},
+      {"MANUAL_MOWING_START", "STATE MANUAL_MOWING"},
       {"MOWING_COMPLETE", "JOB_COMPLETE"},
       {"DOCKING_START", "STATE DOCKING"},
       {"LOW_BATTERY", "BATTERY_LOW, or DOCKING for BATTERY_LOW or BATTERY_CRITICAL"},

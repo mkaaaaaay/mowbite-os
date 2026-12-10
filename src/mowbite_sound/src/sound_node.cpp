@@ -20,7 +20,7 @@
 #include <optional>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
-#include <std_msgs/msg/bool.hpp>
+#include <std_msgs/msg/string.hpp>
 #include <std_msgs/msg/empty.hpp>
 #include <std_msgs/msg/int64.hpp>
 #include <string>
@@ -100,8 +100,9 @@ struct Imported {
 // start, without a file as the tone of the player; sound.* comes once the card answered and a file is there. The quiet
 // time with the time zone of schedule/tz, time/clock and gps/datum. With output hw the speaker is the one of a board
 // behind hw/sound: sound.* comes once the board offers its sound, also without a file; the owner says whether a
-// speaker is connected (hw/sound/host_sounds tells the driver), and from then on the files of the board follow the
-// sounds, each encoded by the program encoder in a thread of its own.
+// speaker is connected (hw/sound/firmware_sounds tells the driver whether the firmware is to keep quiet or have its
+// sounds back), and from then on the files of the board follow the sounds, each encoded by the program encoder in a
+// thread of its own.
 class SoundNode : public rclcpp::Node {
  public:
   explicit SoundNode(const rclcpp::NodeOptions& options)
@@ -291,13 +292,15 @@ class SoundNode : public rclcpp::Node {
     play_pub_ = create_publisher<mowbite_msgs::msg::SoundPlay>("hw/sound/play", 4);
     tone_pub_ = create_publisher<mowbite_msgs::msg::SoundTone>("hw/sound/tone", 4);
     stop_pub_ = create_publisher<std_msgs::msg::Empty>("hw/sound/stop", 1);
-    host_sounds_pub_ = create_publisher<std_msgs::msg::Bool>("hw/sound/host_sounds", LatchedQos(1));
+    firmware_sounds_pub_ = create_publisher<std_msgs::msg::String>("hw/sound/firmware_sounds", LatchedQos(1));
     put_client_ = create_client<mowbite_msgs::srv::SoundFile>("hw/sound/put");
     remove_client_ = create_client<mowbite_msgs::srv::SoundFile>("hw/sound/remove");
     board_state_sub_ = create_subscription<mowbite_msgs::msg::SoundState>(
         "hw/sound/state", LatchedQos(1), [this](mowbite_msgs::msg::SoundState::ConstSharedPtr msg) {
           board_->OnState({msg->available, msg->listed, msg->files, msg->transfer, msg->last_name, msg->last_code},
                           MonotonicSeconds());
+          const std::string error = service_.OnFirmwareSounds(msg->firmware_sounds);
+          if (!error.empty()) RCLCPP_WARN(get_logger(), "What the board took is not stored: %s", error.c_str());
           if (!msg->available) return;
           board_seen_ = true;
           StartOnce();
@@ -312,16 +315,16 @@ class SoundNode : public rclcpp::Node {
       Encoded encoded = encoding_.get();
       board_->OnEncoded(encoded.name, std::move(encoded.bytes), encoded.error);
     }
-    const bool host_sounds = service_.HostSounds();
-    if (host_sounds_sent_ != host_sounds) {
-      std_msgs::msg::Bool msg;
-      msg.data = host_sounds;
-      host_sounds_pub_->publish(msg);
-      host_sounds_sent_ = host_sounds;
+    const std::string firmware_sounds = service_.FirmwareSoundsWanted();
+    if (firmware_sounds_sent_ != firmware_sounds) {
+      std_msgs::msg::String msg;
+      msg.data = firmware_sounds;
+      firmware_sounds_pub_->publish(msg);
+      firmware_sounds_sent_ = firmware_sounds;
     }
     std::map<std::string, std::string> wanted;
     for (const auto& [sha256, wav] : service_.ActiveWavs()) wanted[BoardName(sha256)] = wav;
-    board_->SetWanted(std::move(wanted), host_sounds);
+    board_->SetWanted(std::move(wanted), service_.HostSounds());
     board_->Tick(MonotonicSeconds());
   }
 
@@ -441,7 +444,7 @@ class SoundNode : public rclcpp::Node {
   bool board_seen_ = false;
   bool imported_done_ = false;
   bool started_ = false;
-  std::optional<bool> host_sounds_sent_;
+  std::optional<std::string> firmware_sounds_sent_;
   std::future<Encoded> encoding_;
   std::atomic<bool> stopping_{false};
   std::future<Imported> imported_;
@@ -457,7 +460,7 @@ class SoundNode : public rclcpp::Node {
   rclcpp::Publisher<mowbite_msgs::msg::SoundPlay>::SharedPtr play_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::SoundTone>::SharedPtr tone_pub_;
   rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr stop_pub_;
-  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr host_sounds_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr firmware_sounds_pub_;
   rclcpp::Client<mowbite_msgs::srv::SoundFile>::SharedPtr put_client_;
   rclcpp::Client<mowbite_msgs::srv::SoundFile>::SharedPtr remove_client_;
   rclcpp::Subscription<mowbite_msgs::msg::SoundState>::SharedPtr board_state_sub_;

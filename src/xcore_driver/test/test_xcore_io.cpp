@@ -318,7 +318,7 @@ TEST(XcoreIo, QuietsTheFirmwareOnTheWordOfTheHost) {
   };
   ASSERT_TRUE(wait(15.0, [&] { return io.SoundState().listed; })) << "file and sound service were not claimed";
   // Before the word of the host the board keeps what it has.
-  io.SetHostSounds(false);
+  io.SetFirmwareSounds(FirmwareQuiet::Want::kLeave);
   std::this_thread::sleep_for(std::chrono::seconds(1));
   ASSERT_FALSE(board.definitions().empty());
   for (const Bytes& definitions : board.definitions()) EXPECT_TRUE(definitions.empty());
@@ -330,7 +330,7 @@ TEST(XcoreIo, QuietsTheFirmwareOnTheWordOfTheHost) {
   out.log.TakeAll();
 
   const double start = MonotonicSeconds();
-  io.SetHostSounds(true);
+  io.SetFirmwareSounds(FirmwareQuiet::Want::kQuiet);
   ASSERT_TRUE(wait(5.0, [&] { return board.definitions().size() > configurations; }));
   EXPECT_EQ(board.definitions().back(), HeatshrinkEncode(QuietSoundsJson(2)));
   EXPECT_EQ(board.claims(kSoundService), sound_claims + 1);
@@ -344,7 +344,7 @@ TEST(XcoreIo, QuietsTheFirmwareOnTheWordOfTheHost) {
   const double end = MonotonicSeconds();
 
   // Once: a second yes of the host and the rounds after it send nothing.
-  io.SetHostSounds(true);
+  io.SetFirmwareSounds(FirmwareQuiet::Want::kQuiet);
   std::this_thread::sleep_for(std::chrono::seconds(1));
   EXPECT_EQ(board.definitions().size(), configurations + 1);
   EXPECT_EQ(board.claims(kSoundService), sound_claims + 1);
@@ -360,6 +360,18 @@ TEST(XcoreIo, QuietsTheFirmwareOnTheWordOfTheHost) {
   EXPECT_LE(LargestGap(board.inputs(), start, end), 0.35);
   EXPECT_EQ(out.late_ticks.Take().count, 0u);
   EXPECT_EQ(out.send_failed.Take(), 0u);
+  EXPECT_EQ(io.SoundState().firmware_sounds, "quiet");
+
+  // Own: the empty set goes out once and the board has the sounds of its firmware again.
+  const size_t before_own = board.definitions().size();
+  io.SetFirmwareSounds(FirmwareQuiet::Want::kOwn);
+  ASSERT_TRUE(wait(5.0, [&] {
+    for (size_t i = before_own; i < board.definitions().size(); i++) {
+      if (board.definitions()[i] == HeatshrinkEncode(OwnSoundsJson())) return true;
+    }
+    return false;
+  }));
+  ASSERT_TRUE(wait(10.0, [&] { return io.SoundState().firmware_sounds == "own"; }));
   io.Stop();
 }
 

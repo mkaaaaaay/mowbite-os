@@ -58,6 +58,8 @@ int BoardVolume(double gain);
 // The alarm without a file and the tone of sound.test.
 const std::vector<BoardNote>& AlarmNotes();
 const std::vector<BoardNote>& TestNotes();
+// The notes of a tone of mowbite_api::LoginTones(), empty for another name.
+const std::vector<BoardNote>& LoginNotes(const std::string& tone);
 
 // The speaker of a device that plays files from its own storage (hw/sound): plays a cue as the file of its name on
 // the device, an alarm without one as a tone, and keeps the files there equal to the sounds of the OS, one step at a
@@ -70,6 +72,7 @@ class BoardSink : public Sink {
   void Stop() override;
   bool Ready(const Cue& cue) const override;
   double Test(double gain) override;
+  double LoginTone(const std::string& tone, double gain) override;
   // An alarm plays preempting.
   bool AlarmEndsTheSound() const override { return true; }
 
@@ -85,6 +88,9 @@ class BoardSink : public Sink {
 
  private:
   enum class Busy { kNone, kEncoding, kAsking, kMoving, kRemoving };
+
+  // Plays notes as a tone of the board; the seconds they last.
+  double PlayNotes(const std::vector<BoardNote>& notes, double gain, bool preempt);
 
   bool Has(const std::string& name) const;
   void Begin(Busy busy, const std::string& name, double now);

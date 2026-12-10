@@ -4,8 +4,9 @@ without them). Before the owner says a speaker is there nothing reaches the boar
 refused and only the test tone plays; after the yes the firmware's sounds turn quiet and the files of the board follow
 the sounds of the OS: an upload is encoded (16 kHz mono) and put, plays with the volume and the quiet time, and goes
 again when deleted. The emergency without a file plays the alarm tone. A transfer ends when the mower moves and is put
-again; after a restart of the board the files and the definitions are still there and play. A board without the
-services offers no sound.* method.
+again; after a restart of the board the files and the definitions are still there and play. A tone of the login
+plays on the board, and the no of the owner gives the firmware its sounds back. A board without the services offers no
+sound.* method.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_nx60i_sound.py
 """
@@ -43,7 +44,7 @@ DATUM = (52.0, 9.0, 80.0)
 # The board's folder of the OS's sounds (BoardSoundConfig.dir of xcore_driver).
 BOARD_DIR = "/mb/"
 SOUND_METHODS = ("sound.list", "sound.play", "sound.stop", "sound.volume", "sound.upload", "sound.delete",
-                 "sound.set_quiet", "sound.test", "sound.speaker")
+                 "sound.set_quiet", "sound.test", "sound.speaker", "sound.login_tone")
 
 write_json(FLAGS, {"gps_fix": "fix"})
 
@@ -197,8 +198,9 @@ class TestNx60iSound(unittest.TestCase):
         self.assertEqual(self.ok("sound.list")["speaker"], "unset")
 
     def test_2_after_the_yes_the_board_gets_the_definitions_and_the_files(self):
-        self.assertEqual(self.ok("sound.speaker", {"present": True}), {"speaker": "present"})
+        self.assertEqual(self.ok("sound.speaker", {"present": True}), {"speaker": "present", "board_sounds": "pending"})
         self.assertTrue(self.until(lambda: self.board()["sound"]["definitions"], 20), self.board()["sound"])
+        self.assertTrue(self.until(lambda: self.ok("sound.list")["board_sounds"] == "quiet", 10))
         path = board_file(self.sha256["RAIN_DETECTED"])
         self.assertTrue(self.until(lambda: path in self.files(), 40), self.files())
         self.assertEqual([f for f in self.files() if not f.startswith(BOARD_DIR)], [])
@@ -279,6 +281,15 @@ class TestNx60iSound(unittest.TestCase):
         self.assertTrue(played, self.board()["sound"]["played"])
         self.assertEqual(self.board()["sound"]["definitions"], definitions)
         self.assertIn(path, self.files())
+
+    def test_8_a_tone_of_the_login_then_no_speaker_brings_the_sounds_of_the_firmware_back(self):
+        before = self.played_count()
+        self.assertGreater(self.ok("sound.login_tone", {"tone": "login-opened"})["seconds"], 0)
+        self.assertTrue(self.played_since(before, lambda e: e["kind"] in ("tone", "sequence")),
+                        self.board()["sound"]["played"][before:])
+        self.assertEqual(self.ok("sound.speaker", {"present": False}), {"speaker": "absent", "board_sounds": "pending"})
+        self.assertTrue(self.until(lambda: self.board()["sound"]["definitions"] == {}, 20), self.board()["sound"])
+        self.assertTrue(self.until(lambda: self.ok("sound.list")["board_sounds"] == "own", 10))
 
 
 @launch_testing.post_shutdown_test()

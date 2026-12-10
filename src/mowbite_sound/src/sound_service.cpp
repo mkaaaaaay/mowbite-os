@@ -28,6 +28,7 @@ constexpr char kRefused[] = "SOUND_REFUSED";
 constexpr char kUploadFolder[] = "upload";
 constexpr char kTestMethod[] = "sound.test";
 constexpr char kSpeakerMethod[] = "sound.speaker";
+constexpr char kLoginToneMethod[] = "sound.login_tone";
 // Parts of kMaxPartBytes that hold the largest MP3.
 constexpr int64_t kMaxParts = (static_cast<int64_t>(kMaxMp3Bytes) + kMaxPartBytes - 1) / kMaxPartBytes;
 // Base64 of a part of kMaxPartBytes.
@@ -245,7 +246,9 @@ UploadResult FinishUpload(const UploadJob& job, const Convert& convert) {
 SoundService::SoundService(SoundConfig config, Sink* sink)
     : config_(std::move(config)), sink_(sink), volume_(config_.volume) {
   for (const auto& method : Methods()) {
-    if (config_.ask_speaker || (method != kTestMethod && method != kSpeakerMethod)) offered_.push_back(method);
+    if (config_.ask_speaker || (method != kTestMethod && method != kSpeakerMethod && method != kLoginToneMethod)) {
+      offered_.push_back(method);
+    }
   }
 }
 
@@ -255,6 +258,7 @@ std::string SoundService::Load() {
   upload_.reset();
   volume_ = config_.volume;
   speaker_.reset();
+  board_quiet_ = false;
   quiet_ = SoundQuiet{};
   const std::string problem = LoadStore();
   // Files of the upload folder sounds.json does not name: leftovers of an upload or a crash.
@@ -310,6 +314,8 @@ std::string SoundService::LoadStore() {
     if (said != "present" && said != "absent") return path + ": speaker is present or absent";
     speaker = said == "present";
   }
+  const Json board_quiet = parsed.value("board_quiet", Json(false));
+  if (!board_quiet.is_boolean()) return path + ": board_quiet is true or false";
   SoundQuiet quiet;
   if (parsed.contains("quiet")) {
     mowbite_time::QuietProblem problem;
@@ -321,6 +327,7 @@ std::string SoundService::LoadStore() {
   uploads_ = std::move(kept);
   volume_ = volume.get<int>();
   speaker_ = speaker;
+  board_quiet_ = board_quiet.get<bool>();
   quiet_ = quiet;
   return "";
 }
@@ -339,6 +346,7 @@ std::string SoundService::Save() {
                 {"situations", situations}, {"uploads", uploads},
                 {"quiet", QuietToJson(quiet_)}};
   if (speaker_) store["speaker"] = SpeakerText(speaker_);
+  if (board_quiet_) store["board_quiet"] = true;
   std::string error;
   if (!mowbite_hold::WriteFileAtomic(StorePath(), store.dump(2) + "\n", &error)) return error;
   return "";
@@ -347,7 +355,8 @@ std::string SoundService::Save() {
 const std::vector<std::string>& SoundService::Methods() {
   static const std::vector<std::string> methods = {"sound.list",   "sound.play",      "sound.stop",
                                                    "sound.volume", "sound.upload",    "sound.delete",
-                                                   "sound.set_quiet", kTestMethod, kSpeakerMethod};
+                                                   "sound.set_quiet", kTestMethod, kSpeakerMethod,
+                                                   kLoginToneMethod};
   return methods;
 }
 
@@ -355,6 +364,7 @@ const std::vector<std::string>& SoundService::Methods() {
 std::optional<RpcOutcome> SoundService::Call(const std::string& method, const Json& params, double now) {
   if (config_.ask_speaker && method == kTestMethod) return Test();
   if (config_.ask_speaker && method == kSpeakerMethod) return SetSpeaker(params);
+  if (config_.ask_speaker && method == kLoginToneMethod) return LoginTone(params);
   if (method == "sound.list") return List();
   if (method == "sound.play") return Play(params);
   if (method == "sound.stop") return Stop();
@@ -422,6 +432,7 @@ void SoundService::OnState(const std::string& state, const std::string& sub_stat
   state_from_events_ = true;
   if (state == before) return;
   if (state == "MOWING" && before != "PAUSED") Announce("MOWING_START", now);
+  if (state == "MANUAL_MOWING") Announce("MANUAL_MOWING_START", now);
   if (state == "PAUSED") Announce("MOWING_PAUSED", now);
   if (state == "DOCKING") Announce("DOCKING_START", now);
   if (state == "AREA_RECORDING") Announce("AREA_RECORDING_MODE", now);
@@ -562,6 +573,7 @@ RpcOutcome SoundService::List() const {
   Json result{{"situations", situations},
               {"volume", volume_},
               {"speaker", config_.ask_speaker ? Json(SpeakerText(speaker_)) : Json()},
+              {"board_sounds", BoardSounds()},
               {"quiet", QuietToJson(quiet_)}};
   quiet_clock_.StatusToJson(&result);
   return Ok(result);
@@ -591,6 +603,21 @@ RpcOutcome SoundService::Test() {
   return Ok(Json{{"seconds", seconds}, {"volume", volume}});
 }
 
+RpcOutcome SoundService::LoginTone(const Json& params) {
+  const Json tone = params.is_object() ? params.value("tone", Json()) : Json();
+  const auto& tones = mowbite_api::LoginTones();
+  if (!tone.is_string() || std::find(tones.begin(), tones.end(), tone.get<std::string>()) == tones.end()) {
+    std::string names;
+    for (const auto& name : tones) names += (names.empty() ? "" : ", ") + name;
+    return Invalid("params are {\"tone\": one of " + names + "}");
+  }
+  if (InEmergency()) return Refuse("EMERGENCY", "No sound during an emergency");
+  if (!MayPlay()) return Refuse("NO_SPEAKER", "No speaker is confirmed for this mower");
+  if (!sink_->Ready(Cue{})) return Refuse("NOT_READY", "The speaker does not answer yet");
+  const double seconds = volume_ > 0 ? sink_->LoginTone(tone.get<std::string>(), Gain(volume_)) : 0.0;
+  return Ok(Json{{"seconds", seconds}});
+}
+
 RpcOutcome SoundService::SetSpeaker(const Json& params) {
   const Json present = params.is_object() ? params.value("present", Json()) : Json();
   if (!present.is_boolean()) return Invalid("params are {\"present\": true or false}");
@@ -603,7 +630,26 @@ RpcOutcome SoundService::SetSpeaker(const Json& params) {
     return Internal(error);
   }
   if (!*speaker_) sink_->Stop();
-  return Ok(Json{{"speaker", SpeakerText(speaker_)}});
+  return Ok(Json{{"speaker", SpeakerText(speaker_)}, {"board_sounds", BoardSounds()}});
+}
+
+std::string SoundService::FirmwareSoundsWanted() const {
+  if (!config_.ask_speaker) return "";
+  if (speaker_ == true) return "quiet";
+  return board_quiet_ ? "own" : "";
+}
+
+std::string SoundService::OnFirmwareSounds(const std::string& taken) {
+  if (!config_.ask_speaker || (taken != "quiet" && taken != "own") || board_quiet_ == (taken == "quiet")) return "";
+  board_quiet_ = taken == "quiet";
+  return Save();
+}
+
+Json SoundService::BoardSounds() const {
+  if (!config_.ask_speaker) return Json();
+  const bool quiet = speaker_ == true;
+  if (quiet != board_quiet_) return "pending";
+  return quiet ? "quiet" : "own";
 }
 
 RpcOutcome SoundService::Stop() {

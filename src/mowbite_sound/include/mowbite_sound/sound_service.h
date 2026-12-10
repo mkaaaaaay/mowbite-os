@@ -79,6 +79,8 @@ class Sink {
   virtual bool Ready(const Cue&) const { return true; }
   // A short tone that tells the owner whether a speaker is there; the s it lasts.
   virtual double Test(double /*gain*/) { return 0; }
+  // A tone of mowbite_api::LoginTones(); the s it lasts.
+  virtual double LoginTone(const std::string& /*tone*/, double /*gain*/) { return 0; }
   // Whether the Play of an alarm also ends the sound that plays; then no Stop goes before it, which could reach the
   // device after it.
   virtual bool AlarmEndsTheSound() const { return false; }
@@ -163,6 +165,13 @@ class SoundService {
   const SoundQuiet& quiet() const { return quiet_; }
   // The owner said that the speaker he was asked for is there: the host plays the sounds of the mower.
   bool HostSounds() const { return config_.ask_speaker && MayPlay(); }
+  // hw/sound/firmware_sounds: quiet while the host plays the sounds, own to bring back those of the firmware after
+  // they were turned quiet, else empty.
+  std::string FirmwareSoundsWanted() const;
+  // firmware_sounds of hw/sound/state: what the board took in this run of the driver; "" or why it was not stored.
+  std::string OnFirmwareSounds(const std::string& taken);
+  // board_sounds of sound.list: own, quiet, pending, null where the OS does not ask for the speaker.
+  Json BoardSounds() const;
   // The sound of every situation that has one: SHA-256 of its original -> its WAV.
   std::map<std::string, std::string> ActiveWavs() const;
 
@@ -239,6 +248,7 @@ class SoundService {
   RpcOutcome Volume(const Json& params);
   RpcOutcome SetQuiet(const Json& params);
   RpcOutcome Test();
+  RpcOutcome LoginTone(const Json& params);
   RpcOutcome SetSpeaker(const Json& params);
   // No speaker is asked for, or the owner said it is there.
   bool MayPlay() const { return !config_.ask_speaker || speaker_ == true; }
@@ -257,6 +267,8 @@ class SoundService {
   int volume_;
   // What the owner said of the speaker, nothing yet without a value.
   std::optional<bool> speaker_;
+  // The board holds the definitions that keep its firmware quiet, as its driver told last; stored.
+  bool board_quiet_ = false;
   SoundQuiet quiet_;
   mowbite_time::QuietClock quiet_clock_;
   int64_t hold_until_ = 0;

@@ -115,6 +115,8 @@ void BoardSound::SetServices(std::optional<uint32_t> file_version, std::optional
   const bool available = dialect_ && sound_version && (*sound_version == 1 || *sound_version == 2);
   BoardSoundState fresh;
   fresh.available = available;
+  // The board keeps the definitions it took on its flash.
+  fresh.firmware_sounds = state_.firmware_sounds;
   fresh.last_name = state_.last_name;
   fresh.last_code = state_.last_code;
   state_ = fresh;
@@ -460,9 +462,12 @@ void BoardSound::EndFile(const std::string& code, double now) {
 }
 
 FirmwareQuiet::Step FirmwareQuiet::Tick(double now, bool standing, bool sound_runs, bool file_runs) {
+  // Another word of the host sends again.
+  if ((state_ == State::kDone || state_ == State::kRefused) && want_ != sent_) state_ = State::kIdle;
   switch (state_) {
     case State::kIdle:
-      if (!host_sounds_ || !standing || !sound_runs) return Step::kNone;
+      if (want_ == Want::kLeave || !standing || !sound_runs) return Step::kNone;
+      sent_ = want_;
       state_ = State::kSending;
       sent_s_ = now;
       return Step::kSend;
@@ -476,8 +481,6 @@ FirmwareQuiet::Step FirmwareQuiet::Tick(double now, bool standing, bool sound_ru
       return file_runs ? Step::kRefused : Step::kAway;
     case State::kDone:
     case State::kRefused:
-      // The next yes of the host sends them again.
-      if (!host_sounds_) state_ = State::kIdle;
       return Step::kNone;
   }
   return Step::kNone;

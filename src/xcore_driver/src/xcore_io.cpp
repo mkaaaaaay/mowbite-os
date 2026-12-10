@@ -267,9 +267,9 @@ BoardSoundState XcoreIo::SoundState() {
   return sound_.state();
 }
 
-void XcoreIo::SetHostSounds(bool on) {
+void XcoreIo::SetFirmwareSounds(FirmwareQuiet::Want want) {
   std::lock_guard<std::mutex> lock(mutex_);
-  quiet_.SetHostSounds(on);
+  quiet_.SetWant(want);
 }
 
 void XcoreIo::QuietFirmware(double now, std::vector<LinkEvent>& events) {
@@ -278,27 +278,33 @@ void XcoreIo::QuietFirmware(double now, std::vector<LinkEvent>& events) {
     case FirmwareQuiet::Step::kNone:
       break;
     case FirmwareQuiet::Step::kSend: {
+      const bool quiet = quiet_.sent() == FirmwareQuiet::Want::kQuiet;
       std::map<uint32_t, std::vector<Section>> registers;
       for (uint32_t version : {1u, 2u}) {
-        registers[version] = {{sound::kRegDefinitions, HeatshrinkEncode(QuietSoundsJson(version))}};
+        registers[version] = {
+            {sound::kRegDefinitions, HeatshrinkEncode(quiet ? QuietSoundsJson(version) : OwnSoundsJson())}};
       }
       if (Link().SetVersioned(kSoundService, std::move(registers)) && Link().ClaimAgain(kSoundService, now, events)) {
-        outbox_.log.Info("The host plays the sounds: the board gets definitions that turn off its own");
+        outbox_.log.Info(quiet ? "The host plays the sounds: the board gets definitions that turn off its own"
+                               : "The board gets an empty set of definitions to have its own sounds back");
       } else {
         Link().SetVersioned(kSoundService, {});
         quiet_.NotSent();
-        outbox_.log.Warn("The sound service takes no sound definitions: the board keeps its own sounds");
+        outbox_.log.Warn("The sound service takes no sound definitions: the board keeps what it had");
+        if (quiet) sound_.SetFirmwareSounds("own");
       }
       break;
     }
     case FirmwareQuiet::Step::kTaken:
       Link().SetVersioned(kSoundService, {});
       outbox_.log.Info("The board took the sound definitions and stores them");
+      sound_.SetFirmwareSounds(quiet_.sent() == FirmwareQuiet::Want::kQuiet ? "quiet" : "own");
       break;
     case FirmwareQuiet::Step::kRefused:
       Link().SetVersioned(kSoundService, {});
       Link().ClaimAgain(kSoundService, now, events);
-      outbox_.log.Warn("The board did not take the sound definitions: it keeps its own sounds");
+      outbox_.log.Warn("The board did not take the sound definitions: it keeps what it had");
+      if (quiet_.sent() == FirmwareQuiet::Want::kQuiet) sound_.SetFirmwareSounds("own");
       break;
     case FirmwareQuiet::Step::kAway:
       Link().SetVersioned(kSoundService, {});
@@ -312,7 +318,8 @@ void XcoreIo::NoteSound(double now) {
   if (state == sound_noted_) return;
   const bool only_progress = state.transfer == sound_noted_.transfer && state.files == sound_noted_.files &&
                              state.last_name == sound_noted_.last_name && state.last_code == sound_noted_.last_code &&
-                             state.available == sound_noted_.available && state.listed == sound_noted_.listed;
+                             state.available == sound_noted_.available && state.listed == sound_noted_.listed &&
+                             state.firmware_sounds == sound_noted_.firmware_sounds;
   if (only_progress && now - sound_noted_s_ < kSoundProgressS) return;
   sound_noted_ = state;
   sound_noted_s_ = now;

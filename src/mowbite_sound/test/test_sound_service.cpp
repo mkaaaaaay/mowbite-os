@@ -30,6 +30,11 @@ struct FakeSink : Sink {
     test_gain = gain;
     return 0.6;
   }
+  double LoginTone(const std::string& tone, double gain) override {
+    calls.push_back("login " + tone);
+    test_gain = gain;
+    return 0.2;
+  }
   std::vector<std::string> calls;
   std::vector<Cue> cues;
   bool ready = true;
@@ -123,10 +128,11 @@ TEST(SoundService, EventsAndStatesBecomeSituations) {
   f.service->OnEvent(Json("not an object"), 13);
   f.service->OnEvent(f.Event("SCHEDULE_START", {{"seconds", 10}}), 14);
   f.service->OnEvent(f.Event("SCHEDULE_START_CANCELED", {{"source", "rpc"}}), 15);
+  f.service->OnEvent(f.Event("STATE", {{"state", "MANUAL_MOWING"}}), 16);
   EXPECT_EQ(f.sink.calls, (std::vector<std::string>{"play MOWING_START", "play MOWING_PAUSED", "play MOWING_COMPLETE",
                                                      "play DOCKING_START", "play RAIN_DETECTED", "play LOW_BATTERY",
                                                      "play DOCKING_FAILED", "play AREA_RECORDING_MODE",
-                                                     "play SCHEDULE_START"}));
+                                                     "play SCHEDULE_START", "play MANUAL_MOWING_START"}));
 }
 
 TEST(SoundService, ASituationPlaysAtMostOnceInMinGap) {
@@ -374,7 +380,7 @@ TEST(SoundService, ListShowsEverySituationAndPlayAndStopReachTheSink) {
   const auto list = f.service->Call("sound.list", Json::object(), 0);
   ASSERT_TRUE(list && list->ok);
   const Json& situations = list->result["situations"];
-  ASSERT_EQ(situations.size(), 13u);
+  ASSERT_EQ(situations.size(), 14u);
   EXPECT_EQ(situations[0]["name"], "MOWING_START");
   EXPECT_EQ(situations[0]["file"],
             (Json{{"source", "vendor"}, {"size", 1000}, {"sha256", kSha}, {"seconds", 1.5}}));
@@ -420,12 +426,65 @@ TEST(SoundService, WithoutAQuestionTheSpeakerIsNullAndItsMethodsAreNotOffered) {
   ASSERT_TRUE(list->result.contains("speaker"));
   EXPECT_TRUE(list->result["speaker"].is_null());
   const auto offered = f.service->Offered();
-  EXPECT_EQ(offered.size() + 2, SoundService::Methods().size());
-  for (const char* method : {"sound.test", "sound.speaker"}) {
+  EXPECT_EQ(offered.size() + 3, SoundService::Methods().size());
+  for (const char* method : {"sound.test", "sound.speaker", "sound.login_tone"}) {
     EXPECT_EQ(std::count(offered.begin(), offered.end(), method), 0) << method;
     EXPECT_FALSE(f.service->Call(method, {{"present", true}}, 0)) << method;
   }
   EXPECT_FALSE(f.service->HostSounds());
+  EXPECT_TRUE(f.sink.calls.empty());
+}
+
+TEST(SoundService, TheSoundsOfTheBoardFollowTheWordOfTheOwnerOnceTheDriverTookThem) {
+  Fixture f(60, true);
+  auto board = [&f] { return f.service->Call("sound.list", Json::object(), 1)->result["board_sounds"]; };
+  EXPECT_EQ(board(), "own");
+  EXPECT_EQ(f.service->FirmwareSoundsWanted(), "");
+  const auto present = f.service->Call("sound.speaker", {{"present", true}}, 1);
+  EXPECT_EQ(present->result, (Json{{"speaker", "present"}, {"board_sounds", "pending"}}));
+  EXPECT_EQ(f.service->FirmwareSoundsWanted(), "quiet");
+  EXPECT_EQ(f.service->OnFirmwareSounds(""), "");
+  EXPECT_EQ(board(), "pending");
+  EXPECT_EQ(f.service->OnFirmwareSounds("quiet"), "");
+  EXPECT_EQ(board(), "quiet");
+  // Stored: after a restart the board still holds them.
+  ASSERT_EQ(f.service->Load(), "");
+  EXPECT_EQ(board(), "quiet");
+  const auto absent = f.service->Call("sound.speaker", {{"present", false}}, 2);
+  EXPECT_EQ(absent->result, (Json{{"speaker", "absent"}, {"board_sounds", "pending"}}));
+  EXPECT_EQ(f.service->FirmwareSoundsWanted(), "own");
+  EXPECT_EQ(f.service->OnFirmwareSounds("own"), "");
+  EXPECT_EQ(board(), "own");
+  EXPECT_EQ(f.service->FirmwareSoundsWanted(), "");
+  ASSERT_EQ(f.service->Load(), "");
+  EXPECT_EQ(f.service->FirmwareSoundsWanted(), "");
+
+  Fixture card;
+  EXPECT_TRUE(card.service->Call("sound.list", Json::object(), 1)->result["board_sounds"].is_null());
+  EXPECT_EQ(card.service->FirmwareSoundsWanted(), "");
+}
+
+TEST(SoundService, TheLoginTonesPlayOnlyOnAConfirmedSpeaker) {
+  Fixture f(60, true);
+  auto tone = [&f](const Json& params) { return f.service->Call("sound.login_tone", params, 1); };
+  EXPECT_EQ(tone({{"tone", "login-request"}})->data["reason"], "NO_SPEAKER");
+  ASSERT_TRUE(f.service->Call("sound.speaker", {{"present", true}}, 1)->ok);
+  for (const Json& params : {Json::object(), Json{{"tone", "beep"}}, Json{{"tone", 3}}}) {
+    EXPECT_EQ(tone(params)->code, mowbite_bridge::kInvalidParams) << params.dump();
+  }
+  const auto opened = tone({{"tone", "login-opened"}});
+  ASSERT_TRUE(opened && opened->ok);
+  EXPECT_EQ(opened->result, (Json{{"seconds", 0.2}}));
+  EXPECT_EQ(f.sink.calls, (std::vector<std::string>{"login login-opened"}));
+  f.sink.ready = false;
+  EXPECT_EQ(tone({{"tone", "login-closed"}})->data["reason"], "NOT_READY");
+  f.sink.ready = true;
+  f.service->OnDriverEmergency(true, 1, 2);
+  EXPECT_EQ(tone({{"tone", "login-closed"}})->data["reason"], "EMERGENCY");
+  f.service->OnDriverEmergency(false, 0, 3);
+  ASSERT_TRUE(f.service->Call("sound.volume", {{"volume", 0}}, 4)->ok);
+  f.sink.calls.clear();
+  EXPECT_EQ(tone({{"tone", "login-refused"}})->result, (Json{{"seconds", 0.0}}));
   EXPECT_TRUE(f.sink.calls.empty());
 }
 
@@ -455,7 +514,7 @@ TEST(SoundService, NothingPlaysButTheTestToneUntilTheOwnerConfirmsTheSpeaker) {
 
   const auto present = f.service->Call("sound.speaker", {{"present", true}}, 5);
   ASSERT_TRUE(present && present->ok);
-  EXPECT_EQ(present->result, (Json{{"speaker", "present"}}));
+  EXPECT_EQ(present->result, (Json{{"speaker", "present"}, {"board_sounds", "pending"}}));
   EXPECT_TRUE(f.service->HostSounds());
   EXPECT_EQ(f.service->Call("sound.list", Json::object(), 5)->result["speaker"], "present");
   EXPECT_TRUE(f.service->Call("sound.play", {{"situation", "MOWING_START"}}, 5)->ok);
@@ -472,7 +531,7 @@ TEST(SoundService, NothingPlaysButTheTestToneUntilTheOwnerConfirmsTheSpeaker) {
   f.sink.calls.clear();
   const auto absent = f.service->Call("sound.speaker", {{"present", false}}, 8);
   ASSERT_TRUE(absent && absent->ok);
-  EXPECT_EQ(absent->result, (Json{{"speaker", "absent"}}));
+  EXPECT_EQ(absent->result, (Json{{"speaker", "absent"}, {"board_sounds", "own"}}));
   EXPECT_FALSE(f.service->HostSounds());
   EXPECT_EQ(f.sink.calls, (std::vector<std::string>{"stop"}));
   EXPECT_EQ(f.service->Call("sound.play", {{"situation", "MOWING_START"}}, 9)->data["reason"], "NO_SPEAKER");

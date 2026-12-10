@@ -217,7 +217,10 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
        {"The window at the mower belongs to the device that asked for it: the secret sent does not fit its commit",
         {}}},
       {"AUTH_NO_WINDOW", {"Only while the window opened by a press at the mower is open", {}}},
-      {"AUTH_QUIET_HOURS", {"Not within the quiet time of the sounds: the mower would beep", {}}},
+      {"AUTH_QUIET_HOURS",
+       {"Sent by hosts before api 92; since then a request in the quiet time is taken and the mower does not beep for "
+        "it",
+        {}}},
       {"AUTH_REPLAY", {"The number of the confirmed call is not higher than the one before", {}}},
       {"AUTH_REQUEST_CONFLICT", {"Two devices asked for the window at the same time: both requests lapsed", {}}},
       {"AUTH_THROTTLED",

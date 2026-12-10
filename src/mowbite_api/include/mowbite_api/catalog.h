@@ -13,7 +13,7 @@ namespace mowbite_api {
 using Json = nlohmann::ordered_json;
 
 // The version of the app interface: one up for every change of the catalog, and only by adding (test_schema.cpp).
-constexpr int kApi = 91;
+constexpr int kApi = 92;
 
 // The break of the app interface: one up for a change that is not only adding (what counts: x-api-break in the
 // schema); an app goes with the OS of the same break whose api is at least the one it needs.
@@ -316,6 +316,8 @@ bool ObstacleLiving(const std::string& kind);
 int ObstacleActionRank(const std::string& action);
 // The situations of sound.list in their order.
 const std::vector<SoundSituation>& SoundSituations();
+// The tones of the login of the host that sound.login_tone plays.
+const std::vector<std::string>& LoginTones();
 
 // The event of this type, nullptr for a type the catalog does not know.
 const EventEntry* FindEvent(const std::string& type);

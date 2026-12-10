@@ -63,11 +63,14 @@ struct BoardSoundState {
   // How the last put or remove ended: its name and a code, empty for success.
   std::string last_name;
   std::string last_code;
+  // firmware_sounds of hw/sound/state: quiet, own or empty.
+  std::string firmware_sounds;
 
   bool operator==(const BoardSoundState& o) const {
     return available == o.available && listed == o.listed && files == o.files && free_bytes == o.free_bytes &&
            total_bytes == o.total_bytes && transfer == o.transfer && transfer_done == o.transfer_done &&
-           transfer_bytes == o.transfer_bytes && last_name == o.last_name && last_code == o.last_code;
+           transfer_bytes == o.transfer_bytes && last_name == o.last_name && last_code == o.last_code &&
+           firmware_sounds == o.firmware_sounds;
   }
 };
 
@@ -118,6 +121,10 @@ class BoardSound {
   void OnResult(const LinkEvent& event, double now);
   // The main volume to send before the next call, when it differs from the one the board has.
   std::optional<uint8_t> TakeVolume();
+  // What the board took of the definitions of FirmwareQuiet.
+  void SetFirmwareSounds(const std::string& taken) {
+    state_.firmware_sounds = taken;
+  }
 
   const BoardSoundState& state() const {
     return state_;
@@ -174,26 +181,33 @@ class BoardSound {
   std::vector<std::string> log_;
 };
 
-// When the definitions that keep the firmware from playing sounds of its own go to the board: once after the host
-// said that it plays the sounds, and only while the mower stands with the blade off, because the board writes every
-// set it takes to its flash. They stay there; nothing here brings the sounds of the firmware back.
+// When sound definitions go to the board: those that keep the firmware from playing sounds of its own once the host
+// plays the sounds, an empty set that brings the sounds of the firmware back once the host wants them back. Each once
+// per word of the host and only while the mower stands with the blade off, because the board writes every set it
+// takes to its flash and keeps it there.
 class FirmwareQuiet {
  public:
+  // hw/sound/firmware_sounds: quiet, own, or leave the board as it is.
+  enum class Want { kLeave, kQuiet, kOwn };
+
   explicit FirmwareQuiet(double take_s) : take_s_(take_s) {
   }
 
-  // The last word on hw/sound/host_sounds.
-  void SetHostSounds(bool on) {
-    host_sounds_ = on;
+  void SetWant(Want want) {
+    want_ = want;
+  }
+  // What the definitions of the last kSend are for.
+  Want sent() const {
+    return sent_;
   }
 
   enum class Step {
     kNone,
-    // Give the sound service the definitions and claim it again.
+    // Give the sound service the definitions of sent() and claim it again.
     kSend,
     // The service runs with them: later claims go without, the board has them.
     kTaken,
-    // The service does not run with them: claim it again without, the firmware keeps its sounds.
+    // The service does not run with them: claim it again without, the board keeps what it had.
     kRefused,
     // The board went away meanwhile: later claims go without, the next try waits for the service.
     kAway,
@@ -208,7 +222,8 @@ class FirmwareQuiet {
  private:
   enum class State { kIdle, kSending, kDone, kRefused };
   double take_s_;
-  bool host_sounds_ = false;
+  Want want_ = Want::kLeave;
+  Want sent_ = Want::kLeave;
   State state_ = State::kIdle;
   double sent_s_ = 0;
 };

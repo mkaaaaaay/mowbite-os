@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "mowbite_api/catalog.h"
 #include "mowbite_sound/board_sink.h"
 
 using namespace mowbite_sound;
@@ -61,6 +62,11 @@ TEST(BoardSink, NamesAndLevels) {
   // What the driver takes as one tone: at most 8 notes.
   EXPECT_LE(AlarmNotes().size(), 8u);
   EXPECT_LE(TestNotes().size(), 8u);
+  for (const auto& tone : mowbite_api::LoginTones()) {
+    EXPECT_FALSE(LoginNotes(tone).empty()) << tone;
+    EXPECT_LE(LoginNotes(tone).size(), 8u) << tone;
+  }
+  EXPECT_TRUE(LoginNotes("beep").empty());
 }
 
 TEST(BoardSink, PlaysTheFileOfTheCueAndAnAlarmWithoutOneAsATone) {
@@ -95,8 +101,11 @@ TEST(BoardSink, PlaysTheFileOfTheCueAndAnAlarmWithoutOneAsATone) {
   rig.sink->Play({"MOWING_START", "", 0, false, ""});
   EXPECT_EQ(rig.Take(), (Calls{"stop"}));
 
-  EXPECT_DOUBLE_EQ(rig.sink->Test(0.25), 0.6);
+  EXPECT_DOUBLE_EQ(rig.sink->Test(0.25), 0.72);
   EXPECT_EQ(rig.Take(), (Calls{"tone 3 25 preempt"}));
+  // A tone of the login waits for the sound that plays.
+  EXPECT_DOUBLE_EQ(rig.sink->LoginTone("login-opened", 0.25), 0.2);
+  EXPECT_EQ(rig.Take(), (Calls{"tone 2 25"}));
 }
 
 TEST(BoardSink, MovesNothingUntilTheOwnerConfirmedTheSpeaker) {

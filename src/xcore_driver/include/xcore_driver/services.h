@@ -152,6 +152,8 @@ std::optional<SoundDialect> SoundDialectOf(uint32_t file_version);
 // The definitions that keep the firmware of this version of the sound service from playing by itself: every sound
 // it has a default for at volume 0, but the ping of the board before a host claims it. Empty for other versions.
 std::string QuietSoundsJson(uint32_t sound_version);
+// The empty set of definitions: the board drops those it stored and plays the defaults of its firmware again.
+std::string OwnSoundsJson();
 
 // Bits of the board's emergency reason; the driver passes bits 0 to 12 on in hw/status with the same numbers.
 namespace reason {

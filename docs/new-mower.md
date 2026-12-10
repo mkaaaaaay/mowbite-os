@@ -136,11 +136,14 @@ Duties:
   the driver, the host puts the file again. `files` of the state names only complete files. `play` and `tone` carry
   the level of that sound (0 to 100); where the board has one main volume that it stores, set it only when the level
   changes. A loss of the sound of the board never stops the mower and never latches. A board that plays sounds of
-  its own (start, emergency) leaves them alone until `hw/sound/host_sounds` says true: the owner has confirmed a
-  speaker and the host plays the sounds from then on. Without a message or with false the driver changes nothing
-  at the board. Where turning them off writes the flash of the board, do it once and only while the mower stands
-  with the blade off (`FirmwareQuiet` of `xcore_driver`); what the board stores stays when the word goes back to
-  false. To use it, start `mowbite_sound` in `platform.py` with `output: hw` in `platform.yaml` (as the NX60i):
+  its own (start, emergency) follows `hw/sound/firmware_sounds` (std_msgs/String, latched): `quiet` once the owner
+  has confirmed a speaker and the host plays the sounds, `own` to give them back after the owner said there is
+  none, anything else and no message changes nothing at the board. Where this writes the flash of the board, send
+  each word once and only while the mower stands with the blade off (`FirmwareQuiet` of `xcore_driver`), and name
+  what the board took in `firmware_sounds` of `hw/sound/state`; `mowbite_sound` stores it and shows it as
+  `board_sounds` of `sound.list`. A mower that leaves MowBite OS without the updater keeps the sounds of its
+  firmware quiet: before, tell the app there is no speaker and wait until `board_sounds` is `own`.
+  To use it, start `mowbite_sound` in `platform.py` with `output: hw` in `platform.yaml` (as the NX60i):
   `sound.*` comes once the board offers its sound, nothing plays and nothing reaches the board until the owner says
   with `sound.speaker` that a speaker is connected (`sound.test` plays a tone before), then the files of the board
   follow the sounds of the OS, each encoded from its WAV by `lame` (parameter `encoder`, a program of its own in the
@@ -710,6 +713,10 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   of a short press, `tone_device`: ALSA device for `aplay`, `unit`, `profile`: the NetworkManager profile of the
   access point, optional `button`: the id of the key the app names, the Tron `on_ok`); without the file there is no
   gesture. The host gives it as `setup_wifi_gesture` in `mowbite/host/status` and the bridge in `system.info`.
+  The login of the host plays its tones (a request, the window opened, refused, closed) on `tone_device` of that
+  file, else through `sound.login_tone` on the speaker the OS plays (a board, once the owner confirmed it). A press
+  always gets its tone; the drops of a waiting request and an open window stay away in the quiet time of the sounds,
+  and `tone` of `mowbite/auth/status` says whether they can be heard now.
 - SSH of the owner (optional): `host.ssh` turns SSH on with a password of root the owner gives, or off; it is off
   from the start. The host handles it only where `/etc/ssh/sshd_config.d/mowbite.conf` is (the rootfs of MowBite:
   root with a password from private networks only) and sshd starts by `ssh.socket`; `ssh` of `mowbite/host/status`

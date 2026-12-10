@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 namespace mowbite_sound {
 
@@ -19,7 +20,7 @@ const std::vector<BoardNote>& AlarmNotes() {
 }
 
 const std::vector<BoardNote>& TestNotes() {
-  static const std::vector<BoardNote> notes = {{660, 150}, {880, 150}, {1320, 300}};
+  static const std::vector<BoardNote> notes = {{523, 180}, {659, 180}, {784, 360}};
   return notes;
 }
 
@@ -52,11 +53,32 @@ bool BoardSink::Ready(const Cue& cue) const {
   return state_.available && (cue.path.empty() || Has(BoardName(cue.sha256)));
 }
 
-double BoardSink::Test(double gain) {
-  port_.tone(TestNotes(), BoardVolume(gain), true);
+const std::vector<BoardNote>& LoginNotes(const std::string& tone) {
+  static const std::map<std::string, std::vector<BoardNote>> notes = {
+      {"login-request", {{1568, 70}}},
+      {"login-opened", {{1319, 80}, {1760, 120}}},
+      {"login-refused", {{392, 140}, {0, 90}, {392, 180}}},
+      {"login-closed", {{1760, 80}, {1175, 140}}},
+  };
+  static const std::vector<BoardNote> none;
+  const auto found = notes.find(tone);
+  return found == notes.end() ? none : found->second;
+}
+
+double BoardSink::PlayNotes(const std::vector<BoardNote>& notes, double gain, bool preempt) {
+  port_.tone(notes, BoardVolume(gain), preempt);
   double ms = 0;
-  for (const auto& note : TestNotes()) ms += note.ms;
+  for (const auto& note : notes) ms += note.ms;
   return ms / 1000.0;
+}
+
+double BoardSink::LoginTone(const std::string& tone, double gain) {
+  const auto& notes = LoginNotes(tone);
+  return notes.empty() ? 0 : PlayNotes(notes, gain, false);
+}
+
+double BoardSink::Test(double gain) {
+  return PlayNotes(TestNotes(), gain, true);
 }
 
 void BoardSink::SetWanted(std::map<std::string, std::string> wanted, bool sync) {

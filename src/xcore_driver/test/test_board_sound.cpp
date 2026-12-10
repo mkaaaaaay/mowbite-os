@@ -241,6 +241,15 @@ TEST(BoardSound, NeedsBothServicesInAKnownVersion) {
   EXPECT_TRUE(sound.state().available);
 }
 
+TEST(BoardSound, TheTakenDefinitionsOutlastANewClaim) {
+  BoardSound sound;
+  sound.SetServices(2, 2, 0);
+  sound.SetFirmwareSounds("quiet");
+  sound.SetServices(std::nullopt, std::nullopt, 1);
+  sound.SetServices(2, 2, 2);
+  EXPECT_EQ(sound.state().firmware_sounds, "quiet");
+}
+
 TEST(BoardSound, ListsTheFilesAtTheStart) {
   Rig rig;
   for (int i = 0; i < 12; i++) rig.board.files["/mb/f" + std::to_string(10 + i) + ".mp3"] = {{1}, 7};
@@ -512,9 +521,9 @@ TEST(FirmwareQuiet, WaitsForTheHostTheStandAndTheService) {
   FirmwareQuiet quiet(6.0);
   // Without a word of the host nothing goes to the board.
   EXPECT_EQ(quiet.Tick(0, true, true, true), Step::kNone);
-  quiet.SetHostSounds(false);
+  quiet.SetWant(FirmwareQuiet::Want::kLeave);
   EXPECT_EQ(quiet.Tick(1, true, true, true), Step::kNone);
-  quiet.SetHostSounds(true);
+  quiet.SetWant(FirmwareQuiet::Want::kQuiet);
   // Driving or mowing: the board would write its flash meanwhile.
   EXPECT_EQ(quiet.Tick(2, false, true, true), Step::kNone);
   EXPECT_EQ(quiet.Tick(3, true, false, true), Step::kNone);
@@ -524,7 +533,7 @@ TEST(FirmwareQuiet, WaitsForTheHostTheStandAndTheService) {
 TEST(FirmwareQuiet, GoesOutOnce) {
   using Step = FirmwareQuiet::Step;
   FirmwareQuiet quiet(6.0);
-  quiet.SetHostSounds(true);
+  quiet.SetWant(FirmwareQuiet::Want::kQuiet);
   ASSERT_EQ(quiet.Tick(0, true, true, true), Step::kSend);
   EXPECT_EQ(quiet.Tick(0.1, true, false, true), Step::kNone);
   // Moving off meanwhile takes nothing back.
@@ -533,17 +542,40 @@ TEST(FirmwareQuiet, GoesOutOnce) {
   // The board has them: a restart of the service or of the board sends nothing again.
   EXPECT_EQ(quiet.Tick(3.0, true, false, false), Step::kNone);
   EXPECT_EQ(quiet.Tick(20.0, true, true, true), Step::kNone);
-  // A no of the host sends nothing; its next yes does.
-  quiet.SetHostSounds(false);
+  // Leave sends nothing; the next word that asks for something does.
+  quiet.SetWant(FirmwareQuiet::Want::kLeave);
   EXPECT_EQ(quiet.Tick(21.0, true, true, true), Step::kNone);
-  quiet.SetHostSounds(true);
+  quiet.SetWant(FirmwareQuiet::Want::kQuiet);
   EXPECT_EQ(quiet.Tick(22.0, true, true, true), Step::kSend);
+  EXPECT_EQ(quiet.sent(), FirmwareQuiet::Want::kQuiet);
+}
+
+TEST(FirmwareQuiet, OwnBringsTheSoundsBackOnceInTheStand) {
+  using Step = FirmwareQuiet::Step;
+  FirmwareQuiet quiet(6.0);
+  quiet.SetWant(FirmwareQuiet::Want::kQuiet);
+  ASSERT_EQ(quiet.Tick(0, true, true, true), Step::kSend);
+  ASSERT_EQ(quiet.Tick(1.0, true, true, true), Step::kTaken);
+  quiet.SetWant(FirmwareQuiet::Want::kOwn);
+  EXPECT_EQ(quiet.Tick(2.0, false, true, true), Step::kNone);
+  EXPECT_EQ(quiet.Tick(3.0, true, true, true), Step::kSend);
+  EXPECT_EQ(quiet.sent(), FirmwareQuiet::Want::kOwn);
+  EXPECT_EQ(quiet.Tick(4.0, true, true, true), Step::kTaken);
+  EXPECT_EQ(quiet.Tick(30.0, true, true, true), Step::kNone);
+  // A word that changes while a set is on its way goes out after it.
+  quiet.SetWant(FirmwareQuiet::Want::kQuiet);
+  ASSERT_EQ(quiet.Tick(31.0, true, true, true), Step::kSend);
+  quiet.SetWant(FirmwareQuiet::Want::kOwn);
+  EXPECT_EQ(quiet.Tick(31.1, true, false, true), Step::kNone);
+  EXPECT_EQ(quiet.Tick(32.0, true, true, true), Step::kTaken);
+  EXPECT_EQ(quiet.Tick(33.0, true, true, true), Step::kSend);
+  EXPECT_EQ(quiet.sent(), FirmwareQuiet::Want::kOwn);
 }
 
 TEST(FirmwareQuiet, ARefusalLeavesTheSoundsOfTheFirmware) {
   using Step = FirmwareQuiet::Step;
   FirmwareQuiet quiet(6.0);
-  quiet.SetHostSounds(true);
+  quiet.SetWant(FirmwareQuiet::Want::kQuiet);
   ASSERT_EQ(quiet.Tick(0, true, true, true), Step::kSend);
   EXPECT_EQ(quiet.Tick(5.9, true, false, true), Step::kNone);
   EXPECT_EQ(quiet.Tick(6.0, true, false, true), Step::kRefused);
@@ -552,7 +584,7 @@ TEST(FirmwareQuiet, ARefusalLeavesTheSoundsOfTheFirmware) {
   EXPECT_EQ(quiet.Tick(60.0, true, true, true), Step::kNone);
 
   FirmwareQuiet unsent(6.0);
-  unsent.SetHostSounds(true);
+  unsent.SetWant(FirmwareQuiet::Want::kQuiet);
   ASSERT_EQ(unsent.Tick(0, true, true, true), Step::kSend);
   unsent.NotSent();
   EXPECT_EQ(unsent.Tick(0.1, true, true, true), Step::kNone);
@@ -562,7 +594,7 @@ TEST(FirmwareQuiet, ARefusalLeavesTheSoundsOfTheFirmware) {
 TEST(FirmwareQuiet, ABoardThatWentAwayIsAskedAgain) {
   using Step = FirmwareQuiet::Step;
   FirmwareQuiet quiet(6.0);
-  quiet.SetHostSounds(true);
+  quiet.SetWant(FirmwareQuiet::Want::kQuiet);
   ASSERT_EQ(quiet.Tick(0, true, true, true), Step::kSend);
   EXPECT_EQ(quiet.Tick(6.0, true, false, false), Step::kAway);
   EXPECT_EQ(quiet.Tick(7.0, true, false, true), Step::kNone);
