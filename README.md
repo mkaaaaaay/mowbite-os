@@ -138,8 +138,9 @@ On top of that:
 
 What you should know:
 
-- The MQTT broker on the mower has no login. Whoever is in your network can command the mower. Keep it in a network
-  you trust and never open its ports to the internet.
+- Out of the box the MQTT broker on the mower has no login: whoever is in your network can command the mower. Turn
+  the login on in the app; then without an account the mower can only be stopped, and Home Assistant needs an account
+  of its own. Either way, never open its ports to the internet.
 - Bumper, lift and stop button are the emergency stop. Nothing in the software replaces them.
 
 ## How it works
