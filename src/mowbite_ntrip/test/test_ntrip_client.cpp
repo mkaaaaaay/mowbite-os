@@ -216,6 +216,30 @@ TEST_F(Fixture, ChangedAccessWhileConnectedReconnectsAtOnce) {
   EXPECT_EQ(client.BeginAttempt(5).rfind("GET /N ", 0), 0u);
 }
 
+TEST_F(Fixture, AnotherWayReconnectsAtOnce) {
+  client.SetConfig(Config(), 0);
+  Stream(0);
+  client.Reroute(5);
+  ASSERT_TRUE(client.CloseReason(5));
+  EXPECT_EQ(*client.CloseReason(5), "the way to the caster changed");
+  client.OnClosed(5, "");
+  EXPECT_TRUE(client.ShouldConnect(5));
+  // Waiting after a failure: the new way is tried at once.
+  client.BeginAttempt(5);
+  client.OnClosed(6, "connect: timeout");
+  EXPECT_FALSE(client.ShouldConnect(7));
+  client.Reroute(7);
+  EXPECT_TRUE(client.ShouldConnect(7));
+  // A refused login of an access without a frame keeps its long wait (a 401 soon after frames is a relogin).
+  client.SetConfig(Config("N"), 7);
+  client.BeginAttempt(7);
+  Bytes("HTTP/1.1 401 Unauthorized\r\n\r\n", 7);
+  ASSERT_EQ(client.state(), ClientState::kRejected);
+  client.OnClosed(7, "");
+  client.Reroute(8);
+  EXPECT_FALSE(client.ShouldConnect(8));
+}
+
 TEST_F(Fixture, RemovedAccessSwitchesOffWithoutLost) {
   client.SetConfig(Config(), 0);
   Stream(0);

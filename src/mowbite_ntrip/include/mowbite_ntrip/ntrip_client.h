@@ -70,6 +70,9 @@ class NtripClient {
   // The access as read from the file; nullopt without a usable file. A changed access ends the wait of a refused login
   // or of failed attempts, and a running connection is closed to start again with it.
   void SetConfig(const std::optional<NtripConfig>& config, double now);
+  // The way to the caster changed (host/route): a running connection closes and starts again at once over the new
+  // way, a wait after failures ends; the wait after a refused login stays.
+  void Reroute(double now);
   const std::optional<NtripConfig>& config() const {
     return config_;
   }

@@ -49,6 +49,15 @@ const char* StateName(ClientState state) {
   return "off";
 }
 
+void NtripClient::Reroute(double now) {
+  if (socket_open_) {
+    close_reason_ = "the way to the caster changed";
+    restart_now_ = true;
+  } else if (state_ == ClientState::kWaiting) {
+    next_attempt_ = now;
+  }
+}
+
 void NtripClient::SetConfig(const std::optional<NtripConfig>& config, double now) {
   if (config == config_) return;
   config_ = config;

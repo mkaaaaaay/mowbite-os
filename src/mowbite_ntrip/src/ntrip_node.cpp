@@ -24,6 +24,7 @@
 #include <mowbite_msgs/msg/sensor_spec.hpp>
 #include <mowbite_msgs/msg/sensor_value.hpp>
 #include <mutex>
+#include <optional>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
 #include <std_msgs/msg/bool.hpp>
@@ -87,6 +88,30 @@ bool SendAll(int fd, const std::string& data, int timeout_ms, const std::atomic<
 
 std::string SourceText(const CorrectionSource& source) {
   return source.host + ":" + std::to_string(source.port) + "/" + source.mountpoint;
+}
+
+// A whole frame within this many s counts as corrections coming in.
+constexpr double kReceivingWithinS = 5.0;
+
+// An address of the caster as getaddrinfo found it.
+struct Address {
+  std::string host;
+  int port = 0;
+  int family = 0;
+  int socktype = 0;
+  int protocol = 0;
+  sockaddr_storage addr{};
+  socklen_t len = 0;
+};
+
+Address AddressOf(const addrinfo& a) {
+  Address address;
+  address.family = a.ai_family;
+  address.socktype = a.ai_socktype;
+  address.protocol = a.ai_protocol;
+  address.len = std::min<socklen_t>(a.ai_addrlen, sizeof(address.addr));
+  std::memcpy(&address.addr, a.ai_addr, address.len);
+  return address;
 }
 
 // getaddrinfo has no time limit: it runs in a thread of its own, which frees what it found once nobody waits.
@@ -170,6 +195,9 @@ class NtripNode : public rclcpp::Node {
     // The hold of an update, from the logic: the access does not change while it lasts.
     hold_sub_ = create_subscription<std_msgs::msg::Int64>(
         "logic/hold", LatchedQos(1), [this](std_msgs::msg::Int64::ConstSharedPtr msg) { hold_until_ = msg->data; });
+    // From mowbite-host over the bridge: the interface the corrections take (the modem), empty for the usual way.
+    route_sub_ = create_subscription<std_msgs::msg::String>(
+        "host/route", LatchedQos(1), [this](std_msgs::msg::String::ConstSharedPtr msg) { OnRoute(msg->data); });
     mowbite_msgs::msg::RpcMethods methods;
     methods.node_id = "mowbite_ntrip";
     methods.methods = AccessMethods(access_over_rpc_);
@@ -389,16 +417,36 @@ class NtripNode : public rclcpp::Node {
       config = *client_.config();
       request = client_.BeginAttempt(MonotonicSeconds());
     }
+    std::string route;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      route = route_;
+    }
+    std::vector<Address> addresses;
     const auto [rc, result] = Resolve(config.host, config.port, connect_timeout_s_, running_);
-    if (rc != 0) {
+    if (rc == 0) {
+      for (addrinfo* a = result; a; a = a->ai_next) addresses.push_back(AddressOf(*a));
+      ::freeaddrinfo(result);
+    } else if (last_good_ && last_good_->host == config.host && last_good_->port == config.port) {
+      // The name goes to the resolver of the system, which may take a WLAN that is down: the last good address.
+      addresses.push_back(*last_good_);
+    } else {
       Failed(std::string("cannot resolve the host: ") + ::gai_strerror(rc));
       return;
     }
     std::string error = "cannot connect";
-    for (addrinfo* a = result; a && fd_ < 0 && running_; a = a->ai_next) {
-      int fd = ::socket(a->ai_family, a->ai_socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, a->ai_protocol);
+    for (const Address& a : addresses) {
+      if (fd_ >= 0 || !running_) break;
+      int fd = ::socket(a.family, a.socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, a.protocol);
       if (fd < 0) continue;
-      if (::connect(fd, a->ai_addr, a->ai_addrlen) != 0 && errno != EINPROGRESS) {
+      // Over that interface or not at all: an unbound socket would take another way.
+      if (!route.empty() &&
+          ::setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, route.c_str(), static_cast<socklen_t>(route.size())) != 0) {
+        error = "cannot bind to " + route + ": " + std::strerror(errno);
+        ::close(fd);
+        continue;
+      }
+      if (::connect(fd, reinterpret_cast<const sockaddr*>(&a.addr), a.len) != 0 && errno != EINPROGRESS) {
         error = std::string("connect: ") + std::strerror(errno);
         ::close(fd);
         continue;
@@ -417,8 +465,10 @@ class NtripNode : public rclcpp::Node {
         continue;
       }
       fd_ = fd;
+      last_good_ = a;
+      last_good_->host = config.host;
+      last_good_->port = config.port;
     }
-    ::freeaddrinfo(result);
     if (fd_ < 0) {
       Failed(error);
       return;
@@ -429,6 +479,15 @@ class NtripNode : public rclcpp::Node {
     }
     std::lock_guard<std::mutex> lock(mutex_);
     client_.OnRequestSent(MonotonicSeconds());
+  }
+
+  void OnRoute(const std::string& route) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (route == route_) return;
+    route_ = route;
+    const std::string way = route.empty() ? "the usual way" : "over " + route;
+    RCLCPP_INFO(get_logger(), "NTRIP goes %s", way.c_str());
+    client_.Reroute(MonotonicSeconds());
   }
 
   // An attempt failed before a socket was open.
@@ -518,6 +577,17 @@ class NtripNode : public rclcpp::Node {
       client_.Tick(now);
     }
     status_pub_->publish(status);
+    // For mowbite-host, which takes the modem for NTRIP when nothing comes over WLAN (ntrip auto).
+    const bool receiving = status.state == "connected" && status.last_frame_age >= 0 &&
+                           status.last_frame_age < kReceivingWithinS;
+    if (receiving_sent_ != receiving) {
+      receiving_sent_ = receiving;
+      mowbite_msgs::msg::MqttPublish corrections;
+      corrections.topic = "mowbite/host/corrections";
+      corrections.payload = receiving ? R"({"receiving":true})" : R"({"receiving":false})";
+      corrections.retain = true;
+      publish_pub_->publish(corrections);
+    }
     mowbite_msgs::msg::SensorValue value;
     value.sensor_id = kStateSensor;
     value.text = status.state;
@@ -584,6 +654,13 @@ class NtripNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::RpcRequest>::SharedPtr rpc_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr idle_sub_;
   rclcpp::Subscription<std_msgs::msg::Int64>::SharedPtr hold_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr route_sub_;
+  // The interface of host/route, empty for none (with mutex_).
+  std::string route_;
+  // Only in the I/O thread: the address of the last connection, for when the name cannot be resolved.
+  std::optional<Address> last_good_;
+  // What mowbite/host/corrections said last.
+  std::optional<bool> receiving_sent_;
   std::atomic<bool> running_{true};
   std::thread io_thread_;
   std::unique_ptr<mowbite_watch::Attached> watch_;
