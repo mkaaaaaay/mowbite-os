@@ -172,6 +172,9 @@ class SoundService {
   std::string OnFirmwareSounds(const std::string& taken);
   // board_sounds of sound.list: own, quiet, pending, null where the OS does not ask for the speaker.
   Json BoardSounds() const;
+  // Whether DOCKING_START would play now at a volume above 0: a speaker that may play, a sound for it, no emergency and
+  // no quiet time. Docking does not start again by itself without it (sound/docking_tone).
+  bool DockingTonePlays() const;
   // The sound of every situation that has one: SHA-256 of its original -> its WAV.
   std::map<std::string, std::string> ActiveWavs() const;
 

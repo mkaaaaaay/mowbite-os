@@ -20,6 +20,7 @@
 #include <optional>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_msgs/msg/empty.hpp>
 #include <std_msgs/msg/int64.hpp>
@@ -385,6 +386,13 @@ class SoundNode : public rclcpp::Node {
         "logic/hold", LatchedQos(1), [this](std_msgs::msg::Int64::ConstSharedPtr msg) { service_.SetHold(msg->data); });
     quiet_source_ = std::make_unique<mowbite_time::QuietSource>(
         *this, [this](const mowbite_time::QuietFacts& facts, int64_t wall) { service_.SetQuietFacts(facts, wall); });
+    // For mowbite_logic: docking starts again by itself only while its tone plays; again each second.
+    docking_tone_pub_ = create_publisher<std_msgs::msg::Bool>("sound/docking_tone", LatchedQos(1));
+    docking_tone_timer_ = create_wall_timer(std::chrono::seconds(1), [this] {
+      std_msgs::msg::Bool msg;
+      msg.data = service_.DockingTonePlays();
+      docking_tone_pub_->publish(msg);
+    });
   }
 
   // sound.* through the bridge, once the files are there.
@@ -457,6 +465,8 @@ class SoundNode : public rclcpp::Node {
   rclcpp::TimerBase::SharedPtr import_timer_;
   rclcpp::TimerBase::SharedPtr upload_timer_;
   rclcpp::TimerBase::SharedPtr board_timer_;
+  rclcpp::TimerBase::SharedPtr docking_tone_timer_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr docking_tone_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::SoundPlay>::SharedPtr play_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::SoundTone>::SharedPtr tone_pub_;
   rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr stop_pub_;

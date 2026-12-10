@@ -1001,3 +1001,23 @@ TEST(SoundUpload, EveryReasonIsInTheCatalogWithTexts) {
     EXPECT_EQ(reason->texts.count("de") + reason->texts.count("en"), 2u) << code;
   }
 }
+
+TEST(SoundService, TheToneOfDockingPlaysOnlyOutsideOfTheQuietTimeWithASpeaker) {
+  Fixture f(60);
+  EXPECT_TRUE(f.service->DockingTonePlays());
+  ASSERT_TRUE(f.service->Call("sound.set_quiet", Json{{"quiet", kNightQuieter}}, 0)->ok);
+  f.service->SetQuietFacts(SafeClock(), kNight);
+  EXPECT_FALSE(f.service->DockingTonePlays());
+  f.service->SetQuietFacts(SafeClock(), 12 * 3600);
+  EXPECT_TRUE(f.service->DockingTonePlays());
+  f.service->OnDriverEmergency(true, 1, 1);
+  EXPECT_FALSE(f.service->DockingTonePlays());
+  f.service->OnDriverEmergency(false, 0, 2);
+  ASSERT_TRUE(f.service->Call("sound.volume", {{"volume", 0}}, 3)->ok);
+  EXPECT_FALSE(f.service->DockingTonePlays());
+  // A speaker asked for plays nothing until the owner confirms it.
+  Fixture asked(60, true);
+  EXPECT_FALSE(asked.service->DockingTonePlays());
+  ASSERT_TRUE(asked.service->Call("sound.speaker", {{"present", true}}, 1)->ok);
+  EXPECT_TRUE(asked.service->DockingTonePlays());
+}

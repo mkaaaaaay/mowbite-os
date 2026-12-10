@@ -476,6 +476,10 @@ void SoundService::UpdateEmergency(Emergency* source, bool emergency, uint32_t b
   if (alarm_ends && !played) sink_->Stop();
 }
 
+bool SoundService::DockingTonePlays() const {
+  return MayPlay() && volume_ > 0 && Active("DOCKING_START") && !InEmergency() && !Quiet();
+}
+
 bool SoundService::Announce(const std::string& situation, double now) {
   if (!MayPlay()) return false;
   const bool alarm = situation == "EMERGENCY" || situation == "LIFT_TRIGGERED";
