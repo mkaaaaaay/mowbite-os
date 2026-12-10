@@ -134,6 +134,10 @@ Reason CoreFacts::UndockEndProblem(double x, double y) const {
   return read_->UndockEndProblem(x, y);
 }
 
+std::optional<double> CoreFacts::UndockDistance(double x, double y) const {
+  return read_->UndockDistance(x, y);
+}
+
 bool CoreFacts::CanDock() const {
   return read_->CanDock();
 }

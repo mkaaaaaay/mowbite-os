@@ -1,5 +1,6 @@
 #include "mowbite_logic/logic_core.h"
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -17,11 +18,30 @@ const char* LogicCore::LeaveWords() const {
   return ContactsBack() ? "straight ahead" : "straight back";
 }
 
-Reason LogicCore::UndockEndProblem(double x, double y) const {
+namespace {
+// m the way out may be shortened to where a longer one ends outside of the areas, and its steps.
+constexpr double kUndockShortest = 0.8;
+constexpr double kUndockStep = 0.1;
+}  // namespace
+
+std::optional<double> LogicCore::UndockDistance(double x, double y) const {
   // The way off the station runs against the way in, whichever way the mower faces.
   const double way_in = dock_ ? dock_->heading : 0.0;
-  const double distance = config_.undock.distance;
-  if (Reachable(drivable_, obstacles_, x - distance * std::cos(way_in), y - distance * std::sin(way_in))) return {};
+  const double longest = config_.undock.distance;
+  const double shortest = std::min(longest, kUndockShortest);
+  const auto fits = [&](double d) {
+    return Reachable(drivable_, obstacles_, x - d * std::cos(way_in), y - d * std::sin(way_in));
+  };
+  for (double d = longest; d > shortest + 1e-9; d -= kUndockStep) {
+    if (fits(d)) return d;
+  }
+  if (fits(shortest)) return shortest;
+  return std::nullopt;
+}
+
+Reason LogicCore::UndockEndProblem(double x, double y) const {
+  if (UndockDistance(x, y)) return {};
+  const double distance = std::min(config_.undock.distance, kUndockShortest);
   return Reason("DOCK_UNREACHABLE", "Leaving the docking station " + Metres(distance) + " m " + LeaveWords() +
                                         " ends outside of the mowing and navigation areas: let an area reach there, "
                                         "or place the station closer to one")

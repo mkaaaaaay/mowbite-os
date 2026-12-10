@@ -143,8 +143,9 @@ mowbite_logic:
     # without steering, at most undock_speed m/s. Standing undock_stall_time s while driven, or the way the GNSS
     # antenna moves (RTK fixed, from 0.3 m on) turning more than undock_course_limit degrees off the line of the
     # station in the map, ends undocking (UNDOCKING_FAILED). At the end of the way the mower waits up to
-    # undock_contact_end_time s for the contact to end, then undocking fails too.
-    # undock_distance is a setting of params.set (0.5 to 2 m).
+    # undock_contact_end_time s for the contact to end, then undocking fails too. Where the end of undock_distance
+    # lies outside of the drivable areas the way is shortened in steps of 0.1 m down to 0.8 m (DOCK_UNREACHABLE
+    # below). undock_distance is a setting of params.set (0.5 to 2 m).
     undock_distance: <platform>
     undock_speed: <platform>
     undock_stall_time: 2.0

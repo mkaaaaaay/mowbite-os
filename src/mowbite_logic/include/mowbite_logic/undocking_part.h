@@ -61,6 +61,8 @@ class UndockingPart {
   double undock_x_ = 0;
   double undock_y_ = 0;
   double undock_heading_ = 0;
+  // The way out from where it started (UndockDistance).
+  double undock_distance_ = 0;
   std::optional<Point2> undock_fix_start_;
   // s of the hardware status when kContactEnd began.
   double contact_wait_since_ = 0;

@@ -9,6 +9,15 @@
 
 namespace mowbite_logic {
 
+namespace {
+// The way out of the platform, distance m long.
+UndockConfig Out(CoreFacts core, double distance) {
+  UndockConfig out = core.config().undock;
+  out.distance = distance;
+  return out;
+}
+}  // namespace
+
 void UndockingPart::OnGnssFix(CoreAccess core, double x, double y) {
   if (core.state() != State::kUndocking || undock_stopping_) return;
   // The first fix of the undocking is where the course is measured from; the mower stands or drives straight, against
@@ -127,6 +136,7 @@ void UndockingPart::StartUndocking(CoreAccess core, DockCheck purpose, double x,
   undock_x_ = x;
   undock_y_ = y;
   undock_heading_ = core.DockedHeading();
+  undock_distance_ = core.UndockDistance(x, y).value_or(core.config().undock.distance);
   undock_fix_start_.reset();
   course_stopped_ = false;
   course_retried_ = false;
@@ -137,13 +147,13 @@ void UndockingPart::StartUndocking(CoreAccess core, DockCheck purpose, double x,
   undock_failure_.reset();
   undock_stop_why_ = Reason();
   if (core.charge_stop()) {
-    core.Notify("Undocking: charging off, then " + Metres(core.config().undock.distance) + " m " + core.LeaveWords());
+    core.Notify("Undocking: charging off, then " + Metres(undock_distance_) + " m " + core.LeaveWords());
   } else {
     // The hardware charges by itself and cannot stop it: straight to the path.
-    core.Notify("Undocking: " + Metres(core.config().undock.distance) + " m " + core.LeaveWords());
+    core.Notify("Undocking: " + Metres(undock_distance_) + " m " + core.LeaveWords());
     undock_step_ = UndockStep::kDrive;
     core.effects().Replace(PlanLeave(undock_x_, undock_y_, undock_heading_, !core.ContactsBack(),
-                                     core.config().undock, core.config().dock));
+                                     Out(core, undock_distance_), core.config().dock));
   }
   core.SetState(State::kUndocking);
   if (purpose == DockCheck::kMowing) core.SetRunPhase(RunPhase::kUndocking);
@@ -161,8 +171,8 @@ void UndockingPart::OnChargeOff(CoreAccess core, bool ok, const std::string& mes
     return;
   }
   undock_step_ = UndockStep::kDrive;
-  core.effects().Replace(PlanLeave(undock_x_, undock_y_, undock_heading_, !core.ContactsBack(), core.config().undock,
-                                   core.config().dock));
+  core.effects().Replace(PlanLeave(undock_x_, undock_y_, undock_heading_, !core.ContactsBack(),
+                                   Out(core, undock_distance_), core.config().dock));
 }
 
 void UndockingPart::StopUndocking(CoreAccess core, const std::optional<Reason>& failure, const Reason& why) {
@@ -246,8 +256,11 @@ void UndockingPart::EndUndocking(CoreAccess core, const std::optional<Reason>& f
     undock_stop_why_ = Reason();
     undock_fix_start_.reset();
     core.Notify(first.message + "; leaving once more from where the mower stands");
-    core.effects().Replace(PlanLeave(core.pose()->x, core.pose()->y, undock_heading_, !core.ContactsBack(),
-                                     core.config().undock, core.config().dock));
+    const double x = core.pose()->x;
+    const double y = core.pose()->y;
+    core.effects().Replace(PlanLeave(x, y, undock_heading_, !core.ContactsBack(),
+                                     Out(core, core.UndockDistance(x, y).value_or(undock_distance_)),
+                                     core.config().dock));
     return;
   }
   if (failure) {

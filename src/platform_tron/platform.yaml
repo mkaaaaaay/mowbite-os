@@ -166,8 +166,8 @@ mowbite_logic:
     # it there. Assumption until phase 7.
     dock_reference_limit: 0.10
     # Straight ahead out of the station: the wheels climb out of its 10 mm hollows, a crawl would stay in them.
-    # undock_distance is the 0.8 m of the vendor. Assumptions until phase 7.
-    undock_distance: 0.8
+    # 1.2 m leaves room to turn in front of the station (the vendor leaves 0.8 m). Assumptions until phase 7.
+    undock_distance: 1.2
     # The board reports the contact about 6 s after it parted (measured once). A way out that ends early, on a lost
     # marker or position, waits from its end: longer than those 6 s.
     undock_contact_end_time: 8.0

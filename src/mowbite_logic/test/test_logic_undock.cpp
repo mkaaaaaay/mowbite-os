@@ -253,6 +253,23 @@ TEST(Undock, TheWayOutStartsWhereTheMowerStands) {
   EXPECT_FALSE(core.BladeWanted());
 }
 
+TEST(Undock, AWayOutThatEndsOutsideIsShortenedDownToTheOldDistance) {
+  // The areas end 1.13 m in front of where the mower stands: 1.2 m would end outside, 1.1 m fits.
+  const Ring short_lawn{{-0.5, -2.0}, {0.15, -2.0}, {0.15, 2.0}, {-0.5, 2.0}};
+  TestCore core = Docked(short_lawn);
+  core.SetUndockDistance(1.2);
+  StartUndocking(core);
+  const UndockPath path = ChargedOff(core);
+  EXPECT_NEAR(path.poses.back().x, kStartX + 1.1, 1e-9);
+  // Not below 0.8 m: where that ends outside too, the mower does not leave.
+  const Ring shorter{{-0.5, -2.0}, {-0.3, -2.0}, {-0.3, 2.0}, {-0.5, 2.0}};
+  TestCore stuck = Docked(shorter);
+  stuck.SetUndockDistance(1.2);
+  const Reason why = stuck.StartProblem();
+  EXPECT_EQ(why.code, "DOCK_UNREACHABLE");
+  EXPECT_NE(why.message.find("0.80 m straight ahead ends outside"), std::string::npos) << why.message;
+}
+
 TEST(Undock, WithTheContactsInFrontTheMowerLeavesBackwards) {
   TestCore core = Docked(kLawn, Front());
   ASSERT_EQ(core.OnAction(kStart), ActionResult::kDone);
@@ -722,10 +739,10 @@ TEST(Undock, AStationOutsideOfTheAreasIsUnreachable) {
   EXPECT_EQ(refused->details["reason"], "DOCK_UNREACHABLE");
   EXPECT_EQ(refused->details["severity"], "warning");
   EXPECT_EQ(refused->details["resume"], "user");
-  // A longer way out (params.set) reaches the lawn, an obstacle there does not.
+  // A longer way out (params.set) reaches the lawn, an obstacle over every end from 1.2 m down to 0.8 m does not.
   core.SetUndockDistance(1.2);
   EXPECT_TRUE(core.StartProblem().empty()) << core.StartProblem().code;
-  const Ring obstacle{{0.1, -0.2}, {0.3, -0.2}, {0.3, 0.2}, {0.1, 0.2}};
+  const Ring obstacle{{-0.1, -0.2}, {0.3, -0.2}, {0.3, 0.2}, {-0.1, 0.2}};
   core.OnDrivableAreas({kFarLawn}, {obstacle});
   EXPECT_EQ(core.StartProblem().code, "DOCK_UNREACHABLE");
   // Off the station it does not matter.

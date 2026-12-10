@@ -49,6 +49,7 @@ class CoreFacts {
   Reason MoveProblem() const;
   double DockAccuracyLimit() const;
   Reason UndockEndProblem(double x, double y) const;
+  std::optional<double> UndockDistance(double x, double y) const;
   bool CanDock() const;
   bool PoseGood() const;
   Reason PositionProblem() const;

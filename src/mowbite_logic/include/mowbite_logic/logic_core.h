@@ -540,6 +540,9 @@ class LogicCore {
   Reason MoveProblem() const;
   // DOCK_UNREACHABLE when the way out from base_link at (x, y) on the station ends outside of the drivable areas.
   Reason UndockEndProblem(double x, double y) const;
+  // The way out from (x, y): undock_distance, shortened in steps of kUndockStep where its end would lie outside of the
+  // drivable areas, down to kUndockShortest (or undock_distance below it); none where no end fits.
+  std::optional<double> UndockDistance(double x, double y) const;
   // DOCK_UNREACHABLE when the line onto the station begins outside of the drivable areas.
   Reason ApproachProblem() const;
   double DockAccuracyLimit() const {

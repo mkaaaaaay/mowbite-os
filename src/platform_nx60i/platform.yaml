@@ -63,7 +63,7 @@ mowbite_logic:
     contact_speed: 0.04
     # Of the Tron:
     dock_reference_limit: 0.10
-    undock_distance: 0.8
+    undock_distance: 1.2
     undock_speed: 0.15
     docking_approach_distance: 0.8
     docking_speed: 0.1
