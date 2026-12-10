@@ -1119,6 +1119,9 @@
           "$ref": "#/$defs/event.CELLULAR"
         },
         {
+          "$ref": "#/$defs/event.CELLULAR_LIMIT"
+        },
+        {
           "$ref": "#/$defs/event.STATE"
         },
         {
@@ -3021,7 +3024,8 @@
             "TOO_HOT",
             "NO_SIGNAL",
             "DRIVER_MISSING",
-            "SELF_TEST"
+            "SELF_TEST",
+            "CELLULAR"
           ],
           "type": "string"
         },
@@ -3122,6 +3126,10 @@
                 "null"
               ]
             },
+            "live_cellular": {
+              "description": "The live picture may go over the modem (camera.stream, else reason CELLULAR); false from the start. A taken mower (ALARM) shows it anyway",
+              "type": "boolean"
+            },
             "message": {
               "description": "English text of the fault or the last step, else null",
               "type": [
@@ -3190,8 +3198,12 @@
               "description": "Restarts of the modem within the last hour",
               "type": "integer"
             },
+            "roaming": {
+              "description": "The modem may use networks abroad; false from the start",
+              "type": "boolean"
+            },
             "route": {
-              "description": "Data go over the modem now",
+              "description": "Data go over the modem now: its connection is up and the default route goes through it",
               "type": "boolean"
             },
             "signal": {
@@ -3248,6 +3260,10 @@
                 "null"
               ]
             },
+            "updates_cellular": {
+              "description": "Updates may download over the modem; false (from the start): they wait for WLAN",
+              "type": "boolean"
+            },
             "usage": {
               "additionalProperties": false,
               "description": "Data of the month",
@@ -3297,6 +3313,9 @@
             "profile",
             "esim_ready",
             "route",
+            "updates_cellular",
+            "live_cellular",
+            "roaming",
             "ntrip",
             "ntrip_via",
             "usage",
@@ -3338,6 +3357,72 @@
         "id",
         "t",
         "type",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "host"
+    },
+    "event.CELLULAR_LIMIT": {
+      "additionalProperties": false,
+      "description": "The data of the month over the modem reached 80 % of limit_mb, or the limit itself (100 %): then they stop until the next month, so a push of it may only come over WLAN. Each once a month; pushes and SMS of it as notify picks data_limit",
+      "properties": {
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "limit_mb": {
+          "description": "The limit",
+          "type": "integer",
+          "x-unit": "MB"
+        },
+        "month": {
+          "description": "YYYY-MM",
+          "type": "string"
+        },
+        "percent": {
+          "description": "80 or 100",
+          "type": "integer",
+          "x-unit": "%"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "info at 80, warning at 100",
+          "enum": [
+            "info",
+            "warning"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "CELLULAR_LIMIT",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "used_mb": {
+          "description": "Data of the month",
+          "type": "integer",
+          "x-unit": "MB"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "percent",
+        "month",
+        "used_mb",
+        "limit_mb",
         "severity",
         "resume"
       ],
@@ -4077,7 +4162,8 @@
             "TOO_HOT",
             "NO_SIGNAL",
             "DRIVER_MISSING",
-            "SELF_TEST"
+            "SELF_TEST",
+            "CELLULAR"
           ],
           "type": "string",
           "x-texts": {
@@ -4103,6 +4189,18 @@
                 "fix": "Clean the lens.",
                 "help": "",
                 "name": "The image is blurred"
+              }
+            },
+            "CELLULAR": {
+              "de": {
+                "fix": "Warten, bis der Mäher wieder im WLAN ist, oder das Livebild über Mobilfunk in den Einstellungen zum Mobilfunk erlauben.",
+                "help": "Der Mäher ist gerade nur über Mobilfunk verbunden. Das Livebild über Mobilfunk ist ausgeschaltet, damit es kein Datenvolumen verbraucht.",
+                "name": "Livebild nur über WLAN"
+              },
+              "en": {
+                "fix": "Wait until the mower is back on WLAN, or allow the live picture over the mobile network in the mobile settings.",
+                "help": "The mower is only connected over the mobile network right now. The live picture over the mobile network is off so it uses no data volume.",
+                "name": "Live picture over WLAN only"
               }
             },
             "DRIVER_MISSING": {
@@ -4615,7 +4713,8 @@
             "TOO_HOT",
             "NO_SIGNAL",
             "DRIVER_MISSING",
-            "SELF_TEST"
+            "SELF_TEST",
+            "CELLULAR"
           ],
           "type": "string",
           "x-texts": {
@@ -4641,6 +4740,18 @@
                 "fix": "Clean the lens.",
                 "help": "",
                 "name": "The image is blurred"
+              }
+            },
+            "CELLULAR": {
+              "de": {
+                "fix": "Warten, bis der Mäher wieder im WLAN ist, oder das Livebild über Mobilfunk in den Einstellungen zum Mobilfunk erlauben.",
+                "help": "Der Mäher ist gerade nur über Mobilfunk verbunden. Das Livebild über Mobilfunk ist ausgeschaltet, damit es kein Datenvolumen verbraucht.",
+                "name": "Livebild nur über WLAN"
+              },
+              "en": {
+                "fix": "Wait until the mower is back on WLAN, or allow the live picture over the mobile network in the mobile settings.",
+                "help": "The mower is only connected over the mobile network right now. The live picture over the mobile network is off so it uses no data volume.",
+                "name": "Live picture over WLAN only"
               }
             },
             "DRIVER_MISSING": {
@@ -5196,7 +5307,8 @@
             "TOO_HOT",
             "NO_SIGNAL",
             "DRIVER_MISSING",
-            "SELF_TEST"
+            "SELF_TEST",
+            "CELLULAR"
           ],
           "type": "string",
           "x-texts": {
@@ -5222,6 +5334,18 @@
                 "fix": "Clean the lens.",
                 "help": "",
                 "name": "The image is blurred"
+              }
+            },
+            "CELLULAR": {
+              "de": {
+                "fix": "Warten, bis der Mäher wieder im WLAN ist, oder das Livebild über Mobilfunk in den Einstellungen zum Mobilfunk erlauben.",
+                "help": "Der Mäher ist gerade nur über Mobilfunk verbunden. Das Livebild über Mobilfunk ist ausgeschaltet, damit es kein Datenvolumen verbraucht.",
+                "name": "Livebild nur über WLAN"
+              },
+              "en": {
+                "fix": "Wait until the mower is back on WLAN, or allow the live picture over the mobile network in the mobile settings.",
+                "help": "The mower is only connected over the mobile network right now. The live picture over the mobile network is off so it uses no data volume.",
+                "name": "Live picture over WLAN only"
               }
             },
             "DRIVER_MISSING": {
@@ -9650,6 +9774,7 @@
               "AUTH_DEVICE_REVOKED",
               "AUTH_DISARMED",
               "CELLULAR",
+              "CELLULAR_LIMIT",
               "STATE",
               "MOWING_REFUSED",
               "DRIVE_REFUSED",
@@ -9835,6 +9960,10 @@
             "null"
           ]
         },
+        "live_cellular": {
+          "description": "The live picture may go over the modem (camera.stream, else reason CELLULAR); false from the start. A taken mower (ALARM) shows it anyway",
+          "type": "boolean"
+        },
         "message": {
           "description": "English text of the fault or the last step, else null",
           "type": [
@@ -9903,8 +10032,12 @@
           "description": "Restarts of the modem within the last hour",
           "type": "integer"
         },
+        "roaming": {
+          "description": "The modem may use networks abroad; false from the start",
+          "type": "boolean"
+        },
         "route": {
-          "description": "Data go over the modem now",
+          "description": "Data go over the modem now: its connection is up and the default route goes through it",
           "type": "boolean"
         },
         "signal": {
@@ -9961,6 +10094,10 @@
             "null"
           ]
         },
+        "updates_cellular": {
+          "description": "Updates may download over the modem; false (from the start): they wait for WLAN",
+          "type": "boolean"
+        },
         "usage": {
           "additionalProperties": false,
           "description": "Data of the month",
@@ -10010,6 +10147,9 @@
         "profile",
         "esim_ready",
         "route",
+        "updates_cellular",
+        "live_cellular",
+        "roaming",
         "ntrip",
         "ntrip_via",
         "usage",
@@ -10051,6 +10191,10 @@
             "null"
           ]
         },
+        "live_cellular": {
+          "description": "The live picture may go over the modem",
+          "type": "boolean"
+        },
         "mode": {
           "description": "off, always or no_wifi",
           "enum": [
@@ -10068,6 +10212,14 @@
             "auto"
           ],
           "type": "string"
+        },
+        "roaming": {
+          "description": "The modem may use networks abroad",
+          "type": "boolean"
+        },
+        "updates_cellular": {
+          "description": "Updates may download over the modem",
+          "type": "boolean"
         }
       },
       "required": [],
@@ -10123,6 +10275,10 @@
             "null"
           ]
         },
+        "live_cellular": {
+          "description": "The live picture may go over the modem (camera.stream, else reason CELLULAR); false from the start. A taken mower (ALARM) shows it anyway",
+          "type": "boolean"
+        },
         "message": {
           "description": "English text of the fault or the last step, else null",
           "type": [
@@ -10191,8 +10347,12 @@
           "description": "Restarts of the modem within the last hour",
           "type": "integer"
         },
+        "roaming": {
+          "description": "The modem may use networks abroad; false from the start",
+          "type": "boolean"
+        },
         "route": {
-          "description": "Data go over the modem now",
+          "description": "Data go over the modem now: its connection is up and the default route goes through it",
           "type": "boolean"
         },
         "signal": {
@@ -10249,6 +10409,10 @@
             "null"
           ]
         },
+        "updates_cellular": {
+          "description": "Updates may download over the modem; false (from the start): they wait for WLAN",
+          "type": "boolean"
+        },
         "usage": {
           "additionalProperties": false,
           "description": "Data of the month",
@@ -10298,6 +10462,9 @@
         "profile",
         "esim_ready",
         "route",
+        "updates_cellular",
+        "live_cellular",
+        "roaming",
         "ntrip",
         "ntrip_via",
         "usage",
@@ -10475,6 +10642,13 @@
       "additionalProperties": false,
       "description": "The result of host.esim_list: The profiles",
       "properties": {
+        "eid": {
+          "description": "EID of the eUICC, 32 digits, for a provider that asks for it; null before the first read. It names the device: never in a log",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "profiles": {
           "description": "null before the first read",
           "items": {
@@ -10534,6 +10708,7 @@
         }
       },
       "required": [
+        "eid",
         "profiles"
       ],
       "type": "object"
@@ -12395,7 +12570,7 @@
           "type": "boolean"
         },
         "events": {
-          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped, data_limit",
           "items": {
             "description": "One item",
             "type": "string"
@@ -12625,7 +12800,7 @@
           "type": "boolean"
         },
         "events": {
-          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped, data_limit",
           "items": {
             "description": "One item",
             "type": "string"
@@ -12800,7 +12975,7 @@
           "type": "boolean"
         },
         "events": {
-          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped, data_limit",
           "items": {
             "description": "One item",
             "type": "string"
@@ -12961,7 +13136,7 @@
           "type": "boolean"
         },
         "events": {
-          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped, data_limit",
           "items": {
             "description": "One item",
             "type": "string"
@@ -13032,7 +13207,7 @@
           "type": "boolean"
         },
         "events": {
-          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped, data_limit",
           "items": {
             "description": "One item",
             "type": "string"
@@ -13247,7 +13422,7 @@
           "type": "boolean"
         },
         "events": {
-          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped, data_limit",
           "items": {
             "description": "One item",
             "type": "string"
@@ -13422,7 +13597,7 @@
           "type": "boolean"
         },
         "events": {
-          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped, data_limit",
           "items": {
             "description": "One item",
             "type": "string"
@@ -13600,7 +13775,7 @@
           "type": "boolean"
         },
         "events": {
-          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped, data_limit",
           "items": {
             "description": "One item",
             "type": "string"
@@ -20249,7 +20424,7 @@
               ]
             },
             "result": {
-              "description": "How the last asking ended; absent before the first",
+              "description": "How the last asking ended; absent before the first. wifi_wait: the index came, a bundle waits for WLAN (updates_cellular of host.cellular_set) and is asked for again once the data leave the modem",
               "enum": [
                 "ok",
                 "unreachable",
@@ -20257,7 +20432,8 @@
                 "too_large",
                 "no_space",
                 "bad_bundle",
-                "failed"
+                "failed",
+                "wifi_wait"
               ],
               "type": "string"
             },
@@ -20728,7 +20904,7 @@
               ]
             },
             "result": {
-              "description": "How the last asking ended; absent before the first",
+              "description": "How the last asking ended; absent before the first. wifi_wait: the index came, a bundle waits for WLAN (updates_cellular of host.cellular_set) and is asked for again once the data leave the modem",
               "enum": [
                 "ok",
                 "unreachable",
@@ -20736,7 +20912,8 @@
                 "too_large",
                 "no_space",
                 "bad_bundle",
-                "failed"
+                "failed",
+                "wifi_wait"
               ],
               "type": "string"
             },
@@ -21223,7 +21400,7 @@
               ]
             },
             "result": {
-              "description": "How the last asking ended; absent before the first",
+              "description": "How the last asking ended; absent before the first. wifi_wait: the index came, a bundle waits for WLAN (updates_cellular of host.cellular_set) and is asked for again once the data leave the modem",
               "enum": [
                 "ok",
                 "unreachable",
@@ -21231,7 +21408,8 @@
                 "too_large",
                 "no_space",
                 "bad_bundle",
-                "failed"
+                "failed",
+                "wifi_wait"
               ],
               "type": "string"
             },
@@ -21714,7 +21892,7 @@
               ]
             },
             "result": {
-              "description": "How the last asking ended; absent before the first",
+              "description": "How the last asking ended; absent before the first. wifi_wait: the index came, a bundle waits for WLAN (updates_cellular of host.cellular_set) and is asked for again once the data leave the modem",
               "enum": [
                 "ok",
                 "unreachable",
@@ -21722,7 +21900,8 @@
                 "too_large",
                 "no_space",
                 "bad_bundle",
-                "failed"
+                "failed",
+                "wifi_wait"
               ],
               "type": "string"
             },
@@ -22203,7 +22382,7 @@
               ]
             },
             "result": {
-              "description": "How the last asking ended; absent before the first",
+              "description": "How the last asking ended; absent before the first. wifi_wait: the index came, a bundle waits for WLAN (updates_cellular of host.cellular_set) and is asked for again once the data leave the modem",
               "enum": [
                 "ok",
                 "unreachable",
@@ -22211,7 +22390,8 @@
                 "too_large",
                 "no_space",
                 "bad_bundle",
-                "failed"
+                "failed",
+                "wifi_wait"
               ],
               "type": "string"
             },
@@ -22702,7 +22882,7 @@
               ]
             },
             "result": {
-              "description": "How the last asking ended; absent before the first",
+              "description": "How the last asking ended; absent before the first. wifi_wait: the index came, a bundle waits for WLAN (updates_cellular of host.cellular_set) and is asked for again once the data leave the modem",
               "enum": [
                 "ok",
                 "unreachable",
@@ -22710,7 +22890,8 @@
                 "too_large",
                 "no_space",
                 "bad_bundle",
-                "failed"
+                "failed",
+                "wifi_wait"
               ],
               "type": "string"
             },
@@ -23181,7 +23362,7 @@
               ]
             },
             "result": {
-              "description": "How the last asking ended; absent before the first",
+              "description": "How the last asking ended; absent before the first. wifi_wait: the index came, a bundle waits for WLAN (updates_cellular of host.cellular_set) and is asked for again once the data leave the modem",
               "enum": [
                 "ok",
                 "unreachable",
@@ -23189,7 +23370,8 @@
                 "too_large",
                 "no_space",
                 "bad_bundle",
-                "failed"
+                "failed",
+                "wifi_wait"
               ],
               "type": "string"
             },
@@ -23870,11 +24052,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:97",
+  "$id": "urn:mowbite-os:api:98",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 97,
+  "x-api": 98,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -24798,7 +24980,7 @@
       "result": "#/$defs/host.cellular_restart.result"
     },
     "host.cellular_set": {
-      "description": "Changes what is given and answers like host.cellular_get. mode off (from the start) | always | no_wifi (on while no WLAN is connected); ntrip wifi | cellular | auto (from the start: over the modem after 10 s without corrections over WLAN, back after 5 min of good WLAN; holds the modem on unless mode is off); limit_mb: over it the data stop for the month, null for none. Setting the mode clears a fault. INVALID for any other key",
+      "description": "Changes what is given and answers like host.cellular_get. mode off (from the start) | always | no_wifi (on while no WLAN is connected); ntrip wifi | cellular | auto (from the start: over the modem after 10 s without corrections over WLAN, back after 5 min of good WLAN; holds the modem on unless mode is off); limit_mb: over it the data stop for the month, null for none (CELLULAR_LIMIT at 80 and 100 %); updates_cellular, live_cellular and roaming as in the status. Setting the mode clears a fault. INVALID for any other key",
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
       "params": "#/$defs/host.cellular_set.params",
@@ -25169,7 +25351,7 @@
       "result": "#/$defs/ntrip.set.result"
     },
     "openmower.back": {
-      "description": "Hands the switch back to OpenMower to the MowBite Updater: only at rest, on the docking station and with the blade still, else OPENMOWER_REFUSED; OPENMOWER_SWITCH once it took it. The updater checks rest and dock again when it runs the switch; its outcome is in openmower.status. No login yet: AUTH_CONFIRM_NEEDED comes once mowbite-host with its login runs in the compose stack",
+      "description": "Hands the switch back to OpenMower to the MowBite Updater: only at rest without an emergency, an alarm or a hold, in the dock and with the blade still, else OPENMOWER_REFUSED; OPENMOWER_SWITCH once it took it. The updater checks rest and dock again when it runs the switch; its outcome is in openmower.status. Afterwards only the settings of OpenMower count, its own automatic mowing too: it knows nothing of the alarm, holds or the schedule of MowBite OS. No login yet: AUTH_CONFIRM_NEEDED comes once mowbite-host with its login runs in the compose stack",
       "node": "mowbite_net",
       "offered": "while the MowBite Updater on 127.0.0.1:8083 says MowBite OS runs in OpenMower's place (os_switch on)",
       "params": "#/$defs/openmower.back.params",
@@ -25589,7 +25771,7 @@
       "result": "#/$defs/update.abort.result"
     },
     "update.check": {
-      "description": "Looks for bundles in the inbox now and asks the release index on the net in the background, as it does every 6 h; a bundle newer than what runs is downloaded, never installed by that",
+      "description": "Looks for bundles in the inbox now and asks the release index on the net in the background, as it does every 6 h; a bundle newer than what runs is downloaded, never installed by that. Over the modem only with updates_cellular of host.cellular_set, else the download waits for WLAN",
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/update.check.params",
@@ -26466,6 +26648,25 @@
           }
         }
       },
+      "CELLULAR": {
+        "class": "cause",
+        "description": "The data go over the modem and live_cellular of host.cellular_set is off",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Warten, bis der Mäher wieder im WLAN ist, oder das Livebild über Mobilfunk in den Einstellungen zum Mobilfunk erlauben.",
+            "help": "Der Mäher ist gerade nur über Mobilfunk verbunden. Das Livebild über Mobilfunk ist ausgeschaltet, damit es kein Datenvolumen verbraucht.",
+            "name": "Livebild nur über WLAN"
+          },
+          "en": {
+            "fix": "Wait until the mower is back on WLAN, or allow the live picture over the mobile network in the mobile settings.",
+            "help": "The mower is only connected over the mobile network right now. The live picture over the mobile network is off so it uses no data volume.",
+            "name": "Live picture over WLAN only"
+          }
+        }
+      },
       "DRIVER_MISSING": {
         "class": "symptom",
         "description": "The driver of the platform does not answer or reports no status",
@@ -26617,6 +26818,25 @@
             "fix": "Close the picture on another device, then try again.",
             "help": "Two devices are already watching a camera, more is not possible at once.",
             "name": "Camera busy"
+          }
+        }
+      },
+      "CELLULAR": {
+        "class": "cause",
+        "description": "The data go over the modem and live_cellular of host.cellular_set is off",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Warten, bis der Mäher wieder im WLAN ist, oder das Livebild über Mobilfunk in den Einstellungen zum Mobilfunk erlauben.",
+            "help": "Der Mäher ist gerade nur über Mobilfunk verbunden. Das Livebild über Mobilfunk ist ausgeschaltet, damit es kein Datenvolumen verbraucht.",
+            "name": "Livebild nur über WLAN"
+          },
+          "en": {
+            "fix": "Wait until the mower is back on WLAN, or allow the live picture over the mobile network in the mobile settings.",
+            "help": "The mower is only connected over the mobile network right now. The live picture over the mobile network is off so it uses no data volume.",
+            "name": "Live picture over WLAN only"
           }
         }
       },
@@ -26960,19 +27180,19 @@
       },
       "CONTACT_LOST": {
         "class": "cause",
-        "description": "The contact went while the mower stood on the docking station: it drives onto the contacts once more",
+        "description": "The contact went while the mower stood in the dock: it drives onto the contacts once more",
         "fields": {},
         "resume": "auto",
         "severity": "info",
         "texts": {
           "de": {
             "fix": "",
-            "help": "Der Mäher hat auf der Ladestation den Kontakt verloren und fährt nach einem Ton noch einmal langsam auf die Kontakte.",
+            "help": "Der Mäher hat im Dock den Kontakt verloren. Nach einem Ton fährt er noch einmal langsam auf die Kontakte.",
             "name": "Kontakt verloren"
           },
           "en": {
             "fix": "",
-            "help": "The mower lost the contact on the docking station and, after a tone, drives onto the contacts once more, slowly.",
+            "help": "The mower lost the contact in the dock. After a tone it drives onto the contacts once more, slowly.",
             "name": "Contact lost"
           }
         }
@@ -27262,13 +27482,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Schmutz von den Kontaktflächen an Mäher und Station wischen; wackelt die Station, sie fester verankern.",
-            "help": "Beim Andocken beginnt das Laden oft spät, der Kontakt geht verloren oder der Mäher muss ein Stück zurück und noch einmal auf die Kontakte fahren.",
+            "fix": "Wisch Schmutz von den Kontaktflächen an Mäher und Dock. Wackelt das Dock, verankere es fester.",
+            "help": "Beim Andocken beginnt das Laden oft spät, der Kontakt geht verloren, oder der Mäher muss kurz zurücksetzen und noch einmal auf die Kontakte fahren.",
             "name": "Ladekontakte prüfen"
           },
           "en": {
-            "fix": "Wipe dirt off the contact plates of mower and station; if the station wobbles, anchor it more firmly.",
-            "help": "When docking, charging often begins late, the contact goes or the mower has to back off and drive onto the contacts again.",
+            "fix": "Wipe dirt off the contact plates on the mower and the dock. If the dock wobbles, anchor it more firmly.",
+            "help": "When docking, charging often starts late, the contact drops, or the mower has to back off and drive onto the contacts again.",
             "name": "Check the charging contacts"
           }
         }
@@ -27283,14 +27503,14 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Prüfen, ob die Ladestation verschoben wurde, und sie dann neu aufnehmen.",
-            "help": "Der Mäher hat mehrmals hintereinander deutlich neben der aufgenommenen Ladestation angedockt.",
-            "name": "Station verschoben?"
+            "fix": "Prüf, ob das Dock verschoben wurde. Wenn ja, nimm das Dock neu auf, damit wird auch das Gelernte vergessen.",
+            "help": "Der Mäher hat mehrmals hintereinander deutlich neben dem aufgenommenen Dock angedockt. Er verschiebt seine Linie nicht mehr nach dem Gelernten.",
+            "name": "Dock verschoben?"
           },
           "en": {
-            "fix": "Check whether the docking station was moved, then record it anew.",
-            "help": "The mower docked clearly beside the recorded docking station several times in a row.",
-            "name": "Station moved?"
+            "fix": "Check whether the dock was moved. If so, record the dock again, that also forgets what docking learned.",
+            "help": "The mower docked clearly off the recorded dock several times in a row. It no longer shifts its line by what it learned.",
+            "name": "Dock moved?"
           }
         }
       }
@@ -29117,6 +29337,25 @@
       }
     },
     "OPENMOWER_REFUSED": {
+      "ALARM": {
+        "class": "cause",
+        "description": "The alarm of a moved or taken mower stands; alarm.clear ends it",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Sieh nach dem Mäher und beende den Alarm in der App, dann versuch es noch einmal.",
+            "help": "Der Mäher wurde bewegt oder weggetragen, und der Alarm steht noch. Solange geht es nicht zurück zu OpenMower.",
+            "name": "Alarm aktiv"
+          },
+          "en": {
+            "fix": "Check on the mower and end the alarm in the app, then try again.",
+            "help": "The mower was moved or carried off and the alarm is still on. Until it ends, going back to OpenMower isn't possible.",
+            "name": "Alarm on"
+          }
+        }
+      },
       "BLADE_ON": {
         "class": "cause",
         "description": "The blade runs, or it is not known to stand still",
@@ -29125,14 +29364,35 @@
         "severity": "info",
         "texts": {
           "de": {
-            "fix": "Warten, bis das Messer steht, dann noch einmal versuchen.",
-            "help": "Das Messer läuft oder es ist nicht bekannt, dass es steht.",
+            "fix": "Warte, bis das Messer steht, und versuch es dann noch einmal.",
+            "help": "Das Messer läuft, oder es ist nicht bekannt, dass es steht.",
             "name": "Messer läuft"
           },
           "en": {
             "fix": "Wait until the blade has stopped, then try again.",
             "help": "The blade runs, or it isn't known to stand still.",
             "name": "Blade running"
+          }
+        }
+      },
+      "HOLD": {
+        "class": "cause",
+        "description": "An update holds the mower: nothing starts until it is done",
+        "fields": {
+          "until": "unix s"
+        },
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Warte, bis das Update fertig ist, und versuch es dann noch einmal.",
+            "help": "Ein Update hält den Mäher gerade fest.",
+            "name": "Update läuft"
+          },
+          "en": {
+            "fix": "Wait until the update has finished, then try again.",
+            "help": "An update is holding the mower right now.",
+            "name": "Update running"
           }
         }
       },
@@ -29144,13 +29404,13 @@
         "severity": "info",
         "texts": {
           "de": {
-            "fix": "Warten, bis der Mäher fertig ist und im Dock steht, dann noch einmal versuchen.",
-            "help": "Zurück zu OpenMower geht nur, wenn der Mäher nichts tut und kein Notaus aktiv ist.",
+            "fix": "Warte, bis der Mäher fertig ist und im Dock steht, und versuch es dann noch einmal.",
+            "help": "Zurück zu OpenMower geht nur, wenn der Mäher nichts tut und kein Notaus anliegt.",
             "name": "Mäher nicht in Ruhe"
           },
           "en": {
             "fix": "Wait until the mower is done and in the dock, then try again.",
-            "help": "Going back to OpenMower only works while the mower does nothing and no emergency is active.",
+            "help": "Going back to OpenMower only works while the mower does nothing and no emergency stop is on.",
             "name": "Mower not at rest"
           }
         }
@@ -29163,13 +29423,13 @@
         "severity": "info",
         "texts": {
           "de": {
-            "fix": "Den Mäher zur Ladestation schicken, dann noch einmal versuchen.",
-            "help": "Zurück zu OpenMower geht nur, wenn der Mäher auf der Ladestation steht.",
+            "fix": "Schick den Mäher ins Dock und versuch es dann noch einmal.",
+            "help": "Zurück zu OpenMower geht nur, wenn der Mäher im Dock steht.",
             "name": "Nicht im Dock"
           },
           "en": {
-            "fix": "Send the mower to the docking station, then try again.",
-            "help": "Going back to OpenMower only works while the mower is on the docking station.",
+            "fix": "Send the mower to the dock, then try again.",
+            "help": "Going back to OpenMower only works while the mower is in the dock.",
             "name": "Not docked"
           }
         }
@@ -29182,13 +29442,13 @@
         "severity": "info",
         "texts": {
           "de": {
-            "fix": "Warten, bis er fertig ist.",
+            "fix": "Warte, bis er fertig ist.",
             "help": "Ein Wechsel läuft schon.",
             "name": "Wechsel läuft"
           },
           "en": {
             "fix": "Wait until it has finished.",
-            "help": "A switch is already running.",
+            "help": "A switch is running already.",
             "name": "Switch running"
           }
         }
@@ -29201,12 +29461,12 @@
         "severity": "info",
         "texts": {
           "de": {
-            "fix": "Kurz warten und noch einmal versuchen. Hilft das nicht, den Updater im Browser öffnen.",
+            "fix": "Warte kurz und versuch es noch einmal. Hilft das nicht, öffne die Seite des Updaters.",
             "help": "Der MowBite Updater antwortet nicht oder hat den Wechsel nicht angenommen.",
             "name": "Updater nicht bereit"
           },
           "en": {
-            "fix": "Wait a moment and try again. If that doesn't help, open the updater in the browser.",
+            "fix": "Wait a moment and try again. If that doesn't help, open the updater's own page.",
             "help": "The MowBite Updater doesn't answer or didn't take the switch.",
             "name": "Updater not ready"
           }
@@ -29219,7 +29479,19 @@
         "description": "The MowBite Updater took openmower.back and switches back to OpenMower",
         "fields": {},
         "resume": "auto",
-        "severity": "info"
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "",
+            "help": "Der MowBite Updater hat den Weg zurück zu OpenMower übernommen. MowBite OS stoppt dabei, die App verliert für ein paar Minuten die Verbindung.",
+            "name": "Zurück zu OpenMower"
+          },
+          "en": {
+            "fix": "",
+            "help": "The MowBite Updater took over the way back to OpenMower. MowBite OS stops on the way, the app loses the connection for a few minutes.",
+            "name": "Going back to OpenMower"
+          }
+        }
       }
     },
     "POSITION_JUMP": {
