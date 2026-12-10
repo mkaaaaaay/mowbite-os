@@ -1,0 +1,20 @@
+iommu/rockchip: no warning for an interrupt while suspended
+
+The interrupt line is shared with the master device, whose interrupts
+arrive while the IOMMU sleeps; that is no error (as in mainline since
+v5.5).
+
+diff --git a/drivers/iommu/rockchip-iommu.c b/drivers/iommu/rockchip-iommu.c
+index bb29a4e..6060aa6 100644
+--- a/drivers/iommu/rockchip-iommu.c
++++ b/drivers/iommu/rockchip-iommu.c
+@@ -776,7 +776,8 @@ static irqreturn_t rk_iommu_irq(int irq, void *dev_id)
+ 	int err;
+ 
+ 	err = pm_runtime_get_if_in_use(iommu->dev);
+-	if (WARN_ON_ONCE(err <= 0))
++	/* The line is shared with the master: its interrupts reach us while we sleep. */
++	if (!err || WARN_ON_ONCE(err < 0))
+ 		return ret;
+ 
+ 	if (WARN_ON(clk_bulk_enable(iommu->num_clocks, iommu->clocks)))

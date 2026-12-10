@@ -1,0 +1,64 @@
+rfkill-bt: read /proc/bluetooth/sleep through a user copy
+
+The read handlers of lpm and btwrite wrote with sprintf straight into
+the user buffer: any reader (the entries are 0444) oopses the kernel
+and, with panic_on_oops, restarts the board. powerupkey copied two bytes
+whatever the size of the buffer. All three go through
+simple_read_from_buffer now.
+
+diff --git a/net/rfkill/rfkill-bt.c b/net/rfkill/rfkill-bt.c
+index 706dd95..531f885 100644
+--- a/net/rfkill/rfkill-bt.c
++++ b/net/rfkill/rfkill-bt.c
+@@ -483,10 +483,20 @@ static const struct rfkill_ops rfkill_rk_ops = {
+ 
+ static struct proc_dir_entry *bluetooth_dir, *sleep_dir;
+ 
++static const char bluesleep_unsupported[] = "unsupported to read\n";
++
++/* buffer is user memory: copy through simple_read_from_buffer, never write to it directly. */
++static ssize_t bluesleep_read_unsupported(char __user *buffer, size_t count,
++					  loff_t *pos)
++{
++	return simple_read_from_buffer(buffer, count, pos, bluesleep_unsupported,
++				       sizeof(bluesleep_unsupported) - 1);
++}
++
+ static ssize_t bluesleep_read_proc_lpm(struct file *file, char __user *buffer,
+ 				       size_t count, loff_t *data)
+ {
+-	return sprintf(buffer, "unsupported to read\n");
++	return bluesleep_read_unsupported(buffer, count, data);
+ }
+ 
+ static ssize_t bluesleep_write_proc_lpm(struct file *file,
+@@ -500,7 +510,7 @@ static ssize_t bluesleep_read_proc_btwrite(struct file *file,
+ 					   char __user *buffer, size_t count,
+ 					   loff_t *data)
+ {
+-	return sprintf(buffer, "unsupported to read\n");
++	return bluesleep_read_unsupported(buffer, count, data);
+ }
+ 
+ static ssize_t bluesleep_write_proc_btwrite(struct file *file,
+@@ -531,19 +541,12 @@ static ssize_t bluesleep_read_proc_powerupkey(struct file *file,
+ 	struct rfkill_rk_data *rfkill = g_rfkill;
+ 	char src[2];
+ 
+-	if (*data >= 1)
+-		return 0;
+-
+ 	if (!rfkill)
+ 		return -EFAULT;
+ 
+ 	src[0] = rfkill->enable_power_key ? '1' : '0';
+ 	src[1] = '\n';
+-	if (copy_to_user(buffer, src, 2))
+-		return -EFAULT;
+-	*data = 1;
+-
+-	return 2;
++	return simple_read_from_buffer(buffer, count, data, src, sizeof(src));
+ }
+ 
+ static ssize_t bluesleep_write_proc_powerupkey(struct file *file,
