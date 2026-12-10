@@ -88,7 +88,8 @@ TEST(BridgeCoreConnection, AfterEachConnectTheRetainedTextsInTheirOrder) {
   BridgeCore core({"", R"({"/a/b":1})"});
   EXPECT_EQ(BridgeCore::CommandTopics(),
             (std::vector<std::string>{"action", "teleop", "rpc/request", "mowbite/host/status", "mowbite/stop",
-                                      "mowbite/auth/status", "mowbite/host/confirmed", "mowbite/host/event"}));
+                                      "mowbite/auth/status", "mowbite/host/confirmed", "mowbite/host/event",
+                                      "mowbite/host/route"}));
   core.Connected();
   Outbox out = core.Take();
   // Without sensors and map: none of them.
@@ -1451,6 +1452,18 @@ TEST_F(Core, NotifyAnswersOutsideTheBoxHoldBackTopicAndPhones) {
   id = core_.Take().requests.at(0).id;
   core_.OnRpcResponse(id, full);
   EXPECT_EQ(Json::parse(core_.Take().mqtt.at(0).payload)["result"]["topic"], "secret-topic");
+}
+
+TEST_F(Core, TheWayOfNtripFromTheHost) {
+  EXPECT_FALSE(core_.Take().host_route);
+  // Retained by the host: taken also as kept by the broker.
+  core_.OnMqtt("mowbite/host/route", R"({"interface":"usb0"})", true);
+  EXPECT_EQ(core_.Take().host_route, std::optional<std::string>("usb0"));
+  for (const char* none : {R"({"interface":null})", R"({"interface":"usb0; reboot"})", R"({"interface":""})",
+                           R"({"interface":"abcdefghijklmnop"})", R"({"interface":5})", "{broken", "[]"}) {
+    core_.OnMqtt("mowbite/host/route", none, true);
+    EXPECT_EQ(core_.Take().host_route, std::optional<std::string>("")) << none;
+  }
 }
 
 TEST_F(Core, EventsOfTheLoginComeFromTheHost) {

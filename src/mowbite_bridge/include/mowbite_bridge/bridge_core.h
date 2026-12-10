@@ -47,6 +47,8 @@ constexpr char kStopTopic[] = "mowbite/stop";
 constexpr char kAuthStatusTopic[] = "mowbite/auth/status";
 constexpr char kConfirmedTopic[] = "mowbite/host/confirmed";
 constexpr char kHostEventTopic[] = "mowbite/host/event";
+// Retained by the host: {"interface": "usb0"} while NTRIP goes over the modem, else null.
+constexpr char kHostRouteTopic[] = "mowbite/host/route";
 // The error code of a call that goes only in the box of a confirmation once the login has a password.
 constexpr int kConfirmNeeded = -32001;
 // Stops sent to mowbite_safety and not answered yet at most; more are dropped.
@@ -124,6 +126,8 @@ struct Outbox {
   std::vector<LogLine> logs;
   // Client ids of stops for safety/stop.
   std::vector<std::string> stops;
+  // The interface NTRIP binds to for host/route, empty for none; unset while nothing new came.
+  std::optional<std::string> host_route;
 };
 
 // The answer of safety/stop.
@@ -239,6 +243,7 @@ class BridgeCore {
   void OnHostStatus(std::string_view payload);
   void OnAuthStatus(std::string_view payload);
   void OnHostEvent(std::string_view payload);
+  void OnHostRoute(std::string_view payload);
   // A notify.* answer outside the box while a password is set: whether a topic and how many phones, not which.
   static Json Withheld(Json answer);
   void Answer(const RpcCall& call, const Reply& to);

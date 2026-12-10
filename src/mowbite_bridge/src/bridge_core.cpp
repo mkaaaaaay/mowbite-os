@@ -1,6 +1,7 @@
 #include "mowbite_bridge/bridge_core.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -117,7 +118,8 @@ BridgeCore::BridgeCore(BridgeConfig config)
 
 const std::vector<std::string>& BridgeCore::CommandTopics() {
   static const std::vector<std::string> topics = {"action",         "teleop",          kRequestTopic,  kHostStatusTopic,
-                                                  kStopTopic,       kAuthStatusTopic,  kConfirmedTopic, kHostEventTopic};
+                                                  kStopTopic,       kAuthStatusTopic,  kConfirmedTopic, kHostEventTopic,
+                                                  kHostRouteTopic};
   return topics;
 }
 
@@ -191,6 +193,10 @@ void BridgeCore::OnMqtt(const std::string& topic, std::string_view payload, bool
   }
   if (topic == kAuthStatusTopic) {
     Guard("auth status", [&] { OnAuthStatus(payload); });
+    return;
+  }
+  if (topic == kHostRouteTopic) {
+    Guard("host route", [&] { OnHostRoute(payload); });
     return;
   }
   // A command the broker kept from earlier would act again at every connect.
@@ -295,6 +301,21 @@ void BridgeCore::OnAuthStatus(std::string_view payload) {
   // Any state but open, also one this bridge does not know.
   login_armed_ = state.is_string() && state != Json("open");
   confirm_ = std::move(confirm);
+}
+
+// Anything but a plain interface name counts as none: NTRIP then takes the usual way.
+void BridgeCore::OnHostRoute(std::string_view payload) {
+  const Json route =
+      NestingDepth(payload) > kMaxDataDepth ? Json() : Json::parse(payload.begin(), payload.end(), nullptr, false);
+  std::string interface;
+  if (route.is_object() && route.contains("interface") && route["interface"].is_string()) {
+    const std::string name = route["interface"].get<std::string>();
+    const bool plain = !name.empty() && name.size() <= 15 && std::all_of(name.begin(), name.end(), [](char c) {
+      return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.';
+    });
+    if (plain) interface = name;
+  }
+  out_.host_route = interface;
 }
 
 void BridgeCore::OnHostEvent(std::string_view payload) {
