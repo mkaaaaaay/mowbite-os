@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "fields.h"
+#include "internal.h"
 #include "mowbite_api/catalog.h"
 #include "mowbite_api/setup.h"
 
@@ -78,6 +79,15 @@ Field NoParams() {
   return Object("params", "None", {}, false);
 }
 
+// mode and ntrip of the mobile connection, in its status and in host.cellular_set.
+Field CellularMode(bool required) {
+  return Text("mode", "off, always or no_wifi", required, {"off", "always", "no_wifi"});
+}
+
+Field NtripWay(bool required) {
+  return Text("ntrip", "wifi, cellular or auto", required, {"wifi", "cellular", "auto"});
+}
+
 // The answer of ntrip.get, .set and .delete.
 Field NtripAccess() {
   return Object("result", "The stored access to the caster; of user and password only whether they are set",
@@ -87,6 +97,11 @@ Field NtripAccess() {
                  Integer("version", "NTRIP version, 1 or 2", false), Bool("has_user", "A user is stored", false),
                  Bool("has_password", "A password is stored", false),
                  Text("error", "Why a stored file cannot be used", false)});
+}
+
+// Answer of a job of the modem that runs in the background; host.cellular_get.job tells how it goes.
+Field Accepted() {
+  return Object("result", "Taken: the job runs in the background", {Bool("accepted", "Always true")});
 }
 
 Field Deleted() {
@@ -156,6 +171,13 @@ const char kSpeakerAsked[] =
 
 // update.* and host.* are answered by mowbite-host on the broker, also while the OS is off.
 const char kHostOffered[] = "while mowbite/host/status says online";
+
+Field CellularStatus() {
+  return Object("result", "The mobile connection", CellularFields());
+}
+
+// host.cellular_* and host.esim_*: listed by mowbite-host only where the platform has a modem.
+const char kModemOffered[] = "while mowbite/host/status says online and lists it: a mower with a modem";
 
 const char kCameraOffered[] = "with at least one camera";
 
@@ -316,6 +338,25 @@ std::vector<Field> NotifySettings(bool required) {
                 required)};
 }
 
+// A number of the SMS; in notify.sms_add only number and events are needed.
+std::vector<Field> SmsFields(bool answer) {
+  std::string keys;
+  for (const auto& event : NotifyEvents()) {
+    if (event.urgent) keys += (keys.empty() ? "" : ", ") + event.key;
+  }
+  Field number = Text("number", "+ and the country code, 7 to 15 digits; a number already there gets these settings");
+  number.pattern = kSmsNumberPattern;
+  Field quiet = Nullable(Object("quiet", "No SMS from to to, but of " + keys + "; null for never",
+                                {Text("from", "HH:MM in the time zone of the schedule"),
+                                 Text("to", "HH:MM, not the same as from; before from: over midnight")},
+                                answer));
+  return {number,
+          Text("name", "Who it is, at most " + std::to_string(kNotifyMaxName) + " characters", answer),
+          List("events", "The events that send an SMS, keys as in events", Type::kString),
+          quiet,
+          Bool("owner", "Gets the position of an alarm (numbers and a link to a map); false without", answer)};
+}
+
 Field NotifyAnswer() {
   std::vector<Field> fields = {Integer("schema", "Always 1")};
   for (auto& field : NotifySettings(true)) fields.push_back(std::move(field));
@@ -323,6 +364,9 @@ Field NotifyAnswer() {
   fields.push_back(List("pushes", "UnifiedPush addresses of the phones, oldest first; past " +
                                       std::to_string(kNotifyMaxPushes) + " the oldest goes",
                         Type::kString));
+  fields.push_back(Rows("sms", "Numbers that get SMS through the modem of the host, at most " +
+                                  std::to_string(kNotifyMaxSms) + ", in the order they came",
+                         SmsFields(true)));
   fields.push_back(UnixTime("snooze", "Reminders snoozed until then, 0 for not"));
   fields.push_back(Bool("stored", "Saved before: without, nothing is sent"));
   return Object("result", "The settings of the pushes", std::move(fields));
@@ -1042,6 +1086,22 @@ const std::vector<Method>& Methods() {
                Time("next_start", "The next start of the schedule, null without one"),
                Bool("scheduled_start", "Whether next_start refuses a hold now: within 1800 s or past it")}),
        ""},
+      {"alarm.get", "mowbite_logic",
+       "The alarm of a mower moved or carried off while it stood idle, as the event ALARM tells it", NoParams(),
+       Object("result", "The alarm now",
+              {Text("state", "none, moved or taken", true, {"none", "moved", "taken"}),
+               Time("since", "When it began, null without a safe clock then and with none"),
+               Nullable(Object("position",
+                               "Where the localization saw the mower last, in WGS84; null without an alarm, a datum "
+                               "or a pose",
+                               {Number("lat", "deg", "Latitude"), Number("lon", "deg", "Longitude"),
+                                Number("accuracy", "m", "Accuracy of the position"),
+                                UnixTime("t", "When the localization had it")}))}),
+       ""},
+      {"alarm.clear", "mowbite_logic",
+       "Ends the alarm (ALARM with state none and the reason CLEARED); without one nothing happens",
+       Open(Object("params", "None, or who sends it; other keys are ignored", {Client()}, false)),
+       Object("result", "What happened", {Bool("cleared", "There was an alarm and it ended")}), ""},
       {"data.rollback.confirm", "mowbite_logic",
        "The user checked the map after a way back of the data: the note goes and mowing by itself is free again "
        "(DATA_ROLLBACK confirmed); without a note nothing happens",
@@ -1411,25 +1471,40 @@ const std::vector<Method>& Methods() {
                 return fields;
               }()),
        NotifyAnswer(), ""},
-      {"notify.test", "mowbite_net", "Sends a test push to the topic and the phones, or to one address",
-       Object("params", "None for all", {Text("address", "One UnifiedPush address of pushes", false)}, false),
+      {"notify.test", "mowbite_net",
+       "Sends a test push to the topic and the phones, or to one address; with channel sms a test SMS to the numbers, "
+       "or to one, in their quiet time too",
+       Object("params", "None for all pushes",
+              {Text("channel", "push without", false, {"push", "sms"}),
+               Text("address", "push: one UnifiedPush address of pushes", false),
+               Text("number", "sms: one number of sms", false)},
+              false),
        Object("result", "How it went",
-              {Text("result", "sent: to at least one; no_target: no topic and no phone", true,
-                    {"sent", "failed", "no_target"})}),
+              {Text("result",
+                    "sent: to at least one (sms: handed to the host, which may hold it back by its limits); "
+                    "no_target: no topic and no phone, or no number",
+                    true, {"sent", "failed", "no_target"})}),
        ""},
       {"notify.push_add", "mowbite_net",
        "A phone's UnifiedPush address; past " + std::to_string(kNotifyMaxPushes) + " the oldest goes",
        Object("params", "The address", {Text("address", "https URL, at most 1000 characters")}), NotifyAnswer(), ""},
       {"notify.push_remove", "mowbite_net", "Drops a phone's UnifiedPush address",
        Object("params", "The address", {Text("address", "As in pushes")}), NotifyAnswer(), ""},
+      {"notify.sms_add", "mowbite_net",
+       "A number for SMS, at most " + std::to_string(kNotifyMaxSms) +
+           " (-32602 number range past them); they go out only where the host has a modem (host.cellular_get)",
+       Object("params", "The number", SmsFields(false)), NotifyAnswer(), ""},
+      {"notify.sms_remove", "mowbite_net", "Drops a number of sms",
+       Object("params", "The number", {Text("number", "As in sms")}), NotifyAnswer(), ""},
       {"notify.snooze", "mowbite_net", "No reminders for so long; 0 lifts it",
        Object("params", "How long", {Whole("seconds", "s", 0, kNotifyMaxSnooze, "Seconds from now")}), NotifyAnswer(),
        ""},
       {"notify.log", "mowbite_net", "The last pushes, newest first",
        Object("params", "How many", {Whole("limit", "", 1, kNotifyMaxLog, "The last so many", false)}, false),
        Rows("result", "A push",
-            {UnixTime("t", "When"), Bool("sent", "Reached at least one target"), Text("kind", "Its event or test"),
-             Text("title", "Its title")}),
+            {UnixTime("t", "When"), Bool("sent", "Reached at least one target; an SMS: handed to the host"),
+             Text("kind", "Its event or test"), Text("title", "Its title; an SMS: its text without a position"),
+             Text("channel", "sms for an SMS, else not there", false, {"sms"})}),
        ""},
       {"count.get", "mowbite_net",
        "The count of mowers, on from the start: at most once on a UTC day the OS sends a random id (128 bits made on "
@@ -1786,6 +1861,58 @@ const std::vector<Method>& Methods() {
                Text("ssid", "The WLAN", true), Nullable(Text("reason", "Why it failed, else null")),
                Nullable(Text("message", "English text for the log, else null")), Integer("t", "unix s", "When")}),
        kHostOffered},
+      {"host.cellular_get", "mowbite_host",
+       "The mobile connection: mode, state, network, signal, eSIM profile in use, data of the month and the job that "
+       "runs. Event CELLULAR with the same object at each change of state, job, way of NTRIP or limit",
+       NoParams(), CellularStatus(), kModemOffered},
+      {"host.cellular_set", "mowbite_host",
+       "Changes what is given and answers like host.cellular_get. mode off (from the start) | always | no_wifi (on "
+       "while no WLAN is connected); ntrip wifi | cellular | auto (from the start: over the modem after 10 s without "
+       "corrections over WLAN, back after 5 min of good WLAN; holds the modem on unless mode is off); limit_mb: over "
+       "it the data stop for the month, null for none. Setting the mode clears a fault. INVALID for any other key",
+       Object("params", "What changes",
+              {CellularMode(false),
+               Text("apn", "Up to 63 letters, digits, dots, dashes or underscores", false),
+               Nullable(Integer("limit_mb", "MB of the month from 1, null for none", false)),
+               NtripWay(false)}),
+       CellularStatus(), kModemOffered},
+      {"host.cellular_restart", "mowbite_host",
+       "Restarts the modem in the background (job restart); only at rest, else NOT_AT_REST; BUSY after too many "
+       "restarts within an hour",
+       NoParams(), Accepted(), kModemOffered},
+      {"host.esim_list", "mowbite_host",
+       "The eSIM profiles as last read; refresh reads them again in the background (job list). The full ICCID names "
+       "a profile in the calls below",
+       Object("params", "Whether to read again", {Bool("refresh", "Read them again; false without", false)}, false),
+       Object("result", "The profiles",
+              {Nullable(Rows("profiles", "null before the first read",
+                             {Text("iccid", "18 to 20 digits", true), Nullable(Text("name", "Nickname or name")),
+                              Nullable(Text("provider", "Name of the provider")),
+                              Text("class", "operational, provisioning or test", true,
+                                   {"operational", "provisioning", "test"}),
+                              Bool("enabled", "The one in use"),
+                              Bool("deletable", "false for the profile of the maker and the one in use")}))}),
+       kModemOffered},
+      {"host.esim_add", "mowbite_host",
+       "Downloads a profile in the background (job add). The activation code is a secret: only in the box of a "
+       "confirmation once the login has a password, never logged, shown or sent back; it is valid only once",
+       Object("params", "The code",
+              {Text("code", "Activation code, LPA:1$<server>$<matching id>", true),
+               Text("confirmation", "Confirmation code of the provider, 1 to 32 characters", false)}),
+       Accepted(), kModemOffered},
+      {"host.esim_enable", "mowbite_host",
+       "Switches to that profile in the background (job enable), then the modem restarts; only at rest",
+       Object("params", "The profile", {Text("iccid", "Of host.esim_list", true)}), Accepted(), kModemOffered},
+      {"host.esim_disable", "mowbite_host", "Switches that profile off in the background (job disable); only at rest",
+       Object("params", "The profile", {Text("iccid", "Of host.esim_list", true)}), Accepted(), kModemOffered},
+      {"host.esim_delete", "mowbite_host",
+       "Deletes a deletable profile in the background (job delete); only at rest. Gone for good: ask first",
+       Object("params", "The profile", {Text("iccid", "Of host.esim_list", true)}), Accepted(), kModemOffered},
+      {"host.esim_rename", "mowbite_host", "Gives a profile a nickname in the background (job rename)",
+       Object("params", "The profile and its name",
+              {Text("iccid", "Of host.esim_list", true),
+               Text("name", "0 to 32 characters without control characters, not starting with -", true)}),
+       Accepted(), kModemOffered},
       {"host.usb_mode", "mowbite_host",
        "Tron only: restarts the mower into the USB mode of its loader, where the installer on a PC takes over (back "
        "to the vendor system, or writing again). Only through the gate of a switch without the charging contacts: "
@@ -1812,11 +1939,11 @@ const std::vector<Method>& Methods() {
 
 const std::vector<NotifyEvent>& NotifyEvents() {
   static const std::vector<NotifyEvent> events = {
-      {"emergency", true, true}, {"dock_failed", true, true}, {"undock_failed", true, true},
-      {"nav_error", true, true}, {"spinup", true, true},      {"standstill", true, true},
-      {"refused", true, true},   {"done"},                    {"rain"},
-      {"battery"},               {"dark"},                    {"maintenance", false, true},
-      {"schedule_skipped"}};
+      {"emergency", true, true, true}, {"alarm", true, true, true}, {"dock_failed", true, true},
+      {"undock_failed", true, true},   {"nav_error", true, true},   {"spinup", true, true},
+      {"standstill", true, true},      {"refused", true, true},     {"done"},
+      {"rain"},                        {"battery"},                 {"dark"},
+      {"maintenance", false, true},    {"schedule_skipped"}};
   return events;
 }
 
@@ -2160,6 +2287,33 @@ const Command* FindCommand(const std::string& name) {
     if (command.name == name) return &command;
   }
   return nullptr;
+}
+
+std::vector<Field> CellularFields() {
+  return {CellularMode(true),
+          Text("state", "off, searching, registered, data or fault", true,
+               {"off", "searching", "registered", "data", "fault"}),
+          Nullable(Text("message", "English text of the fault or the last step, else null")),
+          Nullable(Text("operator", "Network the modem is on")), Nullable(Text("tech", "GSM, UMTS, LTE or 5G")),
+          Object("signal", "null without a measurement",
+                 {Nullable(Number("rssi", "dBm", "")), Nullable(Number("rsrp", "dBm", "")),
+                  Nullable(Number("rsrq", "dB", ""))}),
+          Nullable(Text("apn", "Set by the owner, null: the one of the profile")),
+          Nullable(Object("profile", "The eSIM profile in use",
+                          {Nullable(Text("name", "Its name")), Text("iccid_tail", "Last 4 digits of its ICCID")})),
+          Bool("esim_ready", "An operational profile of the owner is on"),
+          Bool("route", "Data go over the modem now"),
+          NtripWay(true),
+          Nullable(Text("ntrip_via", "The way the corrections take now, wifi or cellular")),
+          Object("usage", "Data of the month",
+                 {Text("month", "YYYY-MM"), Integer("rx", "Bytes received"), Integer("tx", "Bytes sent"),
+                  Nullable(Integer("limit_mb", "MB of the month, null for none")),
+                  Bool("over", "Over the limit: data stop until the next month")}),
+          Nullable(Object("job", "The last job: list, add, enable, disable, delete, rename, restart, apn or sms",
+                          {Text("op", "What it does"),
+                           Text("state", "running, done or failed", true, {"running", "done", "failed"}),
+                           Nullable(Text("message", "English text, never a code"))})),
+          Integer("restarts_last_hour", "Restarts of the modem within the last hour")};
 }
 
 std::string ActionId(const Command& command, const CommandAction& action) {

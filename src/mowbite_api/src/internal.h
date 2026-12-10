@@ -16,6 +16,9 @@ EventEntry SetupNoteEvent();
 EventEntry SetupRefused();
 EventEntry SetupBlocked();
 
+// host.cellular_get, also the object of the event CELLULAR.
+std::vector<Field> CellularFields();
+
 // The reasons of class symptom by event or group, "*" for all of it; every other reason is a cause.
 const std::map<std::string, std::set<std::string>>& ReasonSymptoms();
 

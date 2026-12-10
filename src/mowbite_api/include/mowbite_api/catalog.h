@@ -13,7 +13,7 @@ namespace mowbite_api {
 using Json = nlohmann::ordered_json;
 
 // The version of the app interface: one up for every change of the catalog, and only by adding (test_schema.cpp).
-constexpr int kApi = 93;
+constexpr int kApi = 94;
 
 // The break of the app interface: one up for a change that is not only adding (what counts: x-api-break in the
 // schema); an app goes with the OS of the same break whose api is at least the one it needs.
@@ -261,6 +261,7 @@ struct NotifyEvent {
   std::string key;
   bool problem = false;
   bool picked = false;
+  bool urgent = false;  // an SMS of it goes out in the quiet time of its number too
 };
 const std::vector<NotifyEvent>& NotifyEvents();
 // Bounds of notify.* and stats.*, for the catalog and the checks of the nodes.
@@ -270,7 +271,10 @@ constexpr int kNotifyMaxSnooze = 86400;
 constexpr int kNotifyMaxLog = 50;
 constexpr int kNotifyMaxName = 40;
 constexpr int kNotifyMaxPushes = 10;
+constexpr int kNotifyMaxSms = 5;
 constexpr char kNotifyTopicPattern[] = "^[A-Za-z0-9_-]{0,64}$";
+// A number of notify.sms_add, the same as the host checks before it sends (modem.NUMBER).
+constexpr char kSmsNumberPattern[] = "^\\+[1-9][0-9]{6,14}$";
 constexpr int kStatsMaxDueHours = 10000;
 constexpr int kStatsMaxAnswerHours = 9000;
 // stats.stops: ISO weeks of counts and the last stops kept; what the mower did when it stopped, IDLE only for a mark.
