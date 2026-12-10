@@ -268,9 +268,10 @@ mowbite_sound:
     vendor_dirs:
       - /userdata/RobotData/upgrade/*/src/mower_task/mower_light_sound/sound_files
       - /userdata/RobotData/voice/sound_files
-    # Situation=code of the vendor's sound_list.txt; DOCKING_START has none.
+    # Situation=code of the vendor's sound_list.txt; DOCKING_START has none, MANUAL_MOWING_START takes Manual Override.
     vendor_codes:
       - MOWING_START=900001
+      - MANUAL_MOWING_START=900106
       - MOWING_COMPLETE=900102
       - LOW_BATTERY=900105
       - RAIN_DETECTED=400005
