@@ -519,8 +519,10 @@ Field UpdateOrigin() {
       {Text("channel", "stable, or preview for previews as well", true, {"stable", "preview"}),
        Nullable(Text("url", "The address of the index, null without one")),
        Bool("downloading", "Whether the index or a bundle is being downloaded"),
-       Text("result", "How the last asking ended; absent before the first", false,
-            {"ok", "unreachable", "bad_index", "too_large", "no_space", "bad_bundle", "failed"}),
+       Text("result",
+            "How the last asking ended; absent before the first. wifi_wait: the index came, a bundle waits for WLAN "
+            "(updates_cellular of host.cellular_set) and is asked for again once the data leave the modem",
+            false, {"ok", "unreachable", "bad_index", "too_large", "no_space", "bad_bundle", "failed", "wifi_wait"}),
        Nullable(Text("message", "English text for the log, null when ok", false)),
        Integer("checked_at", "When it was last asked, unix s; absent before the first", false),
        Integer("index_serial", "The serial of the last index taken", false),
@@ -2403,7 +2405,7 @@ std::vector<Field> CellularFields() {
           Nullable(Object("profile", "The eSIM profile in use",
                           {Nullable(Text("name", "Its name")), Text("iccid_tail", "Last 4 digits of its ICCID")})),
           Bool("esim_ready", "An operational profile of the owner is on"),
-          Bool("route", "Data go over the modem now"),
+          Bool("route", "Data go over the modem now: its connection is up and the default route goes through it"),
           Bool("updates_cellular", "Updates may download over the modem; false (from the start): they wait for WLAN"),
           Bool("live_cellular",
                "The live picture may go over the modem (camera.stream, else reason CELLULAR); false from the start. "
