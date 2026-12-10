@@ -92,8 +92,8 @@ constexpr double kRestartsEvery = 1.0;
 constexpr double kStableMargin = 5.0;
 // setup/motion goes out this often while a step moves the wheels (s); setup/cmd_vel with every tick.
 constexpr double kMotionPeriod = 0.25;
-// setup/firmware_measure while a step with firmware runs (s): 4 Hz, the driver holds it 0.5 s.
-constexpr double kMeasurePeriod = 0.25;
+// setup/firmware_measure while a step with firmware runs (s): 10 Hz, the 0.5 s the driver holds it bridges a late tick.
+constexpr double kMeasurePeriod = 0.1;
 
 double MonotonicSeconds() {
   using namespace std::chrono;

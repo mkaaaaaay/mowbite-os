@@ -218,7 +218,7 @@ class Program {
   void OnLinkStats(const LinkCounts& counts, double now);
   // firmware_measure_force of the program: the measurement is offered for listed firmware too and writes nothing.
   void SetMeasureForce(bool force);
-  // setup/firmware_measure to send now (4 Hz), and once the step whose end to send with active false.
+  // setup/firmware_measure to send now (10 Hz), and once the step whose end to send with active false.
   std::optional<MeasureSignal> MeasureNow() const;
   std::optional<std::string> TakeMeasureEnd();
   // The silence asked for (TakeSilence) keeps the last setpoint.

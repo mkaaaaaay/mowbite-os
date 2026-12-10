@@ -20,12 +20,12 @@ namespace {
 
 // The driver lets a step measure within this time of its start, its latch released (s).
 constexpr double kOpenWait = 5.0;
-// The signal goes out this long before the first release: two of it at 4 Hz (s).
+// The signal goes out this long before the first release: five of it at 10 Hz (s).
 constexpr double kOpenLead = 0.5;
 // Outside of a step latch the program clears a switched stop or lift this often, as the driver does by itself
 // without the measurement (s).
 constexpr double kClearEvery = 1.0;
-// A clear asked for goes out within this time (s): the signal comes at 4 Hz and the wheels stand.
+// A clear asked for goes out within this time (s): the signal comes at 10 Hz and the wheels stand.
 constexpr double kClearWait = 2.0;
 // latch: an input of short or release that has not fallen this long after its clear went out counts as still
 // pressed (NOT_DONE); a later fall within it is measured against clear_max (s).
