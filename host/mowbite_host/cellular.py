@@ -30,9 +30,6 @@ NTRIP_WAYS = ("wifi", "cellular", "auto")
 NTRIP_STALL = 10.0
 NTRIP_BACK = 300.0
 NTRIP_BACK_MAX = 3600.0
-# Policy routing for the NTRIP socket bound to the address of the modem.
-ROUTE_TABLE = "900"
-RULE_PRIORITY = "900"
 # The modem comes up after the WLAN was gone this long, and goes down after it was back this long.
 WIFI_GONE_FOR = 60.0
 WIFI_BACK_FOR = 120.0
@@ -171,7 +168,8 @@ def profile_view(item):
 class Cellular:
     """paths: Paths; run: command.run; hardware: modem.Hardware; wifi_up: whether a WLAN connection is up now;
     may_change: whether the mower is at rest; on_change(get()) when state, job or way change (event CELLULAR);
-    on_route(address or None): the source address for NTRIP (host/route); sleep and clock: tests give their own."""
+    on_route(interface or None): where NTRIP binds its socket (host/route, SO_BINDTODEVICE); sleep and clock: tests
+    give their own."""
 
     def __init__(self, paths, run=command.run, hardware=modem.TRON, wifi_up=None, may_change=lambda: True,
                  sleep=time.sleep, clock=time.monotonic, wall=time.time, gpio_write=None, at_scale=1.0,
@@ -204,7 +202,7 @@ class Cellular:
         self._stalled_since = None
         self._back_after = NTRIP_BACK
         self._went_back = None
-        self._route_ip = None
+        self._route_ready = False
         self._published = None
         self._shown = None
         self._powered = False
@@ -391,16 +389,16 @@ class Cellular:
         self._tell()
         return True
 
-    # The event on a change of state, job, way or limit, and the address on host/route.
+    # The event on a change of state, job, way or limit, and the interface on host/route.
     def _tell(self):
         with self._lock:
             shown = (self._state(), self._op and self._op["state"], self._op and self._op["op"], self._data,
                      self._via, self._over_limit())
-            address = self._route_ip if self._via == "cellular" else None
-        if address != self._published:
-            self._published = address
+            interface = self.hw.net if self._via == "cellular" and self._route_ready else None
+        if interface != self._published:
+            self._published = interface
             with contextlib.suppress(Exception):
-                self.on_route(address)
+                self.on_route(interface)
         if shown != self._shown:
             self._shown = shown
             with contextlib.suppress(Exception):
@@ -441,10 +439,10 @@ class Cellular:
             return self._powered and held < WIFI_BACK_FOR
         return self._powered or held >= WIFI_GONE_FOR
 
-    # The way of the NTRIP corrections; over the modem only while its data and its address for the rule are there.
+    # The way of the NTRIP corrections; over the modem only while its data, address and gateway are there.
     def _choose_way(self):
         now = self._clock()
-        ready = self._data and self._route_ip is not None
+        ready = self._data and self._route_ready
         stalled = self._stalled_since is not None and now - self._stalled_since >= NTRIP_STALL
         way = self._via
         if self._ntrip == "wifi" or not ready:
@@ -545,17 +543,11 @@ class Cellular:
         code, out, _ = self._nmcli("-t", "-f", "DEVICE,STATE", "device", timeout=15)
         if code == 0 and f"{self.hw.net}:connected" not in out.splitlines():
             self.log.line("data lost")
-            self._drop_rule()
+            self._clear_route()
             with self._lock:
                 self._data = False
             return
-        self._set_rule()
-
-    def _ip(self, *args):
-        try:
-            return self.command(["ip", *args], timeout=15)
-        except FileNotFoundError:
-            return 127, "", "no ip"
+        self._check_route()
 
     # (address, gateway) of the interface from NetworkManager; None while it has none.
     def _address(self):
@@ -569,34 +561,18 @@ class Cellular:
             return None
         return address, gateway
 
-    # The NTRIP socket bound to the modem's address goes out over the modem: a table with its default route and a
-    # rule for that source address, made anew when the address changes.
-    def _set_rule(self):
-        found = self._address()
-        if found is None:
-            self._drop_rule()
-            return
-        address, gateway = found
-        if address == self._route_ip:
-            return
-        self._drop_rule()
-        code, _, err = self._ip("route", "replace", "default", "via", gateway, "dev", self.hw.net, "table", ROUTE_TABLE)
-        if code == 0:
-            code, _, err = self._ip("rule", "add", "from", address, "lookup", ROUTE_TABLE, "priority", RULE_PRIORITY)
-        if code != 0:
-            self.log.line(f"route for ntrip: {err or code}")
-            return
+    # A socket bound to the interface goes out by its default route (metric 900 in the main table), so the
+    # interface needs an address and a gateway.
+    def _check_route(self):
+        ready = self._address() is not None
+        if ready != self._route_ready:
+            self.log.line(f"route for ntrip {'ready' if ready else 'gone'}")
         with self._lock:
-            self._route_ip = address
-        self.log.line("route for ntrip set")
+            self._route_ready = ready
 
-    def _drop_rule(self):
-        for _ in range(5):
-            if self._ip("rule", "del", "priority", RULE_PRIORITY)[0] != 0:
-                break
-        self._ip("route", "flush", "table", ROUTE_TABLE)
+    def _clear_route(self):
         with self._lock:
-            self._route_ip = None
+            self._route_ready = False
 
     def _read_state(self, at):
         seen, registered = {}, None
@@ -841,11 +817,11 @@ class Cellular:
         with self._lock:
             self._data, self._message = True, None
         self._base_usage()
-        self._set_rule()
+        self._check_route()
         self.log.line("data up")
 
     def _undial(self):
-        self._drop_rule()
+        self._clear_route()
         if os.path.exists(os.path.join(self.paths.nm_connections, CONNECTION + ".nmconnection")):
             self._nmcli("connection", "down", "id", CONNECTION, timeout=30)
         with contextlib.suppress(Refused, AtTimeout, AtError):

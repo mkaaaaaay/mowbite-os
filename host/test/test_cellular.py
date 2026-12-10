@@ -158,7 +158,6 @@ class Base(unittest.TestCase):
         self.nmcli_code = 0
         self.usb0 = "connected"
         self.address = "10.74.1.2"
-        self.rules = []
         self.routes = []
         self.events = []
         self.wifi = True
@@ -208,15 +207,6 @@ class Base(unittest.TestCase):
                 return 1, "", "Error: Could not process rule"
             if input.startswith("list"):
                 return 0, 'chain input { iifname "usb0" drop }', ""
-            return 0, "", ""
-        if argv[0] == "ip":
-            if argv[1:3] == ["rule", "del"]:
-                if self.rules:
-                    self.rules.pop()
-                    return 0, "", ""
-                return 2, "", "RTNETLINK answers: No such file or directory"
-            if argv[1:3] == ["rule", "add"]:
-                self.rules.append(argv[4])
             return 0, "", ""
         if argv[0] == "nmcli":
             if argv[1:3] == ["-g", "IP4.ADDRESS,IP4.GATEWAY"]:
@@ -910,7 +900,7 @@ class Sms(Base):
         self.assertNotIn("STOP", log)
         self.assertNotIn("4915100000001", log)
         # no command from a message: nothing but the known AT commands and the programs of the service
-        self.assertFalse([c for c in self.commands if c[0][0] not in ("nft", "nmcli", "ip")])
+        self.assertFalse([c for c in self.commands if c[0][0] not in ("nft", "nmcli")])
 
 
 class Usage(Base):
@@ -994,21 +984,18 @@ class Ntrip(Base):
         self.pump(3)
         self.assertTrue(self.cell.get()["route"])
 
-    def test_rule_for_the_address_of_the_modem(self):
-        self.up()
-        self.assertEqual(self.rules, ["10.74.1.2"])
-        ip = [c[0] for c in self.commands if c[0][0] == "ip"]
-        self.assertIn(["ip", "route", "replace", "default", "via", "10.74.0.1", "dev", "usb0", "table", "900"], ip)
-        self.assertIn(["ip", "rule", "add", "from", "10.74.1.2", "lookup", "900", "priority", "900"], ip)
-        # a new address: the rule follows
+    def test_interface_only_with_an_address(self):
+        self.up("cellular")
+        self.assertEqual(self.routes, ["usb0"])
+        # no routing of its own: NTRIP binds to the interface
+        self.assertFalse([c for c in self.commands if c[0][0] == "ip"])
+        # the address gone while the link stays: back to the WLAN until it returns
+        self.address = None
+        self.pump(cellular.WATCH_EVERY + 1)
+        self.assertEqual((self.cell.get()["ntrip_via"], self.routes[-1]), ("wifi", None))
         self.address = "10.74.9.9"
         self.pump(cellular.WATCH_EVERY + 1)
-        self.assertEqual(self.rules, ["10.74.9.9"])
-        # data gone: no rule
-        self.usb0 = "disconnected"
-        self.nmcli_code = 1
-        self.pump(cellular.WATCH_EVERY + 1)
-        self.assertEqual(self.rules, [])
+        self.assertEqual((self.cell.get()["ntrip_via"], self.routes[-1]), ("cellular", "usb0"))
 
     def test_auto_goes_over_the_modem_when_wifi_corrections_stall(self):
         self.up()
@@ -1019,14 +1006,14 @@ class Ntrip(Base):
         self.assertEqual(self.cell.get()["ntrip_via"], "wifi")
         self.pump(6)
         self.assertEqual((self.cell.get()["ntrip"], self.cell.get()["ntrip_via"]), ("auto", "cellular"))
-        self.assertEqual(self.routes, ["10.74.1.2"])
+        self.assertEqual(self.routes, ["usb0"])
         self.cell.corrections(True)
         # back after 5 min of WLAN
         self.pump(cellular.NTRIP_BACK - 20, 5.0)
         self.assertEqual(self.cell.get()["ntrip_via"], "cellular")
         self.pump(40, 5.0)
         self.assertEqual(self.cell.get()["ntrip_via"], "wifi")
-        self.assertEqual(self.routes, ["10.74.1.2", None])
+        self.assertEqual(self.routes, ["usb0", None])
         # failing again soon: it stays twice as long on the modem
         self.cell.corrections(False)
         self.pump(11)
@@ -1044,7 +1031,7 @@ class Ntrip(Base):
     def test_fixed_ways(self):
         self.up("cellular")
         self.assertEqual(self.cell.get()["ntrip_via"], "cellular")
-        self.assertEqual(self.routes, ["10.74.1.2"])
+        self.assertEqual(self.routes, ["usb0"])
         self.cell.set(ntrip="wifi")
         self.pump(1)
         self.assertEqual(self.cell.get()["ntrip_via"], "wifi")
