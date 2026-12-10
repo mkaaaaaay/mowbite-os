@@ -56,17 +56,18 @@ std::optional<Rejection> CheckCountGet(const json& params) {
 
 std::optional<std::string> CountReport(CountState* state, const std::string& day,
                                        const std::function<std::string()>& new_id, const std::string& platform,
-                                       const std::string& version) {
+                                       const std::string& version, const std::string& channel) {
   if (!state->enabled || day.empty() || state->day == day) return std::nullopt;
   if (state->id.empty()) state->id = new_id();
   state->day = day;
   static const std::regex kPlatform("[a-z0-9_-]{1,32}");
   static const std::regex kVersion("[0-9A-Za-z.+-]{1,40}");
+  static const std::regex kChannel("[a-z]{1,16}");
   const json body = {{"id", state->id},
                      {"system", "mowbite-os"},
                      {"platform", Field(platform, kPlatform)},
                      {"version", Field(version, kVersion)},
-                     {"channel", kUnknown}};
+                     {"channel", Field(channel, kChannel)}};
   return body.dump();
 }
 

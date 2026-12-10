@@ -185,8 +185,8 @@ This is how the Tron is updated. A mower on Docker Compose has no updater for th
 
 ## Counting mowers
 
-At most once a day MowBite OS tells the MowBite counter a random id made on the mower, its platform and OS version
-(the channel goes as unknown). Nothing else: no map, no position, no serial number. The counter keeps only the last
+At most once a day MowBite OS tells the MowBite counter a random id made on the mower, its platform, OS version
+and update channel. Nothing else: no map, no position, no serial number. The counter keeps only the last
 report per id with its day and country for 90 days, no IP address. On by default; the switch in the app turns it off
 and deletes the id. While a mower runs OpenMower instead, the MowBite Updater counts it.
 

@@ -36,11 +36,10 @@ std::optional<Rejection> ApplyCountSet(const json& params, CountState* state);
 std::optional<Rejection> CheckCountGet(const json& params);
 
 // The body of the report due on day while on and not yet reported on it: the id from new_id where there is none, day
-// set in state before the report goes; none for an empty day. Values that do not fit the counter and the channel (the
-// updater's) go as "unknown".
+// set in state before the report goes; none for an empty day. Values that do not fit the counter go as "unknown".
 std::optional<std::string> CountReport(CountState* state, const std::string& day,
                                        const std::function<std::string()>& new_id, const std::string& platform,
-                                       const std::string& version);
+                                       const std::string& version, const std::string& channel);
 
 // The UTC date of unix_s as YYYY-MM-DD, empty before 2026 (a clock not set yet).
 std::string UtcDay(int64_t unix_s);

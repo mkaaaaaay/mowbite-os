@@ -392,8 +392,11 @@ class NetNode : public rclcpp::Node {
 
   // A look every kCountEvery s from kCountFirst on (CountReport); a failure is logged without the id, not repeated.
   void CountLoop() {
+    // The version of the image and the channel the updater gives the container.
     const char* revision = std::getenv("MOWBITE_OS_REVISION");
+    const char* channel_set = std::getenv("MOWBITE_OS_CHANNEL");
     const std::string version = revision ? revision : "";
+    const std::string channel = channel_set ? channel_set : "";
     double wait = kCountFirst;
     while (true) {
       std::optional<std::string> body;
@@ -402,7 +405,8 @@ class NetNode : public rclcpp::Node {
         count_wake_.wait_for(lock, std::chrono::duration<double>(wait), [this] { return stop_.load(); });
         if (stop_) break;
         wait = kCountEvery;
-        body = CountReport(&count_, UtcDay(static_cast<int64_t>(WallSeconds())), NewCountId, platform_, version);
+        body = CountReport(&count_, UtcDay(static_cast<int64_t>(WallSeconds())), NewCountId, platform_, version,
+                           channel);
         if (body) Write(kCountFile, CountToJson(count_));
       }
       if (!body) continue;
