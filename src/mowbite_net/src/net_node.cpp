@@ -14,7 +14,12 @@
 #include <thread>
 #include <vector>
 
+#include <mowbite_bridge/event_builder.h>
+#include <mowbite_bridge/json_rpc.h>
+#include <mowbite_bridge/rpc_outcome.h>
 #include <mowbite_component/node_options.h>
+#include <mowbite_msgs/blade.hpp>
+#include <mowbite_msgs/msg/hardware_status.hpp>
 #include <mowbite_msgs/msg/mqtt_publish.hpp>
 #include <mowbite_msgs/msg/parts_use.hpp>
 #include <mowbite_msgs/msg/robot_state.hpp>
@@ -35,6 +40,7 @@
 #include "mowbite_net/http.h"
 #include "mowbite_net/notifier.h"
 #include "mowbite_net/notify_config.h"
+#include "mowbite_net/openmower.h"
 #include "mowbite_net/outbox.h"
 #include "mowbite_net/texts.h"
 #include "mowbite_net/weather.h"
@@ -83,6 +89,12 @@ const std::vector<std::string>& NetMethods() {
   return methods;
 }
 
+// Offered while the updater says MowBite OS runs in OpenMower's place.
+const std::vector<std::string>& OpenMowerMethods() {
+  static const std::vector<std::string> methods = {"openmower.status", "openmower.back"};
+  return methods;
+}
+
 // notify.json holds the token, so only the owner may read it.
 bool WriteByName(const std::string& path, const std::string& text, std::string* error) {
   return std::filesystem::path(path).filename() == kConfigFile ? mowbite_hold::WriteFileOwnerOnly(path, text, error)
@@ -93,7 +105,8 @@ bool WriteByName(const std::string& path, const std::string& text, std::string* 
 
 // The only node of the OS that talks to the internet, in a process of its own: the weather of open-meteo for the
 // schedule (net/weather/request, net/weather), the pushes of notify.* to an ntfy topic and the phones signed up in
-// MowBite, the SMS of notify.sms_* through the host (mowbite/host/sms) and the count of mowers (count.*, counter.h).
+// MowBite, the SMS of notify.sms_* through the host (mowbite/host/sms), the count of mowers (count.*, counter.h) and
+// the way back to OpenMower through the updater beside the OS (openmower.*, openmower.h; 127.0.0.1 only).
 // Files in data_dir: notify.json (0600, holds the token and the numbers), notify-state.json, notify-log.json and
 // count.json. Neither the token, an address of a phone, a whole number nor the id of the count goes into a log line;
 // the token and the id into no answer.
@@ -108,6 +121,8 @@ class NetNode : public rclcpp::Node {
         count_url_(declare_parameter("count_url", std::string(kCountUrl))),
         // The name of the platform as its platform.yaml gives it.
         platform_(declare_parameter("journal_platform", std::string())),
+        // Empty: no look at an updater (mowers without one, simulations).
+        updater_url_(declare_parameter("updater_url", std::string(kUpdaterUrl))),
         writer_(WriteByName, [this](const mowbite_hold::FileWriter::Done& done) {
           if (!done.ok) RCLCPP_ERROR(get_logger(), "Cannot write %s", done.path.c_str());
         }) {
@@ -139,6 +154,14 @@ class NetNode : public rclcpp::Node {
         "logic/alarm", LatchedQos(1), [this](const std_msgs::msg::String& msg) { OnAlarm(msg.data); });
     state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(
         "bridge/robot_state", 10, [this](const mowbite_msgs::msg::RobotState& msg) { OnState(msg); });
+    hw_sub_ = create_subscription<mowbite_msgs::msg::HardwareStatus>(
+        "hw/status", 1, [this](const mowbite_msgs::msg::HardwareStatus& msg) {
+          std::lock_guard<std::mutex> lock(om_mutex_);
+          hw_at_ = MonotonicSeconds();
+          mower_.telemetry_ok = msg.telemetry_ok;
+          mower_.blade_may_turn = mowbite_msgs::BladeMayTurn(msg);
+          mower_.dock_contact = msg.dock_contact;
+        });
     parts_sub_ = create_subscription<mowbite_msgs::msg::PartsUse>(
         "stats/parts", LatchedQos(1), [this](const mowbite_msgs::msg::PartsUse& msg) { OnParts(msg); });
     notice_sub_ = create_subscription<mowbite_msgs::msg::ScheduleNotice>(
@@ -159,16 +182,18 @@ class NetNode : public rclcpp::Node {
           weather_queue_.push_back(msg);
           weather_wake_.notify_one();
         });
-    mowbite_msgs::msg::RpcMethods methods;
-    methods.node_id = "mowbite_net";
-    methods.methods = NetMethods();
-    methods_pub_->publish(methods);
+    PublishMethods(false);
     weather_thread_ = std::thread([this] { WeatherLoop(); });
     push_thread_ = std::thread([this] { PushLoop(); });
     if (count_url_.empty()) {
       RCLCPP_INFO(get_logger(), "Count: no report in this start (count_url empty)");
     } else {
       count_thread_ = std::thread([this] { CountLoop(); });
+    }
+    if (updater_url_.empty()) {
+      RCLCPP_INFO(get_logger(), "OpenMower: no updater to look at (updater_url empty)");
+    } else {
+      updater_thread_ = std::thread([this] { UpdaterLoop(); });
     }
     watch_ = mowbite_watch::Attach(*this);
   }
@@ -178,14 +203,17 @@ class NetNode : public rclcpp::Node {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       std::lock_guard<std::mutex> weather_lock(weather_mutex_);
+      std::lock_guard<std::mutex> om_lock(om_mutex_);
       stop_ = true;
     }
     weather_wake_.notify_all();
+    om_wake_.notify_all();
     push_wake_.notify_all();
     count_wake_.notify_all();
     if (weather_thread_.joinable()) weather_thread_.join();
     if (push_thread_.joinable()) push_thread_.join();
     if (count_thread_.joinable()) count_thread_.join();
+    if (updater_thread_.joinable()) updater_thread_.join();
   }
 
  private:
@@ -291,6 +319,13 @@ class NetNode : public rclcpp::Node {
   }
 
   void OnState(const mowbite_msgs::msg::RobotState& msg) {
+    {
+      std::lock_guard<std::mutex> lock(om_mutex_);
+      state_at_ = MonotonicSeconds();
+      mower_.state = msg.current_state;
+      mower_.sub_state = msg.current_sub_state;
+      mower_.emergency = msg.emergency;
+    }
     StateView state;
     state.wall = WallSeconds();
     state.mono = MonotonicSeconds();
@@ -403,8 +438,10 @@ class NetNode : public rclcpp::Node {
 
   void OnRequest(const mowbite_msgs::msg::RpcRequest& request) {
     const auto& methods = NetMethods();
+    const auto& openmower = OpenMowerMethods();
     const std::string& method = request.method;
-    if (std::find(methods.begin(), methods.end(), method) == methods.end()) return;
+    const bool way_back = std::find(openmower.begin(), openmower.end(), method) != openmower.end();
+    if (!way_back && std::find(methods.begin(), methods.end(), method) == methods.end()) return;
     const json params = request.params.empty() ? json() : json::parse(request.params, nullptr, false);
     if (params.is_discarded()) {
       Refuse(request.id, {"params", "type", "not valid JSON"});
@@ -412,6 +449,10 @@ class NetNode : public rclcpp::Node {
     }
     if (method.rfind("count.", 0) == 0) {
       OnCount(request.id, method, params);
+      return;
+    }
+    if (way_back) {
+      OnOpenMower(request.id, method, params);
       return;
     }
     std::unique_lock<std::mutex> lock(mutex_);
@@ -538,6 +579,127 @@ class NetNode : public rclcpp::Node {
         RCLCPP_WARN(get_logger(), "Count: not sent (%s)", HttpWhy(result).c_str());
       }
     }
+  }
+
+  void PublishMethods(bool way_back) {
+    mowbite_msgs::msg::RpcMethods msg;
+    msg.node_id = "mowbite_net";
+    msg.methods = NetMethods();
+    if (way_back) msg.methods.insert(msg.methods.end(), OpenMowerMethods().begin(), OpenMowerMethods().end());
+    methods_pub_->publish(msg);
+  }
+
+  // openmower.status from the last look at the updater; openmower.back to the thread, one at a time.
+  void OnOpenMower(const std::string& id, const std::string& method, const json& params) {
+    if (const auto bad = CheckKeys(params, {}, true)) {
+      Refuse(id, *bad);
+      return;
+    }
+    std::unique_lock<std::mutex> lock(om_mutex_);
+    if (method == "openmower.status") {
+      const json status = updater_.status;
+      lock.unlock();
+      Answer(id, status);
+      return;
+    }
+    if (updater_url_.empty()) {
+      lock.unlock();
+      RefuseBack(id, {"UPDATER", "No updater beside MowBite OS on this mower"});
+      return;
+    }
+    if (back_id_) {
+      lock.unlock();
+      RefuseBack(id, {"SWITCHING", "openmower.back is on its way already"});
+      return;
+    }
+    back_id_ = id;
+    om_wake_.notify_one();
+  }
+
+  // A look every kUpdaterEvery s (kUpdaterSwitching while a switch goes on) and right before each openmower.back; the
+  // methods follow whether the updater offers the way back.
+  void UpdaterLoop() {
+    std::unique_ptr<Http> http = MakeCurlHttp();
+    double wait = 0.0;
+    while (true) {
+      std::optional<std::string> back;
+      {
+        std::unique_lock<std::mutex> lock(om_mutex_);
+        om_wake_.wait_for(lock, std::chrono::duration<double>(wait),
+                          [this] { return stop_.load() || back_id_.has_value(); });
+        if (stop_) break;
+        back = back_id_;
+      }
+      UpdaterView view = LookAtUpdater(*http);
+      if (back) {
+        if (Back(*http, *back, view)) view.switching = true;
+        std::lock_guard<std::mutex> lock(om_mutex_);
+        back_id_.reset();
+      }
+      wait = view.switching ? kUpdaterSwitching : kUpdaterEvery;
+    }
+  }
+
+  UpdaterView LookAtUpdater(Http& http) {
+    const HttpResult result = http.Send({updater_url_, {}, ""});
+    UpdaterView view = HttpOk(result.status) ? ReadUpdater(result.body) : NoUpdater();
+    bool offered_before = false;
+    {
+      std::lock_guard<std::mutex> lock(om_mutex_);
+      offered_before = updater_.offered;
+      updater_ = view;
+    }
+    if (view.offered != offered_before) {
+      RCLCPP_INFO(get_logger(), "OpenMower: the way back is %s",
+                  view.offered ? "offered, MowBite OS runs in OpenMower's place" : "not offered");
+      PublishMethods(view.offered);
+    }
+    return view;
+  }
+
+  // The mower checked, then the updater asked; true when it took the switch.
+  bool Back(Http& http, const std::string& id, const UpdaterView& view) {
+    MowerView mower;
+    {
+      std::lock_guard<std::mutex> lock(om_mutex_);
+      const double now = MonotonicSeconds();
+      mower = mower_;
+      mower.state_age = state_at_ < 0 ? -1.0 : now - state_at_;
+      mower.hw_age = hw_at_ < 0 ? -1.0 : now - hw_at_;
+    }
+    std::optional<BackRefusal> refused = CheckBack(view, mower);
+    if (!refused) {
+      const HttpResult result = http.Send({updater_url_ + kUpdaterBackQuery, {kJsonHeader}, "{}"});
+      refused = CheckBackAnswer(result.status, result.body);
+      if (refused) {
+        RCLCPP_WARN(get_logger(), "OpenMower: the updater did not take the switch (%s)", HttpWhy(result).c_str());
+      }
+    }
+    if (refused) {
+      RCLCPP_INFO(get_logger(), "openmower.back refused: %s", refused->message.c_str());
+      RefuseBack(id, *refused);
+      return false;
+    }
+    RCLCPP_INFO(get_logger(), "OpenMower: the updater took the switch back to OpenMower");
+    Answer(id, {{"accepted", true}});
+    const json details = {{"reason", "BACK"},
+                          {"message", "The updater switches back to OpenMower"},
+                          {"severity", "info"},
+                          {"resume", "auto"}};
+    mowbite_msgs::msg::MqttPublish event;
+    event.topic = "events/json";
+    event.payload = mowbite_bridge::BuildEvent("OPENMOWER_SWITCH", details, WallSeconds()).dump();
+    publish_pub_->publish(event);
+    return true;
+  }
+
+  void RefuseBack(const std::string& id, const BackRefusal& refusal) {
+    mowbite_msgs::msg::RpcError msg;
+    msg.id = id;
+    msg.code = mowbite_bridge::kInvalidRequest;
+    msg.message = refusal.message;
+    msg.data = mowbite_bridge::RefusalData("OPENMOWER_REFUSED", refusal.reason, refusal.message).dump();
+    error_pub_->publish(msg);
   }
 
   void Answer(const std::string& id, const json& result) {
@@ -693,6 +855,7 @@ class NetNode : public rclcpp::Node {
   const std::string weather_server_;
   const std::string count_url_;
   const std::string platform_;
+  const std::string updater_url_;
   mowbite_hold::FileWriter writer_;
   Notifier notifier_;
   Notifier sms_notifier_;
@@ -716,10 +879,20 @@ class NetNode : public rclcpp::Node {
   std::deque<mowbite_msgs::msg::WeatherRequest> weather_queue_;
   std::condition_variable weather_wake_;
 
+  std::mutex om_mutex_;  // updater_, mower_, state_at_, hw_at_, back_id_
+  UpdaterView updater_ = NoUpdater();
+  MowerView mower_;
+  // mono of the last robot_state and hw/status, negative before the first
+  double state_at_ = -1.0;
+  double hw_at_ = -1.0;
+  std::optional<std::string> back_id_;  // the openmower.back the thread works on
+  std::condition_variable om_wake_;
+
   std::atomic<bool> stop_{false};
   std::thread weather_thread_;
   std::thread push_thread_;
   std::thread count_thread_;
+  std::thread updater_thread_;
 
   rclcpp::Publisher<mowbite_msgs::msg::RpcResponse>::SharedPtr response_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::RpcError>::SharedPtr error_pub_;
@@ -731,6 +904,7 @@ class NetNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::MqttPublish>::SharedPtr publish_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr alarm_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::RobotState>::SharedPtr state_sub_;
+  rclcpp::Subscription<mowbite_msgs::msg::HardwareStatus>::SharedPtr hw_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::PartsUse>::SharedPtr parts_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::ScheduleNotice>::SharedPtr notice_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::WeatherRequest>::SharedPtr weather_sub_;

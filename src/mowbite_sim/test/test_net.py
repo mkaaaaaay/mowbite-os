@@ -1,8 +1,9 @@
 """mowbite_net and mowbite_stats in the simulation (FP22 B4): the whole stack of sim.launch.py on a private mosquitto,
 and one HTTP server on the loopback that plays the ntfy server, two phones (one no longer signed up) and open-meteo.
 notify.* over MQTT as the app does, a push of a change to the targets of before (G13), a test push that drops the
-phone gone, a push of an event, the weather for the schedule, stats.*; at the end the token is in no output of any
-process and in no file but notify.json, which only the owner may read.
+phone gone, a push of an event, the weather for the schedule, stats.*, the way back to OpenMower through an updater the
+server plays (openmower.*); at the end the token is in no output of any process and in no file but notify.json, which
+only the owner may read.
 
 Run in a sourced workspace with mosquitto installed: launch_test /ws/src/mowbite_sim/test/test_net.py
 """
@@ -41,6 +42,10 @@ WEATHER = {"current": {"precipitation": 0.4, "temperature_2m": 6.5},
 
 REQUESTS = []
 LOCK = threading.Lock()
+UPDATER = "/cgi-bin/updater"
+# The status of the updater as its GET gives it; MowBite OS runs in OpenMower's place.
+UPDATER_STATUS = {"os_switch": "on 1796900000", "os": "switched 1796900000 kept start", "os_at": "1796900100",
+                  "switch_os": "", "progress": ""}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -51,6 +56,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         self._record(None)
+        if self.path == UPDATER:
+            with LOCK:
+                self._text(json.dumps({"conf": {}, "parts": [], "status": UPDATER_STATUS}), "application/json")
+            return
         data = json.dumps(WEATHER).encode() if self.path.startswith("/v1/forecast") else b"{}"
         self.send_response(200 if self.path.startswith("/v1/forecast") else 404)
         self.send_header("Content-Type", "application/json")
@@ -58,9 +67,26 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _text(self, text, kind):
+        data = text.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_POST(self):  # noqa: N802
         length = int(self.headers.get("Content-Length", "0"))
         self._record(json.loads(self.rfile.read(length) or b"null"))
+        if self.path == UPDATER + "?switch=openmower":
+            # As the updater: ok on the OS without a switch on its way and with the JSON header, the switch begins.
+            with LOCK:
+                took = (UPDATER_STATUS["os_switch"].startswith("on") and not UPDATER_STATUS["switch_os"]
+                        and self.headers.get("Content-Type") == "application/json")
+                if took:
+                    UPDATER_STATUS.update(switch_os="openmower export", progress="os back 10 1796900500")
+            self._text("ok\n" if took else "bad\n", "text/plain")
+            return
         self.send_response(410 if self.path == "/up/gone" else 200)
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -73,7 +99,8 @@ def generate_test_description():
     with open(os.path.join(get_package_share_directory("mowbite_sim"), "config", "sim.yaml")) as f:
         text = f.read()
     with open(CONFIG, "w") as f:
-        f.write(text + f"\nmowbite_net:\n  ros__parameters:\n    weather_server: {BASE}\n")
+        f.write(text + f"\nmowbite_net:\n  ros__parameters:\n    weather_server: {BASE}\n"
+                f"    updater_url: {BASE}{UPDATER}\n")
     return launch.LaunchDescription([mosquitto(WORK, MQTT_PORT),
                                      TimerAction(period=1.0, actions=[sim_stack(WORK, MQTT_PORT,
                                                                                 extra_config=CONFIG)]),
@@ -99,6 +126,10 @@ class TestNet(unittest.TestCase):
         cls.node.create_subscription(Weather, "net/weather", cls.weather.append, 10)
         cls.ask_weather = cls.node.create_publisher(WeatherRequest, "net/weather/request", 10)
         cls.publish = cls.node.create_publisher(MqttPublish, "bridge/publish", 100)
+        cls.events = []
+        cls.node.create_subscription(
+            MqttPublish, "bridge/publish",
+            lambda m: cls.events.append(json.loads(m.payload)) if m.topic == "events/json" else None, 100)
         cls.spin = threading.Thread(target=rclpy.spin, args=(cls.node,), daemon=True)
         cls.spin.start()
 
@@ -211,6 +242,8 @@ class TestNet(unittest.TestCase):
         with LOCK:
             self.assertFalse([r for r in REQUESTS if "count" in r["path"]], REQUESTS)
 
+        self.way_back()
+
         # The files: the token only in notify.json, readable by the owner alone.
         path = os.path.join(DATA, "notify.json")
         self.assertTrue(wait_until(lambda: os.path.exists(path), 5))
@@ -227,6 +260,52 @@ class TestNet(unittest.TestCase):
                 except FileNotFoundError:
                     # A temp file renamed in the meantime.
                     continue
+
+    def way_back(self):
+        """openmower.*: offered while the updater says on; back checks the mower before it asks the updater."""
+        def methods():
+            return set((mqtt_rpc(self.client, self.answers, self.lock, "rpc.methods") or {}).get("result", []))
+
+        self.assertTrue(wait_until(lambda: {"openmower.status", "openmower.back"} <= methods(), 60), methods())
+        self.assertEqual(self.result("openmower.status"),
+                         {"state": "ready", "reason": None, "progress": None, "t": 1796900100, "last_back": None})
+        self.assertEqual(self.rpc("openmower.status", {"x": 1})["error"]["code"], -32602)
+        # Off the station: refused, the updater is not asked.
+        mark = len(REQUESTS)
+        refused = self.rpc("openmower.back")
+        self.assertEqual(refused["error"]["code"], -32600, refused)
+        self.assertEqual((refused["error"]["data"]["event"], refused["error"]["data"]["reason"]),
+                         ("OPENMOWER_REFUSED", "NOT_DOCKED"), refused)
+        self.assertEqual(posts(mark, UPDATER + "?switch=openmower"), [])
+        # On the contacts: taken, OPENMOWER_SWITCH, then the switch shows running.
+        with open(FLAGS, "w") as f:
+            json.dump({"dock": 1}, f)
+        since = len(self.events)
+
+        def back():
+            answer = self.rpc("openmower.back")
+            return answer if answer.get("error", {}).get("data", {}).get("reason") != "NOT_DOCKED" else None
+
+        taken = wait_until(back, 20, poll=0.5)
+        self.assertIsNotNone(taken)
+        self.assertEqual(taken.get("result"), {"accepted": True}, taken)
+        self.assertEqual(len(posts(mark, UPDATER + "?switch=openmower")), 1)
+        switch = wait_until(lambda: next((e for e in self.events[since:] if e["type"] == "OPENMOWER_SWITCH"), None), 5)
+        self.assertEqual((switch["reason"], switch["severity"], switch["resume"]), ("BACK", "info", "auto"), switch)
+        def running():
+            status = self.result("openmower.status")
+            return status if status["state"] == "running" else None
+
+        running = wait_until(running, 15)
+        self.assertIsNotNone(running)
+        self.assertEqual(running["progress"], {"step": "back", "percent": 10, "since": 1796900500}, running)
+        self.assertEqual(self.rpc("openmower.back")["error"]["data"]["reason"], "SWITCHING")
+        # OpenMower runs again: no longer offered.
+        with LOCK:
+            UPDATER_STATUS.update(os_switch="yes 900 keep import", switch_os="", progress="")
+        self.assertTrue(wait_until(lambda: "openmower.status" not in methods(), 15), methods())
+        with open(FLAGS, "w") as f:
+            json.dump({}, f)
 
 
 @launch_testing.post_shutdown_test()

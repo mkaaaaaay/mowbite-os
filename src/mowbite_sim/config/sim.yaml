@@ -26,8 +26,9 @@ mowbite_logic:
 
 mowbite_net:
   ros__parameters:
-    # A simulation is no mower: it never reports to the counter.
+    # A simulation is no mower: it never reports to the counter and has no updater beside it.
     count_url: ""
+    updater_url: ""
 
 mowbite_ntrip:
   ros__parameters:

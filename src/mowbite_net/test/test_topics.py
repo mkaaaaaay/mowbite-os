@@ -11,7 +11,7 @@ import unittest
 HERE = os.path.dirname(__file__)
 NODE = os.path.join(HERE, "..", "src", "net_node.cpp")
 OUT = {"bridge/rpc/response", "bridge/rpc/error", "bridge/rpc/methods", "net/weather", "bridge/publish"}
-IN = {"bridge/rpc/request", "bridge/publish", "bridge/robot_state", "stats/parts", "schedule/notice",
+IN = {"bridge/rpc/request", "bridge/publish", "bridge/robot_state", "hw/status", "stats/parts", "schedule/notice",
       "net/weather/request", "logic/alarm"}
 
 
