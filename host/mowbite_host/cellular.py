@@ -3,7 +3,8 @@ a firewall that lets nothing in from outside, the profiles of the eSIM (lpac), S
 used.
 
 Rules: Over the mobile interface nothing connects from outside (rules in ip_tables, xtables.py; fail closed: without
-them no modem), no IPv6 and data only with a private address of the network (NAT of the operator as a second wall).
+them no modem), IPv4 only (no IPv6 asked for, IPv6 off on the interface) and data only with a private address from
+the network (NAT of the operator as a second wall); checked before every job and every few seconds.
 The activation code of an eSIM profile is a secret: it goes to lpac over stdin only, never into argv, a file, the log or
 a status. SMS only go out; what comes in is read, counted and deleted, never executed. Changes that cut the connection
 (switching or deleting a profile, restart) wait while a mowing job runs (may_change).
@@ -36,6 +37,8 @@ WIFI_GONE_FOR = 60.0
 WIFI_BACK_FOR = 120.0
 WIFI_CHECK_EVERY = 10.0
 WATCH_EVERY = 30.0
+# The protection of the interface (rules, IPv6, name) is checked this often while the modem is on.
+GUARD_EVERY = 5.0
 INBOX_EVERY = 600.0
 FAILS_BEFORE_RESTART = 3
 RESTARTS_PER_HOUR = 3
@@ -185,6 +188,8 @@ class Cellular:
         self._retry_at = 0.0
         self._next_usage = 0.0
         self._next_watch = 0.0
+        self._next_guard = 0.0
+        self._pdp_address = None
         self._next_inbox = 0.0
         self._next_data = 0.0
         self._wifi_state = (True, self._clock())
@@ -343,6 +348,7 @@ class Cellular:
 
     # One step: a job if one waits, else the periodic work. True when it did a job.
     def tick(self):
+        self._guard()
         try:
             kind, args = self._jobs.get_nowait()
         except queue.Empty:
@@ -470,17 +476,12 @@ class Cellular:
         self._choose_way()
 
     def _watch(self):
-        if not self._firewall():
-            self.log.line("firewall gone and not loaded again: modem off")
-            self._shutdown("no firewall")
-            with self._lock:
-                self._message = "no firewall for the mobile interface"
-            self._retry_at = self._clock() + 60.0
-            return
         try:
             with self._exclusive(), self._port() as at:
                 at.command("AT", 3.0)
                 self._read_state(at)
+                if self._data:
+                    self._read_address(at)
                 if self._wall() >= self._next_inbox:
                     self._next_inbox = self._wall() + INBOX_EVERY
                     self._read_inbox(at)
@@ -678,7 +679,8 @@ class Cellular:
         if not apn:
             apn = modem.auto_apn(modem.parse_cgdcont(at.command("AT+CGDCONT?", 5.0)))
         if apn:
-            at.command(f'AT+CGDCONT=1,"IPV4V6","{apn}"', 5.0, label="AT+CGDCONT=1")
+            # IPv4 only: ip_tables does not see IPv6.
+            at.command(f'AT+CGDCONT=1,"IP","{apn}"', 5.0, label="AT+CGDCONT=1")
 
     def _wait_registered(self, timeout=REGISTER_WAIT):
         def registered():
@@ -726,6 +728,48 @@ class Cellular:
 
     # ---- data ------------------------------------------------------------------------------------------------
 
+    # Turns the modem off when the interface is not protected; before every job and every GUARD_EVERY.
+    def _guard(self):
+        if not self._powered or self._clock() < self._next_guard:
+            return
+        self._next_guard = self._clock() + GUARD_EVERY
+        why = self._unguarded()
+        if why:
+            self.log.line(f"{why}: modem off")
+            self._shutdown(why)
+            with self._lock:
+                self._message = why
+            self._retry_at = self._clock() + 60.0
+
+    def _unguarded(self):
+        if not self._firewall():
+            return "no firewall for the mobile interface"
+        if not self._no_ipv6():
+            return f"IPv6 stays on over {self.hw.net}"
+        other = self._renamed()
+        if other:
+            return f"the interface of the modem is called {other}, the rules hold {self.hw.net}"
+        return None
+
+    # Another interface of the modem's driver: the rules and NetworkManager would not know it.
+    def _renamed(self):
+        root = self.paths.prefix + "/sys/class/net"
+        if not self.hw.driver or not os.path.isdir(root):
+            return None
+        for name in sorted(os.listdir(root)):
+            driver = os.path.basename(os.path.realpath(os.path.join(root, name, "device", "driver")))
+            if name != self.hw.net and driver == self.hw.driver:
+                return name
+        return None
+
+    def _read_address(self, at):
+        try:
+            address = modem.parse_cgpaddr(at.command("AT+CGPADDR=1", 5.0))
+        except AtError:
+            address = None
+        with self._lock:
+            self._pdp_address = address
+
     # The range of ports the kernel hands out to outgoing sockets: answers over UDP come back to these.
     def _ports(self):
         try:
@@ -738,7 +782,7 @@ class Cellular:
     # Loads the rules unless they are there and checks them; False (and no data, no modem) when that does not work.
     def _firewall(self):
         try:
-            if self.firewall.hold(xtables.rules(self.hw.net, self._ports())):
+            if self.firewall.hold(self.hw.net, xtables.rules(self.hw.net, self._ports())):
                 self.log.line("firewall loaded")
             return True
         except (xtables.Unavailable, xtables.Foreign, OSError, ValueError) as error:
@@ -772,13 +816,19 @@ class Cellular:
         self._next_data = self._clock() + EXPOSED_RETRY
         return True
 
-    # Why the data connection that came up must not stay, or None.
+    # Why the data connection that came up must not stay, or None. The address that counts is the one the network
+    # gave the modem (usb0 only has one of the modem's own network): it has to be behind the NAT of the operator.
     def _exposed(self):
         if not self._no_ipv6():
             return f"IPv6 stays on over {self.hw.net}"
-        found = self._address()
-        if found and not any(ipaddress.ip_address(found[0]) in net for net in PRIVATE):
-            return "the network gave a public address, reachable from the internet"
+        address = self._pdp_address
+        try:
+            private = address is not None and any(ipaddress.ip_address(address) in net for net in PRIVATE)
+        except ValueError:
+            private = False
+        if not private:
+            return f"the network gave the address {address}, reachable from the internet" if address else \
+                "the network did not tell the address of the modem"
         return None
 
     def _nmcli(self, *args, timeout=60):
@@ -799,6 +849,7 @@ class Cellular:
                 if not modem.parse_qiact(at.command("AT+QIACT?", 5.0)):
                     for text in self.hw.dial:
                         at.command(text, 150.0)
+                self._read_address(at)
         except (AtTimeout, AtError, Refused) as error:
             self._message = f"no data connection: {error}"
             self.log.line(f"dial failed: {error}")

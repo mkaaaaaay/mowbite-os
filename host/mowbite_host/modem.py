@@ -97,10 +97,10 @@ class Log:
 class Hardware:
     """What differs between mowers: the pins that switch the modem on, the port of its AT commands, its network
     interface and what to send for a data connection. pulses: (pin, level of the pulse, seconds); the pin rests at
-    the other level."""
+    the other level. driver: the kernel driver of the network interface, to find it under another name."""
 
-    def __init__(self, name, at_port, net, hold, pulses, settle, boot_wait, dial, hangup):
-        self.name, self.at_port, self.net = name, at_port, net
+    def __init__(self, name, at_port, net, hold, pulses, settle, boot_wait, dial, hangup, driver=None):
+        self.name, self.at_port, self.net, self.driver = name, at_port, net, driver
         self.hold, self.pulses = hold, pulses
         self.settle, self.boot_wait = settle, boot_wait
         self.dial, self.hangup = dial, hangup
@@ -110,7 +110,7 @@ class Hardware:
 # 1 s; the port shows after about 10 s. AT+QIACT=1 activated the context in the modem; that the host gets its address
 # over usb0 (RNDIS, DHCP of the modem) after it is not measured yet.
 TRON = Hardware("tron", "/dev/ttyUSB2", "usb0", hold=(130, 59), pulses=((142, 1, 1.0), (139, 0, 1.0)), settle=1.0,
-                boot_wait=40.0, dial=("AT+QIACT=1",), hangup=("AT+QIDEACT=1",))
+                boot_wait=40.0, dial=("AT+QIACT=1",), hangup=("AT+QIDEACT=1",), driver="rndis_host")
 HARDWARE = {"tron": TRON}
 
 
@@ -409,6 +409,17 @@ def auto_apn(rows):
 
 
 # Whether the context is activated in the modem.
+# The IPv4 address the network gave to context 1 (+CGPADDR: 1,"10.1.2.3"), or None.
+def parse_cgpaddr(lines):
+    fields = _value(lines, "+CGPADDR")
+    if not fields or fields[0] != "1":
+        return None
+    for field in fields[1:]:
+        if re.fullmatch(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}", field):
+            return field
+    return None
+
+
 def parse_qiact(lines):
     return any(len(fields) > 1 and fields[1] == "1" for fields in (
         _fields(line.split(":", 1)[1]) for line in lines if line.startswith("+QIACT")))

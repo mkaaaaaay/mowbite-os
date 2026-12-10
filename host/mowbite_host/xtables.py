@@ -1,10 +1,12 @@
 """IPv4 rules for the mobile interface in a table of ip_tables, set through its socket options without the program
 iptables (the kernel of the Tron has the mangle table and the matches tcp, udp and icmp, but no connection tracking).
 
-The rules keep anything from opening a connection to the mower over the interface: TCP only without a bare SYN, UDP
-only as an answer of DNS, NTP or DHCP to a port the kernel hands out for outgoing sockets, ICMP only as echo reply,
-unreachable or time exceeded; fragments and every other protocol are dropped. The table belongs to this service: one
-with rules of someone else is left alone and counts as no protection.
+The rules keep anything from opening a connection to the mower over the interface: TCP only with ACK or RST (an
+answer; SYN, FIN, NULL and Xmas probes are dropped), UDP only as an answer of DNS, NTP or DHCP to a port the kernel
+hands out for outgoing sockets (nothing listens there), ICMP only as echo reply, unreachable or time exceeded; every
+other protocol is dropped. Fragments are put together before this hook and then checked like any packet. The table
+belongs to this service: rules of an older version for the same interface are replaced, a table with rules of
+someone else is left alone and counts as no protection.
 
 Layouts of the structures as in linux/netfilter_ipv4/ip_tables.h and linux/netfilter/x_tables.h for a 64-bit kernel
 with a 64-bit user space.
@@ -23,8 +25,9 @@ INPUT, FORWARD = 1, 2
 VALID_HOOKS = {"mangle": 0b11111, "filter": 0b01110}
 ACCEPT, DROP = -2, -1
 TCP, UDP, ICMP = 6, 17, 1
-SYN, RST, ACK, FIN = 0x02, 0x04, 0x10, 0x01
-FRAGMENT = 0x01
+RST, ACK = 0x04, 0x10
+# Outgoing sockets get ports from here up; below lie the services of the mower (5353, 8189, ...).
+EPHEMERAL_LOW = 32768
 ENTRY = 112
 INFO = 84
 GET_ENTRIES = 40
@@ -85,11 +88,10 @@ def rules(net, ports):
     if not INTERFACE.fullmatch(net):
         raise ValueError(net)
     low, high = ports
-    if not 1024 <= low <= high <= 65535:
+    if not EPHEMERAL_LOW <= low <= high <= 65535:
         raise ValueError(ports)
     accept, drop = _standard(ACCEPT), _standard(DROP)
-    entries = [_entry(drop, interface=net, flags=FRAGMENT),
-               _entry(drop, _tcp(SYN | RST | ACK | FIN, SYN), net, TCP),
+    entries = [_entry(drop, _tcp(ACK | RST, 0), net, TCP),
                _entry(accept, _tcp(0, 0), net, TCP)]
     entries += [_entry(accept, _udp((port, port), (low, high)), net, UDP) for port in UDP_ANSWERS]
     entries.append(_entry(accept, _udp((67, 67), (68, 68)), net, UDP))
@@ -118,15 +120,39 @@ def build(table, chains):
     return hook_entry, underflow, count + 1, blob
 
 
+def _walk(blob):
+    """(offset, entry) of each entry."""
+    offset = 0
+    while offset < len(blob):
+        next_offset = struct.unpack_from("<H", blob, offset + 90)[0]
+        if next_offset < ENTRY or offset + next_offset > len(blob):
+            raise ValueError("broken entry")
+        yield offset, blob[offset:offset + next_offset]
+        offset += next_offset
+
+
+def own(blob, net):
+    """Whether a table holds only rules of this service for net: every rule on that interface, policies ACCEPT."""
+    unconditional = bytes(84)
+    name = net.encode().ljust(16, b"\0")
+    for _, entry in _walk(blob):
+        target = struct.unpack_from("<H", entry, 88)[0]
+        kind = entry[target + 2:target + 31].rstrip(b"\0")
+        if kind == b"ERROR":
+            continue
+        if entry[:84] == unconditional:
+            if kind != b"" or struct.unpack_from("<i", entry, target + 32)[0] != ACCEPT:
+                return False
+        elif entry[16:32] != name:
+            return False
+    return True
+
+
 def normalized(blob):
     """The entries without what the kernel fills in itself (counters and the chain marks)."""
-    out, offset = bytearray(blob), 0
-    while offset < len(out):
-        next_offset = struct.unpack_from("<H", out, offset + 90)[0]
-        if next_offset < ENTRY:
-            raise ValueError("broken entry")
+    out = bytearray(blob)
+    for offset, _ in _walk(blob):
         out[offset + 92:offset + ENTRY] = bytes(ENTRY - 92)
-        offset += next_offset
     return bytes(out)
 
 
@@ -175,16 +201,20 @@ class Table:
         raw = sock.get(SO_GET_ENTRIES, struct.pack("<32sI4x", self.name.encode(), size), GET_ENTRIES + size)
         return count, raw[GET_ENTRIES:GET_ENTRIES + size]
 
-    def hold(self, chains):
-        """Loads the rules unless they are there already; True when it loaded them. Raises Unavailable or Foreign."""
+    def hold(self, net, chains):
+        """Loads the rules for net unless they are there already; True when it loaded them. Raises Unavailable or
+        Foreign."""
         hook_entry, underflow, count, blob = build(self.name, chains)
-        empty = normalized(build(self.name, {})[3])
         sock = self.opener()
         try:
             current_count, current = self.entries(sock)
             if normalized(current) == normalized(blob):
                 return False
-            if normalized(current) != empty:
+            try:
+                mine = own(current, net)
+            except ValueError:
+                mine = False
+            if not mine:
                 raise Foreign(f"table {self.name} holds other rules")
             counters = ctypes.create_string_buffer(16 * current_count)
             head = struct.pack("<32sIII5I5IIQ", self.name.encode(), VALID_HOOKS[self.name], count, len(blob),
