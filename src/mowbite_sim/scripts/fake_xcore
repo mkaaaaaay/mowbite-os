@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Simulated xCore board of an OpenMower v2 mower (YardForce carrier) on UDP, for the xcore_driver.
+"""Simulated xCore board of an OpenMower v2 mower on UDP, for the xcore_driver.
+
+--carrier (yardforce by default) decides which variants of the firmware the meta service takes by name; the variant
+decides the input drivers: gpio (not on Sabo) and the named one (yf_cover_ui on YardForce and YardForce-V4, sabo, worx).
+Like the firmware, objects of any other driver are skipped without taking an index. A named input switches with the
+flag <driver>_<id>, e.g. yf_cover_ui_stop1, yf_cover_ui_button_2, sabo_sensor_lift_fl or worx_trapped1.
 
 The board announces its services by multicast with the descriptions captured on the NX60i (--services). At first only
 the meta service runs; once it is configured with the carrier's name the others start. A claim (10 bytes: host address
@@ -80,7 +85,20 @@ TIMEOUT_HIGH_LEVEL, HIGH_LEVEL, SERVICE_NOT_READY, COLLISION_MULTIPLE = 64, 128,
 HOST_BITS = LATCH | HIGH_LEVEL | 1024 | 2048 | 4096
 REASON_OF = {"stop": STOP, "lift": LIFT, "collision": COLLISION}
 
-CARRIER_NAMES = ("YardForce",)
+# The variants of the firmware each carrier takes by the name the host sends, and what each variant registers: gpio
+# or not, and its driver of named inputs with the keys that name an input there.
+CARRIER_VARIANTS = {"yardforce": ("YardForce", "YardForce-V4"), "sabo": ("Sabo",),
+                    "universal": ("Universal-5S", "Universal-7S", "Universal-8S", "Worx", "Lyfco-E1600"),
+                    "husq310mk2": ("Husq310MKII",)}
+VARIANT_DRIVERS = {"YardForce": (True, "yf_cover_ui"), "YardForce-V4": (True, "yf_cover_ui"), "Sabo": (False, "sabo"),
+                   "Worx": (True, "worx"), "Universal-5S": (True, None), "Universal-7S": (True, None),
+                   "Universal-8S": (True, None), "Lyfco-E1600": (True, None), "Husq310MKII": (True, None)}
+DRIVER_KEYS = {"gpio": {"line", "active"}, "yf_cover_ui": {"channel", "button_id", "id", "value"},
+               "sabo": {"type", "id"}, "worx": {"id"}}
+COVER_CHANNELS = ("latch", "stop1", "stop2", "lift", "liftx")
+SABO_IDS = {"sensor": ("lift_fl", "lift_fr", "stop_top", "stop_rear"),
+            "button": ("up", "down", "left", "right", "ok", "play", "select", "menu", "back", "auto", "mow", "home")}
+WORX_IDS = ("start", "home", "back", "battery_cover", "stop1", "trapped1", "trapped2", "stop2")
 ESC_OK = 200
 # Where the claims of the simulated foreign host point: nobody listens there.
 FOREIGN_HOST = ("127.0.0.1", 9)
@@ -566,8 +584,8 @@ class Board:
         self.socket = None
         self.counters = {"claims": {}, "short_emergency_inputs": 0, "rejected_configs": 0, "gps_restarts": 0,
                          "resumed_setpoints": 0, "foreign_claims": 0,
-                         "rtcm_bytes": 0, "rtcm_datagrams": 0, "rtcm_max_datagram": 0, "rtcm_crc": 0, "rpc_calls": 0, "meta_names": [],
-                         "rpc_busy": 0, "volume_sets": 0, "rejected_calls": 0}
+                         "rtcm_bytes": 0, "rtcm_datagrams": 0, "rtcm_max_datagram": 0, "rtcm_crc": 0, "rpc_calls": 0,
+                         "meta_names": [], "skipped_input_drivers": [], "rpc_busy": 0, "volume_sets": 0, "rejected_calls": 0}
         self.x = self.y = self.yaw = 0.0
         self.ticks = [args.ticks_start % 2**32 + 0.0, args.ticks_start % 2**32 + 0.0]
         self.rng = random.Random(args.seed)
@@ -596,6 +614,8 @@ class Board:
         now = self.now()
         self.services = {META: Service(META, self.descriptions[META], now)}
         self.carrier_up = False
+        # The variant the meta service started the board as.
+        self.variant = None
         self.gps_started = None
         self.host_bits = 0
         self.reason = TIMEOUT_INPUTS | TIMEOUT_HIGH_LEVEL
@@ -775,8 +795,10 @@ class Board:
         if service.sid == META:
             name = values.get(0, b"").decode("ascii", "replace")
             self.counters["meta_names"].append(name)
-            if not self.carrier_up and name not in CARRIER_NAMES:
+            if not self.carrier_up and name not in CARRIER_VARIANTS[self.args.carrier]:
                 return f"robot firmware '{name}' does not fit the carrier"
+            if not self.carrier_up:
+                self.variant = name
         elif service.sid == DIFF_DRIVE:
             if struct.unpack("<d", values[0])[0] == 0 or struct.unpack("<d", values[1])[0] == 0:
                 return "ticks per meter and wheel distance must not be 0"
@@ -827,31 +849,67 @@ class Board:
         return doc["sounds"], None
 
     def parse_inputs(self, blob):
+        """The inputs in the order they take their index. Like the firmware, the objects of a driver the variant does
+        not register are skipped without an index; an unknown key or name is refused."""
         try:
             doc = json.loads(heatshrink_decode(blob).decode())
         except (ValueError, UnicodeDecodeError) as e:
             return None, f"inputs: {e}"
         if not isinstance(doc, dict):
             return None, "inputs: no object"
+        gpio, fixed = VARIANT_DRIVERS[self.variant]
         entries = []
         for driver, items in doc.items():
-            if driver not in ("gpio", "yf_cover_ui"):
+            if driver not in DRIVER_KEYS or (driver == "gpio" and not gpio) or (driver != "gpio" and driver != fixed):
+                self.counters["skipped_input_drivers"].append(driver)
                 continue
             for item in items:
                 keys = set(item)
-                allowed = {"invert", "redundancy_group", "emergency"}
-                allowed |= {"line", "active"} if driver == "gpio" else {"channel", "button_id", "id", "value"}
+                allowed = {"invert", "redundancy_group", "emergency"} | DRIVER_KEYS[driver]
                 if keys - allowed:
                     return None, f"inputs: unknown keys {sorted(keys - allowed)}"
                 emergency = item.get("emergency")
                 if emergency and set(emergency) - {"reason", "delay", "latch"}:
                     return None, "inputs: unknown emergency keys"
-                entries.append({"driver": driver, "line": item.get("line"),
+                name, problem = self.input_name(driver, item)
+                if problem:
+                    return None, f"inputs: {problem}"
+                entries.append({"driver": driver, "line": item.get("line"), "name": name,
                                 "invert": item.get("active") == "low" or item.get("invert", False),
                                 "emergency": emergency})
         if len(entries) > 30:
             return None, "inputs: more than 30"
         return entries, None
+
+    @staticmethod
+    def input_name(driver, item):
+        """The flag that switches a named input (driver_id, / as _), None for a GPIO input or a setting; or a
+        problem."""
+        if driver == "gpio":
+            return None, None
+        if driver == "yf_cover_ui":
+            if "id" in item or "value" in item:
+                if (item.get("id"), item.get("value")) not in (("hall_mux", "om"), ("hall_mux", "oem_idc"),
+                                                               ("protocol", "om"), ("protocol", "oem")):
+                    return None, f"unknown cover setting {item.get('id')}={item.get('value')}"
+                return None, None
+            channel = item.get("channel")
+            if channel == "button":
+                button = item.get("button_id")
+                if not isinstance(button, int) or not 0 <= button <= 127:
+                    return None, f"button_id {button}"
+                return f"yf_cover_ui_button_{button}", None
+            if channel not in COVER_CHANNELS:
+                return None, f"unknown cover channel {channel}"
+            return f"yf_cover_ui_{channel}", None
+        if driver == "sabo":
+            kind, ident = item.get("type"), item.get("id")
+            if ident not in SABO_IDS.get(kind, ()):
+                return None, f"unknown sabo input {kind}/{ident}"
+            return f"sabo_{kind}_{ident}", None
+        if item.get("id") not in WORX_IDS:
+            return None, f"unknown worx input {item.get('id')}"
+        return f"worx_{item['id']}", None
 
     def input(self, service, channel, value, now):
         sid = service.sid
@@ -1053,7 +1111,10 @@ class Board:
         bits = 0
         lifts = collisions = 0
         for index, entry in enumerate(self.input_config):
-            active = entry["driver"] == "gpio" and self.line_active(entry, flags)
+            if entry["driver"] == "gpio":
+                active = self.line_active(entry, flags)
+            else:
+                active = bool(entry["name"] and flags.get(entry["name"]))
             if active:
                 mask |= 1 << index
                 since = self.input_active_since.setdefault(index, now)
@@ -1363,6 +1424,8 @@ def main():
     parser.add_argument("--group", default="233.255.255.0")
     parser.add_argument("--group-port", type=int, default=4242)
     parser.add_argument("--firmware", default="v1.4.3")
+    parser.add_argument("--carrier", choices=sorted(CARRIER_VARIANTS), default="yardforce",
+                        help="carrier board: the variants of the firmware it takes by name")
     parser.add_argument("--major", type=int, default=1)
     parser.add_argument("--duty-slope", type=float, default=0.58,
                         help="m/s of a wheel per unit of duty above the deadband (NX60i in the air, as in nx60i.yaml)")
