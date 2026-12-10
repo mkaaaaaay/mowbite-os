@@ -1,0 +1,27 @@
+drm/rockchip: clear drvdata when the bind fails or unbinds
+
+rockchip_drm_bind sets drvdata to the new drm device and frees it on
+an error, but leaves drvdata pointing at it. The shutdown handler then
+passes the freed device to drm_atomic_helper_shutdown: on a board whose
+display bind fails (no crtc) every power off and reboot ends in a NULL
+pointer dereference and a panic. Unbind left the same stale pointer.
+
+diff --git a/drivers/gpu/drm/rockchip/rockchip_drm_drv.c b/drivers/gpu/drm/rockchip/rockchip_drm_drv.c
+--- a/drivers/gpu/drm/rockchip/rockchip_drm_drv.c
++++ b/drivers/gpu/drm/rockchip/rockchip_drm_drv.c
+@@ -2896,6 +2896,7 @@
+ err_unbind_all:
+ 	component_unbind_all(dev, drm_dev);
+ err_free:
++	dev_set_drvdata(dev, NULL);
+ 	drm_dev_put(drm_dev);
+ 	return ret;
+ }
+@@ -2916,6 +2917,7 @@
+ 	component_unbind_all(dev, drm_dev);
+ 	rockchip_iommu_cleanup(drm_dev);
+ 
++	dev_set_drvdata(dev, NULL);
+ 	drm_dev_put(drm_dev);
+ }
+ 

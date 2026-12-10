@@ -792,7 +792,9 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   watchdog running from its probe, so a failed start resets into the vendor kernel and leaves its console in ramoops
   (the Tron: recovery, the log in `/var/lib/systemd/pstore` afterwards). A hardware watchdog that cannot stop resets a
   halted board too: to end a crash loop, switch off instead of
-  halting (the Tron: `mowbite-crash` after three crashes within an hour).
+  halting (the Tron: `mowbite-crash` after three crashes within an hour). Test power off and reboot, not only the
+  start: a driver whose bind fails can leave a pointer its shutdown handler uses (the Tron: the display bind fails
+  without a crtc, Rockchip's DRM driver kept drvdata on the freed device and every power off panicked).
 - The app comes from `mowbite-web` (`web/mowbite_web.py`, standard library only): port 80 from
   `mowbite-web.socket`, the service as its own user `mowbite-web` in no group, no root, no capability, nothing to
   write. GET and HEAD only, `/cgi-bin/*` is always 404 (the app reads that as "no container"); only `/app.json`,
