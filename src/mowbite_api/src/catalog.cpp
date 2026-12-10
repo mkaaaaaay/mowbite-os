@@ -1091,6 +1091,10 @@ const std::vector<Method>& Methods() {
        Object("result", "The alarm now",
               {Text("state", "none, moved or taken", true, {"none", "moved", "taken"}),
                Time("since", "When it began, null without a safe clock then and with none"),
+               Nullable(Text("reason", "Of the last change to moved or taken as at ALARM, null with none",
+                             true, {"LIFTED", "LEFT_DOCK", "FAR_FROM_DOCK", "OUTSIDE_AREAS"})),
+               Nullable(Number("distance", "m", "How far it was then (LEFT_DOCK, FAR_FROM_DOCK, OUTSIDE_AREAS)")),
+               Nullable(Number("limit", "m", "The limit of the reason")),
                Nullable(Object("position",
                                "Where the localization saw the mower last, in WGS84; null without an alarm, a datum "
                                "or a pose",

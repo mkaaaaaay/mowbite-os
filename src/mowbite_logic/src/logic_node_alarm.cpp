@@ -49,16 +49,19 @@ void LogicNode::SaveAlarmIfChanged() {
     const AlarmPart& alarm = core_.View().Alarm();
     if (alarm.version() == alarm_saved_ && !alarm_failed_.exchange(false)) return;
     alarm_saved_ = alarm.version();
-    text = alarm.ToJson().dump();
+    json file = alarm.ToJson();
+    file.update(alarm.Why());
+    text = file.dump();
   }
   if (!alarm_path_.empty() && writer_) writer_->Submit(alarm_path_, text);
   PublishAlarm();
 }
 
-// {state, since, position}: position {lat, lon, accuracy m, t unix s of the pose} only with an alarm, a datum and a
-// pose, else null. Called with the mutex held.
+// {state, since, reason, distance, limit, position}: position {lat, lon, accuracy m, t unix s of the pose} only with
+// an alarm, a datum and a pose, else null. Called with the mutex held.
 json LogicNode::AlarmJsonLocked() const {
   json out = core_.View().Alarm().ToJson();
+  out.update(core_.View().Alarm().Why());
   out["position"] = nullptr;
   if (core_.View().Alarm().state() == AlarmState::kNone || !frame_ || !alarm_fix_) return out;
   const mowbite_gnss::Geodetic where = frame_->ToGeodetic(alarm_fix_->x, alarm_fix_->y, 0.0);

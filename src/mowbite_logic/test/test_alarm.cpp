@@ -73,9 +73,15 @@ TestCore Armed() {
   return core;
 }
 
+// Carried off the contacts: no contact and base_link 1.5 m from where it stood docked.
+void CarriedOff(TestCore& core) {
+  core.OnHardwareStatus(Hw(false));
+  core.OnPose(PoseAt(kDock.x + 1.5, kDock.y));
+}
+
 TEST(Alarm, OffTheContactsAfterAMinuteIsMoved) {
   TestCore core = Armed();
-  core.OnHardwareStatus(Hw(false));
+  CarriedOff(core);
   TickUntil(core, 60.1, 64.9);
   EXPECT_TRUE(Alarms(core).empty());
   TickUntil(core, 65.0, 65.2);
@@ -85,12 +91,26 @@ TEST(Alarm, OffTheContactsAfterAMinuteIsMoved) {
   EXPECT_EQ(alarms[0].details["reason"], "LEFT_DOCK");
   EXPECT_TRUE(alarms[0].details["since"].is_null());
   EXPECT_EQ(core.Alarm().state(), AlarmState::kMoved);
+  EXPECT_EQ(core.Alarm().Why()["reason"], "LEFT_DOCK");
+  EXPECT_DOUBLE_EQ(core.Alarm().Why()["limit"].get<double>(), AlarmPart::kLeftDockM);
+}
+
+TEST(Alarm, NoContactWithoutMovingIsNoAlarm) {
+  // The station without power: the contact goes, the mower stands where it docked.
+  TestCore core = Armed();
+  core.OnHardwareStatus(Hw(false));
+  TickUntil(core, 60.1, 120.0);
+  EXPECT_TRUE(Alarms(core).empty());
+  // Without a good position nothing either.
+  core.OnPose(PoseAt(kDock.x + 3.0, kDock.y, 8.0f));
+  TickUntil(core, 120.1, 125.0);
+  EXPECT_TRUE(Alarms(core).empty());
 }
 
 TEST(Alarm, SinceIsTheWallClockWhenItIsSafe) {
   TestCore core = Armed();
   core.OnClock(true, "", 1.0e9);
-  core.OnHardwareStatus(Hw(false));
+  CarriedOff(core);
   TickUntil(core, 60.1, 65.2);
   const auto alarms = Alarms(core);
   ASSERT_EQ(alarms.size(), 1u);
@@ -99,7 +119,7 @@ TEST(Alarm, SinceIsTheWallClockWhenItIsSafe) {
 
 TEST(Alarm, ContactBackWithinTheWaitIsNothing) {
   TestCore core = Armed();
-  core.OnHardwareStatus(Hw(false));
+  CarriedOff(core);
   TickUntil(core, 60.1, 63.0);
   core.OnHardwareStatus(Hw(true));
   TickUntil(core, 63.1, 64.0);
@@ -137,14 +157,14 @@ TEST(Alarm, NotWatchedWhileTheMowerIsBusy) {
   TestCore core = Armed();
   ASSERT_EQ(core.OnAction("mowing.start"), ActionResult::kDone);
   ASSERT_TRUE(core.DockCheckPending());
-  core.OnHardwareStatus(Hw(false));
+  CarriedOff(core);
   TickUntil(core, 60.1, 70.0);
   EXPECT_TRUE(Alarms(core).empty());
 }
 
 TEST(Alarm, MovedFarFromTheStationIsTaken) {
   TestCore core = Armed();
-  core.OnHardwareStatus(Hw(false));
+  CarriedOff(core);
   TickUntil(core, 60.1, 65.2);
   ASSERT_EQ(Alarms(core).size(), 1u);
   // Too poor a position counts for nothing.
@@ -162,7 +182,7 @@ TEST(Alarm, MovedFarFromTheStationIsTaken) {
 
 TEST(Alarm, MovedOutsideOfTheAreasIsTaken) {
   TestCore core = Armed();
-  core.OnHardwareStatus(Hw(false));
+  CarriedOff(core);
   TickUntil(core, 60.1, 65.2);
   ASSERT_EQ(Alarms(core).size(), 1u);
   core.OnPose(PoseAt(0.0, -4.9));
@@ -201,6 +221,7 @@ TEST(Alarm, RestoredStaysAndTakesNoSecondStart) {
   TestCore core = Docked();
   core.RestoreAlarm(json{{"state", "moved"}, {"since", 1700000000}});
   EXPECT_EQ(core.Alarm().ToJson(), (json{{"state", "moved"}, {"since", 1700000000}}));
+  EXPECT_TRUE(core.Alarm().Why()["reason"].is_null());
   core.OnPose(PoseAt(kDock.x, kDock.y - 31.0));
   core.OnTick(0.0);
   const auto alarms = Alarms(core);

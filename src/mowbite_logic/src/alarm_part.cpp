@@ -51,9 +51,12 @@ void AlarmPart::Watch(CoreAccess core, double now_s) {
   }
   const bool contact = core.DockContact();
   const bool lifted = (hw.emergency_reason & kEmergencyLift) != 0;
+  const auto& pose = core.pose();
+  const bool good = pose && pose->position_accuracy <= kTakenAccuracy;
   if (contact && !lifted) {
     if (!docked_since_) docked_since_ = now_s;
     if (now_s - *docked_since_ >= kDockedS) docked_ = true;
+    if (good) docked_at_ = Point2{pose->x, pose->y};
   } else {
     docked_since_.reset();
   }
@@ -65,10 +68,15 @@ void AlarmPart::Watch(CoreAccess core, double now_s) {
   if (!docked_ || state_ != AlarmState::kNone) return;
   if (lifted) {
     Raise(core, AlarmState::kMoved, Reason("LIFTED", "The mower was lifted on the docking station"), now_s);
-  } else if (away_since_ && now_s - *away_since_ >= kContactAwayS) {
-    Raise(core, AlarmState::kMoved,
-          Reason("LEFT_DOCK", "The mower left the docking station without a command").With("limit", kContactAwayS),
-          now_s);
+  } else if (away_since_ && now_s - *away_since_ >= kContactAwayS && good && docked_at_) {
+    const double distance = std::hypot(pose->x - docked_at_->x, pose->y - docked_at_->y);
+    if (distance >= kLeftDockM) {
+      Raise(core, AlarmState::kMoved,
+            Reason("LEFT_DOCK", "The mower left the docking station without a command")
+                .With("distance", distance)
+                .With("limit", kLeftDockM),
+            now_s);
+    }
   }
 }
 
@@ -116,10 +124,18 @@ void AlarmPart::ResetWatch() {
   docked_since_.reset();
   away_since_.reset();
   docked_ = false;
+  docked_at_.reset();
 }
 
 void AlarmPart::Announce(CoreAccess core, const Reason& why, const std::string& client) {
   ResetWatch();
+  why_ = json::object();
+  if (state_ != AlarmState::kNone) {
+    why_["reason"] = why.code;
+    for (const char* key : {"distance", "limit"}) {
+      if (why.fields.contains(key)) why_[key] = why.fields[key];
+    }
+  }
   ++version_;
   json details = ToJson();
   PutReason(&details, "ALARM", why);
@@ -143,7 +159,18 @@ void AlarmPart::Restore(const json& saved) {
   const auto since = saved.find("since");
   since_.reset();
   if (since != saved.end() && since->is_number_integer()) since_ = since->get<int64_t>();
+  why_ = json::object();
+  if (saved.contains("reason") && saved["reason"].is_string()) why_["reason"] = saved["reason"];
+  for (const char* key : {"distance", "limit"}) {
+    if (saved.contains(key) && saved[key].is_number()) why_[key] = saved[key];
+  }
   ++version_;
+}
+
+json AlarmPart::Why() const {
+  json out = {{"reason", nullptr}, {"distance", nullptr}, {"limit", nullptr}};
+  for (const auto& [key, value] : why_.items()) out[key] = value;
+  return out;
 }
 
 json AlarmPart::ToJson() const {
