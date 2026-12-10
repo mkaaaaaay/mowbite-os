@@ -64,6 +64,101 @@
       },
       "type": "array"
     },
+    "alarm.clear.params": {
+      "description": "The params of alarm.clear: None, or who sends it; other keys are ignored",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "alarm.clear.result": {
+      "additionalProperties": false,
+      "description": "The result of alarm.clear: What happened",
+      "properties": {
+        "cleared": {
+          "description": "There was an alarm and it ended",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cleared"
+      ],
+      "type": "object"
+    },
+    "alarm.get.params": {
+      "description": "The params of alarm.get: None",
+      "type": "object"
+    },
+    "alarm.get.result": {
+      "additionalProperties": false,
+      "description": "The result of alarm.get: The alarm now",
+      "properties": {
+        "position": {
+          "additionalProperties": false,
+          "description": "Where the localization saw the mower last, in WGS84; null without an alarm, a datum or a pose",
+          "properties": {
+            "accuracy": {
+              "description": "Accuracy of the position",
+              "type": "number",
+              "x-unit": "m"
+            },
+            "lat": {
+              "description": "Latitude",
+              "type": "number",
+              "x-unit": "deg"
+            },
+            "lon": {
+              "description": "Longitude",
+              "type": "number",
+              "x-unit": "deg"
+            },
+            "t": {
+              "description": "When the localization had it",
+              "type": "integer",
+              "x-unit": "unix s"
+            }
+          },
+          "required": [
+            "lat",
+            "lon",
+            "accuracy",
+            "t"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "since": {
+          "description": "When it began, null without a safe clock then and with none",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-unit": "unix s"
+        },
+        "state": {
+          "description": "none, moved or taken",
+          "enum": [
+            "none",
+            "moved",
+            "taken"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "since",
+        "position"
+      ],
+      "type": "object"
+    },
     "calibration.abort.params": {
       "description": "The params of calibration.abort: None",
       "type": "object"
@@ -788,6 +883,9 @@
           "$ref": "#/$defs/event.AUTH_DISARMED"
         },
         {
+          "$ref": "#/$defs/event.CELLULAR"
+        },
+        {
           "$ref": "#/$defs/event.STATE"
         },
         {
@@ -884,6 +982,9 @@
           "$ref": "#/$defs/event.DOCKING_FAILED"
         },
         {
+          "$ref": "#/$defs/event.ALARM"
+        },
+        {
           "$ref": "#/$defs/event.CHARGING_LOST"
         },
         {
@@ -959,6 +1060,127 @@
           "$ref": "#/$defs/event.other"
         }
       ]
+    },
+    "event.ALARM": {
+      "additionalProperties": false,
+      "description": "The alarm of a mower moved or carried off while it stood idle: after a minute on the docking station moved by the lift sensor or 5 s off the contacts, then taken by a position within 5 m more than 30 m from the station or more than 2 m outside of the drivable areas. It stays over a restart until alarm.clear (state none, reason CLEARED)",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "distance": {
+          "description": "The distance the reason is about",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "limit": {
+          "description": "The limit the value went past, in the unit of the value",
+          "type": "number"
+        },
+        "message": {
+          "description": "English text for the log and for apps that do not know the reason",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why: a fixed name in capitals, rated in x-reasons",
+          "enum": [
+            "LIFTED",
+            "LEFT_DOCK",
+            "FAR_FROM_DOCK",
+            "OUTSIDE_AREAS",
+            "CLEARED"
+          ],
+          "type": "string"
+        },
+        "resume": {
+          "description": "auto when it goes on by itself, user when it waits for the user",
+          "enum": [
+            "auto",
+            "user"
+          ],
+          "type": "string"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "How bad it is",
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ],
+          "type": "string"
+        },
+        "since": {
+          "description": "When it began, null without a safe clock then and with none",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-unit": "unix s"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "state": {
+          "description": "The alarm now",
+          "enum": [
+            "none",
+            "moved",
+            "taken"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "ALARM",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "state",
+        "since",
+        "reason",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
     },
     "event.AREA": {
       "additionalProperties": false,
@@ -2599,6 +2821,282 @@
       ],
       "type": "object",
       "x-emitter": "camera"
+    },
+    "event.CELLULAR": {
+      "additionalProperties": false,
+      "description": "The mobile connection changed its state, job, way of NTRIP or limit; only on a mower with a modem",
+      "properties": {
+        "cellular": {
+          "additionalProperties": false,
+          "description": "As host.cellular_get answers",
+          "properties": {
+            "apn": {
+              "description": "Set by the owner, null: the one of the profile",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "esim_ready": {
+              "description": "An operational profile of the owner is on",
+              "type": "boolean"
+            },
+            "job": {
+              "additionalProperties": false,
+              "description": "The last job: list, add, enable, disable, delete, rename, restart, apn or sms",
+              "properties": {
+                "message": {
+                  "description": "English text, never a code",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "op": {
+                  "description": "What it does",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "running, done or failed",
+                  "enum": [
+                    "running",
+                    "done",
+                    "failed"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op",
+                "state",
+                "message"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "message": {
+              "description": "English text of the fault or the last step, else null",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mode": {
+              "description": "off, always or no_wifi",
+              "enum": [
+                "off",
+                "always",
+                "no_wifi"
+              ],
+              "type": "string"
+            },
+            "ntrip": {
+              "description": "wifi, cellular or auto",
+              "enum": [
+                "wifi",
+                "cellular",
+                "auto"
+              ],
+              "type": "string"
+            },
+            "ntrip_via": {
+              "description": "The way the corrections take now, wifi or cellular",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "operator": {
+              "description": "Network the modem is on",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "profile": {
+              "additionalProperties": false,
+              "description": "The eSIM profile in use",
+              "properties": {
+                "iccid_tail": {
+                  "description": "Last 4 digits of its ICCID",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "iccid_tail"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "restarts_last_hour": {
+              "description": "Restarts of the modem within the last hour",
+              "type": "integer"
+            },
+            "route": {
+              "description": "Data go over the modem now",
+              "type": "boolean"
+            },
+            "signal": {
+              "additionalProperties": false,
+              "description": "null without a measurement",
+              "properties": {
+                "rsrp": {
+                  "description": "",
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "x-unit": "dBm"
+                },
+                "rsrq": {
+                  "description": "",
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "x-unit": "dB"
+                },
+                "rssi": {
+                  "description": "",
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "x-unit": "dBm"
+                }
+              },
+              "required": [
+                "rssi",
+                "rsrp",
+                "rsrq"
+              ],
+              "type": "object"
+            },
+            "state": {
+              "description": "off, searching, registered, data or fault",
+              "enum": [
+                "off",
+                "searching",
+                "registered",
+                "data",
+                "fault"
+              ],
+              "type": "string"
+            },
+            "tech": {
+              "description": "GSM, UMTS, LTE or 5G",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "usage": {
+              "additionalProperties": false,
+              "description": "Data of the month",
+              "properties": {
+                "limit_mb": {
+                  "description": "MB of the month, null for none",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "month": {
+                  "description": "YYYY-MM",
+                  "type": "string"
+                },
+                "over": {
+                  "description": "Over the limit: data stop until the next month",
+                  "type": "boolean"
+                },
+                "rx": {
+                  "description": "Bytes received",
+                  "type": "integer"
+                },
+                "tx": {
+                  "description": "Bytes sent",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "month",
+                "rx",
+                "tx",
+                "limit_mb",
+                "over"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "mode",
+            "state",
+            "message",
+            "operator",
+            "tech",
+            "signal",
+            "apn",
+            "profile",
+            "esim_ready",
+            "route",
+            "ntrip",
+            "ntrip_via",
+            "usage",
+            "job",
+            "restarts_last_hour"
+          ],
+          "type": "object"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "warning in a fault, else info",
+          "enum": [
+            "info",
+            "warning"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "CELLULAR",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "host"
     },
     "event.CHARGING_LOST": {
       "additionalProperties": false,
@@ -8527,6 +9025,7 @@
               "AUTH_DEVICE_ADDED",
               "AUTH_DEVICE_REVOKED",
               "AUTH_DISARMED",
+              "CELLULAR",
               "STATE",
               "MOWING_REFUSED",
               "DRIVE_REFUSED",
@@ -8559,6 +9058,7 @@
               "DOCKING_TEST_RUN",
               "DOCKING_RETRY",
               "DOCKING_FAILED",
+              "ALARM",
               "CHARGING_LOST",
               "DOCK_RECORDED",
               "DOCK_OUTSIDE_AREAS",
@@ -8653,6 +9153,531 @@
       },
       "type": "array"
     },
+    "host.cellular_get.params": {
+      "description": "The params of host.cellular_get: None",
+      "type": "object"
+    },
+    "host.cellular_get.result": {
+      "additionalProperties": false,
+      "description": "The result of host.cellular_get: The mobile connection",
+      "properties": {
+        "apn": {
+          "description": "Set by the owner, null: the one of the profile",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "esim_ready": {
+          "description": "An operational profile of the owner is on",
+          "type": "boolean"
+        },
+        "job": {
+          "additionalProperties": false,
+          "description": "The last job: list, add, enable, disable, delete, rename, restart, apn or sms",
+          "properties": {
+            "message": {
+              "description": "English text, never a code",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "description": "What it does",
+              "type": "string"
+            },
+            "state": {
+              "description": "running, done or failed",
+              "enum": [
+                "running",
+                "done",
+                "failed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "state",
+            "message"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "English text of the fault or the last step, else null",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "description": "off, always or no_wifi",
+          "enum": [
+            "off",
+            "always",
+            "no_wifi"
+          ],
+          "type": "string"
+        },
+        "ntrip": {
+          "description": "wifi, cellular or auto",
+          "enum": [
+            "wifi",
+            "cellular",
+            "auto"
+          ],
+          "type": "string"
+        },
+        "ntrip_via": {
+          "description": "The way the corrections take now, wifi or cellular",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operator": {
+          "description": "Network the modem is on",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profile": {
+          "additionalProperties": false,
+          "description": "The eSIM profile in use",
+          "properties": {
+            "iccid_tail": {
+              "description": "Last 4 digits of its ICCID",
+              "type": "string"
+            },
+            "name": {
+              "description": "Its name",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "iccid_tail"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "restarts_last_hour": {
+          "description": "Restarts of the modem within the last hour",
+          "type": "integer"
+        },
+        "route": {
+          "description": "Data go over the modem now",
+          "type": "boolean"
+        },
+        "signal": {
+          "additionalProperties": false,
+          "description": "null without a measurement",
+          "properties": {
+            "rsrp": {
+              "description": "",
+              "type": [
+                "number",
+                "null"
+              ],
+              "x-unit": "dBm"
+            },
+            "rsrq": {
+              "description": "",
+              "type": [
+                "number",
+                "null"
+              ],
+              "x-unit": "dB"
+            },
+            "rssi": {
+              "description": "",
+              "type": [
+                "number",
+                "null"
+              ],
+              "x-unit": "dBm"
+            }
+          },
+          "required": [
+            "rssi",
+            "rsrp",
+            "rsrq"
+          ],
+          "type": "object"
+        },
+        "state": {
+          "description": "off, searching, registered, data or fault",
+          "enum": [
+            "off",
+            "searching",
+            "registered",
+            "data",
+            "fault"
+          ],
+          "type": "string"
+        },
+        "tech": {
+          "description": "GSM, UMTS, LTE or 5G",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "usage": {
+          "additionalProperties": false,
+          "description": "Data of the month",
+          "properties": {
+            "limit_mb": {
+              "description": "MB of the month, null for none",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "month": {
+              "description": "YYYY-MM",
+              "type": "string"
+            },
+            "over": {
+              "description": "Over the limit: data stop until the next month",
+              "type": "boolean"
+            },
+            "rx": {
+              "description": "Bytes received",
+              "type": "integer"
+            },
+            "tx": {
+              "description": "Bytes sent",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "month",
+            "rx",
+            "tx",
+            "limit_mb",
+            "over"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "mode",
+        "state",
+        "message",
+        "operator",
+        "tech",
+        "signal",
+        "apn",
+        "profile",
+        "esim_ready",
+        "route",
+        "ntrip",
+        "ntrip_via",
+        "usage",
+        "job",
+        "restarts_last_hour"
+      ],
+      "type": "object"
+    },
+    "host.cellular_restart.params": {
+      "description": "The params of host.cellular_restart: None",
+      "type": "object"
+    },
+    "host.cellular_restart.result": {
+      "additionalProperties": false,
+      "description": "The result of host.cellular_restart: Taken: the job runs in the background",
+      "properties": {
+        "accepted": {
+          "description": "Always true",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "accepted"
+      ],
+      "type": "object"
+    },
+    "host.cellular_set.params": {
+      "additionalProperties": false,
+      "description": "The params of host.cellular_set: What changes",
+      "properties": {
+        "apn": {
+          "description": "Up to 63 letters, digits, dots, dashes or underscores",
+          "type": "string"
+        },
+        "limit_mb": {
+          "description": "MB of the month from 1, null for none",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mode": {
+          "description": "off, always or no_wifi",
+          "enum": [
+            "off",
+            "always",
+            "no_wifi"
+          ],
+          "type": "string"
+        },
+        "ntrip": {
+          "description": "wifi, cellular or auto",
+          "enum": [
+            "wifi",
+            "cellular",
+            "auto"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "host.cellular_set.result": {
+      "additionalProperties": false,
+      "description": "The result of host.cellular_set: The mobile connection",
+      "properties": {
+        "apn": {
+          "description": "Set by the owner, null: the one of the profile",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "esim_ready": {
+          "description": "An operational profile of the owner is on",
+          "type": "boolean"
+        },
+        "job": {
+          "additionalProperties": false,
+          "description": "The last job: list, add, enable, disable, delete, rename, restart, apn or sms",
+          "properties": {
+            "message": {
+              "description": "English text, never a code",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "description": "What it does",
+              "type": "string"
+            },
+            "state": {
+              "description": "running, done or failed",
+              "enum": [
+                "running",
+                "done",
+                "failed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "state",
+            "message"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "English text of the fault or the last step, else null",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "description": "off, always or no_wifi",
+          "enum": [
+            "off",
+            "always",
+            "no_wifi"
+          ],
+          "type": "string"
+        },
+        "ntrip": {
+          "description": "wifi, cellular or auto",
+          "enum": [
+            "wifi",
+            "cellular",
+            "auto"
+          ],
+          "type": "string"
+        },
+        "ntrip_via": {
+          "description": "The way the corrections take now, wifi or cellular",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operator": {
+          "description": "Network the modem is on",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profile": {
+          "additionalProperties": false,
+          "description": "The eSIM profile in use",
+          "properties": {
+            "iccid_tail": {
+              "description": "Last 4 digits of its ICCID",
+              "type": "string"
+            },
+            "name": {
+              "description": "Its name",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "iccid_tail"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "restarts_last_hour": {
+          "description": "Restarts of the modem within the last hour",
+          "type": "integer"
+        },
+        "route": {
+          "description": "Data go over the modem now",
+          "type": "boolean"
+        },
+        "signal": {
+          "additionalProperties": false,
+          "description": "null without a measurement",
+          "properties": {
+            "rsrp": {
+              "description": "",
+              "type": [
+                "number",
+                "null"
+              ],
+              "x-unit": "dBm"
+            },
+            "rsrq": {
+              "description": "",
+              "type": [
+                "number",
+                "null"
+              ],
+              "x-unit": "dB"
+            },
+            "rssi": {
+              "description": "",
+              "type": [
+                "number",
+                "null"
+              ],
+              "x-unit": "dBm"
+            }
+          },
+          "required": [
+            "rssi",
+            "rsrp",
+            "rsrq"
+          ],
+          "type": "object"
+        },
+        "state": {
+          "description": "off, searching, registered, data or fault",
+          "enum": [
+            "off",
+            "searching",
+            "registered",
+            "data",
+            "fault"
+          ],
+          "type": "string"
+        },
+        "tech": {
+          "description": "GSM, UMTS, LTE or 5G",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "usage": {
+          "additionalProperties": false,
+          "description": "Data of the month",
+          "properties": {
+            "limit_mb": {
+              "description": "MB of the month, null for none",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "month": {
+              "description": "YYYY-MM",
+              "type": "string"
+            },
+            "over": {
+              "description": "Over the limit: data stop until the next month",
+              "type": "boolean"
+            },
+            "rx": {
+              "description": "Bytes received",
+              "type": "integer"
+            },
+            "tx": {
+              "description": "Bytes sent",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "month",
+            "rx",
+            "tx",
+            "limit_mb",
+            "over"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "mode",
+        "state",
+        "message",
+        "operator",
+        "tech",
+        "signal",
+        "apn",
+        "profile",
+        "esim_ready",
+        "route",
+        "ntrip",
+        "ntrip_via",
+        "usage",
+        "job",
+        "restarts_last_hour"
+      ],
+      "type": "object"
+    },
     "host.confirm_start.params": {
       "description": "The params of host.confirm_start: Optional",
       "properties": {
@@ -8687,6 +9712,234 @@
       },
       "required": [
         "trial"
+      ],
+      "type": "object"
+    },
+    "host.esim_add.params": {
+      "additionalProperties": false,
+      "description": "The params of host.esim_add: The code",
+      "properties": {
+        "code": {
+          "description": "Activation code, LPA:1$<server>$<matching id>",
+          "type": "string"
+        },
+        "confirmation": {
+          "description": "Confirmation code of the provider, 1 to 32 characters",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "type": "object"
+    },
+    "host.esim_add.result": {
+      "additionalProperties": false,
+      "description": "The result of host.esim_add: Taken: the job runs in the background",
+      "properties": {
+        "accepted": {
+          "description": "Always true",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "accepted"
+      ],
+      "type": "object"
+    },
+    "host.esim_delete.params": {
+      "additionalProperties": false,
+      "description": "The params of host.esim_delete: The profile",
+      "properties": {
+        "iccid": {
+          "description": "Of host.esim_list",
+          "type": "string"
+        }
+      },
+      "required": [
+        "iccid"
+      ],
+      "type": "object"
+    },
+    "host.esim_delete.result": {
+      "additionalProperties": false,
+      "description": "The result of host.esim_delete: Taken: the job runs in the background",
+      "properties": {
+        "accepted": {
+          "description": "Always true",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "accepted"
+      ],
+      "type": "object"
+    },
+    "host.esim_disable.params": {
+      "additionalProperties": false,
+      "description": "The params of host.esim_disable: The profile",
+      "properties": {
+        "iccid": {
+          "description": "Of host.esim_list",
+          "type": "string"
+        }
+      },
+      "required": [
+        "iccid"
+      ],
+      "type": "object"
+    },
+    "host.esim_disable.result": {
+      "additionalProperties": false,
+      "description": "The result of host.esim_disable: Taken: the job runs in the background",
+      "properties": {
+        "accepted": {
+          "description": "Always true",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "accepted"
+      ],
+      "type": "object"
+    },
+    "host.esim_enable.params": {
+      "additionalProperties": false,
+      "description": "The params of host.esim_enable: The profile",
+      "properties": {
+        "iccid": {
+          "description": "Of host.esim_list",
+          "type": "string"
+        }
+      },
+      "required": [
+        "iccid"
+      ],
+      "type": "object"
+    },
+    "host.esim_enable.result": {
+      "additionalProperties": false,
+      "description": "The result of host.esim_enable: Taken: the job runs in the background",
+      "properties": {
+        "accepted": {
+          "description": "Always true",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "accepted"
+      ],
+      "type": "object"
+    },
+    "host.esim_list.params": {
+      "additionalProperties": false,
+      "description": "The params of host.esim_list: Whether to read again",
+      "properties": {
+        "refresh": {
+          "description": "Read them again; false without",
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "host.esim_list.result": {
+      "additionalProperties": false,
+      "description": "The result of host.esim_list: The profiles",
+      "properties": {
+        "profiles": {
+          "description": "null before the first read",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "class": {
+                "description": "operational, provisioning or test",
+                "enum": [
+                  "operational",
+                  "provisioning",
+                  "test"
+                ],
+                "type": "string"
+              },
+              "deletable": {
+                "description": "false for the profile of the maker and the one in use",
+                "type": "boolean"
+              },
+              "enabled": {
+                "description": "The one in use",
+                "type": "boolean"
+              },
+              "iccid": {
+                "description": "18 to 20 digits",
+                "type": "string"
+              },
+              "name": {
+                "description": "Nickname or name",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "provider": {
+                "description": "Name of the provider",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "iccid",
+              "name",
+              "provider",
+              "class",
+              "enabled",
+              "deletable"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "profiles"
+      ],
+      "type": "object"
+    },
+    "host.esim_rename.params": {
+      "additionalProperties": false,
+      "description": "The params of host.esim_rename: The profile and its name",
+      "properties": {
+        "iccid": {
+          "description": "Of host.esim_list",
+          "type": "string"
+        },
+        "name": {
+          "description": "0 to 32 characters without control characters, not starting with -",
+          "type": "string"
+        }
+      },
+      "required": [
+        "iccid",
+        "name"
+      ],
+      "type": "object"
+    },
+    "host.esim_rename.result": {
+      "additionalProperties": false,
+      "description": "The result of host.esim_rename: Taken: the job runs in the background",
+      "properties": {
+        "accepted": {
+          "description": "Always true",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "accepted"
       ],
       "type": "object"
     },
@@ -10514,7 +11767,7 @@
           "type": "boolean"
         },
         "events": {
-          "description": "The events that send a push: emergency, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
           "items": {
             "description": "One item",
             "type": "string"
@@ -10560,6 +11813,67 @@
           "description": "ntfy server, http(s)://host[:port][/path]",
           "type": "string"
         },
+        "sms": {
+          "description": "Numbers that get SMS through the modem of the host, at most 5, in the order they came",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "events": {
+                "description": "The events that send an SMS, keys as in events",
+                "items": {
+                  "description": "One item",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "Who it is, at most 40 characters",
+                "type": "string"
+              },
+              "number": {
+                "description": "+ and the country code, 7 to 15 digits; a number already there gets these settings",
+                "pattern": "^\\+[1-9][0-9]{6,14}$",
+                "type": "string"
+              },
+              "owner": {
+                "description": "Gets the position of an alarm (numbers and a link to a map); false without",
+                "type": "boolean"
+              },
+              "quiet": {
+                "additionalProperties": false,
+                "description": "No SMS from to to, but of emergency, alarm; null for never",
+                "properties": {
+                  "from": {
+                    "description": "HH:MM in the time zone of the schedule",
+                    "type": "string"
+                  },
+                  "to": {
+                    "description": "HH:MM, not the same as from; before from: over midnight",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "number",
+              "name",
+              "events",
+              "quiet",
+              "owner"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "snooze": {
           "description": "Reminders snoozed until then, 0 for not",
           "type": "integer",
@@ -10592,6 +11906,7 @@
         "emergency_wait",
         "has_token",
         "pushes",
+        "sms",
         "snooze",
         "stored"
       ],
@@ -10617,12 +11932,19 @@
         "additionalProperties": false,
         "description": "One item",
         "properties": {
+          "channel": {
+            "description": "sms for an SMS, else not there",
+            "enum": [
+              "sms"
+            ],
+            "type": "string"
+          },
           "kind": {
             "description": "Its event or test",
             "type": "string"
           },
           "sent": {
-            "description": "Reached at least one target",
+            "description": "Reached at least one target; an SMS: handed to the host",
             "type": "boolean"
           },
           "t": {
@@ -10631,7 +11953,7 @@
             "x-unit": "unix s"
           },
           "title": {
-            "description": "Its title",
+            "description": "Its title; an SMS: its text without a position",
             "type": "string"
           }
         },
@@ -10675,7 +11997,7 @@
           "type": "boolean"
         },
         "events": {
-          "description": "The events that send a push: emergency, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
           "items": {
             "description": "One item",
             "type": "string"
@@ -10721,6 +12043,67 @@
           "description": "ntfy server, http(s)://host[:port][/path]",
           "type": "string"
         },
+        "sms": {
+          "description": "Numbers that get SMS through the modem of the host, at most 5, in the order they came",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "events": {
+                "description": "The events that send an SMS, keys as in events",
+                "items": {
+                  "description": "One item",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "Who it is, at most 40 characters",
+                "type": "string"
+              },
+              "number": {
+                "description": "+ and the country code, 7 to 15 digits; a number already there gets these settings",
+                "pattern": "^\\+[1-9][0-9]{6,14}$",
+                "type": "string"
+              },
+              "owner": {
+                "description": "Gets the position of an alarm (numbers and a link to a map); false without",
+                "type": "boolean"
+              },
+              "quiet": {
+                "additionalProperties": false,
+                "description": "No SMS from to to, but of emergency, alarm; null for never",
+                "properties": {
+                  "from": {
+                    "description": "HH:MM in the time zone of the schedule",
+                    "type": "string"
+                  },
+                  "to": {
+                    "description": "HH:MM, not the same as from; before from: over midnight",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "number",
+              "name",
+              "events",
+              "quiet",
+              "owner"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "snooze": {
           "description": "Reminders snoozed until then, 0 for not",
           "type": "integer",
@@ -10753,6 +12136,7 @@
         "emergency_wait",
         "has_token",
         "pushes",
+        "sms",
         "snooze",
         "stored"
       ],
@@ -10788,7 +12172,7 @@
           "type": "boolean"
         },
         "events": {
-          "description": "The events that send a push: emergency, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
           "items": {
             "description": "One item",
             "type": "string"
@@ -10834,6 +12218,67 @@
           "description": "ntfy server, http(s)://host[:port][/path]",
           "type": "string"
         },
+        "sms": {
+          "description": "Numbers that get SMS through the modem of the host, at most 5, in the order they came",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "events": {
+                "description": "The events that send an SMS, keys as in events",
+                "items": {
+                  "description": "One item",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "Who it is, at most 40 characters",
+                "type": "string"
+              },
+              "number": {
+                "description": "+ and the country code, 7 to 15 digits; a number already there gets these settings",
+                "pattern": "^\\+[1-9][0-9]{6,14}$",
+                "type": "string"
+              },
+              "owner": {
+                "description": "Gets the position of an alarm (numbers and a link to a map); false without",
+                "type": "boolean"
+              },
+              "quiet": {
+                "additionalProperties": false,
+                "description": "No SMS from to to, but of emergency, alarm; null for never",
+                "properties": {
+                  "from": {
+                    "description": "HH:MM in the time zone of the schedule",
+                    "type": "string"
+                  },
+                  "to": {
+                    "description": "HH:MM, not the same as from; before from: over midnight",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "number",
+              "name",
+              "events",
+              "quiet",
+              "owner"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "snooze": {
           "description": "Reminders snoozed until then, 0 for not",
           "type": "integer",
@@ -10866,6 +12311,7 @@
         "emergency_wait",
         "has_token",
         "pushes",
+        "sms",
         "snooze",
         "stored"
       ],
@@ -10887,7 +12333,7 @@
           "type": "boolean"
         },
         "events": {
-          "description": "The events that send a push: emergency, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
           "items": {
             "description": "One item",
             "type": "string"
@@ -10950,7 +12396,7 @@
           "type": "boolean"
         },
         "events": {
-          "description": "The events that send a push: emergency, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
           "items": {
             "description": "One item",
             "type": "string"
@@ -10996,6 +12442,67 @@
           "description": "ntfy server, http(s)://host[:port][/path]",
           "type": "string"
         },
+        "sms": {
+          "description": "Numbers that get SMS through the modem of the host, at most 5, in the order they came",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "events": {
+                "description": "The events that send an SMS, keys as in events",
+                "items": {
+                  "description": "One item",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "Who it is, at most 40 characters",
+                "type": "string"
+              },
+              "number": {
+                "description": "+ and the country code, 7 to 15 digits; a number already there gets these settings",
+                "pattern": "^\\+[1-9][0-9]{6,14}$",
+                "type": "string"
+              },
+              "owner": {
+                "description": "Gets the position of an alarm (numbers and a link to a map); false without",
+                "type": "boolean"
+              },
+              "quiet": {
+                "additionalProperties": false,
+                "description": "No SMS from to to, but of emergency, alarm; null for never",
+                "properties": {
+                  "from": {
+                    "description": "HH:MM in the time zone of the schedule",
+                    "type": "string"
+                  },
+                  "to": {
+                    "description": "HH:MM, not the same as from; before from: over midnight",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "number",
+              "name",
+              "events",
+              "quiet",
+              "owner"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "snooze": {
           "description": "Reminders snoozed until then, 0 for not",
           "type": "integer",
@@ -11028,6 +12535,397 @@
         "emergency_wait",
         "has_token",
         "pushes",
+        "sms",
+        "snooze",
+        "stored"
+      ],
+      "type": "object"
+    },
+    "notify.sms_add.params": {
+      "additionalProperties": false,
+      "description": "The params of notify.sms_add: The number",
+      "properties": {
+        "events": {
+          "description": "The events that send an SMS, keys as in events",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "Who it is, at most 40 characters",
+          "type": "string"
+        },
+        "number": {
+          "description": "+ and the country code, 7 to 15 digits; a number already there gets these settings",
+          "pattern": "^\\+[1-9][0-9]{6,14}$",
+          "type": "string"
+        },
+        "owner": {
+          "description": "Gets the position of an alarm (numbers and a link to a map); false without",
+          "type": "boolean"
+        },
+        "quiet": {
+          "additionalProperties": false,
+          "description": "No SMS from to to, but of emergency, alarm; null for never",
+          "properties": {
+            "from": {
+              "description": "HH:MM in the time zone of the schedule",
+              "type": "string"
+            },
+            "to": {
+              "description": "HH:MM, not the same as from; before from: over midnight",
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "number",
+        "events"
+      ],
+      "type": "object"
+    },
+    "notify.sms_add.result": {
+      "additionalProperties": false,
+      "description": "The result of notify.sms_add: The settings of the pushes",
+      "properties": {
+        "emergency_wait": {
+          "description": "How long an emergency lasts before it is told",
+          "maximum": 600.0,
+          "minimum": 0.0,
+          "type": "integer",
+          "x-unit": "s"
+        },
+        "enabled": {
+          "description": "false: nothing is sent, the rest stays",
+          "type": "boolean"
+        },
+        "events": {
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "has_token": {
+          "description": "A token for the ntfy server is stored; the token itself never comes back",
+          "type": "boolean"
+        },
+        "lang": {
+          "description": "Language of the texts",
+          "enum": [
+            "de",
+            "en"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Name of the mower in the texts, at most 40 characters; empty: the mower",
+          "type": "string"
+        },
+        "pushes": {
+          "description": "UnifiedPush addresses of the phones, oldest first; past 10 the oldest goes",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "remind": {
+          "description": "Between reminders of a problem that stays; 0 for none",
+          "maximum": 1440.0,
+          "minimum": 0.0,
+          "type": "integer",
+          "x-unit": "min"
+        },
+        "schema": {
+          "description": "Always 1",
+          "type": "integer"
+        },
+        "server": {
+          "description": "ntfy server, http(s)://host[:port][/path]",
+          "type": "string"
+        },
+        "sms": {
+          "description": "Numbers that get SMS through the modem of the host, at most 5, in the order they came",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "events": {
+                "description": "The events that send an SMS, keys as in events",
+                "items": {
+                  "description": "One item",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "Who it is, at most 40 characters",
+                "type": "string"
+              },
+              "number": {
+                "description": "+ and the country code, 7 to 15 digits; a number already there gets these settings",
+                "pattern": "^\\+[1-9][0-9]{6,14}$",
+                "type": "string"
+              },
+              "owner": {
+                "description": "Gets the position of an alarm (numbers and a link to a map); false without",
+                "type": "boolean"
+              },
+              "quiet": {
+                "additionalProperties": false,
+                "description": "No SMS from to to, but of emergency, alarm; null for never",
+                "properties": {
+                  "from": {
+                    "description": "HH:MM in the time zone of the schedule",
+                    "type": "string"
+                  },
+                  "to": {
+                    "description": "HH:MM, not the same as from; before from: over midnight",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "number",
+              "name",
+              "events",
+              "quiet",
+              "owner"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "snooze": {
+          "description": "Reminders snoozed until then, 0 for not",
+          "type": "integer",
+          "x-unit": "unix s"
+        },
+        "stored": {
+          "description": "Saved before: without, nothing is sent",
+          "type": "boolean"
+        },
+        "topic": {
+          "description": "ntfy topic, [A-Za-z0-9_-]{1,64}; empty for none",
+          "pattern": "^[A-Za-z0-9_-]{0,64}$",
+          "type": "string"
+        },
+        "url": {
+          "description": "Address of MowBite for the button in the message; empty for none",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "enabled",
+        "server",
+        "topic",
+        "lang",
+        "name",
+        "url",
+        "events",
+        "remind",
+        "emergency_wait",
+        "has_token",
+        "pushes",
+        "sms",
+        "snooze",
+        "stored"
+      ],
+      "type": "object"
+    },
+    "notify.sms_remove.params": {
+      "additionalProperties": false,
+      "description": "The params of notify.sms_remove: The number",
+      "properties": {
+        "number": {
+          "description": "As in sms",
+          "type": "string"
+        }
+      },
+      "required": [
+        "number"
+      ],
+      "type": "object"
+    },
+    "notify.sms_remove.result": {
+      "additionalProperties": false,
+      "description": "The result of notify.sms_remove: The settings of the pushes",
+      "properties": {
+        "emergency_wait": {
+          "description": "How long an emergency lasts before it is told",
+          "maximum": 600.0,
+          "minimum": 0.0,
+          "type": "integer",
+          "x-unit": "s"
+        },
+        "enabled": {
+          "description": "false: nothing is sent, the rest stays",
+          "type": "boolean"
+        },
+        "events": {
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "has_token": {
+          "description": "A token for the ntfy server is stored; the token itself never comes back",
+          "type": "boolean"
+        },
+        "lang": {
+          "description": "Language of the texts",
+          "enum": [
+            "de",
+            "en"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Name of the mower in the texts, at most 40 characters; empty: the mower",
+          "type": "string"
+        },
+        "pushes": {
+          "description": "UnifiedPush addresses of the phones, oldest first; past 10 the oldest goes",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "remind": {
+          "description": "Between reminders of a problem that stays; 0 for none",
+          "maximum": 1440.0,
+          "minimum": 0.0,
+          "type": "integer",
+          "x-unit": "min"
+        },
+        "schema": {
+          "description": "Always 1",
+          "type": "integer"
+        },
+        "server": {
+          "description": "ntfy server, http(s)://host[:port][/path]",
+          "type": "string"
+        },
+        "sms": {
+          "description": "Numbers that get SMS through the modem of the host, at most 5, in the order they came",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "events": {
+                "description": "The events that send an SMS, keys as in events",
+                "items": {
+                  "description": "One item",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "Who it is, at most 40 characters",
+                "type": "string"
+              },
+              "number": {
+                "description": "+ and the country code, 7 to 15 digits; a number already there gets these settings",
+                "pattern": "^\\+[1-9][0-9]{6,14}$",
+                "type": "string"
+              },
+              "owner": {
+                "description": "Gets the position of an alarm (numbers and a link to a map); false without",
+                "type": "boolean"
+              },
+              "quiet": {
+                "additionalProperties": false,
+                "description": "No SMS from to to, but of emergency, alarm; null for never",
+                "properties": {
+                  "from": {
+                    "description": "HH:MM in the time zone of the schedule",
+                    "type": "string"
+                  },
+                  "to": {
+                    "description": "HH:MM, not the same as from; before from: over midnight",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "number",
+              "name",
+              "events",
+              "quiet",
+              "owner"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "snooze": {
+          "description": "Reminders snoozed until then, 0 for not",
+          "type": "integer",
+          "x-unit": "unix s"
+        },
+        "stored": {
+          "description": "Saved before: without, nothing is sent",
+          "type": "boolean"
+        },
+        "topic": {
+          "description": "ntfy topic, [A-Za-z0-9_-]{1,64}; empty for none",
+          "pattern": "^[A-Za-z0-9_-]{0,64}$",
+          "type": "string"
+        },
+        "url": {
+          "description": "Address of MowBite for the button in the message; empty for none",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "enabled",
+        "server",
+        "topic",
+        "lang",
+        "name",
+        "url",
+        "events",
+        "remind",
+        "emergency_wait",
+        "has_token",
+        "pushes",
+        "sms",
         "snooze",
         "stored"
       ],
@@ -11066,7 +12964,7 @@
           "type": "boolean"
         },
         "events": {
-          "description": "The events that send a push: emergency, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped",
           "items": {
             "description": "One item",
             "type": "string"
@@ -11112,6 +13010,67 @@
           "description": "ntfy server, http(s)://host[:port][/path]",
           "type": "string"
         },
+        "sms": {
+          "description": "Numbers that get SMS through the modem of the host, at most 5, in the order they came",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "events": {
+                "description": "The events that send an SMS, keys as in events",
+                "items": {
+                  "description": "One item",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "Who it is, at most 40 characters",
+                "type": "string"
+              },
+              "number": {
+                "description": "+ and the country code, 7 to 15 digits; a number already there gets these settings",
+                "pattern": "^\\+[1-9][0-9]{6,14}$",
+                "type": "string"
+              },
+              "owner": {
+                "description": "Gets the position of an alarm (numbers and a link to a map); false without",
+                "type": "boolean"
+              },
+              "quiet": {
+                "additionalProperties": false,
+                "description": "No SMS from to to, but of emergency, alarm; null for never",
+                "properties": {
+                  "from": {
+                    "description": "HH:MM in the time zone of the schedule",
+                    "type": "string"
+                  },
+                  "to": {
+                    "description": "HH:MM, not the same as from; before from: over midnight",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "number",
+              "name",
+              "events",
+              "quiet",
+              "owner"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "snooze": {
           "description": "Reminders snoozed until then, 0 for not",
           "type": "integer",
@@ -11144,6 +13103,7 @@
         "emergency_wait",
         "has_token",
         "pushes",
+        "sms",
         "snooze",
         "stored"
       ],
@@ -11151,10 +13111,22 @@
     },
     "notify.test.params": {
       "additionalProperties": false,
-      "description": "The params of notify.test: None for all",
+      "description": "The params of notify.test: None for all pushes",
       "properties": {
         "address": {
-          "description": "One UnifiedPush address of pushes",
+          "description": "push: one UnifiedPush address of pushes",
+          "type": "string"
+        },
+        "channel": {
+          "description": "push without",
+          "enum": [
+            "push",
+            "sms"
+          ],
+          "type": "string"
+        },
+        "number": {
+          "description": "sms: one number of sms",
           "type": "string"
         }
       },
@@ -11166,7 +13138,7 @@
       "description": "The result of notify.test: How it went",
       "properties": {
         "result": {
-          "description": "sent: to at least one; no_target: no topic and no phone",
+          "description": "sent: to at least one (sms: handed to the host, which may hold it back by its limits); no_target: no topic and no phone, or no number",
           "enum": [
             "sent",
             "failed",
@@ -21132,11 +23104,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:93",
+  "$id": "urn:mowbite-os:api:94",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 93,
+  "x-api": 94,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -21884,6 +23856,20 @@
     }
   },
   "x-methods": {
+    "alarm.clear": {
+      "description": "Ends the alarm (ALARM with state none and the reason CLEARED); without one nothing happens",
+      "node": "mowbite_logic",
+      "offered": "",
+      "params": "#/$defs/alarm.clear.params",
+      "result": "#/$defs/alarm.clear.result"
+    },
+    "alarm.get": {
+      "description": "The alarm of a mower moved or carried off while it stood idle, as the event ALARM tells it",
+      "node": "mowbite_logic",
+      "offered": "",
+      "params": "#/$defs/alarm.get.params",
+      "result": "#/$defs/alarm.get.result"
+    },
     "calibration.abort": {
       "description": "Stops the calibration drive where the mower is",
       "node": "mowbite_logic",
@@ -22010,12 +23996,75 @@
       "params": "#/$defs/events.history.list.params",
       "result": "#/$defs/events.history.list.result"
     },
+    "host.cellular_get": {
+      "description": "The mobile connection: mode, state, network, signal, eSIM profile in use, data of the month and the job that runs. Event CELLULAR with the same object at each change of state, job, way of NTRIP or limit",
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
+      "params": "#/$defs/host.cellular_get.params",
+      "result": "#/$defs/host.cellular_get.result"
+    },
+    "host.cellular_restart": {
+      "description": "Restarts the modem in the background (job restart); only at rest, else NOT_AT_REST; BUSY after too many restarts within an hour",
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
+      "params": "#/$defs/host.cellular_restart.params",
+      "result": "#/$defs/host.cellular_restart.result"
+    },
+    "host.cellular_set": {
+      "description": "Changes what is given and answers like host.cellular_get. mode off (from the start) | always | no_wifi (on while no WLAN is connected); ntrip wifi | cellular | auto (from the start: over the modem after 10 s without corrections over WLAN, back after 5 min of good WLAN; holds the modem on unless mode is off); limit_mb: over it the data stop for the month, null for none. Setting the mode clears a fault. INVALID for any other key",
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
+      "params": "#/$defs/host.cellular_set.params",
+      "result": "#/$defs/host.cellular_set.result"
+    },
     "host.confirm_start": {
       "description": "Ends the trial period of a newly written system (trial in mowbite/host/status) once its start is good: the pack of the installer unpacked, a WLAN connection, MowBite OS running, the first installation done; else START_NOT_OK with what fails, or BUSY while the first installation runs. A call counts as reaching the mower only while the first installation runs or once the start is good, so a bad start still goes back into the USB mode on its own. Without a trial period nothing to do",
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/host.confirm_start.params",
       "result": "#/$defs/host.confirm_start.result"
+    },
+    "host.esim_add": {
+      "description": "Downloads a profile in the background (job add). The activation code is a secret: only in the box of a confirmation once the login has a password, never logged, shown or sent back; it is valid only once",
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
+      "params": "#/$defs/host.esim_add.params",
+      "result": "#/$defs/host.esim_add.result"
+    },
+    "host.esim_delete": {
+      "description": "Deletes a deletable profile in the background (job delete); only at rest. Gone for good: ask first",
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
+      "params": "#/$defs/host.esim_delete.params",
+      "result": "#/$defs/host.esim_delete.result"
+    },
+    "host.esim_disable": {
+      "description": "Switches that profile off in the background (job disable); only at rest",
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
+      "params": "#/$defs/host.esim_disable.params",
+      "result": "#/$defs/host.esim_disable.result"
+    },
+    "host.esim_enable": {
+      "description": "Switches to that profile in the background (job enable), then the modem restarts; only at rest",
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
+      "params": "#/$defs/host.esim_enable.params",
+      "result": "#/$defs/host.esim_enable.result"
+    },
+    "host.esim_list": {
+      "description": "The eSIM profiles as last read; refresh reads them again in the background (job list). The full ICCID names a profile in the calls below",
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
+      "params": "#/$defs/host.esim_list.params",
+      "result": "#/$defs/host.esim_list.result"
+    },
+    "host.esim_rename": {
+      "description": "Gives a profile a nickname in the background (job rename)",
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
+      "params": "#/$defs/host.esim_rename.params",
+      "result": "#/$defs/host.esim_rename.result"
     },
     "host.hardware": {
       "description": "Switches the drivers of the platform on or off (MOWBITE_HARDWARE in the settings of the OS) and restarts the OS with the rule of host.restart_os; hardware in mowbite/host/status shows the setting. The setup program asks for it with its step hardware",
@@ -22283,6 +24332,20 @@
       "params": "#/$defs/notify.set.params",
       "result": "#/$defs/notify.set.result"
     },
+    "notify.sms_add": {
+      "description": "A number for SMS, at most 5 (-32602 number range past them); they go out only where the host has a modem (host.cellular_get)",
+      "node": "mowbite_net",
+      "offered": "",
+      "params": "#/$defs/notify.sms_add.params",
+      "result": "#/$defs/notify.sms_add.result"
+    },
+    "notify.sms_remove": {
+      "description": "Drops a number of sms",
+      "node": "mowbite_net",
+      "offered": "",
+      "params": "#/$defs/notify.sms_remove.params",
+      "result": "#/$defs/notify.sms_remove.result"
+    },
     "notify.snooze": {
       "description": "No reminders for so long; 0 lifts it",
       "node": "mowbite_net",
@@ -22291,7 +24354,7 @@
       "result": "#/$defs/notify.snooze.result"
     },
     "notify.test": {
-      "description": "Sends a test push to the topic and the phones, or to one address",
+      "description": "Sends a test push to the topic and the phones, or to one address; with channel sms a test SMS to the numbers, or to one, in their quiet time too",
       "node": "mowbite_net",
       "offered": "",
       "params": "#/$defs/notify.test.params",
@@ -22800,6 +24863,111 @@
     "version": 1
   },
   "x-reasons": {
+    "ALARM": {
+      "CLEARED": {
+        "class": "cause",
+        "description": "The alarm was cleared",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "",
+            "help": "Der Alarm wurde aufgehoben.",
+            "name": "Alarm beendet"
+          },
+          "en": {
+            "fix": "",
+            "help": "The alarm was cleared.",
+            "name": "Alarm cleared"
+          }
+        }
+      },
+      "FAR_FROM_DOCK": {
+        "class": "cause",
+        "description": "The mower is far from the docking station",
+        "fields": {
+          "distance": "m",
+          "limit": "m"
+        },
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Den Mäher suchen. Steht er wieder an seinem Platz, den Alarm aufheben.",
+            "help": "Der Mäher wurde bewegt und ist jetzt mehr als 30 m von der Ladestation entfernt. Er wurde vielleicht weggetragen.",
+            "name": "Weit weg von der Station"
+          },
+          "en": {
+            "fix": "Look for the mower. Once it is back in its place, clear the alarm.",
+            "help": "The mower was moved and is now more than 30 m from the docking station. It may have been carried off.",
+            "name": "Far from the station"
+          }
+        }
+      },
+      "LEFT_DOCK": {
+        "class": "cause",
+        "description": "The mower left the docking station without a command",
+        "fields": {
+          "limit": "s"
+        },
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Nachsehen, wo der Mäher ist. Ist alles in Ordnung, den Alarm aufheben.",
+            "help": "Der Mäher hat die Ladestation verlassen, ohne dass er losfahren sollte.",
+            "name": "Von der Station genommen"
+          },
+          "en": {
+            "fix": "Check where the mower is. If all is well, clear the alarm.",
+            "help": "The mower left the docking station without being told to set off.",
+            "name": "Taken off the station"
+          }
+        }
+      },
+      "LIFTED": {
+        "class": "cause",
+        "description": "The mower was lifted on the docking station",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Nachsehen, wo der Mäher ist. Ist alles in Ordnung, den Alarm aufheben.",
+            "help": "Der Mäher wurde an der Ladestation angehoben.",
+            "name": "Angehoben"
+          },
+          "en": {
+            "fix": "Check where the mower is. If all is well, clear the alarm.",
+            "help": "The mower was lifted at the docking station.",
+            "name": "Lifted"
+          }
+        }
+      },
+      "OUTSIDE_AREAS": {
+        "class": "cause",
+        "description": "The mower is outside of the drivable areas",
+        "fields": {
+          "distance": "m",
+          "limit": "m"
+        },
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Den Mäher suchen. Steht er wieder an seinem Platz, den Alarm aufheben.",
+            "help": "Der Mäher wurde bewegt und steht jetzt mehr als 2 m außerhalb der befahrbaren Flächen. Er wurde vielleicht weggetragen.",
+            "name": "Außerhalb der Flächen"
+          },
+          "en": {
+            "fix": "Look for the mower. Once it is back in its place, clear the alarm.",
+            "help": "The mower was moved and now stands more than 2 m outside of the drivable areas. It may have been carried off.",
+            "name": "Outside the areas"
+          }
+        }
+      }
+    },
     "AREA_SKIPPED": {
       "BODY_OUT": {
         "class": "cause",
