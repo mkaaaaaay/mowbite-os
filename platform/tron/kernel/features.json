@@ -1,0 +1,11 @@
+{
+ "watchdog_reboot": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"},
+ "crash_off": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"},
+ "cellular": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"},
+ "cellular_firewall": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"},
+ "cellular_vpn": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"},
+ "sms_events": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"},
+ "theft_alarm": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"},
+ "rtk_cellular": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"},
+ "rtk_radio": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"}
+}
