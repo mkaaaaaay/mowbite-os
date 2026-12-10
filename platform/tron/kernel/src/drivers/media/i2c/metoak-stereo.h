@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * Metoak stereo camera module of the Airseekers Tron: one module with three drivers that bring it up in the
+ * vendor's order and timing: power (and the heartbeat line of the module), then the Simor out of reset, then the
+ * XC9080 bridge. Each later step defers its probe until the one before has settled.
+ */
+#ifndef METOAK_STEREO_H
+#define METOAK_STEREO_H
+
+#include <linux/i2c.h>
+#include <linux/platform_device.h>
+#include <media/v4l2-subdev.h>
+
+extern struct platform_driver metoak_power_driver;
+extern struct i2c_driver mosimor_driver;
+extern struct i2c_driver xc9080_driver;
+
+/* Written once with smp_store_release, read with smp_load_acquire. */
+extern bool metoak_powered;
+extern bool metoak_simor_ready;
+
+/* Name of the subdev as rkcif and user space know it: m<index>_<b|f>_<driver> <i2c device>. */
+int metoak_subdev_name(struct v4l2_subdev *sd, struct device *dev, const char *driver);
+
+#endif
