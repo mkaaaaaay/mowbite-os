@@ -66,6 +66,9 @@ class ObstacleService {
   // The setting and the highest mode of the platform (hw/capabilities); the mode is the lower one.
   void SetMode(int mode);
   void SetModeMax(int mode_max);
+  // obstacle_sensitivity and the levels the platform offers (hw/capabilities), for vision.obstacles.list.
+  void SetSensitivity(int level) { sensitivity_ = level; }
+  void SetSensitivities(const std::vector<std::string>& offered);
   void SetPhotos(bool on);
   // obstacle_photos_people: with false an image counts only once the frames of its camera a second before and after
   // it all see and show no person (also without a place); one that does is dropped unsaved.
@@ -130,6 +133,9 @@ class ObstacleService {
   ObstacleList list_;
   int setting_ = 0;
   int mode_max_ = 1;
+  int sensitivity_ = mowbite_api::kObstacleSensitivityNormal;
+  // Of mowbite_api::ObstacleSensitivities(), in its order.
+  std::vector<std::string> sensitivities_;
   bool photos_ = false;
   bool photos_people_ = false;
   // The frames of each camera of the last seconds: stamp, whether it saw and whether it showed a person.

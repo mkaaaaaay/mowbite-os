@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <ctime>
 #include <string>
 #include <utility>
 
@@ -31,6 +32,21 @@ constexpr double kReleaseWithin = 10.0;
 constexpr double kBladeInputHold = 1.0;
 // Wheels or a blade that stood this long already at the trigger did not stop by it: the pass measured nothing (s).
 constexpr double kStoodBefore = 0.3;
+
+// The day of a unix time in UTC, YYYY-MM-DD.
+inline std::string UtcDate(double wall) {
+  const time_t seconds = static_cast<time_t>(std::floor(wall));
+  struct tm parts {};
+  gmtime_r(&seconds, &parts);
+  char text[16];
+  std::strftime(text, sizeof(text), "%Y-%m-%d", &parts);
+  return text;
+}
+
+// The state a record holds for part i of its step; open without one.
+inline std::string RecordedPart(const json& parts, size_t i) {
+  return i < parts.size() && parts[i].is_string() ? parts[i].get<std::string>() : "open";
+}
 
 // Whether what stands since since (below 0: it turns) stood kStoodBefore at the trigger.
 inline bool StoodBefore(double since, double trigger) {

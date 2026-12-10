@@ -13,7 +13,7 @@ namespace mowbite_api {
 using Json = nlohmann::ordered_json;
 
 // The version of the app interface: one up for every change of the catalog, and only by adding (test_schema.cpp).
-constexpr int kApi = 90;
+constexpr int kApi = 91;
 
 // The break of the app interface: one up for a change that is not only adding (what counts: x-api-break in the
 // schema); an app goes with the OS of the same break whose api is at least the one it needs.
@@ -304,6 +304,12 @@ constexpr int kObstacleLabelText = 60;
 constexpr int kObstacleModeBuilt = 3;
 // obstacle_mode as it acts: the setting, at most mode_max of the platform and what is built, at least off.
 int EffectiveObstacleMode(int setting, int mode_max);
+// The values of obstacle_sensitivity by number, from the most to the least readily reported.
+const std::vector<std::string>& ObstacleSensitivities();
+constexpr int kObstacleSensitivityNormal = 1;
+// obstacle_sensitivity as it acts: the level set where the platform offers it (obstacle_sensitivities of
+// hw/capabilities), else normal.
+std::string EffectiveObstacleSensitivity(int setting, const std::vector<std::string>& offered);
 // A person or animal (kind of ObstacleKinds()).
 bool ObstacleLiving(const std::string& kind);
 // The place of an action in ObstacleActions(), -1 for none.

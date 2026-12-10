@@ -940,7 +940,7 @@ json Program::SafetyState() const {
           {"why", std::move(why)},
           {"source", source.empty() ? json() : json(source)},
           {"closed", std::move(closed)},
-          {"firmware_source", capabilities_known_ ? json(capabilities_.firmware_source) : json()}};
+          {"firmware_source", FirmwareSource()}};
 }
 
 bool Program::CanAsk(const Step& step) {
@@ -2320,8 +2320,8 @@ json Program::State(double now, const std::map<std::string, std::pair<std::strin
       std::string state = "open";
       if (is_run) {
         state = run_->part_states[i];
-      } else if (i < record.parts.size() && record.parts[i].is_string()) {
-        state = record.parts[i].get<std::string>();
+      } else {
+        state = RecordedPart(record.parts, i);
       }
       parts.push_back({{"id", step.parts[i].id}, {"state", state}, {"texts", step.parts[i].texts}});
     }
@@ -2423,6 +2423,9 @@ json Program::State(double now, const std::map<std::string, std::pair<std::strin
     }
     stage["state"] = running ? "running" : ok == all ? "ok" : done == all ? "skipped" : failed ? "failed" : "open";
   }
+  json firmware = {{"offered", MeasureShown()}, {"force", force_}, {"device", !capabilities_.device_hash.empty()}};
+  firmware.update(MeasureCounts());
+  firmware["runs"] = MeasureRecord().value("runs", json::array()).size();
   return {{"version", version_},
           {"platform", platform_},
           {"catalog", list_.catalog},
@@ -2430,15 +2433,7 @@ json Program::State(double now, const std::map<std::string, std::pair<std::strin
           {"current", std::move(current)},
           {"complete", Complete()},
           {"safety", SafetyState()},
-          {"firmware",
-           {{"offered", MeasureShown()},
-            {"force", force_},
-            {"device", !capabilities_.device_hash.empty()},
-            {"passed", MeasureRecord().value("passed", 0)},
-            {"needed", MeasureRecord().value("needed", 1)},
-            {"failed", MeasureRecord().value("failed", 0)},
-            {"runs", MeasureRecord().value("runs", json::array()).size()},
-            {"written", MeasureRecord().value("written", json())}}},
+          {"firmware", std::move(firmware)},
           {"restart_pending",
            restart_wanted_ || (run_ && IsAssign(StepOf(*run_)) && run_->assign == Assign::kRestart) ||
                (run_ && (IsSummary(StepOf(*run_)) || IsHardware(StepOf(*run_)) || StepOf(*run_).check == "firmware") &&

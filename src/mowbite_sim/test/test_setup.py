@@ -52,8 +52,8 @@ SETUP["steps"] = json.dumps(LIST) if LIST["steps"] else ""
 STEPS = {step["id"]: step for step in LIST["steps"]}
 BOARD = next((step["id"] for step in LIST["steps"] if step["check"] == "board"), None)
 METHODS = ["setup.get", "setup.start", "setup.answer", "setup.skip", "setup.abort", "setup.keep", "setup.reset",
-           "setup.firmware.export", "setup.platforms", "setup.platform.set", "setup.ports", "setup.ports.listen",
-           "setup.image"]
+           "setup.firmware.export", "setup.export", "setup.platforms", "setup.platform.set", "setup.ports",
+           "setup.ports.listen", "setup.image"]
 G = 9.81
 # Where the mower stands in the garden: lat, lon (deg), height above the ellipsoid (m).
 GARDEN = (52.1, 9.2, 80.5)

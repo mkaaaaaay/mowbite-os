@@ -292,6 +292,8 @@ class LogicNode : public rclcpp::Node {
   void RequestWatchLocked();
   void PublishObstacleNotes(const std::vector<Effect>& effects);
   void ApplyObstacleModeLocked();
+  // hw/obstacle_sensitivity: the level the sensors are to use, when it changed.
+  void TellObstacleSensitivityLocked();
   // The goal with gate set where the core wants it. Called with the mutex held.
   FollowPath::Goal Gated(const FollowPath::Goal& goal) const;
 
@@ -587,6 +589,10 @@ class LogicNode : public rclcpp::Node {
   rclcpp::Subscription<std_msgs::msg::Int64>::SharedPtr next_start_sub_;
   // obstacle_mode_max of hw/capabilities, 0 until they came; the topics of the hold for obstacles.
   int obstacle_mode_max_ = 0;
+  // obstacle_sensitivities of hw/capabilities and the level told last.
+  std::vector<std::string> obstacle_sensitivities_;
+  std::string obstacle_sensitivity_told_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr obstacle_sensitivity_pub_;
   rclcpp::Subscription<mowbite_msgs::msg::ObstacleStatus>::SharedPtr obstacle_sub_;
   rclcpp::Publisher<mowbite_msgs::msg::DriveGate>::SharedPtr gate_pub_;
   rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr watch_request_pub_;

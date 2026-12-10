@@ -147,6 +147,7 @@ class ObstaclesNode : public rclcpp::Node {
         "hw/capabilities", LatchedQos(1),
         [this](const mowbite_msgs::msg::HardwareCapabilities& msg) {
           service_->SetModeMax(msg.obstacle_mode_max);
+          service_->SetSensitivities(msg.obstacle_sensitivities);
           OnCapabilities(msg.obstacle_sources, msg.obstacle_watch_sources);
         });
     action_sub_ = create_subscription<mowbite_msgs::msg::ObstacleAction>(
@@ -282,6 +283,7 @@ class ObstaclesNode : public rclcpp::Node {
     };
     if (node == mowbite_api::kSettingsNode) {
       if (const auto mode = number("obstacle_mode")) service_->SetMode(static_cast<int>(*mode));
+      if (const auto level = number("obstacle_sensitivity")) service_->SetSensitivity(static_cast<int>(*level));
       if (const auto photos = number("obstacle_photos")) service_->SetPhotos(*photos != 0.0);
       if (const auto people = number("obstacle_photos_people")) service_->SetPhotosPeople(*people != 0.0);
       FollowImages();

@@ -846,6 +846,12 @@ passed with other firmware than the boards report now, and the event `SETUP_NOTE
 for every such firmware. Driving and mowing stay as they are; the note goes once those steps and the summary passed
 with the firmware of now. A driver with lists of measured firmware (`tron_mcu`) blocks instead and gets no note.
 
+`setup.export` gives the whole setup as a file the owner can share, for a mower nobody else has: platform, the
+answers of the choices, `board`, firmware, the lock and every step with its result, values and tries. It leaves out
+the message and the answers of the other steps, since they can name a port with a serial number, and holds nothing
+of the map, the place or the network; the device is in it as `device_hash` only. Keep it that way in the values of a
+new check: numbers and names, no paths and no ids of a device.
+
 ## 7. Lights (optional)
 
 `mowbite_light` drives a WS2812 chain on spidev after the robot state, with a profile per state in the app (`light.*`);
@@ -1061,9 +1067,10 @@ shows it on the simulated Tron.
 - `obstacle_sensitivities` of the driver (in `hw/capabilities`) lists the levels of careful, normal and relaxed the
   sensor has measured thresholds for, in this order; empty or only normal offers no choice. The sensor follows
   `hw/obstacle_sensitivity` (std_msgs/String, latched, from the logic) and takes any other name and no message as
-  normal. Only objects move: a person or an animal needs the same score at every level. Offer a level only once its
-  missed things and its stops without cause were measured. The Tron sets `object_score.<level>` of `tron_stereo` and
-  derives the list from them in platform.py.
+  normal. The logic names the level of the setting `obstacle_sensitivity` (0 careful, 1 normal, 2 relaxed) where
+  the platform offers it, else normal. Only objects move: a person or an animal needs the same score at every
+  level. Offer a level only once its missed things and its stops without cause were measured. The Tron sets
+  `object_score.<level>` of `tron_stereo` and derives the list from them in platform.py.
 - With stop the logic pauses MOWING with the reason OBSTACLE (blade off) and holds a leg of docking towards the
   station while a confirmed thing lies in the stop zone, and goes on by itself once the zone is seen free for
   `obstacle_free_wait` (10 s; `obstacle_near_wait` 30 s after a thing within `obstacle_near_ahead` 0.5 m of the nose).

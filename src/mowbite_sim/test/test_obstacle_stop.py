@@ -1,9 +1,10 @@
 """The hold for obstacles in the whole stack of sim.launch.py (FP30 stop): fake_obstacles reports the things of a scene
 the test moves, mowbite_obstacles tracks them, the logic holds the mower and the follower stands by its gate. The
-simulated Tron reports the camera stereo and obstacle_mode_max 2, obstacle_mode is stop. Checked on the true pose of
-fake_tron: an object stops the mower with the blade off before it and it goes on once the place is seen free; a person
-slows it, stops it farther off and lets it go on after it walked away; an animal beside the mower out of view holds it
-until the user continues; after a person right at the nose it waits 30 s; without sight nothing stops it.
+simulated Tron reports the camera stereo, obstacle_mode_max 2 and the levels careful and normal, obstacle_mode is stop
+and obstacle_sensitivity careful, which the logic tells the sensors. Checked on the true pose of fake_tron: an object
+stops the mower with the blade off before it and it goes on once the place is seen free; a person slows it, stops it
+farther off and lets it go on after it walked away; an animal beside the mower out of view holds it until the user
+continues; after a person right at the nose it waits 30 s; without sight nothing stops it.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_obstacle_stop.py
 """
@@ -18,7 +19,7 @@ from obstacle_scene import (BALL_GAP, BALL_RADIUS, Lawn, ObstacleSim, Stage, bal
                             point)
 from sim_common import follower_param, sim_description, tron_geometry  # noqa: E402
 
-STAGE = Stage("obstacle_stop", mode_max=2)
+STAGE = Stage("obstacle_stop", mode_max=2, sensitivities=("careful", "normal"))
 # A square lawn of 10 m with the mower in its corner: every edge of the loop around it is long enough for a run at a
 # thing ahead.
 LAWN = Lawn((-0.41, -0.11), (9.59, 9.89))
@@ -34,7 +35,8 @@ SEEN_FREE = 1.0
 
 
 def generate_test_description():
-    return sim_description(STAGE.work, 18836, extra_config=STAGE.config, settings={"obstacle_mode": 2})
+    return sim_description(STAGE.work, 18836, extra_config=STAGE.config,
+                           settings={"obstacle_mode": 2, "obstacle_sensitivity": 0})
 
 
 def gap(t, x, y, radius):
@@ -55,6 +57,7 @@ class TestObstacleStop(ObstacleSim, unittest.TestCase):
     STAGE = STAGE
     LAWN = LAWN
     PROBE_NAME = "obstacle_stop_probe"
+    SENSITIVITY = "careful"
 
     def stop_at_ball(self):
         """A ball ahead on a straight run, the mower stopped for it: (x, y of the ball, the true pose, the index of the

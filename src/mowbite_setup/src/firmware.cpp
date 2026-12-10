@@ -837,18 +837,27 @@ bool Program::SilenceLastSetpoint() const {
   return run_ && StepOf(*run_).check == "silence" && StepOf(*run_).Word("last_setpoint") == "yes";
 }
 
-json Program::Export() const {
+json Program::MeasureCounts() const {
   const json& measure = MeasureRecord();
-  return {{"platform", platform_},
-          {"api", mowbite_api::kApi},
-          {"catalog", list_.catalog},
-          {"firmware_source", capabilities_known_ ? json(capabilities_.firmware_source) : json()},
-          {"device_hash", capabilities_.device_hash},
-          {"passed", measure.value("passed", 0)},
+  return {{"passed", measure.value("passed", 0)},
           {"needed", measure.value("needed", 1)},
           {"failed", measure.value("failed", 0)},
-          {"written", measure.value("written", json())},
-          {"runs", measure.value("runs", json::array())}};
+          {"written", measure.value("written", json())}};
+}
+
+json Program::FirmwareSource() const {
+  return capabilities_known_ ? json(capabilities_.firmware_source) : json();
+}
+
+json Program::Export() const {
+  json out = {{"platform", platform_},
+              {"api", mowbite_api::kApi},
+              {"catalog", list_.catalog},
+              {"firmware_source", FirmwareSource()},
+              {"device_hash", capabilities_.device_hash}};
+  out.update(MeasureCounts());
+  out["runs"] = MeasureRecord().value("runs", json::array());
+  return out;
 }
 
 }  // namespace mowbite_setup

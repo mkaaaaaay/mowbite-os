@@ -4,7 +4,6 @@
 // closed. The firmware of the boards then stays in its result: other firmware later is a note, never a lock.
 #include <algorithm>
 #include <cmath>
-#include <ctime>
 
 #include "mowbite_api/setup.h"
 #include "mowbite_setup/program.h"
@@ -18,15 +17,6 @@ namespace {
 
 // Stand times of the driver against the one written (s): hw/capabilities carries a float32.
 constexpr double kFailsafeTolerance = 0.005;
-
-std::string UtcDate(double wall) {
-  const time_t seconds = static_cast<time_t>(std::floor(wall));
-  struct tm parts {};
-  gmtime_r(&seconds, &parts);
-  char text[16];
-  std::strftime(text, sizeof(text), "%Y-%m-%d", &parts);
-  return text;
-}
 
 constexpr const char* kNoteEvent = "SETUP_NOTE";
 constexpr const char* kOtherFirmware = "OTHER_FIRMWARE";

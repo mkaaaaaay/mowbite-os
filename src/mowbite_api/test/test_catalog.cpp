@@ -629,7 +629,7 @@ TEST(Catalog, MethodsSensorsSettingsAndGeometry) {
     EXPECT_LE(setting.min, setting.def) << setting.name;
     EXPECT_LE(setting.def, setting.max) << setting.name;
   }
-  EXPECT_EQ(settings.size(), 19u);
+  EXPECT_EQ(settings.size(), 20u);
   std::set<std::string> keys;
   for (const auto& key : GeometryKeys()) {
     EXPECT_TRUE(keys.insert(key.name).second) << key.name;
@@ -912,4 +912,22 @@ TEST(Catalog, SummaryOpensTheLock) {
     EXPECT_TRUE(ReasonsOf("SETUP_BLOCKED").count(reason)) << reason;
     EXPECT_TRUE(ReasonsOf("SETUP_REFUSED").count(reason)) << reason;
   }
+}
+
+TEST(Catalog, ASensitivityThePlatformDoesNotOfferActsAsNormal) {
+  const auto& settings = LogicSettings();
+  const auto setting = std::find_if(settings.begin(), settings.end(),
+                                    [](const SettingEntry& entry) { return entry.name == "obstacle_sensitivity"; });
+  ASSERT_NE(setting, settings.end());
+  EXPECT_EQ(setting->values, ObstacleSensitivities());
+  EXPECT_EQ(setting->values.at(static_cast<size_t>(setting->def)), "normal");
+  EXPECT_EQ(setting->max, 2);
+  EXPECT_EQ(EffectiveObstacleSensitivity(0, {"careful", "normal", "relaxed"}), "careful");
+  EXPECT_EQ(EffectiveObstacleSensitivity(2, {"careful", "normal", "relaxed"}), "relaxed");
+  EXPECT_EQ(EffectiveObstacleSensitivity(2, {"careful", "normal"}), "normal");
+  EXPECT_EQ(EffectiveObstacleSensitivity(0, {}), "normal");
+  EXPECT_EQ(EffectiveObstacleSensitivity(1, {}), "normal");
+  // Nothing but the levels of the catalog counts, whatever a platform names.
+  EXPECT_EQ(EffectiveObstacleSensitivity(3, {"off"}), "normal");
+  EXPECT_EQ(EffectiveObstacleSensitivity(-1, {"careful"}), "normal");
 }

@@ -52,6 +52,7 @@ void LogicNode::ApplyLogicParams() {
       logic_params_.Get("motor_hot_temperature"), logic_params_.Get("motor_cold_temperature"));
   core_.Call<&LogicCore::SetSunsetSettings>(logic_params_.Get("dock_at_sunset") != 0);
   ApplyObstacleModeLocked();
+  TellObstacleSensitivityLocked();
   TellRainWithoutSensor();
 }
 

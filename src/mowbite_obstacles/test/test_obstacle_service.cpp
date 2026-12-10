@@ -164,6 +164,24 @@ TEST_F(ServiceTest, TheModeIsAtMostThatOfThePlatform) {
   EXPECT_EQ(service->mode(), Mode::kOff);
 }
 
+TEST_F(ServiceTest, TheListNamesTheSensitivityAndTheLevelsOfThePlatform) {
+  Json list = Call("vision.obstacles.list");
+  EXPECT_EQ(list["sensitivity"], "normal");
+  EXPECT_EQ(list["sensitivities"], Json::array());
+  // Not offered: the setting acts as normal.
+  service->SetSensitivity(0);
+  EXPECT_EQ(Call("vision.obstacles.list")["sensitivity"], "normal");
+  service->SetSensitivities({"relaxed", "loud", "careful"});
+  list = Call("vision.obstacles.list");
+  EXPECT_EQ(list["sensitivity"], "careful");
+  EXPECT_EQ(list["sensitivities"], (Json{"careful", "relaxed"}));
+  service->SetSensitivity(1);
+  EXPECT_EQ(Call("vision.obstacles.list")["sensitivity"], "normal");
+  service->SetSensitivities({});
+  service->SetSensitivity(2);
+  EXPECT_EQ(Call("vision.obstacles.list")["sensitivity"], "normal");
+}
+
 TEST_F(ServiceTest, AnEntryKeepsTheMostTheMowerDidAboutIt) {
   service->SetMode(1);
   Feed(kT, {Ball()});

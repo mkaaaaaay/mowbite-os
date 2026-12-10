@@ -1218,6 +1218,41 @@ const std::vector<Method>& Methods() {
                      "passed, failed, aborted), reason, steps by id with state, reason, values and rounds, "
                      "operator_errors, link", {}, true, {}, ""}})),
        kSetupOffered},
+      {"setup.export", "mowbite_setup",
+       "The whole setup as a file to share, for the owner to pass on: the mower, its board and firmware, the lock and "
+       "every step with its result, values and tries. Nothing of the map, the place, the network, accounts or a "
+       "serial number is in it; the mower is named by device_hash only. The OS sends it nowhere",
+       NoParams(),
+       Object("result", "The file",
+              {Text("name", "A file name for it, mowbite-setup-<platform>-<date>.json"),
+               Open(Object(
+                   "report", "Its content",
+                   {Integer("schema", "Version of this report, 1"), Number("t", "s", "Unix time it was made"),
+                    Text("platform", "The platform"),
+                    Open(Object("choices", "The answer of every choice that is ok, by step: the profile among them")),
+                    Nullable(Object("board", "board of system.info, null where the driver names none",
+                                    {Text("type", "The board"), Nullable(Text("variant", "As which mower it runs"))})),
+                    Rows("firmware", "The boards and their firmware as the driver names them",
+                         {Text("board", "The board"), Text("version", "Its firmware, empty while unknown")}),
+                    Nullable(Text("firmware_source", "firmware_source of hw/capabilities now")),
+                    Text("device_hash", "device_hash of hw/capabilities, empty without"),
+                    Text("os", "The version of the OS, empty for unknown"), Integer("api", "The api of the OS"),
+                    Integer("catalog", "Counter of the step list"), Bool("complete", "complete of setup.get"),
+                    Bool("schedule_ready", "Whether the schedule may be turned on"),
+                    Open(Object("safety", "safety of setup.get: the lock, its date and the firmware measured")),
+                    Object("firmware_measure", "The counts of the owner measurement; setup.firmware.export has it all",
+                           {Integer("passed", "Runs passed in a row"), Integer("needed", "Runs needed in a row"),
+                            Integer("failed", "Runs that failed for real"),
+                            Nullable(Text("written", "The entry of measured_firmware written, null for none"))}),
+                    Rows("inputs", "The inputs assigned now",
+                         {Text("line", "The line of the board"), Text("role", "What it is"),
+                          Bool("active_high", "Whether it switches to high")}),
+                    {"steps", Type::kAny, "", true,
+                     "The steps shown, in their order: id, stage, check, state, attempt, required, result (ok, "
+                     "reason, part, skip and note of a skipped one, t, attempt, firmware; null before the first "
+                     "end), values, rounds and parts (id, state)",
+                     {}, true, {}, ""}}))}),
+       kSetupOffered},
       {"setup.platforms", "mowbite_setup",
        "The mowers this image runs as, for the step platform: name, texts and image of each, the one chosen and "
        "whether the installation fixed it",
@@ -1575,6 +1610,10 @@ const std::vector<Method>& Methods() {
                Text("mode_max",
                     "The highest obstacle_mode proven on this platform; a higher setting acts as this one", true,
                     ObstacleModes()),
+               Text("sensitivity", "obstacle_sensitivity as it acts now", true, ObstacleSensitivities()),
+               List("sensitivities",
+                    "The levels of obstacle_sensitivity this platform offers; empty where there is no choice",
+                    Type::kString),
                Bool("photos", "obstacle_photos now: whether new entries get a photo"),
                Object("sight", "Whether the sensors see now",
                       {Bool("ok", "All of them see"),
@@ -1596,8 +1635,9 @@ const std::vector<Method>& Methods() {
                Text("type", "Always image/jpeg", true, {"image/jpeg"})}),
        kObstaclesOffered},
       {"vision.obstacles.clear", "mowbite_obstacles",
-       "Removes an entry with its photo, or all without id; OBSTACLES_CLEARED tells the other clients. -32602 for an "
-       "id the list does not have",
+       "Removes an entry with its photo, or all without id; OBSTACLES_CLEARED tells the other clients. A thing the "
+       "sensors still see gets no new entry by that: only once it was out of sight for a while (30 s by default) and "
+       "is seen and confirmed anew. -32602 for an id the list does not have",
        Object("params", "Which", {Client(), Integer("id", "The entry; all without", false)}),
        Object("result", "What went", {Integer("removed", "Entries removed")}), kObstaclesOffered},
       {"vision.obstacles.label", "mowbite_obstacles",
@@ -1906,6 +1946,19 @@ int EffectiveObstacleMode(int setting, int mode_max) {
   return std::clamp(std::min({setting, mode_max, kObstacleModeBuilt}), 0, kObstacleModeBuilt);
 }
 
+const std::vector<std::string>& ObstacleSensitivities() {
+  static const std::vector<std::string> levels = {"careful", "normal", "relaxed"};
+  return levels;
+}
+
+std::string EffectiveObstacleSensitivity(int setting, const std::vector<std::string>& offered) {
+  const auto& levels = ObstacleSensitivities();
+  const std::string& normal = levels.at(kObstacleSensitivityNormal);
+  if (setting < 0 || setting >= static_cast<int>(levels.size())) return normal;
+  const std::string& level = levels[static_cast<size_t>(setting)];
+  return std::find(offered.begin(), offered.end(), level) != offered.end() ? level : normal;
+}
+
 bool ObstacleLiving(const std::string& kind) {
   return kind == "PERSON" || kind == "ANIMAL";
 }
@@ -1947,6 +2000,11 @@ const std::vector<SettingEntry>& LogicSettings() {
        "3 s is driven around within its area with the blade on, a person or animal never. Above mode_max of "
        "vision.obstacles.list it acts as that",
        ObstacleModes()},
+      {"obstacle_sensitivity", true, 0, 2, kObstacleSensitivityNormal, "",
+       "How readily the sensors report an object: careful reports more and earlier, relaxed less. A person or an "
+       "animal is always reported as with normal. A level that is not among sensitivities of vision.obstacles.list "
+       "acts as normal",
+       ObstacleSensitivities()},
       {"obstacle_photos", true, 0, 1, 1, "",
        "Whether a new entry of the obstacles gets a photo of the whole image, kept on the mower only"},
       {"obstacle_photos_people", true, 0, 1, 0, "",

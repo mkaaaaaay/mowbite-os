@@ -285,7 +285,7 @@ def components(files, geometry, data_dir, mqtt_host, mqtt_port, journal, setup=N
              "hardware": "true", **(setup or {})}
     program = ComposableNode(
         package="mowbite_setup", plugin="mowbite_setup::SetupNode", name="mowbite_setup",
-        parameters=[*files, {"data_dir": data_dir},
+        parameters=[*files, {"data_dir": data_dir}, version,
                     {name: ParameterValue(value, value_type=str) for name, value in setup.items()}])
     if choice:
         return [bridge, program]

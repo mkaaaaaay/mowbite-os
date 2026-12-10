@@ -27,6 +27,8 @@ using DockMarkerMsg = mowbite_msgs::msg::DockMarker;
 void LogicNode::SetUpObstacles() {
   gate_pub_ = create_publisher<mowbite_msgs::msg::DriveGate>("logic/drive_gate", 10);
   obstacle_action_pub_ = create_publisher<mowbite_msgs::msg::ObstacleAction>("obstacles/action", 10);
+  obstacle_sensitivity_pub_ = create_publisher<std_msgs::msg::String>("hw/obstacle_sensitivity", LatchedQos(1));
+  TellObstacleSensitivityLocked();
   obstacle_sub_ = create_subscription<mowbite_msgs::msg::ObstacleStatus>(
       "obstacles/status", 10, [this](const mowbite_msgs::msg::ObstacleStatus& msg) { OnObstacleStatus(msg); });
   // From the timer of this node: while the logic hangs, no gate goes out and the follower stands.
@@ -100,6 +102,17 @@ void LogicNode::PublishObstacleNotes(const std::vector<Effect>& effects) {
 // Called with the mutex held, or before the node runs.
 void LogicNode::ApplyObstacleModeLocked() {
   core_.Call<&LogicCore::SetObstacleMode>(static_cast<int>(logic_params_.Get("obstacle_mode")), obstacle_mode_max_);
+}
+
+// Called with the mutex held, or before the node runs.
+void LogicNode::TellObstacleSensitivityLocked() {
+  if (!obstacle_sensitivity_pub_) return;
+  std_msgs::msg::String msg;
+  msg.data = mowbite_api::EffectiveObstacleSensitivity(static_cast<int>(logic_params_.Get("obstacle_sensitivity")),
+                                                       obstacle_sensitivities_);
+  if (msg.data == obstacle_sensitivity_told_) return;
+  obstacle_sensitivity_told_ = msg.data;
+  obstacle_sensitivity_pub_->publish(msg);
 }
 
 // Called with the mutex held.

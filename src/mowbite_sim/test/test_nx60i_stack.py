@@ -55,8 +55,8 @@ DRIVER_RESTARTS = bringup.platform_module("nx60i").DRIVER_RESTARTS
 # max_duty 0.3 of nx60i.yaml in the speed model 0.58 x (duty - 0.019).
 REACHED = 0.58 * (0.3 - 0.019)
 SETUP_METHODS = ["setup.get", "setup.start", "setup.answer", "setup.skip", "setup.abort", "setup.keep",
-                 "setup.reset", "setup.firmware.export", "setup.platforms", "setup.platform.set", "setup.ports",
-                 "setup.ports.listen", "setup.image"]
+                 "setup.reset", "setup.firmware.export", "setup.export", "setup.platforms", "setup.platform.set",
+                 "setup.ports", "setup.ports.listen", "setup.image"]
 # Given as user and password of an NTRIP access: neither may reach the state or the record of the setup program.
 ACCESS_MARKERS = {"user": "marker-user-5b1f", "password": "marker-password-93ce"}
 
@@ -299,10 +299,24 @@ class TestNx60iStack(unittest.TestCase):
             self.assertTrue(record, "no setup.json of the version after the skip")
             with p.lock:
                 sent = p.setup_states[-1][0]
-            texts = {"setup.get": json.dumps(p.setup_state()), "setup/json": sent, "setup.json": record}
+            export = p.rpc("setup.export")["result"]
+            report = export["report"]
+            texts = {"setup.get": json.dumps(p.setup_state()), "setup/json": sent, "setup.json": record,
+                     "setup.export": json.dumps(export)}
             for where, text in texts.items():
                 for marker in ACCESS_MARKERS.values():
                     self.assertNotIn(marker, text, where)
+            # The report names the mower and what the setup found, the skipped step with its reason, and no port.
+            self.assertRegex(export["name"], rf"^mowbite-setup-{p.caps.platform}-\d{{4}}-\d\d-\d\d\.json$")
+            self.assertEqual((report["platform"], report["board"], report["device_hash"]),
+                             (p.caps.platform, {"type": "xcore", "variant": "YardForce"}, p.caps.device_hash))
+            self.assertEqual(report["firmware"], [{"board": entry.key, "version": entry.value}
+                                                  for entry in p.caps.firmware])
+            self.assertEqual(report["safety"], p.setup_state()["safety"])
+            skipped = next(s for s in report["steps"] if s["id"] == step["id"])
+            self.assertEqual((skipped["state"], skipped["result"]["skip"]), ("skipped", "later"))
+            self.assertTrue(all("message" not in (s["result"] or {}) for s in report["steps"]))
+            self.assertNotIn("/dev/", texts["setup.export"])
         finally:
             deleted = p.rpc("ntrip.delete")
         self.assertEqual(deleted, {"result": {"configured": False}})

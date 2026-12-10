@@ -88,6 +88,9 @@ struct Capabilities {
   // firmware_source and device_hash of hw/capabilities.
   std::string firmware_source;
   std::string device_hash;
+  // board and board_variant of hw/capabilities.
+  std::string board;
+  std::string board_variant;
 };
 
 // hw/link_stats: counts since the start of the driver, stamp in s of its clock.
@@ -222,6 +225,10 @@ class Program {
   bool SilenceLastSetpoint() const;
   // setup.firmware.export.
   json Export() const;
+  // setup.export {name, report}: no step message and only answers of choices, since others can name a port.
+  json Report(double wall) const;
+  // The version of the OS for the report.
+  void SetSoftware(std::string version) { software_ = std::move(version); }
   // How often the start would start an ended driver again from now on.
   void SetDriverRestarts(int left);
   // Whether setup.json could be written the last time; without, nothing changes the state.
@@ -684,6 +691,10 @@ class Program {
   bool StartMeasure(const Step& step, double wall);
   json& Measure();
   const json& MeasureRecord() const;
+  // {passed, needed, failed, written} of the firmware measurement.
+  json MeasureCounts() const;
+  // firmware_source of hw/capabilities; null until they came.
+  json FirmwareSource() const;
   json* CurrentRun();
   // Operator errors the step may still have in the running measurement run; null without one.
   json OperatorErrorsLeft(const Step& step) const;
@@ -872,6 +883,7 @@ class Program {
   std::string clock_reason_ = "never_synced";
   // The date setup.reset took out of the parameter file: the driver keeps it until the next restart.
   std::string reset_date_;
+  std::string software_;
   // The firmware the last SETUP_NOTE of OtherFirmware named, kept in the record; empty while none stands.
   std::string firmware_noted_;
   // OtherFirmware of the last tick.

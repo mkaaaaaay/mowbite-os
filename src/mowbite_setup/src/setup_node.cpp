@@ -198,6 +198,7 @@ class SetupNode : public rclcpp::Node {
         program_->SetPlatforms(platforms, chosen_, fixed);
         program_->SetDrivers(drivers_on);
         program_->SetMeasureForce(force);
+        program_->SetSoftware(declare_parameter("software_version", std::string()));
         LoadRecord();
         LoadLock();
         LoadLayer(shadowed);
@@ -273,6 +274,8 @@ class SetupNode : public rclcpp::Node {
           capabilities.silence_last_setpoint_max_s = msg->silence_last_setpoint_max_s;
           capabilities.firmware_source = msg->firmware_source;
           capabilities.device_hash = msg->device_hash;
+          capabilities.board = msg->board;
+          capabilities.board_variant = msg->board_variant;
           std::lock_guard<std::mutex> lock(mutex_);
           program_->OnCapabilities(capabilities);
           state_due_ = true;
@@ -974,6 +977,8 @@ class SetupNode : public rclcpp::Node {
         state = program_->Platforms(image_infos_);
       } else if (request.method == "setup.firmware.export") {
         state = program_->Export();
+      } else if (request.method == "setup.export") {
+        state = program_->Report(wall);
       } else if (request.method == "setup.platform.set") {
         refusal = program_->ChoosePlatform(params, wall, &state);
       } else if (request.method != "setup.get") {

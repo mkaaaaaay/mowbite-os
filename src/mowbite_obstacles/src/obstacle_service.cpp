@@ -136,6 +136,13 @@ void ObstacleService::SetMode(int mode) {
   if (!PhotosWanted()) images_.clear();
 }
 
+void ObstacleService::SetSensitivities(const std::vector<std::string>& offered) {
+  sensitivities_.clear();
+  for (const std::string& level : mowbite_api::ObstacleSensitivities()) {
+    if (std::find(offered.begin(), offered.end(), level) != offered.end()) sensitivities_.push_back(level);
+  }
+}
+
 void ObstacleService::SetModeMax(int mode_max) {
   mode_max_ = mode_max;
   if (!PhotosWanted()) images_.clear();
@@ -379,6 +386,8 @@ RpcOutcome ObstacleService::List(const Json& params) const {
   const int mode_max = mowbite_api::EffectiveObstacleMode(mowbite_api::kObstacleModeBuilt, mode_max_);
   Json result = {{"mode", mowbite_api::ObstacleModes().at(static_cast<size_t>(mode()))},
                  {"mode_max", mowbite_api::ObstacleModes().at(static_cast<size_t>(mode_max))},
+                 {"sensitivity", mowbite_api::EffectiveObstacleSensitivity(sensitivity_, sensitivities_)},
+                 {"sensitivities", sensitivities_},
                  {"photos", photos_},
                  {"sight", {{"ok", sight_.ok}, {"reason", sight_.ok ? Json() : Json(sight_.reason)}}},
                  {"limit", {{"entries", limits.entries}, {"bytes", limits.bytes}, {"days", limits.days}}},

@@ -74,10 +74,10 @@ class Lawn:
 
 
 class Stage:
-    """The files of one sim: the simulation, the platform file with the camera stereo and obstacle_mode_max, and the
-    scene of fake_obstacles, empty at first."""
+    """The files of one sim: the simulation, the platform file with the camera stereo, obstacle_mode_max and the levels
+    of sensitivity offered besides normal, and the scene of fake_obstacles, empty at first."""
 
-    def __init__(self, name, mode_max):
+    def __init__(self, name, mode_max, sensitivities=()):
         self.work = tempfile.mkdtemp(prefix=f"mowbite_{name}_")
         self.state, self.flags, self.rx, self.data = sim_files(self.work)
         self.config = os.path.join(self.work, f"{name}.yaml")
@@ -88,6 +88,11 @@ class Stage:
                     f"    obstacle_sources: [\"stereo\"]\n    obstacle_mode_max: {mode_max}\n"
                     "mowbite_logic:\n  ros__parameters:\n    mow_with_blade: true\n"
                     "    geometry:\n      antenna_x: 0.098\n      antenna_y: 0.0\n")
+            # platform.py offers normal and each level tron_stereo has an object score for.
+            scores = [level for level in sensitivities if level != "normal"]
+            if scores:
+                f.write("tron_stereo:\n  ros__parameters:\n    object_score:\n"
+                        + "".join(f"      {level}: 0.3\n" for level in scores))
         self.place()
 
     def place(self, *things):
@@ -108,6 +113,8 @@ class ObstacleProbe(SimProbe):
         self.pose = None
         self.robot = None
         self.obstacles = None
+        self.sensitivity = None
+        self.node.create_subscription(String, "hw/obstacle_sensitivity", self._set("sensitivity"), LATCHED)
         self.node.create_subscription(MapStatus, "map/status", self._set("status"), LATCHED)
         self.node.create_subscription(RobotPose, "localization/pose", self._set("pose"), 10)
         self.node.create_subscription(RobotState, "bridge/robot_state", self._set("robot"), 10)
@@ -148,7 +155,9 @@ class ObstacleProbe(SimProbe):
 
 class ObstacleSim:
     """Mixin of the TestCase of such a sim: STAGE, LAWN and PROBE_NAME set by the test; probe and fake_obstacles run
-    for the class."""
+    for the class. SENSITIVITY: the level the logic is to tell the sensors."""
+
+    SENSITIVITY = "normal"
 
     @classmethod
     def setUpClass(cls):
@@ -183,6 +192,8 @@ class ObstacleSim:
         answer = p.call(p.replace_map, request)
         self.assertTrue(answer.success, answer.message)
         self.assertTrue(p.wait(lambda: p.status.mowing_allowed, 10), "the map does not fit the datum")
+        self.assertTrue(p.wait(lambda: p.sensitivity is not None, 10), "no hw/obstacle_sensitivity")
+        self.assertEqual(p.sensitivity.data, self.SENSITIVITY)
         request = SetPose.Request()
         request.pose.orientation.w = 1.0
         p.call(p.set_pose, request)

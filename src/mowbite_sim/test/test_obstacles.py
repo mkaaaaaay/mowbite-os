@@ -99,6 +99,7 @@ class TestObstacles(unittest.TestCase):
         capabilities.platform = "sim"
         capabilities.obstacle_sources = ["stereo"]
         capabilities.obstacle_mode_max = 1
+        capabilities.obstacle_sensitivities = ["careful", "normal"]
         cls.capabilities_pub.publish(capabilities)
         cls.obstacles = program(package_program("mowbite_obstacles", "mowbite_obstacles_node"), data_dir=DATA_DIR)
         cls.fake = program(sim_program("fake_obstacles"), state=STATE, flags=FLAGS, scene=SCENE)
@@ -121,8 +122,8 @@ class TestObstacles(unittest.TestCase):
             rclpy.spin_once(cls.node, timeout_sec=0.05)
 
     @classmethod
-    def settings(cls, mode, photos):
-        params = {"obstacle_mode": mode, "obstacle_photos": photos}
+    def settings(cls, mode, photos, sensitivity=1):
+        params = {"obstacle_mode": mode, "obstacle_photos": photos, "obstacle_sensitivity": sensitivity}
         cls.params_pub.publish(String(data=json.dumps({"node": "/logic", "params": params})))
 
     @classmethod
@@ -242,6 +243,7 @@ class TestObstacles(unittest.TestCase):
         self.assertEqual((listed["mode"], listed["photos"], listed["sight"]), ("show", True, {"ok": True,
                                                                                               "reason": None}))
         self.assertEqual(listed["limit"], {"entries": 200, "bytes": 20 * 1024 * 1024, "days": 14.0})
+        self.assertEqual((listed["sensitivity"], listed["sensitivities"]), ("normal", ["careful", "normal"]))
         [ball] = listed["obstacles"]
         self.assertEqual(ball["id"], seen["obstacle_id"])
         self.assertIsNone(ball["job_id"])
@@ -316,7 +318,15 @@ class TestObstacles(unittest.TestCase):
         self.assertTrue(wait_until(lambda: not any(name.endswith(".jpg") for name in os.listdir(PHOTOS)), 5.0),
                         os.listdir(PHOTOS))
 
-    def test_6_off_lists_nothing_and_wants_no_photos(self):
+    def test_6_a_sensitivity_the_platform_offers_is_named_another_acts_as_normal(self):
+        def level():
+            return self.result("vision.obstacles.list")["sensitivity"]
+        self.settings(mode=1, photos=1, sensitivity=0)
+        self.assertTrue(wait_until(lambda: level() == "careful", 10.0))
+        self.settings(mode=1, photos=1, sensitivity=2)
+        self.assertTrue(wait_until(lambda: level() == "normal", 10.0))
+
+    def test_7_off_lists_nothing_and_wants_no_photos(self):
         self.settings(mode=0, photos=1)
         self.assertTrue(wait_until(lambda: self.photos_wanted is False, 10.0))
         self.turn(0.0)

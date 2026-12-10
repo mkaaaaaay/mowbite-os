@@ -1286,6 +1286,82 @@ TEST(Program, WhatIsRefused) {
   }
 }
 
+TEST(Program, TheReportNamesWhatTheSetupFoundAndNoPort) {
+  Bench bench;
+  bench.capabilities.board = "xcore";
+  bench.capabilities.board_variant = "YardForce";
+  bench.capabilities.device_hash = std::string(64, 'a');
+  bench.program.OnCapabilities(bench.capabilities);
+  bench.program.SetSoftware("os-1");
+  Line stop = MakeLine("GPIO1", "stop", "stop");
+  Line spare = MakeLine("GPIO5", "", "");
+  spare.assigned = false;
+  bench.program.OnInputs({stop, spare});
+  ASSERT_EQ(bench.Refused(bench.program.Answer(
+                {{"step", "variant"}, {"version", bench.program.version()}, {"values", {{"variant", "b"}}}}, bench.now,
+                kWall + bench.now)),
+            "");
+  ASSERT_EQ(bench.Refused(bench.program.Skip(
+                {{"step", "area"}, {"version", bench.program.version()}, {"reason", "other"}, {"note", "next week"}},
+                kWall)),
+            "");
+  // A step whose message and answer name a port.
+  json record = json::parse(bench.program.Text());
+  record["steps"]["station"] = {{"state", "failed"},
+                                {"attempt", 2},
+                                {"result",
+                                 {{"ok", false},
+                                  {"reason", "PORT_NOT_OPENED"},
+                                  {"message", "/dev/serial/by-id/usb-0001: busy"},
+                                  {"t", kWall},
+                                  {"attempt", 2},
+                                  {"firmware", "chassis 0.6.36, cutter 0.6.34"}}},
+                                {"values", json::array()},
+                                {"parts", json::array()},
+                                {"answers", {{"port", "/dev/serial/by-id/usb-0001"}}}};
+  ASSERT_TRUE(bench.program.Load(record.dump(), kWall, nullptr));
+
+  const json file = bench.program.Report(kWall);
+  EXPECT_EQ(file["name"], "mowbite-setup-tron-2023-11-14.json");
+  const json& report = file["report"];
+  EXPECT_EQ(report["platform"], "tron");
+  EXPECT_EQ(report["choices"], (json{{"variant", "b"}}));
+  EXPECT_EQ(report["board"], (json{{"type", "xcore"}, {"variant", "YardForce"}}));
+  EXPECT_EQ(report["firmware"], (json::array({{{"board", "chassis"}, {"version", "0.6.36"}},
+                                              {{"board", "cutter"}, {"version", "0.6.34"}}})));
+  EXPECT_EQ(report["device_hash"], std::string(64, 'a'));
+  EXPECT_EQ(report["os"], "os-1");
+  EXPECT_EQ(report["api"], mowbite_api::kApi);
+  EXPECT_EQ(report["catalog"], bench.State()["catalog"]);
+  EXPECT_EQ(report["safety"], bench.State()["safety"]);
+  EXPECT_EQ(report["complete"], false);
+  EXPECT_EQ(report["inputs"], (json::array({{{"line", "GPIO1"}, {"role", "stop"}, {"active_high", true}}})));
+  ASSERT_EQ(report["steps"].size(), bench.State()["steps"].size());
+  const auto step = [&report](const char* id) {
+    for (const json& entry : report["steps"]) {
+      if (entry["id"] == id) return entry;
+    }
+    return json();
+  };
+  EXPECT_EQ(step("area")["state"], "skipped");
+  EXPECT_EQ(step("area")["result"]["skip"], "other");
+  EXPECT_EQ(step("area")["result"]["note"], "next week");
+  EXPECT_EQ(step("station")["state"], "failed");
+  EXPECT_EQ(step("station")["attempt"], 2);
+  EXPECT_EQ(step("station")["result"]["reason"], "PORT_NOT_OPENED");
+  EXPECT_FALSE(step("station")["result"].contains("message"));
+  EXPECT_TRUE(step("stop")["result"].is_null());
+  EXPECT_EQ(file.dump().find("/dev/"), std::string::npos);
+
+  // Without a board named and before hw/capabilities.
+  Program bare(*ParseSteps(json::parse(kList), nullptr), "tron");
+  const json empty = bare.Report(kWall)["report"];
+  EXPECT_TRUE(empty["board"].is_null());
+  EXPECT_TRUE(empty["firmware_source"].is_null());
+  EXPECT_EQ(empty["firmware"], json::array());
+  EXPECT_EQ(empty["os"], "");
+}
+
 TEST(Program, AStepTheMowerChosenRequiresIsNotSkipped) {
   json list = json::parse(kList);
   list["steps"][0]["value_required"] = {{"b", json::array({"area"})}};
