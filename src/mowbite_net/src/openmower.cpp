@@ -102,6 +102,10 @@ std::optional<BackRefusal> CheckBack(const UpdaterView& updater, const MowerView
     return BackRefusal{"UPDATER", "The updater beside MowBite OS does not answer or offers no way back"};
   }
   if (updater.switching) return BackRefusal{"SWITCHING", "A switch is on its way already"};
+  if (mower.hold_until > mower.now) return BackRefusal{"HOLD", "An update holds the mower"};
+  if (mower.alarm == "moved" || mower.alarm == "taken") {
+    return BackRefusal{"ALARM", "The alarm stands (" + mower.alarm + "): alarm.clear first"};
+  }
   if (mower.state_age < 0 || mower.state_age > kMowerMaxAge) {
     return BackRefusal{"NOT_AT_REST", "The state of the mower is not known"};
   }

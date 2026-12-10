@@ -42,10 +42,13 @@ struct MowerView {
   bool telemetry_ok = false;
   bool blade_may_turn = true;  // mowbite_msgs::BladeMayTurn
   bool dock_contact = false;
+  std::string alarm;     // state of logic/alarm, empty before the first
+  double hold_until = 0;  // until of mowbite/hold, unix s; 0 without
+  double now = 0;         // unix s
 };
 
 struct BackRefusal {
-  std::string reason;  // UPDATER, SWITCHING, NOT_AT_REST, BLADE_ON, NOT_DOCKED
+  std::string reason;  // UPDATER, SWITCHING, HOLD, ALARM, NOT_AT_REST, BLADE_ON, NOT_DOCKED
   std::string message;
 };
 

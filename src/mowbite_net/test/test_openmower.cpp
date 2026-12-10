@@ -20,6 +20,8 @@ MowerView AtRest() {
   mower.telemetry_ok = true;
   mower.blade_may_turn = false;
   mower.dock_contact = true;
+  mower.alarm = "none";
+  mower.now = 1796900000;
   return mower;
 }
 
@@ -107,10 +109,16 @@ TEST(OpenMower, BackRefusedInOrder) {
   busy.state = "MOWING";
   busy.blade_may_turn = true;
   busy.dock_contact = false;
+  busy.alarm = "taken";
+  busy.hold_until = busy.now + 600;
   EXPECT_EQ(Reason(CheckBack(NoUpdater(), busy)), "UPDATER");
   EXPECT_EQ(Reason(CheckBack(ReadUpdater(Body({{"os_switch", "yes 1 keep import"}})), AtRest())), "UPDATER");
   EXPECT_EQ(Reason(CheckBack(ReadUpdater(Body({{"os_switch", "on 1"}, {"switch_os", "openmower stop"}})), busy)),
             "SWITCHING");
+  EXPECT_EQ(Reason(CheckBack(Offered(), busy)), "HOLD");
+  busy.hold_until = 0;
+  EXPECT_EQ(Reason(CheckBack(Offered(), busy)), "ALARM");
+  busy.alarm = "none";
   EXPECT_EQ(Reason(CheckBack(Offered(), busy)), "NOT_AT_REST");
   busy.state = "IDLE";
   EXPECT_EQ(Reason(CheckBack(Offered(), busy)), "BLADE_ON");
@@ -132,6 +140,11 @@ TEST(OpenMower, BackRefusedWhatIsNotKnownOrNotQuiet) {
   EXPECT_EQ(with([](MowerView& m) { m.hw_age = kMowerMaxAge + 0.1; }), "BLADE_ON");
   EXPECT_EQ(with([](MowerView& m) { m.telemetry_ok = false; }), "BLADE_ON");
   EXPECT_EQ(with([](MowerView& m) { m.blade_may_turn = true; }), "BLADE_ON");
+  EXPECT_EQ(with([](MowerView& m) { m.alarm = "moved"; }), "ALARM");
+  EXPECT_EQ(with([](MowerView& m) { m.hold_until = m.now + 1; }), "HOLD");
+  // A hold that ran out and an alarm not known yet refuse nothing.
+  EXPECT_EQ(with([](MowerView& m) { m.hold_until = m.now - 1; }), "");
+  EXPECT_EQ(with([](MowerView& m) { m.alarm = ""; }), "");
 }
 
 TEST(OpenMower, TheUpdatersAnswer) {

@@ -446,7 +446,9 @@ TEST(Catalog, RefusalsOfTheWayBack) {
       EXPECT_FALSE(words.name.empty() || words.help.empty() || words.fix.empty()) << reason.code;
     }
   }
-  EXPECT_EQ(codes, (std::vector<std::string>{"UPDATER", "SWITCHING", "NOT_AT_REST", "BLADE_ON", "NOT_DOCKED"}));
+  EXPECT_EQ(codes, (std::vector<std::string>{"UPDATER", "SWITCHING", "HOLD", "ALARM", "NOT_AT_REST", "BLADE_ON",
+                                             "NOT_DOCKED"}));
+  EXPECT_STREQ(RateReason("OPENMOWER_REFUSED", "ALARM").severity, "warning");
   const Rating rating = RateReason("OPENMOWER_SWITCH", "BACK");
   EXPECT_STREQ(rating.severity, "info");
   EXPECT_STREQ(rating.resume, "auto");

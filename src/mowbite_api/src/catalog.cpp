@@ -1603,10 +1603,12 @@ const std::vector<Method>& Methods() {
        "5 s while a switch is on its way)",
        NoParams(), OpenMowerStatus(), kUpdaterOffered},
       {"openmower.back", "mowbite_net",
-       "Hands the switch back to OpenMower to the MowBite Updater: only at rest, on the docking station and with the "
-       "blade still, else OPENMOWER_REFUSED; OPENMOWER_SWITCH once it took it. The updater checks rest and dock again "
-       "when it runs the switch; its outcome is in openmower.status. No login yet: AUTH_CONFIRM_NEEDED comes once "
-       "mowbite-host with its login runs in the compose stack",
+       "Hands the switch back to OpenMower to the MowBite Updater: only at rest without an emergency, an alarm or a "
+       "hold, in the dock and with the blade still, else OPENMOWER_REFUSED; OPENMOWER_SWITCH once it took it. The "
+       "updater checks rest and dock again when it runs the switch; its outcome is in openmower.status. Afterwards "
+       "only the settings of OpenMower count, its own automatic mowing too: it knows nothing of the alarm, holds or "
+       "the schedule of MowBite OS. No login yet: AUTH_CONFIRM_NEEDED comes once mowbite-host with its login runs in "
+       "the compose stack",
        NoParams(), Object("result", "Taken by the updater", {Bool("accepted", "Always true")}), kUpdaterOffered},
       {"light.get_profile", "mowbite_light",
        "The lights: the states and effects there are, the profile by state, its defaults, the fixed signal of an "

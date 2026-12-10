@@ -143,6 +143,7 @@ class NetNode : public rclcpp::Node {
         "bridge/rpc/request", 100, [this](const mowbite_msgs::msg::RpcRequest& msg) { OnRequest(msg); });
     publish_sub_ = create_subscription<mowbite_msgs::msg::MqttPublish>(
         "bridge/publish", 100, [this](const mowbite_msgs::msg::MqttPublish& msg) {
+          if (msg.topic == "mowbite/hold") return OnHold(msg.payload);
           if (msg.topic != "events/json") return;
           const json event = json::parse(msg.payload, nullptr, false);
           const double mono = MonotonicSeconds();
@@ -344,9 +345,22 @@ class NetNode : public rclcpp::Node {
   }
 
   // logic/alarm {state, since, position}: the position for the SMS of an alarm, and the repeat while it is taken.
+  // mowbite/hold of the logic: {"until": unix s} while it holds, empty after.
+  void OnHold(const std::string& text) {
+    const json hold = json::parse(text, nullptr, false);
+    std::lock_guard<std::mutex> lock(om_mutex_);
+    mower_.hold_until = hold.is_object() && hold.contains("until") && hold["until"].is_number()
+                            ? hold["until"].get<double>()
+                            : 0.0;
+  }
+
   void OnAlarm(const std::string& text) {
     const json alarm = json::parse(text, nullptr, false);
     if (!alarm.is_object()) return;
+    {
+      std::lock_guard<std::mutex> lock(om_mutex_);
+      mower_.alarm = alarm.contains("state") && alarm["state"].is_string() ? alarm["state"].get<std::string>() : "";
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     const std::string state = alarm.value("state", "");
     alarm_position_.reset();
@@ -666,6 +680,7 @@ class NetNode : public rclcpp::Node {
       mower = mower_;
       mower.state_age = state_at_ < 0 ? -1.0 : now - state_at_;
       mower.hw_age = hw_at_ < 0 ? -1.0 : now - hw_at_;
+      mower.now = WallSeconds();
     }
     std::optional<BackRefusal> refused = CheckBack(view, mower);
     if (!refused) {
@@ -879,7 +894,7 @@ class NetNode : public rclcpp::Node {
   std::deque<mowbite_msgs::msg::WeatherRequest> weather_queue_;
   std::condition_variable weather_wake_;
 
-  std::mutex om_mutex_;  // updater_, mower_, state_at_, hw_at_, back_id_
+  std::mutex om_mutex_;  // updater_, mower_ (also alarm and hold), state_at_, hw_at_, back_id_
   UpdaterView updater_ = NoUpdater();
   MowerView mower_;
   // mono of the last robot_state and hw/status, negative before the first
