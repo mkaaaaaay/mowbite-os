@@ -811,6 +811,10 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "Look at the mower and around it, then reset the emergency. If it happens again, keep the log for a "
            "report; the event names the part that hung."}}}}},
       {"NOT_ALLOWED", {"Outside of the areas the mower may drive in", {}}},
+      {"BACK", {"The MowBite Updater took openmower.back and switches back to OpenMower", {}}},
+      {"BLADE_ON", {"The blade runs, or it is not known to stand still", {}}},
+      {"SWITCHING", {"A switch between MowBite OS and OpenMower is on its way already", {}}},
+      {"UPDATER", {"The MowBite Updater does not answer, offers no way back or did not take the switch", {}}},
       {"NOT_AT_REST", {"The mower is not at rest: it works, is driven or calibrated, or its blade runs", {}}},
       {"NOT_DOCKED",
        {"The mower is not on the docking station: a plan of the schedule starts only from there",
@@ -2450,6 +2454,14 @@ const std::vector<EventEntry>& Events() {
                   {"auto", "user"})},
             {R("LOST", "warning", "auto"), R("RESTORED", "info", "auto"), R("REJECTED", "error", "user"),
              R("SOURCE_CHANGED", "warning", "auto")}),
+      Event("OPENMOWER_SWITCH", "net",
+            "The MowBite Updater took openmower.back: it switches back to OpenMower, MowBite OS stops on the way; "
+            "how it went is in openmower.status",
+            {Text("reason", "Always BACK", true), Text("message", "English text", true),
+             Text("severity", "How bad it is", true, {"info", "warning", "error"}),
+             Text("resume", "auto when it goes on by itself, user when it waits for the user", false,
+                  {"auto", "user"})},
+            {R("BACK", "info", "auto")}, "info", "auto"),
       Event("CAMERA_CHANGED", "camera",
             "A camera of camera.list can stream again, or no longer and why, or streams with other protocols or at "
             "another size. Viewers of a camera that no longer can stream, and viewers over a protocol it no longer "
@@ -2531,6 +2543,43 @@ std::vector<ReasonEntry> CameraRefusals() {
   std::vector<ReasonEntry> reasons = {R("CAMERA_BUSY", "info", "user")};
   for (auto& reason : CameraReasons(false)) reasons.push_back(std::move(reason));
   return reasons;
+}
+
+std::vector<ReasonEntry> OpenMowerRefusals() {
+  return {WithTexts(R("UPDATER", "info", "user"),
+                    {{"de",
+                      {"Updater nicht bereit",
+                       "Der MowBite Updater antwortet nicht oder hat den Wechsel nicht angenommen.",
+                       "Kurz warten und noch einmal versuchen. Hilft das nicht, den Updater im Browser öffnen."}},
+                     {"en",
+                      {"Updater not ready", "The MowBite Updater doesn't answer or didn't take the switch.",
+                       "Wait a moment and try again. If that doesn't help, open the updater in the browser."}}}),
+          WithTexts(R("SWITCHING", "info", "user"),
+                    {{"de", {"Wechsel läuft", "Ein Wechsel läuft schon.", "Warten, bis er fertig ist."}},
+                     {"en", {"Switch running", "A switch is already running.", "Wait until it has finished."}}}),
+          WithTexts(R("NOT_AT_REST", "info", "user"),
+                    {{"de",
+                      {"Mäher nicht in Ruhe",
+                       "Zurück zu OpenMower geht nur, wenn der Mäher nichts tut und kein Notaus aktiv ist.",
+                       "Warten, bis der Mäher fertig ist und im Dock steht, dann noch einmal versuchen."}},
+                     {"en",
+                      {"Mower not at rest",
+                       "Going back to OpenMower only works while the mower does nothing and no emergency is active.",
+                       "Wait until the mower is done and in the dock, then try again."}}}),
+          WithTexts(R("BLADE_ON", "info", "user"),
+                    {{"de",
+                      {"Messer läuft", "Das Messer läuft oder es ist nicht bekannt, dass es steht.",
+                       "Warten, bis das Messer steht, dann noch einmal versuchen."}},
+                     {"en",
+                      {"Blade running", "The blade runs, or it isn't known to stand still.",
+                       "Wait until the blade has stopped, then try again."}}}),
+          WithTexts(R("NOT_DOCKED", "info", "user"),
+                    {{"de",
+                      {"Nicht im Dock", "Zurück zu OpenMower geht nur, wenn der Mäher auf der Ladestation steht.",
+                       "Den Mäher zur Ladestation schicken, dann noch einmal versuchen."}},
+                     {"en",
+                      {"Not docked", "Going back to OpenMower only works while the mower is on the docking station.",
+                       "Send the mower to the docking station, then try again."}}})};
 }
 
 std::vector<ReasonEntry> CameraUnlockRefusals() {
@@ -2731,6 +2780,8 @@ const std::vector<EventEntry>& Refusals() {
             Rated(true, {Text("event", "Always CAMERA_REFUSED", true)}), CameraRefusals(), "info", "user"),
       Event("CAMERA_UNLOCK_REFUSED", "answer", "camera.unlock was refused: the data of its -32600, never an event",
             Rated(true, {Text("event", "Always CAMERA_UNLOCK_REFUSED", true)}), CameraUnlockRefusals(), "info", "user"),
+      Event("OPENMOWER_REFUSED", "answer", "openmower.back was refused: the data of its -32600, never an event",
+            Rated(true, {Text("event", "Always OPENMOWER_REFUSED", true)}), OpenMowerRefusals(), "info", "user"),
       Event("UPDATE_REFUSED", "host",
             "mowbite-host refused a method update.* or host.*: the data of its -32600 (-32602 with INVALID), never an "
             "event",

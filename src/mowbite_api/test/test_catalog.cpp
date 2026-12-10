@@ -136,7 +136,7 @@ TEST(Catalog, EntriesAreWellFormed) {
   for (const auto& event : Events()) {
     EXPECT_TRUE(types.insert(event.type).second) << "twice: " << event.type;
     const std::set<std::string> emitters = {"logic", "map", "ntrip", "camera", "bridge", "stats", "setup",
-                                            "obstacles", "host"};
+                                            "obstacles", "host", "net"};
     EXPECT_TRUE(emitters.count(event.emitter)) << event.type;
     EXPECT_FALSE(event.text.empty()) << event.type;
     EXPECT_TRUE(severities.count(event.other_severity)) << event.type;
@@ -430,6 +430,26 @@ TEST(Catalog, RefusalsAreNoEvents) {
     EXPECT_STREQ(rating.severity, "info") << code;
     EXPECT_STREQ(rating.resume, "user") << code;
   }
+}
+
+// openmower.back tells each refusal in both languages, in the order mowbite_net checks them.
+TEST(Catalog, RefusalsOfTheWayBack) {
+  const EventEntry* group = FindReasonGroup("OPENMOWER_REFUSED");
+  ASSERT_NE(group, nullptr);
+  EXPECT_EQ(FindEvent("OPENMOWER_REFUSED"), nullptr);
+  std::vector<std::string> codes;
+  for (const ReasonEntry& reason : group->reasons) {
+    codes.push_back(reason.code);
+    for (const char* language : {"de", "en"}) {
+      ASSERT_TRUE(reason.texts.count(language)) << reason.code;
+      const UserText& words = reason.texts.at(language);
+      EXPECT_FALSE(words.name.empty() || words.help.empty() || words.fix.empty()) << reason.code;
+    }
+  }
+  EXPECT_EQ(codes, (std::vector<std::string>{"UPDATER", "SWITCHING", "NOT_AT_REST", "BLADE_ON", "NOT_DOCKED"}));
+  const Rating rating = RateReason("OPENMOWER_SWITCH", "BACK");
+  EXPECT_STREQ(rating.severity, "info");
+  EXPECT_STREQ(rating.resume, "auto");
 }
 
 // camera.unlock tells each refusal in both languages, FAILED with what the camera said.

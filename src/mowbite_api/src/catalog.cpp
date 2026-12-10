@@ -181,6 +181,37 @@ const char kModemOffered[] = "while mowbite/host/status says online and lists it
 
 const char kCameraOffered[] = "with at least one camera";
 
+// openmower.*: on mowers with the MowBite Updater beside the OS (a compose stack), never on the Tron.
+const char kUpdaterOffered[] =
+    "while the MowBite Updater on 127.0.0.1:8083 says MowBite OS runs in OpenMower's place (os_switch on)";
+
+Field OpenMowerStatus() {
+  return Object(
+      "result", "The way back",
+      {Text("state",
+            "ready: it can go back; running: a switch is on its way; failed: the last one stopped, reason says why "
+            "and MowBite OS goes on; unavailable: the updater gave no answer at its last look",
+            true, {"ready", "running", "failed", "unavailable"}),
+       Nullable(Text("reason",
+                     "With failed: not_docked or busy (the updater found the mower off the station or busy), stop, "
+                     "back or keep (it stopped halfway; openmower.back goes on from there), other; null else",
+                     true, {"not_docked", "busy", "stop", "back", "keep", "other"})),
+       Nullable(Object("progress", "With running: the step of the updater; null else",
+                       {Text("step", "The step of the updater, e.g. back", true),
+                        Nullable(Integer("percent", "How far in %, null where the step tells none", true)),
+                        Nullable(Integer("since", "Since when the step runs, unix time in s", true))},
+                       true)),
+       Nullable(Integer("t", "When the updater noted its last outcome, unix time in s; null for none", true)),
+       Nullable(Object("last_back", "The last way back the updater noted, null for none",
+                       {Integer("t", "When, unix time in s", true),
+                        Text("map",
+                             "os: OpenMower got the map of MowBite OS; os_lost: so, without what it could not take; "
+                             "old: OpenMower kept its map from before; old_unsafe: so, the export of MowBite OS was "
+                             "refused as unsafe",
+                             true, {"os", "os_lost", "old", "old_unsafe"})},
+                       true))});
+}
+
 const char kSetupOffered[] = "where the platform has a step list (setup/setup.yaml)";
 
 const char kObstaclesOffered[] = "where the platform has an obstacle sensor (obstacle_sources of hw/capabilities)";
@@ -1565,6 +1596,16 @@ const std::vector<Method>& Methods() {
        "-32602 with data {field, reason} for other params",
        Object("params", "The switch", {Bool("enabled", "true: on, false: off")}),
        Object("result", "The state after the call", {Bool("enabled", "The count is on")}), ""},
+      {"openmower.status", "mowbite_net",
+       "The way back to OpenMower as the MowBite Updater beside the OS gave it at its last look (every 30 s, every "
+       "5 s while a switch is on its way)",
+       NoParams(), OpenMowerStatus(), kUpdaterOffered},
+      {"openmower.back", "mowbite_net",
+       "Hands the switch back to OpenMower to the MowBite Updater: only at rest, on the docking station and with the "
+       "blade still, else OPENMOWER_REFUSED; OPENMOWER_SWITCH once it took it. The updater checks rest and dock again "
+       "when it runs the switch; its outcome is in openmower.status. No login yet: AUTH_CONFIRM_NEEDED comes once "
+       "mowbite-host with its login runs in the compose stack",
+       NoParams(), Object("result", "Taken by the updater", {Bool("accepted", "Always true")}), kUpdaterOffered},
       {"light.get_profile", "mowbite_light",
        "The lights: the states and effects there are, the profile by state, its defaults, the fixed signal of an "
        "emergency and the limits",
