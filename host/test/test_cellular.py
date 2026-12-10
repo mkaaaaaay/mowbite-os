@@ -832,6 +832,18 @@ class Watchdog(Base):
         self.assertFalse(self.cell._bring_up())
         self.assertFalse([n for n in os.listdir(self.paths.gpio) if n.startswith("gpio")])
 
+    def test_apn_of_the_profile_is_null(self):
+        self.assertIsNone(self.cell.get()["apn"])
+        self.cell.set(apn="a.b")
+        self.assertEqual(self.cell.get()["apn"], "a.b")
+        self.cell.set(apn=None)
+        self.assertIsNone(self.cell.get()["apn"])
+        self.cell.set(apn="a.b")
+        self.cell.set(apn="")
+        self.assertIsNone(self.cell.get()["apn"])
+        self.cell.set(mode="off")
+        self.assertEqual(self.cell.config()["apn"], "")
+
     def test_settings_do_not_reset_the_budget(self):
         self.cell._restarts = [self.clock.now - 10, self.clock.now - 5]
         self.cell.set(apn="")
@@ -861,11 +873,15 @@ class Watchdog(Base):
         self.cell.restart()
         self.cell.tick()
         self.assertEqual(self.modem.calls.count("AT+QPOWD=1"), before)
+        job = self.cell.get()["job"]
+        self.assertEqual((job["op"], job["state"], job["reason"]), ("restart", "failed", "BUSY"))
         self.cell._restarts = []
         self.cell.restart()
         self.cell.tick()
         self.assertEqual(self.modem.calls.count("AT+QPOWD=1"), before + 1)
         self.assertEqual(len(self.cell._recent()), 1)
+        job = self.cell.get()["job"]
+        self.assertEqual((job["op"], job["state"], job["reason"]), ("restart", "done", None))
 
     def test_apn_waits_for_rest_and_goes_in_with_the_new_dial(self):
         self.cell.set(mode="always")
@@ -956,7 +972,7 @@ class ESim(Base):
     def test_download_keeps_the_code_out_of_everything(self):
         self.job(self.cell.esim_add, CODE, "pw-1234")
         status = self.cell.get()["job"]
-        self.assertEqual((status["op"], status["state"]), ("add", "done"))
+        self.assertEqual((status["op"], status["state"], status["reason"]), ("add", "done", None))
         argv, stdin, _ = [c for c in self.lpac_calls() if c[0][1:3] == ["profile", "download"]][0]
         self.assertEqual(argv[1:], ["profile", "download", "-a", "-", "-c", "-"])
         self.assertEqual(stdin, CODE + "\npw-1234\n")
@@ -974,7 +990,7 @@ class ESim(Base):
         self.lpac_fail = f"cannot use {CODE} here, id ABCD-1234-EFGH-5678"
         self.job(self.cell.esim_add, CODE)
         status = self.cell.get()["job"]
-        self.assertEqual(status["state"], "failed")
+        self.assertEqual((status["state"], status["reason"]), ("failed", "ESIM_FAILED"))
         self.assertNotIn("ABCD", json.dumps(status) + self.cell.log.read())
         self.assertNotIn("-c", [a for c in self.lpac_calls() for a in c[0]])
 
@@ -989,11 +1005,12 @@ class ESim(Base):
     def test_delete_rules(self):
         self.cell.tick()
         self.job(self.cell.esim_delete, ICCID_MAKER)
-        self.assertEqual(self.cell.get()["job"]["state"], "failed")
+        self.assertEqual(self.cell.get()["job"]["reason"], "PROTECTED")
         self.assertIn("stays", self.cell.get()["job"]["message"])
         self.profiles[0]["profileState"] = "enabled"
         self.job(self.cell.esim_delete, ICCID_OPERATOR)
         self.assertIn("switch it off first", self.cell.get()["job"]["message"])
+        self.assertEqual(self.cell.get()["job"]["reason"], "INVALID")
         self.profiles[1]["profileState"] = "disabled"
         self.job(self.cell.esim_delete, ICCID_OPERATOR)
         self.assertEqual(self.cell.get()["job"]["state"], "done")
@@ -1005,12 +1022,13 @@ class ESim(Base):
     def test_unknown_profile(self):
         self.job(self.cell.esim_delete, "89490200000000000000")
         self.assertEqual(self.cell.get()["job"]["state"], "failed")
+        self.assertEqual(self.cell.get()["job"]["reason"], "NOT_FOUND")
 
     def test_enable_restarts_the_modem_and_forgets_the_apn(self):
         self.cell.set(apn="old.example")
         self.job(self.cell.esim_enable, ICCID_MAKER)
         self.assertEqual(self.cell.get()["job"]["state"], "done")
-        self.assertEqual(self.cell.get()["apn"], "")
+        self.assertIsNone(self.cell.get()["apn"])
         self.assertEqual(self.cell.config()["apn"], "")
         self.assertEqual([p["profileState"] for p in self.profiles], ["enabled", "disabled"])
         order = [c for c in self.modem.calls if c in ("AT+QPOWD=1", "AT+CFUN=1")]

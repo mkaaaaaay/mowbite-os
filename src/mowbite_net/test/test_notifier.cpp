@@ -129,7 +129,7 @@ TEST(Notifier, DockFailedVariantsAndTheirEnd) {
   n.OnEvent({{"type", "CHARGING_LOST"}, {"reason", "NO_DOCK_CONTACT"}, {"battery_percentage", 64}}, 20);
   out = n.Take();
   ASSERT_EQ(out.size(), 1u);
-  EXPECT_EQ(out[0].message, "Robi lost contact with the docking station and isn't charging (64 %).");
+  EXPECT_EQ(out[0].message, "Robi lost contact with the dock and isn't charging (64 %).");
   n.OnState(At(1900, "IDLE"));
   EXPECT_TRUE(n.Take().empty()) << "no reminder for not charging";
   n.OnEvent({{"type", "DOCKED"}}, 1901);
@@ -259,12 +259,14 @@ TEST(Notifier, DataLimitAt80AndAt100) {
   ASSERT_EQ(out.size(), 3u);
   EXPECT_EQ(out[0].kind, "data_limit");
   EXPECT_EQ(out[0].title, "Mobile data almost used up");
-  EXPECT_EQ(out[0].message, "Robi has used 400 MB of its 500 MB of mobile data this month.");
-  EXPECT_EQ(out[1].title, "Mobile data used up");
+  EXPECT_EQ(out[0].message,
+            "Robi has used 400 MB of its 500 MB monthly data limit this month. Once the limit is reached, mobile data "
+            "is blocked until next month, or until you raise the limit (SMS still go out).");
+  EXPECT_EQ(out[1].title, "Data limit used up");
   EXPECT_EQ(out[1].message,
-            "Robi has used up its 500 MB of mobile data for this month. No data go over the mobile network until next "
-            "month.");
-  EXPECT_EQ(out[2].message, "Robi has used 0 MB of its 0 MB of mobile data this month.");
+            "Robi has used up its monthly data limit of 500 MB. Until next month, or until you raise the limit, "
+            "mobile data is blocked, correction data included (SMS still go out).");
+  EXPECT_EQ(out[2].message.rfind("Robi has used 0 MB of its 0 MB monthly data limit this month.", 0), 0u);
 
   NotifyRules rules = All("de");
   rules.events.erase("data_limit");

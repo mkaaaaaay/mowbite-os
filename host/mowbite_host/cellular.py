@@ -242,7 +242,7 @@ class Cellular:
             return {"mode": self._mode, "state": self._state(), "message": self._fault or self._message,
                     "operator": self._seen.get("operator"), "tech": self._seen.get("tech"),
                     "signal": {key: self._seen.get(key) for key in ("rssi", "rsrp", "rsrq")},
-                    "apn": self._apn,
+                    "apn": self._apn or None,
                     "profile": {"name": profile["name"], "iccid_tail": profile["iccid"][-4:]} if profile else None,
                     # An own profile is set up and on: the app offers settings that need the SIM only then.
                     "esim_ready": bool(profile and profile["class"] == "operational"),
@@ -294,8 +294,8 @@ class Cellular:
 
     _UNSET = object()
 
-    # host.cellular_set; limit_mb None takes the limit away.
-    def set(self, mode=None, apn=None, limit_mb=_UNSET, ntrip=None, **switches):
+    # host.cellular_set; limit_mb None takes the limit away, apn None or "" gives the one of the profile.
+    def set(self, mode=None, apn=_UNSET, limit_mb=_UNSET, ntrip=None, **switches):
         with self._lock:
             unknown = set(switches) - set(SWITCHES)
             if unknown:
@@ -303,7 +303,7 @@ class Cellular:
             switches = {name: check_switch(name, value) for name, value in switches.items()}
             roaming_before = self._switches["roaming"]
             mode = check_mode(mode) if mode is not None else None
-            apn = check_apn(apn) if apn is not None else None
+            apn = check_apn("" if apn is None else apn) if apn is not self._UNSET else None
             ntrip = check_ntrip(ntrip) if ntrip is not None else None
             limit = check_limit(limit_mb) if limit_mb is not self._UNSET else self._UNSET
             if ntrip is not None:
@@ -1073,17 +1073,19 @@ class Cellular:
         try:
             getattr(self, f"_job_{kind}")(**args)
         except Refused as why:
-            self._finish(kind, "failed", str(why))
+            self._finish(kind, "failed", str(why), why.reason)
         except Exception as error:  # noqa: BLE001 - the status tells, the service goes on
-            self._finish(kind, "failed", type(error).__name__)
+            self._finish(kind, "failed", type(error).__name__, "FAILED")
         finally:
             args.clear()
 
-    def _finish(self, kind, state, message=None):
+    # reason: a name of UPDATE_REFUSED when the job failed, else None.
+    def _finish(self, kind, state, message=None, reason=None):
         message = self.log.clean(message) if message else None
-        if kind not in ("sms", "apn", "roaming", "restart", "esim_list"):
+        if kind not in ("sms", "apn", "roaming", "esim_list"):
             with self._lock:
-                self._op = {"op": kind, "state": state, "message": message, "t": int(self._wall())}
+                self._op = {"op": kind, "state": state, "message": message, "reason": reason,
+                            "t": int(self._wall())}
         self.log.line(f"{kind}: {state}" + (f": {message}" if message else ""))
 
     @contextlib.contextmanager

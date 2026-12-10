@@ -13,7 +13,7 @@ namespace mowbite_api {
 using Json = nlohmann::ordered_json;
 
 // The version of the app interface: one up for every change of the catalog, and only by adding (test_schema.cpp).
-constexpr int kApi = 98;
+constexpr int kApi = 99;
 
 // The break of the app interface: one up for a change that is not only adding (what counts: x-api-break in the
 // schema); an app goes with the OS of the same break whose api is at least the one it needs.
@@ -277,6 +277,11 @@ constexpr int kNotifyMaxSms = 5;
 constexpr char kNotifyTopicPattern[] = "^[A-Za-z0-9_-]{0,64}$";
 // A number of notify.sms_add, the same as the host checks before it sends (modem.NUMBER).
 constexpr char kSmsNumberPattern[] = "^\\+[1-9][0-9]{6,14}$";
+// What the host checks of the modem settings and eSIM calls (cellular.APN, CONFIRMATION, check_name, check_limit).
+constexpr char kApnPattern[] = "^[A-Za-z0-9._-]{0,63}$";
+constexpr char kEsimConfirmationPattern[] = "^[!-~]{1,32}$";
+constexpr char kEsimNamePattern[] = "^(?:[^\\u0000-\\u001f-][^\\u0000-\\u001f]{0,31})?$";
+constexpr int kCellularMaxLimitMb = 10000000;
 constexpr int kStatsMaxDueHours = 10000;
 constexpr int kStatsMaxAnswerHours = 9000;
 // stats.stops: ISO weeks of counts and the last stops kept; what the mower did when it stopped, IDLE only for a mark.

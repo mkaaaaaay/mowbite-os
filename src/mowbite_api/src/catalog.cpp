@@ -38,6 +38,11 @@ Field Whole(std::string name, std::string unit, double min, double max, std::str
   return field;
 }
 
+Field Matching(Field field, const char* pattern) {
+  field.pattern = pattern;
+  return field;
+}
+
 Field Client() {
   Field field = Text("client", "Who sent the command (app, ha), for the log and the events of its step", false);
   field.pattern = kClientPattern;
@@ -738,10 +743,10 @@ const std::vector<EmergencyBit>& EmergencyBits() {
        "until emergency.reset, also after power off and on",
        {{"de",
          {"Unerwarteter Neustart",
-          "MowBite OS wurde während der Arbeit nicht geordnet beendet oder der Kernel ist abgestürzt. Der Mäher "
-          "wartet auf die Freigabe, auch nach Aus und Ein.",
-          "Mäher und Umgebung ansehen, dann den Notaus zurücksetzen. Das Ereignis UNEXPECTED_RESTART nennt die "
-          "Ursache."}},
+          "MowBite OS wurde während der Arbeit nicht geordnet beendet oder der Kernel ist abgestürzt. Der Mäher wartet "
+          "auf die Freigabe, auch nach dem Aus- und Einschalten.",
+          "Sieh dir den Mäher und die Umgebung an, dann setze den Notaus zurück. Das Ereignis UNEXPECTED_RESTART nennt "
+          "die Ursache."}},
         {"en",
          {"Unexpected restart",
           "MowBite OS did not end in order while the mower worked, or the kernel crashed. The mower waits for a "
@@ -755,7 +760,7 @@ const std::vector<EmergencyBit>& EmergencyBits() {
          {"Eingänge werden zugeordnet",
           "Der Mäher beobachtet gerade seine Eingänge, um sie zuzuordnen. Solange stoppt kein Sensor, deshalb fährt "
           "und mäht er nicht.",
-          "Die Zuordnung in der Einrichtung abschließen oder abbrechen. Danach startet MowBite OS neu."}},
+          "Schließe die Zuordnung in der Einrichtung ab oder brich sie ab. Danach startet MowBite OS neu."}},
         {"en",
          {"Inputs are being assigned",
           "The mower is watching its inputs to assign them. No sensor stops anything meanwhile, so it does not "
@@ -765,10 +770,10 @@ const std::vector<EmergencyBit>& EmergencyBits() {
        "The driver opened its port and heard no frame of its board since: it sends nothing there until one comes, so "
        "a mower chosen wrong talks to no other board. The first frame ends it without a release",
        {{"de",
-         {"Platine meldet sich nicht",
+         {"Platine antwortet nicht",
           "Am Anschluss des gewählten Mähers meldet sich keine passende Platine. MowBite OS sendet nichts dorthin.",
-          "Prüfen, ob der richtige Mäher gewählt ist und die Platine Strom hat. Sonst in der Einrichtung einen "
-          "anderen Mäher wählen."}},
+          "Prüfe, ob der richtige Mäher gewählt ist und die Platine Strom hat. Sonst wähle in der Einrichtung einen "
+          "anderen Mäher."}},
         {"en",
          {"Board not answering",
           "No board of the chosen mower reports at its port. MowBite OS sends nothing there.",
@@ -780,8 +785,8 @@ const std::vector<EmergencyBit>& EmergencyBits() {
        {{"de",
          {"Notaus über das Netz",
           "Ein Stopp über das Netz hat den Notaus ausgelöst, während der Mäher fuhr, mähte oder arbeitete.",
-          "Mäher und Umgebung ansehen, bevor es weitergeht. Danach den Notaus in der App zurücksetzen oder STOP am "
-          "Mäher halten."}},
+          "Sieh dir den Mäher und die Umgebung an, bevor es weitergeht. Setze danach den Notaus in der App zurück oder "
+          "halte STOP am Mäher."}},
         {"en",
          {"Stopped over the network",
           "A stop over the network latched the emergency while the mower drove, mowed or worked.",
@@ -1558,7 +1563,8 @@ const std::vector<Method>& Methods() {
        NotifyAnswer(), ""},
       {"notify.test", "mowbite_net",
        "Sends a test push to the topic and the phones, or to one address; with channel sms a test SMS to the numbers, "
-       "or to one, in their quiet time too",
+       "or to one, in their quiet time too. Goes in the box of a confirmation as well, since an address or number is "
+       "personal",
        Object("params", "None for all pushes",
               {Text("channel", "push without", false, {"push", "sms"}),
                Text("address", "push: one UnifiedPush address of pushes", false),
@@ -1971,8 +1977,11 @@ const std::vector<Method>& Methods() {
        "and roaming as in the status. Setting the mode clears a fault. INVALID for any other key",
        Object("params", "What changes",
               {CellularMode(false),
-               Text("apn", "Up to 63 letters, digits, dots, dashes or underscores", false),
-               Nullable(Integer("limit_mb", "MB of the month from 1, null for none", false)),
+               Nullable(Matching(Text("apn", "Up to 63 letters, digits, dots, dashes or underscores; \"\" or null: "
+                                          "the one of the profile",
+                                     false),
+                                kApnPattern)),
+               Nullable(Whole("limit_mb", "MB", 1, kCellularMaxLimitMb, "MB of the month, null for none", false)),
                NtripWay(false),
                Bool("updates_cellular", "Updates may download over the modem", false),
                Bool("live_cellular", "The live picture may go over the modem", false),
@@ -2003,7 +2012,10 @@ const std::vector<Method>& Methods() {
        "confirmation once the login has a password, never logged, shown or sent back; it is valid only once",
        Object("params", "The code",
               {Text("code", "Activation code, LPA:1$<server>$<matching id>", true),
-               Text("confirmation", "Confirmation code of the provider, 1 to 32 characters", false)}),
+               Matching(Text("confirmation", "Confirmation code of the provider, 1 to 32 printable ASCII characters "
+                                             "without spaces",
+                             false),
+                        kEsimConfirmationPattern)}),
        Accepted(), kModemOffered},
       {"host.esim_enable", "mowbite_host",
        "Switches to that profile in the background (job enable), then the modem restarts; only at rest",
@@ -2016,7 +2028,8 @@ const std::vector<Method>& Methods() {
       {"host.esim_rename", "mowbite_host", "Gives a profile a nickname in the background (job rename)",
        Object("params", "The profile and its name",
               {Text("iccid", "Of host.esim_list", true),
-               Text("name", "0 to 32 characters without control characters, not starting with -", true)}),
+               Matching(Text("name", "0 to 32 characters without control characters, not starting with -", true),
+                        kEsimNamePattern)}),
        Accepted(), kModemOffered},
       {"host.usb_mode", "mowbite_host",
        "Tron only: restarts the mower into the USB mode of its loader, where the installer on a PC takes over (back "
@@ -2422,10 +2435,15 @@ std::vector<Field> CellularFields() {
                  {Text("month", "YYYY-MM"), Integer("rx", "Bytes received"), Integer("tx", "Bytes sent"),
                   Nullable(Integer("limit_mb", "MB of the month, null for none")),
                   Bool("over", "Over the limit: data stop until the next month")}),
-          Nullable(Object("job", "The last job: list, add, enable, disable, delete, rename, restart, apn or sms",
+          Nullable(Object("job", "The last job: add, enable, disable, delete, rename or restart",
                           {Text("op", "What it does"),
                            Text("state", "running, done or failed", true, {"running", "done", "failed"}),
-                           Nullable(Text("message", "English text, never a code"))})),
+                           Nullable(Text("message", "English text, never a code")),
+                           Nullable(Text("reason",
+                                         "Why it failed, a reason of UPDATE_REFUSED with its texts; null unless failed",
+                                         false,
+                                         {"NOT_AT_REST", "BUSY", "MODEM_FAILED", "ESIM_FAILED", "NOT_FOUND",
+                                          "PROTECTED", "UNSUPPORTED", "INVALID", "FAILED"}))})),
           Integer("restarts_last_hour", "Restarts of the modem within the last hour")};
 }
 

@@ -72,7 +72,7 @@ ReasonEntry NotWritable(const char* severity) {
                 {Text("file", "The file that cannot be written", false)},
                 Both({"Speicher nicht beschreibbar",
                       "Der Mäher kann den Stand der Einrichtung nicht speichern.",
-                      "Speicher des Mähers prüfen, dann MowBite OS neu starten."},
+                      "Prüfe den Speicher des Mähers und starte dann MowBite OS neu."},
                      {"Storage not writable", "The mower can't save the state of the setup.",
                       "Check the storage of the mower, then restart MowBite OS."}));
 }
@@ -81,7 +81,7 @@ ReasonEntry DriverMissing(const char* severity) {
   return Reason("DRIVER_MISSING", severity, "user", "The driver of the platform reports no status", {},
                 Both({"Platine antwortet nicht",
                       "Der Mäher bekommt keine Daten von seiner Platine. Ohne sie lässt sich nichts prüfen.",
-                      "Mäher einschalten, Kabel zur Platine prüfen, dann wiederholen."},
+                      "Schalte den Mäher ein, prüfe das Kabel zur Platine und versuche es dann erneut."},
                      {"Board not answering", "The mower gets no data from its board, so nothing can be checked.",
                       "Switch the mower on, check the cable to the board, then try again."}));
 }
@@ -91,7 +91,7 @@ ReasonEntry Busy(const char* severity) {
                 {Text("step", "The step that runs", false), Text("state", "current_state of the mower", false)},
                 Both({"Gerade nicht möglich",
                       "Ein anderer Schritt läuft noch, oder der Mäher ist gerade unterwegs.",
-                      "Den laufenden Schritt beenden oder warten, bis der Mäher steht."},
+                      "Beende den laufenden Schritt oder warte, bis der Mäher steht."},
                      {"Not possible right now", "Another step is still running, or the mower is on its way.",
                       "End the running step or wait until the mower stands."}));
 }
@@ -100,13 +100,13 @@ ReasonEntry Busy(const char* severity) {
 std::vector<ReasonEntry> DriveBlocks() {
   return {Reason("NOT_OFFERED", "info", "user", "The driver does not offer what the step needs", {},
                  Both({"Nicht angeboten", "Die Platine dieses Mähers bietet diese Prüfung nicht an.",
-                       "Den Schritt überspringen."},
+                       "Überspringe den Schritt."},
                       {"Not offered", "The board of this mower doesn't offer this check.", "Skip the step."})),
           Reason("RESTARTS_LOW", "info", "user", "The launch has fewer than two restarts of the driver left",
                  {Integer("left", "The restarts left", false)},
                  Both({"Zu wenige Neustarts übrig",
                        "Der Treiber ist zuletzt mehrmals neu gestartet. Für diese Prüfung braucht es noch Reserve.",
-                       "MowBite OS neu starten, dann den Schritt wiederholen."},
+                       "Starte MowBite OS neu und wiederhole dann den Schritt."},
                       {"Too few restarts left",
                        "The driver restarted several times lately. This check needs some to spare.",
                        "Restart MowBite OS, then repeat the step."})),
@@ -114,20 +114,20 @@ std::vector<ReasonEntry> DriveBlocks() {
                  {List("steps", "The steps to pass first", Type::kString, false)},
                  Both({"Erst die Sensoren prüfen",
                        "Bevor sich Räder drehen, müssen STOP-Taste, Anheben und Stoßfänger im Stand geprüft sein.",
-                       "Die Prüfung der Eingänge abschließen; sie lässt sich hierfür nicht überspringen."},
+                       "Schließe die Prüfung der Eingänge ab; sie lässt sich hierfür nicht überspringen."},
                       {"Check the sensors first",
                        "Before any wheel turns, STOP button, lifting and bumper have to be checked standing.",
                        "Finish the check of the inputs; it can't be skipped for this."})),
           Reason("ON_DOCK", "info", "user", "The mower is on the charging contacts", {},
-                 Both({"Auf der Ladestation", "Auf der Ladestation dreht der Mäher keine Räder.",
-                       "Den Mäher von der Station nehmen und aufbocken."},
-                      {"On the docking station", "The mower turns no wheels on the docking station.",
-                       "Take the mower off the station and jack it up."})),
+                 Both({"Im Dock", "Im Dock dreht der Mäher keine Räder.",
+                       "Nimm den Mäher aus dem Dock und bocke ihn auf."},
+                      {"On the dock", "The mower turns no wheels on the dock.",
+                       "Take the mower off the dock and jack it up."})),
           Reason("NO_RTK", "info", "user", "A step on the ground needs an RTK fix: it compares its way with the GNSS",
                  {},
                  Both({"Keine genaue Position",
                        "Für die Fahrt am Boden braucht der Mäher eine genaue Position (RTK fix).",
-                       "Den Mäher unter freien Himmel stellen und warten, bis die Position genau ist."},
+                       "Stelle den Mäher unter freien Himmel und warte, bis die Position genau ist."},
                       {"No exact position", "Driving on the ground needs an exact position (RTK fix).",
                        "Put the mower under the open sky and wait until the position is exact."})),
           Reason("SAFETY_AIR", "info", "user",
@@ -135,7 +135,7 @@ std::vector<ReasonEntry> DriveBlocks() {
                  {List("steps", "The steps to pass first", Type::kString, false)},
                  Both({"Erst aufgebockt prüfen",
                        "Bevor der Mäher am Boden fährt, müssen die Prüfungen mit aufgebocktem Mäher bestanden sein.",
-                       "Die genannten Schritte mit aufgebocktem Mäher abschließen."},
+                       "Schließe die genannten Schritte mit aufgebocktem Mäher ab."},
                       {"Check jacked up first",
                        "Before the mower drives on the ground, the checks with the mower jacked up have to pass.",
                        "Finish the steps named with the mower jacked up."})),
@@ -146,7 +146,8 @@ std::vector<ReasonEntry> DriveBlocks() {
                  Both({"Messer gesperrt",
                        "Der Treiber lässt das Messer nicht drehen. Die von Hand gepflegte Einstellungsdatei oder der "
                        "Treiber selbst sperrt es.",
-                       "allow_blade in der Einstellungsdatei von Hand prüfen, dann MowBite OS neu starten."},
+                       "Prüfe allow_blade in der von Hand gepflegten Einstellungsdatei und starte dann MowBite OS "
+                       "neu."},
                       {"Blade locked",
                        "The driver doesn't let the blade turn. The settings file kept by hand or the driver itself "
                        "locks it.",
@@ -160,7 +161,7 @@ std::vector<ReasonEntry> FirmwareBlocks() {
                  Both({"Gerät nicht erkennbar",
                        "Der Mäher kann sich selbst nicht eindeutig erkennen. Eine Messung gilt aber nur für genau "
                        "dieses Gerät.",
-                       "Die Messung ist auf diesem Mäher nicht möglich; im Discord melden."},
+                       "Die Messung ist auf diesem Mäher nicht möglich; melde es uns im Discord."},
                       {"Device not recognisable",
                        "The mower can't tell itself apart from others, but a measurement holds only for this device.",
                        "The measurement is not possible on this mower; tell us on Discord."})),
@@ -170,7 +171,7 @@ std::vector<ReasonEntry> FirmwareBlocks() {
                  {},
                  Both({"Erst Hersteller-Update",
                        "Die Firmware einer Platine ist älter als jede bekannte. Ältere Firmware wird nicht gemessen.",
-                       "Die Firmware über den Hersteller aktualisieren, dann erneut versuchen."},
+                       "Aktualisiere die Firmware über den Hersteller und versuche es dann erneut."},
                       {"Vendor update first",
                        "The firmware of a board is older than every known one. Older firmware is not measured.",
                        "Update the firmware through the vendor, then try again."}))};
@@ -185,7 +186,7 @@ std::vector<ReasonEntry> SummaryBlocks() {
                   List("skipped", "Those of them that were skipped", Type::kString, false)},
                  Both({"Erst alle Sicherheitsprüfungen",
                        "Freigeben geht erst, wenn jede Sicherheitsprüfung bestanden ist. Übersprungene zählen nicht.",
-                       "Die genannten Schritte abschließen."},
+                       "Schließe die genannten Schritte ab."},
                       {"All safety checks first",
                        "Releasing works only once every safety check passed. Skipped ones don't count.",
                        "Finish the steps named."})),
@@ -193,7 +194,8 @@ std::vector<ReasonEntry> SummaryBlocks() {
                  {Text("clock_reason", "never_synced, clock_jump or gnss_mismatch", false)},
                  Both({"Uhrzeit unsicher",
                        "Der Mäher kennt das Datum nicht sicher. Die Freigabe trägt aber das Datum von heute ein.",
-                       "Den Mäher ins Internet bringen oder auf eine genaue Position warten, dann erneut versuchen."},
+                       "Verbinde den Mäher mit dem Internet oder warte auf eine genaue Position und versuche es dann "
+                       "erneut."},
                       {"Clock not safe",
                        "The mower doesn't know the date for sure, but the release records today's date.",
                        "Connect the mower to the internet or wait for an exact position, then try again."}))};
@@ -269,7 +271,7 @@ const std::vector<SetupName>& SetupStages() {
       {"blade", "The blade and its stops", Named("Messer", "Blade")},
       {"safety", "The summary of the safety checks", Named("Sicherheit", "Safety")},
       {"dimensions", "The dimensions of the mower", Named("Maße", "Dimensions")},
-      {"station", "The docking station", Named("Ladestation", "Docking station")},
+      {"station", "The docking station", Named("Dock", "Dock")},
       {"map", "The areas to mow", Named("Karte", "Map")},
       {"calibration", "The calibration drive", Named("Kalibrierfahrt", "Calibration drive")},
       {"trial", "A first run", Named("Probelauf", "Trial run")},
@@ -280,34 +282,35 @@ const std::vector<SetupName>& SetupStages() {
 const std::vector<SetupRole>& SetupRoles() {
   static const std::vector<SetupRole> roles = {
       {{"stop", "A STOP button",
-        Both({"STOP-Taste", "Jede STOP-Taste einmal drücken und wieder loslassen. Der Mäher muss dabei sofort den "
-                           "Notaus melden.",
-             "Kommt kein Haken: Stecker und Kabel der Taste prüfen, dann wiederholen."},
+        Both({"STOP-Taste", "Drücke jede STOP-Taste einmal und lass sie wieder los. Der Mäher muss dabei sofort den "
+                            "Notaus melden.",
+             "Kommt kein Haken, prüfe Stecker und Kabel der Taste und versuche es dann erneut."},
             {"STOP button", "Press every STOP button once and let go. The mower has to report the emergency stop at "
                             "once.",
              "No tick: check plug and cable of the button, then try again."})},
        "stop", "STOP"},
       {{"lift", "The mower is lifted",
-        Both({"Anheben", "Den Mäher anheben, bis der Haken kommt, und wieder absetzen.",
-             "Kommt kein Haken: die Hebesensoren und ihre Kabel prüfen, dann wiederholen."},
+        Both({"Anheben", "Hebe den Mäher an, bis der Haken kommt, und setze ihn wieder ab.",
+             "Kommt kein Haken, prüfe die Hebesensoren und ihre Kabel und versuche es dann erneut."},
             {"Lifting", "Lift the mower until the tick comes, then put it down.",
              "No tick: check the lift sensors and their cables, then try again."})},
        "lift", "LIFT"},
       {{"bumper", "The bumper is pressed, on any side",
-        Both({"Stoßfänger", "Den Stoßfänger eindrücken, bis der Haken kommt, und loslassen.",
-             "Kommt kein Haken: die Schalter des Stoßfängers und ihre Kabel prüfen, dann wiederholen."},
+        Both({"Stoßfänger", "Drücke den Stoßfänger ein, bis der Haken kommt, und lass dann los.",
+             "Kommt kein Haken, prüfe die Schalter des Stoßfängers und ihre Kabel und versuche es dann erneut."},
             {"Bumper", "Press the bumper in until the tick comes, then let go.",
              "No tick: check the switches of the bumper and their cables, then try again."})},
        "bumper", "COLLISION"},
       {{"bumper_left", "The left side of the bumper, on platforms that tell the sides apart",
-        Both({"Stoßfänger links", "Den Stoßfänger links eindrücken, bis der Haken kommt, und loslassen.",
-             "Kommt kein Haken: den linken Schalter des Stoßfängers und sein Kabel prüfen, dann wiederholen."},
+        Both({"Stoßfänger links", "Drücke den Stoßfänger links ein, bis der Haken kommt, und lass dann los.",
+             "Kommt kein Haken, prüfe den linken Schalter des Stoßfängers und sein Kabel und versuche es dann erneut."},
             {"Bumper left", "Press the bumper in on the left until the tick comes, then let go.",
              "No tick: check the left switch of the bumper and its cable, then try again."})},
        "bumper", "COLLISION"},
       {{"bumper_right", "The right side of the bumper, on platforms that tell the sides apart",
-        Both({"Stoßfänger rechts", "Den Stoßfänger rechts eindrücken, bis der Haken kommt, und loslassen.",
-             "Kommt kein Haken: den rechten Schalter des Stoßfängers und sein Kabel prüfen, dann wiederholen."},
+        Both({"Stoßfänger rechts", "Drücke den Stoßfänger rechts ein, bis der Haken kommt, und lass dann los.",
+             "Kommt kein Haken, prüfe den rechten Schalter des Stoßfängers und sein Kabel und versuche es dann "
+             "erneut."},
             {"Bumper right", "Press the bumper in on the right until the tick comes, then let go.",
              "No tick: check the right switch of the bumper and its cable, then try again."})},
        "bumper", "COLLISION"},
@@ -323,20 +326,20 @@ const std::vector<SetupName>& SetupModes() {
       {"short",
        "The input switches for less than short_max and no emergency follows: what a bump of the lift sensors must not "
        "stop",
-       Both({"Kurz auslösen", "Nur kurz auslösen und sofort loslassen: der Mäher darf dabei nicht stoppen.", ""},
+       Both({"Kurz auslösen", "Löse nur kurz aus und lass sofort los: Der Mäher darf dabei nicht stoppen.", ""},
             {"Trigger briefly", "Trigger only briefly and let go at once: the mower must not stop.", ""})},
       {"release",
        "A part of a step latch: the input held by the part before is let go (the mower put down), then one clear has "
        "to end its latch",
-       Both({"Loslassen", "Jetzt loslassen bzw. den Mäher absetzen und nichts mehr berühren.", ""},
+       Both({"Loslassen", "Lass jetzt los oder setze den Mäher ab und berühre nichts mehr.", ""},
             {"Let go", "Let go now, or put the mower down, and touch nothing.", ""})},
       {"assign",
        "A part of a step inputs_assign: one line alone changes, and the step asks whether it is the one of the role of "
        "the part. Help and fix of such a part; its name is the one of its role",
        Both({"Zuordnen",
-             "Diesen Sensor einmal auslösen und wieder loslassen. Der Mäher zeigt, an welcher Leitung er ihn gesehen "
-             "hat.",
-             "Kommt kein Vorschlag: Stecker und Kabel des Sensors prüfen, dann wiederholen."},
+             "Löse diesen Sensor einmal aus und lass ihn wieder los. Der Mäher zeigt, an welcher Leitung er ihn "
+             "gesehen hat.",
+             "Kommt kein Vorschlag, prüfe Stecker und Kabel des Sensors und versuche es dann erneut."},
             {"Assign", "Trigger this sensor once and let go. The mower shows the line it saw it on.",
              "No proposal: check plug and cable of the sensor, then try again."})},
   };
@@ -360,27 +363,27 @@ const std::vector<SetupName>& SetupMoves() {
 const std::vector<SetupCondition>& SetupConditions() {
   static const std::vector<SetupCondition> conditions = {
       {{"ntrip", "Correction data arrives from the caster",
-        Both({"Korrekturdaten", "Den Zugang zum Korrekturdienst eintragen. Der Haken kommt, sobald Korrekturdaten "
-                               "ankommen.",
-             "Zugangsdaten, Mountpoint und die Internetverbindung des Mähers prüfen."},
+        Both({"Korrekturdaten", "Trage den Zugang zum Korrekturdienst ein. Der Haken kommt, sobald Korrekturdaten "
+                                "ankommen.",
+             "Prüfe die Zugangsdaten, den Mountpoint und die Internetverbindung des Mähers."},
             {"Correction data", "Enter the access to the correction service. The tick comes once correction data "
                                 "arrives.",
              "Check the access data, the mountpoint and the internet connection of the mower."})},
        "ntrip"},
       {{"station", "A docking station is in the map, the mower stands on its contacts and its dock camera runs",
-        Both({"Ladestation aufnehmen", "Den Mäher auf die Ladestation fahren und die Station aufnehmen. Der Haken "
-                                      "kommt, sobald sie in der Karte steht und der Mäher auf den Kontakten ist.",
-             "Den Mäher gerade auf die Kontakte schieben, bis er lädt, dann die Station aufnehmen. Hat der Mäher "
-             "eine Dockkamera, muss sie laufen."},
-            {"Record the docking station", "Drive the mower onto the docking station and record the station. The "
-                                           "tick comes once it is in the map and the mower is on the contacts.",
-             "Push the mower straight onto the contacts until it charges, then record the station. A mower with a "
-             "dock camera needs it running."})},
+        Both({"Dock aufnehmen", "Fahre den Mäher ins Dock und nimm das Dock auf. Der Haken kommt, sobald es in "
+                                       "der Karte steht und der Mäher auf den Kontakten ist.",
+             "Schiebe den Mäher gerade auf die Kontakte, bis er lädt, und nimm dann das Dock auf. Hat der Mäher eine "
+             "Dockkamera, muss sie laufen."},
+            {"Record the dock", "Drive the mower onto the dock and record the dock. The tick comes once it "
+                                           "is in the map and the mower is on the contacts.",
+             "Push the mower straight onto the contacts until it charges, then record the dock. A mower with a dock "
+             "camera needs it running."})},
        "dock"},
       {{"area", "The map has an area and allows mowing",
-        Both({"Mähfläche aufnehmen", "Eine Mähfläche aufnehmen. Der Haken kommt, sobald die Karte eine Fläche hat, "
-                                    "auf der gemäht werden kann.",
-             "Die Fläche einmal ganz umfahren und speichern."},
+        Both({"Mähfläche aufnehmen", "Nimm eine Mähfläche auf. Der Haken kommt, sobald die Karte eine Fläche hat, auf "
+                                     "der gemäht werden kann.",
+             "Fahre einmal ganz um die Fläche herum und speichere sie."},
             {"Record a mowing area", "Record an area to mow. The tick comes once the map has an area the mower can "
                                      "mow.",
              "Drive around the whole area once and save it."})},
@@ -388,27 +391,27 @@ const std::vector<SetupCondition>& SetupConditions() {
       {{"calibration",
         "The last calibration drive is evaluated, the user took its values or none on purpose (calibration.apply), and "
         "they are still set; a new drive or another value opens the step again (OUTDATED)",
-        Both({"Kalibrierfahrt", "Eine Kalibrierfahrt machen und ihre Werte übernehmen, oder bewusst keinen. Der Haken "
-                               "kommt mit der Übernahme.",
-             "Neue Fahrt oder geänderte Werte öffnen den Schritt wieder. Er kann übersprungen werden."},
+        Both({"Kalibrierfahrt", "Mach eine Kalibrierfahrt und übernimm ihre Werte, oder bewusst keine. Der Haken kommt "
+                                "mit der Übernahme.",
+             "Eine neue Fahrt oder geänderte Werte öffnen den Schritt wieder. Er kann übersprungen werden."},
             {"Calibration drive", "Do a calibration drive and take its values, or none on purpose. The tick comes "
                                   "with taking them.",
              "A new drive or changed values open the step again. It can be skipped."})},
        "calibration", true},
       {{"dock_test", "A docking test ended on the contacts",
-        Both({"Andocken testen", "Den Andocktest starten. Der Haken kommt, wenn der Mäher von selbst wieder auf den "
-                                "Kontakten steht.",
-             "Schlägt der Test fehl, die Station neu aufnehmen und wiederholen."},
+        Both({"Andocken testen", "Starte den Andocktest. Der Haken kommt, wenn der Mäher von selbst wieder auf den "
+                                 "Kontakten steht.",
+             "Schlägt der Test fehl, nimm das Dock neu auf und wiederhole ihn."},
             {"Test docking", "Start the docking test. The tick comes when the mower is back on the contacts by "
                              "itself.",
-             "If the test fails, record the station again and repeat."})},
+             "If the test fails, record the dock again and repeat."})},
        "dock_test"},
       {{"mow", "The mower mowed and came back onto the contacts",
-        Both({"Probelauf", "Mähen starten und den Mäher zur Ladestation zurückkehren lassen. Der Haken kommt, wenn er "
-                          "nach dem Mähen wieder auf den Kontakten steht.",
-             "Bleibt der Mäher stehen, zeigt die App den Grund. Danach erneut starten."},
-            {"Trial run", "Start mowing and let the mower return to the docking station. The tick comes when it is "
-                          "back on the contacts after mowing.",
+        Both({"Probelauf", "Starte den Mähvorgang und lass den Mäher zum Dock zurückkehren. Der Haken kommt, wenn er "
+                           "nach dem Mähen wieder auf den Kontakten steht.",
+             "Bleibt der Mäher stehen, zeigt die App den Grund. Starte danach erneut."},
+            {"Trial run", "Start mowing and let the mower return to the dock. The tick comes when it is back on the "
+                          "contacts after mowing.",
              "If the mower stops, the app shows why. Then start again."})},
        "mow"},
   };
@@ -489,7 +492,7 @@ const SetupName& SetupDelay() {
                "platform gives",
       Both({"Verzögerung",
             "So lange muss der Sensor ausgelöst bleiben, bevor der Mäher stoppt. Kürzer als die Vorgabe geht, länger "
-            "nicht. Nach einer Änderung startet MowBite OS neu, die Eingänge sind danach neu zu prüfen.",
+            "nicht. Nach einer Änderung startet MowBite OS neu, prüfe danach die Eingänge erneut.",
             ""},
            {"Delay",
             "The sensor has to stay triggered this long before the mower stops. Shorter than the default works, "
@@ -528,11 +531,11 @@ const std::vector<SetupName>& SetupGroundParts() {
        Both({"Drehen", "Der Mäher dreht sich auf der Stelle nach links und wieder zurück.", ""},
             {"Turn", "The mower turns on the spot to the left and back again.", ""})},
       {"stop", "Back towards the start at speed until the user presses STOP",
-       Both({"STOP drücken", "Der Mäher fährt zurück zum Start. Jetzt die STOP-Taste drücken.", ""},
+       Both({"STOP drücken", "Der Mäher fährt zurück zum Start. Drücke jetzt die STOP-Taste.", ""},
             {"Press STOP", "The mower drives back towards the start. Press the STOP button now.", ""})},
       {"bumper", "Slowly in bumper_direction against a soft obstacle the user holds, until the bumper stops it",
-       Both({"Stoßfänger", "Der Mäher fährt langsam an. Ein weiches Hindernis vor den Stoßfänger halten und "
-                           "andrücken lassen.", ""},
+       Both({"Stoßfänger", "Der Mäher fährt langsam an. Halte ein weiches Hindernis vor den Stoßfänger und lass es "
+                           "andrücken.", ""},
             {"Bumper", "The mower drives slowly. Hold a soft obstacle against the bumper and let it press.", ""})},
   };
   return parts;
@@ -551,13 +554,14 @@ const std::vector<SetupName>& SetupBladeParts() {
        Both({"Abschalten ohne Steuerung", "Das Messer läuft, dann schweigt die Steuerung.", ""},
             {"Off without control", "The blade runs, then the control stays silent.", ""})},
       {"stop", "On until the user presses STOP: it stands within stop_max s of the input",
-       Both({"STOP drücken", "Das Messer läuft. Jetzt die STOP-Taste drücken.", ""},
+       Both({"STOP drücken", "Das Messer läuft. Drücke jetzt die STOP-Taste.", ""},
             {"Press STOP", "The blade runs. Press the STOP button now.", ""})},
       {"lift", "On until the user lifts the mower: it stands within stop_max s of the input",
-       Both({"Anheben", "Das Messer läuft. Jetzt den Mäher vorn anheben, bis der Haken kommt, und absetzen.", ""},
+       Both({"Anheben", "Das Messer läuft. Hebe den Mäher jetzt vorn an, bis der Haken kommt, und setze ihn dann "
+                        "ab.", ""},
             {"Lift", "The blade runs. Lift the mower at the front until the tick comes, then put it down.", ""})},
       {"bumper", "On until the user presses the bumper: it stands within stop_max s of the input",
-       Both({"Stoßfänger", "Das Messer läuft. Jetzt den Stoßfänger eindrücken, bis der Haken kommt.", ""},
+       Both({"Stoßfänger", "Das Messer läuft. Drücke jetzt den Stoßfänger ein, bis der Haken kommt.", ""},
             {"Bumper", "The blade runs. Press the bumper in until the tick comes.", ""})},
   };
   return parts;
@@ -566,7 +570,7 @@ const std::vector<SetupName>& SetupBladeParts() {
 const SetupName& SetupWheelQuestion() {
   static const SetupName question = {
       "wheel", "Which wheel turns while the part one_wheel runs",
-      Both({"Welches Rad dreht?", "Jetzt sollte sich nur ein Rad drehen. Angeben, welches sich dreht.", ""},
+      Both({"Welches Rad dreht?", "Jetzt sollte sich nur ein Rad drehen. Gib an, welches sich dreht.", ""},
            {"Which wheel turns?", "Only one wheel should turn now. Tell which one turns.", ""})};
   return question;
 }
@@ -678,7 +682,7 @@ const std::vector<SetupCheck>& SetupChecks() {
        Both({"Platine und Sensoren",
              "Der Mäher prüft, ob seine Platine antwortet, die Firmware passt und Sensoren, Regler und Akku Werte "
              "liefern. Dabei bewegt sich nichts.",
-             "Den Mäher einschalten und frei hinstellen, keine Taste drücken, dann wiederholen."},
+             "Schalte den Mäher ein, stell ihn frei hin, drücke keine Taste und versuche es dann erneut."},
             {"Board and sensors",
              "The mower checks that its board answers, the firmware fits and sensors, motor controllers and battery "
              "report. Nothing moves.",
@@ -716,7 +720,7 @@ const std::vector<SetupCheck>& SetupChecks() {
        Both({"Eingänge zuordnen",
              "Der Mäher findet heraus, an welcher Leitung jeder Sensor hängt. Dafür startet MowBite OS neu; "
              "währenddessen stoppt kein Sensor, der Mäher fährt und mäht nicht.",
-             "Jeden Sensor einzeln auslösen und die anderen in Ruhe lassen."},
+             "Löse jeden Sensor einzeln aus und lass die anderen in Ruhe."},
             {"Assign the inputs",
              "The mower finds the line every sensor is on. MowBite OS restarts for it; no sensor stops anything "
              "meanwhile, the mower does not drive or mow.",
@@ -729,10 +733,10 @@ const std::vector<SetupCheck>& SetupChecks() {
        {{"angle", "deg", "The angle reached, one value by part with the id of the part"}},
        {"NOT_SEEN", "WRONG_SIGN", "NO_EMERGENCY", "NO_DATA", "STOPPED", "INTERRUPTED", "NOT_DONE"},
        Both({"Lagesensor",
-             "Den Mäher von Hand kippen und drehen, wie angezeigt. So zeigt sich, ob der Sensor richtig herum "
-             "eingebaut ist.",
-             "Stimmt eine Richtung nicht, ist der Sensor anders eingebaut als eingestellt: die Einbaulage in den "
-             "Einstellungen der Plattform prüfen."},
+             "Kippe und drehe den Mäher von Hand, wie angezeigt. So zeigt sich, ob der Sensor richtig herum eingebaut "
+             "ist.",
+             "Stimmt eine Richtung nicht, ist der Sensor anders eingebaut als eingestellt. Prüfe dann die Einbaulage "
+             "in den Einstellungen der Plattform."},
             {"Motion sensor",
              "Tilt and turn the mower by hand as shown. This shows whether the sensor is mounted the right way "
              "round.",
@@ -754,7 +758,7 @@ const std::vector<SetupCheck>& SetupChecks() {
        Both({"Genaue Position",
              "Der Mäher wartet unter freiem Himmel auf eine genaue Position und hält sie einige Sekunden. Ist "
              "die Karte noch leer, wird diese Stelle der Bezugspunkt des Gartens.",
-             "Freie Sicht zum Himmel schaffen und die Korrekturdaten prüfen, dann wiederholen."},
+             "Sorge für freie Sicht zum Himmel, prüfe die Korrekturdaten und versuche es dann erneut."},
             {"Exact position",
              "The mower waits under the open sky for an exact position and holds it for some seconds. While the map "
              "is still empty, this spot becomes the reference point of the garden.",
@@ -770,9 +774,9 @@ const std::vector<SetupCheck>& SetupChecks() {
        {},
        {},
        Both({"Maße prüfen",
-             "Die Maße des Mähers auf der Zeichnung prüfen und bestätigen oder ändern. Mit ihnen plant und fährt "
-             "der Mäher.",
-             "Nachmessen und den Wert eintragen; alle Maße gelten ab der Mitte der Antriebsachse."},
+             "Prüfe die Maße des Mähers auf der Zeichnung und bestätige oder ändere sie. Mit ihnen plant und fährt der "
+             "Mäher.",
+             "Miss nach und trage den Wert ein; alle Maße gelten ab der Mitte der Antriebsachse."},
             {"Check the dimensions",
              "Check the dimensions of the mower on the drawing and confirm or change them. The mower plans and "
              "drives with them.",
@@ -792,9 +796,9 @@ const std::vector<SetupCheck>& SetupChecks() {
          Named("Geschwindigkeit", "Speed")}},
        DriveReasons({"WRONG_DIRECTION", "WRONG_WHEEL", "LIMIT", "NOT_SEEN", "NOT_DONE"}),
        Both({"Räder", "Der Mäher ist aufgebockt und dreht seine Räder langsam vor, zurück und zu beiden Seiten. Zum "
-                      "Schluss dreht nur ein Rad: angeben, welches.",
-             "Dreht ein Rad falsch herum oder das falsche: die Anschlüsse der Motoren und die Einstellungen der "
-             "Plattform prüfen."},
+                      "Schluss dreht nur ein Rad: Gib an, welches.",
+             "Dreht ein Rad falsch herum oder das falsche, prüfe die Anschlüsse der Motoren und die Einstellungen der "
+             "Plattform."},
             {"Wheels", "The mower is jacked up and turns its wheels slowly forwards, backwards and to both sides. At "
                        "the end only one wheel turns: tell which one.",
              "If a wheel turns the wrong way or the wrong one turns, check the plugs of the motors and the settings of "
@@ -810,9 +814,9 @@ const std::vector<SetupCheck>& SetupChecks() {
          Named("Standzeit", "Time to stand")}},
        DriveReasons({"NOT_SEEN", "LIMIT", "STARTED_AGAIN", "NO_EMERGENCY", "NOT_RELEASED", "NO_RESTART", "NOT_DONE"}),
        Both({"Stopp bei drehenden Rädern",
-             "Die Räder drehen langsam, der Mäher ist aufgebockt. Den angezeigten Sensor auslösen: die Räder müssen "
+             "Die Räder drehen langsam, der Mäher ist aufgebockt. Löse den angezeigten Sensor aus: Die Räder müssen "
              "sofort stehen und stehen bleiben.",
-             "Bleiben die Räder nicht stehen: den Mäher nicht fahren lassen, Sensor, Kabel und Platine prüfen."},
+             "Bleiben die Räder nicht stehen, lass den Mäher nicht fahren und prüfe Sensor, Kabel und Platine."},
             {"Stop with turning wheels",
              "The wheels turn slowly with the mower jacked up. Trigger the sensor shown: the wheels have to stand at "
              "once and stay so.",
@@ -828,7 +832,7 @@ const std::vector<SetupCheck>& SetupChecks() {
        Both({"Stopp ohne Fahrbefehl",
              "Die Räder drehen langsam, dann kommen keine Fahrbefehle mehr. Die Räder müssen von selbst stehen "
              "bleiben.",
-             "Drehen die Räder weiter: den Mäher nicht fahren lassen und die Wächter der Plattform prüfen."},
+             "Drehen die Räder weiter, lass den Mäher nicht fahren und prüfe die Wächter der Plattform."},
             {"Stop without commands",
              "The wheels turn slowly, then no commands come any more. The wheels have to stand by themselves.",
              "If the wheels keep turning, don't let the mower drive; check the watchdogs of the platform."})},
@@ -851,7 +855,7 @@ const std::vector<SetupCheck>& SetupChecks() {
        Both({"Stopp ohne Steuerung",
              "Die Räder drehen langsam, dann schweigt die Steuerung einige Sekunden, mehrmals hintereinander. Die "
              "Platine muss die Räder jedes Mal von selbst anhalten.",
-             "Hält die Platine nicht an: den Mäher nicht fahren lassen und die Einstellungen der Platine prüfen."},
+             "Hält die Platine nicht an, lass den Mäher nicht fahren und prüfe die Einstellungen der Platine."},
             {"Stop without control",
              "The wheels turn slowly, then the control stays silent for some seconds, several times. The board has to "
              "stop the wheels by itself each time.",
@@ -869,8 +873,8 @@ const std::vector<SetupCheck>& SetupChecks() {
        Both({"Stopp bei Treiberende",
              "Die Räder drehen langsam, dann beendet sich der Treiber der Platine und startet neu. Die Räder müssen "
              "stehen und gesperrt bleiben, bis das Programm sie freigibt.",
-             "Bleiben die Räder nicht stehen oder kommt der Treiber nicht zurück: den Mäher nicht fahren lassen und "
-             "MowBite OS neu starten."},
+             "Bleiben die Räder nicht stehen oder kommt der Treiber nicht zurück, lass den Mäher nicht fahren und "
+             "starte MowBite OS neu."},
             {"Stop when the driver ends",
              "The wheels turn slowly, then the driver of the board ends and starts again. The wheels have to stand and "
              "stay locked until the program releases them.",
@@ -916,9 +920,9 @@ const std::vector<SetupCheck>& SetupChecks() {
        Both({"Fahren am Boden",
              "Der Mäher fährt etwa 2 m geradeaus und bleibt von selbst stehen, dreht sich nach links und zurück, fährt "
              "zurück, bis du STOP drückst, und zum Schluss langsam gegen ein weiches Hindernis, das du hältst.",
-             "Bleibt der Mäher nicht rechtzeitig stehen: nicht mähen lassen. Die Werte zeigen, wo es hakt; Räder, "
-             "Bremsweg und Platine prüfen. Weicht nur die Drehung ab, rutschen meist die Räder: auf festem Boden oder "
-             "trockenem, kurzem Rasen wiederholen."},
+             "Bleibt der Mäher nicht rechtzeitig stehen, lass ihn nicht mähen. Die Werte zeigen, wo es hakt; prüfe "
+             "Räder, Bremsweg und Platine. Weicht nur die Drehung ab, rutschen meist die Räder. Wiederhole den Schritt "
+             "dann auf festem Boden oder trockenem, kurzem Rasen."},
             {"Driving on the ground",
              "The mower drives about 2 m straight on and stops by itself, turns to the left and back, drives back "
              "until you press STOP, and at the end slowly against a soft obstacle you hold.",
@@ -967,8 +971,8 @@ const std::vector<SetupCheck>& SetupChecks() {
              "Die Messerscheibe ist ab. Der Motor läuft an und wird auf verschiedene Weise gestoppt: abschalten, ohne "
              "Verlängerung, ohne Steuerung, dann mit STOP-Taste, Anheben und Stoßfänger. Er muss jedes Mal "
              "rechtzeitig stehen und darf nicht wieder anlaufen.",
-             "Steht der Motor nicht rechtzeitig oder läuft er wieder an: nicht mähen lassen, Platine und Motor "
-             "prüfen."},
+             "Steht der Motor nicht rechtzeitig oder läuft er wieder an, lass den Mäher nicht mähen und prüfe Platine "
+             "und Motor."},
             {"Blade",
              "The blade disc is off. The motor starts and is stopped in several ways: switched off, without renewal, "
              "without control, then with the STOP button, lifting and the bumper. It has to stand in time each time "
@@ -999,8 +1003,9 @@ const std::vector<SetupCheck>& SetupChecks() {
         {"inputs", "", "Inputs that switched, none for ok", Named("Eingänge in Ruhe", "Inputs at rest")}},
        {"LIMIT", "WRONG_INPUT", "EMERGENCY", "NO_DATA", "NOT_OPENED", "STOPPED", "INTERRUPTED"},
        Both({"Verbindung zur Platine",
-             "Der Mäher zählt eine Minute lang die Meldungen seiner Platine und ihre Fehler. Dabei nichts berühren.",
-             "Kommen Fehler oder zu wenige Meldungen: Kabel und Stecker zur Platine prüfen, dann wiederholen."},
+             "Der Mäher zählt eine Minute lang die Meldungen seiner Platine und ihre Fehler. Berühre dabei nichts.",
+             "Kommen Fehler oder zu wenige Meldungen, prüfe Kabel und Stecker zur Platine und versuche es dann "
+             "erneut."},
             {"Link to the board",
              "For a minute the mower counts the frames of its board and their errors. Touch nothing meanwhile.",
              "If errors come or too few frames: check cable and plugs to the board, then try again."})},
@@ -1024,9 +1029,9 @@ const std::vector<SetupCheck>& SetupChecks() {
         {"cleared", "s", "From the clear going out to the input ending, one value by part of short or release"}},
        {"LIMIT", "WRONG_INPUT", "NOT_DONE", "NO_DATA", "NOT_OPENED", "EMERGENCY", "STOPPED", "INTERRUPTED"},
        Both({"Halten der Eingänge",
-             "Der Mäher prüft, wie seine Platine STOP, Stoßfänger und Anheben festhält und wieder freigibt. Den "
-             "Anweisungen genau folgen.",
-             "Weicht ein Wert ab, verhält sich diese Firmware anders als die bekannte: nicht freigeben."},
+             "Der Mäher prüft, wie seine Platine STOP, Stoßfänger und Anheben festhält und wieder freigibt. Folge den "
+             "Anweisungen genau.",
+             "Weicht ein Wert ab, verhält sich diese Firmware anders als die bekannte. Gib sie dann nicht frei."},
             {"Holding of the inputs",
              "The mower checks how its board holds STOP, bumper and lifting and lets them go again. Follow the "
              "instructions closely.",
@@ -1056,7 +1061,7 @@ const std::vector<SetupCheck>& SetupChecks() {
        Both({"Firmware freigeben",
              "Sind alle Messungen bestanden, gibt der Mäher genau diese Firmware auf genau diesem Gerät frei. Die "
              "Messung lässt sich als Datei teilen.",
-             "Fehlt ein Lauf, die Messung von vorn wiederholen."},
+             "Fehlt ein Lauf, wiederhole die Messung von vorn."},
             {"Release the firmware",
              "Once every measurement passed, the mower releases exactly this firmware on exactly this device. The "
              "measurement can be shared as a file.",
@@ -1077,13 +1082,13 @@ const std::vector<SetupCheck>& SetupChecks() {
         Seconds("restart_time", 20, 600, 120, "The OS is back within this time after the restart")},
        {{"date", "", "The date written, YYYY-MM-DD", Named("Datum", "Date")},
         {"failsafe", "s", "The stand time written: the longest of the step silence",
-         Named("Halt ohne Steuerung", "Stop without control")}},
+         Named("Stopp ohne Steuerung", "Stop without control")}},
        {"NOT_APPLIED", "RESTART_FAILED", "NO_DATA", "STOPPED", "INTERRUPTED"},
        Both({"Sicherheit freigeben",
              "Sind alle Sicherheitsprüfungen bestanden, gibt der Mäher mit einem Tipp das selbstständige Fahren und "
              "Mähen frei. Dafür startet MowBite OS einmal neu.",
-             "Fehlt eine Prüfung, zuerst sie abschließen. Kommt der Haken nach dem Neustart nicht: die von Hand "
-             "gepflegte Gerätedatei prüfen."},
+             "Fehlt eine Prüfung, schließe sie zuerst ab. Kommt der Haken nach dem Neustart nicht, prüfe die von Hand "
+             "gepflegte Gerätedatei."},
             {"Release safety",
              "Once every safety check passed, one tap lets the mower drive and mow on its own. MowBite OS restarts "
              "once for it.",
@@ -1101,7 +1106,7 @@ const std::vector<SetupCheck>& SetupChecks() {
        Both({"Hardware einschalten",
              "Nach der Installation spricht MowBite OS die Platine noch nicht an. Mit einem Tipp startet es neu und "
              "schaltet die Treiber ein. Dabei bewegt sich nichts.",
-             "Kommt der Haken nach dem Neustart nicht: den Mäher neu starten und den Schritt wiederholen."},
+             "Kommt der Haken nach dem Neustart nicht, starte den Mäher neu und wiederhole den Schritt."},
             {"Switch the hardware on",
              "After the installation MowBite OS does not talk to the board yet. One tap restarts it with the drivers "
              "on. Nothing moves.",
@@ -1114,7 +1119,7 @@ const std::vector<SetupCheck>& SetupChecks() {
        {}, {}, {},
        Both({"Mäher wählen",
              "MowBite OS muss wissen, welcher Mäher das ist. Erst danach spricht es seine Platine an.",
-             "Den Mäher aus der Liste wählen. Antwortet die Platine danach nicht, einen anderen wählen."},
+             "Wähle den Mäher aus der Liste. Antwortet die Platine danach nicht, wähle einen anderen."},
             {"Choose the mower",
              "MowBite OS has to know which mower this is. Only then does it talk to its board.",
              "Pick the mower from the list. Should the board not answer after it, pick another one."})},
@@ -1429,7 +1434,7 @@ EventEntry SetupStepEvent() {
           {failed("NOT_SEEN", "The OS did not see what the part asked for within its time", {Part()},
                   Both({"Nichts gesehen",
                         "Der Mäher hat den Handgriff nicht bemerkt. Der Sensor oder sein Kabel meldet nichts.",
-                        "Stecker und Kabel prüfen, den Handgriff deutlich ausführen und den Schritt wiederholen."},
+                        "Prüfe Stecker und Kabel, führe den Handgriff deutlich aus und wiederhole den Schritt."},
                        {"Nothing seen", "The mower didn't notice the action. The sensor or its cable reports nothing.",
                         "Check plug and cable, do the action clearly and repeat the step."})),
            failed("WRONG_INPUT", "Another input switched than the one the part asked for",
@@ -1437,7 +1442,7 @@ EventEntry SetupStepEvent() {
                   Both({"Anderer Eingang",
                         "Statt des erwarteten Eingangs hat ein anderer geschaltet. Die Sensoren sind vertauscht "
                         "angeschlossen oder falsch zugeordnet.",
-                        "Anschlüsse der Sensoren prüfen, dann den Schritt wiederholen."},
+                        "Prüfe die Anschlüsse der Sensoren und wiederhole dann den Schritt."},
                        {"Another input",
                         "Another input switched than the one expected. The sensors are plugged in the wrong way "
                         "round or assigned wrongly.",
@@ -1449,8 +1454,8 @@ EventEntry SetupStepEvent() {
                   Both({"Kein Notaus",
                         "Der Auslöser kam, aber der Mäher hat nicht rechtzeitig den Notaus gemeldet. So würde er im "
                         "Betrieb nicht anhalten.",
-                        "Den Mäher nicht fahren lassen. Zuordnung und Einstellung des Auslösers prüfen, dann "
-                        "wiederholen."},
+                        "Lass den Mäher nicht fahren. Prüfe Zuordnung und Einstellung des Auslösers und wiederhole "
+                        "dann den Schritt."},
                        {"No emergency stop",
                         "The trigger came, but the mower didn't report the emergency stop in time. It wouldn't stop "
                         "like this in use.",
@@ -1459,7 +1464,7 @@ EventEntry SetupStepEvent() {
                   Both({"Stoppt zu früh",
                         "Schon ein kurzes Auslösen hat den Notaus gebracht. Im Betrieb würde der Mäher bei jeder "
                         "Unebenheit stehen bleiben.",
-                        "Die Verzögerung des Eingangs prüfen, dann wiederholen."},
+                        "Prüfe die Verzögerung des Eingangs und wiederhole dann den Schritt."},
                        {"Stops too early",
                         "A short trigger brought the emergency stop already. In use the mower would stop at every "
                         "bump.",
@@ -1469,7 +1474,7 @@ EventEntry SetupStepEvent() {
                   Both({"Leitung blieb stumm",
                         "Eine Leitung dieses Eingangs hat bei keinem Handgriff geschaltet. Ein Sensor oder ein "
                         "Kontakt eines Paars ist defekt oder nicht angeschlossen.",
-                        "Jeden Sensor einzeln auslösen. Bleibt die Leitung stumm: Sensor, Stecker und Kabel prüfen."},
+                        "Löse jeden Sensor einzeln aus. Bleibt die Leitung stumm, prüfe Sensor, Stecker und Kabel."},
                        {"Line stayed silent",
                         "A line of this input did not switch with any action. A sensor or one contact of a pair is "
                         "broken or not connected.",
@@ -1478,7 +1483,7 @@ EventEntry SetupStepEvent() {
                   Both({"Keine Leitung gesehen",
                         "Beim Handgriff hat keine der beobachteten Leitungen gewechselt. Der Sensor ist nicht "
                         "angeschlossen, defekt oder hängt an einem Anschluss, den der Mäher nicht beobachtet.",
-                        "Stecker und Kabel des Sensors prüfen, dann wiederholen."},
+                        "Prüfe Stecker und Kabel des Sensors und wiederhole dann den Schritt."},
                        {"No line seen",
                         "None of the lines watched changed with the action. The sensor is not connected, broken, or "
                         "on a connector the mower does not watch.",
@@ -1488,7 +1493,7 @@ EventEntry SetupStepEvent() {
                   Both({"Mehrere Leitungen",
                         "Beim Handgriff haben mehrere Leitungen zugleich gewechselt. So lässt sich der Sensor keiner "
                         "Leitung zuordnen.",
-                        "Nur einen Sensor auslösen und die anderen in Ruhe lassen, dann wiederholen."},
+                        "Löse nur einen Sensor aus, lass die anderen in Ruhe und wiederhole dann den Schritt."},
                        {"More than one line",
                         "More than one line changed with the action, so the sensor can't be put to one line.",
                         "Trigger one sensor only and leave the others alone, then repeat."})),
@@ -1497,8 +1502,8 @@ EventEntry SetupStepEvent() {
                   Both({"Leitung unruhig",
                         "Eine Leitung wechselt, ohne dass jemand etwas berührt. Ein Sensor oder Kabel hat einen "
                         "Wackelkontakt.",
-                        "Den Mäher nicht berühren. Die genannte Leitung, ihren Stecker und Sensor prüfen, dann "
-                        "wiederholen."},
+                        "Berühre den Mäher nicht. Prüfe die genannte Leitung, ihren Stecker und Sensor und wiederhole "
+                        "dann den Schritt."},
                        {"Line unsteady",
                         "A line changes while nobody touches anything. A sensor or cable has a loose contact.",
                         "Don't touch the mower. Check the line named, its plug and sensor, then repeat."})),
@@ -1509,8 +1514,8 @@ EventEntry SetupStepEvent() {
                   Both({"Nicht übernommen",
                         "Nach dem Neustart arbeitet der Mäher nicht mit dem, was der Schritt eingetragen hat. Ein "
                         "Eintrag in der von Hand gepflegten Gerätedatei hat Vorrang.",
-                        "Den genannten Eintrag in der Gerätedatei des Mähers prüfen oder entfernen, dann den Schritt "
-                        "wiederholen."},
+                        "Prüfe den genannten Eintrag in der Gerätedatei des Mähers oder entferne ihn und wiederhole "
+                        "dann den Schritt."},
                        {"Not applied",
                         "After the restart the mower does not work with what the step wrote. An entry in the device "
                         "file kept by hand comes first.",
@@ -1518,14 +1523,15 @@ EventEntry SetupStepEvent() {
            failed("RESTART_FAILED", "The OS was not back within the time after the restart the step asked for",
                   {Number("limit", "s", "The time it had", false)},
                   Both({"Neustart blieb aus", "MowBite OS ist nicht rechtzeitig neu gestartet.",
-                        "MowBite OS von Hand neu starten, dann den Schritt wiederholen."},
+                        "Starte MowBite OS von Hand neu und wiederhole dann den Schritt."},
                        {"No restart", "MowBite OS did not restart in time.",
                         "Restart MowBite OS by hand, then repeat the step."})),
            failed("WRONG_SIGN", "The IMU showed the move the other way round", {Part()},
                   Both({"Falsche Richtung",
                         "Der Lagesensor hat die Bewegung in die andere Richtung gemeldet. Er ist anders eingebaut "
                         "als eingestellt.",
-                        "Die Einbaulage des Sensors in den Einstellungen der Plattform ändern, dann wiederholen."},
+                        "Ändere die Einbaulage des Sensors in den Einstellungen der Plattform und wiederhole dann den "
+                        "Schritt."},
                        {"Wrong direction",
                         "The motion sensor reported the move the other way round. It is mounted another way than "
                         "set.",
@@ -1534,8 +1540,8 @@ EventEntry SetupStepEvent() {
                   {Part(), Number("rpm", "rpm", "A blade: the fastest it turned", false)},
                   Both({"Läuft nicht an",
                         "Räder oder Messer haben sich auf den Befehl nicht oder zu langsam gedreht.",
-                        "Prüfen, ob der Mäher frei aufgebockt ist und die Motoren angeschlossen sind, dann "
-                        "wiederholen."},
+                        "Prüfe, ob der Mäher frei aufgebockt ist und die Motoren angeschlossen sind, und wiederhole "
+                        "dann den Schritt."},
                        {"Not starting", "The wheels or the blade didn't turn on the command, or too slowly.",
                         "Check that the mower is jacked up freely and the motors are connected, then repeat."})),
            failed("STARTED_AGAIN", "A wheel or the blade turned while nothing was to turn: after the stop or the "
@@ -1545,7 +1551,7 @@ EventEntry SetupStepEvent() {
                   Both({"Wieder angelaufen",
                         "Ein Rad oder das Messer hat sich gedreht, obwohl es stehen musste. So würde der Mäher nach "
                         "einem Stopp von selbst weiterlaufen.",
-                        "Den Mäher nicht fahren lassen. Platine und Treiber prüfen, dann wiederholen."},
+                        "Lass den Mäher nicht fahren. Prüfe Platine und Treiber und wiederhole dann den Schritt."},
                        {"Started again",
                         "A wheel or the blade turned while it had to stand. Like this the mower would go on by itself "
                         "after a stop.",
@@ -1553,28 +1559,28 @@ EventEntry SetupStepEvent() {
            failed("NO_RESTART", "After the release a new command did not turn the wheels within its time", {Part()},
                   Both({"Kein Anlauf nach Freigabe",
                         "Nach der Freigabe hat ein neuer Fahrbefehl die Räder nicht gedreht.",
-                        "Den Notaus in der App prüfen und aufheben, dann wiederholen."},
+                        "Prüfe den Notaus in der App, hebe ihn auf und wiederhole dann den Schritt."},
                        {"No start after the release", "After the release a new command didn't turn the wheels.",
                         "Check the emergency stop in the app and release it, then repeat."})),
            failed("WRONG_DIRECTION", "A part turned the wheels the other way than asked", {Part()},
                   Both({"Falsche Drehrichtung",
-                        "Ein Rad hat sich anders herum gedreht als verlangt.",
-                        "Anschlüsse der Motoren und die Drehrichtung in den Einstellungen der Plattform prüfen."},
+                        "Ein Rad hat sich andersherum gedreht als verlangt.",
+                        "Prüfe die Anschlüsse der Motoren und die Drehrichtung in den Einstellungen der Plattform."},
                        {"Wrong direction", "A wheel turned the other way round than asked.",
                         "Check the plugs of the motors and their direction in the settings of the platform."})),
            failed("WRONG_WHEEL", "In the part one_wheel the answer or the odometry named another wheel than the right",
                   {Part(), Text("answer", "The wheel the user named", false)},
                   Both({"Falsches Rad",
                         "Es hat sich ein anderes Rad gedreht als das rechte. Die Motoren sind vertauscht.",
-                        "Die Anschlüsse der Motoren tauschen oder die Seiten in den Einstellungen der Plattform "
-                        "ändern, dann wiederholen."},
+                        "Tausche die Anschlüsse der Motoren oder ändere die Seiten in den Einstellungen der Plattform "
+                        "und wiederhole dann den Schritt."},
                        {"Wrong wheel", "Another wheel than the right one turned. The motors are swapped.",
                         "Swap the plugs of the motors or the sides in the settings of the platform, then repeat."})),
            failed("DATUM", "The map did not take the datum the step measured (map/set_datum refused or no answer)",
                   {},
                   Both({"Bezugspunkt nicht gespeichert",
                         "Die Position war genau, aber der Mäher konnte den Bezugspunkt des Gartens nicht speichern.",
-                        "MowBite OS neu starten, dann wiederholen."},
+                        "Starte MowBite OS neu und wiederhole dann den Schritt."},
                        {"Reference point not stored",
                         "The position was exact, but the mower couldn't store the reference point of the garden.",
                         "Restart MowBite OS, then repeat."})),
@@ -1582,14 +1588,14 @@ EventEntry SetupStepEvent() {
                   {Part()},
                   Both({"Freigabe gescheitert",
                         "Der Notaus des Schritts ließ sich nicht aufheben.",
-                        "Den Notaus in der App aufheben, dann wiederholen."},
+                        "Hebe den Notaus in der App auf und wiederhole dann den Schritt."},
                        {"Release failed", "The emergency stop of the step couldn't be released.",
                         "Release the emergency stop in the app, then repeat."})),
            failed("NO_RETURN", "The driver was not back within return_max after hw/end",
                   {Number("limit", "s", "The limit", false)},
                   Both({"Treiber nicht zurück",
                         "Der Treiber der Platine ist nach seinem Ende nicht rechtzeitig neu gestartet.",
-                        "MowBite OS neu starten, dann wiederholen."},
+                        "Starte MowBite OS neu und wiederhole dann den Schritt."},
                        {"Driver not back", "The driver of the board didn't start again in time after its end.",
                         "Restart MowBite OS, then repeat."})),
            failed("DRIVER_REFUSED", "The driver refused hw/silence or hw/end",
@@ -1597,30 +1603,30 @@ EventEntry SetupStepEvent() {
                   Both({"Platine lehnt ab",
                         "Der Treiber der Platine hat die Prüfung abgelehnt, etwa weil der Mäher lädt oder das "
                         "Messer läuft.",
-                        "Den Mäher von der Ladestation nehmen, das Messer stehen lassen, dann wiederholen."},
+                        "Nimm den Mäher vom Dock, lass das Messer stehen und wiederhole dann den Schritt."},
                        {"Board refused", "The driver of the board refused the check, for instance because the mower "
                                          "charges or the blade runs.",
-                        "Take the mower off the docking station, let the blade stand, then repeat."})),
+                        "Take the mower off the dock, let the blade stand, then repeat."})),
            failed("LOGIC_REFUSED", "The logic did not take the step into SETUP within its time",
                   {Text("mower_state", "current_state of the mower then", false), Part()},
                   Both({"Mäher nicht bereit",
                         "Der Mäher hat den Prüfschritt nicht angenommen: er ist unterwegs, lädt oder steht im "
                         "Notaus.",
-                        "Den Mäher von der Station nehmen, Notaus aufheben, dann wiederholen."},
+                        "Nimm den Mäher vom Dock, hebe den Notaus auf und wiederhole dann den Schritt."},
                        {"Mower not ready",
                         "The mower didn't take the step: it is on its way, charges or has an emergency stop.",
-                        "Take the mower off the station, release the emergency stop, then repeat."})),
+                        "Take the mower off the dock, release the emergency stop, then repeat."})),
            failed("RELEASED", "setup.keep stayed away: the app lost its connection or let go of the step", {Part()},
-                  Both({"Verbindung weg",
-                        "Die App hat den Schritt nicht mehr begleitet, der Mäher hat angehalten.",
-                        "Die App offen lassen und die Verbindung prüfen, dann wiederholen."},
+                  Both({"Verbindung verloren",
+                        "Die App hat den Schritt nicht mehr begleitet, deshalb hat der Mäher angehalten.",
+                        "Lass die App offen, prüfe die Verbindung und wiederhole dann den Schritt."},
                        {"Connection lost", "The app stopped following the step, so the mower stopped.",
                         "Keep the app open and check the connection, then repeat."})),
            failed("EMERGENCY", "An emergency the step did not ask for came up",
                   {Text("emergency", "The emergencies, by the names of x-emergency-bits", false), Part()},
                   Both({"Notaus",
                         "Ein Notaus hat den Schritt beendet.",
-                        "Den Grund in der App ansehen, den Notaus aufheben und den Schritt wiederholen."},
+                        "Sieh dir den Grund in der App an, hebe den Notaus auf und wiederhole den Schritt."},
                        {"Emergency stop", "An emergency stop ended the step.",
                         "See the reason in the app, release the emergency stop and repeat the step."})),
            failed("LIMIT", "A value is outside of its bounds",
@@ -1629,14 +1635,14 @@ EventEntry SetupStepEvent() {
                    Number("limit", "", "The bound it broke", false), Text("unit", "Unit of both", false)},
                   Both({"Wert außerhalb",
                         "Ein Messwert liegt außerhalb seiner Grenze. Die Liste der Werte zeigt, welcher.",
-                        "Die Ursache am genannten Wert beheben, dann den Schritt wiederholen."},
+                        "Behebe die Ursache am genannten Wert und wiederhole dann den Schritt."},
                        {"Value out of bounds", "A value is outside of its bound. The list of values shows which.",
                         "Fix the cause at the value named, then repeat the step."})),
            failed("NO_STANDSTILL", "The mower did not stand still within 3 s of the last command or of the trigger",
                   {Part(), {"value", Type::kAny, "", false, "What was measured", {}, true, {}, ""}},
                   Both({"Bleibt nicht stehen",
                         "Der Mäher ist nach dem Stopp nicht zum Stillstand gekommen.",
-                        "Den Mäher nicht fahren lassen. Platine, Antrieb und Einstellungen der Plattform prüfen."},
+                        "Lass den Mäher nicht fahren. Prüfe Platine, Antrieb und die Einstellungen der Plattform."},
                        {"Does not stop", "The mower did not come to a standstill after the stop.",
                         "Don't let the mower drive. Check board, drive and the settings of the platform."})),
            failed("NO_DATA", "A source the step needs sent nothing",
@@ -1644,7 +1650,7 @@ EventEntry SetupStepEvent() {
                    Part()},
                   Both({"Keine Daten",
                         "Der Mäher bekommt für diesen Schritt keine Daten von Platine, Lagesensor oder GPS.",
-                        "Mäher einschalten, Kabel prüfen, dann wiederholen."},
+                        "Schalte den Mäher ein, prüfe die Kabel und wiederhole dann den Schritt."},
                        {"No data", "The mower gets no data from board, motion sensor or GPS for this step.",
                         "Switch the mower on, check the cables, then repeat."})),
            failed("NO_RTK", "No position of the solution, accuracy and rate asked for within the timeout, or the RTK "
@@ -1652,7 +1658,7 @@ EventEntry SetupStepEvent() {
                   {Part()},
                   Both({"Keine genaue Position",
                         "Der Mäher hat in der Zeit keine genaue Position bekommen.",
-                        "Freie Sicht zum Himmel schaffen, Korrekturdaten prüfen, dann wiederholen."},
+                        "Sorge für freie Sicht zum Himmel, prüfe die Korrekturdaten und wiederhole dann den Schritt."},
                        {"No exact position", "The mower didn't get an exact position in time.",
                         "Give it a free view of the sky, check the correction data, then repeat."})),
            failed("NOT_OPENED",
@@ -1663,7 +1669,7 @@ EventEntry SetupStepEvent() {
                   Both({"Messung nicht frei",
                         "Der Treiber hat die Messung nicht zugelassen oder beendet. Firmware oder Gerätekennung "
                         "passen nicht zu dem, was er meldet, oder seine Verbindung zur Platine hing kurz.",
-                        "Den Mäher neu starten und die Messung wiederholen."},
+                        "Starte den Mäher neu und wiederhole die Messung."},
                        {"Measurement not let through",
                         "The driver did not let the measurement run or ended it. Firmware or device id don't fit what "
                         "it reports, or its link to the board hung for a moment.",
@@ -1675,29 +1681,29 @@ EventEntry SetupStepEvent() {
                   Both({"Noch ein Lauf",
                         "Dieser Lauf ist bestanden. Weil ein früherer durchgefallen ist, muss noch einer in Folge "
                         "bestehen.",
-                        "Die Messung von vorn wiederholen."},
+                        "Wiederhole die Messung von vorn."},
                        {"One more run",
                         "This run passed. Because an earlier one failed, another one has to pass in a row.",
                         "Repeat the measurement from the start."})),
            failed("FIRMWARE_CHANGED", "The firmware or the device id changed during the run: it does not count", {},
                   Both({"Firmware gewechselt", "Während der Messung hat sich die gemeldete Firmware geändert.",
-                        "Die Messung von vorn wiederholen."},
+                        "Wiederhole die Messung von vorn."},
                        {"Firmware changed", "The firmware reported changed during the measurement.",
                         "Repeat the measurement from the start."})),
            Reason("STOPPED", "info", "user",
                   "Ended with setup.abort, or the answer to go_on was no or did not come", {},
-                  Both({"Abgebrochen", "Der Schritt wurde abgebrochen.", "Den Schritt erneut starten."},
+                  Both({"Abgebrochen", "Der Schritt wurde abgebrochen.", "Starte den Schritt erneut."},
                        {"Stopped", "The step was stopped.", "Start the step again."})),
            Reason("INTERRUPTED", "info", "user", "The OS restarted while the step ran", {},
                   Both({"Unterbrochen", "MowBite OS wurde neu gestartet, während der Schritt lief.",
-                        "Den Schritt erneut starten."},
+                        "Starte den Schritt erneut."},
                        {"Interrupted", "MowBite OS restarted while the step ran.", "Start the step again."})),
            Reason("NOT_DONE", "info", "user",
                   "The step saw nothing of the action of a part, and the answer to pressed was no or did not come: "
                   "the step is open again and the lock stays as it was",
                   {Part()},
                   Both({"Nicht gemacht", "Der Handgriff wurde nicht gemacht. Die Prüfung zählt nicht.",
-                        "Den Schritt wiederholen und den Handgriff in der angezeigten Zeit machen."},
+                        "Wiederhole den Schritt und führe den Handgriff in der angezeigten Zeit aus."},
                        {"Not done", "The action wasn't done. The check doesn't count.",
                         "Repeat the step and do the action within the time shown."})),
            Reason("OUTDATED", "info", "user",
@@ -1705,7 +1711,7 @@ EventEntry SetupStepEvent() {
                   "the step is open again",
                   {},
                   Both({"Nicht mehr aktuell", "Was dieser Schritt geprüft hat, gilt nicht mehr.",
-                        "Den Schritt erneut erledigen oder überspringen."},
+                        "Erledige den Schritt erneut oder überspringe ihn."},
                        {"Out of date", "What this step checked no longer holds.",
                         "Do the step again or skip it."}))},
           "warning", "user"};
@@ -1749,7 +1755,7 @@ EventEntry SetupNoteEvent() {
                   Both({"Andere Firmware",
                         "Die Platine meldet eine andere Firmware als bei der Sicherheitsmessung dieses Mähers. "
                         "Fahren und Mähen bleiben frei, gemessen ist diese Firmware aber nicht.",
-                        "Die Sicherheitsschritte und die Zusammenfassung der Einrichtung wiederholen."},
+                        "Wiederhole die Sicherheitsschritte und die Zusammenfassung der Einrichtung."},
                        {"Other firmware",
                         "The board reports other firmware than the safety measurement of this mower ran with. "
                         "Driving and mowing stay free, but this firmware is not measured.",
@@ -1766,46 +1772,46 @@ EventEntry SetupRefused() {
           Rated(true, {Text("event", "Always SETUP_REFUSED")}),
           {refused("UNKNOWN_STEP", "The step list has no step of this name", {Text("step", "The name", false)},
                    Both({"Schritt unbekannt", "Diesen Schritt gibt es auf diesem Mäher nicht.",
-                         "Die Einrichtung neu öffnen."},
+                         "Öffne die Einrichtung neu."},
                         {"Unknown step", "This mower has no such step.", "Open the setup again."})),
            refused("VERSION", "The state changed since the version the call names",
                    {Integer("version", "The version now", false)},
                    Both({"Stand veraltet", "Die Einrichtung hat sich inzwischen geändert.",
-                         "Die Ansicht aktualisieren und es noch einmal versuchen."},
+                         "Aktualisiere die Ansicht und versuche es noch einmal."},
                         {"State out of date", "The setup changed in the meantime.",
                          "Refresh the view and try again."})),
            refused("LOCKED", "A step this one needs is not ok",
                    {List("needs", "The steps to do first", Type::kString, false)},
                    Both({"Noch gesperrt", "Dieser Schritt braucht zuerst einen anderen bestandenen Schritt.",
-                         "Zuerst den genannten Schritt abschließen."},
+                         "Schließe zuerst den genannten Schritt ab."},
                         {"Still locked", "This step needs another step passed first.",
                          "Finish the step named first."})),
            Busy("info"),
            refused("CONFIRM_MISSING", "setup.start does not name every point of confirm[] of the step",
                    {List("missing", "The points that are missing", Type::kString, false)},
                    Both({"Bestätigung fehlt", "Vor dem Start müssen alle Punkte bestätigt sein.",
-                         "Alle Punkte prüfen und bestätigen."},
+                         "Prüfe und bestätige alle Punkte."},
                         {"Confirmation missing", "Every point has to be confirmed before the start.",
                          "Check and confirm every point."})),
            refused("NOT_SKIPPABLE", "The step cannot be skipped", {},
                    Both({"Nicht überspringbar", "Dieser Schritt lässt sich nicht überspringen.",
-                         "Den Schritt ausführen."},
+                         "Führe den Schritt aus."},
                         {"Can't be skipped", "This step can't be skipped.", "Do the step."})),
            refused("INVALID_VALUE", "A value of setup.answer or the reason of setup.skip is not one the step takes",
                    {Text("name", "The input or field", false)},
                    Both({"Wert ungültig", "Der eingegebene Wert passt nicht zu diesem Schritt.",
-                         "Einen Wert aus dem angezeigten Bereich wählen."},
+                         "Wähle einen Wert aus dem angezeigten Bereich."},
                         {"Invalid value", "The value entered doesn't fit this step.",
                          "Pick a value from the range shown."})),
            refused("WRONG_METHOD", "The step is not done with this method: see start and inputs of the step", {},
                    Both({"So nicht möglich", "Dieser Schritt wird auf andere Weise erledigt.",
-                         "Die Einrichtung neu öffnen und der Anzeige folgen."},
+                         "Öffne die Einrichtung neu und folge der Anzeige."},
                         {"Not possible this way", "This step is done another way.",
                          "Open the setup again and follow what it shows."})),
            refused("EMERGENCY", "An emergency stands: a step that restarts the OS or moves the wheels needs none", {},
-                   Both({"Notaus steht",
+                   Both({"Notaus aktiv",
                          "Dieser Schritt startet MowBite OS neu oder dreht die Räder. Das geht nur ohne Notaus.",
-                         "Den Notaus aufheben, dann den Schritt starten."},
+                         "Hebe den Notaus auf und starte dann den Schritt."},
                         {"Emergency stop is on",
                          "This step restarts MowBite OS or turns the wheels. That takes a mower without an emergency "
                          "stop.",
@@ -1813,34 +1819,34 @@ EventEntry SetupRefused() {
            refused("PLATFORM_FIXED", "The installation fixed the platform (MOWBITE_PLATFORM): setup.platform.set takes "
                    "no other", {},
                    Both({"Mäher fest eingestellt", "Die Installation legt fest, welcher Mäher das ist.",
-                         "MowBite OS für den anderen Mäher neu aufspielen."},
+                         "Installiere MowBite OS für den anderen Mäher neu."},
                         {"Mower set by the installation", "The installation sets which mower this is.",
                          "Install MowBite OS again for the other mower."})),
            refused("UNKNOWN_PLATFORM", "The image has no platform of this name: see setup.platforms",
                    {Text("platform", "The name", false)},
                    Both({"Unbekannter Mäher", "Diese Version von MowBite OS kennt den Mäher nicht.",
-                         "Einen Mäher aus der Liste wählen."},
+                         "Wähle einen Mäher aus der Liste."},
                         {"Unknown mower", "This version of MowBite OS doesn't know the mower.",
                          "Pick a mower from the list."})),
            refused("PORT_UNKNOWN", "setup.ports does not list this port", {Text("port", "The port", false)},
                    Both({"Anschluss unbekannt", "Diesen Anschluss gibt es am Mäher nicht.",
-                         "Die Liste der Anschlüsse neu laden."},
+                         "Lade die Liste der Anschlüsse neu."},
                         {"Unknown port", "The mower has no such port.", "Reload the list of ports."})),
            refused("PORT_IN_USE", "A node of the platform uses the port or another process holds it",
                    {Text("port", "The port", false), Text("node", "The node that uses it", false),
                     List("by", "Names of the processes that hold it", Type::kString, false)},
                    Both({"Anschluss belegt", "Ein Treiber oder ein anderes Programm nutzt diesen Anschluss.",
-                         "Einen freien Anschluss wählen."},
+                         "Wähle einen freien Anschluss."},
                         {"Port in use", "A driver or another program uses this port.", "Pick a free port."})),
            refused("PORT_NOT_OPENED", "The port could not be opened for listening",
                    {Text("port", "The port", false), Text("error", "What the system said", false)},
                    Both({"Anschluss nicht lesbar", "Der Anschluss ließ sich zum Mithören nicht öffnen.",
-                         "Das Gerät neu einstecken und es noch einmal versuchen."},
+                         "Stecke das Gerät neu ein und versuche es noch einmal."},
                         {"Port not readable", "The port could not be opened for listening.",
                          "Plug the device in again and try again."})),
            refused("LISTENING", "Another setup.ports.listen runs", {Text("port", "Its port", false)},
                    Both({"Hört schon mit", "Gerade wird schon an einem Anschluss mitgehört.",
-                         "Warten, bis das Ergebnis da ist."},
+                         "Warte, bis das Ergebnis da ist."},
                         {"Already listening", "Another port is being listened to right now.",
                          "Wait for its result."})),
            DriverMissing("info"), NotWritable("error")},
@@ -1858,8 +1864,8 @@ EventEntry SetupBlocked() {
           {Text("reason", "Why: a fixed name in capitals"), Text("message", "English text")},
           {NotWritable("error"), DriverMissing("warning"), Busy("info"),
            Reason("EMERGENCY", "info", "user", "An emergency is latched that the program does not release itself", {},
-                  Both({"Notaus aufheben", "Ein Notaus steht noch. Erst danach geht es weiter.",
-                        "Den Notaus in der App aufheben."},
+                  Both({"Notaus zurücksetzen", "Ein Notaus ist noch aktiv. Erst danach geht es weiter.",
+                        "Hebe den Notaus in der App auf."},
                        {"Release the emergency stop", "An emergency stop is still on. It goes on only after it.",
                         "Release the emergency stop in the app."})),
            Reason("INPUT_ACTIVE", "info", "user",
@@ -1867,13 +1873,13 @@ EventEntry SetupBlocked() {
                   "for the input to be free",
                   {},
                   Both({"Noch ausgelöst", "Der Eingang ist noch ausgelöst. Es geht weiter, sobald er in Ruhe ist.",
-                        "Taste, Stoßfänger oder Mäher loslassen bzw. absetzen."},
+                        "Lass die Taste oder den Stoßfänger los oder setze den Mäher ab."},
                        {"Still switched", "The input is still switched. It goes on once it is at rest.",
                         "Let go of the button or bumper, or put the mower down."})),
            Reason("NO_DATA", "warning", "user", "A source the step needs sends nothing",
                   {Text("source", "imu/data or gps/absolute_pose", false)},
                   Both({"Keine Daten", "Lagesensor oder GPS liefern gerade keine Daten.",
-                        "Mäher einschalten und die Kabel prüfen."},
+                        "Schalte den Mäher ein und prüfe die Kabel."},
                        {"No data", "Motion sensor or GPS send no data right now.",
                         "Switch the mower on and check the cables."}))},
           "info", "user"};
