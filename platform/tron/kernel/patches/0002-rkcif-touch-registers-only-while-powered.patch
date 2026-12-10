@@ -1,31 +1,30 @@
 media: rockchip: cif: re-enable the bandwidth interrupt only while powered
 
 The delayed work that unmasks CSI_BANDWIDTH_LACK a second after it was
-masked wrote the register even when the last stream had stopped and the
-block was off, a synchronous external abort (seen on the Tron 2026-11-07
-after a stream without frames). It now holds a runtime PM reference
-while it writes and writes only while a stream runs.
+masked checks for a running stream, but the last stream can stop and
+take the clock away between that check and the write: a synchronous
+external abort (seen on the Tron 2026-11-07 after a stream without
+frames, on 5.10 without the check). It now holds a runtime PM reference
+while it checks and writes.
 
 diff --git a/drivers/media/platform/rockchip/cif/dev.c b/drivers/media/platform/rockchip/cif/dev.c
-index 546bbfc..ea86b63 100644
+index 5768309..f881a70 100644
 --- a/drivers/media/platform/rockchip/cif/dev.c
 +++ b/drivers/media/platform/rockchip/cif/dev.c
-@@ -2350,7 +2350,18 @@ static void rkcif_deal_err_intr(struct work_struct *work)
+@@ -2662,8 +2662,17 @@ static void rkcif_deal_err_intr(struct work_struct *work)
  						    work_deal_err);
  
  	cif_dev->intr_mask |= CSI_BANDWIDTH_LACK_V1;
--	rkcif_write_register_or(cif_dev, CIF_REG_MIPI_LVDS_INTEN, CSI_BANDWIDTH_LACK_V1);
 +	/*
-+	 * Runs a second after the interrupt was masked, possibly after the last
-+	 * stream stopped and the block lost its clock: a register access then
-+	 * ends in a synchronous external abort. Touch the block only while it is
-+	 * powered and streaming.
++	 * Runs a second after the interrupt was masked, possibly while the last
++	 * stream stops and the block loses its clock: a register access then
++	 * ends in a synchronous external abort. Keep the block powered while
++	 * checking and writing.
 +	 */
 +	if (pm_runtime_get_if_in_use(cif_dev->dev) <= 0)
 +		return;
-+	if (atomic_read(&cif_dev->pipe.stream_cnt))
-+		rkcif_write_register_or(cif_dev, CIF_REG_MIPI_LVDS_INTEN,
-+					CSI_BANDWIDTH_LACK_V1);
+ 	if (atomic_read(&cif_dev->pipe.stream_cnt) != 0)
+ 		rkcif_write_register_or(cif_dev, CIF_REG_MIPI_LVDS_INTEN, CSI_BANDWIDTH_LACK_V1);
 +	pm_runtime_put(cif_dev->dev);
  }
  

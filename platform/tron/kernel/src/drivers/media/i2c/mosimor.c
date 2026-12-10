@@ -37,6 +37,7 @@ struct mosimor {
 	struct v4l2_subdev sd;
 	struct media_pad pad;
 	struct v4l2_ctrl_handler ctrls;
+	struct v4l2_mbus_config_mipi_csi2 bus;
 	struct gpio_desc *reset;
 	struct mutex lock; /* serialises stream start and stop */
 	bool streaming;
@@ -57,7 +58,7 @@ static void mosimor_fill_fmt(struct v4l2_mbus_framefmt *fmt)
 	fmt->colorspace = V4L2_COLORSPACE_RAW;
 }
 
-static int mosimor_get_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_pad_config *cfg,
+static int mosimor_get_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 			   struct v4l2_subdev_format *format)
 {
 	if (format->pad)
@@ -66,7 +67,7 @@ static int mosimor_get_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_pad_config
 	return 0;
 }
 
-static int mosimor_enum_mbus_code(struct v4l2_subdev *sd, struct v4l2_subdev_pad_config *cfg,
+static int mosimor_enum_mbus_code(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 				  struct v4l2_subdev_mbus_code_enum *code)
 {
 	if (code->pad || code->index)
@@ -75,7 +76,7 @@ static int mosimor_enum_mbus_code(struct v4l2_subdev *sd, struct v4l2_subdev_pad
 	return 0;
 }
 
-static int mosimor_enum_frame_size(struct v4l2_subdev *sd, struct v4l2_subdev_pad_config *cfg,
+static int mosimor_enum_frame_size(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 				   struct v4l2_subdev_frame_size_enum *fse)
 {
 	if (fse->pad || fse->index || fse->code != MOSIMOR_CODE)
@@ -87,7 +88,7 @@ static int mosimor_enum_frame_size(struct v4l2_subdev *sd, struct v4l2_subdev_pa
 	return 0;
 }
 
-static int mosimor_enum_frame_interval(struct v4l2_subdev *sd, struct v4l2_subdev_pad_config *cfg,
+static int mosimor_enum_frame_interval(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 				       struct v4l2_subdev_frame_interval_enum *fie)
 {
 	if (fie->pad || fie->index || fie->code != MOSIMOR_CODE ||
@@ -98,11 +99,19 @@ static int mosimor_enum_frame_interval(struct v4l2_subdev *sd, struct v4l2_subde
 	return 0;
 }
 
-static int mosimor_g_frame_interval(struct v4l2_subdev *sd, struct v4l2_subdev_frame_interval *fi)
+static int mosimor_get_frame_interval(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
+				      struct v4l2_subdev_frame_interval *fi)
 {
+	if (fi->pad)
+		return -EINVAL;
 	fi->interval.numerator = 1;
 	fi->interval.denominator = MOSIMOR_FPS;
 	return 0;
+}
+
+static int mosimor_get_mbus_config(struct v4l2_subdev *sd, unsigned int pad, struct v4l2_mbus_config *config)
+{
+	return metoak_get_mbus_config(&to_mosimor(sd)->bus, pad, config);
 }
 
 static long mosimor_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg)
@@ -148,7 +157,6 @@ static const struct v4l2_subdev_core_ops mosimor_core_ops = {
 
 static const struct v4l2_subdev_video_ops mosimor_video_ops = {
 	.s_stream = mosimor_s_stream,
-	.g_frame_interval = mosimor_g_frame_interval,
 };
 
 static const struct v4l2_subdev_pad_ops mosimor_pad_ops = {
@@ -157,6 +165,8 @@ static const struct v4l2_subdev_pad_ops mosimor_pad_ops = {
 	.enum_frame_interval = mosimor_enum_frame_interval,
 	.get_fmt = mosimor_get_fmt,
 	.set_fmt = mosimor_get_fmt,
+	.get_frame_interval = mosimor_get_frame_interval,
+	.get_mbus_config = mosimor_get_mbus_config,
 };
 
 static const struct v4l2_subdev_ops mosimor_subdev_ops = {
@@ -210,6 +220,9 @@ static int mosimor_probe(struct i2c_client *client)
 	if (!ms)
 		return -ENOMEM;
 	mutex_init(&ms->lock);
+	ret = metoak_parse_endpoint(dev, &ms->bus);
+	if (ret)
+		return dev_err_probe(dev, ret, "endpoint without two data lanes\n");
 	/* The line is active high in the device tree although high means running: 0 holds the Simor in reset. */
 	ms->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
 	if (IS_ERR(ms->reset))
@@ -234,7 +247,7 @@ static int mosimor_probe(struct i2c_client *client)
 	pm_runtime_set_active(dev);
 	pm_runtime_enable(dev);
 	pm_runtime_idle(dev);
-	ret = v4l2_async_register_subdev_sensor_common(&ms->sd);
+	ret = v4l2_async_register_subdev_sensor(&ms->sd);
 	if (ret)
 		goto err_pm;
 
@@ -251,7 +264,7 @@ err_ctrls:
 	return ret;
 }
 
-static int mosimor_remove(struct i2c_client *client)
+static void mosimor_remove(struct i2c_client *client)
 {
 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
 	struct mosimor *ms = to_mosimor(sd);
@@ -260,7 +273,6 @@ static int mosimor_remove(struct i2c_client *client)
 	media_entity_cleanup(&sd->entity);
 	v4l2_ctrl_handler_free(&ms->ctrls);
 	pm_runtime_disable(&client->dev);
-	return 0;
 }
 
 static const struct of_device_id mosimor_of_match[] = {
@@ -274,7 +286,7 @@ struct i2c_driver mosimor_driver = {
 		.name = MOSIMOR_NAME,
 		.of_match_table = mosimor_of_match,
 	},
-	.probe_new = mosimor_probe,
+	.probe = mosimor_probe,
 	.remove = mosimor_remove,
 };
 

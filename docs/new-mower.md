@@ -777,13 +777,29 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   it; `check-image.sh` refuses a file of `files/` that does.
 - An own kernel, when the vendor's lacks something or has faults (the Tron: `platform/tron/kernel`, GPL-2.0-only):
   find the source the vendor built from (the Tron: Rockchip rkr8, found by comparing the code symbols of
-  `/proc/kallsyms` with a build, `test/compare-syms.py`), take the vendor's configuration as it is and keep every
-  change in a file of its own with the reason; change the vendor device tree only through an overlay and check the
-  result against an expected diff; replace closed vendor drivers with own or mainline ones and list in the symbol
-  comparison what is left. Give the kernel its own release name, so vendor modules never load into it. Test it in
+  `/proc/kallsyms` with a build, `test/compare-syms.py`) and what the vendor changed in its configuration (the Tron:
+  eight lines against `rockchip_linux_defconfig`). Build on the newest branch the SoC vendor maintains (the Tron:
+  Rockchip develop-6.12) with those changes in a file of their own (`vendor.config`, names checked against the new
+  source) and every own change in another, with the reason (`tron.config`). Where an option is gone, keep what it
+  selected (the Tron: `USB_NET_RNDIS_WLAN` brought usbnet and RNDIS, the data path of the LTE modem), and compare the
+  vendor's full `/proc/config.gz` with the result. Write the board's device tree as a source
+  on that branch's SoC and reference board files (`tron.dts`): generate it from the difference between the vendor's
+  tree and the reference board's, check that on the old source it compiles to the vendor's tree (normalized, phandles
+  resolved), then put the own changes at its end. A newer source can read the same tree differently: check every
+  property name against its drivers (the Tron: Rockchip renamed the WLAN and Bluetooth lines to `-gpios`; with the old
+  names the WLAN stays off) and look for pins one device muxes while another requests them as GPIO (`pinclash.py`,
+  run by the build; the Tron: the pinctrl of 6.12 switches such a pin to GPIO, and an unused SD regulator on the
+  PMIC's sleep line hung the board). Port the vendor's driver fixes and own drivers to the branch's
+  interfaces; replace closed vendor drivers with own or mainline ones and list in the symbol comparison what is left.
+  Give the kernel its own release name, so vendor modules never load into it. Test it in
   qemu `-M virt,virtualization=on` before the mower: the Rockchip drivers call the secure firmware through SMC, which
-  needs EL2. A hardware watchdog that cannot stop resets a halted board too: to end a crash loop, switch off instead of
-  halting (the Tron: `mowbite-crash` after three crashes within an hour).
+  needs EL2. Start it on the mower first once from a spare partition as a diagnostic build: panic on any fault and the
+  watchdog running from its probe, so a failed start resets into the vendor kernel and leaves its console in ramoops
+  (the Tron: recovery, the log in `/var/lib/systemd/pstore` afterwards). A hardware watchdog that cannot stop resets a
+  halted board too: to end a crash loop, switch off instead of
+  halting (the Tron: `mowbite-crash` after three crashes within an hour). Test power off and reboot, not only the
+  start: a driver whose bind fails can leave a pointer its shutdown handler uses (the Tron: the display bind fails
+  without a crtc, Rockchip's DRM driver kept drvdata on the freed device and every power off panicked).
 - The app comes from `mowbite-web` (`web/mowbite_web.py`, standard library only): port 80 from
   `mowbite-web.socket`, the service as its own user `mowbite-web` in no group, no root, no capability, nothing to
   write. GET and HEAD only, `/cgi-bin/*` is always 404 (the app reads that as "no container"); only `/app.json`,
@@ -1155,7 +1171,9 @@ adds a `Hardware` entry to `HARDWARE` in `modem.py`:
 
 - `at_port` and `net`: the AT port and the network interface of the modem's data (a USB interface the kernel knows
   without QMI or MBIM, as RNDIS or ECM). `dial` and `hangup`: the AT commands that start and end the data in the
-  modem; the host then takes an address over `net` with a NetworkManager profile behind the WLAN (metric 900).
+  modem; the host then takes an address over `net` with a NetworkManager profile behind the WLAN (metric 900). udev
+  names USB network interfaces after their MAC, so the platform's rootfs keeps the name of `net` with a `.link` file
+  (the Tron: `etc/systemd/network/10-mowbite-modem.link`).
 - `hold` and `pulses`: the pins that switch the modem on, as sysfs numbers: held high, then each pulse at its level
   for its seconds. Measure the order from the vendor's start before writing it down; `boot_wait` is how long the AT
   port takes to show.

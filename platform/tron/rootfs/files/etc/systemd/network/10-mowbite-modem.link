@@ -1,0 +1,8 @@
+# The data interface of the LTE modem keeps the kernel's name usb0, which the firewall, the NetworkManager profile and
+# sysctl of mowbite-host use; 73-usb-net-by-mac.link would name it after its MAC, which the modem can change.
+[Match]
+Driver=rndis_host
+Property=ID_VENDOR_ID=2c7c
+
+[Link]
+Name=usb0

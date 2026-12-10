@@ -4,17 +4,19 @@ One module for the power and heartbeat lines, the Simor and the XC9080
 bridge of the Tron (sources beside the patches), and its unit tests.
 
 diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
-index 98186f8..61db851 100644
+index 509d396..a535fea 100644
 --- a/drivers/media/i2c/Kconfig
 +++ b/drivers/media/i2c/Kconfig
-@@ -2240,6 +2240,31 @@ config VIDEO_SC132GS
+@@ -1865,6 +1865,34 @@ config VIDEO_SC132GS
  	  To compile this driver as a module, choose M here: the
  	  module will be called sc132gs.
  
 +config VIDEO_METOAK_STEREO
 +	tristate "Metoak stereo camera module (Airseekers Tron)"
-+	depends on I2C && VIDEO_V4L2 && VIDEO_V4L2_SUBDEV_API
++	depends on I2C && VIDEO_DEV
 +	depends on MEDIA_CAMERA_SUPPORT && GPIOLIB && OF
++	select MEDIA_CONTROLLER
++	select VIDEO_V4L2_SUBDEV_API
 +	select V4L2_FWNODE
 +	help
 +	  Support for the Metoak stereo camera module of the Airseekers
@@ -32,18 +34,19 @@ index 98186f8..61db851 100644
 +	help
 +	  Unit tests compiled into the drivers and run at boot by KUnit:
 +	  the enumerations end at their first index, setting a format
-+	  reports the fixed one and never reaches the chip, and the XC9080
++	  reports the fixed one and never reaches the chip, bus and frame
++	  interval are reported as rkcif asks for them, and the XC9080
 +	  writes the vendor's register sequences to start and stop the
 +	  stream, also when the bus fails. Only for test kernels.
 +
  config VIDEO_SC1346
  	tristate "SmartSens SC1346 sensor support"
- 	depends on I2C && VIDEO_V4L2
+ 	depends on I2C && VIDEO_DEV
 diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
-index 4b6ade1..fe24501 100644
+index dc4b73c..bfff36a 100644
 --- a/drivers/media/i2c/Makefile
 +++ b/drivers/media/i2c/Makefile
-@@ -141,6 +141,8 @@ obj-$(CONFIG_VIDEO_MT9V111) += mt9v111.o
+@@ -251,6 +251,8 @@ obj-$(CONFIG_VIDEO_SAA7185) += saa7185.o
  obj-$(CONFIG_VIDEO_SC031GS) += sc031gs.o
  obj-$(CONFIG_VIDEO_SC035GS) += sc035gs.o
  obj-$(CONFIG_VIDEO_SC132GS) += sc132gs.o

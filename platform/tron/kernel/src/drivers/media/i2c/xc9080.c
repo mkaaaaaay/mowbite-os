@@ -5,7 +5,7 @@
  * User space sets the bridge up over i2c with its full register table. This driver keeps the bridge clocked,
  * reports the one output that setup produces (1280x480 YUV 4:2:2, both eyes side by side, two CSI-2 lanes) and
  * starts and stops the MIPI output with the vendor's register writes. Setting a format never writes to the chip, so
- * it cannot undo the setup. Lanes and clock mode of the link come from the device tree endpoints, as before.
+ * it cannot undo the setup. Lanes and clock mode of the link come from the device tree endpoint.
  *
  * Registers: 16 bit address, 8 bit value; 0xfffd/0xfffe select the page (high/low) of the address.
  */
@@ -23,7 +23,6 @@
 #include <linux/uaccess.h>
 #include <media/media-entity.h>
 #include <media/v4l2-ctrls.h>
-#include <media/v4l2-fwnode.h>
 #include <media/v4l2-subdev.h>
 
 #include "metoak-stereo.h"
@@ -50,7 +49,6 @@
 #define XC9080_WIDTH		1280
 #define XC9080_HEIGHT		480
 #define XC9080_CODE		MEDIA_BUS_FMT_YVYU8_2X8
-#define XC9080_LANES		2
 #define XC9080_LINK_FREQ	480000000
 /* The values the vendor's driver reported. */
 #define XC9080_PIXEL_RATE	240000000
@@ -66,6 +64,7 @@ struct xc9080 {
 	struct v4l2_subdev sd;
 	struct media_pad pad;
 	struct v4l2_ctrl_handler ctrls;
+	struct v4l2_mbus_config_mipi_csi2 bus;
 	/* Serialises stream start and stop. */
 	struct mutex lock;
 	bool streaming;
@@ -153,7 +152,7 @@ static void xc9080_fill_fmt(struct v4l2_mbus_framefmt *fmt)
 }
 
 /* Get and set both report the fixed output; neither touches the chip. */
-static int xc9080_get_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_pad_config *cfg,
+static int xc9080_get_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 			  struct v4l2_subdev_format *format)
 {
 	if (format->pad)
@@ -162,7 +161,7 @@ static int xc9080_get_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_pad_config 
 	return 0;
 }
 
-static int xc9080_enum_mbus_code(struct v4l2_subdev *sd, struct v4l2_subdev_pad_config *cfg,
+static int xc9080_enum_mbus_code(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 				 struct v4l2_subdev_mbus_code_enum *code)
 {
 	if (code->pad || code->index)
@@ -171,7 +170,7 @@ static int xc9080_enum_mbus_code(struct v4l2_subdev *sd, struct v4l2_subdev_pad_
 	return 0;
 }
 
-static int xc9080_enum_frame_size(struct v4l2_subdev *sd, struct v4l2_subdev_pad_config *cfg,
+static int xc9080_enum_frame_size(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 				  struct v4l2_subdev_frame_size_enum *fse)
 {
 	if (fse->pad || fse->index || fse->code != XC9080_CODE)
@@ -183,7 +182,7 @@ static int xc9080_enum_frame_size(struct v4l2_subdev *sd, struct v4l2_subdev_pad
 	return 0;
 }
 
-static int xc9080_enum_frame_interval(struct v4l2_subdev *sd, struct v4l2_subdev_pad_config *cfg,
+static int xc9080_enum_frame_interval(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 				      struct v4l2_subdev_frame_interval_enum *fie)
 {
 	if (fie->pad || fie->index || fie->code != XC9080_CODE ||
@@ -194,11 +193,19 @@ static int xc9080_enum_frame_interval(struct v4l2_subdev *sd, struct v4l2_subdev
 	return 0;
 }
 
-static int xc9080_g_frame_interval(struct v4l2_subdev *sd, struct v4l2_subdev_frame_interval *fi)
+static int xc9080_get_frame_interval(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
+				     struct v4l2_subdev_frame_interval *fi)
 {
+	if (fi->pad)
+		return -EINVAL;
 	fi->interval.numerator = 1;
 	fi->interval.denominator = XC9080_FPS;
 	return 0;
+}
+
+static int xc9080_get_mbus_config(struct v4l2_subdev *sd, unsigned int pad, struct v4l2_mbus_config *config)
+{
+	return metoak_get_mbus_config(&to_xc9080(sd)->bus, pad, config);
 }
 
 static long xc9080_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg)
@@ -277,7 +284,6 @@ static const struct v4l2_subdev_core_ops xc9080_core_ops = {
 
 static const struct v4l2_subdev_video_ops xc9080_video_ops = {
 	.s_stream = xc9080_s_stream,
-	.g_frame_interval = xc9080_g_frame_interval,
 };
 
 static const struct v4l2_subdev_pad_ops xc9080_pad_ops = {
@@ -286,6 +292,8 @@ static const struct v4l2_subdev_pad_ops xc9080_pad_ops = {
 	.enum_frame_interval = xc9080_enum_frame_interval,
 	.get_fmt = xc9080_get_fmt,
 	.set_fmt = xc9080_get_fmt,
+	.get_frame_interval = xc9080_get_frame_interval,
+	.get_mbus_config = xc9080_get_mbus_config,
 };
 
 static const struct v4l2_subdev_ops xc9080_subdev_ops = {
@@ -314,23 +322,6 @@ static int xc9080_init_controls(struct xc9080 *xc)
 	return 0;
 }
 
-/* The endpoint must say two data lanes, the only setup user space writes. */
-static int xc9080_check_endpoint(struct device *dev)
-{
-	struct v4l2_fwnode_endpoint ep = { .bus_type = V4L2_MBUS_CSI2_DPHY };
-	struct fwnode_handle *fw;
-	int ret;
-
-	fw = fwnode_graph_get_next_endpoint(dev_fwnode(dev), NULL);
-	if (!fw)
-		return -EINVAL;
-	ret = v4l2_fwnode_endpoint_parse(fw, &ep);
-	fwnode_handle_put(fw);
-	if (ret)
-		return ret;
-	return ep.bus.mipi_csi2.num_data_lanes == XC9080_LANES ? 0 : -EINVAL;
-}
-
 static int xc9080_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
@@ -346,7 +337,7 @@ static int xc9080_probe(struct i2c_client *client)
 		return -ENOMEM;
 	xc->client = client;
 	mutex_init(&xc->lock);
-	ret = xc9080_check_endpoint(dev);
+	ret = metoak_parse_endpoint(dev, &xc->bus);
 	if (ret)
 		return dev_err_probe(dev, ret, "endpoint without two data lanes\n");
 
@@ -393,7 +384,7 @@ static int xc9080_probe(struct i2c_client *client)
 	pm_runtime_set_active(dev);
 	pm_runtime_enable(dev);
 	pm_runtime_idle(dev);
-	ret = v4l2_async_register_subdev_sensor_common(&xc->sd);
+	ret = v4l2_async_register_subdev_sensor(&xc->sd);
 	if (ret)
 		goto err_pm;
 	dev_info(dev, "chip id %04x, set up by user space\n", XC9080_ID);
@@ -409,7 +400,7 @@ err_clk:
 	return ret;
 }
 
-static int xc9080_remove(struct i2c_client *client)
+static void xc9080_remove(struct i2c_client *client)
 {
 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
 	struct xc9080 *xc = to_xc9080(sd);
@@ -420,7 +411,6 @@ static int xc9080_remove(struct i2c_client *client)
 	pm_runtime_disable(&client->dev);
 	clk_disable_unprepare(xc->xvclk);
 	mutex_destroy(&xc->lock);
-	return 0;
 }
 
 static const struct of_device_id xc9080_of_match[] = {
@@ -434,7 +424,7 @@ struct i2c_driver xc9080_driver = {
 		.name = XC9080_NAME,
 		.of_match_table = xc9080_of_match,
 	},
-	.probe_new = xc9080_probe,
+	.probe = xc9080_probe,
 	.remove = xc9080_remove,
 };
 

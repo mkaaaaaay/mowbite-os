@@ -67,8 +67,7 @@ if [ "$(cat kernels.stamp 2>/dev/null)" != "$stamp" ]; then
 fi
 cd linux-qemu
 
-# Static checks of the own sources as they are now: checkpatch (style and common mistakes) and sparse. W=1 is out: it
-# rebuilds the vdso with flags the Rockchip gcc-wrapper.py turns into errors.
+# Static checks of the own sources as they are now: checkpatch (style and common mistakes) and sparse.
 cp -r /kernel/src/. .
 OWN="drivers/media/i2c/metoak-stereo.h drivers/media/i2c/metoak-module.c drivers/media/i2c/metoak-power.c
      drivers/media/i2c/mosimor.c drivers/media/i2c/xc9080.c drivers/media/i2c/mosimor-test.c drivers/media/i2c/xc9080-test.c"

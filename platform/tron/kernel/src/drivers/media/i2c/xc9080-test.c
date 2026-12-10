@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Unit tests of the XC9080 driver, compiled into xc9080.c (CONFIG_VIDEO_METOAK_STEREO_KUNIT_TEST): the enumerations
- * refuse every index but 0 (the vendor's driver read past its table there), setting a format writes nothing, and a
- * stream start and stop write exactly the vendor's sequences, on a fake i2c bus that records every write.
+ * refuse every index but 0 (the vendor's driver read past its table there), setting a format writes nothing, the bus
+ * and frame interval rkcif asks for before a stream are reported, and a stream start and stop write exactly the
+ * vendor's sequences, on a fake i2c bus that records every write.
  */
 
 #include <kunit/test.h>
@@ -40,7 +41,7 @@ static u32 xc9080_test_func(struct i2c_adapter *adap)
 }
 
 static const struct i2c_algorithm xc9080_test_algo = {
-	.master_xfer = xc9080_test_xfer,
+	.xfer = xc9080_test_xfer,
 	.functionality = xc9080_test_func,
 };
 
@@ -137,6 +138,31 @@ static void xc9080_test_set_fmt(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, ctx->bus->writes, 0u);
 }
 
+/* As rkcif and the D-PHY call them before every stream: through the core, on the active state. */
+static void xc9080_test_bus(struct kunit *test)
+{
+	struct xc9080_test_ctx *ctx = test->priv;
+	struct v4l2_subdev *sd = &ctx->xc->sd;
+	struct v4l2_subdev_frame_interval fi = { .which = V4L2_SUBDEV_FORMAT_ACTIVE };
+	struct v4l2_mbus_config cfg;
+
+	ctx->xc->bus.num_data_lanes = METOAK_LANES;
+	ctx->xc->bus.flags = V4L2_MBUS_CSI2_NONCONTINUOUS_CLOCK;
+	memset(&cfg, 0xff, sizeof(cfg));
+	KUNIT_EXPECT_EQ(test, v4l2_subdev_call(sd, pad, get_mbus_config, 0, &cfg), 0);
+	KUNIT_EXPECT_EQ(test, (int)cfg.type, (int)V4L2_MBUS_CSI2_DPHY);
+	KUNIT_EXPECT_EQ(test, (int)cfg.bus.mipi_csi2.num_data_lanes, METOAK_LANES);
+	KUNIT_EXPECT_EQ(test, cfg.bus.mipi_csi2.flags, (unsigned int)V4L2_MBUS_CSI2_NONCONTINUOUS_CLOCK);
+	KUNIT_EXPECT_EQ(test, v4l2_subdev_call(sd, pad, get_mbus_config, 1, &cfg), -EINVAL);
+
+	KUNIT_EXPECT_EQ(test, v4l2_subdev_call_state_active(sd, pad, get_frame_interval, &fi), 0);
+	KUNIT_EXPECT_EQ(test, fi.interval.numerator, 1u);
+	KUNIT_EXPECT_EQ(test, fi.interval.denominator, (u32)XC9080_FPS);
+	fi.pad = 1;
+	KUNIT_EXPECT_EQ(test, xc9080_get_frame_interval(sd, NULL, &fi), -EINVAL);
+	KUNIT_EXPECT_EQ(test, ctx->bus->writes, 0u);
+}
+
 static void xc9080_test_expect_log(struct kunit *test, const struct xc9080_reg *log,
 				   const struct xc9080_reg *seq, size_t n)
 {
@@ -194,6 +220,7 @@ static void xc9080_test_stream_error(struct kunit *test)
 static struct kunit_case xc9080_test_cases[] = {
 	KUNIT_CASE(xc9080_test_enum_index),
 	KUNIT_CASE(xc9080_test_set_fmt),
+	KUNIT_CASE(xc9080_test_bus),
 	KUNIT_CASE(xc9080_test_stream),
 	KUNIT_CASE(xc9080_test_stream_error),
 	{}
