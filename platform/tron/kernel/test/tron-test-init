@@ -65,28 +65,29 @@ start_docker() {
 lkdtm() {
     sysctl -q kernel.panic=10 kernel.panic_on_oops=1 kernel.softlockup_panic=1 kernel.hardlockup_panic=1
     sysctl -q kernel.hung_task_timeout_secs=10
-    say "TRIGGERED $1 at $(cut -d' ' -f1 /proc/uptime)"
+    # Through the kernel log, which reaches the console at once: a write to /dev/console can wait for the serial port's
+    # runtime resume, and a fault on this CPU stops that.
+    echo "TRON-TEST: $TEST: TRIGGERED $1 at $(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
     echo "$1" > /sys/kernel/debug/provoke-crash/DIRECT
 }
 
 case $TEST in
 boot)
     check "no kernel warnings since boot" kernel_clean
-    check "release name" sh -c 'uname -r | grep -qx "5.10.209-mowbite"'
+    check "own release name" sh -c 'uname -r | grep -qx "[0-9.]*-mowbite"'
     check "cgroup controllers memory pids io cpu" sh -c 'c=$(cat /sys/fs/cgroup/cgroup.controllers); for x in memory pids io cpu cpuset; do echo " $c " | grep -q " $x " || exit 1; done'
     check "overlay and mqueue file systems" sh -c 'grep -qw overlay /proc/filesystems && grep -qw mqueue /proc/filesystems'
-    # The hard lockup detector of this tree (each CPU checks the next) runs with the soft one and leaves nmi_watchdog
-    # at 0; lkdtm-hardlockup shows it works.
+    # The hard lockup detector runs with the soft one; lkdtm-hardlockup shows it works.
     check "hang detectors on, panics left to the rootfs" sh -c 'cd /proc/sys/kernel && v=$(for f in watchdog hung_task_timeout_secs softlockup_panic hardlockup_panic hung_task_panic panic_on_oops panic; do printf "%s=%s " $f "$(cat $f)"; done) && echo "$v" && test "$v" = "watchdog=1 hung_task_timeout_secs=120 softlockup_panic=0 hardlockup_panic=0 hung_task_panic=0 panic_on_oops=0 panic=0 "'
     check "unprivileged BPF off" sh -c 'test "$(cat /proc/sys/kernel/unprivileged_bpf_disabled)" = 2'
     ;;
 kunit)
     # KUnit ran at boot; every suite line must say ok.
-    dmesg | grep -E '^\[ *[0-9.]+\] +(not )?ok [0-9]+ - ' > /tmp/kunit
+    dmesg | grep -E '^\[ *[0-9.]+\] +(not )?ok [0-9]+ ' > /tmp/kunit
     check "suites ran" grep -q 'metoak-xc9080' /tmp/kunit
     check "suites ran" grep -q 'metoak-mosimor' /tmp/kunit
     check "all tests ok" sh -c '! dmesg | grep -q "not ok"'
-    dmesg | grep -E '# |ok [0-9]' | grep -E 'metoak|ok [0-9]+ - ' > /dev/console
+    dmesg | grep -E '# |ok [0-9]' | grep -E 'metoak|ok [0-9]+ ' > /dev/console
     ;;
 rfkill | rfkill-unfixed)
     for f in lpm btwrite powerupkey; do

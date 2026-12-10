@@ -62,12 +62,11 @@ static int metoak_power_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int metoak_power_remove(struct platform_device *pdev)
+static void metoak_power_remove(struct platform_device *pdev)
 {
 	struct metoak_power *p = platform_get_drvdata(pdev);
 
-	del_timer_sync(&p->beat);
-	return 0;
+	timer_delete_sync(&p->beat);
 }
 
 static const struct of_device_id metoak_power_of_match[] = {
