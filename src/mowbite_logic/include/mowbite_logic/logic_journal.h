@@ -248,7 +248,8 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::SetShapeOutside, &L::OnSetupMotion, &L::TickSetup, &L::OnSetupBlade, &L::OnObstacleStatus,
       &L::SetObstacleMode, &L::OnCutAnswer, &L::RefuseDockCheck, &L::AgeDockPose, &L::AgeObstacles,
       &L::SetDataRollback, &L::CalibrationStart, &L::OnSetupBladeWithHold, &L::TickAlign,
-      &L::OnBladeAllowed, &L::SetBodyWidth, &L::RestoreDriveOnLock, &L::SetObstacleWatch, &L::TickManual);
+      &L::OnBladeAllowed, &L::SetBodyWidth, &L::RestoreDriveOnLock, &L::SetObstacleWatch, &L::TickManual,
+      &L::RestoreDockingHistory);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};
@@ -278,6 +279,8 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
     a.template Args<&L::SetDataRollback>([](const auto& o, mowbite_logic::json& note) {
       o.ShiftWallIn(&note, {"t", "backup_of"});
     });
+    a.template Args<&L::RestoreDockingHistory>(
+        [](const auto& o, mowbite_logic::json& tries) { o.ShiftWallIn(&tries, {"t"}); });
     a.template Args<&L::ReportRestart>([](const auto& o, mowbite_logic::RestartReport& report) {
       if (report.crashed_at > 0) report.crashed_at += o.shift_s();
     });

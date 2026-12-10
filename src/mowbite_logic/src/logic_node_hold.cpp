@@ -1,6 +1,7 @@
 // The hold of the updater at the node: system.hold, hold.json across a restart, its end and mowbite/hold; the note of
-// a way back of the data and the lock of the drive-on across a restart.
+// a way back of the data and the lock of the drive-on and the tries of docking across a restart.
 #include <string>
+#include <utility>
 
 #include "logic_node.h"
 
@@ -229,6 +230,39 @@ void LogicNode::SaveDriveOnLockIfChanged() {
     drive_on_saved_ = text;
   }
   writer_->Submit(drive_on_path_, text);
+}
+
+// The tries of docking from before the restart; a file that cannot be read starts an empty one.
+void LogicNode::RestoreDockingHistory() {
+  if (data_dir_.empty()) return;
+  docking_history_path_ = data_dir_ + "/" + DockingHistory::kFile;
+  std::string text;
+  std::string error;
+  const mowbite_hold::FileRead read =
+      mowbite_hold::ReadSmallFile(docking_history_path_, 2 * DockingHistory::kMaxBytes, &text, &error);
+  if (read == mowbite_hold::FileRead::kMissing) return;
+  if (read != mowbite_hold::FileRead::kText) {
+    RCLCPP_ERROR(get_logger(), "%s cannot be read%s", docking_history_path_.c_str(),
+                 error.empty() ? "" : (": " + error).c_str());
+    return;
+  }
+  core_.Call<&LogicCore::RestoreDockingHistory>(ParseDockingHistory(text));
+  // Written again only once a try ends.
+  docking_history_saved_ = core_.View().DockingHistoryNow().version();
+}
+
+// docking_history.jsonl follows the ring of the core; a write that failed is queued again. Without the mutex.
+void LogicNode::SaveDockingHistoryIfChanged() {
+  if (docking_history_path_.empty() || !writer_) return;
+  std::string text;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const DockingHistory& history = core_.View().DockingHistoryNow();
+    if (history.version() == docking_history_saved_ && !docking_history_failed_.exchange(false)) return;
+    docking_history_saved_ = history.version();
+    text = history.Text();
+  }
+  writer_->Submit(docking_history_path_, std::move(text));
 }
 
 // data.rollback.confirm: the note goes first, then the lock; a note that cannot be removed keeps it.

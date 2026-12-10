@@ -62,6 +62,11 @@ double CoreFacts::clock_offset() const {
   return read_->clock_offset_;
 }
 
+bool CoreFacts::RtkFixed() const {
+  constexpr double kRtkFixAge = 2.0;
+  return read_->rtk_fix_s_ && read_->hw_.time_s - *read_->rtk_fix_s_ <= kRtkFixAge;
+}
+
 std::string CoreFacts::InvalidRun(const ScheduleRun& run) const {
   return read_->InvalidRun(run);
 }

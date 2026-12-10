@@ -35,6 +35,8 @@ class CoreFacts {
   Reason ScheduleProblem(const StartRequest& request, const ScheduleRun& run, double now_s) const;
   bool SunsetWanted() const;
   bool clock_safe() const;
+  // An RTK fixed position came within the last kRtkFixAge s of the hardware status.
+  bool RtkFixed() const;
   const std::string& clock_reason() const;
   const std::optional<std::pair<double, double>>& datum() const;
   const std::optional<DockPose>& dock() const;

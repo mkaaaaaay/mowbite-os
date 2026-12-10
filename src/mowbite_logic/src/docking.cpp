@@ -83,6 +83,10 @@ double DockingSequence::Across(double x, double y) const {
   return (y - a.y) * std::cos(station_.heading) - (x - a.x) * std::sin(station_.heading);
 }
 
+double DockingSequence::HeadingOff(double heading) const {
+  return Normalize(heading - facing_);
+}
+
 bool DockingSequence::OnLine(double x, double y, double heading) const {
   const double along = Along(x, y);
   return along > kOutMin && along <= config_.approach_distance + config_.overshoot + kOutMin &&
@@ -270,7 +274,7 @@ std::string DockingSequence::CheckGate(double across, double heading, float accu
                   std::abs(across), config_.gate_lateral);
     return text;
   }
-  const double off = std::abs(Normalize(heading - facing_));
+  const double off = std::abs(HeadingOff(heading));
   if (off > config_.gate_heading) {
     std::snprintf(text, sizeof(text),
                   "at the gate the mower faced %.1f deg off the line of the docking station, at most %.1f deg allowed",

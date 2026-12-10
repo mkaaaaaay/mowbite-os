@@ -2028,3 +2028,100 @@ TEST(DockingEscape, ALegThatFailsCountsTheTry) {
   core.OnDockingLegEnded(LegEnd::kFailed, Reason("TIMEOUT", "the mower does not move"));
   Retried(core.TakeEvents(), "failed");
 }
+
+TEST(DockingHistory, ATryThatDocksKeepsTheGateTheContactAndTheCharge) {
+  TestCore core = OntoTheContacts();
+  core.OnHardwareStatus(At(Healthy(), 90.0));
+  core.OnPose(PoseAt(-1.02, 0.0, 0.0));
+  core.OnHardwareStatus(At(Healthy(false, true), 95.0));
+  core.OnHardwareStatus(At(Healthy(true), 96.0));
+  core.OnHardwareStatus(Charging(97.0, 2.5f));
+  core.OnHardwareStatus(Charging(102.0, 2.5f));
+  ASSERT_TRUE(core.Idle());
+  const auto& tries = core.DockingHistoryNow().tries();
+  ASSERT_EQ(tries.size(), 1u);
+  const json& record = tries.back();
+  EXPECT_EQ(record["result"], "docked") << record;
+  EXPECT_TRUE(record["reason"].is_null());
+  EXPECT_EQ(record["guide"], "position");
+  EXPECT_EQ(record["try"], 1);
+  EXPECT_TRUE(record["t"].is_null()) << "no safe clock";
+  // At the gate (-0.74, 0.01) facing 3 degrees off, without RTK fixed.
+  EXPECT_DOUBLE_EQ(record["gate"]["across"].get<double>(), -0.01) << record;
+  EXPECT_DOUBLE_EQ(std::abs(record["gate"]["heading"].get<double>()), 3.0);
+  EXPECT_DOUBLE_EQ(record["gate"]["accuracy"].get<double>(), 0.02);
+  EXPECT_EQ(record["rtk"]["approach"], "not_fixed");
+  EXPECT_EQ(record["rtk"]["gate"], "not_fixed");
+  // First raw contact 0.02 m past the station, 95 s after the gate; the charge confirmed 7 s after it.
+  EXPECT_DOUBLE_EQ(record["contact"]["along"].get<double>(), 0.02) << record;
+  EXPECT_DOUBLE_EQ(record["contact"]["gate_s"].get<double>(), 95.0);
+  EXPECT_DOUBLE_EQ(record["contact"]["charge_s"].get<double>(), 7.0);
+  EXPECT_DOUBLE_EQ(record["contact"]["current"].get<double>(), 2.5);
+  EXPECT_EQ(record["nudges"], 0);
+  EXPECT_FALSE(core.DockingHistoryNow().tries().empty());
+}
+
+TEST(DockingHistory, RtkFixedAtTheApproachPointAndTheClock) {
+  TestCore core = Ready(Tron());
+  core.OnClock(true, "", 1.8e9);
+  core.OnHardwareStatus(At(Healthy(), 10.0));
+  CompleteJob(core);
+  Take(core, DockingLeg::Kind::kApproach);
+  core.OnPose(PoseAt(-0.21, 0.01, Rad(3)));
+  core.OnGnssFix(-0.21, 0.01);
+  core.OnHardwareStatus(At(Healthy(), 11.5));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  Take(core, DockingLeg::Kind::kLine);
+  // At the gate the fix is 2.5 s old.
+  core.OnHardwareStatus(At(Healthy(), 12.5));
+  core.OnPose(PoseAt(-0.74, 0.01, Rad(-3)));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  ASSERT_EQ(core.OnAction(kAbort), ActionResult::kDone);
+  const auto& tries = core.DockingHistoryNow().tries();
+  ASSERT_EQ(tries.size(), 1u);
+  const json& record = tries.back();
+  EXPECT_EQ(record["rtk"]["approach"], "fixed") << record;
+  EXPECT_EQ(record["rtk"]["gate"], "not_fixed");
+  EXPECT_EQ(record["t"], 1800000010);
+  EXPECT_EQ(record["result"], "aborted");
+  EXPECT_TRUE(record["contact"].is_null());
+}
+
+TEST(DockingHistory, ARetryEndsOneTryAndOpensTheNext) {
+  TestCore core = OntoTheContacts();
+  core.OnPose(PoseAt(-1.04, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  Take(core, DockingLeg::Kind::kNudge);
+  core.OnPose(PoseAt(-0.99, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  Take(core, DockingLeg::Kind::kContact);
+  core.OnPose(PoseAt(-1.04, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  Take(core, DockingLeg::Kind::kOut);
+  EXPECT_TRUE(core.DockingHistoryNow().tries().empty()) << "counted once out at the approach point";
+  core.OnPose(PoseAt(-0.22, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  const auto& tries = core.DockingHistoryNow().tries();
+  ASSERT_EQ(tries.size(), 1u);
+  EXPECT_EQ(tries.back()["result"], "retry");
+  EXPECT_EQ(tries.back()["reason"], "dock_failed");
+  EXPECT_EQ(tries.back()["nudges"], 1);
+  // The next try is open: aborting it ends it.
+  ASSERT_EQ(core.OnAction(kAbort), ActionResult::kDone);
+  ASSERT_EQ(core.DockingHistoryNow().tries().size(), 2u);
+  EXPECT_EQ(core.DockingHistoryNow().tries().back()["try"], 2);
+  EXPECT_EQ(core.DockingHistoryNow().tries().back()["result"], "aborted");
+}
+
+TEST(DockingHistory, TheTriesOfTheFileComeFirst) {
+  TestCore core = Ready(Tron());
+  core.RestoreDockingHistory(json::array({json{{"try", 1}, {"result", "docked"}}, 3, json{{"try", 2}}}));
+  EXPECT_EQ(core.DockingHistoryNow().tries().size(), 2u);
+  const uint64_t version = core.DockingHistoryNow().version();
+  CompleteJob(core);
+  Take(core, DockingLeg::Kind::kApproach);
+  ASSERT_EQ(core.OnAction(kAbort), ActionResult::kDone);
+  ASSERT_EQ(core.DockingHistoryNow().tries().size(), 3u);
+  EXPECT_GT(core.DockingHistoryNow().version(), version);
+  EXPECT_EQ(core.DockingHistoryNow().tries().front()["result"], "docked");
+}

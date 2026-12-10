@@ -104,6 +104,9 @@ class LogicCore {
   // The lock the node kept in data_dir over a restart: it stands again, with its place (with_place) unless that is no
   // number or an emergency lasts.
   void RestoreDriveOnLock(bool with_place, double x, double y);
+  // The tries of docking the node kept in data_dir (ParseDockingHistory), and the ring for it to write.
+  void RestoreDockingHistory(const json& tries);
+  const DockingHistory& DockingHistoryNow() const;
   // Why a drive cannot start now (BUSY, EMERGENCY, NO_SAFETY_MEASUREMENT, position), empty if it can.
   Reason DriveProblem() const;
   // Starts a drive to (x, y): empty if it may start, else why not (event DRIVE_REFUSED). Shown as IDLE with the sub
@@ -718,6 +721,8 @@ class LogicCore {
   std::string clock_reason_ = "no_report";
   double clock_offset_ = 0;
   std::optional<std::pair<double, double>> datum_;
+  // s of the hardware status at the last RTK fixed position (OnGnssFix).
+  std::optional<double> rtk_fix_s_;
   bool blades_running_ = false;
   // The reason of StartProblem() at the last actions, empty while a start would go.
   std::string last_start_reason_ = "-";

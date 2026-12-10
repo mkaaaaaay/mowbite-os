@@ -106,6 +106,8 @@ class DockingSequence {
   // m from the approach point along the way in (towards the station), and across it (left positive).
   double Along(double x, double y) const;
   double Across(double x, double y) const;
+  // rad heading is off the way the mower faces on the line, -pi to pi.
+  double HeadingOff(double heading) const;
   // Whether base_link stands on the line between the approach point and the station facing along it either way, where
   // a try begins by driving straight out to the approach point.
   bool OnLine(double x, double y, double heading) const;

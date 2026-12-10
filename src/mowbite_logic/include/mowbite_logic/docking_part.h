@@ -6,6 +6,7 @@
 #include <string>
 
 #include "mowbite_logic/core_access.h"
+#include "mowbite_logic/docking_history.h"
 
 namespace mowbite_logic {
 
@@ -97,6 +98,12 @@ class DockingPart {
   bool obstacle_wait() const {
     return docking_obstacle_wait_;
   }
+  DockingHistory& history() {
+    return history_;
+  }
+  const DockingHistory& history() const {
+    return history_;
+  }
 
  private:
   // The reason of the last DOCK_OUTSIDE_AREAS while it holds, empty while the station fits.
@@ -164,6 +171,14 @@ class DockingPart {
   void OnChargeResult(CoreAccess core, ChargeCheck::Result result);
   void ChargingLost(CoreAccess core, const Reason& why);
   void Docked(CoreAccess core);
+  // The record of the try (history_): opened once per try, its gate, RTK at the approach point and the gate, its first
+  // contact and the confirmed charge, closed with the result.
+  void OpenTry(CoreFacts core);
+  void CloseTry(const std::string& result, const std::string& reason);
+  void NoteRtk(CoreFacts core, const char* where);
+  void NoteGate(CoreFacts core, double across, double heading_off, float accuracy);
+  void NoteContact(CoreFacts core);
+  void NoteCharge(CoreFacts core, double current);
 
   // Docking: its tries, the leg due for the node and the kind of the one on its way (and of the last one), stopped at a
   // first contact, a failed try waiting for the mower to drive out, and the wait for a good position.
@@ -236,6 +251,10 @@ class DockingPart {
   double marker_clock_ = 0;
   // Whether charging is confirmed on the station, and its loss.
   ChargeWatch charge_watch_;
+  // The tries so far; s of the hardware status when the open try passed the gate and first had a contact.
+  DockingHistory history_;
+  std::optional<double> try_gate_s_;
+  std::optional<double> try_contact_s_;
 };
 
 }  // namespace mowbite_logic

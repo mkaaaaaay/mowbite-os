@@ -313,7 +313,16 @@ void LogicCore::TrySunset(double now_s) {
 }
 
 void LogicCore::OnGnssFix(double x, double y) {
+  rtk_fix_s_ = hw_.time_s;
   undocking_.OnGnssFix(CoreAccess(*this), x, y);
+}
+
+void LogicCore::RestoreDockingHistory(const json& tries) {
+  docking_part_.history().Restore(tries);
+}
+
+const DockingHistory& LogicCore::DockingHistoryNow() const {
+  return docking_part_.history();
 }
 
 void LogicCore::BeginDockCheck(DockCheck purpose) {

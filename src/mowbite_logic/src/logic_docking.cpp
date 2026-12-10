@@ -115,6 +115,7 @@ void DockingPart::BeginDocking(CoreAccess core) {
   const Point2 p = docking_.ApproachPoint();
   core.Notify("Docking: to (" + Metres(p.x) + ", " + Metres(p.y) + ") in front of the docking station, then " +
          (core.ContactsBack() ? "backwards" : "forwards") + " onto it");
+  OpenTry(core);
   NextDockingTry(core);
 }
 
@@ -178,6 +179,7 @@ std::optional<DockingLeg> DockingPart::TakeDockingLeg(CoreAccess core) {
   }
   std::optional<DockingLeg> leg;
   leg.swap(docking_leg_due_);
+  if (leg->kind == DockingLeg::Kind::kLine) NoteRtk(core, "approach");
   docking_leg_ = leg->kind;
   docking_leg_reverse_ = leg->reverse;
   docking_leg_frame_ = leg->frame;
@@ -217,6 +219,7 @@ void DockingPart::OnDockingContact(CoreAccess core) {
   if (!onto) return;
   const bool raw = core.hw().telemetry_ok && core.hw().dock_contact_raw;
   if (raw && !docking_hold_) {
+    NoteContact(core);
     // G18: one zero command, the driver sends three zero frames and then nothing while the contact settles.
     docking_hold_ = true;
     core.effects().SetDue<StopRequest>(true);
@@ -333,6 +336,7 @@ void DockingPart::OnDockingLegEnded(CoreAccess core, LegEnd end, const Reason& r
       const bool no_contact = hw.telemetry_ok && !hw.dock_contact && !hw.dock_contact_raw;
       if (no_contact && !std::exchange(nudged_, true)) {
         core.Notify("Docking: no contact at the end of the line, a little back and onto the contacts once more");
+        if (json* record = history_.open()) (*record)["nudges"] = 1;
         docking_leg_due_ = Legs().Nudge();
         break;
       }
@@ -491,6 +495,7 @@ ChargeSample DockingPart::ChargeSampleNow(CoreFacts core) const {
 }
 
 void DockingPart::BeginChargeCheck(CoreAccess core) {
+  NoteContact(core);
   // The mower stands since the first raw contact: the leg ends, nothing drives while the charge is checked.
   CancelDockingLeg(core, Reason("STOPPED", "Contact with the docking station"));
   docking_gps_wait_ = false;
@@ -509,12 +514,14 @@ void DockingPart::OnChargeResult(CoreAccess core, ChargeCheck::Result result) {
     case ChargeCheck::Result::kCharging:
       std::snprintf(text, sizeof(text), "Docking: charging at %.2f A", check.max_current());
       core.Notify(text);
+      NoteCharge(core, check.max_current());
       Docked(core);
       return;
     case ChargeCheck::Result::kFull:
       std::snprintf(text, sizeof(text), "Docking: the contact held, the battery at %d %% needs no charge current",
                     check.percentage());
       core.Notify(text);
+      NoteCharge(core, check.max_current());
       Docked(core);
       return;
     case ChargeCheck::Result::kContactLost:
@@ -557,6 +564,7 @@ void DockingPart::CountDockingFailure(CoreAccess core, Reason why, bool last) {
   json details = json::object();
   PutReason(&details, type, Reason(why).With("attempts", docking_.failures()).With("guide", Guide()));
   core.AddEvent(type, std::move(details));
+  CloseTry(again ? "retry" : "failed", why.code);
   // Each try chooses its way anew.
   if (!docking_test_) marker_docking_ = try_by_marker_ = try_by_position_ = false;
   if (!again) {
@@ -566,6 +574,7 @@ void DockingPart::CountDockingFailure(CoreAccess core, Reason why, bool last) {
   }
   core.Notify("Docking: try " + std::to_string(docking_.failures() + 1) + " of " +
                      std::to_string(docking_.config().retry_count + 1));
+  OpenTry(core);
   NextDockingTry(core);
 }
 
@@ -686,6 +695,7 @@ void DockingPart::Docked(CoreAccess core) {
   nudged_ = false;
   charge_watch_.Confirm();
   core.AddEvent("DOCKED", {{"guide", Guide()}});
+  CloseTry("docked", "");
   core.Notify("Docked");
   if (Series()) {
     TestRunEnded(core, Reason());
@@ -697,6 +707,7 @@ void DockingPart::Docked(CoreAccess core) {
 void DockingPart::EndDocking(CoreAccess core, const Reason& why) {
   // A run of a series ended on its way by a stop of any kind.
   TestRunEnded(core, Reason("STOPPED", why.message));
+  CloseTry("aborted", why.code);
   CancelDockingLeg(core, why);
   docking_failure_.reset();
   docking_gps_wait_ = false;
@@ -707,4 +718,70 @@ void DockingPart::EndDocking(CoreAccess core, const Reason& why) {
   EndMarkerDocking();
   core.SetState(State::kIdle);
 }
+
+namespace {
+// To digits after the point, for the history.
+double Rounded(double value, int digits) {
+  const double scale = std::pow(10.0, digits);
+  return std::round(value * scale) / scale;
+}
+}  // namespace
+
+void DockingPart::OpenTry(CoreFacts core) {
+  if (history_.open()) return;
+  try_gate_s_.reset();
+  try_contact_s_.reset();
+  const double unix_s = core.hw().time_s + core.clock_offset();
+  history_.Begin(json{{"t", core.clock_safe() ? json(std::llround(unix_s)) : json()},
+                      {"job_id", core.JobId().empty() ? json() : json(core.JobId())},
+                      {"try", docking_.failures() + 1},
+                      {"guide", nullptr},
+                      {"gate", nullptr},
+                      {"rtk", {{"approach", nullptr}, {"gate", nullptr}}},
+                      {"contact", nullptr},
+                      {"nudges", 0}});
+}
+
+void DockingPart::CloseTry(const std::string& result, const std::string& reason) {
+  json* record = history_.open();
+  if (!record) return;
+  (*record)["guide"] = Guide();
+  history_.End(result, reason);
+}
+
+void DockingPart::NoteRtk(CoreFacts core, const char* where) {
+  if (json* record = history_.open()) (*record)["rtk"][where] = core.RtkFixed() ? "fixed" : "not_fixed";
+}
+
+void DockingPart::NoteGate(CoreFacts core, double across, double heading_off, float accuracy) {
+  try_gate_s_ = core.hw().time_s;
+  NoteRtk(core, "gate");
+  if (json* record = history_.open()) {
+    (*record)["gate"] = {{"across", Rounded(across, 3)},
+                         {"heading", Rounded(heading_off * 180.0 / M_PI, 1)},
+                         {"accuracy", Rounded(accuracy, 3)}};
+  }
+}
+
+void DockingPart::NoteContact(CoreFacts core) {
+  json* record = history_.open();
+  if (!record || try_contact_s_) return;
+  try_contact_s_ = core.hw().time_s;
+  const auto& pose = core.pose();
+  json contact = {{"along", nullptr}, {"gate_s", nullptr}, {"charge_s", nullptr}, {"current", nullptr}};
+  // Along the line in the map: past the station positive.
+  if (pose && !marker_docking_) {
+    contact["along"] = Rounded(docking_.Along(pose->x, pose->y) - docking_.config().approach_distance, 3);
+  }
+  if (try_gate_s_) contact["gate_s"] = Rounded(*try_contact_s_ - *try_gate_s_, 1);
+  (*record)["contact"] = std::move(contact);
+}
+
+void DockingPart::NoteCharge(CoreFacts core, double current) {
+  json* record = history_.open();
+  if (!record || !try_contact_s_ || !(*record)["contact"].is_object()) return;
+  (*record)["contact"]["charge_s"] = Rounded(core.hw().time_s - *try_contact_s_, 1);
+  (*record)["contact"]["current"] = Rounded(current, 2);
+}
+
 }  // namespace mowbite_logic

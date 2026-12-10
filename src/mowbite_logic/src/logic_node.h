@@ -220,6 +220,8 @@ class LogicNode : public rclcpp::Node {
   void PublishDataRollbackIfChanged();
   void RestoreDriveOnLock();
   void SaveDriveOnLockIfChanged();
+  void RestoreDockingHistory();
+  void SaveDockingHistoryIfChanged();
   static bool Ours(const mowbite_api::Command& command);
   void PublishRpcMethods();
   void OnCalibrationStatus(const mowbite_msgs::msg::CalibrationStatus& msg);
@@ -423,6 +425,11 @@ class LogicNode : public rclcpp::Node {
   std::string drive_on_path_;
   std::string drive_on_saved_;
   std::atomic<bool> drive_on_failed_{false};
+  // The tries of docking: docking_history.jsonl (empty without data_dir), the version of the ring last queued and
+  // whether its last write failed.
+  std::string docking_history_path_;
+  uint64_t docking_history_saved_ = 0;
+  std::atomic<bool> docking_history_failed_{false};
   // os-session.json and checkpoint.json after the start; null without data_dir and during the stop.
   std::unique_ptr<mowbite_hold::FileWriter> writer_;
   mowbite_hold::HoldTimer hold_;

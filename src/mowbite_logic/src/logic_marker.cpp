@@ -205,6 +205,7 @@ void DockingPart::DriveOutForNextRun(CoreAccess core) {
   test_next_run_ = true;
   marker_started_ = false;
   core.Notify("Docking test: out to the start of the line, then " + next);
+  OpenTry(core);
   SetDockingLeg(core, marker_legs_.Out(p.x, p.y, p.heading, test_start_along_));
 }
 
@@ -402,8 +403,9 @@ Reason DockingPart::GateProblem(CoreAccess core) {
   };
   if (!marker_docking_) {
     if (!mower || !mower->orientation_valid) return failed("at the gate there was no position with a heading");
-    return failed(docking_.CheckGate(docking_.Across(mower->x, mower->y), mower->heading,
-                                     mower->position_accuracy, core.DockAccuracyLimit()));
+    const double across = docking_.Across(mower->x, mower->y);
+    NoteGate(core, across, docking_.HeadingOff(mower->heading), mower->position_accuracy);
+    return failed(docking_.CheckGate(across, mower->heading, mower->position_accuracy, core.DockAccuracyLimit()));
   }
   if (!DockPoseGood(core)) return failed("at the gate the marker gave no good pose");
   // The scale and the map first: a marker of the wrong size or at the wrong place guides nothing, whatever else fails.
@@ -416,6 +418,7 @@ Reason DockingPart::GateProblem(CoreAccess core) {
   const DockPoseSample& p = *marker_.pose();  // NOLINT(bugprone-unchecked-optional-access): good means there is one
   // Beside the line by the marker beside the axis: the marker yaw turns the station frame about the marker.
   const double side = SideOffset(marker_legs_, core.config().marker, p.x, p.y, p.heading);
+  NoteGate(core, side, marker_legs_.HeadingOff(p.heading), p.position_accuracy);
   return failed(marker_legs_.CheckGate(side, p.heading, p.position_accuracy, MarkerAccuracyLimit(core, p.x, p.y)));
 }
 

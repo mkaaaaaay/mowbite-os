@@ -36,7 +36,7 @@ add_library(mowbite_logic_core STATIC src/reasons.cpp src/logic_core.cpp src/are
   src/logic_align.cpp src/marker_dock.cpp src/logic_marker.cpp src/logic_release.cpp src/core_access.cpp src/logic_parts.cpp
   src/logic_schedule.cpp src/logic_going_home.cpp
   src/logic_undocking.cpp src/logic_docking.cpp src/logic_mowing.cpp src/logic_obstacle.cpp src/logic_sensors.cpp
-  src/station_keep_out.cpp src/logic_manual.cpp)
+  src/station_keep_out.cpp src/logic_manual.cpp src/docking_history.cpp)
 target_include_directories(mowbite_logic_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -69,7 +69,8 @@ if(BUILD_TESTING)
     test/test_logic_align.cpp test/test_logic_commands.cpp test/test_home_watch.cpp test/test_logic_home.cpp
     test/test_logic_restart.cpp test/test_logic_effects.cpp test/test_direct_route.cpp test/test_logic_run.cpp
     test/test_marker_dock.cpp test/test_logic_marker.cpp test/test_logic_marker_guide.cpp test/test_logic_obstacle.cpp
-    test/test_logic_drive_on.cpp test/test_station_keep_out.cpp test/test_logic_manual.cpp)
+    test/test_logic_drive_on.cpp test/test_station_keep_out.cpp test/test_logic_manual.cpp
+    test/test_docking_history.cpp)
   target_link_libraries(mowbite_logic_test mowbite_logic_core)
 endif()
 
