@@ -955,11 +955,24 @@ class GestureTest(CallsBase):
         self.press(key_events(*PRESS))
         self.assertTrue(self.host.gesture.take())
         self.assertFalse(self.host.gesture.take())
-        # Spread over more than the window: never five within it.
-        times = iter([0.0, 1.5, 3.0, 4.5, 6.0, 7.5])
+        # Spread over more than the window: never five within it (the clock is read at down and at up).
+        times = iter([t for t in (0.0, 1.5, 3.0, 4.5, 6.0, 7.5) for _ in range(2)])
         self.counter = gesture.Counter()
         self.press(key_events(*PRESS * 6), clock=lambda: next(times))
         self.assertFalse(self.host.gesture.take())
+
+    def test_a_held_key_never_counts(self):
+        # Four short presses as gpio-keys sends them, then the key held for switching off: no gesture.
+        times = iter([0.0, 0.2, 0.5, 0.7, 1.0, 1.2, 1.5, 1.7, 2.0, 2.0 + gesture.LONG_PRESS_S])
+        self.counter = gesture.Counter()
+        self.press(key_events(*PRESS * 5), clock=lambda: next(times))
+        self.assertFalse(self.host.gesture.take())
+        # A repeat (value 2) or a release without a press counts nothing either.
+        self.counter = gesture.Counter()
+        self.press(key_events((25, 0), *(((25, 1), (25, 2), (25, 0)) * 4)))
+        self.assertFalse(self.host.gesture.take())
+        self.press(key_events(*PRESS))
+        self.assertTrue(self.host.gesture.take())
 
     def test_opens_the_setup_wlan_with_the_rising_tone(self):
         before = time.time()

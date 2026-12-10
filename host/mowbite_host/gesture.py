@@ -5,7 +5,7 @@ gives it OPEN_S from then. A tone tells whether it opened. The access point clos
 connected again, by host.wifi_set or because a known network is back.
 
 The platform names all of it in /usr/lib/mowbite/wifi-gesture (KEY=value): device, the name of the input device in
-/proc/bus/input/devices; code, the key code of a short press (counted only when it goes down); tone_device, the ALSA
+/proc/bus/input/devices; code, the key code (a press counts when let go within LONG_PRESS_S); tone_device, the ALSA
 device for aplay; unit, the systemd unit of the access point, which reads the deadline (unix s) the host writes to
 /run/mowbite/setup-ap.until and removes it when it closes; profile, its NetworkManager profile; optional button, the id
 of the key for the app (the Tron: on_ok). Without the file there is no gesture.
@@ -31,7 +31,11 @@ OPEN_S = 30 * 60
 # struct input_event of a 64-bit kernel: time (two longs), type, code, value.
 EVENT = struct.Struct("llHHi")
 EV_KEY = 1
+KEY_UP = 0
 KEY_DOWN = 1
+# Holding the key this long switches the Tron off: such a press never counts. The vendor's key module sends only short
+# presses (down and up at once), gpio-keys of the MowBite kernel sends every press as it happens.
+LONG_PRESS_S = 3.0
 # A device that is missing or cannot be read is looked for again this often.
 RETRY_S = 10.0
 TONE_RATE = 16000
@@ -181,16 +185,23 @@ class Gesture:
             return
         try:
             with open(device, "rb", buffering=0) as f:
+                down = None
                 while True:
                     chunk = f.read(EVENT.size)
                     if len(chunk) < EVENT.size:
                         return
                     _, _, kind, code, value = EVENT.unpack(chunk)
-                    if kind == EV_KEY and code == self.config["code"] and value == KEY_DOWN:
-                        now = clock()
+                    if kind != EV_KEY or code != self.config["code"]:
+                        continue
+                    if value == KEY_DOWN:
+                        down = clock()
+                    elif value == KEY_UP and down is not None:
+                        start, down = down, None
+                        if clock() - start >= LONG_PRESS_S:
+                            continue
                         with self._lock:
-                            self._downs.append(now)
-                        if counter.press(now):
+                            self._downs.append(start)
+                        if counter.press(start):
                             self._asked.set()
         except OSError:
             return
