@@ -53,6 +53,7 @@ ABORT = "docking.abort"
 YARD = [(-0.5, -2.0), (4.0, -2.0), (4.0, 2.0), (-0.5, 2.0)]
 PATCH = [(1.0, -0.5), (2.6, -0.5), (2.6, 0.5), (1.0, 0.5)]
 DOCKED = [-1.0, 0.0, 0.0]
+NO_ALARM = {"state": "none", "since": None, "position": None, "reason": None, "distance": None, "limit": None}
 
 
 def history():
@@ -510,7 +511,7 @@ class TestDock(Base):
         p.flags(place=DOCKED)
         self.assertTrue(p.wait(lambda: p.hw and p.hw.dock_contact, 10), "no contact on the station")
         self.assertTrue(p.wait(lambda: p.robot and p.robot.current_state == "IDLE", 10))
-        self.assertEqual(p.rpc("alarm.get")["result"], {"state": "none", "since": None, "position": None})
+        self.assertEqual(p.rpc("alarm.get")["result"], NO_ALARM)
         # A minute on the contacts arms the watch; lifted there it is moved.
         time.sleep(62.0)
         since = len(p.events)
@@ -525,7 +526,8 @@ class TestDock(Base):
         self.assertEqual((taken["reason"], taken["severity"]), ("FAR_FROM_DOCK", "error"))
         self.assertEqual(taken["since"], moved["since"])
         got = p.rpc("alarm.get")["result"]
-        self.assertEqual(got["state"], "taken")
+        self.assertEqual((got["state"], got["reason"]), ("taken", "FAR_FROM_DOCK"), got)
+        self.assertGreater(got["distance"], got["limit"])
         self.assertTrue(-90 <= got["position"]["lat"] <= 90 and -180 <= got["position"]["lon"] <= 180, got)
         self.assertLessEqual(got["position"]["accuracy"], 5.0)
         path = os.path.join(DATA, "alarm.json")
@@ -535,7 +537,7 @@ class TestDock(Base):
         cleared = p.event(since, "ALARM", 5, state="none")
         self.assertIsNotNone(cleared, p.events[since:])
         self.assertEqual((cleared["reason"], cleared["client"]), ("CLEARED", "sim"))
-        self.assertEqual(p.rpc("alarm.get")["result"], {"state": "none", "since": None, "position": None})
+        self.assertEqual(p.rpc("alarm.get")["result"], NO_ALARM)
         self.assertTrue(p.wait(lambda: json.load(open(path))["state"] == "none", 5))
         self.assertEqual(p.rpc("alarm.clear"), {"result": {"cleared": False}})
         p.flags()
