@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "mowbite_api/catalog.h"
 #include "mowbite_net/notify_config.h"
 
 using namespace mowbite_net;
@@ -40,7 +41,8 @@ TEST(NotifyConfig, SetTakesEveryKey) {
   EXPECT_EQ(c.lang, "de");
   EXPECT_EQ(c.name, "Röbi");
   EXPECT_EQ(c.url, "https://mower.local");
-  EXPECT_EQ(c.events, (std::vector<std::string>{"done", "dark"}));
+  // A client without offered leaves alarm, which came later, as it was.
+  EXPECT_EQ(c.events, (std::vector<std::string>{"alarm", "done", "dark"}));
   EXPECT_EQ(c.remind, 0);
   EXPECT_EQ(c.emergency_wait, 600);
   EXPECT_TRUE(c.stored);
@@ -240,4 +242,32 @@ TEST(NotifyConfig, SnoozeAndLog) {
   EXPECT_FALSE(CheckLog(json::parse(R"({"limit": 3})"), &limit));
   EXPECT_EQ(limit, 3u);
   EXPECT_EQ(Field(CheckLog(json::parse(R"({"limit": 0})"), &limit)), "limit/range");
+}
+
+TEST(NotifyConfig, OfferedEventsAreChosenTheOthersKeepTheirChoice) {
+  // A newer client offers alarm and leaves it out: off. An older one after it leaves it off.
+  NotifyConfig c = Set(R"({"events": ["emergency"], "offered": ["emergency", "alarm", "done"]})");
+  EXPECT_EQ(c.events, (std::vector<std::string>{"emergency", "dock_failed", "undock_failed", "nav_error", "spinup",
+                                                "standstill", "refused", "maintenance"}));
+  ASSERT_FALSE(ApplySet(json::parse(R"({"events": ["done"]})"), &c));
+  EXPECT_EQ(c.events, (std::vector<std::string>{"done"}));
+  // Picked by a newer client, an older one keeps it.
+  ASSERT_FALSE(ApplySet(json::parse(R"({"events": ["alarm"], "offered": ["alarm"]})"), &c));
+  ASSERT_FALSE(ApplySet(json::parse(R"({"events": ["rain"]})"), &c));
+  EXPECT_EQ(c.events, (std::vector<std::string>{"alarm", "rain"}));
+  EXPECT_EQ(Field(ApplySet(json::parse(R"({"offered": ["alarm"]})"), &c)), "offered/missing");
+  EXPECT_EQ(Field(ApplySet(json::parse(R"({"events": [], "offered": ["fire"]})"), &c)), "offered/unknown");
+}
+
+TEST(NotifyConfig, AFileFromBeforeAnEventPicksItTheNextOneKeepsTheChoice) {
+  std::string error;
+  NotifyConfig old = ConfigFromJson(json::parse(R"({"schema": 1, "events": ["done"], "stored": true})"), &error);
+  EXPECT_EQ(error, "");
+  EXPECT_EQ(old.events, (std::vector<std::string>{"alarm", "done"}));
+  NotifyConfig off = Set(R"({"events": ["done"], "offered": ["alarm", "done"]})");
+  const json file = ConfigToJson(off);
+  EXPECT_EQ(file["offered"].size(), mowbite_api::NotifyEvents().size());
+  EXPECT_EQ(ConfigFromJson(file, &error).events, off.events);
+  EXPECT_EQ(off.events, (std::vector<std::string>{"emergency", "dock_failed", "undock_failed", "nav_error", "spinup",
+                                                  "standstill", "refused", "done", "maintenance"}));
 }

@@ -50,6 +50,8 @@ struct NotifyConfig {
 
 // The events picked in the catalog until notify.set picks others.
 std::vector<std::string> DefaultEvents();
+// Every event key of the catalog; notify.json keeps them as offered, so an event that comes later starts picked.
+std::vector<std::string> AllEvents();
 NotifyConfig DefaultConfig();
 
 // From notify.json; the default for a missing or broken file (error says why it is broken).

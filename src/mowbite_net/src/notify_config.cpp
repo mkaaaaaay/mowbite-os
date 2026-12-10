@@ -71,22 +71,47 @@ std::optional<Rejection> Address(const json& params, std::string* address) {
 }
 
 // A list of event keys of the catalog, each once.
-std::optional<Rejection> Events(const json& value, std::vector<std::string>* out) {
-  if (!value.is_array()) return Bad("events", "type", "a list of event keys");
+std::optional<Rejection> Events(const json& value, std::vector<std::string>* out, const char* field = "events") {
+  if (!value.is_array()) return Bad(field, "type", "a list of event keys");
   const auto& known = mowbite_api::NotifyEvents();
   std::vector<std::string> events;
   for (const json& event : value) {
-    if (!event.is_string()) return Bad("events", "type", "a list of event keys");
+    if (!event.is_string()) return Bad(field, "type", "a list of event keys");
     const std::string name = event.get<std::string>();
     if (std::none_of(known.begin(), known.end(), [&](const auto& e) { return e.key == name; })) {
-      return Bad("events", "unknown", "no event " + name);
+      return Bad(field, "unknown", "no event " + name);
     }
     if (std::find(events.begin(), events.end(), name) != events.end()) {
-      return Bad("events", "duplicate", name + " twice");
+      return Bad(field, "duplicate", name + " twice");
     }
     events.push_back(name);
   }
   *out = events;
+  return std::nullopt;
+}
+
+// events as notify.set gives them: an offered event is picked when listed, the others keep their choice in before;
+// without offered the events from before api 94 (since 0) count as offered. In the order of the catalog.
+std::optional<Rejection> PickedEvents(const json& params, const std::vector<std::string>& before,
+                                      std::vector<std::string>* out) {
+  std::vector<std::string> sent;
+  if (auto bad = Events(params["events"], &sent)) return bad;
+  std::vector<std::string> offered;
+  if (params.contains("offered")) {
+    if (auto bad = Events(params["offered"], &offered, "offered")) return bad;
+  } else {
+    for (const auto& event : mowbite_api::NotifyEvents()) {
+      if (event.since == 0) offered.push_back(event.key);
+    }
+  }
+  const auto has = [](const std::vector<std::string>& list, const std::string& key) {
+    return std::find(list.begin(), list.end(), key) != list.end();
+  };
+  out->clear();
+  for (const auto& event : mowbite_api::NotifyEvents()) {
+    const bool shown = has(offered, event.key) || has(sent, event.key);
+    if (shown ? has(sent, event.key) : has(before, event.key)) out->push_back(event.key);
+  }
   return std::nullopt;
 }
 
@@ -146,6 +171,12 @@ bool NotifyConfig::operator==(const NotifyConfig& o) const {
          emergency_wait == o.emergency_wait && pushes == o.pushes && sms == o.sms && stored == o.stored;
 }
 
+std::vector<std::string> AllEvents() {
+  std::vector<std::string> events;
+  for (const auto& event : mowbite_api::NotifyEvents()) events.push_back(event.key);
+  return events;
+}
+
 std::vector<std::string> DefaultEvents() {
   std::vector<std::string> events;
   for (const auto& event : mowbite_api::NotifyEvents()) {
@@ -192,8 +223,8 @@ NotifyConfig ConfigFromJson(const json& file, std::string* error) {
 json ConfigToJson(const NotifyConfig& c) {
   return {{"schema", 1},       {"enabled", c.enabled}, {"server", c.server}, {"topic", c.topic},
           {"token", c.token},  {"lang", c.lang},       {"name", c.name},     {"url", c.url},
-          {"events", c.events}, {"remind", c.remind},  {"emergency_wait", c.emergency_wait},
-          {"pushes", c.pushes}, {"sms", SmsList(c)}, {"stored", c.stored}};
+          {"events", c.events}, {"offered", AllEvents()}, {"remind", c.remind},
+          {"emergency_wait", c.emergency_wait}, {"pushes", c.pushes}, {"sms", SmsList(c)}, {"stored", c.stored}};
 }
 
 json ConfigAnswer(const NotifyConfig& c, int64_t snooze) {
@@ -215,11 +246,12 @@ json ConfigAnswer(const NotifyConfig& c, int64_t snooze) {
 }
 
 std::optional<Rejection> ApplySet(const json& params, NotifyConfig* config) {
-  if (auto bad = CheckKeys(params, {"enabled", "server", "topic", "token", "lang", "name", "url", "events", "remind",
-                                    "emergency_wait"},
+  if (auto bad = CheckKeys(params, {"enabled", "server", "topic", "token", "lang", "name", "url", "events", "offered",
+                                    "remind", "emergency_wait"},
                            false)) {
     return bad;
   }
+  if (params.contains("offered") && !params.contains("events")) return Bad("offered", "missing", "only with events");
   NotifyConfig next = *config;
   for (const auto& item : params.items()) {
     const std::string& key = item.key();
@@ -234,7 +266,9 @@ std::optional<Rejection> ApplySet(const json& params, NotifyConfig* config) {
       if (auto bad = CheckWhole(params, key.c_str(), 0, max, &n)) return bad;
       (remind ? next.remind : next.emergency_wait) = static_cast<int>(n);
     } else if (key == "events") {
-      if (auto bad = Events(value, &next.events)) return bad;
+      if (auto bad = PickedEvents(params, config->events, &next.events)) return bad;
+    } else if (key == "offered") {
+      continue;
     } else {
       if (!value.is_string()) return Bad(key, "type", "a text");
       const std::string text = value.get<std::string>();

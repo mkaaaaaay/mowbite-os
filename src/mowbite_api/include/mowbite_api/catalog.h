@@ -13,7 +13,7 @@ namespace mowbite_api {
 using Json = nlohmann::ordered_json;
 
 // The version of the app interface: one up for every change of the catalog, and only by adding (test_schema.cpp).
-constexpr int kApi = 94;
+constexpr int kApi = 95;
 
 // The break of the app interface: one up for a change that is not only adding (what counts: x-api-break in the
 // schema); an app goes with the OS of the same break whose api is at least the one it needs.
@@ -262,6 +262,8 @@ struct NotifyEvent {
   bool problem = false;
   bool picked = false;
   bool urgent = false;  // an SMS of it goes out in the quiet time of its number too
+  // api it came with, 0 for those before api 94: a client without offered in notify.set knows only these.
+  int since = 0;
 };
 const std::vector<NotifyEvent>& NotifyEvents();
 // Bounds of notify.* and stats.*, for the catalog and the checks of the nodes.

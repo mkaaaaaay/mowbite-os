@@ -1464,6 +1464,10 @@ const std::vector<Method>& Methods() {
        Object("params", "The change",
               [] {
                 std::vector<Field> fields = NotifySettings(false);
+                fields.push_back(List("offered",
+                                      "With events only: the events the client shows; the others keep their "
+                                      "choice. Without it the events before api 94 count as offered",
+                                      Type::kString, false));
                 fields.push_back(Text("token",
                                       "New token for the ntfy server; empty drops it, so does a server of another "
                                       "scheme, host or port without a new token",
@@ -1939,7 +1943,7 @@ const std::vector<Method>& Methods() {
 
 const std::vector<NotifyEvent>& NotifyEvents() {
   static const std::vector<NotifyEvent> events = {
-      {"emergency", true, true, true}, {"alarm", true, true, true}, {"dock_failed", true, true},
+      {"emergency", true, true, true}, {"alarm", true, true, true, 94}, {"dock_failed", true, true},
       {"undock_failed", true, true},   {"nav_error", true, true},   {"spinup", true, true},
       {"standstill", true, true},      {"refused", true, true},     {"done"},
       {"rain"},                        {"battery"},                 {"dark"},
