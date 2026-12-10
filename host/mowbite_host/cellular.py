@@ -59,7 +59,6 @@ METRIC = 900
 ACTIVATION = re.compile(r"(?:LPA:)?1\$[A-Za-z0-9.\-]{1,100}\$[A-Za-z0-9\-]{0,100}(?:\$[0-9.]{0,40})?(?:\$1)?", re.I)
 CONFIRMATION = re.compile(r"[\x21-\x7e]{1,32}")
 ICCID = re.compile(r"[0-9]{18,20}")
-INTERFACE = re.compile(r"[a-z][a-z0-9]{0,14}")
 APN = re.compile(r"[A-Za-z0-9._\-]{0,63}")
 ADDRESS = re.compile(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}")
 # Addresses behind the NAT of an operator; any other address means the mower is reachable from the internet.
@@ -252,9 +251,9 @@ class Cellular:
             mode = check_mode(mode) if mode is not None else None
             apn = check_apn(apn) if apn is not None else None
             ntrip = check_ntrip(ntrip) if ntrip is not None else None
+            limit = check_limit(limit_mb) if limit_mb is not self._UNSET else self._UNSET
             if ntrip is not None:
                 self._ntrip = ntrip
-            limit = check_limit(limit_mb) if limit_mb is not self._UNSET else self._UNSET
             if mode is not None:
                 self._mode = mode
                 # Setting the mode is how the owner tries again after a fault.
@@ -719,11 +718,8 @@ class Cellular:
             self._restarts.append(self._clock())
         self.log.line(f"restart: {why}")
         self._shutdown(why)
-        if self._fault is None and self._wanted_or_needed():
+        if self._fault is None and (self._keep or self._wanted()):
             self._bring_up()
-
-    def _wanted_or_needed(self):
-        return self._keep or self._wanted()
 
     # ---- data ------------------------------------------------------------------------------------------------
 

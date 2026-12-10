@@ -1048,11 +1048,11 @@ class ESim(Base):
 
 class Sms(Base):
     def test_send(self):
-        self.cell.sms_send("+4915112345678", "Notaus: Tron steht bei 12 Uhr. Müller", "estop")
+        self.cell.sms_send("+4915112345678", "Notaus: Tron steht bei 12 Uhr. Müller", "emergency")
         self.cell.tick()
         self.assertEqual(self.modem.sms, [("+4915112345678", "Notaus: Tron steht bei 12 Uhr. Mueller")])
         log = self.cell.log.read()
-        self.assertIn("sms estop to ***678: sent", log)
+        self.assertIn("sms emergency to ***678: sent", log)
         self.assertNotIn("4915112345678", log)
         self.assertNotIn("Mueller", log)
         self.assertEqual(self.cell.get()["state"], "off")
@@ -1267,28 +1267,30 @@ class Gate(unittest.TestCase):
 
     def test_position_only_to_the_owner(self):
         where = {"lat": 52.123456789, "lon": 8.5}
-        self.assertEqual(self.gate.sms(self.OWNER, "theft", "Tron weg!", where, owner=True), "queued")
-        self.assertEqual(self.gate.sms(self.OTHER, "theft", "Tron weg!", where), "queued")
+        self.assertEqual(self.gate.sms(self.OWNER, "alarm", "Tron weg!", where, owner=True), "queued")
+        self.assertEqual(self.gate.sms(self.OTHER, "alarm", "Tron weg!", where), "queued")
         owner, other = self.sent
         self.assertTrue(owner[1].endswith("52.123457,8.500000 https://maps.google.com/?q=52.123457,8.500000"))
         self.assertEqual(other[1], "Tron weg!")
 
     def test_long_text_keeps_the_place_whole(self):
-        self.gate.sms(self.OWNER, "theft", "x" * 300, {"lat": -33.5, "lon": 151.25}, owner=True)
+        self.gate.sms(self.OWNER, "alarm", "x" * 300, {"lat": -33.5, "lon": 151.25}, owner=True)
         text = self.sent[0][1]
         self.assertEqual(len(text), modem.SMS_MAX)
         self.assertTrue(text.endswith("?q=-33.500000,151.250000"))
 
     def test_cooldown_per_recipient_and_kind_and_day_limit(self):
-        self.assertEqual(self.gate.sms(self.OWNER, "theft", "a"), "queued")
-        self.assertEqual(self.gate.sms(self.OWNER, "theft", "b"), "waiting")
-        self.assertEqual(self.gate.sms(self.OWNER, "estop", "c"), "queued")
-        self.assertEqual(self.gate.sms(self.OTHER, "theft", "d"), "queued")
-        self.now += alerts.COOLDOWN["theft"]
-        self.assertEqual(self.gate.sms(self.OWNER, "theft", "e"), "queued")
+        self.assertEqual(self.gate.sms(self.OWNER, "alarm", "a"), "queued")
+        self.assertEqual(self.gate.sms(self.OWNER, "alarm", "b"), "waiting")
+        # taken right after moved is a kind of its own.
+        self.assertEqual(self.gate.sms(self.OWNER, "alarm_taken", "b"), "queued")
+        self.assertEqual(self.gate.sms(self.OWNER, "emergency", "c"), "queued")
+        self.assertEqual(self.gate.sms(self.OTHER, "alarm", "d"), "queued")
+        self.now += alerts.COOLDOWN["alarm"]
+        self.assertEqual(self.gate.sms(self.OWNER, "alarm", "e"), "queued")
         for _ in range(60):
             self.now += 301
-            self.gate.sms(self.OWNER, "theft", "f")
+            self.gate.sms(self.OWNER, "alarm", "f")
         self.assertEqual(len(self.sent), alerts.MAX_PER_DAY)
         self.assertEqual(self.gate.sms(self.OTHER, "rain", "g"), "limit")
         self.now += 86400
@@ -1296,15 +1298,15 @@ class Gate(unittest.TestCase):
 
     def test_refused_and_checks(self):
         self.refuse = True
-        self.assertEqual(self.gate.sms(self.OWNER, "estop", "x"), "refused")
+        self.assertEqual(self.gate.sms(self.OWNER, "emergency", "x"), "refused")
         self.refuse = False
-        self.assertEqual(self.gate.sms(self.OWNER, "estop", "x"), "queued")
+        self.assertEqual(self.gate.sms(self.OWNER, "emergency", "x"), "queued")
         with self.assertRaises(Refused):
-            self.gate.sms("0151", "estop", "x")
+            self.gate.sms("0151", "emergency", "x")
         with self.assertRaises(alerts.Invalid):
             self.gate.sms(self.OWNER, "Theft!", "x")
         with self.assertRaises(alerts.Invalid):
-            self.gate.sms(self.OWNER, "taken", "x", {"lat": 91, "lon": 0}, owner=True)
+            self.gate.sms(self.OWNER, "alarm", "x", {"lat": 91, "lon": 0}, owner=True)
 
 
 if __name__ == "__main__":

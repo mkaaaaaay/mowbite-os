@@ -7,13 +7,15 @@ broker it goes on and reconnects; the gate and the state of the OS come from fil
 after mowbite_boot.SETTLE s of its main loop, once connected when the host before it was.
 """
 import fcntl
+import json
 import os
 import signal
 import socket
 import time
 
 import mowbite_boot
-from mowbite_host import auth, broker, carrier, command, gate, installer, net, origin, os_state, paths, service, updater
+from mowbite_host import (auth, broker, carrier, cellular, command, gate, installer, modem, net, origin, os_state, paths,
+                          service, updater, wifi)
 
 
 # The socket of systemd for this service (Type=notify, WatchdogSec), none outside one. Taken out of the environment:
@@ -53,6 +55,22 @@ class Settle:
         mowbite_boot.settled()
         if self.tool.confirm_host():
             mowbite_boot.confirmed()
+
+
+def mobile_of(where, platform, publish, at_rest):
+    """The modem service of a platform with a modem, else None: its event CELLULAR and the way of NTRIP go out on the
+    broker; profile changes and restarts only at rest."""
+    hardware = modem.HARDWARE.get(platform)
+    if hardware is None:
+        return None
+
+    def changed(status):
+        severity = "warning" if status["state"] == "fault" else "info"
+        publish(auth.EVENT, json.dumps({"type": "CELLULAR", "severity": severity, "resume": "auto",
+                                                  "cellular": status}), False)
+    return cellular.Cellular(where, hardware=hardware, wifi_up=lambda: wifi.link_up(where), may_change=at_rest,
+                             on_change=changed,
+                             on_route=lambda net: publish(service.HOST_ROUTE, json.dumps({"interface": net}), True))
 
 
 def run():
@@ -97,8 +115,11 @@ def run():
     except Exception as error:  # noqa: BLE001 - without the login the host still answers update.* and host.*
         print(f"login: {type(error).__name__}: {error}", flush=True)
         login.mode = "none"
-    client, rpc, check = broker.attach(where, "mowbite-host", [("rpc/request", 1), *login.subscriptions()],
-                                       other=lambda m: host and host.on_request(m),
+    # The topics of the modem also where there is none: the platform is known only after the attach.
+    client, rpc, check = broker.attach(where, "mowbite-host",
+                                       [("rpc/request", 1), *((t, 1) for t in service.CELLULAR_TOPICS),
+                                        *login.subscriptions()],
+                                       other=lambda m: host and host.on_message(m),
                                        on_connect=lambda: host and host.connected(),
                                        will=(service.HOST_STATUS, service.OFFLINE), connection=login.connection())
     login.publish, login.rpc = client.publish, rpc
@@ -122,10 +143,13 @@ def run():
         except Exception as error:  # noqa: BLE001
             print(f"{name}: {type(error).__name__}: {error}", flush=True)
     tool.login_needs = login.target_refusal
+    mobile = mobile_of(where, tool.platform(), client.publish, lambda: host.login_rest() is None)
     host = service.Host(where, tool, os_state.OsWatch(where, service_os, tool), service_os, client.publish,
-                        auth=login if login.mode != "none" else None)
+                        auth=login if login.mode != "none" else None, cellular=mobile)
     host.restart_self = lambda: stopping.append(True)
     client.start()
+    if mobile:
+        mobile.start()
     settle = Settle(tool, client)
 
     def alive():
@@ -135,6 +159,8 @@ def run():
         host.run(alive=alive, stop=lambda: bool(stopping))
     finally:
         notify("STOPPING=1")
+        if mobile:
+            mobile.stop()
         client.publish(service.HOST_STATUS, service.OFFLINE, True)
         time.sleep(0.2)
         client.stop()

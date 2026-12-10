@@ -4,7 +4,6 @@ its answers. cellular.py puts them to use.
 What the log may hold: names of commands and result codes, never the payload of an answer (numbers, ICCID, texts), and
 never an activation code (scrub, Log.hiding).
 """
-import calendar
 import contextlib
 import fcntl
 import os
@@ -20,6 +19,8 @@ from mowbite_host import Refused, files
 LOG_DAYS = 7
 LOG_BYTES = 5 * 1024 * 1024
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
+# A row of the log begins with its stamp; stamps of this form sort like their times.
+STAMP_ROW = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 # An activation code of an eSIM profile (LPA:1$server$id[$oid[$1]]) wherever it shows up in a text.
 CODE = re.compile(r"(?:LPA:)?1\$[^\s\"'$]*\$[^\s\"'$]*(?:\$[^\s\"'$]*)*", re.IGNORECASE)
@@ -77,16 +78,13 @@ class Log:
         text = files.read_text(self.path, LOG_BYTES * 2)
         if text is None:
             return
-        cutoff = now - LOG_DAYS * 86400
-        kept = []
-        for row in text.splitlines(keepends=True):
-            try:
-                if calendar.timegm(time.strptime(row[:20], STAMP)) >= cutoff:
-                    kept.append(row)
-            except ValueError:
-                continue
-        while sum(len(row) for row in kept) > LOG_BYTES * 0.8:
-            kept = kept[len(kept) // 4 + 1:]
+        cutoff = time.strftime(STAMP, time.gmtime(now - LOG_DAYS * 86400))
+        kept = [row for row in text.splitlines(keepends=True) if STAMP_ROW.fullmatch(row[:20]) and row[:20] >= cutoff]
+        size = sum(len(row) for row in kept)
+        while size > LOG_BYTES * 0.8:
+            cut = len(kept) // 4 + 1
+            size -= sum(len(row) for row in kept[:cut])
+            kept = kept[cut:]
         if len(kept) != len(text.splitlines()):
             files.write_new(self.path, "".join(kept), 0o600)
 

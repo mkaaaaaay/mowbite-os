@@ -12,7 +12,7 @@ import re
 import threading
 import time
 
-from mowbite_host import Refused, command, files, gate, gesture, ssh, trial, wifi
+from mowbite_host import Refused, alerts, cellular, command, files, gate, gesture, ssh, trial, wifi
 from mowbite_host.updater import COMPONENTS
 
 SCHEMA = 1
@@ -21,6 +21,18 @@ UPDATE_STATUS = "mowbite/update/status"
 METHODS = ("host.confirm_start", "host.hardware", "host.restart_os", "host.ssh", "host.usb_mode", "host.wifi_scan",
            "host.wifi_set", "update.abort", "update.check", "update.rollback", "update.set_auto", "update.set_channel",
            "update.start", "update.status")
+# Only on a mower with a modem (modem.HARDWARE of its platform).
+CELLULAR_METHODS = ("host.cellular_get", "host.cellular_restart", "host.cellular_set", "host.esim_add",
+                    "host.esim_delete", "host.esim_disable", "host.esim_enable", "host.esim_list", "host.esim_rename")
+CELLULAR_KEYS = ("mode", "apn", "limit_mb", "ntrip")
+# Where NTRIP binds its socket: {"interface": "usb0"} while the corrections go over the modem, else null.
+HOST_ROUTE = "mowbite/host/route"
+# From the OS, retained: {"receiving": bool} of the corrections over the way NTRIP takes now (mowbite_ntrip).
+CORRECTIONS = "mowbite/host/corrections"
+# From the OS: {number, kind, text, position?, owner?}, one SMS of an alarm (notify of mowbite_net).
+SMS = "mowbite/host/sms"
+# What the host listens to besides rpc/request on a mower with a modem.
+CELLULAR_TOPICS = (CORRECTIONS, SMS)
 OFFLINE = json.dumps({"schema": SCHEMA, "online": False})
 TICK_EVERY = 5 * 60.0
 CHECK_EVERY = 6 * 3600.0
@@ -56,6 +68,13 @@ def _text(params, key, required=True):
     return value
 
 
+def _flag(params, key):
+    value = params.get(key, False)
+    if not isinstance(value, bool):
+        raise Invalid(f"{key} has to be true or false")
+    return value
+
+
 def _component(params):
     component = _text(params, "component")
     if component not in COMPONENTS:
@@ -73,9 +92,9 @@ def _reset_jobs(params):
 
 class Host:
     """updater: updater.Updater; watch: os_state.OsWatch; carrier: what runs the OS; publish(topic, text, retain,
-    correlation=None) sends when connected; run: command.run."""
+    correlation=None) sends when connected; run: command.run; cellular: cellular.Cellular of a mower with a modem."""
 
-    def __init__(self, paths, updater, watch, carrier, publish, run=command.run, auth=None):
+    def __init__(self, paths, updater, watch, carrier, publish, run=command.run, auth=None, cellular=None):
         self.paths, self.updater, self.watch, self.carrier, self.publish = paths, updater, watch, carrier, publish
         # The login on the broker (auth.Auth), None where the host has no broker of its own.
         self.auth = auth
@@ -85,6 +104,9 @@ class Host:
         self.wifi = wifi.Wifi(paths, run)
         self.gesture = gesture.Gesture(paths, run)
         self.ssh = ssh.Ssh(paths, run)
+        self.cellular = cellular
+        self.sms_gate = alerts.SmsGate(cellular.sms_send) if cellular else None
+        self.methods = METHODS + (CELLULAR_METHODS if cellular else ())
         self._setup_until = None
         self.requests = queue.Queue(maxsize=MAX_WAITING)
         self.rebooting = False
@@ -114,9 +136,21 @@ class Host:
             "host.usb_mode": self._usb_mode,
             "host.ssh": self._ssh,
         }
+        if cellular:
+            self._methods.update({
+                "host.cellular_get": lambda p: cellular.get(),
+                "host.cellular_set": self._cellular_set,
+                "host.cellular_restart": lambda p: cellular.restart(),
+                "host.esim_list": lambda p: cellular.esim_list(_flag(p, "refresh")),
+                "host.esim_add": lambda p: cellular.esim_add(p.get("code"), p.get("confirmation")),
+                "host.esim_enable": lambda p: cellular.esim_enable(p.get("iccid")),
+                "host.esim_disable": lambda p: cellular.esim_disable(p.get("iccid")),
+                "host.esim_delete": lambda p: cellular.esim_delete(p.get("iccid")),
+                "host.esim_rename": lambda p: cellular.esim_rename(p.get("iccid"), p.get("name")),
+            })
 
     def host_status(self):
-        return {"schema": SCHEMA, "online": True, "t": int(time.time()), "methods": list(METHODS), "os": self._os,
+        return {"schema": SCHEMA, "online": True, "t": int(time.time()), "methods": list(self.methods), "os": self._os,
                 "trial": trial.active(self.paths), "wifi": self.wifi.status(),
                 "setup_wifi": {"until": self._setup_until} if self._setup_until else None,
                 "setup_wifi_gesture": self.gesture.describe(), "ssh": self.ssh.status(),
@@ -199,7 +233,7 @@ class Host:
             request = json.loads(message.payload)
         except (ValueError, UnicodeDecodeError, RecursionError):
             return
-        if not isinstance(request, dict) or request.get("method") not in METHODS:
+        if not isinstance(request, dict) or request.get("method") not in self.methods:
             return
         to, correlation = "rpc/response", None
         if message.response_topic is not None:
@@ -216,6 +250,31 @@ class Host:
         except queue.Full:
             pass
 
+    # Everything the broker delivers besides the topics of the login.
+    def on_message(self, message):
+        if message.topic not in CELLULAR_TOPICS:
+            self.on_request(message)
+            return
+        if self.cellular is None:
+            return
+        try:
+            data = json.loads(message.payload)
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            return
+        if not isinstance(data, dict):
+            return
+        if message.topic == CORRECTIONS and isinstance(data.get("receiving"), bool):
+            self.cellular.corrections(data["receiving"])
+        elif message.topic == SMS and not message.retained:
+            # Kept by the broker from earlier it would go out again at every connect.
+            try:
+                outcome = self.sms_gate.sms(data.get("number"), data.get("kind"), str(data.get("text", "")),
+                                            data.get("position"), data.get("owner") is True)
+            except (alerts.Invalid, Refused) as why:
+                outcome = f"invalid: {why}"
+            if outcome != "queued":
+                print(f"SMS of kind {data.get('kind')} not sent: {outcome}", flush=True)
+
     def handle(self, request, to, correlation, call_id):
         method = request["method"]
         params = request.get("params")
@@ -227,7 +286,7 @@ class Host:
                 reply = {"jsonrpc": "2.0", "id": call_id, "error": refusal}
             else:
                 reply = {"jsonrpc": "2.0", "id": call_id, "result": self._call(method, params)}
-        except (Invalid, wifi.Invalid) as why:
+        except (Invalid, wifi.Invalid, cellular.Invalid) as why:
             reply = self._error(call_id, INVALID_PARAMS, str(why), "INVALID")
         except Refused as why:
             code = INVALID_PARAMS if why.reason == "INVALID" else INVALID_REQUEST
@@ -249,11 +308,11 @@ class Host:
 
     # A method of the host for the login: host.confirm_start in the anteroom, host.* in the box; a refusal as Refused.
     def host_call(self, method, params):
-        if method not in METHODS:
+        if method not in self.methods:
             raise Refused("INVALID", f'method "{method}" not found')
         try:
             return self._call(method, params)
-        except (Invalid, wifi.Invalid) as why:
+        except (Invalid, wifi.Invalid, cellular.Invalid) as why:
             raise Refused("INVALID", str(why)) from None
 
     @staticmethod
@@ -261,6 +320,12 @@ class Host:
         return {"jsonrpc": "2.0", "id": call_id,
                 "error": {"code": code, "message": message,
                           "data": {"event": "UPDATE_REFUSED", "reason": reason, "message": message}}}
+
+    def _cellular_set(self, params):
+        unknown = set(params) - set(CELLULAR_KEYS)
+        if unknown:
+            raise Invalid(f"host.cellular_set takes {', '.join(CELLULAR_KEYS)}, not {', '.join(sorted(unknown))}")
+        return self.cellular.set(**params)
 
     def _set_auto(self, params):
         auto = self.updater.state["auto"]

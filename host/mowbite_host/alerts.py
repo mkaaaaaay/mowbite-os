@@ -10,8 +10,10 @@ import time
 
 from mowbite_host import Refused, modem
 
-# The same kind to the same recipient again only after this many seconds; theft repeats as the position moves.
-COOLDOWN = {"theft": 300, "moved": 300, "taken": 300, "estop": 900}
+# The same kind (an event of notify) to the same recipient again only after this many seconds; an alarm repeats as the
+# position moves. taken and the clear of an alarm are kinds of their own, so the cooldown of moved holds neither back;
+# taken repeats every 300 s from notify, so its cooldown stays below that.
+COOLDOWN = {"alarm": 300, "alarm_taken": 270, "alarm_clear": 60, "emergency": 900}
 DEFAULT_COOLDOWN = 600
 MAX_PER_DAY = 40
 MAP_LINK = "https://maps.google.com/?q={lat:.6f},{lon:.6f}"

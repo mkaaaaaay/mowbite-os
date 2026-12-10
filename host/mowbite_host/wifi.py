@@ -32,6 +32,15 @@ def check_ssid(ssid):
     return ssid
 
 
+def link_up(paths):
+    """Whether a WLAN interface of the kernel is up (associated): cheap enough to ask every few seconds."""
+    for net in glob.glob(paths.prefix + "/sys/class/net/*"):
+        state = files.read_text(os.path.join(net, "operstate")) or ""
+        if os.path.isdir(os.path.join(net, "wireless")) and state.strip() == "up":
+            return True
+    return False
+
+
 # None for an open network.
 def check_key(key):
     if key is None:

@@ -22,7 +22,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "boot"))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from mowbite_host import auth, files, gesture, installer, os_state, probe, service, updater, wifi  # noqa: E402
+from mowbite_host import Refused, auth, cellular, files, gesture, installer, main, os_state, probe, service  # noqa: E402
+from mowbite_host import updater, wifi  # noqa: E402
+from mowbite_host import paths as paths_mod  # noqa: E402
 from mowbite_host.command import nmcli_fields  # noqa: E402
 from mowbite_host.broker import Message  # noqa: E402
 import support  # noqa: E402
@@ -913,8 +915,147 @@ class LoginServiceTest(CallsBase):
         self.host.connected()
         confirm = self.published.last(self.auth_mod.STATUS)[1]["confirm"]
         self.assertIn("host.wifi_set", confirm)
+        # The activation code of an eSIM is a secret like the key of a WLAN.
+        self.assertIn("host.esim_add", confirm)
         self.assertIn("ntrip.set", confirm)
         self.assertNotIn("notify.get", confirm)
+
+
+class FakeCellular:
+    def __init__(self):
+        self.calls = []
+
+    def get(self):
+        return {"state": "off", "mode": "off"}
+
+    def set(self, **changes):
+        self.calls.append(("set", changes))
+        if changes.get("mode") == "sometimes":
+            raise cellular.Invalid("mode has to be one of off, always, no_wifi")
+        return self.get()
+
+    def restart(self):
+        raise Refused("NOT_AT_REST", "the mower is not at rest; the connection is not changed now")
+
+    def esim_list(self, refresh=False):
+        self.calls.append(("list", refresh))
+        return {"profiles": []}
+
+    def esim_add(self, code, confirmation=None):
+        self.calls.append(("add", code, confirmation))
+        return {"accepted": True}
+
+    def esim_rename(self, iccid, name):
+        self.calls.append(("rename", iccid, name))
+        return {"accepted": True}
+
+    def corrections(self, receiving):
+        self.calls.append(("corrections", receiving))
+
+    def sms_send(self, number, text, kind="message"):
+        self.calls.append(("sms", number, text, kind))
+        return {"accepted": True}
+
+
+class CellularTest(HostBase):
+    def setUp(self):
+        super().setUp()
+        self.mobile = FakeCellular()
+        self.host = service.Host(self.paths, self.updater, self.watch, self.fake, self.published, cellular=self.mobile)
+
+    def test_only_with_a_modem(self):
+        without = service.Host(self.paths, self.updater, self.watch, self.fake, self.published)
+        self.assertFalse(set(service.CELLULAR_METHODS) & set(without.host_status()["methods"]))
+        self.assertLessEqual(set(service.CELLULAR_METHODS), set(self.host.host_status()["methods"]))
+        self.assertEqual(self.answer("host.cellular_get")["result"]["state"], "off")
+        self.host = without
+        self.assertEqual(self.ask("host.cellular_get"), [])
+
+    def test_set_takes_only_its_keys_and_passes_null(self):
+        self.answer("host.cellular_set", {"mode": "always", "limit_mb": None})
+        self.assertEqual(self.mobile.calls[-1], ("set", {"mode": "always", "limit_mb": None}))
+        error = self.answer("host.cellular_set", {"mode": "always", "pin": "1234"})["error"]
+        self.assertEqual((error["code"], error["data"]["reason"]), (-32602, "INVALID"))
+        error = self.answer("host.cellular_set", {"mode": "sometimes"})["error"]
+        self.assertEqual((error["code"], error["data"]["reason"]), (-32602, "INVALID"))
+
+    def test_refusals_and_calls(self):
+        error = self.answer("host.cellular_restart")["error"]
+        self.assertEqual((error["code"], error["data"]["reason"]), (-32600, "NOT_AT_REST"))
+        self.assertEqual(self.answer("host.esim_list", {"refresh": True})["result"], {"profiles": []})
+        self.assertEqual(self.mobile.calls[-1], ("list", True))
+        self.assertEqual(self.answer("host.esim_list", {"refresh": "yes"})["error"]["data"]["reason"], "INVALID")
+        self.answer("host.esim_rename", {"iccid": "8949000000000000001", "name": "Garten"})
+        self.assertEqual(self.mobile.calls[-1], ("rename", "8949000000000000001", "Garten"))
+
+
+class CellularTopicsTest(CellularTest):
+    def message(self, topic, data, retained=False):
+        payload = data if isinstance(data, bytes) else json.dumps(data).encode()
+        self.host.on_message(Message(topic, payload, retained))
+
+    def test_corrections_of_the_os(self):
+        self.message(service.CORRECTIONS, {"receiving": False}, retained=True)
+        self.message(service.CORRECTIONS, {"receiving": "no"})
+        self.message(service.CORRECTIONS, b"{")
+        self.assertEqual(self.mobile.calls, [("corrections", False)])
+
+    def test_sms_through_the_gate(self):
+        alarm = {"number": "+491701234567", "kind": "alarm", "text": "Mower taken", "owner": True,
+                 "position": {"lat": 52.1, "lon": 7.6}}
+        self.message(service.SMS, alarm)
+        # Kept by the broker: never again; the cooldown of the kind holds the second.
+        self.message(service.SMS, alarm, retained=True)
+        self.message(service.SMS, alarm)
+        sent = [c for c in self.mobile.calls if c[0] == "sms"]
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0][1], "+491701234567")
+        self.assertIn("maps.google.com/?q=52.100000,7.600000", sent[0][2])
+        # Without owner no position; a bad number is dropped.
+        self.message(service.SMS, {**alarm, "number": "+491709999999", "owner": False})
+        self.assertNotIn("maps", [c for c in self.mobile.calls if c[0] == "sms"][-1][2])
+        with redirect_stdout(StringIO()):
+            self.message(service.SMS, {**alarm, "number": "0170"})
+        self.assertEqual(len([c for c in self.mobile.calls if c[0] == "sms"]), 2)
+
+    def test_without_a_modem_nothing(self):
+        self.host = service.Host(self.paths, self.updater, self.watch, self.fake, self.published)
+        self.message(service.SMS, {"number": "+491701234567", "kind": "alarm", "text": "x"})
+        self.assertEqual(self.mobile.calls, [])
+
+
+class MobileOfTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root)
+        self.paths = paths_mod.Paths(self.root, os.path.join(self.root, "data"))
+        self.sent = Published()
+
+    def test_only_the_platforms_with_a_modem(self):
+        self.assertIsNone(main.mobile_of(self.paths, "nx60i", self.sent, lambda: True))
+        self.assertIsInstance(main.mobile_of(self.paths, "tron", self.sent, lambda: True), cellular.Cellular)
+
+    def test_event_and_route(self):
+        mobile = main.mobile_of(self.paths, "tron", self.sent, lambda: True)
+        mobile.on_change({"state": "fault", "mode": "always"})
+        mobile.on_route("usb0")
+        mobile.on_route(None)
+        self.assertEqual(self.sent.sent[0][:3], (auth.EVENT, {"type": "CELLULAR", "severity": "warning", "resume": "auto",
+                                                              "cellular": {"state": "fault", "mode": "always"}},
+                                                 False))
+        self.assertEqual(self.sent.sent[1][:3], (service.HOST_ROUTE, {"interface": "usb0"}, True))
+        self.assertEqual(self.sent.sent[2][:3], (service.HOST_ROUTE, {"interface": None}, True))
+
+    def test_wifi_link_from_the_kernel(self):
+        net = os.path.join(self.root, "sys/class/net")
+        for name, wireless, state in (("eth0", False, "up"), ("wlan0", True, "dormant")):
+            os.makedirs(os.path.join(net, name, "wireless") if wireless else os.path.join(net, name))
+            with open(os.path.join(net, name, "operstate"), "w") as f:
+                f.write(state + "\n")
+        self.assertFalse(wifi.link_up(self.paths))
+        with open(os.path.join(net, "wlan0", "operstate"), "w") as f:
+            f.write("up\n")
+        self.assertTrue(wifi.link_up(self.paths))
 
 
 class GestureTest(CallsBase):
