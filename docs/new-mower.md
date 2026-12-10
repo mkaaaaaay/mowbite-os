@@ -772,10 +772,17 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   it; `check-image.sh` refuses a file of `files/` that does.
 - An own kernel, when the vendor's lacks something or has faults (the Tron: `platform/tron/kernel`, GPL-2.0-only):
   find the source the vendor built from (the Tron: Rockchip rkr8, found by comparing the code symbols of
-  `/proc/kallsyms` with a build, `test/compare-syms.py`), take the vendor's configuration as it is and keep every
-  change in a file of its own with the reason; change the vendor device tree only through an overlay and check the
-  result against an expected diff; replace closed vendor drivers with own or mainline ones and list in the symbol
-  comparison what is left. Give the kernel its own release name, so vendor modules never load into it. Test it in
+  `/proc/kallsyms` with a build, `test/compare-syms.py`) and what the vendor changed in its configuration (the Tron:
+  eight lines against `rockchip_linux_defconfig`). Build on the newest branch the SoC vendor maintains (the Tron:
+  Rockchip develop-6.12) with those changes in a file of their own (`vendor.config`, names checked against the new
+  source) and every own change in another, with the reason (`tron.config`). Where an option is gone, keep what it
+  selected (the Tron: `USB_NET_RNDIS_WLAN` brought usbnet and RNDIS, the data path of the LTE modem), and compare the
+  vendor's full `/proc/config.gz` with the result. Write the board's device tree as a source
+  on that branch's SoC and reference board files (`tron.dts`): generate it from the difference between the vendor's
+  tree and the reference board's, check that on the old source it compiles to the vendor's tree (normalized, phandles
+  resolved), then put the own changes at its end. Port the vendor's driver fixes and own drivers to the branch's
+  interfaces; replace closed vendor drivers with own or mainline ones and list in the symbol comparison what is left.
+  Give the kernel its own release name, so vendor modules never load into it. Test it in
   qemu `-M virt,virtualization=on` before the mower: the Rockchip drivers call the secure firmware through SMC, which
   needs EL2. A hardware watchdog that cannot stop resets a halted board too: to end a crash loop, switch off instead of
   halting (the Tron: `mowbite-crash` after three crashes within an hour).
