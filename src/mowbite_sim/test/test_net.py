@@ -197,6 +197,20 @@ class TestNet(unittest.TestCase):
         self.assertEqual(due["parts"][0]["due_h"], 5)
         self.assertEqual(self.rpc("stats.part_done", {"part": "wheels"})["error"]["data"]["reason"], "unknown")
 
+        # count.*: on from the start, off is stored; the simulation reports nothing (count_url empty).
+        self.assertEqual(self.result("count.get"), {"enabled": True})
+        self.assertEqual(self.result("count.set", {"enabled": False}), {"enabled": False})
+        bad = self.rpc("count.set", {"enabled": "no"})
+        self.assertEqual(bad["error"]["data"], {"field": "enabled", "reason": "type"})
+        self.assertEqual(self.rpc("count.get", {"x": 1})["error"]["code"], -32602)
+        self.assertEqual(self.result("count.get"), {"enabled": False})
+        count = os.path.join(DATA, "count.json")
+        self.assertTrue(wait_until(lambda: os.path.exists(count), 5))
+        with open(count) as f:
+            self.assertEqual(json.load(f), {"schema": 1, "enabled": False, "id": None, "day": None})
+        with LOCK:
+            self.assertFalse([r for r in REQUESTS if "count" in r["path"]], REQUESTS)
+
         # The files: the token only in notify.json, readable by the owner alone.
         path = os.path.join(DATA, "notify.json")
         self.assertTrue(wait_until(lambda: os.path.exists(path), 5))

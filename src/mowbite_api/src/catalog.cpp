@@ -1431,6 +1431,16 @@ const std::vector<Method>& Methods() {
             {UnixTime("t", "When"), Bool("sent", "Reached at least one target"), Text("kind", "Its event or test"),
              Text("title", "Its title")}),
        ""},
+      {"count.get", "mowbite_net",
+       "The count of mowers, on from the start: at most once on a UTC day the OS sends a random id (128 bits made on "
+       "the mower, from nothing of it), mowbite-os, the platform, the version of the OS and its channel to the "
+       "counter of MowBite; nothing else, no retry. Where no OS runs the MowBite Updater counts instead",
+       NoParams(), Object("result", "The state", {Bool("enabled", "The count is on")}), ""},
+      {"count.set", "mowbite_net",
+       "Turns the count on or off: off sends nothing more and deletes the id, on makes a new one at the next report. "
+       "-32602 with data {field, reason} for other params",
+       Object("params", "The switch", {Bool("enabled", "true: on, false: off")}),
+       Object("result", "The state after the call", {Bool("enabled", "The count is on")}), ""},
       {"light.get_profile", "mowbite_light",
        "The lights: the states and effects there are, the profile by state, its defaults, the fixed signal of an "
        "emergency and the limits",

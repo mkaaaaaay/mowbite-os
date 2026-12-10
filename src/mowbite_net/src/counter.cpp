@@ -1,0 +1,92 @@
+#include "mowbite_net/counter.h"
+
+#include <cstdio>
+#include <ctime>
+#include <random>
+#include <regex>
+
+namespace mowbite_net {
+
+namespace {
+
+constexpr char kUnknown[] = "unknown";
+
+// The field as the counter takes it, else unknown.
+std::string Field(const std::string& value, const std::regex& pattern) {
+  return std::regex_match(value, pattern) ? value : kUnknown;
+}
+
+}  // namespace
+
+CountState CountFromJson(const json& value) {
+  CountState state;
+  if (!value.is_object()) return state;
+  const auto enabled = value.find("enabled");
+  if (enabled != value.end() && enabled->is_boolean()) state.enabled = enabled->get<bool>();
+  const auto id = value.find("id");
+  static const std::regex kId("[0-9a-f]{32}");
+  if (id != value.end() && id->is_string() && std::regex_match(id->get<std::string>(), kId)) {
+    state.id = id->get<std::string>();
+  }
+  const auto day = value.find("day");
+  if (day != value.end() && day->is_string()) state.day = day->get<std::string>();
+  return state;
+}
+
+json CountToJson(const CountState& state) {
+  return {{"schema", 1},
+          {"enabled", state.enabled},
+          {"id", state.id.empty() ? json() : json(state.id)},
+          {"day", state.day.empty() ? json() : json(state.day)}};
+}
+
+std::optional<Rejection> ApplyCountSet(const json& params, CountState* state) {
+  if (auto bad = CheckKeys(params, {"enabled"}, false)) return bad;
+  if (!params.contains("enabled")) return Bad("enabled", "missing", "true or false");
+  if (!params["enabled"].is_boolean()) return Bad("enabled", "type", "true or false");
+  const bool enabled = params["enabled"].get<bool>();
+  if (!enabled || !state->enabled) *state = CountState{enabled, "", ""};
+  return std::nullopt;
+}
+
+std::optional<Rejection> CheckCountGet(const json& params) {
+  if (params.is_null() || (params.is_object() && params.empty())) return std::nullopt;
+  return Bad("params", "unknown", "count.get takes nothing");
+}
+
+std::optional<std::string> CountReport(CountState* state, const std::string& day,
+                                       const std::function<std::string()>& new_id, const std::string& platform,
+                                       const std::string& version) {
+  if (!state->enabled || day.empty() || state->day == day) return std::nullopt;
+  if (state->id.empty()) state->id = new_id();
+  state->day = day;
+  static const std::regex kPlatform("[a-z0-9_-]{1,32}");
+  static const std::regex kVersion("[0-9A-Za-z.+-]{1,40}");
+  const json body = {{"id", state->id},
+                     {"system", "mowbite-os"},
+                     {"platform", Field(platform, kPlatform)},
+                     {"version", Field(version, kVersion)},
+                     {"channel", kUnknown}};
+  return body.dump();
+}
+
+std::string UtcDay(int64_t unix_s) {
+  // 2026-01-01 UTC: an earlier clock is not set yet.
+  constexpr int64_t kClockSet = 1767225600;
+  if (unix_s < kClockSet) return "";
+  const std::time_t t = static_cast<std::time_t>(unix_s);
+  std::tm tm{};
+  gmtime_r(&t, &tm);
+  char text[16];
+  std::strftime(text, sizeof(text), "%Y-%m-%d", &tm);
+  return text;
+}
+
+std::string NewCountId() {
+  std::random_device random;
+  char id[33];
+  std::snprintf(id, sizeof(id), "%08x%08x%08x%08x", random(), random(), random(), random());
+  return id;
+}
+
+}  // namespace mowbite_net

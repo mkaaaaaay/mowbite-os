@@ -19,10 +19,6 @@ const std::regex& WebAddress() {
   return re;
 }
 
-Rejection Bad(std::string field, std::string reason, std::string message) {
-  return {std::move(field), std::move(reason), std::move(message)};
-}
-
 // Characters, counted as UTF-8 code points.
 size_t Length(const std::string& text) {
   return static_cast<size_t>(std::count_if(text.begin(), text.end(), [](char c) { return (c & 0xC0) != 0x80; }));
@@ -50,15 +46,6 @@ std::string Origin(const std::string& server) {
     authority = authority.substr(0, colon) + (scheme == "https" ? ":443" : ":80");
   }
   return scheme + "://" + authority;
-}
-
-std::optional<Rejection> CheckKeys(const json& params, const std::set<std::string>& keys, bool none_ok) {
-  if (params.is_null() && none_ok) return std::nullopt;
-  if (!params.is_object()) return Bad("params", "type", "an object");
-  for (const auto& item : params.items()) {
-    if (keys.count(item.key()) == 0) return Bad(item.key(), "unknown", "not a key of this method");
-  }
-  return std::nullopt;
 }
 
 std::optional<Rejection> CheckWhole(const json& params, const char* key, int64_t min, int64_t max, int64_t* out) {
@@ -92,6 +79,19 @@ std::vector<std::string> Strings(const json& value) {
 }
 
 }  // namespace
+
+Rejection Bad(std::string field, std::string reason, std::string message) {
+  return {std::move(field), std::move(reason), std::move(message)};
+}
+
+std::optional<Rejection> CheckKeys(const json& params, const std::set<std::string>& keys, bool none_ok) {
+  if (params.is_null() && none_ok) return std::nullopt;
+  if (!params.is_object()) return Bad("params", "type", "an object");
+  for (const auto& item : params.items()) {
+    if (keys.count(item.key()) == 0) return Bad(item.key(), "unknown", "not a key of this method");
+  }
+  return std::nullopt;
+}
 
 bool NotifyConfig::operator==(const NotifyConfig& o) const {
   return enabled == o.enabled && server == o.server && topic == o.topic && token == o.token && lang == o.lang &&

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,9 @@ struct Rejection {
   std::string reason;  // type, range, format, unknown, missing, duplicate
   std::string message;
 };
+Rejection Bad(std::string field, std::string reason, std::string message);
+// params an object of these keys only; null passes where none_ok.
+std::optional<Rejection> CheckKeys(const json& params, const std::set<std::string>& keys, bool none_ok);
 
 // The answer of notify.get: everything but the token, has_token instead; snooze in unix s.
 json ConfigAnswer(const NotifyConfig& config, int64_t snooze);

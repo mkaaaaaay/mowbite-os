@@ -2,6 +2,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <filesystem>
 #include <functional>
@@ -29,6 +30,7 @@
 
 #include "mowbite_hold/file_io.h"
 #include "mowbite_hold/file_writer.h"
+#include "mowbite_net/counter.h"
 #include "mowbite_net/http.h"
 #include "mowbite_net/notifier.h"
 #include "mowbite_net/notify_config.h"
@@ -44,6 +46,10 @@ namespace {
 constexpr char kConfigFile[] = "notify.json";
 constexpr char kStateFile[] = "notify-state.json";
 constexpr char kLogFile[] = "notify-log.json";
+constexpr char kCountFile[] = "count.json";
+// s after the start before the first look at the count, and between two looks.
+constexpr double kCountFirst = 600.0;
+constexpr double kCountEvery = 3600.0;
 constexpr size_t kMaxFileBytes = size_t{64} * 1024;
 constexpr size_t kLogSize = 50;
 constexpr size_t kWeatherQueue = 8;
@@ -65,10 +71,10 @@ rclcpp::QoS LatchedQos(size_t depth) {
   return rclcpp::QoS(rclcpp::KeepLast(depth)).reliable().transient_local();
 }
 
-const std::vector<std::string>& NotifyMethods() {
+const std::vector<std::string>& NetMethods() {
   static const std::vector<std::string> methods = {"notify.get",    "notify.set",         "notify.test",
                                                    "notify.push_add", "notify.push_remove", "notify.snooze",
-                                                   "notify.log"};
+                                                   "notify.log",    "count.get",          "count.set"};
   return methods;
 }
 
@@ -81,9 +87,10 @@ bool WriteByName(const std::string& path, const std::string& text, std::string* 
 }  // namespace
 
 // The only node of the OS that talks to the internet, in a process of its own: the weather of open-meteo for the
-// schedule (net/weather/request, net/weather), and the pushes of notify.* to an ntfy topic and the phones signed up in
-// MowBite. Files in data_dir: notify.json (0600, holds the token), notify-state.json and notify-log.json. Neither the
-// token nor an address of a phone goes into a log line, an answer or another file.
+// schedule (net/weather/request, net/weather), the pushes of notify.* to an ntfy topic and the phones signed up in
+// MowBite, and the count of mowers (count.*, counter.h). Files in data_dir: notify.json (0600, holds the token),
+// notify-state.json, notify-log.json and count.json. Neither the token, an address of a phone nor the id of the count
+// goes into a log line or an answer.
 class NetNode : public rclcpp::Node {
  public:
   explicit NetNode(const rclcpp::NodeOptions& options)
@@ -91,6 +98,10 @@ class NetNode : public rclcpp::Node {
         data_dir_(declare_parameter("data_dir", std::string())),
         // Another server for the weather only in tests.
         weather_server_(declare_parameter("weather_server", std::string(kWeatherServer))),
+        // Empty: no report in this start (simulations, tests); count.* still answer.
+        count_url_(declare_parameter("count_url", std::string(kCountUrl))),
+        // The name of the platform as its platform.yaml gives it.
+        platform_(declare_parameter("journal_platform", std::string())),
         writer_(WriteByName, [this](const mowbite_hold::FileWriter::Done& done) {
           if (!done.ok) RCLCPP_ERROR(get_logger(), "Cannot write %s", done.path.c_str());
         }) {
@@ -130,10 +141,15 @@ class NetNode : public rclcpp::Node {
         });
     mowbite_msgs::msg::RpcMethods methods;
     methods.node_id = "mowbite_net";
-    methods.methods = NotifyMethods();
+    methods.methods = NetMethods();
     methods_pub_->publish(methods);
     weather_thread_ = std::thread([this] { WeatherLoop(); });
     push_thread_ = std::thread([this] { PushLoop(); });
+    if (count_url_.empty()) {
+      RCLCPP_INFO(get_logger(), "Count: no report in this start (count_url empty)");
+    } else {
+      count_thread_ = std::thread([this] { CountLoop(); });
+    }
     watch_ = mowbite_watch::Attach(*this);
   }
 
@@ -146,8 +162,10 @@ class NetNode : public rclcpp::Node {
     }
     weather_wake_.notify_all();
     push_wake_.notify_all();
+    count_wake_.notify_all();
     if (weather_thread_.joinable()) weather_thread_.join();
     if (push_thread_.joinable()) push_thread_.join();
+    if (count_thread_.joinable()) count_thread_.join();
   }
 
  private:
@@ -209,6 +227,8 @@ class NetNode : public rclcpp::Node {
       while (log_.size() > kLogSize) log_.pop_front();
     }
     Rules();
+    count_ = CountFromJson(Read(kCountFile));
+    RCLCPP_INFO(get_logger(), "Count %s", count_.enabled ? "on" : "off");
     RCLCPP_INFO(get_logger(), "Pushes %s: %s, %zu phone(s), %zu event(s)", config_.enabled ? "on" : "off",
                 config_.topic.empty() ? "no topic" : "a topic", config_.pushes.size(), config_.events.size());
   }
@@ -272,12 +292,16 @@ class NetNode : public rclcpp::Node {
   }
 
   void OnRequest(const mowbite_msgs::msg::RpcRequest& request) {
-    const auto& methods = NotifyMethods();
+    const auto& methods = NetMethods();
     const std::string& method = request.method;
     if (std::find(methods.begin(), methods.end(), method) == methods.end()) return;
     const json params = request.params.empty() ? json() : json::parse(request.params, nullptr, false);
     if (params.is_discarded()) {
       Refuse(request.id, {"params", "type", "not valid JSON"});
+      return;
+    }
+    if (method.rfind("count.", 0) == 0) {
+      OnCount(request.id, method, params);
       return;
     }
     std::unique_lock<std::mutex> lock(mutex_);
@@ -346,6 +370,52 @@ class NetNode : public rclcpp::Node {
     Answer(request.id, answer);
   }
 
+  // count.get, count.set: the state after the call, {enabled}.
+  void OnCount(const std::string& id, const std::string& method, const json& params) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    CountState next = count_;
+    const std::optional<Rejection> bad = method == "count.get" ? CheckCountGet(params) : ApplyCountSet(params, &next);
+    if (bad) {
+      lock.unlock();
+      Refuse(id, *bad);
+      return;
+    }
+    if (next != count_) {
+      count_ = next;
+      Write(kCountFile, CountToJson(count_));
+      RCLCPP_INFO(get_logger(), "%s: count %s", method.c_str(), count_.enabled ? "on" : "off");
+    }
+    const json answer = {{"enabled", count_.enabled}};
+    lock.unlock();
+    Answer(id, answer);
+  }
+
+  // A look every kCountEvery s from kCountFirst on (CountReport); a failure is logged without the id, not repeated.
+  void CountLoop() {
+    const char* revision = std::getenv("MOWBITE_OS_REVISION");
+    const std::string version = revision ? revision : "";
+    double wait = kCountFirst;
+    while (true) {
+      std::optional<std::string> body;
+      {
+        std::unique_lock<std::mutex> lock(mutex_);
+        count_wake_.wait_for(lock, std::chrono::duration<double>(wait), [this] { return stop_.load(); });
+        if (stop_) break;
+        wait = kCountEvery;
+        body = CountReport(&count_, UtcDay(static_cast<int64_t>(WallSeconds())), NewCountId, platform_, version);
+        if (body) Write(kCountFile, CountToJson(count_));
+      }
+      if (!body) continue;
+      // A handle per report: nothing of curl stays between two days.
+      const HttpResult result = MakeCurlHttp()->Send({count_url_, {kJsonHeader}, *body});
+      if (HttpOk(result.status)) {
+        RCLCPP_INFO(get_logger(), "Count: reported");
+      } else {
+        RCLCPP_WARN(get_logger(), "Count: not sent (%s)", HttpWhy(result).c_str());
+      }
+    }
+  }
+
   void Answer(const std::string& id, const json& result) {
     mowbite_msgs::msg::RpcResponse msg;
     msg.id = id;
@@ -382,8 +452,7 @@ class NetNode : public rclcpp::Node {
         const HttpResult result = http->Send({url, {}, ""});
         WeatherData fetched = result.status == 200 ? ParseWeather(result.body, kWeatherHours) : WeatherData();
         if (!fetched.ok) {
-          RCLCPP_WARN(get_logger(), "Weather: no usable answer (%s)",
-                      result.status == 0 ? result.error.c_str() : ("HTTP " + std::to_string(result.status)).c_str());
+          RCLCPP_WARN(get_logger(), "Weather: no usable answer (%s)", HttpWhy(result).c_str());
         }
         cache.Fetched(request.latitude, request.longitude, kWeatherHours, MonotonicSeconds(), fetched);
         data = cache.Get(request.latitude, request.longitude, hours, MonotonicSeconds(), &age);
@@ -482,16 +551,20 @@ class NetNode : public rclcpp::Node {
 
   const std::string data_dir_;
   const std::string weather_server_;
+  const std::string count_url_;
+  const std::string platform_;
   mowbite_hold::FileWriter writer_;
   Notifier notifier_;
 
-  std::mutex mutex_;  // config_, snooze_, log_, outbox_, tests_
+  std::mutex mutex_;  // config_, snooze_, log_, outbox_, tests_, count_
   NotifyConfig config_;
+  CountState count_;
   int64_t snooze_ = 0;
   std::deque<json> log_;
   Outbox outbox_;
   std::deque<TestJob> tests_;
   std::condition_variable push_wake_;
+  std::condition_variable count_wake_;
 
   std::mutex weather_mutex_;
   std::deque<mowbite_msgs::msg::WeatherRequest> weather_queue_;
@@ -500,6 +573,7 @@ class NetNode : public rclcpp::Node {
   std::atomic<bool> stop_{false};
   std::thread weather_thread_;
   std::thread push_thread_;
+  std::thread count_thread_;
 
   rclcpp::Publisher<mowbite_msgs::msg::RpcResponse>::SharedPtr response_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::RpcError>::SharedPtr error_pub_;

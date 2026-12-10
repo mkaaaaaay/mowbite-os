@@ -24,6 +24,11 @@ mowbite_logic:
       antenna_x: 0.098
       antenna_y: 0.0
 
+mowbite_net:
+  ros__parameters:
+    # A simulation is no mower: it never reports to the counter.
+    count_url: ""
+
 mowbite_ntrip:
   ros__parameters:
     # The access over RPC, for the app and app_interface_check. The broker of the simulation is open: test access only,

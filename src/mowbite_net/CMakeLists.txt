@@ -18,9 +18,9 @@ find_package(mowbite_api REQUIRED)
 find_package(mowbite_hold REQUIRED)
 find_package(mowbite_watch REQUIRED)
 
-# Settings, notifier, outbox and weather without network, clock, files or ROS.
+# Settings, notifier, outbox, weather and count without network, clock, files or ROS.
 add_library(mowbite_net_core STATIC src/texts.cpp src/notify_config.cpp src/notifier.cpp src/outbox.cpp
-  src/weather.cpp)
+  src/weather.cpp src/counter.cpp)
 target_include_directories(mowbite_net_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -45,7 +45,7 @@ install(TARGETS mowbite_net_core mowbite_net_component
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(mowbite_net_test test/test_notify_config.cpp test/test_notifier.cpp test/test_outbox.cpp
-    test/test_weather.cpp)
+    test/test_weather.cpp test/test_counter.cpp)
   target_link_libraries(mowbite_net_test mowbite_net_core)
   add_test(NAME test_net_topics COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test/test_topics.py)
 endif()

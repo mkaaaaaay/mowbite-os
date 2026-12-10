@@ -23,6 +23,17 @@ struct HttpResult {
   std::string error;  // why there was no answer; never the URL or a header
 };
 
+constexpr char kJsonHeader[] = "Content-Type: application/json";
+
+inline bool HttpOk(long status) {
+  return status >= 200 && status < 300;
+}
+
+// For a log line: the error without an answer, else "HTTP <status>".
+inline std::string HttpWhy(const HttpResult& result) {
+  return result.status == 0 ? result.error : "HTTP " + std::to_string(result.status);
+}
+
 // The one way out to the network, replaced by a fake in the tests.
 class Http {
  public:

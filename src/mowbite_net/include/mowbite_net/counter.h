@@ -1,0 +1,52 @@
+#ifndef MOWBITE_NET_COUNTER_H
+#define MOWBITE_NET_COUNTER_H
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+
+#include "mowbite_net/notify_config.h"
+
+namespace mowbite_net {
+
+// The count of mowers (count.get, count.set): at most once on a UTC day a report of a random id (128 bits made on the
+// mower, from nothing of it), mowbite-os, the platform, the version of the OS and its channel to the counter of
+// MowBite; nothing else, no retry. On from the start; off deletes the id, on again makes a new one at the next report.
+constexpr char kCountUrl[] = "https://count.mowbite.com/v1/report";
+
+// count.json in data_dir; day is the UTC date (YYYY-MM-DD) of the last report, id empty for none.
+struct CountState {
+  bool enabled = true;
+  std::string id;
+  std::string day;
+};
+inline bool operator==(const CountState& a, const CountState& b) {
+  return a.enabled == b.enabled && a.id == b.id && a.day == b.day;
+}
+inline bool operator!=(const CountState& a, const CountState& b) {
+  return !(a == b);
+}
+CountState CountFromJson(const json& value);
+json CountToJson(const CountState& state);
+
+// count.set takes {enabled: bool} only. Off, or on after off, starts without an id and a day.
+std::optional<Rejection> ApplyCountSet(const json& params, CountState* state);
+// count.get takes nothing.
+std::optional<Rejection> CheckCountGet(const json& params);
+
+// The body of the report due on day while on and not yet reported on it: the id from new_id where there is none, day
+// set in state before the report goes; none for an empty day. Values that do not fit the counter and the channel (the
+// updater's) go as "unknown".
+std::optional<std::string> CountReport(CountState* state, const std::string& day,
+                                       const std::function<std::string()>& new_id, const std::string& platform,
+                                       const std::string& version);
+
+// The UTC date of unix_s as YYYY-MM-DD, empty before 2026 (a clock not set yet).
+std::string UtcDay(int64_t unix_s);
+// 128 random bits as 32 hex digits.
+std::string NewCountId();
+
+}  // namespace mowbite_net
+
+#endif  // MOWBITE_NET_COUNTER_H

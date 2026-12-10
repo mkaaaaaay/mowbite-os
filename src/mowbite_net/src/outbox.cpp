@@ -10,12 +10,6 @@ namespace mowbite_net {
 
 namespace {
 
-constexpr char kJson[] = "Content-Type: application/json";
-
-bool Ok(long status) {
-  return status >= 200 && status < 300;
-}
-
 // No answer, a server error or too many requests: it may go through later.
 bool Transient(long status) {
   return status == 0 || status == 429 || status >= 500;
@@ -34,7 +28,7 @@ std::optional<HttpRequest> NtfyRequest(const Push& push, const NotifyConfig& con
     body["click"] = config.url + push.path;
     body["actions"] = {{{"action", "view"}, {"label", Say(config.lang, "open")}, {"url", config.url + push.path}}};
   }
-  HttpRequest request{config.server + "/", {kJson}, body.dump()};
+  HttpRequest request{config.server + "/", {kJsonHeader}, body.dump()};
   if (!config.token.empty()) request.headers.push_back("Authorization: Bearer " + config.token);
   return request;
 }
@@ -50,7 +44,7 @@ HttpRequest PhoneRequest(const Push& push, const NotifyConfig& config, const std
                                        {"lang", config.lang},
                                        {"path", push.path},
                                        {"api", config.url}};
-  return {address, {kJson}, body.dump()};
+  return {address, {kJsonHeader}, body.dump()};
 }
 
 Delivery Deliver(Http& http, const Push& push, const NotifyConfig& config, double t,
@@ -61,7 +55,7 @@ Delivery Deliver(Http& http, const Push& push, const NotifyConfig& config, doubl
     if (const std::optional<HttpRequest> request = NtfyRequest(push, config)) {
       delivery.targets = true;
       const HttpResult result = http.Send(*request);
-      delivery.sent = delivery.sent || Ok(result.status);
+      delivery.sent = delivery.sent || HttpOk(result.status);
       transient = transient || Transient(result.status);
     }
   }
@@ -74,7 +68,7 @@ Delivery Deliver(Http& http, const Push& push, const NotifyConfig& config, doubl
     }
     delivery.targets = true;
     const HttpResult result = http.Send(PhoneRequest(push, config, address, t));
-    delivery.sent = delivery.sent || Ok(result.status);
+    delivery.sent = delivery.sent || HttpOk(result.status);
     transient = transient || Transient(result.status);
     if (result.status == 404 || result.status == 410) delivery.gone.push_back(address);
   }
