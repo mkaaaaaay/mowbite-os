@@ -1299,12 +1299,12 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
           {"Ladekontakte prüfen",
            "Beim Andocken beginnt das Laden oft spät, der Kontakt geht verloren oder der Mäher muss ein Stück zurück "
            "und noch einmal auf die Kontakte fahren.",
-           "Die Ladekontakte am Mäher und an der Station reinigen und prüfen, ob die Station fest steht."}},
+           "Schmutz von den Kontaktflächen an Mäher und Station wischen; wackelt die Station, sie fester verankern."}},
          {"en",
           {"Check the charging contacts",
            "When docking, charging often begins late, the contact goes or the mower has to back off and drive onto "
            "the contacts again.",
-           "Clean the charging contacts on the mower and the station and check that the station stands firmly."}}}}},
+           "Wipe dirt off the contact plates of mower and station; if the station wobbles, anchor it more firmly."}}}}},
       {"STATION_MOVED",
        {"The mower docked beside the recorded docking station several times in a row",
         {},
