@@ -1,0 +1,19 @@
+bcmdhd: second interface wlan1 from the start
+
+The vendor kernel registers a static interface wlan1 next to wlan0 when
+the driver loads; the setup access point of the mower runs on it. This
+source has the option commented out; it is on again, with one static
+interface as before.
+
+diff --git a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/Makefile b/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/Makefile
+--- a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/Makefile
++++ b/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/Makefile
+@@ -118,7 +118,7 @@
+ 	DHDCFLAGS += -DROAM_CHANNEL_CACHE -DDHD_LOSSLESS_ROAMING
+ #	DHDCFLAGS += -DWL_CFGVENDOR_SEND_HANG_EVENT
+ 	DHDCFLAGS += -DGTK_OFFLOAD_SUPPORT
+-#	DHDCFLAGS += -DWL_STATIC_IF #-DDHD_MAX_STATIC_IFS=2
++	DHDCFLAGS += -DWL_STATIC_IF
+ 	DHDCFLAGS += -DWL_CLIENT_SAE
+ 	DHDCFLAGS += -DCONNECT_INFO_WAR -DWL_ROAM_WAR
+ 	DHDCFLAGS += -DVNDR_IE_WAR
