@@ -546,6 +546,17 @@ line at all while it does not know the levels (the step waits, and ends with `NO
 with the table, every line with `assigned`, its role, level and delay. `test_nx60i_inputs.py` runs the step against
 the real start, both restarts included.
 
+Inputs with a fixed meaning that need no learning (`xcore_driver`): the cover of a YardForce (`yf_cover_ui`), the
+inputs of a Sabo (`sabo`) or of a Worx (`worx`), as `inputs.named` entries `driver:id` with `inputs.named_reasons`,
+`inputs.named_delays_ms` and `inputs.named_roles` ("none" for none), e.g. `yf_cover_ui:stop1`,
+`yf_cover_ui:button/2`, `sabo:sensor/lift_fl`, `worx:trapped1`. Which drivers a mower has follows from
+`robot_firmware`: gpio on every variant but Sabo, the cover on YardForce and YardForce-V4, sabo on Sabo, worx on Worx.
+The driver does not start with a driver the variant lacks (the board would skip those inputs and shift every later
+index), nor with cover inputs and `protocol=oem` (the board switches the cover off). They come after the GPIO lines in
+`hw/inputs`, named `driver:id`, and count for the checks `input` like a line of their role. `fake_xcore --carrier`
+takes the variants of a carrier; a named input switches there with the flag `<driver>_<id>` (`/` as `_`).
+`test_xcore_named_inputs.py` runs a YardForce with its cover and a Sabo without GPIO.
+
 An image is an SVG of one colour without text, raster images, scripts, styles or references, at most 65536 bytes;
 image and accent share one viewBox. The start checks list and images by the rules of the node (`mowbite_setup_check`)
 and halts with `PLATFORM_CONFIG` and the first problem. `CMakeLists.txt` installs the folder
