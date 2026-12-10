@@ -25,6 +25,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -112,10 +113,17 @@ class Probe(SimProbe):
         self.rpc_pub = self.node.create_publisher(RpcRequest, "bridge/rpc/request", 10)
         self.replace_map = self.node.create_client(ReplaceMap, "map/replace")
         self.drive_to = self.node.create_client(DriveTo, "logic/drive_to")
-        # mowbite_sound is not in the stack: the probe tells whether the tone of docking plays, as it does each second.
+        # mowbite_sound is not in the stack: the probe tells whether the tone of docking plays, from a thread of its own
+        # every 0.5 s (the logic counts it for 3 s; a timer of the busy probe executor came too late).
         self.tone = False
         self.tone_pub = self.node.create_publisher(Bool, "sound/docking_tone", LATCHED)
-        self.node.create_timer(1.0, lambda: self.tone_pub.publish(Bool(data=self.tone)))
+
+        def tell_tone():
+            while rclpy.ok():
+                self.tone_pub.publish(Bool(data=self.tone))
+                time.sleep(0.5)
+
+        threading.Thread(target=tell_tone, daemon=True).start()
         self.start()
 
     def replace(self, station=True, yard=YARD):
