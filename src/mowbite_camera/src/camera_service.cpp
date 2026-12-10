@@ -88,6 +88,12 @@ void CameraService::SetWebrtc(const std::string& reason, const std::string& deta
   CollectLocked();
 }
 
+void CameraService::SetCellular(bool blocked) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  list_.SetCellular(blocked);
+  CollectLocked();
+}
+
 void CameraService::CollectLocked() {
   for (const CameraChange& change : list_.TakeChanges()) {
     const CameraState& state = change.news.state;

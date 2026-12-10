@@ -16,6 +16,7 @@ constexpr char kMjpeg[] = "mjpeg";
 constexpr char kWebrtc[] = "webrtc";
 constexpr char kNoSignal[] = "NO_SIGNAL";
 constexpr char kNotSetUp[] = "NOT_SET_UP";
+constexpr char kCellular[] = "CELLULAR";
 
 // A camera as hw/cameras tells it (mowbite_msgs/Camera).
 struct CameraEntry {
@@ -89,6 +90,8 @@ class CameraList {
   void ProcessEnded(const std::string& process, double t, bool down);
   // Why webrtc does not work now, a reason of the cameras with a few words; an empty reason: it works.
   void SetWebrtc(const std::string& reason, const std::string& detail);
+  // True while no camera may stream because the data go over the modem (CellularBlocks).
+  void SetCellular(bool blocked);
   // The cameras whose news differ from those of the last call, new ones among them.
   std::vector<CameraChange> TakeChanges();
 
@@ -131,7 +134,12 @@ class CameraList {
   std::map<std::string, Ended> ended_;
   std::string webrtc_reason_;
   std::string webrtc_detail_;
+  bool cellular_blocked_ = false;
 };
+
+// Whether the live picture is held back: the data go over the modem (route of host/cellular), the owner did not
+// allow it there (live_cellular) and the mower is not taken (state of logic/alarm). Anything else streams.
+bool CellularBlocks(const Json& cellular, const std::string& alarm_state);
 
 }  // namespace mowbite_camera
 

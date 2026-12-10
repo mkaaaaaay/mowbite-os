@@ -137,7 +137,18 @@ CameraState CameraList::StateOf(const Camera& camera) const {
   if (camera.entry.protocols.empty()) return {false, kNotSetUp, "no protocol the OS serves"};
   const bool only_webrtc = camera.entry.protocols.size() == 1 && camera.entry.protocols[0] == kWebrtc;
   if (only_webrtc && !webrtc_reason_.empty()) return {false, webrtc_reason_, webrtc_detail_};
+  if (cellular_blocked_) return {false, kCellular, "data over the modem, live_cellular off"};
   return {true, "", ""};
+}
+
+void CameraList::SetCellular(bool blocked) {
+  cellular_blocked_ = blocked;
+}
+
+bool CellularBlocks(const Json& cellular, const std::string& alarm_state) {
+  if (!cellular.is_object() || alarm_state == "taken") return false;
+  const auto flag = [&](const char* key) { return cellular.contains(key) && cellular[key] == Json(true); };
+  return flag("route") && !flag("live_cellular");
 }
 
 std::vector<CameraChange> CameraList::TakeChanges() {

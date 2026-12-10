@@ -19,6 +19,7 @@
 #include <optional>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/compressed_image.hpp>
+#include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/trigger.hpp>
 #include <stdexcept>
 #include <string>
@@ -160,6 +161,19 @@ class CameraNode : public rclcpp::Node {
         "hw/status", 1, [this](const mowbite_msgs::msg::HardwareStatus::ConstSharedPtr& msg) {
           service_->OnBlade(mowbite_msgs::BladeMayTurn(*msg));
         });
+    cellular_sub_ = create_subscription<std_msgs::msg::String>(
+        "host/cellular", LatchedQos(1), [this](const std_msgs::msg::String::ConstSharedPtr& msg) {
+          cellular_ = Json::parse(msg->data, nullptr, false);
+          OnCellular();
+        });
+    alarm_sub_ = create_subscription<std_msgs::msg::String>(
+        "logic/alarm", LatchedQos(1), [this](const std_msgs::msg::String::ConstSharedPtr& msg) {
+          const Json alarm = Json::parse(msg->data, nullptr, false);
+          alarm_state_ = alarm.is_object() && alarm.contains("state") && alarm["state"].is_string()
+                             ? alarm["state"].get<std::string>()
+                             : "";
+          OnCellular();
+        });
     fast_timer_ = create_wall_timer(kFastPeriod, [this] { OnFast(); });
     slow_timer_ = create_wall_timer(kSlowPeriod, [this] { OnSlow(); });
     RCLCPP_INFO(get_logger(), "Pictures for viewers on port %d", config.mjpeg_port);
@@ -181,6 +195,16 @@ class CameraNode : public rclcpp::Node {
       server_->Poll(kPollMs);
       watch.Sign();
     }
+  }
+
+  void OnCellular() {
+    const bool blocked = CellularBlocks(cellular_, alarm_state_);
+    if (blocked != cellular_blocked_) {
+      RCLCPP_INFO(get_logger(), "Live picture over the modem %s", blocked ? "held back" : "free");
+    }
+    cellular_blocked_ = blocked;
+    service_->SetCellular(blocked);
+    Apply();
   }
 
   void OnCamera(const mowbite_msgs::msg::Camera& msg) {
@@ -406,6 +430,12 @@ class CameraNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::Camera>::SharedPtr cameras_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::RobotState>::SharedPtr state_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::HardwareStatus>::SharedPtr hardware_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr cellular_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr alarm_sub_;
+  // The last host/cellular and the state of logic/alarm, for CellularBlocks.
+  Json cellular_;
+  std::string alarm_state_;
+  bool cellular_blocked_ = false;
   std::map<std::string, rclcpp::Subscription<sensor_msgs::msg::CompressedImage>::SharedPtr> picture_subs_;
   rclcpp::TimerBase::SharedPtr fast_timer_;
   rclcpp::TimerBase::SharedPtr slow_timer_;

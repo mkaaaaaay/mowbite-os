@@ -119,7 +119,7 @@ BridgeCore::BridgeCore(BridgeConfig config)
 const std::vector<std::string>& BridgeCore::CommandTopics() {
   static const std::vector<std::string> topics = {"action",         "teleop",          kRequestTopic,  kHostStatusTopic,
                                                   kStopTopic,       kAuthStatusTopic,  kConfirmedTopic, kHostEventTopic,
-                                                  kHostRouteTopic};
+                                                  kHostRouteTopic,  kHostCellularTopic};
   return topics;
 }
 
@@ -197,6 +197,10 @@ void BridgeCore::OnMqtt(const std::string& topic, std::string_view payload, bool
   }
   if (topic == kHostRouteTopic) {
     Guard("host route", [&] { OnHostRoute(payload); });
+    return;
+  }
+  if (topic == kHostCellularTopic) {
+    Guard("host cellular", [&] { OnHostCellular(payload); });
     return;
   }
   // A command the broker kept from earlier would act again at every connect.
@@ -316,6 +320,15 @@ void BridgeCore::OnHostRoute(std::string_view payload) {
     if (plain) interface = name;
   }
   out_.host_route = interface;
+}
+
+void BridgeCore::OnHostCellular(std::string_view payload) {
+  const Json cellular =
+      NestingDepth(payload) > kMaxDataDepth ? Json() : Json::parse(payload.begin(), payload.end(), nullptr, false);
+  const auto flag = [&](const char* key) {
+    return cellular.is_object() && cellular.contains(key) && cellular[key] == Json(true);
+  };
+  out_.host_cellular = Json{{"route", flag("route")}, {"live_cellular", flag("live_cellular")}}.dump();
 }
 
 void BridgeCore::OnHostEvent(std::string_view payload) {

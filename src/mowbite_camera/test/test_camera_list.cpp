@@ -252,6 +252,44 @@ TEST(CameraList, WithoutTheStreamServerACameraWithOnlyWebrtcCannotStream) {
   EXPECT_EQ(list.State("stereo"), (CameraState{true, "", ""}));
 }
 
+TEST(CameraList, OverTheModemOnlyWithLiveCellular) {
+  CameraList list;
+  std::string problem;
+  ASSERT_TRUE(list.Update(Stereo(), 1, &problem));
+  ASSERT_TRUE(list.Update(ObstacleWithWebrtc(), 1, &problem));
+  list.TakeChanges();
+
+  list.SetCellular(true);
+  std::vector<CameraChange> changes = list.TakeChanges();
+  ASSERT_EQ(changes.size(), 2u);
+  EXPECT_EQ(changes[0].news.state.reason, "CELLULAR");
+  EXPECT_FALSE(list.State("oa_left").available);
+
+  // What the camera says itself comes first.
+  CameraEntry hot = Stereo();
+  hot.available = false;
+  hot.reason = "TOO_HOT";
+  ASSERT_TRUE(list.Update(hot, 2, &problem));
+  EXPECT_EQ(list.State("stereo").reason, "TOO_HOT");
+
+  list.SetCellular(false);
+  EXPECT_TRUE(list.State("oa_left").available);
+}
+
+TEST(CameraList, CellularBlocksOnlyOverTheModemWithoutLiveCellularAndNotTaken) {
+  const Json over = {{"route", true}, {"live_cellular", false}};
+  EXPECT_TRUE(CellularBlocks(over, "none"));
+  EXPECT_TRUE(CellularBlocks(over, "moved"));
+  EXPECT_TRUE(CellularBlocks(over, ""));
+  EXPECT_FALSE(CellularBlocks(over, "taken"));
+  EXPECT_TRUE(CellularBlocks({{"route", true}}, "none"));
+  EXPECT_FALSE(CellularBlocks({{"route", true}, {"live_cellular", true}}, "none"));
+  EXPECT_FALSE(CellularBlocks({{"route", false}, {"live_cellular", false}}, "none"));
+  EXPECT_FALSE(CellularBlocks({{"route", "yes"}}, "none"));
+  EXPECT_FALSE(CellularBlocks(Json(), "none"));
+  EXPECT_FALSE(CellularBlocks(Json::parse("not json", nullptr, false), "none"));
+}
+
 TEST(CameraList, ReadsTheExitNoteOfTheLaunch) {
   double mono = 0;
   bool down = false;

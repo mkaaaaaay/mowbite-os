@@ -392,6 +392,23 @@ TEST_F(CameraServiceTest, WebrtcWaitsForTheStreamServer) {
   EXPECT_EQ(Stream("oa_left").result["protocol"], "webrtc");
 }
 
+TEST_F(CameraServiceTest, OverTheModemTheLivePictureWaitsForLiveCellular) {
+  service_.OnCamera(Stereo());
+  service_.OnCamera(Obstacle());
+  Events();
+
+  service_.SetCellular(true);
+  std::vector<Json> events = Events();
+  ASSERT_EQ(events.size(), 2u);
+  EXPECT_EQ(events[0]["available"], false);
+  EXPECT_EQ(events[0]["reason"], "CELLULAR");
+  ExpectRefused(Stream("oa_left"), "CELLULAR");
+
+  service_.SetCellular(false);
+  EXPECT_EQ(Events().size(), 2u);
+  EXPECT_TRUE(Stream("oa_left").ok);
+}
+
 TEST_F(CameraServiceTest, TheStreamServerLetsOneSessionInPerToken) {
   service_.OnCamera(Stereo());
   const std::string token = TokenOf(Stream("stereo"));

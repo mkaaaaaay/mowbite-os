@@ -1466,6 +1466,19 @@ TEST_F(Core, TheWayOfNtripFromTheHost) {
   }
 }
 
+TEST_F(Core, TheMobileConnectionFromTheHost) {
+  EXPECT_FALSE(core_.Take().host_cellular);
+  core_.OnMqtt("mowbite/host/cellular", R"({"route":true,"live_cellular":false,"mode":"always"})", true);
+  EXPECT_EQ(core_.Take().host_cellular, std::optional<std::string>(R"({"route":true,"live_cellular":false})"));
+  core_.OnMqtt("mowbite/host/cellular", R"({"route":true,"live_cellular":true})", true);
+  EXPECT_EQ(core_.Take().host_cellular, std::optional<std::string>(R"({"route":true,"live_cellular":true})"));
+  for (const char* other : {R"({"route":"true"})", R"({"route":1})", "{broken", "[]", "null"}) {
+    core_.OnMqtt("mowbite/host/cellular", other, true);
+    EXPECT_EQ(core_.Take().host_cellular, std::optional<std::string>(R"({"route":false,"live_cellular":false})"))
+        << other;
+  }
+}
+
 TEST_F(Core, EventsOfTheLoginComeFromTheHost) {
   core_.OnMqtt("mowbite/host/event",
                R"({"type":"AUTH_DEVICE_ADDED","severity":"info","resume":"auto","device_id":"abcdefghij",)"

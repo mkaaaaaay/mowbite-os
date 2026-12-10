@@ -86,6 +86,8 @@ class CameraService {
   void OnProcessEnded(const std::string& process, double mono, bool down);
   // Why webrtc does not work now, a reason of the cameras with a few words; an empty reason: it works.
   void SetWebrtc(const std::string& reason, const std::string& detail);
+  // host/cellular and logic/alarm (CellularBlocks); places that may no longer stream end.
+  void SetCellular(bool blocked);
   // nullopt for a method of another node.
   std::optional<RpcOutcome> Call(const std::string& method, const Json& params);
   // camera.unlock: a refusal, or nullopt with the id of the camera; then the call waits for its unlock service
