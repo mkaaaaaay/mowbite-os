@@ -98,6 +98,22 @@
       "additionalProperties": false,
       "description": "The result of alarm.get: The alarm now",
       "properties": {
+        "distance": {
+          "description": "How far it was then (LEFT_DOCK, FAR_FROM_DOCK, OUTSIDE_AREAS)",
+          "type": [
+            "number",
+            "null"
+          ],
+          "x-unit": "m"
+        },
+        "limit": {
+          "description": "The limit of the reason",
+          "type": [
+            "number",
+            "null"
+          ],
+          "x-unit": "m"
+        },
         "position": {
           "additionalProperties": false,
           "description": "Where the localization saw the mower last, in WGS84; null without an alarm, a datum or a pose",
@@ -134,6 +150,20 @@
             "null"
           ]
         },
+        "reason": {
+          "description": "Of the last change to moved or taken as at ALARM, null with none",
+          "enum": [
+            "LIFTED",
+            "LEFT_DOCK",
+            "FAR_FROM_DOCK",
+            "OUTSIDE_AREAS",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "since": {
           "description": "When it began, null without a safe clock then and with none",
           "type": [
@@ -155,6 +185,9 @@
       "required": [
         "state",
         "since",
+        "reason",
+        "distance",
+        "limit",
         "position"
       ],
       "type": "object"
@@ -1085,7 +1118,8 @@
         },
         "limit": {
           "description": "The limit the value went past, in the unit of the value",
-          "type": "number"
+          "type": "number",
+          "x-unit": "m"
         },
         "message": {
           "description": "English text for the log and for apps that do not know the reason",
@@ -12352,6 +12386,14 @@
           "description": "Name of the mower in the texts, at most 40 characters; empty: the mower",
           "type": "string"
         },
+        "offered": {
+          "description": "With events only: the events the client shows; the others keep their choice. Without it the events before api 94 count as offered",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
         "remind": {
           "description": "Between reminders of a problem that stays; 0 for none",
           "maximum": 1440.0,
@@ -23104,11 +23146,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:94",
+  "$id": "urn:mowbite-os:api:95",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 94,
+  "x-api": 95,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -24909,19 +24951,20 @@
         "class": "cause",
         "description": "The mower left the docking station without a command",
         "fields": {
-          "limit": "s"
+          "distance": "m",
+          "limit": "m"
         },
         "resume": "user",
         "severity": "warning",
         "texts": {
           "de": {
             "fix": "Nachsehen, wo der Mäher ist. Ist alles in Ordnung, den Alarm aufheben.",
-            "help": "Der Mäher hat die Ladestation verlassen, ohne dass er losfahren sollte.",
+            "help": "Der Mäher hat die Ladestation verlassen, ohne dass er losfahren sollte, und steht mehr als 1 m von seinem Platz.",
             "name": "Von der Station genommen"
           },
           "en": {
             "fix": "Check where the mower is. If all is well, clear the alarm.",
-            "help": "The mower left the docking station without being told to set off.",
+            "help": "The mower left the docking station without being told to set off and stands more than 1 m from its place.",
             "name": "Taken off the station"
           }
         }
