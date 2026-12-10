@@ -14170,6 +14170,213 @@
       "$ref": "#/$defs/setup",
       "description": "The result of setup.answer: The state of the program after the call, as setup/json"
     },
+    "setup.export.params": {
+      "description": "The params of setup.export: None",
+      "type": "object"
+    },
+    "setup.export.result": {
+      "additionalProperties": false,
+      "description": "The result of setup.export: The file",
+      "properties": {
+        "name": {
+          "description": "A file name for it, mowbite-setup-<platform>-<date>.json",
+          "type": "string"
+        },
+        "report": {
+          "description": "Its content",
+          "properties": {
+            "api": {
+              "description": "The api of the OS",
+              "type": "integer"
+            },
+            "board": {
+              "additionalProperties": false,
+              "description": "board of system.info, null where the driver names none",
+              "properties": {
+                "type": {
+                  "description": "The board",
+                  "type": "string"
+                },
+                "variant": {
+                  "description": "As which mower it runs",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "type",
+                "variant"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "catalog": {
+              "description": "Counter of the step list",
+              "type": "integer"
+            },
+            "choices": {
+              "description": "The answer of every choice that is ok, by step: the profile among them",
+              "type": "object"
+            },
+            "complete": {
+              "description": "complete of setup.get",
+              "type": "boolean"
+            },
+            "device_hash": {
+              "description": "device_hash of hw/capabilities, empty without",
+              "type": "string"
+            },
+            "firmware": {
+              "description": "The boards and their firmware as the driver names them",
+              "items": {
+                "additionalProperties": false,
+                "description": "One item",
+                "properties": {
+                  "board": {
+                    "description": "The board",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its firmware, empty while unknown",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "board",
+                  "version"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "firmware_measure": {
+              "additionalProperties": false,
+              "description": "The counts of the owner measurement; setup.firmware.export has it all",
+              "properties": {
+                "failed": {
+                  "description": "Runs that failed for real",
+                  "type": "integer"
+                },
+                "needed": {
+                  "description": "Runs needed in a row",
+                  "type": "integer"
+                },
+                "passed": {
+                  "description": "Runs passed in a row",
+                  "type": "integer"
+                },
+                "written": {
+                  "description": "The entry of measured_firmware written, null for none",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "needed",
+                "failed",
+                "written"
+              ],
+              "type": "object"
+            },
+            "firmware_source": {
+              "description": "firmware_source of hw/capabilities now",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "inputs": {
+              "description": "The inputs assigned now",
+              "items": {
+                "additionalProperties": false,
+                "description": "One item",
+                "properties": {
+                  "active_high": {
+                    "description": "Whether it switches to high",
+                    "type": "boolean"
+                  },
+                  "line": {
+                    "description": "The line of the board",
+                    "type": "string"
+                  },
+                  "role": {
+                    "description": "What it is",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "line",
+                  "role",
+                  "active_high"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "os": {
+              "description": "The version of the OS, empty for unknown",
+              "type": "string"
+            },
+            "platform": {
+              "description": "The platform",
+              "type": "string"
+            },
+            "safety": {
+              "description": "safety of setup.get: the lock, its date and the firmware measured",
+              "type": "object"
+            },
+            "schedule_ready": {
+              "description": "Whether the schedule may be turned on",
+              "type": "boolean"
+            },
+            "schema": {
+              "description": "Version of this report, 1",
+              "type": "integer"
+            },
+            "steps": {
+              "description": "The steps shown, in their order: id, stage, check, state, attempt, required, result (ok, reason, part, skip and note of a skipped one, t, attempt, firmware; null before the first end), values, rounds and parts (id, state)"
+            },
+            "t": {
+              "description": "Unix time it was made",
+              "type": "number",
+              "x-unit": "s"
+            }
+          },
+          "required": [
+            "schema",
+            "t",
+            "platform",
+            "choices",
+            "board",
+            "firmware",
+            "firmware_source",
+            "device_hash",
+            "os",
+            "api",
+            "catalog",
+            "complete",
+            "schedule_ready",
+            "safety",
+            "firmware_measure",
+            "inputs",
+            "steps"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "report"
+      ],
+      "type": "object"
+    },
     "setup.firmware.export.params": {
       "description": "The params of setup.firmware.export: None",
       "type": "object"
@@ -20759,6 +20966,23 @@
           "description": "obstacle_photos now: whether new entries get a photo",
           "type": "boolean"
         },
+        "sensitivities": {
+          "description": "The levels of obstacle_sensitivity this platform offers; empty where there is no choice",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sensitivity": {
+          "description": "obstacle_sensitivity as it acts now",
+          "enum": [
+            "careful",
+            "normal",
+            "relaxed"
+          ],
+          "type": "string"
+        },
         "sight": {
           "additionalProperties": false,
           "description": "Whether the sensors see now",
@@ -20785,6 +21009,8 @@
       "required": [
         "mode",
         "mode_max",
+        "sensitivity",
+        "sensitivities",
         "photos",
         "sight",
         "limit",
@@ -20793,11 +21019,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:90",
+  "$id": "urn:mowbite-os:api:91",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 90,
+  "x-api": 91,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -22147,6 +22373,13 @@
       "params": "#/$defs/setup.answer.params",
       "result": "#/$defs/setup.answer.result"
     },
+    "setup.export": {
+      "description": "The whole setup as a file to share, for the owner to pass on: the mower, its board and firmware, the lock and every step with its result, values and tries. Nothing of the map, the place, the network, accounts or a serial number is in it; the mower is named by device_hash only. The OS sends it nowhere",
+      "node": "mowbite_setup",
+      "offered": "where the platform has a step list (setup/setup.yaml)",
+      "params": "#/$defs/setup.export.params",
+      "result": "#/$defs/setup.export.result"
+    },
     "setup.firmware.export": {
       "description": "The owner measurement of firmware as a file to share: platform, firmware of the boards, device_hash, the counts and every run kept with the values of each step and round, the operator errors and the link counts",
       "node": "mowbite_setup",
@@ -22400,7 +22633,7 @@
       "result": "#/$defs/update.status.result"
     },
     "vision.obstacles.clear": {
-      "description": "Removes an entry with its photo, or all without id; OBSTACLES_CLEARED tells the other clients. -32602 for an id the list does not have",
+      "description": "Removes an entry with its photo, or all without id; OBSTACLES_CLEARED tells the other clients. A thing the sensors still see gets no new entry by that: only once it was out of sight for a while (30 s by default) and is seen and confirmed anew. -32602 for an id the list does not have",
       "node": "mowbite_obstacles",
       "offered": "where the platform has an obstacle sensor (obstacle_sources of hw/capabilities)",
       "params": "#/$defs/vision.obstacles.clear.params",
@@ -29896,6 +30129,19 @@
       "min": 0.0,
       "type": "integer",
       "unit": ""
+    },
+    "obstacle_sensitivity": {
+      "default": 1.0,
+      "description": "How readily the sensors report an object: careful reports more and earlier, relaxed less. A person or an animal is always reported as with normal. A level that is not among sensitivities of vision.obstacles.list acts as normal",
+      "max": 2.0,
+      "min": 0.0,
+      "type": "integer",
+      "unit": "",
+      "values": [
+        "careful",
+        "normal",
+        "relaxed"
+      ]
     },
     "rain_check_seconds": {
       "default": 20.0,
