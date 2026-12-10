@@ -50,6 +50,8 @@ OS_ANSWER_S = 10.0
 # service looks every 2 s: a time counts as passed one second early, so each is met at the look it falls on.
 REQUEST_EVERY = 2.0
 WINDOW_EVERY = 10.0
+# s that sound.list of the OS is taken as it was.
+SOUND_FRESH = 10.0
 # Not connected this long after the start while the configuration is in place: the broker runs another one.
 UNREACHED_S = 30.0
 # Where the installed OS names the topics a signed-in client may read (x-topics of its API schema).
@@ -196,17 +198,46 @@ class Tones:
     CLOSED = gesture.Chime("login-closed", gesture.drop(0.0, 1050, 2600, 0.032) + gesture.drop(0.19, 700, 1700, 0.042))
 
 
+class OsSound:
+    """The sounds of the OS as the login needs them, for a mower whose speaker the OS plays (the board of an xCore).
+    rpc(): probe.OsRpc or None."""
+
+    def __init__(self, rpc, clock=time.monotonic):
+        self.rpc, self.clock = rpc, clock
+        self._list, self._read = {}, None
+
+    def _sounds(self):
+        if self._read is None or self.clock() - self._read >= SOUND_FRESH:
+            rpc = self.rpc()
+            listed = rpc.call("sound.list") if rpc else None
+            self._list, self._read = listed if isinstance(listed, dict) else {}, self.clock()
+        return self._list
+
+    def quiet(self):
+        return bool(self._sounds().get("quiet_now"))
+
+    def speaker(self):
+        return self._sounds().get("speaker") == "present"
+
+    def play(self, chime):
+        rpc = self.rpc()
+        if rpc:
+            rpc.tell("sound.login_tone", {"tone": chime.name})
+
+
 class Auth:
     """The login on the broker for the service. paths: paths.Paths; run: command.run; publish(topic, text, retain);
-    rpc: probe.OsRpc of the internal connection; at_rest(): None or why not; quiet(); info(); read_topics(); play(notes);
+    rpc: probe.OsRpc of the internal connection; at_rest(): None or why not; quiet(): within the quiet time of the
+    sounds; speaker(): the login has a speaker to play on; info(); read_topics(); play(notes);
     os_ready(since): the OS is not running or its robot_state came after since; connected()."""
 
     def __init__(self, paths, run, at_rest, quiet, info, read_topics=None, play=lambda notes: None,
-                 clock=time.time):
+                 speaker=lambda: True, clock=time.time):
         read_topics = read_topics or (lambda: topics_of_os(paths))
         self.paths, self.run = paths, run
         self.files = BrokerFiles(paths, run)
         self.read_topics, self.play, self.clock = read_topics, play, clock
+        self.quiet, self.speaker = quiet, speaker
         self.publish = lambda topic, text, retain: False
         self.rpc = None
         self.os_ready = lambda since: True
@@ -221,7 +252,7 @@ class Auth:
         self._switching = None
         self._done = []
         self._events = []
-        self.login = login.Login(paths.login, at_rest=at_rest, quiet=quiet, note=self._events.append,
+        self.login = login.Login(paths.login, at_rest=at_rest, note=self._events.append,
                                  apply_accounts=self._apply, info=info, clock=clock, armable=self._armable)
 
     # Start ---------------------------------------------------------------------------------------------------------
@@ -399,10 +430,14 @@ class Auth:
 
     def _beep(self):
         every = WINDOW_EVERY if self.login.window else REQUEST_EVERY if self.login.request else None
-        if every is None or self.clock() - self._beeped < every - 1.0:
+        if every is None or self.clock() - self._beeped < every - 1.0 or not self.tone():
             return
         self._beeped = self.clock()
         self.play(Tones.REQUEST)
+
+    # Whether the drops of a request and an open window can be heard now; a press always gets its tone.
+    def tone(self):
+        return bool(self.speaker()) and not self.quiet()
 
     def _after(self):
         """Events out, a switch begun, the status when it changed."""
@@ -416,7 +451,7 @@ class Auth:
         if self.mode != "login":
             return
         # The bridge refuses these outside the box once a password is set; retained, so it holds without the host.
-        status = {**self.login.status(), "confirm": [*CONFIRM_HOST, *CONFIRM_OS]}
+        status = {**self.login.status(), "tone": self.tone(), "confirm": [*CONFIRM_HOST, *CONFIRM_OS]}
         if status["state"] == "open":
             status["clients"] = self.clients()
         shown = json.dumps({k: v for k, v in status.items() if k != "t"}, sort_keys=True)

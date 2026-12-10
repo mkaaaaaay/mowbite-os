@@ -270,6 +270,53 @@ class Flow(Base):
         self.assertEqual(self.auth.press(), "closed")
         self.assertEqual(looks(10), [])
 
+    def test_in_the_quiet_time_a_request_goes_without_drops_and_a_press_still_sounds(self):
+        now = [time.time()]
+        self.auth.clock = lambda: now[0]
+        played = []
+        self.auth.play = played.append
+        self.auth.quiet = lambda: True
+        self.ask("auth.request_window", {"commit": new_secret()[1]})
+        self.assertIsNotNone(self.status()["request"])
+        self.assertFalse(self.status()["tone"])
+        for _ in range(5):
+            now[0] += 2.0
+            self.auth.look()
+        self.assertEqual(played, [])
+        self.assertEqual(self.auth.press(), "opened")
+        self.assertEqual(played, [auth.Tones.OPENED])
+        self.auth.quiet = lambda: False
+        self.auth.look()
+        self.assertTrue(self.status()["tone"])
+        self.auth.speaker = lambda: False
+        self.auth.look()
+        self.assertFalse(self.status()["tone"])
+
+    def test_os_sound_reads_the_list_seldom_and_plays_on_the_board(self):
+        class Rpc:
+            def __init__(self):
+                self.calls, self.told = 0, []
+
+            def call(self, method):
+                self.calls += 1
+                return {"quiet_now": True, "speaker": "present"}
+
+            def tell(self, method, params):
+                self.told.append((method, params))
+
+        rpc, now = Rpc(), [0.0]
+        sound = auth.OsSound(lambda: rpc, clock=lambda: now[0])
+        self.assertTrue(sound.quiet() and sound.speaker())
+        now[0] += auth.SOUND_FRESH - 1
+        sound.quiet()
+        self.assertEqual(rpc.calls, 1)
+        now[0] += 1
+        sound.quiet()
+        self.assertEqual(rpc.calls, 2)
+        sound.play(auth.Tones.REQUEST)
+        self.assertEqual(rpc.told, [("sound.login_tone", {"tone": "login-request"})])
+        self.assertFalse(auth.OsSound(lambda: None).speaker())
+
     def test_a_press_with_the_window_open_closes_it_with_its_own_tone(self):
         self.ask("auth.request_window", {"commit": new_secret()[1]})
         played = []

@@ -45,11 +45,10 @@ class Clock:
 
 
 class World:
-    """What the login sees of the mower: rest, quiet hours, events, the broker's list of accounts."""
+    """What the login sees of the mower: rest, events, the broker's list of accounts."""
 
     def __init__(self):
         self.rest = None
-        self.quiet = False
         self.events = []
         self.accounts = None
         self.broker_fails = False
@@ -79,7 +78,7 @@ class Base(unittest.TestCase):
         self.dir.cleanup()
 
     def make(self):
-        return login.Login(self.path, at_rest=lambda: self.world.rest, quiet=lambda: self.world.quiet,
+        return login.Login(self.path, at_rest=lambda: self.world.rest,
                            note=self.world.events.append, apply_accounts=self.world.apply,
                            info=lambda: {"name": "Tron", "platform": "tron"}, clock=self.clock)
 
@@ -329,10 +328,6 @@ class Window(Base):
     def test_only_at_rest(self):
         self.world.rest = "the mower mows"
         self.refused("AUTH_NOT_AT_REST", self.anteroom, "auth.request_window", {"commit": new_secret()[1]})
-
-    def test_quiet_hours(self):
-        self.world.quiet = True
-        self.refused("AUTH_QUIET_HOURS", self.anteroom, "auth.request_window", {"commit": new_secret()[1]})
 
     def test_leaving_rest_closes_request_and_window(self):
         self.window()

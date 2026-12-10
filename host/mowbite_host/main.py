@@ -82,10 +82,15 @@ def run():
 
     host = None
     rpc = None
+    sound = auth.OsSound(lambda: rpc)
+    # The login plays on the speaker of the host where it has one (Tron), else on the one of the OS (xCore board).
+    def host_speaker():
+        return bool(host and host.gesture.config)
+
     login = auth.Auth(where, command.run, at_rest=lambda: host.login_rest() if host else "the host starts",
-                      quiet=lambda: bool((rpc.call("sound.list") or {}).get("quiet_now")) if rpc else False,
-                      info=lambda: {"name": None, "platform": tool.platform()},
-                      play=lambda notes: host and host.gesture.play(notes))
+                      quiet=sound.quiet, info=lambda: {"name": None, "platform": tool.platform()},
+                      speaker=lambda: host_speaker() or sound.speaker(),
+                      play=lambda notes: host and (host.gesture.play(notes) if host_speaker() else sound.play(notes)))
     try:
         session = gate.session_of_this_boot(where)
         login.prepare(at_rest=session is None or (session.get("clean") is False and session.get("state") == "IDLE"))

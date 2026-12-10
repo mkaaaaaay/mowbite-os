@@ -49,6 +49,10 @@ class OsRpc:
                 self._waiting.pop(call_id, None)
         return box.get("answer")
 
+    # Sends method without waiting for its answer.
+    def tell(self, method, params=None):
+        return self._send(method, params)[1]
+
     # The result of method, None without an answer in time or with an error.
     def call(self, method, params=None, wait=ANSWER_WAIT):
         answer = self.answer(method, params, wait)

@@ -145,13 +145,12 @@ def rights_file(accounts, read_topics):
 
 
 class Login:
-    """path: the list (its folder root only); at_rest(): None at rest, else why not; quiet(): within the quiet hours
-    of the sound; note(event): an event to send; apply_accounts(accounts): the broker takes the list, raises when it
-    did not; info(): name and platform for the status; clock: unix s; armable(): None when the OS can run behind an
-    armed broker, else why not."""
+    """path: the list (its folder root only); at_rest(): None at rest, else why not; note(event): an event to send;
+    apply_accounts(accounts): the broker takes the list, raises when it did not; info(): name and platform for the
+    status; clock: unix s; armable(): None when the OS can run behind an armed broker, else why not."""
 
-    def __init__(self, path, at_rest, quiet, note, apply_accounts, info, clock=time.time, armable=lambda: None):
-        self.path, self.at_rest, self.quiet, self.note, self.armable = path, at_rest, quiet, note, armable
+    def __init__(self, path, at_rest, note, apply_accounts, info, clock=time.time, armable=lambda: None):
+        self.path, self.at_rest, self.note, self.armable = path, at_rest, note, armable
         self.apply_accounts, self.info, self.clock = apply_accounts, info, clock
         self.busy = None
         self.request = None
@@ -360,8 +359,6 @@ class Login:
         if not isinstance(commit, str) or not COMMIT.fullmatch(commit):
             raise invalid("commit has to be b64 of 32 bytes")
         self._rest()
-        if self.quiet():
-            raise AuthRefused("AUTH_QUIET_HOURS")
         if self.busy:
             raise AuthRefused("BUSY")
         if self._window_open():
