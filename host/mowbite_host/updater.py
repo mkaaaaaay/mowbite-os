@@ -147,6 +147,7 @@ class Updater:
         self._first_given_up = False
         self.gate_wait = GATE_WAIT
         self.state = self._load()
+        self._tell_os_channel()
 
     # update.json: {auto, origin {channel, index_serial, last}, app_version, last, components {id: {serial,
     # installed_at, crashes_since_install, last_crash, blocked {revision: {reason, result?, t}}, attempts {revision: n},
@@ -423,7 +424,17 @@ class Updater:
         with self._lock:
             self.state["origin"]["channel"] = channel
             self._save()
+        self._tell_os_channel()
         self.check(fetch=True)
+
+    # MOWBITE_OS_CHANNEL in os.conf for the count of the OS, read at its next start.
+    def _tell_os_channel(self):
+        conf, channel = self.paths.env_files[-1], self.state["origin"]["channel"]
+        try:
+            if (files.read_env(conf) or {}).get("MOWBITE_OS_CHANNEL") != channel:
+                files.set_env(conf, "MOWBITE_OS_CHANNEL", channel)
+        except OSError as e:
+            print(f"channel for the OS: {e}", flush=True)
 
     def set_auto(self, enabled, start, end):
         if not isinstance(enabled, bool) or not all(isinstance(t, str) and HHMM.fullmatch(t) for t in (start, end)):

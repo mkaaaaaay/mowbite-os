@@ -270,7 +270,7 @@ class HardwareTest(HostBase):
         self.fake.session(state="MOWING")
         self.assertEqual(self.answer("host.hardware", {"on": True})["error"]["data"]["reason"], "BUSY")
         # Refused before anything is written.
-        self.assertFalse(os.path.exists(self.paths.env_files[-1]))
+        self.assertNotIn("MOWBITE_HARDWARE", files.read_env(self.paths.env_files[-1]) or {})
         # With the drivers on an emergency refuses as for host.restart_os.
         self.fake.session(emergency=True)
         self.assertEqual(self.answer("host.hardware", {"on": False})["error"]["data"]["reason"], "EMERGENCY")
@@ -284,7 +284,8 @@ class HardwareTest(HostBase):
         self.fake.session(emergency=True)
         self.assertEqual(self.answer("host.hardware", {"on": False})["error"]["data"]["reason"], "EMERGENCY")
         self.assertEqual(self.answer("host.hardware", {"on": True})["result"]["state"], "running")
-        self.assertEqual(self.conf(), "MOWBITE_HARDWARE=true\n")
+        self.assertEqual(files.read_env(self.paths.env_files[-1]),
+                         {"MOWBITE_OS_CHANNEL": "stable", "MOWBITE_HARDWARE": "true"})
         # Not while it does anything else, and not past the restart hold.
         self.write(self.paths.env_files[-1], "MOWBITE_HARDWARE=false\n")
         self.fake.session(state="RECORDING", emergency=True)

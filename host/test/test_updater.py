@@ -433,6 +433,17 @@ class NetTest(Base):
         self.assertEqual(self.refresh()["origin"]["result"], "unreachable")
         self.assertEqual(self.available()["revision"], A)
 
+    def test_the_os_reads_the_channel(self):
+        conf = self.paths.env_files[-1]
+        self.assertEqual(files.read_env(conf), {"MOWBITE_OS_CHANNEL": "stable"})
+        self.write(conf, "MOWBITE_REAR=on\n")
+        self.updater.set_channel("preview")
+        self.assertEqual(files.read_env(conf), {"MOWBITE_REAR": "on", "MOWBITE_OS_CHANNEL": "preview"})
+        # A start of the host puts the channel of update.json back.
+        self.write(conf, "MOWBITE_OS_CHANNEL=stable\n")
+        updater.Updater(self.paths, self.fake, self.updater.installers["os"].health, origin.Inbox(self.paths), self.fake)
+        self.assertEqual(files.read_env(conf), {"MOWBITE_OS_CHANNEL": "preview"})
+
     def test_channel_is_checked(self):
         with self.assertRaises(Refused):
             self.updater.set_channel("nightly")
