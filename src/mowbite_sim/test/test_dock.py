@@ -577,7 +577,8 @@ class TestDock(Base):
         self.assertTrue(after["dock_ok"], after)
         # Onto the contacts only, no more than 0.05 m and the overshoot.
         self.assertLess(math.hypot(after["x"] - before["x"], after["y"] - before["y"]), 0.10, (before, after))
-        self.assertTrue(history()[-1]["redock"], history()[-1])
+        # docking_history.jsonl is written a moment after DOCKED.
+        self.assertTrue(p.wait(lambda: history() and history()[-1]["redock"], 5), history()[-1:])
         # A second loss in the same stay is only told.
         since = len(p.events)
         p.flags(place=[after["x"] + 0.03, after["y"], math.degrees(after["yaw"])])
@@ -591,7 +592,7 @@ class TestDock(Base):
         p = self.probe
         tries = p.rpc("docking.history", {"limit": 2})["result"]["tries"]
         self.assertEqual(len(tries), 2, tries)
-        self.assertEqual(tries[-1], history()[-1])
+        self.assertTrue(p.wait(lambda: history()[-1:] == tries[-1:], 5), (tries[-1], history()[-1:]))
         self.assertEqual(p.rpc("docking.history", {"limit": 0})["error"]["code"], -32602)
         learned = p.rpc("docking.learned")["result"]
         self.assertTrue(learned["active"], learned)
