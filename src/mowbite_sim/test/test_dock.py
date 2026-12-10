@@ -530,6 +530,7 @@ class TestDock(Base):
         self.assertEqual((moved["reason"], moved["severity"], moved["resume"]), ("LIFTED", "warning", "user"))
         # Carried 40 m off: taken, since stays the start.
         p.flags(lift=1, place=[39.0, 0.0, 0.0])
+        carried = time.monotonic()
         taken = p.event(since, "ALARM", 20, state="taken")
         self.assertIsNotNone(taken, p.events[since:])
         self.assertEqual((taken["reason"], taken["severity"]), ("FAR_FROM_DOCK", "error"))
@@ -552,6 +553,8 @@ class TestDock(Base):
         p.flags()
         p.act("emergency.reset")
         self.assertTrue(p.wait(lambda: not p.robot.emergency, 5))
+        # Off the contacts longer than charge lost_time (10 s): the stay ends, the next one starts with DOCKED.
+        time.sleep(max(0.0, carried + 12.0 - time.monotonic()))
 
     def test_13_the_contact_gone_on_the_station_docks_once_more(self):
         p = self.probe
