@@ -201,18 +201,19 @@
 		vin-supply = <&vcc_3v3_s3>;
 	};
 
-	// Radio module AP6256: WLAN on SDIO, Bluetooth on UART5.
+	// Radio module AP6256: WLAN on SDIO, Bluetooth on UART5. Line names as rfkill-bt and rfkill-wlan of this source read
+	// them (the vendor's 5.10 names end in _gpio, _irq and _gpios).
 	wireless_bluetooth: wireless-bluetooth {
 		compatible = "bluetooth-platdata";
 		clocks = <&hym8563>;
 		clock-names = "ext_clock";
-		uart_rts_gpios = <&gpio4 RK_PD3 GPIO_ACTIVE_LOW>;
+		uart_rts-gpios = <&gpio4 RK_PD3 GPIO_ACTIVE_LOW>;
 		pinctrl-names = "default", "rts_gpio";
 		pinctrl-0 = <&uart5m0_rtsn &bt_reset_gpio &bt_wake_gpio &bt_wake_host_irq>;
 		pinctrl-1 = <&uart5_gpios>;
-		BT,reset_gpio = <&gpio3 RK_PD2 GPIO_ACTIVE_HIGH>;
-		BT,wake_gpio = <&gpio0 RK_PD3 GPIO_ACTIVE_HIGH>;
-		BT,wake_host_irq = <&gpio0 RK_PC6 GPIO_ACTIVE_HIGH>;
+		BT,reset-gpios = <&gpio3 RK_PD2 GPIO_ACTIVE_HIGH>;
+		BT,wake-gpios = <&gpio0 RK_PD3 GPIO_ACTIVE_HIGH>;
+		BT,wake_host-gpios = <&gpio0 RK_PC6 GPIO_ACTIVE_HIGH>;
 		status = "okay";
 	};
 
@@ -221,8 +222,8 @@
 		wifi_chip_type = "ap6256";
 		pinctrl-names = "default";
 		pinctrl-0 = <&wifi_host_wake_irq &wifi_poweren_gpio>;
-		WIFI,host_wake_irq = <&gpio0 RK_PA0 GPIO_ACTIVE_HIGH>;
-		WIFI,poweren_gpio = <&gpio3 RK_PD3 GPIO_ACTIVE_HIGH>;
+		WIFI,host_wake-gpios = <&gpio0 RK_PA0 GPIO_ACTIVE_HIGH>;
+		WIFI,poweren-gpios = <&gpio3 RK_PD3 GPIO_ACTIVE_HIGH>;
 		status = "okay";
 	};
 
@@ -1246,6 +1247,17 @@
 // firmware by bare name (fw_bcm43456c5_ag.bin, nvram_ap6256.txt, config.txt), and it lies only there.
 &chosen {
 	bootargs = "earlycon=uart8250,mmio32,0xfeb50000 console=ttyFIQ0 irqchip.gicv3_pseudo_nmi=0 root=PARTUUID=614e0000-0000 rw rootwait rcupdate.rcu_expedited=1 rcu_nocbs=all firmware_class.path=/vendor/etc/firmware";
+};
+
+// Two regulators without consumers whose enable pin another device muxes: GPIO0_D6 is pmic_sleep6 of the RK806,
+// GPIO3_C4 chip select 0 of SPI3. The vendor kernel left such pins in their function; this source switches the mux
+// to GPIO on the request, and driving pmic_sleep6 hangs the board. Off, the pins stay as with the vendor kernel.
+&vcc_3v3_sd_s0 {
+	status = "disabled";
+};
+
+&vcc_1v2_cam_s0 {
+	status = "disabled";
 };
 
 // Hardware watchdog on: a hard hang resets the board instead of standing forever.

@@ -780,11 +780,18 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   vendor's full `/proc/config.gz` with the result. Write the board's device tree as a source
   on that branch's SoC and reference board files (`tron.dts`): generate it from the difference between the vendor's
   tree and the reference board's, check that on the old source it compiles to the vendor's tree (normalized, phandles
-  resolved), then put the own changes at its end. Port the vendor's driver fixes and own drivers to the branch's
+  resolved), then put the own changes at its end. A newer source can read the same tree differently: check every
+  property name against its drivers (the Tron: Rockchip renamed the WLAN and Bluetooth lines to `-gpios`; with the old
+  names the WLAN stays off) and look for pins one device muxes while another requests them as GPIO (`pinclash.py`,
+  run by the build; the Tron: the pinctrl of 6.12 switches such a pin to GPIO, and an unused SD regulator on the
+  PMIC's sleep line hung the board). Port the vendor's driver fixes and own drivers to the branch's
   interfaces; replace closed vendor drivers with own or mainline ones and list in the symbol comparison what is left.
   Give the kernel its own release name, so vendor modules never load into it. Test it in
   qemu `-M virt,virtualization=on` before the mower: the Rockchip drivers call the secure firmware through SMC, which
-  needs EL2. A hardware watchdog that cannot stop resets a halted board too: to end a crash loop, switch off instead of
+  needs EL2. Start it on the mower first once from a spare partition as a diagnostic build: panic on any fault and the
+  watchdog running from its probe, so a failed start resets into the vendor kernel and leaves its console in ramoops
+  (the Tron: recovery, the log in `/var/lib/systemd/pstore` afterwards). A hardware watchdog that cannot stop resets a
+  halted board too: to end a crash loop, switch off instead of
   halting (the Tron: `mowbite-crash` after three crashes within an hour).
 - The app comes from `mowbite-web` (`web/mowbite_web.py`, standard library only): port 80 from
   `mowbite-web.socket`, the service as its own user `mowbite-web` in no group, no root, no capability, nothing to

@@ -96,6 +96,7 @@ printf 'dtb-y += tron.dtb\nDTC_FLAGS_tron := -@\n' >> "$D/Makefile"
 make -s rockchip/tron.dtb 2> "$B/dt-warnings.txt"
 cp "$D/tron.dtb" /out/tron.dtb
 dtc -q -s -I dtb -O dts /out/tron.dtb > /out/tron-dtb.dts
+python3 /kernel/pinclash.py /out/tron-dtb.dts || { echo "pins muxed and used as GPIO by different devices" >&2; exit 1; }
 
 # Resource image (device tree and the stock logos, as the vendor's) and the FIT.
 cd "$B"
