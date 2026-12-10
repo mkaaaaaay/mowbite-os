@@ -36,19 +36,120 @@ TEST(InputConfig, IndicesFollowTheOrder) {
 }
 
 TEST(InputConfig, Check) {
-  EXPECT_FALSE(CheckInputConfig(Nx60i()));
+  EXPECT_FALSE(CheckInputConfig(Nx60i(), "YardForce"));
   InputConfig c = Nx60i();
   c.gpio[0].reason = "rain";
-  EXPECT_TRUE(CheckInputConfig(c));
+  EXPECT_TRUE(CheckInputConfig(c, "YardForce"));
   c = Nx60i();
   c.gpio[0].line = "GPIO\"1";
-  EXPECT_TRUE(CheckInputConfig(c));
+  EXPECT_TRUE(CheckInputConfig(c, "YardForce"));
   c = Nx60i();
   c.gpio[0].role = "button";
-  EXPECT_TRUE(CheckInputConfig(c));
+  EXPECT_TRUE(CheckInputConfig(c, "YardForce"));
   c = Nx60i();
   c.gpio.resize(30);
-  EXPECT_TRUE(CheckInputConfig(c));
+  EXPECT_TRUE(CheckInputConfig(c, "YardForce"));
+}
+
+TEST(InputConfig, NamedInputsJson) {
+  InputConfig c;
+  c.gpio = {{"GPIO10", false, "lift", 2500, "lift"}};
+  c.named = {{"yf_cover_ui", "stop1", "stop", 10, "stop"}, {"yf_cover_ui", "button/2", "", 0, ""}};
+  c.cover = {{"protocol", "om"}};
+  EXPECT_EQ(InputConfigJson(c),
+            "{\"gpio\":[{\"line\":\"GPIO10\",\"active\":\"low\",\"emergency\":{\"reason\":\"lift\",\"delay\":2500}}],"
+            "\"yf_cover_ui\":[{\"channel\":\"stop1\",\"emergency\":{\"reason\":\"stop\",\"delay\":10}},"
+            "{\"channel\":\"button\",\"button_id\":2},{\"id\":\"protocol\",\"value\":\"om\"}]}");
+  InputConfig sabo;
+  sabo.named = {{"sabo", "sensor/stop_top", "stop", 50, "stop"}, {"sabo", "button/home", "", 0, ""}};
+  EXPECT_EQ(InputConfigJson(sabo),
+            "{\"sabo\":[{\"type\":\"sensor\",\"id\":\"stop_top\",\"emergency\":{\"reason\":\"stop\",\"delay\":50}},"
+            "{\"type\":\"button\",\"id\":\"home\"}]}");
+  InputConfig worx;
+  worx.named = {{"worx", "trapped1", "collision", 500, "bumper_left"}};
+  EXPECT_EQ(InputConfigJson(worx),
+            "{\"worx\":[{\"id\":\"trapped1\",\"emergency\":{\"reason\":\"collision\",\"delay\":500}}]}");
+}
+
+TEST(InputConfig, NamedIndicesCountSettingsAndFollowTheJson) {
+  InputConfig c;
+  c.gpio = {{"GPIO12", false, "stop", 10, "stop"}, {"GPIO13", false, "stop", 10, "stop"}};
+  // Listed before the cover input, sent after it: the index follows the JSON.
+  c.named = {{"yf_cover_ui", "lift", "lift", 2500, "lift"}, {"yf_cover_ui", "stop2", "stop", 10, "stop"}};
+  c.cover = {{"hall_mux", "om"}};
+  EXPECT_EQ(NamedIndices(c), (std::vector<int>{2, 3}));
+  auto map = InputMapOf(c);
+  EXPECT_EQ(map.stop, (std::vector<int>{0, 1, 3}));
+  EXPECT_EQ(map.lift, (std::vector<int>{2}));
+  InputConfig sabo;
+  sabo.named = {{"sabo", "button/ok", "", 0, ""}, {"sabo", "sensor/lift_fl", "lift", 2500, "lift"}};
+  EXPECT_EQ(NamedIndices(sabo), (std::vector<int>{0, 1}));
+  EXPECT_EQ(InputMapOf(sabo).lift, (std::vector<int>{1}));
+}
+
+TEST(InputConfig, OnlyDriversTheVariantRegisters) {
+  InputConfig cover;
+  cover.named = {{"yf_cover_ui", "stop1", "stop", 10, "stop"}};
+  EXPECT_FALSE(CheckInputConfig(cover, "YardForce"));
+  EXPECT_FALSE(CheckInputConfig(cover, "YardForce-V4"));
+  // The board would skip it without an index.
+  EXPECT_TRUE(CheckInputConfig(cover, "Universal-7S"));
+  EXPECT_TRUE(CheckInputConfig(cover, "Worx"));
+  EXPECT_TRUE(CheckInputConfig(cover, "yardforce"));
+  EXPECT_TRUE(CheckInputConfig(InputConfig{}, "xBot"));
+  // Sabo registers no gpio driver.
+  EXPECT_TRUE(CheckInputConfig(Nx60i(), "Sabo"));
+  InputConfig sabo;
+  sabo.named = {{"sabo", "sensor/lift_fr", "lift", 2500, "lift"}};
+  EXPECT_FALSE(CheckInputConfig(sabo, "Sabo"));
+  InputConfig settings;
+  settings.cover = {{"hall_mux", "om"}};
+  EXPECT_TRUE(CheckInputConfig(settings, "Husq310MKII"));
+  for (const char* variant : {"Universal-5S", "Universal-8S", "Lyfco-E1600", "Husq310MKII"}) {
+    InputConfig gpio;
+    gpio.gpio = {{"GPIO1", true, "stop", 10, "stop"}};
+    EXPECT_FALSE(CheckInputConfig(gpio, variant)) << variant;
+  }
+}
+
+TEST(InputConfig, NamedIds) {
+  const auto ok = [](const std::string& driver, const std::string& id, const char* variant) {
+    InputConfig c;
+    c.named = {{driver, id, "", 0, ""}};
+    return !CheckInputConfig(c, variant);
+  };
+  for (const char* id : {"latch", "stop1", "stop2", "lift", "liftx", "button/0", "button/127"}) {
+    EXPECT_TRUE(ok("yf_cover_ui", id, "YardForce")) << id;
+  }
+  for (const char* id : {"stop3", "button", "button/", "button/128", "button/-1", "button/1a", "button/0001", "rain"}) {
+    EXPECT_FALSE(ok("yf_cover_ui", id, "YardForce")) << id;
+  }
+  EXPECT_TRUE(ok("sabo", "sensor/stop_rear", "Sabo"));
+  EXPECT_TRUE(ok("sabo", "button/select", "Sabo"));
+  EXPECT_FALSE(ok("sabo", "sensor/home", "Sabo"));
+  EXPECT_FALSE(ok("sabo", "stop_top", "Sabo"));
+  EXPECT_TRUE(ok("worx", "battery_cover", "Worx"));
+  EXPECT_FALSE(ok("worx", "button/start", "Worx"));
+  InputConfig c;
+  c.named = {{"worx", "stop1", "rain", 10, ""}};
+  EXPECT_TRUE(CheckInputConfig(c, "Worx"));
+  c.named = {{"worx", "stop1", "stop", 10, "button"}};
+  EXPECT_TRUE(CheckInputConfig(c, "Worx"));
+}
+
+TEST(InputConfig, CoverSettings) {
+  const auto check = [](std::vector<CoverSetting> cover, std::vector<NamedInput> named = {}) {
+    InputConfig c;
+    c.cover = std::move(cover);
+    c.named = std::move(named);
+    return CheckInputConfig(c, "YardForce");
+  };
+  EXPECT_FALSE(check({{"hall_mux", "oem_idc"}, {"protocol", "om"}}));
+  EXPECT_TRUE(check({{"hall_mux", "1"}}));
+  EXPECT_TRUE(check({{"rain", "on"}}));
+  EXPECT_FALSE(check({{"protocol", "oem"}}));
+  // protocol oem switches the cover off: its stop would never switch.
+  EXPECT_TRUE(check({{"protocol", "oem"}}, {{"yf_cover_ui", "stop1", "stop", 10, "stop"}}));
 }
 
 TEST(Heatshrink, LiteralBits) {

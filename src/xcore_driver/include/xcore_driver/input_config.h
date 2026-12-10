@@ -29,8 +29,19 @@ struct CoverSetting {
   std::string value;
 };
 
+// An input of a driver of the board whose inputs have fixed names: yf_cover_ui (cover of the YardForce), sabo or worx.
+struct NamedInput {
+  std::string driver;
+  // yf_cover_ui: latch, stop1, stop2, lift, liftx or button/<0-127>; sabo: sensor/<id> or button/<id>; worx: the id.
+  std::string id;
+  std::string reason;
+  uint16_t delay_ms = 0;
+  std::string role;
+};
+
 struct InputConfig {
   std::vector<GpioInput> gpio;
+  std::vector<NamedInput> named;
   std::vector<CoverSetting> cover;
   // gpio holds the candidate lines of the platform, none with a reason or a role: the driver learns its inputs.
   bool learning = false;
@@ -39,10 +50,14 @@ struct InputConfig {
 // The candidate lines as the table of a driver that learns: active high, without reason, delay and role.
 std::vector<GpioInput> CandidateInputs(const std::vector<std::string>& lines);
 
-// nullopt with a message if a value is out of what the board accepts.
-std::optional<std::string> CheckInputConfig(const InputConfig& config);
-// The JSON the input service expects: GPIO inputs first, then the cover settings, each taking the next index.
+// nullopt with a message if the variant (robot_firmware) is unknown, a value is out of what the board accepts, or a driver of the inputs is not one the variant
+// registers: the board skips such inputs without giving them an index, so every later index would be wrong.
+std::optional<std::string> CheckInputConfig(const InputConfig& config, const std::string& variant);
+// The JSON the input service expects: GPIO inputs first, then the named inputs and the cover settings driver by
+// driver. Each object takes the next index of the mask, a setting too.
 std::string InputConfigJson(const InputConfig& config);
+// The index of each named input in the mask, in the order of config.named.
+std::vector<int> NamedIndices(const InputConfig& config);
 // Which index of the service's mask is which role.
 InputMap InputMapOf(const InputConfig& config);
 

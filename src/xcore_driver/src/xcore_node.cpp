@@ -385,6 +385,11 @@ class XcoreNode : public rclcpp::Node {
     auto delays = declare_parameter("inputs.gpio_delays_ms", std::vector<int64_t>{});
     auto roles = declare_parameter("inputs.gpio_roles", std::vector<std::string>{});
     auto cover = declare_parameter("inputs.cover", std::vector<std::string>{});
+    auto named = declare_parameter("inputs.named", std::vector<std::string>{});
+    auto named_reasons = declare_parameter("inputs.named_reasons", std::vector<std::string>{});
+    auto named_delays = declare_parameter("inputs.named_delays_ms", std::vector<int64_t>{});
+    auto named_roles = declare_parameter("inputs.named_roles", std::vector<std::string>{});
+    const std::string variant = declare_parameter("robot_firmware", "YardForce");
     // The lines a sensor can be on, and whether this start watches them instead of the table.
     const auto candidates = declare_parameter("inputs.candidates", std::vector<std::string>{});
     const bool learn = declare_parameter("inputs.learn", false);
@@ -392,13 +397,27 @@ class XcoreNode : public rclcpp::Node {
     if (active_high.size() != n || reasons.size() != n || delays.size() != n || roles.size() != n) {
       throw std::invalid_argument("inputs.gpio_* need one entry per line");
     }
+    const size_t m = named.size();
+    if (named_reasons.size() != m || named_delays.size() != m || named_roles.size() != m) {
+      throw std::invalid_argument("inputs.named_* need one entry per named input");
+    }
+    // "none" stands for an input without emergency reason or role, as a list cannot hold empty strings everywhere.
+    auto none = [](const std::string& text) { return text == "none" ? std::string() : text; };
+    auto delay = [](int64_t ms) {
+      if (ms < 0 || ms > 65535) throw std::invalid_argument("inputs: a delay is out of 0 to 65535 ms");
+      return static_cast<uint16_t>(ms);
+    };
     xcore::InputConfig config;
     for (size_t i = 0; i < n; i++) {
-      if (delays[i] < 0 || delays[i] > 65535) throw std::invalid_argument("inputs.gpio_delays_ms out of range");
-      // "none" stands for an input without emergency reason or role, as a list cannot hold empty strings everywhere.
-      auto none = [](const std::string& text) { return text == "none" ? std::string() : text; };
-      config.gpio.push_back(xcore::GpioInput{lines[i], active_high[i], none(reasons[i]),
-                                             static_cast<uint16_t>(delays[i]), none(roles[i])});
+      config.gpio.push_back(xcore::GpioInput{lines[i], active_high[i], none(reasons[i]), delay(delays[i]),
+                                             none(roles[i])});
+    }
+    for (size_t i = 0; i < m; i++) {
+      // driver:id, e.g. yf_cover_ui:stop1 or sabo:sensor/lift_fl.
+      const auto colon = named[i].find(':');
+      if (colon == std::string::npos) throw std::invalid_argument("inputs.named entries are driver:id");
+      config.named.push_back(xcore::NamedInput{named[i].substr(0, colon), named[i].substr(colon + 1),
+                                               none(named_reasons[i]), delay(named_delays[i]), none(named_roles[i])});
     }
     for (const auto& entry : cover) {
       auto equals = entry.find('=');
@@ -410,7 +429,7 @@ class XcoreNode : public rclcpp::Node {
       config.gpio = xcore::CandidateInputs(candidates);
       config.learning = true;
     }
-    if (auto problem = xcore::CheckInputConfig(config)) throw std::invalid_argument("inputs: " + *problem);
+    if (auto problem = xcore::CheckInputConfig(config, variant)) throw std::invalid_argument("inputs: " + *problem);
     return config;
   }
 
@@ -515,8 +534,8 @@ class XcoreNode : public rclcpp::Node {
     std::map<uint16_t, std::vector<Section>> services;
     using namespace xcore;
 
-    const std::string firmware = declare_parameter("robot_firmware", "YardForce");
-    if (firmware.empty() || firmware.size() > 50) throw std::invalid_argument("robot_firmware takes 1 to 50 characters");
+    // Declared and checked with the inputs, which depend on it.
+    const std::string firmware = get_parameter("robot_firmware").as_string();
     // Without a null byte: the board compares the name with exactly the bytes it gets.
     services[kMetaService] = {{meta::kRegRobotFirmware, Bytes(firmware.begin(), firmware.end())}};
     robot_variant_ = firmware;
@@ -908,18 +927,33 @@ class XcoreNode : public rclcpp::Node {
     mowbite_msgs::msg::HardwareInputs msg;
     msg.stamp = now();
     msg.learning = inputs_.learning;
-    const size_t lines = inputs_.learning && !mask ? 0 : inputs_.gpio.size();
-    for (size_t i = 0; i < lines; i++) {
-      const xcore::GpioInput& in = inputs_.gpio[i];
-      mowbite_msgs::msg::HardwareInput line;
-      line.name = in.line;
-      line.role = in.role;
-      line.reason = in.reason;
-      line.active = mask && i < 64 && ((*mask >> i) & 1u) != 0;
-      line.assigned = !inputs_.learning;
-      line.active_high = in.active_high;
-      line.delay_ms = in.delay_ms;
-      msg.inputs.push_back(line);
+    if (!inputs_.learning || mask) {
+      const auto active = [&mask](int i) { return mask && i >= 0 && i < 64 && ((*mask >> i) & 1u) != 0; };
+      for (size_t i = 0; i < inputs_.gpio.size(); i++) {
+        const xcore::GpioInput& in = inputs_.gpio[i];
+        mowbite_msgs::msg::HardwareInput line;
+        line.name = in.line;
+        line.role = in.role;
+        line.reason = in.reason;
+        line.active = active(static_cast<int>(i));
+        line.assigned = !inputs_.learning;
+        line.active_high = in.active_high;
+        line.delay_ms = in.delay_ms;
+        msg.inputs.push_back(line);
+      }
+      for (size_t i = 0; i < inputs_.named.size(); i++) {
+        const xcore::NamedInput& in = inputs_.named[i];
+        mowbite_msgs::msg::HardwareInput line;
+        line.name = in.driver + ":" + in.id;
+        line.role = in.role;
+        line.reason = in.reason;
+        line.active = active(named_indices_[i]);
+        line.assigned = true;
+        // The driver of the board knows the level of its fixed inputs.
+        line.active_high = true;
+        line.delay_ms = in.delay_ms;
+        msg.inputs.push_back(line);
+      }
     }
     inputs_pub_->publish(msg);
     inputs_sent_ = mask;
@@ -1081,6 +1115,8 @@ class XcoreNode : public rclcpp::Node {
   // What PollHold logged last, only for the output thread after the start.
   mowbite_hold::HoldView hold_logged_;
   xcore::InputConfig inputs_;
+  // Where each named input stands in the mask of the board.
+  const std::vector<int> named_indices_ = xcore::NamedIndices(inputs_);
   std::optional<xcore::XcoreIo> io_;
   // Made before the I/O thread starts, which alone signs it.
   std::unique_ptr<mowbite_watch::Watch> io_watch_;
