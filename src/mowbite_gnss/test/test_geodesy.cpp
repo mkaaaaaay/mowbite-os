@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <utility>
 
 #include "mowbite_gnss/geodesy.h"
 
@@ -61,6 +62,23 @@ TEST(Geodesy, DistanceIsPreservedOverAGarden) {
   const double east = 0.0004 * 111321.0 * std::cos(52.0 * kDeg);
   EXPECT_NEAR(p.north, north, 0.1);
   EXPECT_NEAR(p.east, east, 0.1);
+}
+
+TEST(Geodesy, ToGeodeticUndoesToEnu) {
+  for (const auto& [lat, lon] : {std::pair{52.0, 9.0}, std::pair{-33.9, 18.4}, std::pair{64.1, -21.9}}) {
+    LocalFrame frame(lat, lon, 80.0);
+    for (const auto& [e, n] : {std::pair{0.0, 0.0}, std::pair{35.0, -12.5}, std::pair{-900.0, 1500.0}}) {
+      const Geodetic g = frame.ToGeodetic(e, n, 0.0);
+      const Enu back = frame.ToEnu(g.lat, g.lon, g.height);
+      EXPECT_NEAR(back.east, e, 1e-4);
+      EXPECT_NEAR(back.north, n, 1e-4);
+      EXPECT_NEAR(back.up, 0.0, 1e-4);
+    }
+    const Geodetic origin = frame.ToGeodetic(0.0, 0.0, 0.0);
+    EXPECT_NEAR(origin.lat, lat, 1e-9);
+    EXPECT_NEAR(origin.lon, lon, 1e-9);
+    EXPECT_NEAR(origin.height, 80.0, 1e-4);
+  }
 }
 
 }  // namespace

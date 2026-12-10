@@ -45,4 +45,21 @@ Enu LocalFrame::ToEnu(double lat_deg, double lon_deg, double height_m) const {
   return enu;
 }
 
+Geodetic LocalFrame::ToGeodetic(double east, double north, double up) const {
+  const double x = x0_ - sin_lon_ * east - sin_lat_ * cos_lon_ * north + cos_lat_ * cos_lon_ * up;
+  const double y = y0_ + cos_lon_ * east - sin_lat_ * sin_lon_ * north + cos_lat_ * sin_lon_ * up;
+  const double z = z0_ + cos_lat_ * north + sin_lat_ * up;
+  const double p = std::hypot(x, y);
+  double lat = std::atan2(z, p * (1.0 - kE2));
+  double height = 0;
+  // Fixed point on the latitude; five rounds settle it far below a millimetre near the surface.
+  for (int i = 0; i < 5; ++i) {
+    const double s = std::sin(lat);
+    const double n = kA / std::sqrt(1.0 - kE2 * s * s);
+    height = p / std::cos(lat) - n;
+    lat = std::atan2(z, p * (1.0 - kE2 * n / (n + height)));
+  }
+  return {lat / kDegToRad, std::atan2(y, x) / kDegToRad, height};
+}
+
 }  // namespace mowbite_gnss

@@ -27,6 +27,13 @@ struct Enu {
   double up = 0;
 };
 
+// Degrees WGS84 and m above the ellipsoid.
+struct Geodetic {
+  double lat = 0;
+  double lon = 0;
+  double height = 0;
+};
+
 // Local tangent plane (east, north, up) around a datum on the WGS84 ellipsoid.
 class LocalFrame {
  public:
@@ -35,6 +42,8 @@ class LocalFrame {
   }
 
   Enu ToEnu(double lat_deg, double lon_deg, double height_m) const;
+  // The inverse of ToEnu, to well below a millimetre within some km of the datum.
+  Geodetic ToGeodetic(double east, double north, double up) const;
 
  private:
   double sin_lat_, cos_lat_, sin_lon_, cos_lon_;
