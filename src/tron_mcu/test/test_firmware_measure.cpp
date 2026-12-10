@@ -76,7 +76,7 @@ BladeRequest BladeOn() {
 }
 
 // Runs the controller in 10 ms steps with fresh telemetry, the boards on the given firmware and, while measure_ is set,
-// setup/firmware_measure at 4 Hz.
+// setup/firmware_measure at 4 Hz, slower than the 10 Hz of the setup program.
 class MeasureTest : public ::testing::Test {
  protected:
   struct Sent {

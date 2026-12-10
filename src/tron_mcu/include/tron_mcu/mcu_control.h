@@ -167,7 +167,7 @@ constexpr double kMaxSilenceLastSetpointS = 5.0;
 // After a silence with last_setpoint the stop frames wait this long while heartbeats go, so that a setpoint the MCU
 // picks up again on a heartbeat shows.
 constexpr double kLastSetpointStopDelayS = 0.5;
-// setup/firmware_measure counts only this long after it came; the setup program sends it at 4 Hz.
+// setup/firmware_measure counts only this long after it came; the setup program sends it at 10 Hz.
 constexpr double kFirmwareMeasureFreshS = 0.5;
 // Each wheel while a measurement drives unlisted firmware (m/s).
 constexpr float kMeasureMaxWheelSpeed = 0.1f;
