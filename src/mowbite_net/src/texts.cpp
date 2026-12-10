@@ -117,6 +117,16 @@ const std::map<std::string, std::pair<std::string, std::string>>& Table() {
       {"maintenance_clean",
        {"{n} hat seit der letzten Reinigung {hours} h gemäht: Unterseite, Räder und Ladekontakte.",
         "{n} has mowed {hours} h since it was last cleaned: underside, wheels and charging contacts."}},
+      {"data_limit.title", {"Mobile Daten fast aufgebraucht", "Mobile data almost used up"}},
+      {"data_limit",
+       {"{n} hat in diesem Monat {used} MB von {limit} MB mobilen Daten verbraucht.",
+        "{n} has used {used} MB of its {limit} MB of mobile data this month."}},
+      {"data_limit.full.title", {"Mobile Daten aufgebraucht", "Mobile data used up"}},
+      {"data_limit.full",
+       {"{n} hat seine {limit} MB mobilen Daten für diesen Monat aufgebraucht. Bis zum nächsten Monat gehen keine "
+        "Daten mehr über Mobilfunk.",
+        "{n} has used up its {limit} MB of mobile data for this month. No data go over the mobile network until next "
+        "month."}},
       {"schedule_skipped.title", {"Geplanter Start ausgefallen", "Planned start skipped"}},
       {"schedule_skipped", {"{n} ist um {at} nicht losgefahren: {reason}.", "{n} didn't set off at {at}: {reason}."}},
       {"skip_missed", {"die Zeit verstrich, während er aus war", "the time passed while it was off"}},

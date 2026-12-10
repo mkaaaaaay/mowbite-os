@@ -13,7 +13,7 @@ NotifyRules All(const std::string& lang = "en") {
   rules.lang = lang;
   rules.name = "Robi";
   for (const char* key : {"emergency", "dock_failed", "undock_failed", "nav_error", "spinup", "standstill", "refused",
-                          "done", "rain", "battery", "dark", "maintenance", "schedule_skipped"}) {
+                          "done", "rain", "battery", "dark", "maintenance", "schedule_skipped", "data_limit"}) {
     rules.events.insert(key);
   }
   rules.remind_s = 1800;
@@ -246,6 +246,31 @@ TEST(Notifier, OnceEvents) {
   EXPECT_EQ(out[2].title, "Sunset");
   EXPECT_EQ(out[3].message, "Robi is low on battery (21.0 V) and can't go home, it stays where it is.");
   EXPECT_EQ(out[4].message, "Robi didn't start mowing: something new.");
+}
+
+TEST(Notifier, DataLimitAt80AndAt100) {
+  Notifier n = Make();
+  n.OnEvent({{"type", "CELLULAR_LIMIT"}, {"percent", 80}, {"month", "2026-12"}, {"used_mb", 400}, {"limit_mb", 500}},
+            0);
+  n.OnEvent({{"type", "CELLULAR_LIMIT"}, {"percent", 100}, {"month", "2026-12"}, {"used_mb", 500}, {"limit_mb", 500}},
+            0);
+  n.OnEvent({{"type", "CELLULAR_LIMIT"}, {"percent", "80"}, {"used_mb", "x"}}, 0);
+  const std::vector<Push> out = n.Take();
+  ASSERT_EQ(out.size(), 3u);
+  EXPECT_EQ(out[0].kind, "data_limit");
+  EXPECT_EQ(out[0].title, "Mobile data almost used up");
+  EXPECT_EQ(out[0].message, "Robi has used 400 MB of its 500 MB of mobile data this month.");
+  EXPECT_EQ(out[1].title, "Mobile data used up");
+  EXPECT_EQ(out[1].message,
+            "Robi has used up its 500 MB of mobile data for this month. No data go over the mobile network until next "
+            "month.");
+  EXPECT_EQ(out[2].message, "Robi has used 0 MB of its 0 MB of mobile data this month.");
+
+  NotifyRules rules = All("de");
+  rules.events.erase("data_limit");
+  Notifier quiet = Make(rules);
+  quiet.OnEvent({{"type", "CELLULAR_LIMIT"}, {"percent", 100}, {"used_mb", 500}, {"limit_mb", 500}}, 0);
+  EXPECT_TRUE(quiet.Take().empty());
 }
 
 TEST(Notifier, OnlyPickedEvents) {

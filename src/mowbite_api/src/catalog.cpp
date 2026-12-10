@@ -1892,7 +1892,8 @@ const std::vector<Method>& Methods() {
        UpdateParams({Component(), ResetJobs()}, true), UpdateStatus(), kHostOffered},
       {"update.check", "mowbite_host",
        "Looks for bundles in the inbox now and asks the release index on the net in the background, as it does every "
-       "6 h; a bundle newer than what runs is downloaded, never installed by that",
+       "6 h; a bundle newer than what runs is downloaded, never installed by that. Over the modem only with "
+       "updates_cellular of host.cellular_set, else the download waits for WLAN",
        UpdateParams({}), UpdateStatus(), kHostOffered},
       {"update.set_channel", "mowbite_host",
        "Chooses which releases of the index count: stable, or preview for previews as well; then asks the index",
@@ -1959,12 +1960,16 @@ const std::vector<Method>& Methods() {
        "Changes what is given and answers like host.cellular_get. mode off (from the start) | always | no_wifi (on "
        "while no WLAN is connected); ntrip wifi | cellular | auto (from the start: over the modem after 10 s without "
        "corrections over WLAN, back after 5 min of good WLAN; holds the modem on unless mode is off); limit_mb: over "
-       "it the data stop for the month, null for none. Setting the mode clears a fault. INVALID for any other key",
+       "it the data stop for the month, null for none (CELLULAR_LIMIT at 80 and 100 %); updates_cellular, live_cellular "
+       "and roaming as in the status. Setting the mode clears a fault. INVALID for any other key",
        Object("params", "What changes",
               {CellularMode(false),
                Text("apn", "Up to 63 letters, digits, dots, dashes or underscores", false),
                Nullable(Integer("limit_mb", "MB of the month from 1, null for none", false)),
-               NtripWay(false)}),
+               NtripWay(false),
+               Bool("updates_cellular", "Updates may download over the modem", false),
+               Bool("live_cellular", "The live picture may go over the modem", false),
+               Bool("roaming", "The modem may use networks abroad", false)}),
        CellularStatus(), kModemOffered},
       {"host.cellular_restart", "mowbite_host",
        "Restarts the modem in the background (job restart); only at rest, else NOT_AT_REST; BUSY after too many "
@@ -1975,7 +1980,10 @@ const std::vector<Method>& Methods() {
        "a profile in the calls below",
        Object("params", "Whether to read again", {Bool("refresh", "Read them again; false without", false)}, false),
        Object("result", "The profiles",
-              {Nullable(Rows("profiles", "null before the first read",
+              {Nullable(Text("eid",
+                             "EID of the eUICC, 32 digits, for a provider that asks for it; null before the first "
+                             "read. It names the device: never in a log")),
+               Nullable(Rows("profiles", "null before the first read",
                              {Text("iccid", "18 to 20 digits", true), Nullable(Text("name", "Nickname or name")),
                               Nullable(Text("provider", "Name of the provider")),
                               Text("class", "operational, provisioning or test", true,
@@ -2033,7 +2041,7 @@ const std::vector<NotifyEvent>& NotifyEvents() {
       {"undock_failed", true, true},   {"nav_error", true, true},   {"spinup", true, true},
       {"standstill", true, true},      {"refused", true, true},     {"done"},
       {"rain"},                        {"battery"},                 {"dark"},
-      {"maintenance", false, true},    {"schedule_skipped"}};
+      {"maintenance", false, true},    {"schedule_skipped"},        {"data_limit", false, true, false, 98}};
   return events;
 }
 
@@ -2396,6 +2404,11 @@ std::vector<Field> CellularFields() {
                           {Nullable(Text("name", "Its name")), Text("iccid_tail", "Last 4 digits of its ICCID")})),
           Bool("esim_ready", "An operational profile of the owner is on"),
           Bool("route", "Data go over the modem now"),
+          Bool("updates_cellular", "Updates may download over the modem; false (from the start): they wait for WLAN"),
+          Bool("live_cellular",
+               "The live picture may go over the modem (camera.stream, else reason CELLULAR); false from the start. "
+               "A taken mower (ALARM) shows it anyway"),
+          Bool("roaming", "The modem may use networks abroad; false from the start"),
           NtripWay(true),
           Nullable(Text("ntrip_via", "The way the corrections take now, wifi or cellular")),
           Object("usage", "Data of the month",

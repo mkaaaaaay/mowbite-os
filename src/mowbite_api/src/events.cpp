@@ -1283,43 +1283,60 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
           {"Area out of reach",
            "No part of the plan of this area can be reached from the mower. The area was skipped.",
            "Check that a drivable area connects the mower with this area."}}}}},
+      {"CELLULAR",
+       {"The data go over the modem and live_cellular of host.cellular_set is off",
+        {},
+        {{"de",
+          {"Livebild nur über WLAN",
+           "Der Mäher ist gerade nur über Mobilfunk verbunden. Das Livebild über Mobilfunk ist ausgeschaltet, damit es "
+           "kein Datenvolumen verbraucht.",
+           "Warten, bis der Mäher wieder im WLAN ist, oder das Livebild über Mobilfunk in den Einstellungen zum "
+           "Mobilfunk erlauben."}},
+         {"en",
+          {"Live picture over WLAN only",
+           "The mower is only connected over the mobile network right now. The live picture over the mobile network "
+           "is off so it uses no data volume.",
+           "Wait until the mower is back on WLAN, or allow the live picture over the mobile network in the mobile "
+           "settings."}}}}},
       {"CONTACT_LOST",
-       {"The contact went while the mower stood on the docking station: it drives onto the contacts once more",
+       {"The contact went while the mower stood in the dock: it drives onto the contacts once more",
         {},
         {{"de",
           {"Kontakt verloren",
-           "Der Mäher hat auf der Ladestation den Kontakt verloren und fährt nach einem Ton noch einmal langsam auf "
-           "die Kontakte.",
+           "Der Mäher hat im Dock den Kontakt verloren. Nach einem Ton fährt er noch einmal langsam auf die Kontakte.",
            ""}},
          {"en",
           {"Contact lost",
-           "The mower lost the contact on the docking station and, after a tone, drives onto the contacts once more, "
-           "slowly.",
+           "The mower lost the contact in the dock. After a tone it drives onto the contacts once more, slowly.",
            ""}}}}},
       {"CONTACTS_CHECK",
        {"Charging on the docking station begins late, its contact goes or the mower has to back off and try again",
         {},
         {{"de",
           {"Ladekontakte prüfen",
-           "Beim Andocken beginnt das Laden oft spät, der Kontakt geht verloren oder der Mäher muss ein Stück zurück "
+           "Beim Andocken beginnt das Laden oft spät, der Kontakt geht verloren, oder der Mäher muss kurz zurücksetzen "
            "und noch einmal auf die Kontakte fahren.",
-           "Schmutz von den Kontaktflächen an Mäher und Station wischen; wackelt die Station, sie fester verankern."}},
+           "Wisch Schmutz von den Kontaktflächen an Mäher und Dock. Wackelt das Dock, verankere es fester."}},
          {"en",
           {"Check the charging contacts",
-           "When docking, charging often begins late, the contact goes or the mower has to back off and drive onto "
+           "When docking, charging often starts late, the contact drops, or the mower has to back off and drive onto "
            "the contacts again.",
-           "Wipe dirt off the contact plates of mower and station; if the station wobbles, anchor it more firmly."}}}}},
+           "Wipe dirt off the contact plates on the mower and the dock. If the dock wobbles, anchor it more firmly."}}}}},
       {"STATION_MOVED",
        {"The mower docked beside the recorded docking station several times in a row",
         {},
         {{"de",
-          {"Station verschoben?",
-           "Der Mäher hat mehrmals hintereinander deutlich neben der aufgenommenen Ladestation angedockt.",
-           "Prüfen, ob die Ladestation verschoben wurde, und sie dann neu aufnehmen."}},
+          {"Dock verschoben?",
+           "Der Mäher hat mehrmals hintereinander deutlich neben dem aufgenommenen Dock angedockt. Er verschiebt seine "
+           "Linie nicht mehr nach dem Gelernten.",
+           "Prüf, ob das Dock verschoben wurde. Wenn ja, nimm das Dock neu auf, damit wird auch das Gelernte "
+           "vergessen."}},
          {"en",
-          {"Station moved?",
-           "The mower docked clearly beside the recorded docking station several times in a row.",
-           "Check whether the docking station was moved, then record it anew."}}}}},
+          {"Dock moved?",
+           "The mower docked clearly off the recorded dock several times in a row. It no longer shifts its line by "
+           "what it learned.",
+           "Check whether the dock was moved. If so, record the dock again, that also forgets what docking "
+           "learned."}}}}},
       {"STATION_OUTSIDE",
        {"The docking station lies outside of the areas the mower may drive in",
         {},
@@ -1722,7 +1739,8 @@ std::vector<ReasonEntry> CameraReasons(bool notice) {
                       {"Mower not reporting",
                        "The camera doesn't know the state of the mower and so shows no picture.",
                        "Wait a moment. If it stays so, restart MowBite OS."}}}),
-          rated("SELF_TEST", "info", "auto")};
+          rated("SELF_TEST", "info", "auto"),
+          rated("CELLULAR", "info", "user")};
 }
 
 // Why the obstacle sensors do not see, in the order of Obstacles.msg; a notice, a warning as a job starts without sight.
@@ -1991,6 +2009,14 @@ const std::vector<EventEntry>& Events() {
             {Text("severity", "warning in a fault, else info", true, {"info", "warning"}),
              Text("resume", "Always auto", true, {"auto"}),
              Object("cellular", "As host.cellular_get answers", CellularFields())}),
+      Event("CELLULAR_LIMIT", "host",
+            "The data of the month over the modem reached 80 % of limit_mb, or the limit itself (100 %): then they stop "
+            "until the next month, so a push of it may only come over WLAN. Each once a month; pushes and SMS of it "
+            "as notify picks data_limit",
+            {Integer("percent", "%", "80 or 100", true), Text("month", "YYYY-MM", true),
+             Integer("used_mb", "MB", "Data of the month", true), Integer("limit_mb", "MB", "The limit", true),
+             Text("severity", "info at 80, warning at 100", true, {"info", "warning"}),
+             Text("resume", "Always auto", true, {"auto"})}),
       Event("STATE", "logic", "The state changed; a pause carries its reason",
             Rated(false, {Text("state", "The new state", true,
                                {"IDLE", "AREA_RECORDING", "MOWING", "PAUSED", "UNDOCKING", "DOCKING",
@@ -2461,7 +2487,18 @@ const std::vector<EventEntry>& Events() {
              Text("severity", "How bad it is", true, {"info", "warning", "error"}),
              Text("resume", "auto when it goes on by itself, user when it waits for the user", false,
                   {"auto", "user"})},
-            {R("BACK", "info", "auto")}, "info", "auto"),
+            {WithTexts(R("BACK", "info", "auto"),
+                       {{"de",
+                         {"Zurück zu OpenMower",
+                          "Der MowBite Updater hat den Weg zurück zu OpenMower übernommen. MowBite OS stoppt dabei, "
+                          "die App verliert für ein paar Minuten die Verbindung.",
+                          ""}},
+                        {"en",
+                         {"Going back to OpenMower",
+                          "The MowBite Updater took over the way back to OpenMower. MowBite OS stops on the way, the "
+                          "app loses the connection for a few minutes.",
+                          ""}}})},
+            "info", "auto"),
       Event("CAMERA_CHANGED", "camera",
             "A camera of camera.list can stream again, or no longer and why, or streams with other protocols or at "
             "another size. Viewers of a camera that no longer can stream, and viewers over a protocol it no longer "
@@ -2550,36 +2587,36 @@ std::vector<ReasonEntry> OpenMowerRefusals() {
                     {{"de",
                       {"Updater nicht bereit",
                        "Der MowBite Updater antwortet nicht oder hat den Wechsel nicht angenommen.",
-                       "Kurz warten und noch einmal versuchen. Hilft das nicht, den Updater im Browser öffnen."}},
+                       "Warte kurz und versuch es noch einmal. Hilft das nicht, öffne die Seite des Updaters."}},
                      {"en",
                       {"Updater not ready", "The MowBite Updater doesn't answer or didn't take the switch.",
-                       "Wait a moment and try again. If that doesn't help, open the updater in the browser."}}}),
+                       "Wait a moment and try again. If that doesn't help, open the updater's own page."}}}),
           WithTexts(R("SWITCHING", "info", "user"),
-                    {{"de", {"Wechsel läuft", "Ein Wechsel läuft schon.", "Warten, bis er fertig ist."}},
-                     {"en", {"Switch running", "A switch is already running.", "Wait until it has finished."}}}),
+                    {{"de", {"Wechsel läuft", "Ein Wechsel läuft schon.", "Warte, bis er fertig ist."}},
+                     {"en", {"Switch running", "A switch is running already.", "Wait until it has finished."}}}),
           WithTexts(R("NOT_AT_REST", "info", "user"),
                     {{"de",
                       {"Mäher nicht in Ruhe",
-                       "Zurück zu OpenMower geht nur, wenn der Mäher nichts tut und kein Notaus aktiv ist.",
-                       "Warten, bis der Mäher fertig ist und im Dock steht, dann noch einmal versuchen."}},
+                       "Zurück zu OpenMower geht nur, wenn der Mäher nichts tut und kein Notaus anliegt.",
+                       "Warte, bis der Mäher fertig ist und im Dock steht, und versuch es dann noch einmal."}},
                      {"en",
                       {"Mower not at rest",
-                       "Going back to OpenMower only works while the mower does nothing and no emergency is active.",
+                       "Going back to OpenMower only works while the mower does nothing and no emergency stop is on.",
                        "Wait until the mower is done and in the dock, then try again."}}}),
           WithTexts(R("BLADE_ON", "info", "user"),
                     {{"de",
-                      {"Messer läuft", "Das Messer läuft oder es ist nicht bekannt, dass es steht.",
-                       "Warten, bis das Messer steht, dann noch einmal versuchen."}},
+                      {"Messer läuft", "Das Messer läuft, oder es ist nicht bekannt, dass es steht.",
+                       "Warte, bis das Messer steht, und versuch es dann noch einmal."}},
                      {"en",
                       {"Blade running", "The blade runs, or it isn't known to stand still.",
                        "Wait until the blade has stopped, then try again."}}}),
           WithTexts(R("NOT_DOCKED", "info", "user"),
                     {{"de",
-                      {"Nicht im Dock", "Zurück zu OpenMower geht nur, wenn der Mäher auf der Ladestation steht.",
-                       "Den Mäher zur Ladestation schicken, dann noch einmal versuchen."}},
+                      {"Nicht im Dock", "Zurück zu OpenMower geht nur, wenn der Mäher im Dock steht.",
+                       "Schick den Mäher ins Dock und versuch es dann noch einmal."}},
                      {"en",
-                      {"Not docked", "Going back to OpenMower only works while the mower is on the docking station.",
-                       "Send the mower to the docking station, then try again."}}})};
+                      {"Not docked", "Going back to OpenMower only works while the mower is in the dock.",
+                       "Send the mower to the dock, then try again."}}})};
 }
 
 std::vector<ReasonEntry> CameraUnlockRefusals() {

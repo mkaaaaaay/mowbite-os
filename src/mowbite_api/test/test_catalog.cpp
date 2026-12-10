@@ -512,8 +512,14 @@ TEST(Catalog, ReasonsOfTheCameras) {
     EXPECT_STREQ(notice.resume, "auto") << code;
   }
   EXPECT_EQ(reasons, 7);
-  EXPECT_EQ(refused->reasons.size(), 8u);
-  EXPECT_EQ(changed->reasons.size(), 7u);
+  // CELLULAR comes from the OS itself, not from a camera.
+  EXPECT_EQ(refused->reasons.size(), 9u);
+  EXPECT_EQ(changed->reasons.size(), 8u);
+  for (const EventEntry* group : {refused, changed}) {
+    const ReasonEntry* cellular = find(*group, "CELLULAR");
+    ASSERT_NE(cellular, nullptr) << group->type;
+    EXPECT_EQ(cellular->texts.count("de") + cellular->texts.count("en"), 2u);
+  }
   ASSERT_NE(find(*refused, "CAMERA_BUSY"), nullptr);
   EXPECT_EQ(find(*refused, "CAMERA_BUSY")->texts.count("de"), 1u);
   EXPECT_EQ(find(*changed, "CAMERA_BUSY"), nullptr);

@@ -91,6 +91,16 @@ void Notifier::OnEvent(const json& event, double mono) {
       Emit("alarm", "clear", kPrioClear, "white_check_mark", Say(lang, "alarm.clear.title"),
            Say(lang, "alarm.clear", N()));
     }
+  } else if (type == "CELLULAR_LIMIT") {
+    const auto whole = [&](const char* key) -> int64_t {
+      return event.contains(key) && event[key].is_number() ? event[key].get<int64_t>() : 0;
+    };
+    const bool full = whole("percent") >= 100;
+    const Vars vars = {
+        {"n", Name()}, {"used", std::to_string(whole("used_mb"))}, {"limit", std::to_string(whole("limit_mb"))}};
+    Once("data_limit", "data_limit", full ? "warning" : "bar_chart",
+         Say(lang, full ? "data_limit.full.title" : "data_limit.title"),
+         Say(lang, full ? "data_limit.full" : "data_limit", vars));
   } else if (type == "MOW_MOTOR_SPINUP_FAILED") {
     spinup_at_ = mono;
     // With emergency picked, its text says it.
