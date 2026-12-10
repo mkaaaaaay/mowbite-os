@@ -1,0 +1,18 @@
+mali400: take the build date from KBUILD_BUILD_TIMESTAMP
+
+The version string of the driver held the time of the build, so no two
+builds of the same source gave the same kernel. It takes the time stamp
+of the kernel build now, the clock only without one.
+
+diff --git a/drivers/gpu/arm/mali400/mali/Kbuild b/drivers/gpu/arm/mali400/mali/Kbuild
+--- a/drivers/gpu/arm/mali400/mali/Kbuild
++++ b/drivers/gpu/arm/mali400/mali/Kbuild
+@@ -231,7 +231,7 @@ VERSION_STRINGS += REPO_URL=$(REPO_URL)
+ VERSION_STRINGS += REVISION=$(DRIVER_REV)
+ VERSION_STRINGS += CHANGED_REVISION=$(CHANGED_REVISION)
+ VERSION_STRINGS += CHANGE_DATE=$(CHANGE_DATE)
+-VERSION_STRINGS += BUILD_DATE=$(shell date)
++VERSION_STRINGS += BUILD_DATE=$(or $(KBUILD_BUILD_TIMESTAMP),$(shell date))
+ ifdef CONFIG_MALI400_DEBUG
+ VERSION_STRINGS += BUILD=debug
+ else

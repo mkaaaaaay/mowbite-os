@@ -1,0 +1,40 @@
+3658d3657
+< 		autorepeat;
+3659a3659,3661
+> 		label = "key input";
+> 		pinctrl-0 = <0x1d2 0x1d3 0x1d4>;
+> 		pinctrl-names = "default";
+3665a3668
+> 			status = "disabled";
+4168a4172
+> 			read-only;
+4342c4346
+< 			compatible = "24c128";
+---
+> 			compatible = "atmel,24c128";
+4344a4349
+> 			read-only;
+4350c4355
+< 			compatible = "icm40608";
+---
+> 			compatible = "invensense,icm40608";
+4360c4365
+< 			compatible = "st,lis2mdl_magn";
+---
+> 			compatible = "st,lis2mdl";
+4370c4375
+< 			compatible = "tmp112";
+---
+> 			compatible = "ti,tmp102";
+4550c4555
+< 		status = "okay";
+---
+> 		status = "disabled";
+11522c11527
+< 		status = "okay";
+---
+> 		status = "disabled";
+12139c12144
+< 		status = "disabled";
+---
+> 		status = "okay";

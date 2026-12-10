@@ -1,0 +1,58 @@
+/*
+ * FIT for the boot or recovery partition of the Tron, laid out as the vendor's: device tree, uncompressed Image and
+ * the Rockchip resource image, sha256 over each; the load addresses are the placeholders U-Boot of the Rockchip SDK
+ * fills in. Built by build.sh with mkimage -B 0x200 -E -p 0x800.
+ */
+/dts-v1/;
+
+/ {
+	description = "MowBite kernel for the Tron";
+	#address-cells = <1>;
+
+	images {
+		fdt {
+			data = /incbin/("./tron.dtb");
+			type = "flat_dt";
+			arch = "arm64";
+			compression = "none";
+			load = <0xffffff00>;
+			hash {
+				algo = "sha256";
+			};
+		};
+
+		kernel {
+			data = /incbin/("./Image");
+			type = "kernel";
+			arch = "arm64";
+			os = "linux";
+			compression = "none";
+			entry = <0xffffff01>;
+			load = <0xffffff01>;
+			hash {
+				algo = "sha256";
+			};
+		};
+
+		resource {
+			data = /incbin/("./resource.img");
+			type = "multi";
+			arch = "arm64";
+			compression = "none";
+			hash {
+				algo = "sha256";
+			};
+		};
+	};
+
+	configurations {
+		default = "conf";
+
+		conf {
+			rollback-index = <0x00>;
+			fdt = "fdt";
+			kernel = "kernel";
+			multi = "resource";
+		};
+	};
+};
