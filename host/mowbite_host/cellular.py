@@ -311,8 +311,7 @@ class Cellular:
             if mode is not None:
                 self._mode = mode
                 # Setting the mode is how the owner tries again after a fault.
-                if self._fault:
-                    self._fault, self._fails, self._restarts = None, 0, []
+                self._clear_fault()
             if apn is not None:
                 self._apn = apn
             if limit is not self._UNSET:
@@ -1106,7 +1105,20 @@ class Cellular:
             if started and self._powered and not self._wanted():
                 self._shutdown("job done")
 
+    # Under self._lock. The owner tries again: the budget of starts begins anew.
+    def _clear_fault(self):
+        if self._fault:
+            self._fault, self._fails, self._restarts, self._retry_at = None, 0, [], 0.0
+            return True
+        return False
+
     def _job_restart(self):
+        with self._lock:
+            cleared = self._clear_fault()
+        if cleared:
+            # The modem is off after a fault; the loop starts it again when the mode wants it.
+            self._finish("restart", "done", "fault cleared")
+            return
         self._may_cut()
         if len(self._recent()) >= RESTARTS_PER_HOUR:
             raise Refused("BUSY", f"the modem was restarted {RESTARTS_PER_HOUR} times within an hour")

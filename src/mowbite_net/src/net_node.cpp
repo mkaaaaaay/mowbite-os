@@ -713,7 +713,8 @@ class NetNode : public rclcpp::Node {
     msg.id = id;
     msg.code = mowbite_bridge::kInvalidRequest;
     msg.message = refusal.message;
-    msg.data = mowbite_bridge::RefusalData("OPENMOWER_REFUSED", refusal.reason, refusal.message).dump();
+    const json fields = refusal.until > 0 ? json{{"until", static_cast<int64_t>(refusal.until)}} : json::object();
+    msg.data = mowbite_bridge::RefusalData("OPENMOWER_REFUSED", refusal.reason, refusal.message, fields).dump();
     error_pub_->publish(msg);
   }
 

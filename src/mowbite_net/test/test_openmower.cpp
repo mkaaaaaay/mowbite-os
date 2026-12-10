@@ -142,6 +142,9 @@ TEST(OpenMower, BackRefusedWhatIsNotKnownOrNotQuiet) {
   EXPECT_EQ(with([](MowerView& m) { m.blade_may_turn = true; }), "BLADE_ON");
   EXPECT_EQ(with([](MowerView& m) { m.alarm = "moved"; }), "ALARM");
   EXPECT_EQ(with([](MowerView& m) { m.hold_until = m.now + 1; }), "HOLD");
+  MowerView held = AtRest();
+  held.hold_until = held.now + 60;
+  EXPECT_EQ(CheckBack(Offered(), held)->until, held.hold_until);
   // A hold that ran out and an alarm not known yet refuse nothing.
   EXPECT_EQ(with([](MowerView& m) { m.hold_until = m.now - 1; }), "");
   EXPECT_EQ(with([](MowerView& m) { m.alarm = ""; }), "");

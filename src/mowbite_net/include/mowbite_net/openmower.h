@@ -50,6 +50,7 @@ struct MowerView {
 struct BackRefusal {
   std::string reason;  // UPDATER, SWITCHING, HOLD, ALARM, NOT_AT_REST, BLADE_ON, NOT_DOCKED
   std::string message;
+  double until = 0;  // HOLD: when the hold ends, unix s
 };
 
 // Why openmower.back must not go to the updater now, in this order; none when it may.

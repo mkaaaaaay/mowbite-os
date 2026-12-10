@@ -794,6 +794,21 @@ class Watchdog(Base):
         self.pump(5)
         self.assertEqual(self.cell.get()["state"], "data")
 
+    def test_restart_after_a_fault_tries_again(self):
+        self.cell.set(mode="always")
+        self.pump(3)
+        for _ in range(4):
+            self.modem.silent = True
+            for _ in range(3):
+                self.clock.sleep(cellular.WATCH_EVERY)
+                self.cell.tick()
+        self.assertEqual(self.cell.get()["state"], "fault")
+        self.modem.silent = False
+        self.cell.restart()
+        self.pump(5)
+        self.assertEqual(self.cell.get()["state"], "data")
+        self.assertEqual(self.cell.get()["mode"], "always")
+
     def test_the_thread_runs(self):
         self.cell.set(mode="always")
         self.cell.start()
