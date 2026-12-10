@@ -1,6 +1,7 @@
-# The gesture of the buttons that opens the setup WLAN (mowbite-host, gesture.py): the input device of init_test.ko,
-# the code of a short press of On/OK (3 s and more sends 38 and cuts the power, never counted), the speaker, and the
-# access point of the first start with its profile; the id of the key for the app.
+# The gesture of the buttons that opens the setup WLAN (mowbite-host, gesture.py): the input device of the keys
+# (init_test.ko of the vendor kernel or gpio-keys of the MowBite kernel, same name), the code of On/OK (held 3 s it
+# cuts the power and never counts), the speaker, and the access point of the first start with its profile; the id of
+# the key for the app.
 device=key input
 code=25
 tone_device=plughw:CARD=rockchipes8388
