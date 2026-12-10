@@ -63,6 +63,11 @@ class Paths:
         self.install_id = p + "/etc/mowbite/install-id"
         # Profiles of NetworkManager; the host writes its WLAN profiles there as mowbite-wifi-*.nmconnection.
         self.nm_connections = p + "/etc/NetworkManager/system-connections"
+        # The mobile modem (cellular.py): its pins, its settings and log (root only), the lock of its AT port, lpac.
+        self.gpio = p + "/sys/class/gpio"
+        self.cellular_dir = p + "/userdata/mowbite-cellular"
+        self.cellular_lock = p + "/run/mowbite-cellular.lock"
+        self.lpac = p + "/usr/lib/mowbite/lpac"
         # SSH of the owner (ssh.py): only where MowBite's sshd_config.d is; the password of root in shadow.
         self.sshd_mowbite = p + "/etc/ssh/sshd_config.d/mowbite.conf"
         self.shadow = p + "/etc/shadow"

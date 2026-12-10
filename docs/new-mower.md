@@ -1132,6 +1132,25 @@ shows it on the simulated Tron.
   through the app interface, `test_obstacle_stop.py` the hold in the whole stack, `test_obstacle_avoid.py` driving
   around a ball.
 
+## 10. Mobile modem (optional)
+
+The host runs the modem, not the OS (`host/mowbite_host/cellular.py`, the low level in `modem.py`); a mower with one
+adds a `Hardware` entry to `HARDWARE` in `modem.py`:
+
+- `at_port` and `net`: the AT port and the network interface of the modem's data (a USB interface the kernel knows
+  without QMI or MBIM, as RNDIS or ECM). `dial` and `hangup`: the AT commands that start and end the data in the
+  modem; the host then takes an address over `net` with a NetworkManager profile behind the WLAN (metric 900).
+- `hold` and `pulses`: the pins that switch the modem on, as sysfs numbers: held high, then each pulse at its level
+  for its seconds. Measure the order from the vendor's start before writing it down; `boot_wait` is how long the AT
+  port takes to show.
+- Over `net` nothing comes in that the mower did not start (nftables, table `mowbite_cellular`); without the program
+  `nft` the host uses libnftables, without both the modem stays off. Add `interface-name:<net>` to
+  `no-auto-default` of NetworkManager (`30-mobile.conf` of the Tron) so no automatic profile comes up before it.
+- eSIM: lpac as its own program under `/usr/lib/mowbite/lpac` (AGPL-3.0, its source with the patches is published),
+  driver `at_csim`; check first that the modem passes long chip steps through `AT+CSIM` (`AT+CGLA` broke off after
+  3 s on the EG25-G). After a switch of profile the modem is restarted: it reads the SIM only when it starts.
+- `test_cellular.py` holds a fake modem on a pseudo terminal: give it the answers of your modem where they differ.
+
 ## Check list
 
 - [ ] Driver package: protocol code with gtests, build without warnings
@@ -1157,6 +1176,8 @@ shows it on the simulated Tron.
 - [ ] `mowbite.launch.py platform:=<name>` starts the stack, driver restarts latched
 - [ ] Every node of your own in the container attached to the watch (`test_stack.py`)
 - [ ] Simulation: mowing, going home, docking; `app_interface_check`
+- [ ] Mobile modem (optional): `Hardware` entry measured on the mower, `no-auto-default` for its interface,
+      `test_cellular.py` passes
 - [ ] Way onto the mower chosen, limits for logs and journal, data dir writable (a start works)
 - [ ] From OpenMower by the MowBite Updater: a line in `docker/mower/models/models.txt`, texts and a picture beside
       it, `platform/tron/bundle/test_update.py` green

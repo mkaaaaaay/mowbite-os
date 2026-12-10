@@ -1,0 +1,892 @@
+"""Tests of the mobile modem service: parsers, pins, AT port against a fake modem on a pseudo terminal, firewall, data,
+watchdog, eSIM over a fake lpac, SMS and the data used.
+
+  python3 -I host/test/test_cellular.py
+"""
+import json
+import os
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tty
+import unittest
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "boot"))
+from mowbite_host import Refused, alerts, cellular, modem  # noqa: E402
+from mowbite_host.modem import AtError, AtPort, AtTimeout  # noqa: E402
+from mowbite_host.paths import Paths  # noqa: E402
+
+CODE = "LPA:1$smdp.example.net$ABCD-1234-EFGH-5678"
+ICCID_OPERATOR = "89490200001234567890"
+ICCID_MAKER = "89320400001234567891"
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def wall(self):
+        return 1_765_000_000.0 + self.now
+
+
+class FakeModem:
+    """Answers AT commands on a pseudo terminal; calls: what it received; the port path exists only while it is on."""
+
+    def __init__(self, link):
+        self.link = link
+        self.master, self.slave = os.openpty()
+        tty.setraw(self.slave)
+        self.target = os.ttyname(self.slave)
+        self.calls = []
+        self.registered = "+CEREG: 0,1"
+        self.silent = False
+        self.inbox = []
+        self.sms = []
+        self.stop = False
+        self.active = False
+        self._text = None
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+
+    def appear(self):
+        if not os.path.lexists(self.link):
+            os.makedirs(os.path.dirname(self.link), exist_ok=True)
+            os.symlink(self.target, self.link)
+
+    def vanish(self):
+        if os.path.lexists(self.link):
+            os.remove(self.link)
+
+    def close(self):
+        self.stop = True
+        self.thread.join(2)
+        for fd in (self.master, self.slave):
+            os.close(fd)
+
+    def _send(self, text):
+        os.write(self.master, text.replace("\n", "\r\n").encode())
+
+    def _answer(self, command):
+        table = {
+            "AT": [], "ATE0": [], "AT+CMEE=1": [], "AT+CFUN=1": [], "AT+CMGF=1": [], 'AT+CSCS="IRA"': [],
+            "AT+CGDCONT?": ['+CGDCONT: 1,"IPV4V6","","0.0.0.0",0,0,0,0',
+                            '+CGDCONT: 2,"IPV4V6","INTERNET.TELEKOM","0.0.0.0",0,0,0,0',
+                            '+CGDCONT: 3,"IPV4V6","ims","0.0.0.0",0,0,0,0'],
+            "AT+CEREG?": [self.registered], 'AT+COPS?': ['+COPS: 0,0,"Telekom.de Telekom.de",7'],
+            "AT+QCSQ": ['+QCSQ: "LTE",72,-105,75,-13'], "AT+QIACT?": [], "AT+QIACT=1": [], "AT+QIDEACT=1": [],
+            'AT+CMGL="ALL"': self.inbox_lines(),
+        }
+        if command in table:
+            return table[command]
+        if command.startswith("AT+CGDCONT=1"):
+            return []
+        if command.startswith("AT+CMGD="):
+            return []
+        if command == "AT+QPOWD=1":
+            return []
+        return None
+
+    def inbox_lines(self):
+        lines = []
+        for index, (sender, text) in enumerate(self.inbox, 1):
+            lines += [f'+CMGL: {index},"REC UNREAD","{sender}",,"26/12/10,01:23:45+04"', text]
+        return lines
+
+    def _loop(self):
+        buffer = b""
+        while not self.stop:
+            ready, _, _ = select.select([self.master], [], [], 0.05)
+            if not ready:
+                continue
+            buffer += os.read(self.master, 4096)
+            while self._text is not None and b"\x1a" in buffer:
+                text, _, buffer = buffer.partition(b"\x1a")
+                self.sms.append((self._text, text.decode()))
+                self._text = None
+                self._send("\n+CMGS: 7\n\nOK\n")
+            while b"\r" in buffer and self._text is None:
+                raw, _, buffer = buffer.partition(b"\r")
+                command = raw.decode(errors="replace").strip()
+                if not command:
+                    continue
+                self.calls.append(command)
+                if self.silent:
+                    continue
+                if command.startswith("AT+CMGS="):
+                    self._text = command[len('AT+CMGS="'):-1]
+                    self._send("\n> ")
+                    continue
+                lines = self._answer(command)
+                if lines is None:
+                    self._send("\nERROR\n")
+                    continue
+                self._send("".join(f"\n{line}\n" for line in lines) + "\nOK\n")
+                if command == "AT+QPOWD=1":
+                    self.vanish()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cellular-test-")
+        self.paths = Paths(self.tmp)
+        os.makedirs(self.paths.nm_connections)
+        os.makedirs(os.path.join(self.tmp, "run"))
+        os.makedirs(self.paths.gpio)
+        self.clock = Clock()
+        self.modem = FakeModem(self.tmp + modem.TRON.at_port)
+        self.writes = []
+        self.commands = []
+        self.profiles = [self.profile(ICCID_MAKER, "provisioning", False), self.profile(ICCID_OPERATOR, "operational", True)]
+        self.lpac_fail = None
+        self.nft = True
+        self.nmcli_code = 0
+        self.usb0 = "connected"
+        self.wifi = True
+        self.may_change = True
+        self.cell = cellular.Cellular(self.paths, self.execute, modem.TRON, lambda: self.wifi, lambda: self.may_change,
+                                      self.clock.sleep, self.clock, self.clock.wall, self.gpio_write, at_scale=0.1)
+        self.cell.libnft = self.libnft
+        self.lib = False
+        self.addCleanup(self.cleanup)
+
+    def libnft(self, commands):
+        self.commands.append((["libnftables"], commands, None))
+        if not self.lib:
+            raise FileNotFoundError("libnftables.so.1")
+        return self.execute(["nft", "-f", "-"], input=commands) if self.nft else (0, 'iifname "usb0" drop', "")
+
+    def cleanup(self):
+        self.modem.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    @staticmethod
+    def profile(iccid, cls, enabled):
+        return {"iccid": iccid, "isdpAid": "a0", "profileState": "enabled" if enabled else "disabled",
+                "profileNickname": None, "serviceProviderName": "X", "profileName": "Name" + iccid[-2:],
+                "profileClass": cls}
+
+    # What the kernel does with the files of sysfs.
+    def gpio_write(self, path, value):
+        self.writes.append((os.path.relpath(path, self.paths.gpio), str(value)))
+        root = self.paths.gpio
+        if path == os.path.join(root, "export"):
+            os.makedirs(os.path.join(root, f"gpio{value}"), exist_ok=True)
+        elif path == os.path.join(root, "unexport"):
+            shutil.rmtree(os.path.join(root, f"gpio{value}"), ignore_errors=True)
+        elif path.endswith("gpio139/value") and str(value) == "1":
+            # a power cycle brings a hanging modem back
+            self.modem.silent = False
+            self.modem.appear()
+
+    def execute(self, argv, timeout=30, input=None, env=None):
+        self.commands.append((list(argv), input, env))
+        if argv[0] == "nft":
+            if not self.nft:
+                raise FileNotFoundError("nft")
+            if input.startswith("list"):
+                return 0, 'chain input { iifname "usb0" drop }', ""
+            return 0, "", ""
+        if argv[0] == "nmcli":
+            if "device" in argv:
+                return 0, f"wlan0:connected\nusb0:{self.usb0}\n", ""
+            return self.nmcli_code, "", "" if self.nmcli_code == 0 else "no carrier"
+        if argv[0].endswith("/lpac"):
+            return self.lpac(argv[1:], input)
+        raise AssertionError(argv)
+
+    def lpac(self, args, stdin):
+        if self.lpac_fail:
+            return 1, json.dumps({"type": "lpa", "payload": {"code": -1, "message": "es10b_failed",
+                                                              "data": self.lpac_fail}}) + "\n", ""
+        ok = {"type": "lpa", "payload": {"code": 0, "message": "success", "data": None}}
+        if args[:2] == ["profile", "list"]:
+            ok["payload"]["data"] = self.profiles
+        elif args[:2] == ["notification", "list"]:
+            ok["payload"]["data"] = [{"seqNumber": int(p["iccid"][-2:]), "profileManagementOperation": "x",
+                                      "notificationAddress": "smdp.example.net", "iccid": p["iccid"]}
+                                     for p in self.profiles]
+        elif args[:2] == ["profile", "enable"] or args[:2] == ["profile", "disable"]:
+            for p in self.profiles:
+                if p["iccid"] == args[2]:
+                    p["profileState"] = "enabled" if args[1] == "enable" else "disabled"
+                elif args[1] == "enable":
+                    p["profileState"] = "disabled"
+        elif args[:2] == ["profile", "delete"]:
+            self.profiles = [p for p in self.profiles if p["iccid"] != args[2]]
+        elif args[:2] == ["profile", "download"]:
+            self.profiles.append(self.profile("89490200009999999999", "operational", False))
+        return 0, "\n".join([json.dumps({"type": "progress", "payload": {"message": "x"}}), json.dumps(ok)]) + "\n", ""
+
+    def lpac_calls(self):
+        return [(argv, stdin, env) for argv, stdin, env in self.commands if argv[0].endswith("/lpac")]
+
+    def pump(self, seconds=0, step=1.0):
+        end = self.clock.now + seconds
+        self.cell.tick()
+        while self.clock.now < end:
+            self.clock.sleep(step)
+            self.cell.tick()
+
+    def all_text(self):
+        found = []
+        for base, _, names in os.walk(self.tmp):
+            for name in names:
+                path = os.path.join(base, name)
+                if os.path.isfile(path) and not os.path.islink(path):
+                    with open(path, "rb") as f:
+                        found.append((path, f.read().decode(errors="replace")))
+        return found
+
+
+class Parsers(unittest.TestCase):
+    def test_registration(self):
+        self.assertEqual(modem.parse_cereg(["+CEREG: 0,1"]), 1)
+        self.assertEqual(modem.parse_cereg(["+CEREG: 2,5,\"1A2B\",\"01\",7"]), 5)
+        self.assertEqual(modem.parse_cereg(["+CEREG: 3"]), 3)
+        self.assertIsNone(modem.parse_cereg([]))
+        self.assertTrue(modem.registered(1) and modem.registered(5))
+        self.assertFalse(modem.registered(0) or modem.registered(2) or modem.registered(3) or modem.registered(None))
+
+    def test_operator_and_signal(self):
+        self.assertEqual(modem.parse_cops(['+COPS: 0,0,"Telekom.de Telekom.de",7']),
+                         {"operator": "Telekom.de", "tech": "LTE"})
+        self.assertEqual(modem.parse_cops(['+COPS: 0,0,"Vodafone DE",7'])["operator"], "Vodafone DE")
+        self.assertEqual(modem.parse_cops(["+COPS: 0"]), {})
+        self.assertEqual(modem.parse_qcsq(['+QCSQ: "LTE",72,-105,75,-13']),
+                         {"tech": "LTE", "rssi": -72, "rsrp": -105, "rsrq": -13})
+        self.assertEqual(modem.parse_qcsq(['+QCSQ: "NOSERVICE"']), {})
+        self.assertEqual(modem.parse_csq(["+CSQ: 21,99"]), -71)
+        self.assertIsNone(modem.parse_csq(["+CSQ: 99,99"]))
+
+    def test_apn(self):
+        rows = modem.parse_cgdcont(['+CGDCONT: 1,"IPV4V6","","0.0.0.0",0', '+CGDCONT: 2,"IPV4V6","INTERNET.TELEKOM","x"',
+                                    '+CGDCONT: 3,"IPV4V6","ims","x"'])
+        self.assertEqual(rows[1], (2, "IPV4V6", "INTERNET.TELEKOM"))
+        self.assertEqual(modem.auto_apn(rows), "INTERNET.TELEKOM")
+        self.assertEqual(modem.auto_apn([(1, "IP", "ims"), (2, "IP", "SOS")]), "")
+        self.assertTrue(modem.parse_qiact(['+QIACT: 1,1,1,"10.1.2.3"']))
+        self.assertFalse(modem.parse_qiact([]))
+
+    def test_inbox_keeps_no_text(self):
+        got = modem.parse_cmgl(['+CMGL: 1,"REC UNREAD","+4915112345678",,"26/12/10,01:23:45+04"', "home now",
+                                '+CMGL: 2,"REC READ","+4915112345678",,"x"', "stop"])
+        self.assertEqual([(m["index"], m["length"]) for m in got], [(1, 8), (2, 4)])
+        self.assertNotIn("text", got[0])
+
+    def test_numbers_and_text(self):
+        self.assertEqual(modem.check_number("+4915112345678"), "+4915112345678")
+        for bad in ("015112345678", "+49 151", "+49151123456789012", "+4915112345678\n", None, "+0123456789"):
+            with self.assertRaises(Refused):
+                modem.check_number(bad)
+        self.assertEqual(modem.sms_text("Müller, äöü ß 5€"), "Mueller, aeoeue ss 5EUR")
+        self.assertEqual(modem.sms_text("a\x1ab\x1bc[d]"), "a?b?c?d?")
+        self.assertEqual(len(modem.sms_text("x" * 500)), 160)
+        with self.assertRaises(Refused):
+            modem.sms_text("  ")
+        self.assertEqual(modem.tail("+4915112345678"), "***678")
+
+
+class LogTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cellular-log-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.now = 1_765_000_000.0
+        self.log = modem.Log(os.path.join(self.tmp, "d", "cellular.log"), lambda: self.now)
+
+    def test_codes_never_get_in(self):
+        self.log.line(f"error: {CODE} was refused, again 1$other.server$ID-9")
+        with self.log.hiding("SECRET-WORD"):
+            self.log.line("the confirmation SECRET-WORD is wrong")
+        self.log.line("SECRET-WORD later")
+        text = self.log.read()
+        self.assertNotIn("smdp.example", text)
+        self.assertNotIn("ABCD-1234", text)
+        self.assertNotIn("other.server", text)
+        self.assertIn("confirmation *** is wrong", text)
+        self.assertIn("SECRET-WORD later", text)
+
+    def test_days_and_bytes(self):
+        self.log.line("old")
+        self.now += 8 * 86400
+        self.log.line("fresh")
+        self.now += 3601
+        self.log.line("fresher")
+        self.assertEqual([row[21:] for row in self.log.read().splitlines()], ["fresh", "fresher"])
+        mode = os.stat(self.log.path).st_mode & 0o777
+        self.assertEqual(mode, 0o600)
+        for _ in range(6000):
+            self.log.line("x" * 290)
+        self.assertLess(os.path.getsize(self.log.path), modem.LOG_BYTES)
+        self.assertTrue(self.log.read().rstrip().endswith("x" * 290))
+
+
+class PortAndPower(Base):
+    def test_command_answers(self):
+        with AtPort(self.modem.target, self.cell.log, scale=0.2) as at:
+            self.assertEqual(at.command("AT+CEREG?", 3), ["+CEREG: 0,1"])
+            with self.assertRaises(AtError) as error:
+                at.command("AT+NOPE", 3)
+            self.assertEqual(error.exception.answer, "ERROR")
+            self.modem.silent = True
+            with self.assertRaises(AtTimeout):
+                at.command("AT", 3)
+        log = self.cell.log.read()
+        self.assertIn("at AT+CEREG -> OK (1 lines)", log)
+        self.assertNotIn("+CEREG: 0,1", log)
+
+    def test_missing_port(self):
+        with self.assertRaises(AtTimeout):
+            AtPort(self.tmp + "/nothing", self.cell.log).open()
+
+    def test_sequence_and_release(self):
+        self.cell._power_on()
+        order = [w for w in self.writes if w[0] != "export"]
+        self.assertEqual([w[0] for w in self.writes[:4]], ["export"] * 4)
+        self.assertEqual([w[1] for w in self.writes[:4]], ["130", "59", "142", "139"])
+        self.assertEqual(order[:2], [("gpio130/direction", "high"), ("gpio59/direction", "high")])
+        self.assertEqual(order[2:6], [("gpio142/direction", "low"), ("gpio142/value", "1"), ("gpio142/value", "0"),
+                                      ("gpio139/direction", "high")])
+        self.assertIn(("gpio139/value", "0"), order)
+        self.assertEqual(order[-1], ("gpio139/value", "1"))
+        self.assertTrue(os.path.exists(self.cell.port_path))
+        self.cell._powered = True
+        self.cell._power_off()
+        self.assertIn("AT+QPOWD=1", self.modem.calls)
+        self.assertFalse(os.path.exists(self.cell.port_path))
+        self.assertFalse([n for n in os.listdir(self.paths.gpio) if n.startswith("gpio")])
+        self.assertIn(("gpio130/direction", "in"), self.writes)
+
+    def test_pin_in_use_frees_the_rest(self):
+        os.makedirs(os.path.join(self.paths.gpio, "gpio142"))
+        with self.assertRaises(Refused) as why:
+            self.cell._power_on()
+        self.assertEqual(why.exception.reason, "BUSY")
+        self.assertFalse(os.path.isdir(os.path.join(self.paths.gpio, "gpio130")))
+        self.assertTrue(os.path.isdir(os.path.join(self.paths.gpio, "gpio142")))
+
+    def test_no_port_frees_the_pins(self):
+        self.modem.appear = lambda: None
+        with self.assertRaises(Refused):
+            self.cell._power_on()
+        self.assertFalse([n for n in os.listdir(self.paths.gpio) if n.startswith("gpio")])
+
+    def test_without_firewall_no_power(self):
+        self.nft = False
+        with self.assertRaises(Refused) as why:
+            self.cell._power_on()
+        self.assertEqual(why.exception.reason, "UNSUPPORTED")
+        self.assertEqual(self.writes, [])
+
+    def test_adopt(self):
+        for pin in (130, 59, 142, 139):
+            os.makedirs(os.path.join(self.paths.gpio, f"gpio{pin}"))
+        self.modem.appear()
+        self.cell.adopt()
+        self.assertTrue(self.cell._powered)
+        # half of the pins and no port: all freed
+        self.cell._powered = False
+        self.modem.vanish()
+        self.cell.adopt()
+        self.assertFalse([n for n in os.listdir(self.paths.gpio) if n.startswith("gpio")])
+
+
+class Firewall(unittest.TestCase):
+    def test_rules(self):
+        rules = cellular.firewall_rules("usb0")
+        self.assertIn('iifname "usb0" ct state established,related accept', rules)
+        self.assertIn('iifname "usb0" drop', rules)
+        self.assertEqual(rules.count("drop"), 2)
+        self.assertLess(rules.index("established"), rules.index('"usb0" drop'))
+        self.assertLess(rules.index("delete table"), rules.index("chain input"))
+        with self.assertRaises(ValueError):
+            cellular.firewall_rules('usb0" accept #')
+
+    def test_rules_load_in_a_kernel(self):
+        script = ("import sys; sys.path[:0] = [sys.argv[1], sys.argv[1] + '/boot']\n"
+                  "from mowbite_host import cellular\n"
+                  "for _ in (1, 2):\n"
+                  "    code, out, err = cellular.libnft(cellular.firewall_rules('usb0'))\n"
+                  "    assert code == 0, err\n"
+                  "print(cellular.libnft('list table inet mowbite_cellular')[1])\n")
+        host = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..")
+        try:
+            done = subprocess.run(["unshare", "-rn", sys.executable, "-I", "-c", script, host], capture_output=True,
+                                  text=True, timeout=30)
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            self.skipTest("no unshare")
+        if "libnftables" in done.stderr or "Operation not permitted" in done.stderr:
+            self.skipTest(done.stderr.strip().splitlines()[-1])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn('iifname "usb0" ct state established,related accept', done.stdout)
+        self.assertIn('iifname "usb0" drop', done.stdout)
+
+    def test_profile(self):
+        text = cellular.connection_profile("usb0")
+        self.assertIn("interface-name=usb0", text)
+        self.assertIn("route-metric=900", text)
+        self.assertIn("autoconnect=false", text)
+        self.assertIn("[ipv6]\nmethod=ignore", text)
+
+
+class DataAndModes(Base):
+    def test_always_brings_up_data_behind_wifi(self):
+        self.cell.set(mode="always")
+        self.pump(5)
+        status = self.cell.status()
+        self.assertEqual((status["state"], status["data"], status["registered"]), ("data", True, True))
+        self.assertEqual((status["operator"], status["tech"], status["rsrp"]), ("Telekom.de", "LTE", -105))
+        self.assertEqual(status["usage"]["rx"], 0)
+        names = [c[0][0] + " " + " ".join(c[0][1:3]) for c in self.commands]
+        self.assertLess(names.index("nft -f -"), names.index("nmcli --wait 45"))
+        profile = os.path.join(self.paths.nm_connections, "mowbite-cellular.nmconnection")
+        self.assertEqual(os.stat(profile).st_mode & 0o777, 0o600)
+        self.assertIn("route-metric=900", open(profile).read())
+        self.assertIn("AT+QIACT=1", self.modem.calls)
+        self.assertIn('AT+CGDCONT=1,"IPV4V6","INTERNET.TELEKOM"', self.modem.calls)
+
+    def test_off_and_no_wifi(self):
+        self.pump(3)
+        self.assertEqual(self.cell.status()["state"], "off")
+        self.cell.set(mode="no_wifi")
+        self.pump(200)
+        self.assertEqual(self.cell.status()["state"], "off")
+        self.wifi = False
+        self.pump(30)
+        self.assertEqual(self.cell.status()["state"], "off")
+        self.pump(60)
+        self.assertEqual(self.cell.status()["state"], "data")
+        self.wifi = True
+        self.pump(60)
+        self.assertEqual(self.cell.status()["state"], "data")
+        self.pump(80)
+        self.assertEqual(self.cell.status()["state"], "off")
+        self.assertIn("AT+QPOWD=1", self.modem.calls)
+        self.assertFalse(os.path.exists(self.cell.port_path))
+        self.assertIn(["nmcli", "connection", "down", "id", "mowbite-cellular"],
+                      [c[0] for c in self.commands])
+
+    def test_lost_data_is_noticed_and_dialed_again(self):
+        self.cell.set(mode="always")
+        self.pump(3)
+        self.assertTrue(self.cell.status()["data"])
+        self.usb0 = "disconnected"
+        self.pump(cellular.WATCH_EVERY + 1)
+        self.assertFalse(self.cell.status()["data"])
+        self.usb0 = "connected"
+        self.pump(cellular.DATA_RETRY + cellular.WATCH_EVERY)
+        self.assertTrue(self.cell.status()["data"])
+
+    def test_list_is_queued_once(self):
+        for _ in range(20):
+            self.cell.esim_list(refresh=True)
+        self.assertEqual(self.cell._jobs.qsize(), 1)
+
+    def test_no_data_without_nm_address(self):
+        self.nmcli_code = 1
+        self.cell.set(mode="always")
+        self.pump(5)
+        status = self.cell.status()
+        self.assertEqual((status["state"], status["data"]), ("registered", False))
+        self.assertIn("no address over usb0", status["message"])
+
+    def test_mode_is_kept(self):
+        self.cell.set(mode="always", apn="internet.example")
+        again = cellular.Cellular(self.paths, self.execute, modem.TRON, lambda: True, lambda: True, self.clock.sleep,
+                                  self.clock, self.clock.wall, self.gpio_write)
+        self.assertEqual(again.config(), {"mode": "always", "apn": "internet.example"})
+        with self.assertRaises(cellular.Invalid):
+            self.cell.set(mode="sometimes")
+        with self.assertRaises(cellular.Invalid):
+            self.cell.set(apn='x"; AT+QPOWD=1')
+
+    def test_library_when_the_program_is_missing(self):
+        self.nft, self.lib = False, True
+        self.cell.set(mode="always")
+        self.pump(5)
+        self.assertEqual(self.cell.status()["state"], "data")
+        self.assertIn(["libnftables"], [c[0] for c in self.commands])
+
+    def test_without_nft_no_modem(self):
+        self.nft = False
+        self.cell.set(mode="always")
+        self.pump(5)
+        self.assertEqual(self.cell.status()["state"], "off")
+        self.assertIn("no firewall", self.cell.status()["message"])
+        self.assertEqual(self.writes, [])
+
+
+class Watchdog(Base):
+    def test_three_silences_restart_then_fault(self):
+        self.cell.set(mode="always")
+        self.pump(3)
+        self.assertTrue(self.cell._powered)
+        for round_ in range(4):
+            self.modem.silent = True
+            for _ in range(3):
+                self.clock.sleep(cellular.WATCH_EVERY)
+                self.cell.tick()
+            if round_ < 3:
+                self.assertTrue(self.cell._powered, round_)
+                self.assertEqual(len(self.cell._restarts), round_ + 1)
+        status = self.cell.status()
+        self.assertEqual(status["state"], "fault")
+        self.assertIn("3 times within an hour", status["fault"])
+        self.assertEqual(len(self.cell._restarts), 3)
+        self.assertFalse([n for n in os.listdir(self.paths.gpio) if n.startswith("gpio")])
+        # stays off until set() again
+        self.modem.silent = False
+        self.pump(100)
+        self.assertFalse(self.cell._powered)
+        self.cell.set(mode="always")
+        self.pump(5)
+        self.assertEqual(self.cell.status()["state"], "data")
+
+    def test_restart_budget_is_per_hour(self):
+        self.cell._restarts = [self.clock.now - 3000, self.clock.now - 2000]
+        self.assertEqual(len(self.cell._recent()), 2)
+        self.clock.sleep(1500)
+        self.assertEqual(len(self.cell._recent()), 1)
+
+    def test_no_network_for_long_restarts(self):
+        self.modem.registered = "+CEREG: 0,2"
+        self.cell.set(mode="always")
+        self.pump(cellular.UNREGISTERED_RESTART + 200, 15.0)
+        self.assertGreaterEqual(self.modem.calls.count("AT+QPOWD=1"), 1)
+
+    def test_start_failure_waits_and_gives_up(self):
+        self.modem.appear = lambda: None
+        self.cell.set(mode="always")
+        for _ in range(3):
+            self.cell.tick()
+            self.clock.sleep(1000)
+        self.assertTrue(self.cell.status()["fault"])
+
+
+class ESim(Base):
+    def setUp(self):
+        super().setUp()
+        self.cell.set(mode="off")
+
+    def job(self, call, *args):
+        call(*args)
+        self.cell.tick()
+
+    def test_list_reads_and_shows_no_full_id_in_status(self):
+        self.assertIsNone(self.cell.esim_list()["profiles"])
+        self.cell.tick()
+        profiles = self.cell.esim_list()["profiles"]
+        self.assertEqual([p["class"] for p in profiles], ["provisioning", "operational"])
+        self.assertEqual([p["deletable"] for p in profiles], [False, False])
+        self.assertTrue(profiles[1]["enabled"])
+        self.assertEqual(self.cell.status()["profile"]["iccid_tail"], ICCID_OPERATOR[-4:])
+        self.assertNotIn(ICCID_OPERATOR, json.dumps(self.cell.status()))
+        # the modem was on for it and is off again (mode off)
+        self.assertEqual(self.cell.status()["state"], "off")
+        self.assertIn("AT+QPOWD=1", self.modem.calls)
+        env = self.lpac_calls()[0][2]
+        self.assertEqual(env["LPAC_APDU"], "at_csim")
+        self.assertEqual(env["LPAC_APDU_AT_DEVICE"], self.cell.port_path)
+
+    def test_download_keeps_the_code_out_of_everything(self):
+        self.job(self.cell.esim_download, CODE, "pw-1234")
+        status = self.cell.status()["esim"]
+        self.assertEqual((status["op"], status["state"]), ("download", "done"))
+        argv, stdin, _ = [c for c in self.lpac_calls() if c[0][1:3] == ["profile", "download"]][0]
+        self.assertEqual(argv[1:], ["profile", "download", "-a", "-", "-c", "-"])
+        self.assertEqual(stdin, CODE + "\npw-1234\n")
+        everything = json.dumps([c[0] for c in self.commands]) + json.dumps(self.cell.status()) + self.cell.log.read()
+        for secret in ("smdp.example", "ABCD-1234", "pw-1234"):
+            self.assertNotIn(secret, everything)
+        for path, text in self.all_text():
+            for secret in ("ABCD-1234", "pw-1234"):
+                self.assertNotIn(secret, text, path)
+        notes = [c[0][1:] for c in self.lpac_calls() if c[0][1:3] == ["notification", "process"]]
+        self.assertEqual(notes, [["notification", "process", "-r", "99"]])
+        self.assertEqual(len(self.cell.esim_list()["profiles"]), 3)
+
+    def test_failed_download_does_not_repeat_the_code(self):
+        self.lpac_fail = f"cannot use {CODE} here, id ABCD-1234-EFGH-5678"
+        self.job(self.cell.esim_download, CODE)
+        status = self.cell.status()["esim"]
+        self.assertEqual(status["state"], "failed")
+        self.assertNotIn("ABCD", json.dumps(status) + self.cell.log.read())
+        self.assertNotIn("-c", [a for c in self.lpac_calls() for a in c[0]])
+
+    def test_codes_are_checked(self):
+        for bad in ("hello", CODE + "\n$extra", "LPA:1$a b$c", "", None, CODE + "\npw"):
+            with self.assertRaises(cellular.Invalid):
+                self.cell.esim_download(bad)
+        with self.assertRaises(cellular.Invalid):
+            self.cell.esim_download(CODE, "pw\nmore")
+        self.assertEqual(cellular.check_code("1$smdp.example.net$ABCD$$1")[0], "1$smdp.example.net$ABCD$$1")
+
+    def test_delete_rules(self):
+        self.cell.tick()
+        self.job(self.cell.esim_delete, ICCID_MAKER)
+        self.assertEqual(self.cell.status()["esim"]["state"], "failed")
+        self.assertIn("stays", self.cell.status()["esim"]["message"])
+        self.profiles[0]["profileState"] = "enabled"
+        self.job(self.cell.esim_delete, ICCID_OPERATOR)
+        self.assertIn("switch it off first", self.cell.status()["esim"]["message"])
+        self.profiles[1]["profileState"] = "disabled"
+        self.job(self.cell.esim_delete, ICCID_OPERATOR)
+        self.assertEqual(self.cell.status()["esim"]["state"], "done")
+        self.assertEqual([p["iccid"] for p in self.profiles], [ICCID_MAKER])
+        self.assertIn(["profile", "delete", ICCID_OPERATOR], [c[0][1:] for c in self.lpac_calls()])
+        with self.assertRaises(cellular.Invalid):
+            self.cell.esim_delete("1234")
+
+    def test_unknown_profile(self):
+        self.job(self.cell.esim_delete, "89490200000000000000")
+        self.assertEqual(self.cell.status()["esim"]["state"], "failed")
+
+    def test_enable_restarts_the_modem_and_forgets_the_apn(self):
+        self.cell.set(apn="old.example")
+        self.job(self.cell.esim_enable, ICCID_MAKER)
+        self.assertEqual(self.cell.status()["esim"]["state"], "done")
+        self.assertEqual(self.cell.status()["apn"], "")
+        self.assertEqual(self.cell.config()["apn"], "")
+        self.assertEqual([p["profileState"] for p in self.profiles], ["enabled", "disabled"])
+        order = [c for c in self.modem.calls if c in ("AT+QPOWD=1", "AT+CFUN=1")]
+        self.assertEqual(order.count("AT+CFUN=1"), 2)
+        self.assertGreaterEqual(order.count("AT+QPOWD=1"), 2)
+        self.assertEqual(self.cell.status()["profile"]["iccid_tail"], ICCID_MAKER[-4:])
+        # only the notifications of the profile switched on go out, none for the one switched off
+        notes = [c[0][1:] for c in self.lpac_calls() if c[0][1:3] == ["notification", "process"]]
+        self.assertEqual(notes, [["notification", "process", "-r", ICCID_MAKER[-2:]]])
+
+    def test_nothing_that_cuts_while_mowing(self):
+        self.may_change = False
+        for call in (self.cell.esim_enable, self.cell.esim_disable, self.cell.esim_delete):
+            with self.assertRaises(Refused) as why:
+                call(ICCID_OPERATOR)
+            self.assertEqual(why.exception.reason, "BUSY")
+        self.assertEqual(self.cell.esim_nickname(ICCID_OPERATOR, "Home")["queued"], True)
+        self.assertEqual(self.cell.esim_download(CODE)["queued"], True)
+
+    def test_a_change_that_became_unwanted_waits_in_the_job_too(self):
+        self.cell.esim_enable(ICCID_MAKER)
+        self.may_change = False
+        self.cell.tick()
+        self.assertEqual(self.cell.status()["esim"]["state"], "failed")
+        self.assertEqual(self.lpac_calls(), [])
+
+    def test_nickname(self):
+        self.job(self.cell.esim_nickname, ICCID_OPERATOR, "Telekom Zuhause")
+        self.assertIn(["profile", "nickname", ICCID_OPERATOR, "Telekom Zuhause"], [c[0][1:] for c in self.lpac_calls()])
+        with self.assertRaises(cellular.Invalid):
+            self.cell.esim_nickname(ICCID_OPERATOR, "a\nb")
+
+    def test_without_lpac(self):
+        def run(argv, timeout=30, input=None, env=None):
+            if argv[0].endswith("/lpac"):
+                raise FileNotFoundError
+            return self.execute(argv, timeout, input, env)
+        self.cell.run = run
+        self.job(self.cell.esim_nickname, ICCID_OPERATOR, "x")
+        self.assertIn("not on this mower", self.cell.status()["esim"]["message"])
+
+    def test_only_one_esim_job_at_a_time(self):
+        self.cell._op = {"op": "download", "state": "running", "message": None, "t": 0}
+        with self.assertRaises(Refused):
+            self.cell.esim_nickname(ICCID_OPERATOR, "x")
+
+
+class Sms(Base):
+    def test_send(self):
+        self.cell.sms_send("+4915112345678", "Notaus: Tron steht bei 12 Uhr. Müller", "estop")
+        self.cell.tick()
+        self.assertEqual(self.modem.sms, [("+4915112345678", "Notaus: Tron steht bei 12 Uhr. Mueller")])
+        status = self.cell.status()["sms"]
+        self.assertEqual((status["sent"], status["last"]["state"], status["last"]["kind"]), (1, "sent", "estop"))
+        log = self.cell.log.read()
+        self.assertIn("***678", log)
+        self.assertNotIn("4915112345678", log)
+        self.assertNotIn("Mueller", log)
+        self.assertEqual(self.cell.status()["state"], "off")
+
+    def test_failure_is_counted(self):
+        self.modem.registered = "+CEREG: 0,3"
+        self.cell.sms_send("+4915112345678", "hi")
+        self.cell.tick()
+        self.assertEqual(self.cell.status()["sms"]["failed"], 1)
+        self.assertEqual(self.modem.sms, [])
+
+    def test_bad_input(self):
+        with self.assertRaises(Refused):
+            self.cell.sms_send("015112345678", "hi")
+        with self.assertRaises(Refused):
+            self.cell.sms_send("+4915112345678", "")
+
+    def test_incoming_is_read_counted_deleted_never_acted_on(self):
+        self.modem.inbox = [("+4915100000001", "STOP"), ("+4915100000002", "home now; reboot")]
+        self.cell.set(mode="always")
+        self.pump(3)
+        self.assertEqual(self.cell.status()["sms"]["received"], 2)
+        self.assertIn("AT+CMGD=1", self.modem.calls)
+        self.assertIn("AT+CMGD=2", self.modem.calls)
+        log = self.cell.log.read()
+        self.assertIn("2 received and deleted", log)
+        self.assertNotIn("reboot", log)
+        self.assertNotIn("4915100000001", log)
+        # no command from a message: nothing but the known AT commands and the programs of the service
+        self.assertFalse([c for c in self.commands if c[0][0] not in ("nft", "nmcli")])
+
+
+class Usage(Base):
+    def counters(self, rx, tx):
+        base = os.path.join(self.tmp, "sys/class/net/usb0/statistics")
+        os.makedirs(base, exist_ok=True)
+        for name, value in (("rx_bytes", rx), ("tx_bytes", tx)):
+            with open(os.path.join(base, name), "w") as f:
+                f.write(str(value))
+
+    def test_counting(self):
+        self.counters(0, 0)
+        self.cell.set(mode="always")
+        self.pump(3)
+        self.assertTrue(self.cell.status()["data"])
+        self.counters(1000, 200)
+        self.pump(11)
+        self.assertEqual((self.cell.usage()["rx"], self.cell.usage()["tx"]), (1000, 200))
+        # the interface starts again at 0
+        self.counters(50, 10)
+        self.pump(11)
+        self.assertEqual((self.cell.usage()["rx"], self.cell.usage()["tx"]), (1050, 210))
+        self.counters(150, 10)
+        self.pump(11)
+        self.assertEqual(self.cell.usage()["rx"], 1150)
+        self.pump(70)
+        saved = json.load(open(os.path.join(self.paths.cellular_dir, "usage.json")))
+        self.assertEqual(saved["total_rx"], 1150)
+
+    def test_month_rolls_but_total_stays(self):
+        self.counters(0, 0)
+        self.cell.set(mode="always")
+        self.pump(3)
+        self.counters(500, 0)
+        self.pump(11)
+        self.cell._usage["month"] = "2026-11"
+        self.counters(700, 0)
+        self.pump(11)
+        usage = self.cell.usage()
+        self.assertEqual(usage["rx"], 200)
+        self.assertEqual(usage["total_rx"], 700)
+        self.assertNotEqual(usage["month"], "2026-11")
+
+    def test_survives_a_restart_of_the_service(self):
+        self.counters(0, 0)
+        self.cell.set(mode="always")
+        self.pump(3)
+        self.counters(400, 40)
+        self.pump(80)
+        again = cellular.Cellular(self.paths, self.execute, modem.TRON, lambda: True, lambda: True, self.clock.sleep,
+                                  self.clock, self.clock.wall, self.gpio_write)
+        self.assertEqual(again.usage()["total_rx"], 400)
+
+
+class Alerts(unittest.TestCase):
+    OWNER = {"number": "+4915111111111", "name": "Ich", "owner": True,
+             "quiet": {"from": "22:00", "to": "07:00"}}
+    OTHER = {"number": "+4915122222222", "name": "Nachbar", "kinds": ["theft", "rain"]}
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cellular-alerts-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.now = 1_765_350_000.0
+        self.hour = 12
+        self.sent = []
+        self.refuse = False
+        self.alerts = alerts.Alerts(os.path.join(self.tmp, "c"), self.send, lambda: self.now,
+                                    lambda t: time.struct_time((2026, 12, 10, self.hour, 30, 0, 3, 344, 0)))
+        self.alerts.set_recipients([self.OWNER, self.OTHER])
+
+    def send(self, number, text, kind):
+        if self.refuse:
+            raise Refused("BUSY", "full")
+        self.sent.append((number, text, kind))
+
+    def test_position_only_to_the_owner(self):
+        got = self.alerts.alert("theft", "Tron bewegt sich in der Station!", {"lat": 52.123456789, "lon": 8.5})
+        self.assertEqual(got["queued"], 2)
+        owner, other = self.sent
+        self.assertTrue(owner[1].endswith("https://maps.google.com/?q=52.123457,8.500000"))
+        self.assertNotIn("maps", other[1])
+        self.assertNotIn("52.12", other[1])
+        self.assertLessEqual(len(owner[1]), modem.SMS_MAX)
+
+    def test_long_text_keeps_the_link_whole(self):
+        self.alerts.alert("theft", "x" * 300, {"lat": -33.5, "lon": 151.25})
+        text = self.sent[0][1]
+        self.assertEqual(len(text), modem.SMS_MAX)
+        self.assertTrue(text.endswith("?q=-33.500000,151.250000"))
+
+    def test_kinds_and_quiet_hours(self):
+        self.hour = 23
+        got = self.alerts.alert("rain", "Regen, Tron draussen")
+        self.assertEqual((got["queued"], got["quiet"]), (1, 1))
+        self.assertEqual(self.sent[0][0], self.OTHER["number"])
+        got = self.alerts.alert("stuck", "Festgefahren, Akku 12 %")
+        self.assertEqual((got["queued"], got["quiet"]), (0, 1))
+        got = self.alerts.alert("estop", "Notaus gedrueckt")
+        self.assertEqual(got["queued"], 1)
+        self.assertEqual(self.sent[-1][0], self.OWNER["number"])
+
+    def test_quiet_over_midnight_and_same_day(self):
+        q = {"from": "22:00", "to": "07:00"}
+        self.assertTrue(alerts.in_quiet(q, 23 * 60) and alerts.in_quiet(q, 6 * 60 + 59))
+        self.assertFalse(alerts.in_quiet(q, 7 * 60) or alerts.in_quiet(q, 12 * 60))
+        q = {"from": "13:00", "to": "15:00"}
+        self.assertTrue(alerts.in_quiet(q, 14 * 60))
+        self.assertFalse(alerts.in_quiet(q, 15 * 60) or alerts.in_quiet(None, 0))
+
+    def test_cooldown_and_day_limit(self):
+        self.alerts.alert("theft", "a", {"lat": 1, "lon": 2})
+        got = self.alerts.alert("theft", "b", {"lat": 1, "lon": 2})
+        self.assertEqual(got["waiting"], 2)
+        self.now += alerts.COOLDOWN["theft"]
+        self.assertEqual(self.alerts.alert("theft", "c")["queued"], 2)
+        for _ in range(40):
+            self.now += 301
+            self.alerts.alert("theft", "d")
+        self.assertEqual(len(self.sent), alerts.MAX_PER_DAY)
+        self.now += 86400
+        self.assertEqual(self.alerts.alert("theft", "e")["queued"], 2)
+
+    def test_refused_by_the_modem_is_counted(self):
+        self.refuse = True
+        got = self.alerts.alert("estop", "x")
+        self.assertEqual((got["queued"], got["refused"]), (0, 1))
+
+    def test_checks_and_storage(self):
+        for bad in ([{"number": "0151"}], [self.OWNER, self.OWNER], [{"number": "+4915111111111", "kinds": ["x"]}],
+                    [{"number": "+4915111111111", "quiet": {"from": "25:00", "to": "07:00"}}],
+                    [{"number": "+4915111111111", "owner": "yes"}], [self.OTHER] * 6, "x"):
+            with self.assertRaises(alerts.Invalid):
+                self.alerts.set_recipients(bad)
+        with self.assertRaises(alerts.Invalid):
+            self.alerts.alert("party", "x")
+        with self.assertRaises(alerts.Invalid):
+            self.alerts.alert("theft", "x", {"lat": 91, "lon": 0})
+        path = os.path.join(self.tmp, "c", "alerts.json")
+        self.assertEqual(os.stat(os.path.dirname(path)).st_mode & 0o777, 0o700)
+        again = alerts.Alerts(os.path.join(self.tmp, "c"), self.send)
+        self.assertEqual(len(again.recipients()), 2)
+        self.assertEqual(again.summary()[0]["number"], "***111")
+        self.assertNotIn("4915111111111", json.dumps(again.summary()))
+
+
+if __name__ == "__main__":
+    unittest.main()

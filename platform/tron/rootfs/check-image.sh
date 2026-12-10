@@ -30,7 +30,8 @@ result "/sbin/init is systemd" $?
 for f in /etc/mowbite/probezeit /usr/lib/mowbite/probezeit /usr/lib/mowbite/tron-hwinit /etc/fstab \
          /etc/systemd/system/sysinit.target.wants/mowbite-probezeit.service \
          /etc/systemd/system/timers.target.wants/mowbite-probezeit-check.timer /userdata /meta \
-         /etc/locale.conf /etc/NetworkManager/conf.d/20-unused-wifi.conf /usr/bin/fuser \
+         /etc/locale.conf /etc/NetworkManager/conf.d/20-unused-wifi.conf /etc/NetworkManager/conf.d/30-mobile.conf \
+         /usr/bin/fuser \
          /etc/systemd/system/sysinit.target.wants/mowbite-crash.service \
          /etc/systemd/system/multi-user.target.wants/mowbite-tron-audio.service /usr/lib/mowbite/tron-audio \
          /usr/lib/mowbite/tron-stereo-ae /usr/lib/udev/rules.d/60-mowbite-stereo.rules \

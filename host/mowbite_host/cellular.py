@@ -1,0 +1,920 @@
+"""The mobile connection of the mower (Quectel modem with an eSIM): power, the AT port, data over usb0 behind the WLAN,
+a firewall that lets nothing in from outside, the profiles of the eSIM (lpac), SMS to send, a watchdog and the data
+used.
+
+Rules: Over the mobile interface nothing connects from outside (nftables, fail closed: without the firewall no data).
+The activation code of an eSIM profile is a secret: it goes to lpac over stdin only, never into argv, a file, the log or
+a status. SMS only go out; what comes in is read, counted and deleted, never executed. Changes that cut the connection
+(switching or deleting a profile, restart) wait while a mowing job runs (may_change).
+
+One thread does all the work (run); the calls of the service only queue a job or read the last state. The modem stays
+on when the service stops; its next start takes it over (adopt).
+"""
+import contextlib
+import ctypes
+import json
+import os
+import queue
+import re
+import threading
+import time
+import uuid
+
+from mowbite_host import Refused, command, files, modem
+from mowbite_host.modem import AtError, AtPort, AtTimeout
+
+MODES = ("off", "always", "no_wifi")
+# The modem comes up after the WLAN was gone this long, and goes down after it was back this long.
+WIFI_GONE_FOR = 60.0
+WIFI_BACK_FOR = 120.0
+WIFI_CHECK_EVERY = 10.0
+WATCH_EVERY = 30.0
+INBOX_EVERY = 600.0
+FAILS_BEFORE_RESTART = 3
+RESTARTS_PER_HOUR = 3
+UNREGISTERED_RESTART = 900.0
+REGISTER_WAIT = 120.0
+DATA_RETRY = 60.0
+MAX_JOBS = 8
+LPAC_TIMEOUT = {"download": 900, "enable": 180, "disable": 180, "delete": 180, "nickname": 60, "list": 120,
+                "notification": 120}
+ESIM_JOBS = ("download", "enable", "disable", "delete", "nickname")
+CONNECTION = "mowbite-cellular"
+CONNECTION_UUID = str(uuid.uuid5(uuid.NAMESPACE_DNS, "mowbite-cellular"))
+TABLE = "mowbite_cellular"
+# Behind the WLAN (NetworkManager: 600) and the cable (100).
+METRIC = 900
+ACTIVATION = re.compile(r"(?:LPA:)?1\$[A-Za-z0-9.\-]{1,100}\$[A-Za-z0-9\-]{0,100}(?:\$[0-9.]{0,40})?(?:\$1)?", re.I)
+CONFIRMATION = re.compile(r"[\x21-\x7e]{1,32}")
+ICCID = re.compile(r"[0-9]{18,20}")
+INTERFACE = re.compile(r"[a-z][a-z0-9]{0,14}")
+APN = re.compile(r"[A-Za-z0-9._\-]{0,63}")
+
+
+class Invalid(Exception):
+    pass
+
+
+def check_mode(mode):
+    if mode not in MODES:
+        raise Invalid(f"mode has to be one of {', '.join(MODES)}")
+    return mode
+
+
+def check_apn(apn):
+    if not isinstance(apn, str) or not APN.fullmatch(apn):
+        raise Invalid("apn has to be up to 63 letters, digits, dots, dashes or underscores")
+    return apn
+
+
+def check_code(code, confirmation=None):
+    if not isinstance(code, str) or not ACTIVATION.fullmatch(code.strip()):
+        raise Invalid("this is not an activation code of an eSIM profile")
+    if confirmation is not None and not (isinstance(confirmation, str) and CONFIRMATION.fullmatch(confirmation)):
+        raise Invalid("the confirmation code has to be 1 to 32 printable characters")
+    return code.strip(), confirmation or None
+
+
+def check_iccid(iccid):
+    if not isinstance(iccid, str) or not ICCID.fullmatch(iccid):
+        raise Invalid("an ICCID has 18 to 20 digits")
+    return iccid
+
+
+def check_nickname(name):
+    if not isinstance(name, str) or not 1 <= len(name.encode()) <= 64 or any(ord(c) < 0x20 for c in name):
+        raise Invalid("a name has 1 to 64 bytes without control characters")
+    return name
+
+
+def firewall_rules(net):
+    if not INTERFACE.fullmatch(net):
+        raise ValueError(net)
+    # Only answers to what the mower started come in over the mobile interface; the DHCP answer of the modem (on the
+    # cable of the USB, the only thing that is not an answer to a flow) has its own narrow rule.
+    return (f"table inet {TABLE}\ndelete table inet {TABLE}\n"
+            f"table inet {TABLE} {{\n"
+            "  chain input {\n    type filter hook input priority -10; policy accept;\n"
+            f'    iifname "{net}" ct state established,related accept\n'
+            f'    iifname "{net}" udp sport 67 udp dport 68 accept\n'
+            f'    iifname "{net}" drop\n  }}\n'
+            "  chain forward {\n    type filter hook forward priority -10; policy accept;\n"
+            f'    iifname "{net}" drop\n  }}\n}}\n')
+
+
+# (exit code, output, first error line) of nft commands through libnftables, for a system that has the library (a
+# dependency of NetworkManager) but not the program nft. FileNotFoundError without the library.
+def libnft(commands):
+    try:
+        lib = ctypes.CDLL("libnftables.so.1")
+    except OSError:
+        raise FileNotFoundError("libnftables.so.1") from None
+    lib.nft_ctx_new.restype = ctypes.c_void_p
+    for name in ("nft_ctx_free", "nft_ctx_buffer_output", "nft_ctx_buffer_error"):
+        getattr(lib, name).argtypes = [ctypes.c_void_p]
+    lib.nft_run_cmd_from_buffer.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    for name in ("nft_ctx_get_output_buffer", "nft_ctx_get_error_buffer"):
+        getattr(lib, name).argtypes = [ctypes.c_void_p]
+        getattr(lib, name).restype = ctypes.c_char_p
+    ctx = lib.nft_ctx_new(0)
+    try:
+        lib.nft_ctx_buffer_output(ctx)
+        lib.nft_ctx_buffer_error(ctx)
+        code = lib.nft_run_cmd_from_buffer(ctx, commands.encode())
+        out = (lib.nft_ctx_get_output_buffer(ctx) or b"").decode(errors="replace")
+        err = (lib.nft_ctx_get_error_buffer(ctx) or b"").decode(errors="replace").strip()
+    finally:
+        lib.nft_ctx_free(ctx)
+    return (0 if code == 0 else 1), out, err.splitlines()[0] if err else ""
+
+
+def connection_profile(net, metric=METRIC):
+    return "\n".join(["[connection]", f"id={CONNECTION}", f"uuid={CONNECTION_UUID}", "type=ethernet",
+                      f"interface-name={net}", "autoconnect=false", "", "[ethernet]", "",
+                      "[ipv4]", "method=auto", f"route-metric={metric}", "", "[ipv6]", "method=ignore", ""])
+
+
+def profile_view(item):
+    iccid = str(item.get("iccid") or "")
+    cls = item.get("profileClass")
+    state = item.get("profileState") == "enabled"
+    return {"iccid": iccid, "iccid_tail": iccid[-4:], "name": item.get("profileName") or item.get("serviceProviderName"),
+            "provider": item.get("serviceProviderName"), "nickname": item.get("profileNickname"), "class": cls,
+            "enabled": state,
+            # The profile of the maker (provisioning) stays; an enabled profile has to be switched off first.
+            "deletable": cls != "provisioning" and not state}
+
+
+class Cellular:
+    """paths: Paths; run: command.run; hardware: modem.Hardware; wifi_up: whether a WLAN connection is up now;
+    may_change: False while a mowing job runs; sleep and clock: tests give their own."""
+
+    def __init__(self, paths, run=command.run, hardware=modem.TRON, wifi_up=None, may_change=lambda: True,
+                 sleep=time.sleep, clock=time.monotonic, wall=time.time, gpio_write=None, at_scale=1.0):
+        self.paths, self.run, self.hw = paths, run, hardware
+        self.libnft = libnft
+        self.wifi_up = wifi_up or (lambda: True)
+        self.may_change = may_change
+        self._sleep, self._clock, self._wall = sleep, clock, wall
+        self.at_scale = at_scale
+        self.dir = paths.cellular_dir
+        self.log = modem.Log(os.path.join(self.dir, "cellular.log"), wall)
+        self.gpio = modem.Gpio(paths.gpio, gpio_write)
+        self.port_path = paths.prefix + hardware.at_port
+        self._lock = threading.RLock()
+        self._jobs = queue.Queue(MAX_JOBS)
+        self._stop = threading.Event()
+        self._thread = None
+        cfg = files.read_json(os.path.join(self.dir, "config.json")) or {}
+        self._mode = cfg.get("mode") if cfg.get("mode") in MODES else "off"
+        self._apn = cfg.get("apn") if isinstance(cfg.get("apn"), str) and APN.fullmatch(cfg["apn"]) else ""
+        self._powered = False
+        self._data = False
+        self._fault = None
+        self._message = None
+        self._seen = {}
+        self._registered = False
+        self._profiles = None
+        self._op = None
+        self._fails = 0
+        self._restarts = []
+        self._keep = False
+        self._list_queued = False
+        self._retry_at = 0.0
+        self._next_usage = 0.0
+        self._next_watch = 0.0
+        self._next_inbox = 0.0
+        self._next_data = 0.0
+        self._wifi_state = (True, self._clock())
+        self._wifi_checked = -WIFI_CHECK_EVERY
+        self._unregistered_since = None
+        self._sms = {"sent": 0, "failed": 0, "received": 0, "last": None}
+        self._usage = self._load_usage()
+        self._usage_saved = 0.0
+
+    # ---- what the service reads ------------------------------------------------------------------------------
+
+    def status(self):
+        with self._lock:
+            state = ("fault" if self._fault else "off" if not self._powered else "data" if self._data
+                     else "registered" if self._registered else "searching")
+            profile = next((p for p in self._profiles or [] if p["enabled"]), None)
+            return {"supported": True, "mode": self._mode, "state": state, "message": self._message,
+                    "fault": self._fault, "registered": self._registered, "data": self._data,
+                    "operator": self._seen.get("operator"), "tech": self._seen.get("tech"),
+                    "rssi": self._seen.get("rssi"), "rsrp": self._seen.get("rsrp"), "rsrq": self._seen.get("rsrq"),
+                    "apn": self._apn, "profile": {"name": profile["name"], "iccid_tail": profile["iccid_tail"]}
+                    if profile else None, "esim": dict(self._op) if self._op else None,
+                    "sms": dict(self._sms), "usage": self.usage(), "restarts_last_hour": len(self._recent()),
+                    "t": int(self._wall())}
+
+    def config(self):
+        with self._lock:
+            return {"mode": self._mode, "apn": self._apn}
+
+    def usage(self):
+        with self._lock:
+            u = self._usage
+            return {"month": u["month"], "rx": u["rx"], "tx": u["tx"], "total_rx": u["total_rx"],
+                    "total_tx": u["total_tx"], "since": u["since"]}
+
+    # The profiles last read; None before the first read (a job reads them: esim_list(refresh=True)).
+    def esim_list(self, refresh=False):
+        if (refresh or self._profiles is None) and not self._list_queued:
+            self._list_queued = True
+            try:
+                self._submit("esim_list")
+            except Refused:
+                self._list_queued = False
+                raise
+        with self._lock:
+            return {"profiles": [dict(p) for p in self._profiles] if self._profiles is not None else None}
+
+    # ---- what the service asks for ---------------------------------------------------------------------------
+
+    def set(self, mode=None, apn=None):
+        with self._lock:
+            if mode is not None:
+                self._mode = check_mode(mode)
+            if apn is not None:
+                self._apn = check_apn(apn)
+            self._fault = None
+            self._fails = 0
+            self._restarts = []
+            self._save_config()
+        self.log.line(f"config mode={self._mode} apn={'set' if self._apn else 'modem'}")
+        if apn is not None and self._powered:
+            self._submit("apn")
+        return self.config()
+
+    def _save_config(self):
+        os.makedirs(self.dir, 0o700, exist_ok=True)
+        files.write_json(os.path.join(self.dir, "config.json"), {"mode": self._mode, "apn": self._apn})
+
+    def restart(self):
+        self._submit("restart")
+        return {"queued": True}
+
+    def esim_download(self, code, confirmation=None):
+        code, confirmation = check_code(code, confirmation)
+        self._submit("download", code=code, confirmation=confirmation)
+        return {"queued": True}
+
+    def esim_enable(self, iccid):
+        self._submit("enable", iccid=check_iccid(iccid))
+        return {"queued": True}
+
+    def esim_disable(self, iccid):
+        self._submit("disable", iccid=check_iccid(iccid))
+        return {"queued": True}
+
+    def esim_delete(self, iccid):
+        self._submit("delete", iccid=check_iccid(iccid))
+        return {"queued": True}
+
+    def esim_nickname(self, iccid, name):
+        self._submit("nickname", iccid=check_iccid(iccid), name=check_nickname(name))
+        return {"queued": True}
+
+    # An SMS to number; the text is cut to what fits. It goes out as soon as the modem is registered.
+    def sms_send(self, number, text, kind="message"):
+        self._submit("sms", number=modem.check_number(number), text=modem.sms_text(text), kind=str(kind)[:20])
+        return {"queued": True}
+
+    def _submit(self, job, **args):
+        if job in ("enable", "disable", "delete") and not self.may_change():
+            raise Refused("BUSY", "a mowing job runs; the connection is not changed now")
+        if job in ESIM_JOBS and self._op and self._op["state"] == "running":
+            raise Refused("BUSY", f"the eSIM is busy with {self._op['op']}")
+        try:
+            self._jobs.put_nowait((job, args))
+        except queue.Full:
+            raise Refused("BUSY", "the modem has too much to do") from None
+
+    # ---- the thread ------------------------------------------------------------------------------------------
+
+    def start(self):
+        self._thread = threading.Thread(target=self.run, name="cellular", daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(60)
+
+    def run(self):
+        self.adopt()
+        while not self._stop.is_set():
+            try:
+                if not self.tick():
+                    self._stop.wait(1.0)
+            except Exception as error:  # noqa: BLE001 - the service goes on, the log tells
+                self.log.line(f"error {type(error).__name__}")
+                self._stop.wait(5.0)
+
+    # One step: a job if one waits, else the periodic work. True when it did a job.
+    def tick(self):
+        try:
+            kind, args = self._jobs.get_nowait()
+        except queue.Empty:
+            self._periodic()
+            return False
+        self._do(kind, args)
+        return True
+
+    # A start of the service finds the pins as they were left: modem up and port there → carry on, else free them.
+    def adopt(self):
+        claimed = [pin for pin in self._pins() if self.gpio.claimed(pin)]
+        if claimed and len(claimed) == len(self._pins()) and os.path.exists(self.port_path):
+            self._powered = True
+            self.log.line("adopt: modem was on")
+            self._next_watch = 0.0
+        else:
+            for pin in claimed:
+                self.gpio.release(pin)
+
+    # ---- periodic work ---------------------------------------------------------------------------------------
+
+    def _wanted(self):
+        if self._mode == "always":
+            return True
+        if self._mode == "off":
+            return False
+        up, since = self._wifi_state
+        if self._clock() >= self._wifi_checked + WIFI_CHECK_EVERY:
+            self._wifi_checked = self._clock()
+            now_up = bool(self.wifi_up())
+        else:
+            now_up = up
+        if now_up != up:
+            self._wifi_state = up, since = now_up, self._clock()
+        held = self._clock() - since
+        if up:
+            return self._powered and held < WIFI_BACK_FOR
+        return self._powered or held >= WIFI_GONE_FOR
+
+    def _periodic(self):
+        now = self._clock()
+        if self._fault:
+            if self._powered:
+                self._shutdown("fault")
+            return
+        want = self._wanted()
+        if want and not self._powered:
+            if now >= self._retry_at:
+                self._bring_up()
+        elif not want and self._powered:
+            self._shutdown("not wanted")
+            return
+        if not self._powered:
+            return
+        if now >= self._next_watch:
+            self._next_watch = now + WATCH_EVERY
+            self._watch()
+        if self._powered and want and not self._data and self._registered and now >= self._next_data:
+            self._next_data = now + DATA_RETRY
+            self._dial()
+        if self._powered and self._data and now >= self._next_usage:
+            self._next_usage = now + 10.0
+            self._count_usage()
+
+    def _watch(self):
+        try:
+            with self._exclusive(), self._port() as at:
+                at.command("AT", 3.0)
+                self._read_state(at)
+                if self._wall() >= self._next_inbox:
+                    self._next_inbox = self._wall() + INBOX_EVERY
+                    self._read_inbox(at)
+            self._fails = 0
+        except (AtTimeout, AtError, Refused):
+            self._fails += 1
+            self._check_data()
+            self.log.line(f"watch: no answer ({self._fails})")
+            if self._fails >= FAILS_BEFORE_RESTART:
+                self._restart_modem("no answer to AT")
+            return
+        self._check_data()
+        if self._registered:
+            self._unregistered_since = None
+        elif self._unregistered_since is None:
+            self._unregistered_since = self._clock()
+        elif self._clock() - self._unregistered_since > UNREGISTERED_RESTART:
+            self._restart_modem("no network for a long time")
+
+    # The data connection counts while NetworkManager holds it up on the interface.
+    def _check_data(self):
+        if not self._data:
+            return
+        code, out, _ = self._nmcli("-t", "-f", "DEVICE,STATE", "device", timeout=15)
+        if code == 0 and f"{self.hw.net}:connected" not in out.splitlines():
+            self.log.line("data lost")
+            with self._lock:
+                self._data = False
+
+    def _read_state(self, at):
+        seen, registered = {}, None
+        with contextlib.suppress(AtError):
+            registered = modem.parse_cereg(at.command("AT+CEREG?", 3.0))
+        if modem.registered(registered):
+            with contextlib.suppress(AtError):
+                seen.update(modem.parse_cops(at.command("AT+COPS?", 5.0)))
+            with contextlib.suppress(AtError):
+                seen.update(modem.parse_qcsq(at.command("AT+QCSQ", 3.0)))
+            if "rssi" not in seen:
+                with contextlib.suppress(AtError):
+                    rssi = modem.parse_csq(at.command("AT+CSQ", 3.0))
+                    if rssi is not None:
+                        seen["rssi"] = rssi
+        with self._lock:
+            self._registered, self._seen = modem.registered(registered), seen
+            if not self._registered:
+                self._data = False
+            self._message = None if self._registered else "searching for a network"
+
+    # Reads the messages that came in, counts them and deletes them; nothing of them is kept or acted on.
+    def _read_inbox(self, at):
+        with contextlib.suppress(AtError):
+            at.command("AT+CMGF=1", 3.0)
+            messages = modem.parse_cmgl(at.command('AT+CMGL="ALL"', 15.0, label="AT+CMGL"))
+            for message in messages:
+                with contextlib.suppress(AtError):
+                    at.command(f"AT+CMGD={message['index']}", 5.0)
+            if messages:
+                self._sms["received"] += len(messages)
+                self.log.line(f"sms: {len(messages)} received and deleted, none acted on")
+
+    # ---- power and the AT port -------------------------------------------------------------------------------
+
+    def _pins(self):
+        return list(self.hw.hold) + [pin for pin, _, _ in self.hw.pulses]
+
+    @contextlib.contextmanager
+    def _exclusive(self):
+        with modem.file_lock(self.paths.cellular_lock, sleep=self._sleep, clock=self._clock):
+            yield
+
+    def _port(self):
+        return AtPort(self.port_path, self.log, scale=self.at_scale)
+
+    def _wait(self, condition, timeout, step=1.0):
+        end = self._clock() + timeout
+        while self._clock() < end:
+            if condition():
+                return True
+            self._sleep(step)
+        return condition()
+
+    def _power_on(self):
+        if not self._firewall():
+            raise Refused("UNSUPPORTED", "no firewall for the mobile interface: the modem stays off")
+        pins = self._pins()
+        claimed = []
+        try:
+            for pin in pins:
+                self.gpio.claim(pin)
+                claimed.append(pin)
+            for pin in self.hw.hold:
+                self.gpio.out(pin, 1)
+            self._sleep(self.hw.settle)
+            for pin, level, seconds in self.hw.pulses:
+                self.gpio.out(pin, 1 - level)
+                self.gpio.set(pin, level)
+                self._sleep(seconds)
+                self.gpio.set(pin, 1 - level)
+                self._sleep(self.hw.settle)
+        except (Refused, OSError):
+            for pin in claimed:
+                self.gpio.release(pin)
+            raise
+        self.log.line("power on: pins set")
+        if not self._wait(lambda: os.path.exists(self.port_path), self.hw.boot_wait):
+            self._release_pins()
+            raise Refused("MODEM_FAILED", "the modem did not show its AT port")
+        self._sleep(3.0)
+
+    def _release_pins(self):
+        for pin in self._pins():
+            self.gpio.release(pin)
+
+    def _power_off(self):
+        with contextlib.suppress(Refused, AtTimeout, AtError):
+            with self._exclusive(), self._port() as at:
+                with contextlib.suppress(AtTimeout):
+                    at.command("AT+QPOWD=1", 5.0)
+            self._wait(lambda: not os.path.exists(self.port_path), 15.0)
+        self._release_pins()
+        self.log.line("power off")
+
+    # True when the modem is on and set up. A failed start frees the pins, waits longer each time and after
+    # RESTARTS_PER_HOUR of them in an hour stops trying (fault).
+    def _bring_up(self):
+        self._message = "starting"
+        try:
+            self._power_on()
+            try:
+                with self._exclusive(), self._port() as at:
+                    self._init(at)
+            except (AtTimeout, AtError):
+                self._power_off()
+                raise
+        except (Refused, AtTimeout, AtError) as error:
+            self._start_failed(str(error))
+            return False
+        with self._lock:
+            self._powered, self._fails = True, 0
+        self._next_watch = 0.0
+        self.log.line("modem on")
+        self._wait_registered()
+        return True
+
+    def _start_failed(self, why):
+        self._release_pins()
+        self._restarts.append(self._clock())
+        failures = len(self._recent())
+        self.log.line(f"start failed ({failures}): {why}")
+        with self._lock:
+            self._message = why
+            self._powered = self._data = False
+            if failures >= RESTARTS_PER_HOUR:
+                self._fault = f"the modem did not start {failures} times within an hour: {why}"
+            self._retry_at = self._clock() + min(900.0, 60.0 * 2 ** (failures - 1))
+
+    def _init(self, at):
+        at.command("ATE0", 3.0)
+        at.command("AT+CMEE=1", 3.0)
+        at.command("AT+CFUN=1", 10.0)
+        self._set_apn(at)
+
+    def _set_apn(self, at):
+        apn = self._apn
+        if not apn:
+            apn = modem.auto_apn(modem.parse_cgdcont(at.command("AT+CGDCONT?", 5.0)))
+        if apn:
+            at.command(f'AT+CGDCONT=1,"IPV4V6","{apn}"', 5.0, label="AT+CGDCONT=1")
+
+    def _wait_registered(self, timeout=REGISTER_WAIT):
+        def registered():
+            try:
+                with self._exclusive(), self._port() as at:
+                    self._read_state(at)
+            except (AtTimeout, AtError, Refused):
+                return False
+            return self._registered
+
+        return self._wait(registered, timeout, 5.0)
+
+    def _shutdown(self, why):
+        self.log.line(f"shutdown: {why}")
+        self._undial()
+        self._power_off()
+        with self._lock:
+            self._powered = self._data = False
+            self._registered, self._seen = False, {}
+            self._fails, self._unregistered_since = 0, None
+
+    def _recent(self):
+        now = self._clock()
+        self._restarts = [t for t in self._restarts if now - t < 3600]
+        return self._restarts
+
+    # A restart of the modem; counted, at most RESTARTS_PER_HOUR, then the service stops trying (fault).
+    def _restart_modem(self, why, counted=True):
+        if counted:
+            if len(self._recent()) >= RESTARTS_PER_HOUR:
+                self.log.line(f"fault: {RESTARTS_PER_HOUR} restarts within an hour ({why})")
+                with self._lock:
+                    self._fault = f"the modem was restarted {RESTARTS_PER_HOUR} times within an hour: {why}"
+                self._shutdown("fault")
+                return
+            self._restarts.append(self._clock())
+        self.log.line(f"restart: {why}")
+        self._shutdown(why)
+        if self._fault is None and self._wanted_or_needed():
+            self._bring_up()
+
+    def _wanted_or_needed(self):
+        return self._keep or self._wanted()
+
+    # ---- data ------------------------------------------------------------------------------------------------
+
+    def _nft(self, commands):
+        try:
+            return self.run(["nft", "-f", "-"], input=commands)
+        except FileNotFoundError:
+            return self.libnft(commands)
+
+    # Loads the rules and reads them back; False (and no data, no modem) when that does not work.
+    def _firewall(self):
+        try:
+            code, _, err = self._nft(firewall_rules(self.hw.net))
+            if code != 0:
+                self.log.line(f"firewall: {err or code}")
+                return False
+            code, out, _ = self._nft(f"list table inet {TABLE}")
+        except FileNotFoundError:
+            self.log.line("firewall: neither nft nor libnftables on this mower")
+            return False
+        return code == 0 and f'iifname "{self.hw.net}" drop' in out
+
+    def _nmcli(self, *args, timeout=60):
+        try:
+            return self.run(["nmcli", *args], timeout=timeout)
+        except FileNotFoundError:
+            return 127, "", "no NetworkManager"
+
+    def _dial(self):
+        if not self._firewall():
+            self._message = "no firewall for the mobile interface"
+            return
+        try:
+            with self._exclusive(), self._port() as at:
+                if not modem.parse_qiact(at.command("AT+QIACT?", 5.0)):
+                    for text in self.hw.dial:
+                        at.command(text, 150.0)
+        except (AtTimeout, AtError, Refused) as error:
+            self._message = f"no data connection: {error}"
+            self.log.line(f"dial failed: {error}")
+            return
+        directory = self.paths.nm_connections
+        if not os.path.isdir(directory):
+            self._message = "NetworkManager keeps no profiles on this mower"
+            return
+        path = os.path.join(directory, CONNECTION + ".nmconnection")
+        files.write_new(path, connection_profile(self.hw.net), 0o600)
+        self._nmcli("connection", "load", path)
+        code, _, err = self._nmcli("--wait", "45", "connection", "up", "id", CONNECTION, timeout=60)
+        if code != 0:
+            self._message = f"no address over {self.hw.net}: {err or code}"
+            self.log.line(f"nmcli up failed: {err or code}")
+            return
+        with self._lock:
+            self._data, self._message = True, None
+        self._base_usage()
+        self.log.line("data up")
+
+    def _undial(self):
+        if os.path.exists(os.path.join(self.paths.nm_connections, CONNECTION + ".nmconnection")):
+            self._nmcli("connection", "down", "id", CONNECTION, timeout=30)
+        with contextlib.suppress(Refused, AtTimeout, AtError):
+            if os.path.exists(self.port_path):
+                with self._exclusive(), self._port() as at:
+                    for text in self.hw.hangup:
+                        with contextlib.suppress(AtError):
+                            at.command(text, 40.0)
+        with self._lock:
+            self._data = False
+
+    # ---- data used -------------------------------------------------------------------------------------------
+
+    def _usage_path(self):
+        return os.path.join(self.dir, "usage.json")
+
+    def _load_usage(self):
+        saved = files.read_json(self._usage_path()) or {}
+
+        def number(key):
+            value = saved.get(key)
+            return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+        month = saved.get("month") if isinstance(saved.get("month"), str) else self._month()
+        return {"month": month, "rx": number("rx") or 0, "tx": number("tx") or 0,
+                "total_rx": number("total_rx") or 0, "total_tx": number("total_tx") or 0,
+                "since": number("since") or int(self._wall()), "last_rx": number("last_rx"),
+                "last_tx": number("last_tx")}
+
+    def _month(self):
+        return time.strftime("%Y-%m", time.localtime(self._wall()))
+
+    def _counters(self):
+        base = os.path.join(self.paths.prefix, "sys/class/net", self.hw.net, "statistics")
+        try:
+            return (int(files.read_text(os.path.join(base, "rx_bytes"), 64)), int(files.read_text(
+                os.path.join(base, "tx_bytes"), 64)))
+        except (TypeError, ValueError):
+            return None
+
+    # The counters of the interface start at 0 when it appears: a new interface counts from its first reading.
+    def _base_usage(self):
+        counters = self._counters()
+        with self._lock:
+            self._usage["last_rx"], self._usage["last_tx"] = counters if counters else (None, None)
+
+    def _count_usage(self):
+        counters = self._counters()
+        if counters is None:
+            return
+        with self._lock:
+            u = self._usage
+            month = self._month()
+            if u["month"] != month:
+                u["month"], u["rx"], u["tx"] = month, 0, 0
+            for key, now in (("rx", counters[0]), ("tx", counters[1])):
+                last = u[f"last_{key}"]
+                delta = now - last if last is not None and now >= last else now
+                u[key] += delta
+                u[f"total_{key}"] += delta
+                u[f"last_{key}"] = now
+            if self._clock() - self._usage_saved >= 60:
+                self._usage_saved = self._clock()
+                os.makedirs(self.dir, 0o700, exist_ok=True)
+                files.write_json(self._usage_path(), u)
+
+    # ---- jobs ------------------------------------------------------------------------------------------------
+
+    def _do(self, kind, args):
+        try:
+            getattr(self, f"_job_{kind}")(**args)
+        except Refused as why:
+            self._finish(kind, "failed", str(why))
+        except Exception as error:  # noqa: BLE001 - the status tells, the service goes on
+            self._finish(kind, "failed", type(error).__name__)
+        finally:
+            args.clear()
+
+    def _finish(self, kind, state, message=None):
+        message = self.log.clean(message) if message else None
+        if kind not in ("sms", "apn", "restart", "esim_list"):
+            with self._lock:
+                self._op = {"op": kind, "state": state, "message": message, "t": int(self._wall())}
+        self.log.line(f"{kind}: {state}" + (f": {message}" if message else ""))
+
+    @contextlib.contextmanager
+    def _modem(self):
+        """The modem is on while the job runs (and stays on when the mode wants it)."""
+        started = not self._powered
+        if started:
+            if self._fault:
+                raise Refused("MODEM_FAILED", "the modem is in a fault state; set the mode again to try anew")
+            self._keep = True
+            self._bring_up()
+        if not self._powered or self._fault:
+            self._keep = False
+            raise Refused("MODEM_FAILED", self._message or "the modem does not start")
+        try:
+            yield
+        finally:
+            self._keep = False
+            if started and self._powered and not self._wanted():
+                self._shutdown("job done")
+
+    def _job_restart(self):
+        self._fault = None
+        if self._powered:
+            self._restart_modem("asked for", counted=False)
+        self._finish("restart", "done")
+
+    def _job_apn(self):
+        if self._powered:
+            with self._exclusive(), self._port() as at:
+                self._set_apn(at)
+            self._undial()
+            self._next_data = 0.0
+        self._finish("apn", "done")
+
+    def _job_sms(self, number, text, kind):
+        with self._modem():
+            if not self._registered and not self._wait_registered(REGISTER_WAIT):
+                self._sms["failed"] += 1
+                self._sms["last"] = {"t": int(self._wall()), "state": "failed", "kind": kind}
+                raise Refused("MODEM_FAILED", "no network for an SMS")
+            last = None
+            for attempt in range(3):
+                try:
+                    with self._exclusive(), self._port() as at:
+                        at.command("AT+CMGF=1", 3.0)
+                        at.command('AT+CSCS="IRA"', 3.0)
+                        at.send_text(f'AT+CMGS="{number}"', text, label="AT+CMGS")
+                    self._sms["sent"] += 1
+                    self._sms["last"] = {"t": int(self._wall()), "state": "sent", "kind": kind}
+                    self.log.line(f"sms {kind} to {modem.tail(number)}: sent ({len(text)} characters)")
+                    return
+                except (AtTimeout, AtError, Refused) as error:
+                    last = error
+                    self.log.line(f"sms {kind} to {modem.tail(number)}: try {attempt + 1} failed")
+                    if attempt < 2:
+                        self._sleep(20.0)
+            self._sms["failed"] += 1
+            self._sms["last"] = {"t": int(self._wall()), "state": "failed", "kind": kind}
+            raise Refused("MODEM_FAILED", f"the SMS did not go out: {last}")
+
+    # ---- lpac ------------------------------------------------------------------------------------------------
+
+    def _lpac(self, *args, stdin=None, kind="list"):
+        binary = os.path.join(self.paths.lpac, "bin", "lpac")
+        env = {"LPAC_APDU": "at_csim", "LPAC_APDU_AT_DEVICE": self.port_path,
+               "LD_LIBRARY_PATH": os.path.join(self.paths.lpac, "lib")}
+        with self._exclusive():
+            try:
+                code, out, err = self.run([binary, *args], timeout=LPAC_TIMEOUT[kind], input=stdin, env=env)
+            except FileNotFoundError:
+                raise Refused("UNSUPPORTED", "lpac is not on this mower") from None
+        payload = None
+        for line in out.splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and row.get("type") == "lpa" and isinstance(row.get("payload"), dict):
+                payload = row["payload"]
+        if payload is None:
+            raise Refused("ESIM_FAILED", self.log.clean(err or f"lpac ended with {code}"))
+        if payload.get("code") != 0:
+            detail = payload.get("data")
+            raise Refused("ESIM_FAILED", self.log.clean(f"{payload.get('message')}: {detail}" if detail
+                                                         else payload.get("message")))
+        return payload.get("data")
+
+    def _read_profiles(self):
+        data = self._lpac("profile", "list", kind="list")
+        profiles = [profile_view(item) for item in data or [] if isinstance(item, dict)]
+        with self._lock:
+            self._profiles = profiles
+        return profiles
+
+    # Sends the notifications of these profiles to their server and removes them. Those of other profiles stay on the
+    # chip: a switch would else tell the server of the profile switched off (the maker's) as well.
+    def _notifications(self, iccids):
+        data = self._lpac("notification", "list", kind="notification") or []
+        for item in data:
+            number = item.get("seqNumber") if isinstance(item, dict) else None
+            if isinstance(number, int) and item.get("iccid") in iccids:
+                self._lpac("notification", "process", "-r", str(number), kind="notification")
+                self.log.line(f"esim: notification {number} sent")
+
+    def _profile(self, iccid):
+        profiles = self._read_profiles()
+        found = next((p for p in profiles if p["iccid"] == iccid), None)
+        if found is None:
+            raise Refused("NOT_FOUND", "there is no such profile on the eSIM")
+        return found
+
+    def _job_esim_list(self):
+        self._list_queued = False
+        with self._modem():
+            self._read_profiles()
+
+    def _job_download(self, code, confirmation):
+        with self.log.hiding(code, confirmation, *code.split("$")[1:3]):
+            self._finish("download", "running")
+            stdin = code + "\n" + (confirmation + "\n" if confirmation else "")
+            args = ["profile", "download", "-a", "-"] + (["-c", "-"] if confirmation else [])
+            with self._modem():
+                before = {p["iccid"] for p in self._read_profiles()}
+                try:
+                    self._lpac(*args, stdin=stdin, kind="download")
+                finally:
+                    code = confirmation = stdin = None
+                self._notifications({p["iccid"] for p in self._read_profiles()} - before)
+        self._finish("download", "done")
+
+    def _switch(self, kind, iccid):
+        if not self.may_change():
+            raise Refused("BUSY", "a mowing job runs; the connection is not changed now")
+        self._finish(kind, "running")
+        with self._modem():
+            found = self._profile(iccid)
+            if kind == "enable" and found["enabled"]:
+                raise Refused("INVALID", "this profile is on already")
+            if kind == "disable" and not found["enabled"]:
+                raise Refused("INVALID", "this profile is off already")
+            self._lpac("profile", kind, iccid, kind=kind)
+            self.log.line(f"esim: profile {kind}d ({found['iccid_tail']})")
+            self._notifications({iccid})
+            # The modem reads the SIM only when it starts; the APN of the old operator is not taken over.
+            with self._lock:
+                self._apn = ""
+                self._save_config()
+            self._restart_modem(f"profile {kind}d", counted=False)
+            if self._powered:
+                self._read_profiles()
+        self._finish(kind, "done")
+
+    def _job_enable(self, iccid):
+        self._switch("enable", iccid)
+
+    def _job_disable(self, iccid):
+        self._switch("disable", iccid)
+
+    def _job_delete(self, iccid):
+        if not self.may_change():
+            raise Refused("BUSY", "a mowing job runs; the connection is not changed now")
+        self._finish("delete", "running")
+        with self._modem():
+            found = self._profile(iccid)
+            if found["class"] == "provisioning":
+                raise Refused("PROTECTED", "the profile of the maker stays on the eSIM")
+            if found["enabled"]:
+                raise Refused("INVALID", "an enabled profile cannot be deleted; switch it off first")
+            self._lpac("profile", "delete", iccid, kind="delete")
+            self._notifications({iccid})
+            self._read_profiles()
+        self._finish("delete", "done")
+
+    def _job_nickname(self, iccid, name):
+        self._finish("nickname", "running")
+        with self._modem():
+            self._profile(iccid)
+            self._lpac("profile", "nickname", iccid, name, kind="nickname")
+            self._read_profiles()
+        self._finish("nickname", "done")
