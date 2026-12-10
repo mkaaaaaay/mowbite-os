@@ -12,7 +12,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/status-beta-d4ac4a" alt="Status: beta">
   <img src="https://img.shields.io/badge/ROS%202-Jazzy-5b9df0" alt="ROS 2 Jazzy">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20Strict%201.0.0-4cbf72" alt="License: PolyForm Strict 1.0.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-4cbf72" alt="License: AGPL-3.0"></a>
   <a href="https://discord.gg/VpPFRx9Ce4"><img src="https://img.shields.io/badge/Discord-MowBite-5865f2?logo=discord&logoColor=white" alt="MowBite Discord"></a>
 </p>
 
@@ -326,12 +326,12 @@ The packages in `src/`:
 
 Copyright 2026 mkay
 
-[PolyForm Strict 1.0.0](https://polyformproject.org/licenses/strict/1.0.0), see [LICENSE](LICENSE). You may use
-MowBite OS for any noncommercial purpose. You may not pass it on or change it, with one exception: you may change it
-to propose that change as a pull request to this repository. With a contribution you give the licensor the right to
-use it under any terms, commercial ones too. The exact words are at the top of [LICENSE](LICENSE). Commercial use
-needs a separate license from the licensor, for contact see the profile of
-[mkaaaaaay](https://github.com/mkaaaaaay). MowBite OS comes without any warranty.
+[GNU Affero General Public License v3.0](https://www.gnu.org/licenses/agpl-3.0.html) (AGPL-3.0-only), see
+[LICENSE](LICENSE). You may use, change and pass on MowBite OS, also commercially, as long as what you pass on or
+offer over a network stays under the same license with its source. For terms other than the AGPL a separate license
+is available from the licensor, for contact see the profile of [mkaaaaaay](https://github.com/mkaaaaaay). With a
+contribution you give the licensor the right to use it under any terms as well, commercial ones too, and you confirm
+that you may do so. MowBite OS comes without any warranty.
 
 - `src/mowbite_sound/third_party/minimp3` is [minimp3](https://github.com/lieff/minimp3) under CC0 1.0.
 - `platform/tron/kernel` (drivers, patches, configuration and scripts that build and test the kernel of the Tron) is

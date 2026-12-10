@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>A raw serial port and who holds a device, for the drivers of every platform, without ROS</description>
   <maintainer email="274135729+mkaaaaaay@users.noreply.github.com">mkay</maintainer>
-  <license>PolyForm-Strict-1.0.0</license>
+  <license>AGPL-3.0-only</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>mowbite_hold</depend>

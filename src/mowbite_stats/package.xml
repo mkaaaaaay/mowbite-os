@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>Mowing statistics and maintenance: blade time, distance and runs per hour, blade hours of the parts, 48 h of the number sensors</description>
   <maintainer email="274135729+mkaaaaaay@users.noreply.github.com">mkay</maintainer>
-  <license>PolyForm-Strict-1.0.0</license>
+  <license>AGPL-3.0-only</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <build_depend>mowbite_component</build_depend>
