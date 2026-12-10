@@ -14,6 +14,7 @@ import threading
 import time
 import tty
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
@@ -171,7 +172,7 @@ class Base(unittest.TestCase):
         self.addCleanup(self.cleanup)
 
     # The firewall (xtables.Table.hold) as the service sees it.
-    def hold(self, net, chains):
+    def hold(self, net, ports):
         self.commands.append((["firewall", "hold"], None, None))
         if not self.firewall_ok:
             raise xtables.Unavailable("no table mangle")
@@ -500,38 +501,38 @@ class Firewall(unittest.TestCase):
 
     def test_hold_loads_once_and_keeps_foreign_rules(self):
         chains = xtables.rules("usb0", (32768, 60999))
+        ports = (32768, 60999)
         kernel = FakeKernel()
         table = xtables.Table("mangle", kernel)
-        self.assertTrue(table.hold("usb0", chains))
-        self.assertFalse(table.hold("usb0", chains))
+        self.assertTrue(table.hold("usb0", ports))
+        self.assertFalse(table.hold("usb0", ports))
         self.assertEqual(len(kernel.replaced), 1)
         # rules of an older version for the same interface are replaced
-        self.assertTrue(table.hold("usb0", xtables.rules("usb0", (40000, 50000))))
+        self.assertTrue(table.hold("usb0", (40000, 50000)))
         # but not those for another interface
         with self.assertRaises(xtables.Foreign):
-            table.hold("usb1", xtables.rules("usb1", (32768, 60999)))
+            table.hold("usb1", ports)
         # rules of someone else: left alone, no protection
         other = FakeKernel(blob=xtables.build("mangle", {3: [xtables._entry(xtables._standard(xtables.DROP))]})[3])
         with self.assertRaises(xtables.Foreign):
-            xtables.Table("mangle", other).hold("usb0", chains)
+            xtables.Table("mangle", other).hold("usb0", ports)
         dropping = FakeKernel()
         hooks, under, count, blob = xtables.build("mangle", {})
         dropping.blob = blob[:under[1]] + xtables._entry(xtables._standard(xtables.DROP)) + blob[under[1] + 152:]
         with self.assertRaises(xtables.Foreign):
-            xtables.Table("mangle", dropping).hold("usb0", chains)
+            xtables.Table("mangle", dropping).hold("usb0", ports)
         self.assertEqual(other.replaced, [])
         # counters and marks of the kernel do not count as a difference
         kernel.blob = bytearray(kernel.blob)
         kernel.blob[100] = 7
-        self.assertFalse(table.hold("usb0", xtables.rules("usb0", (40000, 50000))))
+        self.assertFalse(table.hold("usb0", (40000, 50000)))
 
     def test_rules_load_in_a_kernel(self):
         # The PC has the table filter loaded, not mangle; both are built alike.
         script = ("import sys; sys.path[:0] = [sys.argv[1], sys.argv[1] + '/boot']\n"
                   "from mowbite_host import xtables\n"
                   "table = xtables.Table('filter')\n"
-                  "chains = xtables.rules('usb0', (32768, 60999))\n"
-                  "print(table.hold('usb0', chains), table.hold('usb0', chains))\n")
+                  "print(table.hold('usb0', (32768, 60999)), table.hold('usb0', (32768, 60999)))\n")
         host = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..")
         try:
             done = subprocess.run(["unshare", "-rn", sys.executable, "-I", "-c", script, host], capture_output=True,
@@ -616,6 +617,33 @@ class DataAndModes(Base):
         self.pump(5)
         self.assertFalse(self.cell.get()["route"])
         self.assertIn("did not tell the address", self.cell.get()["message"])
+
+    def test_address_not_yet_there_is_tried_again_soon(self):
+        self.modem.pdp = "0.0.0.0"
+        self.cell.set(mode="always")
+        self.pump(5)
+        self.assertFalse(self.cell.get()["route"])
+        self.modem.pdp = "10.170.3.4"
+        self.pump(cellular.DATA_RETRY + 5)
+        self.assertTrue(self.cell.get()["route"])
+
+    def test_a_cause_that_stays_ends_in_a_fault(self):
+        self.cell.set(mode="always")
+        self.pump(3)
+        os.makedirs(os.path.join(self.tmp, "proc/sys/net/ipv6/conf/usb0/disable_ipv6"))
+        self.pump(cellular.RESTARTS_PER_HOUR * 200, 5.0)
+        status = self.cell.get()
+        self.assertEqual(status["state"], "fault")
+        self.assertIn("IPv6 stays on", status["message"])
+        powered_on = self.cell.log.read().count("power on: pins set")
+        self.pump(600, 5.0)
+        self.assertEqual(self.cell.log.read().count("power on: pins set"), powered_on)
+
+    def test_without_apn_still_ipv4_only(self):
+        with mock.patch.object(modem, "auto_apn", return_value=None):
+            self.cell.set(mode="always")
+            self.pump(3)
+        self.assertIn('AT+CGDCONT=1,"IP",""', self.modem.calls)
 
     def test_guard_watches_ipv6_without_data(self):
         self.nmcli_code = 1

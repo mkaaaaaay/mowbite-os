@@ -201,10 +201,10 @@ class Table:
         raw = sock.get(SO_GET_ENTRIES, struct.pack("<32sI4x", self.name.encode(), size), GET_ENTRIES + size)
         return count, raw[GET_ENTRIES:GET_ENTRIES + size]
 
-    def hold(self, net, chains):
-        """Loads the rules for net unless they are there already; True when it loaded them. Raises Unavailable or
-        Foreign."""
-        hook_entry, underflow, count, blob = build(self.name, chains)
+    def hold(self, net, ports):
+        """Loads the rules for the interface net (rules()) unless they are there already; True when it loaded them.
+        Raises Unavailable, Foreign or ValueError."""
+        hook_entry, underflow, count, blob = build(self.name, rules(net, ports))
         sock = self.opener()
         try:
             current_count, current = self.entries(sock)

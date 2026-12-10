@@ -408,7 +408,6 @@ def auto_apn(rows):
     return ""
 
 
-# Whether the context is activated in the modem.
 # The IPv4 address the network gave to context 1 (+CGPADDR: 1,"10.1.2.3"), or None.
 def parse_cgpaddr(lines):
     fields = _value(lines, "+CGPADDR")
@@ -420,6 +419,7 @@ def parse_cgpaddr(lines):
     return None
 
 
+# Whether the context is activated in the modem.
 def parse_qiact(lines):
     return any(len(fields) > 1 and fields[1] == "1" for fields in (
         _fields(line.split(":", 1)[1]) for line in lines if line.startswith("+QIACT")))

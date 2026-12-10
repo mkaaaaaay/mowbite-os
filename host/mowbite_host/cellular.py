@@ -678,9 +678,8 @@ class Cellular:
         apn = self._apn
         if not apn:
             apn = modem.auto_apn(modem.parse_cgdcont(at.command("AT+CGDCONT?", 5.0)))
-        if apn:
-            # IPv4 only: ip_tables does not see IPv6.
-            at.command(f'AT+CGDCONT=1,"IP","{apn}"', 5.0, label="AT+CGDCONT=1")
+        # IPv4 only (ip_tables does not see IPv6); without a known APN the network gives its default.
+        at.command(f'AT+CGDCONT=1,"IP","{apn or ""}"', 5.0, label="AT+CGDCONT=1")
 
     def _wait_registered(self, timeout=REGISTER_WAIT):
         def registered():
@@ -733,10 +732,26 @@ class Cellular:
         if not self._powered or self._clock() < self._next_guard:
             return
         self._next_guard = self._clock() + GUARD_EVERY
-        why = self._unguarded()
-        if why:
-            self.log.line(f"{why}: modem off")
+        try:
+            why = self._unguarded()
+        except Exception as error:  # noqa: BLE001 - an unknown state counts as unprotected
+            why = f"the check of the protection failed ({type(error).__name__})"
+        if not why:
+            return
+        self.log.line(f"{why}: modem off")
+        # A cause that stays ends in a fault after RESTARTS_PER_HOUR rounds, not a new start every minute.
+        if len(self._recent()) >= RESTARTS_PER_HOUR:
+            with self._lock:
+                self._fault = f"the modem was turned off {RESTARTS_PER_HOUR} times within an hour: {why}"
+        else:
+            self._restarts.append(self._clock())
+        try:
             self._shutdown(why)
+        except Exception:  # noqa: BLE001 - the pins at least go back
+            self._release_pins()
+            self._powered = False
+            raise
+        finally:
             with self._lock:
                 self._message = why
             self._retry_at = self._clock() + 60.0
@@ -782,7 +797,7 @@ class Cellular:
     # Loads the rules unless they are there and checks them; False (and no data, no modem) when that does not work.
     def _firewall(self):
         try:
-            if self.firewall.hold(self.hw.net, xtables.rules(self.hw.net, self._ports())):
+            if self.firewall.hold(self.hw.net, self._ports()):
                 self.log.line("firewall loaded")
             return True
         except (xtables.Unavailable, xtables.Foreign, OSError, ValueError) as error:
@@ -806,30 +821,32 @@ class Cellular:
 
     # Takes the data connection down when it is exposed; tries again in an hour.
     def _refused_exposed(self):
-        why = self._exposed()
+        why, retry = self._exposed()
         if not why:
             return False
         self.log.line(f"data off: {why}")
         self._undial()
         with self._lock:
             self._message = f"no data: {why}"
-        self._next_data = self._clock() + EXPOSED_RETRY
+        self._next_data = self._clock() + retry
         return True
 
-    # Why the data connection that came up must not stay, or None. The address that counts is the one the network
-    # gave the modem (usb0 only has one of the modem's own network): it has to be behind the NAT of the operator.
+    # (why the data connection that came up must not stay, seconds until the next try), why None when it may. The
+    # address that counts is the one the network gave the modem (usb0 only has one of the modem's own network): it has
+    # to be behind the NAT of the operator.
     def _exposed(self):
         if not self._no_ipv6():
-            return f"IPv6 stays on over {self.hw.net}"
+            return f"IPv6 stays on over {self.hw.net}", DATA_RETRY
         address = self._pdp_address
+        if address in (None, "0.0.0.0"):
+            return "the network did not tell the address of the modem", DATA_RETRY
         try:
-            private = address is not None and any(ipaddress.ip_address(address) in net for net in PRIVATE)
+            private = any(ipaddress.ip_address(address) in net for net in PRIVATE)
         except ValueError:
             private = False
         if not private:
-            return f"the network gave the address {address}, reachable from the internet" if address else \
-                "the network did not tell the address of the modem"
-        return None
+            return f"the network gave the address {address}, reachable from the internet", EXPOSED_RETRY
+        return None, 0
 
     def _nmcli(self, *args, timeout=60):
         try:
@@ -876,6 +893,8 @@ class Cellular:
 
     def _undial(self):
         self._clear_route()
+        with self._lock:
+            self._pdp_address = None
         if os.path.exists(os.path.join(self.paths.nm_connections, CONNECTION + ".nmconnection")):
             self._nmcli("connection", "down", "id", CONNECTION, timeout=30)
         with contextlib.suppress(Refused, AtTimeout, AtError):
