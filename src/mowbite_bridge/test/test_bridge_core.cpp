@@ -89,7 +89,7 @@ TEST(BridgeCoreConnection, AfterEachConnectTheRetainedTextsInTheirOrder) {
   EXPECT_EQ(BridgeCore::CommandTopics(),
             (std::vector<std::string>{"action", "teleop", "rpc/request", "mowbite/host/status", "mowbite/stop",
                                       "mowbite/auth/status", "mowbite/host/confirmed", "mowbite/host/event",
-                                      "mowbite/host/route"}));
+                                      "mowbite/host/route", "mowbite/host/cellular"}));
   core.Connected();
   Outbox out = core.Take();
   // Without sensors and map: none of them.

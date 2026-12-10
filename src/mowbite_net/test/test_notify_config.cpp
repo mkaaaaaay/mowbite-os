@@ -25,7 +25,8 @@ TEST(NotifyConfig, Defaults) {
   EXPECT_FALSE(config.stored);
   EXPECT_EQ(config.server, "https://ntfy.sh");
   EXPECT_EQ(config.events, (std::vector<std::string>{"emergency", "alarm", "dock_failed", "undock_failed",
-                                                     "nav_error", "spinup", "standstill", "refused", "maintenance"}));
+                                                     "nav_error", "spinup", "standstill", "refused", "maintenance",
+                                                     "data_limit"}));
   EXPECT_EQ(config.remind, 30);
   EXPECT_EQ(config.emergency_wait, 10);
 }
@@ -41,8 +42,8 @@ TEST(NotifyConfig, SetTakesEveryKey) {
   EXPECT_EQ(c.lang, "de");
   EXPECT_EQ(c.name, "Röbi");
   EXPECT_EQ(c.url, "https://mower.local");
-  // A client without offered leaves alarm, which came later, as it was.
-  EXPECT_EQ(c.events, (std::vector<std::string>{"alarm", "done", "dark"}));
+  // A client without offered leaves alarm and data_limit, which came later, as they were.
+  EXPECT_EQ(c.events, (std::vector<std::string>{"alarm", "done", "dark", "data_limit"}));
   EXPECT_EQ(c.remind, 0);
   EXPECT_EQ(c.emergency_wait, 600);
   EXPECT_TRUE(c.stored);
@@ -248,13 +249,13 @@ TEST(NotifyConfig, OfferedEventsAreChosenTheOthersKeepTheirChoice) {
   // A newer client offers alarm and leaves it out: off. An older one after it leaves it off.
   NotifyConfig c = Set(R"({"events": ["emergency"], "offered": ["emergency", "alarm", "done"]})");
   EXPECT_EQ(c.events, (std::vector<std::string>{"emergency", "dock_failed", "undock_failed", "nav_error", "spinup",
-                                                "standstill", "refused", "maintenance"}));
+                                                "standstill", "refused", "maintenance", "data_limit"}));
   ASSERT_FALSE(ApplySet(json::parse(R"({"events": ["done"]})"), &c));
-  EXPECT_EQ(c.events, (std::vector<std::string>{"done"}));
+  EXPECT_EQ(c.events, (std::vector<std::string>{"done", "data_limit"}));
   // Picked by a newer client, an older one keeps it.
   ASSERT_FALSE(ApplySet(json::parse(R"({"events": ["alarm"], "offered": ["alarm"]})"), &c));
   ASSERT_FALSE(ApplySet(json::parse(R"({"events": ["rain"]})"), &c));
-  EXPECT_EQ(c.events, (std::vector<std::string>{"alarm", "rain"}));
+  EXPECT_EQ(c.events, (std::vector<std::string>{"alarm", "rain", "data_limit"}));
   EXPECT_EQ(Field(ApplySet(json::parse(R"({"offered": ["alarm"]})"), &c)), "offered/missing");
   EXPECT_EQ(Field(ApplySet(json::parse(R"({"events": [], "offered": ["fire"]})"), &c)), "offered/unknown");
 }
@@ -263,11 +264,11 @@ TEST(NotifyConfig, AFileFromBeforeAnEventPicksItTheNextOneKeepsTheChoice) {
   std::string error;
   NotifyConfig old = ConfigFromJson(json::parse(R"({"schema": 1, "events": ["done"], "stored": true})"), &error);
   EXPECT_EQ(error, "");
-  EXPECT_EQ(old.events, (std::vector<std::string>{"alarm", "done"}));
+  EXPECT_EQ(old.events, (std::vector<std::string>{"alarm", "done", "data_limit"}));
   NotifyConfig off = Set(R"({"events": ["done"], "offered": ["alarm", "done"]})");
   const json file = ConfigToJson(off);
   EXPECT_EQ(file["offered"].size(), mowbite_api::NotifyEvents().size());
   EXPECT_EQ(ConfigFromJson(file, &error).events, off.events);
   EXPECT_EQ(off.events, (std::vector<std::string>{"emergency", "dock_failed", "undock_failed", "nav_error", "spinup",
-                                                  "standstill", "refused", "done", "maintenance"}));
+                                                  "standstill", "refused", "done", "maintenance", "data_limit"}));
 }
