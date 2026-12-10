@@ -15072,6 +15072,7 @@
           "description": "A name of sound.list",
           "enum": [
             "MOWING_START",
+            "MANUAL_MOWING_START",
             "MOWING_COMPLETE",
             "DOCKING_START",
             "LOW_BATTERY",
@@ -15164,6 +15165,19 @@
       "additionalProperties": false,
       "description": "The result of sound.list: The sounds",
       "properties": {
+        "board_sounds": {
+          "description": "The sounds the mower plays by itself: own (they play), quiet (turned off while the OS plays its sounds), pending (the board did not take the last word of sound.speaker yet); null where the OS does not ask for the speaker",
+          "enum": [
+            "own",
+            "quiet",
+            "pending",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "quiet": {
           "additionalProperties": false,
           "description": "The quiet time",
@@ -15299,6 +15313,7 @@
                 "description": "Name of the situation",
                 "enum": [
                   "MOWING_START",
+                  "MANUAL_MOWING_START",
                   "MOWING_COMPLETE",
                   "DOCKING_START",
                   "LOW_BATTERY",
@@ -15346,9 +15361,45 @@
         "situations",
         "volume",
         "speaker",
+        "board_sounds",
         "quiet",
         "quiet_now",
         "quiet_next"
+      ],
+      "type": "object"
+    },
+    "sound.login_tone.params": {
+      "additionalProperties": false,
+      "description": "The params of sound.login_tone: The tone",
+      "properties": {
+        "tone": {
+          "description": "Which one",
+          "enum": [
+            "login-request",
+            "login-opened",
+            "login-refused",
+            "login-closed"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "tone"
+      ],
+      "type": "object"
+    },
+    "sound.login_tone.result": {
+      "additionalProperties": false,
+      "description": "The result of sound.login_tone: What plays",
+      "properties": {
+        "seconds": {
+          "description": "How long it plays, 0 at volume 0",
+          "type": "number",
+          "x-unit": "s"
+        }
+      },
+      "required": [
+        "seconds"
       ],
       "type": "object"
     },
@@ -15360,6 +15411,7 @@
           "description": "A name of sound.list",
           "enum": [
             "MOWING_START",
+            "MANUAL_MOWING_START",
             "MOWING_COMPLETE",
             "DOCKING_START",
             "LOW_BATTERY",
@@ -15561,6 +15613,19 @@
       "additionalProperties": false,
       "description": "The result of sound.speaker: The speaker now",
       "properties": {
+        "board_sounds": {
+          "description": "The sounds the mower plays by itself: own (they play), quiet (turned off while the OS plays its sounds), pending (the board did not take the last word of sound.speaker yet); null where the OS does not ask for the speaker",
+          "enum": [
+            "own",
+            "quiet",
+            "pending",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "speaker": {
           "description": "As in sound.list",
           "enum": [
@@ -15571,7 +15636,8 @@
         }
       },
       "required": [
-        "speaker"
+        "speaker",
+        "board_sounds"
       ],
       "type": "object"
     },
@@ -15631,6 +15697,7 @@
           "description": "A name of sound.list",
           "enum": [
             "MOWING_START",
+            "MANUAL_MOWING_START",
             "MOWING_COMPLETE",
             "DOCKING_START",
             "LOW_BATTERY",
@@ -21019,11 +21086,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:91",
+  "$id": "urn:mowbite-os:api:92",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 91,
+  "x-api": 92,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -22471,6 +22538,13 @@
       "params": "#/$defs/sound.list.params",
       "result": "#/$defs/sound.list.result"
     },
+    "sound.login_tone": {
+      "description": "For mowbite-host: plays a tone of its login on the speaker of the OS, at the volume of sound.volume (silent at 0), also in the quiet time; the host leaves out the tones of a waiting request there. Refused (SOUND_REFUSED) in an emergency (EMERGENCY), without a confirmed speaker (NO_SPEAKER) and while the speaker does not answer (NOT_READY)",
+      "node": "mowbite_sound",
+      "offered": "where the OS cannot tell whether a speaker is connected: speaker of sound.list is not null",
+      "params": "#/$defs/sound.login_tone.params",
+      "result": "#/$defs/sound.login_tone.result"
+    },
     "sound.play": {
       "description": "Plays the sound of a situation once, to listen to it; refused (SOUND_REFUSED) in an emergency (EMERGENCY), without a confirmed speaker (NO_SPEAKER), without a sound (NO_FILE) and while the sound is on its way to the speaker (NOT_READY)",
       "node": "mowbite_sound",
@@ -22486,7 +22560,7 @@
       "result": "#/$defs/sound.set_quiet.result"
     },
     "sound.speaker": {
-      "description": "Stores whether a speaker is connected, as the owner says; the OS asks for no test and takes false at any time. With true the OS plays its sounds and turns off those the mower played by itself; these do not come back with false. -32004 while an update holds the mower",
+      "description": "Stores whether a speaker is connected, as the owner says; the OS asks for no test and takes false at any time. With true the OS plays its sounds and turns off those the mower played by itself; false gives them back. The board takes either only while the mower stands with the blade off (board_sounds pending until then). -32004 while an update holds the mower",
       "node": "mowbite_sound",
       "offered": "where the OS cannot tell whether a speaker is connected: speaker of sound.list is not null",
       "params": "#/$defs/sound.speaker.params",
@@ -22854,7 +22928,7 @@
       },
       "AUTH_QUIET_HOURS": {
         "class": "cause",
-        "description": "Not within the quiet time of the sounds: the mower would beep",
+        "description": "Sent by hosts before api 92; since then a request in the quiet time is taken and the mower does not beep for it",
         "fields": {},
         "resume": "user",
         "severity": "info"
