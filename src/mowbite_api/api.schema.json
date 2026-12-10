@@ -768,6 +768,206 @@
       ],
       "type": "object"
     },
+    "docking.history.params": {
+      "description": "The params of docking.history: None, or how many",
+      "properties": {
+        "limit": {
+          "description": "The newest tries, 1 to 50 (default 50)",
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "docking.history.result": {
+      "additionalProperties": false,
+      "description": "The result of docking.history: The tries",
+      "properties": {
+        "tries": {
+          "description": "Each try as above",
+          "items": {
+            "description": "One item",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tries"
+      ],
+      "type": "object"
+    },
+    "docking.learned.params": {
+      "description": "The params of docking.learned: None",
+      "type": "object"
+    },
+    "docking.learned.result": {
+      "additionalProperties": false,
+      "description": "The result of docking.learned: The learned values",
+      "properties": {
+        "active": {
+          "description": "docking_learning of params.set",
+          "type": "boolean"
+        },
+        "contact_along": {
+          "description": "Median of the first contact past the recorded station",
+          "type": [
+            "number",
+            "null"
+          ],
+          "x-unit": "m"
+        },
+        "limits": {
+          "additionalProperties": false,
+          "description": "The fixed limits of the platform",
+          "properties": {
+            "across": {
+              "description": "Of station.across",
+              "type": "number",
+              "x-unit": "m"
+            },
+            "along": {
+              "description": "Of station.along",
+              "type": "number",
+              "x-unit": "m"
+            },
+            "contact_margin": {
+              "description": "The contact stretch ends this far past the learned contact",
+              "type": "number",
+              "x-unit": "m"
+            },
+            "heading": {
+              "description": "Of station.heading",
+              "type": "number",
+              "x-unit": "deg"
+            },
+            "odometry": {
+              "description": "Of odometry_offset",
+              "type": "number",
+              "x-unit": "m"
+            }
+          },
+          "required": [
+            "along",
+            "across",
+            "heading",
+            "contact_margin",
+            "odometry"
+          ],
+          "type": "object"
+        },
+        "odometry_offset": {
+          "description": "How far the pose without a fix ran ahead of the fixed one at the contact, within its limit",
+          "type": [
+            "number",
+            "null"
+          ],
+          "x-unit": "m"
+        },
+        "samples": {
+          "additionalProperties": false,
+          "description": "Samples kept, at most 5 each",
+          "properties": {
+            "contact": {
+              "description": "Of the first contact",
+              "type": "integer"
+            },
+            "odometry": {
+              "description": "Of the odometry",
+              "type": "integer"
+            },
+            "station": {
+              "description": "Of the station",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "station",
+            "contact",
+            "odometry"
+          ],
+          "type": "object"
+        },
+        "station": {
+          "additionalProperties": false,
+          "description": "The offset the line uses, null without one or beyond the limits",
+          "properties": {
+            "across": {
+              "description": "Left of its line",
+              "type": "number",
+              "x-unit": "m"
+            },
+            "along": {
+              "description": "Past the recorded station along its way in",
+              "type": "number",
+              "x-unit": "m"
+            },
+            "heading": {
+              "description": "Turned off the heading on it",
+              "type": "number",
+              "x-unit": "deg"
+            }
+          },
+          "required": [
+            "along",
+            "across",
+            "heading"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "station_median": {
+          "additionalProperties": false,
+          "description": "The median of the samples, also beyond the limits",
+          "properties": {
+            "across": {
+              "description": "As in station",
+              "type": "number",
+              "x-unit": "m"
+            },
+            "along": {
+              "description": "As in station",
+              "type": "number",
+              "x-unit": "m"
+            },
+            "heading": {
+              "description": "As in station",
+              "type": "number",
+              "x-unit": "deg"
+            }
+          },
+          "required": [
+            "along",
+            "across",
+            "heading"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "active",
+        "station",
+        "station_median",
+        "contact_along",
+        "odometry_offset",
+        "samples",
+        "limits"
+      ],
+      "type": "object"
+    },
+    "docking.learned_reset.params": {
+      "description": "The params of docking.learned_reset: None",
+      "type": "object"
+    },
+    "docking.learned_reset.result": {
+      "description": "The result of docking.learned_reset: Empty",
+      "type": "object"
+    },
     "docking.start.params": {
       "additionalProperties": false,
       "description": "The params of docking.start",
@@ -1000,6 +1200,9 @@
           "$ref": "#/$defs/event.DOCKING_DIRECT"
         },
         {
+          "$ref": "#/$defs/event.DOCKING_REALIGN"
+        },
+        {
           "$ref": "#/$defs/event.DOCKING_WITHOUT_MARKER"
         },
         {
@@ -1022,6 +1225,12 @@
         },
         {
           "$ref": "#/$defs/event.DOCK_RECORDED"
+        },
+        {
+          "$ref": "#/$defs/event.DOCK_MOVED"
+        },
+        {
+          "$ref": "#/$defs/event.DOCK_CONTACTS_CHECK"
         },
         {
           "$ref": "#/$defs/event.DOCK_OUTSIDE_AREAS"
@@ -3558,7 +3767,8 @@
             "PLANNER_TIMEOUT",
             "PLANNER_MISSING",
             "SCHEDULE",
-            "TEST"
+            "TEST",
+            "CONTACT_LOST"
           ],
           "type": "string"
         },
@@ -4176,6 +4386,104 @@
         "x",
         "y",
         "reason",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
+    "event.DOCKING_REALIGN": {
+      "additionalProperties": false,
+      "description": "Docking by the position missed the gate beside the line or turned off it (gate), or ran up against something on the line before the contact (runup): the mower drives back to the start of the line and onto it again instead of a failed try, at most twice in one docking",
+      "properties": {
+        "cause": {
+          "description": "Why",
+          "enum": [
+            "gate",
+            "runup"
+          ],
+          "type": "string"
+        },
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "correction": {
+          "description": "The correction of this docking, from 1",
+          "type": "integer"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "message": {
+          "description": "English text for the log",
+          "type": "string"
+        },
+        "of": {
+          "description": "Corrections in one docking at most",
+          "type": "integer"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "DOCKING_REALIGN",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "cause",
+        "correction",
+        "of",
+        "message",
         "severity",
         "resume"
       ],
@@ -5124,6 +5432,228 @@
         "y",
         "cause",
         "message",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
+    "event.DOCK_CONTACTS_CHECK": {
+      "additionalProperties": false,
+      "description": "The contacts of the docking station want a look: over the last 10 tries the median time from the contact to the confirmed charge above twice the time the check needs, 3 losses of the contact on the station in IDLE within 7 days, or a nudge in 3 of the last 10 tries. At most once in 7 days, with a safe clock",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "confirm_time": {
+          "description": "Median from the contact to the confirmed charge",
+          "type": [
+            "number",
+            "null"
+          ],
+          "x-unit": "s"
+        },
+        "current": {
+          "description": "Median of the charge current then",
+          "type": [
+            "number",
+            "null"
+          ],
+          "x-unit": "A"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "losses": {
+          "description": "Losses of the contact in IDLE without the mower moved, 7 days",
+          "type": "integer"
+        },
+        "message": {
+          "description": "English text for the log and for apps that do not know the reason",
+          "type": "string"
+        },
+        "nudges": {
+          "description": "Tries among the last 10 that backed off once",
+          "type": "integer"
+        },
+        "reason": {
+          "description": "Why: a fixed name in capitals, rated in x-reasons",
+          "enum": [
+            "CONTACTS_CHECK"
+          ],
+          "type": "string"
+        },
+        "resume": {
+          "description": "auto when it goes on by itself, user when it waits for the user",
+          "enum": [
+            "auto",
+            "user"
+          ],
+          "type": "string"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "How bad it is",
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "DOCK_CONTACTS_CHECK",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "losses",
+        "nudges",
+        "reason",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
+    "event.DOCK_MOVED": {
+      "additionalProperties": false,
+      "description": "Docking by the position confirmed the charge 3 times in a row with base_link beyond the limits of what it learns of the station (docking.learned): it moves the line no further. Once, again after a docking within the limits",
+      "properties": {
+        "across": {
+          "description": "Left of its line",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "along": {
+          "description": "Past the recorded station along its way in, of the last docking",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "heading": {
+          "description": "Turned off the heading on it",
+          "type": "number",
+          "x-unit": "deg"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "message": {
+          "description": "English text for the log and for apps that do not know the reason",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why: a fixed name in capitals, rated in x-reasons",
+          "enum": [
+            "STATION_MOVED"
+          ],
+          "type": "string"
+        },
+        "resume": {
+          "description": "auto when it goes on by itself, user when it waits for the user",
+          "enum": [
+            "auto",
+            "user"
+          ],
+          "type": "string"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "How bad it is",
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "DOCK_MOVED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "along",
+        "across",
+        "heading",
+        "reason",
         "severity",
         "resume"
       ],
@@ -9087,6 +9617,7 @@
               "UNDOCKING_FAILED",
               "DOCKING",
               "DOCKING_DIRECT",
+              "DOCKING_REALIGN",
               "DOCKING_WITHOUT_MARKER",
               "DOCKED",
               "DOCKING_TEST_RUN",
@@ -9095,6 +9626,8 @@
               "ALARM",
               "CHARGING_LOST",
               "DOCK_RECORDED",
+              "DOCK_MOVED",
+              "DOCK_CONTACTS_CHECK",
               "DOCK_OUTSIDE_AREAS",
               "AREA_RECORDED",
               "RECORDED_BODY_KEPT",
@@ -23146,11 +23679,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:95",
+  "$id": "urn:mowbite-os:api:96",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 95,
+  "x-api": 96,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -23995,6 +24528,27 @@
       "offered": "",
       "params": "#/$defs/docking.abort.params",
       "result": "#/$defs/docking.abort.result"
+    },
+    "docking.history": {
+      "description": "The last tries of docking, oldest first, kept over a restart (at most 50 and 256 KB): t (unix s, null without a safe clock), job_id or null, try (from 1), guide (position or marker), result (docked, retry, failed, aborted), reason (a code, null when docked), gate {across m, heading deg, accuracy m} or null, rtk {approach, gate} (fixed, not_fixed or null), contact {along m past the recorded station at the first contact, gate_s, charge_s, current A} or null, nudges, realigns (gate or runup each), redock (after a lost contact), learned (what was used: along, across m, heading deg, contact_end m, odometry m) or null",
+      "node": "mowbite_logic",
+      "offered": "",
+      "params": "#/$defs/docking.history.params",
+      "result": "#/$defs/docking.history.result"
+    },
+    "docking.learned": {
+      "description": "What docking by the position learned from dockings confirmed with RTK fixed: where base_link stands on the recorded station (the median of the last 5, at least 3; it moves the line only within limits), where the first contact comes and how the odometry differs without a fix",
+      "node": "mowbite_logic",
+      "offered": "",
+      "params": "#/$defs/docking.learned.params",
+      "result": "#/$defs/docking.learned.result"
+    },
+    "docking.learned_reset": {
+      "description": "Forgets what docking learned at the station (also done by recording the station anew or another map); the history stays",
+      "node": "mowbite_logic",
+      "offered": "",
+      "params": "#/$defs/docking.learned_reset.params",
+      "result": "#/$defs/docking.learned_reset.result"
     },
     "docking.start": {
       "description": "Drives home from IDLE to the docking station",
@@ -26199,6 +26753,25 @@
         "resume": "user",
         "severity": "info"
       },
+      "CONTACT_LOST": {
+        "class": "cause",
+        "description": "The contact went while the mower stood on the docking station: it drives onto the contacts once more",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "",
+            "help": "Der Mäher hat auf der Ladestation den Kontakt verloren und fährt nach einem Ton noch einmal langsam auf die Kontakte.",
+            "name": "Kontakt verloren"
+          },
+          "en": {
+            "fix": "",
+            "help": "The mower lost the contact on the docking station and, after a tone, drives onto the contacts once more, slowly.",
+            "name": "Contact lost"
+          }
+        }
+      },
       "DARK": {
         "class": "cause",
         "description": "The sun has set",
@@ -26473,6 +27046,48 @@
         "fields": {},
         "resume": "user",
         "severity": "error"
+      }
+    },
+    "DOCK_CONTACTS_CHECK": {
+      "CONTACTS_CHECK": {
+        "class": "cause",
+        "description": "Charging on the docking station begins late, its contact goes or the mower has to back off and try again",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Die Ladekontakte am Mäher und an der Station reinigen und prüfen, ob die Station fest steht.",
+            "help": "Beim Andocken beginnt das Laden oft spät, der Kontakt geht verloren oder der Mäher muss ein Stück zurück und noch einmal auf die Kontakte fahren.",
+            "name": "Ladekontakte prüfen"
+          },
+          "en": {
+            "fix": "Clean the charging contacts on the mower and the station and check that the station stands firmly.",
+            "help": "When docking, charging often begins late, the contact goes or the mower has to back off and drive onto the contacts again.",
+            "name": "Check the charging contacts"
+          }
+        }
+      }
+    },
+    "DOCK_MOVED": {
+      "STATION_MOVED": {
+        "class": "cause",
+        "description": "The mower docked beside the recorded docking station several times in a row",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Prüfen, ob die Ladestation verschoben wurde, und sie dann neu aufnehmen.",
+            "help": "Der Mäher hat mehrmals hintereinander deutlich neben der aufgenommenen Ladestation angedockt.",
+            "name": "Station verschoben?"
+          },
+          "en": {
+            "fix": "Check whether the docking station was moved, then record it anew.",
+            "help": "The mower docked clearly beside the recorded docking station several times in a row.",
+            "name": "Station moved?"
+          }
+        }
       }
     },
     "DOCK_OUTSIDE_AREAS": {
@@ -32380,6 +32995,14 @@
       "min": 0.0,
       "type": "number",
       "unit": "m"
+    },
+    "docking_learning": {
+      "default": 1.0,
+      "description": "Whether docking by the position learns where the station really is and where its contacts begin, within fixed limits (docking.learned); 0 leaves what was learned unused, the history goes on",
+      "max": 1.0,
+      "min": 0.0,
+      "type": "integer",
+      "unit": ""
     },
     "docking_retry_count": {
       "default": 4.0,
