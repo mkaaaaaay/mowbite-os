@@ -1106,6 +1106,47 @@ const std::vector<Method>& Methods() {
        "Ends the alarm (ALARM with state none and the reason CLEARED); without one nothing happens",
        Open(Object("params", "None, or who sends it; other keys are ignored", {Client()}, false)),
        Object("result", "What happened", {Bool("cleared", "There was an alarm and it ended")}), ""},
+      {"docking.history", "mowbite_logic",
+       "The last tries of docking, oldest first, kept over a restart (at most 50 and 256 KB): t (unix s, null without "
+       "a safe clock), job_id or null, try (from 1), guide (position or marker), result (docked, retry, failed, "
+       "aborted), reason (a code, null when docked), gate {across m, heading deg, accuracy m} or null, rtk "
+       "{approach, gate} (fixed, not_fixed or null), contact {along m past the recorded station at the first contact, "
+       "gate_s, charge_s, current A} or null, nudges, realigns (gate or runup each), redock (after a lost contact), "
+       "learned (what was used: along, across m, heading deg, contact_end m, odometry m) or null",
+       Open(Object("params", "None, or how many",
+                   {Integer("limit", "The newest tries, 1 to 50 (default 50)", false)}, false)),
+       Object("result", "The tries", {List("tries", "Each try as above", Type::kObject)}), ""},
+      {"docking.learned", "mowbite_logic",
+       "What docking by the position learned from dockings confirmed with RTK fixed: where base_link stands on the "
+       "recorded station (the median of the last 5, at least 3; it moves the line only within limits), where the "
+       "first contact comes and how the odometry differs without a fix",
+       NoParams(),
+       Object("result", "The learned values",
+              {Bool("active", "docking_learning of params.set"),
+               Nullable(Object("station", "The offset the line uses, null without one or beyond the limits",
+                               {Number("along", "m", "Past the recorded station along its way in"),
+                                Number("across", "m", "Left of its line"),
+                                Number("heading", "deg", "Turned off the heading on it")})),
+               Nullable(Object("station_median", "The median of the samples, also beyond the limits",
+                               {Number("along", "m", "As in station"), Number("across", "m", "As in station"),
+                                Number("heading", "deg", "As in station")})),
+               Nullable(Number("contact_along", "m", "Median of the first contact past the recorded station")),
+               Nullable(Number("odometry_offset", "m",
+                               "How far the pose without a fix ran ahead of the fixed one at the contact, within "
+                               "its limit")),
+               Object("samples", "Samples kept, at most 5 each",
+                      {Integer("station", "Of the station"), Integer("contact", "Of the first contact"),
+                       Integer("odometry", "Of the odometry")}),
+               Object("limits", "The fixed limits of the platform",
+                      {Number("along", "m", "Of station.along"), Number("across", "m", "Of station.across"),
+                       Number("heading", "deg", "Of station.heading"),
+                       Number("contact_margin", "m", "The contact stretch ends this far past the learned contact"),
+                       Number("odometry", "m", "Of odometry_offset")})}),
+       ""},
+      {"docking.learned_reset", "mowbite_logic",
+       "Forgets what docking learned at the station (also done by recording the station anew or another map); the "
+       "history stays",
+       NoParams(), Object("result", "Empty"), ""},
       {"data.rollback.confirm", "mowbite_logic",
        "The user checked the map after a way back of the data: the note goes and mowing by itself is free again "
        "(DATA_ROLLBACK confirmed); without a note nothing happens",
@@ -2154,6 +2195,9 @@ const std::vector<SettingEntry>& LogicSettings() {
       {"docking_approach_distance", false, 0.5, 2.0, 1.5, "m", "Distance of the point in front of the station"},
       {"docking_distance", false, 0.0, 100.0, 2.0, "m", "Distance of the drive onto the station, as in OpenMower"},
       {"docking_retry_count", true, 0, 5, 4, "", "Tries of docking after the first"},
+      {"docking_learning", true, 0, 1, 1, "",
+       "Whether docking by the position learns where the station really is and where its contacts begin, within "
+       "fixed limits (docking.learned); 0 leaves what was learned unused, the history goes on"},
       {"undock_distance", false, 0.5, 2.0, 2.0, "m", "How far the mower backs off the station"},
       {"motor_hot_temperature", false, 20.0, 150.0, 70.0, "deg.C", "The blade motor is too hot from here"},
       {"motor_cold_temperature", false, 20.0, 150.0, 40.0, "deg.C",
