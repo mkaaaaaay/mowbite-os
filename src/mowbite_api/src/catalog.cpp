@@ -38,11 +38,6 @@ Field Whole(std::string name, std::string unit, double min, double max, std::str
   return field;
 }
 
-Field Matching(Field field, const char* pattern) {
-  field.pattern = pattern;
-  return field;
-}
-
 Field Client() {
   Field field = Text("client", "Who sent the command (app, ha), for the log and the events of its step", false);
   field.pattern = kClientPattern;
@@ -1977,11 +1972,11 @@ const std::vector<Method>& Methods() {
        "and roaming as in the status. Setting the mode clears a fault. INVALID for any other key",
        Object("params", "What changes",
               {CellularMode(false),
-               Nullable(Matching(Text("apn", "Up to 63 letters, digits, dots, dashes or underscores; \"\" or null: "
-                                          "the one of the profile",
-                                     false),
-                                kApnPattern)),
-               Nullable(Whole("limit_mb", "MB", 1, kCellularMaxLimitMb, "MB of the month, null for none", false)),
+               Nullable(Text("apn",
+                             "Up to 63 letters, digits, dots, dashes or underscores; \"\" or null: the one of the "
+                             "profile",
+                             false)),
+               Nullable(Integer("limit_mb", "MB of the month from 1 to 10000000, null for none", false)),
                NtripWay(false),
                Bool("updates_cellular", "Updates may download over the modem", false),
                Bool("live_cellular", "The live picture may go over the modem", false),
@@ -2012,10 +2007,8 @@ const std::vector<Method>& Methods() {
        "confirmation once the login has a password, never logged, shown or sent back; it is valid only once",
        Object("params", "The code",
               {Text("code", "Activation code, LPA:1$<server>$<matching id>", true),
-               Matching(Text("confirmation", "Confirmation code of the provider, 1 to 32 printable ASCII characters "
-                                             "without spaces",
-                             false),
-                        kEsimConfirmationPattern)}),
+               Text("confirmation",
+                    "Confirmation code of the provider, 1 to 32 printable ASCII characters without spaces", false)}),
        Accepted(), kModemOffered},
       {"host.esim_enable", "mowbite_host",
        "Switches to that profile in the background (job enable), then the modem restarts; only at rest",
@@ -2028,8 +2021,7 @@ const std::vector<Method>& Methods() {
       {"host.esim_rename", "mowbite_host", "Gives a profile a nickname in the background (job rename)",
        Object("params", "The profile and its name",
               {Text("iccid", "Of host.esim_list", true),
-               Matching(Text("name", "0 to 32 characters without control characters, not starting with -", true),
-                        kEsimNamePattern)}),
+               Text("name", "0 to 32 characters without control characters, not starting with -", true)}),
        Accepted(), kModemOffered},
       {"host.usb_mode", "mowbite_host",
        "Tron only: restarts the mower into the USB mode of its loader, where the installer on a PC takes over (back "
