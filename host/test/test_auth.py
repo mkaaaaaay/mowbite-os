@@ -388,15 +388,15 @@ class Flow(Base):
         self.assertEqual(calls, [("ntrip.set", auth.CONFIRMED)])
         # A test to one number may go in the box as well, outside too.
         test = {"method": "notify.test", "params": {"channel": "sms", "number": "+491701234567"}}
-        sealed = box.seal(keys.call, "call", start["session"], 5, test)
-        self.ask("auth.confirmed", {"session": start["session"], "n": 5, "box": sealed}, user=user)
+        sealed = box.seal(keys.call, "call", start["session"], 4, test)
+        self.ask("auth.confirmed", {"session": start["session"], "n": 4, "box": sealed}, user=user)
         self.assertEqual(calls, [("ntrip.set", auth.CONFIRMED), ("notify.test", auth.CONFIRMED)])
         self.assertNotIn("notify.test", auth.CONFIRM_OS)
         calls.pop()
         # Not in the list: nowhere.
-        sealed = box.seal(keys.call, "call", start["session"], 4, {"method": "mowing.start", "params": {}})
-        answer = self.ask("auth.confirmed", {"session": start["session"], "n": 4, "box": sealed}, user=user)["result"]
-        inner = box.open_box(keys.result, "result", start["session"], 4, answer["box"])
+        sealed = box.seal(keys.call, "call", start["session"], 5, {"method": "mowing.start", "params": {}})
+        answer = self.ask("auth.confirmed", {"session": start["session"], "n": 5, "box": sealed}, user=user)["result"]
+        inner = box.open_box(keys.result, "result", start["session"], 5, answer["box"])
         self.assertEqual(inner["error"]["code"], login.NOT_FOUND)
         self.assertEqual(calls, [("ntrip.set", auth.CONFIRMED)])
 
