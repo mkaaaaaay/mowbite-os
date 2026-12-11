@@ -19,8 +19,8 @@ SCHEMA = 1
 HOST_STATUS = "mowbite/host/status"
 UPDATE_STATUS = "mowbite/update/status"
 METHODS = ("host.confirm_start", "host.hardware", "host.kernel_probe", "host.restart_os", "host.ssh",
-           "host.usb_mode", "host.wifi_scan", "host.wifi_set", "update.abort", "update.check", "update.rollback", "update.set_auto", "update.set_channel",
-           "update.start", "update.status")
+           "host.usb_mode", "host.wifi_scan", "host.wifi_set", "update.abort", "update.check", "update.rollback",
+           "update.set_auto", "update.set_channel", "update.start", "update.status")
 # Only on a mower with a modem (modem.HARDWARE of its platform).
 CELLULAR_METHODS = ("host.cellular_get", "host.cellular_restart", "host.cellular_set", "host.esim_add",
                     "host.esim_delete", "host.esim_disable", "host.esim_enable", "host.esim_list", "host.esim_rename")
@@ -163,8 +163,7 @@ class Host:
                 "setup_wifi": {"until": self._setup_until} if self._setup_until else None,
                 "setup_wifi_gesture": self.gesture.describe(), "ssh": self.ssh.status(),
                 "hardware": self._drivers_on(),
-                "usb_mode_failed": self.reboot_failed["usb_mode"],
-                "kernel_probe_failed": self.reboot_failed["kernel_probe"], **self._kernel_shown()}
+                **{f"{name}_failed": failed for name, failed in self.reboot_failed.items()}, **self._kernel_shown()}
 
     # The kernel and what of the hardware came up under it, and the features it lacks; only on a Tron.
     def _kernel_shown(self):
@@ -172,7 +171,7 @@ class Host:
             return {"kernel": None, "kernel_checks": {}, "features_off": {}}
         shown = kernel.report(self.paths)
         return {"kernel": shown["kernel"], "kernel_checks": shown["checks"],
-                "features_off": kernel.features_off(self.paths)}
+                "features_off": kernel.features_off(self.paths, shown["kernel"]["kind"])}
 
     # As run-os reads MOWBITE_HARDWARE: only false keeps the drivers off.
     def _drivers_on(self):
@@ -194,7 +193,7 @@ class Host:
         self._setup_until = self.gesture.until()
         shown = (self._os, trial.active(self.paths), self.wifi.status(), self._setup_until,
                  tuple(self.reboot_failed.values()), self.ssh.status(), self._drivers_on(),
-                 json.dumps(self._kernel_shown()))
+                 self._kernel_shown())
         if shown != self._shown:
             self._shown = shown
             self.publish(HOST_STATUS, json.dumps(self.host_status()), True)

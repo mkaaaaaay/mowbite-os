@@ -21,12 +21,19 @@ MAX_BYTES = 1024 * 1024 * 1024
 FIELDS = ("min_app", "version", "api", "api_break", "interface", "files_version", "platforms")
 
 
-def sha256(path):
+# Of the whole file, or of its first size bytes (None when it ends before).
+def sha256(path, size=None):
     digest = hashlib.sha256()
+    left = size
     with open(path, "rb") as f:
-        while chunk := f.read(1 << 20):
+        while left is None or left > 0:
+            chunk = f.read(1 << 20 if left is None else min(1 << 20, left))
+            if not chunk:
+                break
             digest.update(chunk)
-    return digest.hexdigest()
+            if left is not None:
+                left -= len(chunk)
+    return None if left else digest.hexdigest()
 
 
 # The component a bundle file names: mowbite-<component>-<revision>.tar.gz.
