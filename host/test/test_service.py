@@ -9,6 +9,7 @@ import hmac
 import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -1678,6 +1679,132 @@ class BrokerTest(unittest.TestCase):
             client.stop()
         finally:
             app.stop()
+
+
+@unittest.skipUnless(shutil.which("mosquitto"), "no mosquitto")
+class ArmedBrokerTest(CallsBase):
+    """mowbite-host as main.py runs it behind an armed login: the broker with the files the host writes, the host on
+    the internal listener with its main loop, a device account of the app on the outer one with MQTT 5."""
+
+    DEVICE = {"id": "abcdefghij", "kind": "device", "name": "Phone", "created": 0}
+    APP_ID = "mb_qd9G7J9z2gDj4oCAt-kkmA"
+
+    def setUp(self):
+        super().setUp()
+        import signal
+        import subprocess
+        import paho.mqtt.client as mqtt
+        from mowbite_host import broker
+        self.mqtt = mqtt
+        os.makedirs(os.path.dirname(self.paths.mosquitto_unit), exist_ok=True)
+        self.write(self.paths.mosquitto_unit, "")
+        os.makedirs(os.path.dirname(self.paths.mosquitto_conf), exist_ok=True)
+        # mosquitto reads its files as the user mosquitto once it gave up root.
+        os.chmod(self.root, 0o755)
+        self.process = None
+
+        def start_broker():
+            if self.process:
+                self.process.terminate()
+                self.process.wait()
+            self.process = subprocess.Popen(["mosquitto", "-c", self.paths.mosquitto_conf],
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                try:
+                    socket.create_connection(("127.0.0.1", outer), 0.2).close()
+                    return
+                except OSError:
+                    time.sleep(0.05)
+
+        def systemctl(argv):
+            if argv[1] == "restart":
+                start_broker()
+            elif argv[1] == "kill" and self.process:
+                self.process.send_signal(signal.SIGHUP)
+                time.sleep(0.3)
+            return 0, "", ""
+        self.commands.on(["systemctl"], systemctl)
+        self.auth = auth.Auth(self.paths, self.commands, at_rest=lambda: None, quiet=lambda: False,
+                              info=lambda: {"name": None, "platform": "tron"},
+                              read_topics=lambda: [service.HOST_STATUS, service.UPDATE_STATUS])
+        self.auth.files.ports = (support.free_port(), support.free_port(), support.free_port())
+        internal, outer, _ = self.auth.files.ports
+        self.device_key = "devicekey"
+        self.auth.login.state = "unset"
+        self.auth.login._accounts.append({**self.DEVICE, "key_hash": auth.key_line(self.device_key)})
+        self.assertEqual(self.auth.prepare(at_rest=True), "login")
+
+        host = None
+        # The routing of broker.attach and main.run, on the port of this broker.
+        self.client = broker.Broker("127.0.0.1", internal, "mowbite-host",
+                                    [("rpc/request", 1), *self.auth.subscriptions()],
+                                    on_message=lambda m: host and host.on_message(m),
+                                    on_connect=lambda: host and host.connected(),
+                                    will=(service.HOST_STATUS, service.OFFLINE), login=("host", self.auth.host_key))
+        self.auth.publish = self.client.publish
+        self.auth.connected = lambda: self.client.connected
+        host = self.host = service.Host(self.paths, self.updater, self.watch, self.fake, self.client.publish,
+                                        self.commands, auth=self.auth, cellular=FakeCellular())
+        self.updater.on_change = self.host.update_changed
+        self.client.start()
+        self.stopping = threading.Event()
+        self.loop = threading.Thread(target=self.host.run, kwargs={"stop": self.stopping.is_set}, daemon=True)
+        self.loop.start()
+        self.app = self.device()
+
+    def tearDown(self):
+        self.app.loop_stop()
+        self.app.disconnect()
+        self.stopping.set()
+        self.loop.join(5)
+        self.client.stop()
+        if self.process:
+            self.process.terminate()
+            self.process.wait()
+        super().tearDown()
+
+    # The app as it connects once signed in: its client id, MQTT 5, its own response topic and the retained statuses.
+    def device(self):
+        self.got = {}
+        self.arrived = threading.Condition()
+
+        def message(client, userdata, m):
+            with self.arrived:
+                self.got.setdefault(m.topic, []).append(json.loads(m.payload))
+                self.arrived.notify_all()
+        app = self.mqtt.Client(client_id=self.APP_ID, protocol=self.mqtt.MQTTv5)
+        app.username_pw_set("d-" + self.DEVICE["id"], self.device_key)
+        app.on_message = message
+        app.on_connect = lambda c, *_: c.subscribe([("rpc/response", 0), ("rpc/response/" + self.APP_ID, 0),
+                                                    (service.HOST_STATUS, 0), (service.UPDATE_STATUS, 0)])
+        app.connect("127.0.0.1", self.auth.files.ports[1])
+        app.loop_start()
+        return app
+
+    def wait(self, topic, test=lambda payload: True):
+        with self.arrived:
+            self.arrived.wait_for(lambda: any(test(p) for p in self.got.get(topic, [])), timeout=8)
+            return [p for p in self.got.get(topic, []) if test(p)]
+
+    def call(self, method, params):
+        from paho.mqtt.packettypes import PacketTypes
+        from paho.mqtt.properties import Properties
+        props = Properties(PacketTypes.PUBLISH)
+        props.ResponseTopic = "rpc/response/" + self.APP_ID
+        self.app.publish("rpc/request", json.dumps({"jsonrpc": "2.0", "method": method, "params": params,
+                                                    "id": "app-" + method}), properties=props)
+        answers = self.wait("rpc/response/" + self.APP_ID, lambda p: p.get("id") == "app-" + method)
+        self.assertTrue(answers, f"{method} not answered")
+        return answers[0]
+
+    def test_host_answers_a_signed_in_device(self):
+        self.assertTrue(self.wait(service.HOST_STATUS, lambda p: p.get("online") is True))
+        self.assertTrue(self.wait(service.UPDATE_STATUS))
+        version = {"app_version": "1.5.0-preview.27"}
+        self.assertIn("components", self.call("update.status", version)["result"])
+        self.assertIn("components", self.call("update.check", version)["result"])
+        self.assertEqual(self.call("host.cellular_get", {})["result"]["mode"], "off")
 
 
 if __name__ == "__main__":
