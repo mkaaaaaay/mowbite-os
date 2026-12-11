@@ -4,5 +4,5 @@
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")"
-sha256sum packages.txt build-base.sh ../lpac/build.sh ../lpac/patches/*.patch
+sha256sum packages.txt build-base.sh ../lpac/build.sh ../lpac/compile.sh ../lpac/patches/*.patch
 (cd files && find . -name __pycache__ -prune -o ! -type d -print | sort | sed 's/^/file /')

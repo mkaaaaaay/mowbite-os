@@ -1190,8 +1190,9 @@ adds a `Hardware` entry to `HARDWARE` in `modem.py`:
   off. `driver` in `Hardware` names the kernel driver of `net`, to notice it under another name. Add
   `interface-name:<net>` and `driver:<driver>` to `no-auto-default` of NetworkManager (`30-mobile.conf` of the Tron)
   so no automatic profile comes up before it.
-- eSIM: lpac as its own program (AGPL-3.0; the Tron: `platform/tron/lpac/build.sh`, with its sources and patches
-  under `share/source`). The host runs the one the OS bundle brings as `<os>/lpac`, else the one of the base under
+- eSIM: lpac as its own program (AGPL-3.0; the Tron: `platform/tron/lpac/compile.sh`, run by a stage of
+  `docker/os.Dockerfile` for the bundle and by `build.sh` for the base, with its sources and patches under
+  `share/source`). The host runs the one the OS bundle brings as `<os>/lpac`, else the one of the base under
   `/usr/lib/mowbite/lpac`; it has to run from either folder (libraries and drivers found relative to the program),
   and the bundle check runs `ldd` on it,
   driver `at_csim`; check first that the modem passes long chip steps through `AT+CSIM` (`AT+CGLA` broke off after

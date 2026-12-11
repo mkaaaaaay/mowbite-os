@@ -1,12 +1,13 @@
 #!/bin/bash
-# A bundle of MowBite OS for mowbite-host on the Tron from an arm64 image of docker/os.Dockerfile (a loaded image or the
-# .tar of docker save): <out dir>/mowbite-os-<revision>.tar.gz with <revision>/install, planner, app (when the image has
-# one, readable for mowbite-web), tools (the safety measurement for mowbite-measure), revision, LICENSE (of this repo at
-# the commit; planner and app keep their own) and bundle.json (format 2). serial is the commit time of the image's
-# commit and base the rootfs version it needs, both read from this repo at that commit; from the image api and
-# api_break (its schema), planner_files_version (data_schema.json of mowbite_bridge), planner_interface (contract.json
-# of its planner, none without one) and bundled, what it brings of planner and app; platforms, the mowers it is for,
-# from PLATFORMS (names separated by spaces, tron without it). Unsigned; the owner signs it with sign-bundle.sh.
+# A bundle of MowBite OS for mowbite-host on the Tron from an arm64 image of docker/os.Dockerfile (a loaded image or
+# the .tar of docker save): <out dir>/mowbite-os-<revision>.tar.gz with <revision>/install, planner, app (when the
+# image has one, readable for mowbite-web), tools (the safety measurement for mowbite-measure), lpac (for the eSIM,
+# with its sources), revision, LICENSE (of this repo at the commit; planner and app keep their own) and bundle.json
+# (format 2). serial is the commit time of the image's commit and base the rootfs version it needs, both read from
+# this repo at that commit; from the image api and api_break (its schema), planner_files_version (data_schema.json of
+# mowbite_bridge), planner_interface (contract.json of its planner, none without one) and bundled, what it brings of
+# planner and app; platforms, the mowers it is for, from PLATFORMS (names separated by spaces, tron without it).
+# Unsigned; the owner signs it with sign-bundle.sh.
 set -euo pipefail
 platforms=${PLATFORMS:-tron}
 if [ $# -ne 2 ]; then
@@ -51,6 +52,8 @@ if [ -f "$work/app/app.json" ]; then
     mv "$work/app" "$work/$revision/app"
 fi
 docker cp -q "$container:/ws/tools" "$work/$revision/tools"
+docker cp -q "$container:/opt/lpac" "$work/$revision/lpac"
+test -x "$work/$revision/lpac/bin/lpac" || { echo "$image has no lpac in /opt/lpac" >&2; exit 1; }
 docker cp -q "$container:/opt/runtime-packages.txt" "$work/runtime-packages.txt"
 printf '%s\n' "$base_packages" > "$work/base-packages.txt"
 printf '%s\n' "$commit" > "$work/$revision/revision"

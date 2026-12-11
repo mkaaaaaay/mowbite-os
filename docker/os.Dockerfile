@@ -52,6 +52,14 @@ RUN case "$TARGETARCH" in \
  && tar -xzf /tmp/mediamtx.tar.gz -C /opt/mediamtx mediamtx LICENSE \
  && rm /tmp/mediamtx.tar.gz
 
+# lpac (AGPL-3.0) for the eSIM of the Tron, relocatable, with its sources: platform/tron/lpac/compile.sh, under qemu
+# on arm64. make-bundle.sh puts it into the bundle, where mowbite-host takes it before the lpac of the base. Empty on
+# amd64.
+FROM ros:${ROS_DISTRO}-ros-base AS lpac
+ARG TARGETARCH
+COPY platform/tron/lpac /tmp/lpac
+RUN if [ "$TARGETARCH" = arm64 ]; then /tmp/lpac/compile.sh /opt/lpac; else mkdir /opt/lpac; fi
+
 # The folder with MowBite-web.zip, replaced by --build-context app=<folder>; empty without one.
 FROM scratch AS app
 
@@ -224,6 +232,7 @@ RUN apt-get update \
 # packages leaves these layers as they are.
 COPY --from=mpp /opt/mpp /ws/install/mpp
 COPY --from=mediamtx /opt/mediamtx /ws/install/mediamtx
+COPY --from=lpac /opt/lpac /opt/lpac
 COPY --from=build /opt/mowbite_planner /opt/mowbite_planner
 COPY --from=build /ws/install /ws/install
 # The safety measurement runs on the image that drives (the driver's normal caps, no fast runs of M8).
@@ -240,7 +249,7 @@ COPY src/mowbite_bringup/config/fastdds_loopback.xml /etc/mowbite/fastdds_loopba
 ENV ROS_AUTOMATIC_DISCOVERY_RANGE=SYSTEM_DEFAULT FASTRTPS_DEFAULT_PROFILES_FILE=/etc/mowbite/fastdds_loopback.xml
 # Every library a binary of the image links must be there.
 RUN . /ws/install/setup.sh \
- && find /ws/install /opt/mowbite_planner -type f | while read -r f; do \
+ && find /ws/install /opt/mowbite_planner /opt/lpac -type f | while read -r f; do \
       if [ "$(head -c 4 "$f" | tail -c 3)" = "ELF" ]; then ldd "$f" | sed -n "s|^\(.*not found\)|$f: \1|p"; fi; \
     done > /tmp/missing \
  && if [ -s /tmp/missing ]; then cat /tmp/missing; exit 1; fi \
