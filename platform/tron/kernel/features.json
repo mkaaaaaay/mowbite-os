@@ -1,0 +1,4 @@
+{
+ "watchdog_reboot": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"},
+ "cellular_vpn": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"}
+}

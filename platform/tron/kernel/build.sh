@@ -16,7 +16,10 @@ SOURCE_COMMIT=470f9dccbdc42e7b8a824d0a5c5640a10e9457d2
 GCC_NAME=gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu
 GCC_URL=https://developer.arm.com/-/media/Files/downloads/gnu-a/10.3-2021.07/binrel/$GCC_NAME.tar.xz
 GCC_SHA256=1e33d53dea59c8de823bbdfe0798280bdcd138636c7060da9d77a97ded095a84
-RELEASE=6.12.69-mowbite
+# Raised for every build that goes to a mower: each build has its own release name, so the modules of the kernel on
+# boot and of the one on trial in recovery lie side by side. The name ends in -mowbite, which the rootfs looks for.
+BUILD=10
+RELEASE=6.12.69-$BUILD-mowbite
 # Fixed build stamps (the commit time of the source), so the same inputs give the same files.
 STAMP="2026-06-29 10:55:55 UTC"
 EPOCH=1782730555
@@ -84,8 +87,8 @@ merge /kernel/vendor.config
 cp .config "$B/base.expanded"
 merge /kernel/tron.config
 
-make -s -j"$CPUS" Image modules 2> "$B/warnings.txt"
-make -s -j"$CPUS" INSTALL_MOD_PATH="$B/modroot" INSTALL_MOD_STRIP=1 modules_install
+make -s -j"$CPUS" EXTRAVERSION=-$BUILD Image modules 2> "$B/warnings.txt"
+make -s -j"$CPUS" EXTRAVERSION=-$BUILD INSTALL_MOD_PATH="$B/modroot" INSTALL_MOD_STRIP=1 modules_install
 test "$(cat include/config/kernel.release)" = "$RELEASE"
 rm -f "$B/modroot/lib/modules/$RELEASE/build" "$B/modroot/lib/modules/$RELEASE/source"
 
