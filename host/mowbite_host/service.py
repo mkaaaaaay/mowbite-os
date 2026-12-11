@@ -12,14 +12,14 @@ import re
 import threading
 import time
 
-from mowbite_host import Refused, alerts, cellular, command, files, gate, gesture, ssh, trial, wifi
+from mowbite_host import Refused, alerts, cellular, command, files, gate, gesture, kernel, ssh, trial, wifi
 from mowbite_host.updater import COMPONENTS
 
 SCHEMA = 1
 HOST_STATUS = "mowbite/host/status"
 UPDATE_STATUS = "mowbite/update/status"
-METHODS = ("host.confirm_start", "host.hardware", "host.restart_os", "host.ssh", "host.usb_mode", "host.wifi_scan",
-           "host.wifi_set", "update.abort", "update.check", "update.rollback", "update.set_auto", "update.set_channel",
+METHODS = ("host.confirm_start", "host.hardware", "host.kernel_probe", "host.restart_os", "host.ssh",
+           "host.usb_mode", "host.wifi_scan", "host.wifi_set", "update.abort", "update.check", "update.rollback", "update.set_auto", "update.set_channel",
            "update.start", "update.status")
 # Only on a mower with a modem (modem.HARDWARE of its platform).
 CELLULAR_METHODS = ("host.cellular_get", "host.cellular_restart", "host.cellular_set", "host.esim_add",
@@ -44,9 +44,12 @@ WIFI_WAIT_RETRY = 60.0
 LOOK_EVERY = 2.0
 # How often the trial period is held while the first installation runs; the tool lets it go after 30 min.
 HOLD_EVERY = 60.0
-# host.usb_mode answers first and reboots this much later.
+# host.usb_mode and host.kernel_probe answer first and reboot this much later.
 REBOOT_AFTER = 2.0
 LOADER_REBOOT = ("systemctl", "--no-block", "--reboot-argument=loader", "reboot")
+# One start of the kernel on recovery: U-Boot sets the mode back to normal before the kernel starts, so any later
+# start (a panic, the watchdog, power off and on) comes from boot, the vendor's kernel, again.
+RECOVERY_REBOOT = ("systemctl", "--no-block", "--reboot-argument=recovery", "reboot")
 RESPONSE_TOPIC = re.compile(r"rpc/response/[A-Za-z0-9._-]{1,64}")
 MAX_CORRELATION = 1024
 # Requests beyond this many waiting are dropped.
@@ -114,8 +117,8 @@ class Host:
         self._setup_until = None
         self.requests = queue.Queue(maxsize=MAX_WAITING)
         self.rebooting = False
-        # The last restart into the USB mode that failed: {t, error}, None after a new try.
-        self.usb_mode_failed = None
+        # The last reboot of host.usb_mode and of host.kernel_probe that failed: {t, error}, None after a new try.
+        self.reboot_failed = {"usb_mode": None, "kernel_probe": None}
         self._os = None
         self._shown = None
         self._update_text = None
@@ -138,6 +141,7 @@ class Host:
             "host.wifi_scan": lambda p: self.wifi.scan(),
             "host.wifi_set": lambda p: self.wifi.set(p.get("ssid"), p.get("password"), p.get("hidden", False)),
             "host.usb_mode": self._usb_mode,
+            "host.kernel_probe": self._kernel_probe,
             "host.ssh": self._ssh,
         }
         if cellular:
@@ -159,7 +163,16 @@ class Host:
                 "setup_wifi": {"until": self._setup_until} if self._setup_until else None,
                 "setup_wifi_gesture": self.gesture.describe(), "ssh": self.ssh.status(),
                 "hardware": self._drivers_on(),
-                "usb_mode_failed": self.usb_mode_failed}
+                "usb_mode_failed": self.reboot_failed["usb_mode"],
+                "kernel_probe_failed": self.reboot_failed["kernel_probe"], **self._kernel_shown()}
+
+    # The kernel and what of the hardware came up under it, and the features it lacks; only on a Tron.
+    def _kernel_shown(self):
+        if not self._tron():
+            return {"kernel": None, "kernel_checks": {}, "features_off": {}}
+        shown = kernel.report(self.paths)
+        return {"kernel": shown["kernel"], "kernel_checks": shown["checks"],
+                "features_off": kernel.features_off(self.paths)}
 
     # As run-os reads MOWBITE_HARDWARE: only false keeps the drivers off.
     def _drivers_on(self):
@@ -179,8 +192,9 @@ class Host:
                 print("login: the broker runs its configuration now, the host starts again", flush=True)
                 self.restart_self()
         self._setup_until = self.gesture.until()
-        shown = (self._os, trial.active(self.paths), self.wifi.status(), self._setup_until, self.usb_mode_failed,
-                 self.ssh.status(), self._drivers_on())
+        shown = (self._os, trial.active(self.paths), self.wifi.status(), self._setup_until,
+                 tuple(self.reboot_failed.values()), self.ssh.status(), self._drivers_on(),
+                 json.dumps(self._kernel_shown()))
         if shown != self._shown:
             self._shown = shown
             self.publish(HOST_STATUS, json.dumps(self.host_status()), True)
@@ -387,6 +401,12 @@ class Host:
             raise Invalid("challenge has to be 32 to 128 hex digits")
         result = trial.confirm(self.paths, self.run_command, self.watch.read(),
                                self.updater.state.get("first") is True, challenge)
+        if self._tron():
+            shown = kernel.report(self.paths)
+            result.update(shown)
+            signed = kernel.proof(self.paths, challenge, shown)
+            if signed is not None:
+                result["kernel_proof"] = signed
         self.look()
         return result
 
@@ -396,35 +416,50 @@ class Host:
         self.look()
         return result
 
-    # Tron only: through the gate (hold_for_reboot), then a reboot into the loader mode of U-Boot, where the PC program
-    # reaches the mower over USB. The answer goes out before the reboot.
-    def _usb_mode(self, params):
+    def _tron(self):
         try:
             with open(self.paths.device_tree, "rb") as f:
                 rockchip = b"rockchip,rk3588" in f.read()
         except OSError:
             rockchip = False
-        if not rockchip or self.updater.platform() != "tron":
+        return rockchip and self.updater.platform() == "tron"
+
+    # Tron only: through the gate (hold_for_reboot), then a reboot into the loader mode of U-Boot, where the PC program
+    # reaches the mower over USB. The answer goes out before the reboot.
+    def _usb_mode(self, params):
+        if not self._tron():
             raise Refused("UNSUPPORTED", "only a Tron has the USB mode")
-        self.updater.give_way()
-        self.updater.hold_for_reboot()
-        self.usb_mode_failed = None
-        self.rebooting = True
-        timer = threading.Timer(REBOOT_AFTER, self._reboot_loader)
-        timer.daemon = True
-        timer.start()
+        self._reboot_soon("usb_mode", LOADER_REBOOT)
         return {"rebooting": True}
 
-    def _reboot_loader(self):
+    # Tron only: the one trial start of the kernel the installer wrote to recovery (kernel.check_probe), through the
+    # gate like host.usb_mode; its report comes in host.confirm_start of that start.
+    def _kernel_probe(self, params):
+        if not self._tron():
+            raise Refused("UNSUPPORTED", "only a Tron has a kernel on trial")
+        kernel.check_probe(self.paths)
+        self._reboot_soon("kernel_probe", RECOVERY_REBOOT)
+        return {"rebooting": True}
+
+    def _reboot_soon(self, name, reboot):
+        self.updater.give_way()
+        self.updater.hold_for_reboot()
+        self.reboot_failed[name] = None
+        self.rebooting = True
+        timer = threading.Timer(REBOOT_AFTER, self._reboot, (name, reboot))
+        timer.daemon = True
+        timer.start()
+
+    def _reboot(self, name, reboot):
         try:
-            code, _, err = self.run_command(list(LOADER_REBOOT))
+            code, _, err = self.run_command(list(reboot))
         except OSError as error:
             code, err = 1, str(error)
         if code != 0:
-            print(f"usb_mode: the reboot failed: {err or code}", flush=True)
+            print(f"{name}: the reboot failed: {err or code}", flush=True)
             self.updater.release_hold()
             # The next look of the main loop sends it in mowbite/host/status.
-            self.usb_mode_failed = {"t": int(time.time()), "error": str(err or f"exit code {code}")}
+            self.reboot_failed[name] = {"t": int(time.time()), "error": str(err or f"exit code {code}")}
             self.rebooting = False
 
     # A step of the main loop that fails (a full or read-only disk) is logged once per text; the host goes on.

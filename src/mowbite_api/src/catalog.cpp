@@ -38,6 +38,21 @@ Field Whole(std::string name, std::string unit, double min, double max, std::str
   return field;
 }
 
+// The running kernel of a Tron, in host.confirm_start.
+Field KernelOf(bool required) {
+  return Object("kernel", "Tron only: the running kernel",
+                {Text("release", "As uname -r"), Text("kind", "mowbite: the MowBite kernel, else vendor", true,
+                                                     {"mowbite", "vendor"})},
+                required);
+}
+
+Field KernelChecks(bool required) {
+  return Open(Object("checks",
+                     "Tron only: {check: ok | missing} of the hardware MowBite OS needs under this kernel (wlan, mcu, "
+                     "cameras, npu, modem, watchdog); ok once the kernel brought up its drivers",
+                     {}, required));
+}
+
 Field Client() {
   Field field = Text("client", "Who sent the command (app, ha), for the log and the events of its step", false);
   field.pattern = kClientPattern;
@@ -1938,6 +1953,11 @@ const std::vector<Method>& Methods() {
                     "missing without a challenge or an id",
                     false),
                List("notes", "Other services that failed, as \"failed: <unit>\"; missing without", Type::kString,
+                    false),
+               KernelOf(false), KernelChecks(false),
+               Text("kernel_proof",
+                    "Tron only: HMAC-SHA256 in hex under the install id of the challenge, \":\" and {kernel, checks} "
+                    "as JSON with sorted keys, no spaces and only ASCII; missing without a challenge or an id",
                     false)}),
        kHostOffered},
       {"host.wifi_scan", "mowbite_host",
@@ -2030,6 +2050,15 @@ const std::vector<Method>& Methods() {
        "that has not begun its switch ends for it (result aborted); during a switch HOLD. UNSUPPORTED on other "
        "mowers. A restart that fails gives the hold back and shows as usb_mode_failed {t (unix s), error} in "
        "mowbite/host/status until the next try",
+       NoParams(), Object("result", "Answered before the restart", {Bool("rebooting", "Always true")}), kHostOffered},
+      {"host.kernel_probe", "mowbite_host",
+       "Tron only: restarts the mower once into the kernel the installer wrote to recovery, through the gate of "
+       "host.usb_mode; any later start comes from boot again. Its report comes in host.confirm_start of that start. "
+       "INVALID while that kernel runs already, NO_TRIAL_KERNEL unless recovery carries it "
+       "(/etc/mowbite/kernel-trial.json), UNSUPPORTED on other mowers. A restart that fails gives the hold back and "
+       "shows as kernel_probe_failed {t (unix s), error} in mowbite/host/status until the next try. kernel {release, "
+       "kind}, kernel_checks and features_off {feature: reason} (what the app leaves out, reason KERNEL_VENDOR) in "
+       "mowbite/host/status tell the running kernel on a Tron, null, {} and {} elsewhere",
        NoParams(), Object("result", "Answered before the restart", {Bool("rebooting", "Always true")}), kHostOffered},
       {"host.ssh", "mowbite_host",
        "SSH of the owner, off from the start: on with a password of root, or off. A new password needs no old one; "

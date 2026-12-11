@@ -5,6 +5,9 @@ import mowbite_boot
 
 from mowbite_host import files
 
+# The folder of this package, where pack.sh puts the kernel rules of the Tron.
+PACKAGE = os.path.dirname(os.path.abspath(__file__))
+
 # The OS reads these files from the environment of its service, the last one winning.
 ENV_FILES = ("/usr/lib/mowbite/os.defaults", "/etc/mowbite/os.conf")
 
@@ -61,6 +64,13 @@ class Paths:
         self.trial_tool = p + "/usr/lib/mowbite/probezeit"
         # A random id from the pack of the installer, the key of the proof in host.confirm_start.
         self.install_id = p + "/etc/mowbite/install-id"
+        # The kernel (kernel.py): what runs, the kernel the installer wrote to recovery for one trial start, and the
+        # rules of platform/tron/kernel that come with the host.
+        self.osrelease = p + "/proc/sys/kernel/osrelease"
+        self.kernel_trial = p + "/etc/mowbite/kernel-trial.json"
+        self.recovery = p + "/dev/disk/by-partlabel/recovery"
+        self.kernel_checks = os.path.join(PACKAGE, "kernel", "checks.json")
+        self.kernel_features = os.path.join(PACKAGE, "kernel", "features.json")
         # Profiles of NetworkManager; the host writes its WLAN profiles there as mowbite-wifi-*.nmconnection.
         self.nm_connections = p + "/etc/NetworkManager/system-connections"
         # The mobile modem (cellular.py): its pins, its settings and log (root only), the lock of its AT port, lpac.

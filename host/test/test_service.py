@@ -22,8 +22,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "boot"))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from mowbite_host import Refused, auth, cellular, files, gesture, installer, main, os_state, probe, service  # noqa: E402
-from mowbite_host import updater, wifi  # noqa: E402
+from mowbite_host import Refused, auth, cellular, files, gesture, installer, kernel, main, os_state, probe  # noqa: E402
+from mowbite_host import service, updater, wifi  # noqa: E402
 from mowbite_host import paths as paths_mod  # noqa: E402
 from mowbite_host.command import nmcli_fields  # noqa: E402
 from mowbite_host.broker import Message  # noqa: E402
@@ -667,6 +667,142 @@ class UsbModeTest(CallsBase):
 
     def test_no_failure_without_a_try(self):
         self.assertIsNone(self.host.host_status()["usb_mode_failed"])
+
+
+KERNEL_RULES = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "platform", "tron", "kernel")
+ITB = b"FIT image of the kernel on trial" * 100
+
+
+class KernelTest(CallsBase):
+    def setUp(self):
+        super().setUp()
+        self.install()
+        self.write(self.paths.device_tree, "airseekers,tron\0rockchip,rk3588\0")
+        self.write(self.paths.env_files[1], "MOWBITE_PLATFORM=tron\n")
+        self.paths.kernel_checks = os.path.join(KERNEL_RULES, "checks.json")
+        self.paths.kernel_features = os.path.join(KERNEL_RULES, "features.json")
+        with open(self.paths.kernel_checks) as f:
+            self.rules = json.load(f)
+        for rule in self.rules.values():
+            for path in rule["all"]:
+                self.write(self.paths.prefix + path, "")
+        self.write(self.paths.osrelease, "5.10.209\n")
+        self.commands.on(list(service.RECOVERY_REBOOT), (0, "", ""))
+        self.fake.holds.clear()
+        self.after = service.REBOOT_AFTER
+        service.REBOOT_AFTER = 0.05
+
+    def tearDown(self):
+        service.REBOOT_AFTER = self.after
+        super().tearDown()
+
+    def on_trial(self, release="6.12.69-10-mowbite", itb=ITB):
+        self.write(self.paths.kernel_trial, json.dumps(
+            {"release": release, "boot_itb": {"size": len(itb), "sha256": hashlib.sha256(itb).hexdigest()}}))
+        os.makedirs(os.path.dirname(self.paths.recovery), exist_ok=True)
+        with open(self.paths.recovery, "wb") as f:
+            f.write(ITB + b"\0" * 4096)
+
+    def probe(self):
+        return self.answer("host.kernel_probe")
+
+    def rebooted(self):
+        time.sleep(0.3)
+        return self.commands.ran(*service.RECOVERY_REBOOT) != []
+
+    # The vector of the installer (net.rs): the same report gives the same proof on both sides.
+    def test_the_proof_of_the_installer(self):
+        self.write(self.paths.install_id, "0123456789abcdef0123456789abcdef\n")
+        shown = {"kernel": {"release": "6.12.69-10-mowbite", "kind": "mowbite"},
+                 "checks": {"wlan": "ok", "mcu": "ok", "cameras": "ok", "npu": "unknown", "modem": "missing",
+                            "watchdog": "ok"}}
+        self.assertEqual(kernel.proof(self.paths, "c1", shown),
+                         "71dae8b1f2470e4fd4d2d7dff1848b5cee1340ab2fb688689d67257bf746ff7d")
+        self.assertIsNone(kernel.proof(self.paths, None, shown))
+
+    def test_confirm_start_tells_the_kernel_proven(self):
+        self.write(self.paths.osrelease, "6.12.69-10-mowbite\n")
+        os.remove(self.paths.prefix + "/sys/class/watchdog/watchdog0")
+        self.write(self.paths.install_id, "00112233445566778899aabbccddeeff\n")
+        challenge = "cd" * 16
+        result = self.answer("host.confirm_start", {"challenge": challenge})["result"]
+        self.assertEqual(result["kernel"], {"release": "6.12.69-10-mowbite", "kind": "mowbite"})
+        self.assertEqual(result["checks"], {name: "missing" if name == "watchdog" else "ok" for name in self.rules})
+        report = json.dumps({"kernel": result["kernel"], "checks": result["checks"]}, sort_keys=True,
+                            separators=(",", ":"))
+        want = hmac.new(b"00112233445566778899aabbccddeeff", f"{challenge}:{report}".encode(),
+                        hashlib.sha256).hexdigest()
+        self.assertEqual(result["kernel_proof"], want)
+        self.assertNotIn("kernel_proof", self.answer("host.confirm_start")["result"])
+
+    # A check is ok only with every path of its rule.
+    def test_one_camera_missing(self):
+        os.remove(self.paths.prefix + self.rules["cameras"]["all"][1])
+        self.assertEqual(kernel.checks(self.paths)["cameras"], "missing")
+
+    def test_the_status_of_the_vendor_kernel_and_of_ours(self):
+        status = self.host.host_status()
+        self.assertEqual(status["kernel"], {"release": "5.10.209", "kind": "vendor"})
+        with open(self.paths.kernel_features) as f:
+            listed = json.load(f)
+        self.assertEqual(status["features_off"], {name: "KERNEL_VENDOR" for name in listed})
+        self.assertEqual(status["kernel_checks"]["wlan"], "ok")
+        self.write(self.paths.osrelease, "6.12.69-10-mowbite\n")
+        self.assertEqual(self.host.host_status()["features_off"], {})
+
+    def test_nothing_of_the_kernel_on_other_mowers(self):
+        self.write(self.paths.env_files[1], "MOWBITE_PLATFORM=nx60i\n")
+        status = self.host.host_status()
+        self.assertEqual((status["kernel"], status["kernel_checks"], status["features_off"]), (None, {}, {}))
+        self.assertNotIn("kernel", self.answer("host.confirm_start")["result"])
+        self.assertEqual(self.probe()["error"]["data"]["reason"], "UNSUPPORTED")
+
+    def test_without_rules_no_checks(self):
+        self.paths.kernel_checks = self.paths.prefix + "/missing.json"
+        self.assertEqual(kernel.checks(self.paths), {})
+
+    def test_the_probe_restarts_into_recovery(self):
+        self.on_trial()
+        self.fake.session(charging=False)
+        self.assertEqual(self.probe()["result"], {"rebooting": True})
+        self.assertTrue(self.rebooted())
+        self.assertTrue(os.path.exists(self.paths.hold))
+
+    def test_no_probe_without_the_kernel_on_recovery(self):
+        self.assertEqual(self.probe()["error"]["data"]["reason"], "NO_TRIAL_KERNEL")
+        self.on_trial(itb=ITB[:-1] + b"!")
+        self.assertEqual(self.probe()["error"]["data"]["reason"], "NO_TRIAL_KERNEL")
+        self.on_trial(itb=ITB + b"\0" * 8192)
+        self.assertEqual(self.probe()["error"]["data"]["reason"], "NO_TRIAL_KERNEL")
+        os.remove(self.paths.recovery)
+        self.on_trial()
+        os.remove(self.paths.recovery)
+        self.assertEqual(self.probe()["error"]["data"]["reason"], "NO_TRIAL_KERNEL")
+        self.assertFalse(self.rebooted())
+        self.assertEqual(self.fake.holds, [])
+
+    def test_no_probe_while_that_kernel_runs(self):
+        self.on_trial()
+        self.write(self.paths.osrelease, "6.12.69-10-mowbite\n")
+        self.assertEqual(self.probe()["error"]["data"]["reason"], "INVALID")
+        self.assertFalse(self.rebooted())
+
+    def test_refused_while_it_works(self):
+        self.on_trial()
+        self.fake.session(state="MOWING")
+        self.assertEqual(self.probe()["error"]["data"]["reason"], "BUSY")
+        self.assertFalse(self.rebooted())
+
+    def test_a_failed_reboot_gives_the_hold_back(self):
+        self.on_trial()
+        self.commands.on(list(service.RECOVERY_REBOOT), (1, "", "Access denied"))
+        with redirect_stdout(StringIO()):
+            self.assertEqual(self.probe()["result"], {"rebooting": True})
+            self.assertTrue(self.rebooted())
+        self.assertFalse(os.path.exists(self.paths.hold))
+        status = self.host.host_status()
+        self.assertEqual(status["kernel_probe_failed"]["error"], "Access denied")
+        self.assertIsNone(status["usb_mode_failed"])
 
 
 KEY = "Geheim:Schl\\uessel 42"
