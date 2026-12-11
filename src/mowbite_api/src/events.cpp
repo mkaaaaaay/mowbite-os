@@ -118,7 +118,7 @@ UserTexts MarkerTexts(const std::string& code) {
          {"Dock-Kamera misst nicht", "Die Kamera zum Dock kann den Marker gerade nicht messen.",
           "Prüfe die Kamera und ihre Einrichtung; das Detail nennt den Grund."}},
         {"en",
-         {"Dock camera not measuring", "The camera towards the dock cannot measure the marker right now.",
+         {"Dock camera not measuring", "The dock camera cannot measure the marker right now.",
           "Check the camera and its setup; the detail names the cause."}}}},
       {"MARKER_NOT_SEEN",
        {{"de",
@@ -1890,7 +1890,7 @@ Field WithoutMarkerCause() {
         "Prüfe die Kamera; die Meldung nennt den Grund."}},
       {"en",
        {"Docking without camera",
-        "The camera towards the dock does not measure, the mower docks by its position. That is less exact.",
+        "The dock camera does not measure, the mower docks by its position. That is less exact.",
         "Check the camera; the message names the cause."}}};
   return field;
 }
