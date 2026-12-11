@@ -969,6 +969,19 @@ class ESim(Base):
         self.assertEqual(env["LPAC_APDU"], "at_csim")
         self.assertEqual(env["LPAC_APDU_AT_DEVICE"], self.cell.port_path)
 
+    def test_lpac_of_the_running_os_before_the_one_of_the_base(self):
+        self.cell.esim_list()
+        self.cell.tick()
+        argv, _, env = self.lpac_calls()[-1]
+        self.assertEqual((argv[0], env["LD_LIBRARY_PATH"]), (self.paths.lpac + "/bin/lpac", self.paths.lpac + "/lib"))
+        bundled = os.path.join(self.paths.os.current, "lpac")
+        os.makedirs(os.path.join(bundled, "bin"))
+        open(os.path.join(bundled, "bin", "lpac"), "w").close()
+        self.cell.esim_list(True)
+        self.cell.tick()
+        argv, _, env = self.lpac_calls()[-1]
+        self.assertEqual((argv[0], env["LD_LIBRARY_PATH"]), (bundled + "/bin/lpac", bundled + "/lib"))
+
     def test_download_keeps_the_code_out_of_everything(self):
         self.job(self.cell.esim_add, CODE, "pw-1234")
         status = self.cell.get()["job"]

@@ -1166,11 +1166,17 @@ class Cellular:
 
     # ---- lpac ------------------------------------------------------------------------------------------------
 
+    # lpac of the running OS where its bundle brings one (root's, as the host unpacked it), else the one of the base.
+    def _lpac_dir(self):
+        bundled = os.path.join(self.paths.os.current, "lpac")
+        return bundled if os.path.isfile(os.path.join(bundled, "bin", "lpac")) else self.paths.lpac
+
     def _lpac(self, *args, stdin=None, kind="list"):
-        binary = os.path.join(self.paths.lpac, "bin", "lpac")
+        folder = self._lpac_dir()
+        binary = os.path.join(folder, "bin", "lpac")
         # Its whole environment: no debug switch of the service's own may make it print what it sends.
         env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LPAC_APDU": "at_csim", "LPAC_APDU_AT_DEVICE": self.port_path,
-               "LD_LIBRARY_PATH": os.path.join(self.paths.lpac, "lib")}
+               "LD_LIBRARY_PATH": os.path.join(folder, "lib")}
         with self._exclusive():
             try:
                 code, out, err = self.command([binary, *args], timeout=LPAC_TIMEOUT[kind], input=stdin, env=env)
