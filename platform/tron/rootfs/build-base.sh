@@ -1,9 +1,10 @@
 #!/bin/bash
 # Base rootfs of MowBite OS for the Airseekers Tron as a tar: Ubuntu 24.04 arm64, ROS 2 Jazzy core, the units and
-# configuration under files/, lpac for the eSIM (../lpac/build.sh, needs docker), no vendor parts, no keys. Without root: mmdebstrap in a user namespace, arm64 binaries
-# through the qemu-user binfmt handler. make-image.sh turns the tar into the image of one mower and lays the current
-# files/ over it, so only a change of packages.txt, of this script or a removal under files/ needs a new base. It
-# rewrites base-packages.txt beside it with the packages the tar holds, the list make-bundle.sh checks bundles against.
+# configuration under files/, lpac for the eSIM (../lpac/build.sh, needs docker), no vendor parts, no keys. Without
+# root: mmdebstrap in a user namespace, arm64 binaries through the qemu-user binfmt handler. make-image.sh turns the
+# tar into the image of one mower and lays the current files/ over it, so only a change of packages.txt, of this
+# script, of the build of lpac or a removal under files/ needs a new base. It rewrites base-packages.txt beside it
+# with the packages the tar holds, the list make-bundle.sh checks bundles against.
 #   build-base.sh <new .tar>
 set -euo pipefail
 OUT=${1:?new .tar}

@@ -50,14 +50,15 @@ trap 'rm -rf "$work"' EXIT
 # Paths of the base tar without the leading ./ for the check of missing parent directories.
 tar -tf "$BASE" | sed 's|^\./||; s|/$||' | sort -u > "$work/base.list"
 
-# files/ of the repo go over the base; the base must come from the same packages.txt and build-base.sh and hold no
-# file that files/ no longer has.
+# files/ of the repo go over the base; the base must come from the same packages.txt, build-base.sh and build of lpac
+# and hold no file that files/ no longer has.
 "$HERE/base-inputs.sh" > "$work/inputs.now"
 tar -xOf "$BASE" ./usr/lib/mowbite/base-inputs > "$work/inputs.base" 2>/dev/null \
     || { echo "$BASE has no base-inputs, build a new base" >&2; exit 1; }
 if ! cmp -s <(grep -v '^file ' "$work/inputs.base") <(grep -v '^file ' "$work/inputs.now") \
     || [ -n "$(LC_ALL=C comm -23 <(grep '^file ' "$work/inputs.base") <(grep '^file ' "$work/inputs.now"))" ]; then
-    echo "$BASE is out of date for packages.txt, build-base.sh or a removal under files/, build a new base" >&2
+    echo "$BASE is out of date for packages.txt, build-base.sh, the build of lpac or a removal under files/," \
+        "build a new base" >&2
     exit 1
 fi
 # The bundles are checked against base-packages.txt, so it has to name what the tar holds.
