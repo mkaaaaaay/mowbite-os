@@ -105,6 +105,11 @@ class RequestTest(HostBase):
         self.assertEqual(self.ask("update.status", call_id=None), [])
         self.assertEqual(len(self.ask("update.status", call_id=None, response_topic="rpc/response/a")), 1)
 
+    # As the bridge: an empty list is a call without arguments, any other list is wrong.
+    def test_params_an_empty_list_is_none(self):
+        self.assertEqual(self.answer("update.status", [])["result"]["phase"], "idle")
+        self.assertEqual(self.answer("update.status", [1])["error"]["data"]["reason"], "INVALID")
+
     def test_status_and_app_version(self):
         answer = self.answer("update.status", {"app_version": "1.5.0"})
         self.assertEqual(answer["result"]["phase"], "idle")

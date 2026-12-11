@@ -295,7 +295,8 @@ class Host:
     def handle(self, request, to, correlation, call_id):
         method = request["method"]
         params = request.get("params")
-        if params is None:
+        # As the bridge: an empty list is JSON-RPC by position without arguments.
+        if params is None or params == []:
             params = {}
         refusal = self.auth.refusal(method) if self.auth is not None else None
         try:
