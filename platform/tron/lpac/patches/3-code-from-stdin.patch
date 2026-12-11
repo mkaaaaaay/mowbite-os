@@ -1,0 +1,69 @@
+--- a/src/applet/profile/download.c
++++ b/src/applet/profile/download.c
+@@ -21,6 +21,18 @@
+ 
+ static volatile int cancelled = 0;
+ 
++/* "-" as the value of -a or -c: the secret is one line of stdin, so it never shows in a command line */
++static char *secret_from_stdin(void) {
++    char line[512];
++    size_t length;
++
++    if (fgets(line, sizeof(line), stdin) == NULL)
++        return NULL;
++    length = strcspn(line, "\r\n");
++    line[length] = '\0';
++    return length == 0 ? NULL : strdup(line);
++}
++
+ #define CANCELPOINT() \
+     if (cancelled) {  \
+         goto err;     \
+@@ -128,8 +140,6 @@
+             break;
+         case 'a':
+             activation_code = strdup(optarg);
+-            if (strncasecmp(activation_code, "LPA:", 4) == 0)
+-                activation_code += 4; // ignore uri scheme
+             break;
+         case 'p':
+             interactive_preview = 1;
+@@ -140,8 +150,8 @@
+             printf("\t -s SM-DP+ Domain\n");
+             printf("\t -m Matching ID\n");
+             printf("\t -i IMEI\n");
+-            printf("\t -c Confirmation Code (Password)\n");
+-            printf("\t -a Activation Code (e.g: 'LPA:***')\n");
++            printf("\t -c Confirmation Code (Password), or - for one line of stdin\n");
++            printf("\t -a Activation Code (e.g: 'LPA:***'), or - for one line of stdin\n");
+             printf("\t -p Interactive preview profile\n");
+             printf("\t -h This help info\n");
+             return -1;
+@@ -150,6 +160,27 @@
+         }
+     }
+ 
++    if (activation_code != NULL && strcmp(activation_code, "-") == 0) {
++        free(activation_code);
++        activation_code = secret_from_stdin();
++        if (activation_code == NULL) {
++            error_function_name = "activation_code";
++            error_detail = strdup("missing on stdin");
++            goto err;
++        }
++    }
++    if (confirmation_code != NULL && strcmp(confirmation_code, "-") == 0) {
++        free(confirmation_code);
++        confirmation_code = secret_from_stdin();
++        if (confirmation_code == NULL) {
++            error_function_name = "confirmation_code";
++            error_detail = strdup("missing on stdin");
++            goto err;
++        }
++    }
++    if (activation_code != NULL && strncasecmp(activation_code, "LPA:", 4) == 0)
++        memmove(activation_code, activation_code + 4, strlen(activation_code + 4) + 1); // ignore uri scheme
++
+     if (activation_code != NULL) {
+         // SGP.22 v2.2.2; Page 111
+         // Section: 4.1 (Activation Code)

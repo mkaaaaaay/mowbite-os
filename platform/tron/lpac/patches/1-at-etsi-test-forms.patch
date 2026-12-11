@@ -1,0 +1,12 @@
+--- a/driver/apdu/at_etsi.c
++++ b/driver/apdu/at_etsi.c
+@@ -28,7 +28,8 @@
+         return false;
+     }
+ 
+-    static const char *commands[] = {"AT+CCHO", "AT+CCHC", "AT+CGLA", NULL};
++    /* EG25-G answers ERROR to the test forms of +CCHC and +CGLA although both commands work */
++    static const char *commands[] = {"AT+CCHO", NULL};
+     for (int index = 0; commands[index] != NULL; index++) {
+         at_emit_command(userdata, "%s=?", commands[index]);
+         if (at_expect(userdata, NULL, NULL) == 0)

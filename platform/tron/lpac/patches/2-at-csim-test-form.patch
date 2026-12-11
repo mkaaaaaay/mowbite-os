@@ -1,0 +1,16 @@
+--- a/driver/apdu/at_etsi_csim.c
++++ b/driver/apdu/at_etsi_csim.c
+@@ -27,11 +27,9 @@
+         return false;
+     }
+ 
++    /* The test form is not answered by every modem; a missing +CSIM shows on the first APDU */
+     at_emit_command(userdata, "AT+CSIM=?");
+-    if (at_expect(userdata, NULL, NULL) != 0) {
+-        fprintf(stderr, "Device missing +CSIM support\n");
+-        return false;
+-    }
++    at_expect(userdata, NULL, NULL);
+ 
+     return true;
+ }

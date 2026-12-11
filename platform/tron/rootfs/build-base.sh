@@ -1,6 +1,6 @@
 #!/bin/bash
 # Base rootfs of MowBite OS for the Airseekers Tron as a tar: Ubuntu 24.04 arm64, ROS 2 Jazzy core, the units and
-# configuration under files/, no vendor parts, no keys. Without root: mmdebstrap in a user namespace, arm64 binaries
+# configuration under files/, lpac for the eSIM (../lpac/build.sh, needs docker), no vendor parts, no keys. Without root: mmdebstrap in a user namespace, arm64 binaries
 # through the qemu-user binfmt handler. make-image.sh turns the tar into the image of one mower and lays the current
 # files/ over it, so only a change of packages.txt, of this script or a removal under files/ needs a new base. It
 # rewrites base-packages.txt beside it with the packages the tar holds, the list make-bundle.sh checks bundles against.
@@ -32,6 +32,7 @@ chmod 644 "$work/ros-archive-keyring.gpg"
 # files/ as root's, without write access for group and others, whoever checked out the repo.
 tar -C "$HERE/files" -cf "$work/files.tar" --owner=0 --group=0 --numeric-owner --mode=go-w .
 "$HERE/base-inputs.sh" > "$work/base-inputs"
+"$HERE/../lpac/build.sh" "$work/lpac.tar"
 chmod 644 "$work/base-inputs"
 
 mmdebstrap --mode=unshare --architectures=arm64 --variant=apt --format=tar \
@@ -39,6 +40,7 @@ mmdebstrap --mode=unshare --architectures=arm64 --variant=apt --format=tar \
     --dpkgopt="$HERE/files/etc/dpkg/dpkg.cfg.d/90mowbite-nodoc" \
     --include="$(sed 's/#.*//; /^[[:space:]]*$/d' "$HERE/packages.txt" | paste -sd,)" \
     --customize-hook="tar-in '$work/files.tar' /" \
+    --customize-hook="tar-in '$work/lpac.tar' /" \
     --customize-hook="upload '$work/ros-archive-keyring.gpg' /usr/share/keyrings/ros-archive-keyring.gpg" \
     --customize-hook="upload '$work/base-inputs' /usr/lib/mowbite/base-inputs" \
     --customize-hook='rm -f "$1"/etc/apt/sources.list "$1"/etc/apt/sources.list.d/*' \

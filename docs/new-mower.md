@@ -1190,7 +1190,8 @@ adds a `Hardware` entry to `HARDWARE` in `modem.py`:
   off. `driver` in `Hardware` names the kernel driver of `net`, to notice it under another name. Add
   `interface-name:<net>` and `driver:<driver>` to `no-auto-default` of NetworkManager (`30-mobile.conf` of the Tron)
   so no automatic profile comes up before it.
-- eSIM: lpac as its own program under `/usr/lib/mowbite/lpac` (AGPL-3.0, its source with the patches is published),
+- eSIM: lpac as its own program under `/usr/lib/mowbite/lpac` (AGPL-3.0; the Tron: `platform/tron/lpac/build.sh`
+  builds it into the base, with its sources and patches under `share/source`),
   driver `at_csim`; check first that the modem passes long chip steps through `AT+CSIM` (`AT+CGLA` broke off after
   3 s on the EG25-G). After a switch of profile the modem is restarted: it reads the SIM only when it starts. The EID
   comes from `lpac chip info` and stays in memory.
