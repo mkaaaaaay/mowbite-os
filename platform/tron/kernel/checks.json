@@ -2,7 +2,6 @@
   "cameras": {"all": ["/sys/bus/i2c/drivers/xc9080/8-001b", "/sys/bus/i2c/drivers/gc2093/3-0037",
                       "/sys/bus/i2c/drivers/gc2093/5-0037"]},
   "mcu": {"all": ["/sys/class/tty/ttyS9/device/driver"]},
-  "modem": {"all": ["/sys/bus/usb-serial/drivers/option1", "/sys/bus/usb/drivers/rndis_host"]},
   "npu": {"all": ["/sys/bus/platform/drivers/RKNPU/fdab0000.npu"]},
   "watchdog": {"all": ["/sys/class/watchdog/watchdog0"]},
   "wlan": {"all": ["/sys/class/net/wlan0/device/driver"]}
