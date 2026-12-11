@@ -43,9 +43,9 @@ TEST(DockingHistory, EndWithoutAnOpenTryChangesNothing) {
   EXPECT_TRUE(history.tries().empty());
   EXPECT_EQ(history.version(), 0u);
   history.Begin(json{{"try", 1}});
-  ASSERT_TRUE(history.open());
+  ASSERT_TRUE(history.current());
   history.End("failed", "dock_failed");
-  EXPECT_FALSE(history.open());
+  EXPECT_FALSE(history.current());
   EXPECT_EQ(history.tries().back()["reason"], "dock_failed");
   EXPECT_EQ(history.tries().back()["result"], "failed");
 }
@@ -62,7 +62,7 @@ TEST(DockingHistory, TheFileGoesBackAndForth) {
   restored.Begin(json{{"try", 9}});
   restored.Restore(tries);
   EXPECT_EQ(restored.Text(), text);
-  EXPECT_TRUE(restored.open()) << "the try on its way stays";
+  EXPECT_TRUE(restored.current()) << "the try on its way stays";
   restored.Restore(json::array());
   EXPECT_TRUE(restored.tries().empty());
 }

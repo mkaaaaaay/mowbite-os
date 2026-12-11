@@ -46,8 +46,8 @@ void LogicNode::ApplyLogicParams() {
                                          logic_params_.Get("gps_timeout"));
   core_.Call<&LogicCore::SetUndockDistance>(logic_params_.Get("undock_distance"));
   core_.Call<&LogicCore::SetDockingSettings>(logic_params_.Get("docking_approach_distance"),
-                                             static_cast<int>(logic_params_.Get("docking_retry_count")),
-                                             logic_params_.Get("docking_learning") != 0);
+                                             static_cast<int>(logic_params_.Get("docking_retry_count")));
+  core_.Call<&LogicCore::SetDockingLearning>(logic_params_.Get("docking_learning") != 0);
   core_.Call<&LogicCore::SetHomeSettings>(
       static_cast<int>(logic_params_.Get("rain_mode")), logic_params_.Get("rain_check_seconds"),
       logic_params_.Get("motor_hot_temperature"), logic_params_.Get("motor_cold_temperature"));

@@ -125,4 +125,41 @@ Reason LogicCore::DarkWhy(double now_s) const {
       .With("limit", mowbite_time::kSunsetElevation);
 }
 
+void LogicCore::GoHome(const Reason& home_why) {
+  // Never after an emergency or without the safety measurement: the mower does not drive off by itself then.
+  if (!CanDock() || !dock_ || !Unsafe().empty()) {
+    SetState(State::kIdle);
+    return;
+  }
+  // On the contacts already: DOCKED once the watch confirms the charge there, as for any stay on the station.
+  if (DockContact()) {
+    docking_part_.charge_watch().Unconfirm(false);
+    SetState(State::kIdle);
+    return;
+  }
+  Reason why = drivable_problem_;
+  if (why.empty()) why = ApproachProblem();
+  if (!why.empty()) {
+    // An approach that cannot succeed fails like OpenMower's: DOCKING_FAILED approach_failed, not DOCK_UNREACHABLE.
+    json details = json::object();
+    PutReason(&details, "DOCKING_FAILED", Reason("approach_failed", why.message).With("attempts", 1));
+    AddEvent("DOCKING_FAILED", std::move(details));
+    Notify("Docking failed: " + why.message);
+    SetState(State::kIdle);
+    return;
+  }
+  if (!home_why.empty()) {
+    json details = json::object();
+    PutReason(&details, "DOCKING", home_why);
+    AddEvent("DOCKING", std::move(details));
+    Notify(home_why.message);
+  }
+  BeginDocking();
+}
+
+bool LogicCore::HomeReachable() const {
+  return CanDock() && dock_ && Unsafe().empty() && !DockContact() && drivable_problem_.empty() &&
+         ApproachProblem().empty();
+}
+
 }  // namespace mowbite_logic

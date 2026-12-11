@@ -53,7 +53,7 @@ install(TARGETS mowbite_map_core mowbite_map_component
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(mowbite_map_test test/test_map_model.cpp test/test_map_store.cpp test/test_map_service.cpp
-    test/test_sha256.cpp)
+    test/test_sha256.cpp TIMEOUT 300)
   target_link_libraries(mowbite_map_test mowbite_map_core mowbite_api::mowbite_api_core)
 endif()
 

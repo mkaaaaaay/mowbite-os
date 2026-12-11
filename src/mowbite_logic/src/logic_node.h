@@ -207,6 +207,8 @@ class LogicNode : public rclcpp::Node {
   void RespondDrive(const std::shared_ptr<rmw_request_id_t>& header, bool success, const std::string& message);
   void OnStateTimer();
   void OnRpcRequest(const mowbite_msgs::msg::RpcRequest& request);
+  // mowing.plan: asks the planner for a coverage plan and answers with it.
+  void OnMowingPlan(const mowbite_msgs::msg::RpcRequest& request);
   void OnParamsSet(const mowbite_msgs::msg::RpcRequest& request);
   void OnSystemHold(const mowbite_msgs::msg::RpcRequest& request);
   json HoldAnswerLocked() const;

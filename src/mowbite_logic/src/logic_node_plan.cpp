@@ -119,6 +119,37 @@ void LogicNode::OnWaysOut(uint64_t seq, const WaysOut::Response& response) {
   Step();
 }
 
+void LogicNode::OnMowingPlan(const mowbite_msgs::msg::RpcRequest& request) {
+  json params;
+  if (!request.params.empty()) {
+    params = json::parse(request.params, nullptr, false);
+    if (params.is_discarded()) {
+      PublishRpcError(request.id, kPlanInvalidParams, "The parameters are not valid JSON");
+      return;
+    }
+  }
+  PlanQuestion question;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    question = planner_.Prepare(params);
+  }
+  if (!question.ok) {
+    PublishRpcError(request.id, question.code, question.message);
+    return;
+  }
+  if (!plan_client_->service_is_ready()) {
+    PublishRpcError(request.id, kPlanInternal, "The planner is not running");
+    return;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  const uint64_t seq = ++plan_seq_;
+  auto& pending = pending_plans_[seq];
+  pending.rpc_id = request.id;
+  pending.question = question;
+  SendPlan(seq, pending);
+  pending.retry.first = pending.sent;
+}
+
 void LogicNode::SendPlan(uint64_t seq, PendingPlan& pending) {
   pending.sent = MonotonicSeconds();
   pending.retry.retry_at = 0;

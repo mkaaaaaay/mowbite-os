@@ -119,6 +119,8 @@ class DockingPart {
   bool learning() const {
     return learning_;
   }
+  // The answer of docking.learned.
+  json Learned() const;
   // docking.learned_reset, a station recorded anew or another map.
   void ResetLearned() {
     learner_.Reset();

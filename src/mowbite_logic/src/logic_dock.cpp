@@ -43,9 +43,12 @@ bool LogicCore::Docking() const {
   return state_ == State::kDocking;
 }
 
-void LogicCore::SetDockingSettings(double approach_distance, int retry_count, bool learning) {
+void LogicCore::SetDockingSettings(double approach_distance, int retry_count) {
   config_.dock.approach_distance = approach_distance;
   config_.dock.retry_count = retry_count;
+}
+
+void LogicCore::SetDockingLearning(bool learning) {
   docking_part_.SetLearning(learning);
 }
 
@@ -59,28 +62,7 @@ const DockLearner& LogicCore::DockLearnerNow() const {
 }
 
 json LogicCore::DockingLearned() const {
-  const DockLearner& learner = docking_part_.learner();
-  const auto offset = [](const std::optional<StationOffset>& o) {
-    return o ? json{{"along", o->along}, {"across", o->across}, {"heading", o->heading * 180.0 / M_PI}} : json();
-  };
-  const auto value = [](const std::optional<double>& v) { return v ? json(*v) : json(); };
-  const DockLearnLimits& limits = learner.limits();
-  const json samples = learner.ToJson();
-  return {{"active", docking_part_.learning()},
-          {"station", offset(learner.Station())},
-          {"station_median", offset(learner.StationMedian())},
-          {"contact_along", value(learner.ContactMedian())},
-          {"odometry_offset", value(learner.OdometryOffset())},
-          {"samples",
-           {{"station", samples["station"].size()},
-            {"contact", samples["contact"].size()},
-            {"odometry", samples["odometry"].size()}}},
-          {"limits",
-           {{"along", limits.along},
-            {"across", limits.across},
-            {"heading", limits.heading * 180.0 / M_PI},
-            {"contact_margin", limits.contact_margin},
-            {"odometry", limits.odometry}}}};
+  return docking_part_.Learned();
 }
 
 void LogicCore::ResetDockLearner() {
@@ -103,43 +85,6 @@ bool LogicCore::DockingTone() const {
   // The sound node tells it once a second.
   constexpr double kDockingToneFor = 3.0;
   return docking_tone_s_ && hw_.time_s - *docking_tone_s_ <= kDockingToneFor;
-}
-
-void LogicCore::GoHome(const Reason& home_why) {
-  // Never after an emergency or without the safety measurement: the mower does not drive off by itself then.
-  if (!CanDock() || !dock_ || !Unsafe().empty()) {
-    SetState(State::kIdle);
-    return;
-  }
-  // On the contacts already: DOCKED once the watch confirms the charge there, as for any stay on the station.
-  if (DockContact()) {
-    docking_part_.charge_watch().Unconfirm(false);
-    SetState(State::kIdle);
-    return;
-  }
-  Reason why = drivable_problem_;
-  if (why.empty()) why = ApproachProblem();
-  if (!why.empty()) {
-    // An approach that cannot succeed fails like OpenMower's: DOCKING_FAILED approach_failed, not DOCK_UNREACHABLE.
-    json details = json::object();
-    PutReason(&details, "DOCKING_FAILED", Reason("approach_failed", why.message).With("attempts", 1));
-    AddEvent("DOCKING_FAILED", std::move(details));
-    Notify("Docking failed: " + why.message);
-    SetState(State::kIdle);
-    return;
-  }
-  if (!home_why.empty()) {
-    json details = json::object();
-    PutReason(&details, "DOCKING", home_why);
-    AddEvent("DOCKING", std::move(details));
-    Notify(home_why.message);
-  }
-  BeginDocking();
-}
-
-bool LogicCore::HomeReachable() const {
-  return CanDock() && dock_ && Unsafe().empty() && !DockContact() && drivable_problem_.empty() &&
-         ApproachProblem().empty();
 }
 
 }  // namespace mowbite_logic

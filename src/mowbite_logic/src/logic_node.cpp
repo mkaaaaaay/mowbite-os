@@ -4,7 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
-#include <set>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -1440,105 +1440,41 @@ void LogicNode::OnStateTimer() {
 }
 
 void LogicNode::OnRpcRequest(const mowbite_msgs::msg::RpcRequest& request) {
-  // A call that changes something keeps docking again after a lost contact off for this stay on the station (D5).
-  static const std::set<std::string> kChanges = {
-      "params.set",        "robot.geometry.set", "system.hold",       "data.rollback.confirm", "alarm.clear",
-      "calibration.start", "calibration.abort",  "calibration.apply", "docking.learned_reset"};
+  struct Handler {
+    void (LogicNode::*handle)(const mowbite_msgs::msg::RpcRequest&);
+    // A call that changes something keeps docking again after a lost contact off for this stay on the station (D5).
+    bool changes;
+  };
+  static const std::map<std::string, Handler> kHandlers = {
+      {"docking.history", {&LogicNode::OnDockingHistory, false}},
+      {"docking.learned", {&LogicNode::OnDockingLearned, false}},
+      {"docking.learned_reset", {&LogicNode::OnDockingLearnedReset, true}},
+      {"params.set", {&LogicNode::OnParamsSet, true}},
+      {"robot.geometry.get", {&LogicNode::OnGeometryGet, false}},
+      {"robot.geometry.set", {&LogicNode::OnGeometrySet, true}},
+      {"system.hold", {&LogicNode::OnSystemHold, true}},
+      {"data.rollback.confirm", {&LogicNode::OnDataRollbackConfirm, true}},
+      {"alarm.get", {&LogicNode::OnAlarmGet, false}},
+      {"alarm.clear", {&LogicNode::OnAlarmClear, true}},
+      {"calibration.check", {&LogicNode::OnCalibrationCheck, false}},
+      {"calibration.start", {&LogicNode::OnCalibrationStart, true}},
+      {"calibration.abort", {&LogicNode::OnCalibrationAbort, true}},
+      {"calibration.apply", {&LogicNode::OnCalibrationApply, true}},
+      {"mowing.plan", {&LogicNode::OnMowingPlan, false}},
+  };
   const mowbite_api::Command* command = mowbite_api::FindCommand(request.method);
-  if ((command && Ours(*command)) || kChanges.count(request.method) > 0) {
+  const bool ours = command && Ours(*command);
+  const auto handler = kHandlers.find(request.method);
+  if (ours || (handler != kHandlers.end() && handler->second.changes)) {
     std::lock_guard<std::mutex> lock(mutex_);
     core_.Call<&LogicCore::OnAppAction>();
   }
   // The bridge hands every registered method to every node, the others answer theirs.
-  if (command && Ours(*command)) {
+  if (ours) {
     OnCommandRpc(request, *command);
-    return;
+  } else if (handler != kHandlers.end()) {
+    (this->*handler->second.handle)(request);
   }
-  if (request.method == "docking.history") {
-    OnDockingHistory(request);
-    return;
-  }
-  if (request.method == "docking.learned") {
-    OnDockingLearned(request);
-    return;
-  }
-  if (request.method == "docking.learned_reset") {
-    OnDockingLearnedReset(request);
-    return;
-  }
-  if (request.method == "params.set") {
-    OnParamsSet(request);
-    return;
-  }
-  if (request.method == "robot.geometry.get") {
-    OnGeometryGet(request);
-    return;
-  }
-  if (request.method == "robot.geometry.set") {
-    OnGeometrySet(request);
-    return;
-  }
-  if (request.method == "system.hold") {
-    OnSystemHold(request);
-    return;
-  }
-  if (request.method == "data.rollback.confirm") {
-    OnDataRollbackConfirm(request);
-    return;
-  }
-  if (request.method == "alarm.get") {
-    OnAlarmGet(request);
-    return;
-  }
-  if (request.method == "alarm.clear") {
-    OnAlarmClear(request);
-    return;
-  }
-  if (request.method == "calibration.check") {
-    OnCalibrationCheck(request);
-    return;
-  }
-  if (request.method == "calibration.start") {
-    OnCalibrationStart(request);
-    return;
-  }
-  if (request.method == "calibration.abort") {
-    OnCalibrationAbort(request);
-    return;
-  }
-  if (request.method == "calibration.apply") {
-    OnCalibrationApply(request);
-    return;
-  }
-  if (request.method != "mowing.plan") return;
-  json params;
-  if (!request.params.empty()) {
-    params = json::parse(request.params, nullptr, false);
-    if (params.is_discarded()) {
-      PublishRpcError(request.id, kPlanInvalidParams, "The parameters are not valid JSON");
-      return;
-    }
-  }
-  PlanQuestion question;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    question = planner_.Prepare(params);
-  }
-  if (!question.ok) {
-    PublishRpcError(request.id, question.code, question.message);
-    return;
-  }
-  if (!plan_client_->service_is_ready()) {
-    PublishRpcError(request.id, kPlanInternal, "The planner is not running");
-    return;
-  }
-  std::lock_guard<std::mutex> lock(mutex_);
-  const uint64_t seq = ++plan_seq_;
-  auto& pending = pending_plans_[seq];
-  pending.rpc_id = request.id;
-  pending.question = question;
-  SendPlan(seq, pending);
-  pending.retry.first = pending.sent;
 }
 
 // Only in IDLE (mow_height_mm alone at any time) and all or nothing; a change counts once it is saved.

@@ -297,8 +297,10 @@ class LogicCore {
   // hw/dock_marker and localization/dock_pose, which the node passes only while MarkerWanted.
   void OnDockMarker(const DockMarkerSample& sample);
   void OnDockPose(const DockPoseSample& pose);
-  // docking_approach_distance, docking_retry_count and docking_learning of params.set, for the next docking.
-  void SetDockingSettings(double approach_distance, int retry_count, bool learning = true);
+  // docking_approach_distance and docking_retry_count of params.set, for the next docking.
+  void SetDockingSettings(double approach_distance, int retry_count);
+  // docking_learning of params.set.
+  void SetDockingLearning(bool learning);
   // m from base_link to the farthest point of the body (Geometry::TurningRadius), once the dimensions are loaded and
   // after every change; until then no straight way counts as free.
   void SetTurningRadius(double radius);

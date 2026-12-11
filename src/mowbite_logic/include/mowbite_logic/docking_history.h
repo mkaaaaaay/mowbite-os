@@ -23,7 +23,7 @@ class DockingHistory {
   static constexpr char kFile[] = "docking_history.jsonl";
 
   // The try on its way, none between tries.
-  json* open() {
+  json* current() {
     return open_ ? &*open_ : nullptr;
   }
   // Opens a try with its first fields; one still open is dropped.

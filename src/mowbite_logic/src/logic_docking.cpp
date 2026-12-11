@@ -385,7 +385,7 @@ void DockingPart::OnDockingLegEnded(CoreAccess core, LegEnd end, const Reason& r
       const bool no_contact = hw.telemetry_ok && !hw.dock_contact && !hw.dock_contact_raw;
       if (no_contact && !std::exchange(nudged_, true)) {
         core.Notify("Docking: no contact at the end of the line, a little back and onto the contacts once more");
-        if (json* record = history_.open()) (*record)["nudges"] = 1;
+        if (json* record = history_.current()) (*record)["nudges"] = 1;
         docking_leg_due_ = Legs().Nudge();
         break;
       }
@@ -791,7 +791,7 @@ double Rounded(double value, int digits) {
 }  // namespace
 
 void DockingPart::OpenTry(CoreFacts core) {
-  if (history_.open()) return;
+  if (history_.current()) return;
   try_gate_s_.reset();
   try_contact_s_.reset();
   const double unix_s = core.hw().time_s + core.clock_offset();
@@ -813,21 +813,21 @@ void DockingPart::OpenTry(CoreFacts core) {
 }
 
 void DockingPart::CloseTry(const std::string& result, const std::string& reason) {
-  json* record = history_.open();
+  json* record = history_.current();
   if (!record) return;
   (*record)["guide"] = Guide();
   history_.End(result, reason);
 }
 
 void DockingPart::NoteRtk(CoreFacts core, const char* where) {
-  if (json* record = history_.open()) (*record)["rtk"][where] = core.RtkFixed() ? "fixed" : "not_fixed";
+  if (json* record = history_.current()) (*record)["rtk"][where] = core.RtkFixed() ? "fixed" : "not_fixed";
 }
 
 void DockingPart::NoteGate(CoreFacts core, double across, double heading_off, float accuracy) {
   try_gate_s_ = core.hw().time_s;
   gate_fixed_ = core.RtkFixed();
   NoteRtk(core, "gate");
-  if (json* record = history_.open()) {
+  if (json* record = history_.current()) {
     (*record)["gate"] = {{"across", Rounded(across, 3)},
                          {"heading", Rounded(heading_off * 180.0 / M_PI, 1)},
                          {"accuracy", Rounded(accuracy, 3)}};
@@ -835,7 +835,7 @@ void DockingPart::NoteGate(CoreFacts core, double across, double heading_off, fl
 }
 
 void DockingPart::NoteContact(CoreFacts core) {
-  json* record = history_.open();
+  json* record = history_.current();
   if (!record || try_contact_s_) return;
   try_contact_s_ = core.hw().time_s;
   const auto& pose = core.pose();
@@ -851,7 +851,7 @@ void DockingPart::NoteContact(CoreFacts core) {
 }
 
 void DockingPart::NoteCharge(CoreFacts core, double current) {
-  json* record = history_.open();
+  json* record = history_.current();
   if (!record || !try_contact_s_ || !(*record)["contact"].is_object()) return;
   (*record)["contact"]["charge_s"] = Rounded(core.hw().time_s - *try_contact_s_, 1);
   (*record)["contact"]["current"] = Rounded(current, 2);
@@ -872,7 +872,7 @@ bool DockingPart::Realign(CoreAccess core, const char* cause, const std::string&
                                     {"resume", "auto"}});
   core.Notify("Docking: " + text + "; back to the start of the line (" + std::to_string(realigns_) + " of " +
               std::to_string(kMaxRealigns) + ")");
-  if (json* record = history_.open()) (*record)["realigns"].push_back(cause);
+  if (json* record = history_.current()) (*record)["realigns"].push_back(cause);
   realign_out_ = true;
   SetDockingLeg(core, docking_.Out(pose->x, pose->y, pose->heading));
   return true;
@@ -934,7 +934,7 @@ void DockingPart::TickOdometry(CoreAccess core) {
   CancelDockingLeg(core, Reason("STOPPED", "The fix went on the contact stretch, its end moved for the odometry"));
   core.Notify("Docking: without a fix, the end of the contact stretch moved by " + Metres(*offset) +
               " m for the odometry");
-  if (json* record = history_.open()) (*record)["learned"]["odometry"] = Rounded(*offset, 3);
+  if (json* record = history_.current()) (*record)["learned"]["odometry"] = Rounded(*offset, 3);
   docking_leg_due_ = docking_.Contact(from, end);
 }
 
@@ -1064,6 +1064,30 @@ void DockingPart::BeginStay(CoreFacts core, bool by_docking) {
   // A docking of its own or another place begins a stay; docking again after a lost contact stays in the one before.
   if ((by_docking && !redock_) || !same_place) stay_ = Stay();
   stay_.docked_at = here;
+}
+
+json DockingPart::Learned() const {
+  const auto offset = [](const std::optional<StationOffset>& o) {
+    return o ? json{{"along", o->along}, {"across", o->across}, {"heading", o->heading * 180.0 / M_PI}} : json();
+  };
+  const auto value = [](const std::optional<double>& v) { return v ? json(*v) : json(); };
+  const DockLearnLimits& limits = learner_.limits();
+  const json samples = learner_.ToJson();
+  return {{"active", learning_},
+          {"station", offset(learner_.Station())},
+          {"station_median", offset(learner_.StationMedian())},
+          {"contact_along", value(learner_.ContactMedian())},
+          {"odometry_offset", value(learner_.OdometryOffset())},
+          {"samples",
+           {{"station", samples["station"].size()},
+            {"contact", samples["contact"].size()},
+            {"odometry", samples["odometry"].size()}}},
+          {"limits",
+           {{"along", limits.along},
+            {"across", limits.across},
+            {"heading", limits.heading * 180.0 / M_PI},
+            {"contact_margin", limits.contact_margin},
+            {"odometry", limits.odometry}}}};
 }
 
 }  // namespace mowbite_logic

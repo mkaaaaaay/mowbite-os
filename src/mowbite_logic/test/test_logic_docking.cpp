@@ -2315,7 +2315,8 @@ TEST(DockingLearned, TheLearnedStationMovesTheLineWithinItsLimits) {
   EXPECT_DOUBLE_EQ(far.DockingLearned()["station_median"]["across"].get<double>(), 0.04);
   TestCore off = Ready();
   off.RestoreDockLearner(LearnedFile({{"station", {{0.0, 0.02, 0.0}, {0.0, 0.02, 0.0}, {0.0, 0.02, 0.0}}}}));
-  off.SetDockingSettings(0.8, 4, false);
+  off.SetDockingSettings(0.8, 4);
+  off.SetDockingLearning(false);
   CompleteJob(off);
   EXPECT_NEAR(Take(off, DockingLeg::Kind::kApproach).goal.y, 0.0, 1e-9);
 }
