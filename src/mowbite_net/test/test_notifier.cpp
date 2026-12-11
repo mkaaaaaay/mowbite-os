@@ -3,6 +3,7 @@
 #include "mowbite_api/catalog.h"
 #include "mowbite_net/notifier.h"
 #include "mowbite_net/notify_config.h"
+#include "mowbite_net/texts.h"
 
 using namespace mowbite_net;
 
@@ -267,12 +268,29 @@ TEST(Notifier, DataLimitAt80AndAt100) {
             "Robi has used up its monthly data limit of 500 MB. Until next month, or until you raise the limit, "
             "mobile data is blocked, correction data included (SMS still go out).");
   EXPECT_EQ(out[2].message.rfind("Robi has used 0 MB of its 0 MB monthly data limit this month.", 0), 0u);
+  // The SMS says it shorter: an SMS has 160 characters.
+  EXPECT_EQ(out[0].sms,
+            "Robi: 400 of 500 MB data limit used. At 100 % mobile data is blocked until the month ends or you raise "
+            "the limit.");
+  EXPECT_EQ(out[1].sms,
+            "Robi: 500 MB data limit used up. Mobile and correction data are blocked until the month ends or you raise "
+            "the limit.");
 
   NotifyRules rules = All("de");
   rules.events.erase("data_limit");
   Notifier quiet = Make(rules);
   quiet.OnEvent({{"type", "CELLULAR_LIMIT"}, {"percent", 100}, {"used_mb", 500}, {"limit_mb", 500}}, 0);
   EXPECT_TRUE(quiet.Take().empty());
+}
+
+// The host cuts an SMS after 160 characters; ä, ö and ü take two bytes here and two letters there.
+TEST(Notifier, TheSmsOfTheDataLimitFitsWithTheLongestNameAndLimit) {
+  const Vars vars = {{"n", std::string(32, 'N')}, {"used", "9999999"}, {"limit", "10000000"}};
+  for (const char* lang : {"de", "en"}) {
+    for (const char* id : {"data_limit.sms", "data_limit.full.sms"}) {
+      EXPECT_LE(Say(lang, id, vars).size(), 160u) << lang << " " << id;
+    }
+  }
 }
 
 TEST(Notifier, OnlyPickedEvents) {

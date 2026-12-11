@@ -65,7 +65,8 @@ std::vector<Sms> SmsOf(const std::vector<Push>& pushes, const NotifyConfig& conf
     for (const SmsTarget& target : config.sms) {
       if (std::find(target.events.begin(), target.events.end(), event) == target.events.end()) continue;
       if (!urgent && quiet(target)) continue;
-      out.push_back({target.number, push.kind, push.phase, push.title + ": " + push.message, target.owner, where});
+      const std::string text = push.sms.empty() ? push.title + ": " + push.message : push.sms;
+      out.push_back({target.number, push.kind, push.phase, text, target.owner, where});
     }
   }
   return out;

@@ -50,12 +50,14 @@ std::string Notifier::Name() const {
 
 void Notifier::Emit(const std::string& kind, const std::string& phase, int prio, const std::string& tag,
                     const std::string& title, const std::string& message, const std::string& path) {
-  out_.push_back(Push{kind, phase, IsProblem(kind), prio, tag, title, message, path});
+  out_.push_back(Push{kind, phase, IsProblem(kind), prio, tag, title, message, path, ""});
 }
 
-void Notifier::Once(const std::string& key, const std::string& kind, const std::string& tag, const std::string& title,
+bool Notifier::Once(const std::string& key, const std::string& kind, const std::string& tag, const std::string& title,
                     const std::string& message) {
-  if (Wanted(key)) Emit(kind, "", kPrioInfo, tag, title, message);
+  if (!Wanted(key)) return false;
+  Emit(kind, "", kPrioInfo, tag, title, message);
+  return true;
 }
 
 bool Notifier::OpenProblem(const std::string& key, const std::string& variant, double since, double now, bool reminds,
@@ -98,9 +100,11 @@ void Notifier::OnEvent(const json& event, double mono) {
     const bool full = whole("percent") >= 100;
     const Vars vars = {
         {"n", Name()}, {"used", std::to_string(whole("used_mb"))}, {"limit", std::to_string(whole("limit_mb"))}};
-    Once("data_limit", "data_limit", full ? "warning" : "bar_chart",
-         Say(lang, full ? "data_limit.full.title" : "data_limit.title"),
-         Say(lang, full ? "data_limit.full" : "data_limit", vars));
+    if (Once("data_limit", "data_limit", full ? "warning" : "bar_chart",
+             Say(lang, full ? "data_limit.full.title" : "data_limit.title"),
+             Say(lang, full ? "data_limit.full" : "data_limit", vars))) {
+      out_.back().sms = Say(lang, full ? "data_limit.full.sms" : "data_limit.sms", vars);
+    }
   } else if (type == "MOW_MOTOR_SPINUP_FAILED") {
     spinup_at_ = mono;
     // With emergency picked, its text says it.

@@ -168,6 +168,9 @@ TEST(Outbox, SmsToTheNumbersThatPickedTheEvent) {
   // Out of his quiet time done reaches him too.
   EXPECT_EQ(SmsOf(pushes, c, [](const SmsTarget&) { return false; }).size(), 4u);
   EXPECT_EQ(EventOf("maintenance_blade"), "maintenance");
+  // A push with a text of its own for the SMS sends that.
+  pushes[0].sms = "Kurz";
+  EXPECT_EQ(SmsOf(pushes, c, quiet)[0].text, "Kurz");
   EXPECT_EQ(EventOf("dock_failed"), "dock_failed");
 }
 

@@ -35,6 +35,7 @@ struct Push {
   std::string title;
   std::string message;
   std::string path = "/activity/";  // where a tap opens MowBite
+  std::string sms;                   // the whole text of an SMS where "title: message" is too long, else empty
 };
 
 // What the notifier reads of the settings.
@@ -106,7 +107,8 @@ class Notifier {
   bool Wanted(const std::string& key) const { return rules_.events.count(key) > 0; }
   void Emit(const std::string& kind, const std::string& phase, int prio, const std::string& tag,
             const std::string& title, const std::string& message, const std::string& path = "/activity/");
-  void Once(const std::string& key, const std::string& kind, const std::string& tag, const std::string& title,
+  // True when key is picked and it went out.
+  bool Once(const std::string& key, const std::string& kind, const std::string& tag, const std::string& title,
             const std::string& message);
   // Opens a problem when none is open, or replaces standstill, or any when key is emergency; since (mono) is when
   // it began, now when it is told.

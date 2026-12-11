@@ -123,12 +123,23 @@ const std::map<std::string, std::pair<std::string, std::string>>& Table() {
         "Mobilfunk bis zum nächsten Monat gesperrt – oder bis du das Limit erhöhst (SMS werden noch versendet).",
         "{n} has used {used} MB of its {limit} MB monthly data limit this month. Once the limit is reached, mobile "
         "data is blocked until next month, or until you raise the limit (SMS still go out)."}},
+      // In 160 characters of an SMS with a name of 32 and the largest limit.
+      {"data_limit.sms",
+       {"{n}: {used} von {limit} MB Datenlimit verbraucht. Ab 100 % ist Mobilfunk gesperrt, bis der Monat endet oder "
+        "du es erhöhst.",
+        "{n}: {used} of {limit} MB data limit used. At 100 % mobile data is blocked until the month ends or you raise "
+        "the limit."}},
       {"data_limit.full.title", {"Datenlimit aufgebraucht", "Data limit used up"}},
       {"data_limit.full",
        {"{n} hat das monatliche Datenlimit von {limit} MB aufgebraucht. Bis zum nächsten Monat – oder bis du das "
         "Limit erhöhst – ist Mobilfunk gesperrt, inklusive Korrekturdaten (SMS werden noch versendet).",
         "{n} has used up its monthly data limit of {limit} MB. Until next month, or until you raise the limit, "
         "mobile data is blocked, correction data included (SMS still go out)."}},
+      {"data_limit.full.sms",
+       {"{n}: Datenlimit von {limit} MB aufgebraucht. Mobilfunk samt Korrekturdaten gesperrt, bis der Monat endet oder "
+        "du es erhöhst.",
+        "{n}: {limit} MB data limit used up. Mobile and correction data are blocked until the month ends or you raise "
+        "the limit."}},
       {"schedule_skipped.title", {"Geplanter Start ausgefallen", "Planned start skipped"}},
       {"schedule_skipped", {"{n} ist um {at} nicht losgefahren: {reason}.", "{n} didn't set off at {at}: {reason}."}},
       {"skip_missed", {"die Zeit verstrich, während er aus war", "the time passed while it was off"}},
