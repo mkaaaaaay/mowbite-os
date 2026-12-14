@@ -334,6 +334,11 @@ class ObstaclesNode : public rclcpp::Node {
       RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, 60000, "Frames of %s without a pose (%llu left out so far)",
                            msg.source.c_str(), static_cast<unsigned long long>(no_pose_));
     }
+    if (result.late) {
+      late_++;
+      RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, 60000, "Frames of %s came late (%llu left out so far)",
+                           msg.source.c_str(), static_cast<unsigned long long>(late_));
+    }
     if (result.unreadable) {
       unreadable_++;
       RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, 60000,
@@ -440,6 +445,7 @@ class ObstaclesNode : public rclcpp::Node {
   // Frames left out since the start, for the log.
   uint64_t no_pose_ = 0;
   uint64_t unreadable_ = 0;
+  uint64_t late_ = 0;
   std::mutex done_mutex_;
   std::vector<mowbite_hold::FileWriter::Done> done_;
   std::unique_ptr<mowbite_hold::FileWriter> writer_;

@@ -224,6 +224,16 @@ TEST_F(TrackerTest, ASurerThingBesideAPersonLeavesItsTrack) {
   }
 }
 
+// A frame whose stamp lies far behind the newest pose sees nothing now, even when it comes at once.
+TEST_F(TrackerTest, ALateFrameSeesNothing) {
+  Feed(1.0, {Thing(Kind::kPerson, 1.5, 0.0)});
+  pose.stamp = 3.0;
+  tracker.OnPose(pose, 3.0);
+  const FrameResult result = tracker.OnFrame(At(1.5, {}), 3.05);
+  EXPECT_TRUE(result.late);
+  EXPECT_FALSE(result.used);
+}
+
 TEST_F(TrackerTest, AClassOfTheModelNamesAThingSeenByDepthAlone) {
   Feed(1.0, {Thing(Kind::kUnknown, 2.0, 0.0)});
   Feed(1.2, {Thing(Kind::kAnimal, 2.0, 0.0)});

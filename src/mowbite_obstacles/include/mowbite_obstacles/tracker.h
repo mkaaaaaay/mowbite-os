@@ -198,6 +198,8 @@ struct FrameResult {
   bool no_pose = false;
   // It said it sees, with numbers that cannot be used (Readable).
   bool unreadable = false;
+  // Its stamp lies more than stale behind the newest pose: what it shows is old, it sees nothing now.
+  bool late = false;
   std::vector<uint32_t> confirmed;
   std::vector<uint32_t> ended;
 };

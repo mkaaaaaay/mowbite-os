@@ -276,6 +276,11 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
     result.unreadable = true;
     return result;
   }
+  if (!poses_.empty() && poses_.back().stamp - frame.stamp > config_.stale) {
+    Blind(sensor->second, frame.source, "NO_SIGNAL");
+    result.late = true;
+    return result;
+  }
   Pose pose;
   if (!PoseAt(frame.stamp, &pose)) {
     // A frame that cannot be put into the map sees nothing: the picture is there, the pose is not.
