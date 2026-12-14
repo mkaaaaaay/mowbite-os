@@ -160,6 +160,8 @@ class Login:
         self.failure = None
         # Times of the requests of the last hour.
         self._asked = []
+        # After two devices asked at once no request is taken until then, so a press cannot open the other's.
+        self._conflict_until = 0
         # bucket ("" anonymous, else the user) -> [fails, retry_at]
         self._buckets = {}
         self._starts = {}
@@ -374,12 +376,16 @@ class Login:
         pending = self.request if self.request and self.request["until"] > now else None
         if pending and hmac.compare_digest(pending["commit"], commit):
             return {"request": dict(pending)}
+        if now < self._conflict_until:
+            raise AuthRefused("AUTH_REQUEST_CONFLICT",
+                              f"another device asked at the same time: no request for {REQUEST_S} s")
         self._asked = [t for t in self._asked if t > now - 3600]
         if len(self._asked) >= REQUESTS_PER_HOUR:
             raise AuthRefused("AUTH_THROTTLED", data={"retry_at": int(self._asked[0]) + 3600})
         self._asked.append(now)
         if pending:
             self.request = None
+            self._conflict_until = int(now) + REQUEST_S
             self.note({"type": "AUTH_REQUEST_EXPIRED", "severity": "info"})
             raise AuthRefused("AUTH_REQUEST_CONFLICT", "another device asked at the same time: both lapsed")
         self.request = {"until": int(now) + REQUEST_S, "commit": commit}

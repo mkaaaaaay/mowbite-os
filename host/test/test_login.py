@@ -231,6 +231,19 @@ class Window(Base):
         self.assertNotEqual(self.login.press(), "opened")
         self.assertIsNone(self.login.status()["window"])
 
+    def test_press_after_a_conflict_opens_no_request_of_one_side(self):
+        _, mine = new_secret()
+        _, theirs = new_secret()
+        self.anteroom("auth.request_window", {"commit": theirs})
+        self.refused("AUTH_REQUEST_CONFLICT", self.anteroom, "auth.request_window", {"commit": mine})
+        # The other side asks again at once: not taken until the conflict lapsed, so the press only resets.
+        self.clock.t += 5
+        self.refused("AUTH_REQUEST_CONFLICT", self.anteroom, "auth.request_window", {"commit": theirs})
+        self.assertEqual(self.login.press(), "reset")
+        self.assertIsNone(self.login.status()["window"])
+        self.clock.t += login.REQUEST_S
+        self.assertIsNotNone(self.anteroom("auth.request_window", {"commit": mine})["request"])
+
     def test_press_opens_the_window_of_the_request(self):
         s, commit = new_secret()
         self.anteroom("auth.request_window", {"commit": commit})
@@ -377,6 +390,7 @@ class Throttle(Base):
                 self.anteroom("auth.request_window", {"commit": new_secret()[1]})
             except login.AuthRefused:
                 pass
+            self.clock.t += login.REQUEST_S
         self.refused("AUTH_THROTTLED", self.anteroom, "auth.request_window", {"commit": new_secret()[1]})
 
     def test_press_without_request_lifts_it(self):
