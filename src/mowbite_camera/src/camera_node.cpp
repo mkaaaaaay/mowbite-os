@@ -310,7 +310,8 @@ class CameraNode : public rclcpp::Node {
     }
     for (const std::string& session : effects.kick) {
       if (supervisor_->Up() && !KickStreamSession(api_, session)) {
-        RCLCPP_WARN(get_logger(), "The stream server did not end session %s", session.c_str());
+        RCLCPP_WARN(get_logger(), "The stream server did not end session %s, asked again", session.c_str());
+        kick_again_.Failed(session);
       }
     }
   }
@@ -370,12 +371,18 @@ class CameraNode : public rclcpp::Node {
     if (supervisor_->Tick(!sources.empty() && sources == stream_.sources)) service_->OnStreamServerGone();
     std::vector<std::string> sessions;
     if (supervisor_->Starting()) {
+      kick_again_.Clear();
       if (StreamSessions(api_, &sessions)) supervisor_->Answered();
-    } else if (supervisor_->Up() && !service_->WebrtcSessions().empty()) {
+    } else if (supervisor_->Up() && (!service_->WebrtcSessions().empty() || !kick_again_.empty())) {
       const bool answered = StreamSessions(api_, &sessions);
-      if (answered) service_->OnSessions(sessions);
+      if (answered) {
+        service_->OnSessions(sessions);
+        kick_again_.Retry(sessions, [this](const std::string& id) { return KickStreamSession(api_, id); });
+      }
       // An API that stops answering would keep every place taken.
       if (supervisor_->Asked(answered)) service_->OnStreamServerGone();
+    } else if (!supervisor_->Up()) {
+      kick_again_.Clear();
     }
     const std::string reason = problem.empty() ? supervisor_->reason() : kNotSetUp;
     const std::string& detail = problem.empty() ? supervisor_->detail() : problem;
@@ -416,6 +423,7 @@ class CameraNode : public rclcpp::Node {
   std::unique_ptr<MediaServer> media_;
   std::unique_ptr<StreamSupervisor> supervisor_;
   std::string stream_state_;
+  KickAgain kick_again_;
   std::atomic<bool> running_{true};
   std::thread thread_;
   std::vector<Json> pending_events_;

@@ -53,6 +53,33 @@ TEST(StreamApi, EndsASessionByItsId) {
   EXPECT_EQ(server.request().rfind("POST /v3/webrtcsessions/kick/c0ffee-12 HTTP/1.0\r\n", 0), 0u) << server.request();
 }
 
+// A kick the server did not confirm is tried again while the server lists the session.
+TEST(KickAgain, TriesAgainWhileTheSessionIsListed) {
+  KickAgain again;
+  again.Failed("s1");
+  again.Failed("s2");
+  std::vector<std::string> kicked;
+  bool answer = false;
+  const auto kick = [&](const std::string& id) {
+    kicked.push_back(id);
+    return answer;
+  };
+  again.Retry({"s1", "s2", "other"}, kick);
+  EXPECT_EQ(kicked, (std::vector<std::string>{"s1", "s2"}));
+  // s2 is gone: forgotten without a kick.
+  kicked.clear();
+  again.Retry({"s1"}, kick);
+  EXPECT_EQ(kicked, std::vector<std::string>{"s1"});
+  answer = true;
+  again.Retry({"s1"}, kick);
+  EXPECT_TRUE(again.empty());
+  for (size_t i = 0; i < KickAgain::kMax + 5; i++) again.Failed("x" + std::to_string(i));
+  kicked.clear();
+  again.Retry({}, kick);
+  EXPECT_TRUE(kicked.empty());
+  EXPECT_TRUE(again.empty());
+}
+
 TEST(StreamApi, AnIdThatIsNoneIsNotSent) {
   OneShotServer server("HTTP/1.1 200 OK\r\n\r\n");
   for (const char* id : {"", "a b", "x/../y", "1\r\nHost: x", "zz"}) {

@@ -81,4 +81,15 @@ bool KickStreamSession(const LocalServer& api, const std::string& id) {
   return LocalRequest(api, "POST", std::string(kSessions) + "kick/" + id, kStreamApiSeconds).status == 200;
 }
 
+void KickAgain::Failed(const std::string& id) {
+  if (ids_.size() < kMax) ids_.insert(id);
+}
+
+void KickAgain::Retry(const std::vector<std::string>& alive, const std::function<bool(const std::string&)>& kick) {
+  for (auto it = ids_.begin(); it != ids_.end();) {
+    const bool listed = std::find(alive.begin(), alive.end(), *it) != alive.end();
+    it = !listed || kick(*it) ? ids_.erase(it) : std::next(it);
+  }
+}
+
 }  // namespace mowbite_camera

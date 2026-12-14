@@ -1,6 +1,8 @@
 #ifndef MOWBITE_CAMERA_STREAM_SERVER_H
 #define MOWBITE_CAMERA_STREAM_SERVER_H
 
+#include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -43,6 +45,21 @@ bool ParseSessions(const std::string& body, std::vector<std::string>* ids);
 bool StreamSessions(const LocalServer& api, std::vector<std::string>* ids);
 // Ends a session; false when the server did not confirm it.
 bool KickStreamSession(const LocalServer& api, const std::string& id);
+
+// Sessions whose place ended but whose kick the server did not confirm: asked again until the server ends them or
+// no longer lists them, a few at most.
+class KickAgain {
+ public:
+  static constexpr size_t kMax = 32;
+  void Failed(const std::string& id);
+  // With the sessions the server lists now: kicks those still there again and forgets the others.
+  void Retry(const std::vector<std::string>& alive, const std::function<bool(const std::string&)>& kick);
+  void Clear() { ids_.clear(); }
+  bool empty() const { return ids_.empty(); }
+
+ private:
+  std::set<std::string> ids_;
+};
 
 }  // namespace mowbite_camera
 
