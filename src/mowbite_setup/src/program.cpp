@@ -309,6 +309,7 @@ void Program::OnHardware(const Hardware& hardware, double now) {
   hardware_ = hardware;
   if (before && !Signal(StepOf(*run_).parts[run_->part].role)) run_->released = now;
   hardware_at_ = now;
+  NoteTrigger(now);
   const bool blade = run_ && IsBlade(StepOf(*run_));
   if (!blade || BladeTurns(StepOf(*run_)) || !hardware.blade_ok) {
     blade_still_since_ = -1;

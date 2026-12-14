@@ -490,16 +490,18 @@ void Program::TickDrive(double now, double wall) {
         DriveFail("DRIVER_REFUSED", "The driver did not answer", {{"code", "NO_ANSWER"}}, now, wall);
       }
       return;
-    case Drive::kStop:
-      if (Standing(now) && StoodBefore(still_since_, run.trigger)) {
+    case Drive::kStop: {
+      // Both on the clock of the driver where it stamps them: the arrival of its messages may come late. A clock that
+      // went back counts as wheels that stood before.
+      const bool stamped = run.trigger_stamp >= 0 && still_stamp_ >= 0;
+      if (Standing(now) && (stamped ? StoodBefore(still_stamp_, run.trigger_stamp)
+                                    : StoodBefore(still_since_, run.trigger))) {
         DriveFail("NO_START", "The wheels stood already at the trigger: the stop was not measured", json::object(),
                   now, wall);
       } else {
         // Standing shows kStandHold after the wheels stood: the stop counts from the trigger to that moment.
         const double stop_max = step.Number("stop_max");
         const bool standing = Standing(now);
-        // Both on the clock of the driver where it stamps them: the arrival of its messages may come late.
-        const bool stamped = run.trigger_stamp >= 0 && still_stamp_ >= 0;
         const double stood = stamped ? still_stamp_ - run.trigger_stamp : still_since_ - run.trigger;
         const double stand = standing ? std::max(0.0, stood) : now - run.trigger;
         if (standing && stand <= stop_max) {
@@ -517,6 +519,7 @@ void Program::TickDrive(double now, double wall) {
         }
       }
       return;
+    }
     case Drive::kReturn:
       // The speeds of the wheels count from the first hw/wheel_odom of the new driver on.
       if (run.returned >= 0 && wheels_at_ > run.returned) {
@@ -668,16 +671,29 @@ std::optional<Refusal> Program::AnswerGoOn(const Step& step, const json& params,
   return std::nullopt;
 }
 
+// A node that lags takes the trigger late: it counts from the first hw/status that showed it, by its stamp.
+void Program::NoteTrigger(double now) {
+  if (!run_ || run_->drive != Drive::kTrigger || !run_->armed || run_->signal_at >= 0) return;
+  const Step& step = StepOf(*run_);
+  if (step.check != "stop_moving") return;
+  const std::string& role = step.parts[run_->part].role;
+  if (!Signal(role) && (hardware_.emergency_reason & RoleBit(role)) == 0) return;
+  run_->signal_at = now;
+  run_->signal_stamp = hardware_.stamp;
+}
+
 bool Program::TakeTrigger(const Part& part, double now) {
   Run& run = *run_;
   const uint32_t bit = RoleBit(part.role);
   const bool latched = (hardware_.emergency_reason & bit) != 0;
   if (!run.armed) {
     run.armed = !Signal(part.role) && !latched;
+    run.signal_at = run.signal_stamp = -1;
     return false;
   }
   if (!Signal(part.role) && !latched) return false;
-  run.trigger = now;
+  run.trigger = run.signal_at >= 0 ? run.signal_at : now;
+  run.trigger_stamp = run.signal_at >= 0 ? run.signal_stamp : -1;
   run.expected = bit;
   const auto lines = LinesOf(part.role);
   OwnLatch own;

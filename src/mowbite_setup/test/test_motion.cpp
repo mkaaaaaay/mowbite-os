@@ -126,8 +126,14 @@ struct Mower {
       }
     }
     const double kept = host ? (watchdog ? watchdog_s : 1e9) : silence_last ? setpoint_hold : hold_without_host;
+    if (hardware.emergency_reason == 0) {
+      emergency_at = -1;
+    } else if (emergency_at < 0) {
+      emergency_at = now;
+    }
+    const bool stopped = emergency_at >= 0 && now - emergency_at >= stop_lag;
     double left = 0, right = 0;
-    if (!stalled && hardware.emergency_reason == 0 && setpoint_at >= 0 && now - setpoint_at <= kept) {
+    if (!stalled && !stopped && setpoint_at >= 0 && now - setpoint_at <= kept) {
       left = setpoint.linear - setpoint.angular * kTrack / 2;
       right = setpoint.linear + setpoint.angular * kTrack / 2;
       if (swapped) std::swap(left, right);
@@ -158,10 +164,27 @@ struct Mower {
       hardware.telemetry_ok = true;
       hardware.emergency_reason &= ~Bit("TIMEOUT_INPUTS");
     }
+    hardware.stamp = stamps ? now : -1;
+    const bool hangs = now >= hang_from && now < hang_until;
     if (gone_until < 0) {
-      program.OnHardware(hardware, now);
-      if (now >= odom_from) program.OnWheels(left * wheel_scale, right * wheel_scale, now, stamps ? now : -1);
+      const Hardware status = hardware;
+      const bool odom = now >= odom_from;
+      const double l = left * wheel_scale, r = right * wheel_scale, stamp = stamps ? now : -1;
+      missed.push_back([this, status, odom, l, r, stamp](double at) {
+        program.OnHardware(status, at);
+        if (odom) program.OnWheels(l, r, at, stamp);
+      });
     }
+    if (keep && program.running() && now - kept_at >= 0.5) {
+      kept_at = now;
+      missed.push_back([this](double at) {
+        json result;
+        program.Keep({{"step", running_step}}, at, &result);
+      });
+    }
+    if (hangs) return;
+    for (const auto& message : missed) message(now);
+    missed.clear();
     if (on_ground) {
       // The mower moves as its wheels turn; the IMU and the antenna (at base_link) see it.
       const double turn = (right - left) / kTrack;
@@ -213,11 +236,6 @@ struct Mower {
     if (program.TakeEnd()) {
       program.OnEndAnswer(true, "", now, kWall + now);
       gone_until = now + 3.0;
-    }
-    if (keep && program.running() && now - kept_at >= 0.5) {
-      kept_at = now;
-      json result;
-      program.Keep({{"step", running_step}}, now, &result);
     }
     for (const Event& event : program.TakeEvents()) {
       json details = event.details;
@@ -586,6 +604,13 @@ struct Mower {
   // arrives silence_late s after the silence began.
   bool stamps = true;
   double silence_late = 0;
+  // The board stops the wheels stop_lag s after an emergency. The node takes nothing from hang_from to hang_until,
+  // then all it missed at once, each message with its stamp.
+  double stop_lag = 0;
+  double emergency_at = -1;
+  double hang_from = -1;
+  double hang_until = -1;
+  std::vector<std::function<void(double)>> missed;
   double answer_at = -1;
   double silent_from = -1;
   // With node: the record, the parameter file as written last, and the restarts asked for.
@@ -910,6 +935,37 @@ TEST(Motion, SilenceRoundsStopReleaseAndTurnAgain) {
   end = refuses.RunToEnd(10);
   EXPECT_EQ(end["reason"], "DRIVER_REFUSED") << end.dump();
   EXPECT_EQ(end["code"], "CHARGING");
+}
+
+// The node hangs over the press and takes the messages of it at once afterwards: the stop of the board, 0.7 s late,
+// counts by the stamps of the driver and fails; without stamps it would look like none.
+TEST(Motion, AHangOfTheNodeDoesNotShortenTheStop) {
+  json list = json::parse(kList);
+  for (auto& step : list["steps"]) {
+    if (step["id"] == "stop_moving") step["params"]["stop_max"] = 0.5;
+  }
+  const std::string text = list.dump();
+  Mower mower(true, text.c_str());
+  mower.stop_lag = 0.7;
+  mower.watchdog = false;
+  ASSERT_EQ(mower.Start("stop_moving"), "");
+  const auto turning = [&mower] {
+    const json progress = mower.StepState("stop_moving")["progress"];
+    return progress.is_object() && progress["n"] == 1 && std::abs(mower.setpoint.linear) > 0.01;
+  };
+  for (const double end = mower.now + 10; mower.now < end && !turning();) mower.Step();
+  mower.Run(0.5);
+  const size_t before = mower.ends.size();
+  mower.hang_from = mower.now;
+  mower.hang_until = mower.now + 0.9;
+  mower.hardware.stop = true;
+  mower.Latch(Bit("STOP"));
+  mower.Run(0.5);
+  mower.hardware.stop = false;
+  const json end = mower.EndSince(before, 20);
+  ASSERT_TRUE(end.is_object());
+  EXPECT_EQ(end.value("reason", json()), "LIMIT") << end.dump();
+  EXPECT_NEAR(end.value("value", 0.0), 0.7, 0.06) << end.dump();
 }
 
 // The answer of hw/silence comes 0.15 s late: by the stamps of the driver the stand stays as it was.

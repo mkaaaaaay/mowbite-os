@@ -238,6 +238,8 @@ class SetupNode : public rclcpp::Node {
       if (!msg->left_motor.ok) hardware.motors_down.push_back("left");
       if (!msg->right_motor.ok) hardware.motors_down.push_back("right");
       hardware.link_errors = msg->link_errors;
+      const double stamp = rclcpp::Time(msg->stamp).seconds();
+      hardware.stamp = stamp > 0 ? stamp : -1;
       std::lock_guard<std::mutex> lock(mutex_);
       program_->OnHardware(hardware, MonotonicSeconds());
     });

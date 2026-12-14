@@ -42,6 +42,8 @@ struct Hardware {
   // The blade motor reports, and its speed (rpm).
   bool blade_ok = false;
   double blade_rpm = 0;
+  // The stamp of hw/status on the clock of the driver, below 0 for none.
+  double stamp = -1;
 };
 
 // One input of hw/inputs.
@@ -450,8 +452,11 @@ class Program {
     double drive_began = 0;
     double drive_wall = 0;
     double trigger = -1;
-    // The trigger on the clock of the driver (hw/silence silent_from), below 0 for none.
+    // The trigger on the clock of the driver (hw/silence silent_from, the stamp of hw/status), below 0 for none.
     double trigger_stamp = -1;
+    // stop_moving: the first hw/status with the input of the part once armed, when it came and its stamp.
+    double signal_at = -1;
+    double signal_stamp = -1;
     double stood = -1;
     double silence_end = -1;
     double returned = -1;
@@ -771,6 +776,7 @@ class Program {
   const Step* SummaryStep() const;
   // The part of the running step that waits for its input took it: trigger, expected emergency and own latch.
   bool TakeTrigger(const Part& part, double now);
+  void NoteTrigger(double now);
   void EnterDrive(Drive drive, double now, double wall);
   void NextPass(double now, double wall);
   void DriveFail(const std::string& reason, const std::string& message, json fields, double now, double wall);
