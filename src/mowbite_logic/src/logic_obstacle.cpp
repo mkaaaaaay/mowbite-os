@@ -201,8 +201,11 @@ std::optional<AvoidCircle> ObstaclePart::TakeBumped(double now_s) {
 }
 
 void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool driving) {
-  // A circle goes once the track in it ended in view (its place seen free); out of view it stays without one. A
-  // confirmed object inside a circle without a track is its track from then on.
+  // A circle goes once the track in it ended in view (its place seen free) while the sensors see and the status before
+  // was fresh; else it stays without one. A confirmed object inside a circle without a track is its track from then
+  // on.
+  const bool sees_free = sample.sight && std::all_of(sample.tracks.begin(), sample.tracks.end(), Finite) &&
+                         last_at_ && now_s - *last_at_ <= config_.stale;
   const auto find = [](const ObstacleSample& s, uint32_t id) {
     const auto it = std::find_if(s.tracks.begin(), s.tracks.end(), [id](const auto& t) { return t.id == id; });
     return it == s.tracks.end() ? nullptr : &*it;
@@ -211,7 +214,7 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
     AvoidCircle& circle = circles_[i];
     if (circle.follows != 0 && !find(sample, circle.follows)) {
       const ObstacleTrackSample* before = find(last_, circle.follows);
-      if (before && before->in_view) {
+      if (before && before->in_view && sees_free) {
         DropCircle(i);
         continue;
       }

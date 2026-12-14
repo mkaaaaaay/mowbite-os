@@ -403,6 +403,18 @@ TEST(ObstaclePart, ACircleGoesOnceItsPlaceIsSeenFree) {
   EXPECT_EQ(notes[0].keep_out_r, 0.0);
 }
 
+// A track that ends while the sensors do not see, or after a gap in the status, frees no circle.
+TEST(ObstaclePart, ACircleStaysWhenItsTrackEndsWithoutSight) {
+  for (const bool gap : {false, true}) {
+    ObstaclePart part = Avoiding();
+    Feed(part, Seen({At(1, "OBJECT", 5, 0)}), 0, 3.0);
+    part.Avoid(part.AvoidDue(3.0));
+    part.OnStatus(Seen({At(1, "OBJECT", 5, 0, kNone)}), 3.1, true);
+    part.OnStatus(Seen({}, gap), gap ? 3.1 + 10 : 3.2, true);
+    EXPECT_EQ(part.circles().size(), 1u) << gap;
+  }
+}
+
 TEST(ObstaclePart, ACircleGoesAfterHalfAnHourBelowAvoidAndWithTheJob) {
   ObstaclePart part = Avoiding();
   Feed(part, Seen({At(1, "OBJECT", 5, 0)}), 0, 3.0);
