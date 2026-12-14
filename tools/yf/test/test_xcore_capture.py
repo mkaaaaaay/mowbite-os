@@ -420,6 +420,127 @@ class Files(unittest.TestCase):
         run, = report["boots"][0]["drive"]["runs"]
         self.assertLess(run["start"], 102.0)
 
+    def test_short_press_between_masks_is_listed(self):
+        # A tap of 120 ms between two masks (every 200 ms) shows only in the input events.
+        s = Session()
+        for k in range(15):
+            t = round(100.0 + 0.2 * k, 6)
+            s.mask(t, 1 if 101.0 <= t <= 101.4 else 0)
+        s.event(100.23, 0, 0)
+        s.event(100.35, 0, 1)
+        s.event(100.95, 0, 0)
+        s.event(101.45, 0, 1)
+        s.event(101.8, 0, 1)
+        s.reason(100.0, 0)
+        s.reason(100.25, STOP | LATCH)
+        s.reason(100.5, LATCH)
+        s.reason(100.8, 0)
+        s.reason(100.97, STOP | LATCH)
+        path = os.path.join(self.dir, "tap.pcap")
+        s.write(path).close()
+        boot = self.report(path)["boots"][0]
+        self.assertEqual(boot["input_event_layout"], 0)
+        tap, held = boot["presses"]
+        self.assertTrue(tap["between_masks"])
+        self.assertAlmostEqual(tap["pressed_at"], 100.23)
+        self.assertAlmostEqual(tap["held_s"], 0.12)
+        self.assertEqual(tap["reason"], "STOP")
+        self.assertAlmostEqual(tap["delay_min_ms"], 20, delta=0.01)
+        self.assertFalse(held["between_masks"])
+        self.assertAlmostEqual(held["pressed_at"], 100.95)
+        unpaired, = boot["unpaired_input_events"]
+        self.assertEqual((unpaired["input"], unpaired["kind"]), (0, "released"))
+        text = xc.text_report(self.report(path))
+        self.assertIn("(between masks)", text)
+        self.assertIn("input events that fit no press", text)
+
+    def test_board_restart_same_endpoint_starts_new_run(self):
+        s = Session()
+        s.reason(100.0, 0)
+        s.reason(100.5, STOP)
+        for capture_t, board_t, bits in ((1001.0, 0.0, 0), (1001.2, 0.2, STOP)):
+            s.items.append((capture_t, "board", transaction(1, int(board_t * 1e6), (0, struct.pack("<H", bits)))))
+        path = os.path.join(self.dir, "restart.pcap")
+        s.write(path).close()
+        report = self.report(path)
+        first, second = report["boots"]
+        self.assertIsNone(first["restart_of"])
+        self.assertEqual(second["restart_of"], 0)
+        self.assertEqual([r["board_t"] for r in first["reasons"]], [100.0, 100.5])
+        self.assertEqual([r["board_t"] for r in second["reasons"]], [0.0, 0.2])
+        self.assertIn("started again after run 0", xc.text_report(report))
+
+    def drive_session(self, until, moving, twists=(), reasons=()):
+        """Ticks every 40 ms while moving(t), twists of the host at board times, emergency reports."""
+        s = Session()
+        tpm = xc.DRIVE_DEFAULTS["ticks_per_meter"]
+        left = right = 100000.0
+        t = 100.0
+        while t < until:
+            if moving(t):
+                left += 0.1 * tpm * 0.04
+                right -= 0.1 * tpm * 0.04
+            s.board(t, lambda st, l=int(left), r=int(right): transaction(2, st, (7, struct.pack("<2I", l, r))))
+            t = round(t + 0.04, 6)
+        for board_t, v in twists:
+            s.host(s.t0 + board_t - s.board0, message(xc.DATA, 2, struct.pack("<6d", v, 0, 0, 0, 0, 0)))
+        for board_t, bits in reasons:
+            s.reason(board_t, bits)
+        path = os.path.join(self.dir, f"drive{len(os.listdir(self.dir))}.pcap")
+        s.write(path).close()
+        return self.report(path)
+
+    def test_run_under_active_emergency_is_flagged(self):
+        report = self.drive_session(104.0, lambda t: 100.5 <= t < 101.5,
+                                    twists=[(round(100.4 + 0.1 * k, 6), 0.1) for k in range(11)],
+                                    reasons=[(100.0, STOP | LATCH)])
+        run, = report["boots"][0]["drive"]["runs"]
+        self.assertTrue(run["fresh_command"])
+        self.assertEqual(run["reason_at_start"], "LATCH|STOP")
+        self.assertIsNone(run["reason"])
+        self.assertIn("WARNING under LATCH|STOP, fresh", xc.text_report(report))
+
+    def test_ineffective_clear_is_not_host_cleared(self):
+        s = Session()
+        for k in range(30):
+            t = 100.0 + 0.2 * k
+            s.mask(t, 1 if 100.2 <= t <= 101.0 else 0)
+        s.reason(100.05, 0)
+        s.reason(100.15, STOP | LATCH)
+        s.reason(101.1, LATCH)
+        s.reason(131.1, 0)
+        s.host(1001.3, message(xc.DATA, 1, struct.pack("<HH", 0, LATCH)))
+        path = os.path.join(self.dir, "clear.pcap")
+        s.write(path).close()
+        report = self.report(path)
+        press, = report["boots"][0]["presses"]
+        self.assertIsNone(press["host_clear_at"])
+        self.assertAlmostEqual(press["latch_gone_at"], 131.1)
+        self.assertEqual(len(press["clears_without_effect"]), 1)
+        self.assertAlmostEqual(press["clears_without_effect"][0], 101.3, delta=0.01)
+        text = xc.text_report(report)
+        self.assertIn("gone at 131.100, clear without effect at 101.30", text)
+        self.assertNotIn("host cleared", text)
+
+    def test_earlier_host_gaps_are_reported(self):
+        # 5 s without the host while the wheels turn on, then 0.4 s of silence until the stop.
+        twists = [(round(100.1 + 0.1 * k, 6), 0.1) for k in range(20)]
+        twists += [(round(107.0 + 0.1 * k, 6), 0.1) for k in range(11)]
+        twists += [(round(108.4 + 0.1 * k, 6), 0.0) for k in range(5)]
+        report = self.drive_session(110.0, lambda t: 100.2 <= t < 108.3, twists=twists)
+        run, = report["boots"][0]["drive"]["runs"]
+        through, last = run["host_gaps"]
+        self.assertAlmostEqual(through["from"], 102.0, delta=0.01)
+        self.assertAlmostEqual(through["seconds"], 5.0, delta=0.01)
+        self.assertTrue(through["through"])
+        self.assertAlmostEqual(last["from"], 108.0, delta=0.01)
+        self.assertAlmostEqual(last["seconds"], 0.4, delta=0.01)
+        self.assertFalse(last["through"])
+        self.assertAlmostEqual(run["host_silent_s"], run["stop"] - 108.0, delta=0.01)
+        text = xc.text_report(report)
+        self.assertIn("wheels turned on through it", text)
+        self.assertIn("until the stop", text)
+
     def test_text_report_renders(self):
         path = os.path.join(self.dir, "text.pcap")
         stop_session(with_events=True).write(path).close()

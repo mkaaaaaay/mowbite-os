@@ -70,6 +70,10 @@ HOST_GAP = 0.3
 SETTLE_INTERVALS = 2
 # Wheel reports come every 40 ms; a longer silence is a gap in the capture.
 TICK_GAP = 0.3
+# A board clock that jumps back more than this, and not by a wrap that fits the capture clock, means a restart.
+RESTART_BACK = 1.0
+# A clear of the host counts as the one that ended the latch when it came at most this long before it.
+CLEAR_EFFECT = 0.5
 
 
 # Capture file ---------------------------------------------------------------------------------------------------------
@@ -353,12 +357,21 @@ def sections(payload):
 class Boot:
     """One run of the board between restarts: its endpoint and an unwrapped clock."""
 
-    def __init__(self, index, endpoint, first_seen):
+    def __init__(self, index, endpoint, first_seen, restart_of=None):
         self.index, self.endpoint, self.first_seen = index, endpoint, first_seen
+        self.restart_of = restart_of
         self.last_raw = None
         self.wraps = 0
         self.last_pair = None
         self.pairs = []
+
+    def restarted(self, raw, capture_t):
+        """Whether a board stamp jumps back so far that the board started again (same endpoint, new run)."""
+        raw &= 0xFFFFFFFF
+        if self.last_raw is None or raw >= self.last_raw or (self.last_raw - raw) / 1e6 <= RESTART_BACK:
+            return False
+        wrapped = (raw + (1 << 32) - self.last_raw) / 1e6
+        return abs(wrapped - (capture_t - self.last_pair[0])) > RESTART_BACK
 
     def board_time(self, raw, capture_t):
         raw &= 0xFFFFFFFF
@@ -484,6 +497,10 @@ def load_capture(path, services_path):
         if version != 1 or length != len(body):
             cap.malformed["cut by the snap length" if p.truncated else "bad header"] += 1
             continue
+        if direction == "board" and boot.restarted(stamp, p.t):
+            boot = Boot(len(cap.boots), endpoint, p.t, restart_of=boot.index)
+            boots_by_endpoint[endpoint] = boot
+            cap.boots.append(boot)
         cap.counts[(direction, sid, msg_type)] += 1
         if direction == "board":
             board_t = boot.board_time(stamp, p.t)
@@ -616,13 +633,15 @@ def event_layout(masks, events):
     scores = {}
     for layout in (0, 1):
         hits = misses = 0
-        for t, a, b in events:
-            index, kind = (a, b) if layout == 0 else (b, a)
+        decoded = [(t, a, b) if layout == 0 else (t, b, a) for t, a, b in events]
+        for k, (t, index, kind) in enumerate(decoded):
             if kind not in (0, 1) or index > 63:
                 misses += 1
                 continue
             i = bisect.bisect_left(times, t - 1e-6)
             if i >= len(masks):
+                continue
+            if flips_back(decoded, k, times[i]):
                 continue
             active = masks[i][1] >> index & 1
             hits += active == (kind == 0)
@@ -631,6 +650,44 @@ def event_layout(masks, events):
     best = max(scores, key=lambda k: scores[k][0] - scores[k][1])
     hits, misses = scores[best]
     return best if hits >= 2 and misses <= hits // 10 else None
+
+
+def flips_back(decoded, k, until):
+    """Whether the input of event k changes back by `until` (a press shorter than the mask period)."""
+    t, index, kind = decoded[k]
+    for t2, index2, kind2 in decoded[k + 1:]:
+        if t2 > until + 1e-6:
+            return False
+        if index2 == index and kind2 == 1 - kind:
+            return True
+    return False
+
+
+def event_presses(masks, events, layout, presses):
+    """From the input events: presses the masks miss (pressed and released between two of them) as press_intervals
+    gives them, and the events that fit no press."""
+    times = [m[0] for m in masks]
+    decoded = [(t, a, b) if layout == 0 else (t, b, a) for t, a, b in events]
+
+    def covered(bit, t):
+        return any(p[0] == bit and (p[1] is None or t > p[1]) and (p[4] is None or t <= p[4] + 1e-6) for p in presses)
+
+    taps, unpaired, used = [], [], set()
+    for k, (t, index, kind) in enumerate(decoded):
+        if k in used or covered(index, t):
+            continue
+        if kind == 0:
+            i = bisect.bisect_left(times, t - 1e-6)
+            until = times[i] if i < len(times) else float("inf")
+            j = next((j for j in range(k + 1, len(decoded))
+                      if decoded[j][1] == index and decoded[j][0] <= until + 1e-6), None)
+            if j is not None and decoded[j][2] == 1:
+                used.add(j)
+                taps.append((index, t, t, t, decoded[j][0]))
+                continue
+        unpaired.append({"board_t": t, "input": index,
+                         "kind": {0: "pressed", 1: "released"}.get(kind, f"kind {kind}")})
+    return taps, unpaired
 
 
 def press_intervals(masks):
@@ -666,11 +723,14 @@ def analyse_inputs(cap, boot, inputs, reason_bit_names):
     layout = event_layout(masks, events)
     reasons = Timeline(reports)
     rows = []
-    for bit, before, on, last_on, off in press_intervals(masks):
+    presses = press_intervals(masks)
+    taps, unpaired = event_presses(masks, events, layout, presses) if layout is not None else ([], [])
+    for bit, before, on, last_on, off in presses + taps:
         meta = inputs[bit] if bit < len(inputs) else {"name": f"input {bit}", "reason": None, "delay_ms": None}
         row = {"bit": bit, "input": meta["name"], "expected_reason": meta["reason"],
                "configured_delay_ms": meta["delay_ms"], "pressed_at": on, "edge_from": before, "edge_to": on,
-               "edge_exact": False, "released_at": off, "released_from": last_on}
+               "edge_exact": before == on, "released_at": off, "released_from": last_on,
+               "between_masks": before == on}
         if layout is not None:
             for t, a, b in events:
                 index, kind = (a, b) if layout == 0 else (b, a)
@@ -710,11 +770,14 @@ def analyse_inputs(cap, boot, inputs, reason_bit_names):
             row["latched"] = bool(after & LATCH and value & LATCH)
             later = reasons.between(released, float("inf"))
             row["latch_gone_at"] = next((reasons.times[i] for i in later if not reasons.values[i] & LATCH), None)
-            row["host_clear_at"] = next(
-                (t for t, clear in clears if t >= released and clear & LATCH
-                 and (row["latch_gone_at"] is None or t <= row["latch_gone_at"] + 0.05)), None)
+            gone = row["latch_gone_at"]
+            after_release = [t for t, clear in clears if t >= released and clear & LATCH]
+            effective = [t for t in after_release if gone is not None and gone - CLEAR_EFFECT <= t <= gone + 0.05]
+            row["host_clear_at"] = effective[-1] if effective else None
+            row["clears_without_effect"] = [t for t in after_release if t not in effective
+                                            and (gone is None or t < gone)]
         rows.append(row)
-    return rows, layout
+    return sorted(rows, key=lambda r: r["pressed_at"]), layout, unpaired
 
 
 def analyse_imu(cap, boot, tilt_limits, report_tilt, yaw_threshold):
@@ -840,20 +903,31 @@ def first_reason_in(reports, start, end, names):
     return None, None
 
 
+def reason_at(reports, t, names):
+    """Names of the reasons set at board time t (LATCH included), or None when there is none."""
+    i = last_before(reports, t)
+    value = reports[i][1] if i is not None else 0
+    return reason_names(value, names) if value else None
+
+
 def cause_times(stop, run_start, twists, host_times, reports, names, active, emergency_inputs):
     """How long before `stop` the host fell silent, sent its last emergency input (the board's 1.0 s count from
-    it), its last command and its first 0, and a reason came."""
+    it), its last command and its first 0, and a reason came; every pause of the host in the run."""
     out = {"host_silent_s": None}
     i = last_before(emergency_inputs, stop)
     out["since_emergency_input_s"] = None if i is None else stop - emergency_inputs[i][0]
-    # The host fell silent: its last datagram before a gap of HOST_GAP s or more that began in the run.
-    i = last_before(host_times, stop)
-    while i is not None and i >= 0 and host_times[i][0] >= run_start - HOST_GAP:
-        following = host_times[i + 1][0] if i + 1 < len(host_times) else float("inf")
-        if following - host_times[i][0] >= HOST_GAP:
-            out["host_silent_s"] = stop - host_times[i][0]
-            break
-        i -= 1
+    # Pauses of HOST_GAP s or more that began in the run; "through": the host spoke again before the stop.
+    times = [h[0] for h in host_times]
+    gaps = []
+    for k in range(bisect.bisect_left(times, run_start - HOST_GAP), bisect.bisect_right(times, stop)):
+        following = times[k + 1] if k + 1 < len(times) else float("inf")
+        if following - times[k] >= HOST_GAP:
+            gaps.append({"from": times[k], "seconds": None if following == float("inf") else following - times[k],
+                         "through": following < stop})
+    out["host_gaps"] = gaps
+    # The host fell silent: the start of its last pause that lasted until the stop.
+    if gaps and not gaps[-1]["through"]:
+        out["host_silent_s"] = stop - gaps[-1]["from"]
     last_cmd = next((t for t, value in reversed(twists) if t <= stop and active(value)), None)
     out["since_last_command_s"] = None if last_cmd is None else stop - last_cmd
     zero = None if last_cmd is None else next((t for t, value in twists if last_cmd < t <= stop and not active(value)),
@@ -937,7 +1011,8 @@ def analyse_drive(cap, boot, names, ticks_per_meter, wheel_distance, right_sign)
 
     for start, last_move in runs(speeds, lambda v: v[0] != 0 or v[1] != 0, 0.3):
         if speeds[-1][0] - last_move < 0.3:
-            out["runs"].append({"start": start, "stop": None, "ongoing_at_end": True})
+            out["runs"].append({"start": start, "stop": None, "ongoing_at_end": True,
+                                "reason_at_start": reason_at(reports, start, names)})
             continue
         # The wheels stood at the latest by the first interval without a tick: the safe side of the stop.
         last_tick = next(t for t, _ in speeds if t > last_move)
@@ -946,7 +1021,7 @@ def analyse_drive(cap, boot, names, ticks_per_meter, wheel_distance, right_sign)
         fresh = command is not None and active((command["v"], command["w"])) and command["age_s"] <= 0.25
         run = {"start": start, "stop": last_tick, "last_tick": last_move, "seconds": last_tick - start,
                "command_at_start": command,
-               "fresh_command": fresh,
+               "fresh_command": fresh, "reason_at_start": reason_at(reports, start, names),
                **cause_times(last_tick, start, twists, host_times, reports, names, active, emergency_inputs)}
         zeros = None
         if run["since_last_command_s"] is not None:
@@ -1025,7 +1100,8 @@ def analyse_blade(cap, boot, names, spinning_rpm):
         zero = next((t for t, r in rpm if t > last and r == 0), None)
         stop = below[0] if below else None
         run = {"start": start, "last_spinning": last, "below_at": stop, "zero_at": zero, "setpoint_at_start": setpoint,
-               "fresh_setpoint": setpoint is not None and active(setpoint["speed"]) and setpoint["age_s"] <= 1.0}
+               "fresh_setpoint": setpoint is not None and active(setpoint["speed"]) and setpoint["age_s"] <= 1.0,
+               "reason_at_start": reason_at(reports, start, names)}
         if stop is not None:
             run.update(cause_times(stop, start, sets, host_times, reports, names, active, emergency_inputs))
         out["runs"].append(run)
@@ -1116,11 +1192,11 @@ def analyse(cap, inputs, tilt_limits, report_tilt, yaw_threshold, drive=None, bl
     report["datagrams"] = {f"{d} {sid} {TYPE_NAMES.get(mt, hex(mt))}": n
                            for (d, sid, mt), n in sorted(cap.counts.items())}
     for boot in cap.boots:
-        rows, layout = analyse_inputs(cap, boot.index, inputs, names)
+        rows, layout, unpaired = analyse_inputs(cap, boot.index, inputs, names)
         report["boots"].append({
-            "boot": boot.index, "endpoint": f"{boot.endpoint[0]}:{boot.endpoint[1]}",
+            "boot": boot.index, "endpoint": f"{boot.endpoint[0]}:{boot.endpoint[1]}", "restart_of": boot.restart_of,
             "first_seen_capture_t": boot.first_seen, "input_event_layout": layout,
-            "presses": rows, "reasons": reason_changes(cap, boot.index, names),
+            "presses": rows, "unpaired_input_events": unpaired, "reasons": reason_changes(cap, boot.index, names),
             "host_emergency": host_clears(cap, boot.index, names),
             "imu": analyse_imu(cap, boot.index, tilt_limits, report_tilt, yaw_threshold),
             "drive": analyse_drive(cap, boot.index, names, drive["ticks_per_meter"], drive["wheel_distance"],
@@ -1164,13 +1240,14 @@ def drive_text(drive):
                f"{drive['wheel_distance']:g} m"]
     rows = []
     for r in drive["runs"]:
+        under = f"WARNING under {r['reason_at_start']}, " if r["reason_at_start"] else ""
         if r.get("ongoing_at_end"):
-            rows.append([num(r["start"]), "-", r.get("step") or "-", "turning at the end"] + ["-"] * 9)
+            rows.append([num(r["start"]), "-", r.get("step") or "-", under + "turning at the end"] + ["-"] * 9)
             continue
         c = r["command_at_start"]
-        start = "fresh" if r["fresh_command"] else (
+        start = under + ("fresh" if r["fresh_command"] else (
             "WARNING no command" if c is None
-            else f"WARNING last command {c['v']:.3f}/{c['w']:.3f} {c['age_s']:.2f} s old")
+            else f"WARNING last command {c['v']:.3f}/{c['w']:.3f} {c['age_s']:.2f} s old"))
         rows.append([num(r["start"]), num(r["stop"]), r.get("step") or "-", start, seconds(r["host_silent_s"]),
                      seconds(r["since_emergency_input_s"]), seconds(r.get("since_script_command_s")),
                      seconds(r["since_last_command_s"]),
@@ -1184,6 +1261,7 @@ def drive_text(drive):
                    "the wheels stood this much before the stop, single ticks after it count as settling back):")
         out.append(table(["start", "stop", "step", "start with", "host silent", "emerg in", "script", "last cmd",
                           "cmd 0", "reason", "reason s", "zeros after", "settle"], rows))
+    out.extend(host_gaps_text(drive["runs"], "wheels"))
     if drive.get("gaps"):
         out.append("Gaps without wheel reports (ticks across the gap; turning = their distance at the speed before it, "
                    "an estimate):")
@@ -1207,13 +1285,24 @@ def drive_text(drive):
     return out
 
 
+def host_gaps_text(runs, what):
+    rows = [[num(r["start"]), num(g["from"]), seconds(g["seconds"]),
+             f"{what} turned on through it" if g["through"] else "until the stop"]
+            for r in runs for g in r.get("host_gaps") or ()]
+    if not rows:
+        return []
+    return [f"Pauses of the host of {HOST_GAP:g} s or more in the {what} runs:",
+            table(["run start", "from", "s", "end"], rows)]
+
+
 def blade_text(blade):
     if not blade["runs"]:
         return ["", f"Blade: {blade['samples']} rpm reports, no run."]
     rows = []
     for r in blade["runs"]:
         s = r["setpoint_at_start"]
-        start = "fresh" if r["fresh_setpoint"] else (
+        start = (f"WARNING under {r['reason_at_start']}, " if r["reason_at_start"] else "") + (
+            "fresh" if r["fresh_setpoint"] else
             "WARNING no setpoint" if s is None else f"WARNING last setpoint {s['speed']:.2f} {s['age_s']:.2f} s old")
         rows.append([num(r["start"]), num(r["below_at"]), num(r["zero_at"]), r.get("step") or "-", start,
                      seconds(r.get("host_silent_s")), seconds(r.get("since_emergency_input_s")),
@@ -1222,7 +1311,7 @@ def blade_text(blade):
     return ["", f"Blade runs (rpm every 0.5 s; times are 'below' minus the cause):",
             table(["start", "below", "rpm 0", "step", "start with", "host silent", "emerg in", "last on", "set 0",
                    "reason", "reason s"],
-                  rows)]
+                  rows)] + host_gaps_text(blade["runs"], "blade")
 
 
 def text_report(report):
@@ -1239,7 +1328,9 @@ def text_report(report):
         f", multiple delays {report['multiple_delays_ms']} ms" if report["multiple_delays_ms"] else ""))
     for boot in report["boots"]:
         out.append("")
-        out.append(f"== Board run {boot['boot']} at {boot['endpoint']} (board time in s since its start) ==")
+        restart = "" if boot["restart_of"] is None else \
+            f", WARNING the board started again after run {boot['restart_of']}"
+        out.append(f"== Board run {boot['boot']} at {boot['endpoint']} (board time in s since its start{restart}) ==")
         if boot["input_event_layout"] is not None:
             out.append(f"Input events used for exact edges (index in byte {boot['input_event_layout']})")
         rows = []
@@ -1256,13 +1347,19 @@ def text_report(report):
                 latch = ("LATCH, reason stays" if p["reason_after_release"] else "LATCH") + (
                     f", host cleared at {p['host_clear_at']:.3f}" if p["host_clear_at"] is not None else
                     (", until the end" if p["latch_gone_at"] is None else f", gone at {p['latch_gone_at']:.3f}"))
+                if p["clears_without_effect"]:
+                    latch += ", clear without effect at " + ", ".join(f"{t:.3f}" for t in p["clears_without_effect"])
             else:
                 latch = "no" + (", reason stays" if p["reason_after_release"] else "")
-            rows.append([num(p["pressed_at"]), p["input"], num(p["held_s"], 2), p["reason"] or
+            rows.append([num(p["pressed_at"]), p["input"] + (" (between masks)" if p["between_masks"] else ""),
+                         num(p["held_s"], 2), p["reason"] or
                          ("none" + (" (already set)" if p["already_set"] else "")), delay,
                          "-" if p["configured_delay_ms"] is None else p["configured_delay_ms"], latch])
         out.append(table(["pressed", "input", "held s", "new reason", "delay ms", "config ms", "latched after release"],
                          rows) if rows else "No input pressed.")
+        if boot["unpaired_input_events"]:
+            out.append("WARNING input events that fit no press: " + ", ".join(
+                f"input {e['input']} {e['kind']} at {e['board_t']:.3f}" for e in boot["unpaired_input_events"]))
         out.append("")
         out.append("Emergency reasons reported (changes):")
         out.append(table(["board s", "reason"], [[num(r["board_t"]), r["names"]] for r in boot["reasons"]]))
