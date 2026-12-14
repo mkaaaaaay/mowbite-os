@@ -118,6 +118,8 @@ class Incidents {
   // Downloads being prepared, and why one could not be.
   std::set<std::pair<std::string, ArchiveKind>> preparing_;
   std::map<std::pair<std::string, ArchiveKind>, std::string> prepare_failed_;
+  // The incident whose archive was made last: its copies stay over the budget until another one is made.
+  std::string last_prepared_;
   json robot_ = json::object();
   std::deque<std::pair<int64_t, json>> log_;
   uint32_t bits_ = 0;

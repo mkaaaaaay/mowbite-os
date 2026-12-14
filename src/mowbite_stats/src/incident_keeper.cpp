@@ -192,6 +192,7 @@ std::vector<std::string> IncidentsToRemove(const std::vector<StoredIncident>& st
   double bytes = 0;
   for (const StoredIncident* incident : kept) {
     for (const StoredFile& file : incident->files) {
+      if (file.copy) continue;
       auto& [size, holders] = inodes[file.inode];
       if (holders++ == 0) {
         size = file.bytes;
@@ -213,11 +214,45 @@ std::vector<std::string> IncidentsToRemove(const std::vector<StoredIncident>& st
     removed.push_back(incident->id);
     --count;
     for (const StoredFile& file : incident->files) {
+      if (file.copy) continue;
       auto& [size, holders] = inodes[file.inode];
       if (--holders == 0) bytes -= static_cast<double>(size);
     }
   }
   return removed;
+}
+
+std::vector<std::string> CopiesToDrop(const std::vector<StoredIncident>& stored, const std::vector<std::string>& removed,
+                                      const std::string& keep, const IncidentLimits& limits) {
+  std::map<uint64_t, std::pair<uint64_t, int>> inodes;
+  double bytes = 0;
+  std::vector<const StoredIncident*> candidates;
+  for (const StoredIncident& incident : stored) {
+    if (std::find(removed.begin(), removed.end(), incident.id) != removed.end()) continue;
+    bool copies = false;
+    for (const StoredFile& file : incident.files) {
+      copies = copies || file.copy;
+      auto& [size, holders] = inodes[file.inode];
+      if (holders++ == 0) {
+        size = file.bytes;
+        bytes += static_cast<double>(file.bytes);
+      }
+    }
+    if (copies && !incident.open && incident.id != keep) candidates.push_back(&incident);
+  }
+  std::stable_sort(candidates.begin(), candidates.end(),
+                   [](const StoredIncident* a, const StoredIncident* b) { return a->created_s < b->created_s; });
+  std::vector<std::string> dropped;
+  for (const StoredIncident* incident : candidates) {
+    if (bytes <= limits.max_mb * 1e6) break;
+    dropped.push_back(incident->id);
+    for (const StoredFile& file : incident->files) {
+      if (!file.copy) continue;
+      auto& [size, holders] = inodes[file.inode];
+      if (--holders == 0) bytes -= static_cast<double>(size);
+    }
+  }
+  return dropped;
 }
 
 }  // namespace mowbite_stats

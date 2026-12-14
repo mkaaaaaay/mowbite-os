@@ -68,6 +68,8 @@ class IncidentStore {
   // The timeline of a sealed incident as written by Seal, empty before.
   json Timeline(const std::string& id) const;
   bool Remove(const std::string& id, std::string* error);
+  // Removes the copies archives are made from; the next download makes them again.
+  bool DropCopies(const std::string& id, std::string* error);
 
   // incidents.download: Prepare makes the archive of a kind once with its sha256, Piece reads from it. Without full
   // the runs are cut to the window but a crashed one; without location they have no place and a shifted date.

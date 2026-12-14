@@ -437,9 +437,14 @@ void Incidents::RemoveOld(double wall_s) {
   for (StoredIncident& incident : stored) {
     if (keeper_.Find(incident.id) != nullptr || Preparing(incident.id)) incident.open = true;
   }
-  for (const std::string& id : IncidentsToRemove(stored, wall_s, config_.limits)) {
+  const std::vector<std::string> removed = IncidentsToRemove(stored, wall_s, config_.limits);
+  for (const std::string& id : removed) {
     std::string error;
     if (!store_.Remove(id, &error)) warn_("Incident " + id + " not removed: " + error);
+  }
+  for (const std::string& id : CopiesToDrop(stored, removed, last_prepared_, config_.limits)) {
+    std::string error;
+    if (!store_.DropCopies(id, &error)) warn_("Incident " + id + ": " + error);
   }
 }
 
@@ -582,6 +587,7 @@ RpcOutcome Incidents::Download(const json& params) {
         }
         return [this, key, ok, why] {
           preparing_.erase(key);
+          if (ok) last_prepared_ = key.first;
           if (!ok) prepare_failed_[key] = why;
         };
       });

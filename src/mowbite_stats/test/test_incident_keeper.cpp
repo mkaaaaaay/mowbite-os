@@ -227,6 +227,21 @@ TEST(IncidentsToRemove, OverTheBudgetTheOldestNoSafetyFirst) {
   EXPECT_EQ(IncidentsToRemove(stored, 40, limits), (std::vector<std::string>{"old", "new", "old-safety"}));
 }
 
+// Copies of archives do not push other incidents out; over the budget they go first, but not the last archive's.
+TEST(IncidentsToRemove, CopiesGoBeforeIncidents) {
+  IncidentLimits limits;
+  limits.max_mb = 3;
+  const std::vector<StoredIncident> stored = {
+      Stored("a", 10, false, {{1, 1000000}, {2, 1000000, true}}),
+      Stored("b", 20, false, {{3, 1000000}, {4, 2000000, true}, {3, 1000000, true}}),
+      Stored("c", 30, false, {{5, 1000000}}),
+  };
+  EXPECT_TRUE(IncidentsToRemove(stored, 40, limits).empty());
+  EXPECT_EQ(CopiesToDrop(stored, {}, "", limits), (std::vector<std::string>{"a", "b"}));
+  EXPECT_EQ(CopiesToDrop(stored, {}, "b", limits), (std::vector<std::string>{"a"}));
+  EXPECT_TRUE(CopiesToDrop(stored, {"b"}, "", limits).empty());
+}
+
 TEST(IncidentsToRemove, AtMostMaxCount) {
   IncidentLimits limits;
   limits.max_count = 2;

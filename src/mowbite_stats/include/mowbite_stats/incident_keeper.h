@@ -114,6 +114,8 @@ class IncidentKeeper {
 struct StoredFile {
   uint64_t inode = 0;
   uint64_t bytes = 0;
+  // In a copy an archive is made from: made again when needed.
+  bool copy = false;
 };
 
 struct StoredIncident {
@@ -130,9 +132,14 @@ struct StoredIncident {
 uint64_t UniqueBytes(const std::vector<StoredFile>& files);
 
 // Expired incidents (max_days, max_days_safety), then while there are more than max_count or their files take more
-// than max_mb (each inode counted once) the oldest that are no safety, then the oldest safety ones.
+// than max_mb (each inode counted once, copies not) the oldest that are no safety, then the oldest safety ones.
 std::vector<std::string> IncidentsToRemove(const std::vector<StoredIncident>& stored, double now_s,
                                            const IncidentLimits& limits);
+
+// Incidents whose copies go, oldest first, while the files of those not removed take more than max_mb with their
+// copies; never those of open ones or of keep (the archive made last, so that its download can finish).
+std::vector<std::string> CopiesToDrop(const std::vector<StoredIncident>& stored, const std::vector<std::string>& removed,
+                                      const std::string& keep, const IncidentLimits& limits);
 
 }  // namespace mowbite_stats
 

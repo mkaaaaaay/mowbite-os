@@ -73,6 +73,14 @@ constexpr char kAnonDir[] = ".anon";
 constexpr char kAnonWindowDir[] = ".anon-window";
 constexpr char kWindowDir[] = ".window";
 constexpr char kWorkSuffix[] = ".work";
+
+// Whether a top folder of an incident holds a copy, finished or being made.
+bool IsCopy(const std::string& top) {
+  for (const char* copy : {kAnonDir, kAnonWindowDir, kWindowDir}) {
+    if (top == copy || top == std::string(copy) + kWorkSuffix) return true;
+  }
+  return false;
+}
 constexpr size_t kMaxManifestBytes = size_t{4} * 1024 * 1024;
 // The tool that copies a run without its place, in its own process: it knows every core, the stats do not.
 constexpr char kAnonymizeTool[] = "mowbite_replay";
@@ -549,12 +557,36 @@ std::vector<StoredIncident> IncidentStore::Stored() const {
          !walk && it != fs::recursive_directory_iterator(); it.increment(walk)) {
       struct stat st {};
       if (it->is_regular_file() && ::stat(it->path().c_str(), &st) == 0) {
-        incident.files.push_back({static_cast<uint64_t>(st.st_ino), static_cast<uint64_t>(st.st_size)});
+        const std::string top = it->path().lexically_relative(entry.path()).begin()->string();
+        incident.files.push_back({static_cast<uint64_t>(st.st_ino), static_cast<uint64_t>(st.st_size),
+                                  IsCopy(top)});
       }
     }
     stored.push_back(std::move(incident));
   }
   return stored;
+}
+
+bool IncidentStore::DropCopies(const std::string& id, std::string* error) {
+  if (!SafeId(id) || !fs::is_directory(Folder(id))) {
+    *error = "no incident " + id;
+    return false;
+  }
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto it = archive_sha_.begin(); it != archive_sha_.end();) {
+      it = it->first.first == id ? archive_sha_.erase(it) : std::next(it);
+    }
+  }
+  std::error_code ec;
+  for (const char* copy : {kAnonDir, kAnonWindowDir, kWindowDir}) {
+    fs::remove_all(fs::path(Folder(id)) / copy, ec);
+    if (ec) {
+      *error = "cannot remove the copies of " + id + ": " + ec.message();
+      return false;
+    }
+  }
+  return true;
 }
 
 bool IncidentStore::Remove(const std::string& id, std::string* error) {
