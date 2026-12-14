@@ -191,10 +191,15 @@ def map_digests(data_dir):
     return digests
 
 
-def needs_confirm(data_dir, state, backup_of):
-    """Whether a way back from data_dir loses a change of the map since the update; by the age of the backup when the
-    update left no digests or they cannot be read."""
-    at_update = state.get("map") if state else None
+def needs_confirm(data_dir, state, backup_of, to):
+    """Whether a way back to backup-<to> loses a change of the map since the update that made that backup; by the age
+    of the backup when no update left digests for it or they cannot be read."""
+    maps = state.get("maps") if state else None
+    if isinstance(maps, dict):
+        at_update = maps.get(str(to))
+    else:
+        # Written before the digests were kept per backup: those of the last update.
+        at_update = state.get("map") if state else None
     try:
         if isinstance(at_update, dict) and set(at_update) == set(MAP_FILES):
             return map_digests(data_dir) != at_update
@@ -435,7 +440,7 @@ def _prepare(data_dir, schema, version, steps, besides=()):
         backup_of = int(os.path.getmtime(backup_path(data_dir, schema)))
         # A note not confirmed yet stays open: the map of then is still the one in data_dir.
         earlier = read_note(data_dir)
-        confirm = needs_confirm(data_dir, state, backup_of) or bool(earlier and earlier.get("confirm") is True)
+        confirm = needs_confirm(data_dir, state, backup_of, schema) or bool(earlier and earlier.get("confirm") is True)
         make_backup(data_dir, current)
         write_json(data_dir, SCHEMA_FILE, {**state, "pending": {"to": schema}})
         restore(data_dir, schema)
@@ -444,7 +449,11 @@ def _prepare(data_dir, schema, version, steps, besides=()):
                 "backup_of": backup_of, "confirm": confirm}
         write_json(data_dir, ROLLBACK_NOTE, note)
     if current < schema:
-        write_json(data_dir, SCHEMA_FILE, {"schema": schema, "by": version, "map": map_digests(data_dir)})
+        # Per backup the map right after the update that made it: a way back to it loses what changed since.
+        before = state.get("maps") if state and isinstance(state.get("maps"), dict) else {}
+        maps = {key: value for key, value in before.items() if key.isdigit() and int(key) in backups(data_dir)}
+        maps[str(current)] = map_digests(data_dir)
+        write_json(data_dir, SCHEMA_FILE, {"schema": schema, "by": version, "maps": maps})
     elif state is None or current != schema:
         write_json(data_dir, SCHEMA_FILE, {"schema": schema, "by": version})
     if current != schema:

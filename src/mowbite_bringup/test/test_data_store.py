@@ -61,7 +61,7 @@ def tree(folder, skip_kept_out=True):
 def schema_of(data_dir):
     """data_schema.json without the digests of the map an update leaves."""
     state = json.loads(read(os.path.join(data_dir, "data_schema.json")))
-    state.pop("map", None)
+    state.pop("maps", None)
     return state
 
 
@@ -220,12 +220,32 @@ def test_newer_data_goes_back_to_the_backup_of_the_update(data_dir):
     assert json.loads(read(os.path.join(data_dir, "data_rollback.json")))["confirm"] is True
 
 
+# The digests of the update 3 -> 4 say nothing about backup-2: a map changed under 3 is lost on the way back to 2.
+def test_a_way_back_over_two_updates_asks_for_the_confirmation(data_dir):
+    garden(data_dir, "old")
+    start(data_dir, 2)
+    start(data_dir, 3)
+    write(os.path.join(data_dir, "map.json"), '{"map": "under 3"}')
+    start(data_dir, 4, steps={**STEPS, 3: lambda d: None})
+    os.utime(os.path.join(data_dir, "backup-2"), (time.time(), time.time()))
+    assert start(data_dir, 2)["confirm"] is True
+
+
+def test_a_way_back_over_two_updates_without_a_change_asks_for_nothing(data_dir):
+    garden(data_dir, "old")
+    start(data_dir, 2)
+    start(data_dir, 3)
+    start(data_dir, 4, steps={**STEPS, 3: lambda d: None})
+    os.utime(os.path.join(data_dir, "backup-2"), (1767225600, 1767225600))
+    assert start(data_dir, 2)["confirm"] is False
+
+
 def test_a_way_back_without_a_change_of_the_map_asks_for_nothing(data_dir):
     garden(data_dir, "old")
     write(os.path.join(data_dir, "map_datum.json"), '{"lat": 52}')
     start(data_dir, 2)
     start(data_dir, 3)
-    assert set(json.loads(read(os.path.join(data_dir, "data_schema.json")))["map"]) == set(data_store.MAP_FILES)
+    assert set(json.loads(read(os.path.join(data_dir, "data_schema.json")))["maps"]["2"]) == set(data_store.MAP_FILES)
     # Other data changed, the backup is old: the map is the one of the update all the same.
     write(os.path.join(data_dir, "params", "mower_logic.json"), '{"p": "new"}')
     os.utime(os.path.join(data_dir, "backup-2"), (1767225600, 1767225600))
