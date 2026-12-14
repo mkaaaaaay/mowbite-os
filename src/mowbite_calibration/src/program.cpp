@@ -750,7 +750,10 @@ std::optional<Twist2> Program::TickLine(double now) {
   const double uy = std::sin(heading);
   const double dx = pose_.x - line_x_;
   const double dy = pose_.y - line_y_;
-  const double remaining = lane_.length - (dx * ux + dy * uy);
+  // Out to the far end of the lane, back to its start: what the turns move the mower along it does not add up.
+  const double to_end = steps_[index_].round % 2 == 1 ? lane_.length : 0.0;
+  const double remaining = (lane_.x - pose_.x) * ux + (lane_.y - pose_.y) * uy +
+                           to_end * (std::cos(lane_.heading) * ux + std::sin(lane_.heading) * uy);
   if (remaining <= 0) return Next(now, true);
   // Up by the ramp, down along it towards the end, never below the least speed that moves the wheels.
   const double profile = std::max(config_.line_min_speed, std::sqrt(2.0 * config_.line_accel * remaining));

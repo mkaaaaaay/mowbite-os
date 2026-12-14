@@ -37,8 +37,9 @@ struct Mower {
   // The wheels turn at w_scale of the command; the mower turns at grip of what they turn (slip on the grass).
   double w_scale = 1;
   double grip = 1;
-  // Sideways (m/s, towards +y of the map) while it turns: the pivot wanders.
+  // Sideways (m/s, towards +y of the map) while it turns: the pivot wanders; slip_back towards -x.
   double slip = 0;
+  double slip_back = 0;
   double gyro_sign = 1;
   double gyro_bias = 0;
   double tilt = 0;
@@ -90,7 +91,7 @@ struct Mower {
     w = wheel_w * grip;
     heading = Wrap(heading + w * dt);
     turned += w * dt;
-    x += v * std::cos(heading) * dt;
+    x += v * std::cos(heading) * dt - (std::abs(w) > 0.1 ? slip_back * dt : 0);
     y += v * std::sin(heading) * dt + (std::abs(w) > 0.1 ? slip * dt : 0);
   }
 
@@ -511,6 +512,23 @@ TEST_F(ProgramTest, LeftLaneWhenTheTurnsAddUpBesideTheLane) {
   EXPECT_NE(program_.outcome()->message.find("beside its lane"), std::string::npos) << program_.outcome()->message;
   EXPECT_GE(program_.round(), 2);
   EXPECT_LT(std::abs(mower_.y - 3.0), config_.strip_limit + 0.05);
+}
+
+// Each turn moves the mower back along the lane by about 0.09 m: the lines end at the ends of the lane, so that it
+// never stands more than one turn's worth behind its start.
+TEST_F(ProgramTest, TheLinesEndAtTheEndsOfTheLane) {
+  mower_.slip_back = 0.003;
+  StartOn(Lane{2, 3, 0.0, 3.0});
+  std::vector<double> line_ends;
+  Phase last = Phase::kStart;
+  Run(now_ + 400, [&] {
+    if (last == Phase::kLine && program_.phase() != Phase::kLine) line_ends.push_back(mower_.x);
+    last = program_.phase();
+  });
+  ASSERT_TRUE(program_.outcome());
+  EXPECT_EQ(program_.outcome()->reason, "DONE") << program_.outcome()->message;
+  ASSERT_EQ(line_ends.size(), 4u);
+  for (size_t i = 0; i < 4; i++) EXPECT_NEAR(line_ends[i], i % 2 == 0 ? 5.0 : 2.0, 0.05) << i;
 }
 
 // The lane was checked where the mower stood; at the end of the start it stands half a metre beside it.
