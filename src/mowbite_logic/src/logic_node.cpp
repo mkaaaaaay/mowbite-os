@@ -1383,7 +1383,6 @@ void LogicNode::RespondDrive(const std::shared_ptr<rmw_request_id_t>& header, bo
 }
 
 void LogicNode::OnStateTimer() {
-  RobotStateData state;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     const double t = MonotonicSeconds();
@@ -1429,13 +1428,16 @@ void LogicNode::OnStateTimer() {
     if (calibration_.active && calibration_.cancel_s > 0 && t - calibration_.cancel_s > kCalibrationStopWaitS) {
       calibration_ = Calibration();
     }
-    state = core_.View().RobotState();
   }
   if (calibration_client_->action_server_is_ready() != calibration_offered_) PublishRpcMethods();
   Step();
   ReportRestartWhenHeard();
   MirrorHold();
   CheckWriter();
+  // The state after Step: one taken before it could undo what Step just sent.
+  std::lock_guard<std::mutex> lock(mutex_);
+  const RobotStateData state = core_.View().RobotState();
+  sent_state_.emplace(state.state, state.sub_state);
   robot_state_pub_->publish(ToMessage(state));
 }
 
@@ -2134,6 +2136,7 @@ void LogicNode::Step() {
       core_.Call<&LogicCore::AbandonStart>(unwritable_told_);
       continue;
     }
+    PublishStateIfChangedLocked();
     for (const auto& effect : effects) {
       if (PhaseOf(effect) == EffectPhase::kAct) Act(effect);
     }
@@ -2145,9 +2148,18 @@ void LogicNode::Step() {
   }
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    PublishStateIfChangedLocked();
     AnswerReleaseOutcomeLocked();
   }
   Record(record);
+}
+
+// Called with the mutex held.
+void LogicNode::PublishStateIfChangedLocked() {
+  const RobotStateData state = core_.View().RobotState();
+  if (sent_state_ && sent_state_->first == state.state && sent_state_->second == state.sub_state) return;
+  sent_state_.emplace(state.state, state.sub_state);
+  robot_state_pub_->publish(ToMessage(state));
 }
 
 // Called with the mutex held.

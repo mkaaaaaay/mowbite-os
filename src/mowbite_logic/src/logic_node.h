@@ -68,6 +68,7 @@
 #include <mowbite_planner_os_interfaces/srv/plan_transit.hpp>
 #include <mutex>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <rcl_interfaces/msg/parameter.hpp>
 #include <rcl_interfaces/msg/parameter_type.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -287,6 +288,8 @@ class LogicNode : public rclcpp::Node {
   void OnUndockOutcome(const UndockOutcome& outcome);
   static geometry_msgs::msg::Point ToPoint(const Point2& p);
   void Step();
+  // robot_state at once when state or sub-state changed, so that mowbite_safety never sees a started job as idle.
+  void PublishStateIfChangedLocked();
   void Halt(const Effect& effect);
   void Act(const Effect& effect);
   void Record(const std::vector<Effect>& effects);
@@ -562,6 +565,8 @@ class LogicNode : public rclcpp::Node {
   double charge_timeout_s_ = 2.0;
 
   rclcpp::Publisher<mowbite_msgs::msg::RobotState>::SharedPtr robot_state_pub_;
+  // State and sub-state of the last robot_state sent.
+  std::optional<std::pair<std::string, std::string>> sent_state_;
   rclcpp::Publisher<mowbite_msgs::msg::ActionList>::SharedPtr actions_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::SensorSpec>::SharedPtr sensor_info_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::SensorValue>::SharedPtr sensor_value_pub_;

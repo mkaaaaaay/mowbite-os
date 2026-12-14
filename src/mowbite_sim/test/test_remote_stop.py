@@ -197,6 +197,19 @@ class TestRemoteStop(unittest.TestCase):
         p.flags()
         self.assertTrue(p.wait(p.at_rest, 5), (p.hw, p.robot))
 
+    def test_02b_right_after_the_start(self):
+        """A stop in the first second of a job latches: the logic tells its new state at once, not with its next tick."""
+        p = self.probe
+        self.assertTrue(p.wait(p.at_rest, 10), (p.hw, p.robot))
+        p.act("mowing.start")
+        self.assert_stopped("right after the start")
+        since = len(p.events)
+        p.act("mowing.abort")
+        self.assertTrue(p.wait(lambda: p.robot.current_state == "IDLE" and not p.robot.current_sub_state, 240),
+                        p.robot.current_state)
+        self.assertTrue(p.wait(lambda: p.hw.dock_contact, 60), p.events[since:])
+        self.assertTrue(p.wait(p.at_rest, 30), (p.hw, p.robot))
+
     def test_03_mowing_and_ten_stops_one_event(self):
         p = self.probe
         since, _ = p.started(lambda: p.act("mowing.start"))
