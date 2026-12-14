@@ -32,6 +32,18 @@ std::string RobotStateProblem(const std::string& payload) {
   return "";
 }
 
+std::vector<HealthWay> HealthWays(const BrokerAddress& broker, const std::string& key_text) {
+  // As the bridge reads it: the first line without trailing space, 128 bytes at most.
+  std::string key = key_text.substr(0, key_text.find('\n'));
+  while (!key.empty() && std::isspace(static_cast<unsigned char>(key.back()))) key.pop_back();
+  std::vector<HealthWay> ways;
+  if (!key.empty() && key.size() <= 128) {
+    ways.push_back({kHealthInternalPort, "bridge", key});
+  }
+  ways.push_back({broker.port, "", ""});
+  return ways;
+}
+
 std::string HaltLine(const std::string& note) {
   return note.substr(0, note.find('\n'));
 }

@@ -41,6 +41,23 @@ TEST(Health, ARobotStateNeedsItsCurrentState) {
   EXPECT_EQ(RobotStateProblem(R"({"current_state":""})"), "robot_state/json has an empty current_state");
 }
 
+// Behind an armed login only the internal listener passes on robot_state/json.
+TEST(Health, WithTheKeyOfTheBridgeTheInternalListenerFirst) {
+  const BrokerAddress broker{"127.0.0.1", 1883};
+  auto ways = HealthWays(broker, "k3y \nrest\n");
+  ASSERT_EQ(ways.size(), 2u);
+  EXPECT_EQ(ways[0].port, kHealthInternalPort);
+  EXPECT_EQ(ways[0].user, "bridge");
+  EXPECT_EQ(ways[0].password, "k3y");
+  EXPECT_EQ(ways[1].port, 1883);
+  EXPECT_TRUE(ways[1].user.empty());
+  for (const std::string& none : {std::string(), std::string(" \n"), std::string(129, 'k')}) {
+    ways = HealthWays(broker, none);
+    ASSERT_EQ(ways.size(), 1u);
+    EXPECT_EQ(ways[0].port, 1883);
+  }
+}
+
 TEST(Health, TheHaltLineIsTheFirstLineOfTheNote) {
   EXPECT_EQ(HaltLine(""), "");
   EXPECT_EQ(HaltLine("\n"), "");

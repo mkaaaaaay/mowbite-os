@@ -1,4 +1,5 @@
 // HEALTHCHECK of the image, without ROS: healthy while the broker of the OS passes on robot_state/json from the logic.
+// With the key of the bridge it asks at the internal listener of the login first, as the bridge.
 // Exit 0, or 1 with one line why (docker inspect shows it in Health.Log).
 #include <unistd.h>
 
@@ -47,35 +48,47 @@ int main() {
     std::cout << "BAD_CONFIG " << error << "\n";
     return 1;
   }
-  const std::string where = broker->host + ":" + std::to_string(broker->port);
-  try {
-    mqtt::client client("tcp://" + where, "mowbite_health_" + std::to_string(::getpid()));
-    mqtt::connect_options options;
-    options.set_clean_session(true);
-    options.set_connect_timeout(kConnectTimeout);
-    client.start_consuming();
-    client.connect(options);
-    client.subscribe("robot_state/json", 0);
-    std::string problem = "no robot_state/json within " + std::to_string(kStateWait.count()) + " s";
-    const auto deadline = std::chrono::steady_clock::now() + kStateWait;
-    for (auto now = std::chrono::steady_clock::now(); now < deadline; now = std::chrono::steady_clock::now()) {
-      mqtt::const_message_ptr message;
-      if (!client.try_consume_message_for(&message, deadline - now) || !message) continue;
-      // The bridge sends it live; a retained copy may be of an earlier version or another client.
-      if (message->is_retained()) continue;
-      const std::string payload = message->to_string();
-      const std::string why = RobotStateProblem(payload);
-      if (why.empty()) {
-        client.disconnect();
-        std::cout << "OK " << nlohmann::json::parse(payload)["current_state"].get<std::string>() << "\n";
-        return 0;
+  // NOLINTNEXTLINE(concurrency-mt-unsafe): read once at start, before the MQTT client starts its threads
+  const char* key_file = std::getenv("MOWBITE_MQTT_KEY_FILE");
+  std::string line;
+  for (const HealthWay& way : HealthWays(*broker, ReadFile(key_file && *key_file ? key_file : kHealthKeyFile))) {
+    const std::string where = broker->host + ":" + std::to_string(way.port);
+    try {
+      mqtt::client client("tcp://" + where, "mowbite_health_" + std::to_string(::getpid()));
+      mqtt::connect_options options;
+      options.set_clean_session(true);
+      options.set_connect_timeout(kConnectTimeout);
+      if (!way.user.empty()) {
+        options.set_user_name(way.user);
+        options.set_password(way.password);
       }
-      problem = why;
+      client.start_consuming();
+      client.connect(options);
+      client.subscribe("robot_state/json", 0);
+      std::string problem = "no robot_state/json within " + std::to_string(kStateWait.count()) + " s";
+      const auto deadline = std::chrono::steady_clock::now() + kStateWait;
+      for (auto now = std::chrono::steady_clock::now(); now < deadline; now = std::chrono::steady_clock::now()) {
+        mqtt::const_message_ptr message;
+        if (!client.try_consume_message_for(&message, deadline - now) || !message) continue;
+        // The bridge sends it live; a retained copy may be of an earlier version or another client.
+        if (message->is_retained()) continue;
+        const std::string payload = message->to_string();
+        const std::string why = RobotStateProblem(payload);
+        if (why.empty()) {
+          client.disconnect();
+          std::cout << "OK " << nlohmann::json::parse(payload)["current_state"].get<std::string>() << "\n";
+          return 0;
+        }
+        problem = why;
+      }
+      client.disconnect();
+      // Connected: another way would not see more.
+      std::cout << "NO_ROBOT_STATE " << problem << " (broker " << where << ")" << "\n";
+      return 1;
+    } catch (const mqtt::exception& e) {
+      line = "MQTT_UNREACHABLE " + where + ": " + e.what();
     }
-    client.disconnect();
-    std::cout << "NO_ROBOT_STATE " << problem << " (broker " << where << ")" << "\n";
-  } catch (const mqtt::exception& e) {
-    std::cout << "MQTT_UNREACHABLE " << where << ": " << e.what() << "\n";
   }
+  std::cout << line << "\n";
   return 1;
 }

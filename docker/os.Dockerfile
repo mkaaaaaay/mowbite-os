@@ -283,7 +283,8 @@ ENV MOWBITE_OS_REVISION=$SOURCE_COMMIT
 ENV MOWBITE_UPDATE_PATH=compose
 # ros2 launch catches only SIGINT; as PID 1 it ignores SIGTERM and docker stop would kill it without blade off.
 STOPSIGNAL SIGINT
-# Healthy while the broker of the OS (MOWBITE_MQTT_HOST, MOWBITE_MQTT_PORT) passes on robot_state/json of the logic;
+# Healthy while the broker of the OS (MOWBITE_MQTT_HOST, MOWBITE_MQTT_PORT; with the key of the bridge its internal
+# listener first) passes on robot_state/json of the logic;
 # after a halt of the launch over data_dir unhealthy, with its MOWBITE_OS_HALT line in Health.Log.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --start-interval=5s --retries=3 \
   CMD ["/ws/install/mowbite_bridge/lib/mowbite_bridge/mowbite_health"]
