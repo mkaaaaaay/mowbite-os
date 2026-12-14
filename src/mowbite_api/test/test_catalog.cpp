@@ -904,6 +904,14 @@ TEST(Catalog, GroundIsASafetyCheck) {
   EXPECT_NE(FindSetupName(SetupPoints(), "area_clear"), nullptr);
 }
 
+// Inputs and IMU that do not do what they have to close the lock too: a silent line, another input, a turned IMU.
+TEST(Catalog, InputsAndImuThatFailCloseTheLock) {
+  for (const char* reason : {"LINE_SILENT", "WRONG_INPUT"}) EXPECT_TRUE(SetupClosesLock("input", reason)) << reason;
+  EXPECT_TRUE(SetupClosesLock("imu", "WRONG_SIGN"));
+  EXPECT_FALSE(SetupClosesLock("input", "NOT_DONE"));
+  EXPECT_FALSE(SetupClosesLock("choice", "WRONG_INPUT"));
+}
+
 // blade is a safety step: a blade that does not stand or starts again closes the lock, one that does not come up or a
 // driver that refuses does not.
 TEST(Catalog, BladeIsASafetyCheck) {

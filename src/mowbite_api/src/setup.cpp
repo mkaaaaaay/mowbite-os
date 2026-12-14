@@ -636,10 +636,12 @@ const std::set<std::string>& SafetyChecks() {
 }
 
 // Reasons of SETUP_STEP that close the lock when a safety step fails with them: what was measured broke a bound or
-// the hardware did not do what it has to. NOT_SEEN only comes after the user said yes to the question pressed.
+// the hardware did not do what it has to (a line that never switched, another input than the one pressed, an IMU
+// that turns the other way). NOT_SEEN only comes after the user said yes to the question pressed.
 const std::set<std::string>& ClosingReasons() {
-  static const std::set<std::string> codes = {"LIMIT",       "STARTED_AGAIN", "NO_EMERGENCY", "WRONG_DIRECTION",
-                                              "WRONG_WHEEL", "NO_STANDSTILL", "NOT_SEEN"};
+  static const std::set<std::string> codes = {"LIMIT",         "STARTED_AGAIN", "NO_EMERGENCY", "WRONG_DIRECTION",
+                                              "WRONG_WHEEL",   "NO_STANDSTILL", "NOT_SEEN",     "LINE_SILENT",
+                                              "WRONG_INPUT",   "WRONG_SIGN"};
   return codes;
 }
 
