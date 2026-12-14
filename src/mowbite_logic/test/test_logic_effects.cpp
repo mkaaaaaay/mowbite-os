@@ -201,6 +201,24 @@ TEST(Effects, UndockingSwitchesChargingOffThenDrivesThenTellsTheEnd) {
   EXPECT_TRUE(core.Mowing());
 }
 
+TEST(Effects, TheWayOutOfUndockingStandsAtTheGateForPersonsOnly) {
+  LogicCore core = Ready(kDock.x, kDock.y, true);
+  core.SetObstacleMode(2, 2);
+  ASSERT_EQ(core.OnAction(kStart), ActionResult::kDone);
+  ASSERT_TRUE(core.OnDockCheck(true, kDock.x + 0.02, kDock.y, 0.02f, "").empty());
+  core.TakeEffects();
+  EXPECT_FALSE(core.GateWanted());
+  core.OnChargeOff(true, "charging off");
+  ASSERT_EQ(StepOrder(core.TakeEffects()), (std::vector<std::string>{"UndockPath"}));
+  EXPECT_TRUE(core.GateWanted());
+  // The station or a thing ahead does not hold it, a person does.
+  core.OnObstacleStatus({true, {{7, "OBJECT", true, true, 0.5, 2, 0.0, 0.0, 0.0, 0.0}}}, 100);
+  EXPECT_TRUE(core.GateGo());
+  core.OnObstacleStatus({true, {{8, "PERSON", true, true, 0.5, 2, 0.0, 0.0, 0.0, 0.0}}}, 100.1);
+  EXPECT_FALSE(core.GateGo());
+  EXPECT_TRUE(core.Undocking());
+}
+
 TEST(Effects, AnAbortBeforeChargingWentOffDropsItAndAllowsChargingAgain) {
   LogicCore core = Ready(kDock.x, kDock.y, true);
   ASSERT_EQ(core.OnAction(kStart), ActionResult::kDone);

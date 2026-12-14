@@ -2173,6 +2173,7 @@ const std::vector<EventEntry>& Events() {
                   {"SLOPE", "warning"},
                   {"EMERGENCY", "error"},
                   {"NO_SAFETY_MEASUREMENT", "error"},
+                  {"OBSTACLE", "warning"},
                   {"CALIBRATION_MISSING", "error"},
                   {"SENSOR_MISSING", "error"},
                   {"IMU_GRAVITY", "error"},

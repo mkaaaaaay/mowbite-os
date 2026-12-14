@@ -127,6 +127,13 @@ void ExpectStopped(TestCore& core, const std::string& reason, const std::string&
 
 }  // namespace
 
+TEST(Calibration, AThingInTheWayEndsTheDrive) {
+  TestCore core = Calibrating();
+  core.SetObstacleMode(2, 2);
+  core.OnObstacleStatus({true, {{7, "OBJECT", true, true, 0.5, 2, 0.0, 0.0, 0.0, 0.0}}}, 11.0);
+  ExpectStopped(core, "OBSTACLE", "warning");
+}
+
 TEST(Calibration, StartsOnTheLawnAndEndsCalibrated) {
   LogicConfig config;
   config.mow_with_blade = true;

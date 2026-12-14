@@ -535,7 +535,10 @@ void LogicCore::OnObstacleStatus(const ObstacleSample& sample, double now_s) {
   const auto leg = state_ == State::kDocking ? docking_part_.ObstacleLegNow() : std::nullopt;
   // Backing out of where a path got stuck, objects behind hold the mower too.
   const bool backing = state_ == State::kMowing && mowing_.Reversing();
-  obstacle_part_.SetMotion((leg && leg->reverse) || backing, leg && leg->living_only);
+  // Undocking, the station is in view: only persons and animals hold it.
+  const bool leaving = state_ == State::kUndocking && undocking_.Leaving();
+  obstacle_part_.SetMotion((leg && leg->reverse) || backing || (leaving && !ContactsBack()),
+                           (leg && leg->living_only) || leaving);
   obstacle_part_.OnStatus(sample, now_s, ObstacleDriving());
   ApplyObstacleHold();
 }
@@ -555,6 +558,7 @@ bool LogicCore::GateSlow() const {
 
 bool LogicCore::GateWanted() const {
   return obstacle_part_.Armed() && (state_ == State::kMowing || state_ == State::kDriving ||
+                                    (state_ == State::kUndocking && undocking_.Leaving()) ||
                                     (state_ == State::kDocking && docking_part_.ObstacleLegNow()));
 }
 
@@ -613,6 +617,7 @@ void LogicCore::GiveUpBumped() {
 bool LogicCore::ObstacleDriving() const {
   // A drive to a point stands at the gate while something is in the way and goes on once it is seen free.
   return (state_ == State::kMowing && mowing_.LegDrives()) || state_ == State::kDriving ||
+         (state_ == State::kUndocking && undocking_.Leaving()) || CalibrationActive() ||
          (state_ == State::kDocking && docking_part_.ObstacleLegNow() && docking_part_.LegActive());
 }
 
@@ -663,6 +668,9 @@ void LogicCore::ApplyObstacleHold() {
     if (!hold && paused) Unpause(kPauseObstacle);
   } else if (state_ == State::kDocking) {
     docking_part_.ObstacleHold(CoreAccess(*this), hold, obstacle_part_.Why());
+  } else if (state_ == State::kCalibrating && hold) {
+    // A pause would spoil the measurement: the drive ends, to be started again.
+    calibration_.EndCalibration(CoreAccess(*this), obstacle_part_.Why(), true);
   }
 }
 

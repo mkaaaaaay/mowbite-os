@@ -475,8 +475,9 @@ class LogicCore {
   // logic/drive_gate for paths with gate: go while no obstacle holds the mower, slow for a person or animal ahead.
   bool GateGo() const;
   bool GateSlow() const;
-  // A path given to the follower now has to follow logic/drive_gate: the hold is armed, and it is a leg of MOWING or
-  // of DOCKING (DockingPart::ObstacleLegNow).
+  // A path given to the follower now has to follow logic/drive_gate: the hold is armed, and it is a leg of MOWING, a
+  // drive to a point, the way out of UNDOCKING (persons and animals only) or a leg of DOCKING
+  // (DockingPart::ObstacleLegNow). A hold in CALIBRATING ends the drive.
   bool GateWanted() const;
   // The first of obstacle_watch_sources of hw/capabilities, empty without one.
   void SetObstacleWatch(const std::string& source);
