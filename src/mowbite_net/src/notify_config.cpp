@@ -207,8 +207,27 @@ NotifyConfig ConfigFromJson(const json& file, std::string* error) {
   const json sms = params.contains("sms") ? params["sms"] : json::array();
   params.erase("sms");
   if (const std::optional<Rejection> bad = ApplySet(params, &config)) {
+    // Field by field: what this version refuses (a value out of range, an event of a newer version) keeps its
+    // default, topic, token and the targets stay.
     *error = bad->field + ": " + bad->message;
-    return DefaultConfig();
+    const auto known = [](const json& list) {
+      json out = json::array();
+      for (const json& key : list.is_array() ? list : json::array()) {
+        for (const auto& event : mowbite_api::NotifyEvents()) {
+          if (key == event.key) out.push_back(key);
+        }
+      }
+      return out;
+    };
+    for (const auto& item : params.items()) {
+      if (item.key() == "offered") continue;
+      json one = {{item.key(), item.value()}};
+      if (item.key() == "events") {
+        one["events"] = known(item.value());
+        if (params.contains("offered")) one["offered"] = known(params["offered"]);
+      }
+      ApplySet(one, &config);
+    }
   }
   for (const std::string& address : Strings(pushes)) {
     if (AddPush({{"address", address}}, &config)) *error = "a push address is not an http(s) URL";

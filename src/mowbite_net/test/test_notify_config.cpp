@@ -115,7 +115,9 @@ TEST(NotifyConfig, FileRoundTrip) {
 
 TEST(NotifyConfig, BrokenFileGivesTheDefaults) {
   std::string error;
-  EXPECT_EQ(ConfigFromJson(json::parse(R"({"schema": 1, "lang": "fr", "stored": true})"), &error), DefaultConfig());
+  NotifyConfig stored = DefaultConfig();
+  stored.stored = true;
+  EXPECT_EQ(ConfigFromJson(json::parse(R"({"schema": 1, "lang": "fr", "stored": true})"), &error), stored);
   EXPECT_EQ(error, "lang: de or en");
   error.clear();
   EXPECT_EQ(ConfigFromJson(json::parse("[1]"), &error), DefaultConfig());
@@ -128,6 +130,19 @@ TEST(NotifyConfig, BrokenFileGivesTheDefaults) {
   EXPECT_FALSE(error.empty());
   error.clear();
   EXPECT_NO_THROW(ConfigFromJson(json::parse(R"({"schema": 1, "stored": "yes"})"), &error));
+}
+
+// A file of a newer version with an event this one does not know keeps topic, token, events and targets.
+TEST(NotifyConfig, FileWithAnUnknownEventKeepsTheRest) {
+  NotifyConfig c = Set(R"({"topic": "t1", "token": "tk", "events": ["rain"], "lang": "en"})");
+  ASSERT_FALSE(AddPush(json::parse(R"({"address": "https://push.example/up/abc"})"), &c));
+  json file = ConfigToJson(c);
+  file["events"].push_back("NEWER_EVENT");
+  file["offered"].push_back("NEWER_EVENT");
+  std::string error;
+  const NotifyConfig read = ConfigFromJson(file, &error);
+  EXPECT_FALSE(error.empty());
+  EXPECT_EQ(read, c);
 }
 
 TEST(NotifyConfig, PushesTenAtMostOldestGoes) {
