@@ -56,8 +56,14 @@ struct RearWatchConfig {
   double box_edge_px = 8.0;
   double pitch_sigma = 0.0087;
   double height_sigma = 0.01;
-  // As for the stereo camera; one camera is never covered.
-  SightLimits sight;
+  // As for the stereo camera; one camera is covered only by too few edges. 245 rear frames of a mowing run (16.11.)
+  // had 4.3 or more where they were neither too dark nor too bright; a hand or mud over the lens is near 0. A film that
+  // only blurs is not found.
+  SightLimits sight = [] {
+    SightLimits limits;
+    limits.min_edges = 3.0;
+    return limits;
+  }();
 };
 
 // What lies behind the mower, from the rear camera, without ROS: while asked it takes the frames the loop gives it,

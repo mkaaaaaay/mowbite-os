@@ -42,12 +42,13 @@ struct SightLimits {
   double bright_back = 0.10;
   double bright_s = 1.0;
   // Covered, for covered_s: the mean luma of the eyes differs by more than covered_luma of the brighter one, the edges
-  // of one eye are below covered_edges of the other, or while moving less than covered_matched of the check points
-  // find a depth. Once covered it holds while one of them does, and one found by the depth until a measured depth tells
-  // otherwise.
+  // of one eye are below covered_edges of the other, while moving less than covered_matched of the check points find a
+  // depth, or the edges of both eyes are below min_edges (0: not looked at). Once covered it holds while one of them
+  // does, and one found by the depth until a measured depth tells otherwise.
   double covered_luma = 0.35;
   double covered_edges = 0.40;
   double covered_matched = 0.30;
+  double min_edges = 0.0;
   double covered_s = 2.0;
 };
 
@@ -74,7 +75,8 @@ struct SightSample {
 
 // Fills all but taken, at_max_gain and matched from every fourth pixel of every fourth line.
 SightSample MeasureSight(const StereoPair& pair, int bright_value);
-// The same for one camera from an RGB image (3 bytes per pixel without gaps): both eyes alike, so it is never covered.
+// The same for one camera from an RGB image (3 bytes per pixel without gaps): both eyes alike, so only min_edges
+// tells it covered.
 SightSample MeasureRgbSight(const uint8_t* rgb, uint32_t width, uint32_t height, int bright_value);
 
 // The sight of the camera from the analysed frames, each reason held for its time and let go with its margin.

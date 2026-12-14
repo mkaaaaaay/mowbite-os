@@ -454,6 +454,19 @@ TEST(Sight, CoveredByLumaEdgesOrMissingDepth) {
   EXPECT_EQ(Feed(depth, good, 8.2, 8.2, true, 0.8), SightReason::kNone);
 }
 
+// Both eyes alike and flat, as one camera with a hand over it: covered by too few edges where the limit is set.
+TEST(Sight, CoveredByTooFewEdges) {
+  SightLimits limits;
+  limits.min_edges = 3.0;
+  SightCheck check{limits};
+  EXPECT_EQ(Feed(check, Flat(60, 60), 0.0, 1.8), SightReason::kNone);
+  EXPECT_EQ(Feed(check, Flat(60, 60), 2.0, 2.2), SightReason::kCovered);
+  Scene scene;
+  EXPECT_EQ(Feed(check, scene.Render(), 2.4, 2.4), SightReason::kNone);
+  SightCheck without{SightLimits{}};
+  EXPECT_EQ(Feed(without, Flat(60, 60), 0.0, 4.0), SightReason::kNone);
+}
+
 // A camera that starts again does not see better: what was found holds until a sample shows otherwise.
 TEST(Sight, AResetKeepsWhatWasFound) {
   SightCheck check{SightLimits{}};

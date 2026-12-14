@@ -156,7 +156,8 @@ void SightCheck::Add(const SightSample& s) {
       sharper >= 1.0 && Ratio(std::min(s.edges_left, s.edges_right), sharper) < limits_.covered_edges;
   const bool measured = s.matched >= 0.0;
   const bool unmatched = measured && s.matched < limits_.covered_matched;
-  const bool holds = luma_apart || edges_apart || unmatched;
+  const bool flat = limits_.min_edges > 0.0 && sharper < limits_.min_edges;
+  const bool holds = luma_apart || edges_apart || unmatched || flat;
   if (covered_) {
     covered_ = holds || (covered_by_depth_ && !measured);
     if (!covered_) covered_since_ = -1.0;

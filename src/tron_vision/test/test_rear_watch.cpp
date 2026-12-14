@@ -29,15 +29,25 @@ double Turn(double angle) {
   return angle < 0.0 ? angle + kTwoPi : angle;
 }
 
-// Frames of the empty rear scene with sensor noise, each a little different, as the camera sends them.
+// Frames of the empty rear scene with sensor noise, each a little different, as the camera sends them; the ground
+// has a texture of this share of its luma in blocks of 16 px, none for a lens that is covered.
 struct Frames {
-  explicit Frames(double background = 110.0) {
+  explicit Frames(double background = 110.0, double texture = 0.3) {
     Scene s = RearScene();
     s.background = background;
     s.noise = 3.0;
     for (uint32_t seed = 1; seed <= 3; seed++) {
       s.seed = seed;
-      jpegs.push_back(test::EncodeJpeg(test::Render(s)));
+      test::SceneImage image = test::Render(s);
+      for (uint32_t y = 0; y < image.height; y++) {
+        for (uint32_t x = 0; x < image.width; x++) {
+          const uint32_t block = (x / 16) * 7919U + (y / 16) * 104729U;
+          const double step = texture * background * (static_cast<double>(block % 11) / 5.0 - 1.0);
+          uint8_t& px = image.px[static_cast<size_t>(y) * image.width + x];
+          px = static_cast<uint8_t>(std::clamp(std::lround(px + step), 0L, 255L));
+        }
+      }
+      jpegs.push_back(test::EncodeJpeg(image));
     }
   }
   std::vector<std::vector<uint8_t>> jpegs;
@@ -339,6 +349,27 @@ TEST(RearWatch, ADarkPictureHasNoSight) {
   }
   // The last report of the last analysis.
   EXPECT_EQ(report.reason, SightReason::kTooDark) << report.detail;
+}
+
+TEST(RearWatch, ACoveredLensHasNoSight) {
+  WatchRig rig;
+  ASSERT_TRUE(rig.Watch().Load());
+  const Frames covered(60.0, 0.0);
+  ObstacleReport report;
+  for (int i = 0; i < 12; i++) {
+    rig.clock = 50.0 + 0.25 * i;
+    rig.request_at = rig.clock;
+    rig.Analyse(report, covered, 0.5);
+  }
+  EXPECT_EQ(report.reason, SightReason::kCovered) << report.detail;
+  // A new request does not see better.
+  rig.request_at = -1.0;
+  ObstacleReport none;
+  EXPECT_FALSE(rig.Watch().Poll(rig.clock + 5.0, none));
+  rig.clock += 6.0;
+  rig.request_at = rig.clock;
+  rig.Analyse(report, covered, 0.5);
+  EXPECT_EQ(report.reason, SightReason::kCovered) << report.detail;
 }
 
 TEST(RearWatch, StillFramesHaveNoSight) {
