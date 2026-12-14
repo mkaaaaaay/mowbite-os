@@ -209,14 +209,16 @@ vm 'set -x; systemctl is-system-running; systemctl --failed --no-legend; systemc
     cat /etc/machine-id; dpkg -l | grep -c ^ii; du -sh /usr /var 2>/dev/null; date -u
     journalctl --list-boots --no-pager; ls -l /var/log/journal/*/ /run/log/journal 2>&1' > "$LOG/system.txt" 2>&1
 
-# mowbite-crash by hand on dummy dmesg and console records; the trial mark is away while the latch is probed.
+# mowbite-crash by hand on dummy dmesg and console records; the trial mark is away while the switching off is probed,
+# with a systemctl in its place that only notes the call.
 # Afterwards the state is cleared and a dmesg and a console record of the same crash stay for boot 5.
 vm 'sh -s' > "$LOG/crash.txt" 2>&1 <<'CRASH'
 set -u
 P=/var/lib/systemd/pstore
 C=/var/lib/mowbite/crashes
 F=/run/mowbite/crash
-L=/run/mowbite/crash-latch
+OFF=/run/mowbite/probe-off
+BIN=/root/probe-bin
 now=$(date +%s)
 record() {
     mkdir -p "$P"
@@ -227,29 +229,30 @@ console() {
     printf '[    0.000000] Booting Linux\n%b' "$1" > "$P/console-ramoops-0"
     touch -d "@$((now - $2))" "$P/console-ramoops-0"
 }
-run() { rm -f "$F" "$L"; /usr/lib/mowbite/crash; }
+run() { rm -f "$F" "$OFF"; PATH=$BIN:$PATH /usr/lib/mowbite/crash; }
 expect() { if eval "$2"; then echo "PASS crash: $1"; else echo "FAIL crash: $1"; fi; }
 lines() { wc -l < "$C"; }
-panic() { sysctl -n kernel.panic; }
+mkdir -p "$BIN"
+printf '#!/bin/sh\necho "$@" > %s\n' "$OFF" > "$BIN/systemctl"
+chmod 755 "$BIN/systemctl"
 mv /etc/mowbite/probezeit /root/probezeit.away
-trap 'mv /root/probezeit.away /etc/mowbite/probezeit 2>/dev/null; sysctl -q kernel.panic=10' EXIT
+trap 'mv /root/probezeit.away /etc/mowbite/probezeit 2>/dev/null; rm -rf "$BIN" "$OFF"' EXIT
 rm -f "$P"/dmesg-* "$P"/console-* "$C" /var/lib/mowbite/pstore-seen
 run
 expect "no record, no flag" 'test ! -e $F && test ! -e $C'
 record one 300; run
-expect "one record, flag, no latch" 'grep -q "not syncing: one" $F && test ! -e $L && test $(lines) = 1 && test $(panic) = 10'
+expect "one record, flag, stays on" 'grep -q "not syncing: one" $F && test ! -e $OFF && test $(lines) = 1'
 run
 expect "same record again, no flag" 'test ! -e $F && test $(lines) = 1'
 record two 200; run; record three 100; run
-expect "three in 1 h, latch, kernel.panic 0" 'grep -q "not syncing: three" $F && test -e $L && test $(panic) = 0'
-sysctl -q kernel.panic=10
+expect "three in 1 h, switches off" 'grep -q "not syncing: three" $F && grep -qx -- "--no-block poweroff" $OFF'
 printf '%s old\n' $((now - 7300)) $((now - 7200)) $((now - 7100)) > "$C"
 record four 90; run
-expect "three older than 1 h, no latch" 'test -e $F && test ! -e $L && test $(panic) = 10'
+expect "three older than 1 h, stays on" 'test -e $F && test ! -e $OFF'
 mv /root/probezeit.away /etc/mowbite/probezeit
 printf '%s recent\n' $((now - 600)) $((now - 500)) > "$C"
 record five 80; run
-expect "three in 1 h with trial mark, no latch" 'test -e $F && test ! -e $L && test $(panic) = 10'
+expect "three in 1 h with trial mark, stays on" 'test -e $F && test ! -e $OFF'
 rm -f "$C"
 console '' 70; run
 expect "console record without panic line, no flag" 'test ! -e $F && test ! -e $C'
@@ -257,7 +260,7 @@ console '[  350.49] Kernel panic - not syncing: RCU Stall\n' 60; run
 expect "console record with panic line, flag" 'grep -q "not syncing: RCU Stall$" $F && test $(lines) = 1'
 console '[  286.17] Kernel panic - not syncing: six\n' 50; record six 55; run
 expect "console and dmesg record in one boot, counted once" 'grep -q "not syncing: six$" $F && test $(lines) = 2'
-rm -f "$P"/dmesg-* "$P"/console-* "$C" /var/lib/mowbite/pstore-seen "$F" "$L"
+rm -f "$P"/dmesg-* "$P"/console-* "$C" /var/lib/mowbite/pstore-seen "$F"
 record probe 10
 console '[    1.00] Kernel panic - not syncing: probe\n' 10
 sync

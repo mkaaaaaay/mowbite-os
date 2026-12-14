@@ -16,7 +16,6 @@ MAX_MB=500
 NEED_MB=300
 ROOT_FREE_MB=4096
 CRASHES=/var/lib/mowbite/crashes
-CRASH_LATCH=/run/mowbite/crash-latch
 NODE_USER=mowbite
 LOCK=/run/mowbite-measure.lock
 
@@ -65,7 +64,6 @@ echo "free: /userdata $free_data MB, / $free_root MB"
 [ "$free_data" -ge "$NEED_MB" ] || fail "less than $NEED_MB MB free on /userdata"
 [ "$free_root" -ge "$ROOT_FREE_MB" ] || fail "less than $ROOT_FREE_MB MB free on /"
 echo "crashes within the last hour: $(awk -v since=$(($(date +%s) - 3600)) '$1 >= since' "$CRASHES" 2>/dev/null | wc -l)"
-[ ! -e "$CRASH_LATCH" ] || echo "crash latch: $(cat "$CRASH_LATCH")"
 start=$(cat /sys/block/mmcblk0/mmcblk0p1/start)
 echo "boot area (sectors 0-$((start - 1))): $(dd if=/dev/mmcblk0 bs=512 count="$start" status=none | sha256sum | cut -c1-64)"
 for area in /dev/mmcblk0boot0 /dev/mmcblk0boot1; do
