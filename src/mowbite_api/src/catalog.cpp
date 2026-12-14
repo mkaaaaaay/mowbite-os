@@ -2319,6 +2319,7 @@ const std::vector<SettingEntry>& LogicSettings() {
 }
 
 std::optional<double> FitSetting(const std::string& name, double value) {
+  if (!std::isfinite(value)) return std::nullopt;
   for (const auto& setting : LogicSettings()) {
     if (setting.name == name) return std::clamp(setting.integer ? std::round(value) : value, setting.min, setting.max);
   }

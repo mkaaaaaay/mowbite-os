@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 #include "mowbite_api/catalog.h"
 
 using namespace mowbite_api;
@@ -196,6 +198,20 @@ TEST(CheckParams, EachRowOfAListOfObjects) {
   }
   EXPECT_NE(CheckParams(start, Json{{"tasks", Json::array({Json::object()})}}, &field).find("tasks[0].area_id"),
             std::string::npos);
+}
+
+// A number that is not finite never passes a field or a setting, though JSON text cannot carry one.
+TEST(CheckParams, NoNumberThatIsNotFinite) {
+  const Command& undo = *FindCommand("recording.undo");
+  std::string field;
+  EXPECT_EQ(CheckParams(undo, Json{{"meters", 2.0}}, &field), "");
+  for (const double bad : {std::nan(""), HUGE_VAL, -HUGE_VAL}) {
+    field.clear();
+    EXPECT_NE(CheckParams(undo, Json{{"meters", bad}}, &field), "") << bad;
+    EXPECT_EQ(field, "meters");
+    EXPECT_FALSE(FitSetting("gps_timeout", bad).has_value()) << bad;
+  }
+  EXPECT_TRUE(FitSetting("gps_timeout", 5).has_value());
 }
 
 // calibration.start takes client and lets other keys through, as before api 66.

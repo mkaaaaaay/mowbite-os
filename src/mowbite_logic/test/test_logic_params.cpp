@@ -49,6 +49,16 @@ TEST(LogicParams, BaseValuesWithinRange) {
   EXPECT_DOUBLE_EQ(params.Get("gps_timeout"), 1.0);
 }
 
+// A base value that is not finite takes the default of the setting, never NaN as a bound.
+TEST(LogicParams, BaseValueNotFiniteTakesTheDefault) {
+  LogicParams params(json{{"max_position_accuracy", std::nan("")}, {"gps_timeout", HUGE_VAL}});
+  for (const auto& spec : LogicParamSpecs()) {
+    if (spec.name == "max_position_accuracy" || spec.name == "gps_timeout") {
+      EXPECT_DOUBLE_EQ(params.Get(spec.name), spec.def) << spec.name;
+    }
+  }
+}
+
 TEST(LogicParams, SetAnswersTheValuesTakenByFullName) {
   LogicParams params;
   const auto result = params.Set(Request({{"/logic/gps_wait_time", 20.0}, {"/logic/rain_mode", 2}}));

@@ -13,7 +13,7 @@ namespace {
 bool HasType(const Json& value, Type type) {
   switch (type) {
     case Type::kString: return value.is_string();
-    case Type::kNumber: return value.is_number();
+    case Type::kNumber: return value.is_number() && std::isfinite(value.get<double>());
     case Type::kInteger:
       return value.is_number_integer() ||
              (value.is_number_float() && std::isfinite(value.get<double>()) &&

@@ -93,7 +93,7 @@ LogicParams::LogicParams(const json& base) {
 }
 
 double LogicParams::Fit(const ParamSpec& spec, double value) {
-  return mowbite_api::FitSetting(spec.name, value).value_or(value);
+  return mowbite_api::FitSetting(spec.name, value).value_or(spec.def);
 }
 
 std::string LogicParams::Check(const std::map<std::string, double>& values) {
