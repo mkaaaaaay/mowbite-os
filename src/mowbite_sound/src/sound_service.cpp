@@ -846,10 +846,16 @@ std::map<std::string, SoundFile> ImportVendor(const std::string& dir, const std:
     out[situation] = file;
     stored += SizeOr0(mp3_of(situation)) + SizeOr0(wav_of(situation));
   };
+  // Kept only with a WAV that still decodes: one cut short by a power loss is converted again.
   for (const auto& [situation, file] : have) {
-    std::error_code error;
     const bool same = codes.count(situation) && codes.at(situation) == file.code;
-    if (same && fs::is_regular_file(wav_of(situation), error)) keep(situation, file);
+    std::string bytes;
+    std::string error;
+    if (same && mowbite_hold::ReadSmallFile(wav_of(situation), kMaxWavBytes, &bytes, &error) ==
+                    mowbite_hold::FileRead::kText &&
+        DecodeWav(bytes, &error)) {
+      keep(situation, file);
+    }
   }
 
   for (const auto& [situation, code] : codes) {

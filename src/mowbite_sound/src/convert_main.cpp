@@ -5,7 +5,6 @@
 
 #include <cerrno>
 #include <cstdio>
-#include <fstream>
 #include <string>
 
 #include "mowbite_hold/file_io.h"
@@ -54,10 +53,8 @@ int main(int argc, char** argv) {
   bool too_long = false;
   const auto wav = mowbite_sound::DecodeMp3(mp3, &error, &too_long);
   if (!wav) return Fail(error, too_long ? mowbite_sound::kExitTooLong : mowbite_sound::kExitNotMp3);
-  std::ofstream out(argv[2], std::ios::binary | std::ios::trunc);
-  const std::string bytes = mowbite_sound::EncodeWav(*wav);
-  out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-  out.close();
-  if (!out) return Fail(std::string("cannot write ") + argv[2]);
+  if (!mowbite_hold::WriteFileAtomic(argv[2], mowbite_sound::EncodeWav(*wav), &error)) {
+    return Fail(std::string("cannot write ") + argv[2] + ": " + error);
+  }
   return 0;
 }

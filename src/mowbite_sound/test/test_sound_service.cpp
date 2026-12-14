@@ -700,6 +700,21 @@ TEST(ImportVendor, ConvertsWhatIsMissingAndKeepsWhatIsThere) {
   EXPECT_TRUE(fs::exists(f.store + "/upload/MOWING_COMPLETE-0000000000000000.wav"));
 }
 
+// A WAV left empty by a power loss is converted again, not kept for good.
+TEST(ImportVendor, AnEmptyWavIsConvertedAgain) {
+  ImportFixture f;
+  f.Mp3("v1.3.32", "900001", "new");
+  const std::map<std::string, std::string> codes = {{"MOWING_START", "900001"}};
+  auto files = ImportVendor(f.store, {}, codes, f.Dirs(), f.Converter(), &f.notes);
+  ASSERT_EQ(files.size(), 1u);
+  std::ofstream(f.store + "/MOWING_START.wav", std::ios::trunc).close();
+  f.conversions = 0;
+  files = ImportVendor(f.store, files, codes, f.Dirs(), f.Converter(), &f.notes);
+  EXPECT_EQ(f.conversions, 1);
+  ASSERT_EQ(files.size(), 1u);
+  EXPECT_GT(fs::file_size(f.store + "/MOWING_START.wav"), 44u);
+}
+
 namespace {
 
 std::string Base64(const std::string& bytes) {
