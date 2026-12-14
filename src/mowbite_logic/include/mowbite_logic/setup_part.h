@@ -8,6 +8,10 @@
 
 namespace mowbite_logic {
 
+// The longest hold of a blade order after an emergency of the inputs the logic takes from the setup program (s); its
+// own bound beside the program's kBladeInputHold.
+constexpr double kSetupBladeHoldMax = 1.0;
+
 // SETUP of the logic: the step of the setup program, its last setup/motion and the blade the step asks for. The calls
 // are those of LogicCore with the same names.
 class SetupPart {

@@ -199,6 +199,20 @@ TEST(LogicSetup, TheBladeTurnsAsTheStepAsksWithoutASafetyMeasurement) {
 // A step that measures the board with the blade off the mower: after an emergency of the inputs of the board alone
 // the blade order stays for the hold of the step, so that the board has to stop the blade; anything else switches it
 // off at once, and once off it stays off until the step asks anew.
+// A longer hold asked by the program counts as kSetupBladeHoldMax.
+TEST(LogicSetup, TheHoldOfTheBladeHasABound) {
+  HardwareSnapshot hw = Healthy();
+  hw.emergency = true;
+  hw.emergency_reason = 1 << 2 | 1 << 0;
+  hw.time_s = 20.0;
+  TestCore core = Ready();
+  ASSERT_TRUE(core.OnSetupMotion(true, "fw_blade", 10.0).empty());
+  core.OnSetupBladeWithHold("fw_blade", 1, 60.0);
+  core.OnHardwareStatus(hw);
+  EXPECT_TRUE(core.SetupBladeHeld(20.0 + kSetupBladeHoldMax));
+  EXPECT_FALSE(core.SetupBladeHeld(20.0 + kSetupBladeHoldMax + 0.01));
+}
+
 TEST(LogicSetup, AnInputEmergencyKeepsTheBladeOrderForItsHoldOnly) {
   const auto input = [](int reason, double t) {
     HardwareSnapshot hw = Healthy();

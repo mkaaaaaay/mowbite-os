@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <optional>
@@ -44,7 +45,7 @@ Reason SetupPart::OnSetupMotion(CoreAccess core, bool active, const std::string&
 
 void SetupPart::OnSetupBlade(CoreFacts core, const std::string& step, int blade, double input_hold_s) {
   if (core.state() != State::kSetup || step != setup_step_) return;
-  setup_blade_hold_s_ = std::isfinite(input_hold_s) && input_hold_s > 0 ? input_hold_s : 0;
+  setup_blade_hold_s_ = std::isfinite(input_hold_s) && input_hold_s > 0 ? std::min(input_hold_s, kSetupBladeHoldMax) : 0;
   const int asked = blade == 1 || blade == 2 ? blade : 0;
   if (asked == setup_blade_) return;
   setup_blade_ = asked;
