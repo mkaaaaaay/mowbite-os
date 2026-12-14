@@ -201,7 +201,8 @@ class TestRemoteStop(unittest.TestCase):
         """A stop in the first second of a job latches: the logic tells its new state at once, not with its next tick."""
         p = self.probe
         self.assertTrue(p.wait(p.at_rest, 10), (p.hw, p.robot))
-        p.act("mowing.start")
+        # Right after the start is taken: its event comes in the same step as robot_state.
+        p.started(lambda: p.act("mowing.start"))
         self.assert_stopped("right after the start")
         since = len(p.events)
         p.act("mowing.abort")
