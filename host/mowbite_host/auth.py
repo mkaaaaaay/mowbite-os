@@ -54,8 +54,10 @@ REQUEST_EVERY = 2.0
 WINDOW_EVERY = 10.0
 # s that sound.list of the OS is taken as it was.
 SOUND_FRESH = 10.0
-# Not connected this long after the start while the configuration is in place: the broker runs another one.
+# Not connected this long after the start while the configuration is in place: the broker runs another one. Each
+# restart that does not help doubles the wait for the next, up to UNREACHED_MAX_S; a connection starts it over.
 UNREACHED_S = 30.0
+UNREACHED_MAX_S = 900.0
 # Where the installed OS names the topics a signed-in client may read (x-topics of its API schema).
 SCHEMA_PATH = "install/mowbite_api/share/mowbite_api/api.schema.json"
 # The schema is far bigger than the small files of files.MAX_TEXT.
@@ -250,7 +252,9 @@ class Auth:
         self._sys_clients = None
         self._bridge_online = False
         self._beeped = 0.0
-        self._started = time.monotonic()
+        self.monotonic = time.monotonic
+        self._started = self.monotonic()
+        self._unreached_wait = UNREACHED_S
         self._switching = None
         self._done = []
         self._events = []
@@ -400,11 +404,8 @@ class Auth:
         """From the main loop: press by console, time, the end of a switch, events and the status."""
         if self.mode == "migrate":
             return
-        if self.mode == "login" and not self.connected() and time.monotonic() - self._started > UNREACHED_S \
-                and self._switching is None and (self.login.state != "open" or self.login.at_rest() is None):
-            print("login: the broker cannot be reached internally, it starts again", flush=True)
-            self._started = time.monotonic()
-            self.files.restart()
+        if self.mode == "login":
+            self._restart_unreached()
         if files.regular(self.paths.login_press):
             files.remove(self.paths.login_press)
             self.press("console")
@@ -416,6 +417,23 @@ class Auth:
             self._apply(self.login.accounts())
         self._after()
         self._beep()
+
+    def _restart_unreached(self):
+        if self.connected():
+            self._unreached_wait = UNREACHED_S
+            return
+        now = self.monotonic()
+        if now - self._started <= self._unreached_wait or self._switching is not None \
+                or (self.login.state == "open" and self.login.at_rest() is not None):
+            return
+        self._started = now
+        self._unreached_wait = min(2 * self._unreached_wait, UNREACHED_MAX_S)
+        print(f"login: the broker cannot be reached internally, it starts again (next in {self._unreached_wait:.0f} s)",
+              flush=True)
+        try:
+            self.files.restart()
+        except OSError as error:
+            print(f"login: {error}", flush=True)
 
     def migrate_due(self, at_rest):
         """In migrate: True once the broker was restarted with this configuration; the host then starts again."""

@@ -38,12 +38,16 @@ class Run:
         self.ran = []
         self.process = None
         self.start = None
+        # True: systemctl restart fails.
+        self.fail = False
 
     def __call__(self, argv, timeout=30, input=None):  # noqa: A002
         self.ran.append(argv)
         if argv[:2] == ["systemctl", "kill"] and self.process:
             self.process.send_signal(signal.SIGHUP)
             time.sleep(0.3)
+        if argv[:2] == ["systemctl", "restart"] and self.fail:
+            return 1, "", "failed"
         if argv[:2] == ["systemctl", "restart"] and self.start:
             self.start()
         return 0, "", ""
@@ -198,6 +202,29 @@ class Flow(Base):
         self.auth.routed(Message(auth.CLIENTS, b"x", False))
         self.auth.look()
         self.assertEqual(self.status()["clients"], 4)
+
+    def test_a_broker_that_stays_unreached_restarts_ever_less_often(self):
+        self.assertEqual(self.auth.prepare(at_rest=True), "login")
+        now = [0.0]
+        self.auth.monotonic = lambda: now[0]
+        self.auth.connected = lambda: False
+        self.auth._started = 0.0
+        restarts = self.run.count("restart")
+        while now[0] < 3600:
+            now[0] += 2
+            self.auth.look()
+        # 30 s, then twice as long each time up to UNREACHED_MAX_S: 7 in the first hour instead of 120.
+        self.assertEqual(self.run.count("restart") - restarts, 7)
+        # Connected again, the next loss starts over with 30 s; a restart that fails is told, not raised.
+        self.auth.connected = lambda: True
+        self.auth.look()
+        self.auth.connected = lambda: False
+        self.run.fail = True
+        restarts = self.run.count("restart")
+        for _ in range(20):
+            now[0] += 2
+            self.auth.look()
+        self.assertEqual(self.run.count("restart") - restarts, 1)
 
     def test_drops_what_is_not_a_request(self):
         for topic, payload in ((auth.REQUEST, b"{}"), (auth.REQUEST, b'{"method":"auth.start","client":"a/b"}'),
