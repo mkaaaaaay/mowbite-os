@@ -33,8 +33,10 @@ int LevelByName(const Json& name) {
 
 void WarnLog::Add(double t, int level, std::string_view node, std::string_view message) {
   if (level < kLogWarn || capacity_ == 0) return;
-  const bool cut = message.size() > kMaxMessageBytes;
-  std::string text = HideSecrets(CleanUtf8(message.substr(0, kMaxMessageBytes)));
+  // Hidden before the cut: a cut can split a secret from what marks it (the '@' of a login in a URL).
+  std::string text = HideSecrets(message);
+  const bool cut = text.size() > kMaxMessageBytes;
+  text = CleanUtf8(std::string_view(text).substr(0, kMaxMessageBytes));
   if (cut) text += "...";
   if (lines_.size() == capacity_) lines_.pop_front();
   lines_.push_back({t, level, CleanUtf8(node), std::move(text)});

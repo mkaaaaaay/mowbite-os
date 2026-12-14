@@ -71,7 +71,8 @@ bool IsNameChar(char c) {
 }
 
 // In lower case; a name that holds one of them has a secret value.
-constexpr std::string_view kSecretWords[] = {"password", "passwd", "token", "secret", "api_key", "private_key"};
+constexpr std::string_view kSecretWords[] = {"password", "passwd", "passphrase", "pwd",        "psk",
+                                             "token",    "secret", "api_key",    "private_key"};
 
 // Length of the secret word at text[at], 0 for none.
 std::size_t SecretWordAt(std::string_view text, std::size_t at) {
@@ -190,28 +191,44 @@ std::string HideSecrets(std::string_view text) {
       at = k;
     }
   }
-  // The value after a secret name and = or :, the name and a quoted value each in " or ' as in JSON.
+  // The value after a secret name and = or :, or after a flag --name and a space; the name and a quoted value each in
+  // " or ' as in JSON, also with the quotes escaped as in JSON inside a string.
   for (std::size_t at = 0; at < out.size(); ++at) {
     const std::size_t word = SecretWordAt(out, at);
-    if (word == 0) continue;
+    if (word == 0 || (word <= 3 && at > 0 && std::isalnum(static_cast<unsigned char>(out[at - 1])) != 0)) continue;
+    const bool flag = at >= 2 && out.compare(at - 2, 2, "--") == 0;
     std::size_t k = at + word;
     while (k < out.size() && IsNameChar(out[k])) ++k;
+    if (k < out.size() && out[k] == '\\') ++k;
     if (k < out.size() && (out[k] == '"' || out[k] == '\'')) ++k;
     while (k < out.size() && IsSpace(out[k])) ++k;
-    if (k >= out.size() || (out[k] != '=' && out[k] != ':')) continue;
-    ++k;
+    if (k < out.size() && (out[k] == '=' || out[k] == ':')) {
+      ++k;
+    } else if (!flag || k == at + word || !IsSpace(out[k - 1])) {
+      continue;
+    }
     while (k < out.size() && IsSpace(out[k])) ++k;
     std::size_t end = k;
+    const bool escaped = k + 1 < out.size() && out[k] == '\\' && (out[k + 1] == '"' || out[k + 1] == '\'');
+    if (escaped) ++k;
     if (k < out.size() && (out[k] == '"' || out[k] == '\'')) {
       const char quote = out[k];
       end = ++k;
-      while (end < out.size() && out[end] != quote) end += out[end] == '\\' ? 2 : 1;
+      if (escaped) {
+        while (end < out.size() && !(out[end] == '\\' && end + 1 < out.size() && out[end + 1] == quote)) ++end;
+      } else {
+        while (end < out.size() && out[end] != quote) end += out[end] == '\\' ? 2 : 1;
+      }
       end = std::min(end, out.size());
     } else {
       while (end < out.size() && !IsSpace(out[end])) ++end;
     }
-    if (end > k) out.replace(k, end - k, "***");
-    at = k + 2;
+    if (end > k) {
+      out.replace(k, end - k, "***");
+      at = k + 2;
+    } else {
+      at = end;
+    }
   }
   return out;
 }

@@ -64,6 +64,15 @@ TEST(HideSecrets, LoginsInUrlsAndValuesAfterKeyWords) {
   EXPECT_EQ(HideSecrets("basically fine"), "basically fine");
 }
 
+TEST(HideSecrets, CommonSpellings) {
+  EXPECT_EQ(HideSecrets("run --token abc --password x y"), "run --token *** --password *** y");
+  EXPECT_EQ(HideSecrets(R"(text "{\"password\":\"x y\",\"n\":1}")"), R"(text "{\"password\":\"***\",\"n\":1}")");
+  EXPECT_EQ(HideSecrets("wpa_psk=abc passphrase: def pwd=g"), "wpa_psk=*** passphrase: *** pwd=***");
+  EXPECT_EQ(HideSecrets(R"(password="" token=abc)"), R"(password="" token=***)");
+  // A short word inside another name is no secret name.
+  EXPECT_EQ(HideSecrets("cwd=/tmp hpsk=1 epwd=2"), "cwd=/tmp hpsk=1 epwd=2");
+}
+
 TEST(HideSecrets, QuotedNamesAndValuesAsInJson) {
   EXPECT_EQ(HideSecrets(R"({"password": "two words", "user": "u"})"), R"({"password": "***", "user": "u"})");
   EXPECT_EQ(HideSecrets(R"({"api_token":"a\"b c","n":1})"), R"({"api_token":"***","n":1})");

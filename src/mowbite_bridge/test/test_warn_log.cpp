@@ -63,6 +63,13 @@ TEST(WarnLog, LoginsAreHidden) {
             (std::vector<std::string>{"ntrip://***@caster:2101/MOUNT", "password=*** token: ***"}));
 }
 
+// A cut between a password and the '@' that marks it would leave the password readable.
+TEST(WarnLog, SecretsAreHiddenBeforeTheCut) {
+  WarnLog log;
+  log.Add(1.0, kLogWarn, "n", "ntrip://user:" + std::string(2100, 's') + "@caster/M");
+  EXPECT_EQ(Messages(log.Recent(nullptr)), (std::vector<std::string>{"ntrip://***@caster/M"}));
+}
+
 TEST(WarnLog, BytesThatAreNotUtf8AreReplacedAndLongLinesCut) {
   WarnLog log;
   log.Add(1.0, kLogWarn, "n\xff", "caster Gr\xe4" "fin");
