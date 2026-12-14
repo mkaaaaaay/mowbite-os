@@ -471,6 +471,12 @@ void Compare(const Json& older, const Json& newer, const std::string& path, bool
       out->push_back(path + ": type " + type + " gone");
     }
   }
+  // A result may not bring a type the client could not read before.
+  if (!params && !old_types.empty()) {
+    for (const auto& type : new_types) {
+      if (!old_types.count(type)) out->push_back(path + ": type " + type + " new");
+    }
+  }
   // Limits: parameters may only loosen them, results only tighten them.
   for (const auto& [key, lower] : {std::pair<const char*, bool>{"minimum", true}, {"minLength", true},
                                    {"minItems", true}, {"maximum", false}, {"maxLength", false},
@@ -611,17 +617,67 @@ std::vector<std::string> CheckAdditive(const Json& older, const Json& newer) {
       if (!now.contains(name)) out.push_back(std::string(section) + "." + name + ": gone");
     }
   }
-  // HA and the app steer by the action ids of a command: none may go.
+  // Settings and dimensions: a value an app sent before stays allowed and keeps its meaning.
+  for (const char* section : {"x-settings", "x-geometry"}) {
+    const Json& now = newer.value(section, Json::object());
+    const Json before = older.value(section, Json::object());
+    for (const auto& [name, entry] : before.items()) {
+      if (!now.contains(name) || !entry.is_object() || !now[name].is_object()) continue;
+      const Json& then = entry;
+      const Json& is = now[name];
+      const std::string at = std::string(section) + "." + name;
+      for (const char* key : {"type", "unit", "relative"}) {
+        if (then.contains(key) && is.value(key, Json()) != then[key]) out.push_back(at + ": " + key + " changed");
+      }
+      if (then.value("settable", false) == true && is.value("settable", false) != true) {
+        out.push_back(at + ": no longer settable");
+      }
+      if (then.contains("min") && then["min"].is_number() &&
+          (!is.contains("min") || !is["min"].is_number() || is["min"].get<double>() > then["min"].get<double>())) {
+        out.push_back(at + ": min tighter");
+      }
+      if (then.contains("max") && then["max"].is_number() &&
+          (!is.contains("max") || !is["max"].is_number() || is["max"].get<double>() < then["max"].get<double>())) {
+        out.push_back(at + ": max tighter");
+      }
+    }
+  }
+  // A sensor keeps its key, kind and unit.
+  {
+    const Json& now = newer.value("x-sensors", Json::object());
+    const Json before = older.value("x-sensors", Json::object());
+    for (const auto& [name, entry] : before.items()) {
+      if (!now.contains(name) || !entry.is_object() || !now[name].is_object()) continue;
+      for (const char* key : {"key", "kind", "unit"}) {
+        if (entry.contains(key) && now[name].value(key, Json()) != entry[key]) {
+          out.push_back("x-sensors." + name + ": " + key + " changed");
+        }
+      }
+    }
+  }
+  // The topics an app may read stay readable.
+  const Json& topics = newer.value("x-topics", Json::array());
+  for (const auto& topic : older.value("x-topics", Json::array())) {
+    if (!Contains(topics, topic)) out.push_back("x-topics." + topic.get<std::string>() + ": gone");
+  }
+  // HA and the app steer by the action ids of a command: each stays with its action and params.
   const Json& commands = newer.value("x-commands", Json::object());
   const Json older_commands = older.value("x-commands", Json::object());
   for (const auto& [name, entry] : older_commands.items()) {
     if (!commands.contains(name)) continue;
     const Json& now = commands[name].value("actions", Json::array());
     for (const auto& action : entry.value("actions", Json::array())) {
-      const bool kept = std::any_of(now.begin(), now.end(), [&action](const Json& a) {
-        return a.value("action", "") == action.value("action", "");
+      const std::string id = action.value("id", action.value("action", "?"));
+      const auto same_id = std::find_if(now.begin(), now.end(), [&action](const Json& a) {
+        return action.contains("id") ? a.value("id", "") == action.value("id", "")
+                                     : a.value("action", "") == action.value("action", "");
       });
-      if (!kept) out.push_back("x-commands." + name + ": action " + action.value("action", "?") + " gone");
+      if (same_id == now.end()) {
+        out.push_back("x-commands." + name + ": action " + id + " gone");
+      } else if (same_id->value("action", "") != action.value("action", "") ||
+                 (action.contains("params") && same_id->value("params", Json()) != action["params"])) {
+        out.push_back("x-commands." + name + ": action " + id + " changed");
+      }
     }
   }
   const int older_api = older.value("x-api", 0);

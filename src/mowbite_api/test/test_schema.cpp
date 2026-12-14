@@ -169,7 +169,30 @@ TEST(Additive, WhatIsTakenAwayIsFound) {
   EXPECT_TRUE(Has(changed([](Json& s) { s["x-methods"].erase("map.replace"); }), "x-methods.map.replace: gone"));
   // Action ids, units, the words of schedule.log and the keys of the setup are read by HA and the app.
   EXPECT_TRUE(Has(changed([](Json& s) { s["x-commands"]["docking.abort"]["actions"][0]["action"] = "x:y/z"; }),
-                  "action mower_logic:docking/abort_docking gone"));
+                  "action docking.abort changed"));
+  EXPECT_TRUE(Has(changed([](Json& s) { s["x-commands"]["docking.abort"]["actions"][0]["id"] = "docking.stop"; }),
+                  "action docking.abort gone"));
+  EXPECT_TRUE(Has(changed([](Json& s) { s["x-commands"]["docking.abort"]["actions"][0]["params"] = {{"a", 1}}; }),
+                  "action docking.abort changed"));
+  // A result that may now be null, a topic, a setting and a sensor are read by HA and the app as well.
+  EXPECT_TRUE(Has(changed([](Json& s) {
+                    s["$defs"]["robot_state"]["properties"]["current_state"]["type"] = {"string", "null"};
+                  }),
+                  "robot_state.current_state: type null new"));
+  EXPECT_TRUE(Has(changed([](Json& s) { s["x-topics"].erase(0); }), "x-topics.actions/json: gone"));
+  EXPECT_TRUE(Has(changed([](Json& s) { s["x-settings"]["automatic_mode"]["max"] = 1; }),
+                  "x-settings.automatic_mode: max tighter"));
+  EXPECT_TRUE(Has(changed([](Json& s) { s["x-geometry"]["antenna_x"]["settable"] = false; }),
+                  "x-geometry.antenna_x: no longer settable"));
+  EXPECT_TRUE(Has(changed([](Json& s) { s["x-geometry"]["antenna_x"]["unit"] = "cm"; }),
+                  "x-geometry.antenna_x: unit changed"));
+  EXPECT_TRUE(Has(changed([](Json& s) { s["x-sensors"]["battery_temp"]["unit"] = "K"; }),
+                  "x-sensors.battery_temp: unit changed"));
+  EXPECT_TRUE(changed([](Json& s) {
+                s["x-settings"]["automatic_mode"]["max"] = 3;
+                s["x-topics"].push_back("new/json");
+                s["$defs"]["docking.test.params"]["properties"]["runs"]["type"] = {"integer", "null"};
+              }).empty());
   EXPECT_TRUE(Has(changed([](Json& s) { s["$defs"]["camera.stream.result"]["properties"]["expires"]["x-unit"] = "s"; }),
                   "unit changed"));
   EXPECT_TRUE(Has(changed([](Json& s) { s["x-schedule-log"].erase("skip_battery"); }), "x-schedule-log.skip_battery"));
