@@ -201,6 +201,12 @@ TEST(SensorHistory, AnIdOfOpenMowerLoadsUnderTheOwnId) {
   EXPECT_EQ(answer["sensors"][0]["points"], json::parse("[[1794700800, 24, 25, 26]]"));
 }
 
+TEST(SensorHistory, AHeadWithASchemaOfTheWrongTypeIsLeftOut) {
+  SensorHistory h;
+  EXPECT_NO_THROW(h.Load(kT, "{\"schema\":\"1\",\"sensors\":[[\"battery_voltage\",\"V\",\"V\"]]}\n"));
+  EXPECT_TRUE(h.Query({}, kT + 60)["sensors"].empty());
+}
+
 TEST(SensorHistory, FileWithABrokenEndLoadsTheRest) {
   SensorHistory h = WithVoltage();
   for (int m = 0; m < 3; ++m) h.Add("v", m, kNow + m * 60);

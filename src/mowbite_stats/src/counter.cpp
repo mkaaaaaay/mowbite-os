@@ -67,7 +67,7 @@ const std::vector<Part>& DefaultParts() {
 }
 
 Counter::Counter(const json& state, const json& hours, const json& parts, double now) : parts_(DefaultParts()) {
-  if (state.is_object() && state.value("schema", 0) == 1 && state.contains("since")) {
+  if (state.is_object() && state.value("schema", json()) == 1 && state.contains("since")) {
     since_ = Number(state, "since");
     total_ = AmountsFrom(state.value("total", json()));
     const json hour = state.value("hour", json());
@@ -95,7 +95,7 @@ Counter::Counter(const json& state, const json& hours, const json& parts, double
     for (const json& stored : parts) {
       if (!stored.is_object()) continue;
       for (Part& part : parts_) {
-        if (stored.value("key", "") != part.key) continue;
+        if (TextOf(stored, "key") != part.key) continue;
         if (Number(stored, "due_h") >= 1) part.due_h = Number(stored, "due_h");
         part.base_blade_s = std::min(Number(stored, "base_blade_s"), total_.blade_s);
         part.done_at = static_cast<int64_t>(Number(stored, "done_at"));

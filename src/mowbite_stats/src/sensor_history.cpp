@@ -119,7 +119,7 @@ void SensorHistory::Load(int64_t hour, const std::string& text) {
     start = end + 1;
     if (head) {
       head = false;
-      if (!line.is_object() || line.value("schema", 0) != 1 || !line.contains("sensors") ||
+      if (!line.is_object() || line.value("schema", json()) != 1 || !line.contains("sensors") ||
           !line["sensors"].is_array()) {
         break;
       }

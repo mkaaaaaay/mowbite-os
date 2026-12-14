@@ -180,6 +180,16 @@ TEST(Counter, StoredHoursWithoutASetClockAreLeftOut) {
   EXPECT_EQ(Counter(state, hours, nullptr, kHour).StateJson()["since"], static_cast<int64_t>(kHour));
 }
 
+// Files with fields of the wrong type count as missing, never throw.
+TEST(Counter, FieldsOfTheWrongTypeAreLeftOut) {
+  const json state = {{"schema", "1"}, {"since", kHour}};
+  const json parts = json::array({{{"key", 5}, {"due_h", 10}}, {{"key", "blade"}, {"due_h", "x"}}});
+  EXPECT_NO_THROW(Counter(state, nullptr, parts, kHour + 10));
+  const Counter c(state, nullptr, parts, kHour + 10);
+  EXPECT_EQ(c.StateJson()["since"], static_cast<int64_t>(kHour + 10));
+  EXPECT_EQ(c.parts()[0].due_h, 80);
+}
+
 TEST(Counter, PartsCountBladeHoursSinceSeenTo) {
   Counter c = Fresh();
   c.Add(At(0, "MOWING", true, 0));
