@@ -1,6 +1,10 @@
 #ifndef MOWBITE_NET_HTTP_H
 #define MOWBITE_NET_HTTP_H
 
+#include <arpa/inet.h>
+
+#include <cctype>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -15,7 +19,43 @@ struct HttpRequest {
   std::string url;
   std::vector<std::string> headers;  // "Name: value"
   std::string body;                  // POST with a body, GET without
+  // Only to an address outside the mower: never loopback or link-local, also not by a name that points there.
+  bool outside = false;
 };
+
+// Whether a host (an IP address, [IPv6] or a name) is the mower itself or its link: loopback, 0.0.0.0, link-local,
+// localhost.
+inline bool OnTheMower(std::string host) {
+  if (host.size() >= 2 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
+  for (char& c : host) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  while (!host.empty() && host.back() == '.') host.pop_back();
+  if (host == "localhost" || (host.size() > 10 && host.compare(host.size() - 10, 10, ".localhost") == 0)) return true;
+  unsigned char v4[4];
+  unsigned char v6[16];
+  if (inet_pton(AF_INET, host.c_str(), v4) == 1) {
+    return v4[0] == 127 || v4[0] == 0 || (v4[0] == 169 && v4[1] == 254);
+  }
+  if (inet_pton(AF_INET6, host.c_str(), v6) != 1) return false;
+  static const unsigned char kMapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+  if (std::memcmp(v6, kMapped, 12) == 0) {
+    return v6[12] == 127 || v6[12] == 0 || (v6[12] == 169 && v6[13] == 254);
+  }
+  bool zero_head = true;
+  for (int i = 0; i < 15; ++i) zero_head = zero_head && v6[i] == 0;
+  return (zero_head && v6[15] <= 1) || (v6[0] == 0xfe && (v6[1] & 0xc0) == 0x80);
+}
+
+// The host of an http(s) URL, without user, port and path.
+inline std::string HostOf(const std::string& url) {
+  const size_t scheme = url.find("://");
+  if (scheme == std::string::npos) return "";
+  std::string rest = url.substr(scheme + 3);
+  rest = rest.substr(0, rest.find_first_of("/?#"));
+  const size_t at = rest.rfind('@');
+  if (at != std::string::npos) rest = rest.substr(at + 1);
+  if (!rest.empty() && rest.front() == '[') return rest.substr(0, rest.find(']') + 1);
+  return rest.substr(0, rest.find(':'));
+}
 
 struct HttpResult {
   long status = 0;    // 0: no answer (no network, timeout, too large, TLS)

@@ -6,6 +6,7 @@
 #include <set>
 
 #include "mowbite_api/catalog.h"
+#include "mowbite_net/http.h"
 #include "mowbite_time/tz.h"
 
 namespace mowbite_net {
@@ -66,6 +67,7 @@ std::optional<Rejection> Address(const json& params, std::string* address) {
   const std::string text = params["address"].get<std::string>();
   static const std::regex re("^https?://[^\\s\"\\\\]+$");
   if (text.size() > kMaxAddress || !std::regex_match(text, re)) return Bad("address", "format", "an http(s) URL");
+  if (OnTheMower(HostOf(text))) return Bad("address", "range", "an address outside the mower");
   *address = text;
   return std::nullopt;
 }
@@ -295,6 +297,7 @@ std::optional<Rejection> ApplySet(const json& params, NotifyConfig* config) {
       if (key == "server") {
         const std::string server = StripSlashes(text);
         if (!std::regex_match(server, WebAddress())) return Bad(key, "format", "http(s)://host[:port][/path]");
+        if (OnTheMower(HostOf(server))) return Bad(key, "range", "an address outside the mower");
         next.server = server;
       } else if (key == "url") {
         const std::string url = StripSlashes(text);

@@ -1,4 +1,6 @@
 #include <curl/curl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 
 #include <string>
 
@@ -12,6 +14,18 @@ struct Sink {
   std::string body;
   bool too_large = false;
 };
+
+// For a request only outside the mower: no socket to an address on it, whatever name led there.
+curl_socket_t OpenOutside(void*, curlsocktype, curl_sockaddr* address) {
+  char text[INET6_ADDRSTRLEN] = {};
+  if (address->family == AF_INET) {
+    inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in*>(&address->addr)->sin_addr, text, sizeof(text));
+  } else if (address->family == AF_INET6) {
+    inet_ntop(AF_INET6, &reinterpret_cast<const sockaddr_in6*>(&address->addr)->sin6_addr, text, sizeof(text));
+  }
+  if (!*text || OnTheMower(text)) return CURL_SOCKET_BAD;
+  return socket(address->family, address->socktype, address->protocol);
+}
 
 size_t Collect(char* data, size_t size, size_t count, void* user) {
   auto* sink = static_cast<Sink*>(user);
@@ -53,6 +67,7 @@ class CurlHttp : public Http {
     curl_easy_setopt(curl_, CURLOPT_WRITEFUNCTION, Collect);
     curl_easy_setopt(curl_, CURLOPT_WRITEDATA, &sink);
     curl_easy_setopt(curl_, CURLOPT_USERAGENT, "mowbite-os");
+    if (request.outside) curl_easy_setopt(curl_, CURLOPT_OPENSOCKETFUNCTION, OpenOutside);
     if (!request.body.empty()) {
       curl_easy_setopt(curl_, CURLOPT_POSTFIELDS, request.body.c_str());
       curl_easy_setopt(curl_, CURLOPT_POSTFIELDSIZE, static_cast<long>(request.body.size()));

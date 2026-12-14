@@ -29,7 +29,7 @@ std::optional<HttpRequest> NtfyRequest(const Push& push, const NotifyConfig& con
     body["click"] = config.url + push.path;
     body["actions"] = {{{"action", "view"}, {"label", Say(config.lang, "open")}, {"url", config.url + push.path}}};
   }
-  HttpRequest request{config.server + "/", {kJsonHeader}, body.dump()};
+  HttpRequest request{config.server + "/", {kJsonHeader}, body.dump(), true};
   if (!config.token.empty()) request.headers.push_back("Authorization: Bearer " + config.token);
   return request;
 }
@@ -45,7 +45,7 @@ HttpRequest PhoneRequest(const Push& push, const NotifyConfig& config, const std
                                        {"lang", config.lang},
                                        {"path", push.path},
                                        {"api", config.url}};
-  return {address, {kJsonHeader}, body.dump()};
+  return {address, {kJsonHeader}, body.dump(), true};
 }
 
 std::string EventOf(const std::string& kind) {

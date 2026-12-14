@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "mowbite_api/catalog.h"
+#include "mowbite_net/http.h"
 #include "mowbite_net/notify_config.h"
 
 using namespace mowbite_net;
@@ -143,6 +144,25 @@ TEST(NotifyConfig, FileWithAnUnknownEventKeepsTheRest) {
   const NotifyConfig read = ConfigFromJson(file, &error);
   EXPECT_FALSE(error.empty());
   EXPECT_EQ(read, c);
+}
+
+// No push goes to the mower itself: the updater and the broker answer there without a login.
+TEST(NotifyConfig, AddressesOnTheMowerAreRefused) {
+  NotifyConfig c = DefaultConfig();
+  for (const char* address : {"http://127.0.0.1:8083/cgi-bin/updater", "http://localhost/x", "http://[::1]:80/",
+                              "https://user@127.1.2.3/x", "http://169.254.1.1/", "http://0.0.0.0:1883/",
+                              "http://[::ffff:127.0.0.1]/", "http://LOCALHOST./", "http://a.localhost/"}) {
+    const auto bad = AddPush(json{{"address", address}}, &c);
+    ASSERT_TRUE(bad) << address;
+    EXPECT_EQ(bad->reason, "range") << address;
+  }
+  EXPECT_TRUE(c.pushes.empty());
+  EXPECT_TRUE(ApplySet(json::parse(R"({"server": "http://127.0.0.1:8080"})"), &c));
+  EXPECT_FALSE(AddPush(json{{"address", "https://192.168.1.5:8443/up?x=1"}}, &c));
+  EXPECT_FALSE(AddPush(json{{"address", "https://push.example/up/abc"}}, &c));
+  EXPECT_EQ(HostOf("https://u:p@[fe80::1]:8/p"), "[fe80::1]");
+  EXPECT_TRUE(OnTheMower("[fe80::1]"));
+  EXPECT_FALSE(OnTheMower("10.0.0.1"));
 }
 
 TEST(NotifyConfig, PushesTenAtMostOldestGoes) {
