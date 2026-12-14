@@ -556,6 +556,18 @@ constexpr Correction kCorrections[] = {
     {"setup.platforms.result.platforms[].image: type string gone", 60, "never filled before"},
     {"setup.platforms.result.platforms[].image: type object new", 60, "never filled before"},
     {"setup.platforms.result.platforms[].image: type null new", 60, "never filled before"},
+    {"update.status.result.components[].available.blocked.t: type null new", 15,
+     "a reason reckoned from the installed OS has no time"},
+    {"update.check.result.components[].available.blocked.t: type null new", 15,
+     "a reason reckoned from the installed OS has no time"},
+    {"update.start.result.components[].available.blocked.t: type null new", 15,
+     "a reason reckoned from the installed OS has no time"},
+    {"update.abort.result.components[].available.blocked.t: type null new", 15,
+     "a reason reckoned from the installed OS has no time"},
+    {"update.rollback.result.components[].available.blocked.t: type null new", 15,
+     "a reason reckoned from the installed OS has no time"},
+    {"update.set_auto.result.components[].available.blocked.t: type null new", 15,
+     "a reason reckoned from the installed OS has no time"},
 };
 
 bool Corrected(const std::string& problem, int older_api) {
