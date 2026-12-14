@@ -237,6 +237,8 @@ class Host:
         if self.auth is not None:
             routed = self.auth.routed(message)
             if routed is not None:
+                # A device with a login reaches the mower over the network it is on now as well.
+                self.wifi.reached()
                 try:
                     self.requests.put_nowait(lambda: self.auth.handle(*routed, self.host_call))
                 except queue.Full:

@@ -1041,6 +1041,13 @@ class LoginServiceTest(CallsBase):
         answer = self.published.last(self.auth_mod.RESPONSE + "c1")[1]
         self.assertEqual(answer["error"]["data"]["reason"], "INVALID")
 
+    def test_a_request_through_the_login_reaches_the_mower(self):
+        request = {"jsonrpc": "2.0", "id": "1", "method": "auth.request_window", "params": {"commit": "x"},
+                   "client": "c1"}
+        self.host.wifi._reached.clear()
+        self.host.on_request(Message(self.auth_mod.REQUEST, json.dumps(request).encode(), False))
+        self.assertTrue(self.host.wifi._reached.is_set())
+
     def test_auth_topic_never_runs_host_methods(self):
         request = {"jsonrpc": "2.0", "id": "1", "method": "host.ssh", "params": {}, "client": "c1"}
         self.host.on_request(Message(self.auth_mod.REQUEST, json.dumps(request).encode(), False))
