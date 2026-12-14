@@ -23,10 +23,11 @@ LinkConfig Config() {
   return c;
 }
 
-Bytes AnnouncementPacket(uint16_t sid, const ServiceDescription& description, uint16_t port = kBoard.port) {
+Bytes AnnouncementPacket(uint16_t sid, const ServiceDescription& description, uint16_t port = kBoard.port,
+                         const std::string& ip = "172.16.78.150") {
   Announcement a;
   a.service_id = sid;
-  a.ip = "172.16.78.150";
+  a.ip = ip;
   a.port = port;
   a.description = description;
   Header h;
@@ -331,6 +332,26 @@ TEST(Link, TwoLossesAtTheSameEndpointMeanAnotherHost) {
       EXPECT_NE(e.text.find("another host"), std::string::npos);
     }
   }
+}
+
+// Another host in the group cannot take a claimed service to itself; once the service went silent, it can.
+TEST(Link, AnotherAddressMovesAServiceOnlyAfterItWentSilent) {
+  Harness h;
+  h.Announce(kEmergencyService, ExpectedEmergency(), 0);
+  const double t = RunEmergency(h, 0);
+  constexpr uint32_t kOther = 0xAC104E97;  // 172.16.78.151
+  const Bytes other = AnnouncementPacket(kEmergencyService, ExpectedEmergency(), 49160, "172.16.78.151");
+  h.link.OnAnnouncement(other.data(), other.size(), kOther, t + 0.1, h.events);
+  EXPECT_FALSE(h.Has(LinkEvent::Kind::kRestarted, kEmergencyService));
+  EXPECT_EQ(h.link.State(kEmergencyService), ServiceState::kRunning);
+  EXPECT_EQ(h.link.dropped(), 1u);
+  // Silent for longer than service_timeout_s: lost, and the next announcement is taken from wherever it comes.
+  h.link.Tick(t + 2.0, h.events);
+  EXPECT_TRUE(h.Has(LinkEvent::Kind::kLost, kEmergencyService));
+  h.link.OnAnnouncement(other.data(), other.size(), kOther, t + 2.1, h.events);
+  auto out = h.link.Tick(t + 2.1, h.events);
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(out[0].to, (Endpoint{kOther, 49160}));
 }
 
 TEST(Link, LossesAfterARestartOrFarApartAreNoContest) {

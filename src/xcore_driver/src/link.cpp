@@ -107,6 +107,12 @@ void XcoreLink::OnAnnouncement(const uint8_t* data, size_t size, uint32_t sender
     dropped_++;
     return;
   }
+  // Nor take a claimed service to another address: only once it went silent (Lose), a restart keeps the address.
+  const bool claimed = s.state == ServiceState::kConfiguring || s.state == ServiceState::kRunning;
+  if (claimed && endpoint.ip != s.endpoint.ip) {
+    dropped_++;
+    return;
+  }
   endpoint.port = announcement->port;
   if (s.state != ServiceState::kUnseen && s.state != ServiceState::kIncompatible && endpoint == s.endpoint) return;
 
