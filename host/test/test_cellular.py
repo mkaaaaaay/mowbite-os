@@ -389,6 +389,45 @@ class PortAndPower(Base):
         with AtPort(os.ttyname(slave), self.cell.log) as at:
             self.assertEqual(at.command("AT+CSQ", 3), ["+CSQ: 21,99"])
 
+    def text_modem(self, after_prompt, result):
+        """A port that answers the first command with after_prompt and the text with result (None: silent); what the
+        mower wrote after the prompt is in the returned list."""
+        master, slave = os.openpty()
+        tty.setraw(slave)
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        written = []
+        done = threading.Event()
+
+        def answer():
+            select.select([master], [], [], 2)
+            os.read(master, 100)
+            os.write(master, after_prompt)
+            while not done.is_set():
+                if select.select([master], [], [], 0.05)[0]:
+                    data = os.read(master, 100)
+                    written.append(data)
+                    if b"\x1a" in data and result is not None:
+                        os.write(master, result)
+        thread = threading.Thread(target=answer, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(done.set)
+        return os.ttyname(slave), written
+
+    def test_send_text_finds_a_prompt_followed_by_a_message(self):
+        port, _ = self.text_modem(b"\r\n> \r\n+CMTI: \"ME\",3\r\n", b"\r\n+CMGS: 7\r\n\r\nOK\r\n+CMTI: \"ME\",4\r\n")
+        with AtPort(port, self.cell.log, scale=0.2) as at:
+            self.assertEqual(at.send_text('AT+CMGS="+491"', "hi"), ["+CMGS: 7"])
+
+    def test_send_text_without_a_result_sends_escape(self):
+        port, written = self.text_modem(b"\r\n> ", None)
+        with AtPort(port, self.cell.log, scale=0.02) as at:
+            with self.assertRaises(AtTimeout):
+                at.send_text('AT+CMGS="+491"', "hi", timeout=20)
+        time.sleep(0.2)
+        self.assertIn(b"\x1b", b"".join(written))
+
     def test_missing_port(self):
         with self.assertRaises(AtTimeout):
             AtPort(self.tmp + "/nothing", self.cell.log).open()

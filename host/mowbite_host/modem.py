@@ -259,27 +259,37 @@ class AtPort:
         return lines[:-1]
 
     # Waits for the prompt "> " that asks for the text of an SMS, writes the text and Ctrl-Z, waits for the result.
+    # Any way out before the result sends ESC, so the modem does not stay waiting for text.
     def send_text(self, first, body, timeout=60.0, label="AT+CMGS"):
+        with contextlib.suppress(termios.error):
+            termios.tcflush(self.fd, termios.TCIFLUSH)
         self._buffer = b""
-        self.write(first + "\r")
-        deadline = self.clock() + 10.0 * self.scale
-        while not self._buffer.endswith(b"> "):
-            self._fill(deadline)
-            if b"ERROR" in self._buffer:
-                self.log.line(f"at {label} -> refused")
-                raise AtError("ERROR")
-        self._buffer = b""
-        self.write(body + "\x1a")
-        deadline = self.clock() + timeout * self.scale
-        while True:
-            self._fill(deadline)
-            lines = self._lines()
-            if lines and (lines[-1] in FINALS or lines[-1].startswith(("+CME ERROR", "+CMS ERROR"))):
-                break
-        self.log.line(f"at {label} -> {lines[-1]}")
-        if lines[-1] != "OK":
-            raise AtError(lines[-1])
-        return lines[:-1]
+        try:
+            self.write(first + "\r")
+            deadline = self.clock() + 10.0 * self.scale
+            while b"> " not in self._buffer:
+                self._fill(deadline)
+                if b"ERROR" in self._buffer:
+                    self.log.line(f"at {label} -> refused")
+                    raise AtError("ERROR")
+            self._buffer = b""
+            self.write(body + "\x1a")
+            deadline = self.clock() + timeout * self.scale
+            while True:
+                self._fill(deadline)
+                lines = [line.strip() for line in self._lines()]
+                final = next((i for i, line in enumerate(lines)
+                              if line in FINALS or line.startswith(("+CME ERROR", "+CMS ERROR"))), None)
+                if final is not None:
+                    break
+        except (AtTimeout, AtError):
+            with contextlib.suppress(AtTimeout):
+                self.write("\x1b")
+            raise
+        self.log.line(f"at {label} -> {lines[final]}")
+        if lines[final] != "OK":
+            raise AtError(lines[final])
+        return lines[:final]
 
 
 @contextlib.contextmanager
