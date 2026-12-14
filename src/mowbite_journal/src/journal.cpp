@@ -27,6 +27,7 @@
 #include <thread>
 
 #include "mowbite_journal/format.h"
+#include "mowbite_journal/reader.h"
 #include "mowbite_journal/run_index.h"
 
 namespace mowbite_journal {
@@ -603,8 +604,8 @@ class Journal::Impl {
   }
 
   // Whole old runs first, then the oldest closed segments of this run; the age limit the same way, for old runs only
-  // with times of a set clock, for this run by the steady clock. A run that ended without a segment goes by the age of
-  // its folder.
+  // with times of a set clock and of another boot, for this run by the steady clock. A run that ended without a
+  // segment goes by the age of its folder.
   void KeepLimits() {
     std::vector<std::string> runs;
     DIR* dir = opendir(options_.dir.c_str());
@@ -620,6 +621,12 @@ class Journal::Impl {
     const auto aged = [&](std::time_t t) {
       return WallSet(static_cast<double>(now)) && WallSet(static_cast<double>(t)) &&
              static_cast<double>(now - t) > max_age_s;
+    };
+    const std::string boot = head_.value("boot_id", "");
+    const auto this_boot = [&](const std::vector<FileInfo>& segments) {
+      json head;
+      return !boot.empty() && !segments.empty() && ReadSegmentHead(segments.front().path, &head, nullptr) &&
+             head.value("boot_id", "") == boot;
     };
     const double max_bytes = options_.max_mb * 1e6;
     struct Run {
@@ -642,7 +649,7 @@ class Journal::Impl {
       struct stat folder {};
       const bool old = run.segments.empty() ? ::stat(run.path.c_str(), &folder) == 0 && aged(folder.st_mtime)
                                             : aged(run.newest);
-      if (!run.active && old) {
+      if (!run.active && old && !this_boot(run.segments)) {
         RemoveRun(run.path);
         continue;
       }

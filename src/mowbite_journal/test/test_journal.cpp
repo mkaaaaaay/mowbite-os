@@ -476,7 +476,18 @@ TEST_F(JournalTest, TheRunningRunAgesByTheSteadyClock) {
     Wait(0.02);
   }
   EXPECT_TRUE(fs::exists(first));
+  // A run of this boot that ended (a process that crashed) is not aged by the wall clock either.
+  const fs::path ended = fs::path(journal->GetStats().run_dir);
   journal.reset();
+  const fs::path crashed = dir_ / "20260101T000000Z_crashed_1";
+  fs::rename(ended, crashed);
+  for (const auto& segment : ListRun(crashed.string()).segments) Touch(segment, std::time(nullptr) - 20 * 86400);
+  {
+    auto next = Journal::Create(options_, &error);
+    ASSERT_TRUE(next) << error;
+    Wait(0.2);
+  }
+  EXPECT_TRUE(fs::exists(crashed / "000000.mbj"));
   // A limit of a fraction of a second: closed segments of the run go, the last one stays.
   options_.max_days = 0.3 / 86400;
   options_.dir = (dir_ / "second").string();
