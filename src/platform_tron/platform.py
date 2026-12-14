@@ -193,11 +193,12 @@ def parts(start):
 # A camera process of tron_vision with <process>:=on, each of its own, so that a crash of the NPU runtime, of the
 # media library or in a USB camera takes nothing along. They only report.
 def camera(start, switch, process, executable, name, video=None, namespace="/"):
-    if switch != "on":
-        # Another value in os.conf must not stop the stack.
-        if switch != "off":
-            start.logger.warning(f"{process}:={switch} is neither on nor off: {name} does not start")
+    value = switch.strip().lower()
+    if value == "off":
         return []
+    if value != "on":
+        # A slip in os.conf takes no camera away: the obstacles and docking need them.
+        start.logger.warning(f"{process}:={switch} is neither on nor off: {name} starts")
     # A second instance of a node takes the name of its namespace into its output lines.
     label = name if namespace == "/" else f"{name}_{namespace.strip('/')}"
     # The node names this process in hw/cameras, so the OS ties its exit note to its cameras.
@@ -220,8 +221,9 @@ def left_camera(start, switch, video, ai):
 def right_camera(start, switch, node, video, ai):
     if node == "side":
         return camera(start, switch, "right", "tron_side_node", "tron_side", video)
-    if node != "vision" and switch == "on":
-        start.logger.warning(f"right_node:={node} is neither vision nor side: the right camera does not start")
+    if node != "vision":
+        if switch.strip().lower() != "off":
+            start.logger.warning(f"right_node:={node} is neither vision nor side: the right camera does not start")
         return []
     return camera(start, switch, "right", "tron_vision_node", "tron_vision", {**video, **ai}, "/right")
 

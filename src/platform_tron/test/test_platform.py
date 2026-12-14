@@ -143,10 +143,16 @@ def test_the_buttons_start_with_the_own_driver_only(executables):
     assert "tron_buttons_node" not in executables(hardware="false")
 
 
-def test_another_value_starts_nothing(executables):
-    assert not {"tron_stereo_node", "mowbite_camera_node"} & set(executables(stereo="yes", rear="off", right="off", vision="off"))
-    assert not {"tron_side_node", "mowbite_camera_node"} & set(executables(right="yes", rear="off", stereo="off", vision="off"))
-    assert not {"tron_rear_node", "mowbite_camera_node"} & set(executables(rear="1", stereo="off", right="off", vision="off"))
+def test_another_value_starts_the_camera(executables):
+    assert "tron_stereo_node" in executables(stereo="yes", rear="off", right="off", vision="off")
+    assert "tron_side_node" in executables(right="true", right_node="side", rear="off", stereo="off", vision="off")
+    assert "tron_rear_node" in executables(rear="1", stereo="off", right="off", vision="off")
+
+
+def test_the_switches_take_capitals_and_blanks(executables):
+    assert "tron_stereo_node" in executables(stereo=" ON", rear="off", right="off", vision="off")
+    started = executables(stereo="OFF ", rear="off", right="off", vision="off")
+    assert not {"tron_stereo_node", "mowbite_camera_node"} & set(started)
 
 
 # The camera service comes with any camera process, each has a picture on hw/cameras, and only then.
