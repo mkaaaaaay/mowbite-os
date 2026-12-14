@@ -424,6 +424,19 @@ ObstacleSample Holding(const char* kind, bool in_view, double ahead) {
 
 }  // namespace
 
+// A drive from the station is refused by a thing in the way out as a start of mowing is.
+TEST(Undock, AThingOnTheWayOutRefusesADriveFromTheStation) {
+  TestCore core = Docked();
+  core.SetObstacleMode(2, 2);
+  core.CheckDockBeforeDrive(2.0, 0.0);
+  ASSERT_TRUE(core.TakeDockCheck());
+  core.OnObstacleStatus(Holding("OBJECT", true, 0.4), 0.1);
+  core.TakeEvents();
+  EXPECT_EQ(core.OnDockCheck(true, kStartX, kDock.y, 0.02f, "").code, "OBSTACLE");
+  EXPECT_FALSE(core.Undocking());
+  EXPECT_TRUE(Find(core.TakeEvents(), "DRIVE_REFUSED"));
+}
+
 // Undocking does not wait for obstacles (G45): a start goes past what is out of view, like continue, and only then.
 TEST(Undock, AStartGoesPastAnAnimalOutOfViewOnlyAndCountsAnObjectOnTheWayOut) {
   TestCore core = Docked();
