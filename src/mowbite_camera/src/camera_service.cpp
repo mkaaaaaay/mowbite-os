@@ -208,7 +208,7 @@ std::optional<RpcOutcome> CameraService::BeginUnlock(const std::string& request_
   if (!unrest.empty()) {
     return RefuseUnlock("NOT_AT_REST", "Camera " + *id + " is unlocked only at rest: " + unrest);
   }
-  unlocks_[next_unlock_++] = {request_id, *id, clocks_.steady() + kUnlockSeconds, false};
+  unlocks_[next_unlock_++] = {request_id, *id, clocks_.steady() + kUnlockSeconds, false, std::nullopt};
   return std::nullopt;
 }
 
