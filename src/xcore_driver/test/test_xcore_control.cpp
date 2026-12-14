@@ -1957,6 +1957,19 @@ TEST(XcoreControl, ALatchOfTheHostEndsTheSilenceAtOnce) {
   EXPECT_TRUE(f.control.Status(0.2).emergency_reason & kReasonHighLevel);
 }
 
+// Lift latched by the board during the silence ends it at once as well.
+TEST(XcoreControl, ALiftLatchedByTheBoardEndsTheSilence) {
+  Fixture f(SilenceConfig());
+  f.control.OnSetupMotion(true, 0);
+  f.Board(0, 0);
+  ASSERT_EQ(f.control.Silence(3.0, 0.05), "");
+  f.Board(kReasonLift, 0.1);
+  EXPECT_TRUE(f.control.Tick(0.1).empty());
+  f.Board(kReasonLift | kReasonLatch, 0.2);
+  EXPECT_FALSE(Of(f.control.Tick(0.2), kEmergencyService).empty());
+  EXPECT_FALSE(f.control.Silent(0.2));
+}
+
 // hw/end only from a running setup step, like hw/silence.
 TEST(XcoreControl, EndNeedsARunningSetupStep) {
   Fixture f(SilenceConfig());

@@ -587,6 +587,7 @@ std::string XcoreControl::Silence(double seconds, double now, bool blade) {
   if (!refused.empty()) return refused;
   silent_until_s_ = now + seconds;
   silence_latch_ = host_latch_;
+  silence_board_ = SilenceEndingBoardBits();
   silence_held_ = held_;
   // What was commanded is gone: nothing runs again after the silence.
   command_.reset();
@@ -616,8 +617,9 @@ std::vector<InputValue> XcoreControl::Tick(double now) {
   std::vector<InputValue> out;
   // Before anything goes out: after a stall of this thread the board may have stopped on its own.
   CheckStall(now);
-  if (Silent(now) && ((host_latch_ & ~silence_latch_) != 0 || (held_ && !silence_held_))) {
-    errors_.push_back("hw/silence ended early by an emergency or a hold of the host");
+  if (Silent(now) && ((host_latch_ & ~silence_latch_) != 0 || (SilenceEndingBoardBits() & ~silence_board_) != 0 ||
+                      (held_ && !silence_held_))) {
+    errors_.push_back("hw/silence ended early by an emergency or a hold");
     silent_until_s_ = now;
   }
   if (Silent(now)) return out;
@@ -768,6 +770,11 @@ uint32_t XcoreControl::LatchCount() const {
 void XcoreControl::CountLatches() {
   latch_count_ = LatchCount();
   counted_ = Kept();
+}
+
+uint32_t XcoreControl::SilenceEndingBoardBits() const {
+  if (!board_reason_ || !(*board_reason_ & kReasonLatch)) return 0;
+  return *board_reason_ & (kReasonStop | kReasonLift | kReasonCollision);
 }
 
 uint32_t XcoreControl::Reason(double now) const {
