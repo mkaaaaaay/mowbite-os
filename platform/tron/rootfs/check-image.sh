@@ -244,6 +244,8 @@ result "mowbite-os creates its data folders on /userdata as root before it start
 test "$(readlink "$TREE/etc/systemd/system/multi-user.target.wants/mowbite-update-recover.service")" = \
     ../mowbite-update-recover.service
 result "mowbite-update-recover.service enabled" $?
+grep -q '^After=.*\bmowbite-tron-hwinit\.service\b' "$TREE/etc/systemd/system/mowbite-os.service"
+result "mowbite-os starts after the hardware setup" $?
 ! grep -q '/run/mowbite/crash' "$TREE/etc/systemd/system/mowbite-os.service"
 result "mowbite-os starts after a crash, its restart hold holds" $?
 sh -n "$TREE/usr/sbin/mowbite-crash-ok"; result "mowbite-crash-ok parses" $?

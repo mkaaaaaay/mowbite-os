@@ -709,7 +709,10 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   of `incidents_max_mb`.
 - The service of the OS restarts it after every end, also one with exit code 0 (the launch ends that way when the
   setup program asks for a restart of the OS), and starts only with the data partition mounted; on the Tron
-  `Restart=always` and `RequiresMountsFor=/userdata` in `mowbite-os.service`.
+  `Restart=always` and `RequiresMountsFor=/userdata` in `mowbite-os.service`. Where a unit of the rootfs sets up
+  hardware the nodes read once at their start (the Tron: `mowbite-tron-hwinit.service` powers the cameras and copies
+  the factory calibration), the OS starts after it (`After=`): started beside it, a node finds the file missing and
+  reports NOT_SET_UP until the OS restarts.
 - `mowbite-host` (`host/`, unit `mowbite-host.service` on the Tron) runs beside the OS as root, not in its bundle:
   it installs signed bundles (update.*), answers `host.restart_os` and keeps `mowbite/host/status` retained, also
   while the OS is off. It needs the broker of the OS, `python3-paho-mqtt` (1.x or 2.x), `ssh-keygen`, systemd for

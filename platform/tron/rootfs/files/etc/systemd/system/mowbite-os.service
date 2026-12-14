@@ -3,6 +3,9 @@ Description=MowBite OS
 # After a kernel crash the OS starts with its restart hold (crash_record); mowbite-crash-ok or the app release it.
 ConditionPathExists=/opt/mowbite/current
 After=mowbite-crash.service mosquitto.service network.target
+# The cameras, the buttons and the factory calibration of the stereo camera are there once the hardware setup is
+# through; a node that starts beside it reads them too early.
+After=mowbite-tron-hwinit.service
 # Map, journal and settings live there; without it mounted the OS does not start rather than write to the rootfs.
 RequiresMountsFor=/userdata
 Wants=mosquitto.service
