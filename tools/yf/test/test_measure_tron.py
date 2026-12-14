@@ -498,6 +498,18 @@ class TestLimits(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("1 of 3 runs", problems[0])
 
+    # One way alone, or a way with fewer runs than asked for, proposes nothing.
+    def test_no_proposal_unless_both_ways_ran_every_time(self):
+        tool = types.SimpleNamespace(args=types.SimpleNamespace(repeats=3), firmware={},
+                                     host_gone={"freeze": [1.42, 1.5, 1.45]})
+        self.assertIsNone(m.TronMeasurement.proposal(tool))
+        tool.host_gone["kill"] = [1.4, 1.5]
+        self.assertIsNone(m.TronMeasurement.proposal(tool))
+        tool.host_gone["kill"].append(1.45)
+        self.assertIn("failsafe_without_host: 1.5", m.TronMeasurement.proposal(tool))
+        tool.host_gone["kill"][2] = None
+        self.assertIsNone(m.TronMeasurement.proposal(tool))
+
     def test_proposal(self):
         self.assertAlmostEqual(m.failsafe_proposal([1.42, 1.5, None]), 1.5)
         self.assertAlmostEqual(m.failsafe_proposal([1.51]), 1.6)

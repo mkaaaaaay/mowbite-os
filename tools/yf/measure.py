@@ -2898,10 +2898,13 @@ class TronMeasurement(Measurement):
         return super().run(steps)
 
     def proposal(self):
-        """The values for the parameter file of the Tron from T2, as a proposal; nothing is written."""
-        stands = [s for way in ("freeze", "kill") for s in self.host_gone.get(way, [])]
-        failsafe = failsafe_proposal(stands)
-        if failsafe is None or any(holding_problems(self.host_gone.get(way, [])) for way in self.host_gone):
+        """The values for the parameter file of the Tron from T2, as a proposal; nothing is written. None unless
+        both ways of losing the host ran as often as asked for and within the limits: a way cut short proves nothing."""
+        ways = [self.host_gone.get(way, []) for way in ("freeze", "kill")]
+        if any(len(stands) < self.args.repeats or holding_problems(stands) for stands in ways):
+            return None
+        failsafe = failsafe_proposal([s for stands in ways for s in stands])
+        if failsafe is None:
             return None
         return tron_values_text(failsafe, self.firmware, datetime.date.today().isoformat())
 
