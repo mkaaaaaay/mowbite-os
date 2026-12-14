@@ -145,11 +145,18 @@ const char* HostTestRefusalCode(HostTestRefusal refusal) {
 
 namespace {
 
-void CheckRange(const char* name, double value, bool zero_allowed, double max) {
+void CheckRange(const char* name, double value, bool zero_allowed, double max, const char* unit = "s") {
   const bool low_ok = zero_allowed ? value >= 0.0 : value > 0.0;
   if (!std::isfinite(value) || !low_ok || value > max) {
     throw std::invalid_argument(std::string(name) + " must be " + (zero_allowed ? "from 0" : "above 0") + " to " +
-                                std::to_string(max) + " s, not " + std::to_string(value));
+                                std::to_string(max) + " " + unit + ", not " + std::to_string(value));
+  }
+}
+
+void CheckWithin(const char* name, double value, double min, double max, const char* unit) {
+  if (!std::isfinite(value) || value < min || value > max) {
+    throw std::invalid_argument(std::string(name) + " must be " + std::to_string(min) + " to " + std::to_string(max) +
+                                " " + unit + ", not " + std::to_string(value));
   }
 }
 
@@ -164,7 +171,15 @@ void CheckConfig(const McuControlConfig& config, bool heartbeat_only) {
   CheckRange("speed_repeat_window", config.speed_repeat_window_s, true, 3.0);
   CheckRange("blade_stop_time", config.blade_stop_time_s, true, 30.0);
   CheckRange("wheel_stop_time", config.wheel_stop_time_s, true, 10.0);
-  CheckRange("silence_last_setpoint_max", config.silence_last_setpoint_max_s, true, kMaxSilenceLastSetpointS);
+  CheckRange("silence_max", config.silence_max_s, true, kMaxSilenceS);
+  CheckRange("silence_last_setpoint_max", config.silence_last_setpoint_max_s, true, kMaxSilenceS);
+  CheckRange("silence_stop_delay", config.silence_stop_delay_s, true, 2.0);
+  CheckRange("heartbeat_after_speed", config.heartbeat_after_speed_s, true, 0.5);
+  if (config.stop_clear_period_s != 0) CheckWithin("stop_clear_period", config.stop_clear_period_s, 0.1, 0.5, "s");
+  CheckWithin("stop_clear_delay", config.stop_clear_delay_s, 1.0, 5.0, "s");
+  CheckWithin("blade_still_rpm", config.blade_still_rpm, 1, 500, "rpm");
+  CheckRange("wheel_still_speed", config.wheel_still_mps, false, 0.1, "m/s");
+  CheckWithin("blade_speed_percent", config.blade_speed_percent, 1, 100, "%");
 }
 
 McuControl::McuControl(const McuControlConfig& config) : config_(config) {
@@ -184,6 +199,7 @@ void McuControl::OnSensorInfo(const SensorInfo& info, double now) {
 void McuControl::OnDockContactSample(bool contact) {
   dock_raw_ = contact;
   dock_samples_ = contact ? std::min(dock_samples_ + 1, config_.dock_debounce_samples) : 0;
+  dock_sample_new_ = true;
 }
 
 void McuControl::OnImu(const ImuCounts& imu, double now) {
@@ -216,6 +232,8 @@ void McuControl::OnBladeMotorStatus(int status) {
 void McuControl::OnWheelSpeed(float linear, float angular, double now) {
   // The faster wheel, with the wheel distance the MCU counts with.
   const double wheel = std::abs(linear) + std::abs(angular) * kMcuWheelDistance / 2;
+  // Not a number: no report, neither of standing nor of turning wheels.
+  if (!std::isfinite(wheel)) return;
   const bool fast = wheel >= config_.wheel_still_mps;
   wheel_report_s_ = now;
   if (fast) wheel_fast_s_ = now;
@@ -227,7 +245,8 @@ void McuControl::OnWheelSpeed(float linear, float angular, double now) {
   }
   if (!wheel_stop_s_ || config_.wheel_stop_time_s <= 0 || now - *wheel_stop_s_ < config_.wheel_stop_time_s) return;
   if (!fast) {
-    wheel_stop_s_.reset();
+    // While the emergency is latched nothing may start the wheels: the check goes on.
+    if (!latched_) wheel_stop_s_.reset();
     return;
   }
   if (now - *wheel_fast_since_s_ + kDeadlineSlackS < kWheelTurningS) return;
@@ -277,6 +296,7 @@ void McuControl::OnFirmwareMeasure(bool active, const std::string& cutter, const
 void McuControl::LatchEmergency(uint32_t reason) {
   Latch(reason);
   release_until_s_.reset();
+  if (silent_until_s_ || armed_silence_) silence_break_ = true;
 }
 
 void McuControl::Latch(uint32_t reason, bool rising) {
@@ -298,6 +318,8 @@ bool McuControl::ReleaseEmergency(double now, uint32_t latch_count) {
   release_requested_ = true;
   release_until_s_ = now + config_.release_window_s;
   release_count_ = latch_count_;
+  release_debounce_ = false;
+  release_free_since_s_.reset();
   return true;
 }
 
@@ -322,7 +344,7 @@ BladeResult McuControl::SetBlade(const BladeRequest& request, double now, uint32
   setting.height_mm = request.height_mm ? request.height_mm : config_.mow_height_mm;
   if (Blocked(now)) {
     // In the hold of a firmware measurement the running request stays as it is: the renewal changes nothing.
-    if (blade_request_ && blade_request_->setting == setting && !blade_fault_ && !DockContact() && BladeHeld(now)) {
+    if (blade_request_ && blade_request_->setting == setting && !blade_fault_ && !DockOrUnknown() && BladeHeld(now)) {
       return BladeResult::kOk;
     }
     // A refused renewal also ends a running lease, so the blade never outlives a refusal.
@@ -333,7 +355,7 @@ BladeResult McuControl::SetBlade(const BladeRequest& request, double now, uint32
     if (emergency_reason) *emergency_reason = EmergencyReason(now);
     return BladeResult::kBlocked;
   }
-  if (DockContact()) {
+  if (DockOrUnknown()) {
     DropBlade(BladeOffReason::kDock);
     return BladeResult::kDocked;
   }
@@ -360,7 +382,7 @@ void McuControl::DropBlade(BladeOffReason reason) {
   blade_request_.reset();
 }
 
-void McuControl::OnConnected(double now) {
+void McuControl::ForgetMcuState(double now) {
   started_ = false;
   wheel_report_s_.reset();
   blade_report_s_.reset();
@@ -369,19 +391,37 @@ void McuControl::OnConnected(double now) {
   DropBlade(BladeOffReason::kReconnect);
   // The start of the next tick sends the off frames.
   blade_on_.reset();
+  moving_ = false;
+  StartStop(now);
+  stop_release_.Interrupt();
+}
+
+void McuControl::OnConnected(double now) {
+  ForgetMcuState(now);
   // After the port reopens the MCU might run another firmware, e.g. after an update.
   firmware_ok_.reset();
   firmware_source_ = FirmwareSource::kUnknown;
   versions_.reset();
   connected_s_ = now;
   heard_ = false;
-  moving_ = false;
-  StartStop(now);
-  stop_release_.Interrupt();
 }
 
 void McuControl::OnFrame() {
   heard_ = true;
+}
+
+void McuControl::OnDisconnected() {
+  heard_ = false;
+  connected_s_.reset();
+  pending_cmd_.reset();
+  moving_ = false;
+  DropBlade(BladeOffReason::kReconnect);
+  blade_on_.reset();
+  stop_release_.Interrupt();
+}
+
+void McuControl::OnGuard(double now) {
+  ForgetMcuState(now);
 }
 
 void McuControl::SetHold(bool held) {
@@ -394,7 +434,7 @@ void McuControl::SetStopClearMark(bool written) {
 
 HostTestRefusal McuControl::HostTestRefused(bool blade) const {
   // Also a single sample: the stop frames afterwards would push the mower off the contacts.
-  if (DockContact() || dock_raw_) return HostTestRefusal::kCharging;
+  if (DockOrUnknown() || dock_raw_) return HostTestRefusal::kCharging;
   if (!blade && (blade_request_ || blade_on_ || blade_turning_ || blade_rpm_high_)) return HostTestRefusal::kBlade;
   return HostTestRefusal::kNone;
 }
@@ -425,10 +465,11 @@ HostTestRefusal McuControl::StartSilence(double seconds, double now, bool blade,
   silence_stop_delay_s_ =
       last_setpoint ? std::max(config_.silence_stop_delay_s, kLastSetpointStopDelayS) : config_.silence_stop_delay_s;
   silent_from_s_.reset();
+  silence_break_ = false;
   if (last_setpoint || config_.silence_after != McuControlConfig::SilenceAfter::kNone) {
-    armed_silence_ = ArmedSilence{seconds, now + kSilenceArmS, last_setpoint};
+    armed_silence_ = ArmedSilence{seconds, now + kSilenceArmS, last_setpoint, false, blade};
   } else if (late_heartbeat_s_) {
-    armed_silence_ = ArmedSilence{seconds, now + kSilenceArmS, false, true};
+    armed_silence_ = ArmedSilence{seconds, now + kSilenceArmS, false, true, blade};
   } else {
     silent_until_s_ = now + seconds;
     silent_from_s_ = last_out_s_;
@@ -437,20 +478,34 @@ HostTestRefusal McuControl::StartSilence(double seconds, double now, bool blade,
 }
 
 HostTestRefusal McuControl::End() {
+  // As for a silence: in normal operation nothing may take the driver from a driving mower.
+  if (!setup_motion_s_) return HostTestRefusal::kNoSetup;
   const HostTestRefusal refusal = HostTestRefused(false);
   if (refusal != HostTestRefusal::kNone) return refusal;
   ended_ = true;
   return HostTestRefusal::kNone;
 }
 
-void McuControl::EndSilence(double now) {
+bool McuControl::ArmedSilenceMayBegin(double now) {
+  // A blade on frame is what silence_after cutter waits for.
+  const bool blade = armed_silence_->blade || (!armed_silence_->last_setpoint && !armed_silence_->after_heartbeat &&
+                                               config_.silence_after == McuControlConfig::SilenceAfter::kCutter);
+  if (setup_motion_s_ && now - *setup_motion_s_ <= kSetupMotionFreshS + kDeadlineSlackS &&
+      HostTestRefused(blade) == HostTestRefusal::kNone) {
+    return true;
+  }
+  armed_silence_.reset();
+  return false;
+}
+
+void McuControl::EndSilence(double now, bool at_once) {
   silent_until_s_.reset();
   // A new reason, also when HIGH_LEVEL was latched before: a release asked for earlier does not apply.
   Latch(kReasonHighLevel, true);
   release_until_s_.reset();
   // The MCU might still run the last setpoint; its blade state is unknown.
   moving_ = false;
-  StartStop(now, silence_stop_delay_s_);
+  StartStop(now, at_once ? 0 : silence_stop_delay_s_);
   blade_on_.reset();
   StartRepeat(blade_off_repeat_, BladeOff(), now);
   blade_off_since_s_ = now;
@@ -464,7 +519,7 @@ bool McuControl::SilenceAfterSetpoint(double now, std::vector<SubPacket>& out) {
   for (auto it = out.begin(); it != out.end(); ++it) {
     if (IsMotionSpeed(*it)) last = it;
   }
-  if (last == out.end()) return false;
+  if (last == out.end() || !ArmedSilenceMayBegin(now)) return false;
   std::rotate(last, last + 1, out.end());
   late_heartbeat_s_.reset();
   silent_until_s_ = now + armed_silence_->seconds;
@@ -475,10 +530,7 @@ bool McuControl::SilenceAfterSetpoint(double now, std::vector<SubPacket>& out) {
 
 void McuControl::TieHeartbeats(double now, const WallClock& wall, std::vector<SubPacket>& out) {
   using Mode = McuControlConfig::SpeedHeartbeat;
-  if (armed_silence_ && armed_silence_->last_setpoint) {
-    if (SilenceAfterSetpoint(now, out)) return;
-    if (now > armed_silence_->until_s) armed_silence_.reset();
-  }
+  if (armed_silence_ && armed_silence_->last_setpoint && SilenceAfterSetpoint(now, out)) return;
   bool motion = false;
   bool blade_on = false;
   bool late = false;
@@ -503,7 +555,7 @@ void McuControl::TieHeartbeats(double now, const WallClock& wall, std::vector<Su
   }
 
   if (armed_silence_ && armed_silence_->after_heartbeat) {
-    if (late || !late_heartbeat_s_) {
+    if ((late || !late_heartbeat_s_) && ArmedSilenceMayBegin(now)) {
       silent_until_s_ = now + armed_silence_->seconds;
       silent_from_s_ = out.empty() ? last_out_s_ : std::optional<double>(now);
       armed_silence_.reset();
@@ -513,11 +565,10 @@ void McuControl::TieHeartbeats(double now, const WallClock& wall, std::vector<Su
   if (!armed_silence_ || armed_silence_->last_setpoint) return;
   using After = McuControlConfig::SilenceAfter;
   const bool speed_tick = config_.speed_heartbeat == Mode::kLater ? late : motion;
-  if ((config_.silence_after == After::kSpeed && speed_tick) || (config_.silence_after == After::kCutter && blade_on)) {
+  if (((config_.silence_after == After::kSpeed && speed_tick) || (config_.silence_after == After::kCutter && blade_on)) &&
+      ArmedSilenceMayBegin(now)) {
     silent_until_s_ = now + armed_silence_->seconds;
     silent_from_s_ = now;
-    armed_silence_.reset();
-  } else if (now > armed_silence_->until_s) {
     armed_silence_.reset();
   }
 }
@@ -589,7 +640,11 @@ uint32_t McuControl::EmergencyReason(double now) const {
 }
 
 bool McuControl::DockContact() const {
-  return dock_samples_ >= config_.dock_debounce_samples;
+  return !dock_unknown_ && dock_samples_ >= config_.dock_debounce_samples;
+}
+
+bool McuControl::DockOrUnknown() const {
+  return dock_unknown_ || DockContact();
 }
 
 bool McuControl::TelemetryStale(double now) const {
@@ -651,6 +706,14 @@ void McuControl::StartStop(double now, double delay) {
   wheel_stop_s_ = now + delay;
 }
 
+void McuControl::StopAfterClear(double now) {
+  const std::optional<double> running = wheel_stop_s_;
+  // On the station, also from its first report on, zero setpoints would push the mower off the contacts.
+  const bool on_station = !dock_unknown_ && (DockContact() || dock_raw_);
+  if (moving_ || !on_station) StartStop(now);
+  wheel_stop_s_ = running ? running : std::optional<double>(now);
+}
+
 void McuControl::EmitRepeat(Repeat& repeat, double now, std::vector<SubPacket>& out) {
   if (repeat.remaining <= 0 || now + kDeadlineSlackS < repeat.next_s) return;
   out.push_back(repeat.packet);
@@ -686,16 +749,28 @@ SubPacket McuControl::BladeOff() const {
 std::vector<SubPacket> McuControl::Tick(double now, const WallClock& wall) {
   std::vector<SubPacket> out;
   if (ended_) return out;
+  // Before the first sample the age of the dock contact counts from the first tick.
+  if (dock_sample_new_ || !dock_sample_s_) dock_sample_s_ = now;
+  dock_sample_new_ = false;
+  dock_unknown_ = now - *dock_sample_s_ > kDockSampleMaxAgeS + kDeadlineSlackS;
+  if (setup_motion_s_ && now - *setup_motion_s_ > kSetupMotionFreshS + kDeadlineSlackS) setup_motion_s_.reset();
+  // The wait of an armed silence ends here, also while the board is not heard.
+  if (armed_silence_ && (silence_break_ || now > armed_silence_->until_s)) armed_silence_.reset();
   if (silent_until_s_) {
-    if (now + kDeadlineSlackS < *silent_until_s_) {
+    // A latch asked for meanwhile or an input the board shows ends the silence: the stop and the blade off go out
+    // now. A blade off request does not, the board alone stops the blade in the step that measures it.
+    const bool input = Lift(now) || Stop(now) || (config_.bumper_latches_emergency && Bumper(now));
+    const bool broken = silence_break_ || input;
+    if (!broken && now + kDeadlineSlackS < *silent_until_s_) {
       pending_cmd_.reset();
       pending_imu_.reset();
       release_requested_ = false;
       DropBlade(BladeOffReason::kBlocked);
       return out;
     }
-    EndSilence(now);
+    EndSilence(now, broken);
   }
+  silence_break_ = false;
   // Not a byte to a port whose board was not heard: it might be another board than the one configured.
   if (!heard_) {
     pending_cmd_.reset();
@@ -761,11 +836,22 @@ std::vector<SubPacket> McuControl::Tick(double now, const WallClock& wall) {
     }
   }
   if (release_until_s_) {
-    if (!lift && !stop && !bumper && !TelemetryStale(now) && !ImuStale(now) && !blade_turning_ && !wheels_turning_) {
+    // One report without the input, between the clear and the board latching it again, is no free input.
+    const bool inputs_free = !lift && !stop && !bumper;
+    if (!inputs_free) release_debounce_ = true;
+    if (!inputs_free || TelemetryStale(now)) {
+      release_free_since_s_.reset();
+    } else if (!release_free_since_s_) {
+      release_free_since_s_ = last_sensor_s_;
+    }
+    const bool settled = !release_debounce_ || (release_free_since_s_ && last_sensor_s_ - *release_free_since_s_ +
+                                                                             kDeadlineSlackS >= kReleaseFreeS);
+    if (inputs_free && settled && !TelemetryStale(now) && !ImuStale(now) && !blade_turning_ && !wheels_turning_) {
       latched_ = false;
       latch_reason_ = 0;
       release_until_s_.reset();
-    } else if (now > *release_until_s_) {
+    } else if (now > *release_until_s_ && (!inputs_free || !release_free_since_s_ || settled)) {
+      // Inputs that dropped within the window may still finish their free time.
       release_until_s_.reset();
     }
   }
@@ -777,10 +863,10 @@ std::vector<SubPacket> McuControl::Tick(double now, const WallClock& wall) {
   // STOP kept by the MCU during the emergency: cleared, so that letting go and a new press show (G37).
   if (stop && stop_clear_mark_ && StopClearReady(now) &&
       (!last_stop_clear_s_ || now - *last_stop_clear_s_ + kDeadlineSlackS >= config_.stop_clear_period_s)) {
-    // The MCU might pick up the last setpoint again once its latch is gone.
     out.push_back(ZeroSpeedPacket());
     out.push_back(SensorClearPacket());
     last_stop_clear_s_ = now;
+    StopAfterClear(now);
   }
   UpdateMeasure(now, out);
 
@@ -791,8 +877,9 @@ std::vector<SubPacket> McuControl::Tick(double now, const WallClock& wall) {
   if (!blade_held) blade_hold_since_s_.reset();
   const bool dock_contact = DockContact();
 
-  // Charging stopped on request stays off while this contact lasts; its off frames go out before any motion.
-  if (!dock_contact) charge_stopped_ = false;
+  // Charging stopped on request stays off while this contact lasts, an unknown contact does not end it; its off
+  // frames go out before any motion.
+  if (!dock_contact && !dock_unknown_) charge_stopped_ = false;
   EmitRepeat(charge_off_repeat_, now, out);
 
   if (wheels_held) {
@@ -848,7 +935,7 @@ std::vector<SubPacket> McuControl::Tick(double now, const WallClock& wall) {
 
   // A blocked or docked mower drops the blade request, it has to be made again afterwards.
   if (blocked && !blade_held) DropBlade(BladeOffReason::kBlocked);
-  if (dock_contact) DropBlade(BladeOffReason::kDock);
+  if (dock_contact || dock_unknown_) DropBlade(BladeOffReason::kDock);
   // Blade watchdog: a lease that was not renewed in time switches the blade off; during the hold after an input latch
   // a renewal does not extend it, the hold ends it.
   if (blade_request_ && !blade_held && now + kDeadlineSlackS >= blade_request_->until_s) {
@@ -914,9 +1001,9 @@ void McuControl::UpdateMeasure(double now, std::vector<SubPacket>& out) {
   }
   if (!measure_clear_seen_) measure_clear_seen_ = measure_->clear_seq;
   if (!MeasureClearReady(now)) return;
-  // As every clear: the MCU might pick up the last setpoint again once its latch is gone.
   out.push_back(ZeroSpeedPacket());
   out.push_back(SensorClearPacket());
+  StopAfterClear(now);
   measure_clear_seen_ = measure_->clear_seq;
   measure_clear_sent_ = measure_->clear_seq;
   measure_clear_s_ = now;
@@ -956,6 +1043,7 @@ McuControlStatus McuControl::Status(double now) const {
   status.blade_at_rest = BladeAtRest(now);
   status.dock_contact = DockContact();
   status.dock_contact_raw = dock_raw_;
+  status.dock_contact_unknown = dock_unknown_;
   status.firmware_incompatible = FirmwareIncompatible(now);
   status.firmware_source = firmware_source_;
   status.measuring = MeasureOpen(now);

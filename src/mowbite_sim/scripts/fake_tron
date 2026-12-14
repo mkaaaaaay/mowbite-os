@@ -46,7 +46,8 @@ counts only while tilt_roll is 0 and tilt_pitch at most 0 (level or the front up
 only with both front wheels off the ground. gyro_bias_dps overrides
 --gyro-bias-dps, e.g. a bias that changes with the temperature. battery_voltage (V, 24.5), battery_temperature and
 blade_temperature (degC, 30) go into the battery and the blade motor report, blade_status (0) is its status code
-(below zero a fault, e.g. -6 stall).
+(below zero a fault, e.g. -6 stall). With blade_turns the blade motor reports its speed though this host never asked
+for it, as while another program mows.
 The measurement of unlisted firmware (FP55) runs against these: setpoint_hold (s) holds a setpoint whose last frame
 from the host was its SpeedData this long, and ends it host_timeout after the first frame of another kind after it
 (T9 on the Tron: 3.6 s, 0.23 s after a lone heartbeat); lift_latches keeps lift like stop_latches; real_rates sends
@@ -1086,8 +1087,9 @@ def main():
                 if ((blocked or bumped) and not flags.get("cutter_ignores_stop", 0)) or (
                         host.silent(now) and not flags.get("cutter_holds", 0)):
                     cutter_percent = 0
+                turning = cutter_percent or flags.get("blade_turns", 0)
                 # 0.8 A while turning (10 mA steps).
-                cutter = struct.pack("<hhhbb", BLADE_RPM if cutter_percent else 0, 80 if cutter_percent else 0, 2450,
+                cutter = struct.pack("<hhhbb", BLADE_RPM if turning else 0, 80 if turning else 0, 2450,
                                      celsius(flags.get("blade_temperature", 30)), int(flags.get("blade_status", 0)))
                 if not quiet:
                     send(mcu.fd, encode([(FROM_MCU, 13, cutter + motors)]))

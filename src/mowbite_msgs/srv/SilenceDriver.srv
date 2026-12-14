@@ -1,8 +1,9 @@
 # hw/silence: from its answer on, the driver sends nothing to the board for seconds (no heartbeat, no setpoint, no
 # blade frame), drops what it is asked meanwhile and keeps publishing what it reads. Then it latches the emergency
-# (HIGH_LEVEL), sends the blade off and three stops, and goes on as before. Offered where hw/capabilities has
-# silence_max_s > 0, and only while a step of the setup program runs; the setup program measures with it how the board
-# stops without its host.
+# (HIGH_LEVEL), sends the blade off and three stops, and goes on as before. A latch asked on hw/emergency, or lift,
+# stop or a bumper that latches shown by the board, ends the silence at once in the same way; a blade off asked
+# meanwhile does not. Offered where hw/capabilities has silence_max_s > 0, and only while a step of the setup program
+# runs; the setup program measures with it how the board stops without its host.
 float32 seconds
 # The blade may be on or turning: the driver goes silent all the same, and the board has to stop the blade without
 # its host. Without it the driver refuses with BLADE.
@@ -15,9 +16,9 @@ bool last_setpoint
 bool success
 string message
 # Why it was refused, empty otherwise: READ_ONLY, OUT_OF_RANGE (seconds not in 0.2 to silence_max_s), NO_SETUP (no
-# active setup/motion within the last second), CHARGING (on the charging contacts), BLADE (blade on or still turning
-# without blade), BUSY (already silent), LAST_SETPOINT, NOT_STARTED (last_setpoint: no setpoint within 1 s to go silent
-# after).
+# active setup/motion within the last second), CHARGING (on the charging contacts, or the contact unknown), BLADE
+# (blade on or still turning without blade), BUSY (already silent), LAST_SETPOINT, NOT_STARTED (last_setpoint: no
+# setpoint within 1 s to go silent after).
 string code
 # When the silence began (its last frame to the board) on the clock of the stamps of hw/wheel_odom; zero where the
 # driver gives none, then the setup program takes the arrival of this answer.

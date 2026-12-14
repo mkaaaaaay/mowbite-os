@@ -58,14 +58,15 @@ struct McuControlConfig {
   int blade_still_rpm = 100;
   // The MCU does not confirm a stop either. A wheel it reports at wheel_still_mps or more for kWheelTurningS in a row,
   // wheel_stop_time_s or later after the stop frames began, latches MOWER_NOT_STOPPED and the stop frames go out
-  // again; the first report of standing wheels from then on ends the check. 0 turns it off.
+  // again; the first report of standing wheels from then on ends the check, while the emergency is latched it goes on.
+  // 0 turns it off.
   double wheel_stop_time_s = 1.5;
   double wheel_still_mps = 0.025;
   bool bumper_latches_emergency = true;
   // The driver before this one ended and the launch started this one: the MCU does not lock itself without a host, so
   // the emergency is latched (HIGH_LEVEL) from the start. Every start sends the stop frames, with or without it.
   bool start_latched = false;
-  // A release waits this long for lift, stop and bumper to drop after the clear frame.
+  // A release waits this long for lift, stop and bumper to drop after the clear frame; kReleaseFreeS may follow.
   double release_window_s = 1.0;
   double clear_min_interval_s = 1.0;
   // Firmware the driver was measured with, "major.minor.patch" per entry. Empty skips the check of that board. With a
@@ -82,7 +83,8 @@ struct McuControlConfig {
   // MCU shows stop, a clear frame goes out at most every stop_clear_period_s (0: never), from stop_clear_delay_s after
   // the latch on, with the blade off and still, fresh telemetry and IMU, no release running and the mark written
   // (SetStopClearMark). A held STOP stays shown, a let go one drops, a new press shows again. The MCU no longer locks
-  // itself in that time, the driver's latch is the lock.
+  // itself in that time, the driver's latch is the lock. After each such clear the stop frames go out again, off the
+  // charging contacts, and the check of the wheels runs.
   double stop_clear_period_s = 0;
   double stop_clear_delay_s = 1.5;
   // Longest hw/silence; 0 offers none.
@@ -162,8 +164,8 @@ struct McuInput {
 
 // Shortest hw/silence, as in the contract.
 constexpr double kMinSilenceS = 0.2;
-// Upper bound of silence_last_setpoint_max_s: the MCU kept a setpoint 3.6 s without host (T9).
-constexpr double kMaxSilenceLastSetpointS = 5.0;
+// Upper bound of silence_max_s and silence_last_setpoint_max_s: the MCU kept a setpoint 3.6 s without host (T9).
+constexpr double kMaxSilenceS = 5.0;
 // After a silence with last_setpoint the stop frames wait this long while heartbeats go, so that a setpoint the MCU
 // picks up again on a heartbeat shows.
 constexpr double kLastSetpointStopDelayS = 0.5;
@@ -187,6 +189,13 @@ constexpr double kSilenceArmS = 1.0;
 constexpr double kSetupMotionFreshS = 1.0;
 // How long a wheel has to turn after a stop before it counts as not stopped.
 constexpr double kWheelTurningS = 0.3;
+// A release whose lift, stop or bumper was active takes them as free once the reports showed them free this long: the
+// board might show a kept input free in one report after the clear and latch it again. Shorter than kStopDebounceS, so
+// that a release asked for while STOP is held ends that press before it counts as the gesture.
+constexpr double kReleaseFreeS = 0.05;
+// The battery report carries the dock contact, about once a second. Without one for this long the contact is unknown:
+// the blade is refused as on the dock, charging and hw/status take it as no contact.
+constexpr double kDockSampleMaxAgeS = 3.0;
 
 // Why hw/silence or hw/end was refused; kNone when it was taken.
 enum class HostTestRefusal : uint8_t { kNone, kOutOfRange, kCharging, kBusy, kBlade, kNoSetup, kLastSetpoint };
@@ -239,6 +248,8 @@ struct McuControlStatus {
   bool dock_contact = false;
   // The last sample, not debounced.
   bool dock_contact_raw = false;
+  // No sample within kDockSampleMaxAgeS: dock_contact is false, the blade is refused.
+  bool dock_contact_unknown = false;
   // A version frame that does not match, or none within kVersionStartS after the port opened.
   bool firmware_incompatible = false;
   FirmwareSource firmware_source = FirmwareSource::kUnknown;
@@ -268,7 +279,11 @@ struct McuControlStatus {
 // the cmd_vel watchdog, the lease of the blade or the checks of telemetry and IMU off. The ranges, in s:
 // cmd_vel_timeout (0, 1] (with heartbeat_only of T2 in mowbite-measure (0, 10]), telemetry_timeout (0, 3],
 // blade_lease_max (0, 5], imu_timeout [0, 2] (0 without forwarding), imu_start_timeout [0, 10],
-// speed_repeat_window [0, 3], blade_stop_time [0, 30], wheel_stop_time [0, 10].
+// speed_repeat_window [0, 3], blade_stop_time [0, 30], wheel_stop_time [0, 10], silence_max and
+// silence_last_setpoint_max [0, kMaxSilenceS], silence_stop_delay [0, 2], heartbeat_after_speed [0, 0.5],
+// stop_clear_period 0 or [0.1, 0.5] (a press is timed in its steps), stop_clear_delay [1, 5] (the board stops blade
+// and wheels by its own latch first). Also for a still speed that would switch its check off: blade_still_rpm
+// [1, 500], wheel_still_mps (0, 0.1]; and blade_speed_percent [1, 100].
 void CheckConfig(const McuControlConfig& config, bool heartbeat_only = false);
 
 // Decides what goes to the MCU and when. Time is passed in (monotonic seconds), nothing here touches the port.
@@ -320,6 +335,11 @@ class McuControl {
   void OnConnected(double now);
   // A valid frame from the MCU.
   void OnFrame();
+  // The port closed: blocked at once (BOARD_NOT_HEARD) until OnConnected and a frame; the ticks go on.
+  void OnDisconnected();
+  // The guard of the node wrote the stop and the blade off for a stalled I/O thread, the port stayed open: the state
+  // of the MCU is unknown as after a reopen, its firmware and that it was heard stay.
+  void OnGuard(double now);
   // The hold of an update (hold.json): motion and blade blocked like before the first IMU sample, without an
   // emergency; a moving mower gets a stop, the blade goes off. Charging goes on.
   void SetHold(bool held);
@@ -327,8 +347,9 @@ class McuControl {
   void SetStopClearMark(bool written);
   // hw/silence: no frame to the MCU for seconds; commands, blade requests, releases and IMU samples meanwhile are
   // dropped. At its end the emergency latches (HIGH_LEVEL, counted), and the blade off and the stop frames go out as
-  // after start_latched. Refused without an active setup/motion within kSetupMotionFreshS, on the charging contacts and
-  // with the blade on or turning.
+  // after start_latched. It ends at once with a latch request, a blade off request, or lift, stop or a latching bumper
+  // shown by the board. Refused without an active setup/motion within kSetupMotionFreshS, on the charging contacts
+  // and with the blade on or turning.
   HostTestRefusal Silence(double seconds, double now);
   // As Silence, also with the blade on or turning: the MCU has to stop it without its host. The blade request is gone
   // afterwards.
@@ -337,7 +358,9 @@ class McuControl {
   // next tick that sends a motion setpoint, with that SpeedData as the last frame, so that the MCU keeps it by its own
   // limit only. Its stop frames wait kLastSetpointStopDelayS while heartbeats go.
   HostTestRefusal SilenceLastSetpoint(double seconds, double now);
-  // hw/end: from now on no frame to the MCU; the node then ends the process like a crash. Also during a silence.
+  // hw/end: from now on no frame to the MCU; the node then ends the process like a crash. Also during a silence and
+  // while driving, that is what its setup step measures. Refused like Silence, the freshness of setup/motion as of the
+  // last tick.
   HostTestRefusal End();
 
   std::vector<SubPacket> Tick(double now, const WallClock& wall);
@@ -388,7 +411,8 @@ class McuControl {
   HostTestRefusal StartSilence(double seconds, double now, bool blade, bool last_setpoint = false);
   // Moves the motion setpoint of this tick to its end and starts an armed silence with last_setpoint; false without one.
   bool SilenceAfterSetpoint(double now, std::vector<SubPacket>& out);
-  void EndSilence(double now);
+  // at_once: ended early, the stop frames do not wait silence_stop_delay_s.
+  void EndSilence(double now, bool at_once);
   // The measurement settings of the config: heartbeats after SpeedData, the start of an armed silence.
   void TieHeartbeats(double now, const WallClock& wall, std::vector<SubPacket>& out);
   bool Reported(double now) const;
@@ -420,6 +444,13 @@ class McuControl {
   void StartRepeat(Repeat& repeat, const SubPacket& packet, double now);
   // The stop frames from now + delay on, and the check of the wheels after them.
   void StartStop(double now, double delay = 0);
+  // After a clear frame the MCU might pick up the last setpoint again: the stop frames, none on the charging contacts
+  // of a standing mower (they push it off), and the check of the wheels, which keeps its start if it runs already.
+  void StopAfterClear(double now);
+  // What was taken over from before a reopen or a stall is gone: commands, the blade, a running gesture.
+  void ForgetMcuState(double now);
+  // On the contacts, or unknown: the blade stays off and hw/silence and hw/end are refused.
+  bool DockOrUnknown() const;
   void EmitRepeat(Repeat& repeat, double now, std::vector<SubPacket>& out);
   double StopAfter() const;
   SubPacket BladeOff() const;
@@ -448,6 +479,9 @@ class McuControl {
   // latch_count when the release was asked for; a new reason ends the release without effect.
   uint32_t release_count_ = 0;
   uint32_t latch_count_ = 0;
+  // An input was active during the running release: it ends only once the reports showed all free for kReleaseFreeS.
+  bool release_debounce_ = false;
+  std::optional<double> release_free_since_s_;
   // A reason counted since the last gesture update.
   bool new_reason_ = false;
   bool last_lift_ = false;
@@ -487,11 +521,15 @@ class McuControl {
   std::optional<double> speed_frame_s_;
   std::optional<double> blade_report_s_;
 
-  // The last active setup/motion; empty after an inactive one.
+  // The last active setup/motion; empty after an inactive one and once a tick finds it older than kSetupMotionFreshS.
   std::optional<double> setup_motion_s_;
 
   int dock_samples_ = 0;
   bool dock_raw_ = false;
+  // A sample carries no time: the next tick stamps it. Unknown as of the last tick.
+  bool dock_sample_new_ = false;
+  std::optional<double> dock_sample_s_;
+  bool dock_unknown_ = false;
   bool charge_sent_ = false;
   double last_charge_s_ = 0;
   // Charging was stopped on request; it stays off while this contact lasts.
@@ -532,6 +570,8 @@ class McuControl {
 
   // End of the running hw/silence; empty while none runs.
   std::optional<double> silent_until_s_;
+  // A latch or a blade off was asked for while a silence ran or waited: the next tick ends it.
+  bool silence_break_ = false;
   // Tick time of the last tick that sent a frame, and of the last frame before the latest silence.
   std::optional<double> last_out_s_;
   std::optional<double> silent_from_s_;
@@ -542,7 +582,11 @@ class McuControl {
     bool last_setpoint;
     // kLater: the heartbeat after the last SpeedData goes out first, else the MCU keeps that setpoint (H3).
     bool after_heartbeat = false;
+    // Asked for with the blade (SilenceWithBlade).
+    bool blade = false;
   };
+  // An armed silence may begin now: what StartSilence refused holds again; dropped otherwise.
+  bool ArmedSilenceMayBegin(double now);
   // Wait of the stop frames after the running silence.
   double silence_stop_delay_s_ = 0;
   std::optional<ArmedSilence> armed_silence_;

@@ -76,6 +76,8 @@ class ControlTest : public ::testing::Test {
         control_.OnFrame();
         control_.OnSensorInfo(sensor_, now_);
       }
+      // The battery report of the board, once a second; a contact still in its debounce is not repeated.
+      if (feed_dock_ && step_ % 100 == 0 && (!dock_ || dock_run_ >= 3)) control_.OnDockContactSample(dock_);
       if (feed_imu_) control_.OnImu(ImuCounts{}, now_);
       if (feed_setup_) control_.OnSetupMotion(true, now_);
       if (feed_wheels_) control_.OnWheelSpeed(wheel_linear_, wheel_angular_, now_);
@@ -103,6 +105,12 @@ class ControlTest : public ::testing::Test {
     return times;
   }
 
+  void Dock(bool contact) {
+    dock_ = contact;
+    dock_run_ = contact ? dock_run_ + 1 : 0;
+    control_.OnDockContactSample(contact);
+  }
+
   // Commands motion and blade, runs on and tells whether either reached the MCU.
   bool DrivesOrMows(double until) {
     const size_t before = sent_.size();
@@ -117,6 +125,9 @@ class ControlTest : public ::testing::Test {
 
   McuControl control_;
   SensorInfo sensor_;
+  bool feed_dock_ = true;
+  bool dock_ = false;
+  int dock_run_ = 0;
   // An IMU sample with every step.
   bool feed_imu_ = false;
   // An active setup/motion with every step.
@@ -851,7 +862,7 @@ TEST_F(BladeControlTest, ARefusalForAnEmergencyCarriesItsReasonBits) {
   sensor_.stop = false;
   control_.ReleaseEmergency(now_, 0);
   Run(1.5);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   reason = 1;
   EXPECT_EQ(control_.SetBlade(BladeOn(), now_, &reason), BladeResult::kDocked);
   EXPECT_EQ(reason, 0u);
@@ -860,7 +871,7 @@ TEST_F(BladeControlTest, ARefusalForAnEmergencyCarriesItsReasonBits) {
 TEST_F(BladeControlTest, BladeRefusedWithoutTelemetryOrOnDock) {
   EXPECT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kBlocked);
   Run(0.5, false);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   EXPECT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kBlocked);
   Run(1.0);
   EXPECT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kDocked);
@@ -909,16 +920,16 @@ TEST_F(BladeControlTest, RunningAndLockingAreNoFault) {
 
 TEST_F(ControlTest, ChargeOnlyOnDebouncedContact) {
   Run(0.1);
-  control_.OnDockContactSample(true);
-  control_.OnDockContactSample(true);
+  Dock(true);
+  Dock(true);
   Run(1.0);
   EXPECT_TRUE(Times([](const SubPacket& p) { return IsModule(p, Module::kCharge); }).empty());
-  control_.OnDockContactSample(true);
+  Dock(true);
   Run(65.0);
   auto charges = Times([](const SubPacket& p) { return IsModule(p, Module::kCharge) && p.payload[0] == 1; });
   ASSERT_EQ(charges.size(), 3u);
   EXPECT_NEAR(charges[1] - charges[0], 30.0, 0.02);
-  control_.OnDockContactSample(false);
+  Dock(false);
   Run(130.0);
   EXPECT_EQ(Times([](const SubPacket& p) { return IsModule(p, Module::kCharge); }).size(), 3u);
 }
@@ -933,7 +944,7 @@ bool IsChargeOff(const SubPacket& packet) {
 
 TEST_F(ControlTest, ChargingOffOnRequestUntilTheContactEnds) {
   Run(0.1);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   Run(1.0);
   ASSERT_EQ(Times(IsChargeOn).size(), 1u);
   control_.SetCharging(false, now_);
@@ -946,9 +957,9 @@ TEST_F(ControlTest, ChargingOffOnRequestUntilTheContactEnds) {
   EXPECT_EQ(Times(IsChargeOn).size(), 1u);
   EXPECT_TRUE(control_.Status(now_).dock_contact);
   // The contact ends and a new one begins: charging as before.
-  control_.OnDockContactSample(false);
+  Dock(false);
   Run(71.0);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   Run(72.0);
   EXPECT_EQ(Times(IsChargeOn, 71.0).size(), 1u);
   EXPECT_EQ(Times(IsChargeOff).size(), 3u);
@@ -956,7 +967,7 @@ TEST_F(ControlTest, ChargingOffOnRequestUntilTheContactEnds) {
 
 TEST_F(ControlTest, ChargingAllowedAgainOnTheContactsStartsAtOnce) {
   Run(0.1);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   Run(1.0);
   control_.SetCharging(false, now_);
   Run(1.05);
@@ -971,7 +982,7 @@ TEST_F(ControlTest, ChargingAllowedAgainOnTheContactsStartsAtOnce) {
 
 TEST_F(ControlTest, ChargingOffGoesOutBeforeTheFirstMotion) {
   Run(0.1);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   Run(1.0);
   control_.SetCharging(false, now_);
   control_.OnCmdVel(0.15f, 0.0f, now_);
@@ -993,20 +1004,20 @@ TEST_F(ControlTest, ChargingOffWithoutContactHoldsNothingBack) {
   control_.SetCharging(false, now_);
   Run(1.0);
   EXPECT_EQ(Times(IsChargeOff).size(), 3u);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   Run(1.5);
   EXPECT_EQ(Times(IsChargeOn).size(), 1u);
 }
 
 TEST_F(ControlTest, RawContactFollowsEachSampleTheDebouncedOneThree) {
   Run(0.1);
-  control_.OnDockContactSample(true);
+  Dock(true);
   EXPECT_TRUE(control_.Status(now_).dock_contact_raw);
   EXPECT_FALSE(control_.Status(now_).dock_contact);
-  control_.OnDockContactSample(true);
-  control_.OnDockContactSample(true);
+  Dock(true);
+  Dock(true);
   EXPECT_TRUE(control_.Status(now_).dock_contact);
-  control_.OnDockContactSample(false);
+  Dock(false);
   EXPECT_FALSE(control_.Status(now_).dock_contact_raw);
   EXPECT_FALSE(control_.Status(now_).dock_contact);
 }
@@ -1249,7 +1260,7 @@ TEST_F(BladeControlTest, NeverSendsPowerOff) {
     if (i % 7 == 0) control_.ReleaseEmergency(now_, 0);
     if (i % 11 == 0) control_.SetBlade(i % 22 == 0 ? BladeOn(0.3) : kBladeOff, now_);
     if (i % 13 == 0) control_.LatchEmergency(kReasonHighLevel);
-    control_.OnDockContactSample(i % 17 < 5);
+    Dock(i % 17 < 5);
     sensor_.lift = i % 19 == 0;
     sensor_.stop = i % 23 == 0;
     Run(now_ + 0.05);
@@ -1314,7 +1325,7 @@ TEST_F(BladeControlTest, AnEmergencyDuringAHoldIsReportedAsSuch) {
 TEST_F(ControlTest, HoldLetsChargingGoOn) {
   control_.SetHold(true);
   Run(0.1);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   Run(31.0);
   EXPECT_EQ(Times(IsChargeOn).size(), 2u);
   EXPECT_TRUE(Times([](const SubPacket& p) { return IsModule(p, Module::kSpeed); }).empty());
@@ -1328,7 +1339,7 @@ TEST_F(ControlTest, HoldKeepsTheHeartbeat) {
 
 TEST_F(ControlTest, HoldOnTheDockSendsNoSpeedData) {
   Run(0.1);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   control_.SetHold(true);
   for (int i = 0; i < 20; i++) {
     control_.OnCmdVel(0.0f, 0.0f, now_);
@@ -1420,10 +1431,12 @@ TEST_F(ControlTest, TheReleaseWindowLastsUpToItsEnd) {
   sensor_.lift = true;
   Run(0.01);
   control_.ReleaseEmergency(now_, 0);
-  // The window ends at exactly 1.01 s, the lift drops right after.
+  // The window ends at exactly 1.01 s, the lift drops right after and stays free.
   Run(1.01);
   sensor_.lift = false;
   Run(1.02);
+  EXPECT_TRUE(control_.Status(now_).latched);
+  Run(1.08);
   EXPECT_FALSE(control_.Status(now_).latched);
 }
 
@@ -1560,15 +1573,15 @@ TEST_F(ControlTest, AfterAReleaseOnlyTheNewCauseShows) {
 
 TEST_F(ControlTest, TheDebounceStartsAgainAfterALostSample) {
   Run(0.1);
-  control_.OnDockContactSample(true);
-  control_.OnDockContactSample(true);
-  control_.OnDockContactSample(false);
-  control_.OnDockContactSample(true);
-  control_.OnDockContactSample(true);
+  Dock(true);
+  Dock(true);
+  Dock(false);
+  Dock(true);
+  Dock(true);
   Run(0.5);
   EXPECT_FALSE(control_.Status(now_).dock_contact);
   EXPECT_TRUE(Times(IsChargeOn).empty());
-  control_.OnDockContactSample(true);
+  Dock(true);
   Run(0.6);
   EXPECT_TRUE(control_.Status(now_).dock_contact);
   EXPECT_EQ(Times(IsChargeOn).size(), 1u);
@@ -1576,11 +1589,11 @@ TEST_F(ControlTest, TheDebounceStartsAgainAfterALostSample) {
 
 TEST_F(ControlTest, AContactAgainSoonChargesAtOnce) {
   Run(0.1);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   Run(1.0);
-  control_.OnDockContactSample(false);
+  Dock(false);
   Run(2.0);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   Run(2.1);
   auto charges = Times(IsChargeOn);
   ASSERT_EQ(charges.size(), 2u);
@@ -1589,7 +1602,7 @@ TEST_F(ControlTest, AContactAgainSoonChargesAtOnce) {
 
 TEST_F(ControlTest, AllowingChargingAgainSendsItAtOnce) {
   Run(0.1);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   Run(1.0);
   control_.SetCharging(true, now_);
   Run(1.1);
@@ -1600,7 +1613,7 @@ TEST_F(ControlTest, AllowingChargingAgainSendsItAtOnce) {
 
 TEST_F(ControlTest, ChargeResentAfterThirtySecondsOnTheTick) {
   Run(2.0);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   // Charge 1 at 2.01 s and 32.01 s, 29.999999999999996 s apart in doubles.
   Run(32.05);
   auto charges = Times(IsChargeOn);
@@ -1622,7 +1635,7 @@ TEST_F(BladeControlTest, ContactWhileTheBladeTurnsSwitchesItOff) {
   Run(0.5);
   control_.SetBlade(BladeOn(), now_);
   Run(1.0);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   Run(1.01);
   EXPECT_FALSE(control_.Status(now_).blade_on);
   EXPECT_EQ(control_.Status(now_).blade_off_reason, BladeOffReason::kDock);
@@ -1643,9 +1656,9 @@ TEST_F(BladeControlTest, ARefusalEndsTheLeaseAlsoWhenItsCauseEndsBeforeTheTick) 
   control_.SetBlade(BladeOn(), now_);
   Run(1.5);
   ASSERT_TRUE(control_.Status(now_).blade_on);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   EXPECT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kDocked);
-  control_.OnDockContactSample(false);
+  Dock(false);
   Run(1.6);
   EXPECT_FALSE(control_.Status(now_).blade_on);
   EXPECT_EQ(control_.Status(now_).blade_off_reason, BladeOffReason::kDock);
@@ -2011,7 +2024,7 @@ TEST_F(RepeatTest, ALiftEndsTheRepeat) {
 
 TEST_F(RepeatTest, IdleAndOnTheDockNothingIsRepeated) {
   Run(0.1);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   for (int i = 0; i < 20; i++) {
     control_.OnCmdVel(0.0f, 0.0f, now_);
     Run(now_ + 0.1);
@@ -2312,8 +2325,11 @@ TEST_F(SilenceTest, ItBeginsAtTheTickOfTheLastFrameBeforeIt) {
 }
 
 TEST_F(SilenceTest, CommandsBladeAndReleasesMeanwhileAreDropped) {
-  const double start = DriveThenSilence(0.5);
+  // A latch and its release before, so that latch_count is not 0.
+  Run(0.1);
   control_.LatchEmergency(kReasonHighLevel);
+  ASSERT_TRUE(control_.ReleaseEmergency(now_, 0));
+  const double start = DriveThenSilence(0.5);
   const uint32_t count = control_.Status(now_).latch_count;
   for (int i = 0; i < 8; i++) {
     control_.OnCmdVel(0.3f, 0.2f, now_);
@@ -2326,7 +2342,6 @@ TEST_F(SilenceTest, CommandsBladeAndReleasesMeanwhileAreDropped) {
   EXPECT_TRUE(Times(IsMovingSpeed, start + 0.001).empty());
   EXPECT_TRUE(Times(IsBladeOn).empty());
   EXPECT_TRUE(Times(IsClear).empty());
-  // HIGH_LEVEL was latched already: the end counts anew all the same.
   EXPECT_EQ(control_.Status(now_).latch_count, count + 1);
   EXPECT_FALSE(control_.ReleaseEmergency(now_, count));
   EXPECT_TRUE(control_.ReleaseEmergency(now_, count + 1));
@@ -2377,13 +2392,13 @@ TEST_F(SilenceTest, RefusedWhileSilentAlready) {
 
 TEST_F(SilenceTest, RefusedOnTheChargingContactsAlsoBeforeTheDebounce) {
   Run(0.5);
-  control_.OnDockContactSample(true);
+  Dock(true);
   EXPECT_FALSE(control_.Status(now_).dock_contact);
   EXPECT_EQ(control_.Silence(1.0, now_), HostTestRefusal::kCharging);
   EXPECT_EQ(control_.End(), HostTestRefusal::kCharging);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   EXPECT_EQ(control_.Silence(1.0, now_), HostTestRefusal::kCharging);
-  control_.OnDockContactSample(false);
+  Dock(false);
   EXPECT_EQ(control_.Silence(1.0, now_), HostTestRefusal::kNone);
 }
 
@@ -2493,9 +2508,9 @@ TEST_F(SilenceTest, WithTheBladeTheOtherRefusalsStay) {
   ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
   EXPECT_EQ(control_.SilenceWithBlade(0.1, now_), HostTestRefusal::kOutOfRange);
   EXPECT_EQ(control_.SilenceWithBlade(3.5, now_), HostTestRefusal::kOutOfRange);
-  control_.OnDockContactSample(true);
+  Dock(true);
   EXPECT_EQ(control_.SilenceWithBlade(1.0, now_), HostTestRefusal::kCharging);
-  control_.OnDockContactSample(false);
+  Dock(false);
   ASSERT_EQ(control_.SilenceWithBlade(1.0, now_), HostTestRefusal::kNone);
   EXPECT_EQ(control_.SilenceWithBlade(1.0, now_), HostTestRefusal::kBusy);
   // hw/end keeps refusing a blade that was on.
@@ -2916,7 +2931,7 @@ TEST_F(ControlTest, TheFarewellStopsAlsoAStandingMowerAndSwitchesTheBladeOff) {
 
 TEST_F(ControlTest, TheFarewellLeavesTheStopOutOnTheChargingContactsWithoutCommand) {
   Run(0.5);
-  for (int i = 0; i < 3; i++) control_.OnDockContactSample(true);
+  for (int i = 0; i < 3; i++) Dock(true);
   ASSERT_TRUE(control_.Status(now_).dock_contact);
   auto farewell = control_.Farewell();
   ASSERT_EQ(farewell.size(), 1u);
@@ -2994,7 +3009,7 @@ TEST_F(SilenceTest, TheGuardWritesNothingDuringASilenceOrAfterTheEnd) {
 
 TEST_F(ControlTest, TheFarewellStopsOnASingleContactSample) {
   Run(0.5);
-  control_.OnDockContactSample(true);
+  Dock(true);
   ASSERT_FALSE(control_.Status(now_).dock_contact);
   EXPECT_EQ(control_.Farewell().size(), 2u);
 }
@@ -3157,4 +3172,528 @@ TEST_F(RestTest, AReconnectForgetsTheReports) {
   control_.OnConnected(now_);
   EXPECT_FALSE(WheelsAtRest());
   EXPECT_FALSE(BladeAtRest());
+}
+
+// Full analysis 2, os02-b F1: a silence ends at once when the host or the board asks for a stop.
+TEST_F(SilenceTest, ALatchRequestEndsTheSilenceWithStopAndBladeOff) {
+  const double start = DriveThenSilence(2.0);
+  Run(start + 0.3);
+  ASSERT_TRUE(Times([](const SubPacket&) { return true; }, start + 0.001).empty());
+  control_.LatchEmergency(kReasonHighLevel);
+  Run(start + 0.6);
+  EXPECT_FALSE(control_.Status(now_).silent);
+  EXPECT_TRUE(control_.Status(now_).latched);
+  const auto zeros = Times(IsZeroSpeed, start + 0.3);
+  ASSERT_EQ(zeros.size(), 3u);
+  EXPECT_NEAR(zeros[0], start + 0.31, 1e-9);
+  EXPECT_EQ(Times(IsBladeOff, start + 0.3).size(), 3u);
+  EXPECT_FALSE(control_.GuardFrames().empty());
+  Run(start + 2.5);
+  // The silence is over for good: its end does not come a second time.
+  EXPECT_EQ(Times(IsZeroSpeed, start + 0.3).size(), 3u);
+}
+
+TEST_F(SilenceTest, ALatchRequestBeforeTheSilenceDoesNotEndIt) {
+  Run(0.5);
+  control_.LatchEmergency(kReasonHighLevel);
+  Run(0.6);
+  ASSERT_EQ(control_.Silence(1.0, now_), HostTestRefusal::kNone);
+  Run(1.5);
+  EXPECT_TRUE(control_.Status(now_).silent);
+}
+
+TEST_F(SilenceTest, ABladeOffRequestDoesNotEndTheSilenceWithTheBlade) {
+  Run(0.3);
+  ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+  Run(0.5);
+  ASSERT_EQ(control_.SilenceWithBlade(2.0, now_), HostTestRefusal::kNone);
+  Run(0.8);
+  // The setup step asks for the off at once: the board alone has to stop the blade.
+  EXPECT_EQ(control_.SetBlade(kBladeOff, now_), BladeResult::kOk);
+  Run(2.4);
+  EXPECT_TRUE(control_.Status(now_).silent);
+  EXPECT_TRUE(Times(IsBladeOff, 0.5).empty());
+}
+
+TEST_F(SilenceTest, LiftStopOrBumperEndTheSilence) {
+  for (int input = 0; input < 3; input++) {
+    McuControl control(SilenceConfig());
+    SensorInfo sensor;
+    double now = 0;
+    std::vector<SubPacket> out;
+    const auto run = [&](double until) {
+      while (now < until - 1e-9) {
+        now += 0.01;
+        control.OnFrame();
+        control.OnSensorInfo(sensor, now);
+        control.OnSetupMotion(true, now);
+        out = control.Tick(now, kWall);
+      }
+    };
+    run(0.3);
+    control.OnCmdVel(0.2f, 0.0f, now);
+    run(0.5);
+    ASSERT_EQ(control.Silence(2.0, now), HostTestRefusal::kNone);
+    run(0.8);
+    ASSERT_TRUE(control.Status(now).silent);
+    if (input == 0) sensor.lift = true;
+    if (input == 1) sensor.stop = true;
+    if (input == 2) sensor.bumper_left = true;
+    run(0.81);
+    EXPECT_FALSE(control.Status(now).silent) << input;
+    EXPECT_TRUE(control.Status(now).latched) << input;
+    EXPECT_EQ(std::count_if(out.begin(), out.end(), IsZeroSpeed), 1) << input;
+    EXPECT_EQ(std::count_if(out.begin(), out.end(), IsBladeOff), 1) << input;
+  }
+}
+
+// os02-b F5: what an armed silence was refused for holds again when it begins, and its wait ends without a tick that
+// reaches the frames.
+class ArmedSilenceTest : public ControlTest {
+ protected:
+  static McuControlConfig Config() {
+    McuControlConfig config;
+    config.allow_blade = true;
+    config.silence_max_s = 3.0;
+    config.silence_last_setpoint_max_s = 5.0;
+    return config;
+  }
+  ArmedSilenceTest() : ControlTest(Config()) {
+    feed_setup_ = true;
+  }
+};
+
+TEST_F(ArmedSilenceTest, ABladeAskedForWhileItWaitsKeepsItFromBeginning) {
+  Run(0.5);
+  ASSERT_EQ(control_.SilenceLastSetpoint(1.0, now_), HostTestRefusal::kNone);
+  ASSERT_TRUE(control_.Status(now_).silence_armed);
+  ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+  control_.OnCmdVel(0.2f, 0.0f, now_);
+  Run(0.7);
+  EXPECT_EQ(Times(IsMovingSpeed).size(), 1u);
+  EXPECT_FALSE(control_.Status(now_).silent);
+  EXPECT_FALSE(control_.Status(now_).silence_armed);
+  EXPECT_FALSE(control_.Status(now_).silent_from_s);
+}
+
+TEST_F(ArmedSilenceTest, TheContactsReachedWhileItWaitsKeepItFromBeginning) {
+  Run(0.5);
+  ASSERT_EQ(control_.SilenceLastSetpoint(1.0, now_), HostTestRefusal::kNone);
+  Dock(true);
+  control_.OnCmdVel(0.2f, 0.0f, now_);
+  Run(0.7);
+  EXPECT_FALSE(control_.Status(now_).silent);
+  EXPECT_FALSE(control_.Status(now_).silence_armed);
+}
+
+TEST_F(ArmedSilenceTest, ItsWaitEndsWhileTheBoardIsNotHeard) {
+  Run(0.5);
+  ASSERT_EQ(control_.SilenceLastSetpoint(1.0, now_), HostTestRefusal::kNone);
+  control_.OnConnected(now_);
+  Run(1.4, false);
+  EXPECT_TRUE(control_.Status(now_).silence_armed);
+  Run(1.6, false);
+  EXPECT_FALSE(control_.Status(now_).silence_armed);
+  // A setpoint after its wait starts nothing.
+  Run(1.7);
+  control_.OnCmdVel(0.2f, 0.0f, now_);
+  Run(2.0);
+  EXPECT_FALSE(control_.Status(now_).silent);
+}
+
+TEST_F(ArmedSilenceTest, ALatchRequestWhileItWaitsDropsIt) {
+  Run(0.5);
+  ASSERT_EQ(control_.SilenceLastSetpoint(1.0, now_), HostTestRefusal::kNone);
+  control_.LatchEmergency(kReasonHighLevel);
+  Run(0.52);
+  EXPECT_FALSE(control_.Status(now_).silence_armed);
+  EXPECT_FALSE(control_.Status(now_).silent);
+}
+
+// os02-b F2: hw/end only during a step of the setup program, also while driving.
+TEST_F(SilenceSetupTest, TheEndIsRefusedWithoutSetupMotion) {
+  Run(0.5);
+  control_.OnCmdVel(0.2f, 0.0f, now_);
+  Run(0.6);
+  EXPECT_EQ(control_.End(), HostTestRefusal::kNoSetup);
+  EXPECT_FALSE(control_.Status(now_).ended);
+  EXPECT_FALSE(control_.GuardFrames().empty());
+}
+
+TEST_F(SilenceSetupTest, TheEndIsTakenWhileDrivingInASetupStep) {
+  Run(0.5);
+  control_.OnSetupMotion(true, now_);
+  control_.OnCmdVel(0.2f, 0.0f, now_);
+  Run(0.6);
+  ASSERT_TRUE(control_.Status(now_).moving);
+  EXPECT_EQ(control_.End(), HostTestRefusal::kNone);
+  EXPECT_TRUE(control_.Status(now_).ended);
+}
+
+TEST_F(SilenceSetupTest, TheEndIsTakenWithinASecondOfAnActiveSetupMotionOnly) {
+  Run(0.5);
+  control_.OnSetupMotion(true, now_);
+  Run(1.6);
+  EXPECT_EQ(control_.End(), HostTestRefusal::kNoSetup);
+  control_.OnSetupMotion(true, now_);
+  control_.OnSetupMotion(false, now_);
+  EXPECT_EQ(control_.End(), HostTestRefusal::kNoSetup);
+  control_.OnSetupMotion(true, now_);
+  Run(2.5);
+  EXPECT_EQ(control_.End(), HostTestRefusal::kNone);
+}
+
+// os02-b F4: after every clear frame of STOP the stop frames go out, and the check of the wheels stays awake while
+// the emergency is latched.
+class ClearStopTest : public ControlTest {
+ protected:
+  static McuControlConfig Config() {
+    McuControlConfig config;
+    config.stop_release = true;
+    config.stop_clear_period_s = 0.25;
+    return config;
+  }
+  ClearStopTest() : ControlTest(Config()) {
+    feed_wheels_ = true;
+    control_.SetStopClearMark(true);
+  }
+  bool NotStopped() const {
+    return (control_.Status(now_).emergency_reason & kReasonMowerNotStopped) != 0;
+  }
+};
+
+TEST_F(ClearStopTest, TheStopFramesFollowEachClearOfStop) {
+  Run(3.0);
+  // The board keeps stop until the clear, 1.5 s after the latch.
+  sensor_.stop = true;
+  Run(4.6);
+  const auto clears = Times(IsClear);
+  ASSERT_EQ(clears.size(), 1u);
+  sensor_.stop = false;
+  Run(5.5);
+  ASSERT_EQ(Times(IsClear).size(), 1u);
+  // One before the clear, the stop frames after it.
+  const auto zeros = Times(IsZeroSpeed, clears[0] - 1e-6);
+  ASSERT_EQ(zeros.size(), 4u);
+  EXPECT_NEAR(zeros[1], clears[0], 1e-9);
+  EXPECT_NEAR(zeros[3], clears[0] + 0.2, 1e-9);
+}
+
+TEST_F(ClearStopTest, OnTheContactsOnlyTheFrameBeforeTheClear) {
+  Run(3.0);
+  for (int i = 0; i < 3; i++) Dock(true);
+  sensor_.stop = true;
+  Run(4.6);
+  const auto clears = Times(IsClear);
+  ASSERT_EQ(clears.size(), 1u);
+  sensor_.stop = false;
+  Run(5.5);
+  EXPECT_EQ(Times(IsZeroSpeed, clears[0] - 1e-6).size(), 1u);
+}
+
+// On the station no row of zero setpoints: the first report of the contact counts for that, not only the debounced.
+TEST_F(ClearStopTest, OnTheRawContactOnlyTheFrameBeforeTheClearAsWell) {
+  Run(3.0);
+  Dock(true);
+  ASSERT_FALSE(control_.Status(now_).dock_contact);
+  ASSERT_TRUE(control_.Status(now_).dock_contact_raw);
+  sensor_.stop = true;
+  Run(4.6);
+  const auto clears = Times(IsClear);
+  ASSERT_EQ(clears.size(), 1u);
+  sensor_.stop = false;
+  EXPECT_EQ(Times(IsZeroSpeed, clears[0] - 1e-6).size(), 1u);
+}
+
+TEST_F(ClearStopTest, WheelsThatStartAfterAClearLatchAndGetTheStopAgain) {
+  Run(3.0);
+  sensor_.stop = true;
+  Run(4.6);
+  ASSERT_EQ(Times(IsClear).size(), 1u);
+  sensor_.stop = false;
+  Run(6.5);
+  ASSERT_FALSE(NotStopped());
+  const size_t before = Times(IsZeroSpeed).size();
+  // The board picks up a setpoint from before its latch.
+  wheel_linear_ = 0.2f;
+  Run(7.1);
+  EXPECT_TRUE(NotStopped());
+  EXPECT_TRUE(control_.Status(now_).wheels_turning);
+  EXPECT_EQ(Times(IsZeroSpeed).size(), before + 3);
+}
+
+TEST_F(ClearStopTest, AHeldStopDoesNotPutTheCheckOff) {
+  Run(3.0);
+  sensor_.stop = true;
+  Run(4.6);
+  // Clears every 0.25 s while STOP is held; the wheels turn from 5 s on.
+  Run(5.0);
+  wheel_linear_ = 0.2f;
+  Run(6.5);
+  EXPECT_TRUE(NotStopped());
+}
+
+TEST_F(WheelStopTest, WhileLatchedTheCheckGoesOnAfterTheWheelsStood) {
+  DriveThenStop();
+  control_.LatchEmergency(kReasonHighLevel);
+  Run(0.7);
+  wheel_linear_ = 0;
+  Run(3.0);
+  ASSERT_FALSE(NotStopped());
+  wheel_linear_ = 0.3f;
+  Run(3.25);
+  EXPECT_FALSE(NotStopped());
+  Run(3.6);
+  EXPECT_TRUE(NotStopped());
+  EXPECT_EQ(Times(IsZeroSpeed, 3.0).size(), 3u);
+}
+
+TEST_F(WheelStopTest, AfterTheReleaseTheCheckEndsWithStandingWheels) {
+  DriveThenStop();
+  control_.LatchEmergency(kReasonHighLevel);
+  wheel_linear_ = 0;
+  Run(3.0);
+  ASSERT_TRUE(control_.ReleaseEmergency(now_, 0));
+  Run(3.2);
+  ASSERT_FALSE(control_.Status(now_).latched);
+  // Pushed by hand afterwards.
+  wheel_linear_ = 0.3f;
+  Run(6.0);
+  EXPECT_FALSE(control_.Status(now_).latched);
+}
+
+// os02-a F1: a speed report that is not a number is no report.
+TEST_F(WheelStopTest, AReportThatIsNotANumberIsNoStandingWheel) {
+  DriveThenStop();
+  Run(1.9);
+  wheel_linear_ = NAN;
+  Run(2.2);
+  wheel_linear_ = 0.2f;
+  Run(2.6);
+  // The check did not end with the NaN reports: the wheels still turn.
+  EXPECT_TRUE(NotStopped());
+}
+
+TEST_F(RestTest, NoRestOnReportsThatAreNotNumbers) {
+  Run(4.0);
+  ASSERT_TRUE(WheelsAtRest());
+  wheel_linear_ = NAN;
+  Run(4.6);
+  EXPECT_FALSE(WheelsAtRest());
+}
+
+// os02-b F6: a release whose inputs were active needs them free for kReleaseFreeS, not in one report.
+TEST_F(ControlTest, AReleaseDoesNotTakeOneFreeReportAfterTheClear) {
+  Run(0.5);
+  sensor_.stop = true;
+  Run(0.6);
+  ASSERT_TRUE(control_.ReleaseEmergency(now_, 0));
+  Run(0.62);
+  ASSERT_EQ(Times(IsClear).size(), 1u);
+  // One report without STOP between the clear and the board latching it again.
+  sensor_.stop = false;
+  control_.OnCmdVel(0.2f, 0.0f, now_);
+  Run(0.63);
+  EXPECT_TRUE(control_.Status(now_).latched);
+  sensor_.stop = true;
+  for (int i = 0; i < 20; i++) {
+    control_.OnCmdVel(0.2f, 0.0f, now_);
+    Run(now_ + 0.05);
+    EXPECT_TRUE(control_.Status(now_).latched) << now_;
+  }
+  EXPECT_TRUE(Times(IsMovingSpeed).empty());
+}
+
+TEST_F(ControlTest, AReleaseTakesInputsFreeForTheDebounceTime) {
+  Run(0.5);
+  sensor_.lift = true;
+  Run(0.6);
+  ASSERT_TRUE(control_.ReleaseEmergency(now_, 0));
+  Run(0.62);
+  sensor_.lift = false;
+  Run(0.66);
+  EXPECT_TRUE(control_.Status(now_).latched);
+  Run(0.7);
+  EXPECT_FALSE(control_.Status(now_).latched);
+}
+
+TEST_F(ControlTest, AReleaseWithoutAnActiveInputGoesThroughAtOnce) {
+  Run(0.5);
+  control_.LatchEmergency(kReasonHighLevel);
+  Run(0.6);
+  ASSERT_TRUE(control_.ReleaseEmergency(now_, 0));
+  Run(0.61);
+  EXPECT_FALSE(control_.Status(now_).latched);
+}
+
+// os02-b F7: commands that are not finite never reach the board, also while a firmware measurement caps the wheels.
+TEST_F(ControlTest, AnInfiniteCommandStops) {
+  Run(0.1);
+  control_.OnCmdVel(0.2f, 0.0f, now_);
+  Run(0.2);
+  control_.OnCmdVel(INFINITY, 0.0f, now_);
+  Run(0.3);
+  control_.OnCmdVel(0.0f, -INFINITY, now_);
+  Run(1.0);
+  EXPECT_EQ(Times(IsMovingSpeed).size(), 1u);
+  EXPECT_EQ(Times(IsZeroSpeed).size(), 3u);
+  EXPECT_FALSE(control_.Status(now_).moving);
+}
+
+// os02-b F9: the dock contact has an age.
+TEST_F(BladeControlTest, WithoutBatteryReportsTheContactIsUnknownAndTheBladeRefused) {
+  Run(1.5);
+  ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+  feed_dock_ = false;
+  Run(4.0);
+  EXPECT_FALSE(control_.Status(now_).dock_contact_unknown);
+  EXPECT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+  Run(4.2);
+  EXPECT_TRUE(control_.Status(now_).dock_contact_unknown);
+  EXPECT_FALSE(control_.Status(now_).blade_on);
+  EXPECT_EQ(control_.Status(now_).blade_off_reason, BladeOffReason::kDock);
+  EXPECT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kDocked);
+  feed_dock_ = true;
+  Run(5.1);
+  EXPECT_FALSE(control_.Status(now_).dock_contact_unknown);
+  EXPECT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+}
+
+TEST_F(ControlTest, AnOldContactIsNoneForChargingAndTheStatus) {
+  Run(0.5);
+  for (int i = 0; i < 3; i++) Dock(true);
+  Run(1.0);
+  const auto charge = [](const SubPacket& p) { return IsModule(p, Module::kCharge); };
+  ASSERT_EQ(Times(charge).size(), 1u);
+  ASSERT_TRUE(control_.Status(now_).dock_contact);
+  feed_dock_ = false;
+  Run(4.2);
+  EXPECT_FALSE(control_.Status(now_).dock_contact);
+  EXPECT_TRUE(control_.Status(now_).dock_contact_unknown);
+  // Unknown, so the farewell stops the wheels.
+  EXPECT_EQ(control_.Farewell().size(), 2u);
+  feed_dock_ = true;
+  Run(5.2);
+  EXPECT_TRUE(control_.Status(now_).dock_contact);
+  EXPECT_EQ(Times(charge).size(), 2u);
+}
+
+TEST_F(ControlTest, ChargingStoppedOnRequestStaysOffThroughAGapOfTheReports) {
+  Run(0.5);
+  for (int i = 0; i < 3; i++) Dock(true);
+  Run(1.0);
+  control_.SetCharging(false, now_);
+  feed_dock_ = false;
+  Run(5.0);
+  feed_dock_ = true;
+  Run(7.0);
+  ASSERT_TRUE(control_.Status(now_).dock_contact);
+  const auto on = [](const SubPacket& p) { return IsModule(p, Module::kCharge) && p.payload == ChargePacket(true).payload; };
+  EXPECT_EQ(Times(on, 1.0).size(), 0u);
+}
+
+TEST_F(SilenceTest, RefusedWhileTheContactIsUnknown) {
+  feed_dock_ = false;
+  Run(4.0);
+  EXPECT_EQ(control_.Silence(1.0, now_), HostTestRefusal::kCharging);
+  EXPECT_EQ(control_.End(), HostTestRefusal::kCharging);
+}
+
+// os02-b F11: with the port closed the core goes on and blocks.
+TEST_F(BladeControlTest, AClosedPortBlocksAtOnceAndTheLeaseEnds) {
+  Run(0.5);
+  control_.OnCmdVel(0.2f, 0.0f, now_);
+  ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+  Run(0.6);
+  ASSERT_TRUE(control_.Status(now_).moving);
+  ASSERT_TRUE(control_.Status(now_).blade_on);
+  control_.OnDisconnected();
+  auto status = control_.Status(now_);
+  EXPECT_TRUE(status.blocked);
+  EXPECT_TRUE(status.emergency_reason & kReasonBoardNotHeard);
+  EXPECT_FALSE(status.moving);
+  EXPECT_FALSE(status.blade_on);
+  uint32_t reason = 0;
+  EXPECT_EQ(control_.SetBlade(BladeOn(), now_, &reason), BladeResult::kBlocked);
+  EXPECT_TRUE(reason & kReasonBoardNotHeard);
+  const size_t sent = sent_.size();
+  Run(1.0, false);
+  EXPECT_EQ(sent_.size(), sent);
+  EXPECT_TRUE(control_.Farewell().empty());
+  // Back: the stop and the blade off as after every reopen.
+  control_.OnConnected(now_);
+  Run(1.5);
+  EXPECT_EQ(Times(IsZeroSpeed, 1.0).size(), 3u);
+  EXPECT_EQ(Times(IsBladeOff, 1.0).size(), 3u);
+  EXPECT_FALSE(control_.Status(now_).blocked);
+}
+
+// os02-b F8: after the guard wrote for a stalled I/O thread the board stays heard, and the first frames are the stop.
+TEST_F(BladeControlTest, AfterTheGuardTheStopGoesOutWithoutWaitingForAFrame) {
+  Run(0.5);
+  control_.OnCmdVel(0.2f, 0.0f, now_);
+  ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+  Run(0.6);
+  // A command from during the stall is still pending.
+  control_.OnCmdVel(0.2f, 0.0f, now_);
+  control_.OnGuard(now_);
+  Run(0.61, false);
+  EXPECT_EQ(Times(IsZeroSpeed, 0.6 + 1e-6).size(), 1u);
+  EXPECT_EQ(Times(IsBladeOff, 0.6 + 1e-6).size(), 1u);
+  EXPECT_TRUE(Times(IsMovingSpeed, 0.6 + 1e-6).empty());
+  EXPECT_FALSE(control_.Status(now_).blade_on);
+  EXPECT_EQ(control_.Status(now_).blade_off_reason, BladeOffReason::kReconnect);
+  Run(1.0, false);
+  EXPECT_EQ(Times(IsZeroSpeed, 0.6 + 1e-6).size(), 3u);
+}
+
+TEST_F(FirmwareControlTest, TheGuardKeepsTheFirmwareTheBoardReported) {
+  Run(0.5);
+  control_.OnVersions(Versions(36, 34));
+  Run(0.6);
+  control_.OnGuard(now_);
+  Run(0.7);
+  EXPECT_FALSE(control_.Status(now_).blocked);
+  EXPECT_TRUE(DrivesOrMows(1.2));
+}
+
+// os02-b F1, F3 and F12: the settings that would stretch a silence, the clears of STOP or switch a check off.
+TEST(McuConfigTest, SilenceStopClearAndStillSpeedsHaveRanges) {
+  using Field = double tron::McuControlConfig::*;
+  struct Case {
+    Field field;
+    std::vector<double> good;
+    std::vector<double> bad;
+  };
+  const double nan = std::nan("");
+  const std::vector<Case> cases = {
+      {&tron::McuControlConfig::silence_max_s, {0.0, 3.0, 5.0}, {-0.1, 5.01, 1e9, nan}},
+      {&tron::McuControlConfig::silence_stop_delay_s, {0.0, 1.0, 2.0}, {-0.1, 2.01, nan}},
+      {&tron::McuControlConfig::heartbeat_after_speed_s, {0.0, 0.025, 0.5}, {-0.1, 0.51, nan}},
+      {&tron::McuControlConfig::stop_clear_period_s, {0.0, 0.1, 0.25, 0.5}, {-0.1, 0.01, 0.51, 5.0, nan}},
+      {&tron::McuControlConfig::stop_clear_delay_s, {1.0, 1.5, 5.0}, {-1.0, 0.0, 0.99, 5.01, nan}},
+      {&tron::McuControlConfig::wheel_still_mps, {0.01, 0.025, 0.1}, {0.0, -0.01, 0.11, 10.0, nan}},
+  };
+  for (const Case& c : cases) {
+    for (double value : c.good) {
+      tron::McuControlConfig config;
+      config.*c.field = value;
+      EXPECT_NO_THROW(tron::CheckConfig(config)) << value;
+    }
+    for (double value : c.bad) {
+      tron::McuControlConfig config;
+      config.*c.field = value;
+      EXPECT_THROW(tron::CheckConfig(config), std::invalid_argument) << value;
+    }
+  }
+  for (int rpm : {0, -100, 501, 100000}) {
+    tron::McuControlConfig config;
+    config.blade_still_rpm = rpm;
+    EXPECT_THROW(tron::CheckConfig(config), std::invalid_argument) << rpm;
+  }
+  for (int percent : {0, 101, 65535}) {
+    tron::McuControlConfig config;
+    config.blade_speed_percent = static_cast<uint16_t>(percent);
+    EXPECT_THROW(tron::CheckConfig(config), std::invalid_argument) << percent;
+  }
 }

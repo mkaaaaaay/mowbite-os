@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <geometry_msgs/msg/twist.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
@@ -52,6 +53,7 @@ namespace {
 using mowbite_msgs::msg::HardwareStatus;
 using tron::Module;
 using C = tron::McuControl;
+using MarkJob = tron::StopClearMarkThread::Job;
 
 // The core numbers its reasons like the contract.
 static_assert(tron::kReasonLatch == HardwareStatus::REASON_LATCH);
@@ -247,7 +249,7 @@ class McuNode : public rclcpp::Node {
     mow_height_mm_ = static_cast<uint16_t>(std::clamp<int64_t>(get_parameter("mow_height_mm").as_int(),
                                                                tron::kMinCutterHeightMm, tron::kMaxCutterHeightMm));
     stop_release_ = get_parameter("stop_release").as_bool() && !read_only_;
-    silence_max_s_ = read_only_ ? 0.0 : std::max(0.0, get_parameter("silence_max").as_double());
+    silence_max_s_ = control_.View().Config().silence_max_s;
     blade_allowed_ = get_parameter("allow_blade").as_bool() && !read_only_;
     imu_timeout_s_ = get_parameter("imu_timeout").as_double();
     measured_linear_scale_ = declare_parameter("measured_linear_scale", 1.0);
@@ -334,14 +336,21 @@ class McuNode : public rclcpp::Node {
     watch_ = mowbite_watch::Attach(*this, kWatchLimitS);
     io_thread_ = std::thread([this] { IoLoop(); });
     if (!read_only_) guard_thread_ = std::thread([this] { GuardLoop(); });
-    if (stop_clear_mark_) mark_thread_ = std::thread([this] { MarkLoop(); });
+    if (stop_clear_mark_) {
+      mark_thread_.emplace(
+          *stop_clear_mark_, kMarkLook, [this] { return MarkWanted(); },
+          [this](MarkJob job, bool ok, const std::string& error) { MarkDone(job, ok, error); });
+    }
   }
 
   ~McuNode() override {
     running_ = false;
     if (io_thread_.joinable()) io_thread_.join();
     if (guard_thread_.joinable()) guard_thread_.join();
-    EndMarkThread();
+    // A write that hangs on the disk must not keep the process from ending: the farewell frames went out already.
+    if (mark_thread_ && !mark_thread_->Stop(kMarkEndWaitS)) {
+      RCLCPP_ERROR(get_logger(), "The STOP clear mark hangs on the disk: ending without it");
+    }
   }
 
  private:
@@ -353,7 +362,9 @@ class McuNode : public rclcpp::Node {
     config.speed_repeat_window_s = declare_parameter("speed_repeat_window", config.speed_repeat_window_s);
     config.telemetry_timeout_s = declare_parameter("telemetry_timeout", config.telemetry_timeout_s);
     config.allow_blade = declare_parameter("allow_blade", false) && !read_only;
-    config.blade_speed_percent = static_cast<uint16_t>(declare_parameter("blade_speed_percent", 100));
+    // Out of range stays out of range for the check of the configuration instead of wrapping into it.
+    config.blade_speed_percent = static_cast<uint16_t>(std::clamp<int64_t>(
+        declare_parameter<int64_t>("blade_speed_percent", 100), 0, std::numeric_limits<uint16_t>::max()));
     config.mow_height_mm = static_cast<uint16_t>(std::clamp<int64_t>(declare_parameter("mow_height_mm", 60),
                                                                       tron::kMinCutterHeightMm,
                                                                       tron::kMaxCutterHeightMm));
@@ -370,9 +381,10 @@ class McuNode : public rclcpp::Node {
     // Without forwarding the MCU gets no IMU from here, so there is nothing to wait for.
     config.imu_timeout_s = send_imu ? imu_timeout : 0.0;
     config.imu_start_timeout_s = send_imu ? imu_start_timeout : 0.0;
-    config.blade_stop_time_s = declare_parameter("blade_stop_time", config.blade_stop_time_s);
-    config.blade_still_rpm = static_cast<int>(declare_parameter("blade_still_rpm", config.blade_still_rpm));
-    // Read only another program commands the wheels: the stops of this core never go out.
+    // Read only another program commands the blade and the wheels: the off and the stops of this core never go out.
+    config.blade_stop_time_s = read_only ? 0.0 : declare_parameter("blade_stop_time", config.blade_stop_time_s);
+    config.blade_still_rpm = static_cast<int>(std::clamp<int64_t>(
+        declare_parameter<int64_t>("blade_still_rpm", config.blade_still_rpm), 0, std::numeric_limits<int>::max()));
     config.wheel_stop_time_s = read_only ? 0.0 : declare_parameter("wheel_stop_time", config.wheel_stop_time_s);
     config.wheel_still_mps = declare_parameter("wheel_still_speed", config.wheel_still_mps);
     config.cutter_firmware = declare_parameter("cutter_firmware", std::vector<std::string>{});
@@ -386,7 +398,8 @@ class McuNode : public rclcpp::Node {
       config.stop_clear_period_s = 0;
     }
     if (!config.stop_release) config.stop_clear_period_s = 0;
-    config.silence_max_s = read_only ? 0.0 : std::max(0.0, declare_parameter("silence_max", 0.0));
+    config.silence_max_s = declare_parameter("silence_max", 0.0);
+    if (read_only) config.silence_max_s = 0;
     // Longest hw/silence with last_setpoint (0 offers none), up to 5 s: the MCU keeps that setpoint by its own limit.
     config.silence_last_setpoint_max_s = declare_parameter("silence_last_setpoint_max", 0.0);
     if (read_only) config.silence_last_setpoint_max_s = 0;
@@ -413,7 +426,7 @@ class McuNode : public rclcpp::Node {
       throw std::invalid_argument("silence_after must be empty, speed or cutter");
     }
     config.heartbeat_after_speed_s = declare_parameter("heartbeat_after_speed", config.heartbeat_after_speed_s);
-    config.silence_stop_delay_s = std::max(0.0, declare_parameter("silence_stop_delay", 0.0));
+    config.silence_stop_delay_s = declare_parameter("silence_stop_delay", 0.0);
     RCLCPP_INFO(get_logger(), "speed_heartbeat '%s' (%.3f s)", speed_heartbeat.c_str(), config.heartbeat_after_speed_s);
     if (!silence_after.empty() || config.silence_stop_delay_s > 0) {
       RCLCPP_WARN(get_logger(), "Measurement settings: silence_after '%s', silence_stop_delay %.2f s",
@@ -492,20 +505,15 @@ class McuNode : public rclcpp::Node {
   void IoLoop() {
     mowbite_watch::Watch watch("tron_mcu_io", kWatchLimitS);
     uint8_t buffer[512];
+    // The longest gap between two rounds since the last tick, for the log of a guard that fired.
+    double stalled_s = 0;
     double next_tick = 0;
     double next_open = 0;
     double next_hold = 0;
     while (running_ && rclcpp::ok()) {
       watch.Sign();
       double now = MonotonicSeconds();
-      if (guard_fired_.exchange(false)) {
-        {
-          std::lock_guard<std::mutex> lock(mutex_);
-          control_.Call<&C::OnConnected>(now);
-        }
-        RCLCPP_ERROR(get_logger(), "I/O thread stalled %.2f s: the guard sent the stop and the blade off; the MCU is "
-                     "treated as after a reopen", now - io_alive_s_.load());
-      }
+      stalled_s = std::max(stalled_s, now - io_alive_s_.load());
       io_alive_s_ = now;
       if (now >= next_hold) {
         next_hold = now + kHoldPollS;
@@ -522,7 +530,7 @@ class McuNode : public rclcpp::Node {
         ssize_t n = port_.Read(buffer, sizeof(buffer), wait_ms);
         if (n < 0) {
           RCLCPP_ERROR(get_logger(), "Read error on %s, closing", port_name_.c_str());
-          ClosePort();
+          Disconnect();
         } else if (n > 0) {
           HandleBytes(buffer, static_cast<size_t>(n));
         }
@@ -531,16 +539,29 @@ class McuNode : public rclcpp::Node {
       }
 
       now = MonotonicSeconds();
-      // Nothing is computed while the port is closed, so nothing is lost either.
-      if (port_.IsOpen() && now >= next_tick) {
+      // Also while the port is closed: leases, the end of a silence and hw/end do not wait for the port.
+      if (now >= next_tick) {
         next_tick = now + 0.01;
+        stalled_s = std::max(stalled_s, now - io_alive_s_.load());
+        // From here to the write a stall is short of the guard's time again.
+        io_alive_s_ = now;
         std::vector<tron::SubPacket> packets;
+        bool guarded;
         {
           std::lock_guard<std::mutex> lock(mutex_);
+          // Looked at right before the tick: what this round took in before a stall must not go out after the stop of
+          // the guard.
+          guarded = guard_fired_.exchange(false);
+          if (guarded) control_.Call<&C::OnGuard>(now);
           packets = control_.Call<&C::Tick>(now, LocalWallClock());
           StoreGuardFrames();
         }
-        if (!read_only_) Send(packets);
+        if (guarded) {
+          RCLCPP_ERROR(get_logger(), "I/O thread stalled %.2f s: the guard sent the stop and the blade off; the MCU "
+                       "is treated as after a reopen", stalled_s);
+        }
+        stalled_s = 0;
+        if (!read_only_ && port_.IsOpen()) Send(packets);
         EndIfDue(now);
         PublishButton();
         // The clear a measurement asked for, at once: its step times the board from it.
@@ -598,60 +619,42 @@ class McuNode : public rclcpp::Node {
     control_.Call<&C::LatchEmergency>(tron::kReasonHighLevel);
   }
 
-  // The mark on a thread of its own: a sync under load can take longer than the guard grants the I/O thread. The core
-  // sends no such clear frame before SetStopClearMark(true), so the frames wait for the disk, the I/O thread does not.
-  void MarkLoop() {
-    while (running_) {
-      std::this_thread::sleep_for(kMarkLook);
-      mark_busy_ = true;
-      UpdateStopClearMark(MonotonicSeconds());
-      mark_busy_ = false;
-    }
-  }
-
-  // A write that hangs on the disk must not keep the process from ending: the farewell frames went out already.
-  void EndMarkThread() {
-    if (!mark_thread_.joinable()) return;
-    const double until = MonotonicSeconds() + kMarkEndWaitS;
-    while (mark_busy_ && MonotonicSeconds() < until) std::this_thread::sleep_for(kMarkLook);
-    if (mark_busy_) {
-      RCLCPP_ERROR(get_logger(), "The STOP clear mark hangs on the disk: ending without it");
-      mark_thread_.detach();
-      return;
-    }
-    mark_thread_.join();
-  }
-
   // The mark is written and synced by this driver before its first clear frame of STOP in an emergency, and goes
-  // once it is released.
-  void UpdateStopClearMark(double now) {
-    if (!stop_clear_mark_ || now < next_mark_try_s_) return;
-    tron::McuControlStatus status;
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      status = control_.View().Status(now);
+  // once it is released; on the mark thread, so that the frames wait for the disk and the I/O thread does not: the
+  // core sends no such clear frame before SetStopClearMark(true).
+  MarkJob MarkWanted() {
+    const double now = MonotonicSeconds();
+    if (now < next_mark_try_s_) return MarkJob::kNone;
+    std::lock_guard<std::mutex> lock(mutex_);
+    const tron::McuControlStatus status = control_.View().Status(now);
+    if (status.stop_clear_mark_wanted) {
+      // A failed write may leave the file as well.
+      mark_present_ = true;
+      return MarkJob::kWrite;
     }
-    const bool write = status.stop_clear_mark_wanted;
-    const bool remove = !status.latched && mark_present_;
-    if (!write && !remove) return;
-    // A failed write may leave the file as well.
-    if (write) mark_present_ = true;
-    std::string error;
-    if (!(write ? stop_clear_mark_->Write(error) : stop_clear_mark_->Remove(error))) {
-      next_mark_try_s_ = now + kMarkRetryS;
+    if (status.latched || !mark_present_) return MarkJob::kNone;
+    // The core forgets the mark before the file goes: STOP of an emergency that begins meanwhile waits for a new one.
+    control_.Call<&C::SetStopClearMark>(false);
+    return MarkJob::kRemove;
+  }
+
+  void MarkDone(MarkJob job, bool ok, const std::string& error) {
+    const bool write = job == MarkJob::kWrite;
+    if (!ok) {
+      next_mark_try_s_ = MonotonicSeconds() + kMarkRetryS;
       RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 10000, "Cannot %s %s: %s", write ? "write" : "remove",
                             stop_clear_mark_->path().c_str(), error.c_str());
       return;
     }
     mark_present_ = write;
-    if (write) {
-      RCLCPP_INFO(get_logger(), "STOP is cleared on the MCU during this emergency (mark %s)",
-                  stop_clear_mark_->path().c_str());
-    } else {
+    if (!write) {
       RCLCPP_INFO(get_logger(), "Emergency released: mark %s removed", stop_clear_mark_->path().c_str());
+      return;
     }
+    RCLCPP_INFO(get_logger(), "STOP is cleared on the MCU during this emergency (mark %s)",
+                stop_clear_mark_->path().c_str());
     std::lock_guard<std::mutex> lock(mutex_);
-    control_.Call<&C::SetStopClearMark>(write);
+    control_.Call<&C::SetStopClearMark>(true);
   }
 
   bool BlockChanged() {
@@ -708,17 +711,27 @@ class McuNode : public rclcpp::Node {
     bool written;
     {
       std::lock_guard<std::mutex> lock(port_mutex_);
+      // The guard wrote its stop since the tick these frames are from: they are dropped, the next tick takes it up.
+      if (guard_fired_.load()) return false;
       written = port_.Write(bytes);
     }
     if (written) return true;
     RCLCPP_ERROR(get_logger(), "Write error on %s, closing", port_name_.c_str());
-    ClosePort();
+    Disconnect();
     return false;
   }
 
   void ClosePort() {
     std::lock_guard<std::mutex> lock(port_mutex_);
     port_.Close();
+  }
+
+  // The port is gone while the driver runs: the core blocks until it is back and the board heard.
+  void Disconnect() {
+    ClosePort();
+    std::lock_guard<std::mutex> lock(mutex_);
+    control_.Call<&C::OnDisconnected>();
+    StoreGuardFrames();
   }
 
   // Under mutex_, so that a silence or the end empties them before the guard could write them.
@@ -758,8 +771,9 @@ class McuNode : public rclcpp::Node {
       ++sent;
       next_s = now + config.repeat_interval_s;
       if (bytes.empty()) continue;
-      port_.Write(bytes);
+      // Set under the port lock before the write: a frame of the stalled tick cannot follow it (Write).
       guard_fired_ = true;
+      port_.Write(bytes);
     }
   }
 
@@ -775,7 +789,8 @@ class McuNode : public rclcpp::Node {
       ClosePort();
       return;
     }
-    // The stop and the blade off, several times: after them no host is left.
+    // The stop and the blade off, several times: after them no host is left. Also after the guard wrote them.
+    guard_fired_ = false;
     std::vector<tron::SubPacket> packets;
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -1096,6 +1111,15 @@ class McuNode : public rclcpp::Node {
       msg.bumper_right = msg.telemetry_ok && sensor_.bumper_right;
       msg.rain = msg.telemetry_ok && sensor_.rain;
       msg.dock_contact = state.dock_contact;
+      if (state.dock_contact_unknown != dock_unknown_logged_) {
+        dock_unknown_logged_ = state.dock_contact_unknown;
+        if (state.dock_contact_unknown) {
+          RCLCPP_ERROR(get_logger(), "No battery report for %.0f s: the dock contact is unknown, the blade is refused "
+                       "and nothing is charged until one comes", tron::kDockSampleMaxAgeS);
+        } else {
+          RCLCPP_INFO(get_logger(), "Battery reports are back: the dock contact is known again");
+        }
+      }
       msg.moving = state.moving;
       msg.blade_on = state.blade_on;
       msg.blade_off_reason = static_cast<uint8_t>(state.blade_off_reason);
@@ -1421,9 +1445,9 @@ class McuNode : public rclcpp::Node {
   std::string bms_version_;
 
   std::optional<mowbite_hold::HoldWatch> hold_watch_;
-  // Only for the mark thread after the start; empty without stop_clear_mark or read only.
+  // Empty without stop_clear_mark or read only.
   std::optional<tron::StopClearMark> stop_clear_mark_;
-  // The file may be there: removed after the release.
+  // The file may be there: removed after the release. With next_mark_try_s_ only for the mark thread after the start.
   bool mark_present_ = false;
   double next_mark_try_s_ = 0;
   // What PollHold logged last, only for the I/O thread after the start.
@@ -1435,9 +1459,8 @@ class McuNode : public rclcpp::Node {
   std::thread io_thread_;
   // F1: the guard thread, the last time the I/O thread came round, the frames it writes and whether it did.
   std::thread guard_thread_;
-  // Writes and removes the STOP clear mark; busy while it does.
-  std::thread mark_thread_;
-  std::atomic<bool> mark_busy_{false};
+  // Writes and removes the STOP clear mark.
+  std::optional<tron::StopClearMarkThread> mark_thread_;
   std::atomic<double> io_alive_s_{0.0};
   std::mutex guard_mutex_;
   std::vector<uint8_t> guard_bytes_;
@@ -1469,6 +1492,7 @@ class McuNode : public rclcpp::Node {
   int64_t obstacle_mode_max_ = 1;
   std::vector<std::string> obstacle_sensitivities_;
   bool blade_on_logged_ = false;
+  bool dock_unknown_logged_ = false;
   uint32_t logged_reason_ = 0;
   // BlockOf the last hw/status, under mutex_.
   uint64_t published_block_ = 0;

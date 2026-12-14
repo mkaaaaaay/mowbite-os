@@ -316,7 +316,7 @@ TEST_F(GestureTest, LiftKeptByTheBoardStillReleasesWithTheClearFrame) {
   // Still lifted: the release waits for the window.
   EXPECT_TRUE(control_.Status(now_).latched);
   sensor_.lift = 0;
-  Run(now_ + 0.05);
+  Run(now_ + 0.1);
   EXPECT_FALSE(control_.Status(now_).latched);
 }
 
