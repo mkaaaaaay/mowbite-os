@@ -12,6 +12,7 @@ using mowbite_follower::CapAngular;
 using mowbite_follower::CapLinear;
 using mowbite_follower::CheckGuard;
 using mowbite_follower::DistanceToRing;
+using mowbite_follower::GateLost;
 using mowbite_follower::GateOpen;
 using mowbite_follower::Geofence;
 using mowbite_follower::GuardConfig;
@@ -250,6 +251,14 @@ TEST(Gate, APathWithGateMovesOnlyOnAFreshGo) {
   EXPECT_FALSE(GateOpen(true, 0.1, false, 0.5));
   EXPECT_FALSE(GateOpen(true, 0.51, true, 0.5));
   EXPECT_FALSE(GateOpen(true, -1.0, true, 0.5));
+}
+
+TEST(Gate, APathWhoseLogicIsGoneEnds) {
+  EXPECT_FALSE(GateLost(false, -1.0, 100.0, 5.0));
+  EXPECT_FALSE(GateLost(true, 4.9, 100.0, 5.0));
+  EXPECT_TRUE(GateLost(true, 5.1, 0.0, 5.0));
+  EXPECT_FALSE(GateLost(true, -1.0, 4.9, 5.0));
+  EXPECT_TRUE(GateLost(true, -1.0, 5.1, 5.0));
 }
 
 TEST(Guard, APoseThatIsNoNumberStops) {

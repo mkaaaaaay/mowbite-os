@@ -640,6 +640,10 @@ bool GateOpen(bool gate, double age, bool go, double timeout) {
   return !gate || (go && age >= 0 && age <= timeout);
 }
 
+bool GateLost(bool gate, double age, double waiting, double lost) {
+  return gate && (age >= 0 ? age > lost : waiting > lost);
+}
+
 void CapAngular(double max_angular, double* linear, double* angular) {
   if (!(std::abs(*angular) > max_angular) || !(max_angular >= 0)) return;
   const double scale = max_angular / std::abs(*angular);

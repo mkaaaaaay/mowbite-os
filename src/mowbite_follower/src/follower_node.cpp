@@ -48,6 +48,8 @@ constexpr double kLineNoise = 0.02;
 // m along a way the follower looks for a place where a refused turn at the start of a path goes, or where a body out
 // of its room is in it again (the user 05.12. and 07.12.: up to 0.5 m).
 constexpr double kEscapeMax = 0.5;
+// s without logic/drive_gate after which a path with gate ends: the logic that sent it is gone.
+constexpr double kGateLost = 5.0;
 
 double MonotonicSeconds() {
   using namespace std::chrono;
@@ -397,6 +399,7 @@ class FollowerNode : public rclcpp::Node {
     active_ = handle;
     gated_ = false;
     last_step_ = MonotonicSeconds();
+    path_start_ = last_step_;
     last_feedback_ = 0;
     wheel_step_.reset();
     turns_ = {};
@@ -462,7 +465,13 @@ class FollowerNode : public rclcpp::Node {
       return;
     }
     // Without a fresh go of the logic the mower stands and the path waits; what the wheels turned meanwhile is not its.
-    if (!GateOpen(gate_, gate_time_ ? now - *gate_time_ : -1.0, gate_go_, gate_timeout_)) {
+    const double gate_age = gate_time_ ? now - *gate_time_ : -1.0;
+    if (GateLost(gate_, gate_age, now - path_start_, kGateLost)) {
+      Finish(static_cast<uint8_t>(StopReason::kTimeout), "no gate from the logic for a while: the path ends",
+             follower_->index());
+      return;
+    }
+    if (!GateOpen(gate_, gate_age, gate_go_, gate_timeout_)) {
       if (!gated_) RCLCPP_WARN(get_logger(), "Standing: %s", gate_time_ && now - *gate_time_ <= gate_timeout_
                                                                   ? "the logic holds the mower"
                                                                   : "no gate from the logic");
@@ -681,6 +690,8 @@ class FollowerNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::DriveGate>::SharedPtr gate_sub_;
   double gate_timeout_ = 0.5;
   std::optional<double> gate_time_;
+  // When the path began (monotonic s).
+  double path_start_ = 0;
   bool gate_go_ = false;
   bool gate_slow_ = false;
   bool gate_ = false;
