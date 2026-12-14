@@ -863,7 +863,9 @@ Before the mower drives by itself. On blocks, wheels free, blade off, someone at
 The measurement runs the driver alone, so nothing may start the OS meanwhile: keep `mowbite-host` off for all of it
 as section 5 says (stop it, hold its lock, go on only after `mowbite-update unfinished` answers 0). At the end start
 the OS, give the lock back and start the host again when it ran before, as `mowbite-measure` of the Tron does
-(`platform/tron/rootfs/files/usr/sbin/mowbite-measure`).
+(`platform/tron/rootfs/files/usr/sbin/mowbite-measure`). Stop the OS only out of IDLE, read again right before the
+stop and not only before a question to the owner; refuse without a terminal, as only a terminal ends the tool with
+the connection; and let the clean-up ignore SIGPIPE, so that an output that is gone does not end it before the starts.
 
 Then set `safety_measurement_date` in the driver parameters. Without it the mower takes remote control only
 (`NO_SAFETY_MEASUREMENT`).
