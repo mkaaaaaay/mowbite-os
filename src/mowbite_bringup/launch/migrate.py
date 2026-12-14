@@ -263,6 +263,9 @@ def _take(data_dir, import_dir, map_max_bytes, note, ranges, run):
             if datum:
                 data_store.write_json(data_dir, DATUM, {"schema": DATUM_SCHEMA, **datum})
                 note["taken"].append("datum")
+            elif not params:
+                # A map without its datum stays unbound: the note says why no mowing starts on it.
+                note["not_taken"].append({"key": "ll/services/gps/datum", "why": "missing"})
 
     entries = {}
     if ranges is None:

@@ -160,6 +160,17 @@ def test_a_map_the_check_refuses_stays_behind_with_why(tmp_path):
     assert not os.path.exists(os.path.join(data_dir, "map.json"))
 
 
+def test_a_map_without_its_datum_is_noted(tmp_path):
+    data_dir, note = take(tmp_path, source(tmp_path, params=None))
+    assert note["taken"] == ["map"]
+    assert {"key": "ll/services/gps/datum", "why": "missing"} in note["not_taken"]
+    assert not os.path.exists(os.path.join(data_dir, "map_datum.json"))
+    # Without a map there is nothing a datum is missing for.
+    (tmp_path / "other").mkdir()
+    _, note = take(tmp_path / "other", source(tmp_path / "other", map_value=None, params=None))
+    assert note["not_taken"] == []
+
+
 def test_values_out_of_range_stay_behind(tmp_path):
     params = PARAMS.replace("antenna_offset_x: -0.12", "antenna_offset_x: -12").replace(
         "datum_lat: 52.1", "datum_lat: 152.1").replace("  host: caster.example\n", "")
