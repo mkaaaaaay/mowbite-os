@@ -324,6 +324,9 @@ class OsStateTest(HostBase):
         self.assertEqual((self.read()["state"], self.read()["reason"]), ("down", "CRASH_LOOP"))
         self.fake.show = lambda: ("activating", 1, None)
         self.assertEqual(self.read()["state"], "starting")
+        # An unreadable state of the service is not a stopped OS.
+        self.fake.show = lambda: ("unknown", None, None)
+        self.assertEqual(self.read()["state"], "starting")
 
     def test_since_changes_with_the_state(self):
         self.fake.show = lambda: ("inactive", 1000, None)

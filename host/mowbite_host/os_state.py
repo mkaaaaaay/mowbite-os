@@ -35,8 +35,9 @@ class OsWatch:
             return "updating", None
         if active == "failed":
             return "down", "CRASH_LOOP"
-        if active in ("inactive", "deactivating", "unknown"):
+        if active in ("inactive", "deactivating"):
             return "stopped", None
+        # Also "unknown": what systemd does not tell counts as not stopped.
         if active != "active":
             return "starting", None
         still = gate.off(self.paths, active_since)
