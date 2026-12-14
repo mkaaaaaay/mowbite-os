@@ -19,6 +19,7 @@ namespace {
 const char* const kMapFile = "map.json";
 const char* const kBackupFile = "map.json.bak";
 const char* const kTempFile = "map.json.tmp";
+const char* const kUnusableFile = "map.json.unusable";
 const char* const kDatumFile = "map_datum.json";
 const char* const kGardenFile = "datum.json";
 // The version of map_datum.json and datum.json; a newer one is not read, as if there were none.
@@ -137,12 +138,15 @@ std::string MapStore::Save(const std::string& text) {
     return error;
   }
   // The version being replaced becomes map.json.bak if it is a usable map, by a hard link: map.json never goes missing.
-  if (ReadMap(map_path, max_bytes_).map) {
-    fs::remove(backup_path, ec);
-    fs::create_hard_link(map_path, backup_path, ec);
+  // One this version cannot use (too big, broken, of a newer version) is kept as map.json.unusable instead.
+  const bool usable = ReadMap(map_path, max_bytes_).map.has_value();
+  if (usable || fs::exists(map_path, ec)) {
+    const fs::path keep = usable ? backup_path : fs::path(dir_) / kUnusableFile;
+    fs::remove(keep, ec);
+    fs::create_hard_link(map_path, keep, ec);
     if (ec) {
       ec.clear();
-      fs::copy_file(map_path, backup_path, fs::copy_options::overwrite_existing, ec);
+      fs::copy_file(map_path, keep, fs::copy_options::overwrite_existing, ec);
     }
     if (ec) {
       const std::string reason = ec.message();

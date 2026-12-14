@@ -147,6 +147,19 @@ TEST(MapModel, KeepsPropertiesItDoesNotKnow) {
   EXPECT_EQ(ToJson(*ParseMap(out).map), out);
 }
 
+// Properties nested very deep are refused with a text, not by running out of stack.
+TEST(MapModel, RefusesPropertiesNestedTooDeep) {
+  const size_t levels = 200000;
+  json deep = json::parse(std::string(levels, '[') + std::string(levels, ']'));
+  json map = json::parse(R"({"areas": [{"id": "a", "outline": [{"x": 0, "y": 0}, {"x": 4, "y": 0}, {"x": 4, "y": 3}]}],
+      "docking_stations": []})");
+  map["areas"][0]["properties"] = {{"type", "mow"}};
+  map["areas"][0]["properties"]["x"] = std::move(deep);
+  const auto result = mowbite_map::ParseMap(map);
+  EXPECT_FALSE(result.map.has_value());
+  EXPECT_NE(result.error.find("nested deeper than 32"), std::string::npos) << result.error;
+}
+
 TEST(MapModel, TreatsNullPropertiesAsNotSet) {
   json map = SampleMap();
   map["areas"][0]["properties"]["angle"] = nullptr;

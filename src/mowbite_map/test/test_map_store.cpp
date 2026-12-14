@@ -198,6 +198,18 @@ TEST(MapStore, DoesNotPushABrokenMapOverTheGoodBackup) {
   EXPECT_EQ(ReadAll(dir.path() / "map.json.bak"), Text("a"));
 }
 
+// A map.json this version cannot use (here above the limit) is kept aside, not overwritten by the next save.
+TEST(MapStore, KeepsAnUnusableMapAside) {
+  TempDir dir;
+  const std::string big = Text(std::string(100, 'z'));
+  WriteAll(dir.path() / "map.json", big);
+  MapStore store(dir.path().string(), Text("a").size() + 10);
+  ASSERT_EQ(store.Save(Text("a")), "");
+  EXPECT_EQ(ReadAll(dir.path() / "map.json"), Text("a"));
+  EXPECT_EQ(ReadAll(dir.path() / "map.json.unusable"), big);
+  EXPECT_FALSE(fs::exists(dir.path() / "map.json.bak"));
+}
+
 TEST(MapStore, CreatesTheDirectory) {
   TempDir dir;
   MapStore store((dir.path() / "one" / "two").string(), kLimit);

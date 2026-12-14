@@ -4,6 +4,8 @@
 #include <cmath>
 #include <set>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 #include "mowbite_api/catalog.h"
 
@@ -12,6 +14,8 @@ namespace mowbite_map {
 namespace {
 
 constexpr size_t kMaxIdLength = 128;
+// Properties carry flat data of the app; deeper nesting is refused before anything copies it recursively.
+constexpr size_t kMaxPropertiesDepth = 32;
 // Two points closer than this in x and y count as the same, like the app does when it closes a ring.
 constexpr double kSamePoint = 1e-9;
 
@@ -81,10 +85,26 @@ std::optional<json> Take(json& properties, const char* key) {
   return value;
 }
 
+// Whether the nesting of arrays and objects in j goes deeper than max_depth, counted without recursion.
+bool DeeperThan(const json& j, size_t max_depth) {
+  std::vector<std::pair<const json*, size_t>> todo{{&j, 1}};
+  while (!todo.empty()) {
+    const auto [value, depth] = todo.back();
+    todo.pop_back();
+    if (!value->is_structured()) continue;
+    if (depth > max_depth) return true;
+    for (const json& child : *value) todo.push_back({&child, depth + 1});
+  }
+  return false;
+}
+
 json ReadProperties(const json& object, const std::string& where) {
   const json* properties = Find(object, "properties");
   if (!properties) return json::object();
   if (!properties->is_object()) throw MapError(where + ": properties must be an object");
+  if (DeeperThan(*properties, kMaxPropertiesDepth)) {
+    throw MapError(where + ": properties are nested deeper than " + std::to_string(kMaxPropertiesDepth) + " levels");
+  }
   return *properties;
 }
 
