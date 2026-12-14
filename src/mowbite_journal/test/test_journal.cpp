@@ -257,7 +257,13 @@ TEST_F(JournalTest, SegmentsFollowEachOther) {
     auto journal = Journal::Create(options_, &error);
     ASSERT_TRUE(journal) << error;
     Journaled<toy::Toy> core(journal.get(), toy::ToyConfig{});
-    for (int i = 0; i < 40; ++i) {
+    // A busy machine rotates late: calls until the third segment, for 5 s at most.
+    const std::string run = journal->GetStats().run_dir;
+    const auto segments = [&run] {
+      return std::count_if(fs::directory_iterator(run), fs::directory_iterator(),
+                           [](const fs::directory_entry& e) { return e.path().extension() == kSegmentSuffix; });
+    };
+    for (int i = 0; i < 250 && (i < 40 || segments() < 3); ++i) {
       core.Call<&toy::Toy::Add>(1.0);
       Wait(0.02);
     }

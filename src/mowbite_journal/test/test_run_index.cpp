@@ -60,14 +60,15 @@ class RunIndexTest : public ::testing::Test {
     }
   }
 
-  // A run that ended, with its folder.
-  std::string Finished(double seconds) {
+  // A run that ended, with its folder, and with at least `segments` segments if given.
+  std::string Finished(double seconds, size_t segments = 0) {
     std::string error;
     auto journal = Journal::Create(options_, &error);
     EXPECT_TRUE(journal) << error;
     if (!journal) return {};
     const std::string run = journal->GetStats().run_dir;
     Feed(*journal, seconds);
+    if (segments > 0) FeedUntil(*journal, run, segments);
     return run;
   }
 
@@ -77,7 +78,7 @@ class RunIndexTest : public ::testing::Test {
 
 TEST_F(RunIndexTest, AFinishedRunWithTwoSegments) {
   options_.segment_s = 0.15;
-  const std::string run = Finished(0.6);
+  const std::string run = Finished(0.6, 2);
   const auto runs = InspectRuns(dir_.string(), true);
   ASSERT_EQ(runs.size(), 1u);
   const RunInfo& info = runs[0];
@@ -113,7 +114,7 @@ TEST_F(RunIndexTest, AFinishedRunWithTwoSegments) {
 
 TEST_F(RunIndexTest, WithoutTheEndOnlyHeadsAreRead) {
   options_.segment_s = 0.15;
-  const std::string run = Finished(0.6);
+  const std::string run = Finished(0.6, 2);
   const RunInfo info = InspectRun(run, false);
   ASSERT_GE(info.segments.size(), 2u);
   EXPECT_FALSE(info.ended);
@@ -171,7 +172,7 @@ TEST_F(RunIndexTest, TheLastRecordComesFromTheLastWholeBlock) {
 // A copy of a window keeps the records of that time and the journal's own, and leaves out segments without any.
 TEST_F(RunIndexTest, ACopyOfAWindowKeepsOnlyItsTime) {
   options_.segment_s = 0.15;
-  const std::string run = Finished(0.9);
+  const std::string run = Finished(0.9, 4);
   const RunFiles files = ListRun(run);
   ASSERT_GE(files.segments.size(), 4u);
   std::vector<int64_t> times;
@@ -224,7 +225,7 @@ TEST_F(RunIndexTest, AnotherProbeAtTheSameTimeLeavesAFinishedRunInactive) {
 
 TEST_F(RunIndexTest, ARotationIsNoEndOfTheProcess) {
   options_.segment_s = 0.15;
-  const std::string run = Finished(0.6);
+  const std::string run = Finished(0.6, 2);
   // Without the last segment, the one before ends with its rotation.
   RunInfo info = InspectRun(run, false);
   ASSERT_GE(info.segments.size(), 2u);
@@ -237,7 +238,7 @@ TEST_F(RunIndexTest, ARotationIsNoEndOfTheProcess) {
 
 TEST_F(RunIndexTest, CutOffAndBrokenFilesAreProblemsNotCrashes) {
   options_.segment_s = 0.15;
-  const std::string run = Finished(0.6);
+  const std::string run = Finished(0.6, 2);
   RunInfo info = InspectRun(run, false);
   ASSERT_GE(info.segments.size(), 2u);
   const std::string last = info.segments.back().path;
