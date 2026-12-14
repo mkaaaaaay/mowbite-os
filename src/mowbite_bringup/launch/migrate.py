@@ -392,6 +392,9 @@ def export(folder, data_dir, state=robot_state):
         except (OSError, ValueError, KeyError, TypeError):
             datum = None
         result, lost = openmower_map(stored)
+        # Without its datum the points of a map have no place on earth.
+        if datum is None and (result["areas"] or result["docking_stations"]):
+            lost.append({"kind": "data", "key": "datum"})
         lost.extend(changed_data(data_dir))
         os.makedirs(folder, exist_ok=True)
         data_store.write_json(folder, MAP, result)
@@ -401,7 +404,9 @@ def export(folder, data_dir, state=robot_state):
     except (OSError, ValueError, KeyError, TypeError) as error:
         return 1, f"Export failed: {error}"
     return 0, (f"Exported {len(result['areas'])} areas and {len(result['docking_stations'])} docking stations to "
-               f"{folder}, {len(lost)} lost (report.json)")
+               f"{folder}, {len(lost)} lost (report.json)"
+               + (", without the datum of the map: set it in OpenMower by hand" if datum is None and
+                  (result["areas"] or result["docking_stations"]) else ""))
 
 
 def main(argv):

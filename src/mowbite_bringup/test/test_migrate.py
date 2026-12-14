@@ -298,6 +298,7 @@ def test_the_export_names_what_openmower_cannot_hold(tmp_path):
     assert read_json(os.path.join(out, "report.json"))["lost"] == [
         {"kind": "inactive", "id": "a1", "name": "Front"},
         {"kind": "area", "id": "a3", "name": "Bed", "type": "decor"},
+        {"kind": "data", "key": "datum"},
         {"kind": "data", "key": "geometry"},
         {"kind": "data", "key": "ntrip"},
     ]
@@ -310,6 +311,15 @@ def test_values_changed_since_the_import_are_lost_and_unchanged_ones_not(tmp_pat
     write(os.path.join(data_dir, "geometry.json"), json.dumps({"version": 2, "entries": {"track": 0.4}}))
     code, _, out = export(tmp_path, data_dir)
     assert read_json(os.path.join(out, "report.json"))["lost"] == [{"kind": "data", "key": "geometry"}]
+
+
+def test_the_export_without_a_datum_names_it_lost(tmp_path):
+    data_dir, _ = take(tmp_path, source(tmp_path))
+    os.remove(os.path.join(data_dir, "map_datum.json"))
+    code, line, out = export(tmp_path, data_dir)
+    assert code == 0 and "without the datum" in line
+    report = read_json(os.path.join(out, "report.json"))
+    assert report["datum"] is None and report["lost"] == [{"kind": "data", "key": "datum"}]
 
 
 def test_the_export_refuses_unless_the_mower_rests(tmp_path):
