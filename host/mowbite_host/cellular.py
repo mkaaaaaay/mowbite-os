@@ -218,6 +218,8 @@ class Cellular:
         self._seen = {}
         self._registered = False
         self._profiles = None
+        # Profiles whose notifications did not go out yet.
+        self._unsent = set()
         self._op = None
         self._fails = 0
         self._restarts = []
@@ -1225,13 +1227,22 @@ class Cellular:
 
     # Sends the notifications of these profiles to their server and removes them. Those of other profiles stay on the
     # chip: a switch would else tell the server of the profile switched off (the maker's) as well.
+    # The change on the chip is done already: a failure only returns a note, and the next change sends them as well.
     def _notifications(self, iccids):
-        data = self._lpac("notification", "list", kind="notification") or []
-        for item in data:
-            number = item.get("seqNumber") if isinstance(item, dict) else None
-            if isinstance(number, int) and item.get("iccid") in iccids:
-                self._lpac("notification", "process", "-r", str(number), kind="notification")
-                self.log.line(f"esim: notification {number} sent")
+        iccids = set(iccids) | self._unsent
+        try:
+            data = self._lpac("notification", "list", kind="notification") or []
+            for item in data:
+                number = item.get("seqNumber") if isinstance(item, dict) else None
+                if isinstance(number, int) and item.get("iccid") in iccids:
+                    self._lpac("notification", "process", "-r", str(number), kind="notification")
+                    self.log.line(f"esim: notification {number} sent")
+        except Refused as why:
+            self._unsent = iccids
+            self.log.line(f"esim: notifications not sent: {why}")
+            return "the operator was not told yet; that is tried again with the next change of a profile"
+        self._unsent = set()
+        return None
 
     def _profile(self, iccid):
         profiles = self._read_profiles()
@@ -1269,8 +1280,8 @@ class Cellular:
                     self._lpac(*args, stdin=stdin, kind="add")
                 finally:
                     code = confirmation = stdin = None
-                self._notifications({p["iccid"] for p in self._read_profiles()} - before)
-        self._finish("add", "done")
+                note = self._notifications({p["iccid"] for p in self._read_profiles()} - before)
+        self._finish("add", "done", note)
 
     def _switch(self, kind, iccid):
         self._may_cut()
@@ -1284,7 +1295,7 @@ class Cellular:
             self._may_cut()
             self._lpac("profile", kind, iccid, kind=kind)
             self.log.line(f"esim: profile {kind}d ({found['iccid'][-4:]})")
-            self._notifications({iccid})
+            note = self._notifications({iccid})
             # The modem reads the SIM only when it starts; the APN of the old operator is not taken over.
             with self._lock:
                 self._apn = ""
@@ -1293,7 +1304,7 @@ class Cellular:
             self._restart_modem(f"profile {kind}d", counted=False)
             if self._powered:
                 self._read_profiles()
-        self._finish(kind, "done")
+        self._finish(kind, "done", note)
 
     def _job_enable(self, iccid):
         self._switch("enable", iccid)
@@ -1312,9 +1323,9 @@ class Cellular:
                 raise Refused("INVALID", "an enabled profile cannot be deleted; switch it off first")
             self._may_cut()
             self._lpac("profile", "delete", iccid, kind="delete")
-            self._notifications({iccid})
+            note = self._notifications({iccid})
             self._read_profiles()
-        self._finish("delete", "done")
+        self._finish("delete", "done", note)
 
     def _job_rename(self, iccid, name):
         self._finish("rename", "running")

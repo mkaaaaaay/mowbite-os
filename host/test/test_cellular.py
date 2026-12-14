@@ -1108,6 +1108,29 @@ class ESim(Base):
         notes = [c[0][1:] for c in self.lpac_calls() if c[0][1:3] == ["notification", "process"]]
         self.assertEqual(notes, [["notification", "process", "-r", ICCID_MAKER[-2:]]])
 
+    def test_switch_with_failing_notification_still_restarts_the_modem(self):
+        self.cell.set(apn="old.example")
+        fake = self.lpac
+
+        def lpac(args, stdin):
+            if args[:2] == ["notification", "process"]:
+                return 1, "", "no answer of the server"
+            return fake(args, stdin)
+        self.lpac = lpac
+        self.job(self.cell.esim_enable, ICCID_MAKER)
+        job = self.cell.get()["job"]
+        self.assertEqual(job["state"], "done")
+        self.assertIn("tried again", job["message"])
+        self.assertEqual(self.cell.config()["apn"], "")
+        order = [c for c in self.modem.calls if c in ("AT+QPOWD=1", "AT+CFUN=1")]
+        self.assertEqual(order.count("AT+CFUN=1"), 2)
+        # The next change sends the one left over as well.
+        self.lpac = fake
+        self.job(self.cell.esim_delete, ICCID_OPERATOR)
+        self.assertEqual(self.cell.get()["job"]["state"], "done")
+        notes = [c[0][4] for c in self.lpac_calls() if c[0][1:3] == ["notification", "process"]]
+        self.assertEqual(notes, [ICCID_MAKER[-2:], ICCID_MAKER[-2:]])
+
     def test_nothing_that_cuts_while_mowing(self):
         self.may_change = False
         for call in (self.cell.esim_enable, self.cell.esim_disable, self.cell.esim_delete):
