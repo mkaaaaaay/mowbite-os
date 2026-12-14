@@ -353,13 +353,14 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
         {{"de",
           {"Messer abgelehnt",
            "Die Platine hat das Messer abgelehnt oder einen Fehler des Messermotors gemeldet.",
-           "Drücke STOP am Mäher und warte, bis das Messer steht. Prüfe erst dann, ob es sich frei dreht, löse den "
-           "Notaus und schalte das Messer wieder ein. Bleibt es dabei, sichere das Protokoll."}},
+           "Drück STOP am Mäher und warte, bis das Messer komplett stillsteht. Prüfe erst dann, ob es sich frei "
+           "drehen lässt, setz den Notaus zurück und schalte das Messer wieder ein. Klappt es weiterhin nicht, sichere "
+           "das Protokoll."}},
          {"en",
           {"Blade refused",
            "The board refused the blade or reported a fault of the blade motor.",
-           "Press STOP at the mower and wait until the blade stands still. Only then check that it turns freely, "
-           "release the emergency and switch the blade on again. If it stays so, save the log."}}}}},
+           "Press STOP at the mower and wait until the blade has stopped completely. Only then check that it turns "
+           "freely, reset the emergency and switch the blade on again. If it still does not work, save the log."}}}}},
       {"REQUESTED",
        {"Switched off on request",
         {},
@@ -907,11 +908,11 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
        {"An obstacle is in the way: the mower stands with the blade off until the way is seen free",
         {Text("kind", "What held it: a person or animal before an object", false, ObstacleKinds())},
         {{"de",
-          {"Hindernis im Weg", "Die Kamera sieht etwas im Weg. Solange startet der Mäher nicht.",
-           "Nimm das Hindernis weg und starte dann erneut."}},
+          {"Hindernis im Weg", "Die Kamera erkennt ein Hindernis im Weg – solange startet der Mäher nicht.",
+           "Räum das Hindernis weg und starte dann erneut."}},
          {"en",
-          {"Obstacle in the way", "The camera sees something in the way. The mower does not start while it does.",
-           "Take the obstacle away, then start again."}}}}},
+          {"Obstacle in the way", "The camera detects an obstacle in the way – the mower does not start while it does.",
+           "Clear the obstacle away, then start again."}}}}},
       {"OBSTACLES_COVER_REST",
        {"The plan cut anew by the obstacles kept in mind leaves nothing of the area to mow: the rest of it is left out",
         {Number("left_out", "m", "The paths of the area left unmowed")},
@@ -1555,16 +1556,16 @@ ReasonEntry ObstacleWait() {
   return WithTexts(R("OBSTACLE", "warning", "auto"),
                    {{"de",
                      {"Hindernis im Weg",
-                      "Die Kamera sieht etwas im Weg. Der Mäher steht mit ausgeschaltetem Messer und fährt von selbst "
-                      "weiter, sobald der Platz frei ist.",
-                      "Nimm das Hindernis weg. Mäher und Messer laufen von selbst wieder an, sobald die Kamera den Weg "
-                      "frei sieht: Drücke vorher STOP am Mäher, wenn du nah an ihn heran musst."}},
+                      "Die Kamera erkennt ein Hindernis im Weg. Der Mäher wartet mit ausgeschaltetem Messer und fährt "
+                      "automatisch weiter, sobald der Weg wieder frei ist.",
+                      "Räum das Hindernis aus dem Weg. Achtung: Mäher und Messer laufen von selbst wieder an, sobald "
+                      "die Kamera freie Bahn sieht – drück vorher STOP am Mäher, wenn du nah heran musst."}},
                     {"en",
                      {"Obstacle in the way",
-                      "The camera sees something in the way. The mower stands with the blade off and goes on by itself "
-                      "once the place is free.",
-                      "Take the obstacle away. The mower and the blade start again by themselves once the camera sees "
-                      "the way free: press STOP at the mower first if you have to get close to it."}}});
+                      "The camera detects an obstacle in the way. The mower waits with the blade off and goes on by "
+                      "itself once the way is clear again.",
+                      "Clear the obstacle out of the way. Caution: the mower and the blade start again by themselves "
+                      "once the camera sees a clear path – press STOP at the mower first if you have to get close."}}});
 }
 
 // No room to start a way (a turn the follower refused, a start the planner refused): got free, on along the way

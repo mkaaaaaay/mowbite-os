@@ -26545,13 +26545,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Nimm das Hindernis weg und starte dann erneut.",
-            "help": "Die Kamera sieht etwas im Weg. Solange startet der Mäher nicht.",
+            "fix": "Räum das Hindernis weg und starte dann erneut.",
+            "help": "Die Kamera erkennt ein Hindernis im Weg – solange startet der Mäher nicht.",
             "name": "Hindernis im Weg"
           },
           "en": {
-            "fix": "Take the obstacle away, then start again.",
-            "help": "The camera sees something in the way. The mower does not start while it does.",
+            "fix": "Clear the obstacle away, then start again.",
+            "help": "The camera detects an obstacle in the way – the mower does not start while it does.",
             "name": "Obstacle in the way"
           }
         }
@@ -26785,13 +26785,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Nimm das Hindernis weg und starte dann erneut.",
-            "help": "Die Kamera sieht etwas im Weg. Solange startet der Mäher nicht.",
+            "fix": "Räum das Hindernis weg und starte dann erneut.",
+            "help": "Die Kamera erkennt ein Hindernis im Weg – solange startet der Mäher nicht.",
             "name": "Hindernis im Weg"
           },
           "en": {
-            "fix": "Take the obstacle away, then start again.",
-            "help": "The camera sees something in the way. The mower does not start while it does.",
+            "fix": "Clear the obstacle away, then start again.",
+            "help": "The camera detects an obstacle in the way – the mower does not start while it does.",
             "name": "Obstacle in the way"
           }
         }
@@ -28219,13 +28219,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Nimm das Hindernis weg und starte dann erneut.",
-            "help": "Die Kamera sieht etwas im Weg. Solange startet der Mäher nicht.",
+            "fix": "Räum das Hindernis weg und starte dann erneut.",
+            "help": "Die Kamera erkennt ein Hindernis im Weg – solange startet der Mäher nicht.",
             "name": "Hindernis im Weg"
           },
           "en": {
-            "fix": "Take the obstacle away, then start again.",
-            "help": "The camera sees something in the way. The mower does not start while it does.",
+            "fix": "Clear the obstacle away, then start again.",
+            "help": "The camera detects an obstacle in the way – the mower does not start while it does.",
             "name": "Obstacle in the way"
           }
         }
@@ -28790,12 +28790,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Drücke STOP am Mäher und warte, bis das Messer steht. Prüfe erst dann, ob es sich frei dreht, löse den Notaus und schalte das Messer wieder ein. Bleibt es dabei, sichere das Protokoll.",
+            "fix": "Drück STOP am Mäher und warte, bis das Messer komplett stillsteht. Prüfe erst dann, ob es sich frei drehen lässt, setz den Notaus zurück und schalte das Messer wieder ein. Klappt es weiterhin nicht, sichere das Protokoll.",
             "help": "Die Platine hat das Messer abgelehnt oder einen Fehler des Messermotors gemeldet.",
             "name": "Messer abgelehnt"
           },
           "en": {
-            "fix": "Press STOP at the mower and wait until the blade stands still. Only then check that it turns freely, release the emergency and switch the blade on again. If it stays so, save the log.",
+            "fix": "Press STOP at the mower and wait until the blade has stopped completely. Only then check that it turns freely, reset the emergency and switch the blade on again. If it still does not work, save the log.",
             "help": "The board refused the blade or reported a fault of the blade motor.",
             "name": "Blade refused"
           }
@@ -29289,13 +29289,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Nimm das Hindernis weg und starte dann erneut.",
-            "help": "Die Kamera sieht etwas im Weg. Solange startet der Mäher nicht.",
+            "fix": "Räum das Hindernis weg und starte dann erneut.",
+            "help": "Die Kamera erkennt ein Hindernis im Weg – solange startet der Mäher nicht.",
             "name": "Hindernis im Weg"
           },
           "en": {
-            "fix": "Take the obstacle away, then start again.",
-            "help": "The camera sees something in the way. The mower does not start while it does.",
+            "fix": "Clear the obstacle away, then start again.",
+            "help": "The camera detects an obstacle in the way – the mower does not start while it does.",
             "name": "Obstacle in the way"
           }
         }
@@ -32227,13 +32227,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Nimm das Hindernis weg. Mäher und Messer laufen von selbst wieder an, sobald die Kamera den Weg frei sieht: Drücke vorher STOP am Mäher, wenn du nah an ihn heran musst.",
-            "help": "Die Kamera sieht etwas im Weg. Der Mäher steht mit ausgeschaltetem Messer und fährt von selbst weiter, sobald der Platz frei ist.",
+            "fix": "Räum das Hindernis aus dem Weg. Achtung: Mäher und Messer laufen von selbst wieder an, sobald die Kamera freie Bahn sieht – drück vorher STOP am Mäher, wenn du nah heran musst.",
+            "help": "Die Kamera erkennt ein Hindernis im Weg. Der Mäher wartet mit ausgeschaltetem Messer und fährt automatisch weiter, sobald der Weg wieder frei ist.",
             "name": "Hindernis im Weg"
           },
           "en": {
-            "fix": "Take the obstacle away. The mower and the blade start again by themselves once the camera sees the way free: press STOP at the mower first if you have to get close to it.",
-            "help": "The camera sees something in the way. The mower stands with the blade off and goes on by itself once the place is free.",
+            "fix": "Clear the obstacle out of the way. Caution: the mower and the blade start again by themselves once the camera sees a clear path – press STOP at the mower first if you have to get close.",
+            "help": "The camera detects an obstacle in the way. The mower waits with the blade off and goes on by itself once the way is clear again.",
             "name": "Obstacle in the way"
           }
         }

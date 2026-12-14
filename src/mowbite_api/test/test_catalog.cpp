@@ -263,7 +263,7 @@ TEST(Catalog, NoHandAtTheBladeWithoutStop) {
       for (const auto& reason : group.reasons) {
         for (const auto& [language, text] : reason.texts) {
           const std::string all = text.help + text.fix;
-          if (all.find(language == "de" ? "frei dreht" : "turns freely") == std::string::npos) continue;
+          if (all.find(language == "de" ? "frei dreh" : "turns freely") == std::string::npos) continue;
           EXPECT_NE(all.find("STOP"), std::string::npos) << group.type << "/" << reason.code << " " << language;
         }
       }
