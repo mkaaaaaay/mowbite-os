@@ -1598,10 +1598,6 @@ Geometry LogicNode::FactoryGeometry() {
   return Geometry(platform, factory);
 }
 
-std::string LogicNode::GeometryPath() const {
-  return data_dir_.empty() ? "" : data_dir_ + "/geometry.json";
-}
-
 // properties.recorded_body of an area recorded now. Called with the mutex held.
 std::string LogicNode::RecordedBodyText() const {
   json body = geometry_.RecordedBody();
@@ -1642,29 +1638,6 @@ void LogicNode::SendRecordedBody() {
                                  Step();
                                })
           .request_id;
-}
-
-// What robot.geometry.set saved. A file that cannot be read stays as it is, the dimensions of the platform hold.
-void LogicNode::LoadGeometryEntries() {
-  const std::string path = GeometryPath();
-  if (path.empty()) {
-    RCLCPP_WARN(get_logger(), "No data_dir: what robot.geometry.set changes is gone after a restart");
-    return;
-  }
-  std::ifstream in(path);
-  if (!in) return;
-  std::stringstream text;
-  text << in.rdbuf();
-  std::string why;
-  if (geometry_.Load(text.str(), &why)) {
-    RCLCPP_INFO(get_logger(), "Dimensions of the mower from %s (version %d)", path.c_str(), geometry_.version());
-    if (const auto blade = geometry_.BladeOutside()) {
-      RCLCPP_WARN(get_logger(), "%s: robot.geometry.set changes blade and body only once the blade lies on it",
-                  blade->message.c_str());
-    }
-  } else {
-    RCLCPP_ERROR(get_logger(), "%s is not valid (%s), the dimensions of the platform hold", path.c_str(), why.c_str());
-  }
 }
 
 void LogicNode::PublishGeometry() {

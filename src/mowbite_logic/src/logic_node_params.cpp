@@ -1,5 +1,5 @@
 // The settings of the logic at the node: the parameter files, what params.set saved, mower_logic.json and
-// params/json.
+// params/json, and what robot.geometry.set saved.
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -93,6 +93,33 @@ void LogicNode::PublishLogicParams() {
   limits.max_position_accuracy = params.Get("max_position_accuracy");
   limits.gps_timeout = params.Get("gps_timeout");
   gps_limits_pub_->publish(limits);
+}
+
+std::string LogicNode::GeometryPath() const {
+  return data_dir_.empty() ? "" : data_dir_ + "/geometry.json";
+}
+
+// What robot.geometry.set saved. A file that cannot be read stays as it is, the dimensions of the platform hold.
+void LogicNode::LoadGeometryEntries() {
+  const std::string path = GeometryPath();
+  if (path.empty()) {
+    RCLCPP_WARN(get_logger(), "No data_dir: what robot.geometry.set changes is gone after a restart");
+    return;
+  }
+  std::ifstream in(path);
+  if (!in) return;
+  std::stringstream text;
+  text << in.rdbuf();
+  std::string why;
+  if (geometry_.Load(text.str(), &why)) {
+    RCLCPP_INFO(get_logger(), "Dimensions of the mower from %s (version %d)", path.c_str(), geometry_.version());
+    if (const auto blade = geometry_.BladeOutside()) {
+      RCLCPP_WARN(get_logger(), "%s: robot.geometry.set changes blade and body only once the blade lies on it",
+                  blade->message.c_str());
+    }
+  } else {
+    RCLCPP_ERROR(get_logger(), "%s is not valid (%s), the dimensions of the platform hold", path.c_str(), why.c_str());
+  }
 }
 
 }  // namespace mowbite_logic
