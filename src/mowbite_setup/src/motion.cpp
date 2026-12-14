@@ -191,7 +191,7 @@ std::vector<Refusal> Program::DriveProblems(const Step& step, double now) const 
   } else {
     // A step with firmware starts with the latch of the firmware and of the inputs the steps before it switched; its
     // opening releases them once no input shows (TickOpening).
-    const uint32_t opens = step.firmware ? FirmwareBit() | LatchBit() | InputBits() : 0;
+    const uint32_t opens = step.firmware ? Openable() : 0;
     if ((hardware_.emergency_reason & ~opens) != 0) {
       problems.push_back(Refuse("EMERGENCY", "An emergency stands: " + mowbite_api::EmergencyNames(static_cast<int>(
                                                                          hardware_.emergency_reason))));

@@ -2244,6 +2244,21 @@ TEST(Firmware, AnInputThatBringsAnotherFails) {
   EXPECT_EQ(mower.program.Export()["runs"][0]["result"], "failed");
 }
 
+// A stop latched between two steps of the measurement is not the measurement's: the next step does not open it.
+TEST(Firmware, AnEmergencyLatchedBetweenStepsIsNotOpened) {
+  FwMower mower;
+  ASSERT_EQ(mower.Start("fw_link", kLinkConfirm), "");
+  ASSERT_EQ(mower.RunToEnd(20)["state"], "ok");
+  mower.Press(&Mower::press_stop);
+  mower.Run(1.0);
+  ASSERT_NE(mower.hardware.emergency_reason & Bit("STOP"), 0u);
+  const int releases = mower.releases;
+  EXPECT_EQ(mower.Start("fw_stop", nullptr), "EMERGENCY");
+  mower.Run(5.0);
+  EXPECT_EQ(mower.releases, releases);
+  EXPECT_NE(mower.hardware.emergency_reason & Bit("STOP"), 0u);
+}
+
 // The signal tells the driver whether the running step confirmed the blade off the mower.
 TEST(Firmware, TheSignalSaysWhetherTheBladeIsRemoved) {
   FwMower mower;

@@ -719,7 +719,11 @@ class Program {
   void BeginMeasured(double now, double wall);
   void TickClears(double now);
   void AskClear(double now);
-  void ReleaseMeasured(double now, const std::string& why);
+  // Releases the emergencies in allowed (ReleaseMeasured) while no input shows.
+  void ReleaseMeasured(double now, const std::string& why, uint32_t allowed);
+  // The emergencies a step of the measurement may open at its start: the firmware, the latch and the inputs the
+  // steps before it left latched.
+  uint32_t Openable() const;
   void TickLink(double now, double wall);
   json LinkValues(const LinkSum& sum, const Step& step, bool final) const;
   // The first value of LinkValues outside of its bounds, as fields of LIMIT; nothing when all hold.
@@ -823,6 +827,8 @@ class Program {
   std::vector<Line> lines_;
   double inputs_stamp_ = 0;
   std::optional<OwnLatch> own_;
+  // The inputs latched when the last step of the measurement ended, less those released since.
+  uint32_t measure_left_ = 0;
   std::optional<ReleaseRequest> release_;
   bool inputs_known_ = false;
   bool learning_ = false;

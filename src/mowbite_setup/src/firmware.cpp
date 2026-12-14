@@ -128,8 +128,17 @@ std::string Program::FirmwareEntry() const {
   return entry + capabilities_.device_hash;
 }
 
+uint32_t Program::Openable() const {
+  return FirmwareBit() | LatchBit() | measure_left_;
+}
+
 std::vector<Refusal> Program::MeasureProblems(const Step& step) const {
   std::vector<Refusal> problems;
+  if ((hardware_.emergency_reason & ~Openable()) != 0) {
+    problems.push_back(Refuse("EMERGENCY", "An emergency stands: " + mowbite_api::EmergencyNames(static_cast<int>(
+                                                                       hardware_.emergency_reason))));
+    return problems;
+  }
   if (!MeasureOffered()) {
     if (MeasureShown()) {
       problems.push_back(Refuse("FIRMWARE_OLDER", "A board is older than every listed firmware: update it first"));
@@ -323,7 +332,7 @@ void Program::TickOpening(double now, double wall) {
     }
     return;
   }
-  if (now - run.began >= kOpenLead) ReleaseMeasured(now, "the firmware measurement opened");
+  if (now - run.began >= kOpenLead) ReleaseMeasured(now, "the firmware measurement opened", Openable());
 }
 
 void Program::BeginMeasured(double now, double wall) {
@@ -365,8 +374,7 @@ void Program::AskClear(double now) {
 
 // Releases the latch of the window and the emergencies of the inputs the measurement brought, at most once a second
 // and only while no input shows: a release with a flag standing would clear the board as well.
-void Program::ReleaseMeasured(double now, const std::string& why) {
-  static const uint32_t allowed = FirmwareBit() | LatchBit() | InputBits();
+void Program::ReleaseMeasured(double now, const std::string& why, uint32_t allowed) {
   Run& run = *run_;
   const uint32_t reason = hardware_.emergency_reason;
   if (reason == 0 || (reason & ~allowed) != 0 || Signal("stop") || Signal("lift") || Signal("bumper")) return;
@@ -552,7 +560,9 @@ void Program::TickLatch(double now, double wall) {
         run.latch = Latch::kSettle;
         return;
       }
-      if (!signal) ReleaseMeasured(now, "a part of " + step.id + " was checked");
+      if (!signal) {
+        ReleaseMeasured(now, "a part of " + step.id + " was checked", FirmwareBit() | LatchBit() | InputBits());
+      }
       if (now - run.part_began > step.Number("time")) {
         Fail("NOT_DONE", "The input " + part.role + " did not switch in time", json::object(), now, wall);
       } else if (!run.armed) {

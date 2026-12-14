@@ -307,6 +307,7 @@ void Program::OnHardware(const Hardware& hardware, double now) {
   const bool latch = run_ && !run_->opening && StepOf(*run_).check == "latch";
   const bool before = latch && Signal(StepOf(*run_).parts[run_->part].role);
   hardware_ = hardware;
+  measure_left_ &= hardware.emergency_reason;
   if (before && !Signal(StepOf(*run_).parts[run_->part].role)) run_->released = now;
   hardware_at_ = now;
   NoteTrigger(now);
@@ -574,6 +575,7 @@ void Program::EndRun(double now) {
   const Step& step = StepOf(*run_);
   if (IsDrive(step)) EndMotion(step);
   if (step.firmware && step.check != "firmware") measure_end_ = step.id;
+  if (step.firmware) measure_left_ = hardware_.emergency_reason & InputBits();
   Record& record = RecordOf(step);
   if (!record.assign.is_null()) {
     record.assign = nullptr;
@@ -1378,6 +1380,7 @@ std::optional<Refusal> Program::Reset(const json& params, double wall) {
   restart_wanted_ = false;
   run_.reset();
   own_.reset();
+  measure_left_ = 0;
   release_.reset();
   const Step* firmware = FirmwareStep();
   const bool measured = firmware && !layer_.Get(firmware->Word("node"), mowbite_api::kMeasuredFirmware).is_null();
