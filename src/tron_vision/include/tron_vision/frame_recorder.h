@@ -19,8 +19,9 @@ struct RecordLimits {
 };
 
 // Keeps camera images as they came, each as <ms>.jpg with a text <ms>.txt beside it, <ms> the capture time on the
-// monotonic clock. Together they stay within max_bytes and keep_s, the oldest go first. Files appear complete under
-// their name. A write that fails ends the recording for the life of the process.
+// monotonic clock. Together they stay within max_bytes and keep_s, the oldest go first; images named at or after a
+// new one are of another run of that clock and go as well. Files appear complete under their name. A write that fails
+// ends the recording for the life of the process.
 class FrameRecorder {
  public:
   explicit FrameRecorder(RecordLimits limits);
