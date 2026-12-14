@@ -24,6 +24,7 @@
 #include <rclcpp_components/register_node_macro.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <stdexcept>
+#include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <vector>
 
@@ -191,6 +192,12 @@ class SafetyNode : public rclcpp::Node {
       std::lock_guard<std::mutex> lock(mutex_);
       PollLock();
     }
+    lock_unwritten_sub_ = create_subscription<std_msgs::msg::Bool>(
+        mowbite_hold::kLockUnwrittenTopic, LatchedQos(), [this](const std_msgs::msg::Bool::ConstSharedPtr& msg) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          lock_watch_->SetUnwritten(msg->data);
+          PollLock();
+        });
     timer_ = create_wall_timer(std::chrono::milliseconds(100), [this] { OnTimer(); });
     watch_ = mowbite_watch::Attach(*this, kWatchLimit);
   }
@@ -569,6 +576,7 @@ class SafetyNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::RobotPose>::SharedPtr dock_pose_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr map_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::MapStatus>::SharedPtr map_status_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr lock_unwritten_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::GpsLimits>::SharedPtr limits_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr params_sub_;
   rclcpp::Service<SetEmergency>::SharedPtr release_srv_;

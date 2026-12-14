@@ -175,6 +175,26 @@ TEST_F(LockDir, WatchReadsAnUnchangedFileOnce) {
   }
 }
 
+// A lock the setup program owes but cannot write holds closed over a missing file, until it is written.
+TEST_F(LockDir, WatchClosesWhileTheSetupCannotWriteTheLock) {
+  SafetyLockWatch watch(path_);
+  EXPECT_FALSE(watch.Poll().closed);
+  watch.SetUnwritten(true);
+  EXPECT_TRUE(watch.last().closed);
+  EXPECT_TRUE(watch.Poll().closed);
+  EXPECT_FALSE(watch.last().text.empty());
+  Put(SafetyLockText(Failed(3)));
+  EXPECT_EQ(watch.Poll().failures, 3u);
+  watch.SetUnwritten(false);
+  EXPECT_TRUE(watch.last().closed);
+  std::filesystem::remove(path_);
+  EXPECT_FALSE(watch.Poll().closed);
+  // Without a path the setup program has no file either: closed all the same.
+  SafetyLockWatch none("");
+  none.SetUnwritten(true);
+  EXPECT_TRUE(none.Poll().closed);
+}
+
 TEST_F(LockDir, WatchClosesWhenItCannotLook) {
   if (::geteuid() == 0) GTEST_SKIP() << "root looks into any folder";
   SafetyLockWatch watch(path_);

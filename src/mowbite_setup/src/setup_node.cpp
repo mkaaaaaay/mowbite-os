@@ -315,6 +315,8 @@ class SetupNode : public rclcpp::Node {
         });
     measure_pub_ = create_publisher<mowbite_msgs::msg::FirmwareMeasure>("setup/firmware_measure", 10);
     schedule_ready_pub_ = create_publisher<std_msgs::msg::Bool>("setup/schedule_ready", LatchedQos(1));
+    lock_unwritten_pub_ = create_publisher<std_msgs::msg::Bool>(mowbite_hold::kLockUnwrittenTopic, LatchedQos(1));
+    PublishLockUnwritten(false);
     motion_pub_ = create_publisher<mowbite_msgs::msg::SetupMotion>("setup/motion", 10);
     cmd_pub_ = create_publisher<geometry_msgs::msg::Twist>("setup/cmd_vel", 10);
     silence_client_ = create_client<SilenceDriver>("hw/silence");
@@ -479,7 +481,17 @@ class SetupNode : public rclcpp::Node {
     if (written && !before) RCLCPP_INFO(get_logger(), "%s is written again", LockPath().c_str());
     lock_tried_ = now;
     program_->LockWritten(written);
-    if (written != before) state_due_ = true;
+    if (written != before) {
+      state_due_ = true;
+      PublishLockUnwritten(!written);
+    }
+  }
+
+  // The readers of the lock hold it closed while one that is due cannot be written.
+  void PublishLockUnwritten(bool unwritten) {
+    std_msgs::msg::Bool msg;
+    msg.data = unwritten;
+    lock_unwritten_pub_->publish(msg);
   }
 
   // The parameter file the program wrote for this mower, and what the file kept by hand overrules of it
@@ -1066,6 +1078,7 @@ class SetupNode : public rclcpp::Node {
   rclcpp::TimerBase::SharedPtr choice_timer_;
   rclcpp::TimerBase::SharedPtr camera_timer_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr schedule_ready_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr lock_unwritten_pub_;
   std::optional<bool> schedule_ready_;
   rclcpp::Publisher<mowbite_msgs::msg::RobotState>::SharedPtr robot_state_pub_;
   std::unique_ptr<mowbite_watch::Attached> watch_;

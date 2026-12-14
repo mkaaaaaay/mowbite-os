@@ -59,13 +59,19 @@ SafetyLock ReadSafetyLock(const std::string& path);
 // The one rule: open with a safety measurement date and no closed lock.
 bool SafetyMeasured(const std::string& date, const SafetyLock& lock);
 
+// Latched std_msgs/Bool of the setup program: true while a lock it owes cannot be written (full or read-only
+// data_dir). Every reader of the file takes it as closed.
+constexpr char kLockUnwrittenTopic[] = "setup/lock_unwritten";
+
 // The readers' view of the file: one stat per poll, read again only when the file changed.
 class SafetyLockWatch {
  public:
-  // An empty path is never closed.
+  // An empty path is never closed by the file.
   explicit SafetyLockWatch(std::string path);
   const SafetyLock& Poll();
-  // What the last poll found.
+  // From kLockUnwrittenTopic: closed while true, whatever the file says.
+  void SetUnwritten(bool unwritten);
+  // What the last poll found, with the lock that is not written.
   const SafetyLock& last() const {
     return lock_;
   }
@@ -83,8 +89,12 @@ class SafetyLockWatch {
     }
   };
 
+  void Merge();
+
   std::string path_;
   std::optional<Identity> seen_;
+  SafetyLock file_;
+  bool unwritten_ = false;
   SafetyLock lock_;
 };
 

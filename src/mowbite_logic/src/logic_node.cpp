@@ -296,6 +296,12 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
   // Volatile and never latched: a restart replays no old press.
   button_sub_ = create_subscription<mowbite_msgs::msg::ButtonEvent>(
       "hw/button", rclcpp::QoS(10).reliable(), [this](const mowbite_msgs::msg::ButtonEvent& msg) { OnButton(msg); });
+  // Taken with the next poll of the lock.
+  lock_unwritten_sub_ = create_subscription<std_msgs::msg::Bool>(
+      mowbite_hold::kLockUnwrittenTopic, LatchedQos(1), [this](const std_msgs::msg::Bool::ConstSharedPtr& msg) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        lock_watch_->SetUnwritten(msg->data);
+      });
   caps_sub_ = create_subscription<mowbite_msgs::msg::HardwareCapabilities>(
       "hw/capabilities", LatchedQos(1), [this](const mowbite_msgs::msg::HardwareCapabilities::ConstSharedPtr& msg) {
         {

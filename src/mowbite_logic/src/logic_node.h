@@ -606,6 +606,7 @@ class LogicNode : public rclcpp::Node {
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr teleop_sub_;
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr follower_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::HardwareCapabilities>::SharedPtr caps_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr lock_unwritten_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::ButtonEvent>::SharedPtr button_sub_;
   rclcpp::Client<PlanTransit>::SharedPtr transit_client_;
   rclcpp::Client<WaysOut>::SharedPtr ways_out_client_;

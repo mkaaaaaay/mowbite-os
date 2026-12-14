@@ -130,25 +130,42 @@ SafetyLockWatch::SafetyLockWatch(std::string path) : path_(std::move(path)) {
 }
 
 const SafetyLock& SafetyLockWatch::Poll() {
-  if (path_.empty()) return lock_;
-  struct stat st {};
-  if (::stat(path_.c_str(), &st) != 0) {
-    const int e = errno;
-    seen_.reset();
-    lock_ = SafetyLock();
-    if (e == ENOENT) return lock_;
-    lock_.closed = lock_.unreadable = true;
-    lock_.text = "cannot stat " + path_ + ": " + ErrorText(e);
-    return lock_;
+  if (!path_.empty()) {
+    struct stat st {};
+    if (::stat(path_.c_str(), &st) != 0) {
+      const int e = errno;
+      seen_.reset();
+      file_ = SafetyLock();
+      if (e != ENOENT) {
+        file_.closed = file_.unreadable = true;
+        file_.text = "cannot stat " + path_ + ": " + ErrorText(e);
+      }
+    } else {
+      const Identity id{st.st_dev, st.st_ino, st.st_size, static_cast<int64_t>(st.st_mtim.tv_sec),
+                        static_cast<int64_t>(st.st_mtim.tv_nsec)};
+      if (!seen_ || !(*seen_ == id)) {
+        seen_ = id;
+        file_ = ReadSafetyLock(path_);
+        // Gone between stat and open: looked at again with the next poll.
+        if (!file_.closed) seen_.reset();
+      }
+    }
   }
-  const Identity id{st.st_dev, st.st_ino, st.st_size, static_cast<int64_t>(st.st_mtim.tv_sec),
-                    static_cast<int64_t>(st.st_mtim.tv_nsec)};
-  if (seen_ && *seen_ == id) return lock_;
-  seen_ = id;
-  lock_ = ReadSafetyLock(path_);
-  // Gone between stat and open: looked at again with the next poll.
-  if (!lock_.closed) seen_.reset();
+  Merge();
   return lock_;
+}
+
+void SafetyLockWatch::SetUnwritten(bool unwritten) {
+  unwritten_ = unwritten;
+  Merge();
+}
+
+void SafetyLockWatch::Merge() {
+  lock_ = file_;
+  if (unwritten_ && !lock_.closed) {
+    lock_.closed = true;
+    lock_.text = "the setup program owes a lock it cannot write";
+  }
 }
 
 }  // namespace mowbite_hold

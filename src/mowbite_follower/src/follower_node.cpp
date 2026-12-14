@@ -21,6 +21,7 @@
 #include <stdexcept>
 #include <rclcpp_action/rclcpp_action.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/string.hpp>
 
 #include "mowbite_follower/guard.h"
@@ -172,6 +173,12 @@ class FollowerNode : public rclcpp::Node {
     const std::string data_dir = declare_parameter("data_dir", std::string());
     lock_watch_ = std::make_unique<mowbite_hold::SafetyLockWatch>(
         data_dir.empty() ? "" : data_dir + "/" + mowbite_hold::kSafetyLockFile);
+    lock_unwritten_sub_ = create_subscription<std_msgs::msg::Bool>(
+        mowbite_hold::kLockUnwrittenTopic, rclcpp::QoS(1).reliable().transient_local(),
+        [this](const std_msgs::msg::Bool::ConstSharedPtr& msg) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          lock_watch_->SetUnwritten(msg->data);
+        });
 
     cmd_pub_ = create_publisher<geometry_msgs::msg::Twist>("follower/cmd_vel", 10);
     dock_cmd_pub_ = create_publisher<geometry_msgs::msg::Twist>("follower/dock_cmd_vel", 10);
@@ -683,6 +690,7 @@ class FollowerNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::RobotPose>::SharedPtr pose_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::RobotPose>::SharedPtr dock_pose_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::HardwareStatus>::SharedPtr hw_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr lock_unwritten_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::HardwareCapabilities>::SharedPtr caps_sub_;
   rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr wheel_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::GpsLimits>::SharedPtr limits_sub_;
