@@ -372,8 +372,10 @@ class Cellular:
 
     # An SMS to number (mowbite_net and the gate of alerts.py decide who and how often); it goes out once the modem
     # is registered.
-    def sms_send(self, number, text, kind="message"):
-        self._submit("sms", number=modem.check_number(number), text=modem.sms_text(text), kind=str(kind)[:24])
+    # done(ok): told once the job ended, from the thread of the service.
+    def sms_send(self, number, text, kind="message", done=None):
+        self._submit("sms", number=modem.check_number(number), text=modem.sms_text(text), kind=str(kind)[:24],
+                     done=done or (lambda ok: None))
         return {"accepted": True}
 
     def _submit(self, job, **args):
@@ -1164,7 +1166,15 @@ class Cellular:
         if not self.may_change():
             raise Refused("NOT_AT_REST", "the mower is not at rest; the connection is not changed now")
 
-    def _job_sms(self, number, text, kind):
+    def _job_sms(self, number, text, kind, done):
+        try:
+            self._send_sms(number, text, kind)
+        except Exception:
+            done(False)
+            raise
+        done(True)
+
+    def _send_sms(self, number, text, kind):
         with self._modem():
             if not self._registered and not self._wait_registered(REGISTER_WAIT):
                 raise Refused("MODEM_FAILED", "no network for an SMS")

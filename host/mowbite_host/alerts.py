@@ -16,6 +16,8 @@ from mowbite_host import Refused, modem
 COOLDOWN = {"alarm": 270, "emergency": 900}
 DEFAULT_COOLDOWN = 600
 MAX_PER_DAY = 40
+# Of those, the last ones only for an emergency and the clear of a problem.
+RESERVED = 5
 MAP_LINK = "https://maps.google.com/?q={lat:.6f},{lon:.6f}"
 KIND = re.compile(r"[a-z_]{1,24}")
 PHASES = ("", "new", "again", "clear")
@@ -50,7 +52,8 @@ def compose(text, position):
 
 
 class SmsGate:
-    """send: cellular.Cellular.sms_send."""
+    """send: cellular.Cellular.sms_send. An SMS counts for the cooldown and the day from when it is queued; one the
+    modem service could not send gives both back."""
 
     def __init__(self, send, wall=time.time):
         self.send, self.wall = send, wall
@@ -72,12 +75,26 @@ class SmsGate:
             self._sent = [t for t in self._sent if now - t < 86400]
             if now - self._last.get((number, kind, phase), -1e12) < COOLDOWN.get(kind, DEFAULT_COOLDOWN):
                 return "waiting"
-            if len(self._sent) >= MAX_PER_DAY:
+            reserved = kind == "emergency" or phase == "clear"
+            if len(self._sent) >= MAX_PER_DAY - (0 if reserved else RESERVED):
                 return "limit"
-            try:
-                self.send(number, compose(text, point), kind)
-            except Refused:
-                return "refused"
-            self._last[(number, kind, phase)] = now
+            key = (number, kind, phase)
+            before = self._last.get(key)
+            self._last[key] = now
             self._sent.append(now)
-            return "queued"
+        try:
+            self.send(number, compose(text, point), kind, done=lambda ok: ok or self._give_back(key, before, now))
+        except Refused:
+            self._give_back(key, before, now)
+            return "refused"
+        return "queued"
+
+    def _give_back(self, key, before, t):
+        with self._lock:
+            if self._last.get(key) == t:
+                if before is None:
+                    del self._last[key]
+                else:
+                    self._last[key] = before
+            if t in self._sent:
+                self._sent.remove(t)

@@ -1554,12 +1554,14 @@ class Gate(unittest.TestCase):
         self.now = 1_765_350_000.0
         self.sent = []
         self.refuse = False
+        self.done = []
         self.gate = alerts.SmsGate(self.send, lambda: self.now)
 
-    def send(self, number, text, kind):
+    def send(self, number, text, kind, done):
         if self.refuse:
             raise Refused("BUSY", "full")
         self.sent.append((number, text, kind))
+        self.done.append(done)
 
     def test_position_only_to_the_owner(self):
         where = {"lat": 52.123456789, "lon": 8.5}
@@ -1591,10 +1593,29 @@ class Gate(unittest.TestCase):
         for _ in range(60):
             self.now += 301
             self.gate.sms(self.OWNER, "alarm", "f")
-        self.assertEqual(len(self.sent), alerts.MAX_PER_DAY)
+        self.assertEqual(len(self.sent), alerts.MAX_PER_DAY - alerts.RESERVED)
         self.assertEqual(self.gate.sms(self.OTHER, "rain", "g"), "limit")
+        # The rest of the day is kept for an emergency and the clear of a problem.
+        self.assertEqual(self.gate.sms(self.OTHER, "emergency", "g", phase="new"), "queued")
+        self.assertEqual(self.gate.sms(self.OTHER, "alarm", "g", phase="clear"), "queued")
         self.now += 86400
         self.assertEqual(self.gate.sms(self.OTHER, "rain", "h"), "queued")
+
+    def test_an_sms_that_did_not_go_out_gives_back_cooldown_and_day(self):
+        self.assertEqual(self.gate.sms(self.OWNER, "alarm", "a"), "queued")
+        self.assertEqual(self.gate.sms(self.OWNER, "alarm", "a"), "waiting")
+        self.done[-1](False)
+        self.assertEqual(self.gate.sms(self.OWNER, "alarm", "a"), "queued")
+        self.done[-1](True)
+        self.assertEqual(self.gate.sms(self.OWNER, "alarm", "a"), "waiting")
+        # A day of SMS that all failed leaves the day free.
+        for _ in range(alerts.MAX_PER_DAY):
+            self.now += alerts.DEFAULT_COOLDOWN + 1
+            self.gate.sms(self.OWNER, "rain", "b")
+        self.assertEqual(self.gate.sms(self.OTHER, "rain", "c"), "limit")
+        for done in self.done[2:]:
+            done(False)
+        self.assertEqual(self.gate.sms(self.OTHER, "rain", "c"), "queued")
 
     def test_refused_and_checks(self):
         self.refuse = True
