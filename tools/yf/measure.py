@@ -70,6 +70,7 @@ from geometry_msgs.msg import Twist, TwistStamped, Vector3
 from mowbite_msgs.msg import HardwareCapabilities, HardwareStatus
 from mowbite_msgs.srv import SetBlade, SetEmergency, SilenceDriver
 from rclpy.qos import QoSProfile, DurabilityPolicy, qos_profile_sensor_data
+from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import Imu
 
 AIR_WHEEL_SPEED = 0.1
@@ -2875,6 +2876,14 @@ def interrupted(*_):
     raise KeyboardInterrupt()
 
 
+def start_ros():
+    """rclpy without its own signal handlers: Ctrl+C, TERM and HUP raise KeyboardInterrupt here, and the context stays
+    valid for the stops in the cleanup."""
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, interrupted)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--platform", choices=["nx60i", "tron"], default="nx60i")
@@ -2974,13 +2983,11 @@ def main(argv=None):
           f"{AIR_WHEEL_SPEED} m/s in the air" + ("" if tron else f", {GROUND_WHEEL_SPEED} m/s in M8")
           + "; any key aborts a running step.")
     keys = Keys(args.abort_file)
-    rclpy.init()
+    start_ros()
     mower = Mower(rec, AIR_WHEEL_SPEED, args.wheel_distance)
     person = Person(keys, args.fake_flags, args.yes)
     measurement = TronMeasurement(args, rec, mower, person, keys, start) if tron else Measurement(args, rec, mower,
                                                                                                      person, keys)
-    signal.signal(signal.SIGTERM, interrupted)
-    signal.signal(signal.SIGHUP, interrupted)
     complete = False
     try:
         if start is not None:

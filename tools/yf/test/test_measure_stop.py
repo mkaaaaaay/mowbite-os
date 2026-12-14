@@ -340,5 +340,27 @@ class TestRun(unittest.TestCase):
         self.assertEqual(run.findings, ["M3: a wheel command before the STOP check"])
 
 
+class CtrlC(unittest.TestCase):
+    """Ctrl+C during a step: the stops of the cleanup still go out."""
+
+    def test_publish_after_sigint(self):
+        import signal
+        from std_msgs.msg import Empty
+        saved = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+        m.start_ros()
+        try:
+            node = m.rclpy.create_node("measure_ctrl_c")
+            pub = node.create_publisher(Empty, "measure_ctrl_c", 1)
+            with self.assertRaises(KeyboardInterrupt):
+                os.kill(os.getpid(), signal.SIGINT)
+                time.sleep(1.0)
+            pub.publish(Empty())
+            node.destroy_node()
+        finally:
+            m.rclpy.try_shutdown()
+            for sig, handler in saved.items():
+                signal.signal(sig, handler)
+
+
 if __name__ == "__main__":
     unittest.main()
