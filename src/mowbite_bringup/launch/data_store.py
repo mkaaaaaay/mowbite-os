@@ -8,7 +8,8 @@ Data from before the file counts as schema 1. On start:
   3. An operation the crash cut off (pending in data_schema.json) starts over from the backup it made first.
   4. Data older than the image: backup-D, then the steps D -> D+1 -> ... -> S. Newer data with backup-S of an earlier
      update: backup-D of it, then backup-S back, and a note for the logic and the bridge. Newer data without backup-S:
-     halt. The note stays until the user confirms it in the app or an update takes the data forward again.
+     halt. A note that waits for the user's confirmation stays until it comes, also over an update; one that does
+     not wait goes with the next update.
   5. At most two backups, the lowest number goes first, but never the one just made (needed to go back).
 Every change is a copy made to a .tmp first and renamed when complete, so a crash at any point leaves data the next
 start can go on from. data_schema.json is written last.
@@ -421,7 +422,10 @@ def _prepare(data_dir, schema, version, steps, besides=()):
                                            "pending": {"to": schema}})
         for n in range(current, schema):
             steps[n](data_dir)
-        remove(os.path.join(data_dir, ROLLBACK_NOTE))
+        # The data taken forward is the map of then: a note not confirmed yet stays open.
+        earlier = read_note(data_dir)
+        if not (earlier and earlier.get("confirm") is True):
+            remove(os.path.join(data_dir, ROLLBACK_NOTE))
     elif current > schema:
         if schema not in backups(data_dir):
             raise Halt("SCHEMA_NEWER", f"The data is newer than this image and there is no {BACKUP}{schema} "

@@ -249,14 +249,19 @@ def test_without_the_digests_of_the_update_the_age_of_the_backup_decides(data_di
     assert start(data_dir, 2)["confirm"] is True
 
 
-def test_an_open_note_stays_open_and_an_update_takes_it_away(data_dir):
+def test_an_open_note_stays_open_also_over_an_update(data_dir):
     garden(data_dir, "old")
     start(data_dir, 2)
     start(data_dir, 3)
     write(os.path.join(data_dir, "map.json"), '{"map": "new"}')
     assert start(data_dir, 2)["confirm"] is True
     note = os.path.join(data_dir, "data_rollback.json")
-    # Forward again: the note goes.
+    # Forward again: the map of then is still the one in data_dir, mowing still waits for the confirmation.
+    start(data_dir, 3)
+    assert json.loads(read(note))["confirm"] is True
+    # A note that waits for nothing goes with the update.
+    start(data_dir, 2)
+    write(note, '{"confirm": false}')
     start(data_dir, 3)
     assert not os.path.exists(note)
     # Back once more without a change, but a note of an earlier way back still open: it stays open.
