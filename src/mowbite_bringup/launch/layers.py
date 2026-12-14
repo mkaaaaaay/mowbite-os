@@ -177,14 +177,33 @@ def flat(values, prefix=""):
     return result
 
 
+def kind(value):
+    """The type a ROS parameter takes this value as; None for one it cannot hold."""
+    if isinstance(value, bool):
+        return bool
+    if isinstance(value, (int, float, str)):
+        return type(value)
+    if isinstance(value, list):
+        # rcl of Jazzy refuses a list of mixed types or with an item without value (measured 14.12.2026).
+        kinds = {kind(item) for item in value}
+        return list if None not in kinds and len(kinds - {list}) <= 1 else None
+    return None
+
+
 def sections(path):
-    """[(section, parameters)] of a parameter file in its order; ValueError when it is no parameter file."""
+    """[(section, parameters)] of a parameter file in its order; ValueError when it is no parameter file or a value is
+    none a ROS parameter can hold (no value, a list of mixed types): rcl would refuse the whole file at the start."""
     with open(path) as f:
         try:
             content = yaml.safe_load(f) or {}
-            return [(name, flat((section or {}).get("ros__parameters") or {})) for name, section in content.items()]
+            result = [(name, flat((section or {}).get("ros__parameters") or {})) for name, section in content.items()]
         except (yaml.YAMLError, AttributeError, TypeError) as error:
             raise ValueError(f"{path}: {error}")
+    for name, values in result:
+        for key, value in values.items():
+            if kind(value) is None:
+                raise ValueError(f"{path}: {name}.{key} has no value a parameter can hold: {value!r}")
+    return result
 
 
 def merged(loaded, node):

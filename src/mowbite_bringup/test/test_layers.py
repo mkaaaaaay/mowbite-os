@@ -149,6 +149,14 @@ def test_the_file_kept_by_hand_overrules_the_setup_program(tmp_path):
         layers.shadowed(found, write(tmp_path / "broken.yaml", "driver: [1\n"))
 
 
+def test_a_value_no_parameter_can_hold_makes_the_file_unreadable(tmp_path):
+    for text in ("x: [1, a]", "x: [1, 2.5]", "x:", "x: [1, null]"):
+        with pytest.raises(ValueError, match="no value a parameter can hold"):
+            layers.sections(write(tmp_path / "bad.yaml", f"driver:\n  ros__parameters:\n    {text}\n"))
+    good = "driver:\n  ros__parameters:\n    a: [1, 2]\n    b: []\n    c: [x]\n    d: 1.5\n    e: true\n"
+    assert layers.sections(write(tmp_path / "good.yaml", good))[0][1]["b"] == []
+
+
 def test_a_value_is_left_over_only_for_the_nodes_asked(tmp_path):
     base = write(tmp_path / "stack.yaml", "/**:\n  ros__parameters:\n    limit: <platform>\nlogic:\n"
                                           "  ros__parameters:\n    voltage: <platform>\n    speed: <platform>\n"
