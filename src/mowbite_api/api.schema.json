@@ -24261,11 +24261,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:101",
+  "$id": "urn:mowbite-os:api:102",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 101,
+  "x-api": 102,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -25686,7 +25686,7 @@
       "result": "#/$defs/robot.geometry.get.result"
     },
     "robot.geometry.set": {
-      "description": "Changes dimensions in IDLE, all or nothing; GEOMETRY_CHANGED follows. A body that leaves out the drive wheels (track, wheel_width, wheel_radius) is refused with WHEELS_OUTSIDE; one that leaves out a part of robot_shape counts, and GEOMETRY_CHANGED warns with SHAPE_OUTSIDE",
+      "description": "Changes dimensions in IDLE, all or nothing; GEOMETRY_CHANGED follows. A body that leaves out the drive wheels (track, wheel_width, wheel_radius) is refused with WHEELS_OUTSIDE, one that leaves out a part of the circle the blade cuts (mower_width around blade_ahead and blade_offset) with OUTSIDE_BODY and key mower_width, max the widest cut that lies on the body there. Dimensions saved with such a blade by an older version stay, and every request that names a key of the blade or the body is refused so until the blade lies on the body. A body that leaves out a part of robot_shape counts, and GEOMETRY_CHANGED warns with SHAPE_OUTSIDE",
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/robot.geometry.set.params",
@@ -26370,7 +26370,7 @@
       },
       "AUTH_REQUEST_CONFLICT": {
         "class": "cause",
-        "description": "Two devices asked for the window at the same time: both requests lapsed",
+        "description": "Two devices asked for the window at the same time: both requests lapsed, and for 2 min no new one is taken",
         "fields": {},
         "resume": "user",
         "severity": "warning"
@@ -26545,13 +26545,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Nimm das Hindernis weg. Sieht die Kamera es nicht mehr, kann der Mäher mit Fortsetzen weiterfahren.",
-            "help": "Die Kamera sieht etwas im Weg. Der Mäher steht mit ausgeschaltetem Messer und fährt weiter, sobald der Platz frei ist.",
+            "fix": "Nimm das Hindernis weg und starte dann erneut.",
+            "help": "Die Kamera sieht etwas im Weg. Solange startet der Mäher nicht.",
             "name": "Hindernis im Weg"
           },
           "en": {
-            "fix": "Take the obstacle away. If the camera no longer sees it, Resume lets the mower go on.",
-            "help": "The camera sees something in the way. The mower stands with the blade off and goes on once the place is free.",
+            "fix": "Take the obstacle away, then start again.",
+            "help": "The camera sees something in the way. The mower does not start while it does.",
             "name": "Obstacle in the way"
           }
         }
@@ -26785,13 +26785,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Nimm das Hindernis weg. Sieht die Kamera es nicht mehr, kann der Mäher mit Fortsetzen weiterfahren.",
-            "help": "Die Kamera sieht etwas im Weg. Der Mäher steht mit ausgeschaltetem Messer und fährt weiter, sobald der Platz frei ist.",
+            "fix": "Nimm das Hindernis weg und starte dann erneut.",
+            "help": "Die Kamera sieht etwas im Weg. Solange startet der Mäher nicht.",
             "name": "Hindernis im Weg"
           },
           "en": {
-            "fix": "Take the obstacle away. If the camera no longer sees it, Resume lets the mower go on.",
-            "help": "The camera sees something in the way. The mower stands with the blade off and goes on once the place is free.",
+            "fix": "Take the obstacle away, then start again.",
+            "help": "The camera sees something in the way. The mower does not start while it does.",
             "name": "Obstacle in the way"
           }
         }
@@ -28219,13 +28219,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Nimm das Hindernis weg. Sieht die Kamera es nicht mehr, kann der Mäher mit Fortsetzen weiterfahren.",
-            "help": "Die Kamera sieht etwas im Weg. Der Mäher steht mit ausgeschaltetem Messer und fährt weiter, sobald der Platz frei ist.",
+            "fix": "Nimm das Hindernis weg und starte dann erneut.",
+            "help": "Die Kamera sieht etwas im Weg. Solange startet der Mäher nicht.",
             "name": "Hindernis im Weg"
           },
           "en": {
-            "fix": "Take the obstacle away. If the camera no longer sees it, Resume lets the mower go on.",
-            "help": "The camera sees something in the way. The mower stands with the blade off and goes on once the place is free.",
+            "fix": "Take the obstacle away, then start again.",
+            "help": "The camera sees something in the way. The mower does not start while it does.",
             "name": "Obstacle in the way"
           }
         }
@@ -28790,12 +28790,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Prüfe, ob sich das Messer frei dreht, und schalte es dann wieder ein. Bleibt es dabei, sichere das Protokoll.",
+            "fix": "Drücke STOP am Mäher und warte, bis das Messer steht. Prüfe erst dann, ob es sich frei dreht, löse den Notaus und schalte das Messer wieder ein. Bleibt es dabei, sichere das Protokoll.",
             "help": "Die Platine hat das Messer abgelehnt oder einen Fehler des Messermotors gemeldet.",
             "name": "Messer abgelehnt"
           },
           "en": {
-            "fix": "Check that the blade turns freely, then switch it on again. If it stays so, save the log.",
+            "fix": "Press STOP at the mower and wait until the blade stands still. Only then check that it turns freely, release the emergency and switch the blade on again. If it stays so, save the log.",
             "help": "The board refused the blade or reported a fault of the blade motor.",
             "name": "Blade refused"
           }
@@ -29289,13 +29289,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Nimm das Hindernis weg. Sieht die Kamera es nicht mehr, kann der Mäher mit Fortsetzen weiterfahren.",
-            "help": "Die Kamera sieht etwas im Weg. Der Mäher steht mit ausgeschaltetem Messer und fährt weiter, sobald der Platz frei ist.",
+            "fix": "Nimm das Hindernis weg und starte dann erneut.",
+            "help": "Die Kamera sieht etwas im Weg. Solange startet der Mäher nicht.",
             "name": "Hindernis im Weg"
           },
           "en": {
-            "fix": "Take the obstacle away. If the camera no longer sees it, Resume lets the mower go on.",
-            "help": "The camera sees something in the way. The mower stands with the blade off and goes on once the place is free.",
+            "fix": "Take the obstacle away, then start again.",
+            "help": "The camera sees something in the way. The mower does not start while it does.",
             "name": "Obstacle in the way"
           }
         }
@@ -32227,13 +32227,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Nimm das Hindernis weg. Sieht die Kamera es nicht mehr, kann der Mäher mit Fortsetzen weiterfahren.",
-            "help": "Die Kamera sieht etwas im Weg. Der Mäher steht mit ausgeschaltetem Messer und fährt weiter, sobald der Platz frei ist.",
+            "fix": "Nimm das Hindernis weg. Mäher und Messer laufen von selbst wieder an, sobald die Kamera den Weg frei sieht: Drücke vorher STOP am Mäher, wenn du nah an ihn heran musst.",
+            "help": "Die Kamera sieht etwas im Weg. Der Mäher steht mit ausgeschaltetem Messer und fährt von selbst weiter, sobald der Platz frei ist.",
             "name": "Hindernis im Weg"
           },
           "en": {
-            "fix": "Take the obstacle away. If the camera no longer sees it, Resume lets the mower go on.",
-            "help": "The camera sees something in the way. The mower stands with the blade off and goes on once the place is free.",
+            "fix": "Take the obstacle away. The mower and the blade start again by themselves once the camera sees the way free: press STOP at the mower first if you have to get close to it.",
+            "help": "The camera sees something in the way. The mower stands with the blade off and goes on by itself once the place is free.",
             "name": "Obstacle in the way"
           }
         }
