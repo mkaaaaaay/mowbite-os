@@ -123,6 +123,20 @@ TEST(JudgeStart, DetailIsClipped) {
   EXPECT_EQ(v.detail.size(), 200u);
 }
 
+// An emergency that stood before a crash or a power loss holds the start, also in IDLE; after a clean end it does not.
+TEST(JudgeStart, AnEmergencyBeforeTheCrashHolds) {
+  SessionFile file;
+  file.present = true;
+  file.record = SessionRecord{"IDLE", "", kBoot, 1800000000, false, true};
+  EXPECT_TRUE(JudgeStart(file, kOtherBoot, std::nullopt).hold);
+  EXPECT_TRUE(JudgeStart(file, kBoot, std::nullopt).hold);
+  file.record->clean = true;
+  EXPECT_FALSE(JudgeStart(file, kOtherBoot, std::nullopt).hold);
+  file.record->clean = false;
+  file.record->emergency = false;
+  EXPECT_FALSE(JudgeStart(file, kOtherBoot, std::nullopt).hold);
+}
+
 // The logic waits exactly when the new record would hold after a crash and the one surely on the disk would not.
 TEST(MustWaitForSession, OnlyWhenTheHoldBegins) {
   const auto record = [](const std::string& state, bool clean) {

@@ -45,7 +45,8 @@ struct SessionRecord {
   // unix s of the change.
   int64_t since = 0;
   bool clean = false;
-  // Whether an emergency stands and whether it charges, for the gate of mowbite-host; false when missing.
+  // Whether an emergency stands and whether it charges, for the gate of mowbite-host; false when missing. A start
+  // after a record not ended clean with an emergency holds as well (JudgeStart), without waiting for the write.
   bool emergency = false;
   bool charging = false;
 };

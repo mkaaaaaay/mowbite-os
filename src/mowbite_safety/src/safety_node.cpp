@@ -181,6 +181,9 @@ class SafetyNode : public rclcpp::Node {
     // The restart hold of the logic and the lock of the setup program, looked at with every tick; empty without
     // data_dir. The lock is read before the first command.
     const std::string data_dir = declare_parameter("data_dir", std::string());
+    if (data_dir.empty()) {
+      RCLCPP_WARN(get_logger(), "No data_dir: neither the restart hold nor the lock of the setup program is looked at");
+    }
     restart_hold_path_ = data_dir.empty() ? "" : data_dir + "/" + mowbite_hold::kRestartHoldFile;
     lock_watch_ = std::make_unique<mowbite_hold::SafetyLockWatch>(
         data_dir.empty() ? "" : data_dir + "/" + mowbite_hold::kSafetyLockFile);

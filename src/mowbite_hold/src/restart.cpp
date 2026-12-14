@@ -120,7 +120,7 @@ Verdict JudgeStart(const SessionFile& session, const std::string& boot_id, const
       verdict.detail = Clip("The watch ended MowBite OS: " + stall->node + " gave no sign for " +
                             Tenths(stall->seconds) + " s (limit " + Tenths(stall->limit) + " s)");
     }
-    verdict.hold = HoldsOnRestart(*session.record);
+    verdict.hold = HoldsOnRestart(*session.record) || session.record->emergency;
     return verdict;
   }
   if (kernel) {
@@ -145,7 +145,7 @@ Verdict JudgeStart(const SessionFile& session, const std::string& boot_id, const
     return verdict;
   }
   verdict.detail = "The mower started again while MowBite OS ran: power cut, hard reset, power key held or a hang";
-  verdict.hold = HoldsOnRestart(*session.record);
+  verdict.hold = HoldsOnRestart(*session.record) || session.record->emergency;
   return verdict;
 }
 
