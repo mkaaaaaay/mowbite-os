@@ -27,6 +27,8 @@ constexpr double kWeatherMaxAge = 30 * 60.0;
 // A start without an answer fails after this long; an accepted run ends after this long without word while the logic
 // is idle.
 constexpr double kRunSilence = 120.0;
+// s after which a DropTasks not accepted goes again, also while the phase of the run stays.
+constexpr double kDropRetry = 10.0;
 constexpr size_t kLogEntries = 100;
 // Rain now from this (mm), or in one of the coming hours from this (mm), skips the start.
 constexpr double kRainNowMm = 0.05;
@@ -209,6 +211,7 @@ class Scheduler {
     bool asked = false;  // StartRun sent, no answer yet
     bool mowing = false;
     bool drop_open = false;  // DropTasks sent, not accepted yet
+    double drop_at = 0;      // mono of the last DropTasks
     Phase phase = Phase::kNone;
     double last_word = 0;  // mono
   };

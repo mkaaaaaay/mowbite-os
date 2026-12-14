@@ -924,6 +924,50 @@ TEST_F(SchedulerTest, ARefusedPauseGoesAgainWithTheNextPhase) {
   EXPECT_FALSE(scheduler_->TakeOutput().drop);
 }
 
+// A pause refused while the run mows goes again after kDropRetry, though no new phase comes.
+TEST_F(SchedulerTest, ARefusedPauseGoesAgainWhileTheRunMows) {
+  Make(File({{"plans", {{{"days", {1}}, {"time", "10:00"}, {"areas", {"a", "b"}}}}}}));
+  const RunRequest run = StartAndAccept();
+  Status(run.run_id, Phase::kMowing);
+  Facts mowing = Good(At(kMonday, "10:30"));
+  mowing.state = "MOWING";
+  Tick(mowing);
+  ASSERT_FALSE(scheduler_->SetSchedule({{"pause", {{"until", "2026-06-15"}, {"areas", {"b"}}}}},
+                                       At(kMonday, "10:30")));
+  ASSERT_TRUE(scheduler_->TakeOutput().drop);
+  scheduler_->OnDropAnswer(run.run_id, false);
+  mowing = Good(At(kMonday, "10:30", 5));
+  mowing.state = "MOWING";
+  EXPECT_FALSE(Tick(mowing).drop);
+  mowing = Good(At(kMonday, "10:30", 11));
+  mowing.state = "MOWING";
+  const Output again = Tick(mowing);
+  ASSERT_TRUE(again.drop);
+  EXPECT_EQ(again.drop->area_ids, (std::vector<std::string>{"b"}));
+}
+
+// The accepted run is kept in the state: after a restart of the schedule a pause still reaches it.
+TEST_F(SchedulerTest, TheRunIsKeptOverARestartAndAPauseReachesIt) {
+  const ScheduleFile file = File({{"plans", {{{"days", {1}}, {"time", "10:00"}, {"areas", {"a", "b"}}}}}});
+  Make(file);
+  const RunRequest run = StartAndAccept();
+  Status(run.run_id, Phase::kMowing);
+  const json state = scheduler_->StateJson();
+  ASSERT_TRUE(state["run"].is_object());
+  Make(file, true, state);
+  Facts mowing = Good(At(kMonday, "10:31"));
+  mowing.state = "MOWING";
+  Tick(mowing);
+  ASSERT_FALSE(scheduler_->SetSchedule({{"pause", {{"until", "2026-06-15"}, {"areas", {"b"}}}}},
+                                       At(kMonday, "10:31")));
+  const Output out = scheduler_->TakeOutput();
+  ASSERT_TRUE(out.drop);
+  EXPECT_EQ(out.drop->run_id, run.run_id);
+  // Once the run ended the state holds none.
+  Status(run.run_id, Phase::kEnded, "DONE");
+  EXPECT_TRUE(scheduler_->StateJson()["run"].is_null());
+}
+
 TEST_F(SchedulerTest, PauseWhileTheStartIsAskedComesWithTheAnswer) {
   Make(File());
   const Output out = TickAt(kMonday, "10:00");

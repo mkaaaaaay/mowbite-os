@@ -121,6 +121,25 @@ Scheduler::Scheduler(const SchedulerStart& start) : file_(start.file), available
       }
     }
   }
+  // An accepted run goes on being watched: a pause set later still reaches it. The logic answers for it, or the
+  // silence of Tick ends it.
+  const json run = state.value("run", json());
+  if (run.is_object() && run.value("run_id", json()).is_string() && run.value("date", json()).is_string() &&
+      run.value("time", json()).is_string()) {
+    const std::optional<Date> date = ParseDate(run["date"].get<std::string>());
+    const std::optional<int> minutes = ParseClockTime(run["time"].get<std::string>());
+    if (date && minutes) {
+      Run restored;
+      restored.key = PlanKey{*date, *minutes};
+      restored.run_id = run["run_id"].get<std::string>();
+      for (const json& id : run.value("areas", json::array())) {
+        if (id.is_string()) restored.area_ids.push_back(id.get<std::string>());
+      }
+      restored.mowing = run.value("mowing", false) == true;
+      restored.drop_open = true;
+      run_ = restored;
+    }
+  }
   // A plan that waited when the OS went down is not taken up again (S5).
   const json waiting = state.value("waiting", json());
   if (waiting.is_object() && waiting.contains("time") && waiting["time"].is_string()) {
@@ -217,6 +236,8 @@ void Scheduler::Tick(const Facts& facts) {
     out_.state_changed = true;
     if (!mowed) Log("start_failed", "timeout", nullptr, key);
   }
+  // A pause not accepted goes again, also while the run stays in one phase (MOWING).
+  if (run_ && run_->drop_open && !run_->asked && facts_.mono - run_->drop_at >= kDropRetry) DropPaused();
   if (facts_.clock_ok) {
     // Only a safe clock prunes: the marks of other days than today and yesterday fall out.
     const Date today = file_.schedule.zone.ToLocal(facts_.wall).date;
@@ -490,6 +511,7 @@ void Scheduler::OnStartAnswer(const std::string& run_id, bool accepted, const st
   }
   run_->asked = false;
   run_->last_word = facts_.mono;
+  out_.state_changed = true;
   DropPaused();
 }
 
@@ -497,6 +519,7 @@ void Scheduler::StartFailed(const std::string& run_id, const std::string& detail
   if (!run_ || run_->run_id != run_id) return;
   const PlanKey key = run_->key;
   run_.reset();
+  out_.state_changed = true;
   Log("start_failed", detail, nullptr, key);
 }
 
@@ -510,11 +533,13 @@ void Scheduler::OnRunStatus(const RunStatus& status) {
   const PlanKey key = run_->key;
   if (status.phase == Phase::kMowing && !run_->mowing) {
     run_->mowing = true;
+    out_.state_changed = true;
     Log("started", std::to_string(facts_.battery), nullptr, key);
   }
   if (status.phase != Phase::kEnded) return;
   const bool mowed = run_->mowing;
   run_.reset();
+  out_.state_changed = true;
   if (!mowed) {
     if (status.end_code == "REFUSED") Log("start_refused", status.detail, nullptr, key);
     else if (status.end_code == "CANCELED") Log("start_canceled", status.detail, nullptr, key);
@@ -531,6 +556,7 @@ void Scheduler::DropPaused() {
   if (!run_ || run_->asked || !ticked_) return;
   const Schedule& schedule = file_.schedule;
   const Date today = schedule.zone.ToLocal(facts_.wall).date;
+  run_->drop_at = facts_.mono;
   if (PausedAll(schedule, today)) {
     out_.drop = DropRequest{run_->run_id, {}};
     run_->drop_open = true;
@@ -544,10 +570,8 @@ void Scheduler::DropPaused() {
   for (const std::string& id : list) {
     if (PausedArea(schedule, today, id)) drop.area_ids.push_back(id);
   }
-  if (!drop.area_ids.empty()) {
-    out_.drop = std::move(drop);
-    run_->drop_open = true;
-  }
+  run_->drop_open = !drop.area_ids.empty();
+  if (run_->drop_open) out_.drop = std::move(drop);
 }
 
 void Scheduler::OnDropAnswer(const std::string& run_id, bool accepted) {
@@ -651,7 +675,15 @@ json Scheduler::StateJson() const {
                {"time", FormatClockTime(waiting_->key.time)},
                {"kind", waiting_->kind == WaitKind::kBattery ? "battery" : "hold"}};
   }
-  return {{"schema", kStateSchema}, {"handled", handled}, {"waiting", waiting}};
+  json run = nullptr;
+  if (run_ && !run_->asked) {
+    run = {{"run_id", run_->run_id},
+           {"date", FormatDate(run_->key.date)},
+           {"time", FormatClockTime(run_->key.time)},
+           {"areas", run_->area_ids},
+           {"mowing", run_->mowing}};
+  }
+  return {{"schema", kStateSchema}, {"handled", handled}, {"waiting", waiting}, {"run", run}};
 }
 
 json Scheduler::LogJson() const {
