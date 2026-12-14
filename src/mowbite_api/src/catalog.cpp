@@ -1108,8 +1108,11 @@ const std::vector<Method>& Methods() {
        GeometryAnswer(), ""},
       {"robot.geometry.set", "mowbite_logic",
        "Changes dimensions in IDLE, all or nothing; GEOMETRY_CHANGED follows. A body that leaves out the drive wheels "
-       "(track, wheel_width, wheel_radius) is refused with WHEELS_OUTSIDE; one that leaves out a part of robot_shape "
-       "counts, and GEOMETRY_CHANGED warns with SHAPE_OUTSIDE",
+       "(track, wheel_width, wheel_radius) is refused with WHEELS_OUTSIDE, one that leaves out a part of the circle "
+       "the blade cuts (mower_width around blade_ahead and blade_offset) with OUTSIDE_BODY and key mower_width, max "
+       "the widest cut that lies on the body there. Dimensions saved with such a blade by an older version stay, and "
+       "every request that names a key of the blade or the body is refused so until the blade lies on the body. A "
+       "body that leaves out a part of robot_shape counts, and GEOMETRY_CHANGED warns with SHAPE_OUTSIDE",
        Object("params", "The change",
               {Integer("version", "version of the last robot.geometry.get"),
                Object("settings", "Values by key of x-geometry", {}, false),
