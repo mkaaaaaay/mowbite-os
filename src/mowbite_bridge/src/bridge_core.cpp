@@ -287,7 +287,7 @@ void BridgeCore::Request(std::string_view payload, const ResponseRoute& route, b
 
 void BridgeCore::OnAuthStatus(std::string_view payload) {
   const Json status =
-      NestingDepth(payload) > kMaxDataDepth ? Json() : Json::parse(payload.begin(), payload.end(), nullptr, false);
+      TooBigToParse(payload, kMaxDataDepth) ? Json() : Json::parse(payload.begin(), payload.end(), nullptr, false);
   // An empty text clears it: no login, nothing held back.
   const Json state = status.is_object() ? status.value("state", Json()) : Json();
   const bool set = state == Json("set");
@@ -310,7 +310,7 @@ void BridgeCore::OnAuthStatus(std::string_view payload) {
 // Anything but a plain interface name counts as none: NTRIP then takes the usual way.
 void BridgeCore::OnHostRoute(std::string_view payload) {
   const Json route =
-      NestingDepth(payload) > kMaxDataDepth ? Json() : Json::parse(payload.begin(), payload.end(), nullptr, false);
+      TooBigToParse(payload, kMaxDataDepth) ? Json() : Json::parse(payload.begin(), payload.end(), nullptr, false);
   std::string interface;
   if (route.is_object() && route.contains("interface") && route["interface"].is_string()) {
     const std::string name = route["interface"].get<std::string>();
@@ -324,7 +324,7 @@ void BridgeCore::OnHostRoute(std::string_view payload) {
 
 void BridgeCore::OnHostCellular(std::string_view payload) {
   const Json cellular =
-      NestingDepth(payload) > kMaxDataDepth ? Json() : Json::parse(payload.begin(), payload.end(), nullptr, false);
+      TooBigToParse(payload, kMaxDataDepth) ? Json() : Json::parse(payload.begin(), payload.end(), nullptr, false);
   const auto flag = [&](const char* key) {
     return cellular.is_object() && cellular.contains(key) && cellular[key] == Json(true);
   };
@@ -333,7 +333,7 @@ void BridgeCore::OnHostCellular(std::string_view payload) {
 
 void BridgeCore::OnHostEvent(std::string_view payload) {
   const Json event =
-      NestingDepth(payload) > kMaxDataDepth ? Json() : Json::parse(payload.begin(), payload.end(), nullptr, false);
+      TooBigToParse(payload, kMaxDataDepth) ? Json() : Json::parse(payload.begin(), payload.end(), nullptr, false);
   if (!event.is_object() || !event.contains("type") || !event["type"].is_string()) return;
   const std::string type = event["type"].get<std::string>();
   // Only the events the catalog gives to the host.
@@ -366,7 +366,7 @@ Json BridgeCore::Withheld(Json answer) {
 
 void BridgeCore::OnHostStatus(std::string_view payload) {
   const Json status =
-      NestingDepth(payload) > kMaxDataDepth ? Json() : Json::parse(payload.begin(), payload.end(), nullptr, false);
+      TooBigToParse(payload, kMaxDataDepth) ? Json() : Json::parse(payload.begin(), payload.end(), nullptr, false);
   std::vector<std::string> methods;
   const bool online = status.is_object() && status.value("online", Json()) == Json(true);
   if (online) setup_wifi_gesture_ = SetupWifiGesture(status.value("setup_wifi_gesture", Json()));

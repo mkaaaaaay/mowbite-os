@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <vector>
 
 #include "mowbite_bridge/json_rpc.h"
@@ -62,6 +63,13 @@ TEST(ReadRequest, InvalidRequests) {
   check(R"({"jsonrpc":"2.0","id":"d3"})", "Method is not a string", "d3");
   check(R"({"jsonrpc":"2.0","method":"x","id":"1","params":)" + std::string(200, '[') + std::string(200, ']') + "}",
         "Request is nested too deep", nullptr);
+  // An object too wide to parse in time refuses at once (os08-bridge-a F1: 100 000 members took 18 s).
+  std::string wide = R"({"jsonrpc":"2.0","method":"x","id":"w1","params":{)";
+  for (int i = 0; i < 100000; ++i) wide += (i ? ",\"k" : "\"k") + std::to_string(i) + "\":0";
+  wide += "}}";
+  const auto started = std::chrono::steady_clock::now();
+  check(wide, "Request has an object with too many members", nullptr);
+  EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(1));
 }
 
 // Any JSON value is an id, kept as it came for the answer.

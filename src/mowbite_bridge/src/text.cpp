@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <optional>
+#include <vector>
 
 namespace mowbite_bridge {
 
@@ -127,6 +129,39 @@ std::size_t NestingDepth(std::string_view text) {
     }
   }
   return deepest;
+}
+
+std::size_t WidestObject(std::string_view text) {
+  // One entry per open bracket: the colons of an object, or none for an array.
+  std::vector<std::optional<std::size_t>> open;
+  std::size_t widest = 0;
+  bool in_string = false, escaped = false;
+  for (const char c : text) {
+    if (in_string) {
+      if (escaped) {
+        escaped = false;
+      } else if (c == '\\') {
+        escaped = true;
+      } else if (c == '"') {
+        in_string = false;
+      }
+    } else if (c == '"') {
+      in_string = true;
+    } else if (c == '{') {
+      open.emplace_back(std::size_t{0});
+    } else if (c == '[') {
+      open.emplace_back(std::nullopt);
+    } else if (c == ':' && !open.empty() && open.back()) {
+      widest = std::max(widest, ++*open.back());
+    } else if ((c == ']' || c == '}') && !open.empty()) {
+      open.pop_back();
+    }
+  }
+  return widest;
+}
+
+bool TooBigToParse(std::string_view text, std::size_t max_depth) {
+  return NestingDepth(text) > max_depth || WidestObject(text) > kMaxObjectMembers;
 }
 
 std::string HideSecrets(std::string_view text) {

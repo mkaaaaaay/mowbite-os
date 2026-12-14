@@ -39,6 +39,16 @@ TEST(NestingDepth, CountsBracketsOutsideStrings) {
   EXPECT_EQ(NestingDepth(std::string(500, '[')), 500u);
 }
 
+TEST(WidestObject, CountsTheMembersOfEachObjectOutsideStrings) {
+  EXPECT_EQ(WidestObject(R"({"a":1,"b":{"c":2},"d":[{"e":1,"f":2,"g":":"}]})"), 3u);
+  EXPECT_EQ(WidestObject(R"(["a:b", 1])"), 0u);
+  EXPECT_FALSE(TooBigToParse(R"({"a":1})", 8));
+  std::string wide = "{";
+  for (std::size_t i = 0; i <= kMaxObjectMembers; ++i) wide += (i ? ",\"k" : "\"k") + std::to_string(i) + "\":0";
+  wide += "}";
+  EXPECT_TRUE(TooBigToParse(wide, 8));
+}
+
 TEST(HideSecrets, LoginsInUrlsAndValuesAfterKeyWords) {
   EXPECT_EQ(HideSecrets("ntrip://user:secret@caster:2101/MOUNT"), "ntrip://***@caster:2101/MOUNT");
   EXPECT_EQ(HideSecrets("password=hunter2 token: abc"), "password=*** token: ***");

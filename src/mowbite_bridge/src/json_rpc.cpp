@@ -28,6 +28,9 @@ RpcReading ReadRequest(std::string_view payload) {
   if (NestingDepth(payload) > kMaxRequestDepth) {
     return Refuse(nullptr, kInvalidRequest, "Request is nested too deep");
   }
+  if (WidestObject(payload) > kMaxObjectMembers) {
+    return Refuse(nullptr, kInvalidRequest, "Request has an object with too many members");
+  }
   const Json request = Json::parse(payload.begin(), payload.end(), nullptr, false);
   if (request.is_discarded()) return Refuse(nullptr, kParseError, "Could not parse request JSON");
   if (!request.is_object()) return Refuse(nullptr, kInvalidRequest, "Request is not a JSON object");
