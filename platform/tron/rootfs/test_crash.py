@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """files/usr/lib/mowbite/crash on a stand-in tree (CRASH_ROOT): the crash record names the site of the oops that led
 to the panic, not of a warning before it, and stays without a site when the record shows none; the third crash within
-an hour switches the mower off (outside the trial period), and the next start counts no crash.
+an hour switches the mower off (outside the trial period), and the next start counts no crash; the flag comes also
+when the rootfs takes no write.
   python3 -I platform/tron/rootfs/test_crash.py
 """
 import os
@@ -81,6 +82,27 @@ class TestCrash(unittest.TestCase):
         self.assertIn("3 crashes within an hour, the mower switches off", self.run_tool())
         # Switched on by hand: the record is seen, no new crash, no switching off.
         self.assertEqual(self.run_tool(), "")
+
+    # A rootfs that takes no write still leaves the flag: it lies in /run.
+    @unittest.skipIf(os.geteuid() == 0, "root writes into a read-only directory")
+    def test_flag_without_a_writable_rootfs(self):
+        state = os.path.join(self.root, "var/lib/mowbite")
+        for seen in (False, True):
+            os.makedirs(state, exist_ok=True)
+            if seen:
+                open(os.path.join(state, "pstore-seen"), "w").close()
+            self.record("console-ramoops-0", PANIC)
+            os.chmod(state, 0o555)
+            try:
+                env = dict(os.environ, CRASH_ROOT=self.root)
+                r = subprocess.run(["sh", TOOL], env=env, capture_output=True, text=True, timeout=20)
+            finally:
+                os.chmod(state, 0o755)
+            self.assertNotEqual(r.returncode, 0)
+            flag = os.path.join(self.root, "run/mowbite/crash")
+            with open(flag) as f:
+                self.assertTrue(f.read().endswith(" Kernel panic - not syncing: Oops: Fatal exception\n"))
+            os.remove(flag)
 
     def test_crashes_older_than_an_hour_do_not_count(self):
         self.earlier_crashes(7200, 600)

@@ -36,10 +36,13 @@ replace() {
     sync "${1%/*}"
 }
 
-mkdir -p "${SEEN%/*}" "${FLAG%/*}"
-test -e "$SEEN" || : > "$SEEN"
+# The flag lies in /run and comes first: it holds also when the rootfs takes no write. This run then ends with an
+# error and the records count again in the next boot.
+mkdir -p "${FLAG%/*}"
+seen=$SEEN
+[ -e "$seen" ] || seen=/dev/null
 # A warm reboot leaves a console record too, so only one with a panic line counts.
-crashed=$(records | comm -23 - "$SEEN" | while read -r f size mtime; do
+crashed=$(records | comm -23 - "$seen" | while read -r f size mtime; do
     case "${f##*/}" in
     dmesg-*) echo "$f $mtime" ;;
     console-*) if grep -q 'Kernel panic - not syncing: ' "$f"; then echo "$f $mtime"; fi ;;
@@ -59,9 +62,10 @@ if [ -n "$crashed" ]; then
         END { print (done ? site : last) }')
     [ -z "$site" ] || reason="$reason at $site"
     reason=$(printf '%s' "${reason:-unknown}" | tr -c '[:print:]' ' ' | cut -c1-160)
-    { tail -n $((KEEP - 1)) "$CRASHES" 2>/dev/null || true; echo "$t $reason"; } | replace "$CRASHES"
     echo "$t $reason" > "$FLAG"
     echo "crash: the last boot crashed: $reason"
+    mkdir -p "${CRASHES%/*}"
+    { tail -n $((KEEP - 1)) "$CRASHES" 2>/dev/null || true; echo "$t $reason"; } | replace "$CRASHES"
     n=$(awk -v since=$(($(date +%s) - WINDOW)) '$1 >= since' "$CRASHES" | wc -l)
     if [ "$n" -ge "$LOOP" ]; then
         if [ -e "$TRIAL" ]; then
@@ -81,6 +85,7 @@ if [ -d "$PSTORE" ]; then
     done
     find "$PSTORE" -mindepth 1 -type d -empty -delete
 fi
+mkdir -p "${SEEN%/*}"
 records | replace "$SEEN"
 # Only now, with the records of this crash seen: the next start by hand counts no crash and runs as usual.
 if [ -n "$off" ] && [ -z "$R" ]; then
