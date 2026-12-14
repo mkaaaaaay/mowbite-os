@@ -49,6 +49,8 @@ int Side(double cross) {
   return (cross > kOnTheLine) - (cross < -kOnTheLine);
 }
 
+}  // namespace
+
 bool SegmentsTouch(const Point2& a, const Point2& b, const Point2& c, const Point2& d) {
   const int d1 = Side(Cross(a, b, c));
   const int d2 = Side(Cross(a, b, d));
@@ -62,6 +64,8 @@ bool SegmentsTouch(const Point2& a, const Point2& b, const Point2& c, const Poin
   if (d4 == 0 && Within(c, d, b)) return true;
   return false;
 }
+
+namespace {
 
 // The same point within a micrometre: a crossing at a corner of the ring.
 bool Same(const Point2& a, const Point2& b) {

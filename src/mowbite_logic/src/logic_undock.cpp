@@ -29,8 +29,10 @@ std::optional<double> LogicCore::UndockDistance(double x, double y) const {
   const double way_in = dock_ ? dock_->heading : 0.0;
   const double longest = config_.undock.distance;
   const double shortest = std::min(longest, kUndockShortest);
+  // The end in an area, and the whole way there clear of the obstacles.
   const auto fits = [&](double d) {
-    return Reachable(drivable_, obstacles_, x - d * std::cos(way_in), y - d * std::sin(way_in));
+    const Point2 end{x - d * std::cos(way_in), y - d * std::sin(way_in)};
+    return Reachable(drivable_, obstacles_, end.x, end.y) && !WayTouches(obstacles_, Point2{x, y}, end);
   };
   for (double d = longest; d > shortest + 1e-9; d -= kUndockStep) {
     if (fits(d)) return d;

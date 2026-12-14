@@ -54,6 +54,8 @@ double DistanceToRing(const Ring& ring, double x, double y);
 
 // Whether base_link may end there: in one of the drivable areas and in none of the obstacles.
 bool Reachable(const std::vector<Ring>& drivable, const std::vector<Ring>& obstacles, double x, double y);
+// Whether the straight way from a to b touches one of the rings.
+bool WayTouches(const std::vector<Ring>& rings, const Point2& a, const Point2& b);
 
 // rad the way from (from_x, from_y) to (x, y) turns off heading, in (-pi, pi]; none closer than min_distance m.
 std::optional<double> CourseError(double from_x, double from_y, double heading, double x, double y,

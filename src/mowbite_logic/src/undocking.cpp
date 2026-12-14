@@ -70,6 +70,16 @@ bool Reachable(const std::vector<Ring>& drivable, const std::vector<Ring>& obsta
   return std::any_of(drivable.begin(), drivable.end(), [x, y](const Ring& ring) { return InsideRing(ring, x, y); });
 }
 
+bool WayTouches(const std::vector<Ring>& rings, const Point2& a, const Point2& b) {
+  for (const auto& ring : rings) {
+    if (InsideRing(ring, a.x, a.y)) return true;
+    for (size_t i = 0; i < ring.size(); i++) {
+      if (SegmentsTouch(a, b, ring[i], ring[(i + 1) % ring.size()])) return true;
+    }
+  }
+  return false;
+}
+
 std::optional<double> CourseError(double from_x, double from_y, double heading, double x, double y,
                                   double min_distance) {
   const double dx = x - from_x;

@@ -270,6 +270,16 @@ TEST(Undock, AWayOutThatEndsOutsideIsShortenedDownToTheOldDistance) {
   EXPECT_NE(why.message.find("0.80 m straight ahead ends outside"), std::string::npos) << why.message;
 }
 
+// An obstacle across the way out stops it, also where every end lies beyond it in the lawn.
+TEST(Undock, AnObstacleOnTheWayOutStopsItNotOnlyAtItsEnd) {
+  TestCore core = Docked();
+  core.SetUndockDistance(1.2);
+  ASSERT_TRUE(core.StartProblem().empty()) << core.StartProblem().code;
+  const Ring strip{{kStartX + 0.3, -1.0}, {kStartX + 0.4, -1.0}, {kStartX + 0.4, 1.0}, {kStartX + 0.3, 1.0}};
+  core.OnDrivableAreas({kLawn}, {strip});
+  EXPECT_EQ(core.StartProblem().code, "DOCK_UNREACHABLE");
+}
+
 TEST(Undock, WithTheContactsInFrontTheMowerLeavesBackwards) {
   TestCore core = Docked(kLawn, Front());
   ASSERT_EQ(core.OnAction(kStart), ActionResult::kDone);

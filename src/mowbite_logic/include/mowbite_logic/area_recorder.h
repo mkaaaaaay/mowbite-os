@@ -33,6 +33,9 @@ struct DockPose {
 // Open: the last point does not repeat the first.
 using Ring = std::vector<Point2>;
 
+// Whether the segments from a to b and from c to d cross or touch; an end on the other segment counts.
+bool SegmentsTouch(const Point2& a, const Point2& b, const Point2& c, const Point2& d);
+
 // Why the ring cannot become an outline, empty if it can: RING_FEW_POINTS, RING_CROSSES_ITSELF, RING_TOO_SMALL.
 Reason RingProblem(const Ring& ring, double min_area_m2);
 // Whether two segments that are not neighbours on the closed ring touch or cross.
