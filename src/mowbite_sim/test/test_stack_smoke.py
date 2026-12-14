@@ -13,7 +13,8 @@ import unittest
 import launch
 import launch_testing.actions
 import rclpy
-from launch.actions import ExecuteProcess, TimerAction
+from launch.actions import ExecuteProcess, RegisterEventHandler, TimerAction
+from launch.event_handlers import OnProcessExit
 from launch_ros.actions import Node
 from mowbite_msgs.msg import GnssFix, RobotPose
 from nav_msgs.msg import Odometry
@@ -29,7 +30,6 @@ DATUM = (52.0, 9.0, 50.0)
 ANTENNA_X = 0.098
 WORK = tempfile.mkdtemp(prefix="mowbite_smoke_")
 LINKS = sim_links(WORK)
-BRIDGE_START_S = 6.0
 RETAINED_ID = "retained-1"
 
 
@@ -49,12 +49,23 @@ def generate_test_description():
     ]
     bridge = Node(package="mowbite_bridge", executable="mowbite_bridge_node", output="screen",
                   parameters=[{"mqtt_host": "127.0.0.1", "mqtt_port": MQTT_PORT, "data_dir": WORK}])
-    # The ptys and the broker have to exist before the drivers look for them. The bridge comes last, after the probe
-    # has left a retained request on the broker.
+    # Left on the broker before the bridge connects: it must not run when the bridge subscribes.
+    request = json.dumps({"jsonrpc": "2.0", "method": "rpc.ping", "id": RETAINED_ID})
+    retained = ExecuteProcess(cmd=["bash", "-c", f"for i in $(seq 50); do mosquitto_pub -h 127.0.0.1 -p {MQTT_PORT} "
+                                   f"-t rpc/request -r -m '{request}' && exit 0; sleep 0.2; done; exit 1"],
+                              output="screen")
+
+    def after_retained(event, _context):
+        if event.returncode != 0:
+            raise RuntimeError("the retained request did not reach the broker")
+        return [bridge]
+
+    # The ptys and the broker have to exist before the drivers look for them. The bridge comes last, once the
+    # retained request is on the broker.
     return launch.LaunchDescription([
         fake_tron(LINKS, "--datum", *map(str, DATUM), "--antenna-offset", str(ANTENNA_X), "0.0"), broker,
-        TimerAction(period=2.0, actions=nodes + [launch_testing.actions.ReadyToTest()]),
-        TimerAction(period=BRIDGE_START_S, actions=[bridge]),
+        TimerAction(period=2.0, actions=nodes + [launch_testing.actions.ReadyToTest(), retained]),
+        RegisterEventHandler(OnProcessExit(target_action=retained, on_exit=after_retained)),
     ]), {}
 
 
@@ -106,9 +117,6 @@ class TestSensorChain(unittest.TestCase):
         rclpy.init()
         cls.probe = Collector()
         cls.probe.connect()
-        # Left on the broker before the bridge connects: it must not run when the bridge subscribes.
-        request = {"jsonrpc": "2.0", "method": "rpc.ping", "id": RETAINED_ID}
-        cls.probe.client.publish("rpc/request", json.dumps(request), retain=True).wait_for_publish(5.0)
 
     @classmethod
     def tearDownClass(cls):
