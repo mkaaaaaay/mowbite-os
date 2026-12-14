@@ -224,7 +224,7 @@ class TestNx60iInputs(unittest.TestCase):
             e["parts"][index]["state"] == "waiting" and not e["blocked"]), 10.0, step)
         self.assertEqual((entry or {}).get("state"), "running", f"{step} part {index} does not wait: {p.step(step)}")
         time.sleep(0.3)
-        set_flags(flag)
+        set_flags(*(flag if isinstance(flag, tuple) else (flag,)))
         self.assertTrue(p.wait(lambda: p.status.emergency_reason & bit, delay + 2.0),
                         f"{step} {flag}: no emergency, {p.status.emergency_reason}")
         self.assertEqual(p.status.emergency_reason, bit | HardwareStatus.REASON_LATCH)
@@ -377,6 +377,19 @@ class TestNx60iInputs(unittest.TestCase):
             self.assertEqual(entry["state"], "ok", entry["result"])
             for value in entry["values"]:
                 self.assertAlmostEqual(value["value"], delay, delta=0.3, msg=f"{step} {value['id']}")
+        # Lift: each side alone, then both at once, then a short bump that must not stop.
+        self.assertIn("result", p.change("setup.start", step="lift"))
+        for index, flag in enumerate(("lift_left", "lift_right", ("lift_left", "lift_right"))):
+            self.press("lift", index, flag, HardwareStatus.REASON_LIFT, 2.5)
+        self.assertEqual([part["id"] for part in p.step("lift")["parts"]], ["left", "right", "both", "short"])
+        self.assertIsNotNone(p.step_when(lambda e: e["parts"][3]["state"] == "waiting" and not e["blocked"], 10.0,
+                                         "lift"), p.step("lift"))
+        time.sleep(0.3)
+        set_flags("lift_left")
+        time.sleep(0.5)
+        set_flags()
+        entry = p.step_when(lambda e: e["state"] != "running", 10.0, "lift")
+        self.assertEqual((entry or {}).get("state"), "ok", p.step("lift"))
         lines = {line["name"]: line for line in p.step("bumper")["lines"]}
         self.assertEqual((lines["GPIO12"]["role"], lines["GPIO13"]["role"]), ("bumper_left", "bumper_right"))
         # A mower released that way stands: nothing began by itself.

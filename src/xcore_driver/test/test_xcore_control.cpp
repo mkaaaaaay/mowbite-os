@@ -227,6 +227,25 @@ TEST(XcoreControl, BladeLease) {
   EXPECT_EQ(closed.SetBlade({true, 0, 0, 1}, 0), BladeResult::kNotAllowed);
 }
 
+// One lift sensor ends the blade at once, before the board's delay for that line latches; no new one meanwhile.
+TEST(XcoreControl, OneLiftSensorEndsTheBladeAtOnce) {
+  Fixture f;
+  ASSERT_EQ(f.control.SetBlade({true, 50, 0, 1}, 0), BladeResult::kOk);
+  f.Board(0, 0);
+  ASSERT_EQ(Of(f.control.Tick(0), kMowerService).size(), 1u);
+  f.control.OnOutput(kInputService, input::kOutActive, U64(1u << 3), 0, 0.1);
+  f.Board(0, 0.1);
+  const auto out = Of(f.control.Tick(0.1), kMowerService);
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(SpeedOf(out[0]), 0.0f);
+  EXPECT_FALSE(f.control.Status(0.1).blade_on);
+  uint32_t bits = 0;
+  EXPECT_EQ(f.control.SetBlade({true, 50, 0, 1}, 0.2, &bits), BladeResult::kBlocked);
+  EXPECT_EQ(bits, kReasonLift);
+  f.control.OnOutput(kInputService, input::kOutActive, U64(0), 0, 0.3);
+  EXPECT_EQ(f.control.SetBlade({true, 50, 0, 1}, 0.3), BladeResult::kOk);
+}
+
 TEST(XcoreControl, BladeOffIsSentRegularly) {
   Fixture f;
   int offs = 0;

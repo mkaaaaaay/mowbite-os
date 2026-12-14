@@ -156,7 +156,8 @@ steps:
     note:
       de: Nach dem Loslassen hebt der Mäher den Notaus dieser Prüfung selbst auf. Dann die nächste Taste drücken.
       en: After the button is let go the mower releases the emergency stop of this check itself. Then press the next.
-  # The board stops 2.5 s after a lift sensor switches, so a bump of 1.5 s must not stop.
+  # The board stops 2.5 s after a lift sensor switches, so a bump of 1.5 s must not stop. The driver ends the blade
+  # at the first sensor already. Each side alone, then both at once.
   - id: lift
     stage: inputs
     check: input
@@ -170,6 +171,10 @@ steps:
         texts:
           de: {name: Rechts anheben und halten}
           en: {name: Lift the right side and hold}
+      - id: both
+        texts:
+          de: {name: Vorn auf beiden Seiten anheben und halten}
+          en: {name: Lift the front on both sides and hold}
       - id: short
         mode: short
         texts:

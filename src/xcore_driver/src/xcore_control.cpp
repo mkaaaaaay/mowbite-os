@@ -187,6 +187,11 @@ BladeResult XcoreControl::SetBlade(const BladeRequest& request, double now, uint
     DropBlade(BladeOffReason::kDock);
     return BladeResult::kDocked;
   }
+  if (InputActive(inputs_.lift)) {
+    DropBlade(BladeOffReason::kBlocked);
+    if (emergency_reason) *emergency_reason = kReasonLift;
+    return BladeResult::kBlocked;
+  }
   uint16_t percent = request.speed_percent ? request.speed_percent : config_.blade_speed_percent;
   float speed = static_cast<float>(std::min<uint16_t>(percent, 100)) / 100.0f;
   if (!blade_ || blade_->speed != speed) next_blade_s_.reset();
@@ -693,7 +698,8 @@ std::vector<InputValue> XcoreControl::Tick(double now) {
 
   // Blade: the lease, then the setpoint again and again, a few quick offs after it ends.
   if (blade_ && now + kTimeEpsilon >= blade_->until_s) DropBlade(BladeOffReason::kLeaseExpired);
-  if (blade_ && blocked) DropBlade(BladeOffReason::kBlocked);
+  // One lift sensor stops the blade at once; the board latches only after its delay for that line.
+  if (blade_ && (blocked || InputActive(inputs_.lift))) DropBlade(BladeOffReason::kBlocked);
   if (blade_ && DockContact()) DropBlade(BladeOffReason::kDock);
   if (blade_) {
     if (Due(next_blade_s_, config_.blade_period_s, now)) out.push_back(MowerSpeed(blade_->speed));
