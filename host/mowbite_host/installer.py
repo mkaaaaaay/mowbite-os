@@ -80,6 +80,9 @@ class FilesOnly:
     def __call__(self, since):
         return True, ""
 
+    def hears(self):
+        return True
+
     def settled(self):
         return True, ""
 

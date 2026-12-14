@@ -105,6 +105,11 @@ class Probe:
         with self._lock:
             return self._state_t is not None and self._state_t >= t
 
+    # Whether a robot_state came within STATE_FRESH s.
+    def hears(self):
+        with self._lock:
+            return self._state_t is not None and time.time() - self._state_t < STATE_FRESH
+
     def bits(self):
         with self._lock:
             reason = (self._state or {}).get("emergency_reason")
@@ -112,9 +117,7 @@ class Probe:
 
     # Before the switch: the bits that stand now do not fail it.
     def begin(self):
-        with self._lock:
-            fresh = self._state_t is not None and time.time() - self._state_t < STATE_FRESH
-        self._bits_before = self.bits() if fresh else 0
+        self._bits_before = self.bits() if self.hears() else 0
 
     # Whether the OS that started at wall time since answers; a robot_state from before is the old one.
     def __call__(self, since):

@@ -1465,6 +1465,11 @@ class ProbeTest(unittest.TestCase):
     def test_answers_and_bits(self):
         rpc = FakeRpc()
         check = probe.Probe(rpc, api_of_running=lambda: 14)
+        self.assertFalse(check.hears())
+        check.on_robot_state(json.dumps({"current_state": "IDLE", "emergency_reason": 1 << 1}))
+        self.assertTrue(check.hears())
+        check._state_t -= probe.STATE_FRESH
+        self.assertFalse(check.hears())
         check.on_robot_state(json.dumps({"current_state": "IDLE", "emergency_reason": 1 << 1}))
         check.begin()
         time.sleep(0.01)

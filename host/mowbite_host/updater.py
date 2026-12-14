@@ -886,15 +886,21 @@ class Updater:
 
     # Why the OS that runs while an unfinished switch waits is undone without its gate, None while it is not: it did
     # not answer healthy once in HEALTH_WAIT of looks, or an emergency since the update stands after them (rule M5),
-    # and its files say it does not move the mower. Nobody could bring such an OS to its gate.
+    # or it answered healthy and then sent no robot_state for HEALTH_WAIT of looks at a connected broker, and its
+    # files say it does not move the mower. Nobody could bring such an OS to its gate.
     # A probe waits up to two answers, so it runs every BROKEN_PROBE_EVERY and once more before the verdict.
+    # Silence counts while it is looked at: a look after a gap adds at most BROKEN_PROBE_EVERY, and without the broker
+    # it tells nothing.
     def _broken(self, started):
         health = self.installer.health
         judged = self._judged
         now = time.monotonic()
         if judged is None or judged["started"] != started:
             judged = self._judged = {"started": started, "t": now, "healthy": False, "line": "", "next": now,
-                                     "last_probe": False}
+                                     "last_probe": False, "looked": now, "silent": 0.0}
+        quiet = self.judges_by_broker and self.connected() and not health.probe.hears()
+        judged["silent"] = judged["silent"] + min(now - judged["looked"], BROKEN_PROBE_EVERY) if quiet else 0.0
+        judged["looked"] = now
         due = now - judged["t"] >= health.wait
         if not judged["healthy"] and (now >= judged["next"] or (due and not judged["last_probe"])):
             ok, judged["line"] = health.answers(started or 0.0)
@@ -906,7 +912,9 @@ class Updater:
         if judged["healthy"]:
             settled, why = health.probe.settled()
             if settled:
-                return None
+                if not quiet or judged["silent"] < health.wait:
+                    return None
+                why = f"healthy once, then no robot_state for {judged['silent']:.0f} s"
         else:
             why = f"never healthy: {judged['line'] or 'no answer'}"
         working = gate.unrest(gate.session_of_this_boot(self.paths))

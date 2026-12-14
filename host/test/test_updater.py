@@ -1082,6 +1082,43 @@ class FlowTest(Base):
         self.updater.recover()
         self.assertTrue(os.path.lexists(self.paths.os.pending))
 
+    # Healthy once, then no robot_state at a connected broker and no hold: after HEALTH_WAIT of looks it is undone
+    # without its gate. Without the broker its silence tells nothing.
+    def test_recover_undoes_a_running_os_that_fell_silent(self):
+        class Quiet(installer.FilesOnly):
+            heard = True
+
+            def hears(self):
+                return self.heard
+        self.install(A)
+        self.install(B)
+        self.write(self.paths.os.pending, json.dumps({"from": A, "to": B}))
+        self.fake.grant = False
+        health = self.updater.installer.health
+        health.probe, health.wait = Quiet(), 0.3
+        self.updater.judges_by_broker = True
+        connected = [True]
+        self.updater.connected = lambda: connected[0]
+
+        def look(seconds):
+            until = time.monotonic() + seconds
+            while time.monotonic() < until:
+                self.updater.recover_due()
+                time.sleep(0.05)
+        self.updater.recover()
+        look(0.5)
+        self.assertEqual(os.readlink(self.paths.os.current), B)
+        health.probe.heard, connected[0] = False, False
+        look(0.5)
+        self.assertEqual(os.readlink(self.paths.os.current), B)
+        connected[0] = True
+        look(0.2)
+        self.assertEqual(os.readlink(self.paths.os.current), B)
+        look(0.3)
+        self.assertFalse(os.path.lexists(self.paths.os.pending))
+        self.assertEqual(os.readlink(self.paths.os.current), A)
+        self.assertTrue(self.fake.running)
+
     # A never healthy OS is looked at also while recover_due waits after a refused hold.
     def test_recover_due_looks_at_the_os_while_it_waits_after_a_refused_hold(self):
         self.install(A)
