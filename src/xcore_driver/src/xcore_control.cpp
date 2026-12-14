@@ -581,12 +581,19 @@ std::string XcoreControl::Silence(double seconds, double now, bool blade) {
   if (blade && refused == "BLADE") refused.clear();
   if (!refused.empty()) return refused;
   silent_until_s_ = now + seconds;
+  silence_latch_ = host_latch_;
+  silence_held_ = held_;
   // What was commanded is gone: nothing runs again after the silence.
   command_.reset();
   regulator_.Reset();
   moving_ = false;
   stop_repeat_ = Repeat{};
   return "";
+}
+
+std::string XcoreControl::EndProblem(double now) const {
+  if (!setup_motion_s_ || now - *setup_motion_s_ > kSetupMotionFreshS + kTimeEpsilon) return "NO_SETUP";
+  return EndRefusal();
 }
 
 std::string XcoreControl::EndRefusal() const {
@@ -604,6 +611,10 @@ std::vector<InputValue> XcoreControl::Tick(double now) {
   std::vector<InputValue> out;
   // Before anything goes out: after a stall of this thread the board may have stopped on its own.
   CheckStall(now);
+  if (Silent(now) && ((host_latch_ & ~silence_latch_) != 0 || (held_ && !silence_held_))) {
+    errors_.push_back("hw/silence ended early by an emergency or a hold of the host");
+    silent_until_s_ = now;
+  }
   if (Silent(now)) return out;
   if (silent_until_s_) {
     silent_until_s_.reset();

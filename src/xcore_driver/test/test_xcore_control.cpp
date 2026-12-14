@@ -1920,6 +1920,33 @@ TEST(XcoreControl, SilenceIsRefusedOutOfRangeOnTheDockWithTheBladeAndTwice) {
   EXPECT_EQ(f.control.Silence(1.0, 2), "CHARGING");
 }
 
+// A latch of the host during the silence ends it at once: the stops and HIGH_LEVEL go out with the next tick.
+TEST(XcoreControl, ALatchOfTheHostEndsTheSilenceAtOnce) {
+  Fixture f(SilenceConfig());
+  f.control.OnCmdVel(0.1, 0, 0);
+  ASSERT_EQ(Of(f.control.Tick(0), kDiffDriveService).size(), 1u);
+  f.control.OnSetupMotion(true, 0);
+  ASSERT_EQ(f.control.Silence(3.0, 0.05), "");
+  f.Board(0, 0.1);
+  EXPECT_TRUE(f.control.Tick(0.1).empty());
+  ASSERT_TRUE(f.control.LatchEmergency(0));
+  const auto out = f.control.Tick(0.2);
+  EXPECT_FALSE(f.control.Silent(0.2));
+  EXPECT_FALSE(Of(out, kEmergencyService).empty());
+  const auto drive = Of(out, kDiffDriveService);
+  ASSERT_FALSE(drive.empty());
+  EXPECT_TRUE(f.control.Status(0.2).emergency_reason & kReasonHighLevel);
+}
+
+// hw/end only from a running setup step, like hw/silence.
+TEST(XcoreControl, EndNeedsARunningSetupStep) {
+  Fixture f(SilenceConfig());
+  EXPECT_EQ(f.control.EndProblem(0), "NO_SETUP");
+  f.control.OnSetupMotion(true, 1);
+  EXPECT_EQ(f.control.EndProblem(1.5), "");
+  EXPECT_EQ(f.control.EndProblem(1 + kSetupMotionFreshS + 0.01), "NO_SETUP");
+}
+
 TEST(XcoreControl, SilenceNeedsARunningSetupStep) {
   Fixture f(SilenceConfig());
   f.control.OnCmdVel(0.1, 0, 0);

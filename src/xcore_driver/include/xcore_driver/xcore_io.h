@@ -152,7 +152,7 @@ class XcoreIo {
   // hw/silence as XcoreControl::Silence: no datagram goes out meanwhile, not even the heartbeat.
   std::string Silence(double seconds, bool blade);
   // hw/end: empty when it may end, then from now on no datagram goes out, also not the stops at the end of the
-  // loop; else why not, as XcoreControl::EndRefusal.
+  // loop; else why not, as XcoreControl::EndProblem.
   std::string Mute();
   // hw/sound: a code of sound_code, empty when taken. A put and a remove end in SoundState.
   std::string SoundPut(const std::string& name, Bytes data);

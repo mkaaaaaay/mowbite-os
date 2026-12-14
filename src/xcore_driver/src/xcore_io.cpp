@@ -194,7 +194,7 @@ std::string XcoreIo::Silence(double seconds, bool blade) {
 
 std::string XcoreIo::Mute() {
   std::lock_guard<std::mutex> lock(mutex_);
-  std::string refused = control_.EndRefusal();
+  std::string refused = control_.EndProblem(MonotonicSeconds());
   if (refused.empty()) muted_ = true;
   return refused;
 }

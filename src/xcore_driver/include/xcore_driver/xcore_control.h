@@ -287,7 +287,8 @@ class XcoreControl {
   // setup/motion of the setup program: active while one of its steps runs.
   void OnSetupMotion(bool active, double now);
   // hw/silence: from now on nothing goes to the board for seconds, drive commands are dropped, blade requests and
-  // releases refused; then HIGH_LEVEL latches, the blade gets its offs and the wheels three stops. With blade it begins
+  // releases refused; then HIGH_LEVEL latches, the blade gets its offs and the wheels three stops. A latch of the host
+  // or a hold that comes meanwhile ends it at once the same way. With blade it begins
   // also while the blade is on or turning: the board has to stop it. Empty when it began, else why not: BUSY,
   // OUT_OF_RANGE, NO_SETUP (no active setup/motion within kSetupMotionFreshS), CHARGING or BLADE.
   std::string Silence(double seconds, double now, bool blade = false);
@@ -298,6 +299,8 @@ class XcoreControl {
   }
   // Why hw/end is refused now, empty if it may end: CHARGING, or BLADE while it runs or its offs are not all sent.
   std::string EndRefusal() const;
+  // hw/end: NO_SETUP without an active setup/motion within kSetupMotionFreshS, else as EndRefusal.
+  std::string EndProblem(double now) const;
 
   std::vector<InputValue> Tick(double now);
   // Wheels and blade to 0, for a driver that stops; the board's own timeouts follow.
@@ -419,6 +422,9 @@ class XcoreControl {
 
   std::optional<double> last_alive_s_;
   std::optional<double> silent_until_s_;
+  // The host's latch and the hold when the silence began: a new one ends it.
+  uint32_t silence_latch_ = 0;
+  bool silence_held_ = false;
   // The last active setup/motion.
   std::optional<double> setup_motion_s_;
 };
