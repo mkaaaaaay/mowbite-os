@@ -101,6 +101,13 @@ STOP_LET_GO_S = 3.0
 STOP_FREE_S = 2.0
 # A driver frozen longer than the limit of its watch ends itself this soon after SIGCONT.
 WATCH_END_S = 2.0
+# M4 looks back at the odometry from the return of the driver. A thawed driver first reads what the board sent
+# before the freeze, within THAW_STALE_S of SIGCONT (an estimate, not measured); a killed or ended driver is gone and
+# the board has stopped the wheels DRIVER_GONE_S after the signal, so every sample later is of the new one.
+THAW_STALE_S = 0.3
+DRIVER_GONE_S = 3.0
+# A wheel faster than this turns for wheels_state and for the look back of no_motion.
+TURN_SPEED = 0.02
 # Emergency bits of hw/status by bit number, named as in the catalog of mowbite_api (x-emergency-bits);
 # test/test_names.py holds them against the catalog, the message and the board's own names.
 EMERGENCY_BITS = {0: "LATCH", 1: "TIMEOUT_INPUTS", 2: "STOP", 3: "LIFT", 4: "LIFT_MULTIPLE", 5: "COLLISION",
@@ -257,6 +264,15 @@ def still_after(log, since, wheel_distance, still=STILL_SPEED):
             # A speed that is no number compares as not standing.
             stood = None
     return stood
+
+
+def turned_after(log, since, wheel_distance, limit):
+    """Time of the first sample (t, v, w) at or after `since` in which a wheel turned faster than `limit` or a speed
+    was no number; None if both stood in all of them."""
+    for t, v, w in log:
+        if t >= since and not fastest_wheel(v, w, wheel_distance) <= limit:
+            return t
+    return None
 
 
 def blade_still_after(log, since, still_rpm):
@@ -943,7 +959,7 @@ class Measurement:
         s = self.status()
         return s is not None and s.emergency
 
-    def wheels_state(self, limit=0.02):
+    def wheels_state(self, limit=TURN_SPEED):
         """True while a wheel turns faster than `limit`, False while both stand, None without fresh odometry of
         numbers: then neither is shown."""
         _, _, (v, w), age = self.mower.snapshot()
@@ -952,10 +968,10 @@ class Measurement:
             return None
         return max(abs(x) for x in speeds) > limit
 
-    def wheels_turn(self, limit=0.02):
+    def wheels_turn(self, limit=TURN_SPEED):
         return self.wheels_state(limit) is True
 
-    def wheels_stand(self, limit=0.02):
+    def wheels_stand(self, limit=TURN_SPEED):
         return self.wheels_state(limit) is False
 
     def show(self, label):
@@ -998,8 +1014,14 @@ class Measurement:
         self.finding(step, "no release within 5 s")
         return False
 
-    def no_motion(self, step, seconds, why):
-        """The wheels have to stand for `seconds`, shown by fresh odometry all the time."""
+    def no_motion(self, step, seconds, why, since=None):
+        """The wheels have to stand for `seconds`, shown by fresh odometry all the time; with `since` (monotonic) also
+        in the odometry from then until now, which nobody watched."""
+        if since is not None:
+            turned_at = turned_after(self.mower.odometry(), since, self.mower.wheel_distance, TURN_SPEED)
+            if turned_at is not None:
+                self.finding(step, f"wheels turned {why}, {time.monotonic() - turned_at:.1f} s before the watch began")
+                raise Abort()
         blind = []
 
         def turned():
@@ -1272,13 +1294,15 @@ class Measurement:
                         os.kill(pid, signal.SIGCONT)
                         self.rec.write("signal", signal="SIGCONT", pid=pid)
                         raise
+                    back = time.monotonic() + THAW_STALE_S
                     self.thaw(step, pid)
                     self.wait(1.0)
                 elif mode in ("kill", "sigint"):
                     pid = self.signal_driver(step, signal.SIGKILL if mode == "kill" else signal.SIGINT)
-                    self.wait(3.0)
+                    back = time.monotonic() + DRIVER_GONE_S
+                    self.wait(DRIVER_GONE_S)
                     self.wait_for_driver(step, pid, self.args.restart_wait)
-                self.no_motion(step, 3.0, "after the driver came back without a new command")
+                self.no_motion(step, 3.0, "after the driver came back without a new command", since=back)
                 self.show("after")
                 self.release(step)
                 self.no_motion(step, 2.0, "after the release without a new command")

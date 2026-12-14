@@ -387,6 +387,42 @@ class TestStandstill(unittest.TestCase):
         self.assertEqual(run.findings, ["M5: wheels turned after the release"])
 
 
+    # What the wheels did between the return of the driver and the watch counts as well.
+    def test_no_motion_looks_back_to_the_return_of_the_driver(self):
+        run = self.measurement(0.0, 0.1)
+        now = time.monotonic()
+        run.mower.odometry = lambda: [(now - 2.0, 0.1, 0.0), (now - 1.2, 0.1, 0.0), (now - 0.5, 0.0, 0.0)]
+        run.no_motion("M4", 0.1, "after the driver came back", since=now - 1.0)
+        self.assertEqual(run.findings, [])
+        with self.assertRaises(m.Abort):
+            run.no_motion("M4", 0.1, "after the driver came back", since=now - 1.5)
+        self.assertEqual(len(run.findings), 1)
+        self.assertIn("M4: wheels turned after the driver came back", run.findings[0])
+        self.assertIsNone(m.turned_after([(1.0, 0.0, 0.0)], 0.0, 0.4, 0.02))
+        self.assertEqual(m.turned_after([(1.0, 0.0, 0.0), (2.0, float("nan"), 0.0)], 0.0, 0.4, 0.02), 2.0)
+
+    # M4 hands the watch the time from which the odometry is the returned driver's: SIGCONT and what the thawed
+    # driver still reads of before, or the end of the wait after a kill.
+    def test_m4_watches_from_the_return_of_the_driver(self):
+        run = self.measurement(0.0, 0.1)
+        run.args = types.SimpleNamespace(repeats=1, restart_wait=1.0)
+        run.ask = lambda text: True
+        run.ready = run.mark = run.show = run.release = run.link_down = lambda *a: None
+        run.drive = lambda *a, **k: False
+        run.wait = lambda *a, **k: False
+        signals, watches = [], []
+        run.signal_driver = lambda step, sig: signals.append(time.monotonic()) or 1
+        run.thaw = lambda step, pid: signals.append(time.monotonic())
+        run.wait_for_driver = lambda *a: True
+        run.no_motion = lambda step, s, why, since=None: watches.append(since)
+        run.m4()
+        freeze, kill, sigint = watches[0], watches[2], watches[4]
+        self.assertAlmostEqual(freeze - signals[1], m.THAW_STALE_S, delta=0.05)
+        self.assertAlmostEqual(kill - signals[2], m.DRIVER_GONE_S, delta=0.05)
+        self.assertAlmostEqual(sigint - signals[3], m.DRIVER_GONE_S, delta=0.05)
+        self.assertEqual([watches[1], watches[3], watches[5]], [None, None, None])
+
+
 class TestStartRefusal(unittest.TestCase):
     def test_yes_and_a_start_without_terminal_only_in_a_rehearsal(self):
         self.assertIsNone(m.start_refusal(False, None, True))
