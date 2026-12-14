@@ -324,7 +324,9 @@ SubPacket ImuPacket(const ImuCounts& imu) {
 
 std::optional<MeasuredSpeed> DecodeSpeed(const std::vector<uint8_t>& payload) {
   if (payload.size() != 8) return std::nullopt;
-  return MeasuredSpeed{GetF32(payload, 0), GetF32(payload, 4)};
+  const MeasuredSpeed speed{GetF32(payload, 0), GetF32(payload, 4)};
+  if (!std::isfinite(speed.linear) || !std::isfinite(speed.angular)) return std::nullopt;
+  return speed;
 }
 
 std::optional<SensorInfo> DecodeSensorInfo(const std::vector<uint8_t>& payload) {

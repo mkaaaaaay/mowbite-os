@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <optional>
 
@@ -354,4 +355,18 @@ TEST(Telemetry, VersionsUptimeLog) {
   EXPECT_EQ(DecodeBmsVersion(Bytes({1, 18, 0}))->minor, 18);
   EXPECT_EQ(*DecodeUptime(Bytes({0x58, 0x02, 0x00, 0x00})), 600u);
   EXPECT_EQ(DecodeLog(Bytes({'o', 'k', 0, 'x'})), "ok");
+}
+
+// Full analysis 2, os02-a F1: a measured speed that is not finite is no report.
+TEST(McuCodec, ASpeedReportThatIsNotFiniteIsRefused) {
+  for (const float bad : {std::nanf(""), std::numeric_limits<float>::infinity(),
+                          -std::numeric_limits<float>::infinity()}) {
+    for (const size_t at : {size_t{0}, size_t{4}}) {
+      std::vector<uint8_t> payload(8, 0);
+      std::memcpy(payload.data() + at, &bad, 4);
+      EXPECT_FALSE(tron::DecodeSpeed(payload)) << bad << " at " << at;
+    }
+  }
+  const std::vector<uint8_t> nan_bytes = {0, 0, 0xC0, 0x7F, 0, 0, 0, 0};
+  EXPECT_FALSE(tron::DecodeSpeed(nan_bytes));
 }
