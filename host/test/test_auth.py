@@ -40,9 +40,13 @@ class Run:
         self.start = None
         # True: systemctl restart fails.
         self.fail = False
+        # True: systemctl kill finds no process.
+        self.stopped = False
 
     def __call__(self, argv, timeout=30, input=None):  # noqa: A002
         self.ran.append(argv)
+        if argv[:2] == ["systemctl", "kill"] and self.stopped:
+            return 1, "", "no process"
         if argv[:2] == ["systemctl", "kill"] and self.process:
             self.process.send_signal(signal.SIGHUP)
             time.sleep(0.3)
@@ -146,6 +150,13 @@ class Files(Base):
         # The same configuration: a reload for the new host key, no restart.
         self.assertEqual(self.run.count("restart"), 1)
         self.assertEqual(self.run.count("kill"), 1)
+
+    def test_prepare_starts_a_broker_that_does_not_run(self):
+        self.auth.prepare(at_rest=True)
+        again = self.make()
+        self.run.stopped = True
+        self.assertEqual(again.prepare(at_rest=True), "login")
+        self.assertEqual(self.run.count("restart"), 2)
 
     def test_migrate_waits_for_rest(self):
         with open(self.paths.mosquitto_conf, "w") as f:

@@ -187,9 +187,11 @@ class BrokerFiles:
         return True
 
     def reload(self):
+        """The broker reads its files again; one that does not run (the signal finds no process) is started."""
         code, _, err = self.run(["systemctl", "kill", "--kill-whom=main", "-s", "HUP", "mosquitto.service"])
         if code != 0:
-            raise OSError(f"reload of the broker: {err or code}")
+            print(f"login: reload of the broker failed ({err or code}), starting it", flush=True)
+            self.restart()
 
     def restart(self):
         code, _, err = self.run(["systemctl", "restart", "mosquitto.service"], timeout=60)
