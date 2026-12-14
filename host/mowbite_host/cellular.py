@@ -515,6 +515,8 @@ class Cellular:
         if now >= self._next_watch:
             self._next_watch = now + WATCH_EVERY
             self._watch()
+        with self._lock:
+            self._roll_month()
         if self._data and self._over_limit():
             self.log.line("data limit reached: data off, SMS go on")
             self._undial()
@@ -1009,6 +1011,14 @@ class Cellular:
     def _month(self):
         return time.strftime("%Y-%m", time.localtime(self._wall()))
 
+    # A new month starts the count at 0, with data on or off (under the lock).
+    def _roll_month(self):
+        u, month = self._usage, self._month()
+        if u["month"] != month:
+            u["month"], u["rx"], u["tx"], u["warned"] = month, 0, 0, []
+            os.makedirs(self.dir, 0o700, exist_ok=True)
+            files.write_json(self._usage_path(), u)
+
     def _counters(self):
         base = os.path.join(self.paths.prefix, "sys/class/net", self.hw.net, "statistics")
         try:
@@ -1029,9 +1039,7 @@ class Cellular:
             return
         with self._lock:
             u = self._usage
-            month = self._month()
-            if u["month"] != month:
-                u["month"], u["rx"], u["tx"], u["warned"] = month, 0, 0, []
+            self._roll_month()
             for key, now in (("rx", counters[0]), ("tx", counters[1])):
                 last = u[f"last_{key}"]
                 delta = now - last if last is not None and now >= last else now

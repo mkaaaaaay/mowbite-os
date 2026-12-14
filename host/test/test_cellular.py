@@ -1232,6 +1232,20 @@ class Usage(Base):
         self.assertEqual(self.usage()["rx"], 200)
         self.assertNotEqual(self.usage()["month"], "2026-11")
 
+    def test_new_month_resets_usage_without_data(self):
+        os.makedirs(self.paths.cellular_dir, exist_ok=True)
+        with open(os.path.join(self.paths.cellular_dir, "usage.json"), "w") as f:
+            json.dump({"month": "2026-11", "rx": 2_000_000, "tx": 0}, f)
+        self.counters(0, 0)
+        self.cell = cellular.Cellular(self.paths, self.execute, modem.TRON, lambda: self.wifi, lambda: self.may_change,
+                                      self.clock.sleep, self.clock, self.clock.wall, self.gpio_write, at_scale=0.1,
+                                      firewall=self)
+        self.cell.set(mode="always", limit_mb=1)
+        self.pump(3)
+        self.assertEqual(self.usage()["rx"], 0)
+        self.assertNotEqual(self.usage()["month"], "2026-11")
+        self.assertTrue(self.cell.get()["route"])
+
     def test_survives_a_restart_of_the_service(self):
         self.counters(0, 0)
         self.cell.set(mode="always")
