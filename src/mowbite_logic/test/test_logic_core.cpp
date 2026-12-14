@@ -630,6 +630,21 @@ TEST(LogicPose, APoseWithoutNumbersIsNotGood) {
   }
 }
 
+// A drive to a point stands at the gate while a thing is in the way, and goes on once it is seen free.
+TEST(LogicDrive, AThingInTheWayHoldsADriveAtTheGate) {
+  TestCore core = ReadyToDrive();
+  core.SetObstacleMode(2, 2);
+  ASSERT_TRUE(core.StartDrive(5, 2).empty());
+  EXPECT_TRUE(core.GateWanted());
+  EXPECT_TRUE(core.GateGo());
+  core.OnObstacleStatus({true, {{7, "OBJECT", true, true, 0.7, 2, 0.0, 0.0, 0.0, 0.0}}}, 100);
+  EXPECT_FALSE(core.GateGo());
+  EXPECT_TRUE(core.Driving());
+  for (double t = 100.1; t < 112; t += 0.1) core.OnObstacleStatus({true, {}}, t);
+  EXPECT_TRUE(core.GateGo());
+  EXPECT_TRUE(core.Driving());
+}
+
 TEST(LogicDrive, StartsFromIdleAndShowsDriving) {
   TestCore core = ReadyToDrive();
   EXPECT_FALSE(core.FollowerActive());

@@ -554,8 +554,8 @@ bool LogicCore::GateSlow() const {
 }
 
 bool LogicCore::GateWanted() const {
-  return obstacle_part_.Armed() &&
-         (state_ == State::kMowing || (state_ == State::kDocking && docking_part_.ObstacleLegNow()));
+  return obstacle_part_.Armed() && (state_ == State::kMowing || state_ == State::kDriving ||
+                                    (state_ == State::kDocking && docking_part_.ObstacleLegNow()));
 }
 
 void LogicCore::SetObstacleWatch(const std::string& source) {
@@ -611,7 +611,8 @@ void LogicCore::GiveUpBumped() {
 }
 
 bool LogicCore::ObstacleDriving() const {
-  return (state_ == State::kMowing && mowing_.LegDrives()) ||
+  // A drive to a point stands at the gate while something is in the way and goes on once it is seen free.
+  return (state_ == State::kMowing && mowing_.LegDrives()) || state_ == State::kDriving ||
          (state_ == State::kDocking && docking_part_.ObstacleLegNow() && docking_part_.LegActive());
 }
 
