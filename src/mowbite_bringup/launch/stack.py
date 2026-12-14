@@ -185,8 +185,14 @@ def arguments(platform, module):
         # over on the first start with data_dir (migrate.py). Empty: no import.
         DeclareLaunchArgument("import_dir", default_value=EnvironmentVariable("MOWBITE_IMPORT_DIR",
                                                                               default_value="")),
-        *shared_arguments(getattr(module, "DATA_DIR", "")),
+        *shared_arguments(default_data_dir(module)),
     ]
+
+
+# data_dir without the argument: the environment, then the platform; the same for the stage of the choice, so that
+# the stack keeps its files where the choice was read.
+def default_data_dir(module=None):
+    return os.environ.get("MOWBITE_DATA_DIR", "") or getattr(module, "DATA_DIR", "")
 
 
 # The arguments of the stage of the choice as well.
@@ -664,7 +670,7 @@ def choice_setup(context):
 def start(context, platform):
     fixed = bool(platform)
     if not platform:
-        data_dir = context.launch_configurations.get("data_dir") or os.environ.get("MOWBITE_DATA_DIR", "")
+        data_dir = context.launch_configurations.get("data_dir") or default_data_dir()
         platform = chosen_platform(data_dir, launch.logging.get_logger("mowbite.launch")) if data_dir else None
         if not platform:
             return [DeclareLaunchArgument("extra_config", default_value=layers.STACK),

@@ -14,8 +14,9 @@ import time
 
 import pytest
 import yaml
-from launch import LaunchDescription, LaunchService
-from launch.actions import ExecuteProcess, RegisterEventHandler
+from launch import LaunchContext, LaunchDescription, LaunchService
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, RegisterEventHandler
+from launch.utilities import perform_substitutions
 from launch_ros.actions import ComposableNodeContainer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -296,6 +297,28 @@ def test_the_readers_of_the_safety_measurement_get_data_dir(start, tmp_path):  #
             parameters = next(k for k in built.components if k["name"] == name)["parameters"]
             dirs = [str(p["data_dir"]) for p in parameters if isinstance(p, dict) and "data_dir" in p]
             assert dirs == [str(tmp_path)], (platform, name, dirs)
+
+
+# Without data_dir:= the stack of a chosen platform keeps its files where the choice was read: MOWBITE_DATA_DIR
+# before the folder of the platform.
+def test_the_stack_takes_the_data_dir_the_choice_was_read_from(tmp_path, monkeypatch):
+    class Platform:
+        DATA_DIR = "/of/the/platform"
+
+    def default(module):
+        declared = next(a for a in stack.arguments("some", module)
+                        if isinstance(a, DeclareLaunchArgument) and a.name == "data_dir")
+        return perform_substitutions(LaunchContext(), declared.default_value)
+
+    monkeypatch.setattr(layers, "platform_file", lambda platform: "")
+    monkeypatch.setattr(layers, "geometry", lambda platform: "")
+
+    monkeypatch.setenv("MOWBITE_DATA_DIR", str(tmp_path))
+    assert default(Platform) == str(tmp_path)
+    assert default(object()) == str(tmp_path)
+    monkeypatch.delenv("MOWBITE_DATA_DIR")
+    assert default(Platform) == "/of/the/platform"
+    assert default(object()) == ""
 
 
 def geometry_file(folder, text="mowbite_logic: {ros__parameters: {geometry: {platform: some_mower}}}"):
