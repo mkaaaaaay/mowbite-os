@@ -1092,6 +1092,10 @@ TEST(DrivenRing, AFlatCrossingOrAStartReachedClosesTheRing) {
   const Track track = Recorded(Rectangle(3, 2));
   ASSERT_LE(Distance(track.ring.back(), track.ring.front()), 0.3);
   EXPECT_EQ(DrivenProblem(track.ring, track.marks, false), "");
+  // Past the start and back to it: the closing edge turns round.
+  const Track back = Recorded({{1.5, 0}, {3, 0}, {3, 2}, {0, 2}, {0, 0}, {1.7, 0}});
+  ASSERT_LE(Distance(back.ring.back(), back.ring.front()), 0.3);
+  EXPECT_EQ(DrivenProblem(back.ring, back.marks, false), "SHARP_TURN");
   // Before GAP: 0.5 m short of the start.
   const Track short_of = Recorded({{1.5, 0}, {3, 0}, {3, 2}, {0, 2}, {0, 0}, {1, 0}});
   EXPECT_EQ(DrivenProblem(short_of.ring, short_of.marks, false), "CLOSING");

@@ -88,6 +88,9 @@ double PathLength(const Ring& ring, size_t first, size_t last) {
   return length;
 }
 
+// A closing edge shorter than this has no direction of its own (m).
+constexpr double kClosingPoint = 0.001;
+
 // Into [-pi, pi].
 double Wrap(double angle) {
   return std::remainder(angle, 2 * M_PI);
@@ -133,6 +136,14 @@ std::string DrivenProblem(const Ring& track, const std::vector<PointMark>& marks
     const double in = Direction(track[k - 1], track[k]);
     const double out = Direction(track[k], track[k + 1]);
     if (std::fabs(Wrap(out - in)) > RecorderConfig::kMaxDrivenTurn) return "SHARP_TURN";
+  }
+  // Without a crossing the closing edge counts as driven, so the turns into it and out of it as well.
+  if (!crossed && Distance(track[n - 1], track[0]) > kClosingPoint) {
+    const double closing = Direction(track[n - 1], track[0]);
+    if (std::fabs(Wrap(closing - Direction(track[n - 2], track[n - 1]))) > RecorderConfig::kMaxDrivenTurn ||
+        std::fabs(Wrap(Direction(track[0], track[1]) - closing)) > RecorderConfig::kMaxDrivenTurn) {
+      return "SHARP_TURN";
+    }
   }
   return "";
 }
