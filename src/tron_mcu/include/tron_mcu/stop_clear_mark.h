@@ -1,7 +1,13 @@
 #ifndef TRON_MCU_STOP_CLEAR_MARK_H
 #define TRON_MCU_STOP_CLEAR_MARK_H
 
+#include <chrono>
+#include <condition_variable>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 
 namespace tron {
 
@@ -25,6 +31,42 @@ class StopClearMark {
 
  private:
   std::string path_;
+};
+
+// The disk work of the mark on a thread of its own: a sync under load can take longer than the guard grants the I/O
+// thread. Every `look` the owner says what is wanted and later takes the outcome; both calls run on the thread, one
+// at a time, and never after Stop returned, also when a write still hangs on the disk. Such a thread is left behind
+// and ends by itself without touching its owner.
+class StopClearMarkThread {
+ public:
+  enum class Job { kNone, kWrite, kRemove };
+  using Wanted = std::function<Job()>;
+  using Done = std::function<void(Job job, bool ok, const std::string& error)>;
+
+  StopClearMarkThread(StopClearMark mark, std::chrono::milliseconds look, Wanted wanted, Done done);
+  // As Stop without a wait.
+  ~StopClearMarkThread();
+  // Ends the thread and waits up to wait_s for a job under way; false when it still hangs.
+  bool Stop(double wait_s);
+
+ private:
+  struct Shared {
+    explicit Shared(StopClearMark the_mark) : mark(std::move(the_mark)) {
+    }
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool stopped = false;
+    bool busy = false;
+    const StopClearMark mark;
+    std::chrono::milliseconds look{0};
+    Wanted wanted;
+    Done done;
+  };
+
+  static void Loop(const std::shared_ptr<Shared>& shared);
+
+  std::shared_ptr<Shared> shared_;
+  std::thread thread_;
 };
 
 }  // namespace tron

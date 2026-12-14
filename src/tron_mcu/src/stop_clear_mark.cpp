@@ -13,7 +13,7 @@ namespace tron {
 namespace {
 
 std::string Errno(const char* what) {
-  return std::string(what) + ": " + std::strerror(errno);  // NOLINT(concurrency-mt-unsafe): only the I/O thread
+  return std::string(what) + ": " + std::strerror(errno);  // NOLINT(concurrency-mt-unsafe): only the mark thread
 }
 
 bool SyncDirectory(const std::string& path, std::string& error) {
@@ -66,6 +66,55 @@ bool StopClearMark::Remove(std::string& error) const {
     return false;
   }
   return SyncDirectory(path_, error);
+}
+
+StopClearMarkThread::StopClearMarkThread(StopClearMark mark, std::chrono::milliseconds look, Wanted wanted, Done done)
+    : shared_(std::make_shared<Shared>(std::move(mark))) {
+  shared_->look = look;
+  shared_->wanted = std::move(wanted);
+  shared_->done = std::move(done);
+  thread_ = std::thread([shared = shared_] { Loop(shared); });
+}
+
+StopClearMarkThread::~StopClearMarkThread() {
+  Stop(0);
+}
+
+bool StopClearMarkThread::Stop(double wait_s) {
+  if (!thread_.joinable()) return true;
+  {
+    std::unique_lock<std::mutex> lock(shared_->mutex);
+    // The calls to the owner run under this mutex: from here on there is none.
+    shared_->stopped = true;
+    shared_->changed.notify_all();
+    if (!shared_->changed.wait_for(lock, std::chrono::duration<double>(wait_s), [this] { return !shared_->busy; })) {
+      thread_.detach();
+      return false;
+    }
+  }
+  thread_.join();
+  return true;
+}
+
+void StopClearMarkThread::Loop(const std::shared_ptr<Shared>& shared) {
+  for (;;) {
+    Job job;
+    {
+      std::unique_lock<std::mutex> lock(shared->mutex);
+      shared->changed.wait_for(lock, shared->look, [&shared] { return shared->stopped; });
+      if (shared->stopped) return;
+      job = shared->wanted();
+      if (job == Job::kNone) continue;
+      shared->busy = true;
+    }
+    std::string error;
+    const bool ok = job == Job::kWrite ? shared->mark.Write(error) : shared->mark.Remove(error);
+    std::lock_guard<std::mutex> lock(shared->mutex);
+    shared->busy = false;
+    shared->changed.notify_all();
+    if (shared->stopped) return;
+    shared->done(job, ok, error);
+  }
 }
 
 }  // namespace tron
