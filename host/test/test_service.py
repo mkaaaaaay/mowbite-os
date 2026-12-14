@@ -1108,8 +1108,10 @@ class FakeCellular:
     def downloads_allowed(self):
         return self.allowed
 
-    def sms_send(self, number, text, kind="message"):
+    def sms_send(self, number, text, kind="message", done=None):
         self.calls.append(("sms", number, text, kind))
+        if done:
+            done(True)
         return {"accepted": True}
 
 
