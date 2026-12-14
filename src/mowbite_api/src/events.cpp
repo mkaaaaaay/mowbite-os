@@ -351,12 +351,13 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
         {{"de",
           {"Messer abgelehnt",
            "Die Platine hat das Messer abgelehnt oder einen Fehler des Messermotors gemeldet.",
-           "Prüfe, ob sich das Messer frei dreht, und schalte es dann wieder ein. Bleibt es dabei, sichere das "
-           "Protokoll."}},
+           "Drücke STOP am Mäher und warte, bis das Messer steht. Prüfe erst dann, ob es sich frei dreht, löse den "
+           "Notaus und schalte das Messer wieder ein. Bleibt es dabei, sichere das Protokoll."}},
          {"en",
           {"Blade refused",
            "The board refused the blade or reported a fault of the blade motor.",
-           "Check that the blade turns freely, then switch it on again. If it stays so, save the log."}}}}},
+           "Press STOP at the mower and wait until the blade stands still. Only then check that it turns freely, "
+           "release the emergency and switch the blade on again. If it stays so, save the log."}}}}},
       {"REQUESTED",
        {"Switched off on request",
         {},
@@ -904,15 +905,11 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
        {"An obstacle is in the way: the mower stands with the blade off until the way is seen free",
         {Text("kind", "What held it: a person or animal before an object", false, ObstacleKinds())},
         {{"de",
-          {"Hindernis im Weg",
-           "Die Kamera sieht etwas im Weg. Der Mäher steht mit ausgeschaltetem Messer und fährt weiter, sobald der "
-           "Platz frei ist.",
-           "Nimm das Hindernis weg. Sieht die Kamera es nicht mehr, kann der Mäher mit Fortsetzen weiterfahren."}},
+          {"Hindernis im Weg", "Die Kamera sieht etwas im Weg. Solange startet der Mäher nicht.",
+           "Nimm das Hindernis weg und starte dann erneut."}},
          {"en",
-          {"Obstacle in the way",
-           "The camera sees something in the way. The mower stands with the blade off and goes on once the place is "
-           "free.",
-           "Take the obstacle away. If the camera no longer sees it, Resume lets the mower go on."}}}}},
+          {"Obstacle in the way", "The camera sees something in the way. The mower does not start while it does.",
+           "Take the obstacle away, then start again."}}}}},
       {"OBSTACLES_COVER_REST",
        {"The plan cut anew by the obstacles kept in mind leaves nothing of the area to mow: the rest of it is left out",
         {Number("left_out", "m", "The paths of the area left unmowed")},
@@ -1551,6 +1548,23 @@ ReasonEntry WithTexts(ReasonEntry reason, UserTexts texts) {
   return reason;
 }
 
+// STATE: the mower waits for the way to be seen free and then goes on without the user.
+ReasonEntry ObstacleWait() {
+  return WithTexts(R("OBSTACLE", "warning", "auto"),
+                   {{"de",
+                     {"Hindernis im Weg",
+                      "Die Kamera sieht etwas im Weg. Der Mäher steht mit ausgeschaltetem Messer und fährt von selbst "
+                      "weiter, sobald der Platz frei ist.",
+                      "Nimm das Hindernis weg. Mäher und Messer laufen von selbst wieder an, sobald die Kamera den Weg "
+                      "frei sieht: Drücke vorher STOP am Mäher, wenn du nah an ihn heran musst."}},
+                    {"en",
+                     {"Obstacle in the way",
+                      "The camera sees something in the way. The mower stands with the blade off and goes on by itself "
+                      "once the place is free.",
+                      "Take the obstacle away. The mower and the blade start again by themselves once the camera sees "
+                      "the way free: press STOP at the mower first if you have to get close to it."}}});
+}
+
 // No room to start a way (a turn the follower refused, a start the planner refused): got free, on along the way
 // (STUCK).
 ReasonEntry EscapeFreed() {
@@ -2038,7 +2052,7 @@ const std::vector<EventEntry>& Events() {
              R("APPROACH_FAILED", "error", "user"),
              R("FOLLOWER_MISSING", "error", "user"), R("BATTERY_HOT", "warning", "user"),
              R("MOTOR_HOT", "warning", "user"), R("RAIN", "info", "user"), R("DARK", "info", "user"),
-             R("SCHEDULE", "info", "user"), R("OBSTACLE", "warning", "auto"), R("MAP_CHANGED", "error", "user"),
+             R("SCHEDULE", "info", "user"), ObstacleWait(), R("MAP_CHANGED", "error", "user"),
              R("DOCK_CONTACT", "error", "user"), R("POSITION_UNSTABLE", "error", "user"),
              R("NO_WAY_AROUND", "warning", "user")},
             "error", "user"),

@@ -241,6 +241,36 @@ TEST(Catalog, EmergencyBits) {
 }
 
 // Every reason and bit has a class; the table of symptoms names only reasons there are (FP23 B2c, Master 15.11.).
+// A reason the mower goes on from by itself never tells the user that it waits for Resume: who believes that stands
+// next to a mower that starts again.
+TEST(Catalog, NoResumeInTheTextsOfAReasonThatGoesOnByItself) {
+  for (const auto& group : Events()) {
+    for (const auto& reason : group.reasons) {
+      if (reason.resume != "auto") continue;
+      for (const auto& [language, text] : reason.texts) {
+        const std::string word = language == "de" ? "Fortsetzen" : "Resume";
+        EXPECT_EQ((text.help + text.fix).find(word), std::string::npos)
+            << group.type << "/" << reason.code << " " << language;
+      }
+    }
+  }
+}
+
+// A text that sends a hand to the blade asks for STOP first.
+TEST(Catalog, NoHandAtTheBladeWithoutStop) {
+  for (const auto* groups : {&Events(), &Refusals()}) {
+    for (const auto& group : *groups) {
+      for (const auto& reason : group.reasons) {
+        for (const auto& [language, text] : reason.texts) {
+          const std::string all = text.help + text.fix;
+          if (all.find(language == "de" ? "frei dreht" : "turns freely") == std::string::npos) continue;
+          EXPECT_NE(all.find("STOP"), std::string::npos) << group.type << "/" << reason.code << " " << language;
+        }
+      }
+    }
+  }
+}
+
 TEST(Catalog, ClassOfEveryReasonAndBit) {
   for (const auto* groups : {&Events(), &Refusals()}) {
     for (const auto& group : *groups) {
