@@ -5,9 +5,9 @@ motor and, with rain_mode 1, rain send it home with exactly one event DOCKING an
 charge current confirmed; rain with rain_mode 0 changes nothing. A start below the empty voltage or with the blade
 motor at motor_cold_temperature or more is refused. From a pause that waits for the user (the app's pause, the
 emergency stop) it never goes home by itself: the battery ends the run there with BATTERY_LOW and IDLE, the mower
-stays where it is. Docking without a GNSS fix fails after gps_timeout with DOCKING_FAILED and the reason of the
-position (the localization keeps its pose and calls it lost by its accuracy: POSITION_ACCURACY; NO_POSITION and
-NO_HEADING are tested in the gtests of the core).
+stays where it is. Docking without a GNSS fix fails after dock_fix_wait (here 10 s) with DOCKING_FAILED and the
+reason of the position (the localization keeps its pose and calls it lost by its accuracy: POSITION_ACCURACY;
+NO_POSITION and NO_HEADING are tested in the gtests of the core).
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_going_home.py
 """
@@ -54,6 +54,7 @@ with open(CONFIG, "w") as f:
     f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n    allow_blade: true\n"
             # The antenna of fake_tron, as in sim.yaml, which this file replaces.
             "mowbite_logic:\n  ros__parameters:\n    dock_guide: none\n    gps_wait_time: 2.0\n"
+            "    dock_fix_wait: 10.0\n"
             "    geometry:\n      antenna_x: 0.098\n      antenna_y: 0.0\n"
             # The station of sim.yaml.
             "fake_tron:\n  ros__parameters:\n    dock: [-1.0, 0.0, 180.0]\n    dock_contact_x: -0.10\n")
@@ -283,7 +284,7 @@ class TestGoingHome(unittest.TestCase):
         self.assertIsNotNone(p.event(since, "DOCKING", 5, reason="MANUAL"), p.events[since:])
         time.sleep(2.0)
         p.flags(gnss_quality=0)
-        # Lost after gps_timeout (10 s) without a fix, failed after another gps_timeout of waiting.
+        # Lost after gps_timeout (10 s) without a fix, failed after dock_fix_wait (10 s) of waiting.
         failed = p.event(since, "DOCKING_FAILED", 60)
         self.assertIsNotNone(failed, p.events[since:])
         self.assertEqual((failed["reason"], failed["severity"], failed["resume"]),
