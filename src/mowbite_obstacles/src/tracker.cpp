@@ -311,8 +311,12 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
                      c * s * (find.cov_xx - find.cov_yy) + (c * c - s * s) * find.cov_xy,
                      s * s * find.cov_xx + 2.0 * c * s * find.cov_xy + c * c * find.cov_yy + spread2});
   }
-  std::stable_sort(finds.begin(), finds.end(),
-                   [](const Mapped& a, const Mapped& b) { return a.find->score > b.find->score; });
+  // Persons first, then animals, each by score: a surer find of a thing must not take the track of a person.
+  std::stable_sort(finds.begin(), finds.end(), [](const Mapped& a, const Mapped& b) {
+    const int ra = Rank(a.find->kind);
+    const int rb = Rank(b.find->kind);
+    return ra != rb ? ra > rb : a.find->score > b.find->score;
+  });
 
   std::vector<uint32_t> matched;
   for (const Mapped& mapped : finds) {

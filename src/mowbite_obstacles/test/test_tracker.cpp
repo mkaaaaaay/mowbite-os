@@ -211,6 +211,19 @@ TEST_F(TrackerTest, AFindTakesATrackOfItsOwnKindFirst) {
   EXPECT_EQ(kinds, (std::multiset<Kind>{Kind::kObject, Kind::kPerson}));
 }
 
+// A surer find of a thing beside a person does not take the person's track: the person's find keeps it.
+TEST_F(TrackerTest, ASurerThingBesideAPersonLeavesItsTrack) {
+  Feed(1.0, {Thing(Kind::kPerson, 1.5, 0.0)});
+  Feed(1.2, {Thing(Kind::kPerson, 1.5, 0.0)});
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  const uint32_t person = tracker.tracks().begin()->first;
+  Feed(1.4, {Thing(Kind::kObject, 1.5, 0.0, 0.95), Thing(Kind::kPerson, 1.56, 0.0, 0.6)});
+  ASSERT_EQ(tracker.tracks().size(), 2u);
+  for (const auto& [id, track] : tracker.tracks()) {
+    EXPECT_EQ(track.kind, id == person ? Kind::kPerson : Kind::kObject) << id;
+  }
+}
+
 TEST_F(TrackerTest, AClassOfTheModelNamesAThingSeenByDepthAlone) {
   Feed(1.0, {Thing(Kind::kUnknown, 2.0, 0.0)});
   Feed(1.2, {Thing(Kind::kAnimal, 2.0, 0.0)});
