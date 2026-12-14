@@ -423,6 +423,90 @@ class TestStandstill(unittest.TestCase):
         self.assertEqual([watches[1], watches[3], watches[5]], [None, None, None])
 
 
+    def test_blade_rose_after_tells_a_new_start_from_running_down(self):
+        down = [(1.0, 2800, True), (2.0, 1600, True), (3.0, 300, True), (4.0, 0, True)]
+        self.assertIsNone(m.blade_rose_after(down, 0.0, 100))
+        up = down + [(5.0, 900, True), (6.0, 2800, True)]
+        self.assertEqual(m.blade_rose_after(up, 0.0, 100), 5.0)
+        self.assertIsNone(m.blade_rose_after(up, 7.0, 100))
+        # A report that is not ok tells nothing; the one before since is the reference.
+        self.assertEqual(m.blade_rose_after([(1.0, 0, True), (2.0, 0, False), (3.0, 2800, True)], 2.5, 100), 3.0)
+        self.assertEqual(m.first_still([(1.0, 0.2, 0.0), (2.0, 0.0, 0.0), (3.0, 0.2, 0.0)], 0.0, 0.4), 2.0)
+        self.assertIsNone(m.first_still([(1.0, 0.2, 0.0)], 0.0, 0.4))
+
+    def m7_run(self, rpm_after_return):
+        """M7 with only the frozen driver: the blade log as rpm at offsets from the return of the driver."""
+        run = self.measurement(0.0, 0.1)
+        run.args = types.SimpleNamespace(blade=True, restart_wait=1.0)
+        run.ask = lambda text: "frozen" in text
+        run.ready = run.mark = run.show = run.release = lambda *a: None
+        run.in_emergency = lambda: True
+        run.wait = lambda *a, **k: False
+        run.status = lambda: None
+        run.person = types.SimpleNamespace(fake=True)
+        returned = []
+        run.signal_driver = lambda step, sig: 1
+        run.thaw = lambda step, pid: returned.append(time.monotonic() + m.THAW_STALE_S)
+        run.mower.blade_log = lambda: [(returned[0] - 0.2, 2800, True)] + [
+            (returned[0] + 0.5 + k, rpm, True) for k, rpm in enumerate(rpm_after_return)]
+        run.mower.set_blade = lambda *a: None
+        return run
+
+    # M7: a blade the returned driver drives up again without a new command is a finding, running down is not.
+    def test_m7_blade_driven_up_after_the_driver_returned(self):
+        run = self.m7_run([1500, 400, 0])
+        run.m7()
+        self.assertEqual(run.findings, [])
+        run = self.m7_run([1500, 400, 2600])
+        with self.assertRaises(m.Abort):
+            run.m7()
+        self.assertEqual(len(run.findings), 1)
+        self.assertIn("M7: blade driven up again", run.findings[0])
+
+    # M8 after a kill: the look back starts when the board has stopped the wheels; otherwise when they first stood.
+    def test_ground_run_looks_back_from_the_stop(self):
+        for how, expected in (("kill", m.DRIVER_GONE_S), ("quiet", 0.5)):
+            with self.subTest(how):
+                run = self.measurement(0.0, 0.1)
+                run.args = types.SimpleNamespace(restart_wait=1.0)
+                run.ready = run.mark = run.release = lambda *a: None
+                run.wait = lambda *a, **k: False
+                run.drive = lambda *a, **k: False
+                run.signal_driver = lambda step, sig: 1
+                run.wait_for_driver = lambda *a: True
+                run.person = types.SimpleNamespace(fake=True, number=lambda text: None)
+                run.rec = types.SimpleNamespace(write=lambda *a, **k: None)
+                now = time.monotonic()
+                run.mower.last_cmd_at = now
+                run.mower.travelled = lambda since: 0.1
+                run.mower.odometry = lambda: [(now + 0.2, 0.2, 0.0), (now + 0.5, 0.0, 0.0), (now + 1.0, 0.0, 0.0)]
+                watches = []
+                run.no_motion = lambda step, s, why, since=None: watches.append(since)
+                run.ground_run("M8", "test", 0.3, 0.0, None, how)
+                cause = watches[0] - expected
+                self.assertLess(abs(cause - now), 0.2)
+
+    # Without the host: the look back starts at the end of the window, when the new driver is the only one.
+    def test_host_gone_run_looks_back_from_the_end_of_the_window(self):
+        run = m.TronMeasurement.__new__(m.TronMeasurement)
+        run.mower, run.findings = Wheels(0.0, 0.1), []
+        run.finding = lambda step, text: run.findings.append(f"{step}: {text}")
+        run.ready = run.mark = run.show = run.release = lambda *a: None
+        run.drive = lambda *a, **k: False
+        run.wheels_turn = lambda: True
+        run.turn_speed = 0.2
+        run.rec = types.SimpleNamespace(write=lambda *a, **k: None)
+        run.without_host = lambda step, way, sig, label, window: (100.0, "capture")
+        run.start = types.SimpleNamespace(decode=lambda capture: ([], {}, 0))
+        watches = []
+        run.no_motion = lambda step, s, why, since=None: watches.append(since)
+        result = {"stand_s": 0.8, "turning_at_start": True, "lift_s": None, "stop_s": None, "rpm_last_s": None,
+                  "samples": 10}
+        with mock.patch.object(m, "host_gone_result", return_value=result):
+            run.host_gone_run("T2", "kill", 9, 1)
+        self.assertEqual(watches[0], 100.0 + m.HOST_GONE_WINDOW_S)
+
+
 class TestStartRefusal(unittest.TestCase):
     def test_yes_and_a_start_without_terminal_only_in_a_rehearsal(self):
         self.assertIsNone(m.start_refusal(False, None, True))

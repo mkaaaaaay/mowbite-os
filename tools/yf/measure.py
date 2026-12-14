@@ -108,6 +108,8 @@ THAW_STALE_S = 0.3
 DRIVER_GONE_S = 3.0
 # A wheel faster than this turns for wheels_state and for the look back of no_motion.
 TURN_SPEED = 0.02
+# The blade turns from this rpm on in M7; a report this much above the one before means it was driven up again.
+M7_BLADE_RPM = 100
 # Emergency bits of hw/status by bit number, named as in the catalog of mowbite_api (x-emergency-bits);
 # test/test_names.py holds them against the catalog, the message and the board's own names.
 EMERGENCY_BITS = {0: "LATCH", 1: "TIMEOUT_INPUTS", 2: "STOP", 3: "LIFT", 4: "LIFT_MULTIPLE", 5: "COLLISION",
@@ -272,6 +274,24 @@ def turned_after(log, since, wheel_distance, limit):
     for t, v, w in log:
         if t >= since and not fastest_wheel(v, w, wheel_distance) <= limit:
             return t
+    return None
+
+
+def first_still(log, since, wheel_distance, still=STILL_SPEED):
+    """Time of the first sample (t, v, w) at or after `since` in which both wheels stood; None if there is none."""
+    return next((t for t, v, w in log if t >= since and fastest_wheel(v, w, wheel_distance) <= still), None)
+
+
+def blade_rose_after(log, since, turn_rpm):
+    """Time of the first report (t, rpm, ok) at or after `since` in which the blade turned at `turn_rpm` or more and
+    faster by `turn_rpm` than in the ok report before: driven up again, not running down. None if there is none."""
+    previous = None
+    for t, rpm, ok in log:
+        if not ok:
+            continue
+        if t >= since and previous is not None and abs(rpm) >= turn_rpm and abs(rpm) > previous + turn_rpm:
+            return t
+        previous = abs(rpm)
     return None
 
 
@@ -1432,19 +1452,27 @@ class Measurement:
                     os.kill(pid, signal.SIGCONT)
                     self.rec.write("signal", signal="SIGCONT", pid=pid)
                     raise
+                back = time.monotonic() + THAW_STALE_S
                 self.thaw(step, pid)
             elif how == "kill":
                 pid = self.signal_driver(step, signal.SIGKILL)
-                self.wait(3.0)
+                back = time.monotonic() + DRIVER_GONE_S
+                self.wait(DRIVER_GONE_S)
                 self.wait_for_driver(step, pid, self.args.restart_wait)
             self.wait(6.0)
+            if how in ("freeze", "kill"):
+                rose = blade_rose_after(self.mower.blade_log(), back, M7_BLADE_RPM)
+                if rose is not None:
+                    self.finding(step, f"blade driven up again {time.monotonic() - rose:.1f} s ago after the driver "
+                                       f"came back without a new command: {text}")
+                    raise Abort()
             self.show("after")
             if how == "input" and not self.person.fake:
                 self.person.act("let go of the input; STOP top locks: unlock it by hand")
             self.release(step)
             self.wait(1.0)
             s = self.status()
-            if s is not None and abs(s.blade_motor.rpm) >= 100:
+            if s is not None and abs(s.blade_motor.rpm) >= M7_BLADE_RPM:
                 self.finding(step, f"blade still at {s.blade_motor.rpm} rpm: {text}")
 
     def m8(self):
@@ -1536,7 +1564,7 @@ class Measurement:
             self.drive(v, w, 2.0, until=self.in_emergency)
             cause = time.monotonic()
             pid = self.signal_driver(step, signal.SIGKILL)
-            self.wait(3.0)
+            self.wait(DRIVER_GONE_S)
             self.wait_for_driver(step, pid, self.args.restart_wait)
         else:
             self.drive(v, w, 3.0 if w == 0 else 5.0, until=self.in_emergency)
@@ -1558,7 +1586,9 @@ class Measurement:
             chalk = self.person.number("stopping distance at the chalk line in m")
             if chalk is not None:
                 self.rec.write("stopping_chalk", step=step, text=text, metres=chalk)
-        self.no_motion(step, 1.0, "after the stop")
+        # The look back starts when the wheels first stood, after a kill when the board has stopped them.
+        back = cause + DRIVER_GONE_S if how == "kill" else first_still(log, cause, self.mower.wheel_distance)
+        self.no_motion(step, 1.0, "after the stop", since=back)
         if fast and how != "kill":
             problems = fast_run_problems("stop" if fake else how, result["stand_s"], result["metres"])
             for problem in problems:
@@ -2064,7 +2094,8 @@ class TronMeasurement(Measurement):
             if way == "kill" and not self.person.fake:
                 self.person.act("the wheels may still turn without a stop from the host: press STOP now")
             raise Abort()
-        self.no_motion(step, 3.0, "after tron_mcu came back without a new command")
+        # The driver is gone or frozen for the whole window; every sample after it is of the new one.
+        self.no_motion(step, 3.0, "after tron_mcu came back without a new command", since=since + HOST_GONE_WINDOW_S)
         self.show("after")
         self.release(step)
         self.no_motion(step, 2.0, "after the release without a new command")
