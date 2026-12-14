@@ -244,11 +244,19 @@ def steady_speed(log, start, end, wheel_distance):
 
 
 def still_after(log, since, wheel_distance, still=STILL_SPEED):
-    """Time of the first sample (t, v, w) at or after `since` with both wheels standing; None if there is none."""
+    """Time from which both wheels stood for good in the samples (t, v, w) at or after `since`: the first sample of
+    the standing run the log ends with. None while a wheel turned at the end, with a sample that is no number there
+    or without a sample."""
+    stood = None
     for t, v, w in log:
-        if t >= since and fastest_wheel(v, w, wheel_distance) <= still:
-            return t
-    return None
+        if t < since:
+            continue
+        if fastest_wheel(v, w, wheel_distance) <= still:
+            stood = t if stood is None else stood
+        else:
+            # A speed that is no number compares as not standing.
+            stood = None
+    return stood
 
 
 def fast_run_problems(kind, stand_s, metres):
@@ -913,10 +921,20 @@ class Measurement:
         s = self.status()
         return s is not None and s.emergency
 
-    def wheels_turn(self, limit=0.02):
+    def wheels_state(self, limit=0.02):
+        """True while a wheel turns faster than `limit`, False while both stand, None without fresh odometry of
+        numbers: then neither is shown."""
         _, _, (v, w), age = self.mower.snapshot()
         speeds = self.mower.wheel_speeds(v, w)
-        return age < 0.5 and max(abs(x) for x in speeds) > limit
+        if not age < 0.5 or not all(math.isfinite(x) for x in speeds):
+            return None
+        return max(abs(x) for x in speeds) > limit
+
+    def wheels_turn(self, limit=0.02):
+        return self.wheels_state(limit) is True
+
+    def wheels_stand(self, limit=0.02):
+        return self.wheels_state(limit) is False
 
     def show(self, label):
         s = self.status()
@@ -959,8 +977,19 @@ class Measurement:
         return False
 
     def no_motion(self, step, seconds, why):
-        if self.wait(seconds, self.wheels_turn):
+        """The wheels have to stand for `seconds`, shown by fresh odometry all the time."""
+        blind = []
+
+        def turned():
+            state = self.wheels_state()
+            if state is None:
+                blind.append(True)
+            return state is True
+        if self.wait(seconds, turned):
             self.finding(step, f"wheels turned {why}")
+            raise Abort()
+        if blind:
+            self.finding(step, f"no fresh wheel odometry {why}: standing wheels not shown")
             raise Abort()
 
     def ready(self, step):
@@ -978,11 +1007,11 @@ class Measurement:
         while time.monotonic() < end:
             self.check_keys()
             now = time.monotonic()
-            still_since = None if self.wheels_turn(self.still_speed) else (still_since or now)
+            still_since = (still_since or now) if self.wheels_stand(self.still_speed) else None
             if still_since is not None and now - still_since >= 0.5:
                 return
             time.sleep(0.02)
-        self.finding(step, "the wheels do not stand still before the step")
+        self.finding(step, "the wheels do not stand still before the step, or there is no fresh wheel odometry")
         raise Abort()
 
     def shown(self, name):
@@ -1787,8 +1816,10 @@ class TronMeasurement(Measurement):
 
     def stand_after(self, since, seconds=EMERGENCY_STAND_S):
         """s from `since` (monotonic) until the wheels stood, waiting up to `seconds` for it; None if they did not."""
-        self.wait(seconds, until=lambda: not self.wheels_turn(self.still_speed))
+        self.wait(seconds, until=lambda: self.wheels_stand(self.still_speed))
         self.wait(0.2)
+        if not self.wheels_stand(self.still_speed):
+            return None
         still = still_after(self.mower.odometry(), since, self.mower.wheel_distance, self.still_speed)
         return None if still is None else still - since
 
@@ -1943,10 +1974,13 @@ class TronMeasurement(Measurement):
                 self.mower.stop_wheels()
                 self.finding(step, f"emergency during the first turn at {v} m/s")
                 raise Abort()
-            turned = self.wheels_turn()
+            state = self.wheels_state()
             self.mower.stop_wheels()
             self.wait(1.0)
-            if turned:
+            if state is None:
+                self.finding(step, f"no fresh wheel odometry during the first turn at {v} m/s")
+                raise Abort()
+            if state:
                 self.turn_speed = v
                 print(f"     the wheels turn at {v} m/s")
                 self.rec.write("turn_speed", speed=v)
@@ -2718,7 +2752,7 @@ class TronMeasurement(Measurement):
         if stand is not None and stand < silence and quiet:
             # Heartbeats alone after the silence: does the MCU take up the old setpoint again?
             self.wait(max(0.0, since + silence - time.monotonic()))
-            restarted = self.wait(quiet, self.wheels_turn)
+            restarted = self.wait(quiet, lambda: not self.wheels_stand())
         self.rec.write("hold", step=step, case=case, run=n, since=since, stand_s=stand, restarted=restarted)
         if stand is None:
             self.finding(step, f"{case} run {n}: the wheels still turned after the silence and its stops")
@@ -2884,6 +2918,19 @@ def start_ros():
         signal.signal(sig, interrupted)
 
 
+def start_refusal(yes, fake_flags, terminal):
+    """Why a measurement does not begin, as a text; None when it may. At a mower a person answers before each step
+    and any key aborts a running one: no --yes there, and no start without a terminal."""
+    if fake_flags:
+        return None
+    if yes:
+        return "--yes answers for the person and belongs to a rehearsal: it needs --fake-flags"
+    if not terminal:
+        return ("the measurement at a mower needs a terminal: a person answers before each step and any key aborts "
+                "a running one")
+    return None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--platform", choices=["nx60i", "tron"], default="nx60i")
@@ -2925,6 +2972,9 @@ def main(argv=None):
     parser.add_argument("--fake-flags", help="flag file of fake_xcore or fake_tron: the person's actions go there")
     parser.add_argument("--abort-file", help="abort the running step once this file exists (rehearsal)")
     args = parser.parse_args(argv)
+    refusal = start_refusal(args.yes, args.fake_flags, sys.stdin.isatty())
+    if refusal:
+        sys.exit(refusal)
     tron = args.platform == "tron"
     programme = TronMeasurement if tron else Measurement
     default = "T1,T2,T3,T4,T5" if tron else "M1,M2,M3,M4,M5,M6"

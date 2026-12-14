@@ -90,6 +90,16 @@ class TestOdometry(unittest.TestCase):
         self.assertAlmostEqual(m.still_after(self.log, 2.0, D), 2.12)
         self.assertIsNone(m.still_after(self.log, 3.0, D))
 
+    def test_still_only_once_the_wheels_stand_for_good(self):
+        # One standing sample between turning ones is no standstill, the run the log ends with is.
+        dip = [(0.0, 0.4, 0.0), (0.04, 0.0, 0.0), (0.08, 0.3, 0.0), (0.12, 0.0, 0.0), (0.16, 0.0, 0.0)]
+        self.assertAlmostEqual(m.still_after(dip, 0.0, D), 0.12)
+        self.assertIsNone(m.still_after(dip[:3], 0.0, D))
+        # A speed that is no number does not show standing wheels.
+        nan = float("nan")
+        self.assertIsNone(m.still_after([(0.0, 0.0, 0.0), (0.04, nan, 0.0)], 0.0, D))
+        self.assertAlmostEqual(m.still_after([(0.0, nan, 0.0), (0.04, 0.0, 0.0)], 0.0, D), 0.04)
+
     def test_turning_counts_the_faster_wheel(self):
         self.assertAlmostEqual(m.fastest_wheel(0.0, 0.3, D), 0.3 * D / 2)
         self.assertAlmostEqual(m.fastest_wheel(0.2, -0.3, D), 0.2 + 0.3 * D / 2)

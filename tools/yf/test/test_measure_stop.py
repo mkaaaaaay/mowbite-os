@@ -5,6 +5,7 @@ Run in a sourced workspace (measure.py imports rclpy): python3 -m unittest tools
 """
 import os
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -338,6 +339,71 @@ class TestRun(unittest.TestCase):
         self.assertFalse(complete)
         self.assertEqual(run.mower.sent, [])
         self.assertEqual(run.findings, ["M3: a wheel command before the STOP check"])
+
+
+class Wheels:
+    """A mower whose odometry is (v, w) of the given age."""
+
+    wheel_distance = 0.4
+
+    def __init__(self, v, age):
+        self.v, self.age = v, age
+
+    def snapshot(self):
+        return None, 0.0, (self.v, 0.0), self.age
+
+    def wheel_speeds(self, v, w):
+        return v - w * self.wheel_distance / 2, v + w * self.wheel_distance / 2
+
+
+class TestStandstill(unittest.TestCase):
+    def measurement(self, v, age):
+        run = m.Measurement.__new__(m.Measurement)
+        run.mower, run.findings = Wheels(v, age), []
+        run.check_keys = lambda: None
+        run.finding = lambda step, text: run.findings.append(f"{step}: {text}")
+        return run
+
+    def test_old_or_broken_odometry_shows_neither_turning_nor_standing(self):
+        for v, age, state in ((0.3, 0.1, True), (0.0, 0.1, False), (0.3, 0.6, None), (0.0, 0.6, None),
+                              (float("nan"), 0.1, None)):
+            run = self.measurement(v, age)
+            self.assertIs(run.wheels_state(), state, (v, age))
+            self.assertEqual(run.wheels_turn(), state is True)
+            self.assertEqual(run.wheels_stand(), state is False)
+
+    def test_no_motion_needs_fresh_odometry(self):
+        run = self.measurement(0.0, 0.1)
+        run.no_motion("M5", 0.1, "after the release")
+        self.assertEqual(run.findings, [])
+        # The wheels turn while the odometry stands still: not passed.
+        run = self.measurement(0.0, 0.6)
+        with self.assertRaises(m.Abort):
+            run.no_motion("M5", 0.1, "after the release")
+        self.assertEqual(run.findings, ["M5: no fresh wheel odometry after the release: standing wheels not shown"])
+        run = self.measurement(0.3, 0.1)
+        with self.assertRaises(m.Abort):
+            run.no_motion("M5", 0.1, "after the release")
+        self.assertEqual(run.findings, ["M5: wheels turned after the release"])
+
+
+class TestStartRefusal(unittest.TestCase):
+    def test_yes_and_a_start_without_terminal_only_in_a_rehearsal(self):
+        self.assertIsNone(m.start_refusal(False, None, True))
+        self.assertIn("--fake-flags", m.start_refusal(True, None, True))
+        self.assertIn("terminal", m.start_refusal(False, None, False))
+        self.assertIsNone(m.start_refusal(True, "/tmp/flags.json", False))
+
+    def test_the_program_ends_before_anything_starts(self):
+        import subprocess
+        measure = os.path.join(os.path.dirname(os.path.abspath(m.__file__)), "measure.py")
+        with tempfile.TemporaryDirectory() as folder:
+            for argv in (["--yes", "--steps", "M3"], ["--steps", "M3"]):
+                done = subprocess.run([sys.executable, measure, "--record-dir", folder, *argv],
+                                      stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+                self.assertEqual(done.returncode, 1, done.stderr)
+                self.assertEqual(os.listdir(folder), [], argv)
+            self.assertIn("terminal", done.stderr)
 
 
 class CtrlC(unittest.TestCase):
