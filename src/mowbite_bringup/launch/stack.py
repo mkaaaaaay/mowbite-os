@@ -120,12 +120,16 @@ def check_parameters(files, nodes, logger):
     try:
         missing = layers.unset(files, nodes)
     except (OSError, ValueError) as error:
-        text = f"A parameter file cannot be read: {error}."
-    else:
-        if not missing:
-            return None
-        text = f"The platform does not set {', '.join(missing)}."
+        return unreadable_parameters(error, logger)
+    if not missing:
+        return None
+    text = f"The platform does not set {', '.join(missing)}."
     return halt_actions(data_store.Halt("PLATFORM_CONFIG", text).line("-"), logger)
+
+
+def unreadable_parameters(error, logger):
+    return halt_actions(data_store.Halt("PLATFORM_CONFIG", f"A parameter file cannot be read: {error}.").line("-"),
+                        logger)
 
 
 # The step list of the setup program and its images before any node starts, by the rules of mowbite_setup: None when
@@ -591,7 +595,10 @@ def launch_setup(context, platform, module, fixed):
     setup["driver_restarts"] = str(module.DRIVER_RESTARTS)
     setup["chosen"] = platform
     setup["fixed"] = "true" if fixed else "false"
-    setup["driver_ports"] = json.dumps(layers.driver_ports(files))
+    try:
+        setup["driver_ports"] = json.dumps(layers.driver_ports(files))
+    except (OSError, ValueError) as error:
+        return unreadable_parameters(error, logger)
     setup["hardware"] = context.launch_configurations.get("hardware", "true")
     nodes = components(files, arg("geometry"), data_dir, arg("mqtt_host"), arg("mqtt_port"), journal, setup)
     halt = check_parameters(files, checked_nodes(nodes, module), logger) or check_setup(setup, logger)

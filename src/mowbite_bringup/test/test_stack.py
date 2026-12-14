@@ -344,6 +344,17 @@ def test_the_file_of_the_setup_program_comes_before_the_one_kept_by_hand(start, 
     assert program["shadowed"].value == "xcore_driver.max_correction_age"
 
 
+# A file kept by hand that is no parameter file halts the start with PLATFORM_CONFIG before any node starts.
+def test_a_file_kept_by_hand_that_cannot_be_read_halts_the_start(start, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(stack, "halt_file", lambda: str(tmp_path / "halt"))
+    (tmp_path / "nx60i.yaml").write_text("xcore_driver: [\n")
+    built = start("nx60i")
+    assert not built.nodes and len(built.actions) == 1
+    line = (tmp_path / "halt").read_text()
+    assert line.startswith("MOWBITE_OS_HALT reason=PLATFORM_CONFIG "), line
+    assert "nx60i.yaml" in line
+
+
 def step_list(folder, text):
     (folder / "setup").mkdir()
     (folder / "setup" / "setup.yaml").write_text(text)
