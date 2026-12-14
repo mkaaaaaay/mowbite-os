@@ -404,13 +404,14 @@ void BridgeCore::Answer(const RpcCall& call, const Reply& to) {
       return;
     case Route::kNode: {
       // The node gets an id of the bridge, the answer goes out with the client's. Without an id it gets none, unless
-      // the answer has a response topic to go to.
+      // the answer has a response topic to go to, or is a notify.* answer that may have to be held back.
       if (call.id.dump().size() > kMaxIdBytes) {
         SendReply(to, ErrorReply(call.id, kInvalidRequest,
                                  "The id is longer than " + std::to_string(kMaxIdBytes) + " bytes"));
         return;
       }
-      const bool open = !call.id.is_null() || to.topic != kResponseTopic;
+      const bool open =
+          !call.id.is_null() || to.topic != kResponseTopic || call.method.rfind("notify.", 0) == 0;
       const std::string id = open ? Open(call.id, call.method, to) : "";
       const Json params = OwnParams(call.method, call.params);
       // An empty list is JSON-RPC by position without arguments: no params for the node, as the app sends such calls.

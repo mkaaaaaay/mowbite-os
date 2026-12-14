@@ -1457,6 +1457,14 @@ TEST_F(Core, NotifyAnswersOutsideTheBoxHoldBackTopicAndPhones) {
   EXPECT_EQ(outside["sms_count"], 1);
   EXPECT_EQ(out.mqtt[0].payload.find("secret-topic"), std::string::npos);
   EXPECT_EQ(out.mqtt[0].payload.find("+490000000001"), std::string::npos);
+  // Without an id as well.
+  core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"notify.get"})", false);
+  id = core_.Take().requests.at(0).id;
+  core_.OnRpcResponse(id, full);
+  out = core_.Take();
+  ASSERT_EQ(out.mqtt.size(), 1u);
+  EXPECT_TRUE(Json::parse(out.mqtt[0].payload)["id"].is_null());
+  EXPECT_EQ(out.mqtt[0].payload.find("secret-topic"), std::string::npos);
   // Confirmed by the host: all of it.
   core_.OnMqtt("mowbite/host/confirmed", R"({"jsonrpc":"2.0","method":"notify.get","id":"i"})", false,
                {std::string("rpc/response/mowbite-host-1"), std::nullopt});
