@@ -172,6 +172,11 @@ class Login:
 
     def _load(self):
         text = files.read_text(self.path)
+        if text is None and os.path.lexists(self.path):
+            # There but not readable (too big, no regular file, no access): unset, and the file stays as it is.
+            print("login: the list cannot be read, the login counts as unset", flush=True)
+            self._take({"mower_id": self._new_mower_id(), "state": "unset"})
+            return
         value = None
         if text is not None:
             try:

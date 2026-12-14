@@ -191,6 +191,17 @@ class Status(Base):
         # A list that cannot be read never opens the broker: the state is unset, the owner sets a new password.
         self.assertEqual(self.make().status()["state"], "unset")
 
+    def test_unreadable_list_counts_as_unset(self):
+        self.set()
+        with open(self.path) as f:
+            text = f.read()
+        padded = text.rstrip()[:-1] + ', "pad": "' + "x" * 70000 + '"}\n'
+        with open(self.path, "w") as f:
+            f.write(padded)
+        self.assertEqual(self.make().status()["state"], "unset")
+        with open(self.path) as f:
+            self.assertEqual(f.read(), padded)
+
 
 class Window(Base):
     def test_request_carries_the_commit(self):
