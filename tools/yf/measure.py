@@ -259,6 +259,21 @@ def still_after(log, since, wheel_distance, still=STILL_SPEED):
     return stood
 
 
+def blade_still_after(log, since, still_rpm):
+    """Time from which the blade motor stood for good in the samples (t, rpm, ok) at or after `since`: the first
+    sample of the standing run the log ends with. None while it turned at the end, with a report that is not ok
+    there or without a sample. The MCU reports the rpm about once a second."""
+    stood = None
+    for t, rpm, ok in log:
+        if t < since:
+            continue
+        if ok and abs(rpm) < still_rpm:
+            stood = t if stood is None else stood
+        else:
+            stood = None
+    return stood
+
+
 def fast_run_problems(kind, stand_s, metres):
     """What a fast run of kind "stop" or "quiet" did beyond its limits, as texts."""
     problems = []
@@ -576,6 +591,8 @@ class Mower:
         self.acc_z = collections.deque(maxlen=3000)
         # (t, v, w) of hw/wheel_odom.
         self.odom_log = collections.deque(maxlen=3000)
+        # (monotonic s, rpm, ok) of the blade motor from hw/status.
+        self.blade_rpm_log = collections.deque(maxlen=3000)
         self.node = rclpy.create_node("yf_measure")
         self.node.create_subscription(HardwareStatus, "hw/status", self._status, 10)
         self.node.create_subscription(TwistStamped, "hw/wheel_odom", self._odom, 20)
@@ -599,6 +616,7 @@ class Mower:
             if msg.emergency and not (self.status is not None and self.status.emergency):
                 self.emergency_since = time.monotonic()
             self.status, self.status_at = msg, time.monotonic()
+            self.blade_rpm_log.append((self.status_at, msg.blade_motor.rpm, msg.blade_motor.ok))
             self.counts["status"] += 1
             self.seen.update(name for name in ("stop", "lift", "bumper_left", "bumper_right") if getattr(msg, name))
             if msg.lift and self.first_lift is None:
@@ -647,6 +665,10 @@ class Mower:
     def odometry(self):
         with self.lock:
             return list(self.odom_log)
+
+    def blade_log(self):
+        with self.lock:
+            return list(self.blade_rpm_log)
 
     def reset_seen(self):
         """Starts a new count of the messages, inputs and a_z; returns the status before it."""
@@ -2768,14 +2790,21 @@ class TronMeasurement(Measurement):
 
     def hold_blade_run(self, step, case, silence, n):
         """The blade motor turning, then a new speed for it and silent right after that frame: s from then until the
-        MCU reported it standing (about once a second)."""
+        MCU reported it standing (about once a second), looked up in the reports since then: the silence is known
+        only at its end."""
         self.mark(step, f"{case} run {n}")
         first = self.args.blade_percent[0]
         second = first - 10 if first > 20 else first + 10
         self.blade_turning(step, first)
         since = self.hold_start(step, case, n, silence, lambda: self.mower.silence(silence, blade=True),
                                 lambda: self.mower.set_blade(True, self.blade_lease_s, second, TRON_BLADE_HEIGHT_MM))
-        still = self.blade_stands(step, since, "the silence began", silence + self.blade_stop_s)
+        self.blade_stands(step, since, "the silence began", silence + self.blade_stop_s)
+        stood = blade_still_after(self.mower.blade_log(), since, self.blade_still_rpm)
+        if stood is None:
+            self.finding(step, f"{case} run {n}: no report of the standing blade motor since the silence began")
+            raise Abort()
+        still = stood - since
+        print(f"     by its reports the blade motor stood {still:.1f} s after the silence began")
         self.rec.write("hold", step=step, case=case, run=n, since=since, stand_s=still)
         self.wait(max(0.0, since + silence + 0.5 - time.monotonic()))
         return still

@@ -307,6 +307,32 @@ class TestBladeArguments(unittest.TestCase):
         self.assertIn("not for the Tron", str(refused.exception.code))
 
 
+class TestBladeHold(unittest.TestCase):
+    def test_the_blade_stood_from_the_first_sample_of_its_last_standing_run(self):
+        log = [(9.0, 2400, True), (10.2, 2300, True), (10.6, 100, True), (11.6, 0, True), (12.6, 0, True)]
+        self.assertAlmostEqual(m.blade_still_after(log, 10.0, 300), 10.6)
+        # Turning again, a report that is not ok or no sample since then: not standing.
+        self.assertIsNone(m.blade_still_after(log + [(13.6, 900, True)], 10.0, 300))
+        self.assertAlmostEqual(m.blade_still_after(log + [(13.6, 0, False), (14.6, 0, True)], 10.0, 300), 14.6)
+        self.assertIsNone(m.blade_still_after(log, 13.0, 300))
+
+    # The latch comes only at the end of the silence: a blade that stopped 0.6 s into it was not held.
+    def test_case_b_counts_from_the_beginning_of_the_silence(self):
+        t = m.TronMeasurement.__new__(m.TronMeasurement)
+        t.args = types.SimpleNamespace(blade_percent=[30])
+        t.mark = t.blade_turning = t.wait = lambda *a, **k: None
+        t.hold_start = lambda *a: 10.0
+        t.blade_stands = lambda *a: 3.1
+        t.blade_still_rpm, t.blade_stop_s, t.blade_lease_s = 300, 5.0, 2.0
+        t.mower = types.SimpleNamespace(blade_log=lambda: [(9.5, 2400, True), (10.6, 0, True), (13.1, 0, True)])
+        written = []
+        t.rec = types.SimpleNamespace(write=lambda kind, **r: written.append(r))
+        still = t.hold_blade_run("T9", "B", 3.0, 1)
+        self.assertAlmostEqual(still, 0.6)
+        self.assertAlmostEqual(written[0]["stand_s"], 0.6)
+        self.assertLess(still, m.HOLD_HELD_S)
+
+
 class TestCuttingHeight(unittest.TestCase):
     def test_the_deck_times_are_asked_after_the_run_with_the_blade_off(self):
         events = []
