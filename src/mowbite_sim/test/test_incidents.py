@@ -53,6 +53,7 @@ with open(CONFIG, "w") as f:
             "tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n"
             "mowbite_logic:\n  ros__parameters:\n    geometry:\n      antenna_x: 0.098\n      antenna_y: 0.0\n"
             "mowbite_ntrip:\n  ros__parameters:\n    access_over_rpc: true\n"
+            "mowbite_net:\n  ros__parameters:\n    pushes_on_the_mower: true\n"
             "fake_tron:\n  ros__parameters:\n    dock: [-1.0, 0.0, 180.0]\n    dock_contact_x: -0.10\n")
 
 
