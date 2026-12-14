@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -84,6 +85,11 @@ std::string PacketLine(double t, const SubPacket& packet) {
   return line.str();
 }
 
+// What the parser could not take as part of a frame.
+uint64_t Faults(const ParserStats& s) {
+  return s.checksum_errors + s.length_errors + s.escape_errors + s.overflows + s.dropped_bytes;
+}
+
 }  // namespace
 
 bool DumpCapture(std::istream& in, std::ostream& out) {
@@ -91,6 +97,8 @@ bool DumpCapture(std::istream& in, std::ostream& out) {
   uint64_t lines = 0;
   uint64_t bad_lines = 0;
   uint64_t bytes = 0;
+  // The faults up to the first frame: the capture begins anywhere in the stream.
+  std::optional<uint64_t> faults_before;
   std::string text;
   std::vector<uint8_t> chunk;
   while (std::getline(in, text)) {
@@ -105,16 +113,22 @@ bool DumpCapture(std::istream& in, std::ostream& out) {
       continue;
     }
     bytes += chunk.size();
-    for (const auto& frame : parser.Push(chunk.data(), chunk.size())) {
-      for (const auto& packet : frame) out << PacketLine(t, packet) << "\n";
+    // Byte by byte, so that the faults before the first frame are told from those after it.
+    for (const uint8_t byte : chunk) {
+      for (const auto& frame : parser.Push(&byte, 1)) {
+        if (!faults_before) faults_before = Faults(parser.Stats());
+        for (const auto& packet : frame) out << PacketLine(t, packet) << "\n";
+      }
     }
   }
   const ParserStats& s = parser.Stats();
+  const uint64_t faults = faults_before ? Faults(s) - *faults_before : 0;
   out << "{\"summary\":{\"lines\":" << lines << ",\"bad_lines\":" << bad_lines << ",\"bytes\":" << bytes
       << ",\"frames\":" << s.frames << ",\"checksum_errors\":" << s.checksum_errors << ",\"length_errors\":"
       << s.length_errors << ",\"escape_errors\":" << s.escape_errors << ",\"overflows\":" << s.overflows
-      << ",\"dropped_bytes\":" << s.dropped_bytes << "}}\n";
-  return bad_lines == 0;
+      << ",\"dropped_bytes\":" << s.dropped_bytes << ",\"faults_after_first_frame\":" << faults << "}}\n";
+  out.flush();
+  return bad_lines == 0 && faults == 0 && out.good();
 }
 
 }  // namespace tron

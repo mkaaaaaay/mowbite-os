@@ -80,13 +80,15 @@ tron_mcu:
     # 2026-11-15), so the gesture works only with stop_clear_period > 0: STOP cleared every stop_clear_period s during
     # the emergency, from stop_clear_delay s after the latch on; a held STOP stays shown. The MCU no longer locks itself
     # then: before the first such clear the driver writes data_dir/stop-clear-mark, and a start with it latches. Measured
-    # on the Tron 2026-11-24 (G37 stage B).
+    # on the Tron 2026-11-24 (G37 stage B). The driver takes stop_clear_period 0 or 0.1 to 0.5 s and stop_clear_delay
+    # 1 to 5 s only: the blade has to stand by the board's own latch before the first clear.
     stop_release: true
     stop_clear_period: 0.25
     stop_clear_delay: 1.5
     # Longest hw/silence of the setup program in s (0 offers none), taken only during a setup step. Without host the
     # MCU stopped the blade within 0.6 s (14.11.), the wheels only in some runs (above), and in 20 s it latched nothing
-    # by itself (15.11.).
+    # by itself (15.11.). At most 5 s, as silence_last_setpoint_max; a latch request or lift, stop and bumper end a
+    # silence at once.
     silence_max: 3.0
     # Longest hw/silence after a setpoint as the last frame (FP55, M6): the MCU kept it 3.58 to 3.61 s (T9).
     silence_last_setpoint_max: 5.0

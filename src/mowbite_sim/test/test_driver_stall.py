@@ -141,6 +141,10 @@ class TestDriverStall(unittest.TestCase):
         drive.join()
         self.assertIsNone(self.driver.proc.poll())
         self.assertGreater(len(wheel_speeds(LOG, resumed, SPEED)), 3, "no motion after the stall")
+        # The round that stalled took a command in before: the first frame after the stop of the guard is a stop of
+        # the driver itself, then the commands that are fresh drive on.
+        speeds = [e for e in received(resumed) if e["t"] > resumed and e["mod"] == SPEED]
+        self.assertTrue(zero(speeds[0]), f"motion right after the stall: {speeds[:3]}")
 
     def test_b_a_long_stall_stops_the_wheels_and_the_watch_ends_the_driver(self):
         time.sleep(1.0)

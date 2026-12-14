@@ -39,15 +39,27 @@ std::optional<double> Number(const std::string& s) {
   return v;
 }
 
-// hhmmss.ss to seconds of the day.
+bool AllDigits(const std::string& s, size_t from, size_t to) {
+  return std::all_of(s.begin() + static_cast<std::ptrdiff_t>(from), s.begin() + static_cast<std::ptrdiff_t>(to),
+                     [](char c) { return c >= '0' && c <= '9'; });
+}
+
+// A whole number of one to max_digits digits, nothing else.
+std::optional<int> Whole(const std::string& s, size_t max_digits) {
+  if (s.empty() || s.size() > max_digits || !AllDigits(s, 0, s.size())) return std::nullopt;
+  int value = 0;
+  for (char c : s) value = value * 10 + (c - '0');
+  return value;
+}
+
+// hhmmss or hhmmss.ss, digits only, to seconds of the day.
 std::optional<double> Time(const std::string& s) {
-  if (s.size() < 6) return std::nullopt;
-  auto v = Number(s);
-  if (!v) return std::nullopt;
-  int hms = static_cast<int>(*v);
-  int h = hms / 10000, m = hms / 100 % 100, sec = hms % 100;
+  if (s.size() < 6 || !AllDigits(s, 0, 6)) return std::nullopt;
+  if (s.size() > 6 && (s[6] != '.' || s.size() > 16 || !AllDigits(s, 7, s.size()))) return std::nullopt;
+  const int h = *Whole(s.substr(0, 2), 2), m = *Whole(s.substr(2, 2), 2), sec = *Whole(s.substr(4, 2), 2);
   if (h > 23 || m > 59 || sec > 60) return std::nullopt;
-  return h * 3600.0 + m * 60.0 + sec + (*v - hms);
+  const double fraction = s.size() > 7 ? Number("0" + s.substr(6)).value_or(0.0) : 0.0;
+  return h * 3600.0 + m * 60.0 + sec + fraction;
 }
 
 // ddmm.mmmm (or dddmm.mmmm) with hemisphere to signed degrees.
@@ -72,16 +84,17 @@ bool ModeValid(const std::string& mode) {
 bool ParseGga(const std::vector<std::string>& f, GgaData& out) {
   if (f.size() < 10) return false;
   auto time = Time(f[1]);
-  auto quality = Number(f[6]);
-  if (!time || !quality) return false;
+  auto quality = Whole(f[6], 2);
+  // Left empty by some receivers; anything but digits is a damaged sentence.
+  auto sats = f[7].empty() ? std::optional<int>(0) : Whole(f[7], 3);
+  if (!time || !quality || !sats) return false;
   out.utc_s = *time;
   out.lat_deg = Coordinate(f[2], f[3], 2);
   out.lon_deg = Coordinate(f[4], f[5], 3);
   if (out.lat_deg && std::abs(*out.lat_deg) > 90.0) out.lat_deg.reset();
   if (out.lon_deg && std::abs(*out.lon_deg) > 180.0) out.lon_deg.reset();
-  out.quality = static_cast<int>(*quality);
-  auto sats = Number(f[7]);
-  out.satellites = sats ? static_cast<int>(*sats) : 0;
+  out.quality = *quality;
+  out.satellites = *sats;
   out.hdop = Number(f[8]);
   out.altitude_m = Number(f[9]);
   if (f.size() > 11) out.geoid_separation_m = Number(f[11]);

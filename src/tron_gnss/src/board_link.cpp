@@ -4,6 +4,7 @@ namespace tron {
 
 void BoardLink::OnPortOpened() {
   state_ = BoardState::kUnknown;
+  last_forward_.reset();
   heard_ = false;
   active_ = false;
   pending_reset_ = false;
@@ -14,6 +15,7 @@ void BoardLink::OnBoardReport(bool on, double now) {
   if (state_ == BoardState::kOn && !on && config_.reset_on_off && wanted(now)) pending_reset_ = true;
   if (on) pending_reset_ = false;
   state_ = on ? BoardState::kOn : BoardState::kOff;
+  if (!on) last_forward_.reset();
   heard_ = true;
 }
 

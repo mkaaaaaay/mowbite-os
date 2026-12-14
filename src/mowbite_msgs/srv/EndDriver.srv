@@ -1,10 +1,10 @@
 # hw/end: once its answer is out, the driver ends at once with exit code 3, without another byte to the board, as if
 # it had crashed. The start counts it like any other end of the driver; the one it starts again comes up latched.
-# Offered where hw/capabilities has driver_end; the setup program measures with it how the board stops without its
-# host.
+# Offered where hw/capabilities has driver_end, and only while a step of the setup program runs (also while it
+# drives); the setup program measures with it how the board stops without its host.
 ---
 bool success
 string message
-# Why it was refused, empty otherwise: READ_ONLY, CHARGING (on the charging contacts), BLADE (blade on or
-# still turning).
+# Why it was refused, empty otherwise: READ_ONLY, NO_SETUP (no active setup/motion within the last second), CHARGING
+# (on the charging contacts, or the contact unknown), BLADE (blade on or still turning).
 string code

@@ -251,5 +251,41 @@ TEST(Nmea, SentenceIsKeptWithoutLineEnd) {
   EXPECT_EQ(out[0].sentence, "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47");
 }
 
+// Full analysis 2, os06-b F7: time, quality and satellites are digits within their range, nothing else.
+TEST(Nmea, NumberFieldsThatAreNoPlainDigitsMakeTheSentenceMalformed) {
+  const std::string rest = ",4807.038,N,01131.000,E,";
+  const std::string end = ",0.9,545.4,M,46.9,M,1.0,0000";
+  const std::vector<std::string> bad = {
+      "GNGGA,-12345.00" + rest + "4,08" + end,  "GNGGA,1e300" + rest + "4,08" + end,
+      "GNGGA,0x1E240.0" + rest + "4,08" + end,  "GNGGA,+12345.00" + rest + "4,08" + end,
+      "GNGGA,123519.5e1" + rest + "4,08" + end, "GNGGA, 123519" + rest + "4,08" + end,
+      "GNGGA,123519.00" + rest + "4e9,08" + end, "GNGGA,123519.00" + rest + "4.9,08" + end,
+      "GNGGA,123519.00" + rest + "-4,08" + end, "GNGGA,123519.00" + rest + "444,08" + end,
+      "GNGGA,123519.00" + rest + "4,1e9" + end, "GNGGA,123519.00" + rest + "4,-8" + end,
+      "GNGGA,123519.00" + rest + "4,8.5" + end, "GNGGA,123519.00" + rest + "4,9999" + end,
+      "GNRMC,-12345.00,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W",
+      "GNRMC,1e300,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W",
+  };
+  for (const std::string& body : bad) {
+    NmeaParser parser;
+    EXPECT_TRUE(Parse(parser, Sentence(body)).empty()) << body;
+    EXPECT_EQ(parser.malformed(), 1u) << body;
+  }
+}
+
+TEST(Nmea, TimeWithAndWithoutFractionAndSatellitesLeftEmpty) {
+  NmeaParser parser;
+  auto out = Parse(parser, Sentence("GNGGA,235959.75,4807.038,N,01131.000,E,4,,0.9,545.4,M,46.9,M,1.0,0000"));
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_NEAR(out[0].gga.utc_s, 86399.75, 1e-9);
+  EXPECT_EQ(out[0].gga.quality, 4);
+  EXPECT_EQ(out[0].gga.satellites, 0);
+  out = Parse(parser, Sentence("GNGGA,000000.,4807.038,N,01131.000,E,5,31,0.9,545.4,M,46.9,M,1.0,0000"));
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_NEAR(out[0].gga.utc_s, 0.0, 1e-9);
+  EXPECT_EQ(out[0].gga.satellites, 31);
+  EXPECT_EQ(parser.malformed(), 0u);
+}
+
 }  // namespace
 }  // namespace tron

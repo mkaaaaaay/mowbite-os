@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "tron_gnss/board_link.h"
+#include "tron_gnss/gnss_tracker.h"
 
 namespace tron {
 namespace {
@@ -179,6 +180,73 @@ TEST_F(BoardTest, NothingGoesToABoardNotHeard) {
   EXPECT_EQ(link.Poll(7), "");
   link.OnBoardReport(false, 7.5);
   EXPECT_EQ(link.Poll(7.5), kOn);
+}
+
+// RTK fixed with corrections 1 s old by the receiver's own count.
+NmeaMessage FixedGga(double utc_s) {
+  NmeaMessage message;
+  message.type = NmeaMessage::Type::kGga;
+  message.gga.utc_s = utc_s;
+  message.gga.quality = 4;
+  message.gga.lat_deg = 52.0;
+  message.gga.lon_deg = 9.0;
+  message.gga.correction_age_s = 1.0;
+  return message;
+}
+
+// Full analysis 2, os06-b F1: a fix after the board fell back to LoRa may rest on the LoRa base.
+TEST_F(BoardTest, AfterTheBoardLeftOnWhatTheHostPassedCountsNoMore) {
+  GnssTracker tracker(GnssConfig(), std::nullopt);
+  tracker.SetHostCorrectionsRequired(true);
+  board.OnBoardReport(true, 0);
+  ASSERT_TRUE(board.OnRtcm(100, 0));
+  board.OnWritten(0);
+  tracker.SetHostCorrectionAge(board.host_correction_age(1.0));
+  EXPECT_EQ(tracker.Update(FixedGga(1.0), 1.0)->solution, Solution::kRtkFixed);
+
+  board.OnBoardReport(false, 5.0);
+  EXPECT_FALSE(board.host_correction_age(10.0));
+  tracker.SetHostCorrectionAge(board.host_correction_age(10.0));
+  EXPECT_EQ(tracker.Update(FixedGga(10.0), 10.0)->solution, Solution::kRtkFloat);
+  EXPECT_EQ(tracker.fixed_before_host(), 1u);
+
+  // ON again alone is no correction: only RTCM written while ON.
+  board.OnBoardReport(true, 12.0);
+  EXPECT_FALSE(board.host_correction_age(12.5));
+  tracker.SetHostCorrectionAge(board.host_correction_age(12.5));
+  EXPECT_EQ(tracker.Update(FixedGga(12.5), 12.5)->solution, Solution::kRtkFloat);
+  ASSERT_TRUE(board.OnRtcm(100, 13.0));
+  board.OnWritten(13.0);
+  tracker.SetHostCorrectionAge(board.host_correction_age(13.5));
+  EXPECT_EQ(tracker.Update(FixedGga(13.5), 13.5)->solution, Solution::kRtkFixed);
+}
+
+TEST(BoardWithoutGate, WhatIsWrittenWhileTheBoardIsNotOnIsNoCorrection) {
+  BoardConfig config;
+  config.gate = false;
+  BoardLink board(config);
+  board.OnPortOpened();
+  board.OnHeard();
+  ASSERT_TRUE(board.OnRtcm(100, 1.0));
+  board.OnWritten(1.0);
+  EXPECT_FALSE(board.host_correction_age(2.0));
+  board.OnBoardReport(false, 3.0);
+  ASSERT_TRUE(board.OnRtcm(100, 4.0));
+  board.OnWritten(4.0);
+  EXPECT_FALSE(board.host_correction_age(5.0));
+  board.OnBoardReport(true, 6.0);
+  ASSERT_TRUE(board.OnRtcm(100, 7.0));
+  board.OnWritten(7.0);
+  EXPECT_NEAR(*board.host_correction_age(7.5), 0.5, 1e-9);
+}
+
+TEST_F(BoardTest, AfterThePortOpenedAgainTheStateIsUnknownAndNothingCountsYet) {
+  board.OnBoardReport(true, 0);
+  ASSERT_TRUE(board.OnRtcm(100, 0));
+  board.OnWritten(0);
+  EXPECT_TRUE(board.host_correction_age(1.0));
+  board.OnPortOpened();
+  EXPECT_FALSE(board.host_correction_age(2.0));
 }
 
 }  // namespace

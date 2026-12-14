@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <sstream>
@@ -73,7 +74,7 @@ TEST(CaptureDump, DecodesSpeedSensorAndMotors) {
   EXPECT_EQ(lines[3],
             "{\"summary\":{\"lines\":2,\"bad_lines\":0,\"bytes\":" + std::to_string(frame.size() + motors.size()) +
                 ",\"frames\":2,\"checksum_errors\":0,\"length_errors\":0,\"escape_errors\":0,\"overflows\":0,"
-                "\"dropped_bytes\":0}}");
+                "\"dropped_bytes\":0,\"faults_after_first_frame\":0}}");
 }
 
 TEST(CaptureDump, FrameSplitOverChunksTakesTheTimeOfItsLastChunk) {
@@ -91,7 +92,7 @@ TEST(CaptureDump, CountsChecksumErrorsAndBytesOutsideFrames) {
   ASSERT_EQ(lines.size(), 2u);
   EXPECT_EQ(lines[0], "{\"t\":2.000000,\"speed\":[0,0]}");
   EXPECT_NE(lines[1].find("\"frames\":1,\"checksum_errors\":1,"), std::string::npos);
-  EXPECT_NE(lines[1].find("\"dropped_bytes\":2}"), std::string::npos);
+  EXPECT_NE(lines[1].find("\"dropped_bytes\":2,"), std::string::npos);
 }
 
 TEST(CaptureDump, OtherModulesByNumberAndShortPayloadsAsInvalid) {
@@ -125,4 +126,46 @@ TEST(CaptureDump, EmptyCaptureGivesOnlyTheSummary) {
   EXPECT_TRUE(ok);
   ASSERT_EQ(lines.size(), 1u);
   EXPECT_EQ(lines[0].rfind("{\"summary\":{\"lines\":0,", 0), 0u);
+}
+
+// Full analysis 2, os02-a F1: a speed that is not a number is no JSON number.
+TEST(CaptureDump, ASpeedThatIsNotANumberIsShownInvalid) {
+  const auto lines = Dump("7 " + Hex(EncodeFrame({Speed(std::nanf(""), 0.0f)})) + "\n");
+  ASSERT_EQ(lines.size(), 2u);
+  EXPECT_EQ(lines[0], "{\"t\":7.000000,\"module\":4,\"invalid\":true}");
+}
+
+// os02-a F6: a capture with a gap is no complete capture.
+TEST(CaptureDump, AFaultOfTheParserAfterTheFirstFrameFails) {
+  const std::vector<uint8_t> frame = EncodeFrame({Speed(0.1f, 0.0f)});
+  std::vector<uint8_t> flipped = frame;
+  flipped[flipped.size() / 2] ^= 0x10;
+  bool ok = true;
+  const auto lines = Dump("1 " + Hex(frame) + "\n2 " + Hex(flipped) + "\n3 " + Hex(frame) + "\n", &ok);
+  EXPECT_FALSE(ok);
+  ASSERT_EQ(lines.size(), 3u);
+  EXPECT_NE(lines[2].find("\"faults_after_first_frame\":1"), std::string::npos);
+  // Bytes between two frames are a gap as well.
+  ok = true;
+  Dump("1 " + Hex(frame) + "\n2 0102\n3 " + Hex(frame) + "\n", &ok);
+  EXPECT_FALSE(ok);
+}
+
+TEST(CaptureDump, WhatComesBeforeTheFirstFrameAndACutLastFrameAreNoFault) {
+  const std::vector<uint8_t> frame = EncodeFrame({Speed(0.1f, 0.0f)});
+  // The capture begins in the middle of a frame and ends in one.
+  const std::vector<uint8_t> tail(frame.begin() + 3, frame.end());
+  const std::vector<uint8_t> head(frame.begin(), frame.begin() + 5);
+  bool ok = false;
+  const auto lines = Dump("1 " + Hex(tail) + "\n2 " + Hex(frame) + "\n3 " + Hex(head) + "\n", &ok);
+  EXPECT_TRUE(ok);
+  ASSERT_EQ(lines.size(), 2u);
+  EXPECT_NE(lines[1].find("\"faults_after_first_frame\":0"), std::string::npos);
+}
+
+TEST(CaptureDump, AnOutputThatCannotBeWrittenFails) {
+  std::istringstream in("1 " + Hex(EncodeFrame({Speed(0.1f, 0.0f)})) + "\n");
+  std::ostringstream out;
+  out.setstate(std::ios::badbit);
+  EXPECT_FALSE(DumpCapture(in, out));
 }

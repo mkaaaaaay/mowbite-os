@@ -95,11 +95,17 @@ Duties:
 - Silence and end for the setup program (optional): `hw/silence` (seconds from 0.2 to `silence_max_s` of
   `hw/capabilities`) makes the driver send nothing to the board from its answer on, keep publishing what it reads,
   refuse releases and blade requests meanwhile (`SILENT`, `kBlocked`), and at the end latch `HIGH_LEVEL` (with
-  `latch_count` one up), send the blade off and three stops. `hw/end` answers and then ends the process with exit code
+  `latch_count` one up), send the blade off and three stops. A latch asked on `hw/emergency` during the silence, or
+  lift, stop or a latching bumper shown by the board, ends it at once in the same way: the emergency stop of the host
+  works through a silence. A blade off asked meanwhile does not end it (the step `blade` asks for it on purpose).
+  `hw/end` answers and then ends the process with exit code
   3 without another byte to the board; the start counts it like a crash and starts the driver again latched. Both
-  refuse with `READ_ONLY`, `CHARGING` (also on the raw contact), `BLADE` (lease, blade on, running down) and hw/silence
-  with `OUT_OF_RANGE`, `BUSY` and `NO_SETUP` (no active `setup/motion` within the last second: outside a setup step
-  the timeout of `hw/cmd_vel` stays in force). hw/silence with `blade` true goes silent with the blade on as well (the step `blade`
+  refuse with `READ_ONLY`, `CHARGING` (also on the raw contact, and while the contact is unknown), `BLADE` (lease,
+  blade on, running down) and `NO_SETUP` (no active `setup/motion` within the last second: outside a setup step
+  the timeout of `hw/cmd_vel` stays in force, and nothing but the setup program ends the driver; hw/end is taken while
+  the step drives, that is its measurement), hw/silence also
+  with `OUT_OF_RANGE` and `BUSY`. Bound `silence_max` in the check of the configuration (the Tron: at most 5 s).
+  hw/silence with `blade` true goes silent with the blade on as well (the step `blade`
   measures that the board stops it alone); after it no lease runs on. Offer them with `silence_max_s` (a parameter
   `silence_max` well past the time the board stops without its host; 0 without) and `driver_end` in
   `hw/capabilities`. The steps `silence` and `driver_end` measure with them how the board stops without its host.

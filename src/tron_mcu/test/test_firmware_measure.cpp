@@ -189,7 +189,7 @@ TEST(FirmwareVersion, MeasuredEntriesHoldOnlyForTheirDevice) {
 
 TEST(FirmwareVersion, TheLongestSilenceAfterASetpointIsBounded) {
   McuControlConfig config;
-  config.silence_last_setpoint_max_s = kMaxSilenceLastSetpointS;
+  config.silence_last_setpoint_max_s = kMaxSilenceS;
   EXPECT_NO_THROW(CheckConfig(config));
   config.silence_last_setpoint_max_s = 5.01;
   EXPECT_THROW(CheckConfig(config), std::invalid_argument);

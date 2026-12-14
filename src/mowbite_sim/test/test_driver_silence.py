@@ -1,7 +1,7 @@
 """hw/silence and hw/end of tron_mcu against fake_tron on a pty: silent, the board gets no frame, afterwards the driver
 latches with HIGH_LEVEL and sends the blade off and three stops; with blade also while the blade turns, which the board
 then stops alone; after hw/end the process ends with exit code 3 without another frame. hw/silence only during a
-setup step (setup/motion). Read only it offers neither.
+setup step (setup/motion), hw/end as well; a latch request ends the silence at once. Read only it offers neither.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_driver_silence.py
 """
@@ -152,12 +152,40 @@ class TestDriverSilence(unittest.TestCase):
         self.assertTrue(answer.success, answer)
         self.assertTrue(self.probe.latest(lambda s: not s.emergency, 3.0), "the release did not end the emergency")
 
+    def test_bb_a_latch_request_ends_the_silence_at_once(self):
+        s = self.probe.latest(lambda s: s.telemetry_ok and not s.emergency, 15)
+        self.assertTrue(s, "no free status")
+        self.assertTrue(self.probe.call(self.probe.silence, SilenceDriver.Request(seconds=SILENCE_MAX)).success)
+        time.sleep(0.3)
+        since = last_time(LOG)
+        asked = time.time()
+        answer = self.probe.call(self.probe.emergency, SetEmergency.Request(latch=True, reason="test"))
+        self.assertTrue(answer.success, answer)
+        time.sleep(0.5)
+        speeds = sub_packets(LOG, since + 0.001, SPEED)
+        self.assertGreaterEqual(len(speeds), 3, "no stops within 0.5 s of the latch request")
+        self.assertFalse(any(moving(e) for e in speeds), speeds)
+        self.assertLess(speeds[0]["t"] - asked, 0.3, speeds[0])
+        blade = sub_packets(LOG, since + 0.001, CUTTER)
+        self.assertGreaterEqual(len(blade), 1)
+        self.assertTrue(all(bytes.fromhex(e["hex"])[0] == 0 for e in blade), blade)
+        s = self.probe.latest(lambda s: s.emergency_latched, 3.0)
+        self.assertTrue(s, "not latched")
+        # The silence is over: a release is taken again.
+        answer = self.probe.call(self.probe.emergency, SetEmergency.Request(latch=False, reason="test",
+                                                                            latch_count=s.latch_count))
+        self.assertTrue(answer.success, answer)
+        self.assertTrue(self.probe.latest(lambda s: not s.emergency, 3.0), "the release did not end the emergency")
+
     def test_c0_refused_outside_a_setup_step(self):
         self.assertTrue(self.probe.latest(lambda s: s.telemetry_ok and not s.emergency, 5), "no free status")
         self.probe.in_setup = False
         time.sleep(1.3)
         answer = self.probe.call(self.probe.silence, SilenceDriver.Request(seconds=1.0))
         self.assertEqual((answer.success, answer.code), (False, "NO_SETUP"))
+        answer = self.probe.call(self.probe.end, EndDriver.Request())
+        self.assertEqual((answer.success, answer.code), (False, "NO_SETUP"))
+        self.assertIsNone(self.driver.proc.poll())
         self.probe.in_setup = True
         time.sleep(0.5)
         self.assertTrue(self.probe.latest(lambda s: not s.emergency, 1.0), "the refusal latched")
@@ -220,7 +248,8 @@ class TestDriverSilence(unittest.TestCase):
 
     def test_e_end_exits_with_code_3_without_another_frame(self):
         self.assertTrue(self.restart(), "no telemetry after the restart")
-        time.sleep(0.5)
+        # The new process hears setup/motion only once discovery found it.
+        time.sleep(1.5)
         answer = self.probe.call(self.probe.end, EndDriver.Request())
         self.assertTrue(answer.success, answer)
         since = last_time(LOG)

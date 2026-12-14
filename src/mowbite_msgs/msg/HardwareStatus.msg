@@ -58,7 +58,8 @@ bool bumper
 bool bumper_left
 bool bumper_right
 bool rain
-# Debounced contact with the charging station.
+# Debounced contact with the charging station; false also while the driver cannot tell (the Tron: no battery report
+# for 3 s), then it refuses the blade as on the station.
 bool dock_contact
 # The contact as the last report had it, not debounced: a mower driving onto the station stops at the first one.
 bool dock_contact_raw

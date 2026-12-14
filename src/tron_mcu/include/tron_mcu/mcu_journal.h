@@ -158,7 +158,8 @@ struct mowbite_journal::CoreTraits<tron::McuControl> {
                           &tron::McuControl::SilenceWithBlade, &tron::McuControl::OnWheelSpeed,
                           &tron::McuControl::OnSetupMotion, &tron::McuControl::OnFrame,
                           &tron::McuControl::OnBladeMotorStatus, &tron::McuControl::OnFirmwareMeasure,
-                          &tron::McuControl::SilenceLastSetpoint);
+                          &tron::McuControl::SilenceLastSetpoint, &tron::McuControl::OnDisconnected,
+                          &tron::McuControl::OnGuard);
 
   // Every call with the wall clock, for a copy of a journal without its place (mowbite_replay anonymize): the date of
   // a tick and of the heartbeat it sends.

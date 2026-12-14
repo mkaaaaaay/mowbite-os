@@ -22,17 +22,20 @@ from mowbite_msgs.srv import SetEmergency
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sim_common import (DriverProbe, TestShutdown, fake_tron, host_packets, last_time, moving,  # noqa: E402,F401
-                        package_program, sim_files, sim_links, stop_process, sub_packets, wait_until)
+                        package_program, sim_files, sim_links, stop_process, sub_packets, wait_until, write_json)
 
 WORK = tempfile.mkdtemp(prefix="mowbite_start_latched_")
 LINKS = sim_links(WORK)
-_, _, LOG, _ = sim_files(WORK)
+_, FLAGS, LOG, _ = sim_files(WORK)
+# blade_stop_time of the driver.
+BLADE_STOP_TIME = 5.0
 SPEED = 4
 LATCHED = HardwareStatus.REASON_LATCH | HardwareStatus.REASON_HIGH_LEVEL
 
 
 def generate_test_description():
-    return launch.LaunchDescription([fake_tron(LINKS, "--log", LOG, "--log-max-mb", "5"),
+    write_json(FLAGS, {})
+    return launch.LaunchDescription([fake_tron(LINKS, "--flags", FLAGS, "--log", LOG, "--log-max-mb", "5"),
                                      launch_testing.actions.ReadyToTest()]), {}
 
 
@@ -148,6 +151,11 @@ class TestStartLatched(unittest.TestCase):
         self.assertTrue(s, "no telemetry after the restart")
         time.sleep(1.0)
         self.assertFalse(any(status.emergency_latched for status in self.probe.all()))
+        # Another program mows: the blade that turns without an on of this driver is none that did not stop.
+        write_json(FLAGS, {"blade_turns": 1})
+        time.sleep(BLADE_STOP_TIME + 1.5)
+        write_json(FLAGS, {})
+        self.assertFalse([status.emergency_reason for status in self.probe.all() if status.emergency_latched])
         self.assertEqual(host_packets(LOG, self.driver.since), [])
 
     def test_e_a_first_start_is_free_and_stops_as_well(self):
