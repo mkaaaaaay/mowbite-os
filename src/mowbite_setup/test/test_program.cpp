@@ -835,9 +835,11 @@ TEST(Program, ALineThatNeverSwitchesFailsTheStep) {
   EXPECT_EQ(step["state"], "failed");
   EXPECT_EQ(step["result"]["reason"], "LINE_SILENT");
   EXPECT_EQ(step["result"]["part"], "rear");
+  // The step and the lock it closed.
   const auto events = bench.Events();
-  ASSERT_EQ(events.size(), 1u);
+  ASSERT_EQ(events.size(), 2u);
   EXPECT_EQ(events[0]["lines"], json::array({"GPIO5"}));
+  EXPECT_EQ(events[1].value("what", ""), "safety_closed");
 
   // One part for a pair of lines: the one that stayed silent is named at the end.
   bench.lines = {MakeLine("GPIO12", "bumper_left", "collision"), MakeLine("GPIO13", "bumper_left", "collision")};
@@ -2303,25 +2305,31 @@ TEST(Lock, ATiltThatDoesNotStopAsksAsWell) {
   EXPECT_TRUE(bench.program.TakeLock());
 }
 
-TEST(Lock, AFailureOfAnotherStepOrReasonLeavesTheLock) {
+TEST(Lock, AFailureOfAnotherStepOrAnAbortLeavesTheLock) {
   LockBench bench;
-  // The board is no safety step; WRONG_INPUT and an abort do not close.
+  // The board is no safety step; an abort does not close.
   ASSERT_EQ(bench.Refused(bench.Start("board")), "");
   bench.Run(0.5);
   bench.hardware.link_errors = 5;
   bench.Run(1.7);
   ASSERT_EQ(bench.StepState("board")["state"], "failed");
   ASSERT_EQ(bench.Refused(bench.Start("left")), "");
-  bench.Run(0.2);
-  bench.hardware.stop = true;
-  bench.Run(10.3);
-  ASSERT_EQ(bench.StepState("left")["result"]["reason"], "WRONG_INPUT");
-  bench.hardware.stop = false;
-  ASSERT_EQ(bench.Refused(bench.Start("left")), "");
   ASSERT_EQ(bench.Refused(bench.program.Abort(nullptr, bench.now, kWall)), "");
   EXPECT_FALSE(bench.program.TakeLock());
   EXPECT_EQ(bench.Safety()["open"], true);
   for (const auto& event : bench.Events()) EXPECT_NE(event.value("what", ""), "safety_closed");
+}
+
+// Another input than the one pressed: the hardware did not do what it has to.
+TEST(Lock, AnotherInputThanThePressedOneCloses) {
+  LockBench bench;
+  ASSERT_EQ(bench.Refused(bench.Start("left")), "");
+  bench.Run(0.2);
+  bench.hardware.stop = true;
+  bench.Run(10.3);
+  ASSERT_EQ(bench.StepState("left")["result"]["reason"], "WRONG_INPUT");
+  EXPECT_TRUE(bench.program.TakeLock());
+  EXPECT_EQ(bench.Safety()["open"], false);
 }
 
 TEST(Lock, TheFileOfTheLastStart) {
