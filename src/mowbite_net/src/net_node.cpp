@@ -800,12 +800,16 @@ class NetNode : public rclcpp::Node {
       if (test) {
         RunTest(*http, *test);
       } else if (item) {
-        const Delivery delivery = Deliver(*http, item->push, item->config, item->t, std::nullopt, Stopping());
+        const Delivery delivery =
+            Deliver(*http, item->push, item->config, item->t, std::nullopt, Stopping(), item->to);
         std::lock_guard<std::mutex> lock(mutex_);
         // A push cut short by the stop is lost with the outbox, like the ones still waiting.
         if (!delivery.stopped) Logged(item->push, delivery.sent);
         Gone(delivery.gone);
-        if (delivery.again) outbox_.Again(*item, MonotonicSeconds());
+        if (delivery.again) {
+          item->to = delivery.retry;
+          outbox_.Again(*item, MonotonicSeconds());
+        }
       }
     }
   }

@@ -123,9 +123,17 @@ TEST(Outbox, NoAnswerIsTriedAgainARefusalNot) {
   EXPECT_FALSE(Deliver(http, Problem(), none, 0).targets);
 }
 
+Push Once() {
+  Push p = Problem();
+  p.kind = "rain";
+  p.phase.clear();
+  p.problem = false;
+  return p;
+}
+
 TEST(Outbox, ThreeTriesAndTwentyAtMost) {
   Outbox box;
-  box.Add(Problem(), Config(), 0, 0);
+  box.Add(Once(), Config(), 0, 0);
   std::optional<Outbox::Item> item = box.Take(0);
   ASSERT_TRUE(item);
   box.Again(*item, 0);
@@ -140,6 +148,64 @@ TEST(Outbox, ThreeTriesAndTwentyAtMost) {
   EXPECT_EQ(box.dropped(), 1u);
   for (int i = 0; i < 25; ++i) box.Add(Problem(), Config(), i, 0);
   EXPECT_EQ(box.dropped(), 6u);
+}
+
+// A problem waits out an outage of the net: tried for kProblemKeepS, every kRetryMaxS at the longest.
+TEST(Outbox, AProblemIsTriedThroughAnOutage) {
+  Outbox box;
+  box.Add(Problem(), Config(), 0, 0);
+  double now = 0;
+  for (int i = 0; i < 10; ++i) {
+    std::optional<Outbox::Item> item = box.Take(now);
+    ASSERT_TRUE(item) << i;
+    box.Again(*item, now);
+    now = *box.NextDue();
+  }
+  EXPECT_LE(now, 10 * kRetryMaxS);
+  std::optional<Outbox::Item> item = box.Take(kProblemKeepS);
+  ASSERT_TRUE(item);
+  box.Again(*item, kProblemKeepS);
+  EXPECT_TRUE(box.Empty());
+}
+
+// Only the target that did not answer gets it again; one that took it does not twice.
+TEST(Outbox, APartialDeliveryTriesTheFailedTargetOnly) {
+  FakeHttp http;
+  http.status["https://up.example/a"] = 503;
+  const Delivery first = Deliver(http, Problem(), Config(), 0);
+  EXPECT_TRUE(first.sent);
+  EXPECT_TRUE(first.again);
+  EXPECT_EQ(first.retry, (std::vector<std::string>{"https://up.example/a"}));
+  http.sent.clear();
+  http.status.clear();
+  const Delivery second = Deliver(http, Problem(), Config(), 0, std::nullopt, {}, first.retry);
+  ASSERT_EQ(http.sent.size(), 1u);
+  EXPECT_EQ(http.sent[0].url, "https://up.example/a");
+  EXPECT_FALSE(second.again);
+}
+
+// A newer push of a kind does not overtake the retry of an older one.
+TEST(Outbox, ARetryIsNotOvertakenByANewerOfTheSameKind) {
+  Outbox box;
+  box.Add(Problem(), Config(), 0, 0);
+  std::optional<Outbox::Item> old = box.Take(0);
+  ASSERT_TRUE(old);
+  box.Again(*old, 0);
+  Push clear = Problem();
+  clear.phase = "clear";
+  box.Add(clear, Config(), 1, 1);
+  Push other = Once();
+  box.Add(other, Config(), 2, 2);
+  std::optional<Outbox::Item> next = box.Take(2);
+  ASSERT_TRUE(next);
+  EXPECT_EQ(next->push.kind, "rain");
+  EXPECT_FALSE(box.Take(2));
+  next = box.Take(30);
+  ASSERT_TRUE(next);
+  EXPECT_EQ(next->push.phase, "new");
+  next = box.Take(30);
+  ASSERT_TRUE(next);
+  EXPECT_EQ(next->push.phase, "clear");
 }
 
 TEST(Outbox, SmsToTheNumbersThatPickedTheEvent) {

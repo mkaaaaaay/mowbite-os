@@ -90,31 +90,35 @@ std::string SmsPayload(const Sms& sms) {
 }
 
 Delivery Deliver(Http& http, const Push& push, const NotifyConfig& config, double t,
-                 const std::optional<std::string>& only, const std::function<bool()>& stop) {
+                 const std::optional<std::string>& only, const std::function<bool()>& stop,
+                 const std::vector<std::string>& to) {
   Delivery delivery;
-  bool transient = false;
-  if (!only) {
+  const auto wanted = [&to](const std::string& target) {
+    return to.empty() || std::find(to.begin(), to.end(), target) != to.end();
+  };
+  if (!only && wanted(kTopicTarget)) {
     if (const std::optional<HttpRequest> request = NtfyRequest(push, config)) {
       delivery.targets = true;
       const HttpResult result = http.Send(*request);
       delivery.sent = delivery.sent || HttpOk(result.status);
-      transient = transient || Transient(result.status);
+      if (Transient(result.status)) delivery.retry.push_back(kTopicTarget);
     }
   }
   for (const std::string& address : config.pushes) {
-    if (only && address != *only) continue;
+    if ((only && address != *only) || !wanted(address)) continue;
     if (delivery.targets && stop && stop()) {
       delivery.sent = false;
       delivery.stopped = true;
+      delivery.retry.clear();
       return delivery;
     }
     delivery.targets = true;
     const HttpResult result = http.Send(PhoneRequest(push, config, address, t));
     delivery.sent = delivery.sent || HttpOk(result.status);
-    transient = transient || Transient(result.status);
+    if (Transient(result.status)) delivery.retry.push_back(address);
     if (result.status == 404 || result.status == 410) delivery.gone.push_back(address);
   }
-  delivery.again = !delivery.sent && transient;
+  delivery.again = !delivery.retry.empty();
   return delivery;
 }
 
@@ -123,7 +127,7 @@ void Outbox::Add(const Push& push, const NotifyConfig& config, double t, double 
     items_.pop_front();
     ++dropped_;
   }
-  items_.push_back({push, config, t, 0, mono});
+  items_.push_back({push, config, t, 0, mono, mono, seq_++, {}});
 }
 
 bool Outbox::Due(double mono) const {
@@ -139,6 +143,11 @@ std::optional<double> Outbox::NextDue() const {
 std::optional<Outbox::Item> Outbox::Take(double mono) {
   for (auto it = items_.begin(); it != items_.end(); ++it) {
     if (it->next > mono) continue;
+    // A retry of the same kind goes first: a newer state never arrives before an older one.
+    const bool older_waits = std::any_of(items_.begin(), items_.end(), [&it](const Item& other) {
+      return other.push.kind == it->push.kind && other.seq < it->seq;
+    });
+    if (older_waits) continue;
     Item item = *it;
     items_.erase(it);
     return item;
@@ -148,11 +157,11 @@ std::optional<Outbox::Item> Outbox::Take(double mono) {
 
 void Outbox::Again(Item item, double mono) {
   ++item.tries;
-  if (item.tries >= kTries) {
+  if (item.push.problem ? mono - item.since >= kProblemKeepS : item.tries >= kTries) {
     ++dropped_;
     return;
   }
-  item.next = mono + kRetryAfter * item.tries;
+  item.next = mono + std::min(kRetryAfter * item.tries, kRetryMaxS);
   if (items_.size() >= kOutboxSize) {
     ++dropped_;
     return;
