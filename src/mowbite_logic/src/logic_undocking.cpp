@@ -176,7 +176,16 @@ void UndockingPart::OnChargeOff(CoreAccess core, bool ok, const std::string& mes
 }
 
 void UndockingPart::StopUndocking(CoreAccess core, const std::optional<Reason>& failure, const Reason& why) {
-  if (core.state() != State::kUndocking || undock_stopping_) return;
+  if (core.state() != State::kUndocking) return;
+  if (undock_stopping_) {
+    // A stop while the course stop runs wins: it ends undocking, no second way out.
+    if (course_stopped_) {
+      course_stopped_ = false;
+      undock_failure_ = failure;
+      undock_stop_why_ = why;
+    }
+    return;
+  }
   // Before the path went to the follower nothing moves: it ends at once.
   if (undock_step_ != UndockStep::kDrive || core.effects().Pending<UndockPath>()) {
     EndUndocking(core, failure, why);
@@ -245,7 +254,8 @@ void UndockingPart::EndUndocking(CoreAccess core, const std::optional<Reason>& f
   // The user 03.12.: where the course stopped the way out, the mower off the contacts leaves once more from where it
   // stands, the course measured anew: a jump of the antenna passes then, a station turned against the map stops it
   // again and ends undocking as before.
-  if (failure && course_stopped_ && !course_retried_ && core.pose() && !core.DockContact()) {
+  if (failure && course_stopped_ && !course_retried_ && core.pose() && !core.DockContact() && !core.emergency() &&
+      core.HoldProblem().empty()) {
     // A copy first: failure may be undock_failure_ itself.
     const Reason first = *failure;
     course_stopped_ = false;
@@ -258,9 +268,16 @@ void UndockingPart::EndUndocking(CoreAccess core, const std::optional<Reason>& f
     core.Notify(first.message + "; leaving once more from where the mower stands");
     const double x = core.pose()->x;
     const double y = core.pose()->y;
-    core.effects().Replace(PlanLeave(x, y, undock_heading_, !core.ContactsBack(),
-                                     Out(core, core.UndockDistance(x, y).value_or(undock_distance_)),
-                                     core.config().dock));
+    // The second way out is checked like the first: where it ends has to lie in an area, off the obstacles.
+    const Reason end = core.UndockEndProblem(x, y);
+    if (end.empty()) {
+      core.effects().Replace(PlanLeave(x, y, undock_heading_, !core.ContactsBack(),
+                                       Out(core, core.UndockDistance(x, y).value_or(undock_distance_)),
+                                       core.config().dock));
+      return;
+    }
+    const Reason failed("path_failed", first.message + " (leaving once more: " + end.message + ")");
+    EndUndocking(core, failed, failed);
     return;
   }
   if (failure) {

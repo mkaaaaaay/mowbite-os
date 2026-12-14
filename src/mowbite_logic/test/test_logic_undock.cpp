@@ -605,6 +605,49 @@ TEST(Undock, AfterTheCourseStopTheMowerLeavesOnceMore) {
   }
 }
 
+// A stop of the user while the course stop runs ends undocking: no second way out after it.
+TEST(Undock, AStopDuringTheCourseStopEndsWithoutASecondWayOut) {
+  TestCore core = Docked();
+  StartUndocking(core);
+  ChargedOff(core);
+  const double ax = kStartX + 0.1;
+  core.OnGnssFix(ax, 0.0);
+  core.OnGnssFix(ax + 0.35 * std::cos(Rad(26)), 0.35 * std::sin(Rad(26)));
+  EXPECT_TRUE(core.TakeDriveCancel());
+  core.OnHardwareStatus(Healthy(false));
+  core.OnPose(PoseAt(kStartX + 0.35, kDock.y));
+  core.TakeEvents();
+  EXPECT_EQ(core.OnAction(kAbort), ActionResult::kDone);
+  core.OnUndockEnded(LegEnd::kCanceled, Reason("STOPPED", "canceled"));
+  EXPECT_TRUE(core.Idle());
+  EXPECT_FALSE(core.TakeUndockPath());
+  EXPECT_FALSE(Find(core.TakeEvents(), "UNDOCKING_FAILED"));
+}
+
+// The second way out is checked like the first: one that ends on an obstacle fails instead of driving.
+TEST(Undock, ASecondWayOutThatEndsOnAnObstacleFails) {
+  TestCore core = Docked();
+  StartUndocking(core);
+  ChargedOff(core);
+  const double ax = kStartX + 0.1;
+  core.OnGnssFix(ax, 0.0);
+  core.OnGnssFix(ax + 0.35 * std::cos(Rad(26)), 0.35 * std::sin(Rad(26)));
+  EXPECT_TRUE(core.TakeDriveCancel());
+  core.OnHardwareStatus(Healthy(false));
+  core.OnPose(PoseAt(kStartX + 0.35, kDock.y));
+  const Ring obstacle{{0.0, -0.5}, {0.8, -0.5}, {0.8, 0.5}, {0.0, 0.5}};
+  core.OnDrivableAreas({kLawn}, {obstacle});
+  core.TakeEvents();
+  core.OnUndockEnded(LegEnd::kCanceled, Reason("STOPPED", "canceled"));
+  EXPECT_TRUE(core.Idle());
+  EXPECT_FALSE(core.TakeUndockPath());
+  const auto events = core.TakeEvents();
+  const Event* failed = Find(events, "UNDOCKING_FAILED");
+  ASSERT_TRUE(failed);
+  const std::string message = failed->details["message"];
+  EXPECT_NE(message.find("leaving once more"), std::string::npos) << message;
+}
+
 // Sim test_undock, 03.12.: by the second way out the heading was aligned to the course and the follower refused the
 // straight path. The failure still tells of the course.
 TEST(Undock, ASecondWayOutThatDoesNotStartTellsOfTheCourse) {
