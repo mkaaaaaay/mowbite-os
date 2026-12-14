@@ -101,6 +101,20 @@ class Base(unittest.TestCase):
 
 
 class Files(Base):
+    # A message and the connections of each outer listener are bounded, the internal listener is not; the
+    # configuration of the compose carrier names the same bounds.
+    def test_conf_bounds_messages_and_outer_connections(self):
+        conf = self.auth.files.conf()
+        common, inner, mqtt, ws = conf.split("\nlistener ")
+        self.assertIn(f"message_size_limit {auth.MESSAGE_LIMIT}\n", common)
+        self.assertNotIn("max_connections", inner)
+        for outer in (mqtt, ws):
+            self.assertIn(f"max_connections {auth.OUTER_CONNECTIONS}\n", outer)
+        with open(os.path.join(HERE, "..", "..", "docker", "mower", "mosquitto.conf")) as f:
+            carrier = f.read()
+        self.assertIn(f"message_size_limit {auth.MESSAGE_LIMIT}\n", carrier.split("\nlistener ")[0])
+        self.assertEqual(carrier.count(f"max_connections {auth.OUTER_CONNECTIONS}\n"), 2)
+
     def test_open_until_the_owner_arms(self):
         self.assertEqual(self.auth.prepare(at_rest=True), "login")
         with open(self.paths.mosquitto_conf) as f:

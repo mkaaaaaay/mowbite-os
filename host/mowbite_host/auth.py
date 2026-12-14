@@ -25,6 +25,10 @@ STATUS = "mowbite/auth/status"
 REQUEST = "mowbite/auth/request"
 RESPONSE = "mowbite/auth/response/"
 SESSION = "mowbite/auth/session/"
+# What the broker takes at most, so that nobody in the network fills its memory: bytes of a message (the bridge reads
+# requests up to 4 MB and answers with up to 1 MB) and connections of each outer listener. A larger message is dropped.
+MESSAGE_LIMIT = 16000000
+OUTER_CONNECTIONS = 100
 # The bridge runs what the host sends here as a confirmed call; only the internal accounts may write it.
 CONFIRMED = "mowbite/host/confirmed"
 # Events of the login, sent on by the bridge as events of the OS.
@@ -109,11 +113,13 @@ class BrokerFiles:
                 "# Internal listener for the bridge and the host; the outer ones anonymous only as far as the login\n"
                 "# allows. Nothing is kept over a restart.\n"
                 "per_listener_settings true\npersistence false\nlog_dest stdout\n"
-                "log_type error\nlog_type warning\nlog_type notice\n\n"
+                "log_type error\nlog_type warning\nlog_type notice\n"
+                f"message_size_limit {MESSAGE_LIMIT}\n\n"
                 f"listener {internal} 127.0.0.1\nallow_anonymous false\n"
                 f"password_file {f}/internal.passwd\nacl_file {f}/internal.acl\n\n"
-                f"listener {mqtt}\nallow_anonymous true\npassword_file {f}/external.passwd\nacl_file {f}/external.acl\n\n"
-                f"listener {ws}\nprotocol websockets\nallow_anonymous true\n"
+                f"listener {mqtt}\nmax_connections {OUTER_CONNECTIONS}\nallow_anonymous true\n"
+                f"password_file {f}/external.passwd\nacl_file {f}/external.acl\n\n"
+                f"listener {ws}\nprotocol websockets\nmax_connections {OUTER_CONNECTIONS}\nallow_anonymous true\n"
                 f"password_file {f}/external.passwd\nacl_file {f}/external.acl\n")
 
     def _write(self, path, text, mode=0o640):
