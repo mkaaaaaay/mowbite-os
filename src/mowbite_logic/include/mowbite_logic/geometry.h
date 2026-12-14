@@ -92,7 +92,9 @@ class Geometry {
   // The file written from Text(): {"version": N, "entries": {key: value}, "confirmed": {key: unix s},
   // "calibration_applied": {...}, "calibration_fixed": [key]}. False with the reason in why if it is no JSON object,
   // has a key that is unknown or not settable, or its values break a rule; then nothing changes. A
-  // calibration_applied that is no object with a result_id counts as none.
+  // calibration_applied that is no object with a result_id counts as none. A file whose blade reaches out of the body
+  // is taken as long as the cut is not wider than the body (BladeOutside): refusing it would drop every saved value,
+  // the calibrated ones with it.
   bool Load(const std::string& text, std::string* why);
   std::string Text() const;
 
@@ -138,6 +140,10 @@ class Geometry {
   json RecordedBody() const;
   // The parts of robot_shape the body of now leaves out by more than a millimetre.
   std::vector<ShapeOver> OutsideShape() const;
+  // OUTSIDE_BODY for mower_width when the circle the blade cuts reaches out of the body now, as only a loaded file
+  // can have it. Set then refuses every request that names a key of the blade or the body (settings, reset or
+  // confirm) and leaves the circle so; requests for other keys count as before.
+  std::optional<GeometryProblem> BladeOutside() const;
   // Keys of the body below the platform's value now.
   std::vector<std::string> BelowDefault() const;
   // The body seen from above in base_link: robot_outline, without one the box of robot_width, robot_front and
@@ -171,7 +177,12 @@ class Geometry {
   Values Effective(const Entries& entries) const;
   // The list of a points key.
   static const std::vector<Point>& PointsOf(const Values& values, const std::string& key);
-  std::optional<GeometryProblem> Check(const Values& values) const;
+  // kKeptBlade: for a file and for a request that names no key of the blade or the body, the circle the blade cuts
+  // is not judged.
+  enum class Rules { kAll, kKeptBlade };
+  std::optional<GeometryProblem> Check(const Values& values, Rules rules = Rules::kAll) const;
+  // The width of the widest circle around the blade's centre that stays on the body.
+  static double WidestCut(const Values& values);
   static std::vector<std::string> Below(const Values& factory, const Values& now);
   static json PointsJson(const std::vector<Point>& points);
   static std::vector<ShapeOver> Outside(const std::vector<ShapePart>& shape, const Values& values);

@@ -323,6 +323,35 @@ TEST(Geometry, TheCircleOfTheBladeLiesOnTheBody) {
   EXPECT_TRUE(geometry.Set(Request(geometry, {{"blade_ahead", 0.35}, {"blade_offset", -0.1}})).ok);
 }
 
+// A file saved before the circle counted stays, with all it holds. Other keys change as before, a request that
+// names the blade or the body has to bring the blade back.
+TEST(Geometry, ASavedFileKeepsABladeThatReachesOutOfTheBody) {
+  Geometry geometry = Tron();
+  std::string why;
+  EXPECT_FALSE(geometry.BladeOutside());
+  ASSERT_TRUE(geometry.Load(R"({"version": 4, "entries": {"blade_ahead": 0.55, "antenna_x": 0.12}})", &why)) << why;
+  EXPECT_DOUBLE_EQ(geometry.Value("blade_ahead"), 0.55);
+  EXPECT_DOUBLE_EQ(geometry.Value("antenna_x"), 0.12);
+  const auto blade = geometry.BladeOutside();
+  ASSERT_TRUE(blade);
+  EXPECT_EQ(blade->reason, "OUTSIDE_BODY");
+  EXPECT_EQ(blade->key, "mower_width");
+  EXPECT_NEAR(blade->data["max"].get<double>(), 0.1, 1e-9);
+  EXPECT_TRUE(geometry.Set(Request(geometry, {{"antenna_x", 0.1}})).ok);
+  EXPECT_TRUE(geometry.ApplyCalibration("r1", {{"antenna_y", 0.01}}, 100.0).ok);
+  EXPECT_TRUE(geometry.Set({{"version", geometry.version()}, {"confirm", {"antenna_x"}}}).ok);
+  EXPECT_TRUE(geometry.BladeOutside());
+  ExpectRefused(geometry, Request(geometry, {{"blade_ahead", 0.54}}), "OUTSIDE_BODY", "mower_width");
+  ExpectRefused(geometry, Request(geometry, {{"robot_rear", 0.13}}), "OUTSIDE_BODY", "mower_width");
+  ExpectRefused(geometry, Request(geometry, {}, {"robot_outline"}), "OUTSIDE_BODY", "mower_width");
+  ExpectRefused(geometry, {{"version", geometry.version()}, {"confirm", {"mower_width"}}}, "OUTSIDE_BODY",
+                "mower_width");
+  EXPECT_TRUE(geometry.Set(Request(geometry, {{"antenna_x", 0.11}, {"blade_ahead", 0.49}})).ok);
+  EXPECT_FALSE(geometry.BladeOutside());
+  // A cut wider than the body was never saved.
+  EXPECT_FALSE(geometry.Load(R"({"entries": {"mower_width": 0.5}})", &why));
+}
+
 TEST(Geometry, ARefusedPartLeavesTheValidPartsOut) {
   Geometry geometry = Tron();
   ExpectRefused(geometry, Request(geometry, {{"blade_ahead", 0.25}, {"antenna_x", 9}}), "OUT_OF_RANGE", "antenna_x");

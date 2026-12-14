@@ -167,6 +167,13 @@ double BladeClearance(const std::map<std::string, double>& numbers, const std::v
   return clearance;
 }
 
+// Whether the circle the blade cuts or the body under it comes from this key.
+bool OfBladeOrBody(const std::string& key) {
+  static const std::set<std::string> keys = {"blade_ahead", "blade_offset", "mower_width", "robot_width",
+                                             "robot_front", "robot_rear",   "robot_outline"};
+  return keys.count(key) != 0;
+}
+
 // The key of the body that leaves out the drive wheels, if one does.
 std::optional<std::string> WheelsOutside(const std::map<std::string, double>& numbers,
                                          const std::vector<Point>& outline) {
@@ -332,7 +339,7 @@ std::pair<double, double> Geometry::Range(const GeometryKey& key) const {
   return {base + key.min, base + key.max};
 }
 
-std::optional<GeometryProblem> Geometry::Check(const Values& values) const {
+std::optional<GeometryProblem> Geometry::Check(const Values& values, Rules rules) const {
   for (const auto& key : GeometryKeys()) {
     if (key.type != GeometryType::kNumber) continue;
     const double x = values.numbers.at(key.name);
@@ -384,7 +391,8 @@ std::optional<GeometryProblem> Geometry::Check(const Values& values) const {
         "The body is " + Num(width) + " m wide: " + Num(kBodyMin) + " to " + Num(kBodyMax) + " m are possible",
         kBodyMin, kBodyMax);
   }
-  // The blade's centre and the antenna sit on the body, and so does the whole circle the blade cuts.
+  // The blade's centre and the antenna sit on the body, and so does the whole circle the blade cuts; kKeptBlade
+  // only asks for a cut that is not wider than the body.
   const struct {
     const char* key;
     double min;
@@ -397,7 +405,7 @@ std::optional<GeometryProblem> Geometry::Check(const Values& values) const {
     const double x = values.numbers.at(spot.key);
     if (x < spot.min - kEps || x > spot.max + kEps) return OutsideBody(spot.key, x, spot.min, spot.max);
   }
-  const double widest = 2 * BladeClearance(values.numbers, values.outline);
+  const double widest = rules == Rules::kKeptBlade ? width : WidestCut(values);
   if (values.numbers.at("mower_width") > widest + kEps) {
     return OutsideBody("mower_width", values.numbers.at("mower_width"), 0.0, widest);
   }
@@ -515,7 +523,7 @@ bool Geometry::Load(const std::string& text, std::string* why) {
     if (!entries.fixed) return fail(problem);
   }
   const Values values = Effective(entries);
-  if (auto problem = Check(values)) return fail(problem->message);
+  if (auto problem = Check(values, Rules::kKeptBlade)) return fail(problem->message);
   entries_ = std::move(entries);
   confirmed_ = std::move(confirmed);
   calibration_applied_ = std::move(applied);
@@ -665,6 +673,16 @@ std::vector<ShapeOver> Geometry::OutsideShape() const {
   return Outside(shape_, now_);
 }
 
+double Geometry::WidestCut(const Values& values) {
+  return 2 * BladeClearance(values.numbers, values.outline);
+}
+
+std::optional<GeometryProblem> Geometry::BladeOutside() const {
+  const double widest = WidestCut(now_);
+  if (now_.numbers.at("mower_width") <= widest + kEps) return std::nullopt;
+  return OutsideBody("mower_width", now_.numbers.at("mower_width"), 0.0, widest);
+}
+
 GeometryChange Geometry::Set(const json& request, double now) {
   GeometryChange change;
   const auto refuse = [&change](GeometryProblem problem) {
@@ -720,6 +738,8 @@ GeometryChange Geometry::Set(const json& request, double now) {
   Entries entries = entries_;
   std::map<std::string, double> confirmed = confirmed_;
   std::set<std::string> reset_keys;
+  // The request names a key of the blade or the body: then the whole circle has to lie on the body.
+  bool blade = false;
   GeometryProblem problem;
   for (const auto& item : reset) {
     if (!item.is_string()) return refuse(Problem("INVALID_REQUEST", "reset", "reset lists names of keys. " + usage));
@@ -731,6 +751,7 @@ GeometryChange Geometry::Set(const json& request, double now) {
     }
     const GeometryKey* key = settable(name, &problem);
     if (!key) return refuse(problem);
+    blade = blade || OfBladeOrBody(name);
     reset_keys.insert(name);
     confirmed.erase(name);
     if (key->type == GeometryType::kNumber) {
@@ -745,6 +766,7 @@ GeometryChange Geometry::Set(const json& request, double now) {
     if (reset_keys.count(item.key())) {
       return refuse(Problem("INVALID_REQUEST", item.key(), item.key() + " is both set and reset"));
     }
+    blade = blade || OfBladeOrBody(item.key());
     if (key->type == GeometryType::kNumber) {
       if (!item.value().is_number())
         return refuse(Problem("INVALID_VALUE", item.key(), item.key() + " must be a number"));
@@ -764,6 +786,7 @@ GeometryChange Geometry::Set(const json& request, double now) {
     const std::string name = item.get<std::string>();
     if (!settable(name, &problem)) return refuse(problem);
     if (reset_keys.count(name)) return refuse(Problem("INVALID_REQUEST", name, name + " is both reset and confirmed"));
+    blade = blade || OfBladeOrBody(name);
     confirmed[name] = now;
   }
 
@@ -774,7 +797,7 @@ GeometryChange Geometry::Set(const json& request, double now) {
   }
 
   const Values values = Effective(entries);
-  if (auto wrong = Check(values)) return refuse(*wrong);
+  if (auto wrong = Check(values, blade ? Rules::kAll : Rules::kKeptBlade)) return refuse(*wrong);
   change.ok = true;
   if (entries == entries_ && confirmed == confirmed_) return change;
   confirmed_ = std::move(confirmed);

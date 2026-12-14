@@ -1658,6 +1658,10 @@ void LogicNode::LoadGeometryEntries() {
   std::string why;
   if (geometry_.Load(text.str(), &why)) {
     RCLCPP_INFO(get_logger(), "Dimensions of the mower from %s (version %d)", path.c_str(), geometry_.version());
+    if (const auto blade = geometry_.BladeOutside()) {
+      RCLCPP_WARN(get_logger(), "%s: robot.geometry.set changes blade and body only once the blade lies on it",
+                  blade->message.c_str());
+    }
   } else {
     RCLCPP_ERROR(get_logger(), "%s is not valid (%s), the dimensions of the platform hold", path.c_str(), why.c_str());
   }
