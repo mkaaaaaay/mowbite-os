@@ -129,6 +129,23 @@ TEST(ObstaclePart, APersonWithoutAPlaceSlowsTheMower) {
   EXPECT_FALSE(part.Slow());
 }
 
+TEST(ObstaclePart, AStatusThatDoesNotComeIsMissingWhileTheModeWantsOne) {
+  ObstaclePart part;
+  part.Tick(1.0);
+  EXPECT_FALSE(part.StatusAge(10.0));
+  part.SetMode(1, 2);
+  // Counted from the first tick that wants one.
+  part.Tick(10.0);
+  EXPECT_FALSE(part.StatusMissing(13.0));
+  EXPECT_TRUE(part.StatusMissing(13.1));
+  part.OnStatus(Seen({}), 13.2, true);
+  EXPECT_FALSE(part.StatusMissing(16.1));
+  EXPECT_TRUE(part.StatusMissing(16.3));
+  EXPECT_NEAR(*part.StatusAge(16.3), 3.1, 1e-9);
+  part.SetMode(0, 2);
+  EXPECT_FALSE(part.StatusMissing(20.0));
+}
+
 TEST(ObstaclePart, GoesOnOnceTheZoneIsSeenFreeForTenSeconds) {
   ObstaclePart part = Armed();
   part.OnStatus(Seen({Track(1, "OBJECT", kStop, 0.7)}), 0, true);

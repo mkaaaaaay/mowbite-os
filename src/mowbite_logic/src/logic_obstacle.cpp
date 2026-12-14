@@ -297,9 +297,19 @@ void ObstaclePart::Tick(double now_s) {
   for (size_t i = circles_.size(); i-- > 0;) {
     if (!Bumped(circles_[i]) && now_s - circles_[i].since >= config_.avoid_keep) DropCircle(i);
   }
+  if (mode() < 1) {
+    expected_since_.reset();
+  } else if (!expected_since_) {
+    expected_since_ = now_s;
+  }
   if (!last_at_ || now_s - *last_at_ <= config_.stale) return;
   fresh_ = false;
   free_since_.reset();
+}
+
+std::optional<double> ObstaclePart::StatusAge(double now_s) const {
+  if (!expected_since_ || mode() < 1) return std::nullopt;
+  return now_s - (last_at_ ? std::max(*last_at_, *expected_since_) : *expected_since_);
 }
 
 std::string ObstaclePart::WatchReason() const {

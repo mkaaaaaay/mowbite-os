@@ -56,8 +56,10 @@ struct ObstacleConfig {
   double free_wait = 10.0;
   double near_wait = 30.0;
   double near_ahead = 0.5;
-  // An obstacles/status older than this (s) counts as one without sight: it starts no hold and frees none.
+  // An obstacles/status older than this (s) counts as one without sight: it starts no hold and frees none. With
+  // obstacle_mode show or more one older than stale + missing_after counts as missing (OBSTACLE_STATUS_MISSING).
   double stale = 1.0;
+  double missing_after = 2.0;
   // obstacle_mode avoid: objects alone that held the mower avoid_wait s and moved no more than avoid_still (m) since
   // become circles kept out of: their radius, avoid_sigma times their spread and avoid_clearance between them and the
   // body on the way around; lanes that pass them straight keep avoid_pass_clearance from their radius, the spread
@@ -180,6 +182,13 @@ class ObstaclePart {
   }
   // OBSTACLE with kind (the most of what held it: PERSON, ANIMAL, then OBJECT, UNKNOWN).
   Reason Why() const;
+  // With obstacle_mode show or more: s since the last status, counted from the tick that first expected one; none
+  // otherwise.
+  std::optional<double> StatusAge(double now_s) const;
+  bool StatusMissing(double now_s) const {
+    const auto age = StatusAge(now_s);
+    return age && *age > config_.stale + config_.missing_after;
+  }
   // mowing.continue in a hold: the things that held it and lie out of view now count no more until a sensor sees them
   // again, and the hold ends. False, and nothing changes, while one of them is in view, or while the status is stale
   // and so tells nothing of where they are. A hold nothing holds any more ends with it also on a stale status: the
@@ -270,6 +279,8 @@ class ObstaclePart {
   ObstacleSample last_;
   std::optional<double> last_at_;
   bool fresh_ = false;
+  // The first tick with obstacle_mode show or more since it was off.
+  std::optional<double> expected_since_;
   bool slow_ = false;
   bool hold_ = false;
   // The worst kind that held it, and whether a thing came within near_ahead, in this hold.

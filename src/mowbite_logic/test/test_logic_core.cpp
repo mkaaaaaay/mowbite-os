@@ -618,6 +618,47 @@ TEST(LogicDrive, AHitLeavesACircleAndADriveBarredForgetsIt) {
   EXPECT_TRUE(core.Circles().empty());
 }
 
+// Without obstacles/status in a job: OBSTACLE_STATUS_MISSING once, the sensor STATUS_MISSING, ok once one comes.
+TEST(LogicDrive, AMissingObstacleStatusIsToldOnceAndShownInTheSensor) {
+  TestCore core = ReadyToDrive();
+  core.SetObstacleMode(1, 2);
+  core.OnTick(99.0);
+  core.OnObstacleStatus({true, {}}, 100);
+  ASSERT_TRUE(core.StartDrive(5, 2).empty());
+  core.TakeEvents();
+  const auto missing = [&core] {
+    std::vector<json> found;
+    for (const auto& e : core.TakeEvents()) {
+      if (e.type == "OBSTACLE_STATUS_MISSING") found.push_back(e.details);
+    }
+    return found;
+  };
+  const auto shown = [&core] {
+    for (const auto& r : core.Readings()) {
+      if (r.id == "os_obstacle_sight") return r.text;
+    }
+    return std::string();
+  };
+  core.OnTick(102.9);
+  EXPECT_TRUE(missing().empty());
+  EXPECT_EQ(shown(), "");
+  core.OnTick(103.1);
+  auto told = missing();
+  ASSERT_EQ(told.size(), 1u);
+  EXPECT_EQ(told[0]["ok"], false);
+  EXPECT_EQ(told[0]["severity"], "warning");
+  EXPECT_NEAR(told[0]["age_s"].get<double>(), 3.1, 1e-9);
+  EXPECT_EQ(shown(), "STATUS_MISSING");
+  core.OnTick(110.0);
+  EXPECT_TRUE(missing().empty());
+  core.OnObstacleStatus({true, {}}, 110.5);
+  core.OnTick(111.0);
+  told = missing();
+  ASSERT_EQ(told.size(), 1u);
+  EXPECT_EQ(told[0]["ok"], true);
+  EXPECT_EQ(shown(), "");
+}
+
 // A pose without numbers is no good pose, whatever its accuracy says.
 TEST(LogicPose, APoseWithoutNumbersIsNotGood) {
   TestCore core = ReadyToDrive();

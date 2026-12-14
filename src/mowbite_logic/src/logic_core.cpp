@@ -920,6 +920,7 @@ void LogicCore::OnTick(double now_s) {
   }
   WatchAnnouncement();
   obstacle_part_.Tick(now_s);
+  WatchObstacleStatus(now_s);
   SettleBump(now_s);
   ApplyObstacleHold();
   alarm_.Watch(CoreAccess(*this), now_s);

@@ -2202,7 +2202,8 @@ const std::vector<SensorEntry>& Sensors() {
       {"os_ntrip_state", "NTRIP", "", true, "ntrip", "State of the connection to the caster"},
       {"os_obstacle_sight", "Obstacle Sight", "", true, "obstacles",
        "ok while the obstacle sensors see, else the reason of OBSTACLE_SIGHT why not, off with obstacle_mode off; "
-       "only on a mower with obstacle sensors"},
+       "STATUS_MISSING from the logic while obstacles/status does not come (OBSTACLE_STATUS_MISSING); only on a mower "
+       "with obstacle sensors"},
   };
   return sensors;
 }

@@ -92,6 +92,8 @@ std::vector<SensorReading> LogicCore::Readings() const {
   }
   if (hw_.left.ok) readings.push_back({"drive_left_temp", static_cast<double>(hw_.left.temperature), ""});
   if (hw_.right.ok) readings.push_back({"drive_right_temp", static_cast<double>(hw_.right.temperature), ""});
+  // mowbite_obstacles gives the sensor; without its status it would stay at its last value.
+  if (obstacle_status_missing_) readings.push_back({"os_obstacle_sight", 0.0, "STATUS_MISSING"});
   return readings;
 }
 

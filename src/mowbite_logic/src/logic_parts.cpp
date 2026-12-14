@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <optional>
 #include <string>
 #include <utility>
@@ -355,6 +356,24 @@ Reason LogicCore::RefuseDockCheck(const Reason& why) {
 
 void LogicCore::AgeDockPose(double now_s) {
   docking_part_.AgeDockPose(now_s);
+}
+
+void LogicCore::WatchObstacleStatus(double now_s) {
+  obstacle_status_missing_ = obstacle_part_.StatusMissing(now_s);
+  const bool job = state_ == State::kMowing || state_ == State::kUndocking || state_ == State::kDocking ||
+                   state_ == State::kDriving;
+  if (obstacle_status_missing_ && job && !obstacle_status_told_) {
+    obstacle_status_told_ = true;
+    const double age = obstacle_part_.StatusAge(now_s).value_or(0.0);
+    AddEvent("OBSTACLE_STATUS_MISSING", {{"ok", false}, {"age_s", age}, {"severity", "warning"}, {"resume", "auto"}});
+    char text[96];
+    std::snprintf(text, sizeof(text), "Obstacles: no status for %.1f s, the obstacle sensors count as without sight",
+                  age);
+    Notify(text);
+  } else if (!obstacle_status_missing_ && obstacle_status_told_) {
+    obstacle_status_told_ = false;
+    AddEvent("OBSTACLE_STATUS_MISSING", {{"ok", true}, {"severity", "info"}, {"resume", "auto"}});
+  }
 }
 
 void LogicCore::AgeObstacles(double now_s) {

@@ -2544,6 +2544,15 @@ const std::vector<EventEntry>& Events() {
              Text("severity", "warning with at_start, else info", true, {"info", "warning"}),
              Text("resume", "Always auto", true, {"auto"})},
             SightReasons(), "info", "auto"),
+      Event("OBSTACLE_STATUS_MISSING", "logic",
+            "The logic gets no obstacles/status for 3 s while obstacle_mode is show or more and a job runs (mowing, "
+            "undocking, docking, a drive to a point): the obstacle detection does not run, its sensors count as without "
+            "sight. Once per loss, ok again once a status comes. A reminder only: nothing holds the mower for it",
+            {Bool("ok", "The status comes again"),
+             Number("age_s", "s", "Only without ok: since the last status, or since obstacle_mode wanted one"),
+             Text("severity", "warning without ok, else info", true, {"info", "warning"}),
+             Text("resume", "Always auto", true, {"auto"})},
+            {}, "warning", "auto"),
       Event("REVERSING_WITHOUT_SIGHT", "logic",
             "Docking, or mowing that backs out of where a path got stuck (STUCK), drives backwards although a sensor "
             "that watches behind the mower (obstacle_watch_sources) does not see: it waited for it up to "

@@ -630,6 +630,9 @@ class LogicCore {
   // The announcement ran out: checked again, then the reference check, or the refusal ends the run.
   void EndAnnouncement(double now_s);
   void WatchAnnouncement();
+  // OBSTACLE_STATUS_MISSING once per loss of obstacles/status in a job, ok again once it comes; the sensor
+  // os_obstacle_sight STATUS_MISSING meanwhile, also outside a job.
+  void WatchObstacleStatus(double now_s);
   void CommandCancels();
   void SetRunPhase(RunPhase phase);
   void RunEnds(const std::string& code, const std::string& detail = "");
@@ -755,6 +758,8 @@ class LogicCore {
   ManualPart manual_;
   // While AlignInstead weighs a command as if the heading were known.
   bool assume_heading_ = false;
+  bool obstacle_status_missing_ = false;
+  bool obstacle_status_told_ = false;
   CalibrationPart calibration_;
   int64_t hold_until_ = 0;
   json data_rollback_;
