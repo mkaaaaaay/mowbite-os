@@ -398,3 +398,12 @@ def test_update_path_from_the_bundle_or_the_image(tmp_path, monkeypatch):
     assert stack.update_path() == "native"
     monkeypatch.setenv("MOWBITE_UPDATE_PATH", "other")
     assert stack.update_path() == "native"
+
+
+# A plain `docker compose down` stops the whole stack: no service of a mower's compose file waits behind a profile.
+def test_compose_down_stops_every_service():
+    files = glob.glob(os.path.join(SRC, "..", "docker", "mower", "*.compose.yaml"))
+    assert files
+    for path in files:
+        services = yaml.safe_load(open(path))["services"]
+        assert all("profiles" not in service for service in services.values()), path

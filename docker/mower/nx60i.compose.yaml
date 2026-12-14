@@ -1,6 +1,6 @@
 # MowBite OS on the YardForce NX60i (OpenMower v2, xCore over Ethernet): broker and OS on the host network; the app runs
 # in a stack of its own. The image carries this file with mosquitto.conf and env.example (/usr/share/mowbite-os/mower).
-# The OS starts only with the profile os (docker compose --profile os up -d), on the user's word (A4); OpenMower and its
+# Started and stopped as one (docker compose up -d, docker compose down), on the user's word (A4); OpenMower and its
 # broker are stopped first, never two programs at the board. The parameter file of this mower lies in data_dir as
 # nx60i.yaml (ticks_per_meter, wheel_distance, the values of the safety measurement); without its date only remote
 # control. Label mowbite.os, never mowbite.update=on: the MowBite Updater leaves these containers alone.
@@ -22,7 +22,6 @@ services:
     volumes:
       - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
   os:
-    profiles: ["os"]
     image: ghcr.io/mkaaaaaay/mowbite-os:${MOWBITE_OS_TAG:?set MOWBITE_OS_TAG in .env}
     container_name: mowbite-os
     restart: unless-stopped
