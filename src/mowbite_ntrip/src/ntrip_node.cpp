@@ -580,7 +580,8 @@ class NtripNode : public rclcpp::Node {
     // For mowbite-host, which takes the modem for NTRIP when nothing comes over WLAN (ntrip auto).
     const bool receiving = status.state == "connected" && status.last_frame_age >= 0 &&
                            status.last_frame_age < kReceivingWithinS;
-    if (receiving_sent_ != receiving) {
+    // Sent once the bridge listens (it subscribes without history), else a retained value of before would stay.
+    if (receiving_sent_ != receiving && publish_pub_->get_subscription_count() > 0) {
       receiving_sent_ = receiving;
       mowbite_msgs::msg::MqttPublish corrections;
       corrections.topic = "mowbite/host/corrections";
