@@ -43,7 +43,8 @@ struct SightLimits {
   double bright_s = 1.0;
   // Covered, for covered_s: the mean luma of the eyes differs by more than covered_luma of the brighter one, the edges
   // of one eye are below covered_edges of the other, or while moving less than covered_matched of the check points
-  // find a depth.
+  // find a depth. Once covered it holds while one of them does, and one found by the depth until a measured depth tells
+  // otherwise.
   double covered_luma = 0.35;
   double covered_edges = 0.40;
   double covered_matched = 0.30;
@@ -86,7 +87,8 @@ class SightCheck {
   void Frame(double now) {
     last_frame_ = now;
   }
-  // Forgets all, as after the camera stopped.
+  // Forgets the frames, as after the camera stopped; too dark, too bright and covered hold until a sample shows
+  // otherwise, a new start does not see better.
   void Reset();
   // The first reason that holds now, in the order of SightReason, with a few words for the log.
   SightReason Reason(double now, std::string& detail) const;
@@ -105,6 +107,8 @@ class SightCheck {
   bool bright_ = false;
   double bright_since_ = -1.0;
   bool covered_ = false;
+  // Covered by the depth: no sample without one takes it away.
+  bool covered_by_depth_ = false;
   double covered_since_ = -1.0;
   SightSample last_;
 };

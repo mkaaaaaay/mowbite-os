@@ -154,12 +154,26 @@ void SightCheck::Add(const SightSample& s) {
   const double sharper = std::max(s.edges_left, s.edges_right);
   const bool edges_apart =
       sharper >= 1.0 && Ratio(std::min(s.edges_left, s.edges_right), sharper) < limits_.covered_edges;
-  const bool unmatched = s.matched >= 0.0 && s.matched < limits_.covered_matched;
-  covered_ = Held(luma_apart || edges_apart || unmatched, s.taken, limits_.covered_s, covered_since_);
+  const bool measured = s.matched >= 0.0;
+  const bool unmatched = measured && s.matched < limits_.covered_matched;
+  const bool holds = luma_apart || edges_apart || unmatched;
+  if (covered_) {
+    covered_ = holds || (covered_by_depth_ && !measured);
+    if (!covered_) covered_since_ = -1.0;
+  } else {
+    covered_ = Held(holds, s.taken, limits_.covered_s, covered_since_);
+  }
+  covered_by_depth_ = covered_ && (unmatched || (covered_by_depth_ && !measured));
 }
 
 void SightCheck::Reset() {
-  *this = SightCheck(limits_);
+  SightCheck fresh(limits_);
+  fresh.dark_ = dark_;
+  fresh.bright_ = bright_;
+  fresh.covered_ = covered_;
+  fresh.covered_by_depth_ = covered_by_depth_;
+  fresh.last_ = last_;
+  *this = fresh;
 }
 
 SightReason SightCheck::Reason(double now, std::string& detail) const {

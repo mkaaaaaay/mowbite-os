@@ -449,8 +449,21 @@ TEST(Sight, CoveredByLumaEdgesOrMissingDepth) {
   const std::vector<uint8_t> good = scene.Render();
   EXPECT_EQ(Feed(depth, good, 0.0, 3.0, true, 0.8), SightReason::kNone);
   EXPECT_EQ(Feed(depth, good, 3.2, 5.4, true, 0.1), SightReason::kCovered);
-  // Standing, the depth is not asked.
-  EXPECT_EQ(Feed(depth, good, 5.6, 5.6, true, -1.0), SightReason::kNone);
+  // Standing, the depth is not asked: covered holds until a measured depth tells otherwise.
+  EXPECT_EQ(Feed(depth, good, 5.6, 8.0, true, -1.0), SightReason::kCovered);
+  EXPECT_EQ(Feed(depth, good, 8.2, 8.2, true, 0.8), SightReason::kNone);
+}
+
+// A camera that starts again does not see better: what was found holds until a sample shows otherwise.
+TEST(Sight, AResetKeepsWhatWasFound) {
+  SightCheck check{SightLimits{}};
+  EXPECT_EQ(Feed(check, Flat(30, 30), 0.0, 2.2), SightReason::kTooDark);
+  check.Reset();
+  EXPECT_EQ(Feed(check, Flat(30, 30), 3.0, 3.0), SightReason::kTooDark);
+  EXPECT_EQ(Feed(check, Flat(46, 46), 3.2, 3.2), SightReason::kNone);
+  EXPECT_EQ(Feed(check, Flat(120, 60), 3.4, 5.6), SightReason::kCovered);
+  check.Reset();
+  EXPECT_EQ(Feed(check, Flat(120, 60), 6.0, 6.0), SightReason::kCovered);
 }
 
 TEST(ConvertYuyv, PadsTheEyeIntoTheUprightInput) {
