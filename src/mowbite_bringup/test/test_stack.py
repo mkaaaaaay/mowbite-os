@@ -100,6 +100,25 @@ def test_the_process_restarts_three_times_with_its_limits(tmp_path, monkeypatch)
     assert before < note["mono"] <= time.monotonic()
 
 
+# A driver that ended starts again without the pause of the container: until it runs, no one sends a stop.
+def test_the_driver_starts_again_without_the_pause_of_the_container(start, tmp_path):  # noqa: F811
+    assert stack.DRIVER_RESTART_DELAY < 0.5 < stack.RESTART_DELAY
+    for platform in ("tron", "nx60i"):
+        built = start(platform)
+        assert built.delays[stack.platform_module(platform).DRIVER] == stack.DRIVER_RESTART_DELAY
+    starts = []
+
+    def make(number):
+        starts.append(time.monotonic())
+        return ExecuteProcess(cmd=[sys.executable, "-c", "pass"])
+    service = LaunchService()
+    service.include_launch_description(LaunchDescription(
+        stack.restarting(make, None, "driver", LOGGER, 2, delay=stack.DRIVER_RESTART_DELAY)))
+    assert service.run() == 0
+    assert len(starts) == 3
+    assert starts[-1] - starts[0] < stack.RESTART_DELAY
+
+
 # The container ends itself for a restart of the OS the setup program asked for: the launch ends with it, without a
 # restart of the container and without the note of a crash.
 def test_a_process_that_ends_for_a_restart_of_the_os_ends_the_launch(tmp_path, monkeypatch):

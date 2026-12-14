@@ -28,6 +28,8 @@ import migrate  # noqa: E402
 # until the next start by hand. A run of STABLE_AFTER s counts the crashes from 0 again.
 CONTAINER_RESTARTS = 3
 RESTART_DELAY = 2.0
+# A driver starts again at once: until the new one runs, the board keeps the last setpoint for its own timeout.
+DRIVER_RESTART_DELAY = 0.1
 STABLE_AFTER = 600.0
 # In data_dir: how the container ended, for its bridge to log and mowbite-host to show; down true after the last end.
 EXIT_NOTE = "container_exit.json"
@@ -380,12 +382,12 @@ def take_watch_note(path, logger):
 
 
 # make(start) as a process that starts again after it ended outside the shutdown, at most `restarts` times in a row,
-# each time after RESTART_DELAY s; start counts every start for a name of its own. A run of STABLE_AFTER s begins the
+# each time after delay s; start counts every start for a name of its own. A run of STABLE_AFTER s begins the
 # count again. Each end goes into `note` (None: none) under the name `label`, with what the watch of the process left
 # in `watch_note` (None: none) as stalled, the last one with down true. Every start gets oom_score_adj. A process that
 # ended while leave() holds wanted the whole launch to end: no restart and no note, the launch shuts down.
 def restarting(make, note, label, logger, restarts, oom_score_adj="", watch_note=None, clock=time.monotonic,
-               leave=None):
+               leave=None, delay=RESTART_DELAY):
     # A start by hand begins without restarts.
     remove(note, logger)
     remove(watch_note, logger)
@@ -416,7 +418,7 @@ def restarting(make, note, label, logger, restarts, oom_score_adj="", watch_note
                          "down until the next start")
         else:
             logger.warning(f"{label} ended with exit code {event.returncode}{why}: started again in "
-                           f"{RESTART_DELAY:.0f} s (restart {crashes + 1} of {restarts})")
+                           f"{delay:g} s (restart {crashes + 1} of {restarts})")
         try:
             if note:
                 # mono is the end on `clock`: a reader compares it with its own CLOCK_MONOTONIC, t may jump.
@@ -429,7 +431,7 @@ def restarting(make, note, label, logger, restarts, oom_score_adj="", watch_note
             logger.error(f"Cannot write {note}: {error}")
         if down:
             return None
-        return [TimerAction(period=RESTART_DELAY, actions=start(number + 1, crashes + 1))]
+        return [TimerAction(period=delay, actions=start(number + 1, crashes + 1))]
     return start(0, 0)
 
 
@@ -619,7 +621,8 @@ def launch_setup(context, platform, module, fixed):
         # Should the container die, the driver stops the wheels after its own timeout and the blade lease runs out; a
         # driver that ends starts again at most DRIVER_RESTARTS times.
         note = os.path.join(data_dir, DRIVER_EXIT_NOTE) if data_dir else None
-        driver = restarting(parts.driver, note, module.DRIVER, logger, module.DRIVER_RESTARTS)
+        driver = restarting(parts.driver, note, module.DRIVER, logger, module.DRIVER_RESTARTS,
+                            delay=DRIVER_RESTART_DELAY)
     return [*driver, *parts.processes,
             *container_and_planner([*parts.before, *nodes, *parts.after], data_dir, files, logger,
                                    arg("oom_score_adj"))]

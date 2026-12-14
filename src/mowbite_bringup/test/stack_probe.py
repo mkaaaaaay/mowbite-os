@@ -25,8 +25,9 @@ class Built:
         self.components = []
         # The nodes the parameter check was asked for.
         self.checked = set()
-        # The calls of stack.restarting as (note, label, restarts).
+        # The calls of stack.restarting as (note, label, restarts), and the pause before a restart by label.
         self.restarting = []
+        self.delays = {}
 
     def node(self, name):
         """The arguments of the first Node built with that name."""
@@ -71,6 +72,7 @@ def start(tmp_path, monkeypatch):
 
         def restarted(make, note, label, logger, restarts, *args, **kwargs):
             built.restarting.append((note, label, restarts))
+            built.delays[label] = kwargs.get("delay", stack.RESTART_DELAY)
             return restarting(make, note, label, logger, restarts, *args, **kwargs)
 
         with monkeypatch.context() as patch:
