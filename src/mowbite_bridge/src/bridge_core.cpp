@@ -116,9 +116,11 @@ BridgeCore::BridgeCore(BridgeConfig config)
   Keep(kBridgeStatusTopic, BridgeStatusText(true));
 }
 
+// The status of the login first: the broker sends its retained message before it takes the next subscription, so no
+// request comes before the bridge knows whether a password is set.
 const std::vector<std::string>& BridgeCore::CommandTopics() {
-  static const std::vector<std::string> topics = {"action",         "teleop",          kRequestTopic,  kHostStatusTopic,
-                                                  kStopTopic,       kAuthStatusTopic,  kConfirmedTopic, kHostEventTopic,
+  static const std::vector<std::string> topics = {kAuthStatusTopic, "action",         "teleop",        kRequestTopic,
+                                                  kHostStatusTopic, kStopTopic,       kConfirmedTopic, kHostEventTopic,
                                                   kHostRouteTopic,  kHostCellularTopic};
   return topics;
 }

@@ -86,9 +86,10 @@ TEST(BridgeCoreConnection, NothingIsSentWithoutConnectionAndTheRestGoesOn) {
 // B2, B3, B16
 TEST(BridgeCoreConnection, AfterEachConnectTheRetainedTextsInTheirOrder) {
   BridgeCore core({"", R"({"/a/b":1})"});
+  // The status of the login before any request.
   EXPECT_EQ(BridgeCore::CommandTopics(),
-            (std::vector<std::string>{"action", "teleop", "rpc/request", "mowbite/host/status", "mowbite/stop",
-                                      "mowbite/auth/status", "mowbite/host/confirmed", "mowbite/host/event",
+            (std::vector<std::string>{"mowbite/auth/status", "action", "teleop", "rpc/request", "mowbite/host/status",
+                                      "mowbite/stop", "mowbite/host/confirmed", "mowbite/host/event",
                                       "mowbite/host/route", "mowbite/host/cellular"}));
   core.Connected();
   Outbox out = core.Take();
