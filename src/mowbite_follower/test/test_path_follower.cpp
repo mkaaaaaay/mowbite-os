@@ -192,6 +192,17 @@ TEST(PathFollower, RefusesAStartFarFromThePath) {
   EXPECT_EQ(cmd.angular, 0.0);
 }
 
+// Before it comes onto the path it may only get closer to it: farther beside it counts from where it began.
+TEST(PathFollower, BeforeThePathOnlyWhatItGotFartherBesideCounts) {
+  PathFollower follower{FollowerConfig()};
+  ASSERT_EQ(follower.Start(Line(0, 0, 0, 5.0), {}, 0), "");
+  EXPECT_EQ(follower.CrossBeyondStart({0.0, 0.9, 0.0}), 0.0);
+  follower.Step({0.0, 0.9, 0.0}, kDt);
+  ASSERT_FALSE(follower.OnPath());
+  EXPECT_EQ(follower.CrossBeyondStart({0.5, 0.6, 0.0}), 0.0);
+  EXPECT_NEAR(follower.CrossBeyondStart({0.5, 1.6, 0.0}), 0.7, 1e-9);
+}
+
 // F2: within 1 m it turns towards the path on the spot and comes onto it.
 TEST(PathFollower, ComesOntoThePathFromBesideTheStart) {
   PathFollower follower{FollowerConfig()};

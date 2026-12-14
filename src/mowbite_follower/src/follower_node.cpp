@@ -441,8 +441,8 @@ class FollowerNode : public rclcpp::Node {
     in.pose = pose.pose;
     in.position_accuracy = pose.accuracy;
     in.heading_valid = pose.heading_valid;
-    // Off the path counts only while on it; before the start the follower checks the distance itself.
-    in.cross_track = follower_->OnPath() ? follower_->CrossTrack(pose.pose) : 0.0;
+    // Off the path counts while on it; before, what the mower got farther beside it than where it began.
+    in.cross_track = follower_->OnPath() ? follower_->CrossTrack(pose.pose) : follower_->CrossBeyondStart(pose.pose);
     // The limit of the goal counts from the first command and around the whole path.
     in.off_path = max_off_path_ > 0 ? follower_->OffPath(pose.pose) : 0.0;
     in.max_off_path = max_off_path_;

@@ -171,6 +171,8 @@ class PathFollower {
   bool OnPath() const;
   // m beside the path, left positive.
   double CrossTrack(const Pose2& pose) const;
+  // Before it came onto the path: m it is farther beside the path than when it began to follow it, else 0.
+  double CrossBeyondStart(const Pose2& pose) const;
   // m to the nearest point of the whole path, its ends included.
   double OffPath(const Pose2& pose) const;
   // m the pose is from the place the turn on the spot going on began at, or from where the drive back to it ends; 0
@@ -223,6 +225,8 @@ class PathFollower {
   std::string failure_;
   bool begun_ = false;
   bool joined_ = false;
+  // m beside the path at the first step with a pose.
+  std::optional<double> start_cross_;
   size_t segment_ = 0;
   size_t stop_ = 0;
   // m along the path the foot point got to.

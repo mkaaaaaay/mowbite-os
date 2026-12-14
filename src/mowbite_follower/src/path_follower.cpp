@@ -83,6 +83,7 @@ std::string PathFollower::Start(const std::vector<Pose2>& poses, const std::vect
   escape_ways_.clear();
   begun_ = false;
   joined_ = false;
+  start_cross_.reset();
   segment_ = std::min(path_.Merged(start_index), path_.size() - 2);
   stop_ = path_.NextStop(segment_);
   along_ = path_.s(segment_);
@@ -118,6 +119,7 @@ PathFollower::Command PathFollower::Step(const Pose2& pose, double dt, double wh
   fresh_fix_ = fresh_fix;
   wheel_travel_ = wheel_travel;
   const Pose2 travel = Travel(pose);
+  if (!start_cross_ && std::isfinite(pose.x) && std::isfinite(pose.y)) start_cross_ = std::abs(Foot(pose).cross);
   if (!begun_) {
     begun_ = true;
     const Pose2& first = path_.pose(segment_);
@@ -236,6 +238,11 @@ bool PathFollower::OnPath() const {
 double PathFollower::CrossTrack(const Pose2& pose) const {
   if (path_.size() == 0) return 0.0;
   return Foot(pose).cross;
+}
+
+double PathFollower::CrossBeyondStart(const Pose2& pose) const {
+  if (path_.size() == 0 || !start_cross_ || OnPath()) return 0.0;
+  return std::max(0.0, std::abs(Foot(pose).cross) - *start_cross_);
 }
 
 double PathFollower::OffPath(const Pose2& pose) const {
