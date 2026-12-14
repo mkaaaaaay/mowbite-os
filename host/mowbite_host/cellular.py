@@ -43,6 +43,8 @@ INBOX_EVERY = 600.0
 FAILS_BEFORE_RESTART = 3
 RESTARTS_PER_HOUR = 3
 UNREGISTERED_RESTART = 900.0
+# A fault of starts and restarts is tried anew once per this time; one of the protection stays until the owner.
+FAULT_RETRY = 3600.0
 REGISTER_WAIT = 120.0
 DATA_RETRY = 60.0
 EXPOSED_RETRY = 3600.0
@@ -211,6 +213,7 @@ class Cellular:
         self._powered = False
         self._data = False
         self._fault = None
+        self._fault_retry_at = None
         self._message = None
         self._seen = {}
         self._registered = False
@@ -498,6 +501,10 @@ class Cellular:
 
     def _periodic(self):
         now = self._clock()
+        if self._fault and self._fault_retry_at is not None and now >= self._fault_retry_at:
+            self.log.line(f"fault: trying anew after {FAULT_RETRY:.0f} s")
+            with self._lock:
+                self._clear_fault()
         if self._fault:
             if self._powered:
                 self._shutdown("fault")
@@ -743,6 +750,7 @@ class Cellular:
             self._powered = self._data = False
             if failures >= RESTARTS_PER_HOUR:
                 self._fault = f"the modem did not start {failures} times within an hour: {why}"
+                self._fault_retry_at = self._clock() + FAULT_RETRY
             self._retry_at = self._clock() + min(900.0, 60.0 * 2 ** (failures - 1))
 
     def _init(self, at):
@@ -802,6 +810,7 @@ class Cellular:
                 self.log.line(f"fault: {RESTARTS_PER_HOUR} restarts within an hour ({why})")
                 with self._lock:
                     self._fault = f"the modem was restarted {RESTARTS_PER_HOUR} times within an hour: {why}"
+                    self._fault_retry_at = self._clock() + FAULT_RETRY
                 self._shutdown("fault")
                 return
             self._restarts.append(self._clock())
@@ -1119,6 +1128,7 @@ class Cellular:
     def _clear_fault(self):
         if self._fault:
             self._fault, self._fails, self._restarts, self._retry_at = None, 0, [], 0.0
+            self._fault_retry_at = None
             return True
         return False
 
