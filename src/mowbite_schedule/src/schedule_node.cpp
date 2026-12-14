@@ -446,6 +446,9 @@ class ScheduleNode : public rclcpp::Node {
     } else if (method == "schedule.set") {
       json change;
       error = CheckSet(params, core_.View().file().version, &change);
+      if (!error && !params.contains("version")) {
+        RCLCPP_WARN(get_logger(), "schedule.set without version: a change by another client since its read is lost");
+      }
       if (!error) {
         if (const std::optional<Invalid> invalid = core_.Call<&Scheduler::SetSchedule>(change, WallSeconds())) {
           error = InvalidError(*invalid);
