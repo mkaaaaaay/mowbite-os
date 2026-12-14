@@ -290,6 +290,23 @@ TEST(LogicJournal, TheTableIsOnlyAppendedTo) {
       << "a method of the journal table changed: new methods only at its end";
 }
 
+// slow of a status and missing_after of the config are part of what a journal replays; one from before them reads
+// with their defaults.
+TEST(LogicJournal, KeepsSlowOfAStatusAndMissingAfter) {
+  mowbite_logic::ObstacleSample sample;
+  sample.slow = true;
+  nlohmann::json line = sample;
+  EXPECT_TRUE(line.get<mowbite_logic::ObstacleSample>().slow);
+  line.erase("slow");
+  EXPECT_FALSE(line.get<mowbite_logic::ObstacleSample>().slow);
+  mowbite_logic::ObstacleConfig config;
+  config.missing_after = 7.5;
+  line = config;
+  EXPECT_EQ(line.get<mowbite_logic::ObstacleConfig>().missing_after, 7.5);
+  line.erase("missing_after");
+  EXPECT_EQ(line.get<mowbite_logic::ObstacleConfig>().missing_after, mowbite_logic::ObstacleConfig().missing_after);
+}
+
 // The bytes of a double as a call has them (little endian) and as CBOR has them (big endian).
 std::string DoubleBytes(double value, bool big_endian) {
   std::string bytes(sizeof(value), '\0');
