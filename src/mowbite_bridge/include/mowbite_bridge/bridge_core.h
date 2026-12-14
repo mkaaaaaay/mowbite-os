@@ -1,6 +1,7 @@
 #ifndef MOWBITE_BRIDGE_BRIDGE_CORE_H
 #define MOWBITE_BRIDGE_BRIDGE_CORE_H
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -106,6 +107,27 @@ class MqttVersion {
  private:
   int version_ = 5;
   int dropped_ = 0;
+};
+
+// When the next connect attempt is due: one per spacing, on the steady clock so a wall clock set back stops nothing.
+class ConnectRetry {
+ public:
+  explicit ConnectRetry(std::chrono::steady_clock::duration spacing) : spacing_(spacing) {}
+
+  // True when an attempt is due at now; it counts as made then.
+  bool Due(std::chrono::steady_clock::time_point now) {
+    if (last_ && now - *last_ < spacing_) return false;
+    last_ = now;
+    return true;
+  }
+  // The next attempt is due at once.
+  void Now() {
+    last_.reset();
+  }
+
+ private:
+  std::chrono::steady_clock::duration spacing_;
+  std::optional<std::chrono::steady_clock::time_point> last_;
 };
 
 // A call for the nodes on bridge/rpc/request: params as JSON text ("" without), id "" without.

@@ -67,7 +67,7 @@ constexpr auto kStopWait = 5s;
 constexpr std::size_t kMaxInboxBytes = std::size_t{16} * 1000 * 1000;
 constexpr std::size_t kMaxRequestBytes = std::size_t{4} * 1000 * 1000;
 constexpr std::size_t kMaxInputBytes = std::size_t{64} * 1000;
-constexpr double kRetrySeconds = 5.0;
+constexpr auto kRetrySpacing = 5s;
 constexpr auto kPositionPeriod = 150ms;
 constexpr auto kSavePeriod = 30s;
 constexpr auto kRestartNoteDelay = 1s;
@@ -648,12 +648,10 @@ class BridgeNode : public rclcpp::Node {
     }
   }
 
-  // A new attempt kRetrySeconds after the last one while there is no connection.
+  // A new attempt kRetrySpacing after the last one while there is no connection.
   void TryConnect() {
     if (stopping_ || connected_ || connecting_) return;
-    const double now = WallNow();
-    if (now - last_attempt_ < kRetrySeconds) return;
-    last_attempt_ = now;
+    if (!retry_.Due(std::chrono::steady_clock::now())) return;
     connecting_ = true;
     try {
       // With the key of the login the internal listener; without a key, or after that listener was not there or
@@ -710,7 +708,7 @@ class BridgeNode : public rclcpp::Node {
                 "go to rpc/response only", host_.c_str(), static_cast<long>(client_port_),
                 failure == MqttVersion::Failure::kRefused ? "refused" : "twice dropped the connect of");
     MakeClient();
-    last_attempt_ = -1e9;
+    retry_.Now();
   }
 
   void OnConnected() {
@@ -750,7 +748,7 @@ class BridgeNode : public rclcpp::Node {
       RCLCPP_DEBUG(get_logger(), "MQTT disconnect: %s", e.what());
     }
     OnConnectionLost();
-    last_attempt_ = -1e9;
+    retry_.Now();
   }
 
   void ReportRestart() {
@@ -811,7 +809,7 @@ class BridgeNode : public rclcpp::Node {
   std::atomic<bool> stopping_{false};
   std::atomic<bool> connected_{false};
   std::atomic<bool> connecting_{false};
-  double last_attempt_ = -1e9;
+  ConnectRetry retry_{kRetrySpacing};
   MqttVersion version_;
   ConnectWatch connect_watch_{*this};
   std::shared_ptr<Wakeup> wakeup_;

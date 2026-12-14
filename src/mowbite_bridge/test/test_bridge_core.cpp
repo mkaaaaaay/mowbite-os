@@ -753,6 +753,21 @@ TEST(MqttVersionChoice, FallsBackOnlyWhenTheBrokerRefusesTheProtocol) {
   EXPECT_EQ(network.version(), 5);
 }
 
+// The spacing of connect attempts counts on the steady clock, so a wall clock set back does not stop them.
+TEST(ConnectRetry, OneAttemptPerSpacingAndAtOnceWhenAsked) {
+  using std::chrono::seconds;
+  const std::chrono::steady_clock::time_point t0{seconds(100)};
+  ConnectRetry retry(seconds(5));
+  EXPECT_TRUE(retry.Due(t0));
+  EXPECT_FALSE(retry.Due(t0));
+  EXPECT_FALSE(retry.Due(t0 + seconds(4)));
+  EXPECT_TRUE(retry.Due(t0 + seconds(5)));
+  EXPECT_FALSE(retry.Due(t0 + seconds(6)));
+  retry.Now();
+  EXPECT_TRUE(retry.Due(t0 + seconds(6)));
+  EXPECT_FALSE(retry.Due(t0 + seconds(7)));
+}
+
 // Events against the catalog: each problem once as an ERROR, the event goes out all the same.
 TEST_F(Core, EventsAreCheckedAgainstTheCatalog) {
   std::vector<Json> seen;
