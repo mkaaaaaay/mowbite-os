@@ -74,6 +74,14 @@ inline uint32_t InputBits(const std::string& group = "") {
   return stop | lift | bumper;
 }
 
+// The emergency of an input step by its name; LIFT and COLLISION with their MULTIPLE, which a board reports alone
+// when two sensors of the group switch together.
+inline uint32_t StepEmergencyBits(const std::string& name) {
+  const uint32_t bit = EmergencyBit(name);
+  if (name == "LIFT" || name == "COLLISION") return bit | EmergencyBit(name + "_MULTIPLE");
+  return bit;
+}
+
 // The group of a role, empty for a text that is no role.
 inline std::string GroupOf(const std::string& role) {
   const auto* known = mowbite_api::FindSetupName(mowbite_api::SetupRoles(), role);

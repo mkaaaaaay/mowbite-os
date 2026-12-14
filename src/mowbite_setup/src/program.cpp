@@ -1545,7 +1545,7 @@ void Program::TickInput(double now, double wall) {
     Fail("NO_DATA", "No hw/status any more", {{"source", "hw/status"}}, now, wall);
     return;
   }
-  const uint32_t bit = EmergencyBit(step.Word("emergency"));
+  const uint32_t bit = StepEmergencyBits(step.Word("emergency"));
   const bool signal = Signal(part.role);
   const bool latched = bit != 0 && (hardware_.emergency_reason & bit) != 0;
   if (now - run.part_began > step.Number("time")) {
@@ -2132,7 +2132,7 @@ json Program::Blocked(const Step& step, double now) const {
     const Part& part = step.parts[run.part];
     const bool rest = run.phase == Phase::kRest;
     if (step.check == "input") {
-      const uint32_t bit = EmergencyBit(step.Word("emergency"));
+      const uint32_t bit = StepEmergencyBits(step.Word("emergency"));
       const bool pressed = run.phase == Phase::kWatch && part.mode == "press";
       // The program releases the emergency of a press itself: while the input is held only the input shows. At rest
       // the part waits for that release too, a press before it is not seen.

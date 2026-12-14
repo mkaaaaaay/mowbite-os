@@ -881,6 +881,23 @@ TEST(Program, AShortLiftMustNotStop) {
   EXPECT_EQ(step["values"][0]["max"], 3.0);
 }
 
+// Both sensors at once: the board may report LIFT_MULTIPLE without LIFT, which counts as the emergency of the step.
+TEST(Program, ALiftShownAsMultipleCounts) {
+  Bench bench;
+  ASSERT_EQ(bench.Refused(bench.Start("lift")), "");
+  bench.Run(0.2);
+  bench.hardware.lift = true;
+  bench.Run(0.4);
+  bench.hardware.lift = false;
+  bench.Run(3.5);
+  ASSERT_EQ(bench.StepState("lift")["parts"][0]["state"], "ok");
+  bench.Press(&Hardware::lift, EmergencyBit("LIFT_MULTIPLE"), 2.5, 3.0);
+  const json step = bench.StepState("lift");
+  EXPECT_EQ(step["state"], "ok") << step.dump();
+  ASSERT_EQ(step["values"].size(), 1u);
+  EXPECT_NEAR(step["values"][0]["value"].get<double>(), 2.5, 0.11);
+}
+
 TEST(Program, AShortLiftThatStopsFails) {
   Bench bench;
   ASSERT_EQ(bench.Refused(bench.Start("lift")), "");
