@@ -296,7 +296,7 @@ class XcoreControl {
   bool Standing() const {
     return !command_ && !moving_ && !blade_;
   }
-  // Why hw/end is refused now, empty if it may end: CHARGING or BLADE.
+  // Why hw/end is refused now, empty if it may end: CHARGING, or BLADE while it runs or its offs are not all sent.
   std::string EndRefusal() const;
 
   std::vector<InputValue> Tick(double now);

@@ -591,7 +591,8 @@ std::string XcoreControl::Silence(double seconds, double now, bool blade) {
 
 std::string XcoreControl::EndRefusal() const {
   if (DockContact() || dock_raw_) return "CHARGING";
-  if (blade_ || blade_turning_) return "BLADE";
+  // Also while the offs of the blade have not all gone out: after the end nothing is sent.
+  if (blade_ || blade_turning_ || blade_off_repeat_.remaining > 0) return "BLADE";
   return "";
 }
 

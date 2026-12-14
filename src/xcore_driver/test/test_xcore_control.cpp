@@ -1903,8 +1903,16 @@ TEST(XcoreControl, SilenceIsRefusedOutOfRangeOnTheDockWithTheBladeAndTwice) {
   // With blade only the blade is no reason: the board has to stop it.
   EXPECT_EQ(f.control.Silence(0.1, 0, true), "OUT_OF_RANGE");
   ASSERT_EQ(f.control.SetBlade({false, 0, 0, 0}, 0), BladeResult::kOk);
+  // The offs have to go out first: after the end nothing would.
+  EXPECT_EQ(f.control.EndRefusal(), "BLADE");
+  EXPECT_EQ(f.control.Silence(1.0, 0), "BLADE");
+  int offs = 0;
+  for (double t = 0; t < 0.35; t += 0.01) {
+    for (const auto& v : Of(f.control.Tick(t), kMowerService)) offs += SpeedOf(v) == 0 ? 1 : 0;
+  }
+  EXPECT_GE(offs, 3);
   EXPECT_EQ(f.control.EndRefusal(), "");
-  EXPECT_EQ(f.control.Silence(1.0, 0), "");
+  EXPECT_EQ(f.control.Silence(1.0, 0.35), "");
   EXPECT_EQ(f.control.Silence(1.0, 0.5), "BUSY");
   f.control.OnSetupMotion(true, 2);
   f.control.OnOutput(kPowerService, power::kOutChargeVoltage, F32(29.0f), 0, 2);
