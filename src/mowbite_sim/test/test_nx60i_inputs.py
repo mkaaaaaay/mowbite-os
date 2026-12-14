@@ -215,9 +215,9 @@ class TestNx60iInputs(unittest.TestCase):
         answer = self.probe.change("setup.answer", values={"accept": accept})
         self.assertIn("result", answer, answer)
 
-    def press(self, step, index, flag, bit, delay):
-        """One part of a step input: the sensor of that flag until its emergency `bit`, then let go. The program
-        releases the emergency itself; the entry of the step after it."""
+    def press(self, step, index, flag, bit, delay, also=0):
+        """One part of a step input: the sensor of that flag until its emergency `bit`, then let go; `also` may
+        show beside it. The program releases the emergency itself; the entry of the step after it."""
         p = self.probe
         events = len(p.events)
         entry = p.step_when(lambda e: e["state"] != "running" or (
@@ -227,7 +227,7 @@ class TestNx60iInputs(unittest.TestCase):
         set_flags(*(flag if isinstance(flag, tuple) else (flag,)))
         self.assertTrue(p.wait(lambda: p.status.emergency_reason & bit, delay + 2.0),
                         f"{step} {flag}: no emergency, {p.status.emergency_reason}")
-        self.assertEqual(p.status.emergency_reason, bit | HardwareStatus.REASON_LATCH)
+        self.assertEqual(p.status.emergency_reason & ~also, bit | HardwareStatus.REASON_LATCH)
         self.assertNotEqual(p.status.latch_count, 0)
         # The logic stays in IDLE during the emergency: the program releases and restarts in that state only.
         self.assertTrue(p.wait(lambda: p.robot.emergency, 2.0))
@@ -377,13 +377,13 @@ class TestNx60iInputs(unittest.TestCase):
             self.assertEqual(entry["state"], "ok", entry["result"])
             for value in entry["values"]:
                 self.assertAlmostEqual(value["value"], delay, delta=0.3, msg=f"{step} {value['id']}")
-        # Lift: each side alone, then both at once (the board adds LIFT_MULTIPLE, bit 16), then a short bump that
-        # must not stop.
+        # Lift: each side alone, then both at once (the board reports LIFT_MULTIPLE, bit 16, with LIFT or without),
+        # then a short bump that must not stop.
         self.assertIn("result", p.change("setup.start", step="lift"))
         lift = HardwareStatus.REASON_LIFT
-        for index, (flag, bit) in enumerate((("lift_left", lift), ("lift_right", lift),
-                                             (("lift_left", "lift_right"), lift | 16))):
-            self.press("lift", index, flag, bit, 2.5)
+        for index, flag in enumerate(("lift_left", "lift_right")):
+            self.press("lift", index, flag, lift, 2.5)
+        self.press("lift", 2, ("lift_left", "lift_right"), 16, 2.5, also=lift)
         self.assertEqual([part["id"] for part in p.step("lift")["parts"]], ["left", "right", "both", "short"])
         self.assertIsNotNone(p.step_when(lambda e: e["parts"][3]["state"] == "waiting" and not e["blocked"], 10.0,
                                          "lift"), p.step("lift"))
