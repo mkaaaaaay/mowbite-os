@@ -731,7 +731,8 @@ std::vector<Action> LogicCore::Actions() const {
 }
 
 bool LogicCore::PoseGood() const {
-  return pose_ && pose_->position_accuracy <= config_.max_position_accuracy && pose_->orientation_valid;
+  return pose_ && pose_->position_accuracy <= config_.max_position_accuracy && pose_->orientation_valid &&
+         std::isfinite(pose_->x) && std::isfinite(pose_->y) && std::isfinite(pose_->heading);
 }
 
 Reason LogicCore::Busy() const {

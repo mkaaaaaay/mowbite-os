@@ -288,7 +288,7 @@ std::string DockingSequence::CheckGate(double across, double heading, float accu
   GateMiss unused;
   if (!miss) miss = &unused;
   *miss = GateMiss::kNone;
-  if (std::abs(across) > config_.gate_lateral) {
+  if (!(std::abs(across) <= config_.gate_lateral)) {
     *miss = GateMiss::kAcross;
     std::snprintf(text, sizeof(text),
                   "at the gate the mower stood %.3f m beside the line of the docking station, at most %.3f m allowed",
@@ -296,7 +296,7 @@ std::string DockingSequence::CheckGate(double across, double heading, float accu
     return text;
   }
   const double off = std::abs(HeadingOff(heading));
-  if (off > config_.gate_heading) {
+  if (!(off <= config_.gate_heading)) {
     *miss = GateMiss::kHeading;
     std::snprintf(text, sizeof(text),
                   "at the gate the mower faced %.1f deg off the line of the docking station, at most %.1f deg allowed",

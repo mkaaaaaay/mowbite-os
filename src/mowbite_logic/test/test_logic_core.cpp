@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 
+#include "mowbite_logic/core_access.h"
 #include "mowbite_logic/logic_core.h"
 #include "logic_test_core.h"
 
@@ -614,6 +616,18 @@ TEST(LogicDrive, AHitLeavesACircleAndADriveBarredForgetsIt) {
   ASSERT_TRUE(core.StartDrive(5, 2).empty());
   core.OnDriveEnded(false, Reason("TRANSIT_FAILED", "Transit planning failed").With("cause", "NO_WAY"));
   EXPECT_TRUE(core.Circles().empty());
+}
+
+// A pose without numbers is no good pose, whatever its accuracy says.
+TEST(LogicPose, APoseWithoutNumbersIsNotGood) {
+  TestCore core = ReadyToDrive();
+  ASSERT_TRUE(CoreFacts(core).PoseGood());
+  for (const int which : {0, 1, 2}) {
+    PoseSnapshot pose = GoodPose();
+    (which == 0 ? pose.x : which == 1 ? pose.y : pose.heading) = std::nan("");
+    core.OnPose(pose);
+    EXPECT_FALSE(CoreFacts(core).PoseGood()) << which;
+  }
 }
 
 TEST(LogicDrive, StartsFromIdleAndShowsDriving) {

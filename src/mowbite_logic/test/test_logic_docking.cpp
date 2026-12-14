@@ -333,6 +333,10 @@ TEST(DockingSequence, TheGateChecksSideHeadingAndAccuracy) {
   EXPECT_NE(docking.CheckGate(-0.025, 0.0, 0.02f, 0.03).find("0.025 m beside the line"), std::string::npos);
   EXPECT_NE(docking.CheckGate(0.0, Rad(-9), 0.02f, 0.03).find("faced 9.0 deg off"), std::string::npos);
   EXPECT_NE(docking.CheckGate(0.0, 0.0, 0.05f, 0.03).find("accuracy 0.050 m"), std::string::npos);
+  // No number passes nothing.
+  EXPECT_NE(docking.CheckGate(std::nan(""), 0.0, 0.02f, 0.03), "");
+  EXPECT_NE(docking.CheckGate(0.0, std::nan(""), 0.02f, 0.03), "");
+  EXPECT_NE(docking.CheckGate(0.0, 0.0, std::nanf(""), 0.03), "");
 }
 
 TEST(DockingSequence, TriesAgainRetryCountTimes) {
