@@ -30,7 +30,7 @@ AUTO_ORDER = ("host", "app", "planner", "os")
 FIRST_ORDER = ("os", "planner", "app")
 FIRST_EVERY = 30.0
 # The first installation waits this long at a closed gate, then pauses twice as long each time and gives up after
-# FIRST_TRIES refusals: the mower stays reachable for host.usb_mode and its trial period decides.
+# FIRST_TRIES tries without success: the mower stays reachable for host.usb_mode and its trial period decides.
 FIRST_GATE = 120.0
 # How long host.usb_mode waits for an update that gives way.
 GIVE_WAY_WAIT = 10.0
@@ -143,7 +143,7 @@ class Updater:
         self._first_at = 0.0
         # The first installation: what it started last, refusals in a row, whether it gave up in this start of the host.
         self._first_started = None
-        self._first_refusals = 0
+        self._first_fails = 0
         self._first_given_up = False
         self.gate_wait = GATE_WAIT
         self.state = self._load()
@@ -998,19 +998,19 @@ class Updater:
         started, self._first_started = self._first_started, None
         if started is not None:
             last = self.state.get("last") or {}
-            if (last.get("component"), last.get("revision"), last.get("result")) != (*started, "refused"):
-                self._first_refusals = 0
+            if (last.get("component"), last.get("revision")) != started or last.get("result") == "installed":
+                self._first_fails = 0
             else:
-                self._first_refusals += 1
-                if self._first_refusals >= FIRST_TRIES:
-                    print(f"first install: gave up after {self._first_refusals} refusals: {last.get('message')}",
+                self._first_fails += 1
+                if self._first_fails >= FIRST_TRIES:
+                    print(f"first install: gave up after {self._first_fails} tries: {last.get('message')}",
                           flush=True)
                     self._first_given_up = True
                     with self._lock:
                         self.state["first"] = False
                         self._save_or_log()
                     return
-                self._first_at = now + FIRST_EVERY * 2 ** self._first_refusals
+                self._first_at = now + FIRST_EVERY * 2 ** self._first_fails
         if now < self._first_at:
             return
         self._first_at = now + FIRST_EVERY

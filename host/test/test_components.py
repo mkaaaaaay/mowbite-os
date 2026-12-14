@@ -409,6 +409,21 @@ class FirstInstallTest(ComponentBase):
         self.assertIsNone(self.first())
         self.assertFalse(self.updater.state["first"])
 
+    # Any result but installed counts as a try: a failure that blocks nothing (INTERNAL) ends in giving up as well.
+    def test_a_first_install_that_keeps_failing_gives_up(self):
+        self.os_bundle(A, **OS_META)
+
+        def broken(*args):
+            raise RuntimeError("disk")
+        self.updater._unpack = broken
+        for _ in range(3 * updater.FIRST_TRIES):
+            self.updater._first_at = 0.0
+            self.updater.first_install()
+            self.updater.join()
+        self.assertEqual(self.updater.state["last"]["reason"], "INTERNAL")
+        self.assertFalse(self.updater.state["first"])
+        self.assertTrue(self.updater._first_given_up)
+
     # The owner has the mower open and off its station: after the OS the gate needs its hold, not the contacts.
     def test_after_the_os_the_gate_needs_no_contacts(self):
         self.os_bundle(A, **OS_META)
