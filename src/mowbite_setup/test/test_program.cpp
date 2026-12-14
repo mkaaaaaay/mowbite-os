@@ -1077,6 +1077,28 @@ TEST(Program, ThePositionGivesTheMapTheMeanOfWhatHeld) {
   EXPECT_DOUBLE_EQ(bench.datums[0].height, 50.0);
 }
 
+TEST(Program, APositionThatIsNoNumberDoesNotHold) {
+  Bench bench;
+  bench.solution = 4;
+  bench.Run(1.0);
+  ASSERT_EQ(bench.Refused(bench.Start("fix")), "");
+  bench.Run(1.0);
+  bench.lat = std::nan("");
+  bench.Run(1.0);
+  bench.lat = 52.0;
+  bench.Run(2.5);
+  ASSERT_EQ(bench.datums.size(), 1u);
+  EXPECT_DOUBLE_EQ(bench.datums[0].lat, 52.0);
+  // An accuracy that is no number is none.
+  Bench vague;
+  vague.solution = 4;
+  vague.accuracy = std::nan("");
+  vague.Run(1.0);
+  ASSERT_EQ(vague.Refused(vague.Start("fix")), "");
+  vague.Run(4.0);
+  EXPECT_TRUE(vague.datums.empty());
+}
+
 TEST(Program, ThePositionFailsWhenTheMapRefusesOrSaysNothing) {
   Bench bench;
   bench.solution = 4;

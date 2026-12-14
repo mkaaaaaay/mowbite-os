@@ -376,6 +376,11 @@ void Program::OnCapabilities(const Capabilities& capabilities) {
 }
 
 void Program::OnImu(const ImuSample& sample, double now) {
+  // A sample that is no number is no reading.
+  if (!std::isfinite(sample.ax) || !std::isfinite(sample.ay) || !std::isfinite(sample.az) ||
+      !std::isfinite(sample.gz)) {
+    return;
+  }
   imu_at_ = now;
   if (!run_) return;
   Run& run = *run_;
@@ -412,6 +417,8 @@ void Program::OnImu(const ImuSample& sample, double now) {
 }
 
 void Program::OnFix(int solution, double accuracy, double x, double y, double now) {
+  // A place that is no number is no fix.
+  if (!std::isfinite(x) || !std::isfinite(y)) return;
   solution_ = solution;
   accuracy_ = accuracy;
   fix_x_ = x;
@@ -428,7 +435,8 @@ void Program::OnQuality(int solution, double accuracy, double lat, double lon, d
   if (!run_ || StepOf(*run_).check != "position" || run_->datum_asked >= 0) return;
   Run& run = *run_;
   const Step& step = StepOf(run);
-  if (!SolutionOk(step) || accuracy > step.Number("accuracy")) {
+  const bool numbers = std::isfinite(lat) && std::isfinite(lon) && std::isfinite(height);
+  if (!SolutionOk(step) || !(accuracy <= step.Number("accuracy")) || !numbers) {
     run.lat_sum = run.lon_sum = run.height_sum = 0;
     run.good_count = 0;
     return;

@@ -99,6 +99,12 @@ json Program::MotionOf(const Step& step) const {
 }
 
 void Program::OnWheels(double left, double right, double now, double stamp) {
+  // A speed that is no number is no reading: the stand ends, and a step without readings ends with NO_DATA.
+  if (!std::isfinite(left) || !std::isfinite(right)) {
+    still_since_ = -1;
+    still_stamp_ = -1;
+    return;
+  }
   const double dt = wheels_at_ < 0 ? -1 : now - wheels_at_;
   if (run_ && IsGround(StepOf(*run_)) && dt > 0) {
     // The way and the turn by odometry; a gap counts as one sample long at most.

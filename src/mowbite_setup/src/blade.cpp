@@ -44,7 +44,8 @@ double Program::BladeLimit(const Step& step, const std::string& part) const {
 }
 
 bool Program::BladeTurns(const Step& step) const {
-  return hardware_.blade_ok && std::abs(hardware_.blade_rpm) >= step.Number("still_rpm");
+  // A speed that is no number does not count as standing.
+  return hardware_.blade_ok && !(std::abs(hardware_.blade_rpm) < step.Number("still_rpm"));
 }
 
 std::vector<Refusal> Program::BladeProblems(const Step& step) const {
@@ -116,6 +117,10 @@ void Program::TickBlade(double now, double wall) {
   const double elapsed = now - run.drive_began;
   if (run.drive != Drive::kEnter && !hardware_.blade_ok) {
     DriveFail("NO_DATA", "hw/status reports no blade motor", {{"source", "hw/status"}}, now, wall);
+    return;
+  }
+  if (run.drive != Drive::kEnter && !std::isfinite(hardware_.blade_rpm)) {
+    DriveFail("NO_DATA", "hw/status reports no speed of the blade", {{"source", "hw/status"}}, now, wall);
     return;
   }
   const double rpm = std::abs(hardware_.blade_rpm);

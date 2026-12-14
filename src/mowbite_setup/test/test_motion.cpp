@@ -381,7 +381,7 @@ struct Mower {
     }
     if (blade_stalled) rpm = 0;
     hardware.blade_ok = true;
-    hardware.blade_rpm = rpm;
+    hardware.blade_rpm = !on && blade_no_number ? std::nan("") : rpm;
   }
 
   // Runs until part n of blade (from 1) waits with the blade turning, then triggers the input with its emergency and
@@ -584,6 +584,8 @@ struct Mower {
   double blade_since = -1;
   double blade_off_since = -1;
   double blade_stop = 0.3;
+  // Once switched off the motor tells a speed that is no number.
+  bool blade_no_number = false;
   bool blade_runs_on = false;
   bool restarts_blade = false;
   // The wheels or the blade stand whatever is asked; a new driver sends hw/wheel_odom odom_delay s after it began.
@@ -1111,6 +1113,22 @@ TEST(Motion, WheelsThatRunOnCloseTheLock) {
   EXPECT_EQ(lock["causes"][0]["limit"], runs_on.StepState("no_command")["values"][0]["max"]);
 }
 
+TEST(Motion, WheelSpeedsThatAreNoNumberAreNoStand) {
+  Mower mower;
+  mower.watchdog = false;
+  ASSERT_EQ(mower.Start("no_command"), "");
+  for (const double end = mower.now + 10; mower.now < end && mower.wheel_left == 0;) mower.Step();
+  ASSERT_NE(mower.wheel_left, 0);
+  for (const double end = mower.now + 10; mower.now < end && mower.program.CommandNow();) mower.Step();
+  ASSERT_FALSE(mower.program.CommandNow());
+  // The wheels run on, the odometry tells no number from the trigger on.
+  mower.wheel_scale = std::nan("");
+  const json end = mower.RunToEnd(20);
+  EXPECT_EQ(end["state"], "failed") << end.dump();
+  EXPECT_EQ(end["reason"], "LIMIT") << end.dump();
+  EXPECT_EQ(end.value("value_id", ""), "stand") << end.dump();
+}
+
 TEST(Ground, DrivesItsPartsInOneRunAndPasses) {
   Mower mower(true, GroundList().c_str());
   mower.PutOnGround();
@@ -1306,6 +1324,16 @@ TEST(Ground, TheWayByGnssAndTheTurnOfTheImuAreChecked) {
     ASSERT_EQ(end["reason"], "WRONG_DIRECTION") << end.dump();
     EXPECT_EQ(end["part"], "turn");
     EXPECT_TRUE(imu.program.TakeLock());
+  }
+  {
+    // A place that is no number is no fix.
+    Mower nowhere(true, GroundList().c_str());
+    nowhere.PutOnGround();
+    ASSERT_EQ(nowhere.Start("ground", json::array({"area_clear"})), "");
+    nowhere.Run(2);
+    nowhere.gnss_scale = std::nan("");
+    const json end = nowhere.RunToEnd(30);
+    ASSERT_EQ(end["reason"], "NO_RTK") << end.dump();
   }
   Mower lost(true, GroundList().c_str());
   lost.PutOnGround();
@@ -1529,6 +1557,17 @@ TEST(Blade, ABladeThatDoesNotStandOrRunsAgainClosesTheLock) {
     EXPECT_EQ(end["reason"], "STARTED_AGAIN") << end.dump();
     EXPECT_EQ(mower.program.State(mower.now, {})["safety"]["why"], "CHECK_FAILED");
   }
+}
+
+TEST(Blade, ABladeSpeedThatIsNoNumberIsNoStand) {
+  BladeMower mower;
+  mower.blade_runs_on = true;
+  mower.blade_no_number = true;
+  ASSERT_EQ(mower.Start("blade", kBladeConfirm), "");
+  const json end = mower.RunToEnd(10);
+  EXPECT_EQ(end["state"], "failed") << end.dump();
+  EXPECT_EQ(end["reason"], "NO_DATA") << end.dump();
+  EXPECT_EQ(end.value("source", ""), "hw/status") << end.dump();
 }
 
 TEST(Blade, ABladeThatStoodBeforeTheTriggerMeasuresNothing) {
