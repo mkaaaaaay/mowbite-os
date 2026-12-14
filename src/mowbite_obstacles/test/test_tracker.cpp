@@ -761,6 +761,25 @@ TEST_F(TrackerTest, AThingSeenWithoutAPlaceInItsDirectionIsNotSeenFree) {
   EXPECT_TRUE(tracker.tracks().empty());
 }
 
+TEST_F(TrackerTest, APersonWithoutAPlaceSlowsTheMowerWhileItIsSeen) {
+  Feed(1.0);
+  EXPECT_FALSE(tracker.StatusAt(1.1).slow);
+  pose.stamp = 1.2;
+  tracker.OnPose(pose, 1.2);
+  tracker.OnFrame(Unplaced(1.2, Kind::kPerson, 5.0 * kDeg, -5.0 * kDeg), 1.25);
+  EXPECT_TRUE(tracker.tracks().empty());
+  EXPECT_TRUE(tracker.StatusAt(1.3).slow);
+  EXPECT_TRUE(tracker.StatusAt(2.2).slow);
+  EXPECT_FALSE(tracker.StatusAt(2.3).slow);
+  // A thing that is not living slows nothing.
+  pose.stamp = 3.0;
+  tracker.OnPose(pose, 3.0);
+  Frame object = At(3.0);
+  object.unplaced.push_back({Kind::kObject, 5.0 * kDeg, -5.0 * kDeg});
+  tracker.OnFrame(object, 3.05);
+  EXPECT_FALSE(tracker.StatusAt(3.1).slow);
+}
+
 TEST_F(TrackerTest, ADirectionWithoutAPlaceKeepsOnlyWhatLiesInItAndCouldBeIt) {
   // A person to the left, a ball to the right, both in view.
   Feed(1.0, {Thing(Kind::kPerson, 2.0, 0.8), Thing(Kind::kObject, 2.0, -0.8)});

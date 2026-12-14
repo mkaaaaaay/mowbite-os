@@ -57,6 +57,7 @@ void LogicNode::RequestWatchLocked() {
 void LogicNode::OnObstacleStatus(const mowbite_msgs::msg::ObstacleStatus& msg) {
   ObstacleSample sample;
   sample.sight = msg.sight;
+  sample.slow = msg.slow;
   sample.watch_sight = msg.watch_sight;
   sample.watch_reason = msg.watch_reason;
   sample.watch_source = msg.watch_source;

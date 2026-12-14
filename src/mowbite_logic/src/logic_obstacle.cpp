@@ -242,8 +242,9 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
                                   [&it](const ObstacleTrackSample& t) { return t.id == it->first; });
     it = kept ? std::next(it) : noted_.erase(it);
   }
-  slow_ = std::any_of(sample.tracks.begin(), sample.tracks.end(),
-                      [](const ObstacleTrackSample& t) { return t.confirmed && t.zone == kZoneSlow; });
+  slow_ = sample.slow || std::any_of(sample.tracks.begin(), sample.tracks.end(), [](const ObstacleTrackSample& t) {
+           return t.confirmed && t.zone == kZoneSlow;
+         });
   const auto holders = Holders(sample);
   if (driving && mode() >= 1) {
     for (const auto* track : holders) Note(track->id, Armed() ? "stopped" : "would_stop");

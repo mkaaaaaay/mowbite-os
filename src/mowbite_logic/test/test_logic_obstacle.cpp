@@ -118,6 +118,17 @@ TEST(ObstaclePart, ALivingThingAheadSlowsTheMower) {
   EXPECT_FALSE(part.Slow());
 }
 
+TEST(ObstaclePart, APersonWithoutAPlaceSlowsTheMower) {
+  ObstaclePart part = Armed();
+  ObstacleSample sample = Seen({});
+  sample.slow = true;
+  part.OnStatus(sample, 0, true);
+  EXPECT_TRUE(part.Slow());
+  EXPECT_FALSE(part.Holding());
+  part.OnStatus(Seen({}), 0.1, true);
+  EXPECT_FALSE(part.Slow());
+}
+
 TEST(ObstaclePart, GoesOnOnceTheZoneIsSeenFreeForTenSeconds) {
   ObstaclePart part = Armed();
   part.OnStatus(Seen({Track(1, "OBJECT", kStop, 0.7)}), 0, true);

@@ -231,6 +231,7 @@ struct Status {
   bool stop = false;
   uint32_t stop_id = 0;
   Kind stop_kind = Kind::kUnknown;
+  // A confirmed person or animal in the zone to go slow, or one without a place in a frame of the last stale s.
   bool slow = false;
   std::vector<TrackView> tracks;
 };
@@ -268,6 +269,8 @@ class Tracker {
     double last = 0.0;
     bool sight = false;
     std::string reason;
+    // When its last frame with a person or animal without a place arrived.
+    double unplaced_at = -1.0;
   };
 
   bool PoseAt(double stamp, Pose* pose) const;

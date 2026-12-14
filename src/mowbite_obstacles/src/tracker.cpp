@@ -290,6 +290,9 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
   }
   sensor->second.sight = true;
   sensor->second.reason.clear();
+  if (std::any_of(frame.unplaced.begin(), frame.unplaced.end(), [](const Bearing& b) { return Living(b.kind); })) {
+    sensor->second.unplaced_at = now;
+  }
   result.used = true;
   const double c = std::cos(pose.heading), s = std::sin(pose.heading);
   const double accuracy2 = pose.accuracy * pose.accuracy;
@@ -529,6 +532,10 @@ Status Tracker::StatusAt(double now) const {
   };
   zones(sources_, &status.sight, &status.reason);
   zones(watch_, &status.watch_sight, &status.watch_reason);
+  // Where a person or animal without a place is, nobody knows: slow wherever the mower goes.
+  for (const auto& [name, sensor] : sensors_) {
+    if (sensor.unplaced_at >= 0.0 && now - sensor.unplaced_at <= config_.stale) status.slow = true;
+  }
   if (poses_.empty()) return status;
   double stop_ahead = std::numeric_limits<double>::infinity();
   for (const auto& [id, track] : tracks_) {

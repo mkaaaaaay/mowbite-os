@@ -46,6 +46,8 @@ struct ObstacleSample {
   bool watch_sight = true;
   std::string watch_reason{};
   std::string watch_source{};
+  // slow of ObstacleStatus.msg: also a person or animal without a place.
+  bool slow = false;
 };
 
 struct ObstacleConfig {
