@@ -337,6 +337,11 @@ class CalibrationNode : public rclcpp::Node {
   }
 
   void OnPose(const mowbite_msgs::msg::RobotPose& msg) {
+    // A pose that is not a number counts as none, for the lane as for the program.
+    if (!std::isfinite(msg.x) || !std::isfinite(msg.y) || !std::isfinite(msg.heading) ||
+        !std::isfinite(msg.position_accuracy)) {
+      return;
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     const double now = MonotonicSeconds();
     PoseSample pose{msg.x, msg.y, msg.heading, msg.heading_valid, msg.position_accuracy};
@@ -510,6 +515,16 @@ class CalibrationNode : public rclcpp::Node {
     ending_.id = "calib-" + std::to_string(static_cast<long long>(WallSeconds()));
     if (!pose_ || !region_ || !map_fits_ || !dimensions_ || !caps_) {
       Refuse("NO_ROOM", "No map, position or dimensions to check the lane with");
+      return;
+    }
+    // The lane is checked at the pose now: it has to be fresh, accurate and with a heading, as the drive needs it.
+    const ProgramConfig& config = program_.config();
+    if (!pose_s_ || now - *pose_s_ > config.pose_timeout || !pose_->heading_valid) {
+      Refuse("POSE_LOST", "No fresh pose with a heading from the localization to check the lane with");
+      return;
+    }
+    if (!(pose_->accuracy <= config.pose_accuracy)) {
+      Refuse("POSITION_ACCURACY", "The pose is not accurate enough to check the lane with");
       return;
     }
     Lane lane{pose_->x, pose_->y, goal->heading, goal->lane_length};

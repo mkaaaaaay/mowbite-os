@@ -55,6 +55,10 @@ struct ProgramConfig {
   // LEFT_LANE: the antenna farther than lane_limit (m) from its line, past its end or behind its start, or the pivot
   // of a turn moved that far.
   double lane_limit = 0.3;
+  // LEFT_LANE as well: base_link farther than strip_limit (m) beside the lane of the start, before its start or beyond
+  // its end, over the whole drive. With hold_time it stays within the margin (0.3 m) of the strip the lane was checked
+  // with; also at the end of the start, where the mower may have moved since the check.
+  double strip_limit = 0.2;
   // POSITION_ACCURACY: the pose of the localization worse than pose_accuracy (m), at the start and while it runs.
   // POSITION_JUMP: the localization moved its estimate onto GPS again while it runs.
   double pose_accuracy = 0.1;
@@ -239,6 +243,8 @@ class Program {
   // stuck: the problem is a mower that its turning wheels do not turn.
   std::optional<Problem> TurnChecks(double rate_cmd, double now, bool* stuck = nullptr);
   std::optional<Problem> LineChecks(double now);
+  // How far base_link is out of the lane of the drive and a text for it; 0 inside.
+  double OffLane(std::string* where) const;
   // Mean of the accelerations between since and now, none with too few samples.
   std::optional<std::array<double, 3>> MeanGravity(double since, double now) const;
   // IMU_GRAVITY, else SLOPE against the stored mounting, or against a stand facing the other way with paired.
@@ -317,6 +323,7 @@ class Program {
   Hold lane_hold_;
   Hold accuracy_hold_;
   Hold stand_hold_;
+  Hold strip_hold_;
   std::optional<Problem> outcome_;
   std::vector<PhaseEdge> edges_;
 };

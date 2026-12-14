@@ -486,17 +486,59 @@ TEST_F(ProgramTest, LeftLaneWhenItDrivesAgainstTheLine) {
   mower_.v_scale = -1;
   EXPECT_EQ(EndsWith(30.0), "LEFT_LANE");
   ASSERT_TRUE(program_.outcome());
-  EXPECT_NE(program_.outcome()->message.find("behind the start of its line"), std::string::npos)
+  EXPECT_NE(program_.outcome()->message.find("behind the start of its"), std::string::npos)
       << program_.outcome()->message;
   EXPECT_LT(began - mower_.x, config_.lane_limit + 0.1);
 }
 
+// Whether the pivot or the strip of the lane notices first, the first turn ends it.
 TEST_F(ProgramTest, LeftLaneWhenThePivotWanders) {
   mower_.slip = 0.05;
   StartOn(Lane{2, 3, 0.0, 3.0});
   EXPECT_EQ(EndsWith(400), "LEFT_LANE");
-  EXPECT_NE(program_.outcome()->message.find("pivot"), std::string::npos);
+  const std::string& message = program_.outcome()->message;
+  EXPECT_TRUE(message.find("pivot") != std::string::npos || message.find("beside its lane") != std::string::npos)
+      << message;
   EXPECT_EQ(edges_.back().phase, Phase::kSpinLeft);
+}
+
+// Each turn moves the mower a little to the side, less than its own checks see: over the drive it adds up beside the
+// lane that was checked.
+TEST_F(ProgramTest, LeftLaneWhenTheTurnsAddUpBesideTheLane) {
+  mower_.slip = 0.005;
+  StartOn(Lane{2, 3, 0.0, 3.0});
+  EXPECT_EQ(EndsWith(400), "LEFT_LANE");
+  EXPECT_NE(program_.outcome()->message.find("beside its lane"), std::string::npos) << program_.outcome()->message;
+  EXPECT_GE(program_.round(), 2);
+  EXPECT_LT(std::abs(mower_.y - 3.0), config_.strip_limit + 0.05);
+}
+
+// The lane was checked where the mower stood; at the end of the start it stands half a metre beside it.
+TEST_F(ProgramTest, AMowerAwayFromTheLaneAtTheStartDoesNotDrive) {
+  Run(now_ + 2.0);
+  ASSERT_TRUE(program_.Start(Lane{2, 3.5, 0.0, 3.0}, now_));
+  EXPECT_EQ(EndsWith(5.0), "LEFT_LANE");
+  EXPECT_EQ(program_.round(), 0);
+  // Only the zero of the end.
+  EXPECT_LE(commands_, 1);
+  EXPECT_EQ(last_cmd_.linear, 0.0);
+  EXPECT_EQ(last_cmd_.angular, 0.0);
+}
+
+// A sample that is not a number counts as none: the drive ends as without it, never with such a command.
+TEST_F(ProgramTest, NumbersThatAreNotFiniteCountAsMissing) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const auto finite = [this] { EXPECT_TRUE(std::isfinite(last_cmd_.linear) && std::isfinite(last_cmd_.angular)); };
+  StartOn(Lane{2, 3, 0.0, 3.0});
+  RunUntilPhase(Phase::kLine, 1);
+  mower_.pose_on = false;
+  EXPECT_EQ(EndsWith(2.0, [&] { program_.OnPose({nan, 3, 0, true, 0.01}, now_); finite(); }), "POSE_LOST");
+  Rebuild();
+  mower_ = Mower();
+  StartOn(Lane{2, 3, 0.0, 3.0});
+  RunUntilPhase(Phase::kStand, 0);
+  mower_.imu_on = false;
+  EXPECT_EQ(EndsWith(2.0, [&] { program_.OnImu({0, 0, nan, 0, 0, 9.8}, now_); finite(); }), "SENSOR_MISSING");
 }
 
 TEST_F(ProgramTest, NotTurningInTheDeadZone) {

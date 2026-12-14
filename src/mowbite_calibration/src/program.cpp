@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 
 namespace mowbite_calibration {
 
@@ -40,6 +41,13 @@ std::string Text(const char* format, double a = 0, double b = 0, double c = 0) {
 
 Problem Make(const char* reason, std::string message, std::vector<std::pair<std::string, double>> numbers = {}) {
   return Problem{reason, std::move(message), std::move(numbers)};
+}
+
+bool Finite(std::initializer_list<double> values) {
+  for (const double value : values) {
+    if (!std::isfinite(value)) return false;
+  }
+  return true;
 }
 
 bool Turning(Phase phase) {
@@ -90,6 +98,7 @@ void Program::SetMounting(double roll, double pitch, double allowance) {
 }
 
 void Program::OnImu(const ImuSample& sample, double now) {
+  if (!Finite({sample.gx, sample.gy, sample.gz, sample.ax, sample.ay, sample.az})) return;
   if (running_ && imu_s_) {
     const double dt = now - *imu_s_;
     const Phase current = phase();
@@ -116,6 +125,7 @@ void Program::OnImu(const ImuSample& sample, double now) {
 }
 
 void Program::OnWheels(double linear, double angular, double now) {
+  if (!Finite({linear, angular})) return;
   if (running_ && Turning(phase())) {
     const double dt = wheels_s_ ? now - *wheels_s_ : 0;
     if (dt > 0 && dt <= kMaxImuGap) wheel_turned_ += 0.5 * (wheel_angular_ + angular) * dt;
@@ -128,6 +138,7 @@ void Program::OnWheels(double linear, double angular, double now) {
 }
 
 void Program::OnGnss(const GnssSample& sample, double now) {
+  if (!Finite({sample.x, sample.y, sample.accuracy})) return;
   const bool good = sample.fixed && sample.accuracy <= config_.rtk_accuracy;
   fixes_.push_back({now, sample.x, sample.y, good});
   while (!fixes_.empty() && fixes_.front().t < now - kGnssRateWindow) fixes_.pop_front();
@@ -160,6 +171,7 @@ void Program::OnGnss(const GnssSample& sample, double now) {
 }
 
 void Program::OnPose(const PoseSample& sample, double now) {
+  if (!Finite({sample.x, sample.y, sample.heading, sample.accuracy})) return;
   pose_s_ = now;
   pose_ = sample;
 }
@@ -272,7 +284,7 @@ bool Program::Start(const Lane& lane, double now) {
   edges_.clear();
   outcome_.reset();
   commands_.clear();
-  sign_hold_ = slow_hold_ = fast_hold_ = lane_hold_ = accuracy_hold_ = stand_hold_ = Hold();
+  sign_hold_ = slow_hold_ = fast_hold_ = lane_hold_ = accuracy_hold_ = stand_hold_ = strip_hold_ = Hold();
   jump_.reset();
   retries_ = 0;
   turned_ = 0;
@@ -408,6 +420,9 @@ std::optional<Twist2> Program::Stop(const std::string& message, double now) {
 }
 
 std::optional<Twist2> Program::Record(const Twist2& twist, double now) {
+  if (!Finite({twist.linear, twist.angular})) {
+    return Abort(Make("SENSOR_MISSING", "A command that is not a number: the drive stops"), now);
+  }
   commands_.emplace_back(now, twist);
   while (!commands_.empty() && commands_.front().first < now - config_.overspeed_window) commands_.pop_front();
   return twist;
@@ -445,6 +460,13 @@ std::optional<Twist2> Program::Tick(double now) {
       return std::nullopt;
     }
     if (auto level = Gravity(now - kGravityWindow, now, false)) return Abort(*level, now);
+    // The lane was checked where the mower stood then: it has to stand there still.
+    std::string where;
+    const double off = OffLane(&where);
+    if (off > config_.strip_limit) {
+      return Abort(Make("LEFT_LANE", where, {{"distance", off}, {"limit", config_.strip_limit}}), now);
+    }
+    steps_ = Plan(lane_);
     return Next(now, false);
   }
   if (auto problem = Common(now)) return Abort(*problem, now);
@@ -497,6 +519,11 @@ std::optional<Problem> Program::Common(double now) {
     return Make("NO_RTK",
                 Text("No RTK fixed position of %.2f m or better for %.1f s", config_.rtk_accuracy, quiet),
                 {{"seconds", quiet}, {"limit", config_.rtk_timeout}});
+  }
+  std::string where;
+  const double off = OffLane(&where);
+  if (strip_hold_.Failing(off > config_.strip_limit, now, config_.hold_time)) {
+    return Make("LEFT_LANE", where, {{"distance", off}, {"limit", config_.strip_limit}});
   }
   const Step& step = steps_[index_];
   const double limit = config_.timeout_factor * step.expected + config_.timeout_extra;
@@ -655,6 +682,20 @@ std::optional<Problem> Program::LineChecks(double now) {
     }
   }
   return std::nullopt;
+}
+
+double Program::OffLane(std::string* where) const {
+  const double dx = pose_.x - lane_.x;
+  const double dy = pose_.y - lane_.y;
+  const double along = dx * std::cos(lane_.heading) + dy * std::sin(lane_.heading);
+  const double beside = std::abs(-dx * std::sin(lane_.heading) + dy * std::cos(lane_.heading));
+  const double before = -along;
+  const double beyond = along - lane_.length;
+  const double off = std::max({beside, before, beyond, 0.0});
+  const char* how = off == beside ? "beside its lane" : off == before ? "behind the start of its lane"
+                                                                      : "beyond the end of its lane";
+  *where = Text("The mower is %.2f m ", off) + how + Text(", at most %.2f m", config_.strip_limit);
+  return off;
 }
 
 double Program::LineHeading() const {
