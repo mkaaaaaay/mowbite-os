@@ -575,11 +575,13 @@ bool AreaRecorder::TakeBackReversing(double x, double y, double heading) {
   const Point2 here{x, y};
   if (!reverse_anchor_) reverse_anchor_ = here;
   const double moved = Distance(*reverse_anchor_, here);
-  // Turning on the spot does not move base_link and judges nothing.
+  // Turning on the spot does not move base_link and judges nothing, and takes nothing back.
+  bool stepped_back = false;
   if (moved >= RecorderConfig::kReverseStep) {
     const double along = (x - reverse_anchor_->x) * std::cos(heading) + (y - reverse_anchor_->y) * std::sin(heading);
     // Within 60 degrees of straight back.
     const bool backwards = along <= -0.5 * moved;
+    stepped_back = backwards;
     reverse_anchor_ = here;
     backward_steps_ = backwards ? backward_steps_ + 1 : 0;
     if (backward_steps_ >= RecorderConfig::kReverseSteps && !reversing_) {
@@ -592,6 +594,7 @@ bool AreaRecorder::TakeBackReversing(double x, double y, double heading) {
     }
   }
   if (!reversing_) return false;
+  if (!stepped_back) return true;
   // From the end, the points that lie ahead of base_link along the heading.
   const auto ahead = [&](const Point2& p) { return (p.x - x) * std::cos(heading) + (p.y - y) * std::sin(heading) > 0; };
   while (!current_.empty() && ahead(current_.back())) {

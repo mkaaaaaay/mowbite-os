@@ -1177,6 +1177,19 @@ TEST(RecorderDriven, AHalfTurnOnTheSpotTakesNothingBack) {
   EXPECT_TRUE(recorder.TakeEvents().empty());
 }
 
+// Reversing, then a turn on the spot: the points now ahead of the mower stay, only a step back takes any.
+TEST(RecorderDriven, ATurnOnTheSpotWhileReversingTakesNothingBack) {
+  AreaRecorder recorder = Writable();
+  recorder.OnAction("recording.ring_start");
+  Drive(recorder, {{0, 0}, {2, 0}});
+  for (int s = 1; s <= 8; s++) recorder.OnPose(2 - 0.05 * s, 0, 0, 0.02f, true);
+  ASSERT_EQ(recorder.TakeEvents().size(), 1u);
+  const size_t after_back = recorder.current().size();
+  ASSERT_GT(after_back, 2u);
+  for (int k = 0; k <= 18; k++) recorder.OnPose(1.6, 0, M_PI * k / 18, 0.02f, true);
+  EXPECT_EQ(recorder.current().size(), after_back);
+}
+
 TEST(RecorderDriven, StandingWithNoiseTakesNothingBack) {
   // The pose of the localization, which averages GNSS while the wheels stand (5 mm).
   AreaRecorder recorder = Writable();
