@@ -2352,6 +2352,8 @@ TEST(LogicMowing, BackingOutWaitsForTheWatchThenGoesWithAWarning) {
   EXPECT_TRUE(core.WatchWanted());
   core.OnObstacleStatus(Rear(false, "NO_SIGNAL"), 1.0);
   EXPECT_EQ(core.NextJobStep(1.0).kind, JobStep::Kind::kNone);
+  // The blade is off from the wait on, also while it goes back without sight.
+  EXPECT_FALSE(core.BladeWanted());
   core.OnObstacleStatus(Rear(false, "TOO_DARK"), 5.9);
   EXPECT_EQ(core.NextJobStep(5.9).kind, JobStep::Kind::kNone);
   core.OnObstacleStatus(Rear(false, "TOO_DARK"), 6.0);
@@ -2359,6 +2361,7 @@ TEST(LogicMowing, BackingOutWaitsForTheWatchThenGoesWithAWarning) {
   const auto events = core.TakeEvents();
   const Event* sight = Find(events, "REVERSING_WITHOUT_SIGHT");
   ASSERT_TRUE(sight);
+  EXPECT_FALSE(core.BladeWanted());
   EXPECT_EQ(sight->details["reason"], "TOO_DARK");
   EXPECT_EQ(sight->details["source"], "rear");
   // Back on the lane the watch is not wanted any more.
@@ -2373,6 +2376,7 @@ TEST(LogicMowing, BackingOutGoesAtOnceWhileTheWatchSees) {
   core.OnObstacleStatus(Rear(true), 1.0);
   TakeBack(core, 1.0);
   EXPECT_FALSE(Find(core.TakeEvents(), "REVERSING_WITHOUT_SIGHT"));
+  EXPECT_TRUE(core.BladeWanted());
 }
 
 TEST(LogicMowing, AnObjectBehindHoldsBackingOutUntilItIsSeenFree) {
