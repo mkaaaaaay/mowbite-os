@@ -2972,9 +2972,6 @@ def main(argv=None):
     parser.add_argument("--fake-flags", help="flag file of fake_xcore or fake_tron: the person's actions go there")
     parser.add_argument("--abort-file", help="abort the running step once this file exists (rehearsal)")
     args = parser.parse_args(argv)
-    refusal = start_refusal(args.yes, args.fake_flags, sys.stdin.isatty())
-    if refusal:
-        sys.exit(refusal)
     tron = args.platform == "tron"
     programme = TronMeasurement if tron else Measurement
     default = "T1,T2,T3,T4,T5" if tron else "M1,M2,M3,M4,M5,M6"
@@ -3018,6 +3015,10 @@ def main(argv=None):
         sys.exit("M8 needs --ground")
     if args.fast and not args.ground:
         sys.exit("--fast needs --ground")
+    # After the options, so that a wrong one is named first; before anything is written or started.
+    refusal = start_refusal(args.yes, args.fake_flags, sys.stdin.isatty())
+    if refusal:
+        sys.exit(refusal)
     os.makedirs(args.record_dir, exist_ok=True)
     path = os.path.join(args.record_dir, time.strftime("measure-%Y%m%d-%H%M%S.jsonl"))
     rec = Recorder(path, int(args.max_mb * 1024 * 1024), args.max_minutes * 60, max(1, args.imu_every))

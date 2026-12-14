@@ -184,7 +184,8 @@ class TestBladeArguments(unittest.TestCase):
             self.assertIn("for T6 and T7 on the Tron", str(refused.exception.code), argv)
         # Accepted, the options pass: the run would begin with the record dir.
         for steps in ("T6", "T7", "T1,T7"):
-            with mock.patch.object(m.os, "makedirs", side_effect=RuntimeError("past the options")):
+            with mock.patch.object(m.os, "makedirs", side_effect=RuntimeError("past the options")), \
+                    mock.patch.object(m, "start_refusal", return_value=None):
                 with self.assertRaisesRegex(RuntimeError, "past the options"):
                     m.main(["--platform", "tron", "--steps", steps, "--blade", "--input-wait", "60"])
 
@@ -238,7 +239,8 @@ class TestBladeArguments(unittest.TestCase):
         def start(args, rec):
             seen.append(args.lift_sides)
             raise RuntimeError("past the options")
-        with mock.patch.object(m, "Recorder"), mock.patch.object(m, "TronStart", side_effect=start):
+        with mock.patch.object(m, "Recorder"), mock.patch.object(m, "TronStart", side_effect=start), \
+                mock.patch.object(m, "start_refusal", return_value=None):
             with self.assertRaisesRegex(RuntimeError, "past the options"):
                 m.main(["--platform", "tron", "--steps", "T7", "--blade", *argv])
         return seen[0]
@@ -276,7 +278,8 @@ class TestBladeArguments(unittest.TestCase):
         def start(args, rec):
             seen.append(args.hold)
             raise RuntimeError("past the options")
-        with mock.patch.object(m, "Recorder"), mock.patch.object(m, "TronStart", side_effect=start):
+        with mock.patch.object(m, "Recorder"), mock.patch.object(m, "TronStart", side_effect=start), \
+                mock.patch.object(m, "start_refusal", return_value=None):
             with self.assertRaisesRegex(RuntimeError, "past the options"):
                 m.main(["--platform", "tron", "--steps", "T9", *argv])
         return seen[0]
