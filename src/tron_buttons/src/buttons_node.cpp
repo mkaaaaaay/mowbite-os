@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <exception>
 #include <fstream>
 #include <memory>
 #include <mowbite_component/node_options.h>
@@ -13,6 +14,7 @@
 #include <thread>
 
 #include "mowbite_watch/attach.h"
+#include "mowbite_watch/watch.h"
 #include "tron_buttons/buttons.h"
 
 namespace tron_buttons {
@@ -44,17 +46,19 @@ uint8_t Button(tron::Key key) {
 
 // Start, home and on of the Tron on hw/button, from the GPIO levels the kernel shows (gpio_file, a copy of
 // /sys/kernel/debug/gpio the rootfs binds for the OS). Its own thread reads every 20 ms, so a slow read stalls nothing
-// else. The on button cuts the power when it is let go after 3 s: the file systems are synced when it goes down and
-// again when it is held.
+// else, and is in the watch of the process. The on button cuts the power when it is let go after 3 s: the file systems
+// are synced when it goes down and again when it is held; a sync asked for while one runs follows it. Without a valid
+// button_hold_s there are no presses, the sync at the on button stays.
 class ButtonsNode : public rclcpp::Node {
  public:
   explicit ButtonsNode(const rclcpp::NodeOptions& options)
       : rclcpp::Node("tron_buttons", mowbite_component::StartupOnly(options)),
         hold_s_(declare_parameter("button_hold_s", 0.0)),
-        keys_(hold_s_) {
-    if (hold_s_ <= 0) {
-      RCLCPP_ERROR(get_logger(), "button_hold_s %.2f: no presses without a hold time from the platform file", hold_s_);
-      return;
+        keys_(hold_s_),
+        sync_([] { ::sync(); }) {
+    if (!tron::HoldTimeValid(hold_s_)) {
+      RCLCPP_ERROR(get_logger(), "button_hold_s %.2f is not within %.1f to %.1f s: no presses without a hold time from "
+                   "the platform file", hold_s_, tron::kKeyHoldMinS, tron::kKeyHoldMaxS);
     }
     gpio_file_ = declare_parameter("gpio_file", "/run/mowbite/gpio");
     gpio_[static_cast<std::size_t>(tron::Key::kStart)] = declare_parameter("start_gpio", 52);
@@ -68,18 +72,23 @@ class ButtonsNode : public rclcpp::Node {
   ~ButtonsNode() override {
     running_ = false;
     if (thread_.joinable()) thread_.join();
-    if (sync_.joinable()) sync_.join();
   }
 
  private:
   void Loop() {
+    mowbite_watch::Watch watch("tron_buttons_keys", mowbite_watch::kLimit);
     auto next = std::chrono::steady_clock::now();
     while (running_ && rclcpp::ok()) {
       next += kPeriod;
       std::this_thread::sleep_until(next);
       // After a stall the next sample is due now, not a row of them at once.
       next = std::max(next, std::chrono::steady_clock::now());
-      Tick();
+      watch.Sign();
+      try {
+        Tick();
+      } catch (const std::exception& e) {
+        RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 10000, "sample of the buttons failed: %s", e.what());
+      }
     }
   }
 
@@ -102,8 +111,17 @@ class ButtonsNode : public rclcpp::Node {
         RCLCPP_WARN(get_logger(), "buttons not readable in %s: no presses until they are", gpio_file_.c_str());
       }
     }
+    const bool power_readable = low[static_cast<std::size_t>(tron::Key::kPower)].has_value();
+    if (power_readable != power_readable_) {
+      power_readable_ = power_readable;
+      if (!power_readable) {
+        RCLCPP_ERROR(get_logger(), "the on button is not readable: held, it cuts the power without a sync before");
+        Sync();
+      }
+    }
 
-    for (const tron::KeyEvent& e : keys_.Sample(low, MonotonicSeconds())) {
+    const double now_s = MonotonicSeconds();
+    for (const tron::KeyEvent& e : keys_.Sample(low, now_s)) {
       ButtonEvent msg;
       msg.stamp = now();
       msg.button = Button(e.key);
@@ -117,17 +135,24 @@ class ButtonsNode : public rclcpp::Node {
     if (keys_.Began(tron::Key::kPower)) {
       Sync();
     }
+    if (keys_.gaps() != gaps_) {
+      gaps_ = keys_.gaps();
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 10000, "%llu samples of the buttons came over %.2f s after the "
+                           "one before: a press under way then is dropped",
+                           static_cast<unsigned long long>(gaps_), tron::kKeyMaxGapS);
+    }
+    for (std::size_t i = 0; i < tron::kKeyCount; ++i) {
+      const auto down = keys_.DownFor(static_cast<tron::Key>(i), now_s);
+      if (down && *down > tron::kKeyStuckS) {
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 60000, "button %u is down for %.0f s: no press of another "
+                             "counts until it is up", Button(static_cast<tron::Key>(i)), *down);
+      }
+    }
   }
 
   // sync() can take seconds; it runs beside the samples, one at a time.
   void Sync() {
-    if (syncing_) return;
-    if (sync_.joinable()) sync_.join();
-    syncing_ = true;
-    sync_ = std::thread([this] {
-      ::sync();
-      syncing_ = false;
-    });
+    sync_.Ask();
   }
 
   const double hold_s_;
@@ -135,12 +160,13 @@ class ButtonsNode : public rclcpp::Node {
   std::array<int, tron::kKeyCount> gpio_{};
   tron::Keys keys_;
   bool readable_ = true;
+  bool power_readable_ = true;
+  uint64_t gaps_ = 0;
   rclcpp::Publisher<ButtonEvent>::SharedPtr pub_;
   std::unique_ptr<mowbite_watch::Attached> watch_;
   std::atomic<bool> running_{true};
-  std::atomic<bool> syncing_{false};
+  tron::Worker sync_;
   std::thread thread_;
-  std::thread sync_;
 };
 
 }  // namespace tron_buttons

@@ -1,6 +1,8 @@
 #include "tron_buttons/buttons.h"
 
+#include <cmath>
 #include <sstream>
+#include <utility>
 
 namespace tron {
 namespace {
@@ -42,7 +44,46 @@ std::optional<bool> GpioLow(const std::string& debugfs, int gpio) {
   return std::nullopt;
 }
 
-Keys::Keys(double hold_s) : hold_s_(hold_s) {}
+bool HoldTimeValid(double hold_s) {
+  return std::isfinite(hold_s) && hold_s >= kKeyHoldMinS && hold_s <= kKeyHoldMaxS;
+}
+
+Keys::Keys(double hold_s) : hold_s_(hold_s), hold_valid_(HoldTimeValid(hold_s)) {}
+
+std::optional<double> Keys::DownFor(Key key, double now) const {
+  const State& s = keys_[static_cast<std::size_t>(key)];
+  if (!s.down) return std::nullopt;
+  return now - s.press_start_s;
+}
+
+Worker::Worker(std::function<void()> work) : work_(std::move(work)), thread_([this] { Loop(); }) {}
+
+Worker::~Worker() {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    stop_ = true;
+  }
+  changed_.notify_all();
+  thread_.join();
+}
+
+void Worker::Ask() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  asked_ = true;
+  changed_.notify_all();
+}
+
+void Worker::Loop() {
+  std::unique_lock<std::mutex> lock(mutex_);
+  for (;;) {
+    changed_.wait(lock, [this] { return asked_ || stop_; });
+    if (!asked_) return;
+    asked_ = false;
+    lock.unlock();
+    work_();
+    lock.lock();
+  }
+}
 
 void Keys::Lose(State& s) {
   s.valid = false;
@@ -55,6 +96,7 @@ void Keys::Lose(State& s) {
 std::vector<KeyEvent> Keys::Sample(const std::array<std::optional<bool>, kKeyCount>& low, double now) {
   const bool gap = last_s_ && now - *last_s_ > kKeyMaxGapS;
   last_s_ = now;
+  if (gap) ++gaps_;
   std::vector<KeyEvent> events;
 
   for (std::size_t i = 0; i < kKeyCount; ++i) {
@@ -81,7 +123,7 @@ std::vector<KeyEvent> Keys::Sample(const std::array<std::optional<bool>, kKeyCou
       s.spoiled = !s.armed;
       s.press_start_s = s.raw_since_s;
     } else if (!raw) {
-      if (s.down && !s.spoiled && !s.held) {
+      if (s.down && !s.spoiled && !s.held && hold_valid_) {
         events.push_back({static_cast<Key>(i), KeyPress::kShort});
       }
       s.down = false;
@@ -99,7 +141,9 @@ std::vector<KeyEvent> Keys::Sample(const std::array<std::optional<bool>, kKeyCou
     if (down > 1 && s.down) {
       s.spoiled = true;
     }
-    if (s.down && !s.spoiled && !s.held && now - s.press_start_s + kSlackS >= hold_s_) {
+    // Not while the line is up again and that release is only debounced.
+    const bool still_down = s.valid && s.raw;
+    if (hold_valid_ && s.down && still_down && !s.spoiled && !s.held && now - s.press_start_s + kSlackS >= hold_s_) {
       s.held = true;
       events.push_back({static_cast<Key>(i), KeyPress::kHeld});
     }
