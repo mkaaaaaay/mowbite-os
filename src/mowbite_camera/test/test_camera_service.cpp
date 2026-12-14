@@ -671,6 +671,21 @@ TEST_F(UnlockTest, ACallIsSentOnceItsServiceIsThereAndAnsweredOnce) {
   EXPECT_TRUE(service_.ExpiredUnlocks().empty());
 }
 
+TEST_F(UnlockTest, AWaitingCallIsSentOnlyWhileTheMowerIsStillAtRest) {
+  AtRest();
+  ASSERT_FALSE(Begin({{"id", "oa_left"}}).has_value());
+  EXPECT_TRUE(service_.SendUnlocks([](const std::string&) { return false; }).empty());
+  service_.OnRobotState("MOWING", "");
+  EXPECT_TRUE(service_.SendUnlocks([](const std::string&) { return true; }).empty());
+  const std::vector<UnlockAnswer> refused = service_.ExpiredUnlocks();
+  ASSERT_EQ(refused.size(), 1u);
+  EXPECT_EQ(refused[0].request_id, "r1");
+  ExpectUnlockRefused(refused[0].outcome, "NOT_AT_REST");
+  AtRest();
+  EXPECT_TRUE(service_.SendUnlocks([](const std::string&) { return true; }).empty());
+  EXPECT_TRUE(service_.ExpiredUnlocks().empty());
+}
+
 TEST_F(UnlockTest, WithoutTheServiceOrItsAnswerACallEndsAfterItsTime) {
   AtRest();
   const Json params = {{"id", "oa_left"}};

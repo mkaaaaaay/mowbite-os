@@ -216,7 +216,12 @@ std::vector<UnlockCall> CameraService::SendUnlocks(const std::function<bool(cons
   const std::lock_guard<std::mutex> lock(mutex_);
   std::vector<UnlockCall> calls;
   for (auto& [key, unlock] : unlocks_) {
-    if (unlock.sent || !ready(unlock.camera)) continue;
+    if (unlock.sent || unlock.refused || !ready(unlock.camera)) continue;
+    const std::string unrest = Unrest();
+    if (!unrest.empty()) {
+      unlock.refused = RefuseUnlock("NOT_AT_REST", "Camera " + unlock.camera + " is unlocked only at rest: " + unrest);
+      continue;
+    }
     unlock.sent = true;
     calls.push_back({key, unlock.camera});
   }
@@ -228,12 +233,14 @@ std::vector<UnlockAnswer> CameraService::ExpiredUnlocks() {
   const double now = clocks_.steady();
   std::vector<UnlockAnswer> answers;
   for (auto it = unlocks_.begin(); it != unlocks_.end();) {
-    if (now < it->second.deadline) {
+    const WaitingUnlock& unlock = it->second;
+    if (!unlock.refused && now < unlock.deadline) {
       ++it;
       continue;
     }
-    const UnlockReply::Kind kind = it->second.sent ? UnlockReply::Kind::kTimeout : UnlockReply::Kind::kNoService;
-    answers.push_back({it->second.request_id, it->second.camera, EndUnlock(it->second.camera, {kind, false, ""})});
+    const UnlockReply::Kind kind = unlock.sent ? UnlockReply::Kind::kTimeout : UnlockReply::Kind::kNoService;
+    const RpcOutcome outcome = unlock.refused ? *unlock.refused : EndUnlock(unlock.camera, {kind, false, ""});
+    answers.push_back({unlock.request_id, unlock.camera, outcome});
     it = unlocks_.erase(it);
   }
   return answers;

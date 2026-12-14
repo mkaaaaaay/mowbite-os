@@ -94,8 +94,9 @@ class CameraService {
   // (SendUnlocks) and its answer (AnswerUnlock) until kUnlockSeconds have passed (ExpiredUnlocks).
   std::optional<RpcOutcome> BeginUnlock(const std::string& request_id, const Json& params, std::string* id);
   // The waiting calls not sent yet whose camera has its service now (ready, called with the lock held); sent from now.
+  // A call whose mower is no longer at rest is not sent; ExpiredUnlocks ends it with NOT_AT_REST.
   std::vector<UnlockCall> SendUnlocks(const std::function<bool(const std::string&)>& ready);
-  // The calls past their time: UNSUPPORTED when never sent, else TIMEOUT.
+  // The calls refused before sending and those past their time: UNSUPPORTED when never sent, else TIMEOUT.
   std::vector<UnlockAnswer> ExpiredUnlocks();
   // What the unlock service answered to call key; nullopt when the call ended before.
   std::optional<UnlockAnswer> AnswerUnlock(uint64_t key, const UnlockReply& reply);
@@ -168,6 +169,7 @@ class CameraService {
     std::string camera;
     double deadline = 0;
     bool sent = false;
+    std::optional<RpcOutcome> refused;
   };
   std::map<uint64_t, WaitingUnlock> unlocks_;
   uint64_t next_unlock_ = 0;
