@@ -25,6 +25,8 @@ TimeoutStopSec=20
 # systemctl is never restarted.
 Restart=always
 RestartSec=5
+# A restart the setup program asked for (its note in data_dir) does not count against the start limit; crashes do.
+ExecStopPost=+/bin/sh -c 'test ! -e /userdata/mowbite/setup_restart.json || systemctl reset-failed mowbite-os.service || true'
 # The driver is the last the kernel ends when memory runs out; container and planner raise their own value.
 OOMScoreAdjust=-900
 LimitCORE=0

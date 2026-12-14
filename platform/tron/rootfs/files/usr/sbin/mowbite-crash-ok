@@ -19,7 +19,9 @@ if [ ! -e "$HOLD" ]; then
 fi
 echo "restart hold: $(cat "$HOLD")"
 systemctl stop mowbite-os.service
-rm "$HOLD"
+# emergency.reset may have released it meanwhile; a start limit hit before is lifted with it.
+rm -f "$HOLD"
+systemctl reset-failed mowbite-os.service 2>/dev/null || true
 sync "$DATA"
 logger -t mowbite-crash-ok "restart hold released"
 systemctl start mowbite-os.service

@@ -247,6 +247,12 @@ result "mowbite-update-recover.service enabled" $?
 ! grep -q '/run/mowbite/crash' "$TREE/etc/systemd/system/mowbite-os.service"
 result "mowbite-os starts after a crash, its restart hold holds" $?
 sh -n "$TREE/usr/sbin/mowbite-crash-ok"; result "mowbite-crash-ok parses" $?
+grep -qxF 'rm -f "$HOLD"' "$TREE/usr/sbin/mowbite-crash-ok" &&
+    grep -q '^systemctl reset-failed mowbite-os.service' "$TREE/usr/sbin/mowbite-crash-ok"
+result "mowbite-crash-ok starts the OS also when the hold went meanwhile or the start limit was hit" $?
+grep -q '^ExecStopPost=+.*setup_restart.json.*reset-failed mowbite-os.service' \
+    "$TREE/etc/systemd/system/mowbite-os.service"
+result "a restart of the OS for the setup program does not count against the start limit" $?
 bash -n "$TREE/usr/sbin/mowbite-measure"; result "mowbite-measure parses" $?
 # mowbite-measure keeps the OS stopped with the lock of mowbite-host and asks its seed for a switch cut off.
 lock=$(python3 -I -c 'import sys; sys.path[:0] = sys.argv[1:]; from mowbite_host.paths import Paths
