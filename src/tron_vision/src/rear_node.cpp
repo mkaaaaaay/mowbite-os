@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
-#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -21,8 +20,6 @@ using mowbite_msgs::msg::DockMarker;
 
 // Silence of the loop thread or of the ROS thread that ends the process.
 constexpr double kWatchLimit = 2.0;
-// Loading the model of the watch takes at most this long.
-constexpr double kLoadLimit = 20.0;
 constexpr int kMaxPattern = 0xFFFF;
 constexpr char kRecordDir[] = "/run/mowbite-os/rear-record";
 // H.264 frames in turn, so that a write never meets one the encoder may still read.
@@ -294,12 +291,9 @@ void RearNode::WaitForRequest(double seconds) {
 }
 
 void RearNode::Run() {
-  {
-    // Only a model to open can hang; without the setup Load returns at once.
-    std::optional<mowbite_watch::Watch> load;
-    if (watch_core_->Configured()) load.emplace("tron_rear_load", kLoadLimit);
-    if (watch_core_->Load()) RCLCPP_INFO(get_logger(), "Watch ready");
-  }
+  // The model opens beside the loop: the marker does not wait for it.
+  watch_core_->StartLoad(MonotonicSeconds());
+  bool watch_ready = false;
   // Signed after each step: a step that hangs in the camera ends the process.
   mowbite_watch::Watch watch("tron_rear_loop", kWatchLimit);
   while (running_) {
@@ -310,6 +304,14 @@ void RearNode::Run() {
     const double now = MonotonicSeconds();
     ObstacleReport report;
     if (watch_core_->Poll(now, report)) PublishObstacles(report, now);
+    if (watch_core_->Ready() != watch_ready) {
+      watch_ready = !watch_ready;
+      if (watch_ready) {
+        RCLCPP_INFO(get_logger(), "Watch ready");
+      } else {
+        RCLCPP_WARN(get_logger(), "Watch stopped: %s", watch_core_->Status().last.c_str());
+      }
+    }
     if (loop_->Picture().Count() != published_pictures_) PublishPicture();
     PublishCamera();
     LogVideo();

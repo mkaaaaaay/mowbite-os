@@ -67,7 +67,7 @@ struct ObstacleConfig {
   double late_s = 0.4;
   // A result of a frame older than this (s) is dropped: no sight until a fresh one.
   double max_result_age_s = 0.5;
-  // A run of the model over slow_run_s max_slow_runs times, or one not ended after hang_s, ends the process.
+  // max_slow_runs runs of the model over slow_run_s in a row, or one not ended after hang_s, end the process.
   double slow_run_s = 2.0;
   int max_slow_runs = 3;
   double hang_s = 6.0;

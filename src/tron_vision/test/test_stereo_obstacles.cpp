@@ -1230,6 +1230,32 @@ TEST(ObstacleCore, AResultOfAnEarlierStartIsDropped) {
   }
 }
 
+// Slow runs count only in a row: a quick one between them starts the count anew.
+TEST(ObstacleCore, SlowRunsBetweenQuickOnesDoNotEndTheProcess) {
+  CoreRig rig("run_ms 60\nslow_every 2\n");
+  rig.config.slow_run_s = 0.03;
+  ASSERT_TRUE(rig.Core().Load());
+  ObstacleReport report;
+  for (int i = 0; i < 10; i++) {
+    EXPECT_TRUE(rig.Analyse(report)) << i;
+    rig.clock += 0.2;
+  }
+  EXPECT_EQ(rig.Core().Status().exit_code, kExitNone);
+}
+
+TEST(ObstacleCore, SlowRunsInARowEndTheProcess) {
+  CoreRig rig("run_ms 60\n");
+  rig.config.slow_run_s = 0.03;
+  ASSERT_TRUE(rig.Core().Load());
+  ObstacleReport report;
+  for (int i = 0; i < 4; i++) {
+    rig.Analyse(report, false, 0.3);
+    rig.clock += 0.2;
+  }
+  EXPECT_EQ(rig.Core().Status().exit_code, kExitSlowNpu);
+  EXPECT_EQ(rig.Core().Status().last, "inference over 0.0 s 3 times in a row");
+}
+
 TEST(ObstacleCore, AHangingModelEndsTheProcess) {
   CoreRig rig("run_ms 1200\n");
   rig.config.hang_s = 0.5;

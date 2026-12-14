@@ -454,6 +454,100 @@ TEST(RearWatch, AHangingModelStopsTheWatchNotTheProcess) {
   EXPECT_EQ(report.detail, "inference has not ended after 0.5 s");
 }
 
+// A run that fails stops the watch; it loads the model anew and looks again.
+TEST(RearWatch, AFailedRunLoadsTheModelAnew) {
+  WatchRig rig("fail_run\n");
+  rig.config.reload_wait_s = 2.0;
+  ASSERT_TRUE(rig.Watch().Load());
+  ObstacleReport report;
+  bool stopped = false;
+  for (int i = 0; i < 30 && !stopped; i++) {
+    rig.request_at = rig.clock;
+    EXPECT_FALSE(rig.Analyse(report, Bright(), 0.3));
+    stopped = report.reason == SightReason::kNoSignal && report.detail.rfind("inference: ", 0) == 0;
+  }
+  ASSERT_TRUE(stopped) << report.detail;
+  EXPECT_FALSE(rig.Watch().Ready());
+  rig.tmp.Write("m.rknn", "classes 5\n");
+  rig.clock += 2.0;
+  bool seen = false;
+  for (int i = 0; i < 20 && !seen; i++) {
+    rig.request_at = rig.clock;
+    seen = rig.Analyse(report, Bright(), 0.3);
+  }
+  EXPECT_TRUE(seen);
+  EXPECT_TRUE(rig.Watch().Ready());
+}
+
+TEST(RearWatch, AModelThatKeepsFailingIsLeftAfterItsTries) {
+  WatchRig rig("fail_run\n");
+  rig.config.reload_wait_s = 0.05;
+  rig.config.max_reloads = 2;
+  ASSERT_TRUE(rig.Watch().Load());
+  ObstacleReport report;
+  int loads = 1;
+  bool ready = true;
+  for (int i = 0; i < 40; i++) {
+    rig.request_at = rig.clock;
+    EXPECT_FALSE(rig.Analyse(report, Bright(), 0.1));
+    if (rig.Watch().Ready() && !ready) loads++;
+    ready = rig.Watch().Ready();
+  }
+  EXPECT_EQ(loads, 3);
+  EXPECT_FALSE(rig.Watch().Ready());
+  EXPECT_EQ(report.reason, SightReason::kNoSignal);
+  EXPECT_EQ(rig.Watch().Status().exit_code, kExitNone);
+}
+
+// Slow runs count only in a row: a quick one between them starts the count anew.
+TEST(RearWatch, SlowRunsBetweenQuickOnesDoNotStopTheWatch) {
+  WatchRig rig("run_ms 60\nslow_every 2\n");
+  rig.config.slow_run_s = 0.03;
+  rig.config.rate = 10.0;
+  ASSERT_TRUE(rig.Watch().Load());
+  ObstacleReport report;
+  for (int i = 0; i < 10; i++) {
+    rig.request_at = rig.clock;
+    EXPECT_TRUE(rig.Analyse(report)) << i;
+    rig.clock += 0.2;
+  }
+  EXPECT_TRUE(rig.Watch().Ready());
+}
+
+TEST(RearWatch, SlowRunsInARowStopTheWatch) {
+  WatchRig rig("run_ms 60\n");
+  rig.config.slow_run_s = 0.03;
+  rig.config.rate = 10.0;
+  rig.config.max_reloads = 0;
+  ASSERT_TRUE(rig.Watch().Load());
+  ObstacleReport report;
+  for (int i = 0; i < 6; i++) {
+    rig.request_at = rig.clock;
+    rig.Analyse(report, Bright(), 0.3);
+    rig.clock += 0.2;
+  }
+  EXPECT_FALSE(rig.Watch().Ready());
+  EXPECT_EQ(report.detail, "inference over 0.0 s 3 times in a row");
+}
+
+// A model that does not open in time is not set up; the caller never waited for it.
+TEST(RearWatch, AModelThatDoesNotOpenInTimeIsNotSetUp) {
+  WatchRig rig("init_ms 400\n");
+  rig.config.load_limit_s = 0.1;
+  const auto before = std::chrono::steady_clock::now();
+  rig.Watch().StartLoad(rig.clock);
+  EXPECT_LT(std::chrono::steady_clock::now() - before, 200ms);
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Watch().Poll(rig.clock + 0.05, report));
+  EXPECT_EQ(report.reason, SightReason::kNoSignal);
+  EXPECT_EQ(report.detail, "model not open yet");
+  ASSERT_TRUE(rig.Watch().Poll(rig.clock + 0.5, report));
+  EXPECT_EQ(report.reason, SightReason::kNotSetUp);
+  EXPECT_EQ(report.detail, "model: not open after 0 s");
+  // The thread ends on its own.
+  std::this_thread::sleep_for(500ms);
+}
+
 TEST(RearWatch, ReasonsOfTheCameraAsThoseOfTheObstacles) {
   EXPECT_EQ(SightOf(DockReason::kTooHot), SightReason::kTooHot);
   EXPECT_EQ(SightOf(DockReason::kLockedAfterCrash), SightReason::kLockedAfterCrash);
