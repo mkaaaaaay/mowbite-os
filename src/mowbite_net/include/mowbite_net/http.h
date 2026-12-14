@@ -23,9 +23,16 @@ struct HttpRequest {
   bool outside = false;
 };
 
+// Set once at the start from the parameter pushes_on_the_mower: only simulations, which have nothing but the loopback.
+inline bool& PushesOnTheMower() {
+  static bool allowed = false;
+  return allowed;
+}
+
 // Whether a host (an IP address, [IPv6] or a name) is the mower itself or its link: loopback, 0.0.0.0, link-local,
-// localhost.
+// localhost. Never while PushesOnTheMower().
 inline bool OnTheMower(std::string host) {
+  if (PushesOnTheMower()) return false;
   if (host.size() >= 2 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
   for (char& c : host) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   while (!host.empty() && host.back() == '.') host.pop_back();

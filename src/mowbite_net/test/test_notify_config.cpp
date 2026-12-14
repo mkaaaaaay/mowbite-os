@@ -165,6 +165,17 @@ TEST(NotifyConfig, AddressesOnTheMowerAreRefused) {
   EXPECT_FALSE(OnTheMower("10.0.0.1"));
 }
 
+// A simulation has nothing but the loopback for its test servers.
+TEST(NotifyConfig, ASimulationTakesTheLoopback) {
+  NotifyConfig c = DefaultConfig();
+  PushesOnTheMower() = true;
+  EXPECT_FALSE(ApplySet(json::parse(R"({"server": "http://127.0.0.1:8080"})"), &c));
+  EXPECT_FALSE(AddPush(json{{"address", "http://127.0.0.1:9/up"}}, &c));
+  PushesOnTheMower() = false;
+  EXPECT_EQ(c.server, "http://127.0.0.1:8080");
+  EXPECT_TRUE(OnTheMower("127.0.0.1"));
+}
+
 TEST(NotifyConfig, PushesTenAtMostOldestGoes) {
   NotifyConfig c = DefaultConfig();
   for (int i = 0; i < 12; ++i) {

@@ -127,6 +127,8 @@ class NetNode : public rclcpp::Node {
           if (!done.ok) RCLCPP_ERROR(get_logger(), "Cannot write %s", done.path.c_str());
         }) {
     InitCurl();
+    // Only simulations: pushes to the loopback, where the test servers listen.
+    PushesOnTheMower() = declare_parameter("pushes_on_the_mower", false);
     Load();
     response_pub_ = create_publisher<mowbite_msgs::msg::RpcResponse>("bridge/rpc/response", 100);
     error_pub_ = create_publisher<mowbite_msgs::msg::RpcError>("bridge/rpc/error", 100);

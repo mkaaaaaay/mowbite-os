@@ -29,6 +29,8 @@ mowbite_net:
     # A simulation is no mower: it never reports to the counter and has no updater beside it.
     count_url: ""
     updater_url: ""
+    # Its test servers for pushes listen on the loopback.
+    pushes_on_the_mower: true
 
 mowbite_ntrip:
   ros__parameters:
