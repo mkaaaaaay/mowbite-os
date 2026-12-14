@@ -377,10 +377,13 @@ class TestNx60iInputs(unittest.TestCase):
             self.assertEqual(entry["state"], "ok", entry["result"])
             for value in entry["values"]:
                 self.assertAlmostEqual(value["value"], delay, delta=0.3, msg=f"{step} {value['id']}")
-        # Lift: each side alone, then both at once, then a short bump that must not stop.
+        # Lift: each side alone, then both at once (the board adds LIFT_MULTIPLE, bit 16), then a short bump that
+        # must not stop.
         self.assertIn("result", p.change("setup.start", step="lift"))
-        for index, flag in enumerate(("lift_left", "lift_right", ("lift_left", "lift_right"))):
-            self.press("lift", index, flag, HardwareStatus.REASON_LIFT, 2.5)
+        lift = HardwareStatus.REASON_LIFT
+        for index, (flag, bit) in enumerate((("lift_left", lift), ("lift_right", lift),
+                                             (("lift_left", "lift_right"), lift | 16))):
+            self.press("lift", index, flag, bit, 2.5)
         self.assertEqual([part["id"] for part in p.step("lift")["parts"]], ["left", "right", "both", "short"])
         self.assertIsNotNone(p.step_when(lambda e: e["parts"][3]["state"] == "waiting" and not e["blocked"], 10.0,
                                          "lift"), p.step("lift"))
