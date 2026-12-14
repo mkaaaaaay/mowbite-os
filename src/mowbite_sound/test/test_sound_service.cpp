@@ -603,6 +603,22 @@ TEST(SoundService, LoadRefusesABrokenStore) {
   EXPECT_FALSE(service.HostSounds());
 }
 
+// A store this version cannot read is kept aside and the uploads beside it stay, also over the next start.
+TEST(SoundService, ABrokenStoreKeepsTheUploads) {
+  TempDir dir;
+  FakeSink sink;
+  SoundService service({dir.path, 1.0, 60, 10.0}, &sink);
+  const std::string store = R"({"schema":1,"volume":60,"situations":{"NEW_SITUATION":{}}})";
+  std::ofstream(dir.path + "/sounds.json") << store;
+  fs::create_directories(dir.path + "/upload");
+  std::ofstream(dir.path + "/upload/MOWING_START-0123456789abcdef.wav") << "wav";
+  EXPECT_NE(service.Load(), "");
+  EXPECT_EQ(service.Load(), "");
+  EXPECT_TRUE(fs::exists(dir.path + "/upload/MOWING_START-0123456789abcdef.wav"));
+  std::ifstream kept(dir.path + "/sounds.json.bad");
+  EXPECT_EQ(std::string(std::istreambuf_iterator<char>(kept), {}), store);
+}
+
 namespace {
 
 // A vendor folder with <code>.mp3 files; the fake converter writes a WAV of seconds[mp3 content].

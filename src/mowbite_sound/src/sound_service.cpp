@@ -261,8 +261,14 @@ std::string SoundService::Load() {
   board_quiet_ = false;
   quiet_ = SoundQuiet{};
   const std::string problem = LoadStore();
-  // Files of the upload folder sounds.json does not name: leftovers of an upload or a crash.
   std::error_code error;
+  if (!problem.empty()) {
+    // Kept for the user as sounds.json.bad, the uploads beside it as they are: the next save would replace it.
+    if (fs::exists(StorePath(), error)) fs::rename(StorePath(), StorePath() + ".bad", error);
+    return problem;
+  }
+  if (!fs::exists(StorePath(), error)) return problem;
+  // Files of the upload folder sounds.json does not name: leftovers of an upload or a crash.
   for (const auto& entry : fs::directory_iterator(UploadDir(), error)) {
     const std::string path = entry.path().string();
     const bool named = std::any_of(uploads_.begin(), uploads_.end(), [&](const auto& upload) {
