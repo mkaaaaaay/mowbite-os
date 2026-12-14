@@ -32,6 +32,7 @@
 
 #include "mowbite_bridge/bridge_core.h"
 #include "mowbite_bridge/event_log.h"
+#include "mowbite_bridge/inbox.h"
 #include "mowbite_bridge/pose_window.h"
 #include "mowbite_bridge/system_stats.h"
 #include "mowbite_bridge/track.h"
@@ -59,14 +60,8 @@ namespace msg = mowbite_msgs::msg;
 namespace srv = mowbite_msgs::srv;
 
 constexpr auto kRetryCheck = 1s;
-constexpr std::size_t kMaxInbox = 1000;
 // mowbite_safety answers a stop within 3 s; a stop without answer after this long is given up.
 constexpr auto kStopWait = 5s;
-// Bytes of the messages waiting at most, and of one message by its topic: a request carries a whole map (1.5 MB at
-// most) as JSON text, the other inputs are short.
-constexpr std::size_t kMaxInboxBytes = std::size_t{16} * 1000 * 1000;
-constexpr std::size_t kMaxRequestBytes = std::size_t{4} * 1000 * 1000;
-constexpr std::size_t kMaxInputBytes = std::size_t{64} * 1000;
 constexpr auto kRetrySpacing = 5s;
 constexpr auto kPositionPeriod = 150ms;
 constexpr auto kSavePeriod = 30s;
@@ -395,19 +390,6 @@ class BridgeNode : public rclcpp::Node {
   }
 
  private:
-  // What the MQTT client's thread hands over to the executor; code, reachable and outer_next only with
-  // kConnectFailed.
-  struct Arrival {
-    enum Kind { kMessage, kConnected, kLost, kConnectFailed } kind;
-    std::string topic;
-    std::string payload;
-    bool retained = false;
-    ResponseRoute route;
-    int code = 0;
-    bool reachable = false;
-    bool outer_next = false;
-  };
-
   // A client for version_; the old one of a fallback is kept until the end, its thread may still be in a callback.
   void MakeClient() {
     if (client_) retired_client_ = std::move(client_);
@@ -433,41 +415,21 @@ class BridgeNode : public rclcpp::Node {
     });
   }
 
-  // A message over the limit of its topic, or beyond kMaxInbox messages or kMaxInboxBytes waiting, is dropped;
-  // connection changes always go in.
   void Post(Arrival arrival) {
-    {
-      std::lock_guard<std::mutex> lock(inbox_mutex_);
-      if (arrival.kind == Arrival::kMessage) {
-        const std::size_t limit = arrival.topic == kRequestTopic ? kMaxRequestBytes : kMaxInputBytes;
-        if (arrival.payload.size() > limit || inbox_.size() >= kMaxInbox ||
-            inbox_bytes_ + arrival.payload.size() > kMaxInboxBytes) {
-          ++inbox_dropped_;
-          return;
-        }
-        inbox_bytes_ += arrival.payload.size();
-      }
-      inbox_.push_back(std::move(arrival));
-    }
-    wakeup_->Wake();
+    if (inbox_.Post(std::move(arrival))) wakeup_->Wake();
   }
 
   void Drain() {
-    std::deque<Arrival> arrivals;
     std::size_t dropped = 0;
-    {
-      std::lock_guard<std::mutex> lock(inbox_mutex_);
-      arrivals.swap(inbox_);
-      inbox_bytes_ = 0;
-      // Told once a minute at most, with the count since.
-      const auto now = std::chrono::steady_clock::now();
-      if (inbox_dropped_ > 0 && now - dropped_told_ >= std::chrono::minutes(1)) {
-        dropped = inbox_dropped_;
-        inbox_dropped_ = 0;
-        dropped_told_ = now;
-      }
+    const std::deque<Arrival> arrivals = inbox_.Take(&dropped);
+    // Told once a minute at most, with the count since.
+    inbox_dropped_ += dropped;
+    const auto now = std::chrono::steady_clock::now();
+    if (inbox_dropped_ > 0 && now - dropped_told_ >= std::chrono::minutes(1)) {
+      RCLCPP_WARN(get_logger(), "MQTT: %zu message(s) over their size or the inbox dropped", inbox_dropped_);
+      inbox_dropped_ = 0;
+      dropped_told_ = now;
     }
-    if (dropped > 0) RCLCPP_WARN(get_logger(), "MQTT: %zu message(s) over their size or the inbox dropped", dropped);
     for (const auto& a : arrivals) {
       switch (a.kind) {
         case Arrival::kConnected: OnConnected(); break;
@@ -793,11 +755,10 @@ class BridgeNode : public rclcpp::Node {
   // The status of the login came in armed over the outer port of this connection.
   bool armed_at_outer_ = false;
   std::mutex mutex_;
-  std::mutex inbox_mutex_;
-  std::size_t inbox_bytes_ = 0;
+  Inbox inbox_;
+  // Executor only.
   std::size_t inbox_dropped_ = 0;
   std::chrono::steady_clock::time_point dropped_told_{};
-  std::deque<Arrival> inbox_;
   BridgeCore core_;
   EventLog events_;
   MowTrack track_;
