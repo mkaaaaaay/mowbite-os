@@ -477,7 +477,8 @@ void SoundService::UpdateEmergency(Emergency* source, bool emergency, uint32_t b
 }
 
 bool SoundService::DockingTonePlays() const {
-  return MayPlay() && volume_ > 0 && Active("DOCKING_START") && !InEmergency() && !Quiet();
+  return MayPlay() && volume_ > 0 && Active("DOCKING_START") && !InEmergency() && !Quiet() &&
+         sink_->Ready(CueOf("DOCKING_START", Gain(volume_)));
 }
 
 bool SoundService::Announce(const std::string& situation, double now) {

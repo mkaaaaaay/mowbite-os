@@ -1013,6 +1013,10 @@ TEST(SoundService, TheToneOfDockingPlaysOnlyOutsideOfTheQuietTimeWithASpeaker) {
   f.service->OnDriverEmergency(true, 1, 1);
   EXPECT_FALSE(f.service->DockingTonePlays());
   f.service->OnDriverEmergency(false, 0, 2);
+  // A device that does not answer or lacks the file plays nothing.
+  f.sink.ready = false;
+  EXPECT_FALSE(f.service->DockingTonePlays());
+  f.sink.ready = true;
   ASSERT_TRUE(f.service->Call("sound.volume", {{"volume", 0}}, 3)->ok);
   EXPECT_FALSE(f.service->DockingTonePlays());
   // A speaker asked for plays nothing until the owner confirms it.
