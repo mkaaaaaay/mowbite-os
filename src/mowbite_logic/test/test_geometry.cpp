@@ -298,12 +298,29 @@ TEST(Geometry, BladeAndAntennaSitOnTheBodyAndTheCutIsNotWiderThanIt) {
   ExpectRefused(geometry, Request(geometry, {{"mower_width", 0.5}}), "OUTSIDE_BODY", "mower_width");
   // The body is checked together with the rest: a smaller body that leaves the blade out is refused ...
   ExpectRefused(geometry, Request(geometry, {{"robot_front", 0.2}}), "OUTSIDE_BODY", "blade_ahead");
-  // ... unless the blade moves with it.
-  EXPECT_TRUE(geometry.Set(Request(geometry, {{"robot_front", 0.2}, {"blade_ahead", 0.1}})).ok);
+  // ... unless the blade moves with it, the whole circle it cuts.
+  EXPECT_TRUE(geometry.Set(Request(geometry, {{"robot_front", 0.2}, {"blade_ahead", 0.08}})).ok);
   const GeometryChange change = geometry.Set(Request(geometry, {{"antenna_x", 0.5}}));
   EXPECT_EQ(change.problem.reason, "OUTSIDE_BODY");
   EXPECT_DOUBLE_EQ(change.problem.data["max"].get<double>(), 0.2);
   EXPECT_DOUBLE_EQ(change.problem.data["min"].get<double>(), -0.12);
+}
+
+// The whole circle the blade cuts lies on the body, not only its centre.
+TEST(Geometry, TheCircleOfTheBladeLiesOnTheBody) {
+  Geometry geometry = Tron();
+  // 0.55 + 0.11 reaches past the front at 0.60, 0.2 + 0.11 past the side at 0.235.
+  ExpectRefused(geometry, Request(geometry, {{"blade_ahead", 0.55}}), "OUTSIDE_BODY", "mower_width");
+  ExpectRefused(geometry, Request(geometry, {{"blade_offset", 0.2}}), "OUTSIDE_BODY", "mower_width");
+  const GeometryChange change = geometry.Set(Request(geometry, {{"blade_ahead", 0.55}}));
+  EXPECT_NEAR(change.problem.data["max"].get<double>(), 0.1, 1e-9);
+  EXPECT_TRUE(geometry.Set(Request(geometry, {{"blade_ahead", 0.49}})).ok);
+  // An outline with a corner cut off at the front left: the box would take the circle, the outline does not.
+  const json cut = {{0.6, -0.235}, {0.6, 0.0}, {0.3, 0.235}, {-0.12, 0.235}, {-0.12, -0.235}};
+  ASSERT_TRUE(geometry.Set(Request(geometry, {{"robot_outline", cut}, {"blade_ahead", 0.23}})).ok);
+  ExpectRefused(geometry, Request(geometry, {{"blade_ahead", 0.35}, {"blade_offset", 0.1}}), "OUTSIDE_BODY",
+                "mower_width");
+  EXPECT_TRUE(geometry.Set(Request(geometry, {{"blade_ahead", 0.35}, {"blade_offset", -0.1}})).ok);
 }
 
 TEST(Geometry, ARefusedPartLeavesTheValidPartsOut) {

@@ -151,6 +151,22 @@ bool Encloses(const std::vector<Point>& outline, const Box& box) {
   return true;
 }
 
+// How far the blade's centre lies from the edge of the body; 0 outside of it.
+double BladeClearance(const std::map<std::string, double>& numbers, const std::vector<Point>& outline) {
+  const double x = numbers.at("blade_ahead");
+  const double y = numbers.at("blade_offset");
+  if (outline.empty()) {
+    const Body body = BodyOf(numbers, outline);
+    return std::max(0.0, std::min({body.x_max - x, x - body.x_min, body.y_max - y, body.y_max + y}));
+  }
+  if (!Inside(outline, x, y)) return 0.0;
+  double clearance = std::numeric_limits<double>::infinity();
+  for (size_t i = 0, j = outline.size() - 1; i < outline.size(); j = i++) {
+    clearance = std::min(clearance, DistanceToSegment(outline[j], outline[i], x, y));
+  }
+  return clearance;
+}
+
 // The key of the body that leaves out the drive wheels, if one does.
 std::optional<std::string> WheelsOutside(const std::map<std::string, double>& numbers,
                                          const std::vector<Point>& outline) {
@@ -368,7 +384,7 @@ std::optional<GeometryProblem> Geometry::Check(const Values& values) const {
         "The body is " + Num(width) + " m wide: " + Num(kBodyMin) + " to " + Num(kBodyMax) + " m are possible",
         kBodyMin, kBodyMax);
   }
-  // The blade's centre and the antenna sit on the body, the cut is not wider than it.
+  // The blade's centre and the antenna sit on the body, and so does the whole circle the blade cuts.
   const struct {
     const char* key;
     double min;
@@ -381,8 +397,9 @@ std::optional<GeometryProblem> Geometry::Check(const Values& values) const {
     const double x = values.numbers.at(spot.key);
     if (x < spot.min - kEps || x > spot.max + kEps) return OutsideBody(spot.key, x, spot.min, spot.max);
   }
-  if (values.numbers.at("mower_width") > width + kEps) {
-    return OutsideBody("mower_width", values.numbers.at("mower_width"), 0.0, width);
+  const double widest = 2 * BladeClearance(values.numbers, values.outline);
+  if (values.numbers.at("mower_width") > widest + kEps) {
+    return OutsideBody("mower_width", values.numbers.at("mower_width"), 0.0, widest);
   }
   // The drive wheels from above: x within wheel_radius of the axle, track / 2 plus and minus wheel_width / 2 aside.
   if (auto key = WheelsOutside(values.numbers, values.outline)) {
