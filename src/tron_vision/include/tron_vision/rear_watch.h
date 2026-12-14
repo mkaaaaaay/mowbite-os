@@ -47,7 +47,7 @@ struct RearWatchConfig {
   CameraMount mount;
   uint32_t width = 1920;
   uint32_t height = 1080;
-  // The image is wide: kPad shows all of it smaller, kCrop the middle at full size.
+  // The image is wide: kPad shows all of it smaller, kCrop the middle at full size (the view is then that middle).
   Fit fit = Fit::kPad;
   double wheel_radius = 0.0;
   // Farthest ground the watch reports (m).
@@ -140,6 +140,8 @@ class RearWatch : public WatchSink {
   uint32_t decoded_width_ = 0;
   uint32_t decoded_height_ = 0;
   Placement place_;
+  // The lowest line of the camera image the model sees.
+  double used_bottom_ = 0.0;
   SightCheck sight_;
   std::shared_ptr<Job> job_;
   bool busy_ = false;

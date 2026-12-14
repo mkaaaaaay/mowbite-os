@@ -89,11 +89,14 @@ bool RearWatch::Load() {
   not_set_up_ = config_.not_set_up;
   if (!not_set_up_.empty()) return false;
   const LensModel& lens = config_.lens;
+  // The view and a box cut at the bottom are those of the part of the image the model sees.
+  const Placement used = PlaceFrame(config_.width, config_.height, config_.fit, kModelWidth, kModelHeight);
+  used_bottom_ = used.src_y + used.src_h - 1.0;
   Point2 left;
   Point2 right;
   Point2 bottom;
-  if (!ToRay(lens, {0.0, lens.cy}, left) || !ToRay(lens, {config_.width - 1.0, lens.cy}, right) ||
-      !ToRay(lens, {lens.cx, config_.height - 1.0}, bottom) ||
+  if (!ToRay(lens, {used.src_x, lens.cy}, left) || !ToRay(lens, {used.src_x + used.src_w - 1.0, lens.cy}, right) ||
+      !ToRay(lens, {lens.cx, used_bottom_}, bottom) ||
       !mowbite_obstacles::ViewOf(mount_, ground_, {left.x, left.y}, {right.x, right.y}, {bottom.x, bottom.y},
                                  config_.range_max, &view_)) {
     not_set_up_ = "with this mount the camera does not see the ground behind";
@@ -122,7 +125,7 @@ bool RearWatch::Load() {
     not_set_up_ = "model: " + error;
     return false;
   }
-  scale_ = ScaleFor(PlaceFrame(config_.width, config_.height, config_.fit, kModelWidth, kModelHeight));
+  scale_ = ScaleFor(used);
   decoded_width_ = ScaledSize(config_.width, scale_);
   decoded_height_ = ScaledSize(config_.height, scale_);
   place_ = PlaceFrame(decoded_width_, decoded_height_, config_.fit, kModelWidth, kModelHeight);
@@ -340,7 +343,7 @@ mowbite_obstacles::GroundResult RearWatch::Locate(const Detection& d, FoundObsta
   using mowbite_obstacles::GroundResult;
   const LensModel& lens = config_.lens;
   found.box = {d.x1, d.y1, d.x2, d.y2};
-  found.cut_bottom = d.y2 >= config_.height - 1.0 - config_.box_edge_px;
+  found.cut_bottom = d.y2 >= used_bottom_ - config_.box_edge_px;
   const double middle = 0.5 * (d.x1 + d.x2);
   Point2 bottom;
   Point2 bottom_left;

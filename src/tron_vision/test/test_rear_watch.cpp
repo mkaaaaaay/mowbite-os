@@ -151,6 +151,25 @@ TEST(RearWatch, TheViewLiesBehindAcrossPlusMinusPi) {
   EXPECT_DOUBLE_EQ(view.range_max, 3.0);
 }
 
+TEST(RearWatch, WithCropTheViewIsTheMiddleOfTheImage) {
+  WatchRig whole;
+  ASSERT_TRUE(whole.Watch().Load());
+  WatchRig rig;
+  rig.config.fit = Fit::kCrop;
+  ASSERT_TRUE(rig.Watch().Load());
+  const mowbite_obstacles::View& all = whole.Watch().View();
+  const mowbite_obstacles::View& view = rig.Watch().View();
+  // The middle 810 of 1920 columns at fx 1540: about 2 atan(405 / 1540), inside the view of the whole image.
+  const double span = Turn(view.angle_left - view.angle_right);
+  EXPECT_NEAR(span, 0.52, 0.06);
+  EXPECT_LT(span, 0.6 * Turn(all.angle_left - all.angle_right));
+  const double right = Turn(view.angle_right - all.angle_right);
+  const double left = Turn(view.angle_left - all.angle_right);
+  EXPECT_GT(right, 0.2);
+  EXPECT_LT(left, Turn(all.angle_left - all.angle_right) - 0.2);
+  EXPECT_LT(right, left);
+}
+
 TEST(RearWatch, NotSetUpOnlyWhileAskedAndAtTheRate) {
   WatchRig rig;
   rig.config.not_set_up = "no lens";
