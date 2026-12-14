@@ -24,6 +24,30 @@ bool WayBarred(const Reason& why) {
   return code == "NO_WAY" || code == "START_OUTSIDE" || code == "GOAL_OUTSIDE";
 }
 
+// A step of the recording: the recorder decides by the action the command stands for.
+Reason LogicCore::RecordingCommand(const mowbite_api::Command& command, const json& params, CommandOutcome* out) {
+  if (state_ != State::kAreaRecording) return WrongState();
+  std::string action;
+  for (const auto& entry : command.actions) {
+    bool fits = true;
+    for (const auto& [key, value] : entry.params.items()) fits = fits && params.value(key, json()) == value;
+    if (fits) {
+      action = mowbite_api::ActionId(command, entry);
+      break;
+    }
+  }
+  Reason why;
+  const AreaRecorder::Result result =
+      recording_.recorder().OnAction(action, &why, params.value("meters", kUndoDefaultM));
+  recording_.PullRecorder(CoreAccess(*this));
+  if (result != AreaRecorder::Result::kDone) return why.empty() ? WrongState() : why;
+  if (command.name == "recording.undo") out->result["points"] = recording_.recorder().current().size();
+  if (command.name == "recording.ring_stop" || command.name == "recording.save") {
+    out->result["trimmed_points"] = recording_.recorder().trimmed_points();
+  }
+  return {};
+}
+
 bool PlannerSkipsArea(const std::string& code) {
   return code == "BODY_OUT" || code == "NO_PLAN" || code == "START_UNREACHABLE";
 }

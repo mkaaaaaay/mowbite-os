@@ -24,6 +24,81 @@ json OkValueOf(const json& result, const std::string& key) {
 
 }  // namespace
 
+// Hands the lane to the program. Called with the mutex held.
+void LogicNode::SendCalibration(const CalibrationGoal& goal) {
+  if (!calibration_client_->action_server_is_ready()) {
+    core_.Call<&LogicCore::OnCalibrationEnded>(
+        CalibrationOutcome{"CALIBRATION_MISSING", "The calibration program is not running", "", ""});
+    return;
+  }
+  calibration_ = Calibration();
+  calibration_.active = true;
+  calibration_.seq = ++calibration_seq_;
+  const uint64_t seq = calibration_.seq;
+  Calibrate::Goal msg;
+  msg.heading = goal.heading;
+  msg.lane_length = goal.lane_length;
+  rclcpp_action::Client<Calibrate>::SendGoalOptions options;
+  options.goal_response_callback = [this, seq](const CalibrateHandle::SharedPtr& handle) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (seq != calibration_.seq) return;
+      if (!handle) {
+        calibration_ = Calibration();
+        core_.Call<&LogicCore::OnCalibrationEnded>(
+            CalibrationOutcome{"CALIBRATION_MISSING", "The calibration program did not take the drive", "", ""});
+      } else {
+        calibration_.handle = handle;
+        core_.Call<&LogicCore::OnCalibrationSign>(MonotonicSeconds());
+        // Stopped here while the goal was on its way.
+        if (calibration_.cancel_pending) calibration_client_->async_cancel_goal(handle);
+      }
+    }
+    Step();
+  };
+  options.feedback_callback = [this, seq](const CalibrateHandle::SharedPtr&,
+                                          const std::shared_ptr<const Calibrate::Feedback>& feedback) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (seq != calibration_.seq) return;
+      core_.Call<&LogicCore::OnCalibrationFeedback>(feedback->phase, feedback->index, MonotonicSeconds());
+    }
+    Step();
+  };
+  options.result_callback = [this, seq](const CalibrateHandle::WrappedResult& wrapped) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (seq != calibration_.seq) return;
+      calibration_ = Calibration();
+      CalibrationOutcome outcome;
+      if (wrapped.result) {
+        outcome = {wrapped.result->reason, wrapped.result->message, wrapped.result->status, wrapped.result->summary};
+      }
+      // Dropped without an end of its own (gone, or another goal took its place): never done.
+      if (wrapped.code != rclcpp_action::ResultCode::SUCCEEDED && outcome.reason == "DONE") outcome.reason.clear();
+      if (outcome.reason.empty()) outcome.message = "The calibration program dropped the drive";
+      core_.Call<&LogicCore::OnCalibrationEnded>(outcome);
+    }
+    Step();
+  };
+  calibration_client_->async_send_goal(msg, options);
+}
+
+// Stops the program after the logic ended its drive. Called with the mutex held.
+void LogicNode::CancelCalibration() {
+  if (!calibration_.active) return;
+  calibration_.cancel_s = MonotonicSeconds();
+  if (!calibration_.handle) {
+    calibration_.cancel_pending = true;
+    return;
+  }
+  try {
+    calibration_client_->async_cancel_goal(calibration_.handle);
+  } catch (const rclcpp_action::exceptions::UnknownGoalHandleError&) {  // NOLINT(bugprone-empty-catch)
+    // The client has dropped the goal already; there is nothing left to cancel.
+  }
+}
+
 void LogicNode::OnCalibrationStatus(const mowbite_msgs::msg::CalibrationStatus& msg) {
   CalibrationStatus status;
   for (const auto& problem : msg.problems) {
