@@ -509,6 +509,24 @@ TEST_F(IncidentsTest, DeleteWaitsForTheArchiveBeingMade) {
   EXPECT_TRUE(Call("incidents.list", nullptr).empty());
 }
 
+// A manifest whose window is no number makes the archive fail once; the incident is not locked by it.
+TEST_F(IncidentsTest, AnArchiveThatThrowsFailsAndFreesTheIncident) {
+  const std::string id = Sealed();
+  ASSERT_FALSE(id.empty());
+  const fs::path file = dir_ / "incidents" / id / "manifest.json";
+  json manifest = json::parse(std::ifstream(file));
+  manifest["window"]["from_ns"] = "x";
+  std::ofstream(file) << manifest.dump();
+  const json params = {{"id", id}, {"location", false}};
+  EXPECT_FALSE(Call("incidents.download", params)["ready"].get<bool>());
+  incidents_->Drain();
+  std::optional<RpcError> error;
+  Call("incidents.download", params, &error);
+  ASSERT_TRUE(error);
+  EXPECT_NE(error->message.find("could not be made"), std::string::npos) << error->message;
+  EXPECT_EQ(Call("incidents.delete", {{"id", id}})["deleted"], 1);
+}
+
 TEST_F(IncidentsTest, AnExpiredIncidentStaysWhileItsArchiveIsBeingMade) {
   const std::string id = Sealed();
   ASSERT_FALSE(id.empty());

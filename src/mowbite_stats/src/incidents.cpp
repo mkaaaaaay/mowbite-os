@@ -152,7 +152,7 @@ class Incidents::Worker {
       busy_ = true;
       lock.unlock();
       std::function<void()> then;
-      // A job that throws (a damaged file) is dropped; the node goes on.
+      // A job that throws anyway is dropped; the node goes on.
       try {
         then = job();
       } catch (const std::exception&) {
@@ -344,7 +344,13 @@ void Incidents::LinkOpen() {
     sealing_.insert(id);
     worker_->Post([this, incident = *incident, context]() -> std::function<void()> {
       std::string why;
-      const bool ok = store_.Seal(incident, context, &why);
+      bool ok = false;
+      // A damaged file that throws counts as a failed try; the incident does not stay locked.
+      try {
+        ok = store_.Seal(incident, context, &why);
+      } catch (const std::exception& e) {
+        why = e.what();
+      }
       return [this, id = incident.id, ok, why] {
         sealing_.erase(id);
         IncidentContext& held = contexts_[id];
@@ -568,7 +574,12 @@ RpcOutcome Incidents::Download(const json& params) {
       preparing_.insert(key);
       worker_->Post([this, key]() -> std::function<void()> {
         std::string why;
-        const bool ok = store_.Prepare(key.first, key.second, &why);
+        bool ok = false;
+        try {
+          ok = store_.Prepare(key.first, key.second, &why);
+        } catch (const std::exception& e) {
+          why = e.what();
+        }
         return [this, key, ok, why] {
           preparing_.erase(key);
           if (!ok) prepare_failed_[key] = why;
