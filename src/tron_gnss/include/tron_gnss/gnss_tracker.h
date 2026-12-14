@@ -77,13 +77,13 @@ class GnssTracker {
   // now_s is a monotonic clock, only differences are used.
   std::optional<GnssPose> Update(const NmeaMessage& message, double now_s);
 
-  // The host's own age of the corrections (s since it last passed RTCM to the receiver), nullopt if it never did. While
-  // set, the larger of it and the receiver's age counts against max_correction_age.
+  // The host's own age of the corrections (BoardLink::host_correction_age), nullopt while none of the host count.
+  // While set, the larger of it and the receiver's age counts against max_correction_age.
   void SetHostCorrectionAge(const std::optional<double>& age_s) {
     host_correction_age_s_ = age_s;
   }
-  // While set, RTK fixed counts as float until the host has passed on corrections: with NTRIP set up a fix before
-  // that may rest on a LoRa base, which has a reference of its own (G24).
+  // While set, RTK fixed counts as float while no corrections of the host count: with NTRIP set up such a fix may
+  // rest on a LoRa base, which has a reference of its own (G24).
   void SetHostCorrectionsRequired(bool required) {
     host_required_ = required;
   }
@@ -100,7 +100,7 @@ class GnssTracker {
   std::optional<double> last_old_correction_age() const {
     return last_old_correction_age_;
   }
-  // Fixed solutions counted as float because the host had not passed on corrections yet.
+  // Fixed solutions counted as float because no corrections of the host counted.
   uint64_t fixed_before_host() const {
     return fixed_before_host_;
   }

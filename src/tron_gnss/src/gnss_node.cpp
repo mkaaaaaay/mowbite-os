@@ -221,13 +221,14 @@ class GnssNode : public rclcpp::Node {
   void CheckAccessFile() {
     if (access_file_.empty()) return;
     std::error_code ec;
-    const bool required = std::filesystem::exists(access_file_, ec);
+    // Unreadable counts as set up: the stricter rule.
+    const bool required = std::filesystem::exists(access_file_, ec) || ec;
     tracker_->SetHostCorrectionsRequired(required);
     if (host_required_ && *host_required_ == required) return;
     host_required_ = required;
     if (required) {
-      RCLCPP_INFO(get_logger(), "%s is there: RTK fixed counts once corrections from NTRIP went to the receiver",
-                  access_file_.c_str());
+      RCLCPP_INFO(get_logger(), "%s is there%s: RTK fixed counts only with corrections from NTRIP that went to the "
+                  "receiver while the RTK board reported ON", access_file_.c_str(), ec ? " or unreadable" : "");
     } else {
       RCLCPP_INFO(get_logger(), "No %s: RTK fixed counts with corrections from any source", access_file_.c_str());
     }
@@ -369,7 +370,8 @@ class GnssNode : public rclcpp::Node {
     const tron::BoardState before = board_.state();
     board_.OnBoardReport(on, now);
     if (board_.state() != before) {
-      RCLCPP_INFO(get_logger(), "RTK board reports network RTK %s", on ? "ON" : "OFF (LoRa)");
+      RCLCPP_INFO(get_logger(), "RTK board reports network RTK %s", on ? "ON" : "OFF (LoRa): with NTRIP set up RTK "
+                  "fixed counts as float until corrections went to the receiver again");
     }
   }
 
