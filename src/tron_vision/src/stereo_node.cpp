@@ -232,17 +232,20 @@ void StereoNode::OnStatus(const mowbite_msgs::msg::HardwareStatus& msg) {
   mower_ = mower;
 }
 
-// The loop starts once the RTSP port is had; until then the camera reports itself failed and the next try follows.
+// The RTSP port is tried again until it is had. Without the obstacles the loop starts with it: until then the camera
+// reports itself failed. With them the loop runs at once, only the picture waits for the port.
 void StereoNode::TryListen() {
   const double now = MonotonicSeconds();
-  if (now < next_listen_) return;
-  next_listen_ = now + kListenRetryS;
-  std::string error;
-  if (!server_->Listen(error)) {
-    failed_.state = StereoState::kFailed;
-    failed_.detail = "RTSP port " + std::to_string(rtsp_port_) + ": " + error;
-    return;
+  if (!listening_ && now >= next_listen_) {
+    next_listen_ = now + kListenRetryS;
+    std::string error;
+    listening_ = server_->Listen(error);
+    if (!listening_) {
+      failed_.state = StereoState::kFailed;
+      failed_.detail = "RTSP port " + std::to_string(rtsp_port_) + ": " + error;
+    }
   }
+  if (loop_ || (!listening_ && !obstacles_)) return;
   loop_ = std::make_unique<StereoLoop>(std::move(*waiting_config_), *camera_, *encoder_, *server_, *guard_,
                                        MonotonicSeconds, obstacles_.get());
   waiting_config_.reset();
@@ -261,6 +264,7 @@ void StereoNode::Run() {
   mowbite_watch::Watch watch("tron_stereo_loop", kWatchLimit);
   while (running_) {
     bool go_on = true;
+    TryListen();
     if (loop_) {
       MowerView mower;
       {
@@ -272,7 +276,6 @@ void StereoNode::Run() {
       go_on = loop_->Step();
     } else {
       std::this_thread::sleep_for(kFailedWait);
-      TryListen();
     }
     watch.Sign();
     const StereoStatus& status = loop_ ? loop_->Status() : failed_;
@@ -288,7 +291,8 @@ void StereoNode::Run() {
       logged_gain_error_ = status.gain_error;
       if (!logged_gain_error_.empty()) RCLCPP_WARN(get_logger(), "Gain wish: %s", logged_gain_error_.c_str());
     }
-    PublishCamera(status);
+    // Without the port nobody can watch, whatever the loop does.
+    PublishCamera(listening_ ? status : failed_);
     const double now = MonotonicSeconds();
     if (obstacles_) {
       ObstacleReport report;
