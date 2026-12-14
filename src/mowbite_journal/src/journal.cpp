@@ -22,6 +22,7 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <thread>
 
@@ -514,8 +515,7 @@ class Journal::Impl {
 
   // Closes the segment after a block that was not written; its records go into the gap of the next segment.
   void CloseLosing(const std::vector<Part>& parts, const std::string& why) {
-    close(fd_);
-    fd_ = -1;
+    CloseSegment();
     for (const auto& part : parts) Lose(part.data, part.size, {}, why);
   }
 
@@ -537,6 +537,7 @@ class Journal::Impl {
     std::snprintf(name, sizeof(name), "%06u", segment_index_);
     const std::string path = run_dir_ + "/" + name + kSegmentSuffix;
     fd_ = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    segment_path_ = path;
     if (fd_ < 0) {
       Fail("cannot create " + path + ": " + std::strerror(errno));
       return false;
@@ -576,10 +577,16 @@ class Journal::Impl {
     if (fd_ < 0) return;
     const double start = Seconds();
     fsync(fd_);
-    close(fd_);
-    fd_ = -1;
+    CloseSegment();
     std::lock_guard<std::mutex> lock(stats_mutex_);
     stats_.longest_write_s = std::max(stats_.longest_write_s, Seconds() - start);
+  }
+
+  // The age limit of this run's segments counts from their closing on the steady clock, not by the wall clock.
+  void CloseSegment() {
+    close(fd_);
+    fd_ = -1;
+    closed_s_[segment_path_] = Seconds();
   }
 
   json StatsJson() const {
@@ -595,8 +602,9 @@ class Journal::Impl {
             {"streams", streams}};
   }
 
-  // Whole old runs first, then the oldest closed segments of this run; the age limit the same way, only for times of
-  // a set clock. A run that ended without a segment goes by the age of its folder.
+  // Whole old runs first, then the oldest closed segments of this run; the age limit the same way, for old runs only
+  // with times of a set clock, for this run by the steady clock. A run that ended without a segment goes by the age of
+  // its folder.
   void KeepLimits() {
     std::vector<std::string> runs;
     DIR* dir = opendir(options_.dir.c_str());
@@ -653,9 +661,12 @@ class Journal::Impl {
       // The open segment is the last one; it stays.
       for (size_t i = 0; i + 1 < run.segments.size(); ++i) {
         const auto& file = run.segments[i];
-        if (total <= max_bytes && !aged(file.mtime)) break;
+        const auto closed = closed_s_.find(file.path);
+        const bool own_aged = closed != closed_s_.end() && Seconds() - closed->second > max_age_s;
+        if (total <= max_bytes && !own_aged) break;
         if (unlink(file.path.c_str()) == 0) {
           total -= static_cast<double>(file.bytes);
+          closed_s_.erase(file.path);
           ++removed;
         }
       }
@@ -695,6 +706,8 @@ class Journal::Impl {
   ZSTD_CCtx* zstd_ = nullptr;
   int fd_ = -1;
   unsigned segment_index_ = 0;
+  std::string segment_path_;
+  std::map<std::string, double> closed_s_;
   double segment_start_s_ = 0;
   uint64_t segment_bytes_ = 0;
   std::vector<uint8_t> block_;

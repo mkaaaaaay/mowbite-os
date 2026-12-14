@@ -430,6 +430,69 @@ TEST_F(JournalTest, ARunWithoutItsFirstSegmentIsNotReplayable) {
   EXPECT_NE(report.lines[0].find("segment 0 is missing"), std::string::npos) << report.lines[0];
 }
 
+// A segment created just before the power went holds nothing, not even its header: the run before it stays readable.
+TEST_F(JournalTest, AnEmptyLastSegmentLeavesTheRunReadable) {
+  Record(3);
+  const auto runs = ListRuns(dir_.string());
+  ASSERT_EQ(runs.size(), 1u);
+  const fs::path run = runs[0];
+  const auto segments = ListRun(run.string()).segments;
+  ASSERT_EQ(segments.size(), 1u);
+  std::ofstream(run / "000001.mbj");
+  std::ofstream(run / "000002.mbj") << "MBJ";
+  Segment segment;
+  std::string error;
+  ASSERT_TRUE(ReadSegment((run / "000001.mbj").string(), &segment, &error)) << error;
+  EXPECT_TRUE(segment.records.empty());
+  EXPECT_EQ(segment.problem, "cut off in its file header");
+  std::ofstream(run / "000003.mbj") << "XYZ";
+  EXPECT_FALSE(ReadSegment((run / "000003.mbj").string(), &segment, &error));
+  fs::remove(run / "000003.mbj");
+  EXPECT_FALSE(Timeline({run.string()}, INT64_MIN, INT64_MAX, 1 << 20, &error).empty()) << error;
+  const CheckReport report = CheckRuns(dir_.string(), registry_);
+  EXPECT_NE(report.outcome, CheckOutcome::kError) << (report.lines.empty() ? "" : report.lines[0]);
+  EXPECT_TRUE(AnonymizeRun(run.string(), (dir_ / "anon").string(), registry_, AnonymizeOptions{}, &error)) << error;
+}
+
+// A wall clock that jumps does not age the closed segments of the running run; their age counts on the steady clock.
+TEST_F(JournalTest, TheRunningRunAgesByTheSteadyClock) {
+  options_.segment_s = 0.1;
+  options_.flush_s = 0.05;
+  options_.max_days = 1;
+  std::string error;
+  auto journal = Journal::Create(options_, &error);
+  ASSERT_TRUE(journal) << error;
+  Journaled<toy::Toy> core(journal.get(), toy::ToyConfig{});
+  const fs::path first = fs::path(journal->GetStats().run_dir) / "000000.mbj";
+  ASSERT_TRUE(WaitFor(
+      [&] {
+        core.Call<&toy::Toy::Add>(1.0);
+        return journal->GetStats().segments >= 2;
+      },
+      2.0));
+  Touch(first, std::time(nullptr) - 20 * 86400);
+  for (int i = 0; i < 20; ++i) {
+    core.Call<&toy::Toy::Add>(1.0);
+    Wait(0.02);
+  }
+  EXPECT_TRUE(fs::exists(first));
+  journal.reset();
+  // A limit of a fraction of a second: closed segments of the run go, the last one stays.
+  options_.max_days = 0.3 / 86400;
+  options_.dir = (dir_ / "second").string();
+  fs::create_directories(options_.dir);
+  auto second = Journal::Create(options_, &error);
+  ASSERT_TRUE(second) << error;
+  Journaled<toy::Toy> again(second.get(), toy::ToyConfig{});
+  const fs::path start = fs::path(second->GetStats().run_dir) / "000000.mbj";
+  ASSERT_TRUE(WaitFor(
+      [&] {
+        again.Call<&toy::Toy::Add>(1.0);
+        return !fs::exists(start);
+      },
+      3.0));
+}
+
 // The run directory goes aside and a file takes its place, so that no segment can be created there, also as root.
 struct MovedRun {
   fs::path run;

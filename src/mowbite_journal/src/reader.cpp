@@ -23,6 +23,16 @@ bool ReadSegment(const std::string& path, Segment* segment, std::string* error) 
   std::vector<uint8_t> bytes(static_cast<size_t>(file.tellg()));
   file.seekg(0);
   file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+  segment->raw.clear();
+  segment->records.clear();
+  segment->problem.clear();
+  // Created but cut off before its header was on the disk (power lost): a segment without records.
+  if (bytes.size() < kFileHeaderSize &&
+      std::equal(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(std::min<size_t>(bytes.size(), 4)),
+                 kMagic)) {
+    segment->problem = "cut off in its file header";
+    return true;
+  }
   if (bytes.size() < kFileHeaderSize || std::memcmp(bytes.data(), kMagic, 4) != 0) {
     if (error) *error = path + " is no journal segment";
     return false;
@@ -34,9 +44,6 @@ bool ReadSegment(const std::string& path, Segment* segment, std::string* error) 
                         std::to_string(kFormatVersion);
     return false;
   }
-  segment->raw.clear();
-  segment->records.clear();
-  segment->problem.clear();
   size_t at = kFileHeaderSize;
   while (at < bytes.size()) {
     if (bytes.size() - at < kBlockHeaderSize) {
