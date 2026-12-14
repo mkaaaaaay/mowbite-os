@@ -384,7 +384,9 @@ void Incidents::FindCrashes(int64_t now_ns, double wall_s, Notices* notices) {
       }
     }
   }
-  for (const mowbite_journal::RunInfo& run : runs_) {
+  // Open refreshes runs_, so the loop walks a copy.
+  const std::vector<mowbite_journal::RunInfo> runs = runs_;
+  for (const mowbite_journal::RunInfo& run : runs) {
     present.insert(run.name);
     if (run.active || seen_.count(run.name) != 0) continue;
     seen_.insert(run.name);
