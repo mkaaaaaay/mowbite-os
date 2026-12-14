@@ -734,6 +734,25 @@ TEST_F(FilterTest, LimitsOfNoNumberLetNothingMove) {
   EXPECT_EQ(d.out->angular, 0);
 }
 
+// The logic bounds max_position_accuracy; this filter has a ceiling of its own besides.
+TEST_F(FilterTest, AnAccuracyLimitAboveTheCeilingCountsAsTheCeiling) {
+  filter_.SetMaxPositionAccuracy(50);
+  accuracy_ = kMaxPositionAccuracyCeiling + 0.1;
+  Run(now_ + 0.1);
+  EXPECT_NE(Cmd(Source::kFollower, 0.2).refusal, "");
+  accuracy_ = kMaxPositionAccuracyCeiling;
+  Run(now_ + 0.1);
+  EXPECT_TRUE(Moves(Cmd(Source::kFollower, 0.2))) << filter_.LastRefusal();
+}
+
+TEST(ImuMounting, OnlyWithinItsOwnBound) {
+  EXPECT_TRUE(ImuMountingFits(0, 0.079));
+  EXPECT_TRUE(ImuMountingFits(-kMaxImuMounting, kMaxImuMounting));
+  EXPECT_FALSE(ImuMountingFits(M_PI, 0));
+  EXPECT_FALSE(ImuMountingFits(0, -0.3));
+  EXPECT_FALSE(ImuMountingFits(std::nan(""), 0));
+}
+
 TEST_F(FilterTest, AnAccuracyLimitOfZeroOrNoNumberIsIgnored) {
   filter_.SetMaxPositionAccuracy(0);
   filter_.SetMaxPositionAccuracy(-1);

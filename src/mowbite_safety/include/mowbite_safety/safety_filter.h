@@ -2,6 +2,7 @@
 #define MOWBITE_SAFETY_SAFETY_FILTER_H
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -58,6 +59,17 @@ using mowbite_hold::kReasonUnexpectedRestart;
 
 // robot_state of the logic comes once a second; older, the stop without a login does not know the job and latches.
 constexpr double kLogicStateTimeout = 2.5;
+
+// Bounds of this filter of its own, beside those of the logic: max_position_accuracy never above this (m), and the
+// mounting of the IMU taken only up to this from level (rad, 15 deg).
+constexpr double kMaxPositionAccuracyCeiling = 0.3;
+constexpr double kMaxImuMounting = 0.26;
+
+// A mounting of the IMU from /mowbite_geometry this filter takes: numbers, each within kMaxImuMounting.
+inline bool ImuMountingFits(double roll, double pitch) {
+  return std::isfinite(roll) && std::isfinite(pitch) && std::abs(roll) <= kMaxImuMounting &&
+         std::abs(pitch) <= kMaxImuMounting;
+}
 
 struct SafetyConfig {
   // TILT: the body more than tilt_limit degrees off the vertical for tilt_time s; a release needs it below
@@ -158,6 +170,7 @@ class SafetyFilter {
   // map/json, and whether map/status says it fits the datum.
   void SetMap(const std::string& map_json);
   void SetMapFits(bool fits);
+  // Above kMaxPositionAccuracyCeiling counts as the ceiling; 0, below or no number is ignored.
   void SetMaxPositionAccuracy(double accuracy);
   // m from base_link to the farthest point of the body (robot.geometry); 0 or less: not known, kAlign does not pass.
   void SetBodyRadius(double radius);

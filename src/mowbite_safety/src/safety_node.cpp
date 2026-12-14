@@ -212,11 +212,13 @@ class SafetyNode : public rclcpp::Node {
     if (!(config.tilt_release > 0 && config.tilt_release < config.tilt_limit && config.tilt_limit < 90) ||
         !(config.tilt_time >= 0) || !(config.fence_margin >= 0) || !(config.imu_timeout > 0) ||
         !(config.pose_timeout > 0) || !(config.hw_timeout > 0) || !(config.dock_max_position_accuracy > 0) ||
+        !(config.max_position_accuracy > 0 && config.max_position_accuracy <= kMaxPositionAccuracyCeiling) ||
         !(config.dock_accuracy_per_m >= 0 && config.dock_accuracy_per_m <= kMaxDockAccuracyPerM) ||
         !(config.ramp_linear >= 0 && std::isfinite(config.ramp_linear)) ||
         !(config.ramp_angular >= 0 && std::isfinite(config.ramp_angular))) {
       throw std::invalid_argument(
           "mowbite_safety: tilt_release < tilt_limit < 90, timeouts and dock_max_position_accuracy above 0, "
+          "max_position_accuracy above 0 and at most 0.3, "
           "dock_accuracy_per_m from 0 to 0.2, ramp_linear and ramp_angular 0 or above needed");
     }
     RCLCPP_INFO(get_logger(), "Tilt limit %.1f deg for %.1f s, release below %.1f deg; fence %.2f m beyond the areas; "
@@ -266,6 +268,11 @@ class SafetyNode : public rclcpp::Node {
     const double roll = params["imu_roll"].get<double>();
     const double pitch = params["imu_pitch"].get<double>();
     if (!std::isfinite(roll) || !std::isfinite(pitch)) return;
+    if (!ImuMountingFits(roll, pitch)) {
+      RCLCPP_WARN(get_logger(), "IMU mounting roll %.1f deg, pitch %.1f deg beyond %.0f deg: kept the one before",
+                  roll * 180.0 / M_PI, pitch * 180.0 / M_PI, kMaxImuMounting * 180.0 / M_PI);
+      return;
+    }
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (roll == imu_roll_ && pitch == imu_pitch_) return;

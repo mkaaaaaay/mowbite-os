@@ -141,7 +141,9 @@ void SafetyFilter::SetMapFits(bool fits) {
 }
 
 void SafetyFilter::SetMaxPositionAccuracy(double accuracy) {
-  if (accuracy > 0 && std::isfinite(accuracy)) config_.max_position_accuracy = accuracy;
+  if (accuracy > 0 && std::isfinite(accuracy)) {
+    config_.max_position_accuracy = std::min(accuracy, kMaxPositionAccuracyCeiling);
+  }
 }
 
 void SafetyFilter::SetBodyRadius(double radius) {
