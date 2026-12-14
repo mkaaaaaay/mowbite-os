@@ -813,7 +813,9 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   For the installer's trial start, `checks.json` lists what has to work under the new kernel: only paths that exist
   while a device is bound (a driver's own folder under `/sys/bus/*/drivers` exists without any device once the driver
   is built in), and only parts every variant of the mower has and has powered at start (the Tron: no modem check, it
-  comes with an EG25-G or an EC200A, and the modem stays off until the mobile service starts it).
+  comes with an EG25-G or an EC200A, and the modem stays off until the mobile service starts it). Name the device at
+  its driver, not a class name alone: `ttyS9` or `watchdog0` can belong to another device once the right one fails to
+  bind.
 - The app comes from `mowbite-web` (`web/mowbite_web.py`, standard library only): port 80 from
   `mowbite-web.socket`, the service as its own user `mowbite-web` in no group, no root, no capability, nothing to
   write. GET and HEAD only, `/cgi-bin/*` is always 404 (the app reads that as "no container"); only `/app.json`,
