@@ -600,9 +600,10 @@ TEST_F(StereoNodeTest, ObstaclesAddOnlyTheirTopics) {
 }
 
 // model own takes model, classes and scores from own.; the vendor's values beside them, such as kind_ignore, stay out.
+// model shadow keeps the vendor's and puts the own one beside it.
 TEST_F(StereoNodeTest, TheOwnModelTakesItsValuesFromOwn) {
   test::TempDir dir;
-  for (const std::string model : {"vendor", "own", "other"}) {
+  for (const std::string model : {"vendor", "own", "shadow", "other"}) {
     rclcpp::NodeOptions options = Options(dir.Path(), FreePort(), "/nonexistent/librockchip_mpp.so.1");
     options.append_parameter_override("obstacles", true);
     options.append_parameter_override("model", model);
@@ -631,6 +632,20 @@ TEST_F(StereoNodeTest, TheOwnModelTakesItsValuesFromOwn) {
     EXPECT_EQ(got.kinds.animal, animal) << model;
     EXPECT_EQ(got.kinds.ignore, ignore) << model;
     EXPECT_EQ(got.known_height.size(), own ? 1U : 0U) << model;
+    const ShadowConfig& shadow = got.shadow;
+    if (model != "shadow") {
+      EXPECT_TRUE(shadow.model_path.empty()) << model;
+      continue;
+    }
+    EXPECT_EQ(shadow.model_path, "/o/model.rknn");
+    EXPECT_EQ(shadow.labels_path, "/o/labels.txt");
+    EXPECT_TRUE(shadow.swap_rb);
+    EXPECT_FLOAT_EQ(shadow.decode.score_threshold, 0.4F);
+    EXPECT_EQ(shadow.kinds.animal, (std::vector<std::string>{"dog", "bird"}));
+    EXPECT_TRUE(shadow.kinds.ignore.empty());
+    EXPECT_EQ(shadow.npu_core, 1);
+    EXPECT_EQ(shadow.photos.max_bytes, size_t{50} << 20);
+    EXPECT_EQ(shadow.photos.dir, "/var/lib/mowbite-vision/shadow");
   }
 }
 

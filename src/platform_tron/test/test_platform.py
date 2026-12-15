@@ -197,10 +197,13 @@ def test_the_sensitivities_follow_the_object_scores_of_the_stereo_camera(launche
 
 
 # stereo_model picks the model of the obstacles; a slip in os.conf keeps the vendor's.
-@pytest.mark.parametrize("switch, model", [("own", "own"), (" OWN ", "own"), ("vendor", "vendor"),
-                                           ("v4", "vendor"), ("", "vendor")])
+@pytest.mark.parametrize("switch, model", [("own", "own"), (" OWN ", "own"), ("shadow", "shadow"),
+                                           ("vendor", "vendor"), ("v4", "vendor"), ("", "vendor")])
 def test_the_stereo_model_follows_its_switch(camera_params, switch, model):
-    assert camera_params(stereo_model=switch)["tron_stereo"]["model"] == model
+    stereo = camera_params(stereo_model=switch)["tron_stereo"]
+    assert stereo["model"] == model
+    # Two models need more memory than the limit of the node.
+    assert stereo.get("max_rss_mb") == (platform.SHADOW_MAX_RSS_MB if model == "shadow" else None)
 
 
 def test_the_vendor_files_leave_the_own_model_alone(camera_params, vendor_ai):
@@ -216,7 +219,7 @@ def test_the_sensitivities_follow_the_model_of_the_stereo_camera(launched, tmp_p
     (tmp_path / "tron.yaml").write_text(
         "tron_stereo:\n  ros__parameters:\n    object_score:\n      careful: 0.15\n"
         "    own:\n      object_score:\n        relaxed: 0.45\n")
-    assert levels("vendor") == ["careful", "normal"]
+    assert levels("vendor") == levels("shadow") == ["careful", "normal"]
     assert levels("own") == ["normal", "relaxed"]
 
 
