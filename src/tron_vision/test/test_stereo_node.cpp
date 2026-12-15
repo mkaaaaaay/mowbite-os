@@ -11,6 +11,7 @@
 #include <mowbite_msgs/msg/camera.hpp>
 #include <mowbite_msgs/msg/hardware_status.hpp>
 #include <mowbite_msgs/msg/obstacles.hpp>
+#include <mowbite_msgs/srv/camera_shot.hpp>
 #include <mutex>
 #include <rclcpp/rclcpp.hpp>
 #include <set>
@@ -596,6 +597,35 @@ TEST_F(StereoNodeTest, ObstaclesAddOnlyTheirTopics) {
     ASSERT_EQ(info.size(), 1U) << topic;
     EXPECT_EQ(info[0].qos_profile().durability(), rclcpp::DurabilityPolicy::TransientLocal) << topic;
     EXPECT_EQ(info[0].qos_profile().reliability(), rclcpp::ReliabilityPolicy::Reliable) << topic;
+  }
+}
+
+// hw/camera_shot answers at once: ahead without frames OFF, behind is the rear camera's, an unknown direction INVALID.
+TEST_F(StereoNodeTest, TheCameraShotAnswersWithoutFrames) {
+  using mowbite_msgs::srv::CameraShot;
+  test::TempDir dir;
+  rclcpp::NodeOptions options = Options(dir.Path(), FreePort(), "/nonexistent/librockchip_mpp.so.1");
+  options.append_parameter_override("obstacles", true);
+  auto node = std::make_shared<StereoNode>(options);
+  Spinner spinner;
+  spinner.Add(node);
+  spinner.Start();
+  auto client = spinner.Listener().create_client<CameraShot>("hw/camera_shot");
+  ASSERT_TRUE(client->wait_for_service(2s));
+  for (const auto& [direction, reason] : std::vector<std::pair<std::string, std::string>>{
+           {CameraShot::Request::DIRECTION_AHEAD, CameraShot::Response::REASON_OFF},
+           {CameraShot::Request::DIRECTION_BEHIND, CameraShot::Response::REASON_OFF},
+           {"up", CameraShot::Response::REASON_INVALID}}) {
+    auto request = std::make_shared<CameraShot::Request>();
+    request->direction = direction;
+    request->before = node->now();
+    auto future = client->async_send_request(request);
+    ASSERT_EQ(future.wait_for(500ms), std::future_status::ready) << direction;
+    const auto response = future.get();
+    EXPECT_FALSE(response->ok) << direction;
+    EXPECT_EQ(response->reason, reason) << direction;
+    EXPECT_EQ(response->source, "stereo") << direction;
+    EXPECT_TRUE(response->jpeg.empty()) << direction;
   }
 }
 
