@@ -138,7 +138,11 @@ if(BUILD_TESTING)
   target_link_libraries(tron_side_node_test tron_side_node_lib)
   target_compile_definitions(tron_side_node_test PRIVATE FAKE_MPP_LIB="$<TARGET_FILE:tron_vision_fake_mpp>")
   add_dependencies(tron_side_node_test tron_vision_fake_mpp)
-  ament_add_gtest(tron_stereo_node_test test/test_stereo_node.cpp)
+  # The watch of a process has 32 places and frees none: the tests of the model choice run in a process of their own.
+  ament_add_gtest_executable(tron_stereo_node_test test/test_stereo_node.cpp)
+  ament_add_gtest_test(tron_stereo_node_test TIMEOUT 120 ENV GTEST_FILTER=-*.TheOwnModel*)
+  ament_add_gtest_test(tron_stereo_node_test TEST_NAME tron_stereo_model_node_test TIMEOUT 60
+                       ENV GTEST_FILTER=*.TheOwnModel*)
   target_link_libraries(tron_stereo_node_test tron_stereo_node_lib)
   target_compile_definitions(tron_stereo_node_test PRIVATE FAKE_MPP_LIB="$<TARGET_FILE:tron_vision_fake_mpp>")
   add_dependencies(tron_stereo_node_test tron_vision_fake_mpp)

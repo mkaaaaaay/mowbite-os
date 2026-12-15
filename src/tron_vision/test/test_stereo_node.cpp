@@ -599,6 +599,41 @@ TEST_F(StereoNodeTest, ObstaclesAddOnlyTheirTopics) {
   }
 }
 
+// model own takes model, classes and scores from own.; the vendor's values beside them, such as kind_ignore, stay out.
+TEST_F(StereoNodeTest, TheOwnModelTakesItsValuesFromOwn) {
+  test::TempDir dir;
+  for (const std::string model : {"vendor", "own", "other"}) {
+    rclcpp::NodeOptions options = Options(dir.Path(), FreePort(), "/nonexistent/librockchip_mpp.so.1");
+    options.append_parameter_override("obstacles", true);
+    options.append_parameter_override("model", model);
+    options.append_parameter_override("model_path", "/v/model.rknn");
+    options.append_parameter_override("labels_path", "/v/labels.txt");
+    options.append_parameter_override("kind_person", std::vector<std::string>{"person"});
+    options.append_parameter_override("kind_ignore", std::vector<std::string>{"dock"});
+    options.append_parameter_override("own.model_path", "/o/model.rknn");
+    options.append_parameter_override("own.labels_path", "/o/labels.txt");
+    options.append_parameter_override("own.swap_rb", true);
+    options.append_parameter_override("own.score_threshold", 0.4);
+    options.append_parameter_override("own.kind_person", std::vector<std::string>{"person"});
+    options.append_parameter_override("own.kind_animal", std::vector<std::string>{"dog", "bird"});
+    options.append_parameter_override("own.known_heights", std::vector<std::string>{"bucket_can=0.3"});
+    ObstacleConfig got;
+    StereoNodeSeams seams;
+    seams.adjust_obstacles = [&got](ObstacleConfig& config) { got = config; };
+    auto node = std::make_shared<StereoNode>(options, seams);
+    const bool own = model == "own";
+    EXPECT_EQ(got.model_path, own ? "/o/model.rknn" : "/v/model.rknn") << model;
+    EXPECT_EQ(got.labels_path, own ? "/o/labels.txt" : "/v/labels.txt") << model;
+    EXPECT_EQ(got.swap_rb, own) << model;
+    EXPECT_FLOAT_EQ(got.decode.score_threshold, own ? 0.4F : DecodeParams{}.score_threshold) << model;
+    const std::vector<std::string> animal = own ? std::vector<std::string>{"dog", "bird"} : std::vector<std::string>{};
+    const std::vector<std::string> ignore = own ? std::vector<std::string>{} : std::vector<std::string>{"dock"};
+    EXPECT_EQ(got.kinds.animal, animal) << model;
+    EXPECT_EQ(got.kinds.ignore, ignore) << model;
+    EXPECT_EQ(got.known_height.size(), own ? 1U : 0U) << model;
+  }
+}
+
 // Without its setup the camera says so on hw/obstacles at the fixed rate, without sight and without obstacles.
 TEST_F(StereoNodeTest, NotSetUpIsSaidAtTheFixedRate) {
   Rig rig;

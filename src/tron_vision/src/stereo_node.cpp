@@ -27,6 +27,9 @@ constexpr double kReportPeriod = 1.0;
 constexpr double kWatchLimit = 2.0;
 constexpr auto kFailedWait = std::chrono::milliseconds(200);
 constexpr double kListenRetryS = 5.0;
+// Values of the parameter model: the vendor's model of the files, or the own one with its values under own.
+constexpr char kVendor[] = "vendor";
+constexpr char kOwn[] = "own";
 
 std::string StateText(const StereoStatus& status) {
   std::string text = StateName(status.state);
@@ -38,32 +41,42 @@ std::string Joined(const std::string& a, const std::string& b) {
   return a.empty() ? b : a + ", " + b;
 }
 
-// The parameters of the obstacles; what is missing goes to not_set_up.
-void ReadObstacleConfig(rclcpp::Node& node, ObstacleConfig& config) {
-  config.library_path = node.declare_parameter("library_path", config.library_path);
-  config.model_path = node.declare_parameter("model_path", config.model_path);
-  config.labels_path = node.declare_parameter("labels_path", config.labels_path);
-  config.npu_core = static_cast<int>(node.declare_parameter("npu_core", static_cast<int64_t>(config.npu_core)));
-  config.swap_rb = node.declare_parameter("swap_rb", config.swap_rb);
+// The model of the obstacles with its classes and scores under `prefix`: none for the vendor's, own. for the own one.
+void ReadModel(rclcpp::Node& node, const std::string& prefix, ObstacleConfig& config) {
+  config.model_path = node.declare_parameter(prefix + "model_path", config.model_path);
+  config.labels_path = node.declare_parameter(prefix + "labels_path", config.labels_path);
+  config.swap_rb = node.declare_parameter(prefix + "swap_rb", config.swap_rb);
   config.decode.score_threshold = static_cast<float>(
-      node.declare_parameter("score_threshold", static_cast<double>(config.decode.score_threshold)));
+      node.declare_parameter(prefix + "score_threshold", static_cast<double>(config.decode.score_threshold)));
   for (size_t i = 0; i < kSensitivityNames.size(); ++i) {
     config.object_score[i] =
-        node.declare_parameter(std::string("object_score.") + kSensitivityNames[i], config.object_score[i]);
+        node.declare_parameter(prefix + "object_score." + kSensitivityNames[i], config.object_score[i]);
   }
-  config.rate = node.declare_parameter("obstacle_rate", config.rate);
-  config.range_max = node.declare_parameter("range_max", config.range_max);
-  config.kinds = ReadClassKinds(node);
-  for (const std::string& entry : node.declare_parameter("known_heights", std::vector<std::string>{})) {
+  config.kinds = ReadClassKinds(node, prefix);
+  for (const std::string& entry : node.declare_parameter(prefix + "known_heights", std::vector<std::string>{})) {
     const size_t eq = entry.find('=');
     char* end = nullptr;
     const double height = eq == std::string::npos ? 0.0 : std::strtod(entry.c_str() + eq + 1, &end);
     if (eq == std::string::npos || eq == 0 || end == nullptr || *end != '\0' || !(height > 0.0 && height < 3.0)) {
-      config.not_set_up = Joined(config.not_set_up, "known_heights needs class=metres, not " + entry);
+      config.not_set_up = Joined(config.not_set_up, prefix + "known_heights needs class=metres, not " + entry);
     } else {
       config.known_height[entry.substr(0, eq)] = height;
     }
   }
+}
+
+// The parameters of the obstacles; what is missing goes to not_set_up.
+void ReadObstacleConfig(rclcpp::Node& node, ObstacleConfig& config) {
+  config.library_path = node.declare_parameter("library_path", config.library_path);
+  config.npu_core = static_cast<int>(node.declare_parameter("npu_core", static_cast<int64_t>(config.npu_core)));
+  const std::string model = node.declare_parameter("model", std::string(kVendor));
+  if (model != kVendor && model != kOwn) {
+    RCLCPP_WARN(node.get_logger(), "model %s is neither %s nor %s: the obstacles take the vendor's", model.c_str(),
+                kVendor, kOwn);
+  }
+  ReadModel(node, model == kOwn ? std::string(kOwn) + "." : "", config);
+  config.rate = node.declare_parameter("obstacle_rate", config.rate);
+  config.range_max = node.declare_parameter("range_max", config.range_max);
   config.calibration_path = node.declare_parameter("calibration_path", config.calibration_path);
   config.factory_calibration_path =
       node.declare_parameter("factory_calibration_path", config.factory_calibration_path);
