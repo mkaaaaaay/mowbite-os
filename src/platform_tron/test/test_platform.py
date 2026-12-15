@@ -196,6 +196,15 @@ def test_the_sensitivities_follow_the_object_scores_of_the_stereo_camera(launche
     assert levels() == ["careful", "normal", "relaxed"]
 
 
+# hw/capabilities offers camera shots only where tron_stereo starts, which answers hw/camera_shot.
+@pytest.mark.parametrize("hardware, stereo, shots", [("true", "on", True), ("true", " On ", True),
+                                                     ("true", "off", False), ("read", "on", False)])
+def test_camera_shots_follow_the_stereo_camera(launched, hardware, stereo, shots):
+    built = launched(hardware=hardware, stereo=stereo)
+    assert built.node(platform.DRIVER)["parameters"][-1]["camera_shots"] is shots
+    assert ("tron_stereo_node" in built.executables()) is shots
+
+
 # The driver names the stereo camera as the obstacle sensor by the id the camera reports itself under.
 def test_the_obstacle_source_is_the_stereo_camera():
     with open(PLATFORM_FILE) as f:
