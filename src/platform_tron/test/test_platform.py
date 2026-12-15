@@ -233,12 +233,12 @@ def test_the_own_model_of_the_files():
     assert not set(own["kind_animal"]) & set(files["/**"]["ros__parameters"]["kind_ignore"])
 
 
-# hw/capabilities offers camera shots only where tron_stereo starts, which answers hw/camera_shot.
+# hw/capabilities offers camera shots where tron_stereo starts, which answers hw/camera_shot; else the files decide.
 @pytest.mark.parametrize("hardware, stereo, shots", [("true", "on", True), ("true", " On ", True),
                                                      ("true", "off", False), ("read", "on", False)])
 def test_camera_shots_follow_the_stereo_camera(launched, hardware, stereo, shots):
     built = launched(hardware=hardware, stereo=stereo)
-    assert built.node(platform.DRIVER)["parameters"][-1]["camera_shots"] is shots
+    assert built.node(platform.DRIVER)["parameters"][-1].get("camera_shots", False) is shots
     assert ("tron_stereo_node" in built.executables()) is shots
 
 
