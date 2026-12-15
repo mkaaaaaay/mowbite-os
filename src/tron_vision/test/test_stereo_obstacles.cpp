@@ -801,7 +801,9 @@ struct ShadowRig {
       ObstacleReport report;
       EXPECT_TRUE(rig.Analyse(report));
       EXPECT_EQ(report.obstacles.size(), 1U);
-      if (!report.obstacles.empty()) EXPECT_EQ(report.obstacles[0].class_name, "person");
+      if (!report.obstacles.empty()) {
+        EXPECT_EQ(report.obstacles[0].class_name, "person");
+      }
       for (std::string& line : rig.Core().TakeShadowLines()) lines.push_back(std::move(line));
       rig.clock += 0.25;
     }
