@@ -19,13 +19,14 @@ import time
 import unittest
 
 import rclpy
-from mowbite_msgs.msg import (HardwareCapabilities, HardwareStatus, MqttPublish, ObstacleStatus, RobotState, RpcError,
-                              RpcRequest, RpcResponse)
+from mowbite_msgs.msg import (HardwareCapabilities, HardwareStatus, MqttPublish, ObstacleStatus, RobotPose, RobotState,
+                              RpcError, RpcMethods, RpcRequest, RpcResponse)
+from mowbite_msgs.srv import SetPose
 from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from obstacle_scene import person  # noqa: E402
-from sim_common import (LATCHED, SimProbe, sim_description, sim_files, sim_program, stop_process,  # noqa: E402
+from sim_common import (HISTORY, LATCHED, SimProbe, sim_description, sim_files, sim_program, stop_process,  # noqa: E402
                         write_json)
 
 WORK = tempfile.mkdtemp(prefix="mowbite_emergency_photo_")
@@ -60,16 +61,30 @@ class Probe(SimProbe):
         self.robot = None
         self.obstacles = None
         self.capabilities = None
+        self.pose = None
+        self.methods = set()
         self.node.create_subscription(RobotState, "bridge/robot_state", self._set("robot"), 10)
         self.node.create_subscription(ObstacleStatus, "obstacles/status", self._set("obstacles"), 10)
         self.node.create_subscription(HardwareCapabilities, "hw/capabilities", self._set("capabilities"), LATCHED)
         self.node.create_subscription(HardwareStatus, "hw/status", self._hw, 10)
+        self.node.create_subscription(RobotPose, "localization/pose", self._set("pose"), 10)
+        self.node.create_subscription(RpcMethods, "bridge/rpc/methods", self._methods, HISTORY)
+        self.set_pose = self.node.create_client(SetPose, "localization/set_pose")
         self.node.create_subscription(MqttPublish, "bridge/publish", self._publish, 100)
         self.action_pub = self.node.create_publisher(String, "bridge/action", 10)
         self.rpc_pub = self.node.create_publisher(RpcRequest, "bridge/rpc/request", 10)
         self.node.create_subscription(RpcResponse, "bridge/rpc/response", self._response, 10)
         self.node.create_subscription(RpcError, "bridge/rpc/error", self._error, 10)
         self.start()
+
+    def _methods(self, msg):
+        if msg.node_id == "mowbite_obstacles":
+            self.methods = set(msg.methods)
+
+
+def photos():
+    """The files in the folder of the photos; it comes with the first one."""
+    return os.listdir(PHOTOS) if os.path.isdir(PHOTOS) else []
 
 
 def fake_obstacles():
@@ -84,6 +99,12 @@ class TestEmergencyPhoto(unittest.TestCase):
         cls.probe = Probe()
         cls.probe.flags()
         cls.fake = fake_obstacles()
+        # Frames count only with a pose that has a heading.
+        p = cls.probe
+        request = SetPose.Request()
+        request.pose.orientation.w = 1.0
+        p.call(p.set_pose, request)
+        assert p.wait(lambda: p.pose is not None and p.pose.heading_valid, 30), "no pose with a heading"
 
     @classmethod
     def tearDownClass(cls):
@@ -131,8 +152,7 @@ class TestEmergencyPhoto(unittest.TestCase):
     def test_1_the_photo_of_an_emergency(self):
         p = self.probe
         self.assertTrue(p.wait(lambda: p.capabilities is not None and p.capabilities.camera_shots, 60))
-        self.assertTrue(p.wait(lambda: "emergency.image" in (p.rpc("rpc.methods", timeout=1.0) or {}).get("result", []),
-                               60), "emergency.image never offered")
+        self.assertTrue(p.wait(lambda: "emergency.image" in p.methods, 60), "emergency.image never offered")
         self.assertTrue(p.wait(lambda: p.obstacles is not None and p.obstacles.sight, 60), "the camera sees nothing")
         since = len(p.events)
         event, took = self.bump()
@@ -156,13 +176,13 @@ class TestEmergencyPhoto(unittest.TestCase):
         self.addCleanup(write_json, SCENE, {"obstacles": []})
         self.assertTrue(p.wait(lambda: p.obstacles is not None and any(t.kind == "PERSON" for t in p.obstacles.tracks),
                                20), "the person is not seen")
-        before = set(os.listdir(PHOTOS))
+        before = set(photos())
         seen = []
         stop = threading.Event()
 
         def watch():
             while not stop.is_set():
-                seen.extend(name for name in os.listdir(PHOTOS) if name not in before)
+                seen.extend(name for name in photos() if name not in before)
                 time.sleep(0.02)
         watcher = threading.Thread(target=watch)
         watcher.start()
@@ -200,11 +220,11 @@ class TestEmergencyPhoto(unittest.TestCase):
 
     def test_5_switched_off_every_photo_goes(self):
         p = self.probe
-        kept = [name for name in os.listdir(PHOTOS) if name.endswith(".jpg")]
+        kept = [name for name in photos() if name.endswith(".jpg")]
         self.assertTrue(kept, "no photo from test 1")
         answer = p.rpc("params.set", {"params": {"/mower_logic/emergency_photos": 0}})
         self.assertIn("result", answer or {}, answer)
-        self.assertTrue(p.wait(lambda: not any(n.endswith(".jpg") for n in os.listdir(PHOTOS)), 10), os.listdir(PHOTOS))
+        self.assertTrue(p.wait(lambda: not any(n.endswith(".jpg") for n in photos()), 10), photos())
         gone = p.rpc("emergency.image", {"name": kept[0]})
         data = ((gone or {}).get("error") or {}).get("data") or {}
         self.assertEqual((data.get("event"), data.get("reason")), ("EMERGENCY_IMAGE_REFUSED", "PHOTO_GONE"), gone)
