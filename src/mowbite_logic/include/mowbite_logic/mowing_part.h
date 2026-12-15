@@ -99,10 +99,6 @@ class MowingPart {
   bool Backing() const {
     return back_.has_value();
   }
-  // Backing out without sight behind the mower: waiting for the watch sensors or going without them.
-  bool BackingBlind() const {
-    return back_ && back_->watch_since.has_value();
-  }
   // Backing out, or getting free backwards: due or on its way; the watch sensors look and objects behind hold.
   bool Reversing() const {
     return back_ || (way_out_ && way_out_->back);

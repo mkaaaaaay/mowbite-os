@@ -924,16 +924,16 @@ bool LogicCore::BladeWanted() const {
     return false;
   }
   if (mowing_.spinup_since()) return true;
-  // Backwards without sight behind the mower the blade stays off, from the wait for the watch on.
-  if (mowing_.BackingBlind()) return false;
+  // Backwards the blade stays off, from the wait for the watch on: nothing proves yet what the watch sensors make
+  // out behind the mower (G41).
+  if (mowing_.Reversing()) return false;
   // From a mow segment on to the next leg in the same area: between the legs and on an approach within the area (the
   // board faults on an on while the blade still runs down). A transit of the plan keeps it off, as the planner made it.
   if (mowing_.blade_carry() && (mowing_.leg() == Leg::kNone || mowing_.leg() == Leg::kApproach)) return true;
   // Around an object the blade runs (G46).
   if (mowing_.leg() == Leg::kDetour) return true;
   const JobPose* pose = mowing_.job().CurrentPose();
-  // Backing out of where a path got stuck too, as on that path.
-  return (mowing_.leg() == Leg::kFollow || mowing_.Backing()) && pose && IsMowKind(pose->kind);
+  return mowing_.leg() == Leg::kFollow && pose && IsMowKind(pose->kind);
 }
 
 void LogicCore::CheckpointNow() {

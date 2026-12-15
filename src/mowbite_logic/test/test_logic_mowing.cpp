@@ -2183,14 +2183,14 @@ TEST(LogicMowing, TheWayBackIsLaidFromWhereThePoseSettled) {
   core.OnPose(PoseAt(1.64, 2));
   EXPECT_EQ(core.NextJobStep(10.0 + kBackSettle - 0.1).kind, JobStep::Kind::kNone);
   EXPECT_EQ(core.RobotState().state, "MOWING");
-  EXPECT_TRUE(core.BladeWanted());
+  EXPECT_FALSE(core.BladeWanted());
   const JobStep back = core.NextJobStep(10.0 + kBackSettle);
   ASSERT_EQ(back.kind, JobStep::Kind::kBack);
   EXPECT_NEAR(back.path.poses.front().x, 1.64, 1e-9);
   EXPECT_NEAR(back.path.poses.back().x, 1.34, 1e-9);
 }
 
-TEST(LogicMowing, AStuckPathBacksOutStraightWithTheBladeOnThenGoesOn) {
+TEST(LogicMowing, AStuckPathBacksOutStraightWithTheBladeOffThenGoesOn) {
   TestCore core = StuckAt();
   EXPECT_EQ(core.RobotState().state, "MOWING");
   const auto events = core.TakeEvents();
@@ -2202,8 +2202,8 @@ TEST(LogicMowing, AStuckPathBacksOutStraightWithTheBladeOnThenGoesOn) {
   EXPECT_EQ(stuck->details["severity"], "info");
   EXPECT_EQ(stuck->details["resume"], "auto");
   EXPECT_FALSE(Find(events, "STATE"));
-  // The blade stays on as on the lane, also before the leg goes out.
-  EXPECT_TRUE(core.BladeWanted());
+  // The blade is off backwards, also before the leg goes out.
+  EXPECT_FALSE(core.BladeWanted());
   const JobStep back = TakeBack(core);
   ASSERT_GE(back.path.poses.size(), 4u);
   EXPECT_NEAR(back.path.poses.front().x, 2.0, 1e-9);
@@ -2215,14 +2215,15 @@ TEST(LogicMowing, AStuckPathBacksOutStraightWithTheBladeOnThenGoesOn) {
   for (size_t i = 1; i < back.path.poses.size(); ++i) {
     EXPECT_LE(back.path.poses[i - 1].x - back.path.poses[i].x, kBackSpacing + 1e-9);
   }
-  EXPECT_TRUE(core.BladeWanted());
+  EXPECT_FALSE(core.BladeWanted());
   EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kNone);
   core.OnPose(PoseAt(1.7, 2));
   core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", "done"));
-  // On along the lane from the pose it got to.
+  // On along the lane from the pose it got to, the blade on again.
   const JobStep on = core.NextJobStep(0);
   ASSERT_EQ(on.kind, JobStep::Kind::kFollow);
   EXPECT_EQ(on.start_index, 2u);
+  EXPECT_TRUE(core.BladeWanted());
   EXPECT_EQ(core.RobotState().state, "MOWING");
 }
 
@@ -2352,7 +2353,6 @@ TEST(LogicMowing, BackingOutWaitsForTheWatchThenGoesWithAWarning) {
   EXPECT_TRUE(core.WatchWanted());
   core.OnObstacleStatus(Rear(false, "NO_SIGNAL"), 1.0);
   EXPECT_EQ(core.NextJobStep(1.0).kind, JobStep::Kind::kNone);
-  // The blade is off from the wait on, also while it goes back without sight.
   EXPECT_FALSE(core.BladeWanted());
   core.OnObstacleStatus(Rear(false, "TOO_DARK"), 5.9);
   EXPECT_EQ(core.NextJobStep(5.9).kind, JobStep::Kind::kNone);
@@ -2376,7 +2376,8 @@ TEST(LogicMowing, BackingOutGoesAtOnceWhileTheWatchSees) {
   core.OnObstacleStatus(Rear(true), 1.0);
   TakeBack(core, 1.0);
   EXPECT_FALSE(Find(core.TakeEvents(), "REVERSING_WITHOUT_SIGHT"));
-  EXPECT_TRUE(core.BladeWanted());
+  // Sight behind the mower does not switch the blade on.
+  EXPECT_FALSE(core.BladeWanted());
 }
 
 TEST(LogicMowing, AnObjectBehindHoldsBackingOutUntilItIsSeenFree) {
@@ -2387,9 +2388,9 @@ TEST(LogicMowing, AnObjectBehindHoldsBackingOutUntilItIsSeenFree) {
   EXPECT_EQ(core.NextJobStep(1.0).kind, JobStep::Kind::kNone);
   EXPECT_FALSE(core.BladeWanted());
   for (double t = 1.1; t < 11.25; t += 0.1) core.OnObstacleStatus(Rear(true), t);
-  // Seen free: the leg backwards from where the mower stands, the blade on again.
+  // Seen free: the leg backwards from where the mower stands, the blade still off.
   TakeBack(core, 11.3);
-  EXPECT_TRUE(core.BladeWanted());
+  EXPECT_FALSE(core.BladeWanted());
 }
 
 TEST(LogicMowing, AnObjectAheadDoesNotHoldBackingOut) {

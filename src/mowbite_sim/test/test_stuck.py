@@ -81,12 +81,14 @@ class TestStuck(unittest.TestCase):
         shutil.rmtree(WORK, ignore_errors=True)
 
     def backs_out(self, at):
-        """The true pose moves backwards from at by about the 0.3 m of backing out; the blade keeps turning."""
+        """The true pose moves backwards from at by about the 0.3 m of backing out, the blade off on the way."""
         p = self.probe
-        frames = len(p.cutter_frames())
+        self.assertTrue(p.wait(lambda: along(at, p.truth()) < -0.05, 15), (at, p.truth()))
+        frames = p.cutter_frames()
+        self.assertTrue(frames and frames[-1]["cutter"] == 0, "the blade was on backing out")
         self.assertTrue(p.wait(lambda: along(at, p.truth()) < -0.2, 15), (at, p.truth()))
         self.assertGreater(along(at, p.truth()), -0.40, p.truth())
-        self.assertTrue(all(f["cutter"] != 0 for f in p.cutter_frames()[frames:]), "the blade went off backing out")
+        self.assertTrue(all(f["cutter"] == 0 for f in p.cutter_frames()[len(frames):]), "the blade ran backing out")
 
     def test_01_lawn_and_an_aligned_heading(self):
         p = self.probe
