@@ -188,8 +188,15 @@ bash -n "$TREE/usr/lib/mowbite/run-os" && bash -n "$TREE/usr/lib/mowbite/os-setu
 for f in mowbite-update mowbite-host; do
     python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$TREE/usr/sbin/$f"; result "$f parses" $?
 done
-diff -r --exclude=__pycache__ "$HERE/../../../host/mowbite_host" "$TREE/usr/lib/mowbite-host/mowbite_host" > /dev/null
+diff -r --exclude=__pycache__ --exclude=kernel "$HERE/../../../host/mowbite_host" "$TREE/usr/lib/mowbite-host/mowbite_host" \
+    > /dev/null
 result "library of mowbite-host as in host/ of the repo" $?
+# pack.sh puts the kernel rules of the Tron beside the library, in mowbite_host/kernel.
+same=0
+for f in checks.json features.json; do
+    cmp -s "$HERE/../kernel/$f" "$TREE/usr/lib/mowbite-host/mowbite_host/kernel/$f" || same=1
+done
+result "kernel rules of mowbite-host as in platform/tron/kernel" $same
 cmp -s "$HERE/../../../host/boot/mowbite_boot.py" "$TREE/usr/lib/mowbite-boot/mowbite_boot.py"
 result "mowbite_boot as in host/boot of the repo" $?
 python3 -I -c 'import json, sys; m = json.load(open(sys.argv[1]))
