@@ -2,6 +2,7 @@
 //   classes <n>             class channels per scale (default 22)
 //   input <h> <w> <c>       input dims (default 640 480 3)
 //   outputs <n>             number of outputs reported (default 9)
+//   yolox                   YOLOX head per scale: box [1,4,h,w], objectness, classes (default: bins, classes, sum)
 //   hit <class> <score> <stride> <col> <row> <l> <t> <r> <b>
 //                           one detection: cell of that scale, class score, side distances in cells
 //   fail_init               rknn_init fails
@@ -46,6 +47,7 @@ struct Fake {
   uint32_t classes = 22;
   uint32_t in_dims[3] = {640, 480, 3};
   uint32_t outputs = 9;
+  bool yolox = false;
   bool fail_run = false;
   int run_ms = 0;
   int slow_every = 1;
@@ -83,7 +85,8 @@ TensorAttr Attr(const Fake& f, uint32_t index) {
   const uint32_t branch = index / 3;
   const uint32_t kind = index % 3;
   const uint32_t stride = kStrides[branch % 3];
-  const uint32_t channels = kind == 0 ? 64 : kind == 1 ? f.classes : 1;
+  const uint32_t channels = f.yolox ? (kind == 0 ? 4 : kind == 1 ? 1 : f.classes)
+                                    : (kind == 0 ? 64 : kind == 1 ? f.classes : 1);
   const uint32_t dims[4] = {1, channels, f.in_dims[0] / stride, f.in_dims[1] / stride};
   std::memcpy(a.dims, dims, sizeof(dims));
   std::snprintf(a.name, sizeof(a.name), "out%u", index);
@@ -118,6 +121,15 @@ void Fill(Fake& f) {
     const uint32_t width = f.in_dims[1] / h.stride;
     const uint32_t plane = width * (f.in_dims[0] / h.stride);
     const uint32_t cell = h.row * width + h.col;
+    if (f.yolox) {
+      // Objectness the score, class 1; center and log size of the box the sides give.
+      f.data[3 * b + 1][cell] = Quant(h.score, kScoreZp, kScoreScale);
+      f.data[3 * b + 2][h.cls * plane + cell] = Quant(1.0F, kScoreZp, kScoreScale);
+      const float reg[4] = {0.5F + 0.5F * (h.side[2] - h.side[0]), 0.5F + 0.5F * (h.side[3] - h.side[1]),
+                            std::log(h.side[0] + h.side[2]), std::log(h.side[1] + h.side[3])};
+      for (uint32_t k = 0; k < 4; k++) f.data[3 * b][k * plane + cell] = Quant(reg[k], kBoxZp, kBoxScale);
+      continue;
+    }
     f.data[3 * b + 1][h.cls * plane + cell] = Quant(h.score, kScoreZp, kScoreScale);
     f.data[3 * b + 2][cell] = Quant(h.score, kScoreZp, kScoreScale);
     for (uint32_t s = 0; s < 4; s++) {
@@ -142,6 +154,8 @@ int rknn_init(Context* context, void* model, uint32_t size, uint32_t, void*) {
       in >> f.in_dims[0] >> f.in_dims[1] >> f.in_dims[2];
     } else if (word == "outputs") {
       in >> f.outputs;
+    } else if (word == "yolox") {
+      f.yolox = true;
     } else if (word == "hit") {
       Hit h{};
       in >> h.cls >> h.score >> h.stride >> h.col >> h.row >> h.side[0] >> h.side[1] >> h.side[2] >> h.side[3];

@@ -565,15 +565,16 @@ TEST(YuyvJpeg, EncodesTheLeftEye) {
   EXPECT_FALSE(jpeg.Encode(frame.data(), 639, 480, 2560, 80, out, error));
 }
 
-// The model input of an eye pixel: the eye scaled by 3/4 into 480 x 360, 140 lines below the top.
-Point2 ModelPixel(double x, double y) {
-  return {0.75 * x, 0.75 * y + 140.0};
+// The model input of an eye pixel: upright, the eye scaled by 3/4 into 480 x 360, 140 lines below the top;
+// landscape, the eye as it is.
+Point2 ModelPixel(double x, double y, bool landscape = false) {
+  return landscape ? Point2{x, y} : Point2{0.75 * x, 0.75 * y + 140.0};
 }
 
 // A hit line for the stand-in runtime at stride 8 that gives about this box of the left eye.
-std::string HitFor(const PixelBox& box, int cls, double score = 0.9) {
-  const Point2 a = ModelPixel(box.x1, box.y1);
-  const Point2 b = ModelPixel(box.x2, box.y2);
+std::string HitFor(const PixelBox& box, int cls, double score = 0.9, bool landscape = false) {
+  const Point2 a = ModelPixel(box.x1, box.y1, landscape);
+  const Point2 b = ModelPixel(box.x2, box.y2, landscape);
   const int col = static_cast<int>(std::floor(0.5 * (a.x + b.x) / 8.0));
   const int row = static_cast<int>(std::floor(0.5 * (a.y + b.y) / 8.0));
   const auto side = [](double v) { return std::to_string(std::clamp(std::lround(v), 0L, 15L)); };
@@ -750,6 +751,26 @@ TEST(ObstacleCore, FindsAThingOnTheGroundWithItsSpread) {
   EXPECT_DOUBLE_EQ(report.view.range_max, 3.0);
   EXPECT_EQ(rig.Core().Status().analyses, 1U);
   EXPECT_NE(rig.Core().Status().last.find("person 0.9"), std::string::npos);
+}
+
+// An own YOLOX model takes the left eye as it is, 640 x 480 without bars; the box maps back one to one.
+TEST(ObstacleCore, FindsAThingWithALandscapeYoloxModel) {
+  Scene scene;
+  const Block block{1.5, 1.8, -0.15, 0.15, 0.4};
+  scene.blocks = {block};
+  CoreRig rig("yolox\ninput 480 640 3\n" + HitFor(BoxOf(scene, block), 1, 0.8, true));
+  rig.scene = scene;
+  ASSERT_TRUE(rig.Core().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Analyse(report));
+  ASSERT_EQ(report.obstacles.size(), 1U);
+  const FoundObstacle& o = report.obstacles[0];
+  EXPECT_EQ(o.class_name, "dog");
+  EXPECT_NEAR(o.score, 0.8, 0.01);
+  EXPECT_GT(o.spot.x, 1.35);
+  EXPECT_LT(o.spot.x, 1.8);
+  // Placed upright with bars, the same model pixels would land 140 lines lower and a third wider.
+  EXPECT_NEAR(o.spot.y, 0.0, 0.08);
 }
 
 TEST(ObstacleCore, TheFileOfTheOwnerGoesBeforeTheFactoryBlock) {

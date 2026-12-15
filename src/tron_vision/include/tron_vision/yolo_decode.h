@@ -27,9 +27,10 @@ struct DecodeParams {
   size_t max_detections = 50;
 };
 
-// Cells whose score sum is below the threshold are skipped; the best class of the others counts if it reaches the
-// threshold, its box comes from the expected value of each side's bin distribution. Suppression per class, result
-// sorted by score.
+// Per cell the best class counts if its score reaches the threshold. Bins: score = class value, cells with a score sum
+// below the threshold skipped, box from the expected value of each side's bin distribution. YOLOX: score = objectness
+// times class value, box centered at cell plus offset, size e^value strides. Suppression per class, result sorted by
+// score.
 std::vector<Detection> DecodeDetections(const ModelLayout& layout, const std::vector<TensorInfo>& outputs,
                                         const std::vector<std::vector<int8_t>>& data, const DecodeParams& params);
 

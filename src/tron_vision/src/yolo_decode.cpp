@@ -29,6 +29,86 @@ float SideDistance(const std::vector<int8_t>& box, const TensorInfo& t, uint32_t
   return weighted / sum;
 }
 
+// exp() of a log size, bounded so a wild value cannot overflow; e^8 strides is larger than any input.
+constexpr float kMaxLogSize = 8.0F;
+
+// Best class of a cell: its index and quantized value.
+uint32_t BestClass(const std::vector<int8_t>& cls, uint32_t classes, size_t plane, size_t cell, int8_t& best_q) {
+  uint32_t best = 0;
+  best_q = cls[cell];
+  for (uint32_t c = 1; c < classes; c++) {
+    const int8_t q = cls[c * plane + cell];
+    if (q > best_q) {
+      best_q = q;
+      best = c;
+    }
+  }
+  return best;
+}
+
+void DecodeBins(const ModelLayout& layout, const Branch& br, const std::vector<TensorInfo>& outputs,
+                const std::vector<std::vector<int8_t>>& data, float threshold, std::vector<Detection>& candidates) {
+  const TensorInfo& box_t = outputs[br.box];
+  const TensorInfo& cls_t = outputs[br.cls];
+  const TensorInfo& sum_t = outputs[br.sum];
+  const std::vector<int8_t>& box = data[br.box];
+  const std::vector<int8_t>& cls = data[br.cls];
+  const std::vector<int8_t>& sum = data[br.sum];
+  const size_t plane = static_cast<size_t>(br.height) * br.width;
+  for (size_t cell = 0; cell < plane; cell++) {
+    // The sum over the classes bounds each class score from above.
+    if (Dequant(sum[cell], sum_t) < threshold) continue;
+    int8_t best_q = 0;
+    const uint32_t best = BestClass(cls, layout.classes, plane, cell, best_q);
+    const float score = Dequant(best_q, cls_t);
+    if (score < threshold) continue;
+    const float cx = static_cast<float>(cell % br.width) + 0.5F;
+    const float cy = static_cast<float>(cell / br.width) + 0.5F;
+    const auto stride = static_cast<float>(br.stride);
+    Detection d;
+    d.class_id = best;
+    d.score = score;
+    d.x1 = (cx - SideDistance(box, box_t, 0, plane, cell)) * stride;
+    d.y1 = (cy - SideDistance(box, box_t, 1, plane, cell)) * stride;
+    d.x2 = (cx + SideDistance(box, box_t, 2, plane, cell)) * stride;
+    d.y2 = (cy + SideDistance(box, box_t, 3, plane, cell)) * stride;
+    candidates.push_back(d);
+  }
+}
+
+void DecodeYolox(const ModelLayout& layout, const Branch& br, const std::vector<TensorInfo>& outputs,
+                 const std::vector<std::vector<int8_t>>& data, float threshold, std::vector<Detection>& candidates) {
+  const TensorInfo& box_t = outputs[br.box];
+  const TensorInfo& cls_t = outputs[br.cls];
+  const TensorInfo& obj_t = outputs[br.sum];
+  const std::vector<int8_t>& box = data[br.box];
+  const std::vector<int8_t>& cls = data[br.cls];
+  const std::vector<int8_t>& obj = data[br.sum];
+  const size_t plane = static_cast<size_t>(br.height) * br.width;
+  for (size_t cell = 0; cell < plane; cell++) {
+    // Class probabilities are at most 1, so the objectness bounds the score.
+    const float objectness = Dequant(obj[cell], obj_t);
+    if (objectness < threshold) continue;
+    int8_t best_q = 0;
+    const uint32_t best = BestClass(cls, layout.classes, plane, cell, best_q);
+    const float score = objectness * Dequant(best_q, cls_t);
+    if (score < threshold) continue;
+    const auto stride = static_cast<float>(br.stride);
+    const float cx = (static_cast<float>(cell % br.width) + Dequant(box[cell], box_t)) * stride;
+    const float cy = (static_cast<float>(cell / br.width) + Dequant(box[plane + cell], box_t)) * stride;
+    const float half_w = 0.5F * std::exp(std::min(Dequant(box[2 * plane + cell], box_t), kMaxLogSize)) * stride;
+    const float half_h = 0.5F * std::exp(std::min(Dequant(box[3 * plane + cell], box_t), kMaxLogSize)) * stride;
+    Detection d;
+    d.class_id = best;
+    d.score = score;
+    d.x1 = cx - half_w;
+    d.y1 = cy - half_h;
+    d.x2 = cx + half_w;
+    d.y2 = cy + half_h;
+    candidates.push_back(d);
+  }
+}
+
 bool ByScore(const Detection& a, const Detection& b) {
   return a.score > b.score;
 }
@@ -48,44 +128,17 @@ std::vector<Detection> DecodeDetections(const ModelLayout& layout, const std::ve
                                         const std::vector<std::vector<int8_t>>& data, const DecodeParams& params) {
   std::vector<Detection> candidates;
   if (data.size() != outputs.size()) return candidates;
+  const uint32_t box_channels = layout.head == Head::kYolox ? 4 : 4 * kBoxBins;
   for (const Branch& br : layout.branches) {
-    const TensorInfo& box_t = outputs[br.box];
-    const TensorInfo& cls_t = outputs[br.cls];
-    const TensorInfo& sum_t = outputs[br.sum];
-    const std::vector<int8_t>& box = data[br.box];
-    const std::vector<int8_t>& cls = data[br.cls];
-    const std::vector<int8_t>& sum = data[br.sum];
     const size_t plane = static_cast<size_t>(br.height) * br.width;
-    if (box.size() != plane * 4 * kBoxBins || cls.size() != layout.classes * plane || sum.size() != plane) {
+    if (data[br.box].size() != plane * box_channels || data[br.cls].size() != layout.classes * plane ||
+        data[br.sum].size() != plane) {
       return {};
     }
-    for (size_t cell = 0; cell < plane; cell++) {
-      // The sum over the classes bounds each class score from above.
-      if (Dequant(sum[cell], sum_t) < params.score_threshold) continue;
-      uint32_t best = 0;
-      int8_t best_q = cls[cell];
-      for (uint32_t c = 1; c < layout.classes; c++) {
-        const int8_t q = cls[c * plane + cell];
-        if (q > best_q) {
-          best_q = q;
-          best = c;
-        }
-      }
-      const float score = Dequant(best_q, cls_t);
-      if (score < params.score_threshold) continue;
-      const size_t col = cell % br.width;
-      const size_t row = cell / br.width;
-      const float cx = static_cast<float>(col) + 0.5F;
-      const float cy = static_cast<float>(row) + 0.5F;
-      const auto stride = static_cast<float>(br.stride);
-      Detection d;
-      d.class_id = best;
-      d.score = score;
-      d.x1 = (cx - SideDistance(box, box_t, 0, plane, cell)) * stride;
-      d.y1 = (cy - SideDistance(box, box_t, 1, plane, cell)) * stride;
-      d.x2 = (cx + SideDistance(box, box_t, 2, plane, cell)) * stride;
-      d.y2 = (cy + SideDistance(box, box_t, 3, plane, cell)) * stride;
-      candidates.push_back(d);
+    if (layout.head == Head::kYolox) {
+      DecodeYolox(layout, br, outputs, data, params.score_threshold, candidates);
+    } else {
+      DecodeBins(layout, br, outputs, data, params.score_threshold, candidates);
     }
   }
   std::sort(candidates.begin(), candidates.end(), ByScore);

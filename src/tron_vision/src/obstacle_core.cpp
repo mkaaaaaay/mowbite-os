@@ -210,7 +210,7 @@ bool ObstacleCore::Load() {
     not_set_up_ = "model: " + error;
     return false;
   }
-  place_ = PlaceFrame(config_.eye_width, config_.eye_height, Fit::kPad, kModelWidth, kModelHeight);
+  place_ = PlaceFrame(config_.eye_width, config_.eye_height, Fit::kPad, layout_.width, layout_.height);
   // The decoder keeps what the lowest level takes; Analyse holds each kind to its own score.
   DecodeParams decode = config_.decode;
   for (const double score : config_.object_score) {
@@ -250,7 +250,7 @@ void ObstacleCore::OnFrame(const CapturedFrame& frame, double now, const FrameCo
   sample.matched = context.moving ? MatchedShare(calibration_, pair, config_.match) : -1.0;
   sight_.Add(sample);
   ConvertYuyv(job_.frame.data(), config_.eye_width, config_.eye_height, job_.line_bytes, place_, config_.swap_rb,
-              kModelWidth, kModelHeight, worker_->Input());
+              layout_.width, layout_.height, worker_->Input());
   worker_->Submit();
   busy_ = true;
   next_submit_ = std::max(next_submit_ + 1.0 / config_.rate, now);

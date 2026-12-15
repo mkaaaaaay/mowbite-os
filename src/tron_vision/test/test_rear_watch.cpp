@@ -209,6 +209,11 @@ TEST(RearWatch, WhatIsMissingOfTheModel) {
   EXPECT_FALSE(above.Watch().Load());
   ASSERT_TRUE(above.Watch().Poll(50.0, report));
   EXPECT_EQ(report.detail, "with this mount the camera does not see the ground behind");
+
+  WatchRig landscape("input 480 640 3\n");
+  EXPECT_FALSE(landscape.Watch().Load());
+  ASSERT_TRUE(landscape.Watch().Poll(50.0, report));
+  EXPECT_EQ(report.detail, "model: the rear watch takes a portrait input [1,640,480,3]");
 }
 
 TEST(RearWatch, OnlyAskedAndSetUpWantsTheCamera) {
