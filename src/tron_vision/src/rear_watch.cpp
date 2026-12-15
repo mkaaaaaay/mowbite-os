@@ -3,9 +3,11 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <thread>
 #include <utility>
 
 #include "tron_vision/model_check.h"
@@ -82,10 +84,11 @@ RearWatch::~RearWatch() {
   if (worker_) worker_->Stop(config_.slow_run_s);
 }
 
-bool RearWatch::Load() {
+bool RearWatch::Prepare() {
   if (worker_) worker_->Stop(config_.slow_run_s);
   worker_.reset();
   busy_ = false;
+  opening_.reset();
   not_set_up_ = config_.not_set_up;
   if (!not_set_up_.empty()) return false;
   const LensModel& lens = config_.lens;
@@ -114,25 +117,75 @@ bool RearWatch::Load() {
     return false;
   }
   if (!CheckKinds(config_.kinds, names_, config_.labels_path, not_set_up_)) return false;
-  auto worker = std::make_shared<InferenceWorker>();
-  NpuModel& model = worker->Model();
-  if (!model.Open(config_.library_path, config_.model_path, config_.npu_core, error)) {
-    not_set_up_ = "model: " + error;
-    return false;
-  }
-  if (!CheckModel(model.Inputs(), model.Outputs(), names_.size(), layout_, error)) {
-    model.Close();
-    not_set_up_ = "model: " + error;
-    return false;
-  }
   scale_ = ScaleFor(used);
   decoded_width_ = ScaledSize(config_.width, scale_);
   decoded_height_ = ScaledSize(config_.height, scale_);
   place_ = PlaceFrame(decoded_width_, decoded_height_, config_.fit, kModelWidth, kModelHeight);
-  job_ = std::make_shared<Job>();
-  worker->Start(layout_, config_.decode);
-  worker_ = std::move(worker);
   return true;
+}
+
+void RearWatch::StartLoad(double now) {
+  if (!Prepare()) return;
+  auto opening = std::make_shared<Opening>();
+  std::thread([opening, library = config_.library_path, path = config_.model_path, core = config_.npu_core,
+               classes = names_.size()] {
+    NpuModel& model = opening->worker->Model();
+    ModelLayout layout;
+    std::string error;
+    if (model.Open(library, path, core, error) &&
+        !CheckModel(model.Inputs(), model.Outputs(), classes, layout, error)) {
+      model.Close();
+    }
+    std::lock_guard<std::mutex> lock(opening->mutex);
+    opening->layout = layout;
+    opening->error = error;
+    opening->done = true;
+  }).detach();
+  opening_ = std::move(opening);
+  opening_since_ = now;
+}
+
+bool RearWatch::Load() {
+  StartLoad(0.0);
+  while (opening_) {
+    CheckOpening(0.0);
+    if (opening_) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return worker_ != nullptr;
+}
+
+void RearWatch::CheckOpening(double now) {
+  if (!opening_) return;
+  const std::shared_ptr<Opening> opening = std::move(opening_);
+  {
+    std::lock_guard<std::mutex> lock(opening->mutex);
+    if (!opening->done) {
+      if (now - opening_since_ <= config_.load_limit_s) {
+        opening_ = opening;
+      } else {
+        LoadFailed("model: not open after " + Fixed(config_.load_limit_s, "%.0f") + " s", now);
+      }
+      return;
+    }
+  }
+  if (!opening->error.empty()) {
+    LoadFailed("model: " + opening->error, now);
+    return;
+  }
+  layout_ = opening->layout;
+  job_ = std::make_shared<Job>();
+  opening->worker->Start(layout_, config_.decode);
+  worker_ = opening->worker;
+  stopped_.clear();
+}
+
+void RearWatch::LoadFailed(const std::string& why, double now) {
+  if (stopped_.empty()) {
+    not_set_up_ = why;
+  } else {
+    // The model had worked in this process: the next try is due.
+    Stop(why, now, true);
+  }
 }
 
 bool RearWatch::Asked(double now) const {
@@ -200,15 +253,23 @@ void RearWatch::Forget() {
   status_.rate = 0.0;
 }
 
-void RearWatch::Stop(const std::string& why) {
+void RearWatch::Stop(const std::string& why, double now, bool again) {
   stopped_ = why;
   status_.last = why;
   if (worker_) worker_->Stop(0.0);
   worker_.reset();
   busy_ = false;
+  reload_at_ = again && reloads_ < config_.max_reloads ? now + config_.reload_wait_s : -1.0;
 }
 
 bool RearWatch::Poll(double now, ObstacleReport& report) {
+  CheckOpening(now);
+  if (reload_at_ >= 0.0 && now >= reload_at_) {
+    reload_at_ = -1.0;
+    reloads_++;
+    slow_runs_ = 0;
+    StartLoad(now);
+  }
   if (!Asked(now)) {
     if (asked_) Forget();
     asked_ = false;
@@ -216,17 +277,23 @@ bool RearWatch::Poll(double now, ObstacleReport& report) {
   }
   asked_ = true;
   if (worker_ && busy_ && now - job_->submitted > config_.hang_s) {
-    Stop("inference has not ended after " + Fixed(config_.hang_s, "%.1f") + " s");
+    Stop("inference has not ended after " + Fixed(config_.hang_s, "%.1f") + " s", now, false);
   }
   InferenceWorker::Result result;
   if (worker_ && busy_ && worker_->Take(result)) {
     busy_ = false;
+    if (result.ok && result.skipped.empty() && result.run_s <= config_.slow_run_s) {
+      slow_runs_ = 0;
+      reloads_ = 0;
+    }
     if (!result.ok) {
-      Stop("inference: " + result.error);
+      Stop("inference: " + result.error, now, true);
     } else if (!result.skipped.empty()) {
       status_.last = "broken image: " + result.skipped;
     } else if (result.run_s > config_.slow_run_s && ++slow_runs_ >= config_.max_slow_runs) {
-      Stop("inference over " + Fixed(config_.slow_run_s, "%.1f") + " s " + std::to_string(slow_runs_) + " times");
+      Stop("inference over " + Fixed(config_.slow_run_s, "%.1f") + " s " + std::to_string(slow_runs_) +
+               " times in a row",
+           now, true);
     } else if (capturing_ && job_->epoch == epoch_) {
       status_.infer_ms = result.run_s * 1000.0;
       SightSample sample = job_->sample;
@@ -256,6 +323,9 @@ bool RearWatch::Poll(double now, ObstacleReport& report) {
   } else if (!stopped_.empty()) {
     reason = SightReason::kNoSignal;
     detail = stopped_;
+  } else if (!worker_) {
+    reason = SightReason::kNoSignal;
+    detail = "model not open yet";
   } else if (!capturing_) {
     reason = down_reason_;
     detail = down_detail_;

@@ -101,6 +101,20 @@ TEST(FrameRecorder, ImagesOfAnEarlierRunCount) {
   EXPECT_EQ(Names(dir.Path()), (std::set<std::string>{"700.jpg", "700.txt", "1000.jpg", "1000.txt", "notes.jpg"}));
 }
 
+TEST(FrameRecorder, ImagesNamedAfterTheNewOneGo) {
+  test::TempDir dir;
+  dir.Write("500.jpg", std::string(100, 'x'));
+  dir.Write("500.txt", kText);
+  dir.Write("9999999999999.jpg", std::string(100, 'x'));
+  dir.Write("9999999999999.txt", kText);
+  FrameRecorder recorder(Limits(dir.Path(), 2));
+  std::string error;
+  ASSERT_TRUE(Put(recorder, 1.0, error)) << error;
+  EXPECT_EQ(Names(dir.Path()), (std::set<std::string>{"500.jpg", "500.txt", "1000.jpg", "1000.txt"}));
+  // The next one is due at the interval again, not at once.
+  EXPECT_FALSE(recorder.Due(1.1));
+}
+
 TEST(FrameRecorder, AnImageOverTheLimitEndsTheRecording) {
   test::TempDir dir;
   FrameRecorder recorder(Limits(dir.Path(), 1));

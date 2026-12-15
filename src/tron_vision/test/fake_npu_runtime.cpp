@@ -5,8 +5,10 @@
 //   hit <class> <score> <stride> <col> <row> <l> <t> <r> <b>
 //                           one detection: cell of that scale, class score, side distances in cells
 //   fail_init               rknn_init fails
+//   init_ms <ms>            rknn_init sleeps that long
 //   fail_run                rknn_run fails
 //   run_ms <ms>             rknn_run sleeps that long
+//   slow_every <n>          only every n-th run sleeps
 // The last input is kept for checks through fake_last_input(); fake_hide_class() leaves out the hits of a class.
 #include <atomic>
 #include <chrono>
@@ -14,6 +16,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -45,6 +48,8 @@ struct Fake {
   uint32_t outputs = 9;
   bool fail_run = false;
   int run_ms = 0;
+  int slow_every = 1;
+  int runs = 0;
   std::vector<Hit> hits;
   std::vector<std::vector<int8_t>> data;
   std::vector<uint8_t> last_input;
@@ -52,8 +57,16 @@ struct Fake {
   int hidden = -1;
 };
 
+// Contexts open and close on different threads; an entry stays where it is until its own context closes.
+std::mutex fakes_mutex;
 std::map<Context, Fake> fakes;
 Context next_context = 1;
+
+Fake* Find(Context context) {
+  std::lock_guard<std::mutex> lock(fakes_mutex);
+  const auto it = fakes.find(context);
+  return it == fakes.end() ? nullptr : &it->second;
+}
 // Set by a test while the model runs on its own thread.
 std::atomic<int> hidden_class{-1};
 
@@ -139,18 +152,25 @@ int rknn_init(Context* context, void* model, uint32_t size, uint32_t, void*) {
       f.fail_run = true;
     } else if (word == "run_ms") {
       in >> f.run_ms;
+    } else if (word == "slow_every") {
+      in >> f.slow_every;
+    } else if (word == "init_ms") {
+      int ms = 0;
+      in >> ms;
+      std::this_thread::sleep_for(std::chrono::milliseconds(ms));
     }
   }
   Fill(f);
+  std::lock_guard<std::mutex> lock(fakes_mutex);
   *context = next_context++;
   fakes[*context] = std::move(f);
   return 0;
 }
 
 int rknn_query(Context context, int query, void* info, uint32_t size) {
-  auto it = fakes.find(context);
-  if (it == fakes.end()) return -1;
-  Fake& f = it->second;
+  Fake* const it = Find(context);
+  if (it == nullptr) return -1;
+  Fake& f = *it;
   switch (query) {
     case tron_vision::abi::kQueryInOutNum: {
       if (size < sizeof(InOutNum)) return -1;
@@ -196,53 +216,56 @@ int rknn_query(Context context, int query, void* info, uint32_t size) {
 }
 
 int rknn_set_core_mask(Context context, int mask) {
-  auto it = fakes.find(context);
-  if (it == fakes.end()) return -1;
-  it->second.core_mask = mask;
+  Fake* const it = Find(context);
+  if (it == nullptr) return -1;
+  it->core_mask = mask;
   return 0;
 }
 
 int rknn_inputs_set(Context context, uint32_t n, Input* inputs) {
-  auto it = fakes.find(context);
-  if (it == fakes.end() || n != 1) return -1;
+  Fake* const it = Find(context);
+  if (it == nullptr || n != 1) return -1;
   const Input& in = inputs[0];
   if (in.type != tron_vision::abi::kUint8 || in.format != tron_vision::abi::kNhwc || in.raw != 0) return -1;
   const auto* p = static_cast<const uint8_t*>(in.data);
-  it->second.last_input.assign(p, p + in.bytes);
+  it->last_input.assign(p, p + in.bytes);
   return 0;
 }
 
 int rknn_run(Context context, void*) {
-  auto it = fakes.find(context);
-  if (it == fakes.end() || it->second.fail_run) return -1;
-  if (it->second.run_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(it->second.run_ms));
-  if (it->second.hidden != hidden_class) Fill(it->second);
+  Fake* const it = Find(context);
+  if (it == nullptr || it->fail_run) return -1;
+  if (it->run_ms > 0 && ++it->runs % it->slow_every == 0) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(it->run_ms));
+  }
+  if (it->hidden != hidden_class) Fill(*it);
   return 0;
 }
 
 int rknn_outputs_get(Context context, uint32_t n, Output* outputs, void*) {
-  auto it = fakes.find(context);
-  if (it == fakes.end() || n != it->second.outputs) return -1;
+  Fake* const it = Find(context);
+  if (it == nullptr || n != it->outputs) return -1;
   for (uint32_t i = 0; i < n; i++) {
     if (outputs[i].as_float != 0 || outputs[i].caller_buffer != 0) return -1;
-    outputs[i].data = it->second.data[outputs[i].index].data();
-    outputs[i].bytes = static_cast<uint32_t>(it->second.data[outputs[i].index].size());
+    outputs[i].data = it->data[outputs[i].index].data();
+    outputs[i].bytes = static_cast<uint32_t>(it->data[outputs[i].index].size());
   }
   return 0;
 }
 
 int rknn_outputs_release(Context context, uint32_t, Output*) {
-  return fakes.count(context) != 0 ? 0 : -1;
+  return Find(context) != nullptr ? 0 : -1;
 }
 
 int rknn_destroy(Context context) {
+  std::lock_guard<std::mutex> lock(fakes_mutex);
   return fakes.erase(context) != 0 ? 0 : -1;
 }
 
 // Test hooks, not part of the real library.
 int fake_core_mask(Context context) {
-  auto it = fakes.find(context);
-  return it == fakes.end() ? -1 : it->second.core_mask;
+  Fake* const it = Find(context);
+  return it == nullptr ? -1 : it->core_mask;
 }
 
 // -1 shows all again.
@@ -251,12 +274,14 @@ void fake_hide_class(int cls) {
 }
 
 size_t fake_open_contexts() {
+  std::lock_guard<std::mutex> lock(fakes_mutex);
   return fakes.size();
 }
 
 // Input of the last rknn_inputs_set of any context.
 const uint8_t* fake_last_input(size_t* size) {
   static std::vector<uint8_t> last;
+  std::lock_guard<std::mutex> lock(fakes_mutex);
   for (const auto& entry : fakes) {
     if (!entry.second.last_input.empty()) last = entry.second.last_input;
   }

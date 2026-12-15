@@ -709,7 +709,10 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   of `incidents_max_mb`.
 - The service of the OS restarts it after every end, also one with exit code 0 (the launch ends that way when the
   setup program asks for a restart of the OS), and starts only with the data partition mounted; on the Tron
-  `Restart=always` and `RequiresMountsFor=/userdata` in `mowbite-os.service`.
+  `Restart=always` and `RequiresMountsFor=/userdata` in `mowbite-os.service`. Where a unit of the rootfs sets up
+  hardware the nodes read once at their start (the Tron: `mowbite-tron-hwinit.service` powers the cameras and copies
+  the factory calibration), the OS starts after it (`After=`): started beside it, a node finds the file missing and
+  reports NOT_SET_UP until the OS restarts.
 - `mowbite-host` (`host/`, unit `mowbite-host.service` on the Tron) runs beside the OS as root, not in its bundle:
   it installs signed bundles (update.*), answers `host.restart_os` and keeps `mowbite/host/status` retained, also
   while the OS is off. It needs the broker of the OS, `python3-paho-mqtt` (1.x or 2.x), `ssh-keygen`, systemd for
@@ -810,7 +813,9 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   For the installer's trial start, `checks.json` lists what has to work under the new kernel: only paths that exist
   while a device is bound (a driver's own folder under `/sys/bus/*/drivers` exists without any device once the driver
   is built in), and only parts every variant of the mower has and has powered at start (the Tron: no modem check, it
-  comes with an EG25-G or an EC200A, and the modem stays off until the mobile service starts it).
+  comes with an EG25-G or an EC200A, and the modem stays off until the mobile service starts it). Name the device at
+  its driver, not a class name alone: `ttyS9` or `watchdog0` can belong to another device once the right one fails to
+  bind.
 - The app comes from `mowbite-web` (`web/mowbite_web.py`, standard library only): port 80 from
   `mowbite-web.socket`, the service as its own user `mowbite-web` in no group, no root, no capability, nothing to
   write. GET and HEAD only, `/cgi-bin/*` is always 404 (the app reads that as "no container"); only `/app.json`,

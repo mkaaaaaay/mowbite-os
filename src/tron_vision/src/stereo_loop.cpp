@@ -20,6 +20,8 @@ constexpr double kStreamStepS = 0.1;
 // Frame rates outside are no camera of this kind but a fault in the frame times.
 constexpr double kMinFps = 1.0;
 constexpr double kMaxFps = 120.0;
+// For the owner: a camera that failed for this boot comes back with nothing else.
+constexpr char kUntilRestart[] = "; off until the mower restarts";
 
 std::string Fixed(double value, const char* format = "%.1f") {
   char buf[32];
@@ -241,11 +243,12 @@ void StereoLoop::CheckMarkers() {
   };
   std::string text;
   if (of_this_boot(FirstLine(Marker("failed")), text)) {
-    End(StereoState::kFailed, "no picture earlier in this boot: " + text);
+    End(StereoState::kFailed, "no picture earlier in this boot: " + text + kUntilRestart);
     return;
   }
   if (of_this_boot(FirstLine(Marker("calling")), text)) {
-    End(StereoState::kFailed, "a call into the driver did not return earlier in this boot: " + text);
+    End(StereoState::kFailed,
+        "a call into the driver did not return earlier in this boot: " + text + kUntilRestart);
     return;
   }
   // The passed test left the frame rate it measured.
@@ -270,7 +273,7 @@ void StereoLoop::FailForThisBoot(StereoState state, const std::string& detail) {
   RemoveDurably(Marker("verified"));
   const bool marked = WriteDurably(Marker("failed"), boot + " " + detail + "\n", error);
   StopStream();
-  End(state, marked ? detail : detail + "; " + error);
+  End(state, (marked ? detail : detail + "; " + error) + kUntilRestart);
 }
 
 void StereoLoop::StartSelftest(double now) {

@@ -290,10 +290,12 @@ bool ObstacleCore::Poll(double now, const StereoStatus& camera, ObstacleReport& 
       return false;
     }
     status_.infer_ms = result.run_s * 1000.0;
-    if (result.run_s > config_.slow_run_s && ++slow_runs_ >= config_.max_slow_runs) {
+    if (result.run_s <= config_.slow_run_s) {
+      slow_runs_ = 0;
+    } else if (++slow_runs_ >= config_.max_slow_runs) {
       status_.exit_code = kExitSlowNpu;
       status_.last = "inference over " + Fixed(config_.slow_run_s, "%.1f") + " s " + std::to_string(slow_runs_) +
-                     " times";
+                     " times in a row";
       return false;
     }
     // A result of a frame from before the camera last stopped is dropped, so is one of a frame too old; the frame time

@@ -78,10 +78,12 @@ class StereoNode : public rclcpp::Node {
   UnlockRequests unlock_requests_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr unlock_srv_;
   std::string camera_id_;
-  // Set instead of the loop while the RTSP port cannot be had; the loop gets the config once it is.
+  // What the camera reports while the RTSP port cannot be had. Without the obstacles the loop gets the config only
+  // once it is.
   StereoStatus failed_;
   std::optional<StereoConfig> waiting_config_;
   int rtsp_port_ = 0;
+  bool listening_ = false;
   double next_listen_ = 0.0;
   mowbite_msgs::msg::Camera camera_entry_;
   bool camera_published_ = false;

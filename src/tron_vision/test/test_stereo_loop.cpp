@@ -362,9 +362,11 @@ TEST(StereoLoop, SelftestWithoutEnoughFramesEndsStreamingForThisBoot) {
     rig.Make();
     rig.Steps(60);
     EXPECT_EQ(rig.State(), StereoState::kNoFrames);
-    EXPECT_EQ(rig.loop->Status().detail, "self-test: " + std::to_string(frames) + " frames in 2.0 s");
+    EXPECT_EQ(rig.loop->Status().detail,
+              "self-test: " + std::to_string(frames) + " frames in 2.0 s; off until the mower restarts");
     EXPECT_EQ(rig.camera.calls, "open start stop close ");
-    EXPECT_EQ(rig.Marker("failed-stereo"), std::string(kBoot) + " " + rig.loop->Status().detail);
+    EXPECT_EQ(rig.Marker("failed-stereo"),
+              std::string(kBoot) + " self-test: " + std::to_string(frames) + " frames in 2.0 s");
     EXPECT_EQ(rig.Marker("stream-stereo"), "");
     EXPECT_FALSE(rig.Describes());
 
@@ -412,7 +414,8 @@ TEST(StereoLoop, ACallIntoTheDriverThatDidNotReturnEndsTheCameraForThisBoot) {
   rig.Make();
   rig.Steps(20);
   EXPECT_EQ(rig.State(), StereoState::kFailed);
-  EXPECT_EQ(rig.loop->Status().detail, "a call into the driver did not return earlier in this boot: stream on");
+  EXPECT_EQ(rig.loop->Status().detail,
+            "a call into the driver did not return earlier in this boot: stream on; off until the mower restarts");
   EXPECT_EQ(rig.camera.calls, "");
   rig.loop.reset();
   EXPECT_EQ(rig.Marker("calling-stereo"), std::string(kBoot) + " stream on");
@@ -708,7 +711,7 @@ TEST(StereoLoop, GapEndsStreamingForThisBoot) {
   EXPECT_EQ(rig.State(), StereoState::kStreaming);
   rig.Steps(3);
   EXPECT_EQ(rig.State(), StereoState::kStalled);
-  EXPECT_EQ(rig.loop->Status().detail, "no frame within 1.0 s");
+  EXPECT_EQ(rig.loop->Status().detail, "no frame within 1.0 s; off until the mower restarts");
   EXPECT_FALSE(rig.camera.streaming);
   EXPECT_EQ(rig.Marker("failed-stereo"), std::string(kBoot) + " no frame within 1.0 s");
   EXPECT_EQ(rig.Marker("verified-stereo"), "");

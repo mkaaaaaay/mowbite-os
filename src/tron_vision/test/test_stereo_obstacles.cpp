@@ -311,6 +311,57 @@ TEST(StereoDepth, NoMatchWithoutTextureOrOutOfRange) {
       MatchPoint(far.calibration, PairOf(frame.data(), 640, 480, 2560), {1.0, 240.0}, MatchParams{}, depth));
 }
 
+TEST(StereoDepth, FewMatchesJustLeftOfTheRightImage) {
+  // A near face across the whole view, coarsely textured. Towards the left edge of the left eye its points leave the
+  // right image. Just beyond that edge the last step the right image shows fits best and the true one lies nearer:
+  // taken as a match it gave most of these points a depth.
+  Scene s;
+  s.cell = 0.03;
+  s.blocks = {{1.07, 1.4, -1.5, 1.5, 0.8}};
+  const std::vector<uint8_t> frame = s.Render();
+  const StereoPair pair = PairOf(frame.data(), 640, 480, 2560);
+  const MatchParams params;
+  int beyond = 0;
+  int taken = 0;
+  for (int v = 140; v <= 300; v += 4) {
+    for (int u = 6; u <= 90; u++) {
+      const Point2 pixel{static_cast<double>(u), static_cast<double>(v)};
+      Point2 ray;
+      Point2 right;
+      ASSERT_TRUE(ToRay(s.calibration.left, pixel, ray));
+      ASSERT_TRUE(ToRightPixel(s.calibration, ray, DepthAt(s, s.blocks[0], pixel), right));
+      // The patch around the right point ends up to a pixel and a half left of the image.
+      if (right.x >= params.half_patch || right.x < params.half_patch - 1.5) continue;
+      beyond++;
+      double depth = 0.0;
+      if (MatchPoint(s.calibration, pair, pixel, params, depth)) taken++;
+    }
+  }
+  EXPECT_GE(beyond, 50);
+  EXPECT_LT(5 * taken, beyond);
+}
+
+TEST(StereoDepth, NoMatchWithoutAStepToCompareWith) {
+  Scene s;
+  s.blocks = {{3.36, 3.7, -1.0, 1.0, 1.5}};
+  const std::vector<uint8_t> frame = s.Render();
+  const StereoPair pair = PairOf(frame.data(), 640, 480, 2560);
+  const PixelBox box = BoxOf(s, s.blocks[0]);
+  // Three steps of disparity: the middle one has no step more than two away.
+  MatchParams narrow;
+  narrow.min_depth = 2.5;
+  narrow.max_depth = 3.0;
+  int taken = 0;
+  for (const double fx : {0.2, 0.35, 0.5, 0.65, 0.8}) {
+    for (const double fy : {0.2, 0.4, 0.6, 0.8}) {
+      const Point2 p{box.x1 + fx * (box.x2 - box.x1), box.y1 + fy * (box.y2 - box.y1)};
+      double depth = 0.0;
+      if (MatchPoint(s.calibration, pair, p, narrow, depth)) taken++;
+    }
+  }
+  EXPECT_EQ(taken, 0);
+}
+
 TEST(StereoDepth, BoxDepthIsTheMedianOfItsLowerPart) {
   Scene s;
   s.blocks = {{1.4, 1.7, -0.15, 0.15, 0.4}};
@@ -1177,6 +1228,32 @@ TEST(ObstacleCore, AResultOfAnEarlierStartIsDropped) {
     }
     std::this_thread::sleep_for(5ms);
   }
+}
+
+// Slow runs count only in a row: a quick one between them starts the count anew.
+TEST(ObstacleCore, SlowRunsBetweenQuickOnesDoNotEndTheProcess) {
+  CoreRig rig("run_ms 60\nslow_every 2\n");
+  rig.config.slow_run_s = 0.03;
+  ASSERT_TRUE(rig.Core().Load());
+  ObstacleReport report;
+  for (int i = 0; i < 10; i++) {
+    EXPECT_TRUE(rig.Analyse(report)) << i;
+    rig.clock += 0.2;
+  }
+  EXPECT_EQ(rig.Core().Status().exit_code, kExitNone);
+}
+
+TEST(ObstacleCore, SlowRunsInARowEndTheProcess) {
+  CoreRig rig("run_ms 60\n");
+  rig.config.slow_run_s = 0.03;
+  ASSERT_TRUE(rig.Core().Load());
+  ObstacleReport report;
+  for (int i = 0; i < 4; i++) {
+    rig.Analyse(report, false, 0.3);
+    rig.clock += 0.2;
+  }
+  EXPECT_EQ(rig.Core().Status().exit_code, kExitSlowNpu);
+  EXPECT_EQ(rig.Core().Status().last, "inference over 0.0 s 3 times in a row");
 }
 
 TEST(ObstacleCore, AHangingModelEndsTheProcess) {

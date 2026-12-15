@@ -116,13 +116,15 @@ bool MatchPoint(const StereoCalibration& calibration, const StereoPair& pair, co
   for (int i = 0; i < steps; i++) {
     if (costs[i] < kNoCost && (best < 0 || costs[i] < costs[best])) best = i;
   }
-  // A minimum at the end of the range lies beyond it.
+  // A minimum at the end of the range lies beyond it, and so does one next to a step the right image does not show.
   if (best <= 0 || best >= steps - 1) return false;
+  if (!(costs[best - 1] < kNoCost) || !(costs[best + 1] < kNoCost)) return false;
   double other = kNoCost;
   for (int i = 0; i < steps; i++) {
     if (std::abs(i - best) > 2) other = std::min(other, costs[i]);
   }
-  if (!(costs[best] < params.uniqueness * other)) return false;
+  // Without a step to compare with, nothing says the match is the only one.
+  if (!(other < kNoCost) || !(costs[best] < params.uniqueness * other)) return false;
   // Refined at the offset of the best step.
   Point2 before;
   Point2 after;

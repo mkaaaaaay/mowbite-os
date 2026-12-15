@@ -731,7 +731,7 @@ class KernelTest(CallsBase):
 
     def test_confirm_start_tells_the_kernel_proven(self):
         self.write(self.paths.osrelease, "6.12.69-10-mowbite\n")
-        os.remove(self.paths.prefix + "/sys/class/watchdog/watchdog0")
+        os.remove(self.paths.prefix + self.rules["watchdog"]["all"][0])
         self.write(self.paths.install_id, "00112233445566778899aabbccddeeff\n")
         challenge = "cd" * 16
         result = self.answer("host.confirm_start", {"challenge": challenge})["result"]
@@ -743,6 +743,18 @@ class KernelTest(CallsBase):
                         hashlib.sha256).hexdigest()
         self.assertEqual(result["kernel_proof"], want)
         self.assertNotIn("kernel_proof", self.answer("host.confirm_start")["result"])
+
+    # A name alone (ttyS9, watchdog0) can belong to another device: these rules name the device bound to its driver.
+    def test_the_rules_name_devices_bound_to_their_drivers(self):
+        for name in ("cameras", "imu", "mcu", "npu", "watchdog"):
+            for path in self.rules[name]["all"]:
+                self.assertRegex(path, r"^/sys/bus/\w+/drivers/[\w-]+/[\w.:-]+", name)
+        self.assertTrue(self.rules["mcu"]["all"][0].endswith("/tty/ttyS9"))
+        self.assertTrue(self.rules["watchdog"]["all"][0].endswith("/watchdog/watchdog0"))
+
+    # The access point of the setup is the second interface of the WLAN driver.
+    def test_the_rules_ask_for_the_setup_interface(self):
+        self.assertEqual(self.rules["wlan_setup"]["all"], ["/sys/class/net/wlan1/device/driver"])
 
     # A check is ok only with every path of its rule.
     def test_one_camera_missing(self):

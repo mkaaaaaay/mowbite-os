@@ -1,8 +1,10 @@
 {
   "cameras": {"all": ["/sys/bus/i2c/drivers/xc9080/8-001b", "/sys/bus/i2c/drivers/gc2093/3-0037",
                       "/sys/bus/i2c/drivers/gc2093/5-0037"]},
-  "mcu": {"all": ["/sys/class/tty/ttyS9/device/driver"]},
+  "imu": {"all": ["/sys/bus/i2c/drivers/inv-icm42600-i2c/8-0068"]},
+  "mcu": {"all": ["/sys/bus/platform/drivers/dw-apb-uart/febc0000.serial/febc0000.serial:0/febc0000.serial:0.0/tty/ttyS9"]},
   "npu": {"all": ["/sys/bus/platform/drivers/RKNPU/fdab0000.npu"]},
-  "watchdog": {"all": ["/sys/class/watchdog/watchdog0"]},
-  "wlan": {"all": ["/sys/class/net/wlan0/device/driver"]}
+  "watchdog": {"all": ["/sys/bus/platform/drivers/dw_wdt/feaf0000.watchdog/watchdog/watchdog0"]},
+  "wlan": {"all": ["/sys/class/net/wlan0/device/driver"]},
+  "wlan_setup": {"all": ["/sys/class/net/wlan1/device/driver"]}
 }

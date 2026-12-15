@@ -77,8 +77,13 @@ bool FrameRecorder::Write(double taken, const uint8_t* data, size_t bytes, const
   if (incoming > limits_.max_bytes) {
     return Fail("image of " + std::to_string(bytes) + " bytes over the limit", error);
   }
+  // Images named at or after this one are of another run of the clock; left there, nothing new would be kept.
+  while (!kept_.empty() && kept_.back().ms >= ms) {
+    Remove(kept_.back());
+    total_ -= kept_.back().bytes;
+    kept_.pop_back();
+  }
   Trim(ms, incoming);
-  if (!kept_.empty() && kept_.back().ms >= ms) return true;
   if (!WriteWhole(Path(ms, ".txt"), text.data(), text.size(), error)) return Fail(error, error);
   if (!WriteWhole(Path(ms, ".jpg"), reinterpret_cast<const char*>(data), bytes, error)) {
     std::error_code ignored;

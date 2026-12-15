@@ -326,6 +326,45 @@ TEST_F(StereoNodeTest, TakenPortIsNoSignalUntilItIsFree) {
       << c.detail;
 }
 
+// The obstacles do not wait for the port of the picture: the camera runs, only its entry names the port. In a process
+// of its own: the watch of this one has no place left for another node.
+TEST_F(StereoNodeTest, TakenPortLeavesTheObstaclesTheirCamera) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(
+      {
+        Rig rig;
+        RtspConfig taken;
+        taken.port = 0;
+        auto other = std::make_unique<RtspServer>(taken, [] { return 0.0; });
+        std::string error;
+        EXPECT_TRUE(other->Listen(error)) << error;
+        const int port = other->Port();
+        rclcpp::NodeOptions options =
+            Options(rig.dir.Path() + "/markers", static_cast<uint16_t>(port), FAKE_MPP_LIB);
+        options.append_parameter_override("obstacles", true);
+        options.append_parameter_override("wheel_radius", 0.1125);
+        auto node = std::make_shared<StereoNode>(options, rig.seams);
+        Spinner spinner;
+        Driver driver(spinner.Listener());
+        spinner.Add(node);
+        spinner.Start();
+        Camera c;
+        EXPECT_TRUE(spinner.WaitForCamera([](const Camera&) { return true; }, 10.0, &c));
+        EXPECT_FALSE(c.available);
+        EXPECT_EQ(c.detail.rfind("failed: RTSP port " + std::to_string(port), 0), 0U) << c.detail;
+        // The self-test starts the stream of the camera.
+        const auto until = Clock::now() + 10s;
+        while (rig.device.ons == 0 && Clock::now() < until) std::this_thread::sleep_for(20ms);
+        EXPECT_GT(rig.device.ons.load(), 0);
+        other.reset();
+        EXPECT_TRUE(spinner.WaitForCamera(
+            [](const Camera& camera) { return camera.detail.rfind("failed: RTSP port", 0) != 0; }, 10.0, &c))
+            << c.detail;
+        std::_Exit(HasFailure() ? 1 : 0);
+      },
+      ::testing::ExitedWithCode(0), "");
+}
+
 TEST_F(StereoNodeTest, RefusesAPortOutOfRange) {
   test::TempDir dir;
   EXPECT_THROW(StereoNode node(Options(dir.Path(), 0, "")), std::invalid_argument);

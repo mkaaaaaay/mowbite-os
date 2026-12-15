@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -34,11 +35,17 @@ struct RearWatchConfig {
   double rate = 4.0;
   // A result of a frame older than this (s) is dropped: no sight until a fresh one.
   double max_result_age_s = 0.5;
-  // A failed run, a run over slow_run_s max_slow_runs times or one not ended after hang_s stops the watch until the
-  // process starts again (NO_SIGNAL); the marker goes on.
+  // A failed run or max_slow_runs runs over slow_run_s in a row stop the watch (NO_SIGNAL): the model is loaded anew
+  // after reload_wait_s, up to max_reloads times without a good run between them. After those, and after a run not
+  // ended within hang_s, which keeps its NPU core, the watch stays stopped until the process starts again. The marker
+  // goes on in every case.
   double slow_run_s = 2.0;
   int max_slow_runs = 3;
   double hang_s = 6.0;
+  double reload_wait_s = 10.0;
+  int max_reloads = 3;
+  // A model not open after this long counts as not set up.
+  double load_limit_s = 20.0;
   // Why the platform left the watch without a part of its setup (lens, mount, fit, wheel radius); empty when all is
   // there.
   std::string not_set_up;
@@ -68,8 +75,9 @@ struct RearWatchConfig {
 
 // What lies behind the mower, from the rear camera, without ROS: while asked it takes the frames the loop gives it,
 // decodes and analyses one per 1 / rate on a thread of its own, so that the marker never waits, and puts each box on
-// the ground plane. A person or an animal without a place there is told by its directions. Every analysis gives a
-// report, also an empty one; without sight one per 1 / rate with the reason, also NOT_SET_UP.
+// the ground plane. The model opens on a thread of its own as well. A person or an animal without a place there is
+// told by its directions. Every analysis gives a report, also an empty one; without sight one per 1 / rate with the
+// reason, also NOT_SET_UP.
 class RearWatch : public WatchSink {
  public:
   // Arrival of the last request on the clock of the loop, a negative value without one.
@@ -80,11 +88,14 @@ class RearWatch : public WatchSink {
   RearWatch(const RearWatch&) = delete;
   RearWatch& operator=(const RearWatch&) = delete;
 
-  // Reads the class list, opens and checks the model; false with the reason as NOT_SET_UP.
+  // Reads the class list and starts to open and check the model; Poll takes it over once it is open. What is missing
+  // goes out as NOT_SET_UP.
+  void StartLoad(double now);
+  // StartLoad and the wait for the model, without a limit; false with the reason as NOT_SET_UP.
   bool Load();
-  // The platform gave all of the setup; only then can Load take long.
-  bool Configured() const {
-    return config_.not_set_up.empty();
+  // The model is open and takes frames.
+  bool Ready() const {
+    return worker_ != nullptr;
   }
 
   bool Asked(double now) const;
@@ -114,8 +125,22 @@ class RearWatch : public WatchSink {
     uint64_t epoch = 0;
   };
 
-  // Ends the analyses for good: the reason goes out as NO_SIGNAL.
-  void Stop(const std::string& why);
+  // A model on its way: the thread that opens it shares this, so one that never opens leaves nothing behind it freed.
+  struct Opening {
+    std::mutex mutex;
+    bool done = false;
+    std::shared_ptr<InferenceWorker> worker = std::make_shared<InferenceWorker>();
+    ModelLayout layout;
+    std::string error;
+  };
+
+  // The setup that cannot hang; false with the reason as NOT_SET_UP.
+  bool Prepare();
+  // Takes over a model that is open, gives up one that is not after load_limit_s.
+  void CheckOpening(double now);
+  void LoadFailed(const std::string& why, double now);
+  // Ends the analyses, the reason goes out as NO_SIGNAL; with `again` the model is loaded anew while tries are left.
+  void Stop(const std::string& why, double now, bool again);
   void Forget();
   void Analyse(const std::vector<Detection>& detections, ObstacleReport& report);
   // The box in pixels of the camera image on the ground: kOk placed, else why not.
@@ -156,6 +181,11 @@ class RearWatch : public WatchSink {
   double last_result_ = -1.0;
   double last_submit_ = -1.0;
   int slow_runs_ = 0;
+  std::shared_ptr<Opening> opening_;
+  double opening_since_ = 0.0;
+  // When the model is loaded anew after a stop, negative for never; the loads since the last good run.
+  double reload_at_ = -1.0;
+  int reloads_ = 0;
   ObstacleStatus status_;
 };
 
