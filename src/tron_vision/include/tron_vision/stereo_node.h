@@ -13,6 +13,7 @@
 #include <mowbite_msgs/msg/obstacles.hpp>
 #include <mowbite_msgs/msg/sensor_spec.hpp>
 #include <mowbite_msgs/msg/sensor_value.hpp>
+#include <mowbite_msgs/srv/camera_shot.hpp>
 #include <mutex>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/bool.hpp>
@@ -28,6 +29,7 @@
 #include "tron_vision/obstacle_core.h"
 #include "tron_vision/obstacles_message.h"
 #include "tron_vision/rtsp_server.h"
+#include "tron_vision/shot_ring.h"
 #include "tron_vision/stereo_camera.h"
 #include "tron_vision/stereo_loop.h"
 
@@ -68,12 +70,18 @@ class StereoNode : public rclcpp::Node {
   void Report(const StereoStatus& status, double now);
   void PublishCamera(const StereoStatus& status);
   void PublishObstacles(const ObstacleReport& report, double now);
+  void AnswerShot(const mowbite_msgs::srv::CameraShot::Request& request,
+                  mowbite_msgs::srv::CameraShot::Response& response);
 
   std::unique_ptr<TronStereoCamera> camera_;
   std::unique_ptr<MppEncoder> encoder_;
   std::unique_ptr<RtspServer> server_;
   std::unique_ptr<CrashGuard> guard_;
   std::unique_ptr<ObstacleCore> obstacles_;
+  // The last frames of the left eye for hw/camera_shot, fed on the way to the obstacles.
+  std::unique_ptr<ShotRing> shots_;
+  std::unique_ptr<ShotTee> shot_tee_;
+  rclcpp::Service<mowbite_msgs::srv::CameraShot>::SharedPtr shot_srv_;
   std::unique_ptr<StereoLoop> loop_;
   UnlockRequests unlock_requests_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr unlock_srv_;

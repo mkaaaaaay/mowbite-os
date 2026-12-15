@@ -156,7 +156,9 @@ def parts(start):
     model = stereo_model(arg("stereo_model"), logger)
     mcu_values = {"port": arg("mcu_port"), "hold_file": start.hold_file, "journal_dir": start.journal,
                   "stop_clear_mark": start.data_file(start.data_store.STOP_CLEAR_MARK_FILE),
-                  "read_only": hardware == "read", "obstacle_sensitivities": obstacle_sensitivities(start, model)}
+                  "read_only": hardware == "read", "obstacle_sensitivities": obstacle_sensitivities(start, model),
+                  # hw/camera_shot comes from tron_stereo, which runs only with the hardware and its switch.
+                  "camera_shots": hardware == "true" and arg("stereo").strip().lower() != "off"}
 
     # Also with hardware:=read; the driver takes no latch there.
     def mcu(restart):

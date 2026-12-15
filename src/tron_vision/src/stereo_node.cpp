@@ -190,7 +190,9 @@ StereoNode::StereoNode(const rclcpp::NodeOptions& options, const StereoNodeSeams
     if (!config.stream_while_mowing) {
       RCLCPP_WARN(get_logger(), "Obstacles without stream_while_mowing: no sight while the blade runs");
     }
+    shots_ = std::make_unique<ShotRing>(obstacles.eye_width, obstacles.eye_height);
     obstacles_ = std::make_unique<ObstacleCore>(std::move(obstacles), MonotonicSeconds);
+    shot_tee_ = std::make_unique<ShotTee>(*shots_, *obstacles_);
   }
 
   RtspConfig rtsp;
@@ -239,6 +241,12 @@ StereoNode::StereoNode(const rclcpp::NodeOptions& options, const StereoNodeSeams
           RCLCPP_INFO(get_logger(), "Obstacle sensitivity %s (asked for %s)",
                       kSensitivityNames[static_cast<size_t>(level)], msg.data.c_str());
         });
+    // Answered on the ROS thread from the ring, never waiting for the loop or a new frame.
+    shot_srv_ = create_service<mowbite_msgs::srv::CameraShot>(
+        "hw/camera_shot", [this](const std::shared_ptr<mowbite_msgs::srv::CameraShot::Request> request,
+                                 std::shared_ptr<mowbite_msgs::srv::CameraShot::Response> response) {
+          AnswerShot(*request, *response);
+        });
   }
 
   camera_ = std::make_unique<TronStereoCamera>(std::move(camera), seams.device);
@@ -286,7 +294,7 @@ void StereoNode::TryListen() {
   }
   if (loop_ || (!listening_ && !obstacles_)) return;
   loop_ = std::make_unique<StereoLoop>(std::move(*waiting_config_), *camera_, *encoder_, *server_, *guard_,
-                                       MonotonicSeconds, obstacles_.get());
+                                       MonotonicSeconds, shot_tee_.get());
   waiting_config_.reset();
 }
 
@@ -380,6 +388,38 @@ void StereoNode::Report(const StereoStatus& status, double now) {
   value.value = 0.0;
   value.text = reported_obstacles_;
   sensor_value_pub_->publish(value);
+}
+
+void StereoNode::AnswerShot(const mowbite_msgs::srv::CameraShot::Request& request,
+                            mowbite_msgs::srv::CameraShot::Response& response) {
+  using mowbite_msgs::srv::CameraShot;
+  response.source = camera_id_;
+  if (request.direction != CameraShot::Request::DIRECTION_AHEAD) {
+    // The rear camera is another process: behind is not offered here.
+    response.reason = request.direction == CameraShot::Request::DIRECTION_BEHIND ? CameraShot::Response::REASON_OFF
+                                                                                 : CameraShot::Response::REASON_INVALID;
+    return;
+  }
+  // `before` on the host clock as the monotonic time of the driver, through the same offset as hw/obstacles.
+  const double mono_now = MonotonicSeconds();
+  const rclcpp::Time host_now = this->now();
+  const double before = mono_now - (host_now - rclcpp::Time(request.before, host_now.get_clock_type())).seconds();
+  Shot shot;
+  std::string error;
+  switch (shots_->Take(before, CameraShot::Request::MAX_AGE_S, shot, error)) {
+    case ShotResult::kOk: break;
+    case ShotResult::kOff: response.reason = CameraShot::Response::REASON_OFF; return;
+    case ShotResult::kNoFrame: response.reason = CameraShot::Response::REASON_NO_FRAME; return;
+    case ShotResult::kFailed:
+      RCLCPP_WARN(get_logger(), "Camera shot: %s", error.c_str());
+      response.reason = CameraShot::Response::REASON_FAILED;
+      return;
+  }
+  response.ok = true;
+  response.stamp = host_now - rclcpp::Duration::from_seconds(std::max(0.0, mono_now - shot.taken));
+  response.width = shot.width;
+  response.height = shot.height;
+  response.jpeg = std::move(shot.jpeg);
 }
 
 void StereoNode::PublishObstacles(const ObstacleReport& report, double now) {
