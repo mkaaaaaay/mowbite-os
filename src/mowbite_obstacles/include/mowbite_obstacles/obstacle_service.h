@@ -21,6 +21,14 @@ enum class Mode { kOff = 0, kShow = 1, kStop = 2, kAvoid = 3 };
 
 using mowbite_bridge::RpcOutcome;
 
+// The largest image taken from a sensor; the contract allows 100 KB.
+constexpr size_t kMaxImageBytes = 200u * 1024u;
+// s before and after an image within which no frame of its camera may show a person, without photos_people.
+constexpr double kPeopleWindow = 1.0;
+
+// A piece of the JPEG at path as vision.obstacles.image and emergency.image give it: params offset and size.
+RpcOutcome PhotoPiece(const std::string& path, const std::string& sha256, const Json& params);
+
 struct ServiceConfig {
   // The folder of the list and the photos; empty: kept in memory only.
   std::string dir;
@@ -74,6 +82,9 @@ class ObstacleService {
   // it all see and show no person (also without a place); one that does is dropped unsaved.
   void SetPhotosPeople(bool on) { photos_people_ = on; }
   bool PhotosPeople() const { return photos_people_; }
+  // Without photos_people: whether the frames of the camera source show no person within kPeopleWindow of stamp and
+  // all saw; nullopt while the frames after it have not come yet.
+  std::optional<bool> FreeOfPeople(const std::string& source, double stamp) const;
   Mode mode() const { return static_cast<Mode>(mowbite_api::EffectiveObstacleMode(setting_, mode_max_)); }
   // Whether the sensors are to send images: photos on and the obstacles shown.
   bool PhotosWanted() const { return photos_ && mode() != Mode::kOff; }
@@ -112,9 +123,6 @@ class ObstacleService {
   };
 
   void TryPhotos(const Tracker& tracker);
-  // Without photos_people: whether the frames of its camera show no person within kPeopleWindow of the image and all
-  // saw; nullopt while the frames after it have not come yet.
-  std::optional<bool> FreeOfPeople(const Image& image) const;
   void SavePhoto(uint32_t entry, const Image& image, const Shot& shot);
   void Seen(uint32_t entry);
   void RemovePhotos(const std::vector<std::string>& names);

@@ -33,8 +33,8 @@ add_library(mowbite_obstacles_core STATIC src/tracker.cpp src/obstacle_list.cpp)
 target_link_libraries(mowbite_obstacles_core PUBLIC mowbite_obstacles_ground nlohmann_json::nlohmann_json)
 set_target_properties(mowbite_obstacles_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-# The list with its photos in data_dir and vision.obstacles.*, without ROS.
-add_library(mowbite_obstacles_service STATIC src/obstacle_service.cpp)
+# The list with its photos in data_dir and vision.obstacles.*, the photos of emergencies, without ROS.
+add_library(mowbite_obstacles_service STATIC src/obstacle_service.cpp src/emergency_photos.cpp)
 target_link_libraries(mowbite_obstacles_service PUBLIC mowbite_obstacles_core mowbite_api::mowbite_api_core
   mowbite_bridge::mowbite_bridge_core mowbite_hold::mowbite_hold_core mowbite_map::mowbite_map_core
   mowbite_ntrip::mowbite_ntrip_core)
@@ -57,7 +57,7 @@ install(TARGETS mowbite_obstacles_ground mowbite_obstacles_core mowbite_obstacle
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(mowbite_obstacles_test test/test_ground.cpp test/test_tracker.cpp test/test_obstacle_list.cpp
-    test/test_obstacle_service.cpp)
+    test/test_obstacle_service.cpp test/test_emergency_photos.cpp)
   target_link_libraries(mowbite_obstacles_test mowbite_obstacles_service)
 endif()
 
