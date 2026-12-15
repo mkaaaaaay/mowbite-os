@@ -4,6 +4,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <thread>
@@ -565,15 +569,16 @@ TEST(YuyvJpeg, EncodesTheLeftEye) {
   EXPECT_FALSE(jpeg.Encode(frame.data(), 639, 480, 2560, 80, out, error));
 }
 
-// The model input of an eye pixel: the eye scaled by 3/4 into 480 x 360, 140 lines below the top.
-Point2 ModelPixel(double x, double y) {
-  return {0.75 * x, 0.75 * y + 140.0};
+// The model input of an eye pixel: upright, the eye scaled by 3/4 into 480 x 360, 140 lines below the top;
+// landscape, the eye as it is.
+Point2 ModelPixel(double x, double y, bool landscape = false) {
+  return landscape ? Point2{x, y} : Point2{0.75 * x, 0.75 * y + 140.0};
 }
 
 // A hit line for the stand-in runtime at stride 8 that gives about this box of the left eye.
-std::string HitFor(const PixelBox& box, int cls, double score = 0.9) {
-  const Point2 a = ModelPixel(box.x1, box.y1);
-  const Point2 b = ModelPixel(box.x2, box.y2);
+std::string HitFor(const PixelBox& box, int cls, double score = 0.9, bool landscape = false) {
+  const Point2 a = ModelPixel(box.x1, box.y1, landscape);
+  const Point2 b = ModelPixel(box.x2, box.y2, landscape);
   const int col = static_cast<int>(std::floor(0.5 * (a.x + b.x) / 8.0));
   const int row = static_cast<int>(std::floor(0.5 * (a.y + b.y) / 8.0));
   const auto side = [](double v) { return std::to_string(std::clamp(std::lround(v), 0L, 15L)); };
@@ -750,6 +755,97 @@ TEST(ObstacleCore, FindsAThingOnTheGroundWithItsSpread) {
   EXPECT_DOUBLE_EQ(report.view.range_max, 3.0);
   EXPECT_EQ(rig.Core().Status().analyses, 1U);
   EXPECT_NE(rig.Core().Status().last.find("person 0.9"), std::string::npos);
+}
+
+// An own YOLOX model takes the left eye as it is, 640 x 480 without bars; the box maps back one to one.
+TEST(ObstacleCore, FindsAThingWithALandscapeYoloxModel) {
+  Scene scene;
+  const Block block{1.5, 1.8, -0.15, 0.15, 0.4};
+  scene.blocks = {block};
+  CoreRig rig("yolox\ninput 480 640 3\n" + HitFor(BoxOf(scene, block), 1, 0.8, true));
+  rig.scene = scene;
+  ASSERT_TRUE(rig.Core().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Analyse(report));
+  ASSERT_EQ(report.obstacles.size(), 1U);
+  const FoundObstacle& o = report.obstacles[0];
+  EXPECT_EQ(o.class_name, "dog");
+  EXPECT_NEAR(o.score, 0.8, 0.01);
+  EXPECT_GT(o.spot.x, 1.35);
+  EXPECT_LT(o.spot.x, 1.8);
+  // Placed upright with bars, the same model pixels would land 140 lines lower and a third wider.
+  EXPECT_NEAR(o.spot.y, 0.0, 0.08);
+}
+
+// The own model beside the vendor's on a scene with one block, both on the stand-in runtime.
+struct ShadowRig {
+  explicit ShadowRig(const std::string& own_model) : rig(HitFor(BoxOf(Stage(), kBlock), 0)) {
+    rig.scene = Stage();
+    ShadowConfig& own = rig.config.shadow;
+    own.model_path = rig.tmp.Write("own.rknn", "yolox\nclasses 3\ninput 480 640 3\n" + own_model);
+    own.labels_path = rig.tmp.Write("own.txt", "person\nbird\nball\n");
+    own.kinds.person = {"person"};
+    own.kinds.animal = {"bird"};
+    own.photos.dir = photos.Path();
+    own.photos.max_bytes = 1 << 20;
+  }
+  static Scene Stage() {
+    Scene scene;
+    scene.blocks = {kBlock};
+    return scene;
+  }
+  // Frames until `until` holds for the lines so far, at most 30; every report is the vendor's person.
+  std::vector<std::string> Run(const std::function<bool(const std::vector<std::string>&)>& until) {
+    std::vector<std::string> lines;
+    for (int i = 0; i < 30 && !until(lines); ++i) {
+      ObstacleReport report;
+      EXPECT_TRUE(rig.Analyse(report));
+      EXPECT_EQ(report.obstacles.size(), 1U);
+      if (!report.obstacles.empty()) EXPECT_EQ(report.obstacles[0].class_name, "person");
+      for (std::string& line : rig.Core().TakeShadowLines()) lines.push_back(std::move(line));
+      rig.clock += 0.25;
+    }
+    return lines;
+  }
+
+  static constexpr Block kBlock{1.5, 1.8, -0.15, 0.15, 0.4};
+  test::TempDir photos;
+  CoreRig rig;
+};
+
+bool HasLine(const std::vector<std::string>& lines, const std::string& part) {
+  return std::any_of(lines.begin(), lines.end(), [&part](const auto& l) { return l.find(part) != std::string::npos; });
+}
+
+// Where only one model sees a kind: a line and a photo with both findings; the reports stay the vendor's.
+TEST(ObstacleCore, TheOwnModelBesideTellsWhereTheModelsDiffer) {
+  ShadowRig s(HitFor(BoxOf(ShadowRig::Stage(), ShadowRig::kBlock), 2, 0.7, true));
+  ASSERT_TRUE(s.rig.Core().Load());
+  const auto lines = s.Run([](const auto& l) { return HasLine(l, "differently"); });
+  ASSERT_TRUE(HasLine(lines, "own.rknn beside the obstacles, 3 classes, input 640x480")) << lines.size();
+  EXPECT_TRUE(HasLine(lines, "Own model sees person, object differently: vendor person 0.")) << lines.back();
+  EXPECT_TRUE(HasLine(lines, ", own ball 0.7")) << lines.back();
+  std::vector<std::string> texts;
+  for (const auto& entry : std::filesystem::directory_iterator(s.photos.Path())) {
+    if (entry.path().extension() != ".txt") continue;
+    std::ifstream in(entry.path());
+    texts.emplace_back(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  ASSERT_EQ(texts.size(), 1U);
+  EXPECT_EQ(texts[0].rfind("vendor: person 0.", 0), 0U) << texts[0];
+  EXPECT_NE(texts[0].find("own: ball 0.7"), std::string::npos) << texts[0];
+}
+
+// An own model that cannot open, fails or hangs turns itself off; the obstacles go on as before.
+TEST(ObstacleCore, AnOwnModelInTroubleLeavesTheObstaclesAlone) {
+  for (const std::string trouble : {"fail_init\n", "fail_run\n", "run_ms 3000\n"}) {
+    ShadowRig s(trouble);
+    s.rig.config.shadow.hang_s = 0.3;
+    ASSERT_TRUE(s.rig.Core().Load()) << trouble;
+    const auto lines = s.Run([](const auto& l) { return HasLine(l, "Own model off: "); });
+    EXPECT_TRUE(HasLine(lines, "Own model off: ")) << trouble;
+    EXPECT_FALSE(HasLine(lines, "differently")) << trouble;
+  }
 }
 
 TEST(ObstacleCore, TheFileOfTheOwnerGoesBeforeTheFactoryBlock) {

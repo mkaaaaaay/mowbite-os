@@ -16,7 +16,9 @@
 #include "tron_vision/frame_convert.h"
 #include "tron_vision/inference_worker.h"
 #include "tron_vision/jpeg_luma.h"
+#include "tron_vision/obstacle_kinds.h"
 #include "tron_vision/obstacle_sight.h"
+#include "tron_vision/shadow_model.h"
 #include "tron_vision/stereo_depth.h"
 #include "tron_vision/stereo_lens.h"
 #include "tron_vision/stereo_loop.h"
@@ -24,25 +26,9 @@
 
 namespace tron_vision {
 
-enum class ObstacleKind { kPerson, kAnimal, kObject, kIgnore };
-
 // How readily an object is reported (hw/obstacle_sensitivity), in the order of hw/capabilities.
 enum class Sensitivity { kCareful, kNormal, kRelaxed };
 constexpr std::array<const char*, 3> kSensitivityNames{"careful", "normal", "relaxed"};
-
-// Class names of the model by kind; any other class of the model is an object.
-struct ClassKinds {
-  std::vector<std::string> person;
-  std::vector<std::string> animal;
-  std::vector<std::string> ignore;
-
-  ObstacleKind KindOf(const std::string& class_name) const;
-};
-
-// Each name has to be a class of the model and person must not be empty: a person the lists do not name would count
-// as an object, with the smaller zones of one. False with why.
-bool CheckKinds(const ClassKinds& kinds, const std::vector<std::string>& classes, const std::string& labels_path,
-                std::string& error);
 
 struct ObstacleConfig {
   // Model of the camera AI; it runs on its own NPU core in this process.
@@ -106,6 +92,8 @@ struct ObstacleConfig {
   double photo_interval_s = 1.0;
   size_t photo_max_bytes = 100 * 1024;
   int photo_quality = 85;
+  // A second model that only reports beside this one; off while its model_path is empty.
+  ShadowConfig shadow;
 };
 
 enum class PositionFrom { kGround, kStereo, kBoth };
@@ -204,6 +192,8 @@ class ObstacleCore : public FrameSink {
     return status_;
   }
   ObstacleKind KindOf(const std::string& class_name) const;
+  // The lines of the second model for the log since the last call.
+  std::vector<std::string> TakeShadowLines();
 
  private:
   // The analysis in progress: a copy of its frame and when it was taken.
@@ -216,6 +206,8 @@ class ObstacleCore : public FrameSink {
   };
 
   bool CheckWorker(double now);
+  // What the model saw in a frame by kind, with the scores of Analyse and before placing.
+  SeenKinds Seen(const std::vector<Detection>& detections) const;
   // Whether the model saw a box of a person class, placed or not.
   bool Analyse(const std::vector<Detection>& detections, ObstacleReport& report);
   // kTooFar: the ground under the box lies beyond range_max and stereo gives no depth.
@@ -264,6 +256,7 @@ class ObstacleCore : public FrameSink {
   double last_blind_ = 0.0;
   YuyvJpeg jpeg_;
   ObstacleStatus status_;
+  std::unique_ptr<ShadowModel> shadow_;
 };
 
 // Whether the object scores of the config hold (see ObstacleConfig::object_score); false with why.

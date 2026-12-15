@@ -40,31 +40,40 @@ bool CheckModel(const std::vector<TensorInfo>& inputs, const std::vector<TensorI
     return false;
   }
   const TensorInfo& in = inputs[0];
-  if (in.dims != std::vector<uint32_t>{1, kModelHeight, kModelWidth, 3} || in.format != abi::kNhwc ||
-      (in.type != abi::kInt8 && in.type != abi::kUint8)) {
-    reason = "input " + in.name + " has dims " + Dims(in.dims) + ", expected NHWC 8 bit [1,640,480,3]";
+  const bool portrait = in.dims == std::vector<uint32_t>{1, kModelHeight, kModelWidth, 3};
+  const bool landscape = in.dims == std::vector<uint32_t>{1, kModelWidth, kModelHeight, 3};
+  if (!(portrait || landscape) || in.format != abi::kNhwc || (in.type != abi::kInt8 && in.type != abi::kUint8)) {
+    reason =
+        "input " + in.name + " has dims " + Dims(in.dims) + ", expected NHWC 8 bit [1,640,480,3] or [1,480,640,3]";
     return false;
   }
+  const uint32_t width = portrait ? kModelWidth : kModelHeight;
+  const uint32_t height = portrait ? kModelHeight : kModelWidth;
   if (outputs.size() != 3 * std::size(kStrides)) {
     reason = std::to_string(outputs.size()) + " outputs, expected 9";
     return false;
   }
-  const uint32_t classes = outputs[1].dims.size() == 4 ? outputs[1].dims[1] : 0;
+  const bool yolox = outputs[0].dims.size() == 4 && outputs[0].dims[1] == 4;
+  // Per scale: box, then classes and score sum (bins) or objectness and classes (YOLOX).
+  const size_t cls_at = yolox ? 2 : 1;
+  const size_t sum_at = yolox ? 1 : 2;
+  const uint32_t classes = outputs[cls_at].dims.size() == 4 ? outputs[cls_at].dims[1] : 0;
   if (classes == 0) {
-    reason = "output " + outputs[1].name + " has dims " + Dims(outputs[1].dims);
+    reason = "output " + outputs[cls_at].name + " has dims " + Dims(outputs[cls_at].dims);
     return false;
   }
   for (size_t b = 0; b < std::size(kStrides); b++) {
     Branch branch;
     branch.box = 3 * b;
-    branch.cls = 3 * b + 1;
-    branch.sum = 3 * b + 2;
+    branch.cls = 3 * b + cls_at;
+    branch.sum = 3 * b + sum_at;
     branch.stride = kStrides[b];
-    branch.height = kModelHeight / branch.stride;
-    branch.width = kModelWidth / branch.stride;
-    if (!QuantizedNchw(outputs[branch.box], 4 * kBoxBins, branch.height, branch.width, reason) ||
+    branch.height = height / branch.stride;
+    branch.width = width / branch.stride;
+    if (!QuantizedNchw(outputs[branch.box], yolox ? 4 : 4 * kBoxBins, branch.height, branch.width, reason) ||
         !QuantizedNchw(outputs[branch.cls], classes, branch.height, branch.width, reason) ||
         !QuantizedNchw(outputs[branch.sum], 1, branch.height, branch.width, reason)) {
+      layout = ModelLayout{};
       return false;
     }
     layout.branches.push_back(branch);
@@ -75,6 +84,9 @@ bool CheckModel(const std::vector<TensorInfo>& inputs, const std::vector<TensorI
     layout = ModelLayout{};
     return false;
   }
+  layout.head = yolox ? Head::kYolox : Head::kBins;
+  layout.width = width;
+  layout.height = height;
   layout.classes = classes;
   return true;
 }

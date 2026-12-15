@@ -135,6 +135,94 @@ TEST(YoloDecode, EmptyOnWrongSizes) {
   EXPECT_TRUE(DecodeDetections(m.layout, m.info, m.data, DecodeParams{}).empty());
 }
 
+// Outputs of a YOLOX model, landscape 640x480, with `classes` classes, all cells empty; box, objectness, classes.
+struct YoloxModel {
+  static constexpr int32_t kRegZp = -10;
+  static constexpr float kRegScale = 0.1F;
+
+  explicit YoloxModel(uint32_t classes) {
+    layout.head = Head::kYolox;
+    layout.width = 640;
+    layout.height = 480;
+    layout.classes = classes;
+    for (uint32_t b = 0; b < 3; b++) {
+      Branch br;
+      br.box = 3 * b;
+      br.sum = 3 * b + 1;
+      br.cls = 3 * b + 2;
+      br.stride = 8U << b;
+      br.height = 480 / br.stride;
+      br.width = 640 / br.stride;
+      layout.branches.push_back(br);
+      const size_t plane = static_cast<size_t>(br.height) * br.width;
+      for (uint32_t k = 0; k < 3; k++) {
+        TensorInfo t;
+        t.zero_point = k == 0 ? kRegZp : kScoreZp;
+        t.scale = k == 0 ? kRegScale : kScoreScale;
+        info.push_back(t);
+        const size_t n = (k == 0 ? 4 : k == 1 ? 1 : classes) * plane;
+        data.emplace_back(n, k == 0 ? Q(0.0F, kRegZp, kRegScale) : static_cast<int8_t>(-128));
+      }
+    }
+  }
+
+  // Detection at cell (col,row) of scale b: center offset (dx, dy) in cells, log size (lw, lh) in strides.
+  void Hit(uint32_t b, uint32_t cls, float objectness, float cls_value, uint32_t col, uint32_t row, float dx, float dy,
+           float lw, float lh) {
+    const Branch& br = layout.branches[b];
+    const size_t plane = static_cast<size_t>(br.height) * br.width;
+    const size_t cell = static_cast<size_t>(row) * br.width + col;
+    data[br.sum][cell] = Q(objectness, kScoreZp, kScoreScale);
+    data[br.cls][cls * plane + cell] = Q(cls_value, kScoreZp, kScoreScale);
+    const float reg[4] = {dx, dy, lw, lh};
+    for (uint32_t k = 0; k < 4; k++) data[br.box][k * plane + cell] = Q(reg[k], kRegZp, kRegScale);
+  }
+
+  ModelLayout layout;
+  std::vector<TensorInfo> info;
+  std::vector<std::vector<int8_t>> data;
+};
+
+TEST(YoloxDecode, DecodesOneBox) {
+  YoloxModel m(16);
+  m.Hit(1, 3, 0.85F, 0.8F, 30, 12, 0.5F, 0.3F, std::log(4.0F), std::log(2.0F));  // stride 16
+  const auto dets = DecodeDetections(m.layout, m.info, m.data, DecodeParams{});
+  ASSERT_EQ(dets.size(), 1U);
+  EXPECT_EQ(dets[0].class_id, 3U);
+  EXPECT_NEAR(dets[0].score, 0.85F * 0.8F, 0.01F);
+  // Center (30.5, 12.3) cells, size 4 x 2 strides; the log sizes are quantized to 0.1.
+  EXPECT_NEAR(dets[0].x1, (30.5F - 2.0F) * 16.0F, 1.0F);
+  EXPECT_NEAR(dets[0].x2, (30.5F + 2.0F) * 16.0F, 1.0F);
+  EXPECT_NEAR(dets[0].y1, (12.3F - 1.0F) * 16.0F, 1.0F);
+  EXPECT_NEAR(dets[0].y2, (12.3F + 1.0F) * 16.0F, 1.0F);
+}
+
+TEST(YoloxDecode, ScoreIsObjectnessTimesClass) {
+  YoloxModel m(2);
+  m.Hit(0, 1, 0.4F, 0.8F, 5, 5, 0.0F, 0.0F, 0.0F, 0.0F);  // 0.32: above 0.25
+  m.Hit(0, 1, 0.8F, 0.2F, 40, 40, 0.0F, 0.0F, 0.0F, 0.0F);  // 0.16: below
+  m.Hit(2, 0, 0.2F, 1.0F, 3, 3, 0.0F, 0.0F, 0.0F, 0.0F);  // objectness below: skipped
+  const auto dets = DecodeDetections(m.layout, m.info, m.data, DecodeParams{});
+  ASSERT_EQ(dets.size(), 1U);
+  EXPECT_NEAR(dets[0].score, 0.32F, 0.01F);
+  EXPECT_NEAR(dets[0].x1, 5.0F * 8.0F - 4.0F, 0.5F);
+}
+
+TEST(YoloxDecode, BoundsAWildSize) {
+  YoloxModel m(1);
+  m.Hit(2, 0, 0.8F, 0.8F, 10, 7, 0.0F, 0.0F, 12.0F, 12.0F);
+  const auto dets = DecodeDetections(m.layout, m.info, m.data, DecodeParams{});
+  ASSERT_EQ(dets.size(), 1U);
+  EXPECT_TRUE(std::isfinite(dets[0].x1) && std::isfinite(dets[0].x2));
+  EXPECT_NEAR(dets[0].x2 - dets[0].x1, std::exp(8.0F) * 32.0F, 1.0F);
+}
+
+TEST(YoloxDecode, EmptyOnWrongSizes) {
+  YoloxModel m(4);
+  m.data[0].pop_back();
+  EXPECT_TRUE(DecodeDetections(m.layout, m.info, m.data, DecodeParams{}).empty());
+}
+
 TEST(YoloDecode, Iou) {
   Detection a{0, 1.0F, 0, 0, 10, 10};
   Detection b{0, 1.0F, 5, 0, 15, 10};

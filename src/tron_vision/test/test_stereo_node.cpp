@@ -11,6 +11,7 @@
 #include <mowbite_msgs/msg/camera.hpp>
 #include <mowbite_msgs/msg/hardware_status.hpp>
 #include <mowbite_msgs/msg/obstacles.hpp>
+#include <mowbite_msgs/srv/camera_shot.hpp>
 #include <mutex>
 #include <rclcpp/rclcpp.hpp>
 #include <set>
@@ -596,6 +597,85 @@ TEST_F(StereoNodeTest, ObstaclesAddOnlyTheirTopics) {
     ASSERT_EQ(info.size(), 1U) << topic;
     EXPECT_EQ(info[0].qos_profile().durability(), rclcpp::DurabilityPolicy::TransientLocal) << topic;
     EXPECT_EQ(info[0].qos_profile().reliability(), rclcpp::ReliabilityPolicy::Reliable) << topic;
+  }
+}
+
+// model own takes model, classes and scores from own.; the vendor's values beside them, such as kind_ignore, stay out.
+// model shadow keeps the vendor's and puts the own one beside it.
+TEST_F(StereoNodeTest, TheOwnModelTakesItsValuesFromOwn) {
+  test::TempDir dir;
+  for (const std::string model : {"vendor", "own", "shadow", "other"}) {
+    rclcpp::NodeOptions options = Options(dir.Path(), FreePort(), "/nonexistent/librockchip_mpp.so.1");
+    options.append_parameter_override("obstacles", true);
+    options.append_parameter_override("model", model);
+    options.append_parameter_override("model_path", "/v/model.rknn");
+    options.append_parameter_override("labels_path", "/v/labels.txt");
+    options.append_parameter_override("kind_person", std::vector<std::string>{"person"});
+    options.append_parameter_override("kind_ignore", std::vector<std::string>{"dock"});
+    options.append_parameter_override("own.model_path", "/o/model.rknn");
+    options.append_parameter_override("own.labels_path", "/o/labels.txt");
+    options.append_parameter_override("own.swap_rb", true);
+    options.append_parameter_override("own.score_threshold", 0.4);
+    options.append_parameter_override("own.kind_person", std::vector<std::string>{"person"});
+    options.append_parameter_override("own.kind_animal", std::vector<std::string>{"dog", "bird"});
+    options.append_parameter_override("own.known_heights", std::vector<std::string>{"bucket_can=0.3"});
+    ObstacleConfig got;
+    StereoNodeSeams seams;
+    seams.adjust_obstacles = [&got](ObstacleConfig& config) { got = config; };
+    auto node = std::make_shared<StereoNode>(options, seams);
+    const bool own = model == "own";
+    EXPECT_EQ(got.model_path, own ? "/o/model.rknn" : "/v/model.rknn") << model;
+    EXPECT_EQ(got.labels_path, own ? "/o/labels.txt" : "/v/labels.txt") << model;
+    EXPECT_EQ(got.swap_rb, own) << model;
+    EXPECT_FLOAT_EQ(got.decode.score_threshold, own ? 0.4F : DecodeParams{}.score_threshold) << model;
+    const std::vector<std::string> animal = own ? std::vector<std::string>{"dog", "bird"} : std::vector<std::string>{};
+    const std::vector<std::string> ignore = own ? std::vector<std::string>{} : std::vector<std::string>{"dock"};
+    EXPECT_EQ(got.kinds.animal, animal) << model;
+    EXPECT_EQ(got.kinds.ignore, ignore) << model;
+    EXPECT_EQ(got.known_height.size(), own ? 1U : 0U) << model;
+    const ShadowConfig& shadow = got.shadow;
+    if (model != "shadow") {
+      EXPECT_TRUE(shadow.model_path.empty()) << model;
+      continue;
+    }
+    EXPECT_EQ(shadow.model_path, "/o/model.rknn");
+    EXPECT_EQ(shadow.labels_path, "/o/labels.txt");
+    EXPECT_TRUE(shadow.swap_rb);
+    EXPECT_FLOAT_EQ(shadow.decode.score_threshold, 0.4F);
+    EXPECT_EQ(shadow.kinds.animal, (std::vector<std::string>{"dog", "bird"}));
+    EXPECT_TRUE(shadow.kinds.ignore.empty());
+    EXPECT_EQ(shadow.npu_core, 1);
+    EXPECT_EQ(shadow.photos.max_bytes, size_t{50} << 20);
+    EXPECT_EQ(shadow.photos.dir, "/var/lib/mowbite-vision/shadow");
+  }
+}
+
+// hw/camera_shot answers at once: ahead without frames OFF, behind is the rear camera's, an unknown direction INVALID.
+TEST_F(StereoNodeTest, TheCameraShotAnswersWithoutFrames) {
+  using mowbite_msgs::srv::CameraShot;
+  test::TempDir dir;
+  rclcpp::NodeOptions options = Options(dir.Path(), FreePort(), "/nonexistent/librockchip_mpp.so.1");
+  options.append_parameter_override("obstacles", true);
+  auto node = std::make_shared<StereoNode>(options);
+  Spinner spinner;
+  spinner.Add(node);
+  spinner.Start();
+  auto client = spinner.Listener().create_client<CameraShot>("hw/camera_shot");
+  ASSERT_TRUE(client->wait_for_service(2s));
+  for (const auto& [direction, reason] : std::vector<std::pair<std::string, std::string>>{
+           {CameraShot::Request::DIRECTION_AHEAD, CameraShot::Response::REASON_OFF},
+           {CameraShot::Request::DIRECTION_BEHIND, CameraShot::Response::REASON_OFF},
+           {"up", CameraShot::Response::REASON_INVALID}}) {
+    auto request = std::make_shared<CameraShot::Request>();
+    request->direction = direction;
+    request->before = node->now();
+    auto future = client->async_send_request(request);
+    ASSERT_EQ(future.wait_for(500ms), std::future_status::ready) << direction;
+    const auto response = future.get();
+    EXPECT_FALSE(response->ok) << direction;
+    EXPECT_EQ(response->reason, reason) << direction;
+    EXPECT_EQ(response->source, "stereo") << direction;
+    EXPECT_TRUE(response->jpeg.empty()) << direction;
   }
 }
 
