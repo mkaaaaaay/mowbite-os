@@ -25,8 +25,14 @@ Flags file (read at every image): obstacles_off (no messages at all, as a sensor
 (no sight, DARK), obstacles_sigma [a, b] (position_sigma from this image on).
 
 While obstacles/photos_wanted is true, an image with finds also goes to hw/obstacle_images, at most once a second.
+
+With camera_shot it offers hw/camera_shot for the camera ahead (CameraShot.srv): the plain image with the stamp of the
+last frame it sent at or before `before`, at most MAX_AGE_S older; behind is OFF, as the Tron while its camera behind
+does not run. Flags: camera_shot_off (ahead OFF too), camera_shot_hang (the answer waits that many s, and the node with
+it: a camera process that hangs).
 """
 import array
+import bisect
 import json
 import math
 import os
@@ -238,6 +244,7 @@ def main():
     from std_msgs.msg import Bool, Empty
 
     from mowbite_msgs.msg import DockMarker, Obstacle, ObstacleImage, Obstacles
+    from mowbite_msgs.srv import CameraShot
 
     class FakeObstacles(Node):
         def __init__(self):
@@ -277,7 +284,34 @@ def main():
                                          reliability=ReliabilityPolicy.RELIABLE)
                 self.create_subscription(Empty, "hw/rear_watch_request", self.on_request, request_qos)
             self.jpeg = array.array("B", plain_jpeg())
+            # Stamps (ns) of the frames sent in the last seconds, for hw/camera_shot.
+            self.stamps = []
+            if self.declare_parameter("camera_shot", False).value:
+                self.create_service(CameraShot, "hw/camera_shot", self.on_shot)
             self.create_timer(1.0 / self.rate, self.tick)
+
+        def on_shot(self, request, response):
+            flags = read_json(self.flags_path)
+            if flags.get("camera_shot_hang"):
+                time.sleep(float(flags["camera_shot_hang"]))
+            before = request.before.sec * 10**9 + request.before.nanosec
+            if request.direction not in (CameraShot.Request.DIRECTION_AHEAD, CameraShot.Request.DIRECTION_BEHIND):
+                response.reason = CameraShot.Response.REASON_INVALID
+                return response
+            if request.direction == CameraShot.Request.DIRECTION_BEHIND or flags.get("camera_shot_off"):
+                response.reason = CameraShot.Response.REASON_OFF
+                return response
+            index = bisect.bisect_right(self.stamps, before)
+            if index == 0 or before - self.stamps[index - 1] > CameraShot.Request.MAX_AGE_S * 1e9:
+                response.reason = CameraShot.Response.REASON_NO_FRAME
+                return response
+            stamp = self.stamps[index - 1]
+            response.ok = True
+            response.source = self.source
+            response.stamp.sec, response.stamp.nanosec = divmod(stamp, 10**9)
+            response.width, response.height = IMAGE_WIDTH, IMAGE_HEIGHT
+            response.jpeg = self.jpeg
+            return response
 
         def on_photos_wanted(self, msg):
             self.photos_wanted = msg.data
@@ -331,6 +365,8 @@ def main():
                                  observe(self.scene["obstacles"], t, pose, self.view, self.images,
                                          flags.get("obstacles_sigma", self.sigma), self.rng)]
             self.pub.publish(msg)
+            self.stamps.append(msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec)
+            del self.stamps[:-int(3 * self.rate) - 1]
             if msg.obstacles and self.photos_wanted and now - self.last_photo >= PHOTO_PERIOD_S:
                 self.last_photo = now
                 photo = ObstacleImage()

@@ -230,6 +230,7 @@ Field OpenMowerStatus() {
 const char kSetupOffered[] = "where the platform has a step list (setup/setup.yaml)";
 
 const char kObstaclesOffered[] = "where the platform has an obstacle sensor (obstacle_sources of hw/capabilities)";
+const char kEmergencyPhotosOffered[] = "where the platform gives still images (camera_shots of hw/capabilities)";
 
 Field SetupAnswer() {
   Field state = SetupState();
@@ -1854,6 +1855,20 @@ const std::vector<Method>& Methods() {
                Text("data", "The piece in base64, empty at the end"), Text("sha256", "sha256 of the whole photo"),
                Text("type", "Always image/jpeg", true, {"image/jpeg"})}),
        kObstaclesOffered},
+      {"emergency.image", "mowbite_obstacles",
+       "The photo of EMERGENCY_PHOTO in pieces of at most " + std::to_string(kObstacleImageBytes) +
+           " bytes, as vision.obstacles.image. Kept on the mower only, the latest ones for a limited time; the OS puts "
+           "none into a support file, backup or export, only this method gives one out. -32600 EMERGENCY_IMAGE_REFUSED "
+           "PHOTO_GONE for a name it does not keep (any more), also after emergency_photos was switched off",
+       Object("params", "The piece",
+              {Client(), Text("name", "image.name of EMERGENCY_PHOTO"),
+               Count("offset", "B", "Where the piece begins, 0 without"),
+               Whole("size", "B", 1, kObstacleImageBytes, "Its size at most, the most without", false)}),
+       Object("result", "The piece",
+              {Count("size", "B", "Size of the whole photo"), Count("offset", "B", "Where the piece begins"),
+               Text("data", "The piece in base64, empty at the end"), Text("sha256", "sha256 of the whole photo"),
+               Text("type", "Always image/jpeg", true, {"image/jpeg"})}),
+       kEmergencyPhotosOffered},
       {"vision.obstacles.clear", "mowbite_obstacles",
        "Removes an entry with its photo, or all without id; OBSTACLES_CLEARED tells the other clients. A thing the "
        "sensors still see gets no new entry by that: only once it was out of sight for a while (30 s by default) and "
@@ -2315,6 +2330,9 @@ const std::vector<SettingEntry>& LogicSettings() {
        ObstacleSensitivities()},
       {"obstacle_photos", true, 0, 1, 1, "",
        "Whether a new entry of the obstacles gets a photo of the whole image, kept on the mower only"},
+      {"emergency_photos", true, 0, 1, 1, "",
+       "Whether the mower keeps a photo of the camera it moved towards from just before each emergency, on the mower "
+       "only (EMERGENCY_PHOTO); obstacle_photos_people holds for it as well. 0 deletes every one kept"},
       {"obstacle_photos_people", true, 0, 1, 0, "",
        "Whether a photo may show persons: with 0 an image in which the sensor saw a person, also a second before or "
        "after it on the same camera, is not kept, nor one around which the camera did not see; photos kept stay"},

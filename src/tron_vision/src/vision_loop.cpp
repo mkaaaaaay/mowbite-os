@@ -221,7 +221,7 @@ bool VisionLoop::Step() {
 void VisionLoop::OnFrame(const Nv12View& frame, double now) {
   if (status_.state == VisionState::kStarting) Set(VisionState::kRunning, "");
   last_frame_ = now;
-  const Placement place = PlaceFrame(frame.width, frame.height, config_.fit, kModelWidth, kModelHeight);
+  const Placement place = PlaceFrame(frame.width, frame.height, config_.fit, layout_.width, layout_.height);
   const FrameStats stats = MeasureFrame(frame, place);
 
   white_.Update(stats);
@@ -300,9 +300,9 @@ void VisionLoop::SendVideo() {
 }
 
 void VisionLoop::Submit(const Nv12View& frame, double now) {
-  job_place_ = PlaceFrame(frame.width, frame.height, config_.fit, kModelWidth, kModelHeight);
+  job_place_ = PlaceFrame(frame.width, frame.height, config_.fit, layout_.width, layout_.height);
   const ColorGains gains = config_.white_balance_inference ? status_.display_gains : ColorGains{};
-  ConvertFrame(frame, job_place_, gains, config_.swap_rb, kModelWidth, kModelHeight, worker_->Input());
+  ConvertFrame(frame, job_place_, gains, config_.swap_rb, layout_.width, layout_.height, worker_->Input());
   job_width_ = frame.width;
   job_height_ = frame.height;
   job_submitted_ = now;

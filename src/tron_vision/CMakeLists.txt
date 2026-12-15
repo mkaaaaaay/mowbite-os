@@ -29,7 +29,7 @@ add_library(tron_vision_core STATIC src/npu_model.cpp src/model_check.cpp src/yo
   src/stereo_camera.cpp src/stereo_loop.cpp src/lens_model.cpp src/dock_marker.cpp src/dock_pose.cpp
   src/dock_exposure.cpp src/jpeg_luma.cpp src/rear_camera.cpp src/rear_loop.cpp src/preview_loop.cpp src/inference_worker.cpp
   src/video_feed.cpp src/dma_frames.cpp src/frame_recorder.cpp src/gain_level.cpp src/stereo_lens.cpp src/stereo_depth.cpp
-  src/obstacle_sight.cpp src/obstacle_core.cpp src/rear_watch.cpp)
+  src/obstacle_sight.cpp src/obstacle_core.cpp src/shadow_model.cpp src/rear_watch.cpp src/shot_ring.cpp)
 target_include_directories(tron_vision_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -112,7 +112,7 @@ if(BUILD_TESTING)
                   test/test_v4l2_capture.cpp test/test_h264_rtp.cpp test/test_rtsp_server.cpp
                   test/test_h264_encoder.cpp test/test_stereo_camera.cpp test/test_stereo_loop.cpp
                   test/test_rear_camera.cpp test/test_preview_loop.cpp test/test_dma_frames.cpp
-                  test/test_gain_level.cpp test/test_stereo_obstacles.cpp
+                  test/test_gain_level.cpp test/test_stereo_obstacles.cpp test/test_shot_ring.cpp
                   # The loops are tested in real time, about a minute in all and three with the sanitizers.
                   TIMEOUT 300)
   target_link_libraries(tron_vision_test tron_vision_core)
@@ -138,7 +138,14 @@ if(BUILD_TESTING)
   target_link_libraries(tron_side_node_test tron_side_node_lib)
   target_compile_definitions(tron_side_node_test PRIVATE FAKE_MPP_LIB="$<TARGET_FILE:tron_vision_fake_mpp>")
   add_dependencies(tron_side_node_test tron_vision_fake_mpp)
-  ament_add_gtest(tron_stereo_node_test test/test_stereo_node.cpp)
+  # The watch of a process has 32 places and frees none: the tests of the model choice and of the camera shot run in a
+  # process of their own.
+  ament_add_gtest_executable(tron_stereo_node_test test/test_stereo_node.cpp)
+  ament_add_gtest_test(tron_stereo_node_test TIMEOUT 120 ENV GTEST_FILTER=-*.TheOwnModel*:*.TheCameraShot*)
+  ament_add_gtest_test(tron_stereo_node_test TEST_NAME tron_stereo_model_node_test TIMEOUT 60
+                       ENV GTEST_FILTER=*.TheOwnModel*)
+  ament_add_gtest_test(tron_stereo_node_test TEST_NAME tron_stereo_shot_node_test TIMEOUT 60
+                       ENV GTEST_FILTER=*.TheCameraShot*)
   target_link_libraries(tron_stereo_node_test tron_stereo_node_lib)
   target_compile_definitions(tron_stereo_node_test PRIVATE FAKE_MPP_LIB="$<TARGET_FILE:tron_vision_fake_mpp>")
   add_dependencies(tron_stereo_node_test tron_vision_fake_mpp)

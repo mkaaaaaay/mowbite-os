@@ -172,6 +172,11 @@ void RearWatch::CheckOpening(double now) {
     LoadFailed("model: " + opening->error, now);
     return;
   }
+  // The view and placement come from Prepare, before the model is open: for the portrait input only.
+  if (opening->layout.width != kModelWidth || opening->layout.height != kModelHeight) {
+    LoadFailed("model: the rear watch takes a portrait input [1,640,480,3]", now);
+    return;
+  }
   layout_ = opening->layout;
   job_ = std::make_shared<Job>();
   opening->worker->Start(layout_, config_.decode);
@@ -212,13 +217,13 @@ void RearWatch::OnFrame(const CapturedFrame& jpeg, double now) {
   job.epoch = epoch_;
   // The worker decodes; the job is shared, so a run that never ends leaves nothing behind it freed.
   worker_->Submit([job = job_, scale = scale_, place = place_, width = config_.width, height = config_.height,
-                   swap_rb = config_.swap_rb, bright = config_.sight.bright_value](std::vector<uint8_t>& input,
-                                                                                    std::string& error) {
+                   swap_rb = config_.swap_rb, bright = config_.sight.bright_value, model_w = layout_.width,
+                   model_h = layout_.height](std::vector<uint8_t>& input, std::string& error) {
     if (!job->decoder.Decode(job->jpeg.data(), job->jpeg.size(), width, height, scale, job->rgb, error)) return false;
     const uint32_t w = ScaledSize(width, scale);
     const uint32_t h = ScaledSize(height, scale);
     job->sample = MeasureRgbSight(job->rgb.data(), w, h, bright);
-    ConvertRgb(job->rgb.data(), w, h, place, swap_rb, kModelWidth, kModelHeight, input);
+    ConvertRgb(job->rgb.data(), w, h, place, swap_rb, model_w, model_h, input);
     return true;
   });
   busy_ = true;

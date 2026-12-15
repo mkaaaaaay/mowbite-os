@@ -27,6 +27,12 @@ constexpr double kReportPeriod = 1.0;
 constexpr double kWatchLimit = 2.0;
 constexpr auto kFailedWait = std::chrono::milliseconds(200);
 constexpr double kListenRetryS = 5.0;
+// Values of the parameter model: the vendor's model of the files, the own one with its values under own., or the
+// vendor's with the own one beside it, which only reports.
+constexpr char kVendor[] = "vendor";
+constexpr char kOwn[] = "own";
+constexpr char kShadow[] = "shadow";
+constexpr int64_t kMaxShadowPhotoMb = 200;
 
 std::string StateText(const StereoStatus& status) {
   std::string text = StateName(status.state);
@@ -38,32 +44,65 @@ std::string Joined(const std::string& a, const std::string& b) {
   return a.empty() ? b : a + ", " + b;
 }
 
-// The parameters of the obstacles; what is missing goes to not_set_up.
-void ReadObstacleConfig(rclcpp::Node& node, ObstacleConfig& config) {
-  config.library_path = node.declare_parameter("library_path", config.library_path);
-  config.model_path = node.declare_parameter("model_path", config.model_path);
-  config.labels_path = node.declare_parameter("labels_path", config.labels_path);
-  config.npu_core = static_cast<int>(node.declare_parameter("npu_core", static_cast<int64_t>(config.npu_core)));
-  config.swap_rb = node.declare_parameter("swap_rb", config.swap_rb);
+// The model of the obstacles with its classes and scores under `prefix`: none for the vendor's, own. for the own one.
+void ReadModel(rclcpp::Node& node, const std::string& prefix, ObstacleConfig& config) {
+  config.model_path = node.declare_parameter(prefix + "model_path", config.model_path);
+  config.labels_path = node.declare_parameter(prefix + "labels_path", config.labels_path);
+  config.swap_rb = node.declare_parameter(prefix + "swap_rb", config.swap_rb);
   config.decode.score_threshold = static_cast<float>(
-      node.declare_parameter("score_threshold", static_cast<double>(config.decode.score_threshold)));
+      node.declare_parameter(prefix + "score_threshold", static_cast<double>(config.decode.score_threshold)));
   for (size_t i = 0; i < kSensitivityNames.size(); ++i) {
     config.object_score[i] =
-        node.declare_parameter(std::string("object_score.") + kSensitivityNames[i], config.object_score[i]);
+        node.declare_parameter(prefix + "object_score." + kSensitivityNames[i], config.object_score[i]);
   }
-  config.rate = node.declare_parameter("obstacle_rate", config.rate);
-  config.range_max = node.declare_parameter("range_max", config.range_max);
-  config.kinds = ReadClassKinds(node);
-  for (const std::string& entry : node.declare_parameter("known_heights", std::vector<std::string>{})) {
+  config.kinds = ReadClassKinds(node, prefix);
+  for (const std::string& entry : node.declare_parameter(prefix + "known_heights", std::vector<std::string>{})) {
     const size_t eq = entry.find('=');
     char* end = nullptr;
     const double height = eq == std::string::npos ? 0.0 : std::strtod(entry.c_str() + eq + 1, &end);
     if (eq == std::string::npos || eq == 0 || end == nullptr || *end != '\0' || !(height > 0.0 && height < 3.0)) {
-      config.not_set_up = Joined(config.not_set_up, "known_heights needs class=metres, not " + entry);
+      config.not_set_up = Joined(config.not_set_up, prefix + "known_heights needs class=metres, not " + entry);
     } else {
       config.known_height[entry.substr(0, eq)] = height;
     }
   }
+}
+
+// The own model beside the vendor's: its model, classes and score_threshold under own., its NPU core and the limit of
+// its photos (MB, 0 off) under shadow.
+void ReadShadow(rclcpp::Node& node, ShadowConfig& shadow) {
+  ObstacleConfig own;
+  ReadModel(node, std::string(kOwn) + ".", own);
+  shadow.model_path = own.model_path;
+  shadow.labels_path = own.labels_path;
+  shadow.swap_rb = own.swap_rb;
+  shadow.decode = own.decode;
+  shadow.kinds = own.kinds;
+  shadow.npu_core =
+      static_cast<int>(node.declare_parameter("shadow.npu_core", static_cast<int64_t>(shadow.npu_core)));
+  const int64_t photo_mb = node.declare_parameter("shadow.photo_max_mb", int64_t{50});
+  if (photo_mb < 0 || photo_mb > kMaxShadowPhotoMb) {
+    RCLCPP_WARN(node.get_logger(), "No photos of the own model: shadow.photo_max_mb is not within 0..%ld",
+                static_cast<long>(kMaxShadowPhotoMb));
+  } else {
+    shadow.photos.max_bytes = static_cast<size_t>(photo_mb) << 20;
+  }
+  if (shadow.model_path.empty()) RCLCPP_WARN(node.get_logger(), "model shadow without own.model_path: no own model");
+}
+
+// The parameters of the obstacles; what is missing goes to not_set_up.
+void ReadObstacleConfig(rclcpp::Node& node, ObstacleConfig& config) {
+  config.library_path = node.declare_parameter("library_path", config.library_path);
+  config.npu_core = static_cast<int>(node.declare_parameter("npu_core", static_cast<int64_t>(config.npu_core)));
+  const std::string model = node.declare_parameter("model", std::string(kVendor));
+  if (model != kVendor && model != kOwn && model != kShadow) {
+    RCLCPP_WARN(node.get_logger(), "model %s is neither %s, %s nor %s: the obstacles take the vendor's",
+                model.c_str(), kVendor, kOwn, kShadow);
+  }
+  ReadModel(node, model == kOwn ? std::string(kOwn) + "." : "", config);
+  if (model == kShadow) ReadShadow(node, config.shadow);
+  config.rate = node.declare_parameter("obstacle_rate", config.rate);
+  config.range_max = node.declare_parameter("range_max", config.range_max);
   config.calibration_path = node.declare_parameter("calibration_path", config.calibration_path);
   config.factory_calibration_path =
       node.declare_parameter("factory_calibration_path", config.factory_calibration_path);
@@ -151,7 +190,9 @@ StereoNode::StereoNode(const rclcpp::NodeOptions& options, const StereoNodeSeams
     if (!config.stream_while_mowing) {
       RCLCPP_WARN(get_logger(), "Obstacles without stream_while_mowing: no sight while the blade runs");
     }
+    shots_ = std::make_unique<ShotRing>(obstacles.eye_width, obstacles.eye_height);
     obstacles_ = std::make_unique<ObstacleCore>(std::move(obstacles), MonotonicSeconds);
+    shot_tee_ = std::make_unique<ShotTee>(*shots_, *obstacles_);
   }
 
   RtspConfig rtsp;
@@ -200,6 +241,12 @@ StereoNode::StereoNode(const rclcpp::NodeOptions& options, const StereoNodeSeams
           RCLCPP_INFO(get_logger(), "Obstacle sensitivity %s (asked for %s)",
                       kSensitivityNames[static_cast<size_t>(level)], msg.data.c_str());
         });
+    // Answered on the ROS thread from the ring, never waiting for the loop or a new frame.
+    shot_srv_ = create_service<mowbite_msgs::srv::CameraShot>(
+        "hw/camera_shot", [this](const std::shared_ptr<mowbite_msgs::srv::CameraShot::Request> request,
+                                 std::shared_ptr<mowbite_msgs::srv::CameraShot::Response> response) {
+          AnswerShot(*request, *response);
+        });
   }
 
   camera_ = std::make_unique<TronStereoCamera>(std::move(camera), seams.device);
@@ -247,7 +294,7 @@ void StereoNode::TryListen() {
   }
   if (loop_ || (!listening_ && !obstacles_)) return;
   loop_ = std::make_unique<StereoLoop>(std::move(*waiting_config_), *camera_, *encoder_, *server_, *guard_,
-                                       MonotonicSeconds, obstacles_.get());
+                                       MonotonicSeconds, shot_tee_.get());
   waiting_config_.reset();
 }
 
@@ -297,6 +344,7 @@ void StereoNode::Run() {
     if (obstacles_) {
       ObstacleReport report;
       if (obstacles_->Poll(now, status, report)) PublishObstacles(report, now);
+      for (const std::string& line : obstacles_->TakeShadowLines()) RCLCPP_INFO(get_logger(), "%s", line.c_str());
       if (obstacles_->Status().exit_code != kExitNone && go_on) {
         exit_code_ = obstacles_->Status().exit_code;
         RCLCPP_ERROR(get_logger(), "Ending with code %d: %s", exit_code_.load(), obstacles_->Status().last.c_str());
@@ -340,6 +388,38 @@ void StereoNode::Report(const StereoStatus& status, double now) {
   value.value = 0.0;
   value.text = reported_obstacles_;
   sensor_value_pub_->publish(value);
+}
+
+void StereoNode::AnswerShot(const mowbite_msgs::srv::CameraShot::Request& request,
+                            mowbite_msgs::srv::CameraShot::Response& response) {
+  using mowbite_msgs::srv::CameraShot;
+  response.source = camera_id_;
+  if (request.direction != CameraShot::Request::DIRECTION_AHEAD) {
+    // The rear camera is another process: behind is not offered here.
+    response.reason = request.direction == CameraShot::Request::DIRECTION_BEHIND ? CameraShot::Response::REASON_OFF
+                                                                                 : CameraShot::Response::REASON_INVALID;
+    return;
+  }
+  // `before` on the host clock as the monotonic time of the driver, through the same offset as hw/obstacles.
+  const double mono_now = MonotonicSeconds();
+  const rclcpp::Time host_now = this->now();
+  const double before = mono_now - (host_now - rclcpp::Time(request.before, host_now.get_clock_type())).seconds();
+  Shot shot;
+  std::string error;
+  switch (shots_->Take(before, CameraShot::Request::MAX_AGE_S, shot, error)) {
+    case ShotResult::kOk: break;
+    case ShotResult::kOff: response.reason = CameraShot::Response::REASON_OFF; return;
+    case ShotResult::kNoFrame: response.reason = CameraShot::Response::REASON_NO_FRAME; return;
+    case ShotResult::kFailed:
+      RCLCPP_WARN(get_logger(), "Camera shot: %s", error.c_str());
+      response.reason = CameraShot::Response::REASON_FAILED;
+      return;
+  }
+  response.ok = true;
+  response.stamp = host_now - rclcpp::Duration::from_seconds(std::max(0.0, mono_now - shot.taken));
+  response.width = shot.width;
+  response.height = shot.height;
+  response.jpeg = std::move(shot.jpeg);
 }
 
 void StereoNode::PublishObstacles(const ObstacleReport& report, double now) {

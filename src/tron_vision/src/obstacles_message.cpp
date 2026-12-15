@@ -77,11 +77,11 @@ mowbite_msgs::msg::Obstacles ObstaclesMessage(const ObstacleReport& report, cons
   return msg;
 }
 
-ClassKinds ReadClassKinds(rclcpp::Node& node) {
+ClassKinds ReadClassKinds(rclcpp::Node& node, const std::string& prefix) {
   ClassKinds kinds;
-  kinds.person = node.declare_parameter("kind_person", std::vector<std::string>{});
-  kinds.animal = node.declare_parameter("kind_animal", std::vector<std::string>{});
-  kinds.ignore = node.declare_parameter("kind_ignore", std::vector<std::string>{});
+  kinds.person = node.declare_parameter(prefix + "kind_person", std::vector<std::string>{});
+  kinds.animal = node.declare_parameter(prefix + "kind_animal", std::vector<std::string>{});
+  kinds.ignore = node.declare_parameter(prefix + "kind_ignore", std::vector<std::string>{});
   return kinds;
 }
 

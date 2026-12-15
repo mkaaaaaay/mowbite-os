@@ -17,6 +17,7 @@
 #include <mowbite_msgs/msg/rpc_response.hpp>
 #include <mowbite_msgs/msg/sensor_spec.hpp>
 #include <mowbite_msgs/msg/sensor_value.hpp>
+#include <mowbite_msgs/srv/camera_shot.hpp>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -32,6 +33,7 @@
 #include "mowbite_bridge/json_rpc.h"
 #include "mowbite_bridge/rpc_reply.h"
 #include "mowbite_hold/file_writer.h"
+#include "mowbite_obstacles/emergency_photos.h"
 #include "mowbite_obstacles/obstacle_service.h"
 #include "mowbite_obstacles/tracker.h"
 #include "mowbite_watch/attach.h"
@@ -42,9 +44,13 @@ namespace {
 
 constexpr auto kStatusPeriod = std::chrono::milliseconds(100);
 constexpr auto kSlowPeriod = std::chrono::seconds(1);
+// Questions to hw/camera_shot older than this leave the client; EmergencyConfig::answer_wait drops their answers.
+constexpr auto kShotWait = std::chrono::seconds(3);
 // Events kept while the bridge is not there yet.
 constexpr size_t kMaxPendingEvents = 32;
 constexpr char kSightSensor[] = "os_obstacle_sight";
+// The folder of the photos of emergencies in data_dir; data_store.py keeps it out of backups by this name.
+constexpr char kEmergencyFolder[] = "emergency_photos";
 
 rclcpp::QoS LatchedQos(size_t depth) {
   return rclcpp::QoS(rclcpp::KeepLast(depth)).reliable().transient_local();
@@ -137,6 +143,18 @@ class ObstaclesNode : public rclcpp::Node {
         service, [this](const std::string& text) { RCLCPP_WARN(get_logger(), "%s", text.c_str()); },
         [this](const std::string& path, std::string bytes) { writer_->Submit(path, std::move(bytes)); });
     service_->Load(Now());
+    EmergencyConfig emergency;
+    if (!data_dir.empty()) emergency.dir = (std::filesystem::path(data_dir) / kEmergencyFolder).string();
+    emergency_writer_ = std::make_unique<mowbite_hold::FileWriter>(
+        EmergencyPhotos::DiskWork, [this](const mowbite_hold::FileWriter::Done& done) {
+          const std::lock_guard<std::mutex> lock(done_mutex_);
+          done_.push_back(done);
+        });
+    emergency_ = std::make_unique<EmergencyPhotos>(
+        emergency, [this](const std::string& text) { RCLCPP_WARN(get_logger(), "%s", text.c_str()); },
+        [this](const std::string& path, std::string bytes) { emergency_writer_->Submit(path, std::move(bytes)); },
+        [this](const std::string& source, double stamp) { return service_->FreeOfPeople(source, stamp); });
+    emergency_->Load(Now());
 
     status_pub_ = create_publisher<mowbite_msgs::msg::ObstacleStatus>("obstacles/status", 10);
     photos_pub_ = create_publisher<std_msgs::msg::Bool>("obstacles/photos_wanted", LatchedQos(1));
@@ -149,6 +167,7 @@ class ObstaclesNode : public rclcpp::Node {
           service_->SetModeMax(msg.obstacle_mode_max);
           service_->SetSensitivities(msg.obstacle_sensitivities);
           OnCapabilities(msg.obstacle_sources, msg.obstacle_watch_sources);
+          OnCameraShots(msg.camera_shots);
         });
     action_sub_ = create_subscription<mowbite_msgs::msg::ObstacleAction>(
         "obstacles/action", 10, [this](const mowbite_msgs::msg::ObstacleAction& msg) {
@@ -156,6 +175,7 @@ class ObstaclesNode : public rclcpp::Node {
         });
     pose_sub_ = create_subscription<mowbite_msgs::msg::RobotPose>(
         "localization/pose", 10, [this](const mowbite_msgs::msg::RobotPose& msg) {
+          emergency_->OnSpeed(Seconds(msg.header.stamp), msg.speed);
           // Without its heading a pose would put the finds anywhere: frames then have no pose.
           if (!msg.heading_valid) return;
           tracker_.OnPose(
@@ -176,8 +196,10 @@ class ObstaclesNode : public rclcpp::Node {
 
   ~ObstaclesNode() override {
     service_->Flush();
-    // Writes what is queued; its reports come to nothing from here on.
+    emergency_->Flush();
+    // Write what is queued; their reports come to nothing from here on.
     writer_.reset();
+    emergency_writer_.reset();
   }
 
  private:
@@ -257,18 +279,78 @@ class ObstaclesNode : public rclcpp::Node {
     sensor_value_pub_->publish(value);
   }
 
-  // The methods are offered from the first obstacle sensor on.
+  // The methods are offered from the first obstacle sensor or camera_shots on.
   void StartRpc() {
-    if (methods_pub_) return;
-    methods_pub_ = create_publisher<mowbite_msgs::msg::RpcMethods>("bridge/rpc/methods", LatchedQos(50));
-    response_pub_ = create_publisher<mowbite_msgs::msg::RpcResponse>("bridge/rpc/response", 100);
-    error_pub_ = create_publisher<mowbite_msgs::msg::RpcError>("bridge/rpc/error", 100);
-    request_sub_ = create_subscription<mowbite_msgs::msg::RpcRequest>(
-        "bridge/rpc/request", 100, [this](const mowbite_msgs::msg::RpcRequest& msg) { OnRequest(msg); });
+    if (!methods_pub_) {
+      methods_pub_ = create_publisher<mowbite_msgs::msg::RpcMethods>("bridge/rpc/methods", LatchedQos(50));
+      response_pub_ = create_publisher<mowbite_msgs::msg::RpcResponse>("bridge/rpc/response", 100);
+      error_pub_ = create_publisher<mowbite_msgs::msg::RpcError>("bridge/rpc/error", 100);
+      request_sub_ = create_subscription<mowbite_msgs::msg::RpcRequest>(
+          "bridge/rpc/request", 100, [this](const mowbite_msgs::msg::RpcRequest& msg) { OnRequest(msg); });
+    }
+    PublishMethods();
+  }
+
+  // vision.obstacles.* with an obstacle sensor, emergency.image with camera_shots.
+  void PublishMethods() {
     mowbite_msgs::msg::RpcMethods methods;
     methods.node_id = "mowbite_obstacles";
-    methods.methods = ObstacleService::Methods();
+    if (!tracker_.sources().empty() || !tracker_.watch_sources().empty()) methods.methods = ObstacleService::Methods();
+    if (emergency_->Offered()) {
+      for (const std::string& method : EmergencyPhotos::Methods()) methods.methods.push_back(method);
+    }
     methods_pub_->publish(methods);
+  }
+
+  // hw/camera_shot and the events it is asked on, while the platform offers it.
+  void OnCameraShots(bool offered) {
+    if (offered == emergency_->Offered()) return;
+    emergency_->SetOffered(offered);
+    if (offered) {
+      RCLCPP_INFO(get_logger(), "Photos of emergencies from hw/camera_shot");
+      shot_client_ = create_client<mowbite_msgs::srv::CameraShot>("hw/camera_shot");
+      events_sub_ = create_subscription<mowbite_msgs::msg::MqttPublish>(
+          "bridge/publish", 100, [this](const mowbite_msgs::msg::MqttPublish& msg) { OnPublished(msg); });
+    } else {
+      events_sub_.reset();
+      shot_client_.reset();
+    }
+    StartRpc();
+  }
+
+  // Only the start of an emergency is read whole, the rest of bridge/publish passes by.
+  void OnPublished(const mowbite_msgs::msg::MqttPublish& msg) {
+    if (msg.topic != "events/json" || msg.payload.find("\"type\":\"EMERGENCY\"") == std::string::npos) return;
+    // A photo never takes the container and the logic in it down.
+    try {
+      const Json event = Json::parse(msg.payload, nullptr, false);
+      if (const auto ask = emergency_->OnEvent(event, Now())) Ask(*ask);
+    } catch (const std::exception& e) {
+      RCLCPP_WARN(get_logger(), "No photo of an emergency: %s", e.what());
+    }
+  }
+
+  // Never waits: the answer comes in its own callback, a question without one goes after answer_wait (Tick).
+  void Ask(const ShotAsk& ask) {
+    if (!shot_client_ || !shot_client_->service_is_ready()) {
+      RCLCPP_WARN(get_logger(), "No photo of the emergency %s: hw/camera_shot is not there", ask.emergency_id.c_str());
+      return;
+    }
+    auto request = std::make_shared<mowbite_msgs::srv::CameraShot::Request>();
+    request->before = rclcpp::Time(static_cast<int64_t>(ask.before * 1e9), get_clock()->get_clock_type());
+    request->direction = ask.direction;
+    shot_client_->async_send_request(
+        request, [this, serial = ask.serial](rclcpp::Client<mowbite_msgs::srv::CameraShot>::SharedFuture future) {
+          try {
+            const auto& r = *future.get();
+            ShotAnswer answer{r.ok,  r.reason, r.source, Seconds(r.stamp), static_cast<int>(r.width),
+                              static_cast<int>(r.height), std::string(r.jpeg.begin(), r.jpeg.end())};
+            if (const auto again = emergency_->OnAnswer(serial, answer, Now())) Ask(*again);
+          } catch (const std::exception& e) {
+            RCLCPP_WARN(get_logger(), "No photo of an emergency: %s", e.what());
+          }
+          Publish();
+        });
   }
 
   void OnParams(const std::string& text) {
@@ -286,6 +368,7 @@ class ObstaclesNode : public rclcpp::Node {
       if (const auto level = number("obstacle_sensitivity")) service_->SetSensitivity(static_cast<int>(*level));
       if (const auto photos = number("obstacle_photos")) service_->SetPhotos(*photos != 0.0);
       if (const auto people = number("obstacle_photos_people")) service_->SetPhotosPeople(*people != 0.0);
+      if (const auto photos = number("emergency_photos")) emergency_->SetEnabled(*photos != 0.0);
       FollowImages();
     } else if (node == "/mowbite_geometry") {
       const auto front = number("robot_front"), rear = number("robot_rear"), width = number("robot_width");
@@ -328,6 +411,7 @@ class ObstaclesNode : public rclcpp::Node {
   void OnObstacles(const mowbite_msgs::msg::Obstacles& msg) {
     const Frame frame = ToFrame(msg);
     service_->OnSensorFrame(frame);
+    emergency_->TryHeld(Now());
     const FrameResult result = tracker_.OnFrame(frame, Steady());
     if (result.no_pose) {
       no_pose_++;
@@ -357,7 +441,9 @@ class ObstaclesNode : public rclcpp::Node {
       const std::lock_guard<std::mutex> lock(done_mutex_);
       done.swap(done_);
     }
-    for (const auto& file : done) service_->OnDisk(file.path, file.ok, file.error);
+    for (const auto& file : done) {
+      if (!emergency_->OnDisk(file.path, file.ok, file.error)) service_->OnDisk(file.path, file.ok, file.error);
+    }
     if (!done.empty()) Publish();
   }
 
@@ -406,19 +492,26 @@ class ObstaclesNode : public rclcpp::Node {
 
   void OnSlow() {
     service_->Tick(Now());
+    emergency_->Tick(Now());
+    // Questions without an answer leave the client as well.
+    if (shot_client_) {
+      shot_client_->prune_requests_older_than(std::chrono::system_clock::now() - kShotWait);
+    }
     Publish();
     PublishSight();
   }
 
   void OnRequest(const mowbite_msgs::msg::RpcRequest& request) {
     const auto& methods = ObstacleService::Methods();
-    if (std::find(methods.begin(), methods.end(), request.method) == methods.end()) return;
+    const auto& emergency = EmergencyPhotos::Methods();
+    const bool photo = std::find(emergency.begin(), emergency.end(), request.method) != emergency.end();
+    if (!photo && std::find(methods.begin(), methods.end(), request.method) == methods.end()) return;
     Json params = Json::object();
     if (!request.params.empty()) params = Json::parse(request.params, nullptr, false);
     const RpcOutcome outcome =
         params.is_discarded()
             ? mowbite_bridge::InvalidParams("The parameters are not valid JSON")
-            : service_->Call(request.method, params);
+            : photo ? emergency_->Call(request.method, params) : service_->Call(request.method, params);
     if (!outcome.ok) RCLCPP_INFO(get_logger(), "%s refused: %s", request.method.c_str(), outcome.message.c_str());
     mowbite_bridge::PublishOutcome(request.id, outcome, *response_pub_, *error_pub_);
     Publish();
@@ -426,10 +519,14 @@ class ObstaclesNode : public rclcpp::Node {
 
   // Events for events/json, kept while the bridge is not there yet.
   void Publish() {
-    for (auto& [type, details] : service_->TakeEvents()) {
-      if (pending_events_.size() >= kMaxPendingEvents) pending_events_.erase(pending_events_.begin());
-      pending_events_.push_back(mowbite_bridge::BuildEvent(type, details, Now()));
-    }
+    const auto keep = [this](std::vector<std::pair<std::string, Json>> events) {
+      for (auto& [type, details] : events) {
+        if (pending_events_.size() >= kMaxPendingEvents) pending_events_.erase(pending_events_.begin());
+        pending_events_.push_back(mowbite_bridge::BuildEvent(type, details, Now()));
+      }
+    };
+    keep(service_->TakeEvents());
+    keep(emergency_->TakeEvents());
     if (pending_events_.empty() || publish_pub_->get_subscription_count() == 0) return;
     for (const Json& event : pending_events_) {
       mowbite_msgs::msg::MqttPublish msg;
@@ -450,6 +547,8 @@ class ObstaclesNode : public rclcpp::Node {
   std::vector<mowbite_hold::FileWriter::Done> done_;
   std::unique_ptr<mowbite_hold::FileWriter> writer_;
   std::unique_ptr<ObstacleService> service_;
+  std::unique_ptr<mowbite_hold::FileWriter> emergency_writer_;
+  std::unique_ptr<EmergencyPhotos> emergency_;
   std::optional<bool> photos_wanted_;
   std::optional<bool> photos_people_;
   std::vector<Json> pending_events_;
@@ -471,6 +570,8 @@ class ObstaclesNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::RobotState>::SharedPtr state_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::Obstacles>::SharedPtr obstacles_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::ObstacleImage>::SharedPtr images_sub_;
+  rclcpp::Subscription<mowbite_msgs::msg::MqttPublish>::SharedPtr events_sub_;
+  rclcpp::Client<mowbite_msgs::srv::CameraShot>::SharedPtr shot_client_;
   rclcpp::TimerBase::SharedPtr status_timer_;
   rclcpp::TimerBase::SharedPtr slow_timer_;
   std::unique_ptr<mowbite_watch::Attached> watch_;

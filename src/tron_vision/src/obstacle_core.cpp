@@ -3,6 +3,7 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -17,6 +18,10 @@ constexpr int kLowestQuality = 30;
 constexpr int kQualityStep = 15;
 // s before and after the frame of a photo without photos of persons in which no frame may show a person or lack sight.
 constexpr double kPeopleWindow = 1.0;
+
+double WallSeconds() {
+  return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
 
 bool Exists(const std::string& path) {
   struct stat st {};
@@ -139,6 +144,7 @@ ObstacleKind ObstacleCore::KindOf(const std::string& class_name) const {
 
 bool ObstacleCore::Load() {
   StopWorker();
+  shadow_.reset();
   not_set_up_ = config_.not_set_up;
   if (!not_set_up_.empty()) return false;
   if (!CheckObjectScores(config_, not_set_up_)) return false;
@@ -210,7 +216,7 @@ bool ObstacleCore::Load() {
     not_set_up_ = "model: " + error;
     return false;
   }
-  place_ = PlaceFrame(config_.eye_width, config_.eye_height, Fit::kPad, kModelWidth, kModelHeight);
+  place_ = PlaceFrame(config_.eye_width, config_.eye_height, Fit::kPad, layout_.width, layout_.height);
   // The decoder keeps what the lowest level takes; Analyse holds each kind to its own score.
   DecodeParams decode = config_.decode;
   for (const double score : config_.object_score) {
@@ -218,6 +224,11 @@ bool ObstacleCore::Load() {
   }
   worker->Start(layout_, decode);
   worker_ = std::move(worker);
+  if (!config_.shadow.model_path.empty()) {
+    shadow_ = std::make_unique<ShadowModel>(config_.shadow, config_.library_path, config_.eye_width,
+                                            config_.eye_height, WallSeconds);
+    shadow_->Start(now_());
+  }
   return true;
 }
 
@@ -250,9 +261,10 @@ void ObstacleCore::OnFrame(const CapturedFrame& frame, double now, const FrameCo
   sample.matched = context.moving ? MatchedShare(calibration_, pair, config_.match) : -1.0;
   sight_.Add(sample);
   ConvertYuyv(job_.frame.data(), config_.eye_width, config_.eye_height, job_.line_bytes, place_, config_.swap_rb,
-              kModelWidth, kModelHeight, worker_->Input());
+              layout_.width, layout_.height, worker_->Input());
   worker_->Submit();
   busy_ = true;
+  if (shadow_) shadow_->Offer(job_.frame, job_.line_bytes, job_.taken, now);
   next_submit_ = std::max(next_submit_ + 1.0 / config_.rate, now);
   if (last_submit_ >= 0.0 && now > last_submit_) {
     const double rate = 1.0 / (now - last_submit_);
@@ -281,6 +293,7 @@ bool ObstacleCore::CheckWorker(double now) {
 
 bool ObstacleCore::Poll(double now, const StereoStatus& camera, ObstacleReport& report) {
   if (status_.exit_code != kExitNone || !CheckWorker(now)) return false;
+  if (shadow_) shadow_->Poll(now);
   InferenceWorker::Result result;
   if (busy_ && worker_->Take(result)) {
     busy_ = false;
@@ -298,6 +311,7 @@ bool ObstacleCore::Poll(double now, const StereoStatus& camera, ObstacleReport& 
                      " times in a row";
       return false;
     }
+    if (shadow_) shadow_->Main(job_.taken, Seen(result.detections));
     // A result of a frame from before the camera last stopped is dropped, so is one of a frame too old; the frame time
     // of the driver counts only where it is not younger than the submission.
     const double age = now - std::min(job_.taken, job_.submitted);
@@ -344,6 +358,23 @@ void ObstacleCore::NoSight(double now, SightReason reason, const std::string& de
   report.reason = reason;
   report.detail = detail;
   report.view = view_;
+}
+
+SeenKinds ObstacleCore::Seen(const std::vector<Detection>& detections) const {
+  SeenKinds seen;
+  const auto object_score = static_cast<float>(ObjectScore(config_, sensitivity_));
+  for (const Detection& d : detections) {
+    const std::string name = d.class_id < names_.size() ? names_[d.class_id] : std::to_string(d.class_id);
+    const ObstacleKind kind = KindOf(name);
+    if (d.score >= (kind == ObstacleKind::kObject ? object_score : config_.decode.score_threshold)) {
+      seen.Add(kind, d.score, name);
+    }
+  }
+  return seen;
+}
+
+std::vector<std::string> ObstacleCore::TakeShadowLines() {
+  return shadow_ ? shadow_->TakeLines() : std::vector<std::string>{};
 }
 
 bool ObstacleCore::Analyse(const std::vector<Detection>& detections, ObstacleReport& report) {

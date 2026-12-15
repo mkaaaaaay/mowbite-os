@@ -173,6 +173,18 @@ def test_an_update_backs_up_everything_then_takes_every_step(data_dir):
     assert read(os.path.join(data_dir, "hold.json")) == '{"until": 1}'
 
 
+def test_photos_of_emergencies_are_never_backed_up_nor_taken_by_a_way_back(data_dir):
+    garden(data_dir)
+    photo = os.path.join(data_dir, "emergency_photos", "E1.jpg")
+    write(photo, "jpeg", 0o600)
+    start(data_dir, 1)
+    start(data_dir, 4)
+    assert "emergency_photos" not in os.listdir(os.path.join(data_dir, "backup-1"))
+    write(os.path.join(data_dir, "emergency_photos", "E2.jpg"), "jpeg", 0o600)
+    start(data_dir, 1)
+    assert sorted(os.listdir(os.path.join(data_dir, "emergency_photos"))) == ["E1.jpg", "E2.jpg"]
+
+
 def test_an_image_without_a_step_halts_before_any_change(data_dir):
     garden(data_dir)
     start(data_dir, 1)

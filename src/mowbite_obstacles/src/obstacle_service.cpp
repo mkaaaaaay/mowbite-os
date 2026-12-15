@@ -19,11 +19,7 @@ namespace {
 
 constexpr char kListFile[] = "list.json";
 constexpr size_t kMaxListBytes = 4u << 20;
-// The largest image taken from a sensor; the contract allows 100 KB.
-constexpr size_t kMaxImageBytes = 200u * 1024u;
 constexpr double kSameStamp = 1e-6;
-// s before and after an image within which no frame of its camera may show a person, without photos_people.
-constexpr double kPeopleWindow = 1.0;
 
 RpcOutcome Refused(std::string message) {
   return mowbite_bridge::InvalidParams(std::move(message));
@@ -42,6 +38,26 @@ bool Whole(const Json& params, const char* name, int64_t fallback, int64_t* valu
 }
 
 }  // namespace
+
+RpcOutcome PhotoPiece(const std::string& path, const std::string& sha256, const Json& params) {
+  int64_t offset = 0, size = mowbite_api::kObstacleImageBytes;
+  if (!Whole(params, "offset", 0, &offset) || offset < 0) return Refused("offset is a whole number from 0");
+  if (!Whole(params, "size", mowbite_api::kObstacleImageBytes, &size) || size < 1 ||
+      size > mowbite_api::kObstacleImageBytes) {
+    return Refused("size is 1 to " + std::to_string(mowbite_api::kObstacleImageBytes));
+  }
+  std::string bytes, error;
+  if (mowbite_hold::ReadSmallFile(path, kMaxImageBytes, &bytes, &error) != mowbite_hold::FileRead::kText) {
+    return mowbite_bridge::Error(mowbite_bridge::kInternalError, "The image cannot be read");
+  }
+  if (offset > static_cast<int64_t>(bytes.size())) return Refused("offset is past the end of the image");
+  const std::string piece = bytes.substr(static_cast<size_t>(offset), static_cast<size_t>(size));
+  return mowbite_bridge::Ok({{"size", bytes.size()},
+                             {"offset", offset},
+                             {"data", mowbite_ntrip::Base64(piece)},
+                             {"sha256", sha256},
+                             {"type", "image/jpeg"}});
+}
 
 ObstacleService::ObstacleService(ServiceConfig config, std::function<void(const std::string&)> warn, Disk disk)
     : config_(std::move(config)), warn_(std::move(warn)), disk_(std::move(disk)), list_(config_.limits) {}
@@ -238,19 +254,19 @@ void ObstacleService::OnSensorFrame(const Frame& frame) {
   const double keep = 2.0 * kPeopleWindow + static_cast<double>(config_.images);
   while (!looks.empty() && looks.front().stamp < frame.stamp - keep) looks.pop_front();
   for (auto it = images_.begin(); it != images_.end();) {
-    const std::optional<bool> free = FreeOfPeople(*it);
+    const std::optional<bool> free = FreeOfPeople(it->source, it->stamp);
     it = free && !*free ? images_.erase(it) : std::next(it);
   }
 }
 
-std::optional<bool> ObstacleService::FreeOfPeople(const Image& image) const {
+std::optional<bool> ObstacleService::FreeOfPeople(const std::string& source, double stamp) const {
   if (photos_people_) return true;
-  const auto looks = looks_.find(image.source);
+  const auto looks = looks_.find(source);
   if (looks == looks_.end()) return std::nullopt;
   bool after = false;
   for (const Look& look : looks->second) {
-    if (std::abs(look.stamp - image.stamp) <= kPeopleWindow + kSameStamp && (look.person || !look.sight)) return false;
-    after = after || look.stamp >= image.stamp + kPeopleWindow - kSameStamp;
+    if (std::abs(look.stamp - stamp) <= kPeopleWindow + kSameStamp && (look.person || !look.sight)) return false;
+    after = after || look.stamp >= stamp + kPeopleWindow - kSameStamp;
   }
   return after ? std::optional<bool>(true) : std::nullopt;
 }
@@ -261,7 +277,7 @@ void ObstacleService::OnEnded(const std::vector<uint32_t>& tracks) {
 
 void ObstacleService::OnImage(const Tracker& tracker, Image image) {
   if (!PhotosWanted() || config_.dir.empty() || image.jpeg.empty() || image.jpeg.size() > kMaxImageBytes) return;
-  if (FreeOfPeople(image) == false) return;
+  if (FreeOfPeople(image.source, image.stamp) == false) return;
   images_.push_back(std::move(image));
   while (images_.size() > config_.images) images_.pop_front();
   TryPhotos(tracker);
@@ -275,7 +291,8 @@ void ObstacleService::TryPhotos(const Tracker& tracker) {
     if (!entry || entry->photo || writing_.count(PathOf(PhotoName(entry_id)))) continue;
     for (auto shot = track.shots.rbegin(); shot != track.shots.rend(); ++shot) {
       const auto image = std::find_if(images_.begin(), images_.end(), [this, &shot](const Image& i) {
-        return i.source == shot->source && std::abs(i.stamp - shot->stamp) <= kSameStamp && FreeOfPeople(i) == true;
+        return i.source == shot->source && std::abs(i.stamp - shot->stamp) <= kSameStamp &&
+               FreeOfPeople(i.source, i.stamp) == true;
       });
       if (image == images_.end()) continue;
       SavePhoto(entry_id, *image, *shot);
@@ -400,26 +417,8 @@ RpcOutcome ObstacleService::Piece(const Json& params) const {
   if (name == params.end() || !name->is_string()) return Refused("name is the name of an image of the list");
   const uint32_t entry_id = list_.ByPhoto(name->get<std::string>());
   if (entry_id == 0 || config_.dir.empty()) return Refused("No image " + name->get<std::string>());
-  int64_t offset = 0, size = mowbite_api::kObstacleImageBytes;
-  if (!Whole(params, "offset", 0, &offset) || offset < 0) return Refused("offset is a whole number from 0");
-  if (!Whole(params, "size", mowbite_api::kObstacleImageBytes, &size) || size < 1 ||
-      size > mowbite_api::kObstacleImageBytes) {
-    return Refused("size is 1 to " + std::to_string(mowbite_api::kObstacleImageBytes));
-  }
   const Photo& photo = *list_.Get(entry_id)->photo;
-  std::string bytes, error;
-  const auto read = mowbite_hold::ReadSmallFile((std::filesystem::path(config_.dir) / photo.name).string(),
-                                                kMaxImageBytes, &bytes, &error);
-  if (read != mowbite_hold::FileRead::kText) {
-    return mowbite_bridge::Error(mowbite_bridge::kInternalError, "The image cannot be read");
-  }
-  if (offset > static_cast<int64_t>(bytes.size())) return Refused("offset is past the end of the image");
-  const std::string piece = bytes.substr(static_cast<size_t>(offset), static_cast<size_t>(size));
-  return mowbite_bridge::Ok({{"size", bytes.size()},
-                             {"offset", offset},
-                             {"data", mowbite_ntrip::Base64(piece)},
-                             {"sha256", photo.sha256},
-                             {"type", "image/jpeg"}});
+  return PhotoPiece(PathOf(photo.name), photo.sha256, params);
 }
 
 RpcOutcome ObstacleService::Clear(const Json& params) {

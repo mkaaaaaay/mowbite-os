@@ -345,6 +345,18 @@ tron_stereo:
     # 18.11. it was 0.0045 m farther back, 0.2 deg less pitch and more yaw); a value of this mower goes to
     # <data_dir>/tron.yaml.
     mount: [0.4726, 0.0307, 0.1394, 0.00436, 0.02862, 0.00087]
+    # The own model for stereo_model own (camera AI v4: YOLOX-S, 25 classes, input BGR): its files are put on the mower
+    # by hand, not in repo, bundle or image; the runtime is library_path. No object score and no known height of it is
+    # measured yet: every class needs score_threshold, the default of the node. With stereo_model shadow it runs beside
+    # the vendor's on NPU core 1 (shadow.npu_core), the process may then take 200 MB (platform.py), and only reports:
+    # a log line where the two differ, at most one per 10 s, the counts every 10 min, and photos of such frames in
+    # /var/lib/mowbite-vision/shadow, at most one per 10 s, shadow.photo_max_mb (50, at most 200) and 14 days.
+    own:
+      model_path: /userdata/mowbite-vision/own/model.rknn
+      labels_path: /userdata/mowbite-vision/own/labels.txt
+      swap_rb: true
+      kind_person: [person]
+      kind_animal: [dog, cat, hedgehog, rabbit, bird, fox, squirrel, small_mammal, frog_toad, reptile, animal]
 
 # tron_side, only the live picture of a side camera where the camera AI does not run (the right one, and the left one
 # as a second instance in the namespace /left with camera_id oa_left), streaming only while a viewer is there:

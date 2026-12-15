@@ -105,7 +105,7 @@ def test_each_camera_process_names_itself(camera_params, monkeypatch):
     params = camera_params(**CAMERAS)
     names = {"vision": ("tron_vision", "tron_vision_node"), "stereo": ("tron_stereo", "tron_stereo_node"),
              "right": ("tron_vision_right", "tron_vision_node"), "rear": ("tron_rear", "tron_rear_node")}
-    extra = {"stereo": {"wheel_radius": 0.1125}, "rear": {"wheel_radius": 0.1125}}
+    extra = {"stereo": {"wheel_radius": 0.1125, "model": "vendor"}, "rear": {"wheel_radius": 0.1125}}
     for process, (exec_name, executable) in names.items():
         assert made[process].node_executable == executable
         assert params[exec_name] == {"process": process, **extra.get(process, {})}
@@ -194,6 +194,52 @@ def test_the_sensitivities_follow_the_object_scores_of_the_stereo_camera(launche
     (tmp_path / "tron.yaml").write_text(
         "tron_stereo:\n  ros__parameters:\n    object_score:\n      relaxed: 0.45\n      careful: 0.15\n")
     assert levels() == ["careful", "normal", "relaxed"]
+
+
+# stereo_model picks the model of the obstacles; a slip in os.conf keeps the vendor's.
+@pytest.mark.parametrize("switch, model", [("own", "own"), (" OWN ", "own"), ("shadow", "shadow"),
+                                           ("vendor", "vendor"), ("v4", "vendor"), ("", "vendor")])
+def test_the_stereo_model_follows_its_switch(camera_params, switch, model):
+    stereo = camera_params(stereo_model=switch)["tron_stereo"]
+    assert stereo["model"] == model
+    # Two models need more memory than the limit of the node.
+    assert stereo.get("max_rss_mb") == (platform.SHADOW_MAX_RSS_MB if model == "shadow" else None)
+
+
+def test_the_vendor_files_leave_the_own_model_alone(camera_params, vendor_ai):
+    stereo = camera_params(stereo_model="own")["tron_stereo"]
+    assert stereo["model"] == "own" and not any(key.startswith("own.") for key in stereo)
+
+
+# The own model has its own object scores: with it hw/capabilities offers its levels, not those of the vendor's.
+def test_the_sensitivities_follow_the_model_of_the_stereo_camera(launched, tmp_path):
+    def levels(model):
+        return launched(stereo_model=model).node(platform.DRIVER)["parameters"][-1]["obstacle_sensitivities"]
+
+    (tmp_path / "tron.yaml").write_text(
+        "tron_stereo:\n  ros__parameters:\n    object_score:\n      careful: 0.15\n"
+        "    own:\n      object_score:\n        relaxed: 0.45\n")
+    assert levels("vendor") == levels("shadow") == ["careful", "normal"]
+    assert levels("own") == ["normal", "relaxed"]
+
+
+# The own model is that of the files: classes of its list, BGR, no class of the vendor's.
+def test_the_own_model_of_the_files():
+    with open(PLATFORM_FILE) as f:
+        files = yaml.safe_load(f)
+    own = files["tron_stereo"]["ros__parameters"]["own"]
+    assert own["swap_rb"] is True and own["kind_person"] == ["person"]
+    assert "kind_ignore" not in own and "object_score" not in own and "known_heights" not in own
+    assert not set(own["kind_animal"]) & set(files["/**"]["ros__parameters"]["kind_ignore"])
+
+
+# hw/capabilities offers camera shots where tron_stereo starts, which answers hw/camera_shot; else the files decide.
+@pytest.mark.parametrize("hardware, stereo, shots", [("true", "on", True), ("true", " On ", True),
+                                                     ("true", "off", False), ("read", "on", False)])
+def test_camera_shots_follow_the_stereo_camera(launched, hardware, stereo, shots):
+    built = launched(hardware=hardware, stereo=stereo)
+    assert built.node(platform.DRIVER)["parameters"][-1].get("camera_shots", False) is shots
+    assert ("tron_stereo_node" in built.executables()) is shots
 
 
 # The driver names the stereo camera as the obstacle sensor by the id the camera reports itself under.

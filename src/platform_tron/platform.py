@@ -57,10 +57,28 @@ VENDOR_AI = {
 }
 
 
-def obstacle_sensitivities(start):
-    """The levels for hw/capabilities: normal and each one with an object score of tron_stereo in the files."""
+# Values of stereo_model: the model of the obstacles of tron_stereo, the vendor's or the own one with its values under
+# own. in the files, or the vendor's with the own one beside it, which only reports in the log and in photos.
+STEREO_MODELS = ("vendor", "own", "shadow")
+# The memory limit of tron_stereo with the second model: 105 MB peak measured with the vendor's alone (15.12.) and the
+# limit of the node, 150 MB, would leave the own model too little.
+SHADOW_MAX_RSS_MB = 200
+
+
+def stereo_model(switch, logger):
+    value = switch.strip().lower()
+    if value in STEREO_MODELS:
+        return value
+    logger.warning(f"stereo_model:={switch} is neither {' nor '.join(STEREO_MODELS)}: the obstacles take the vendor's")
+    return "vendor"
+
+
+def obstacle_sensitivities(start, model):
+    """The levels for hw/capabilities: normal and each one the model of tron_stereo has an object score for in the
+    files."""
     stereo = start.parameters("tron_stereo")
-    return [level for level in SENSITIVITIES if level == "normal" or f"object_score.{level}" in stereo]
+    prefix = "own." if model == "own" else ""
+    return [level for level in SENSITIVITIES if level == "normal" or f"{prefix}object_score.{level}" in stereo]
 
 
 def sha256(path):
@@ -109,6 +127,10 @@ def arguments():
         # on (default): the live picture and the obstacles of the stereo camera, only with hardware:=true; MOWBITE_STEREO
         # in os.conf.
         DeclareLaunchArgument("stereo", default_value=EnvironmentVariable("MOWBITE_STEREO", default_value="on")),
+        # The model of those obstacles: vendor (default), own (its values under own. of tron_stereo) or shadow (the
+        # vendor's, the own one beside it only reports); MOWBITE_STEREO_MODEL in os.conf.
+        DeclareLaunchArgument("stereo_model",
+                              default_value=EnvironmentVariable("MOWBITE_STEREO_MODEL", default_value="vendor")),
         # on (default): the right side camera, only with hardware:=true; MOWBITE_RIGHT in os.conf.
         DeclareLaunchArgument("right", default_value=EnvironmentVariable("MOWBITE_RIGHT", default_value="on")),
         # vision: the camera AI on the right side camera; side: only its live picture; auto (default): the camera AI
@@ -131,9 +153,14 @@ def parts(start):
     # missing IMU latches IMU_TIMEOUT. With the namespace the dict goes under the full name; without it, under /**,
     # the port in the node's own section of the files would win.
     # The driver reads the hold of an update itself, also without the logic and right after its own restart.
+    model = stereo_model(arg("stereo_model"), logger)
     mcu_values = {"port": arg("mcu_port"), "hold_file": start.hold_file, "journal_dir": start.journal,
                   "stop_clear_mark": start.data_file(start.data_store.STOP_CLEAR_MARK_FILE),
-                  "read_only": hardware == "read", "obstacle_sensitivities": obstacle_sensitivities(start)}
+                  "read_only": hardware == "read", "obstacle_sensitivities": obstacle_sensitivities(start, model)}
+    # hw/camera_shot comes from tron_stereo, which runs only with the hardware and its switch; without it the files
+    # decide, for a stand-in such as fake_obstacles of a simulation.
+    if hardware == "true" and arg("stereo").strip().lower() != "off":
+        mcu_values["camera_shots"] = True
 
     # Also with hardware:=read; the driver takes no latch there.
     def mcu(restart):
@@ -174,7 +201,8 @@ def parts(start):
     cameras = [*left_camera(start, vision, video, ai),
                # The obstacles of the stereo camera put the ground at -wheel_radius.
                *camera(start, arg("stereo"), "stereo", "tron_stereo_node", "tron_stereo",
-                       {"wheel_radius": wheel_radius(), **ai}),
+                       {"wheel_radius": wheel_radius(), "model": model, **ai,
+                        **({"max_rss_mb": SHADOW_MAX_RSS_MB} if model == "shadow" else {})}),
                *right_camera(start, arg("right"), right_node, video, ai),
                # The watch behind the mower puts the ground there too, with the model of the side cameras.
                *camera(start, arg("rear"), "rear", "tron_rear_node", "tron_rear",

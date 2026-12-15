@@ -429,7 +429,7 @@ TEST(Catalog, EveryReasonOfTheSources) {
 // COMMAND_REFUSED, REQUEST_REFUSED, SOUND_REFUSED, CAMERA_REFUSED, CAMERA_UNLOCK_REFUSED, MANUAL_MOWING_REFUSED,
 // AUTH_REFUSED, OPENMOWER_REFUSED and the others are groups of answers only: rated like an event, but never one.
 TEST(Catalog, RefusalsAreNoEvents) {
-  ASSERT_EQ(Refusals().size(), 13u);
+  ASSERT_EQ(Refusals().size(), 14u);
   const EventEntry& answers = Refusals().front();
   EXPECT_EQ(answers.type, "COMMAND_REFUSED");
   EXPECT_EQ(FindEvent("COMMAND_REFUSED"), nullptr);
@@ -689,7 +689,7 @@ TEST(Catalog, MethodsSensorsSettingsAndGeometry) {
     EXPECT_LE(setting.min, setting.def) << setting.name;
     EXPECT_LE(setting.def, setting.max) << setting.name;
   }
-  EXPECT_EQ(settings.size(), 21u);
+  EXPECT_EQ(settings.size(), 22u);
   EXPECT_EQ(settings.count("docking_learning"), 1u);
   std::set<std::string> keys;
   for (const auto& key : GeometryKeys()) {

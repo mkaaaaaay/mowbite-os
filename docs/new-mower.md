@@ -1030,6 +1030,17 @@ process has to do, the second what `mowbite_camera` needs around it.
   unknown or stale, limits its rate and writes the registers under a lock that the node holds around stream start
   and stop.
 
+- Photos of emergencies (optional, `camera_shots: true` in `hw/capabilities`): a camera process offers
+  `hw/camera_shot` (`mowbite_msgs/CameraShot`) and keeps its last frames for it (the Tron: about 1.5 s of the left eye
+  in `tron_stereo`). It answers at once from what it holds, never waits for a frame: the last frame at or before
+  `before` and at most `MAX_AGE_S` older, as JPEG up to 100 KB, `source` the id the camera has on `hw/obstacles`; else
+  `ok: false` with `OFF` (no camera of that direction runs now), `NO_FRAME` or `FAILED`. The OS asks once per
+  emergency for the direction the mower moved and, after `OFF` behind, ahead; it waits 2 s at most and the emergency
+  and its release never wait for it. With `obstacle_photos_people` off the OS keeps only a photo around which that
+  camera's frames on `hw/obstacles` saw and showed no person, so a camera without such frames gives no photo then. A
+  platform with one process per direction has one provider for the service: it forwards to the other process with a
+  deadline of its own.
+
 Around `mowbite_camera`:
 
 - Start it beside the camera processes that report on `hw/cameras` and only with them; a camera that only measures
