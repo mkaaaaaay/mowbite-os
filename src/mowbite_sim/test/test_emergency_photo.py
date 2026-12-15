@@ -222,7 +222,7 @@ class TestEmergencyPhoto(unittest.TestCase):
         p = self.probe
         kept = [name for name in photos() if name.endswith(".jpg")]
         self.assertTrue(kept, "no photo from test 1")
-        answer = p.rpc("params.set", {"params": {"/mower_logic/emergency_photos": 0}})
+        answer = p.rpc("params.set", {"params": {"/logic/emergency_photos": 0}})
         self.assertIn("result", answer or {}, answer)
         self.assertTrue(p.wait(lambda: not any(n.endswith(".jpg") for n in photos()), 10), photos())
         gone = p.rpc("emergency.image", {"name": kept[0]})
