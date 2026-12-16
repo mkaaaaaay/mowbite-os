@@ -734,7 +734,9 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   to `/run/mowbite/setup-ap.until`, restarts the unit of the access point and plays a rising tone, or a low one when
   it refuses; the gesture while it is open only moves the deadline. The unit raises the access point until the
   deadline in that file, also a later one, and removes the file when it ends (the Tron: `mowbite-setup-ap.service`,
-  `/usr/lib/mowbite/setup-ap`). `setup_wifi` of `mowbite/host/status` holds `{until}` while it is open, else null; it
+  `/usr/lib/mowbite/setup-ap`). Nothing is routed through the access point: a shared NetworkManager profile switches
+  IPv4 forwarding on, the unit switches forwarding (IPv4 and IPv6) off and keeps it off while it is up, and takes the
+  access point down when that fails. `setup_wifi` of `mowbite/host/status` holds `{until}` while it is open, else null; it
   closes earlier once the WLAN of the mower is connected (`host.wifi_set` or a known network back). The platform
   names all of it in `/usr/lib/mowbite/wifi-gesture` (`device`: name in `/proc/bus/input/devices`, `code`: key code
   of a short press, `tone_device`: ALSA device for `aplay`, `unit`, `profile`: the NetworkManager profile of the

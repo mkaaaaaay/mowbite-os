@@ -6,15 +6,30 @@
 # it) and removes the file when it ends. Either way it goes down as soon as wlan0 is connected. Only while wlan0 is not
 # connected: next to a connected wlan0 the chip puts the access point on the channel of the home network. wlan1 is
 # unmanaged otherwise (NetworkManager/conf.d/20-unused-wifi.conf) and only managed while the access point is up.
+# Nothing is routed through the mower: the shared profile switches IPv4 forwarding on, this switches it off again and
+# keeps it off while the access point is up; when that fails the access point goes down.
 set -uo pipefail
 PROFILE=mowbite-setup
 WAIT_S=${SETUP_AP_WAIT_S:-180}
 POLL_S=${SETUP_AP_POLL_S:-15}
 TRIAL=${SETUP_AP_TRIAL:-/etc/mowbite/probezeit}
 UNTIL_FILE=${SETUP_AP_UNTIL:-/run/mowbite/setup-ap.until}
+SYS_NET=${SETUP_AP_SYS_NET:-/proc/sys/net}
 
 connected() { [ "$(nmcli -t -g GENERAL.STATE device show wlan0 2>/dev/null | cut -d' ' -f1)" = 100 ]; }
 log() { echo "setup-ap: $*"; }
+
+# Forwarding off for IPv4 and IPv6 (IPv6 may be absent); false when a switch cannot be read back as 0.
+no_forwarding() {
+    local f
+    for f in "$SYS_NET/ipv4/ip_forward" "$SYS_NET/ipv6/conf/all/forwarding"; do
+        [ -e "$f" ] || { [[ $f == */ipv6/* ]] && continue; log "no $f"; return 1; }
+        [ "$(cat "$f" 2>/dev/null)" = 0 ] && continue
+        echo 0 2>/dev/null > "$f"
+        [ "$(cat "$f" 2>/dev/null)" = 0 ] || { log "forwarding stays on in $f"; return 1; }
+        log "forwarding off in $f"
+    done
+}
 
 deadline() { local d; d=$(head -c 20 "$UNTIL_FILE" 2>/dev/null | tr -cd 0-9); echo "${d:-0}"; }
 
@@ -49,13 +64,14 @@ fi
 log "wlan0 without network after ${waited} s: access point $PROFILE on wlan1"
 nmcli device set wlan1 managed yes || { log "wlan1 cannot be managed"; exit 1; }
 trap 'down; exit 0' TERM INT
-if ! nmcli connection up "$PROFILE" ifname wlan1; then
+if ! nmcli connection up "$PROFILE" ifname wlan1 || ! no_forwarding; then
     down
     exit 1
 fi
 while ! connected && open; do
     sleep "$POLL_S" &
     wait $!
+    no_forwarding || { down; exit 1; }
 done
 if connected; then log "wlan0 connected"; else log "time is up"; fi
 down
