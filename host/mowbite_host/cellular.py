@@ -882,7 +882,8 @@ class Cellular:
 
     def _read_address(self, at):
         try:
-            address = modem.parse_cgpaddr(at.command("AT+CGPADDR", 5.0))
+            cids = modem.data_cids(modem.parse_cgdcont(at.command("AT+CGDCONT?", 5.0)))
+            address = modem.parse_cgpaddr(at.command("AT+CGPADDR", 5.0), cids)
         except AtError:
             address = None
         with self._lock:

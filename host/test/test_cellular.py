@@ -62,6 +62,8 @@ class FakeModem:
         self._text = None
         self.pdp = "10.170.3.4"
         self.bearer = None
+        self.apn = ""
+        self.override = {}
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
 
@@ -87,20 +89,22 @@ class FakeModem:
         table = {
             "AT": [], "ATE0": [], "AT+CMEE=1": [], "AT+CFUN=1": [], "AT+CMGF=1": [], "AT+CMGF=0": [],
             'AT+CSCS="IRA"': [],
-            "AT+CGDCONT?": ['+CGDCONT: 1,"IPV4V6","","0.0.0.0",0,0,0,0',
+            "AT+CGDCONT?": [f'+CGDCONT: 1,"IPV4V6","{self.apn}","0.0.0.0",0,0,0,0',
                             '+CGDCONT: 2,"IPV4V6","INTERNET.TELEKOM","0.0.0.0",0,0,0,0',
                             '+CGDCONT: 3,"IPV4V6","ims","0.0.0.0",0,0,0,0'],
             "AT+CEREG?": [self.registered], 'AT+COPS?': ['+COPS: 0,0,"Telekom.de Telekom.de",7'],
             "AT+QCSQ": ['+QCSQ: "LTE",72,-105,75,-13'], "AT+QIACT?": [], "AT+QIACT=1": [], "AT+QIDEACT=1": [],
             "AT+CMGL=4": self.inbox_lines(),
             "AT+CGPADDR": [f'+CGPADDR: 1,"{self.pdp if self.active else "0.0.0.0"}"', f'+CGPADDR: 2,"{self.bearer or "0.0.0.0"},0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0"',
-                           '+CGPADDR: 3,"42.1.5.159.160.97.170.184.196.232.204.250.250.48.115.132"'],
+                           f'+CGPADDR: 3,"42.1.5.159.160.97.170.184.196.232.204.250.250.48.115.132"'],
         }
         if command in ("AT+QIACT=1", "AT+QIDEACT=1"):
             self.active = command == "AT+QIACT=1"
+        table.update(self.override)
         if command in table:
             return table[command]
         if command.startswith("AT+CGDCONT=1"):
+            self.apn = command.split(",")[2].strip('"')
             return []
         if command.startswith("AT+CMGD="):
             return []
@@ -312,9 +316,15 @@ class Parsers(unittest.TestCase):
         # as the Tron answered 16.12.: the default bearer of the network on context 2, IMS on 3 with IPv6 only
         tron = ['+CGPADDR: 1,"0.0.0.0"', '+CGPADDR: 2,"10.128.24.118,42.1.5.153.6.69.4.46.93.9.158.224.51.57.132.22"',
                 '+CGPADDR: 3,"42.1.5.159.160.97.170.184.196.232.204.250.250.48.115.132"']
-        self.assertEqual(modem.parse_cgpaddr(tron), "10.128.24.118")
+        cids = modem.data_cids(modem.parse_cgdcont(['+CGDCONT: 1,"IP","internet.telekom","0.0.0.0"',
+                                                    '+CGDCONT: 2,"IPV4V6","INTERNET.TELEKOM","x"',
+                                                    '+CGDCONT: 3,"IPV4V6","ims","x"']))
+        self.assertEqual(cids, {1, 2})
+        self.assertEqual(modem.data_cids([(1, "IP", ""), (2, "IP", "")]), {1})
+        self.assertEqual(modem.parse_cgpaddr(tron, cids), "10.128.24.118")
+        self.assertIsNone(modem.parse_cgpaddr(tron))
+        self.assertIsNone(modem.parse_cgpaddr(['+CGPADDR: 3,"10.9.9.9"'], cids))
         self.assertEqual(modem.parse_cgpaddr(['+CGPADDR: 1,10.1.2.3']), "10.1.2.3")
-        self.assertIsNone(modem.parse_cgpaddr(tron[:1] + tron[2:]))
         self.assertIsNone(modem.parse_cgpaddr([]))
 
     def test_inbox_keeps_no_text(self):
@@ -696,6 +706,17 @@ class DataAndModes(Base):
         self.pump(5)
         self.assertTrue(self.cell.get()["route"])
         self.assertNotIn("AT+QIACT=1", self.modem.calls)
+
+    def test_only_the_internet_context_counts_for_the_address(self):
+        # IMS with a private address on a lower context than the internet bearer with a public one
+        self.modem.override = {
+            "AT+CGDCONT?": ['+CGDCONT: 1,"IP","INTERNET.TELEKOM","0.0.0.0"', '+CGDCONT: 2,"IPV4V6","ims","0.0.0.0"',
+                            '+CGDCONT: 3,"IPV4V6","internet.telekom","0.0.0.0"'],
+            "AT+CGPADDR": ['+CGPADDR: 1,"0.0.0.0"', '+CGPADDR: 2,"10.1.1.1"', '+CGPADDR: 3,"80.187.1.2"']}
+        self.cell.set(mode="always")
+        self.pump(5)
+        self.assertFalse(self.cell.get()["route"])
+        self.assertIn("80.187.1.2, reachable from the internet", self.cell.get()["message"])
 
     def test_missing_address_waits_longer_and_leaves_networkmanager_alone(self):
         self.modem.pdp = "0.0.0.0"

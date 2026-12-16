@@ -416,13 +416,19 @@ def auto_apn(rows):
     return ""
 
 
-# The IPv4 address of the lowest context that has one (+CGPADDR: 2,"10.1.2.3,<IPv6>"), or None. On LTE the network
-# activates its default bearer at the attach, often on a context other than 1.
-def parse_cgpaddr(lines):
+# The contexts that carry the internet: 1 (ours) and those with its APN. On LTE the network activates its default
+# bearer at the attach, often on another context with the same APN in other letters (INTERNET.TELEKOM).
+def data_cids(rows):
+    apn = next((row[2] for row in rows if row[0] == 1), "")
+    return {1} | {row[0] for row in rows if apn and row[2].lower() == apn.lower()}
+
+
+# The IPv4 address of the lowest of these contexts that has one (+CGPADDR: 2,"10.1.2.3,<IPv6>"), or None.
+def parse_cgpaddr(lines, cids=(1,)):
     for line in lines:
-        found = re.match(r'\+CGPADDR:\s*\d+,"?((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?=[",]|$)', line.strip())
-        if found and found.group(1) != "0.0.0.0":
-            return found.group(1)
+        found = re.match(r'\+CGPADDR:\s*(\d+),"?((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?=[",]|$)', line.strip())
+        if found and int(found.group(1)) in cids and found.group(2) != "0.0.0.0":
+            return found.group(2)
     return None
 
 
