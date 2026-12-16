@@ -1209,11 +1209,11 @@ adds a `Hardware` entry to `HARDWARE` in `modem.py`:
 - `hold` and `pulses`: the pins that switch the modem on, as sysfs numbers: held high, then each pulse at its level
   for its seconds. Measure the order from the vendor's start before writing it down; `boot_wait` is how long the AT
   port takes to show.
-- Over `net` nothing opens a connection to the mower: the host loads its rules into the mangle table of ip_tables
-  through the socket options (`xtables.py`, no program needed; without connection tracking only answers by their
-  flags and ports). The kernel needs `IP_NF_IPTABLES` and `IP_NF_MANGLE` (check `/proc/net/ip_tables_names`); a
-  table that holds rules of someone else is left alone. The host asks the network for IPv4 only, keeps IPv6 off on
-  `net` (also a file under `/etc/sysctl.d`) and wants a private address from the network (`AT+CGPADDR`, the NAT of
+- Over `net` nothing opens a connection to the mower: the host sets its rules in a table of its own in nf_tables
+  (`inet mowbite`, `nftables.py`; answers are told by their flags and ports). It sets the table as a whole through
+  libnftables, reads it back and compares, so the rootfs needs `libnftables1` built with JSON (the program `nft` is
+  not needed) and the kernel `NF_TABLES` and `NF_TABLES_INET`. The host asks the network for IPv4 only, keeps IPv6 off
+  on `net` (also a file under `/etc/sysctl.d`) and wants a private address from the network (`AT+CGPADDR`, the NAT of
   the operator); rules, IPv6 and the name of the interface are checked every few seconds, any miss turns the modem
   off. `driver` in `Hardware` names the kernel driver of `net`, to notice it under another name. Add
   `interface-name:<net>` and `driver:<driver>` to `no-auto-default` of NetworkManager (`30-mobile.conf` of the Tron)

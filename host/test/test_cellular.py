@@ -19,9 +19,8 @@ from unittest import mock
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "boot"))
-import struct  # noqa: E402
 
-from mowbite_host import Refused, alerts, cellular, modem, xtables  # noqa: E402
+from mowbite_host import Refused, alerts, cellular, modem, nftables  # noqa: E402
 from mowbite_host.modem import AtError, AtPort, AtTimeout  # noqa: E402
 from mowbite_host.paths import Paths  # noqa: E402
 
@@ -194,11 +193,11 @@ class Base(unittest.TestCase):
         with open(os.path.join(self.tmp, "proc/net/route"), "w") as f:
             f.write("\n".join(lines) + "\n")
 
-    # The firewall (xtables.Table.hold) as the service sees it.
+    # The firewall (nftables.Table.hold) as the service sees it.
     def hold(self, net, ports):
         self.commands.append((["firewall", "hold"], None, None))
         if not self.firewall_ok:
-            raise xtables.Unavailable("no table mangle")
+            raise nftables.Unavailable("libnftables (2): no libnftables.so.1")
         return True
 
     def cleanup(self):
@@ -503,119 +502,216 @@ class PortAndPower(Base):
         self.assertFalse([n for n in os.listdir(self.paths.gpio) if n.startswith("gpio")])
 
 
-class FakeKernel:
-    """The socket options of ip_tables for one table, as the kernel answers them."""
+class FakeNft:
+    """libnftables for the table of the host as nftables.Program hands it on: commands in, the listing out."""
 
-    def __init__(self, table="mangle", blob=None):
+    def __init__(self):
+        self.table = None
+        self.loads = []
+        self.handle = 0
+        self.down = False
+        self.forgets = None
+
+    def _item(self, kind, value):
+        self.handle += 1
+        return {kind: dict(value, handle=self.handle)}
+
+    def __call__(self, cmds):
+        if self.down:
+            raise nftables.Unavailable("libnftables (2): libnftables.so.1: cannot open shared object file")
+        name = {"family": "inet", "name": "mowbite"}
+        if cmds == [{"list": {"table": name}}]:
+            if self.table is None:
+                raise nftables.Unavailable("libnftables (1): internal:0:0-0: Error: No such file or directory")
+            return [{"metainfo": {"version": "1.0.9", "json_schema_version": 1}}] + json.loads(json.dumps(self.table))
+        # One transaction: the table changes only when every command fits.
+        table = None if self.table is None else list(self.table)
+        for cmd in cmds:
+            (verb, what), = cmd.items()
+            (kind, value), = what.items()
+            if kind == "table":
+                assert value == name, value
+                if verb == "delete":
+                    assert table is not None
+                    table = None
+                elif table is None:
+                    table = [self._item("table", value)]
+            else:
+                assert verb == "add" and table is not None, cmd
+                if kind == "rule":
+                    assert any(item.get("chain", {}).get("name") == value["chain"] for item in table), cmd
+                    if value["expr"] == self.forgets:
+                        continue
+                table.append(self._item(kind, value))
         self.table = table
-        self.blob = blob if blob is not None else xtables.build(table, {})[3]
-        self.count = self.entries_in(self.blob)
-        self.replaced = []
-
-    @staticmethod
-    def entries_in(blob):
-        count, offset = 0, 0
-        while offset < len(blob):
-            offset += struct.unpack_from("<H", blob, offset + 90)[0]
-            count += 1
-        return count
-
-    def __call__(self):
-        return self
-
-    def close(self):
-        pass
-
-    def get(self, option, request, size):
-        if option == xtables.SO_GET_INFO:
-            assert len(request) == 32 and size == xtables.INFO
-            return request + struct.pack("<I5I5III", xtables.VALID_HOOKS[self.table], *[0] * 10, self.count,
-                                         len(self.blob))
-        name, wanted = struct.unpack_from("<32sI", request)
-        assert wanted == len(self.blob) and size == xtables.GET_ENTRIES + wanted
-        return request + self.blob
-
-    def set(self, option, data):
-        name, valid, count, size = struct.unpack_from("<32sIII", data)
-        counters = struct.unpack_from("<I", data, 84)[0]
-        assert option == xtables.SO_SET_REPLACE and counters == self.count and len(data) == xtables.REPLACE + size
-        self.blob, self.count = data[xtables.REPLACE:], count
-        self.replaced.append(self.blob)
+        self.loads.append(cmds)
+        return []
 
 
 class Firewall(unittest.TestCase):
-    def test_layout(self):
-        chains = xtables.rules("usb0", (32768, 60999))
-        self.assertEqual(len(chains[xtables.INPUT]), 9)
-        for entry in chains[xtables.INPUT] + chains[xtables.FORWARD]:
-            self.assertEqual(len(entry) % 8, 0)
-            target, following = struct.unpack_from("<HH", entry, 88)
-            self.assertEqual(following, len(entry))
-            self.assertIn(following - target, (40,))
-            self.assertEqual(entry[16:21], b"usb0\0")
-            self.assertEqual(entry[48:53], b"\xff" * 5)
-        # the last rule of the input drops everything else, the verdict of every rule as the kernel reads it
-        verdicts = [struct.unpack_from("<i", e, struct.unpack_from("<H", e, 88)[0] + 32)[0]
-                    for e in chains[xtables.INPUT]]
-        self.assertEqual(verdicts, [xtables.DROP] + [xtables.ACCEPT] * 7 + [xtables.DROP])
-        # TCP: dropped without ACK and RST (SYN, FIN, NULL, Xmas)
-        first = chains[xtables.INPUT][0]
-        self.assertEqual(first[112 + 32 + 9:112 + 32 + 11], bytes([xtables.ACK | xtables.RST, 0]))
-        hooks, under, count, blob = xtables.build("mangle", chains)
-        self.assertEqual(count, 5 + 10 + 1)
-        self.assertEqual(hooks[0], 0)
-        self.assertEqual(under[1] - hooks[1], sum(map(len, chains[xtables.INPUT])))
-        self.assertEqual(blob[-62:-33].rstrip(b"\0"), b"ERROR")
+    def test_rules(self):
+        chains = nftables.rules("usb0", (32768, 60999))
+        self.assertEqual(sorted(chains), ["forward", "input", "mobile"])
+        from_net = {"match": {"op": "==", "left": {"meta": {"key": "iifname"}}, "right": "usb0"}}
+        self.assertEqual(chains["input"], [[from_net, {"jump": {"target": "mobile"}}]])
+        self.assertEqual(chains["forward"], [[from_net, {"drop": None}]])
+        mobile = chains["mobile"]
+        self.assertEqual(len(mobile), 9)
+        # the last rule drops everything else; no rule accepts without naming what
+        self.assertEqual([list(rule[-1]) for rule in mobile], [["drop"]] + [["accept"]] * 7 + [["drop"]])
+        self.assertEqual(mobile[-1], [{"drop": None}])
+        self.assertTrue(all(len(rule) >= 2 for rule in mobile[:-1]))
+        # IPv4 only, TCP only with ACK or RST (not SYN, FIN, NULL, Xmas)
+        self.assertEqual(mobile[0][0]["match"], {"op": "!=", "left": {"meta": {"key": "nfproto"}}, "right": "ipv4"})
+        self.assertEqual(mobile[1][0]["match"], {"op": "in", "left": {"payload": {"protocol": "tcp", "field": "flags"}},
+                                                 "right": ["rst", "ack"]})
+        ports = [[m["match"]["right"] for m in rule[:-1]] for rule in mobile[2:5]]
+        self.assertEqual(ports, [[53, {"range": [32768, 60999]}], [123, {"range": [32768, 60999]}], [67, 68]])
+        self.assertEqual([rule[0]["match"]["right"] for rule in mobile[5:8]],
+                         ["echo-reply", "destination-unreachable", "time-exceeded"])
+        # a range of one port is the port, as the library lists it
+        self.assertEqual(nftables.rules("usb0", (40000, 40000))["mobile"][2][1]["match"]["right"], 40000)
 
     def test_bad_values(self):
-        for net, ports in (('usb0" -j ACCEPT', (32768, 60999)), ("usb0", (1024, 60999)), ("usb0", (60999, 32768))):
+        for net, ports in (('usb0" -j ACCEPT', (32768, 60999)), ("usb0", (1024, 60999)), ("usb0", (60999, 32768)),
+                           ("usb0", (32768, 65536))):
             with self.assertRaises(ValueError):
-                xtables.rules(net, ports)
+                nftables.rules(net, ports)
 
-    def test_hold_loads_once_and_keeps_foreign_rules(self):
-        chains = xtables.rules("usb0", (32768, 60999))
+    def test_commands_replace_the_table_in_one_go(self):
+        chains = nftables.rules("usb0", (32768, 60999))
+        cmds = nftables.commands(chains)
+        table = {"table": {"family": "inet", "name": "mowbite"}}
+        self.assertEqual(cmds[:3], [{"add": table}, {"delete": table}, {"add": table}])
+        kinds = [next(iter(cmd["add"])) for cmd in cmds[3:]]
+        self.assertEqual(kinds, ["chain"] * 3 + ["rule"] * 11)
+        hooks = {cmd["add"]["chain"]["name"]: cmd["add"]["chain"] for cmd in cmds[3:6]}
+        for name in ("input", "forward"):
+            self.assertEqual({key: hooks[name][key] for key in ("type", "hook", "prio", "policy")},
+                             {"type": "filter", "hook": name, "prio": 0, "policy": "accept"})
+        self.assertNotIn("hook", hooks["mobile"])
+
+    def test_hold_loads_once_and_replaces_what_differs(self):
         ports = (32768, 60999)
-        kernel = FakeKernel()
-        table = xtables.Table("mangle", kernel)
+        nft = FakeNft()
+        table = nftables.Table(nft)
         self.assertTrue(table.hold("usb0", ports))
         self.assertFalse(table.hold("usb0", ports))
-        self.assertEqual(len(kernel.replaced), 1)
-        # rules of an older version for the same interface are replaced
+        self.assertEqual(len(nft.loads), 1)
+        # other ports or another interface: the table is set anew
         self.assertTrue(table.hold("usb0", (40000, 50000)))
-        # but not those for another interface
-        with self.assertRaises(xtables.Foreign):
-            table.hold("usb1", ports)
-        # rules of someone else: left alone, no protection
-        other = FakeKernel(blob=xtables.build("mangle", {3: [xtables._entry(xtables._standard(xtables.DROP))]})[3])
-        with self.assertRaises(xtables.Foreign):
-            xtables.Table("mangle", other).hold("usb0", ports)
-        dropping = FakeKernel()
-        hooks, under, count, blob = xtables.build("mangle", {})
-        dropping.blob = blob[:under[1]] + xtables._entry(xtables._standard(xtables.DROP)) + blob[under[1] + 152:]
-        with self.assertRaises(xtables.Foreign):
-            xtables.Table("mangle", dropping).hold("usb0", ports)
-        self.assertEqual(other.replaced, [])
-        # counters and marks of the kernel do not count as a difference
-        kernel.blob = bytearray(kernel.blob)
-        kernel.blob[100] = 7
-        self.assertFalse(table.hold("usb0", (40000, 50000)))
+        self.assertTrue(table.hold("usb1", ports))
+        self.assertTrue(table.hold("usb0", ports))
+        self.assertEqual(len(nft.loads), 4)
+        # handles and the version of the library do not count as a difference
+        for item in nft.table:
+            next(iter(item.values()))["handle"] += 100
+        self.assertFalse(table.hold("usb0", ports))
+        held = json.dumps(nft.table)
+        rule = {"family": "inet", "table": "mowbite", "chain": "mobile", "handle": 900}
+        foreign = (
+            # a rule of someone else in a chain, at its end or its start
+            lambda items: items.append({"rule": dict(rule, expr=[{"accept": None}])}),
+            lambda items: items.insert(1, {"rule": dict(rule, expr=[{"accept": None}])}),
+            # a rule gone, two rules swapped, a comment on a rule
+            lambda items: items.pop(),
+            lambda items: items.__setitem__(slice(-2, None), items[:-3:-1]),
+            lambda items: items[-1]["rule"].update(comment="x"),
+            # a chain without its hook or with another policy, one chain more, a set
+            lambda items: [item["chain"].pop("hook") for item in items
+                           if item.get("chain", {}).get("name") == "input"],
+            lambda items: [item["chain"].update(policy="drop") for item in items
+                           if item.get("chain", {}).get("name") == "forward"],
+            lambda items: items.append({"chain": {"family": "inet", "table": "mowbite", "name": "more",
+                                                  "handle": 901}}),
+            lambda items: items.append({"set": {"family": "inet", "table": "mowbite", "name": "s", "type": "ipv4_addr",
+                                                "handle": 902}}),
+            # no rules at all, the table switched off
+            lambda items: items.__delitem__(slice(1, None)),
+            lambda items: items[0]["table"].update(flags="dormant"),
+        )
+        for change in foreign:
+            nft.table = json.loads(held)
+            change(nft.table)
+            self.assertTrue(table.hold("usb0", ports), nft.table)
+            self.assertEqual(nftables.normalized(nft.table), nftables.normalized(json.loads(held)))
+        # the table gone (someone flushed the rules): loaded again
+        nft.table = None
+        self.assertTrue(table.hold("usb0", ports))
 
-    def test_rules_load_in_a_kernel(self):
-        # The PC has the table filter loaded, not mangle; both are built alike.
-        script = ("import sys; sys.path[:0] = [sys.argv[1], sys.argv[1] + '/boot']\n"
-                  "from mowbite_host import xtables\n"
-                  "table = xtables.Table('filter')\n"
-                  "print(table.hold('usb0', (32768, 60999)), table.hold('usb0', (32768, 60999)))\n")
-        host = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..")
+    def test_hold_fails_closed(self):
+        ports = (32768, 60999)
+        nft = FakeNft()
+        table = nftables.Table(nft)
+        # the kernel holds something else than asked for after the load
+        nft.forgets = [{"drop": None}]
+        with self.assertRaisesRegex(nftables.Unavailable, "read back differ"):
+            table.hold("usb0", ports)
+        nft.forgets = None
+        self.assertTrue(table.hold("usb0", ports))
+        # no library: not even rules that were right before count
+        nft.down = True
+        with self.assertRaisesRegex(nftables.Unavailable, "libnftables"):
+            table.hold("usb0", ports)
+        with self.assertRaises(ValueError):
+            table.hold("usb0; drop", ports)
+
+    def test_program(self):
+        calls = []
+        answers = []
+
+        def run(argv, timeout=30, input=None, env=None):  # noqa: A002 - as command.run
+            calls.append((argv, input))
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        program = nftables.Program(run)
+        listing = [{"metainfo": {"version": "1.0.9"}}, {"table": {"family": "inet", "name": "mowbite", "handle": 1}}]
+        answers.append((0, json.dumps({"nftables": listing}), ""))
+        self.assertEqual(program([{"list": {"table": {"family": "inet", "name": "mowbite"}}}]), listing)
+        argv, sent = calls[0]
+        self.assertEqual(argv[:2], [sys.executable, "-I"])
+        self.assertTrue(os.path.isfile(argv[2]) and argv[2].endswith("programs/nft_json.py"))
+        self.assertEqual(json.loads(sent), {"nftables": [{"list": {"table": {"family": "inet", "name": "mowbite"}}}]})
+        answers.append((0, "", ""))
+        self.assertEqual(program([]), [])
+        for answer in ((1, "", "internal:0:0-0: Error: Operation not permitted"), (2, "", "no libnftables.so.1"),
+                       (124, "", "python3 did not end within 10 s"), (0, "not json", ""), (0, "[]", ""),
+                       (0, '{"nftables": {}}', ""), FileNotFoundError("python3")):
+            answers.append(answer)
+            with self.assertRaises(nftables.Unavailable):
+                program([])
+
+    def test_rules_hold_against_packets(self):
+        # Real packets between network namespaces of this test, with the rules set through libnftables.
+        probe = os.path.join(os.path.dirname(os.path.realpath(__file__)), "firewall_probe.py")
         try:
-            done = subprocess.run(["unshare", "-rn", sys.executable, "-I", "-c", script, host], capture_output=True,
-                                  text=True, timeout=30)
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            self.skipTest("no unshare")
-        if "Unavailable" in done.stderr or "Operation not permitted" in done.stderr:
+            done = subprocess.run(["unshare", "-rn", sys.executable, "-I", probe], capture_output=True, text=True,
+                                  timeout=120)
+        except (FileNotFoundError, subprocess.TimeoutExpired) as error:
+            self.skipTest(f"no unshare: {error}")
+        if done.returncode == 3 or done.stderr.startswith("unshare:"):
             self.skipTest(done.stderr.strip().splitlines()[-1])
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(done.stdout.split(), ["True", "False"])
+        result = json.loads(done.stdout)
+        self.assertEqual(result["loaded"], [True, False])
+        # without the rules every probe gets through; a closed port answers each segment with RST
+        closed = {name for name in result["open"] if name.endswith("closed port")}
+        self.assertEqual(len(closed), 5)
+        if not result["forwarding"]:
+            print("the namespace does not forward: forwarding not probed", file=sys.stderr)
+            for answers in (result["open"], result["held"]):
+                del answers["forward from outside"]
+        self.assertEqual(result["open"], {name: "refused" if name in closed else "open" for name in result["open"]})
+        still_open = {"tcp out", "tcp in from home", "udp dns answer", "udp dns answer, lowest port",
+                      "udp dns answer, highest port", "udp ntp answer", "udp dhcp answer", "ping out"}
+        # an ACK counts as an answer and passes; the kernel refuses it
+        wanted = {name: "open" if name in still_open else "silent" for name in result["held"]}
+        wanted["tcp ack to a closed port"] = "refused"
+        self.assertEqual(result["held"], wanted)
+        self.assertEqual(len(wanted), 24 if result["forwarding"] else 23)
 
     def test_profile(self):
         text = cellular.connection_profile("usb0")

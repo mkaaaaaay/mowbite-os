@@ -336,6 +336,8 @@ that you may do so. MowBite OS comes without any warranty.
 - `src/mowbite_sound/third_party/minimp3` is [minimp3](https://github.com/lieff/minimp3) under CC0 1.0.
 - `platform/tron/kernel` (drivers, patches, configuration and scripts that build and test the kernel of the Tron) is
   under GPL-2.0-only, as the Linux kernel it changes.
+- `host/mowbite_host/programs/nft_json.py`, a program of its own that hands the firewall rules of the host to
+  libnftables (GPL-2.0), is under GPL-2.0-or-later.
 - Images and bundles also bring programs of their own under their own licenses: the MowBite Planner and the MowBite
   app (AGPL-3.0-only), MediaMTX (MIT) for the camera streams and, on arm64, Rockchip MPP (Apache-2.0 or MIT). Images
   also hold the encoder LAME (LGPL) from the packages of Ubuntu, run as a program of its own for the sounds of a board

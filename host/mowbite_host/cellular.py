@@ -2,7 +2,7 @@
 a firewall that lets nothing in from outside, the profiles of the eSIM (lpac), SMS to send, a watchdog and the data
 used.
 
-Rules: Over the mobile interface nothing connects from outside (rules in ip_tables, xtables.py; fail closed: without
+Rules: Over the mobile interface nothing connects from outside (rules in nf_tables, nftables.py; fail closed: without
 them no modem), IPv4 only (no IPv6 asked for, IPv6 off on the interface) and data only with a private address from
 the network (NAT of the operator as a second wall); checked before every job and every few seconds.
 The activation code of an eSIM profile is a secret: it goes to lpac over stdin only, never into argv, a file, the log or
@@ -22,7 +22,7 @@ import threading
 import time
 import uuid
 
-from mowbite_host import Refused, command, files, modem, xtables
+from mowbite_host import Refused, command, files, modem, nftables
 from mowbite_host.modem import AtError, AtPort, AtTimeout
 
 MODES = ("off", "always", "no_wifi")
@@ -175,7 +175,7 @@ class Cellular:
                  sleep=time.sleep, clock=time.monotonic, wall=time.time, gpio_write=None, at_scale=1.0,
                  on_change=None, on_route=None, firewall=None, on_limit=None, on_cellular=None):
         self.paths, self.command, self.hw = paths, run, hardware
-        self.firewall = firewall or xtables.Table("mangle")
+        self.firewall = firewall or nftables.Table()
         self.wifi_up = wifi_up or (lambda: True)
         self.may_change = may_change
         self.on_change = on_change or (lambda status: None)
@@ -783,7 +783,7 @@ class Cellular:
         apn = self._apn
         if not apn:
             apn = modem.auto_apn(modem.parse_cgdcont(at.command("AT+CGDCONT?", 5.0)))
-        # IPv4 only (ip_tables does not see IPv6); without a known APN the network gives its default.
+        # IPv4 only (the rules drop IPv6 over the interface); without a known APN the network gives its default.
         at.command(f'AT+CGDCONT=1,"IP","{apn or ""}"', 5.0, label="AT+CGDCONT=1")
 
     def _wait_registered(self, timeout=REGISTER_WAIT):
@@ -904,11 +904,11 @@ class Cellular:
             if self.firewall.hold(self.hw.net, self._ports()):
                 self.log.line("firewall loaded")
             return True
-        except (xtables.Unavailable, xtables.Foreign, OSError, ValueError) as error:
+        except (nftables.Unavailable, OSError, ValueError) as error:
             self.log.line(f"firewall: {error}")
             return False
 
-    # No IPv6 over the interface (ip_tables does not see it): NetworkManager switches it off, this checks and insists.
+    # No IPv6 over the interface (the rules drop it as well): NetworkManager switches it off, this checks and insists.
     def _no_ipv6(self):
         path = f"{self.paths.prefix}/proc/sys/net/ipv6/conf/{self.hw.net}/disable_ipv6"
         if not os.path.exists(path):
