@@ -61,6 +61,7 @@ class FakeModem:
         self.active = False
         self._text = None
         self.pdp = "10.170.3.4"
+        self.bearer = None
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
 
@@ -92,8 +93,11 @@ class FakeModem:
             "AT+CEREG?": [self.registered], 'AT+COPS?': ['+COPS: 0,0,"Telekom.de Telekom.de",7'],
             "AT+QCSQ": ['+QCSQ: "LTE",72,-105,75,-13'], "AT+QIACT?": [], "AT+QIACT=1": [], "AT+QIDEACT=1": [],
             "AT+CMGL=4": self.inbox_lines(),
-            "AT+CGPADDR=1": [f'+CGPADDR: 1,"{self.pdp}"'],
+            "AT+CGPADDR": [f'+CGPADDR: 1,"{self.pdp if self.active else "0.0.0.0"}"', f'+CGPADDR: 2,"{self.bearer or "0.0.0.0"},0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0"',
+                           '+CGPADDR: 3,"42.1.5.159.160.97.170.184.196.232.204.250.250.48.115.132"'],
         }
+        if command in ("AT+QIACT=1", "AT+QIDEACT=1"):
+            self.active = command == "AT+QIACT=1"
         if command in table:
             return table[command]
         if command.startswith("AT+CGDCONT=1"):
@@ -305,8 +309,13 @@ class Parsers(unittest.TestCase):
         self.assertEqual(rows[1], (2, "IPV4V6", "INTERNET.TELEKOM"))
         self.assertEqual(modem.auto_apn(rows), "INTERNET.TELEKOM")
         self.assertEqual(modem.auto_apn([(1, "IP", "ims"), (2, "IP", "SOS")]), "")
-        self.assertTrue(modem.parse_qiact(['+QIACT: 1,1,1,"10.1.2.3"']))
-        self.assertFalse(modem.parse_qiact([]))
+        # as the Tron answered 16.12.: the default bearer of the network on context 2, IMS on 3 with IPv6 only
+        tron = ['+CGPADDR: 1,"0.0.0.0"', '+CGPADDR: 2,"10.128.24.118,42.1.5.153.6.69.4.46.93.9.158.224.51.57.132.22"',
+                '+CGPADDR: 3,"42.1.5.159.160.97.170.184.196.232.204.250.250.48.115.132"']
+        self.assertEqual(modem.parse_cgpaddr(tron), "10.128.24.118")
+        self.assertEqual(modem.parse_cgpaddr(['+CGPADDR: 1,10.1.2.3']), "10.1.2.3")
+        self.assertIsNone(modem.parse_cgpaddr(tron[:1] + tron[2:]))
+        self.assertIsNone(modem.parse_cgpaddr([]))
 
     def test_inbox_keeps_no_text(self):
         got = modem.parse_cmgl(["+CMGL: 1,0,,24", "0791947106004034040D91", "+CMGL: 2,1,,5", "4F4B"])
@@ -680,6 +689,13 @@ class DataAndModes(Base):
         self.modem.pdp = "10.170.3.4"
         self.pump(cellular.DATA_RETRY + 5)
         self.assertTrue(self.cell.get()["route"])
+
+    def test_default_bearer_of_the_network_is_taken_without_dialing(self):
+        self.modem.pdp, self.modem.bearer = "0.0.0.0", "10.128.24.118"
+        self.cell.set(mode="always")
+        self.pump(5)
+        self.assertTrue(self.cell.get()["route"])
+        self.assertNotIn("AT+QIACT=1", self.modem.calls)
 
     def test_missing_address_waits_longer_and_leaves_networkmanager_alone(self):
         self.modem.pdp = "0.0.0.0"

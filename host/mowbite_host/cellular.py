@@ -882,7 +882,7 @@ class Cellular:
 
     def _read_address(self, at):
         try:
-            address = modem.parse_cgpaddr(at.command("AT+CGPADDR=1", 5.0))
+            address = modem.parse_cgpaddr(at.command("AT+CGPADDR", 5.0))
         except AtError:
             address = None
         with self._lock:
@@ -941,7 +941,7 @@ class Cellular:
         if not self._no_ipv6():
             return f"IPv6 stays on over {self.hw.net}", DATA_RETRY
         address = self._pdp_address
-        if address in (None, "0.0.0.0"):
+        if address is None:
             return "the network did not tell the address of the modem", DATA_RETRY
         try:
             private = any(ipaddress.ip_address(address) in net for net in PRIVATE)
@@ -966,15 +966,16 @@ class Cellular:
             return
         try:
             with self._exclusive(), self._port() as at:
-                if not modem.parse_qiact(at.command("AT+QIACT?", 5.0)):
+                self._read_address(at)
+                if self._pdp_address is None:
                     for text in self.hw.dial:
                         at.command(text, 150.0)
-                self._read_address(at)
+                    self._read_address(at)
         except (AtTimeout, AtError, Refused) as error:
             self._message = f"no data connection: {error}"
             self.log.line(f"dial failed: {error}")
             return
-        if self._pdp_address in (None, "0.0.0.0"):
+        if self._pdp_address is None:
             self._no_address(self._no_address_wait)
             self._no_address_wait = min(NO_ADDRESS_RETRY_MAX, self._no_address_wait * 2)
             return

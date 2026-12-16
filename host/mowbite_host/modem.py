@@ -416,21 +416,14 @@ def auto_apn(rows):
     return ""
 
 
-# The IPv4 address the network gave to context 1 (+CGPADDR: 1,"10.1.2.3"), or None.
+# The IPv4 address of the lowest context that has one (+CGPADDR: 2,"10.1.2.3,<IPv6>"), or None. On LTE the network
+# activates its default bearer at the attach, often on a context other than 1.
 def parse_cgpaddr(lines):
-    fields = _value(lines, "+CGPADDR")
-    if not fields or fields[0] != "1":
-        return None
-    for field in fields[1:]:
-        if re.fullmatch(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}", field):
-            return field
+    for line in lines:
+        found = re.match(r'\+CGPADDR:\s*\d+,"?((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?=[",]|$)', line.strip())
+        if found and found.group(1) != "0.0.0.0":
+            return found.group(1)
     return None
-
-
-# Whether the context is activated in the modem.
-def parse_qiact(lines):
-    return any(len(fields) > 1 and fields[1] == "1" for fields in (
-        _fields(line.split(":", 1)[1]) for line in lines if line.startswith("+QIACT")))
 
 
 # [{"index", "length"}] of the messages in the store, from the answer to AT+CMGL=4 in PDU mode
