@@ -681,6 +681,24 @@ class DataAndModes(Base):
         self.pump(cellular.DATA_RETRY + 5)
         self.assertTrue(self.cell.get()["route"])
 
+    def test_missing_address_waits_longer_and_leaves_networkmanager_alone(self):
+        self.modem.pdp = "0.0.0.0"
+        self.cell.set(mode="always")
+        dials = lambda: self.modem.calls.count("AT+QIACT=1")  # noqa: E731
+        self.pump(5)
+        self.assertEqual(dials(), 1)
+        self.assertIn("did not tell the address", self.cell.get()["message"])
+        self.pump(2 * cellular.DATA_RETRY + 10, 5.0)
+        self.assertEqual(dials(), 2)
+        self.pump(cellular.NO_ADDRESS_RETRY_MAX * 3, 10.0)
+        self.assertLessEqual(dials(), 10)
+        self.assertFalse([c for c in self.commands if c[0][:1] == ["nmcli"] and "up" in c[0]])
+        # a valid address after the hour of waiting brings the data up and the wait back to the start
+        self.modem.pdp = "10.170.3.4"
+        self.pump(cellular.NO_ADDRESS_RETRY_MAX + 10, 10.0)
+        self.assertTrue(self.cell.get()["route"])
+        self.assertEqual(self.cell._no_address_wait, cellular.DATA_RETRY)
+
     def test_a_cause_that_stays_ends_in_a_fault(self):
         self.cell.set(mode="always")
         self.pump(3)

@@ -47,6 +47,8 @@ UNREGISTERED_RESTART = 900.0
 FAULT_RETRY = 3600.0
 REGISTER_WAIT = 120.0
 DATA_RETRY = 60.0
+# Without an address from the network the wait doubles up to this; a new start of the modem or APN resets it.
+NO_ADDRESS_RETRY_MAX = 3600.0
 EXPOSED_RETRY = 3600.0
 MAX_JOBS = 8
 LPAC_TIMEOUT = {"add": 900, "enable": 180, "disable": 180, "delete": 180, "rename": 60, "list": 120,
@@ -233,6 +235,7 @@ class Cellular:
         self._pdp_address = None
         self._next_inbox = 0.0
         self._next_data = 0.0
+        self._no_address_wait = DATA_RETRY
         self._wifi_state = (True, self._clock())
         self._wifi_checked = -WIFI_CHECK_EVERY
         self._unregistered_since = None
@@ -544,6 +547,7 @@ class Cellular:
                 with self._exclusive(), self._port() as at:
                     self._set_apn(at)
             self._next_data = 0.0
+            self._no_address_wait = DATA_RETRY
         if self._powered and self._data and now >= self._next_usage:
             self._next_usage = now + 10.0
             self._count_usage()
@@ -740,6 +744,7 @@ class Cellular:
         with self._lock:
             self._powered, self._fails = True, 0
         self._next_watch = 0.0
+        self._no_address_wait = DATA_RETRY
         self.log.line("modem on")
         self._wait_registered()
         return True
@@ -969,6 +974,11 @@ class Cellular:
             self._message = f"no data connection: {error}"
             self.log.line(f"dial failed: {error}")
             return
+        if self._pdp_address in (None, "0.0.0.0"):
+            self._no_address(self._no_address_wait)
+            self._no_address_wait = min(NO_ADDRESS_RETRY_MAX, self._no_address_wait * 2)
+            return
+        self._no_address_wait = DATA_RETRY
         directory = self.paths.nm_connections
         if not os.path.isdir(directory):
             self._message = "NetworkManager keeps no profiles on this mower"
@@ -989,18 +999,30 @@ class Cellular:
         self._check_route()
         self.log.line("data up")
 
-    def _undial(self):
-        self._clear_route()
+    # The context came up without an address: hung up in the modem, NetworkManager is not asked.
+    def _no_address(self, wait):
+        self.log.line(f"data off: the network did not tell the address of the modem, next try in {wait:.0f} s")
+        self._hangup()
         with self._lock:
             self._pdp_address = None
-        if os.path.exists(os.path.join(self.paths.nm_connections, CONNECTION + ".nmconnection")):
-            self._nmcli("connection", "down", "id", CONNECTION, timeout=30)
+            self._message = "no data: the network did not tell the address of the modem"
+        self._next_data = self._clock() + wait
+
+    def _hangup(self):
         with contextlib.suppress(Refused, AtTimeout, AtError):
             if os.path.exists(self.port_path):
                 with self._exclusive(), self._port() as at:
                     for text in self.hw.hangup:
                         with contextlib.suppress(AtError):
                             at.command(text, 40.0)
+
+    def _undial(self):
+        self._clear_route()
+        with self._lock:
+            self._pdp_address = None
+        if os.path.exists(os.path.join(self.paths.nm_connections, CONNECTION + ".nmconnection")):
+            self._nmcli("connection", "down", "id", CONNECTION, timeout=30)
+        self._hangup()
         with self._lock:
             self._data = False
 
