@@ -1085,6 +1085,68 @@ class LoginServiceTest(CallsBase):
         self.assertNotIn("notify.get", confirm)
 
 
+class FakeHotspot:
+    def __init__(self):
+        self.calls = []
+        self.state = "off"
+
+    def status(self):
+        return {"state": self.state, "mode": "off", "ssid": None}
+
+    def get(self):
+        return {**self.status(), "password": "a password of the hotspot"}
+
+    def set(self, params):
+        self.calls.append(params)
+        if "color" in params:
+            from mowbite_host import hotspot
+            raise hotspot.Invalid("color", "host.hotspot_set takes no color")
+        return self.get()
+
+
+class HotspotTest(HostBase):
+    """The WLAN for other devices in the service: its state in the status, its calls only from the box."""
+
+    def test_without_one_the_status_says_null_and_the_box_unsupported(self):
+        self.assertIsNone(self.host.host_status()["hotspot"])
+        for method in ("host.hotspot_get", "host.hotspot_set"):
+            with self.assertRaises(Refused) as refused:
+                self.host.host_call(method, {}, inside=True)
+            self.assertEqual(refused.exception.reason, "UNSUPPORTED")
+
+    def test_status_and_calls(self):
+        spot = FakeHotspot()
+        self.host = service.Host(self.paths, self.updater, self.watch, self.fake, self.published, hotspot=spot)
+        self.assertEqual(self.host.host_status()["hotspot"], spot.status())
+        self.assertNotIn("password", json.dumps(self.host.host_status()))
+        # the status goes out again when the hotspot changes
+        self.host.look()
+        sent = len(self.published.sent)
+        self.host.look()
+        self.assertEqual(len(self.published.sent), sent)
+        spot.state = "on"
+        self.host.look()
+        self.assertEqual(self.published.last(service.HOST_STATUS)[1]["hotspot"]["state"], "on")
+        # not offered on rpc/request: the host stays silent and lists neither
+        for method in ("host.hotspot_get", "host.hotspot_set"):
+            self.assertNotIn(method, self.host.host_status()["methods"])
+            self.assertEqual(self.ask(method, {}), [])
+            with self.assertRaises(Refused) as refused:
+                self.host.host_call(method, {})
+            self.assertEqual(refused.exception.reason, "INVALID")
+        # from the box
+        self.assertEqual(self.host.host_call("host.hotspot_get", {}, inside=True)["password"],
+                         "a password of the hotspot")
+        self.host.host_call("host.hotspot_set", {"mode": "extender"}, inside=True)
+        self.assertEqual(spot.calls, [{"mode": "extender"}])
+        with self.assertRaises(Refused) as refused:
+            self.host.host_call("host.hotspot_set", {"color": "green"}, inside=True)
+        self.assertEqual((refused.exception.reason, refused.exception.data), ("INVALID", {"field": "color"}))
+        # inside opens nothing else
+        with self.assertRaises(Refused):
+            self.host.host_call("host.no_such", {}, inside=True)
+
+
 class FakeCellular:
     def __init__(self):
         self.calls = []
@@ -1227,6 +1289,9 @@ class MobileOfTest(unittest.TestCase):
     def test_only_the_platforms_with_a_modem(self):
         self.assertIsNone(main.mobile_of(self.paths, "nx60i", self.sent, lambda: True))
         self.assertIsInstance(main.mobile_of(self.paths, "tron", self.sent, lambda: True), cellular.Cellular)
+        # the table of rules of the service is the one the modem holds its part in
+        table = object()
+        self.assertIs(main.mobile_of(self.paths, "tron", self.sent, lambda: True, table).firewall, table)
 
     def test_event_and_route(self):
         mobile = main.mobile_of(self.paths, "tron", self.sent, lambda: True)

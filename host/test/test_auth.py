@@ -119,6 +119,22 @@ class Files(Base):
         self.assertIn(f"message_size_limit {auth.MESSAGE_LIMIT}\n", carrier.split("\nlistener ")[0])
         self.assertEqual(carrier.count(f"max_connections {auth.OUTER_CONNECTIONS}\n"), 2)
 
+    def test_guest_listeners_only_where_the_mower_opens_a_wlan(self):
+        self.assertNotIn("listener 1885", self.auth.files.conf())
+        files = auth.BrokerFiles(self.paths, self.run, guests=True)
+        conf = files.conf()
+        self.assertTrue(conf.startswith(self.auth.files.conf()))
+        guests = conf[len(self.auth.files.conf()):].split("\n\n")
+        self.assertEqual([part.strip().splitlines()[0] for part in guests], ["listener 1885", "listener 9002"])
+        self.assertIn("protocol websockets", guests[1])
+        for part in guests:
+            # the accounts and rights of the outer listeners, but nobody without an account
+            self.assertIn("allow_anonymous false", part)
+            self.assertNotIn("allow_anonymous true", part)
+            self.assertIn(f"password_file {self.paths.broker_files}/external.passwd", part)
+            self.assertIn(f"acl_file {self.paths.broker_files}/external.acl", part)
+            self.assertIn("max_connections 16", part)
+
     def test_open_until_the_owner_arms(self):
         self.assertEqual(self.auth.prepare(at_rest=True), "login")
         with open(self.paths.mosquitto_conf) as f:
@@ -453,6 +469,70 @@ class Flow(Base):
         self.assertEqual(calls, [("ntrip.set", auth.CONFIRMED)])
 
 
+class AppBox(Flow):
+    """Calls of the host that exist in the box only and only for a device of the app."""
+
+    def box_of(self, user, x):
+        a = srp.secret()
+        start = self.ask("auth.confirm_start", {"a": box.b64(srp.PROFILE.pad(srp.PROFILE.public_a(a)))},
+                         user=user)["result"]
+        client = srp.PROFILE.client_session(x, a, box.unb64(start["b"]))
+        self.ask("auth.confirm_finish", {"session": start["session"], "m1": box.b64(client.m1)}, user=user)
+        return start["session"], box.keys(client.K)
+
+    def call(self, user, held, n, method, params, host_call):
+        session, keys = held
+        sealed = box.seal(keys.call, "call", session, n, {"method": method, "params": params})
+        answer = self.ask("auth.confirmed", {"session": session, "n": n, "box": sealed}, user=user,
+                          host_call=host_call)["result"]
+        return box.open_box(keys.result, "result", session, n, answer["box"])
+
+    def test_hotspot_calls_only_for_a_device_in_the_box(self):
+        self.set_password()
+        a = srp.secret()
+        start = self.ask("auth.start", {"a": box.b64(srp.PROFILE.pad(srp.PROFILE.public_a(a)))})["result"]
+        x = srp.password_x(PASSWORD, box.unb64(start["salt"]), KDF["n"], 8, 1)
+        client = srp.PROFILE.client_session(x, a, box.unb64(start["b"]))
+        grant = box.b64(json.dumps({"kind": "device", "name": "Phone", "key_hash": key_line(b"k" * 32)}).encode())
+        device = self.ask("auth.finish", {"session": start["session"], "m1": box.b64(client.m1), "grant": grant,
+                                          "mac": box.grant_mac(client.K, start["session"], grant)})["result"]["user"]
+        self.assertTrue(device.startswith("d-"))
+        seen = []
+
+        def host_call(method, params, **how):
+            seen.append((method, params, how))
+            if params.get("ssid") == "":
+                why = Refused("INVALID", "ssid has to be 1 to 32 printable ASCII characters")
+                why.data = {"field": "ssid"}
+                raise why
+            return {"mode": "off", "password": "a password of the hotspot"}
+        held = self.box_of(device, x)
+        inner = self.call(device, held, 1, "host.hotspot_get", {}, host_call)
+        self.assertEqual(inner, {"result": {"mode": "off", "password": "a password of the hotspot"}})
+        self.call(device, held, 2, "host.hotspot_set", {"mode": "extender"}, host_call)
+        # the service is told that the call came in the box
+        self.assertEqual(seen, [("host.hotspot_get", {}, {"inside": True}),
+                                ("host.hotspot_set", {"mode": "extender"}, {"inside": True})])
+        # what does not fit names its field
+        inner = self.call(device, held, 3, "host.hotspot_set", {"ssid": ""}, host_call)
+        self.assertEqual((inner["error"]["code"], inner["error"]["data"]["reason"], inner["error"]["data"]["field"]),
+                         (login.INVALID_PARAMS, "INVALID", "ssid"))
+        # outside the box the methods do not exist: not on the session topic, not in the anteroom
+        self.assertEqual(self.ask("host.hotspot_get", user=device, host_call=host_call)["error"]["code"],
+                         login.NOT_FOUND)
+        self.assertEqual(self.ask("host.hotspot_get", host_call=host_call)["error"]["code"], login.NOT_FOUND)
+        self.assertNotIn("host.hotspot_get", self.status()["confirm"])
+        # Home Assistant has a box of its own, but not these calls
+        granted = self.call(device, held, 4, "auth.grant_ha", {"name": "HA", "key_hash": key_line(b"h" * 32)},
+                            host_call)["result"]["user"]
+        self.assertTrue(granted.startswith("ha-"))
+        del seen[:]
+        for n, method in enumerate(auth.APP_BOX_HOST, 1):
+            inner = self.call(granted, self.box_of(granted, x), n, method, {}, host_call)
+            self.assertEqual(inner["error"]["data"]["reason"], "NOT_APP")
+        self.assertEqual(seen, [])
+
+
 class Targets(Base):
     """The updater asks whether an OS or host can run behind the login before it switches to it."""
 
@@ -503,6 +583,7 @@ class BrokerBase(Base):
         import paho.mqtt.client as mqtt
         self.mqtt = mqtt
         self.auth.files.ports = (support.free_port(), support.free_port(), support.free_port())
+        self.auth.files.guest_ports = tuple(support.free_port() for _ in self.auth.files.guest_ports)
         self.internal, self.outer, _ = self.auth.files.ports
         # mosquitto reads its files as the user mosquitto, after it gave up root.
         os.chmod(self.root, 0o755)
@@ -667,6 +748,53 @@ class RealBroker(BrokerBase):
         self.assertFalse(stays["gone"])
         _, _, again = self.connect(self.outer, "d-abcdefghij", "devicekey")
         self.assertNotEqual(again["rc"], 0)
+
+
+@unittest.skipUnless(shutil.which("mosquitto"), "mosquitto is not installed")
+class GuestListener(BrokerBase):
+    """The listener for the devices of the WLAN the mower opens."""
+
+    def make(self):
+        a = auth.Auth(self.paths, self.run, at_rest=lambda: self.rest, quiet=lambda: False,
+                      info=lambda: {"name": None, "platform": "tron"}, read_topics=lambda: TOPICS, guests=True)
+        a.publish = lambda topic, text, retain: self.sent.append((topic, text, retain)) or True
+        a.connected = lambda: True
+        return a
+
+    def test_an_open_login_lets_nobody_in_there(self):
+        guest = self.auth.files.guest_ports[0]
+        _, _, state = self.connect(guest)
+        self.assertNotEqual(state["rc"], 0)
+        _, _, state = self.connect(guest, "d-abcdefghij", "devicekey")
+        self.assertNotEqual(state["rc"], 0)
+        # the outer listener is as open as before
+        _, _, state = self.connect(self.outer)
+        self.assertEqual(state["rc"], 0)
+
+    def test_armed_only_accounts_and_no_anteroom(self):
+        self.arm([{"id": "abcdefghij", "kind": "device", "name": "P", "created": 0,
+                   "key_hash": auth.key_line("devicekey")}])
+        guest = self.auth.files.guest_ports[0]
+        bridge, bridge_got, _ = self.bridge()
+        # the anteroom takes anyone on the outer listener, nobody here
+        _, _, state = self.connect(self.outer)
+        self.assertEqual(state["rc"], 0)
+        _, _, state = self.connect(guest)
+        self.assertNotEqual(state["rc"], 0)
+        _, _, state = self.connect(guest, "d-abcdefghij", "wrong")
+        self.assertNotEqual(state["rc"], 0)
+        _, _, state = self.connect(guest, "bridge", open(self.paths.bridge_key).read().strip())
+        self.assertNotEqual(state["rc"], 0)
+        dev, got, state = self.connect(guest, "d-abcdefghij", "devicekey", client_id="dev1",
+                                       subscribe=["#", "robot_state/json", "rpc/response/dev1"])
+        self.assertEqual(state["rc"], 0)
+        for topic in ("robot_state/json", "rpc/request", "rpc/response/dev1", auth.CONFIRMED):
+            self.publish(bridge, topic)
+        self.assertEqual(sorted(set(t for t, _ in got)), ["robot_state/json", "rpc/response/dev1"])
+        for topic in ("rpc/request", "mowbite/stop", auth.SESSION + "d-abcdefghij", auth.CONFIRMED):
+            self.publish(dev, topic, "from dev " + topic)
+        self.assertEqual(sorted(t for t, p in bridge_got if p.startswith(b"from dev")),
+                         sorted(["rpc/request", "mowbite/stop", auth.SESSION + "d-abcdefghij"]))
 
 
 @unittest.skipUnless(shutil.which("mosquitto"), "mosquitto is not installed")

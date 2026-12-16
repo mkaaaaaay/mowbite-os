@@ -194,7 +194,7 @@ class Base(unittest.TestCase):
             f.write("\n".join(lines) + "\n")
 
     # The firewall (nftables.Table.hold) as the service sees it.
-    def hold(self, net, ports):
+    def hold(self, name, part):
         self.commands.append((["firewall", "hold"], None, None))
         if not self.firewall_ok:
             raise nftables.Unavailable("libnftables (2): no libnftables.so.1")
@@ -550,11 +550,13 @@ class FakeNft:
 
 class Firewall(unittest.TestCase):
     def test_rules(self):
-        chains = nftables.rules("usb0", (32768, 60999))
-        self.assertEqual(sorted(chains), ["forward", "input", "mobile"])
+        chains, sets = nftables.mobile("usb0", (32768, 60999))
+        self.assertEqual((sorted(chains), sets), (["forward", "input", "mobile"], {}))
         from_net = {"match": {"op": "==", "left": {"meta": {"key": "iifname"}}, "right": "usb0"}}
+        to_net = {"match": {"op": "==", "left": {"meta": {"key": "oifname"}}, "right": "usb0"}}
         self.assertEqual(chains["input"], [[from_net, {"jump": {"target": "mobile"}}]])
-        self.assertEqual(chains["forward"], [[from_net, {"drop": None}]])
+        # nothing is forwarded from the mobile network nor into it
+        self.assertEqual(chains["forward"], [[from_net, {"drop": None}], [to_net, {"drop": None}]])
         mobile = chains["mobile"]
         self.assertEqual(len(mobile), 9)
         # the last rule drops everything else; no rule accepts without naming what
@@ -570,21 +572,20 @@ class Firewall(unittest.TestCase):
         self.assertEqual([rule[0]["match"]["right"] for rule in mobile[5:8]],
                          ["echo-reply", "destination-unreachable", "time-exceeded"])
         # a range of one port is the port, as the library lists it
-        self.assertEqual(nftables.rules("usb0", (40000, 40000))["mobile"][2][1]["match"]["right"], 40000)
+        self.assertEqual(nftables.mobile("usb0", (40000, 40000)).chains["mobile"][2][1]["match"]["right"], 40000)
 
     def test_bad_values(self):
         for net, ports in (('usb0" -j ACCEPT', (32768, 60999)), ("usb0", (1024, 60999)), ("usb0", (60999, 32768)),
                            ("usb0", (32768, 65536))):
             with self.assertRaises(ValueError):
-                nftables.rules(net, ports)
+                nftables.mobile(net, ports)
 
     def test_commands_replace_the_table_in_one_go(self):
-        chains = nftables.rules("usb0", (32768, 60999))
-        cmds = nftables.commands(chains)
+        cmds = nftables.commands(nftables.mobile("usb0", (32768, 60999)))
         table = {"table": {"family": "inet", "name": "mowbite"}}
         self.assertEqual(cmds[:3], [{"add": table}, {"delete": table}, {"add": table}])
         kinds = [next(iter(cmd["add"])) for cmd in cmds[3:]]
-        self.assertEqual(kinds, ["chain"] * 3 + ["rule"] * 11)
+        self.assertEqual(kinds, ["chain"] * 3 + ["rule"] * 12)
         hooks = {cmd["add"]["chain"]["name"]: cmd["add"]["chain"] for cmd in cmds[3:6]}
         for name in ("input", "forward"):
             self.assertEqual({key: hooks[name][key] for key in ("type", "hook", "prio", "policy")},
@@ -595,18 +596,21 @@ class Firewall(unittest.TestCase):
         ports = (32768, 60999)
         nft = FakeNft()
         table = nftables.Table(nft)
-        self.assertTrue(table.hold("usb0", ports))
-        self.assertFalse(table.hold("usb0", ports))
+
+        def hold(net="usb0", ports=ports):
+            return table.hold("mobile", nftables.mobile(net, ports))
+        self.assertTrue(hold())
+        self.assertFalse(hold())
         self.assertEqual(len(nft.loads), 1)
         # other ports or another interface: the table is set anew
-        self.assertTrue(table.hold("usb0", (40000, 50000)))
-        self.assertTrue(table.hold("usb1", ports))
-        self.assertTrue(table.hold("usb0", ports))
+        self.assertTrue(hold(ports=(40000, 50000)))
+        self.assertTrue(hold("usb1"))
+        self.assertTrue(hold())
         self.assertEqual(len(nft.loads), 4)
         # handles and the version of the library do not count as a difference
         for item in nft.table:
             next(iter(item.values()))["handle"] += 100
-        self.assertFalse(table.hold("usb0", ports))
+        self.assertFalse(hold())
         held = json.dumps(nft.table)
         rule = {"family": "inet", "table": "mowbite", "chain": "mobile", "handle": 900}
         foreign = (
@@ -633,28 +637,28 @@ class Firewall(unittest.TestCase):
         for change in foreign:
             nft.table = json.loads(held)
             change(nft.table)
-            self.assertTrue(table.hold("usb0", ports), nft.table)
+            self.assertTrue(hold(), nft.table)
             self.assertEqual(nftables.normalized(nft.table), nftables.normalized(json.loads(held)))
         # the table gone (someone flushed the rules): loaded again
         nft.table = None
-        self.assertTrue(table.hold("usb0", ports))
+        self.assertTrue(hold())
 
     def test_hold_fails_closed(self):
-        ports = (32768, 60999)
+        part = nftables.mobile("usb0", (32768, 60999))
         nft = FakeNft()
         table = nftables.Table(nft)
         # the kernel holds something else than asked for after the load
         nft.forgets = [{"drop": None}]
         with self.assertRaisesRegex(nftables.Unavailable, "read back differ"):
-            table.hold("usb0", ports)
+            table.hold("mobile", part)
         nft.forgets = None
-        self.assertTrue(table.hold("usb0", ports))
+        self.assertTrue(table.hold("mobile", part))
         # no library: not even rules that were right before count
         nft.down = True
         with self.assertRaisesRegex(nftables.Unavailable, "libnftables"):
-            table.hold("usb0", ports)
+            table.hold("mobile", part)
         with self.assertRaises(ValueError):
-            table.hold("usb0; drop", ports)
+            table.hold("other", part)
 
     def test_program(self):
         calls = []
@@ -703,7 +707,7 @@ class Firewall(unittest.TestCase):
         if not result["forwarding"]:
             print("the namespace does not forward: forwarding not probed", file=sys.stderr)
             for answers in (result["open"], result["held"]):
-                del answers["forward from outside"]
+                del answers["forward from outside"], answers["forward to outside"]
         self.assertEqual(result["open"], {name: "refused" if name in closed else "open" for name in result["open"]})
         still_open = {"tcp out", "tcp in from home", "udp dns answer", "udp dns answer, lowest port",
                       "udp dns answer, highest port", "udp ntp answer", "udp dhcp answer", "ping out"}
@@ -711,7 +715,7 @@ class Firewall(unittest.TestCase):
         wanted = {name: "open" if name in still_open else "silent" for name in result["held"]}
         wanted["tcp ack to a closed port"] = "refused"
         self.assertEqual(result["held"], wanted)
-        self.assertEqual(len(wanted), 24 if result["forwarding"] else 23)
+        self.assertEqual(len(wanted), 25 if result["forwarding"] else 23)
 
     def test_profile(self):
         text = cellular.connection_profile("usb0")

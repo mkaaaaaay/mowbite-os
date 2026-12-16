@@ -7,6 +7,10 @@ each with a key of its own, and the outer listeners 1883 and 9001, which allow e
 is open and only the anteroom once it is armed. Accounts change by a reload (SIGHUP), which drops a client whose
 account is gone; arming and disarming restart the broker, which drops every connection.
 
+A mower that can open a WLAN for other devices (hotspot.py) has two guest listeners besides, with the accounts and
+rights of the outer ones but without anonymous clients: the rules of the host send the devices of that WLAN there
+and let nobody else in, so the anteroom cannot be reached from it.
+
 A mower whose broker still runs another configuration is migrated: the host writes this one and restarts the broker
 once the mower is at rest (at once when the list is armed), then starts again itself to connect internally.
 """
@@ -36,6 +40,10 @@ EVENT = "mowbite/host/event"
 CLIENT = re.compile(r"[A-Za-z0-9._-]{1,64}")
 SESSION_USER = re.compile(r"(?:d|ha)-[a-z0-9]{10}")
 INTERNAL_PORT = 1884
+# {outer listener: its guest listener}, MQTT and WebSocket.
+GUEST_PORTS = {1883: 1885, 9001: 9002}
+# Connections a guest listener takes: the WLAN of the guests holds few devices.
+GUEST_CONNECTIONS = 16
 INTERNAL_USERS = ("bridge", "host")
 # How many clients the broker has; with the status of the bridge the count of clients from outside while open.
 CLIENTS = "$SYS/broker/clients/connected"
@@ -46,6 +54,8 @@ BRIDGE_STATUS = "mowbite/bridge/status"
 CONFIRM_HOST = ("host.esim_add", "host.kernel_probe", "host.ssh", "host.usb_mode", "host.wifi_set")
 CONFIRM_OS = ("ntrip.set", "notify.set", "notify.push_add", "notify.push_remove", "notify.sms_add",
               "notify.sms_remove")
+# Calls of the host that exist in the box only, and only for a device of the app (not Home Assistant).
+APP_BOX_HOST = ("host.hotspot_get", "host.hotspot_set")
 IN_BOX_OS = (*CONFIRM_OS, "notify.get", "notify.test")
 CONFIRM_NEEDED = -32001
 # How long the broker and the OS may take to come back after a restart of arming or disarming.
@@ -92,13 +102,14 @@ def new_key():
 
 
 class BrokerFiles:
-    """The configuration of mosquitto and the files it names. run: command.run."""
+    """The configuration of mosquitto and the files it names. run: command.run; guests: with the guest listeners."""
 
-    def __init__(self, paths, run):
+    def __init__(self, paths, run, guests=False):
         self.paths, self.run = paths, run
         self.folder = paths.broker_files
-        # internal, MQTT, WebSocket
+        # internal, MQTT, WebSocket; the guest listeners of the last two
         self.ports = (INTERNAL_PORT, 1883, 9001)
+        self.guest_ports = tuple(GUEST_PORTS[port] for port in self.ports[1:]) if guests else ()
 
     def path(self, name):
         return os.path.join(self.folder, name)
@@ -120,7 +131,10 @@ class BrokerFiles:
                 f"listener {mqtt}\nmax_connections {OUTER_CONNECTIONS}\nallow_anonymous true\n"
                 f"password_file {f}/external.passwd\nacl_file {f}/external.acl\n\n"
                 f"listener {ws}\nprotocol websockets\nmax_connections {OUTER_CONNECTIONS}\nallow_anonymous true\n"
-                f"password_file {f}/external.passwd\nacl_file {f}/external.acl\n")
+                f"password_file {f}/external.passwd\nacl_file {f}/external.acl\n"
+                + "".join(f"\nlistener {port}\n{protocol}max_connections {GUEST_CONNECTIONS}\n"
+                          f"allow_anonymous false\npassword_file {f}/external.passwd\nacl_file {f}/external.acl\n"
+                          for port, protocol in zip(self.guest_ports, ("", "protocol websockets\n"))))
 
     def _write(self, path, text, mode=0o640):
         old = files.read_text(path)
@@ -244,10 +258,10 @@ class Auth:
     os_ready(since): the OS is not running or its robot_state came after since; connected()."""
 
     def __init__(self, paths, run, at_rest, quiet, info, read_topics=None, play=lambda notes: None,
-                 speaker=lambda: True, clock=time.time):
+                 speaker=lambda: True, clock=time.time, guests=False):
         read_topics = read_topics or (lambda: topics_of_os(paths))
         self.paths, self.run = paths, run
-        self.files = BrokerFiles(paths, run)
+        self.files = BrokerFiles(paths, run, guests)
         self.read_topics, self.play, self.clock = read_topics, play, clock
         self.quiet, self.speaker = quiet, speaker
         self.publish = lambda topic, text, retain: False
@@ -361,7 +375,7 @@ class Auth:
                 result = self.login.anteroom(method, params)
             else:
                 result = self.login.session(method, params, user,
-                                            call=lambda m, p, u: self._inside(host_call, m, p))
+                                            call=lambda m, p, u: self._inside(host_call, m, p, u))
             reply = {"result": {**result, "now": int(self.clock())}}
         except login.AuthRefused as why:
             reply = {"error": self.login.error_of(why)}
@@ -373,17 +387,21 @@ class Auth:
         self._after()
 
     @staticmethod
-    def _host(host_call, method, params):
+    def _host(host_call, method, params, **how):
         try:
-            result = host_call(method, params)
+            result = host_call(method, params, **how)
         except Refused as why:
-            raise login.AuthRefused(why.reason, str(why),
+            raise login.AuthRefused(why.reason, str(why), data=getattr(why, "data", None),
                                     code=login.INVALID_PARAMS if why.reason == "INVALID" else -32600) from None
         return result if isinstance(result, dict) else {"result": result}
 
-    def _inside(self, host_call, method, params):
+    def _inside(self, host_call, method, params, user):
         if method in CONFIRM_HOST:
             return self._host(host_call, method, params)
+        if method in APP_BOX_HOST:
+            if not user.startswith("d-"):
+                raise login.AuthRefused("NOT_APP", "only a device of the app may do this")
+            return self._host(host_call, method, params, inside=True)
         if method in IN_BOX_OS:
             if self.rpc is None:
                 raise login.AuthRefused("BUSY", "the OS cannot be reached")

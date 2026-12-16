@@ -901,7 +901,7 @@ class Cellular:
     # Loads the rules unless they are there and checks them; False (and no data, no modem) when that does not work.
     def _firewall(self):
         try:
-            if self.firewall.hold(self.hw.net, self._ports()):
+            if self.firewall.hold("mobile", nftables.mobile(self.hw.net, self._ports())):
                 self.log.line("firewall loaded")
             return True
         except (nftables.Unavailable, OSError, ValueError) as error:

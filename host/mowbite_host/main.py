@@ -14,8 +14,8 @@ import socket
 import time
 
 import mowbite_boot
-from mowbite_host import (auth, broker, carrier, cellular, command, gate, installer, modem, net, origin, os_state, paths,
-                          service, updater, wifi)
+from mowbite_host import (auth, broker, carrier, cellular, command, gate, hotspot, installer, modem, net, nftables,
+                          origin, os_state, paths, service, updater, wifi)
 
 
 # The socket of systemd for this service (Type=notify, WatchdogSec), none outside one. Taken out of the environment:
@@ -57,7 +57,7 @@ class Settle:
             mowbite_boot.confirmed()
 
 
-def mobile_of(where, platform, publish, at_rest):
+def mobile_of(where, platform, publish, at_rest, table=None):
     """The modem service of a platform with a modem, else None: its events CELLULAR and CELLULAR_LIMIT, the way of NTRIP
     and host/cellular go out on the broker; profile changes and restarts only at rest."""
     hardware = modem.HARDWARE.get(platform)
@@ -73,7 +73,7 @@ def mobile_of(where, platform, publish, at_rest):
                                         "used_mb": used_mb, "limit_mb": limit_mb,
                                         "severity": "warning" if percent >= 100 else "info", "resume": "auto"}), False)
     return cellular.Cellular(where, hardware=hardware, wifi_up=lambda: wifi.link_up(where), may_change=at_rest,
-                             on_change=changed,
+                             on_change=changed, firewall=table,
                              on_route=lambda net: publish(service.HOST_ROUTE, json.dumps({"interface": net}), True),
                              on_limit=limit,
                              on_cellular=lambda flags: publish(service.HOST_CELLULAR, json.dumps(flags), True))
@@ -106,6 +106,8 @@ def run():
 
     host = None
     rpc = None
+    # What the platform says about a WLAN for other devices, None without one.
+    guests = hotspot.platform(where)
     sound = auth.OsSound(lambda: rpc)
     # The login plays on the speaker of the host where it has one (Tron), else on the one of the OS (xCore board).
     def host_speaker():
@@ -114,7 +116,8 @@ def run():
     login = auth.Auth(where, command.run, at_rest=lambda: host.login_rest() if host else "the host starts",
                       quiet=sound.quiet, info=lambda: {"name": None, "platform": tool.platform()},
                       speaker=lambda: host_speaker() or sound.speaker(),
-                      play=lambda notes: host and (host.gesture.play(notes) if host_speaker() else sound.play(notes)))
+                      play=lambda notes: host and (host.gesture.play(notes) if host_speaker() else sound.play(notes)),
+                      guests=guests is not None)
     try:
         session = gate.session_of_this_boot(where)
         login.prepare(at_rest=session is None or (session.get("clean") is False and session.get("state") == "IDLE"))
@@ -149,15 +152,25 @@ def run():
         except Exception as error:  # noqa: BLE001
             print(f"{name}: {type(error).__name__}: {error}", flush=True)
     tool.login_needs = login.target_refusal
-    mobile = mobile_of(where, tool.platform(), client.publish, lambda: host.login_rest() is None)
+    # One table of rules for the service: the modem and the hotspot each hold their part of it.
+    table = nftables.Table()
+    mobile = mobile_of(where, tool.platform(), client.publish, lambda: host.login_rest() is None, table)
     if mobile and tool.net:
         tool.net.may_download = mobile.downloads_allowed
+    guest_wlan = None
+    if guests is not None:
+        guest_wlan = hotspot.Hotspot(where, guests, table, auth.GUEST_PORTS,
+                                     login_state=lambda: login.login.state if login.mode == "login" else None,
+                                     at_rest=lambda: host.login_rest() is None,
+                                     setup_open=lambda: host.gesture.until() is not None)
     host = service.Host(where, tool, os_state.OsWatch(where, service_os, tool), service_os, client.publish,
-                        auth=login if login.mode != "none" else None, cellular=mobile)
+                        auth=login if login.mode != "none" else None, cellular=mobile, hotspot=guest_wlan)
     host.restart_self = lambda: stopping.append(True)
     client.start()
     if mobile:
         mobile.start()
+    if guest_wlan:
+        guest_wlan.start()
     settle = Settle(tool, client)
 
     def alive():
@@ -167,6 +180,8 @@ def run():
         host.run(alive=alive, stop=lambda: bool(stopping))
     finally:
         notify("STOPPING=1")
+        if guest_wlan:
+            guest_wlan.stop()
         if mobile:
             mobile.stop()
         client.publish(service.HOST_STATUS, service.OFFLINE, True)

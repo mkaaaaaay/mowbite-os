@@ -13,6 +13,7 @@ import threading
 import time
 
 from mowbite_host import Refused, alerts, cellular, command, files, gate, gesture, kernel, ssh, trial, wifi
+from mowbite_host.auth import APP_BOX_HOST
 from mowbite_host.updater import COMPONENTS
 
 SCHEMA = 1
@@ -99,9 +100,11 @@ def _reset_jobs(params):
 
 class Host:
     """updater: updater.Updater; watch: os_state.OsWatch; carrier: what runs the OS; publish(topic, text, retain,
-    correlation=None) sends when connected; run: command.run; cellular: cellular.Cellular of a mower with a modem."""
+    correlation=None) sends when connected; run: command.run; cellular: cellular.Cellular of a mower with a modem;
+    hotspot: hotspot.Hotspot of a mower that can open a WLAN for other devices."""
 
-    def __init__(self, paths, updater, watch, carrier, publish, run=command.run, auth=None, cellular=None):
+    def __init__(self, paths, updater, watch, carrier, publish, run=command.run, auth=None, cellular=None,
+                 hotspot=None):
         self.paths, self.updater, self.watch, self.carrier, self.publish = paths, updater, watch, carrier, publish
         # The login on the broker (auth.Auth), None where the host has no broker of its own.
         self.auth = auth
@@ -113,6 +116,7 @@ class Host:
         self.ssh = ssh.Ssh(paths, run)
         self.cellular = cellular
         self.sms_gate = alerts.SmsGate(cellular.sms_send) if cellular else None
+        self.hotspot = hotspot
         self.methods = METHODS + (CELLULAR_METHODS if cellular else ())
         self._setup_until = None
         self.requests = queue.Queue(maxsize=MAX_WAITING)
@@ -143,6 +147,8 @@ class Host:
             "host.usb_mode": self._usb_mode,
             "host.kernel_probe": self._kernel_probe,
             "host.ssh": self._ssh,
+            "host.hotspot_get": lambda p: self._hotspot().get(),
+            "host.hotspot_set": lambda p: self._hotspot().set(p),
         }
         if cellular:
             self._methods.update({
@@ -162,7 +168,7 @@ class Host:
                 "trial": trial.active(self.paths), "wifi": self.wifi.status(),
                 "setup_wifi": {"until": self._setup_until} if self._setup_until else None,
                 "setup_wifi_gesture": self.gesture.describe(), "ssh": self.ssh.status(),
-                "hardware": self._drivers_on(),
+                "hardware": self._drivers_on(), "hotspot": self.hotspot.status() if self.hotspot else None,
                 **{f"{name}_failed": failed for name, failed in self.reboot_failed.items()}, **self._kernel_shown()}
 
     # The kernel and what of the hardware came up under it, and the features it lacks; only on a Tron.
@@ -178,7 +184,7 @@ class Host:
         return self.paths.env().get("MOWBITE_HARDWARE") != "false"
 
     # Sends mowbite/host/status when the OS, the trial period, the WLAN change, the setup WLAN, a failed restart into
-    # the USB mode, SSH or the drivers changed.
+    # the USB mode, SSH, the drivers or the hotspot changed.
     def look(self):
         self._os = self.watch.read()
         if self.gesture.take():
@@ -193,7 +199,7 @@ class Host:
         self._setup_until = self.gesture.until()
         shown = (self._os, trial.active(self.paths), self.wifi.status(), self._setup_until,
                  tuple(self.reboot_failed.values()), self.ssh.status(), self._drivers_on(),
-                 self._kernel_shown())
+                 self._kernel_shown(), self.hotspot.status() if self.hotspot else None)
         if shown != self._shown:
             self._shown = shown
             self.publish(HOST_STATUS, json.dumps(self.host_status()), True)
@@ -326,9 +332,10 @@ class Host:
         result = self._methods[method](params)
         return self.updater.status() if result is None else result
 
-    # A method of the host for the login: host.confirm_start in the anteroom, host.* in the box; a refusal as Refused.
-    def host_call(self, method, params):
-        if method not in self.methods:
+    # A method of the host for the login: host.confirm_start in the anteroom, host.* in the box (inside: also those
+    # that exist only there); a refusal as Refused.
+    def host_call(self, method, params, inside=False):
+        if method not in self.methods and not (inside and method in APP_BOX_HOST):
             raise Refused("INVALID", f'method "{method}" not found')
         try:
             return self._call(method, params)
@@ -347,6 +354,11 @@ class Host:
             return False
         last = self.updater.state["origin"].get("last") or {}
         return last.get("result") == "wifi_wait" and self.cellular.downloads_allowed()
+
+    def _hotspot(self):
+        if self.hotspot is None:
+            raise Refused("UNSUPPORTED", "this mower opens no WLAN for other devices")
+        return self.hotspot
 
     def _cellular_set(self, params):
         unknown = set(params) - set(CELLULAR_KEYS)

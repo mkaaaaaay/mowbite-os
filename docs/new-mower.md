@@ -749,9 +749,9 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
 - Hotspot (optional): a mower with a second WLAN interface can open a WLAN of its own next to the home WLAN. The
   host decides and sets the firewall, the platform holds the access point. The platform names its part in
   `/usr/lib/mowbite/hotspot.conf` (`unit`, `tool`, `iface`, `uplink_wifi`: the interface of the home WLAN, `net`: a
-  /24 for the guests with the mower on its first address, `max_devices`); without the file the host reports
-  NOT_SUPPORTED. `<tool> profile` reads two lines from stdin, name and password (1 to 32 and 12 to 63 printable ASCII
-  characters), writes the NetworkManager profile and ends with 0 only once NetworkManager has it as given;
+  /24 for the guests with the mower on its first address, `max_devices`); without the file the mower has no
+  hotspot (`hotspot` of `mowbite/host/status` is null, the calls answer UNSUPPORTED). `<tool> profile` reads two
+  lines from stdin, name and password (1 to 32 and 12 to 63 printable ASCII characters), writes the NetworkManager profile and ends with 0 only once NetworkManager has it as given;
   `<tool> password` prints the password; neither logs a value. The host lends the interface with
   `/run/mowbite/hotspot.lease`, one line `<end> <way out>` (end in whole seconds of CLOCK_BOOTTIME, the way out an
   interface), written once its rules for that way are set and read back and renewed while they hold, and starts the
@@ -764,6 +764,22 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   the unit and read back, and off again when it ends, also after a kill (`ExecStopPost`). The Tron:
   `mowbite-hotspot.service`, `/usr/lib/mowbite/hotspot`, wlan1 next to wlan0; one radio, so the access point follows
   the channel of the home WLAN (the profile names neither band nor channel) and every packet is sent twice.
+  What the host does with it (`host/mowbite_host/hotspot.py`, the same for every platform): the owner switches
+  the hotspot with `host.hotspot_set` and reads it with `host.hotspot_get`, both only in the box of the login
+  (`auth.confirmed`) and only from a device of the app; anything but switching off needs the login with a password,
+  and a login that is opened switches the hotspot off for good. `hotspot` of `mowbite/host/status` is null without
+  the file, else `{state, reason, devices, mode, ssid, access, ...}` without the password: `state` off, on or held,
+  `reason` of a held one from the unit or LOGIN, MOWING (the mower is not at rest), HOT, NO_FIREWALL. The rules
+  (`nftables.py`, part guests of the table `inet mowbite`) let a guest reach DHCP and DNS on the mower and the
+  internet over `uplink_wifi`, with the addresses of `net` hidden behind the mower, never a private address behind
+  it, another guest or the mobile interface; with `access` app also the guest listeners of the broker (1885 and
+  9002, where the ports 1883 and 9001 of the app are redirected), which take no client without an account. While the
+  hotspot is off nothing is forwarded from or to `iface`. Two optional lines of `hotspot.conf` replace the cautious
+  values of the host once the platform measured its own: `rate_mbit` (1 to 1000, forwarded each way, more is
+  dropped; 10 without) and `hot_c` (40 to 100, the temperature of the hottest thermal zone above which the hotspot
+  goes off for 10 min; 70 without). A platform needs at least one thermal zone the kernel shows in
+  `/sys/class/thermal`; without a temperature there is no hotspot. Try the rules with real packets:
+  `python3 -I host/test/test_hotspot.py` (it needs `unshare -rn` and libnftables).
 - SSH of the owner (optional): `host.ssh` turns SSH on with a password of root the owner gives, or off; it is off
   from the start. The host handles it only where `/etc/ssh/sshd_config.d/mowbite.conf` is (the rootfs of MowBite:
   root with a password from private networks only) and sshd starts by `ssh.socket`; `ssh` of `mowbite/host/status`
