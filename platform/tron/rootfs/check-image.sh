@@ -41,9 +41,15 @@ for f in /etc/mowbite/probezeit /usr/lib/mowbite/probezeit /usr/lib/mowbite/tron
          /etc/systemd/system/sysinit.target.wants/systemd-pstore.service /usr/lib/mowbite/vendor-files \
          /usr/lib/mowbite/setup-ap /etc/systemd/system/multi-user.target.wants/mowbite-setup-ap.service \
          /usr/lib/mowbite/wifi-gesture \
+         /usr/lib/mowbite/hotspot /usr/lib/mowbite/hotspot.conf /etc/systemd/system/mowbite-hotspot.service \
+         /etc/NetworkManager/dnsmasq-shared.d/mowbite.conf \
          /usr/lib/mowbite/bluesleep-lock /etc/systemd/system/sysinit.target.wants/mowbite-bluesleep-lock.service; do
     "$DEBUGFS" -c -R "stat $f" "$IMG" 2>/dev/null | grep -q '^Inode:'; result "present: $f" $?
 done
+# The hotspot is the host's to start.
+! "$DEBUGFS" -c -R "stat /etc/systemd/system/multi-user.target.wants/mowbite-hotspot.service" "$IMG" 2>/dev/null \
+    | grep -q '^Inode:'
+result "off: mowbite-hotspot.service" $?
 for t in motd-news apt-daily apt-daily-upgrade; do
     ! "$DEBUGFS" -c -R "stat /etc/systemd/system/timers.target.wants/$t.timer" "$IMG" 2>/dev/null | grep -q '^Inode:'
     result "off: $t.timer" $?
@@ -311,6 +317,14 @@ EOF
 # The loader has to resolve a known program, otherwise an empty list below proves nothing.
 qemu-aarch64 -L "$TREE" "$TREE/usr/lib/ld-linux-aarch64.so.1" --list "$TREE/usr/bin/ls" 2>&1 | grep -q 'libc.so.6 => '
 result "loader of the image resolves libraries" $?
+# mowbite-host loads libnftables through ctypes (programs/nft_json.py) and talks JSON to it, which needs the build
+# with libjansson. The base has the library only as a dependency of dnsmasq-base.
+qemu-aarch64 -L "$TREE" "$TREE/usr/bin/python3" -I -c 'import ctypes
+lib = ctypes.CDLL("libnftables.so.1")
+lib.nft_ctx_new, lib.nft_ctx_output_set_flags, lib.nft_run_cmd_from_buffer' 2>/dev/null \
+    && qemu-aarch64 -L "$TREE" "$TREE/usr/lib/ld-linux-aarch64.so.1" --list \
+        "$TREE/usr/lib/aarch64-linux-gnu/libnftables.so.1" 2>&1 | grep -q 'libjansson\.so'
+result "libnftables.so.1 loads with JSON" $?
 : > "$WORK/missing.txt"
 # A failing loader counts as well: it may stop with "error while loading" before it prints "not found".
 while read -r elf; do

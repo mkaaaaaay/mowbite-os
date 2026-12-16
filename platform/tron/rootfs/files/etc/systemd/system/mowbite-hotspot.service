@@ -1,0 +1,12 @@
+[Unit]
+Description=Hotspot on the second WLAN interface while mowbite-host lends it
+ConditionPathExists=/usr/lib/mowbite/hotspot.conf
+After=NetworkManager.service
+Requires=NetworkManager.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/mowbite/hotspot run
+ExecStopPost=/usr/lib/mowbite/hotspot down
+Restart=on-failure
+RestartSec=10

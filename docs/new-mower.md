@@ -746,6 +746,24 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   file, else through `sound.login_tone` on the speaker the OS plays (a board, once the owner confirmed it). A press
   always gets its tone; the drops of a waiting request and an open window stay away in the quiet time of the sounds,
   and `tone` of `mowbite/auth/status` says whether they can be heard now.
+- Hotspot (optional): a mower with a second WLAN interface can open a WLAN of its own next to the home WLAN. The
+  host decides and sets the firewall, the platform holds the access point. The platform names its part in
+  `/usr/lib/mowbite/hotspot.conf` (`unit`, `tool`, `iface`, `uplink_wifi`: the interface of the home WLAN, `net`: a
+  /24 for the guests with the mower on its first address, `max_devices`); without the file the host reports
+  NOT_SUPPORTED. `<tool> profile` reads two lines from stdin, name and password (1 to 32 and 12 to 63 printable ASCII
+  characters), writes the NetworkManager profile and ends with 0 only once NetworkManager has it as given;
+  `<tool> password` prints the password; neither logs a value. The host lends the interface with
+  `/run/mowbite/hotspot.lease`, one line `<end> <way out>` (end in whole seconds of CLOCK_BOOTTIME, the way out an
+  interface), written once its rules for that way are set and read back and renewed while they hold, and starts the
+  unit. The unit holds the access point only while the lease runs and its way out is there (the home WLAN connected,
+  another interface with an address) and writes `/run/mowbite/hotspot.state` new every poll: `state` (up, held,
+  down), `reason` of a held one (SETUP_AP, NO_UPLINK, ADDRESS_CLASH: `net` overlaps a network of the mower,
+  RADAR_CHANNEL: the home WLAN is on a channel the chip may not open an access point on, AP_FAILED), `devices` (a
+  count, nothing else of a guest is written anywhere), `since` and `at` (seconds of CLOCK_BOOTTIME). The setup
+  access point comes first on the interface. IPv4 forwarding is on only while the access point is up, switched by
+  the unit and read back, and off again when it ends, also after a kill (`ExecStopPost`). The Tron:
+  `mowbite-hotspot.service`, `/usr/lib/mowbite/hotspot`, wlan1 next to wlan0; one radio, so the access point follows
+  the channel of the home WLAN (the profile names neither band nor channel) and every packet is sent twice.
 - SSH of the owner (optional): `host.ssh` turns SSH on with a password of root the owner gives, or off; it is off
   from the start. The host handles it only where `/etc/ssh/sshd_config.d/mowbite.conf` is (the rootfs of MowBite:
   root with a password from private networks only) and sshd starts by `ssh.socket`; `ssh` of `mowbite/host/status`
