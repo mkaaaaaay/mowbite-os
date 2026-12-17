@@ -14,6 +14,8 @@ or firewall rules, those belong to whoever starts it.
 - An address is never taken for the router, the mower, the network or broadcast address or outside the uplink net.
   When an address the mower stands in for shows up in the home network from another sender, it is let go at once.
   A device goes when its station leaves, its lease runs out or the router takes the address back.
+- Each station gets RELAY_BURST DHCP broadcasts at once, then one every RELAY_EVERY_S. The station list (iw) is read
+  every STATIONS_S and at most that often for an unknown sender.
 - Logs carry only the number of devices; addresses only with --debug. The number goes to --state as JSON.
 
 Exit 0 on SIGTERM or SIGINT, 3 when the uplink changed its address, gateway or hardware address, 4 when an entry
@@ -41,6 +43,9 @@ BLOCKED_S = 30.0
 LEASE_GRACE_S = 30.0
 STATIONS_S = 2.0
 UPLINK_S = 5.0
+# DHCP broadcasts passed on per station: a burst, then one every RELAY_EVERY_S.
+RELAY_BURST = 6
+RELAY_EVERY_S = 2.0
 
 ETH_P_IP = 0x0800
 ETH_P_ARP = 0x0806
@@ -212,19 +217,20 @@ def udp_port_filter(port):
 
 
 class Uplink:
-    def __init__(self, ip, prefix, mac, gateway):
+    def __init__(self, ip, prefix, mac, gateway, others=()):
         self.ip = ipaddress.IPv4Address(ip)
         self.net = ipaddress.IPv4Network(f"{ip}/{prefix}", strict=False)
         self.mac = mac
         self.gateway = ipaddress.IPv4Address(gateway)
+        self.own = {self.ip, *(ipaddress.IPv4Address(o) for o in others)}
 
     def key(self):
-        return self.ip, self.net, self.mac, self.gateway
+        return self.net, self.mac, self.gateway, frozenset(self.own)
 
     def allowed(self, ip):
         """An address the mower may stand in for."""
-        return (ip in self.net and ip not in (self.net.network_address, self.net.broadcast_address, self.ip,
-                                               self.gateway))
+        return (ip in self.net and ip not in (self.net.network_address, self.net.broadcast_address, self.gateway)
+                and ip not in self.own)
 
 
 class Device:
@@ -243,8 +249,10 @@ class Repeater:
         self.pending = {}       # xid -> (mac, client flags, time)
         self.probes = {}        # ip -> (mac, deadline)
         self.blocked = {}       # ip -> until
-        self.stations = set(system.stations())
+        self.buckets = {}       # mac -> (tokens, time)
+        self.stations = set()
         self.next_stations = self.next_uplink = clock()
+        self.refresh_stations()
         self.reported = None
         self.report()
 
@@ -298,17 +306,35 @@ class Repeater:
         logging.info("devices: %d", self.reported)
         if self.state_path:
             tmp = self.state_path + ".tmp"
-            with open(tmp, "w") as f:
-                json.dump({"devices": self.reported}, f)
-            os.replace(tmp, self.state_path)
+            try:
+                with open(tmp, "w") as f:
+                    json.dump({"devices": self.reported}, f)
+                os.replace(tmp, self.state_path)
+            except OSError as error:
+                logging.warning("state file: %s", error)
 
     def station(self, mac):
-        if mac in self.stations:
-            return True
-        if self.system.is_station(mac):
-            self.stations.add(mac)
-            return True
-        return False
+        if mac not in self.stations and self.clock() >= self.next_stations:
+            self.refresh_stations()
+        return mac in self.stations
+
+    def refresh_stations(self):
+        self.next_stations = self.clock() + STATIONS_S
+        self.stations = set(self.system.stations())
+        for mac in [m for m in self.devices if m not in self.stations]:
+            self.remove(mac)
+        for mac in [m for m in self.buckets if m not in self.stations]:
+            del self.buckets[mac]
+
+    def may_relay(self, mac):
+        now = self.clock()
+        tokens, then = self.buckets.get(mac, (RELAY_BURST, now))
+        tokens = min(RELAY_BURST, tokens + (now - then) / RELAY_EVERY_S)
+        if tokens < 1:
+            self.buckets[mac] = (tokens, now)
+            return False
+        self.buckets[mac] = (tokens - 1, now)
+        return True
 
     # Frames
 
@@ -336,6 +362,8 @@ class Repeater:
         if held is not None and held[0] != m.chaddr:
             return
         if held is None and len(self.pending) >= MAX_PENDING:
+            return
+        if not self.may_relay(m.chaddr):
             return
         self.pending[m.xid] = (m.chaddr, m.flags, self.clock())
         self.system.send_uplink(build_udp_frame(
@@ -419,10 +447,7 @@ class Repeater:
             if self.system.uplink().key() != self.uplink.key():
                 raise UplinkChanged()
         if now >= self.next_stations:
-            self.next_stations = now + STATIONS_S
-            self.stations = set(self.system.stations())
-            for mac in [m for m in self.devices if m not in self.stations]:
-                self.remove(mac)
+            self.refresh_stations()
         for mac in [m for m, d in self.devices.items() if d.expires is not None and d.expires <= now]:
             self.remove(mac)
         for xid in [x for x, e in self.pending.items() if e[2] + PENDING_S <= now]:
@@ -438,7 +463,10 @@ class Repeater:
 
     def shutdown(self):
         for mac in list(self.devices):
-            self.remove(mac)
+            try:
+                self.remove(mac)
+            except Exception as error:  # the next device still goes
+                logging.error("removing a device: %s", error)
 
 
 class System:
@@ -490,7 +518,13 @@ class System:
 
     @staticmethod
     def run(*args, check=True):
-        result = subprocess.run(args, capture_output=True, text=True, timeout=10)
+        try:
+            result = subprocess.run(args, capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            if check:
+                raise EntryFailed(f"{' '.join(args[:4])}: {error}") from error
+            logging.warning("%s: %s", " ".join(args[:4]), error)
+            return None
         if check and result.returncode != 0:
             raise EntryFailed(" ".join(args[:4]))
         return result
@@ -504,7 +538,8 @@ class System:
         route = self.ip_json("-4", "route", "show", "default", "dev", self.uplink_if)
         if not addr or not link or not route or "gateway" not in route[0]:
             raise UplinkChanged()
-        return Uplink(addr[0]["local"], addr[0]["prefixlen"], mac_bytes(link[0]["address"]), route[0]["gateway"])
+        return Uplink(addr[0]["local"], addr[0]["prefixlen"], mac_bytes(link[0]["address"]), route[0]["gateway"],
+                      [a["local"] for a in addr[1:]])
 
     def ap_mac(self):
         return mac_bytes(self.ip_json("link", "show", "dev", self.ap_if)[0]["address"])
@@ -512,9 +547,6 @@ class System:
     def stations(self):
         out = self.run("iw", "dev", self.ap_if, "station", "dump").stdout
         return {mac_bytes(line.split()[1]) for line in out.splitlines() if line.startswith("Station ")}
-
-    def is_station(self, mac):
-        return self.run("iw", "dev", self.ap_if, "station", "get", mac_text(mac), check=False).returncode == 0
 
     def route_add(self, ip):
         self.run("ip", "-4", "route", "replace", f"{ip}/32", "dev", self.ap_if)

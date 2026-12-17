@@ -43,6 +43,7 @@ class FakeSystem:
         self.uplink_frames = []
         self.ap_frames = []
         self.fail = False
+        self.station_reads = 0
 
     def uplink(self):
         return self.up
@@ -51,10 +52,8 @@ class FakeSystem:
         return AP_MAC
 
     def stations(self):
+        self.station_reads += 1
         return set(self.station_set)
-
-    def is_station(self, mac):
-        return mac in self.station_set
 
     def send_uplink(self, frame):
         self.uplink_frames.append(frame)
@@ -309,6 +308,8 @@ class DhcpTest(Base):
     def test_at_most_max_devices(self):
         macs = [bytes([0x0a, 0, 0, 0, 1, i]) for i in range(r.MAX_DEVICES + 2)]
         self.sys.station_set = set(macs)
+        self.clock.now += r.STATIONS_S
+        self.rep.tick()
         for i, mac in enumerate(macs):
             self.lease(mac=mac, ip=f"192.168.2.{100 + i}", xid=struct.pack("!I", i + 1))
         self.assertEqual(len(self.sys.entries()), r.MAX_DEVICES)
@@ -316,12 +317,69 @@ class DhcpTest(Base):
     def test_at_most_max_devices_also_when_answers_come_late(self):
         macs = [bytes([0x0a, 0, 0, 0, 1, i]) for i in range(r.MAX_DEVICES + 2)]
         self.sys.station_set = set(macs)
+        self.clock.now += r.STATIONS_S
+        self.rep.tick()
         for i, mac in enumerate(macs):
             self.rep.from_ap_dhcp(client_frame(r.REQUEST, mac=mac, xid=struct.pack("!I", i + 1)))
         for i, mac in enumerate(macs):
             self.rep.from_uplink_dhcp(server_frame(r.ACK, mac=mac, yiaddr=f"192.168.2.{100 + i}", lease=60,
                                                    xid=struct.pack("!I", i + 1)))
         self.assertEqual(len(self.sys.entries()), r.MAX_DEVICES)
+
+    def test_dhcp_broadcasts_per_station_are_limited(self):
+        for i in range(r.RELAY_BURST + 4):
+            self.rep.from_ap_dhcp(client_frame(r.DISCOVER, xid=struct.pack("!I", i)))
+        self.assertEqual(len(self.sys.uplink_frames), r.RELAY_BURST)
+        self.rep.from_ap_dhcp(client_frame(r.DISCOVER, mac=LAPTOP, xid=b"lapt"))
+        self.assertEqual(len(self.sys.uplink_frames), r.RELAY_BURST + 1)
+        self.clock.now += r.RELAY_EVERY_S
+        self.rep.from_ap_dhcp(client_frame(r.DISCOVER, xid=b"late"))
+        self.rep.from_ap_dhcp(client_frame(r.DISCOVER, xid=b"lat2"))
+        self.assertEqual(len(self.sys.uplink_frames), r.RELAY_BURST + 2)
+
+    def test_unknown_senders_read_the_station_list_at_most_every_stations_s(self):
+        reads = self.sys.station_reads
+        for i in range(50):
+            mac = bytes([0x0a, 0, 0, 0, 2, i])
+            self.rep.from_ap_dhcp(client_frame(r.DISCOVER, mac=mac, xid=struct.pack("!I", i)))
+            self.rep.from_ap_arp(arp(r.ARP_REQUEST, mac, f"192.168.2.{100 + i}", "192.168.2.1"))
+        self.assertEqual(self.sys.station_reads, reads)
+        self.assertEqual(self.sys.uplink_frames, [])
+        # A station that just came is found at the next read.
+        newcomer = bytes([0x0a, 0, 0, 0, 3, 1])
+        self.sys.station_set.add(newcomer)
+        self.clock.now += r.STATIONS_S
+        self.rep.from_ap_dhcp(client_frame(r.DISCOVER, mac=newcomer))
+        self.assertEqual(self.sys.station_reads, reads + 1)
+        self.assertEqual(len(self.sys.uplink_frames), 1)
+
+    def test_second_own_address_is_never_stood_in_for(self):
+        self.sys.up = r.Uplink(str(MOWER), 24, UP_MAC, str(ROUTER), ["192.168.2.62"])
+        self.rep = r.Repeater(self.sys, self.clock)
+        self.lease(ip="192.168.2.62")
+        self.assertEqual(self.sys.entries(), set())
+
+    def test_state_file_that_cannot_be_written_changes_nothing(self):
+        self.rep = r.Repeater(self.sys, self.clock, "/nonexistent-dir/repeater.json")
+        self.lease()
+        self.assertEqual(len(self.sys.entries()), 1)
+        self.rep.shutdown()
+        self.assertEqual(self.sys.entries(), set())
+
+    def test_shutdown_goes_on_after_a_failing_device(self):
+        self.lease()
+        self.lease(mac=LAPTOP, ip="192.168.2.51", xid=b"lapt")
+        calls = []
+
+        def broken(ip):
+            calls.append(ip)
+            if len(calls) == 1:
+                raise RuntimeError("ip hangs")
+            self.sys.commands.append(("proxy-", ip))
+        self.sys.proxy_del = broken
+        self.rep.shutdown()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.rep.devices, {})
 
     def test_failed_entry_is_undone_and_raised(self):
         self.sys.fail = True
@@ -414,6 +472,36 @@ class ArpTest(Base):
         self.rep.stations = set()
         self.rep.from_ap_arp(arp(r.ARP_REQUEST, PHONE, "192.168.2.78", "192.168.2.1"))
         self.assertEqual(self.rep.probes, {})
+
+
+class SystemTest(unittest.TestCase):
+    def test_commands_that_hang_or_are_missing_count_as_failed_entries(self):
+        real = subprocess.run
+        for error in (subprocess.TimeoutExpired("ip", 10), FileNotFoundError("ip")):
+            with self.subTest(error=type(error).__name__):
+                def fake(*args, **kw):
+                    raise error
+                subprocess.run = fake
+                try:
+                    with self.assertRaises(r.EntryFailed):
+                        r.System.run("ip", "route", "replace", "x")
+                    self.assertIsNone(r.System.run("ip", "route", "del", "x", check=False))
+                finally:
+                    subprocess.run = real
+
+    def test_uplink_takes_every_own_address(self):
+        answers = {
+            ("-4", "addr"): [{"addr_info": [{"local": "192.168.2.61", "prefixlen": 24},
+                                            {"local": "192.168.2.62", "prefixlen": 24}]}],
+            ("link", "show"): [{"address": "02:00:00:00:0a:01"}],
+            ("-4", "route"): [{"gateway": "192.168.2.1"}],
+        }
+        system = object.__new__(r.System)
+        system.uplink_if = "wlan0"
+        system.ip_json = lambda *args: answers[args[:2]]
+        up = system.uplink()
+        self.assertFalse(up.allowed(ipaddress.IPv4Address("192.168.2.62")))
+        self.assertTrue(up.allowed(ipaddress.IPv4Address("192.168.2.63")))
 
 
 class FrameTest(unittest.TestCase):

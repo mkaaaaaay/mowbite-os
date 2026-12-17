@@ -44,9 +44,6 @@ class ProbeSystem(r.System):
     def stations(self):
         return set(STATIONS)
 
-    def is_station(self, mac):
-        return mac in STATIONS
-
 
 class Spaces:
     """The namespaces; the process stays in the one of the mower except while it runs something in another."""
