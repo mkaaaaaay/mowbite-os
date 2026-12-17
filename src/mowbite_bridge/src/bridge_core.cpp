@@ -48,12 +48,16 @@ bool ValidToken(std::string_view token) {
   });
 }
 
+// base/<token>.
+bool ValidUnder(std::string_view topic, std::string_view base) {
+  return topic.size() > base.size() && topic.substr(0, base.size()) == base && topic[base.size()] == '/' &&
+         ValidToken(topic.substr(base.size() + 1));
+}
+
 }  // namespace
 
 bool ValidResponseTopic(std::string_view topic) {
-  const std::string_view prefix = "rpc/response/";
-  if (topic.substr(0, prefix.size()) != prefix) return false;
-  return ValidToken(topic.substr(prefix.size()));
+  return ValidUnder(topic, kResponseTopic);
 }
 
 std::optional<std::string> AppAccount(std::string_view topic) {
@@ -108,7 +112,9 @@ BridgeCore::BridgeCore(BridgeConfig config)
     : config_(std::move(config)), params_(config_.params_json), tag_(RandomId(8) + "/") {
   local_["rpc.ping"] = [](const Json&) { return Json("pong"); };
   local_["rpc.methods"] = [this](const Json&) { return Json(methods_.All()); };
-  local_["rpc.app_methods"] = [this](const Json&) { return Json(app_rpc_ ? methods_.App() : std::vector<std::string>{}); };
+  local_["rpc.app_methods"] = [this](const Json&) {
+    return Json(app_rpc_ ? methods_.App() : std::vector<std::string>{});
+  };
   local_["system.info"] = [this](const Json&) {
     return SystemInfo(config_.software_version, platform_, mqtt_version_, stop_release_, blade_height_,
                       config_.update_path, config_.openmower_names,
@@ -279,10 +285,7 @@ void BridgeCore::Request(std::string_view payload, const ResponseRoute& route, b
   Reply to{base, std::nullopt, confirmed, "", account};
   if (route.topic) {
     // Checked before anything else: no request puts an answer on map/json or robot_state/json.
-    const std::string_view topic = *route.topic;
-    const bool valid = topic.size() > base.size() + 1 && topic.substr(0, base.size()) == base &&
-                       topic[base.size()] == '/' && ValidToken(topic.substr(base.size() + 1));
-    if (!valid) {
+    if (!ValidUnder(*route.topic, base)) {
       Send(base,
            RefuseRequest(reading.call.id, "RESPONSE_TOPIC",
                          "The response topic is not " + base +
