@@ -16,6 +16,7 @@ import unittest
 import rclpy
 from mowbite_msgs.msg import MapStatus, MqttPublish, RobotPose, RobotState
 from mowbite_msgs.srv import ReplaceMap, SetPose
+from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sim_common import LATCHED, SimProbe, sim_description, sim_files  # noqa: E402
@@ -58,6 +59,7 @@ class Probe(SimProbe):
         self.node.create_subscription(RobotPose, "localization/pose", self._set("pose"), 10)
         self.node.create_subscription(RobotState, "bridge/robot_state", self._robot, 10)
         self.node.create_subscription(MqttPublish, "bridge/publish", self._app, 100)
+        self.action_pub = self.node.create_publisher(String, "bridge/action", 10)
         self.replace_map = self.node.create_client(ReplaceMap, "map/replace")
         self.set_pose = self.node.create_client(SetPose, "localization/set_pose")
         self.start()
@@ -143,6 +145,7 @@ class TestMowingLeftOut(unittest.TestCase):
 
     def test_03_the_piece_is_mowed_once_the_plan_is_done_and_the_job_completes(self):
         p = self.probe
+        self.assertIsNotNone(getattr(self, "left", None), "no piece was left out")
         mowed = p.event(0, "PIECE_MOWED", 900)
         self.assertIsNotNone(mowed, [e["type"] for e in p.events[-30:]])
         self.assertEqual((mowed["path"], mowed["first"], mowed["last"]),
