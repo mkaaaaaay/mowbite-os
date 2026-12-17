@@ -389,6 +389,10 @@ mowbite_sound:
     # <data_dir>/sounds. vendor_codes: situation=code of their list. A platform without them: [""] for both.
     vendor_dirs: [<platform>]
     vendor_codes: [<platform>]
+    # The talk of the app (talk.start, only with alsa or file): the most gain on its samples, 0 offers no talk;
+    # talk_program reads it from the stream server, empty: mowbite_talk of the package.
+    talk_max_gain: 0.0
+    talk_program: ""
 
 # mowbite_camera, the pictures of the cameras of a platform for the app (starts with any of them): mjpeg_port,
 # webrtc_port, ice_port, media_api_port, media_server and runtime_dir have the defaults of the node.
@@ -396,6 +400,8 @@ mowbite_camera:
   ros__parameters:
     # The host in the addresses of camera.stream; empty: the IPv4 address of the default route at that moment.
     public_host: ""
+    # The path of the stream server the app sends its talk to (talk.start); empty: none.
+    talk_path: ""
 
 mowbite_bridge:
   ros__parameters:

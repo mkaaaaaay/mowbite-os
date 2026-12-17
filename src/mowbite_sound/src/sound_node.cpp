@@ -17,7 +17,9 @@
 #include <mowbite_msgs/msg/sound_state.hpp>
 #include <mowbite_msgs/msg/sound_tone.hpp>
 #include <mowbite_msgs/srv/sound_file.hpp>
+#include <mowbite_msgs/srv/talk_seat.hpp>
 #include <optional>
+#include <sys/wait.h>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
 #include <std_msgs/msg/bool.hpp>
@@ -27,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "mowbite_bridge/event_builder.h"
 #include "mowbite_bridge/json_rpc.h"
 #include "mowbite_bridge/rpc_reply.h"
 #include "mowbite_hold/file_io.h"
@@ -35,6 +38,7 @@
 #include "mowbite_sound/convert.h"
 #include "mowbite_sound/player.h"
 #include "mowbite_sound/sound_service.h"
+#include "mowbite_sound/talk.h"
 #include "mowbite_time/quiet_source.h"
 #include "mowbite_watch/attach.h"
 
@@ -54,6 +58,8 @@ constexpr size_t kMaxBoardBytes = 512 << 10;
 // s until an import that found no sound card is tried again.
 constexpr double kImportRetry = 30.0;
 constexpr int kLogEveryMs = 10000;
+// How often the talk looks at its deadlines, in s.
+constexpr double kTalkPoll = 0.1;
 
 rclcpp::QoS LatchedQos(size_t depth) {
   return rclcpp::QoS(rclcpp::KeepLast(depth)).reliable().transient_local();
@@ -62,6 +68,11 @@ rclcpp::QoS LatchedQos(size_t depth) {
 double MonotonicSeconds() {
   using namespace std::chrono;
   return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+double WallSeconds() {
+  using namespace std::chrono;
+  return duration<double>(system_clock::now().time_since_epoch()).count();
 }
 
 // The parameters of the node; output is none when they are not valid.
@@ -76,6 +87,9 @@ struct NodeConfig {
   std::vector<std::string> vendor_dirs;
   // Situation -> the vendor's code of its announcement.
   std::map<std::string, std::string> vendor_codes;
+  // The most gain of a talk of the app, 0 for none; mowbite_talk, which reads it from the stream server.
+  double talk_max_gain = 0;
+  std::string talk_program;
 };
 
 // A file encoded for the board, or why not.
@@ -130,7 +144,11 @@ class SoundNode : public rclcpp::Node {
   }
 
   // The import and the check of an upload end after the file they convert; their futures wait for them.
-  ~SoundNode() override { stopping_ = true; }
+  ~SoundNode() override {
+    stopping_ = true;
+    // The player tells the end of a talk from its thread, so it goes before the talk.
+    if (talk_) sink_.reset();
+  }
 
  private:
   NodeConfig LoadConfig() {
@@ -142,6 +160,8 @@ class SoundNode : public rclcpp::Node {
     config.converter = declare_parameter("converter", std::string());
     config.encoder = declare_parameter("encoder", std::string("/usr/bin/lame"));
     sound.max_volume = declare_parameter("max_volume", sound.max_volume);
+    config.talk_max_gain = declare_parameter("talk_max_gain", 0.0);
+    config.talk_program = declare_parameter("talk_program", std::string());
     const int64_t volume = declare_parameter("volume", static_cast<int64_t>(sound.volume));
     sound.min_gap = declare_parameter("min_gap", sound.min_gap);
     config.vendor_dirs = declare_parameter("vendor_dirs", std::vector<std::string>{});
@@ -150,12 +170,11 @@ class SoundNode : public rclcpp::Node {
     sound.dir = data_dir + "/sounds";
     const double reserve_mb = declare_parameter("journal_reserve_mb", mowbite_journal::Options().reserve_mb);
     sound.reserve_bytes = static_cast<int64_t>(std::max(0.0, reserve_mb) * 1e6);
-    if (config.converter.empty()) {
-      try {
-        config.converter =
-            ament_index_cpp::get_package_prefix("mowbite_sound") + "/lib/mowbite_sound/mowbite_sound_convert";
-      } catch (const std::exception&) {
-      }
+    try {
+      const std::string lib = ament_index_cpp::get_package_prefix("mowbite_sound") + "/lib/mowbite_sound/";
+      if (config.converter.empty()) config.converter = lib + "mowbite_sound_convert";
+      if (config.talk_program.empty()) config.talk_program = lib + "mowbite_talk";
+    } catch (const std::exception&) {
     }
 
     std::string why;
@@ -179,6 +198,8 @@ class SoundNode : public rclcpp::Node {
     } else if (!(sound.max_volume >= 0 && sound.max_volume <= 1) || volume < 0 || volume > 100 ||
                !(sound.min_gap >= 0)) {
       why = "max_volume is 0 to 1, volume 0 to 100, min_gap at least 0";
+    } else if (!(config.talk_max_gain >= 0 && config.talk_max_gain <= 1)) {
+      why = "talk_max_gain is 0 to 1";
     }
     if (!why.empty()) {
       RCLCPP_ERROR(get_logger(), "Invalid parameters (%s): no sound", why.c_str());
@@ -403,13 +424,131 @@ class SoundNode : public rclcpp::Node {
     request_sub_ = create_subscription<mowbite_msgs::msg::RpcRequest>(
         "bridge/rpc/request", 100, [this](mowbite_msgs::msg::RpcRequest::ConstSharedPtr msg) { OnRequest(*msg); });
 
+    PublishMethods();
+    player_ = dynamic_cast<Player*>(sink_.get());
+    if (player_ && config_.talk_max_gain > 0) OfferTalk();
+  }
+
+  // sound.* and, while camera/talk_seat is there, talk.* for the app.
+  void PublishMethods() {
     mowbite_msgs::msg::RpcMethods methods;
     methods.node_id = "mowbite_sound";
     methods.methods = service_.Offered();
+    if (talk_offered_) methods.app_methods = TalkControl::Methods();
     methods_pub_->publish(methods);
   }
 
+  // talk.* through the player: the place from mowbite_camera, the access from the bridge.
+  void OfferTalk() {
+    publish_pub_ = create_publisher<mowbite_msgs::msg::MqttPublish>("bridge/publish", 100);
+    seat_client_ = create_client<mowbite_msgs::srv::TalkSeat>("camera/talk_seat");
+    talk_ = std::make_unique<TalkControl>(service_, config_.talk_max_gain, TalkWays());
+    camera_talk_sub_ = create_subscription<std_msgs::msg::String>(
+        "camera/talk", 10, [this](std_msgs::msg::String::ConstSharedPtr msg) {
+          const Json news = Json::parse(msg->data, nullptr, false);
+          if (!news.is_object() || !news.value("number", Json()).is_number_unsigned() ||
+              !news.value("state", Json()).is_string()) {
+            return;
+          }
+          talk_->OnCameraTalk(news["number"].get<uint64_t>(), news["state"].get<std::string>(), MonotonicSeconds());
+        });
+    access_sub_ = create_subscription<std_msgs::msg::String>(
+        "bridge/app_access", LatchedQos(1), [this](std_msgs::msg::String::ConstSharedPtr msg) {
+          talk_->OnAccess(ParseAppAccess(msg->data), MonotonicSeconds());
+        });
+    talk_timer_ = create_wall_timer(std::chrono::duration<double>(kTalkPoll), [this] { OnTalkPoll(); });
+    RCLCPP_INFO(get_logger(), "talk.* once camera/talk_seat is there, at most gain %.2f", config_.talk_max_gain);
+  }
+
+  TalkPort TalkWays() {
+    TalkPort port;
+    port.seat = [this](bool open) {
+      if (!seat_client_->service_is_ready()) return false;
+      SendSeat(open);
+      return true;
+    };
+    port.begin = [this](const std::string& source, const std::string& key, double gain, double max_s, uint64_t id,
+                        std::string* error) {
+      auto program = std::make_unique<TalkProgram>();
+      int out = -1;
+      if (!program->Start(config_.talk_program, source, key, &out, error)) return false;
+      LiveTalk live;
+      live.input = MakeFdInput(out);
+      live.gain = gain;
+      live.max_s = max_s;
+      live.ended = [this, id](TalkEnd why) { talk_->OnPlayerEnded(id, why); };
+      player_->Talk(std::move(live));
+      program_ = std::move(program);
+      return true;
+    };
+    port.end = [this] {
+      player_->EndTalk();
+      if (!program_) return;
+      program_->Stop();
+      // Reaped by its own thread; dropped once it ended, so that nothing here waits for it.
+      stopped_programs_.push_back(std::move(program_));
+    };
+    port.exited_well = [this]() -> std::optional<bool> {
+      if (!program_ || !program_->Ended()) return std::nullopt;
+      const int status = *program_->Ended();
+      return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    };
+    port.answer = [this](const std::string& id, const RpcOutcome& outcome) { Answer("talk.*", id, outcome); };
+    port.event = [this](const std::string& type, const Json& details) {
+      mowbite_msgs::msg::MqttPublish msg;
+      msg.topic = "events/json";
+      msg.payload = mowbite_bridge::BuildEvent(type, details, WallSeconds()).dump();
+      publish_pub_->publish(msg);
+    };
+    port.status = [this](const Json& status) {
+      mowbite_msgs::msg::MqttPublish msg;
+      msg.topic = kTalkStatusTopic;
+      msg.payload = status.is_null() ? "" : status.dump();
+      msg.retain = true;
+      publish_pub_->publish(msg);
+    };
+    port.log = [this](const std::string& line) { RCLCPP_INFO(get_logger(), "%s", line.c_str()); };
+    return port;
+  }
+
+  // camera/talk_seat; only the answer for a new place goes to the talk.
+  void SendSeat(bool open) {
+    seat_client_->prune_pending_requests();
+    auto request = std::make_shared<mowbite_msgs::srv::TalkSeat::Request>();
+    request->open = open;
+    if (!open) {
+      seat_client_->async_send_request(request);
+      return;
+    }
+    seat_client_->async_send_request(request, [this](rclcpp::Client<mowbite_msgs::srv::TalkSeat>::SharedFuture f) {
+      const auto& answer = *f.get();
+      talk_->OnSeat({answer.refused, answer.message, answer.url, answer.expires, answer.source, answer.key,
+                     answer.number},
+                    MonotonicSeconds(), WallSeconds());
+    });
+  }
+
+  void OnTalkPoll() {
+    const double now = MonotonicSeconds();
+    talk_->Tick(now);
+    stopped_programs_.erase(std::remove_if(stopped_programs_.begin(), stopped_programs_.end(),
+                                           [](const auto& program) { return program->Ended().has_value(); }),
+                            stopped_programs_.end());
+    const bool ready = seat_client_->service_is_ready();
+    // A place left over from before a restart of this node ends once the service is there.
+    if (ready && !seat_seen_) {
+      seat_seen_ = true;
+      if (!talk_->Busy()) SendSeat(false);
+    }
+    if (ready != talk_offered_) {
+      talk_offered_ = ready;
+      RCLCPP_INFO(get_logger(), ready ? "talk.* offered" : "talk.* no longer offered: camera/talk_seat is gone");
+      PublishMethods();
+    }
+  }
+
   void OnRequest(const mowbite_msgs::msg::RpcRequest& request) {
+    if (talk_ && talk_->Call(request.method, request.id, request.account, MonotonicSeconds())) return;
     // A method of another node, which answers it; its params (a map, say) are not parsed here.
     const auto& methods = service_.Offered();
     if (std::find(methods.begin(), methods.end(), request.method) == methods.end()) return;
@@ -461,11 +600,24 @@ class SoundNode : public rclcpp::Node {
   // The check of the upload whose last part waits for its answer.
   std::future<UploadResult> checked_;
   std::string upload_id_;
+  // The talk of the app: only with a player and talk_max_gain.
+  Player* player_ = nullptr;
+  std::unique_ptr<TalkControl> talk_;
+  bool talk_offered_ = false;
+  bool seat_seen_ = false;
+  // mowbite_talk of the talk that goes on, and those stopped until they ended.
+  std::unique_ptr<TalkProgram> program_;
+  std::vector<std::unique_ptr<TalkProgram>> stopped_programs_;
 
   rclcpp::TimerBase::SharedPtr import_timer_;
   rclcpp::TimerBase::SharedPtr upload_timer_;
   rclcpp::TimerBase::SharedPtr board_timer_;
   rclcpp::TimerBase::SharedPtr docking_tone_timer_;
+  rclcpp::TimerBase::SharedPtr talk_timer_;
+  rclcpp::Publisher<mowbite_msgs::msg::MqttPublish>::SharedPtr publish_pub_;
+  rclcpp::Client<mowbite_msgs::srv::TalkSeat>::SharedPtr seat_client_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr camera_talk_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr access_sub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr docking_tone_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::SoundPlay>::SharedPtr play_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::SoundTone>::SharedPtr tone_pub_;

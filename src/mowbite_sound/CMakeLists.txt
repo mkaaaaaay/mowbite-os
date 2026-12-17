@@ -43,7 +43,7 @@ target_link_libraries(mowbite_sound_convert mowbite_sound_decode mowbite_hold::m
 
 # Situations, the RPC methods, sounds.json, the import and the player without ROS.
 add_library(mowbite_sound_core STATIC src/sound_service.cpp src/run_program.cpp src/player.cpp
-  src/alsa_output.cpp src/board_sink.cpp)
+  src/alsa_output.cpp src/board_sink.cpp src/talk.cpp)
 target_link_libraries(mowbite_sound_core mowbite_sound_wav nlohmann_json::nlohmann_json ALSA::ALSA
   mowbite_api::mowbite_api_core mowbite_hold::mowbite_hold_core mowbite_bridge::mowbite_bridge_core
   mowbite_map::mowbite_map_core mowbite_time::mowbite_time_core)
@@ -73,14 +73,19 @@ install(FILES third_party/minimp3/LICENSE DESTINATION share/${PROJECT_NAME}/mini
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  # The talk as the app sends it, for these tests and the sims; not in the image, which builds without tests.
+  add_executable(mowbite_talk_sender test/talk_sender.cpp)
+  target_link_libraries(mowbite_talk_sender mowbite_sound_talk_stream PkgConfig::OPUS)
+  install(TARGETS mowbite_talk_sender DESTINATION lib/${PROJECT_NAME})
   ament_add_gtest(mowbite_sound_test test/test_sound_service.cpp test/test_convert.cpp test/test_board_sink.cpp
-    test/test_player.cpp test/test_talk_stream.cpp)
+    test/test_player.cpp test/test_talk_stream.cpp test/test_talk.cpp)
   target_link_libraries(mowbite_sound_test mowbite_sound_core mowbite_sound_decode mowbite_sound_talk_stream
     PkgConfig::OPUS)
   target_compile_definitions(mowbite_sound_test PRIVATE
     TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/test/data"
     CONVERTER="$<TARGET_FILE:mowbite_sound_convert>"
-    TALK_PROGRAM="$<TARGET_FILE:mowbite_talk>")
+    TALK_PROGRAM="$<TARGET_FILE:mowbite_talk>"
+    TALK_SENDER="$<TARGET_FILE:mowbite_talk_sender>")
   # For the launch test of mowbite_sim; not in the image, which builds without tests.
   install(FILES test/data/tone.mp3 DESTINATION share/${PROJECT_NAME}/test_data)
 endif()

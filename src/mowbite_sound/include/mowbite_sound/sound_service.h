@@ -175,6 +175,10 @@ class SoundService {
   // Whether DOCKING_START would play now at a volume above 0: a speaker that may play and answers, a sound for it that is
   // at the speaker, no emergency and no quiet time. Docking does not start again by itself without it (sound/docking_tone).
   bool DockingTonePlays() const;
+  // Why the owner may not talk over the speaker now: EMERGENCY, NO_SPEAKER, MUTED (volume 0) or NOT_READY; empty when
+  // he may, with the gain of the volume in *gain. The quiet time does not count, as for sound.play.
+  std::string TalkRefusal(double* gain) const;
+  bool EmergencyNow() const { return InEmergency(); }
   // The sound of every situation that has one: SHA-256 of its original -> its WAV.
   std::map<std::string, std::string> ActiveWavs() const;
 

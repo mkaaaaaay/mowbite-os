@@ -1,7 +1,8 @@
 // mowbite_talk: reads the talk of the app from the stream server over RTSP and writes it to stdout as signed 16-bit
 // mono samples at 16 kHz in the byte order of the machine, limited to -6 dBFS. A process of its own, so that the
 // network input and the decoder never run in the container of the nodes; it ends with its parent.
-// Usage: mowbite_talk rtsp://<host>:<port>/<path>, with the reader in MOWBITE_TALK_USER and MOWBITE_TALK_KEY.
+// Usage: mowbite_talk rtsp://<host>:<port>/<path>, with the reader in MOWBITE_TALK_USER and MOWBITE_TALK_KEY. A path
+// without a sender yet is asked again for kWaitS. It runs niced and first in line for the OOM killer.
 // Exit 0 when the stream ends (the server closes it, or nothing comes for 2 s after it began), 1 on any problem (on
 // stderr).
 #include <arpa/inet.h>
@@ -9,6 +10,7 @@
 #include <opus/opus.h>
 #include <signal.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -17,9 +19,11 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "mowbite_sound/talk_stream.h"
@@ -37,6 +41,10 @@ constexpr int kMaxConcealed = 5;
 // No byte from the server for this long ends the process.
 constexpr int kSilentS = 2;
 constexpr auto kKeepAlive = std::chrono::seconds(20);
+// How long a path without a sender (404) is asked again, and how often.
+constexpr auto kWaitS = std::chrono::seconds(2);
+constexpr auto kAskAgain = std::chrono::milliseconds(100);
+constexpr int kNice = 10;
 
 [[noreturn]] void Fail(const std::string& why) {
   std::cerr << "mowbite_talk: " << why << std::endl;
@@ -129,6 +137,9 @@ void WriteAll(const int16_t* samples, size_t count) {
 int main(int argc, char** argv) {
   ::prctl(PR_SET_PDEATHSIG, SIGKILL);
   if (::getppid() == 1) return 1;
+  // The talk gives way to everything else of the mower.
+  ::setpriority(PRIO_PROCESS, 0, kNice);
+  std::ofstream("/proc/self/oom_score_adj") << 1000;
   if (argc != 2) Fail("usage: mowbite_talk rtsp://<host>:<port>/<path>");
   const std::string url = argv[1];
   const char* user_env = std::getenv("MOWBITE_TALK_USER");  // NOLINT(concurrency-mt-unsafe)
@@ -139,18 +150,31 @@ int main(int argc, char** argv) {
   if (url.rfind(prefix, 0) != 0 || colon == std::string::npos || slash == std::string::npos || colon > slash) {
     Fail("not rtsp://<host>:<port>/<path>: " + url);
   }
-  Connection server(url.substr(prefix.size(), colon - prefix.size()),
-                    std::atoi(url.substr(colon + 1, slash - colon - 1).c_str()));
+  const std::string host = url.substr(prefix.size(), colon - prefix.size());
+  const int port = std::atoi(url.substr(colon + 1, slash - colon - 1).c_str());
+  // The server closes the connection after a 404, so each question asks on a new one.
+  auto server_of = std::make_unique<Connection>(host, port);
 
   int cseq = 0;
   RtspResponse response;
   std::string body;
+  const auto send = [&](const std::string& method, const std::string& target, std::vector<std::string> extra) {
+    server_of->Send(mowbite_sound::RtspRequest(method, target, ++cseq, user, key, extra));
+    if (!server_of->Response(&response, &body)) Fail(method + ": the server closed the connection");
+  };
   const auto ask = [&](const std::string& method, const std::string& target, std::vector<std::string> extra) {
-    server.Send(mowbite_sound::RtspRequest(method, target, ++cseq, user, key, extra));
-    if (!server.Response(&response, &body)) Fail(method + ": the server closed the connection");
+    send(method, target, extra);
     if (response.status != 200) Fail(method + ": status " + std::to_string(response.status));
   };
-  ask("DESCRIBE", url, {"Accept: application/sdp"});
+  // The sender of the app comes a moment after its place was taken.
+  const auto waited = Clock::now() + kWaitS;
+  send("DESCRIBE", url, {"Accept: application/sdp"});
+  while (response.status == 404 && Clock::now() < waited) {
+    std::this_thread::sleep_for(kAskAgain);
+    server_of = std::make_unique<Connection>(host, port);
+    send("DESCRIBE", url, {"Accept: application/sdp"});
+  }
+  if (response.status != 200) Fail("DESCRIBE: status " + std::to_string(response.status));
   const auto base = response.headers.find("content-base");
   const auto track = mowbite_sound::FindOpusTrack(body, base != response.headers.end() ? base->second : url);
   if (!track) Fail("no Opus track in the stream");
@@ -158,6 +182,7 @@ int main(int argc, char** argv) {
   const std::string session = mowbite_sound::SessionId(response.headers["session"]);
   if (session.empty()) Fail("SETUP without a session");
   ask("PLAY", url, {"Session: " + session});
+  Connection& server = *server_of;
 
   int error = 0;
   const std::unique_ptr<OpusDecoder, void (*)(OpusDecoder*)> decoder(opus_decoder_create(kRate, 1, &error),

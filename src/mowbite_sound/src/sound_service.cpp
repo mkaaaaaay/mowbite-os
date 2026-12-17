@@ -511,6 +511,15 @@ bool SoundService::Announce(const std::string& situation, double now) {
   return true;
 }
 
+std::string SoundService::TalkRefusal(double* gain) const {
+  if (InEmergency()) return "EMERGENCY";
+  if (!MayPlay()) return "NO_SPEAKER";
+  if (volume_ == 0) return "MUTED";
+  if (!sink_->Ready(Cue{})) return "NOT_READY";
+  *gain = Gain(volume_);
+  return "";
+}
+
 double SoundService::Gain(double volume) const {
   const double share = volume / 100.0;
   return config_.max_volume * share * share;
