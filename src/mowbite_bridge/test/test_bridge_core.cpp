@@ -1508,6 +1508,38 @@ TEST_F(Core, TheMobileConnectionFromTheHost) {
   }
 }
 
+TEST(BridgeCoreAppAccess, TellsTheNodesConnectionLoginAndAccountsTakenBack) {
+  BridgeCore core(BridgeConfig{"1.2.3", "{}"});
+  EXPECT_FALSE(core.Take().app_access);
+  core.Connected();
+  EXPECT_EQ(core.Take().app_access, std::optional<std::string>(R"({"online":true,"login":false,"revoked":[]})"));
+  core.OnMqtt("mowbite/auth/status", R"({"state":"set"})", true);
+  EXPECT_EQ(core.Take().app_access, std::optional<std::string>(R"({"online":true,"login":true,"revoked":[]})"));
+  // Only a change is sent.
+  core.OnMqtt("mowbite/auth/status", R"({"state":"set","confirm":[]})", true);
+  EXPECT_FALSE(core.Take().app_access);
+  const auto revoke = [&](const std::string& id, const std::string& kind) {
+    core.OnMqtt("mowbite/host/event",
+                R"({"type":"AUTH_DEVICE_REVOKED","severity":"info","resume":"auto","device_id":")" + id +
+                    R"(","kind":")" + kind + R"(","name":"Phone"})",
+                false);
+  };
+  revoke("abcdefghij", "device");
+  EXPECT_EQ(core.Take().app_access,
+            std::optional<std::string>(R"({"online":true,"login":true,"revoked":["d-abcdefghij"]})"));
+  // Home Assistant has no branch of the app.
+  revoke("klmnopqrst", "ha");
+  EXPECT_FALSE(core.Take().app_access);
+  for (int i = 0; i < 20; ++i) revoke("a00000000" + std::to_string(i % 10), "device");
+  const Json access = Json::parse(*core.Take().app_access);
+  EXPECT_EQ(access["revoked"].size(), kMaxRevoked);
+  EXPECT_EQ(access["revoked"].back(), "d-a000000009");
+  core.OnMqtt("mowbite/auth/status", R"({"state":"open"})", true);
+  EXPECT_EQ(Json::parse(*core.Take().app_access)["login"], false);
+  core.ConnectionLost();
+  EXPECT_EQ(Json::parse(*core.Take().app_access)["online"], false);
+}
+
 TEST_F(Core, EventsOfTheLoginComeFromTheHost) {
   core_.OnMqtt("mowbite/host/event",
                R"({"type":"AUTH_DEVICE_ADDED","severity":"info","resume":"auto","device_id":"abcdefghij",)"

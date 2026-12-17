@@ -272,6 +272,7 @@ class BridgeNode : public rclcpp::Node {
     request_pub_ = create_publisher<msg::RpcRequest>("bridge/rpc/request", 100);
     route_pub_ = create_publisher<std_msgs::msg::String>("host/route", Latched(1));
     cellular_pub_ = create_publisher<std_msgs::msg::String>("host/cellular", Latched(1));
+    app_access_pub_ = create_publisher<std_msgs::msg::String>("bridge/app_access", Latched(1));
     stop_client_ = create_client<srv::RemoteStop>("safety/stop");
 
     Subscribe<msg::RobotState>("bridge/robot_state", rclcpp::QoS(10), [this](const msg::RobotState& m) {
@@ -560,6 +561,11 @@ class BridgeNode : public rclcpp::Node {
       m.data = std::move(*out.host_route);
       route_pub_->publish(m);
     }
+    if (out.app_access) {
+      std_msgs::msg::String m;
+      m.data = std::move(*out.app_access);
+      app_access_pub_->publish(m);
+    }
     if (out.host_cellular) {
       std_msgs::msg::String m;
       m.data = std::move(*out.host_cellular);
@@ -786,6 +792,7 @@ class BridgeNode : public rclcpp::Node {
   rclcpp::Publisher<msg::RpcRequest>::SharedPtr request_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr route_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr cellular_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr app_access_pub_;
   rclcpp::Client<srv::RemoteStop>::SharedPtr stop_client_;
   // Stops sent to safety/stop, oldest first.
   struct OpenStop {

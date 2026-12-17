@@ -165,7 +165,14 @@ struct Outbox {
   std::optional<std::string> host_route;
   // host/cellular: {route, live_cellular} as booleans, false for anything else; unset while nothing new came.
   std::optional<std::string> host_cellular;
+  // bridge/app_access: {online, login, revoked}, unset while nothing changed (AppAccess).
+  std::optional<std::string> app_access;
 };
+
+// What the nodes need to end what only an account of the app may do (talk.*): whether the bridge is connected to the
+// broker, whether the login has a password, and the accounts of the app taken back since the start, the newest
+// kMaxRevoked.
+constexpr std::size_t kMaxRevoked = 16;
 
 // The answer of safety/stop.
 struct StopAnswer {
@@ -287,6 +294,8 @@ class BridgeCore {
   void OnHostStatus(std::string_view payload);
   void OnAuthStatus(std::string_view payload);
   void OnHostEvent(std::string_view payload);
+  // bridge/app_access when it is not what was sent last.
+  void AppAccess();
   void OnHostRoute(std::string_view payload);
   void OnHostCellular(std::string_view payload);
   // A notify.* answer outside the box while a password is set: whether a topic and how many phones, not which.
@@ -318,6 +327,9 @@ class BridgeCore {
 
   BridgeConfig config_;
   bool connected_ = false;
+  // The accounts of the app taken back since the start, oldest first, and the last bridge/app_access sent.
+  std::vector<std::string> revoked_;
+  std::string app_access_sent_;
   // From kAuthStatusTopic: the login is armed, a password is set, and the calls that then go only in the box.
   bool login_armed_ = false;
   bool login_set_ = false;

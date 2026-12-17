@@ -198,6 +198,7 @@ void BridgeCore::Connected(int mqtt_version) {
   }
   for (const auto& topic : cleared_) out_.mqtt.push_back({topic, "", true, 1, std::nullopt});
   cleared_.clear();
+  AppAccess();
   // BOOTED once per start, after the first connect.
   if (booted_) {
     out_.mqtt.push_back({kEventsTopic, *booted_, false, 0, std::nullopt});
@@ -208,6 +209,7 @@ void BridgeCore::Connected(int mqtt_version) {
 void BridgeCore::ConnectionLost() {
   if (connected_) Log(kLogWarn, "MQTT connection lost");
   connected_ = false;
+  AppAccess();
 }
 
 void BridgeCore::OnMqtt(const std::string& topic, std::string_view payload, bool retained, const ResponseRoute& route) {
@@ -348,6 +350,7 @@ void BridgeCore::OnAuthStatus(std::string_view payload) {
   // Any state but open, also one this bridge does not know.
   login_armed_ = state.is_string() && state != Json("open");
   confirm_ = std::move(confirm);
+  AppAccess();
   const bool app_rpc = status.is_object() && status.value("app_rpc", Json()) == Json(true);
   if (app_rpc != app_rpc_) {
     app_rpc_ = app_rpc;
@@ -387,12 +390,25 @@ void BridgeCore::OnHostEvent(std::string_view payload) {
   // Only the events the catalog gives to the host.
   const auto* entry = mowbite_api::FindEvent(type);
   if (entry == nullptr || entry->emitter != "host") return;
+  if (type == "AUTH_DEVICE_REVOKED" && event.value("kind", Json()) == Json("device") && event.contains("device_id") &&
+      event["device_id"].is_string()) {
+    if (revoked_.size() >= kMaxRevoked) revoked_.erase(revoked_.begin());
+    revoked_.push_back("d-" + event["device_id"].get<std::string>());
+    AppAccess();
+  }
   Json details = event;
   details.erase("type");
   const double t = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
   const Json built = BuildEvent(type, details, t);
   Send(kEventsTopic, built.dump(), false);
   Event(built);
+}
+
+void BridgeCore::AppAccess() {
+  std::string access = Json{{"online", connected_}, {"login", login_set_}, {"revoked", revoked_}}.dump();
+  if (access == app_access_sent_) return;
+  app_access_sent_ = access;
+  out_.app_access = std::move(access);
 }
 
 Json BridgeCore::Withheld(Json answer) {
