@@ -507,6 +507,20 @@ TEST(Catalog, RefusalsOfTheCameraUnlock) {
   EXPECT_EQ(NodeOf("camera.unlock"), "mowbite_camera");
 }
 
+// The reasons a hotspot is held tell the app in both languages what goes on and what helps.
+TEST(Catalog, ReasonsOfTheHotspot) {
+  const EventEntry* group = FindReasonGroup("HOTSPOT");
+  ASSERT_NE(group, nullptr);
+  ASSERT_EQ(group->reasons.size(), 9u);
+  for (const ReasonEntry& reason : group->reasons) {
+    for (const char* language : {"de", "en"}) {
+      ASSERT_TRUE(reason.texts.count(language)) << reason.code;
+      const UserText& words = reason.texts.at(language);
+      EXPECT_FALSE(words.name.empty() || words.help.empty() || words.fix.empty()) << reason.code;
+    }
+  }
+}
+
 // Every reason hw/cameras may give is one of CAMERA_REFUSED and of CAMERA_CHANGED, with texts in both languages;
 // CAMERA_BUSY is the OS's own and never the state of a camera. The event only tells that the list changed.
 TEST(Catalog, ReasonsOfTheCameras) {

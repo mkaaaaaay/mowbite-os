@@ -11305,6 +11305,14 @@
           ],
           "type": "string"
         },
+        "modes": {
+          "description": "The modes this OS takes, as limits.modes of host.hotspot_get",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
         "password": {
           "description": "Password of the WLAN, null before it was switched on once",
           "type": [
@@ -11362,6 +11370,7 @@
         "limit_month_mb",
         "max_devices",
         "address",
+        "modes",
         "password",
         "limits"
       ],
@@ -11521,6 +11530,14 @@
           ],
           "type": "string"
         },
+        "modes": {
+          "description": "The modes this OS takes, as limits.modes of host.hotspot_get",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
         "password": {
           "description": "Password of the WLAN, null before it was switched on once",
           "type": [
@@ -11578,6 +11595,7 @@
         "limit_month_mb",
         "max_devices",
         "address",
+        "modes",
         "password",
         "limits"
       ],
@@ -24806,11 +24824,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:104",
+  "$id": "urn:mowbite-os:api:105",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 104,
+  "x-api": 105,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -29177,63 +29195,171 @@
         "description": "The network of the hotspot overlaps one the mower is in",
         "fields": {},
         "resume": "user",
-        "severity": "warning"
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Hilft ein Neustart des Mähers nicht, erstelle ein Support-Paket.",
+            "help": "Das Netz des Mäher-WLANs überschneidet sich mit einem anderen Netz, deshalb bleibt es aus.",
+            "name": "WLAN-Repeater pausiert"
+          },
+          "en": {
+            "fix": "If restarting the mower doesn't help, make a support package.",
+            "help": "The network of the mower's Wi-Fi clashes with another network, so it stays off.",
+            "name": "Wi-Fi extender paused"
+          }
+        }
       },
       "AP_FAILED": {
         "class": "cause",
         "description": "The access point of the hotspot did not come up; it is tried again",
         "fields": {},
         "resume": "auto",
-        "severity": "warning"
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Er versucht es in ein paar Minuten noch einmal. Klappt es weiterhin nicht, starte den Mäher neu.",
+            "help": "Der Mäher konnte sein WLAN nicht öffnen.",
+            "name": "WLAN-Repeater pausiert"
+          },
+          "en": {
+            "fix": "It tries again in a few minutes; if it keeps failing, restart the mower.",
+            "help": "The mower couldn't open its Wi-Fi.",
+            "name": "Wi-Fi extender paused"
+          }
+        }
       },
       "HOT": {
         "class": "cause",
         "description": "The mower is too warm for the hotspot, or its temperature cannot be read: off for 10 min",
         "fields": {},
         "resume": "auto",
-        "severity": "warning"
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Das WLAN kommt zurück, sobald er abgekühlt ist.",
+            "help": "Der Mäher ist zu warm.",
+            "name": "WLAN-Repeater pausiert"
+          },
+          "en": {
+            "fix": "The Wi-Fi comes back once it has cooled down.",
+            "help": "The mower is too warm.",
+            "name": "Wi-Fi extender paused"
+          }
+        }
       },
       "LOGIN": {
         "class": "cause",
         "description": "The hotspot needs the login with a password: not set yet, or it was opened and switched the hotspot off",
         "fields": {},
         "resume": "user",
-        "severity": "info"
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Schalte den Login unter Einstellungen › Mäher › Login wieder ein.",
+            "help": "Der Login wurde ausgeschaltet, deshalb ist der Repeater aus.",
+            "name": "WLAN-Repeater aus"
+          },
+          "en": {
+            "fix": "Turn the login back on in Settings › Mower › Login.",
+            "help": "The login was turned off, so the extender is off.",
+            "name": "Wi-Fi extender off"
+          }
+        }
       },
       "MOWING": {
         "class": "cause",
         "description": "The mower is not at rest: the hotspot is off until it is",
         "fields": {},
         "resume": "auto",
-        "severity": "info"
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Danach schaltet es sich wieder ein.",
+            "help": "Während des Mähens ist das WLAN aus.",
+            "name": "WLAN-Repeater pausiert"
+          },
+          "en": {
+            "fix": "It comes back on afterwards.",
+            "help": "Off while the mower mows.",
+            "name": "Wi-Fi extender paused"
+          }
+        }
       },
       "NO_FIREWALL": {
         "class": "cause",
         "description": "The rules for the guests of the hotspot could not be set or read back: nothing is forwarded",
         "fields": {},
         "resume": "auto",
-        "severity": "error"
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Starte den Mäher neu. Hilft das nicht, erstelle ein Support-Paket.",
+            "help": "Der Mäher konnte den Schutz für sein WLAN nicht einrichten, deshalb bleibt es aus.",
+            "name": "WLAN-Repeater pausiert"
+          },
+          "en": {
+            "fix": "Restart the mower; if that doesn't help, make a support package.",
+            "help": "The mower couldn't set up the protection for its Wi-Fi, so it stays off.",
+            "name": "Wi-Fi extender paused"
+          }
+        }
       },
       "NO_UPLINK": {
         "class": "cause",
         "description": "The home WLAN is not connected: the hotspot has no way out",
         "fields": {},
         "resume": "auto",
-        "severity": "info"
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Sobald er wieder online ist, schaltet sich das WLAN wieder ein.",
+            "help": "Der Mäher ist gerade selbst offline.",
+            "name": "WLAN-Repeater pausiert"
+          },
+          "en": {
+            "fix": "Once it's back online, the Wi-Fi comes back on.",
+            "help": "The mower itself is offline right now.",
+            "name": "Wi-Fi extender paused"
+          }
+        }
       },
       "RADAR_CHANNEL": {
         "class": "cause",
         "description": "The home WLAN is on a channel the mower may not open an access point on",
         "fields": {},
         "resume": "user",
-        "severity": "info"
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Stell deinen Router auf einen Kanal zwischen 36 und 48.",
+            "help": "Dein Heim-WLAN liegt auf einem Radarkanal, auf dem der Mäher kein eigenes WLAN öffnen darf.",
+            "name": "WLAN-Repeater pausiert"
+          },
+          "en": {
+            "fix": "Set your router to a channel from 36 to 48.",
+            "help": "Your home Wi-Fi is on a radar channel, where the mower may not open a Wi-Fi of its own.",
+            "name": "Wi-Fi extender paused"
+          }
+        }
       },
       "SETUP_AP": {
         "class": "cause",
         "description": "The setup WLAN has the interface of the hotspot",
         "fields": {},
         "resume": "auto",
-        "severity": "info"
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Der Repeater kommt zurück, sobald der Mäher wieder in deinem Heim-WLAN ist.",
+            "help": "Das Einrichtungs-WLAN des Mähers ist an und hat Vorrang.",
+            "name": "WLAN-Repeater pausiert"
+          },
+          "en": {
+            "fix": "The extender comes back once the mower is on your home Wi-Fi again.",
+            "help": "The mower's setup Wi-Fi is on and comes first.",
+            "name": "Wi-Fi extender paused"
+          }
+        }
       }
     },
     "INCIDENT": {

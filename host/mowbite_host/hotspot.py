@@ -27,6 +27,7 @@ from mowbite_host import Refused, command, files, nftables
 MODES = ("off", "extender", "extender_cellular")
 # Not before the measurements of its hazards: the hotspot over the mobile connection, and any hotspot while mowing.
 NOT_YET_MODES = ("extender_cellular",)
+OFFERED_MODES = [mode for mode in MODES if mode not in NOT_YET_MODES]
 SSID_MAX = 32
 PASSWORD = range(12, 64)
 PASSWORD_MADE = 16
@@ -192,7 +193,8 @@ class Hotspot:
             state, reason, devices = self._shown
             return {"state": state, "reason": reason, "devices": devices, "used_day_mb": 0, "used_month_mb": 0,
                     "mode": self._mode, "ssid": self._ssid, "access": self._access, "while_mowing": False,
-                    **self._limits, "max_devices": self.platform.max_devices, "address": self.address}
+                    **self._limits, "max_devices": self.platform.max_devices, "address": self.address,
+                    "modes": list(OFFERED_MODES)}
 
     def get(self):
         """host.hotspot_get, in the box only: the status with the password and what host.hotspot_set takes."""
@@ -200,7 +202,7 @@ class Hotspot:
         return {**self.status(), "password": self._password(),
                 "limits": {"ssid_max": SSID_MAX, "password_min": PASSWORD.start, "password_max": PASSWORD.stop - 1,
                            "password_made": PASSWORD_MADE,
-                           "modes": [mode for mode in MODES if mode not in NOT_YET_MODES],
+                           "modes": list(OFFERED_MODES),
                            "limit_day_mb": list(LIMIT_DAY[1:]), "limit_month_mb": list(LIMIT_MONTH[1:]),
                            "max_devices": [devices, devices]}}
 

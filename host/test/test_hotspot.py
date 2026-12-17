@@ -635,7 +635,7 @@ class Settings(Base):
         self.assertEqual(status, {"state": "off", "reason": None, "devices": 0, "used_day_mb": 0, "used_month_mb": 0,
                                   "mode": "off", "ssid": None, "access": "app", "while_mowing": False,
                                   "limit_day_mb": 200, "limit_month_mb": 1000, "max_devices": 8,
-                                  "address": "10.88.7.1"})
+                                  "address": "10.88.7.1", "modes": ["off", "extender"]})
         got = self.spot.get()
         self.assertIsNone(got["password"])
         self.assertEqual(got["limits"], {"ssid_max": 32, "password_min": 12, "password_max": 63, "password_made": 16,

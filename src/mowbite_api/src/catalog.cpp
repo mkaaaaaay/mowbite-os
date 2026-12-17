@@ -221,7 +221,8 @@ std::vector<Field> HotspotFields() {
           Integer("max_devices", "Devices the WLAN takes at once, fixed by the platform"),
           Text("address",
                "Address of the mower in its WLAN: a client that reached the broker under it is a guest there, with no "
-               "live picture and no first sign-in")};
+               "live picture and no first sign-in"),
+          List("modes", "The modes this OS takes, as limits.modes of host.hotspot_get", Type::kString)};
 }
 
 Field HotspotAnswer() {
