@@ -24,6 +24,8 @@ find_package(std_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(mowbite_time REQUIRED)
 find_package(mowbite_watch REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(OPUS REQUIRED IMPORTED_TARGET opus)
 
 add_library(mowbite_sound_wav STATIC src/wav.cpp)
 target_include_directories(mowbite_sound_wav PUBLIC
@@ -56,7 +58,13 @@ mowbite_component_register(mowbite_sound_component
   PLUGIN "mowbite_sound::SoundNode"
   EXECUTABLE mowbite_sound_node)
 
-install(TARGETS mowbite_sound_convert DESTINATION lib/${PROJECT_NAME})
+# The talk of the app from the stream server, decoded with libopus (BSD-3-Clause): a process of its own.
+add_library(mowbite_sound_talk_stream STATIC src/talk_stream.cpp)
+target_include_directories(mowbite_sound_talk_stream PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+add_executable(mowbite_talk src/talk_main.cpp)
+target_link_libraries(mowbite_talk mowbite_sound_talk_stream PkgConfig::OPUS)
+
+install(TARGETS mowbite_sound_convert mowbite_talk DESTINATION lib/${PROJECT_NAME})
 install(TARGETS mowbite_sound_component
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -66,11 +74,13 @@ install(FILES third_party/minimp3/LICENSE DESTINATION share/${PROJECT_NAME}/mini
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(mowbite_sound_test test/test_sound_service.cpp test/test_convert.cpp test/test_board_sink.cpp
-    test/test_player.cpp)
-  target_link_libraries(mowbite_sound_test mowbite_sound_core mowbite_sound_decode)
+    test/test_player.cpp test/test_talk_stream.cpp)
+  target_link_libraries(mowbite_sound_test mowbite_sound_core mowbite_sound_decode mowbite_sound_talk_stream
+    PkgConfig::OPUS)
   target_compile_definitions(mowbite_sound_test PRIVATE
     TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/test/data"
-    CONVERTER="$<TARGET_FILE:mowbite_sound_convert>")
+    CONVERTER="$<TARGET_FILE:mowbite_sound_convert>"
+    TALK_PROGRAM="$<TARGET_FILE:mowbite_talk>")
   # For the launch test of mowbite_sim; not in the image, which builds without tests.
   install(FILES test/data/tone.mp3 DESTINATION share/${PROJECT_NAME}/test_data)
 endif()

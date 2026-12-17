@@ -341,6 +341,6 @@ that you may do so. MowBite OS comes without any warranty.
 - Images and bundles also bring programs of their own under their own licenses: the MowBite Planner and the MowBite
   app (AGPL-3.0-only), MediaMTX (MIT) for the camera streams and, on arm64, Rockchip MPP (Apache-2.0 or MIT). Images
   also hold the encoder LAME (LGPL) from the packages of Ubuntu, run as a program of its own for the sounds of a board
-  with a speaker.
+  with a speaker, and the Opus decoder libopus (BSD-3-Clause), also from Ubuntu, for talking over the mower.
 - Models and runtimes of a mower's vendor are never part of this repository, of a published image or of a bundle.
   They stay on the mower.
