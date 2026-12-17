@@ -1770,10 +1770,16 @@ const std::vector<Method>& Methods() {
       {"sound.stop", "mowbite_sound", "Ends the sound that plays; refused (SOUND_REFUSED) in an emergency", NoParams(),
        Object("result", "Empty"), kSoundOffered},
       {"sound.volume", "mowbite_sound",
-       "Reads the volume, or sets it with volume; 0 is silent, also in an emergency. A change while an update holds "
-       "the mower is refused with -32004",
-       Object("params", "None to read", {Integer("volume", "0 to 100", false)}, false),
-       Object("result", "The volume now", {Integer("volume", "0 to 100")}), kSoundOffered},
+       "Reads the volume of the sounds and that of the talk of the app, or sets either; volume 0 is silent, also in an "
+       "emergency. The gain of talk.start follows talk alone: talk_max_gain of the platform at 100, never more, "
+       "whatever the volume and the quiet time; talk 0 refuses it (MUTED). The warnings keep their volume. A change while an "
+       "update holds the mower is refused with -32004",
+       Object("params", "None to read",
+              {Integer("volume", "0 to 100, the sounds", false), Integer("talk", "0 to 100, the talk of the app", false)},
+              false),
+       Object("result", "The volumes now",
+              {Integer("volume", "0 to 100, the sounds"), Integer("talk", "0 to 100, the talk of the app")}),
+       kSoundOffered},
       {"sound.set_quiet", "mowbite_sound",
        "Stores the quiet time of the sounds; sound.play plays as ever, volume 0 stays silent. -32602 with data field "
        "and reason (missing, value, time, same); -32004 while an update holds the mower",
@@ -1842,7 +1848,7 @@ const std::vector<Method>& Methods() {
        "login loses its password, and when the bridge goes offline (TALK_ENDED). Only for the accounts of the app; "
        "refused (TALK_REFUSED) while the login has no password (LOGIN_OPEN), not over the branch of an account "
        "(NOT_APP), in an emergency (EMERGENCY), while someone talks (BUSY), without a confirmed speaker "
-       "(NO_SPEAKER), at volume 0 (MUTED), without the stream server (NO_MEDIA_SERVER), over the modem with "
+       "(NO_SPEAKER), at talk 0 of sound.volume (MUTED), without the stream server (NO_MEDIA_SERVER), over the modem with "
        "live_cellular off (CELLULAR) and while the speaker does not answer (NOT_READY). The quiet time does not count",
        NoParams(),
        Object("result", "Where to send",

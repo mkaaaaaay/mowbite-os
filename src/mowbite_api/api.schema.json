@@ -19935,8 +19935,12 @@
       "additionalProperties": false,
       "description": "The params of sound.volume: None to read",
       "properties": {
+        "talk": {
+          "description": "0 to 100, the talk of the app",
+          "type": "integer"
+        },
         "volume": {
-          "description": "0 to 100",
+          "description": "0 to 100, the sounds",
           "type": "integer"
         }
       },
@@ -19945,15 +19949,20 @@
     },
     "sound.volume.result": {
       "additionalProperties": false,
-      "description": "The result of sound.volume: The volume now",
+      "description": "The result of sound.volume: The volumes now",
       "properties": {
+        "talk": {
+          "description": "0 to 100, the talk of the app",
+          "type": "integer"
+        },
         "volume": {
-          "description": "0 to 100",
+          "description": "0 to 100, the sounds",
           "type": "integer"
         }
       },
       "required": [
-        "volume"
+        "volume",
+        "talk"
       ],
       "type": "object"
     },
@@ -25333,11 +25342,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:107",
+  "$id": "urn:mowbite-os:api:108",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 107,
+  "x-api": 108,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -27010,7 +27019,7 @@
       "result": "#/$defs/sound.upload.result"
     },
     "sound.volume": {
-      "description": "Reads the volume, or sets it with volume; 0 is silent, also in an emergency. A change while an update holds the mower is refused with -32004",
+      "description": "Reads the volume of the sounds and that of the talk of the app, or sets either; volume 0 is silent, also in an emergency. The gain of talk.start follows talk alone: talk_max_gain of the platform at 100, never more, whatever the volume and the quiet time; talk 0 refuses it (MUTED). The warnings keep their volume. A change while an update holds the mower is refused with -32004",
       "node": "mowbite_sound",
       "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
       "params": "#/$defs/sound.volume.params",
@@ -27073,7 +27082,7 @@
       "result": "#/$defs/system.stats.result"
     },
     "talk.start": {
-      "description": "The owner talks over the speaker of the mower: keeps the place of the one sender on the stream server and gives the address the app sends to (WHIP, Opus) with a token for one connection, which has to begin before expires. The talk goes on while that connection does, at most seconds, and ends at talk.stop, after 0.5 s without sound, before any other sound of the mower, in an emergency, when the account is taken back or the login loses its password, and when the bridge goes offline (TALK_ENDED). Only for the accounts of the app; refused (TALK_REFUSED) while the login has no password (LOGIN_OPEN), not over the branch of an account (NOT_APP), in an emergency (EMERGENCY), while someone talks (BUSY), without a confirmed speaker (NO_SPEAKER), at volume 0 (MUTED), without the stream server (NO_MEDIA_SERVER), over the modem with live_cellular off (CELLULAR) and while the speaker does not answer (NOT_READY). The quiet time does not count",
+      "description": "The owner talks over the speaker of the mower: keeps the place of the one sender on the stream server and gives the address the app sends to (WHIP, Opus) with a token for one connection, which has to begin before expires. The talk goes on while that connection does, at most seconds, and ends at talk.stop, after 0.5 s without sound, before any other sound of the mower, in an emergency, when the account is taken back or the login loses its password, and when the bridge goes offline (TALK_ENDED). Only for the accounts of the app; refused (TALK_REFUSED) while the login has no password (LOGIN_OPEN), not over the branch of an account (NOT_APP), in an emergency (EMERGENCY), while someone talks (BUSY), without a confirmed speaker (NO_SPEAKER), at talk 0 of sound.volume (MUTED), without the stream server (NO_MEDIA_SERVER), over the modem with live_cellular off (CELLULAR) and while the speaker does not answer (NOT_READY). The quiet time does not count",
       "node": "mowbite_sound",
       "offered": "in rpc.app_methods, over the branch of an account of the app: with a sound card (not a board that plays files), talk_max_gain and talk_path on the platform, once mowbite_camera runs; NO_MEDIA_SERVER while its stream server does not",
       "params": "#/$defs/talk.start.params",
@@ -33926,20 +33935,20 @@
       },
       "MUTED": {
         "class": "cause",
-        "description": "The volume is 0",
+        "description": "The volume of the talk is 0",
         "fields": {},
         "resume": "user",
         "severity": "info",
         "texts": {
           "de": {
-            "fix": "Stelle die Lautstärke unter Einstellungen › Mäher › Töne höher.",
-            "help": "Die Lautstärke des Mähers steht auf 0.",
-            "name": "Lautstärke 0"
+            "fix": "Stelle sie unter Einstellungen › Mäher › Töne höher.",
+            "help": "Die Lautstärke für das Sprechen steht auf 0.",
+            "name": "Sprachlautstärke 0"
           },
           "en": {
-            "fix": "Turn the volume up in Settings › Mower › Sounds.",
-            "help": "The volume of the mower is 0.",
-            "name": "Volume 0"
+            "fix": "Turn it up in Settings › Mower › Sounds.",
+            "help": "The volume for talking is 0.",
+            "name": "Talk volume 0"
           }
         }
       },
