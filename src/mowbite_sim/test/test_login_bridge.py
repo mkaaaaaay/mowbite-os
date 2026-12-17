@@ -290,6 +290,15 @@ class LoginBridge(unittest.TestCase):
         self.device.ask("rpc.ping", "b3", topic=own + "/request")
         self.assertTrue(wait_until(lambda: self.device.answer("b3", own + "/response") is not None, 10))
         self.assertEqual(self.device.answer("b3", own + "/response")["error"]["data"]["reason"], "LOGIN_OPEN")
+        # New OS, old host (no app_rpc): no app methods, the branch takes nothing.
+        self.host.c.publish(auth.STATUS, json.dumps({"schema": 1, "state": "set", "confirm": CONFIRM}), 1, retain=True)
+        time.sleep(0.5)
+        self.device.ask("rpc.app_methods", "m2")
+        self.assertTrue(wait_until(lambda: self.device.answer("m2") is not None, 10))
+        self.assertEqual(self.device.answer("m2")["result"], [])
+        self.device.ask("rpc.ping", "b4", topic=own + "/request")
+        time.sleep(1.5)
+        self.assertIsNone(self.device.answer("b4", own + "/response"))
         self.host.c.publish(auth.STATUS, json.dumps({"schema": 1, "state": "unset", "confirm": CONFIRM}), 1,
                             retain=True)
 

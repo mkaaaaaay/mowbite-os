@@ -248,7 +248,8 @@ void BridgeCore::OnMqtt(const std::string& topic, std::string_view payload, bool
     } else if (topic == kHostEventTopic) {
       OnHostEvent(payload);
     } else if (const auto account = AppAccount(topic)) {
-      Request(payload, route, false, *account);
+      // Without the rights of the host the branches are no part of the interface.
+      if (app_rpc_) Request(payload, route, false, *account);
     } else if (topic == kStopTopic) {
       // Any text stops; only one with a valid client id gets an answer.
       if (open_stops_ >= kMaxOpenStops) {

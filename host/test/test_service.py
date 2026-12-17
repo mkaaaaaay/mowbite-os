@@ -1943,6 +1943,16 @@ class ArmedBrokerTest(CallsBase):
             bridge.loop_stop()
             bridge.disconnect()
 
+    def test_an_os_without_branches_behind_these_rights(self):
+        # New host, old OS: nobody takes the branch, the calls over rpc/request go on as before.
+        self.assertTrue(self.wait(service.HOST_STATUS, lambda p: p.get("online") is True))
+        own = "rpc/app/d-" + self.DEVICE["id"]
+        self.app.subscribe(own + "/response/#")
+        self.app.publish(own + "/request", json.dumps({"jsonrpc": "2.0", "method": "update.status", "id": "b"}))
+        self.assertIn("components", self.call("update.status", {"app_version": "1.5.0-preview.27"})["result"])
+        self.assertFalse([t for t in self.got if t.startswith(own)])
+        self.assertFalse([p for p in self.got.get("rpc/response/" + self.APP_ID, []) if p.get("id") == "b"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

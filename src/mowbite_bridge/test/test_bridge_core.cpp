@@ -1628,9 +1628,9 @@ TEST_F(Core, TheAnswerOfABranchStaysOnIt) {
 TEST_F(Core, TheBranchTakesNothingWithoutAPassword) {
   core_.OnRpcMethods("mowbite_sound", {}, "", {"talk.start"});
   const std::string request = R"({"jsonrpc":"2.0","method":"talk.start","id":"t"})";
-  // No status yet, open (anyone may write anywhere) and armed without a password.
-  for (const char* status : {"", R"({"state":"open","app_rpc":true})", R"({"state":"unset","app_rpc":true})"}) {
-    if (*status) core_.OnMqtt("mowbite/auth/status", status, true);
+  // Open (anyone may write anywhere) and armed without a password.
+  for (const char* status : {R"({"state":"open","app_rpc":true})", R"({"state":"unset","app_rpc":true})"}) {
+    core_.OnMqtt("mowbite/auth/status", status, true);
     core_.Take();
     core_.OnMqtt(kBranch + "/request", request, false, To(kBranch + "/response/app-1"));
     const Outbox out = core_.Take();
@@ -1639,6 +1639,15 @@ TEST_F(Core, TheBranchTakesNothingWithoutAPassword) {
     EXPECT_EQ(refused["error"]["data"]["reason"], "LOGIN_OPEN") << status;
     EXPECT_TRUE(mowbite_api::Schema()["x-reasons"]["REQUEST_REFUSED"].contains("LOGIN_OPEN"));
   }
+  // New OS, old host: a status without app_rpc, no branch; the ACL of that host lets no request there anyway. The
+  // same before the first status.
+  core_.OnMqtt("mowbite/auth/status", kLoginSet, true);
+  core_.Take();
+  core_.OnMqtt(kBranch + "/request", request, false, To(kBranch + "/response/app-1"));
+  Outbox old = core_.Take();
+  EXPECT_TRUE(old.requests.empty());
+  EXPECT_TRUE(old.mqtt.empty());
+  EXPECT_EQ(Call(core_, "rpc.app_methods")["result"], Json::array());
   // A retained request and other topics under rpc/app are never taken.
   core_.OnMqtt("mowbite/auth/status", kLoginWithBranches, true);
   core_.Take();
