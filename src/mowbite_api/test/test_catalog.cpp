@@ -138,7 +138,7 @@ TEST(Catalog, EntriesAreWellFormed) {
   for (const auto& event : Events()) {
     EXPECT_TRUE(types.insert(event.type).second) << "twice: " << event.type;
     const std::set<std::string> emitters = {"logic", "map", "ntrip", "camera", "bridge", "stats", "setup",
-                                            "obstacles", "host", "net"};
+                                            "obstacles", "host", "net", "sound"};
     EXPECT_TRUE(emitters.count(event.emitter)) << event.type;
     EXPECT_FALSE(event.text.empty()) << event.type;
     EXPECT_TRUE(severities.count(event.other_severity)) << event.type;
@@ -426,10 +426,11 @@ TEST(Catalog, EveryReasonOfTheSources) {
   EXPECT_GT(found, 40);
 }
 
-// COMMAND_REFUSED, REQUEST_REFUSED, SOUND_REFUSED, CAMERA_REFUSED, CAMERA_UNLOCK_REFUSED, MANUAL_MOWING_REFUSED,
-// AUTH_REFUSED, OPENMOWER_REFUSED and the others are groups of answers only: rated like an event, but never one.
+// COMMAND_REFUSED, REQUEST_REFUSED, SOUND_REFUSED, TALK_REFUSED, CAMERA_REFUSED, CAMERA_UNLOCK_REFUSED,
+// MANUAL_MOWING_REFUSED, AUTH_REFUSED, OPENMOWER_REFUSED and the others are groups of answers only: rated like an event,
+// but never one.
 TEST(Catalog, RefusalsAreNoEvents) {
-  ASSERT_EQ(Refusals().size(), 15u);
+  ASSERT_EQ(Refusals().size(), 16u);
   const EventEntry& answers = Refusals().front();
   EXPECT_EQ(answers.type, "COMMAND_REFUSED");
   EXPECT_EQ(FindEvent("COMMAND_REFUSED"), nullptr);
@@ -484,6 +485,33 @@ TEST(Catalog, RefusalsOfTheWayBack) {
   const Rating rating = RateReason("OPENMOWER_SWITCH", "BACK");
   EXPECT_STREQ(rating.severity, "info");
   EXPECT_STREQ(rating.resume, "auto");
+}
+
+// talk.start tells each refusal in both languages; the talk is an app method of mowbite_sound with its events.
+TEST(Catalog, TheTalkOverTheMower) {
+  const EventEntry* group = FindReasonGroup("TALK_REFUSED");
+  ASSERT_NE(group, nullptr);
+  EXPECT_EQ(FindEvent("TALK_REFUSED"), nullptr);
+  std::vector<std::string> codes;
+  for (const ReasonEntry& reason : group->reasons) {
+    codes.push_back(reason.code);
+    for (const char* language : {"de", "en"}) {
+      ASSERT_TRUE(reason.texts.count(language)) << reason.code;
+      const UserText& words = reason.texts.at(language);
+      EXPECT_FALSE(words.name.empty() || words.help.empty() || words.fix.empty()) << reason.code;
+    }
+    EXPECT_EQ(reason.resume, "user") << reason.code;
+  }
+  EXPECT_EQ(codes, (std::vector<std::string>{"LOGIN_OPEN", "NOT_APP", "EMERGENCY", "BUSY", "NO_SPEAKER", "MUTED",
+                                             "NO_MEDIA_SERVER", "CELLULAR", "NOT_READY"}));
+  EXPECT_EQ(NodeOf("talk.start"), "mowbite_sound");
+  EXPECT_EQ(NodeOf("talk.stop"), "mowbite_sound");
+  for (const char* type : {"TALK_STARTED", "TALK_ENDED"}) {
+    ASSERT_NE(FindEvent(type), nullptr) << type;
+    EXPECT_EQ(FindEvent(type)->emitter, "sound");
+  }
+  const auto& topics = ReadableTopics();
+  EXPECT_NE(std::find(topics.begin(), topics.end(), "mowbite/sound/talk"), topics.end());
 }
 
 // camera.unlock tells each refusal in both languages, FAILED with what the camera said.

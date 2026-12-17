@@ -390,6 +390,16 @@ Json BuildSchema(const Json& planner) {
          {{"type", {"string", "null"}},
           {"enum", ready_reasons},
           {"description", "null with ok, else the word schedule.log would write, see x-schedule-log"}}}}}};
+  defs["sound_talk"] = {
+      {"type", "object"},
+      {"description",
+       "mowbite/sound/talk, retained while someone of the app talks over the speaker of the mower (talk.start), "
+       "empty once nobody does; sent again every few seconds"},
+      {"required", {"since", "seconds_left"}},
+      {"additionalProperties", false},
+      {"properties",
+       {{"since", {{"type", "integer"}, {"description", "Unix time in s of talk.start"}}},
+        {"seconds_left", {{"type", "integer"}, {"minimum", 0}, {"description", "s until the talk ends at the latest"}}}}}};
   Json bits = Json::array();
   for (const auto& bit : EmergencyBits()) {
     Json entry = {{"bit", bit.bit}, {"name", bit.name}, {"description", bit.text}, {"class", bit.cls}};

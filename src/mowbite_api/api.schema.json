@@ -1349,6 +1349,12 @@
           "$ref": "#/$defs/event.CAMERA_CHANGED"
         },
         {
+          "$ref": "#/$defs/event.TALK_STARTED"
+        },
+        {
+          "$ref": "#/$defs/event.TALK_ENDED"
+        },
+        {
           "$ref": "#/$defs/event.OBSTACLE_SEEN"
         },
         {
@@ -9953,6 +9959,117 @@
       "type": "object",
       "x-emitter": "logic"
     },
+    "event.TALK_ENDED": {
+      "additionalProperties": false,
+      "description": "The talk over the speaker of the mower ended",
+      "properties": {
+        "detail": {
+          "description": "What went wrong, a few English words",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why (x-reasons)",
+          "enum": [
+            "STOPPED",
+            "CLOSED",
+            "TIME",
+            "LOST",
+            "WARNING",
+            "EMERGENCY",
+            "REVOKED",
+            "OFFLINE",
+            "FAILED"
+          ],
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "seconds": {
+          "description": "How long since talk.start",
+          "type": "number",
+          "x-unit": "s"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "TALK_ENDED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "reason",
+        "seconds",
+        "severity",
+        "resume",
+        "detail"
+      ],
+      "type": "object",
+      "x-emitter": "sound"
+    },
+    "event.TALK_STARTED": {
+      "additionalProperties": false,
+      "description": "Someone of the app talks over the speaker of the mower from now on (talk.start); mowbite/sound/talk tells it until TALK_ENDED",
+      "properties": {
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "TALK_STARTED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "sound"
+    },
     "event.UNDOCKED": {
       "additionalProperties": false,
       "description": "The mower left the docking station",
@@ -10348,6 +10465,8 @@
               "CORRECTIONS",
               "OPENMOWER_SWITCH",
               "CAMERA_CHANGED",
+              "TALK_STARTED",
+              "TALK_ENDED",
               "OBSTACLE_SEEN",
               "EMERGENCY_PHOTO",
               "OBSTACLE_AVOIDED",
@@ -19838,6 +19957,26 @@
       ],
       "type": "object"
     },
+    "sound_talk": {
+      "additionalProperties": false,
+      "description": "mowbite/sound/talk, retained while someone of the app talks over the speaker of the mower (talk.start), empty once nobody does; sent again every few seconds",
+      "properties": {
+        "seconds_left": {
+          "description": "s until the talk ends at the latest",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "since": {
+          "description": "Unix time in s of talk.start",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "since",
+        "seconds_left"
+      ],
+      "type": "object"
+    },
     "stats.get.params": {
       "additionalProperties": false,
       "description": "The params of stats.get: None: the hours since the turn of the year, less a day",
@@ -20931,6 +21070,50 @@
         }
       },
       "required": [],
+      "type": "object"
+    },
+    "talk.start.params": {
+      "description": "The params of talk.start: None",
+      "type": "object"
+    },
+    "talk.start.result": {
+      "additionalProperties": false,
+      "description": "The result of talk.start: Where to send",
+      "properties": {
+        "expires": {
+          "description": "unix s, the connection has to begin before",
+          "type": "integer"
+        },
+        "protocol": {
+          "description": "Always whip",
+          "enum": [
+            "whip"
+          ],
+          "type": "string"
+        },
+        "seconds": {
+          "description": "s, the longest talk",
+          "type": "integer"
+        },
+        "url": {
+          "description": "WHIP address with the token",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "protocol",
+        "seconds",
+        "expires"
+      ],
+      "type": "object"
+    },
+    "talk.stop.params": {
+      "description": "The params of talk.stop: None",
+      "type": "object"
+    },
+    "talk.stop.result": {
+      "description": "The result of talk.stop: Empty",
       "type": "object"
     },
     "topic.mowbite/planner/progress": {
@@ -25150,11 +25333,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:106",
+  "$id": "urn:mowbite-os:api:107",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 106,
+  "x-api": 107,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -26888,6 +27071,20 @@
       "offered": "",
       "params": "#/$defs/system.stats.params",
       "result": "#/$defs/system.stats.result"
+    },
+    "talk.start": {
+      "description": "The owner talks over the speaker of the mower: keeps the place of the one sender on the stream server and gives the address the app sends to (WHIP, Opus) with a token for one connection, which has to begin before expires. The talk goes on while that connection does, at most seconds, and ends at talk.stop, after 0.5 s without sound, before any other sound of the mower, in an emergency, when the account is taken back or the login loses its password, and when the bridge goes offline (TALK_ENDED). Only for the accounts of the app; refused (TALK_REFUSED) while the login has no password (LOGIN_OPEN), not over the branch of an account (NOT_APP), in an emergency (EMERGENCY), while someone talks (BUSY), without a confirmed speaker (NO_SPEAKER), at volume 0 (MUTED), without the stream server (NO_MEDIA_SERVER), over the modem with live_cellular off (CELLULAR) and while the speaker does not answer (NOT_READY). The quiet time does not count",
+      "node": "mowbite_sound",
+      "offered": "in rpc.app_methods, over the branch of an account of the app: with a sound card (not a board that plays files), talk_max_gain and talk_path on the platform, once mowbite_camera runs; NO_MEDIA_SERVER while its stream server does not",
+      "params": "#/$defs/talk.start.params",
+      "result": "#/$defs/talk.start.result"
+    },
+    "talk.stop": {
+      "description": "Ends the talk of this account (TALK_ENDED with STOPPED); without one it does nothing and still succeeds",
+      "node": "mowbite_sound",
+      "offered": "in rpc.app_methods, over the branch of an account of the app: with a sound card (not a board that plays files), talk_max_gain and talk_path on the platform, once mowbite_camera runs; NO_MEDIA_SERVER while its stream server does not",
+      "params": "#/$defs/talk.stop.params",
+      "result": "#/$defs/talk.stop.result"
     },
     "undocking.abort": {
       "description": "Stops leaving the docking station",
@@ -33581,6 +33778,248 @@
         }
       }
     },
+    "TALK_ENDED": {
+      "CLOSED": {
+        "class": "cause",
+        "description": "The app ended its connection",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info"
+      },
+      "EMERGENCY": {
+        "class": "cause",
+        "description": "An emergency stops the mower",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info"
+      },
+      "FAILED": {
+        "class": "cause",
+        "description": "It did not work",
+        "fields": {
+          "detail": ""
+        },
+        "resume": "auto",
+        "severity": "info"
+      },
+      "LOST": {
+        "class": "cause",
+        "description": "No sound for 0.5 s, or the app never connected",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info"
+      },
+      "OFFLINE": {
+        "class": "cause",
+        "description": "The bridge lost the broker",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info"
+      },
+      "REVOKED": {
+        "class": "cause",
+        "description": "The account was taken back, or the login lost its password",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info"
+      },
+      "STOPPED": {
+        "class": "cause",
+        "description": "Stopped by the app or by the logic",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info"
+      },
+      "TIME": {
+        "class": "cause",
+        "description": "600 s since talk.start",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info"
+      },
+      "WARNING": {
+        "class": "cause",
+        "description": "Another sound of the mower went first",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info"
+      }
+    },
+    "TALK_REFUSED": {
+      "BUSY": {
+        "class": "cause",
+        "description": "The mower is busy with something else",
+        "fields": {
+          "state": ""
+        },
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Warte, bis das Gespräch zu Ende ist.",
+            "help": "Gerade spricht schon jemand über den Mäher.",
+            "name": "Lautsprecher belegt"
+          },
+          "en": {
+            "fix": "Wait until that talk has ended.",
+            "help": "Someone is talking over the mower already.",
+            "name": "Speaker in use"
+          }
+        }
+      },
+      "CELLULAR": {
+        "class": "cause",
+        "description": "The data go over the modem and live_cellular of host.cellular_set is off",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Warte, bis der Mäher wieder im WLAN ist, oder aktiviere das Livebild unter Einstellungen › Mäher › Mobilfunk.",
+            "help": "Der Mäher ist über Mobilfunk verbunden. Um Datenvolumen zu sparen, ist Sprechen wie das Livebild aus.",
+            "name": "Sprechen nur über WLAN"
+          },
+          "en": {
+            "fix": "Wait until the mower is back on Wi-Fi, or turn on the live picture in Settings › Mower › Mobile data.",
+            "help": "The mower is connected over mobile data. To save data, talking is off like the live picture.",
+            "name": "Talking only over Wi-Fi"
+          }
+        }
+      },
+      "EMERGENCY": {
+        "class": "cause",
+        "description": "An emergency stops the mower",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Löse zuerst den Notaus.",
+            "help": "Während eines Notaus kann niemand über den Mäher sprechen.",
+            "name": "Notaus aktiv"
+          },
+          "en": {
+            "fix": "Clear the emergency first.",
+            "help": "Nobody can talk over the mower during an emergency.",
+            "name": "Emergency active"
+          }
+        }
+      },
+      "LOGIN_OPEN": {
+        "class": "cause",
+        "description": "Only while the login has a password: the hotspot takes nothing but switching off without it, the branch of an account of the app takes no call",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Schalte den Login unter Einstellungen › Mäher › Login ein.",
+            "help": "Über den Mäher sprechen geht nur, wenn der Login aktiv ist.",
+            "name": "Login nicht aktiv"
+          },
+          "en": {
+            "fix": "Turn the login on in Settings › Mower › Login.",
+            "help": "Talking over the mower works only while the login is active.",
+            "name": "Login not active"
+          }
+        }
+      },
+      "MUTED": {
+        "class": "cause",
+        "description": "The volume is 0",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Stelle die Lautstärke unter Einstellungen › Mäher › Töne höher.",
+            "help": "Die Lautstärke des Mähers steht auf 0.",
+            "name": "Lautstärke 0"
+          },
+          "en": {
+            "fix": "Turn the volume up in Settings › Mower › Sounds.",
+            "help": "The volume of the mower is 0.",
+            "name": "Volume 0"
+          }
+        }
+      },
+      "NOT_APP": {
+        "class": "cause",
+        "description": "Only a device of the app may do this, not Home Assistant; a method of rpc.app_methods goes only over the branch of its account",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nutze die App auf deinem Telefon.",
+            "help": "Über den Mäher sprechen geht nur aus der App eines angemeldeten Geräts.",
+            "name": "Nur aus der App"
+          },
+          "en": {
+            "fix": "Use the app on your phone.",
+            "help": "Talking over the mower works only from the app of a signed-in device.",
+            "name": "Only from the app"
+          }
+        }
+      },
+      "NOT_READY": {
+        "class": "cause",
+        "description": "Not ready yet",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Warte kurz und versuche es noch einmal.",
+            "help": "Der Lautsprecher des Mähers antwortet noch nicht.",
+            "name": "Lautsprecher noch nicht bereit"
+          },
+          "en": {
+            "fix": "Wait a moment and try again.",
+            "help": "The speaker of the mower does not answer yet.",
+            "name": "Speaker not ready"
+          }
+        }
+      },
+      "NO_MEDIA_SERVER": {
+        "class": "cause",
+        "description": "The stream server does not run, the mower has no path for the talk or no address, or the camera service does not answer",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Versuche es in einer Minute noch einmal. Bleibt es dabei, starte den Mäher neu.",
+            "help": "Der Videodienst des Mähers läuft gerade nicht.",
+            "name": "Sprechen nicht verfügbar"
+          },
+          "en": {
+            "fix": "Try again in a minute. If it stays that way, restart the mower.",
+            "help": "The video service of the mower is not running right now.",
+            "name": "Talking not available"
+          }
+        }
+      },
+      "NO_SPEAKER": {
+        "class": "cause",
+        "description": "No speaker is confirmed for the mower",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Prüfe den Lautsprecher unter Einstellungen › Mäher › Töne.",
+            "help": "Für diesen Mäher ist kein Lautsprecher bestätigt.",
+            "name": "Kein Lautsprecher"
+          },
+          "en": {
+            "fix": "Check the speaker in Settings › Mower › Sounds.",
+            "help": "No speaker is confirmed for this mower.",
+            "name": "No speaker"
+          }
+        }
+      }
+    },
     "UNDOCKING_FAILED": {
       "NO_SAFETY_MEASUREMENT": {
         "class": "cause",
@@ -38820,6 +39259,7 @@
     "mowbite/host/status",
     "mowbite/update/status",
     "mowbite/planner/progress",
-    "mowbite/schedule/ready"
+    "mowbite/schedule/ready",
+    "mowbite/sound/talk"
   ]
 }

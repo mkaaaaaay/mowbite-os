@@ -181,6 +181,11 @@ Field BoardSounds() {
 
 const char kSoundOffered[] =
     "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers";
+// talk.*: only in rpc.app_methods.
+const char kTalkOffered[] =
+    "in rpc.app_methods, over the branch of an account of the app: with a sound card (not a board that plays files), "
+    "talk_max_gain and talk_path on the platform, once mowbite_camera runs; NO_MEDIA_SERVER while its stream server "
+    "does not";
 const char kSpeakerAsked[] =
     "where the OS cannot tell whether a speaker is connected: speaker of sound.list is not null";
 
@@ -1829,6 +1834,25 @@ const std::vector<Method>& Methods() {
                                 Integer("size", "Bytes of the original"), Text("sha256", "SHA-256 of the original"),
                                 Number("seconds", "s", "How long it plays")}))}),
        kSoundOffered},
+      {"talk.start", "mowbite_sound",
+       "The owner talks over the speaker of the mower: keeps the place of the one sender on the stream server and "
+       "gives the address the app sends to (WHIP, Opus) with a token for one connection, which has to begin before "
+       "expires. The talk goes on while that connection does, at most seconds, and ends at talk.stop, after 0.5 s "
+       "without sound, before any other sound of the mower, in an emergency, when the account is taken back or the "
+       "login loses its password, and when the bridge goes offline (TALK_ENDED). Only for the accounts of the app; "
+       "refused (TALK_REFUSED) while the login has no password (LOGIN_OPEN), not over the branch of an account "
+       "(NOT_APP), in an emergency (EMERGENCY), while someone talks (BUSY), without a confirmed speaker "
+       "(NO_SPEAKER), at volume 0 (MUTED), without the stream server (NO_MEDIA_SERVER), over the modem with "
+       "live_cellular off (CELLULAR) and while the speaker does not answer (NOT_READY). The quiet time does not count",
+       NoParams(),
+       Object("result", "Where to send",
+              {Text("url", "WHIP address with the token", true), Text("protocol", "Always whip", true, {"whip"}),
+               Integer("seconds", "s, the longest talk", true),
+               Integer("expires", "unix s, the connection has to begin before", true)}),
+       kTalkOffered},
+      {"talk.stop", "mowbite_sound",
+       "Ends the talk of this account (TALK_ENDED with STOPPED); without one it does nothing and still succeeds",
+       NoParams(), Object("result", "Empty"), kTalkOffered},
       {"camera.list", "mowbite_camera",
        "The cameras of the mower; CAMERA_CHANGED tells when one of them can stream again or no longer, or streams "
        "with other protocols or at another size", NoParams(),
@@ -2269,7 +2293,7 @@ const std::vector<std::string>& ReadableTopics() {
       "map/json",               "map_overlay/json",         "params/json",             "position/json",
       "robot_state/json",       "sensor_infos/json",        "sensors/#",               "setup/json",
       "version/json",           "mowbite/bridge/status",    "mowbite/hold",            "mowbite/host/status",
-      "mowbite/update/status",  "mowbite/planner/progress", "mowbite/schedule/ready"};
+      "mowbite/update/status",  "mowbite/planner/progress", "mowbite/schedule/ready", "mowbite/sound/talk"};
   return topics;
 }
 

@@ -360,6 +360,7 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
         "an account of the app takes no call",
         {}}},
       {"MARKER_UNAVAILABLE", {"The dock camera cannot measure the marker", {}, MarkerTexts("MARKER_UNAVAILABLE")}},
+      {"MUTED", {"The volume is 0", {}}},
       {"MOWING",
        {"The mower is not at rest: the hotspot is off until it is",
         {},
@@ -371,6 +372,10 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
           {"Wi-Fi extender paused",
            "Off while the mower mows.",
            "It comes back on afterwards."}}}}},
+      {"NO_MEDIA_SERVER",
+       {"The stream server does not run, the mower has no path for the talk or no address, or the camera service "
+        "does not answer",
+        {}}},
       {"NOT_APP",
        {"Only a device of the app may do this, not Home Assistant; a method of rpc.app_methods goes only over the "
         "branch of its account",
@@ -1674,6 +1679,20 @@ ReasonEntry WithTexts(ReasonEntry reason, UserTexts texts) {
   return reason;
 }
 
+// TALK_ENDED: texts of their own where the shared ones mean something else.
+std::vector<ReasonEntry> TalkEnds() {
+  const auto own = [](const char* code, const char* text) { return ReasonEntry{code, "info", "auto", text}; };
+  return {R("STOPPED", "info", "auto"),
+          own("CLOSED", "The app ended its connection"),
+          own("TIME", "600 s since talk.start"),
+          own("LOST", "No sound for 0.5 s, or the app never connected"),
+          own("WARNING", "Another sound of the mower went first"),
+          R("EMERGENCY", "info", "auto"),
+          own("REVOKED", "The account was taken back, or the login lost its password"),
+          own("OFFLINE", "The bridge lost the broker"),
+          R("FAILED", "info", "auto")};
+}
+
 // STATE: the mower waits for the way to be seen free and then goes on without the user.
 ReasonEntry ObstacleWait() {
   return WithTexts(R("OBSTACLE", "warning", "auto"),
@@ -2673,6 +2692,14 @@ const std::vector<EventEntry>& Events() {
                     Integer("width", "", "Width of the picture in pixels now", true),
                     Integer("height", "", "Height of the picture in pixels now", true)}),
             CameraReasons(true), "info", "auto"),
+      Event("TALK_STARTED", "sound",
+            "Someone of the app talks over the speaker of the mower from now on (talk.start); mowbite/sound/talk "
+            "tells it until TALK_ENDED",
+            Notice({})),
+      Event("TALK_ENDED", "sound", "The talk over the speaker of the mower ended",
+            Notice({Text("reason", "Why (x-reasons)", true),
+                    Number("seconds", "s", "How long since talk.start", true)}),
+            TalkEnds(), "info", "auto"),
       Event("OBSTACLE_SEEN", "obstacles",
             "A new entry in vision.obstacles.list; once per entry, after its photo or without one when none came. "
             "Shown only while obstacle_mode is show or more",
@@ -2858,6 +2885,60 @@ std::vector<ReasonEntry> CameraUnlockRefusals() {
                      {"en",
                       {"No answer", "The camera didn't answer the unlock in time.",
                        "Check the camera list whether it is available again, else try again."}}})};
+}
+
+// talk.start: each refusal in both languages, for the button of the app.
+std::vector<ReasonEntry> TalkRefusals() {
+  const auto user = [](const char* code, const char* severity, UserText de, UserText en) {
+    return WithTexts(R(code, severity, "user"), {{"de", std::move(de)}, {"en", std::move(en)}});
+  };
+  return {
+      user("LOGIN_OPEN", "info",
+           {"Login nicht aktiv", "Über den Mäher sprechen geht nur, wenn der Login aktiv ist.",
+            "Schalte den Login unter Einstellungen › Mäher › Login ein."},
+           {"Login not active", "Talking over the mower works only while the login is active.",
+            "Turn the login on in Settings › Mower › Login."}),
+      user("NOT_APP", "info",
+           {"Nur aus der App", "Über den Mäher sprechen geht nur aus der App eines angemeldeten Geräts.",
+            "Nutze die App auf deinem Telefon."},
+           {"Only from the app", "Talking over the mower works only from the app of a signed-in device.",
+            "Use the app on your phone."}),
+      user("EMERGENCY", "info",
+           {"Notaus aktiv", "Während eines Notaus kann niemand über den Mäher sprechen.",
+            "Löse zuerst den Notaus."},
+           {"Emergency active", "Nobody can talk over the mower during an emergency.",
+            "Clear the emergency first."}),
+      user("BUSY", "info",
+           {"Lautsprecher belegt", "Gerade spricht schon jemand über den Mäher.",
+            "Warte, bis das Gespräch zu Ende ist."},
+           {"Speaker in use", "Someone is talking over the mower already.", "Wait until that talk has ended."}),
+      user("NO_SPEAKER", "info",
+           {"Kein Lautsprecher", "Für diesen Mäher ist kein Lautsprecher bestätigt.",
+            "Prüfe den Lautsprecher unter Einstellungen › Mäher › Töne."},
+           {"No speaker", "No speaker is confirmed for this mower.",
+            "Check the speaker in Settings › Mower › Sounds."}),
+      user("MUTED", "info",
+           {"Lautstärke 0", "Die Lautstärke des Mähers steht auf 0.",
+            "Stelle die Lautstärke unter Einstellungen › Mäher › Töne höher."},
+           {"Volume 0", "The volume of the mower is 0.", "Turn the volume up in Settings › Mower › Sounds."}),
+      user("NO_MEDIA_SERVER", "warning",
+           {"Sprechen nicht verfügbar", "Der Videodienst des Mähers läuft gerade nicht.",
+            "Versuche es in einer Minute noch einmal. Bleibt es dabei, starte den Mäher neu."},
+           {"Talking not available", "The video service of the mower is not running right now.",
+            "Try again in a minute. If it stays that way, restart the mower."}),
+      user("CELLULAR", "info",
+           {"Sprechen nur über WLAN",
+            "Der Mäher ist über Mobilfunk verbunden. Um Datenvolumen zu sparen, ist Sprechen wie das Livebild aus.",
+            "Warte, bis der Mäher wieder im WLAN ist, oder aktiviere das Livebild unter Einstellungen › Mäher › "
+            "Mobilfunk."},
+           {"Talking only over Wi-Fi",
+            "The mower is connected over mobile data. To save data, talking is off like the live picture.",
+            "Wait until the mower is back on Wi-Fi, or turn on the live picture in Settings › Mower › Mobile data."}),
+      user("NOT_READY", "info",
+           {"Lautsprecher noch nicht bereit", "Der Lautsprecher des Mähers antwortet noch nicht.",
+            "Warte kurz und versuche es noch einmal."},
+           {"Speaker not ready", "The speaker of the mower does not answer yet.", "Wait a moment and try again."}),
+  };
 }
 
 std::vector<ReasonEntry> SoundRefusals() {
@@ -3060,6 +3141,8 @@ const std::vector<EventEntry>& Refusals() {
                   {"NOT_APP", "info"}})),
       Event("SOUND_REFUSED", "answer", "A method sound.* was refused: the data of its -32600, never an event",
             Rated(true, {Text("event", "Always SOUND_REFUSED", true)}), SoundRefusals(), "info", "user"),
+      Event("TALK_REFUSED", "answer", "talk.start was refused: the data of its -32600, never an event",
+            Rated(true, {Text("event", "Always TALK_REFUSED", true)}), TalkRefusals(), "info", "user"),
       Event("CAMERA_REFUSED", "answer", "camera.stream was refused: the data of its -32600, never an event",
             Rated(true, {Text("event", "Always CAMERA_REFUSED", true)}), CameraRefusals(), "info", "user"),
       Event("EMERGENCY_IMAGE_REFUSED", "answer",

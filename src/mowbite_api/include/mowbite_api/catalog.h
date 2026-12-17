@@ -13,7 +13,7 @@ namespace mowbite_api {
 using Json = nlohmann::ordered_json;
 
 // The version of the app interface: one up for every change of the catalog, and only by adding (test_schema.cpp).
-constexpr int kApi = 106;
+constexpr int kApi = 107;
 
 // The break of the app interface: one up for a change that is not only adding (what counts: x-api-break in the
 // schema); an app goes with the OS of the same break whose api is at least the one it needs.
@@ -88,8 +88,8 @@ struct ReasonEntry {
 
 struct EventEntry {
   std::string type;
-  // logic, map, ntrip, camera, bridge, stats, setup or obstacles; logic events carry x, y, job_id and session_id as
-  // well.
+  // logic, map, ntrip, camera, bridge, stats, setup, obstacles, host, net or sound; logic events carry x, y, job_id and
+  // session_id as well.
   std::string emitter;
   std::string text;
   // The fields beyond the envelope (id, t, type) and those of the emitter.
