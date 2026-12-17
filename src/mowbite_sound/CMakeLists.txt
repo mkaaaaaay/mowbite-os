@@ -65,7 +65,8 @@ install(FILES third_party/minimp3/LICENSE DESTINATION share/${PROJECT_NAME}/mini
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  ament_add_gtest(mowbite_sound_test test/test_sound_service.cpp test/test_convert.cpp test/test_board_sink.cpp)
+  ament_add_gtest(mowbite_sound_test test/test_sound_service.cpp test/test_convert.cpp test/test_board_sink.cpp
+    test/test_player.cpp)
   target_link_libraries(mowbite_sound_test mowbite_sound_core mowbite_sound_decode)
   target_compile_definitions(mowbite_sound_test PRIVATE
     TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/test/data"
