@@ -170,6 +170,10 @@ class MowingJob {
 
  private:
   void NextArea();
+  // The place in left_out of the first piece of the area to retry, -1 for none.
+  int FirstOpen() const;
+  // The area drops its pieces: it is mowed from its start again, or it ended.
+  void DropPieces();
   bool SeekTask(std::string* notice, std::vector<JobArea>* passed);
   const JobArea* FindArea(const std::string& id) const;
 

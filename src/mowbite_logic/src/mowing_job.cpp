@@ -302,8 +302,7 @@ bool MowingJob::SeekArea(std::string* notice, std::vector<JobArea>* passed) {
     progress_.path = 0;
     progress_.index = 0;
     progress_.fingerprint.clear();
-    progress_.left_out.clear();
-    progress_.retry_index = -1;
+    DropPieces();
     paths_.clear();
     has_plan_ = false;
   }
@@ -357,9 +356,7 @@ void MowingJob::SetPlan(std::vector<JobPath> paths, const std::string& fingerpri
       static_cast<size_t>(progress_.path) >= paths.size()) {
     progress_.path = 0;
     progress_.index = 0;
-    // The area is mowed from its start again, the pieces with it.
-    progress_.left_out.clear();
-    progress_.retry_index = -1;
+    DropPieces();
   }
   progress_.fingerprint = fingerprint;
   paths_ = std::move(paths);
@@ -395,16 +392,15 @@ void MowingJob::PathDone() {
   progress_.path++;
   progress_.index = 0;
   if (static_cast<size_t>(progress_.path) < paths_.size()) return;
-  const auto open = std::find_if(progress_.left_out.begin(), progress_.left_out.end(),
-                                 [](const LeftOutPiece& piece) { return piece.retry; });
-  if (open == progress_.left_out.end()) {
+  const int open = FirstOpen();
+  if (open < 0) {
     NextArea();
     return;
   }
   // The plan stays at its end while the pieces are mowed: path and index never go back.
   progress_.path = static_cast<int>(paths_.size()) - 1;
   progress_.index = static_cast<int>(paths_.back().poses.size()) - 1;
-  progress_.retry_index = open->first;
+  progress_.retry_index = progress_.left_out[static_cast<size_t>(open)].first;
 }
 
 void MowingJob::LeaveOut(const LeftOutPiece& piece) {
@@ -423,11 +419,19 @@ void MowingJob::LeaveOut(const LeftOutPiece& piece) {
 }
 
 const LeftOutPiece* MowingJob::Retry() const {
-  if (progress_.retry_index < 0) return nullptr;
-  for (const LeftOutPiece& piece : progress_.left_out) {
-    if (piece.retry) return &piece;
-  }
-  return nullptr;
+  const int open = FirstOpen();
+  return progress_.retry_index < 0 || open < 0 ? nullptr : &progress_.left_out[static_cast<size_t>(open)];
+}
+
+int MowingJob::FirstOpen() const {
+  const auto open = std::find_if(progress_.left_out.begin(), progress_.left_out.end(),
+                                 [](const LeftOutPiece& piece) { return piece.retry; });
+  return open == progress_.left_out.end() ? -1 : static_cast<int>(open - progress_.left_out.begin());
+}
+
+void MowingJob::DropPieces() {
+  progress_.left_out.clear();
+  progress_.retry_index = -1;
 }
 
 void MowingJob::OnRetryIndex(size_t index) {
@@ -438,9 +442,8 @@ void MowingJob::OnRetryIndex(size_t index) {
 }
 
 void MowingJob::Retried(bool mowed) {
-  const auto piece = std::find_if(progress_.left_out.begin(), progress_.left_out.end(),
-                                  [](const LeftOutPiece& p) { return p.retry; });
-  if (!Retry() || piece == progress_.left_out.end()) return;
+  if (!Retry()) return;
+  const auto piece = progress_.left_out.begin() + FirstOpen();
   if (mowed) {
     progress_.left_out.erase(piece);
   } else {
@@ -491,8 +494,7 @@ void MowingJob::NextArea() {
   progress_.path = 0;
   progress_.index = 0;
   progress_.fingerprint.clear();
-  progress_.left_out.clear();
-  progress_.retry_index = -1;
+  DropPieces();
   paths_.clear();
   has_plan_ = false;
 }
