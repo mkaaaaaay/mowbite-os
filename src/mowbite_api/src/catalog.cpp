@@ -1054,6 +1054,11 @@ const std::vector<Method>& Methods() {
       {"rpc.ping", "mowbite_bridge", "Answers pong", NoParams(), Text("result", "Always pong", true, {"pong"}), ""},
       {"rpc.methods", "mowbite_bridge", "The methods offered right now, of the OS and the planner", NoParams(),
        List("result", "Method names", Type::kString), ""},
+      {"rpc.app_methods", "mowbite_bridge",
+       "The methods offered right now only to the accounts of the app, over rpc/app/<account>/request and only while "
+       "the login has a password (LOGIN_OPEN before); none while mowbite-host does not write the rights of these "
+       "branches (app_rpc of mowbite/auth/status). Never also in rpc.methods; METHODS_CHANGED tells changes of both",
+       NoParams(), List("result", "Method names", Type::kString), ""},
       {"sensors.list", "mowbite_bridge",
        "Every sensor of sensor_infos/json with its last value; ids selects some, unknown ids are left out",
        Object("params", "None for all",

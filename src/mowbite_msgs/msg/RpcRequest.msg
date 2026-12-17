@@ -5,3 +5,7 @@ string method
 string params
 # Empty when the caller sent no id.
 string id
+# Who sent it: the token of its response topic (rpc/response/<client>), empty without one; the account of the app on
+# whose branch it came (rpc/app/<account>/request), empty for every other way. Only account may grant a right.
+string client
+string account

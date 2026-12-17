@@ -56,6 +56,22 @@ bool ValidResponseTopic(std::string_view topic) {
   return ValidToken(topic.substr(prefix.size()));
 }
 
+std::optional<std::string> AppAccount(std::string_view topic) {
+  const std::string_view prefix = kAppPrefix, suffix = "/request";
+  // d- and ten letters of the ids of login.py.
+  constexpr std::size_t kAccountBytes = 12;
+  if (topic.size() != prefix.size() + kAccountBytes + suffix.size() || topic.substr(0, prefix.size()) != prefix ||
+      topic.substr(prefix.size() + kAccountBytes) != suffix) {
+    return std::nullopt;
+  }
+  const std::string_view account = topic.substr(prefix.size(), kAccountBytes);
+  if (account.substr(0, 2) != "d-") return std::nullopt;
+  const bool plain = std::all_of(account.begin() + 2, account.end(),
+                                 [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); });
+  if (!plain) return std::nullopt;
+  return std::string(account);
+}
+
 std::optional<std::string> ReadStop(std::string_view payload) {
   if (payload.size() > kMaxStopBytes) return std::nullopt;
   const Json doc = Json::parse(payload, nullptr, false);
@@ -92,6 +108,7 @@ BridgeCore::BridgeCore(BridgeConfig config)
     : config_(std::move(config)), params_(config_.params_json), tag_(RandomId(8) + "/") {
   local_["rpc.ping"] = [](const Json&) { return Json("pong"); };
   local_["rpc.methods"] = [this](const Json&) { return Json(methods_.All()); };
+  local_["rpc.app_methods"] = [this](const Json&) { return Json(app_rpc_ ? methods_.App() : std::vector<std::string>{}); };
   local_["system.info"] = [this](const Json&) {
     return SystemInfo(config_.software_version, platform_, mqtt_version_, stop_release_, blade_height_,
                       config_.update_path, config_.openmower_names,
@@ -104,7 +121,7 @@ BridgeCore::BridgeCore(BridgeConfig config)
   local_["sensors.list"] = [this](const Json& params) { return SensorList(sensors_, readings_, params); };
   local_["logs.recent"] = [this](const Json& params) { return warnings_.Recent(params); };
   for (const auto& [name, method] : local_) methods_.AddLocal(name);
-  told_methods_ = methods_.All();
+  told_methods_ = Offered();
   // The app's retained texts come first after a connect, in this order; sensors and map only once there are some.
   kept_order_ = {"capabilities/json", "version/json", "params/json",     "sensor_infos/json",
                  "actions/json",      "map/json",     kBridgeStatusTopic};
@@ -121,7 +138,7 @@ BridgeCore::BridgeCore(BridgeConfig config)
 const std::vector<std::string>& BridgeCore::CommandTopics() {
   static const std::vector<std::string> topics = {kAuthStatusTopic, "action",         "teleop",        kRequestTopic,
                                                   kHostStatusTopic, kStopTopic,       kConfirmedTopic, kHostEventTopic,
-                                                  kHostRouteTopic,  kHostCellularTopic};
+                                                  kHostRouteTopic,  kHostCellularTopic, kAppRequestFilter};
   return topics;
 }
 
@@ -230,6 +247,8 @@ void BridgeCore::OnMqtt(const std::string& topic, std::string_view payload, bool
       Request(payload, route, true);
     } else if (topic == kHostEventTopic) {
       OnHostEvent(payload);
+    } else if (const auto account = AppAccount(topic)) {
+      Request(payload, route, false, *account);
     } else if (topic == kStopTopic) {
       // Any text stops; only one with a valid client id gets an answer.
       if (open_stops_ >= kMaxOpenStops) {
@@ -249,21 +268,29 @@ void BridgeCore::OnMqtt(const std::string& topic, std::string_view payload, bool
   });
 }
 
-void BridgeCore::Request(std::string_view payload, const ResponseRoute& route, bool confirmed) {
+void BridgeCore::Request(std::string_view payload, const ResponseRoute& route, bool confirmed,
+                         const std::string& account) {
   const RpcReading reading = ReadRequest(payload);
   // meta.* and ext.* stay unanswered, whatever their properties.
   if (reading.kind == RpcReading::Kind::kSilent) return;
-  Reply to{kResponseTopic, std::nullopt, confirmed};
+  // The answer to a request on an account's branch stays on that branch.
+  const std::string base = account.empty() ? kResponseTopic : kAppPrefix + account + "/response";
+  Reply to{base, std::nullopt, confirmed, "", account};
   if (route.topic) {
     // Checked before anything else: no request puts an answer on map/json or robot_state/json.
-    if (!ValidResponseTopic(*route.topic)) {
-      Send(kResponseTopic,
+    const std::string_view topic = *route.topic;
+    const bool valid = topic.size() > base.size() + 1 && topic.substr(0, base.size()) == base &&
+                       topic[base.size()] == '/' && ValidToken(topic.substr(base.size() + 1));
+    if (!valid) {
+      Send(base,
            RefuseRequest(reading.call.id, "RESPONSE_TOPIC",
-                         "The response topic is not rpc/response/<token> with a token of 1 to 64 of [A-Za-z0-9._-]"),
+                         "The response topic is not " + base +
+                             "/<token> with a token of 1 to 64 of [A-Za-z0-9._-]"),
            false);
       return;
     }
     to.topic = *route.topic;
+    to.client = to.topic.substr(base.size() + 1);
     if (route.correlation && route.correlation->size() > kMaxCorrelationBytes) {
       SendReply(to, RefuseRequest(reading.call.id, "CORRELATION_DATA",
                                   "The correlation data is longer than " + std::to_string(kMaxCorrelationBytes) +
@@ -275,6 +302,16 @@ void BridgeCore::Request(std::string_view payload, const ResponseRoute& route, b
   }
   if (reading.kind == RpcReading::Kind::kError) {
     SendReply(to, reading.reply);
+  } else if (!account.empty() && !login_set_) {
+    // While the login is open anyone may write anywhere: the account in the topic proves nothing.
+    SendReply(to, RefuseRequest(reading.call.id, "LOGIN_OPEN",
+                                "The branch of an account takes calls only while the login has a password"));
+  } else if (!account.empty() && !methods_.IsApp(reading.call.method)) {
+    SendReply(to, ErrorReply(reading.call.id, kMethodNotFound,
+                             "Method \"" + reading.call.method + "\" not found on the branch of an account"));
+  } else if (account.empty() && methods_.IsApp(reading.call.method)) {
+    SendReply(to, RefuseRequest(reading.call.id, "NOT_APP",
+                                reading.call.method + " goes only over the branch of an account of the app"));
   } else if (!confirmed && login_set_ && confirm_.count(reading.call.method) &&
              methods_.Find(reading.call.method) != Route::kHost) {
     // The host refuses its own methods itself.
@@ -307,6 +344,11 @@ void BridgeCore::OnAuthStatus(std::string_view payload) {
   // Any state but open, also one this bridge does not know.
   login_armed_ = state.is_string() && state != Json("open");
   confirm_ = std::move(confirm);
+  const bool app_rpc = status.is_object() && status.value("app_rpc", Json()) == Json(true);
+  if (app_rpc != app_rpc_) {
+    app_rpc_ = app_rpc;
+    NoteMethods();
+  }
 }
 
 // Anything but a plain interface name counts as none: NTRIP then takes the usual way.
@@ -416,7 +458,7 @@ void BridgeCore::Answer(const RpcCall& call, const Reply& to) {
       const Json params = OwnParams(call.method, call.params);
       // An empty list is JSON-RPC by position without arguments: no params for the node, as the app sends such calls.
       const bool none = params.is_null() || (params.is_array() && params.empty());
-      out_.requests.push_back({call.method, none ? "" : params.dump(), id});
+      out_.requests.push_back({call.method, none ? "" : params.dump(), id, to.client, to.account});
       return;
     }
     case Route::kHost: return;
@@ -509,7 +551,7 @@ void BridgeCore::OnPlatform(const std::string& platform, const Json& stop_releas
 }
 
 void BridgeCore::OnRpcMethods(const std::string& node, const std::vector<std::string>& methods,
-                              const std::string& provider) {
+                              const std::string& provider, const std::vector<std::string>& app) {
   Guard("rpc methods", [&] {
     const auto known = node_provider_.find(node);
     if (known != node_provider_.end() && !known->second.empty() && !provider.empty() && known->second != provider) {
@@ -519,15 +561,16 @@ void BridgeCore::OnRpcMethods(const std::string& node, const std::vector<std::st
     // Calls of methods the node no longer offers get no answer from it.
     std::set<std::string> dropped = methods_.Of(node);
     for (const auto& method : methods) dropped.erase(method);
+    for (const auto& method : app) dropped.erase(method);
     FailCalls(dropped);
-    methods_.SetNode(node, methods);
-    if (methods.empty()) {
+    methods_.SetNode(node, methods, app);
+    if (methods.empty() && app.empty()) {
       node_provider_.erase(node);
     } else {
       node_provider_[node] = provider;
     }
     NoteMethods();
-    Log(kLogInfo, CleanUtf8(node) + " registered " + std::to_string(methods.size()) + " methods");
+    Log(kLogInfo, CleanUtf8(node) + " registered " + std::to_string(methods.size() + app.size()) + " methods");
   });
 }
 
@@ -597,7 +640,7 @@ void BridgeCore::Tick(double t) {
   Guard("methods", [&] {
     if (!methods_changed_ || !connected_ || Now() - *methods_changed_ < kMethodsCollectS) return;
     methods_changed_.reset();
-    const std::vector<std::string> now = methods_.All();
+    const std::vector<std::string> now = Offered();
     Json added = Json::array(), removed = Json::array();
     for (const auto& method : now) {
       if (!std::binary_search(told_methods_.begin(), told_methods_.end(), method)) added.push_back(CleanUtf8(method));
@@ -760,8 +803,18 @@ std::string BridgeCore::Open(const Json& id, const std::string& method, const Re
   return tag_ + std::to_string(number);
 }
 
+std::vector<std::string> BridgeCore::Offered() const {
+  std::vector<std::string> all = methods_.All();
+  if (app_rpc_) {
+    const std::vector<std::string> app = methods_.App();
+    all.insert(all.end(), app.begin(), app.end());
+    std::sort(all.begin(), all.end());
+  }
+  return all;
+}
+
 void BridgeCore::NoteMethods() {
-  if (methods_.All() == told_methods_) {
+  if (Offered() == told_methods_) {
     methods_changed_.reset();
   } else if (!methods_changed_) {
     methods_changed_ = Now();

@@ -799,10 +799,15 @@ class BrokerFiles(Base):
         self.assertNotIn("topic read rpc/request", dev)
         self.assertNotIn("teleop", blocks[f"user {ha}"])
         self.assertIn("topic write rpc/request", blocks[f"user {ha}"])
+        # The branch of the app only for the device itself; Home Assistant has none.
+        self.assertIn(f"topic write rpc/app/{device}/request", dev)
+        self.assertIn(f"topic read rpc/app/{device}/response/#", dev)
+        self.assertNotIn("rpc/app/", blocks[f"user {ha}"])
+        self.assertNotIn("rpc/app/", anonymous)
 
     def test_rights_refuse_a_wildcard_into_the_requests(self):
         for topics in (["#"], ["rpc/#"], ["+/request"], ["mowbite/#"], ["mowbite/auth/+"], ["mowbite/stop"],
-                       ["mowbite/+"], ["mowbite/host/#"]):
+                       ["mowbite/+"], ["mowbite/host/#"], ["rpc/app/#"], ["rpc/app/+/response/#"]):
             with self.subTest(topics=topics):
                 self.assertRaises(ValueError, login.rights_file, [], topics)
 

@@ -23,6 +23,11 @@ namespace mowbite_bridge {
 constexpr char kInternalCall[] = "os/";
 // The MQTT topic of the app's calls.
 inline constexpr char kRequestTopic[] = "rpc/request";
+// The branch of each account of the app (d-<id>): rpc/app/<account>/request, answers on rpc/app/<account>/response
+// or under it; only the app methods go there, and only while the login has a password. The broker lets only that
+// account write and read there (ACL of mowbite-host), so the account in the topic is who sent it.
+inline constexpr char kAppPrefix[] = "rpc/app/";
+inline constexpr char kAppRequestFilter[] = "rpc/app/+/request";
 
 // A call forwarded to a node waits this long for its answer, at most this many at once; ids of a call longer than this
 // as JSON are refused.
@@ -80,6 +85,8 @@ std::optional<std::string> ReadStop(std::string_view payload);
 
 // True for rpc/response/<token> with a token of 1 to 64 of A-Z, a-z, 0-9, '.', '_' and '-'.
 bool ValidResponseTopic(std::string_view topic);
+// The account of rpc/app/<account>/request: d- and ten of a-z and 0-9; none for any other topic.
+std::optional<std::string> AppAccount(std::string_view topic);
 
 // The MQTT version the bridge connects with: 5 until the broker refuses that protocol, then 3 (3.1.1) for as long as
 // the process runs.
@@ -135,6 +142,9 @@ struct RpcForward {
   std::string method;
   std::string params;
   std::string id;
+  // The token of the response topic and the account of the app's branch, as in RpcRequest.msg.
+  std::string client;
+  std::string account;
 };
 
 struct LogLine {
@@ -231,14 +241,15 @@ class BridgeCore {
                   const Json& board = Json());
   // provider as for OnSensor. Another provider under the name of a node is a new instance of it: the calls its old
   // one still owes an answer get -32601.
+  // app: its methods only for the accounts of the app (MethodTable::SetNode).
   void OnRpcMethods(const std::string& node, const std::vector<std::string>& methods,
-                    const std::string& provider = "");
+                    const std::string& provider = "", const std::vector<std::string>& app = {});
   // The publishers of methods and sensors the graph has now, checked once a second. One that is missing in
   // kProviderChecks checks in a row is gone: its methods leave rpc.methods, the calls it still owes an answer get
   // -32601, its sensors leave sensor_infos/json and sensors.list.
   void OnProviders(const std::set<std::string>& alive);
-  // A few times a second: METHODS_CHANGED once rpc.methods has been another list for kMethodsCollectS, held back
-  // until the broker is connected. t is the time of the event.
+  // A few times a second: METHODS_CHANGED once rpc.methods or rpc.app_methods has been another list for
+  // kMethodsCollectS, held back until the broker is connected. t is the time of the event.
   void Tick(double t);
   // Answers of the nodes for MQTT under the id the client sent, to where its request wanted them; calls one node makes
   // of another (ids beginning with kInternalCall) stay in ROS, an answer to a call no longer open or to an id the
@@ -262,11 +273,17 @@ class BridgeCore {
     std::optional<std::string> correlation;
     // Sent by the host on kConfirmedTopic: the full answer, nothing held back.
     bool confirmed = false;
+    // The token of the response topic, empty without one.
+    std::string client;
+    // The account whose branch the request came on, empty for every other way.
+    std::string account;
   };
 
   template <typename F>
   void Guard(const char* where, F&& f);
-  void Request(std::string_view payload, const ResponseRoute& route, bool confirmed = false);
+  // account: of the app's branch the request came on, empty for any other topic.
+  void Request(std::string_view payload, const ResponseRoute& route, bool confirmed = false,
+               const std::string& account = "");
   void OnHostStatus(std::string_view payload);
   void OnAuthStatus(std::string_view payload);
   void OnHostEvent(std::string_view payload);
@@ -290,7 +307,9 @@ class BridgeCore {
   // The client's id of the call with this id for the node, where its answer goes and its method; false when it is
   // not open.
   bool Close(const std::string& node_id, Json* id, Reply* to, std::string* method = nullptr);
-  // Starts the time to collect when rpc.methods is not the list told last.
+  // rpc.methods and rpc.app_methods in one sorted list, as METHODS_CHANGED tells them.
+  std::vector<std::string> Offered() const;
+  // Starts the time to collect when Offered is not the list told last.
   void NoteMethods();
   // -32601 to every open call of one of these methods.
   void FailCalls(const std::set<std::string>& methods);
@@ -303,6 +322,8 @@ class BridgeCore {
   bool login_armed_ = false;
   bool login_set_ = false;
   std::set<std::string> confirm_;
+  // The host writes the rights of the app's branches (app_rpc of the status): only then are app methods offered.
+  bool app_rpc_ = false;
   int mqtt_version_ = 5;
   std::string platform_;
   Json stop_release_;
@@ -314,7 +335,7 @@ class BridgeCore {
   std::string state_;
   std::string sub_state_;
   MethodTable methods_;
-  // rpc.methods as METHODS_CHANGED told it last, sorted; the bridge's own methods count as told.
+  // Offered() as METHODS_CHANGED told it last; the bridge's own methods count as told.
   std::vector<std::string> told_methods_;
   // Since when rpc.methods is another list, by the clock of the open calls.
   std::optional<double> methods_changed_;

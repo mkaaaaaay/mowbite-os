@@ -305,7 +305,7 @@ class BridgeNode : public rclcpp::Node {
     });
     SubscribeFrom<msg::RpcMethods>(kMethodsTopic, Latched(50),
                                    [this](const msg::RpcMethods& m, const std::string& provider) {
-                                     core_.OnRpcMethods(m.node_id, m.methods, provider);
+                                     core_.OnRpcMethods(m.node_id, m.methods, provider, m.app_methods);
                                    });
     Subscribe<msg::RpcResponse>("bridge/rpc/response", rclcpp::QoS(100), [this](const msg::RpcResponse& m) {
       core_.OnRpcResponse(m.id, m.result);
@@ -551,6 +551,8 @@ class BridgeNode : public rclcpp::Node {
       m.method = std::move(r.method);
       m.params = std::move(r.params);
       m.id = std::move(r.id);
+      m.client = std::move(r.client);
+      m.account = std::move(r.account);
       request_pub_->publish(m);
     }
     if (out.host_route) {

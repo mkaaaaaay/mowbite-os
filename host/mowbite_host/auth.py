@@ -497,7 +497,9 @@ class Auth:
         if self.mode != "login":
             return
         # The bridge refuses these outside the box once a password is set; retained, so it holds without the host.
-        status = {**self.login.status(), "tone": self.tone(), "confirm": [*CONFIRM_HOST, *CONFIRM_OS]}
+        # app_rpc: the rights file has the branch of each account of the app (login.app_rights).
+        status = {**self.login.status(), "tone": self.tone(), "confirm": [*CONFIRM_HOST, *CONFIRM_OS],
+                  "app_rpc": True}
         if status["state"] == "open":
             status["clients"] = self.clients()
         shown = json.dumps({k: v for k, v in status.items() if k != "t"}, sort_keys=True)

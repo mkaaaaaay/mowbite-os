@@ -6,11 +6,18 @@ void MethodTable::AddLocal(const std::string& method) {
   local_.insert(method);
 }
 
-void MethodTable::SetNode(const std::string& node, const std::vector<std::string>& methods) {
-  if (methods.empty()) {
+void MethodTable::SetNode(const std::string& node, const std::vector<std::string>& methods,
+                          const std::vector<std::string>& app) {
+  if (methods.empty() && app.empty()) {
     nodes_.erase(node);
   } else {
-    nodes_[node] = std::set<std::string>(methods.begin(), methods.end());
+    std::set<std::string>& all = nodes_[node] = std::set<std::string>(methods.begin(), methods.end());
+    all.insert(app.begin(), app.end());
+  }
+  if (app.empty()) {
+    app_.erase(node);
+  } else {
+    app_[node] = std::set<std::string>(app.begin(), app.end());
   }
 }
 
@@ -36,10 +43,27 @@ Route MethodTable::Find(const std::string& method) const {
   return Route::kUnknown;
 }
 
+bool MethodTable::IsApp(const std::string& method) const {
+  for (const auto& [node, methods] : app_) {
+    if (methods.count(method)) return true;
+  }
+  return false;
+}
+
 std::vector<std::string> MethodTable::All() const {
   std::set<std::string> all = local_;
   all.insert(host_.begin(), host_.end());
-  for (const auto& [node, methods] : nodes_) all.insert(methods.begin(), methods.end());
+  for (const auto& [node, methods] : nodes_) {
+    for (const auto& method : methods) {
+      if (!IsApp(method)) all.insert(method);
+    }
+  }
+  return {all.begin(), all.end()};
+}
+
+std::vector<std::string> MethodTable::App() const {
+  std::set<std::string> all;
+  for (const auto& [node, methods] : app_) all.insert(methods.begin(), methods.end());
   return {all.begin(), all.end()};
 }
 

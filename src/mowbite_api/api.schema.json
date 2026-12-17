@@ -7324,7 +7324,7 @@
     },
     "event.METHODS_CHANGED": {
       "additionalProperties": false,
-      "description": "rpc.methods lists other methods than before: the changes of one second together, also those of the start",
+      "description": "rpc.methods or rpc.app_methods lists other methods than before: the changes of one second together, also those of the start",
       "properties": {
         "added": {
           "description": "Methods offered now",
@@ -16217,6 +16217,18 @@
         "pose"
       ],
       "type": "object"
+    },
+    "rpc.app_methods.params": {
+      "description": "The params of rpc.app_methods: None",
+      "type": "object"
+    },
+    "rpc.app_methods.result": {
+      "description": "The result of rpc.app_methods: Method names",
+      "items": {
+        "description": "One item",
+        "type": "string"
+      },
+      "type": "array"
     },
     "rpc.methods.params": {
       "description": "The params of rpc.methods: None",
@@ -25138,11 +25150,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:105",
+  "$id": "urn:mowbite-os:api:106",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 105,
+  "x-api": 106,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -26589,6 +26601,13 @@
       "offered": "",
       "params": "#/$defs/robot.geometry.set.params",
       "result": "#/$defs/robot.geometry.set.result"
+    },
+    "rpc.app_methods": {
+      "description": "The methods offered right now only to the accounts of the app, over rpc/app/<account>/request and only while the login has a password (LOGIN_OPEN before); none while mowbite-host does not write the rights of these branches (app_rpc of mowbite/auth/status). Never also in rpc.methods; METHODS_CHANGED tells changes of both",
+      "node": "mowbite_bridge",
+      "offered": "",
+      "params": "#/$defs/rpc.app_methods.params",
+      "result": "#/$defs/rpc.app_methods.result"
     },
     "rpc.methods": {
       "description": "The methods offered right now, of the OS and the planner",
@@ -31100,9 +31119,23 @@
         "resume": "user",
         "severity": "error"
       },
+      "LOGIN_OPEN": {
+        "class": "cause",
+        "description": "Only while the login has a password: the hotspot takes nothing but switching off without it, the branch of an account of the app takes no call",
+        "fields": {},
+        "resume": "user",
+        "severity": "info"
+      },
+      "NOT_APP": {
+        "class": "cause",
+        "description": "Only a device of the app may do this, not Home Assistant; a method of rpc.app_methods goes only over the branch of its account",
+        "fields": {},
+        "resume": "user",
+        "severity": "info"
+      },
       "RESPONSE_TOPIC": {
         "class": "cause",
-        "description": "The response topic of the request is not rpc/response/<token> with a token of 1 to 64 of A-Z, a-z, 0-9, dot, underscore and hyphen: nothing was done",
+        "description": "The response topic of the request is not rpc/response/<token>, on the branch of an account not rpc/app/<account>/response/<token>, with a token of 1 to 64 of A-Z, a-z, 0-9, dot, underscore and hyphen: nothing was done",
         "fields": {},
         "resume": "user",
         "severity": "error"
@@ -34327,7 +34360,7 @@
       },
       "LOGIN_OPEN": {
         "class": "cause",
-        "description": "Only with the login armed: the hotspot takes nothing but switching off without it",
+        "description": "Only while the login has a password: the hotspot takes nothing but switching off without it, the branch of an account of the app takes no call",
         "fields": {},
         "resume": "user",
         "severity": "info"
@@ -34353,7 +34386,7 @@
       },
       "NOT_APP": {
         "class": "cause",
-        "description": "Only a device of the app may do this, not Home Assistant",
+        "description": "Only a device of the app may do this, not Home Assistant; a method of rpc.app_methods goes only over the branch of its account",
         "fields": {},
         "resume": "user",
         "severity": "info"

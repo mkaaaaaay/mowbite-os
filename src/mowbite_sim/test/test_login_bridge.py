@@ -267,6 +267,32 @@ class LoginBridge(unittest.TestCase):
         self.host.c.publish(auth.STATUS, json.dumps({"schema": 1, "state": "unset", "confirm": CONFIRM}), 1,
                             retain=True)
 
+    def test_3b_the_branch_of_the_device(self):
+        own, other = "rpc/app/d-abcdefghij", "rpc/app/d-zzzzzzzzzz"
+        status = {"schema": 1, "state": "set", "confirm": CONFIRM, "app_rpc": True}
+        self.host.c.publish(auth.STATUS, json.dumps(status), 1, retain=True)
+        time.sleep(0.5)
+        self.device.ask("rpc.app_methods", "m1")
+        self.assertTrue(wait_until(lambda: self.device.answer("m1") is not None, 10))
+        self.assertEqual(self.device.answer("m1")["result"], [])
+        # Only app methods go over the branch; the answer stays on it, the anonymous client does not see it.
+        self.device.ask("rpc.ping", "b1", topic=own + "/request")
+        self.assertTrue(wait_until(lambda: self.device.answer("b1", own + "/response") is not None, 10))
+        self.assertEqual(self.device.answer("b1", own + "/response")["error"]["code"], -32601)
+        self.assertNotIn(own + "/response", self.anonymous.topics())
+        # The branch of another account takes nothing of this device.
+        self.device.ask("rpc.ping", "b2", topic=other + "/request")
+        time.sleep(1.5)
+        self.assertFalse({t for t in self.device.topics() if t.startswith(other)})
+        # Without a password the branch is refused.
+        self.host.c.publish(auth.STATUS, json.dumps({**status, "state": "unset"}), 1, retain=True)
+        time.sleep(0.5)
+        self.device.ask("rpc.ping", "b3", topic=own + "/request")
+        self.assertTrue(wait_until(lambda: self.device.answer("b3", own + "/response") is not None, 10))
+        self.assertEqual(self.device.answer("b3", own + "/response")["error"]["data"]["reason"], "LOGIN_OPEN")
+        self.host.c.publish(auth.STATUS, json.dumps({"schema": 1, "state": "unset", "confirm": CONFIRM}), 1,
+                            retain=True)
+
     def test_4_events_of_the_host(self):
         event = {"type": "AUTH_WINDOW_OPENED", "severity": "warning", "resume": "auto"}
         self.host.c.publish(auth.EVENT, json.dumps(event), 1)

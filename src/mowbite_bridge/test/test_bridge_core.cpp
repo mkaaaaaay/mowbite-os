@@ -90,7 +90,7 @@ TEST(BridgeCoreConnection, AfterEachConnectTheRetainedTextsInTheirOrder) {
   EXPECT_EQ(BridgeCore::CommandTopics(),
             (std::vector<std::string>{"mowbite/auth/status", "action", "teleop", "rpc/request", "mowbite/host/status",
                                       "mowbite/stop", "mowbite/host/confirmed", "mowbite/host/event",
-                                      "mowbite/host/route", "mowbite/host/cellular"}));
+                                      "mowbite/host/route", "mowbite/host/cellular", "rpc/app/+/request"}));
   core.Connected();
   Outbox out = core.Take();
   // Without sensors and map: none of them.
@@ -274,7 +274,8 @@ TEST_F(Core, LocalMethods) {
   EXPECT_TRUE(Call(core_, "system.info")["result"]["stop_release"].is_null());
   EXPECT_TRUE(Call(core_, "system.info")["result"]["blade_height"].is_null());
   EXPECT_EQ(Call(core_, "rpc.methods", Json::array())["result"],
-            Json({"logs.recent", "rpc.methods", "rpc.ping", "sensors.list", "system.api", "system.info"}));
+            Json({"logs.recent", "rpc.app_methods", "rpc.methods", "rpc.ping", "sensors.list", "system.api",
+                  "system.info"}));
   // The schema of the interface with its version, the same as system.info.api.
   const Json api = Call(core_, "system.api", Json::object())["result"];
   EXPECT_EQ(api["api"], mowbite_api::kApi);
@@ -310,8 +311,8 @@ TEST_F(Core, MethodsOfTheNodesAreForwardedAsTheyCame) {
   ASSERT_EQ(out.logs.size(), 2u);
   EXPECT_EQ(out.logs[0].text, "mowbite_logic registered 2 methods");
   EXPECT_EQ(Call(core_, "rpc.methods")["result"],
-            Json({"docking.start", "logs.recent", "params.set", "planner.plan", "rpc.methods", "rpc.ping",
-                  "sensors.list", "system.api", "system.info"}));
+            Json({"docking.start", "logs.recent", "params.set", "planner.plan", "rpc.app_methods", "rpc.methods",
+                  "rpc.ping", "sensors.list", "system.api", "system.info"}));
 
   core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"params.set","params":{"b":1,"a":[2]},"id":"7"})", false);
   core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"docking.start"})", false);
@@ -1528,4 +1529,148 @@ TEST_F(Core, EventsOfTheLoginComeFromTheHost) {
   }
   core_.OnMqtt("mowbite/host/event", R"({"type":"AUTH_DISARMED","severity":"warning","resume":"auto"})", true);
   EXPECT_FALSE(Find(core_.Take(), "events/json"));
+}
+
+namespace {
+
+// The login with a password from a host that writes the rights of the app's branches.
+const std::string kLoginWithBranches = R"({"schema":1,"state":"set","confirm":[],"app_rpc":true})";
+const std::string kBranch = "rpc/app/d-abcdefghij";
+
+// Everything sent on these topics, by topic.
+std::map<std::string, Json> Sent(const Outbox& out) {
+  std::map<std::string, Json> sent;
+  for (const auto& m : out.mqtt) sent[m.topic] = Json::parse(m.payload);
+  return sent;
+}
+
+}  // namespace
+
+TEST(BridgeAppBranch, TheAccountComesOnlyFromATopicOfItsForm) {
+  EXPECT_EQ(AppAccount("rpc/app/d-abcdefghij/request"), "d-abcdefghij");
+  EXPECT_EQ(AppAccount("rpc/app/d-0123456789/request"), "d-0123456789");
+  for (const char* topic :
+       {"rpc/app/ha-abcdefghi/request", "rpc/app/d-ABCDEFGHIJ/request", "rpc/app/d-abcdefghi/request",
+        "rpc/app/d-abcdefghijk/request", "rpc/app/d-abcdefghij/response", "rpc/app/d-abcdefghij/request/x",
+        "rpc/app/x-abcdefghij/request", "rpc/app/d-abcde/ghij/request", "rpc/request", "rpc/app/+/request"}) {
+    EXPECT_FALSE(AppAccount(topic)) << topic;
+  }
+}
+
+TEST_F(Core, TheAppMethodsGoOnlyOverTheBranchOfTheirAccount) {
+  core_.OnRpcMethods("mowbite_sound", {"sound.play"}, "", {"talk.start"});
+  core_.OnMqtt("mowbite/auth/status", kLoginWithBranches, true);
+  core_.Take();
+  const Json methods = Call(core_, "rpc.methods")["result"];
+  EXPECT_NE(std::find(methods.begin(), methods.end(), "sound.play"), methods.end());
+  EXPECT_EQ(std::find(methods.begin(), methods.end(), "talk.start"), methods.end());
+  EXPECT_EQ(Call(core_, "rpc.app_methods")["result"], Json({"talk.start"}));
+
+  // On the branch: to the node with the account and the client of the response topic, the answer back there.
+  core_.OnMqtt(kBranch + "/request", R"({"jsonrpc":"2.0","method":"talk.start","id":"t1"})", false,
+               To(kBranch + "/response/app-1", "c1"));
+  Outbox out = core_.Take();
+  ASSERT_EQ(out.requests.size(), 1u);
+  EXPECT_EQ(out.requests[0].method, "talk.start");
+  EXPECT_EQ(out.requests[0].client, "app-1");
+  EXPECT_EQ(out.requests[0].account, "d-abcdefghij");
+  core_.OnRpcResponse(out.requests[0].id, R"({"url":"u"})");
+  out = core_.Take();
+  ASSERT_EQ(out.mqtt.size(), 1u);
+  EXPECT_EQ(out.mqtt[0].topic, kBranch + "/response/app-1");
+  EXPECT_EQ(out.mqtt[0].correlation, "c1");
+  EXPECT_EQ(Json::parse(out.mqtt[0].payload)["id"], "t1");
+
+  // Over rpc/request: refused before the node sees it.
+  const Json refused = Call(core_, "talk.start", nullptr, "t2");
+  EXPECT_EQ(refused["error"]["code"], kInvalidRequest);
+  EXPECT_EQ(refused["error"]["data"]["event"], "REQUEST_REFUSED");
+  EXPECT_EQ(refused["error"]["data"]["reason"], "NOT_APP");
+  EXPECT_TRUE(mowbite_api::Schema()["x-reasons"]["REQUEST_REFUSED"].contains("NOT_APP"));
+  // Also from the box of the host.
+  core_.OnMqtt("mowbite/host/confirmed", R"({"jsonrpc":"2.0","method":"talk.start","id":"h"})", false,
+               To("rpc/response/mowbite-host-1"));
+  out = core_.Take();
+  EXPECT_TRUE(out.requests.empty());
+  EXPECT_EQ(Sent(out)["rpc/response/mowbite-host-1"]["error"]["data"]["reason"], "NOT_APP");
+
+  // Every other method stays off the branch; without a response topic the answer goes to the branch itself.
+  core_.OnMqtt(kBranch + "/request", R"({"jsonrpc":"2.0","method":"sound.play","id":"s"})", false);
+  out = core_.Take();
+  EXPECT_TRUE(out.requests.empty());
+  EXPECT_EQ(Sent(out)[kBranch + "/response"]["error"]["code"], kMethodNotFound);
+  core_.OnMqtt(kBranch + "/request", R"({"jsonrpc":"2.0","method":"rpc.methods","id":"m"})", false);
+  EXPECT_EQ(Sent(core_.Take())[kBranch + "/response"]["error"]["code"], kMethodNotFound);
+
+  // Calls over rpc/request carry the client of their response topic and no account.
+  core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"sound.play","id":"p"})", false, To("rpc/response/app-1"));
+  out = core_.Take();
+  ASSERT_EQ(out.requests.size(), 1u);
+  EXPECT_EQ(out.requests[0].client, "app-1");
+  EXPECT_EQ(out.requests[0].account, "");
+}
+
+TEST_F(Core, TheAnswerOfABranchStaysOnIt) {
+  core_.OnRpcMethods("mowbite_sound", {}, "", {"talk.start"});
+  core_.OnMqtt("mowbite/auth/status", kLoginWithBranches, true);
+  core_.Take();
+  for (const char* topic : {"rpc/response/app-1", "rpc/app/d-zzzzzzzzzz/response/app-1", "rpc/app/d-abcdefghij/response",
+                            "rpc/app/d-abcdefghij/response/", "rpc/app/d-abcdefghij/response/a/b", "map/json"}) {
+    core_.OnMqtt(kBranch + "/request", R"({"jsonrpc":"2.0","method":"talk.start","id":"t"})", false, To(topic));
+    const Outbox out = core_.Take();
+    EXPECT_TRUE(out.requests.empty()) << topic;
+    ASSERT_EQ(out.mqtt.size(), 1u) << topic;
+    EXPECT_EQ(out.mqtt[0].topic, kBranch + "/response") << topic;
+    EXPECT_EQ(Json::parse(out.mqtt[0].payload)["error"]["data"]["reason"], "RESPONSE_TOPIC") << topic;
+  }
+}
+
+TEST_F(Core, TheBranchTakesNothingWithoutAPassword) {
+  core_.OnRpcMethods("mowbite_sound", {}, "", {"talk.start"});
+  const std::string request = R"({"jsonrpc":"2.0","method":"talk.start","id":"t"})";
+  // No status yet, open (anyone may write anywhere) and armed without a password.
+  for (const char* status : {"", R"({"state":"open","app_rpc":true})", R"({"state":"unset","app_rpc":true})"}) {
+    if (*status) core_.OnMqtt("mowbite/auth/status", status, true);
+    core_.Take();
+    core_.OnMqtt(kBranch + "/request", request, false, To(kBranch + "/response/app-1"));
+    const Outbox out = core_.Take();
+    EXPECT_TRUE(out.requests.empty()) << status;
+    const Json refused = Sent(out)[kBranch + "/response/app-1"];
+    EXPECT_EQ(refused["error"]["data"]["reason"], "LOGIN_OPEN") << status;
+    EXPECT_TRUE(mowbite_api::Schema()["x-reasons"]["REQUEST_REFUSED"].contains("LOGIN_OPEN"));
+  }
+  // A retained request and other topics under rpc/app are never taken.
+  core_.OnMqtt("mowbite/auth/status", kLoginWithBranches, true);
+  core_.Take();
+  core_.OnMqtt(kBranch + "/request", request, true);
+  core_.OnMqtt("rpc/app/ha-abcdefghi/request", request, false);
+  core_.OnMqtt("rpc/app/d-abcdefghij/other", request, false);
+  const Outbox out = core_.Take();
+  EXPECT_TRUE(out.requests.empty());
+  EXPECT_TRUE(out.mqtt.empty());
+}
+
+// The app learns of its methods by METHODS_CHANGED too: once the host writes the rights of the branches, they are
+// offered whether the login has a password now or not.
+TEST_F(Timed, TheAppMethodsComeWithTheRightsOfTheHost) {
+  core_.OnRpcMethods("mowbite_sound", {}, "", {"talk.start"});
+  EXPECT_TRUE(After(2.0).empty());
+  EXPECT_EQ(Call(core_, "rpc.app_methods")["result"], Json::array());
+
+  core_.OnMqtt("mowbite/auth/status", R"({"state":"open","app_rpc":true})", true);
+  std::vector<Json> events = After(1.0);
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0]["added"], Json({"talk.start"}));
+  EXPECT_EQ(Call(core_, "rpc.app_methods")["result"], Json({"talk.start"}));
+  EXPECT_FALSE(Offers(Methods(), "talk.start"));
+
+  // Arming changes nothing in the lists.
+  core_.OnMqtt("mowbite/auth/status", kLoginWithBranches, true);
+  EXPECT_TRUE(After(2.0).empty());
+
+  core_.OnMqtt("mowbite/auth/status", R"({"state":"set"})", true);
+  events = After(1.0);
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0]["removed"], Json({"talk.start"}));
+  EXPECT_EQ(Call(core_, "rpc.app_methods")["result"], Json::array());
 }

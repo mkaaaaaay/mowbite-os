@@ -1075,6 +1075,10 @@ class LoginServiceTest(CallsBase):
         self.auth.login.state = "unset"
         self.assertNotIn("AUTH_CONFIRM_NEEDED", json.dumps(self.ask("host.ssh", {"on": True})))
 
+    def test_status_tells_the_branches(self):
+        self.host.connected()
+        self.assertIs(self.published.last(self.auth_mod.STATUS)[1]["app_rpc"], True)
+
     def test_status_names_the_calls_of_the_box(self):
         self.host.connected()
         confirm = self.published.last(self.auth_mod.STATUS)[1]["confirm"]
@@ -1904,6 +1908,40 @@ class ArmedBrokerTest(CallsBase):
         self.assertIn("components", self.call("update.status", version)["result"])
         self.assertIn("components", self.call("update.check", version)["result"])
         self.assertEqual(self.call("host.cellular_get", {})["result"]["mode"], "off")
+
+    def test_only_the_account_uses_its_branch(self):
+        # The bridge's side: the internal account that may read and write everything.
+        seen, arrived = [], threading.Condition()
+
+        def message(client, userdata, m):
+            with arrived:
+                seen.append(m.topic)
+                arrived.notify_all()
+        bridge = self.mqtt.Client(client_id="bridge-test", protocol=self.mqtt.MQTTv5)
+        bridge.username_pw_set("host", self.auth.host_key)
+        bridge.on_message = message
+        subscribed = threading.Event()
+        bridge.on_subscribe = lambda *_: subscribed.set()
+        bridge.on_connect = lambda c, *_: c.subscribe("rpc/app/#")
+        bridge.connect("127.0.0.1", self.auth.files.ports[0])
+        bridge.loop_start()
+        try:
+            self.assertTrue(subscribed.wait(5))
+            own, other = "rpc/app/d-" + self.DEVICE["id"], "rpc/app/d-zzzzzzzzzz"
+            self.app.subscribe([(own + "/response/#", 0), (other + "/response/#", 0)])
+            time.sleep(0.3)
+            self.app.publish(other + "/request", "{}")
+            self.app.publish(own + "/request", "{}")
+            with arrived:
+                arrived.wait_for(lambda: own + "/request" in seen, timeout=5)
+            self.assertEqual(seen, [own + "/request"])
+            bridge.publish(other + "/response/" + self.APP_ID, "{}")
+            bridge.publish(own + "/response/" + self.APP_ID, "{}")
+            self.assertTrue(self.wait(own + "/response/" + self.APP_ID))
+            self.assertNotIn(other + "/response/" + self.APP_ID, self.got)
+        finally:
+            bridge.loop_stop()
+            bridge.disconnect()
 
 
 if __name__ == "__main__":

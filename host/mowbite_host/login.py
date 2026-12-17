@@ -55,7 +55,7 @@ HA_WRITES = ("rpc/request", "action")
 # No topic a client may read may take in these: requests of others, which carry their client ids, and what only the
 # host and the bridge speak.
 UNREADABLE = ("rpc/request", "mowbite/auth/request", "mowbite/auth/session/x", "mowbite/stop",
-              "mowbite/host/confirmed", "mowbite/host/event")
+              "mowbite/host/confirmed", "mowbite/host/event", "rpc/app/x/request", "rpc/app/x/response")
 
 
 class AuthRefused(Refused):
@@ -125,6 +125,15 @@ def _matches(topic_filter, topic):
     return len(parts) == len(levels)
 
 
+def app_rights(account):
+    """The branch of an account of the app (the bridge's rpc/app/<account>/request): only it writes the requests and
+    reads the answers, so the account in the topic is who sent them. None for Home Assistant."""
+    if account["kind"] == "ha":
+        return []
+    user = user_of(account)
+    return [f"topic write rpc/app/{user}/request", f"topic read rpc/app/{user}/response/#"]
+
+
 def password_file(accounts):
     return "".join(f"{user_of(a)}:{a['key_hash']}\n" for a in accounts)
 
@@ -140,7 +149,8 @@ def rights_file(accounts, read_topics):
     for account in accounts:
         writes = HA_WRITES if account["kind"] == "ha" else DEVICE_WRITES
         lines += ["", f"user {user_of(account)}", *ANTEROOM_RIGHTS, "topic read rpc/response",
-                  *(f"topic read {t}" for t in read_topics), *(f"topic write {t}" for t in writes)]
+                  *(f"topic read {t}" for t in read_topics), *(f"topic write {t}" for t in writes),
+                  *app_rights(account)]
     return "\n".join(lines) + "\n"
 
 
