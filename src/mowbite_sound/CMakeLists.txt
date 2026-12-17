@@ -25,7 +25,12 @@ find_package(sensor_msgs REQUIRED)
 find_package(mowbite_time REQUIRED)
 find_package(mowbite_watch REQUIRED)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(OPUS REQUIRED IMPORTED_TARGET opus)
+pkg_check_modules(OPUS REQUIRED opus)
+# libopus (BSD-3-Clause) linked statically: the base of a mower needs no package for the talk.
+find_library(OPUS_STATIC NAMES libopus.a HINTS ${OPUS_LIBRARY_DIRS} REQUIRED)
+add_library(mowbite_opus INTERFACE)
+target_include_directories(mowbite_opus SYSTEM INTERFACE ${OPUS_INCLUDE_DIRS})
+target_link_libraries(mowbite_opus INTERFACE ${OPUS_STATIC} m)
 
 add_library(mowbite_sound_wav STATIC src/wav.cpp)
 target_include_directories(mowbite_sound_wav PUBLIC
@@ -62,7 +67,7 @@ mowbite_component_register(mowbite_sound_component
 add_library(mowbite_sound_talk_stream STATIC src/talk_stream.cpp)
 target_include_directories(mowbite_sound_talk_stream PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 add_executable(mowbite_talk src/talk_main.cpp)
-target_link_libraries(mowbite_talk mowbite_sound_talk_stream PkgConfig::OPUS)
+target_link_libraries(mowbite_talk mowbite_sound_talk_stream mowbite_opus)
 
 install(TARGETS mowbite_sound_convert mowbite_talk DESTINATION lib/${PROJECT_NAME})
 install(TARGETS mowbite_sound_component
@@ -70,17 +75,18 @@ install(TARGETS mowbite_sound_component
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin)
 install(FILES third_party/minimp3/LICENSE DESTINATION share/${PROJECT_NAME}/minimp3)
+install(FILES /usr/share/doc/libopus-dev/copyright DESTINATION share/${PROJECT_NAME}/opus)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   # The talk as the app sends it, for these tests and the sims; not in the image, which builds without tests.
   add_executable(mowbite_talk_sender test/talk_sender.cpp)
-  target_link_libraries(mowbite_talk_sender mowbite_sound_talk_stream PkgConfig::OPUS)
+  target_link_libraries(mowbite_talk_sender mowbite_sound_talk_stream mowbite_opus)
   install(TARGETS mowbite_talk_sender DESTINATION lib/${PROJECT_NAME})
   ament_add_gtest(mowbite_sound_test test/test_sound_service.cpp test/test_convert.cpp test/test_board_sink.cpp
     test/test_player.cpp test/test_talk_stream.cpp test/test_talk.cpp)
   target_link_libraries(mowbite_sound_test mowbite_sound_core mowbite_sound_decode mowbite_sound_talk_stream
-    PkgConfig::OPUS)
+    mowbite_opus)
   target_compile_definitions(mowbite_sound_test PRIVATE
     TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/test/data"
     CONVERTER="$<TARGET_FILE:mowbite_sound_convert>"

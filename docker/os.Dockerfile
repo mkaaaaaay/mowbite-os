@@ -213,7 +213,6 @@ RUN rosdep keys --from-paths /ws/install/*/ /opt/mowbite_planner/*/ --ignore-src
         libpaho-mqttpp-dev) echo libpaho-mqttpp3-1 ;; \
         libssl-dev) echo libssl3t64 ;; \
         libasound2-dev) echo libasound2t64 ;; \
-        libopus-dev) echo libopus0 ;; \
         libcurl-dev) echo libcurl4t64 ;; \
         zlib) echo zlib1g ;; \
         libzstd-dev) echo libzstd1 ;; \
