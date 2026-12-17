@@ -188,7 +188,7 @@ static_assert(sizeof(ChargeConfig) == 40);
 static_assert(sizeof(JobPose) == 32);
 static_assert(sizeof(JobPath) == 32);
 static_assert(sizeof(LeftOutPiece) == 40);
-static_assert(sizeof(JobProgress) == 208);
+static_assert(sizeof(JobProgress) == 200);
 static_assert(sizeof(HardwareSnapshot) == 72);
 static_assert(sizeof(PoseSnapshot) == 40);
 static_assert(sizeof(CalibrationConfig) == 32);
