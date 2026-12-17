@@ -851,7 +851,8 @@ std::map<uint64_t, BridgeCore::OpenCall>::iterator BridgeCore::EndCall(std::map<
 bool BridgeCore::Close(const std::string& node_id, Json* id, Reply* to, std::string* method) {
   if (node_id.empty()) {
     *id = nullptr;
-    *to = {kResponseTopic, std::nullopt};
+    *to = Reply{};
+    to->topic = kResponseTopic;
     return true;
   }
   // Not an id of this bridge: a call of a test or a tool straight over ROS, its answer is not for MQTT.
