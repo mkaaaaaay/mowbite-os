@@ -285,6 +285,14 @@ mowbite_sound:
       - EMERGENCY=900017
       - LIFT_TRIGGERED=900018
       - SCHEDULE_START=900006
+    # The talk of the app (talk.start): at most this gain on its samples, which come limited to -6 dBFS. Assumption until
+    # measured (17.12.): 1.0, the speech then stays 6 dB below what the vendor's sounds give the amplifier.
+    talk_max_gain: 1.0
+
+# The talk of the app comes to the stream server of the cameras on this path (talk.start).
+mowbite_camera:
+  ros__parameters:
+    talk_path: talk
 
 # tron_vision, the camera AI on a side camera: left with MOWBITE_VISION=on, right with MOWBITE_RIGHT=on as a second
 # instance in the namespace /right. These values hold for both.

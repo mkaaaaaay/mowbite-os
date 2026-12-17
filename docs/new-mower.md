@@ -1102,6 +1102,14 @@ Around `mowbite_camera`:
   addresses of the interfaces it sees, so in Docker it needs the host network.
 - `position` in `hw/cameras` (`front`, `rear`, `left`, `right`; empty when unknown or not fixed) says where the camera
   looks, not where it sits; the app's switch between cameras goes by it.
+- Talk of the app over the speaker (`talk.start`, optional): needs a sound card (`mowbite_sound` with `output: alsa`,
+  not a board behind `hw/sound`), the stream server of a camera with `webrtc`, `talk_path` under `mowbite_camera`
+  (the Tron: `talk`) and `talk_max_gain` under `mowbite_sound` (0 to 1; 0 offers no talk). The app sends Opus over
+  WHIP to `webrtc_port`; `mowbite_talk`, a process of its own, reads it over RTSP on the loopback address
+  (`talk_rtsp_port`, default 8554, which no camera of the platform may use) and hands it to the player, before which
+  every other sound ends the talk. Set `talk_max_gain` from a measurement on the mower: speech comes limited to
+  -6 dBFS and plays at the gain of the volume, at most this. `test_talk.py` of `mowbite_sim` runs it with
+  `mowbite_talk_sender` in place of the app.
 
 ## 9. Obstacle sensors (optional)
 
