@@ -135,9 +135,10 @@ class TestSound(unittest.TestCase):
         for method in ("sound.play", "sound.stop", "sound.volume", "sound.upload", "sound.delete", "sound.set_quiet"):
             self.assertIn(method, methods)
         listed = self.rpc("sound.list")["result"]
-        self.assertEqual(len(listed["situations"]), 14)
-        with_file = {s["name"] for s in listed["situations"] if s["file"]}
-        self.assertEqual(with_file, set(CODES))
+        self.assertEqual(len(listed["situations"]), 15)
+        with_file = {s["name"]: s["file"]["source"] for s in listed["situations"] if s["file"]}
+        # The vendor's, and the one the OS makes itself where the vendor has none.
+        self.assertEqual(with_file, {**{name: "vendor" for name in CODES}, "BACKWARDS_START": "os"})
         self.assertEqual(listed["volume"], 60)
         self.assertTrue(os.path.isfile(os.path.join(DATA_DIR, "sounds", "MOWING_START.wav")))
         # The first values after the start only set the scene.
@@ -155,6 +156,11 @@ class TestSound(unittest.TestCase):
         refused = self.rpc("sound.play", {"situation": "DOCKING_FAILED"})
         self.assertEqual(refused["error"]["code"], -32600)
         self.assertEqual(refused["error"]["data"]["reason"], "NO_FILE")
+        before = len(self.played())
+        self.publish_event("BACKWARDS_START", seconds=2)
+        self.wait_line(lambda l: l == {"event": "start", "situation": "BACKWARDS_START", "gain": 0.36, "rate": 16000},
+                       after=before)
+        self.wait_line(lambda l: l["event"] == "done" and l["situation"] == "BACKWARDS_START", after=before)
 
     def test_2a_the_quiet_time_makes_it_quieter(self):
         self.tz_pub.publish(String(data="UTC0"))

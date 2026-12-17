@@ -300,6 +300,7 @@ void MowingPart::Hold(CoreAccess core, int why, const Reason& reason) {
   pause_ |= why;
   blade_carry_ = false;
   plan_back_seen_.reset();
+  plan_back_announced_ = false;
   if (why == kPauseGps) gps_good_since_.reset();
   // An obstacle behind holds the leg backwards until it is seen free; any other pause ends backing out.
   if (why & ~kPauseObstacle) {
@@ -496,11 +497,18 @@ bool MowingPart::BackwardsReady(CoreAccess core, double now_s) {
   const ObstaclePart& obstacles = core.obstacle_part();
   if (!BackwardsWatched(core)) return true;
   if (obstacles.WatchSees()) {
-    if (!plan_back_seen_) plan_back_seen_ = now_s;
+    if (!plan_back_seen_) {
+      plan_back_seen_ = now_s;
+      if (!std::exchange(plan_back_announced_, true)) {
+        core.AddEvent("BACKWARDS_START",
+                      {{"seconds", static_cast<int>(kBackLook)}, {"severity", "info"}, {"resume", "auto"}});
+      }
+    }
     if (now_s - *plan_back_seen_ < kBackLook) return false;
     plan_back_seen_.reset();
     plan_back_wait_.reset();
     plan_back_told_ = false;
+    plan_back_announced_ = false;
     return true;
   }
   plan_back_seen_.reset();
@@ -1160,6 +1168,7 @@ void MowingPart::Leave(CoreAccess core) {
   plan_back_seen_.reset();
   plan_back_wait_.reset();
   plan_back_told_ = false;
+  plan_back_announced_ = false;
   core.obstacle_part().ClearSeen();
   spinup_since_.reset();
   gps_good_since_.reset();

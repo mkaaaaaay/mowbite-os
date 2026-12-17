@@ -144,8 +144,9 @@ class MowingPart {
   // Watch sensors that are armed and set up: a path backwards of the plan goes only while they see. A mower without
   // them goes blind, the blade off (G89).
   bool BackwardsWatched(CoreFacts core) const;
-  // A path backwards of the plan may begin: at once without watch sensors, else once they saw for kBackLook s; told
-  // once after obstacle_watch_wait s without sight, then it waits on.
+  // A path backwards of the plan may begin: at once without watch sensors, else once they saw for kBackLook s, with
+  // BACKWARDS_START when they begin to see (a sound for people near by; nothing waits for it); told once after
+  // obstacle_watch_wait s without sight, then it waits on.
   bool BackwardsReady(CoreAccess core, double now_s);
   void TickBackwards(CoreAccess core);
   // Asks the planner to cut the rest of the plan by the circles kept now and the ones added (from a hold).
@@ -248,10 +249,11 @@ class MowingPart {
   };
   std::optional<Back> back_;
   // A path backwards of the plan waits for the watch sensors: since when they see, since when it waits, whether it
-  // told that it does.
+  // told that it does, whether this begin was announced (BACKWARDS_START).
   std::optional<double> plan_back_seen_;
   std::optional<double> plan_back_wait_;
   bool plan_back_told_ = false;
+  bool plan_back_announced_ = false;
   // Getting free of a place where the follower refused the turn at the start of a way (OUTSIDE with its ways): the
   // poses of the way out, whether it goes back, the reason of the way, since when it waits for the watch sensors; the
   // tries at the place so far.

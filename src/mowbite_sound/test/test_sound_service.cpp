@@ -129,10 +129,12 @@ TEST(SoundService, EventsAndStatesBecomeSituations) {
   f.service->OnEvent(f.Event("SCHEDULE_START", {{"seconds", 10}}), 14);
   f.service->OnEvent(f.Event("SCHEDULE_START_CANCELED", {{"source", "rpc"}}), 15);
   f.service->OnEvent(f.Event("STATE", {{"state", "MANUAL_MOWING"}}), 16);
+  f.service->OnEvent(f.Event("BACKWARDS_START", {{"seconds", 2}}), 17);
   EXPECT_EQ(f.sink.calls, (std::vector<std::string>{"play MOWING_START", "play MOWING_PAUSED", "play MOWING_COMPLETE",
                                                      "play DOCKING_START", "play RAIN_DETECTED", "play LOW_BATTERY",
                                                      "play DOCKING_FAILED", "play AREA_RECORDING_MODE",
-                                                     "play SCHEDULE_START", "play MANUAL_MOWING_START"}));
+                                                     "play SCHEDULE_START", "play MANUAL_MOWING_START",
+                                                     "play BACKWARDS_START"}));
 }
 
 TEST(SoundService, ASituationPlaysAtMostOnceInMinGap) {
@@ -386,6 +388,9 @@ TEST(SoundService, TheQuietTimeMakesTheAnnouncementsQuieterOrMutesThem) {
   // The warnings keep their volume.
   f.service->OnEvent(f.Event("SCHEDULE_START"), 2);
   EXPECT_DOUBLE_EQ(f.sink.cues.back().gain, 0.8 * 0.6 * 0.6);
+  f.service->OnEvent(f.Event("BACKWARDS_START"), 2);
+  EXPECT_EQ(f.sink.cues.back().situation, "BACKWARDS_START");
+  EXPECT_DOUBLE_EQ(f.sink.cues.back().gain, 0.8 * 0.6 * 0.6);
   f.service->OnDriverEmergency(true, 1, 3);
   EXPECT_DOUBLE_EQ(f.sink.cues.back().gain, 0.8 * 0.6 * 0.6);
   f.service->OnDriverEmergency(false, 0, 4);
@@ -402,6 +407,7 @@ TEST(SoundService, TheQuietTimeMakesTheAnnouncementsQuieterOrMutesThem) {
   const size_t before = f.sink.cues.size();
   f.service->OnEvent(f.Event("DOCKING_FAILED"), 30);
   f.service->OnEvent(f.Event("SCHEDULE_START"), 31);
+  f.service->OnEvent(f.Event("BACKWARDS_START"), 31);
   f.service->OnDriverEmergency(true, 1, 32);
   EXPECT_EQ(f.sink.cues.size(), before);
   // sound.play is not held.
@@ -421,7 +427,7 @@ TEST(SoundService, ListShowsEverySituationAndPlayAndStopReachTheSink) {
   const auto list = f.service->Call("sound.list", Json::object(), 0);
   ASSERT_TRUE(list && list->ok);
   const Json& situations = list->result["situations"];
-  ASSERT_EQ(situations.size(), 14u);
+  ASSERT_EQ(situations.size(), mowbite_api::SoundSituations().size());
   EXPECT_EQ(situations[0]["name"], "MOWING_START");
   EXPECT_EQ(situations[0]["file"],
             (Json{{"source", "vendor"}, {"size", 1000}, {"sha256", kSha}, {"seconds", 1.5}}));
@@ -917,6 +923,64 @@ TEST(SoundUpload, WithoutAVendorsSoundDeleteLeavesNone) {
   ASSERT_TRUE(deleted && deleted->ok);
   EXPECT_EQ(deleted->result, (Json{{"situation", "RAIN_DETECTED"}, {"source", nullptr}, {"file", nullptr}}));
   EXPECT_EQ(f.service->Call("sound.play", {{"situation", "RAIN_DETECTED"}}, 0)->data["reason"], "NO_FILE");
+}
+
+TEST(SoundUpload, TheSoundOfTheOsPlaysWhereTheVendorHasNoneAndComesBackAfterAnUpload) {
+  UploadFixture f;
+  EXPECT_EQ(f.List("BACKWARDS_START"), Json());
+  ASSERT_EQ(f.service->MakeOsSounds(), "");
+  const Json os = f.List("BACKWARDS_START");
+  EXPECT_EQ(os["source"], "os");
+  const std::string wav = ReadAll(f.dir.path + "/os/BACKWARDS_START.wav");
+  EXPECT_EQ(os["sha256"], Sha(wav));
+  EXPECT_EQ(os["size"], wav.size());
+  EXPECT_LT(os["seconds"].get<double>(), 0.5);
+  // Only for situations without a sound of the vendor; none goes to sounds.json.
+  EXPECT_EQ(f.List("MOWING_START")["source"], "vendor");
+  EXPECT_EQ(f.List("RAIN_DETECTED"), Json());
+  EXPECT_EQ(ReadAll(f.dir.path + "/sounds.json").find("\"os\""), std::string::npos);
+  // Played for its event and by sound.play, from the folder of the OS.
+  f.service->OnEvent(f.Event("BACKWARDS_START", {{"seconds", 2}}), 1);
+  ASSERT_EQ(f.sink.cues.back().situation, "BACKWARDS_START");
+  EXPECT_EQ(f.sink.cues.back().path, f.dir.path + "/os/BACKWARDS_START.wav");
+  EXPECT_EQ(f.sink.cues.back().sha256, Sha(wav));
+  EXPECT_FALSE(f.sink.cues.back().alarm);
+  ASSERT_TRUE(f.service->Call("sound.play", {{"situation", "BACKWARDS_START"}}, 0)->ok);
+  EXPECT_EQ(f.service->ActiveWavs().at(Sha(wav)), f.dir.path + "/os/BACKWARDS_START.wav");
+  // An upload plays instead; deleting it brings the sound of the OS back.
+  const std::string file = Sound(1);
+  ASSERT_TRUE(f.Upload("BACKWARDS_START", file).ok);
+  EXPECT_EQ(f.List("BACKWARDS_START")["source"], "upload");
+  f.service->OnEvent(f.Event("BACKWARDS_START"), 20);
+  EXPECT_EQ(f.sink.cues.back().path, f.UploadFile("BACKWARDS_START", file, ".wav"));
+  const auto deleted = f.service->Call("sound.delete", {{"situation", "BACKWARDS_START"}}, 0);
+  ASSERT_TRUE(deleted && deleted->ok);
+  EXPECT_EQ(deleted->result, (Json{{"situation", "BACKWARDS_START"}, {"source", "os"}, {"file", os}}));
+  f.service->OnEvent(f.Event("BACKWARDS_START"), 40);
+  EXPECT_EQ(f.sink.cues.back().path, f.dir.path + "/os/BACKWARDS_START.wav");
+  // Made again at every start, the same file.
+  SoundService again(f.config, &f.sink);
+  EXPECT_EQ(again.Load(), "");
+  EXPECT_EQ(again.MakeOsSounds(), "");
+  EXPECT_EQ(ReadAll(f.dir.path + "/os/BACKWARDS_START.wav"), wav);
+}
+
+TEST(SoundUpload, AMowerThatNeverMeetsTheSituationsHasNoSoundOfTheOs) {
+  UploadFixture f;
+  f.config.os_sounds = false;
+  SoundService service(f.config, &f.sink);
+  EXPECT_EQ(service.MakeOsSounds(), "");
+  EXPECT_FALSE(fs::exists(f.dir.path + "/os"));
+  EXPECT_EQ(service.Call("sound.play", {{"situation", "BACKWARDS_START"}}, 0)->data["reason"], "NO_FILE");
+}
+
+TEST(SoundUpload, WithoutRoomForTheSoundOfTheOsTheSituationHasNone) {
+  UploadFixture f;
+  // A file where the folder of the OS would be.
+  std::ofstream(f.dir.path + "/os") << "in the way";
+  EXPECT_NE(f.service->MakeOsSounds(), "");
+  EXPECT_EQ(f.List("BACKWARDS_START"), Json());
+  EXPECT_EQ(f.service->Call("sound.play", {{"situation", "BACKWARDS_START"}}, 0)->data["reason"], "NO_FILE");
 }
 
 TEST(SoundUpload, ARefusedFileLeavesTheSoundBeforeAlone) {

@@ -155,7 +155,8 @@ Duties:
   follow the sounds of the OS, each encoded from its WAV by `lame` (parameter `encoder`, a program of its own in the
   image) as a 16 kHz mono MP3; `test_nx60i_sound.py` of `mowbite_sim` runs this against `fake_xcore` with both
   versions of the services and without them. A mower with a sound card at the computer needs none of this (ALSA,
-  `output: alsa`).
+  `output: alsa`). Where the vendor has no announcement, the OS plays a sound of its own (now for `BACKWARDS_START`,
+  source `os` in `sound.list`); a mower without a sensor behind it never meets that situation: `os_sounds: false`.
 - Capabilities: `board` names the board the driver speaks to (`xcore`) and `board_variant` as which mower it runs
   where one board runs several (the variant of the xCore firmware, `YardForce`); `system.info` shows both as `board`
   with `type` and `variant`, null where the driver names none. `platform` is the same name as in the geometry file;
@@ -1182,7 +1183,9 @@ shows it on the simulated Tron.
   `mowbite_safety`; nothing is driven around on such an area, a path backwards that gets stuck waits for the user.
   With a watch that is set up and `obstacle_mode` stop or more the path begins once the watch saw for 2 s and the
   mower stands as soon as it sees no more (`WAITING_FOR_SIGHT` after `obstacle_watch_wait`, it never goes without);
-  objects behind hold it. A mower without `obstacle_watch_sources` drives these paths blind: measure before the
+  objects behind hold it. When the watch begins to see, the logic tells `BACKWARDS_START` and `mowbite_sound` plays
+  a short sound of its own for it (an upload of the owner instead); the start does not wait for the sound, which is
+  a comfort for people near by and no protection. A mower without `obstacle_watch_sources` drives these paths blind: measure before the
   first strip that what it meets behind stops it (a rear bumper that latches the emergency, the stall of the
   follower) and how far it gets until then, as part of its safety measurement.
 - Photos only while `obstacles/photos_wanted` (latched) is true: then at most one `hw/obstacle_images` a second, the

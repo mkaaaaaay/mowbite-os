@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -122,6 +124,34 @@ TEST(RunProgram, KillsWhatTakesTooLongAndNamesAMissingProgram) {
   EXPECT_EQ(code, 0);
   EXPECT_FALSE(RunProgram({"/bin/sleep", "5"}, 0.3, &error, &code));
   EXPECT_EQ(code, -1);
+}
+
+TEST(Wav, TheSoundOfTheOsIsShortAndSoft) {
+  EXPECT_FALSE(OsSound("MOWING_START"));
+  const auto tone = OsSound("BACKWARDS_START");
+  ASSERT_TRUE(tone);
+  std::string error;
+  const auto read = DecodeWav(EncodeWav(*tone), &error);
+  ASSERT_TRUE(read) << error;
+  EXPECT_GE(read->Seconds(), kMinSeconds);
+  EXPECT_LT(read->Seconds(), 0.5);
+  // Softer than the alarm, faded in and out: no click at either end.
+  const auto loudest = [](const Wav& wav) {
+    int peak = 0;
+    for (const int16_t s : wav.samples) peak = std::max(peak, std::abs(static_cast<int>(s)));
+    return peak;
+  };
+  EXPECT_LT(loudest(*read), loudest(AlarmTone()));
+  EXPECT_GT(loudest(*read), 0);
+  EXPECT_LE(std::abs(read->samples.front()), 100);
+  EXPECT_LE(std::abs(read->samples.back()), 100);
+  // Two tones with a pause between them.
+  size_t pauses = 0;
+  for (size_t i = 1; i < read->samples.size(); ++i) {
+    pauses += read->samples[i] == 0 && read->samples[i - 1] != 0 && i + 400 < read->samples.size() &&
+              std::all_of(read->samples.begin() + i, read->samples.begin() + i + 400, [](int16_t s) { return s == 0; });
+  }
+  EXPECT_EQ(pauses, 1u);
 }
 
 TEST(Wav, TheAlarmToneIsAWavTheOsPlays) {

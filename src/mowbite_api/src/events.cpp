@@ -2801,6 +2801,12 @@ const std::vector<EventEntry>& Events() {
             {Text("reason", "Why it does not see (x-reasons)"), Text("source", "The sensor, e.g. rear"),
              Text("severity", "Always warning", true, {"warning"}), Text("resume", "Always auto", true, {"auto"})},
             WatchReasons(), "warning", "auto"),
+      Event("BACKWARDS_START", "logic",
+            "A path backwards of the plan (an area driven as a strip) begins in seconds: the sensors that watch behind "
+            "the mower (obstacle_watch_sources) began to see. Once per begin, also after a stop for lost sight; never "
+            "on a mower without such a sensor. For the warning sound only: the mower starts after the fixed seconds "
+            "while the sensors see, whatever plays",
+            Notice({Integer("seconds", "s", "When the mower starts backwards", true)})),
       Event("STUCK", "logic",
             "A path of mowing got stuck (no progress, or the wheels turned while the mower stood): the mower backs "
             "out stuck_back_distance m straight along its heading, the blade off until the path goes on, the watch "

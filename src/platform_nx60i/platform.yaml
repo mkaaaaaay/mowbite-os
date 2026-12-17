@@ -121,3 +121,5 @@ mowbite_sound:
     device: ""
     vendor_dirs: [""]
     vendor_codes: [""]
+    # No sensor behind it: it never announces a path backwards (BACKWARDS_START).
+    os_sounds: false

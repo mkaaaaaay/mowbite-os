@@ -152,6 +152,7 @@ class TestMowingStrip(unittest.TestCase):
         self.assertIsNotNone(p.event(since, "AREA", 60, area_id="strip"), [e["type"] for e in p.events[since:]])
         self.assertIsNotNone(p.event(since, "BLADES", 120, enabled=True), "the blade never ran")
         self.next_backing()
+        self.assertIsNotNone(p.event(since, "BACKWARDS_START", 0.1, seconds=2), [e["type"] for e in p.events[since:]])
         self.assertFalse(p.hw.blade_on, "the blade runs backing up")
         state = p.truth()
         self.assertTrue(-0.45 < state["y"] < 0.45 and state["x"] > 0.9, state)

@@ -45,7 +45,8 @@ using Convert = std::function<Converted(const std::string& mp3, const std::strin
 
 // The sound of a situation as sounds.json keeps it; the files are <name>.mp3 (original) and <name>.wav.
 struct SoundFile {
-  // vendor: an announcement of the maker of the mower; upload: one of the user.
+  // vendor: an announcement of the maker of the mower; upload: one of the user; os: made by the OS (OsSound), never
+  // in sounds.json.
   std::string source;
   // The vendor's code of the announcement, empty for an upload.
   std::string code;
@@ -107,8 +108,8 @@ struct UploadJob {
 using mowbite_bridge::RpcOutcome;
 
 // The quiet time of the sounds: muted, or quieter at volume % of the volume. The warnings (the alarm of an emergency,
-// the announcement of a start of the schedule) keep their volume unless warnings is quiet. sound.play is not
-// affected, volume 0 stays silent.
+// the announcement of a start of the schedule or of a path backwards) keep their volume unless warnings is quiet.
+// sound.play is not affected, volume 0 stays silent.
 struct SoundQuiet {
   mowbite_time::QuietTime time;
   bool mute = false;
@@ -133,6 +134,9 @@ struct SoundConfig {
   bool ask_speaker = false;
   // Volume of the talk of the app (0 to 100) without one in sounds.json.
   int talk = 80;
+  // The sounds the OS makes itself (OsSound); off where the mower never meets their situations (no sensor behind it
+  // for BACKWARDS_START).
+  bool os_sounds = true;
 };
 
 // What FinishUpload found: the file when it is good, else the refusal or error to answer with.
@@ -151,7 +155,7 @@ std::string UploadPath(const std::string& dir, const std::string& situation, con
 
 // The sounds of the mower without ROS: which situation an event or a change of state means, the emergency over all of
 // them, the RPC methods sound.* and sounds.json. An upload of the user plays instead of the vendor's announcement,
-// which stays for sound.delete.
+// which stays for sound.delete; the sound of the OS plays where neither is.
 class SoundService {
  public:
   SoundService(SoundConfig config, Sink* sink);
@@ -161,6 +165,9 @@ class SoundService {
   std::string Load();
   // The vendor's files after an import; writes sounds.json, "" or why it could not.
   std::string SetFiles(std::map<std::string, SoundFile> files);
+  // Writes the sounds of the OS to <dir>/os where os_sounds is on; "" or why one could not be (that situation then has
+  // none of the OS).
+  std::string MakeOsSounds();
   const std::map<std::string, SoundFile>& files() const { return files_; }
   const std::map<std::string, SoundFile>& uploads() const { return uploads_; }
   int volume() const { return volume_; }
@@ -239,12 +246,13 @@ class SoundService {
   double Gain(double volume) const;
   // Whether the quiet time holds the sounds now.
   bool Quiet() const;
-  // The upload of the situation, else the vendor's file; null for none.
+  // The upload of the situation, else the vendor's file, else the one of the OS; null for none.
   const SoundFile* Active(const std::string& situation) const;
   std::string WavOf(const std::string& situation) const;
   // The cue of a situation with a sound.
   Cue CueOf(const std::string& situation, double gain, bool alarm = false) const;
   std::string UploadDir() const;
+  std::string OsDir() const;
   void RemoveUpload(const std::string& situation, const std::string& sha256) const;
   // Bytes of all originals and WAVs but those of the upload of situation.
   int64_t StoredBytes(const std::string& situation) const;
@@ -269,9 +277,10 @@ class SoundService {
   SoundConfig config_;
   Sink* sink_;
   std::vector<std::string> offered_;
-  // The vendor's announcements and the uploads, by situation.
+  // The vendor's announcements, the uploads and the sounds of the OS, by situation.
   std::map<std::string, SoundFile> files_;
   std::map<std::string, SoundFile> uploads_;
+  std::map<std::string, SoundFile> os_;
   std::optional<Upload> upload_;
   std::optional<UploadJob> upload_job_;
   int volume_;

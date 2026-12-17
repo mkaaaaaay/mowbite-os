@@ -134,6 +134,8 @@ class SoundNode : public rclcpp::Node {
     std::filesystem::create_directories(config_.sound.dir, error);
     const std::string problem = service_.Load();
     if (!problem.empty()) RCLCPP_ERROR(get_logger(), "%s; the vendor's sounds are taken again", problem.c_str());
+    const std::string os_problem = service_.MakeOsSounds();
+    if (!os_problem.empty()) RCLCPP_ERROR(get_logger(), "Sounds of the OS not written: %s", os_problem.c_str());
     board_ = dynamic_cast<BoardSink*>(sink_.get());
     if (board_) ListenToBoard();
 
@@ -164,6 +166,7 @@ class SoundNode : public rclcpp::Node {
     config.talk_program = declare_parameter("talk_program", std::string());
     const int64_t volume = declare_parameter("volume", static_cast<int64_t>(sound.volume));
     sound.min_gap = declare_parameter("min_gap", sound.min_gap);
+    sound.os_sounds = declare_parameter("os_sounds", sound.os_sounds);
     config.vendor_dirs = declare_parameter("vendor_dirs", std::vector<std::string>{});
     const auto codes = declare_parameter("vendor_codes", std::vector<std::string>{});
     const std::string data_dir = declare_parameter("data_dir", std::string());

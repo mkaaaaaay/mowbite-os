@@ -26,6 +26,7 @@ constexpr char kStoreFile[] = "sounds.json";
 // The group of x-reasons whose reasons the refusals of sound.* carry.
 constexpr char kRefused[] = "SOUND_REFUSED";
 constexpr char kUploadFolder[] = "upload";
+constexpr char kOsFolder[] = "os";
 constexpr char kTestMethod[] = "sound.test";
 constexpr char kSpeakerMethod[] = "sound.speaker";
 constexpr char kLoginToneMethod[] = "sound.login_tone";
@@ -352,6 +353,28 @@ std::string SoundService::SetFiles(std::map<std::string, SoundFile> files) {
   return Save();
 }
 
+std::string SoundService::MakeOsSounds() {
+  os_.clear();
+  if (!config_.os_sounds) return "";
+  const std::string dir = OsDir();
+  std::error_code made;
+  fs::create_directories(dir, made);
+  std::string problems;
+  for (const auto& situation : mowbite_api::SoundSituations()) {
+    const std::optional<Wav> wav = OsSound(situation.name);
+    if (!wav) continue;
+    const std::string bytes = EncodeWav(*wav);
+    std::string error;
+    if (!mowbite_hold::WriteFileAtomic(SoundPath(dir, situation.name, ".wav"), bytes, &error)) {
+      problems += (problems.empty() ? "" : "; ") + situation.name + ": " + error;
+      continue;
+    }
+    os_[situation.name] = {"os", "", static_cast<int64_t>(bytes.size()), mowbite_map::Sha256Hex(bytes),
+                           wav->Seconds()};
+  }
+  return problems;
+}
+
 std::string SoundService::Save() {
   Json situations = Json::object();
   for (const auto& [name, file] : files_) situations[name] = ToJson(file);
@@ -437,6 +460,8 @@ void SoundService::OnEvent(const Json& event, double now) {
     Announce("DOCKING_FAILED", now);
   } else if (type == "SCHEDULE_START") {
     Announce("SCHEDULE_START", now);
+  } else if (type == "BACKWARDS_START") {
+    Announce("BACKWARDS_START", now);
   }
 }
 
@@ -501,7 +526,7 @@ bool SoundService::Announce(const std::string& situation, double now) {
   const bool alarm = situation == "EMERGENCY" || situation == "LIFT_TRIGGERED";
   if (InEmergency() && !alarm) return false;
   if (volume_ == 0) return false;
-  const bool warning = alarm || situation == "SCHEDULE_START";
+  const bool warning = alarm || situation == "SCHEDULE_START" || situation == "BACKWARDS_START";
   const bool quiet = Quiet() && (!warning || quiet_.warnings_quiet);
   if (quiet && quiet_.mute) return false;
   const double gain = Gain(quiet ? volume_ * quiet_.volume / 100.0 : volume_);
@@ -547,13 +572,16 @@ const SoundFile* SoundService::Active(const std::string& situation) const {
   const auto upload = uploads_.find(situation);
   if (upload != uploads_.end()) return &upload->second;
   const auto vendor = files_.find(situation);
-  return vendor == files_.end() ? nullptr : &vendor->second;
+  if (vendor != files_.end()) return &vendor->second;
+  const auto os = os_.find(situation);
+  return os == os_.end() ? nullptr : &os->second;
 }
 
 std::string SoundService::WavOf(const std::string& situation) const {
   const auto upload = uploads_.find(situation);
-  if (upload == uploads_.end()) return SoundPath(config_.dir, situation, ".wav");
-  return UploadPath(UploadDir(), situation, upload->second.sha256, ".wav");
+  if (upload != uploads_.end()) return UploadPath(UploadDir(), situation, upload->second.sha256, ".wav");
+  if (!files_.count(situation) && os_.count(situation)) return SoundPath(OsDir(), situation, ".wav");
+  return SoundPath(config_.dir, situation, ".wav");
 }
 
 Cue SoundService::CueOf(const std::string& situation, double gain, bool alarm) const {
@@ -570,6 +598,10 @@ std::map<std::string, std::string> SoundService::ActiveWavs() const {
 
 std::string SoundService::UploadDir() const {
   return config_.dir + "/" + kUploadFolder;
+}
+
+std::string SoundService::OsDir() const {
+  return config_.dir + "/" + kOsFolder;
 }
 
 void SoundService::RemoveUpload(const std::string& situation, const std::string& sha256) const {

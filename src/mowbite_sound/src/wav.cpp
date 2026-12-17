@@ -1,5 +1,6 @@
 #include "mowbite_sound/wav.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace mowbite_sound {
@@ -38,6 +39,35 @@ Wav AlarmTone() {
     wav.samples.insert(wav.samples.end(), static_cast<size_t>(kPause * kRate), 0);
   }
   return wav;
+}
+
+namespace {
+
+// Two soft tones rising a fifth, each faded in and out, 0.35 s in all: short and gentle, still heard near the mower.
+Wav BackwardsTone() {
+  constexpr uint32_t kRate = 16000;
+  constexpr double kTone = 0.15, kGap = 0.05, kFade = 0.03, kLevel = 12000.0;
+  const double pitches[] = {660.0, 990.0};
+  const auto length = static_cast<uint32_t>(kTone * kRate);
+  const auto fade = static_cast<uint32_t>(kFade * kRate);
+  Wav wav;
+  wav.rate = kRate;
+  for (const double pitch : pitches) {
+    if (!wav.samples.empty()) wav.samples.insert(wav.samples.end(), static_cast<size_t>(kGap * kRate), 0);
+    for (uint32_t i = 0; i < length; ++i) {
+      const uint32_t edge = std::min(i, length - 1 - i);
+      const double envelope = edge >= fade ? 1.0 : 0.5 - 0.5 * std::cos(M_PI * edge / fade);
+      wav.samples.push_back(static_cast<int16_t>(kLevel * envelope * std::sin(2.0 * M_PI * pitch * i / kRate)));
+    }
+  }
+  return wav;
+}
+
+}  // namespace
+
+std::optional<Wav> OsSound(const std::string& situation) {
+  if (situation == "BACKWARDS_START") return BackwardsTone();
+  return std::nullopt;
 }
 
 std::string RateRange() {

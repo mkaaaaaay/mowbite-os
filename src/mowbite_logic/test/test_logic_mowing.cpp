@@ -3172,6 +3172,8 @@ TEST(LogicStrip, WithoutWatchSensorsThePathBackwardsGoesAtOnceWithTheBladeOff) {
   ASSERT_EQ(step.kind, JobStep::Kind::kFollow);
   EXPECT_TRUE(step.path.reverse);
   EXPECT_EQ(step.start_index, 0u);
+  // Nothing to announce without sight behind: the warning sound belongs to mowers that see there.
+  EXPECT_FALSE(Find(core.TakeEvents(), "BACKWARDS_START"));
   // Lane poses backwards switch no blade on, neither on the way nor at the end.
   core.OnJobProgress(2);
   EXPECT_FALSE(core.BladeWanted());
@@ -3217,6 +3219,33 @@ TEST(LogicStrip, WithWatchSensorsThePathBackwardsWaitsUntilTheySawForAWhile) {
   EXPECT_FALSE(core.BladeWanted());
 }
 
+TEST(LogicStrip, TheBeginBackwardsIsAnnouncedOnceAndTheMowerGoesAfterTheFixedTimeAlone) {
+  TestCore core = AtTheEndOfTheStrip(Watched);
+  core.OnObstacleStatus(Rear(false, "NO_SIGNAL"), 0.5);
+  EXPECT_EQ(core.NextJobStep(0.5).kind, JobStep::Kind::kNone);
+  EXPECT_FALSE(Find(core.TakeEvents(), "BACKWARDS_START"));
+  // The sensors begin to see: announced with the time until the start.
+  core.OnObstacleStatus(Rear(true), 1.0);
+  EXPECT_EQ(core.NextJobStep(1.0).kind, JobStep::Kind::kNone);
+  auto events = core.TakeEvents();
+  const Event* announced = Find(events, "BACKWARDS_START");
+  ASSERT_NE(announced, nullptr);
+  EXPECT_EQ(announced->details.at("seconds"), static_cast<int>(kBackLook));
+  EXPECT_EQ(announced->details.at("severity"), "info");
+  // A blink of the sight starts the time again but announces nothing more.
+  core.OnObstacleStatus(Rear(false, "NO_SIGNAL"), 1.5);
+  EXPECT_EQ(core.NextJobStep(1.5).kind, JobStep::Kind::kNone);
+  core.OnObstacleStatus(Rear(true), 1.6);
+  EXPECT_EQ(core.NextJobStep(1.6).kind, JobStep::Kind::kNone);
+  EXPECT_FALSE(Find(core.TakeEvents(), "BACKWARDS_START"));
+  // The start comes from the time alone: the logic has no way to hear whether a sound played.
+  core.OnObstacleStatus(Rear(true), 1.6 + kBackLook);
+  const JobStep step = core.NextJobStep(1.6 + kBackLook);
+  ASSERT_EQ(step.kind, JobStep::Kind::kFollow);
+  EXPECT_TRUE(step.path.reverse);
+  EXPECT_FALSE(Find(core.TakeEvents(), "BACKWARDS_START"));
+}
+
 TEST(LogicStrip, SightLostOnThePathBackwardsStopsTheMowerUntilItIsBack) {
   TestCore core = AtTheEndOfTheStrip(Watched);
   core.OnObstacleStatus(Rear(true), 1.0);
@@ -3241,9 +3270,11 @@ TEST(LogicStrip, SightLostOnThePathBackwardsStopsTheMowerUntilItIsBack) {
   core.OnLegEnded(LegEnd::kCanceled, 2, Reason("CANCELED", "canceled"));
   EXPECT_EQ(core.RobotState().pause_reason, "");
   EXPECT_EQ(core.NextJobStep(5.0).kind, JobStep::Kind::kNone);
-  // Seen again for kBackLook s: on from the pose it got to.
+  // Seen again for kBackLook s: on from the pose it got to, announced again.
+  core.TakeEvents();
   core.OnObstacleStatus(Rear(true), 6.0);
   EXPECT_EQ(core.NextJobStep(6.0).kind, JobStep::Kind::kNone);
+  EXPECT_TRUE(Find(core.TakeEvents(), "BACKWARDS_START"));
   core.OnObstacleStatus(Rear(true), 6.0 + kBackLook);
   const JobStep step = core.NextJobStep(6.0 + kBackLook);
   ASSERT_EQ(step.kind, JobStep::Kind::kFollow);

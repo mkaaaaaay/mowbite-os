@@ -1746,8 +1746,10 @@ const std::vector<Method>& Methods() {
                     {Text("name", "Name of the situation", true, SoundSituationNames()),
                      Text("event", "What makes the OS play it, in English"),
                      Nullable(Object("file", "Its sound, null without one",
-                                     {Text("source", "vendor: of the maker of the mower; upload: of the user", true,
-                                           {"vendor", "upload"}),
+                                     {Text("source",
+                                           "vendor: of the maker of the mower; upload: of the user; os: made by "
+                                           "MowBite OS where the maker has none",
+                                           true, {"vendor", "upload", "os"}),
                                       Integer("size", "Bytes of the original"),
                                       Text("sha256", "SHA-256 of the original"),
                                       Number("seconds", "s", "How long it plays")}))}),
@@ -1830,14 +1832,14 @@ const std::vector<Method>& Methods() {
                Text("sha256", "SHA-256 of the file", false)}),
        kSoundOffered},
       {"sound.delete", "mowbite_sound",
-       "Deletes the upload of a situation, so that the vendor's sound plays again, or none without one; nothing to "
-       "delete is no error. -32004 while an update holds the mower",
+       "Deletes the upload of a situation, so that the vendor's sound plays again, else the one of the OS, or none "
+       "without either; nothing to delete is no error. -32004 while an update holds the mower",
        Object("params", "The situation", {Text("situation", "A name of sound.list", true, SoundSituationNames())}),
        Object("result", "The sound of the situation now, as sound.list has it",
               {Text("situation", "The situation"),
-               Nullable(Text("source", "vendor, or null without a sound", true, {"vendor"})),
+               Nullable(Text("source", "vendor or os, or null without a sound", true, {"vendor", "os"})),
                Nullable(Object("file", "Its sound, null without one",
-                               {Text("source", "Always vendor", true, {"vendor"}),
+                               {Text("source", "vendor or os", true, {"vendor", "os"}),
                                 Integer("size", "Bytes of the original"), Text("sha256", "SHA-256 of the original"),
                                 Number("seconds", "s", "How long it plays")}))}),
        kSoundOffered},
@@ -2277,6 +2279,7 @@ const std::vector<SoundSituation>& SoundSituations() {
       {"EMERGENCY", "An emergency begins without LIFT or LIFT_MULTIPLE"},
       {"LIFT_TRIGGERED", "An emergency with LIFT or LIFT_MULTIPLE begins, or one of them joins it"},
       {"SCHEDULE_START", "SCHEDULE_START: a plan of the schedule starts in seconds"},
+      {"BACKWARDS_START", "BACKWARDS_START: a path backwards of a strip begins in seconds"},
   };
   return situations;
 }

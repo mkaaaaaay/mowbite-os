@@ -1379,6 +1379,9 @@
           "$ref": "#/$defs/event.WAITING_FOR_SIGHT"
         },
         {
+          "$ref": "#/$defs/event.BACKWARDS_START"
+        },
+        {
           "$ref": "#/$defs/event.STUCK"
         },
         {
@@ -2293,6 +2296,86 @@
       ],
       "type": "object",
       "x-emitter": "host"
+    },
+    "event.BACKWARDS_START": {
+      "additionalProperties": false,
+      "description": "A path backwards of the plan (an area driven as a strip) begins in seconds: the sensors that watch behind the mower (obstacle_watch_sources) began to see. Once per begin, also after a stop for lost sight; never on a mower without such a sensor. For the warning sound only: the mower starts after the fixed seconds while the sensors see, whatever plays",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "seconds": {
+          "description": "When the mower starts backwards",
+          "type": "integer",
+          "x-unit": "s"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "BACKWARDS_START",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "seconds",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
     },
     "event.BATTERY_LOW": {
       "additionalProperties": false,
@@ -10568,6 +10651,7 @@
               "OBSTACLE_STATUS_MISSING",
               "REVERSING_WITHOUT_SIGHT",
               "WAITING_FOR_SIGHT",
+              "BACKWARDS_START",
               "STUCK",
               "METHODS_CHANGED",
               "SETUP_STEP",
@@ -19358,7 +19442,8 @@
             "CHARGING_DONE",
             "EMERGENCY",
             "LIFT_TRIGGERED",
-            "SCHEDULE_START"
+            "SCHEDULE_START",
+            "BACKWARDS_START"
           ],
           "type": "string"
         }
@@ -19390,9 +19475,10 @@
               "type": "integer"
             },
             "source": {
-              "description": "Always vendor",
+              "description": "vendor or os",
               "enum": [
-                "vendor"
+                "vendor",
+                "os"
               ],
               "type": "string"
             }
@@ -19413,9 +19499,10 @@
           "type": "string"
         },
         "source": {
-          "description": "vendor, or null without a sound",
+          "description": "vendor or os, or null without a sound",
           "enum": [
             "vendor",
+            "os",
             null
           ],
           "type": [
@@ -19564,10 +19651,11 @@
                     "type": "integer"
                   },
                   "source": {
-                    "description": "vendor: of the maker of the mower; upload: of the user",
+                    "description": "vendor: of the maker of the mower; upload: of the user; os: made by MowBite OS where the maker has none",
                     "enum": [
                       "vendor",
-                      "upload"
+                      "upload",
+                      "os"
                     ],
                     "type": "string"
                   }
@@ -19599,7 +19687,8 @@
                   "CHARGING_DONE",
                   "EMERGENCY",
                   "LIFT_TRIGGERED",
-                  "SCHEDULE_START"
+                  "SCHEDULE_START",
+                  "BACKWARDS_START"
                 ],
                 "type": "string"
               }
@@ -19697,7 +19786,8 @@
             "CHARGING_DONE",
             "EMERGENCY",
             "LIFT_TRIGGERED",
-            "SCHEDULE_START"
+            "SCHEDULE_START",
+            "BACKWARDS_START"
           ],
           "type": "string"
         }
@@ -19983,7 +20073,8 @@
             "CHARGING_DONE",
             "EMERGENCY",
             "LIFT_TRIGGERED",
-            "SCHEDULE_START"
+            "SCHEDULE_START",
+            "BACKWARDS_START"
           ],
           "type": "string"
         }
@@ -27054,7 +27145,7 @@
       "result": "#/$defs/setup.start.result"
     },
     "sound.delete": {
-      "description": "Deletes the upload of a situation, so that the vendor's sound plays again, or none without one; nothing to delete is no error. -32004 while an update holds the mower",
+      "description": "Deletes the upload of a situation, so that the vendor's sound plays again, else the one of the OS, or none without either; nothing to delete is no error. -32004 while an update holds the mower",
       "node": "mowbite_sound",
       "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
       "params": "#/$defs/sound.delete.params",
