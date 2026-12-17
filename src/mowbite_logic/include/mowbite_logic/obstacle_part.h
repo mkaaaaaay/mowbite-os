@@ -236,6 +236,9 @@ class ObstaclePart {
   void SetWidth(double width) {
     width_ = width;
   }
+  double width() const {
+    return width_;
+  }
   // A pose of the mower with a good position and heading, for the direction it travels in; TrailLost without one or
   // after a jump of the position.
   void OnGoodPose(double x, double y, double heading);

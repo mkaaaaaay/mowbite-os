@@ -32,6 +32,7 @@ class MowingPart {
   // The lane a mower at (x, y, heading) stands on, ahead of it (LaneAhead): none without a plan of the map as it is,
   // so none after a restart and none without a job.
   std::vector<JobPose> LaneAhead(double x, double y, double heading) const;
+  // A pause for GPS counts as the position lost (kLostPlace).
   void Pause(CoreAccess core, int why, const Reason& reason);
   void Unpause(CoreAccess core, int why);
   JobStep NextJobStep(CoreAccess core, double now_s);
@@ -51,8 +52,11 @@ class MowingPart {
   void EndTrip();
   // SetState out of MOWING: the session, the leg, pauses and skips end.
   void Leave(CoreAccess core);
-  // In a pause for GPS: mowing goes on once the position stayed good for gps_wait_time.
+  // In a pause for GPS: mowing goes on once the position stayed good for gps_wait_time. Out of it the place the
+  // position was lost at is forgotten once the mower is farther than kLostPlace from it with a good one.
   void TickGpsWait(CoreAccess core, double now_s);
+  // JOB_COMPLETE and JOB_RESET: the pieces of the job that stay unmowed and their m, none without.
+  json JobEndDetails() const;
   // On a path the checkpoint is saved every checkpoint_period.
   void TickCheckpoint(CoreAccess core, double now_s);
 
@@ -140,6 +144,18 @@ class MowingPart {
   bool PiecesFit(const std::vector<JobPiece>& pieces) const;
   // m of the plan from where the job stands that the pieces leave out.
   double LeftOut(const std::vector<JobPiece>& pieces) const;
+  // The body of Pause.
+  void Hold(CoreAccess core, int why, const Reason& reason);
+  // The position was lost while mowing (on_path: along a path of the plan): counted by place (kLostPlace), it leaves
+  // a piece out, leaves the piece retried unmowed or waits for the user; else, and then too, the pause for GPS.
+  void LosePosition(CoreAccess core, const Reason& reason, bool on_path);
+  // The piece ahead of the mower at here left out, to be retried: false where none is left or kLeftOutMax are open.
+  bool LeaveOutHere(CoreAccess core, const JobPose& here);
+  // The piece retried now is done: mowed (PIECE_MOWED) or left unmowed for why (PIECE_LEFT_OUT).
+  void Retried(CoreAccess core, bool mowed, const Reason& why = Reason());
+  // The next leg along the piece retried: an approach to where it goes on, the blade off, or the stretch up to the
+  // next circle kept or its end; poses where the body would come within the radius of a circle kept are passed over.
+  JobStep RetryStep(CoreAccess core, double now_s);
   // A path stuck (TIMEOUT, WHEELS_SLIPPING): the mower backs out to go on along it from there, while tries are left at
   // that place. False: it pauses for why, which then tells the tries made.
   bool BackOut(CoreAccess core, Reason* why);
@@ -182,7 +198,11 @@ class MowingPart {
   std::string announced_area_;
   std::optional<double> spinup_since_;
   std::optional<double> gps_good_since_;
-  int gps_resumes_ = 0;
+  // Where the position was lost first and how often there since (kLostPlace).
+  std::optional<JobPose> lost_at_;
+  int lost_times_ = 0;
+  // The last pose of the stretch of the piece retried the follower drives now.
+  size_t retry_to_ = 0;
   // obstacle_mode avoid: the pieces of the plan left to mow while the mower keeps out of the circles, in order (none:
   // the plan as it is); the circles the cut on its way adds and the area and plan it is for; the circles changed or a
   // plan came while there are some (the plan is cut anew before the next leg); poses were left out (the next leg drives

@@ -707,6 +707,18 @@ const std::vector<Field>& RobotState() {
       Integer("current_area", "While mowing the index of the area among the mowing areas of the map, otherwise -1"),
       Integer("current_path", "While mowing the index of the path in the plan of the area, otherwise -1"),
       Integer("current_path_index", "While mowing the index of the pose in the path, otherwise -1"),
+      Rows("left_out",
+           "While mowing the pieces of paths of the area left out (PIECE_LEFT_OUT), in the order of the plan; empty "
+           "otherwise. A piece mowed again later (PIECE_MOWED) goes, one left unmowed stays until the area ends",
+           {Integer("path", "The path in the plan of the area"), Integer("first", "Its first pose in the path"),
+            Integer("last", "Its last pose in the path"),
+            Bool("retry", "Mowed once the plan of the area is done; false: stays unmowed in this job")}),
+      Nullable(Object("retry",
+                      "Once the plan of the area is done, while current_path and current_path_index stay at its end: "
+                      "the piece of left_out mowed again now; null otherwise",
+                      {Integer("path", "The path in the plan of the area"),
+                       Integer("first", "Its first pose in the path"), Integer("last", "Its last pose in the path"),
+                       Integer("index", "The pose of the path the mower got to along it")})),
       Integer("task_index", "While mowing the place of the area in the list of the job from 0, otherwise -1"),
       Integer("task_count", "While mowing the number of areas in the list of the job, otherwise -1"),
       Text("pause_reason",

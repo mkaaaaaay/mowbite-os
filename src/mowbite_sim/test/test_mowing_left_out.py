@@ -1,0 +1,160 @@
+"""Leaving out a piece of a path where the position is lost again (W1): the position goes twice at one place of the
+fill of a small lawn, the logic leaves out the piece ahead of the mower, mows the rest and the piece once the plan is
+done, and the job completes with nothing left out. The status never goes back along the plan and shows the piece.
+
+Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_mowing_left_out.py
+"""
+import json
+import math
+import os
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+
+import rclpy
+from mowbite_msgs.msg import MapStatus, MqttPublish, RobotPose, RobotState
+from mowbite_msgs.srv import ReplaceMap, SetPose
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from sim_common import LATCHED, SimProbe, sim_description, sim_files  # noqa: E402
+
+WORK = tempfile.mkdtemp(prefix="mowbite_left_out_")
+STATE, FLAGS, RX, DATA = sim_files(WORK)
+CONFIG = os.path.join(WORK, "left_out.yaml")
+
+LAWN = [(-0.41, -0.11), (3.59, -0.11), (3.59, 1.89), (-0.41, 1.89)]
+GARDEN = {
+    "areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn", "outline_count": 1},
+               "outline": [{"x": x, "y": y} for x, y in LAWN]}],
+    "docking_stations": [],
+}
+
+with open(CONFIG, "w") as f:
+    f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n    allow_blade: true\n"
+            "mowbite_logic:\n  ros__parameters:\n    mow_with_blade: true\n    gps_wait_time: 2.0\n"
+            "    geometry:\n      antenna_x: 0.098\n      antenna_y: 0.0\n")
+
+# gnss_quality of fake_tron: no fix, RTK fix.
+NO_FIX = 0
+FIX = 4
+
+
+def generate_test_description():
+    return sim_description(WORK, 18839, extra_config=CONFIG)
+
+
+class Probe(SimProbe):
+    def __init__(self):
+        super().__init__("left_out_probe", state=STATE, flags=FLAGS, log=RX)
+        self.status = None
+        self.pose = None
+        self.robot = None
+        # (area, path, index) of every robot_state while mowing; the retry objects of robot_state/json.
+        self.places = []
+        self.retries = []
+        self.node.create_subscription(MapStatus, "map/status", self._set("status"), LATCHED)
+        self.node.create_subscription(RobotPose, "localization/pose", self._set("pose"), 10)
+        self.node.create_subscription(RobotState, "bridge/robot_state", self._robot, 10)
+        self.node.create_subscription(MqttPublish, "bridge/publish", self._app, 100)
+        self.replace_map = self.node.create_client(ReplaceMap, "map/replace")
+        self.set_pose = self.node.create_client(SetPose, "localization/set_pose")
+        self.start()
+
+    def _robot(self, msg):
+        with self.lock:
+            self.robot = msg
+            if msg.current_state == "MOWING" and msg.current_path >= 0:
+                self.places.append((msg.current_area, msg.current_path, msg.current_path_index))
+
+    def _app(self, msg):
+        self._publish(msg)
+        if msg.topic == "robot_state/json":
+            retry = json.loads(msg.payload).get("retry")
+            if retry:
+                with self.lock:
+                    self.retries.append(retry)
+
+    def at(self):
+        truth = self.truth()
+        return (truth["x"], truth["y"]) if truth else None
+
+    def lose_fix(self, since):
+        """No fix until the logic paused for the position, then the fix again."""
+        self.flags(gnss_quality=NO_FIX)
+        paused = self.event(since, "STATE", 15, state="PAUSED")
+        self.flags(gnss_quality=FIX)
+        return paused
+
+
+class TestMowingLeftOut(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        rclpy.init()
+        cls.probe = Probe()
+        cls.probe.flags(gnss_quality=FIX)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.probe.stop()
+        rclpy.shutdown()
+        shutil.rmtree(WORK, ignore_errors=True)
+
+    def test_01_lawn_and_a_start(self):
+        p = self.probe
+        self.assertTrue(p.wait(lambda: p.status is not None and p.status.datum_state != MapStatus.DATUM_UNKNOWN, 30))
+        request = ReplaceMap.Request()
+        request.map = json.dumps(GARDEN)
+        answer = p.call(p.replace_map, request)
+        self.assertTrue(answer.success, answer.message)
+        self.assertTrue(p.wait(lambda: p.status.mowing_allowed, 10))
+        request = SetPose.Request()
+        request.pose.orientation.w = 1.0
+        p.call(p.set_pose, request)
+        self.assertTrue(p.wait(lambda: p.pose is not None and p.pose.heading_valid
+                               and p.pose.position_accuracy < 0.1, 30), "no good pose with a heading")
+        since, _ = p.started(lambda: p.act("mowing.start"))
+        self.assertIsNotNone(p.event(since, "STATE", 10, state="MOWING"))
+
+    def test_02_the_second_loss_at_a_place_of_the_fill_leaves_the_piece_out(self):
+        p = self.probe
+        # Along the fill, with the blade on.
+        self.assertTrue(p.wait(lambda: p.robot is not None and p.robot.current_state == "MOWING"
+                               and p.robot.current_path == 1 and p.robot.blade_running, 300), "the fill never began")
+        time.sleep(2.0)
+        first = p.at()
+        self.assertIsNotNone(p.lose_fix(len(p.events)), "no pause for the lost position")
+        self.assertIsNotNone(p.event(len(p.events) - 1, "STATE", 30, state="MOWING"), "mowing did not go on")
+        # 0.2 m on from the first loss, well within 1 m.
+        self.assertTrue(p.wait(lambda: math.dist(p.at(), first) >= 0.2, 30), "the mower did not go on")
+        since = len(p.events)
+        p.lose_fix(since)
+        left = p.event(since, "PIECE_LEFT_OUT", 10)
+        self.assertIsNotNone(left, [e["type"] for e in p.events[since:]])
+        self.assertEqual(left["reason"], "POSITION_UNSTABLE")
+        self.assertTrue(left["retry"])
+        self.assertEqual(left["path"], 1)
+        self.assertGreater(left["left_out"], 1.5)
+        type(self).left = left
+        self.assertTrue(p.wait(lambda: any(piece.retry for piece in p.robot.left_out), 5))
+        state = json.loads(p.texts["robot_state/json"])
+        self.assertEqual(state["left_out"][0]["first"], left["first"])
+
+    def test_03_the_piece_is_mowed_once_the_plan_is_done_and_the_job_completes(self):
+        p = self.probe
+        mowed = p.event(0, "PIECE_MOWED", 900)
+        self.assertIsNotNone(mowed, [e["type"] for e in p.events[-30:]])
+        self.assertEqual((mowed["path"], mowed["first"], mowed["last"]),
+                         (self.left["path"], self.left["first"], self.left["last"]))
+        self.assertTrue(p.retries, "robot_state/json never showed the piece mowed again")
+        self.assertEqual(p.retries[0]["first"], self.left["first"])
+        done = p.event(0, "JOB_COMPLETE", 120)
+        self.assertIsNotNone(done)
+        self.assertNotIn("left_out_pieces", done)
+        self.assertFalse(any(e["type"] == "PIECE_LEFT_OUT" and not e["retry"] for e in p.events))
+        # current_path and current_path_index never went back along the plan.
+        with p.lock:
+            places = list(p.places)
+        self.assertTrue(all(a <= b for a, b in zip(places, places[1:])),
+                        next(((a, b) for a, b in zip(places, places[1:]) if a > b), None))

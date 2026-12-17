@@ -25,7 +25,7 @@ void LogicCore::EndJob(bool finished, bool home, const Reason& why) {
     RunEnds(why.code, why.fields.value("detail", ""));
   }
   if (finished) {
-    AddEvent("JOB_COMPLETE", json::object());
+    AddEvent("JOB_COMPLETE", mowing_.JobEndDetails());
     mowing_.job().Complete();
   }
   if (home) {

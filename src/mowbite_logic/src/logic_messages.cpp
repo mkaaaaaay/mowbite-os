@@ -122,6 +122,15 @@ mowbite_msgs::msg::RobotState ToMessage(const RobotStateData& state) {
   msg.current_area = state.current_area;
   msg.current_path = state.current_path;
   msg.current_path_index = state.current_path_index;
+  for (const LeftOutPiece& piece : state.left_out) {
+    mowbite_msgs::msg::LeftOutPiece left;
+    left.path = piece.path;
+    left.first = piece.first;
+    left.last = piece.last;
+    left.retry = piece.retry;
+    msg.left_out.push_back(left);
+  }
+  msg.retry_index = state.retry_index;
   msg.task_index = state.task_index;
   msg.task_count = state.task_count;
   msg.job_id = state.job_id;

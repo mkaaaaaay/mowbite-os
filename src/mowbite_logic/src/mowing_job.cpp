@@ -129,6 +129,25 @@ std::string CheckpointText(const JobProgress& p) {
     j["task"] = p.task;
   }
   if (p.angle_offset_deg) j["angle_offset_deg"] = *p.angle_offset_deg;
+  // A job without pieces left out keeps the text of before.
+  if (!p.left_out.empty()) {
+    json pieces = json::array();
+    for (const LeftOutPiece& piece : p.left_out) {
+      pieces.push_back({{"path", piece.path},
+                        {"first", piece.first},
+                        {"last", piece.last},
+                        {"retry", piece.retry},
+                        {"x", piece.x},
+                        {"y", piece.y},
+                        {"m", piece.m}});
+    }
+    j["left_out"] = std::move(pieces);
+  }
+  if (p.retry_index >= 0) j["retry_index"] = p.retry_index;
+  if (p.left_out_pieces > 0) {
+    j["left_out_pieces"] = p.left_out_pieces;
+    j["left_out_m"] = p.left_out_m;
+  }
   return j.dump();
 }
 
@@ -155,6 +174,27 @@ std::optional<JobProgress> ParseCheckpoint(const std::string& text) {
       p.angle_offset_deg = j.at("angle_offset_deg").get<double>();
       if (!std::isfinite(*p.angle_offset_deg)) return std::nullopt;
     }
+    if (j.contains("left_out")) {
+      for (const json& piece : j.at("left_out")) {
+        LeftOutPiece left;
+        left.path = piece.at("path").get<int>();
+        left.first = piece.at("first").get<int>();
+        left.last = piece.at("last").get<int>();
+        left.retry = piece.at("retry").get<bool>();
+        left.x = piece.at("x").get<double>();
+        left.y = piece.at("y").get<double>();
+        left.m = piece.at("m").get<double>();
+        if (left.path < 0 || left.first < 0 || left.last <= left.first || !std::isfinite(left.x) ||
+            !std::isfinite(left.y) || !std::isfinite(left.m)) {
+          return std::nullopt;
+        }
+        p.left_out.push_back(left);
+      }
+    }
+    p.retry_index = j.value("retry_index", -1);
+    p.left_out_pieces = j.value("left_out_pieces", 0);
+    p.left_out_m = j.value("left_out_m", 0.0);
+    if (p.retry_index < -1 || p.left_out_pieces < 0 || !std::isfinite(p.left_out_m)) return std::nullopt;
   } catch (const json::exception&) {
     return std::nullopt;
   }
@@ -262,6 +302,8 @@ bool MowingJob::SeekArea(std::string* notice, std::vector<JobArea>* passed) {
     progress_.path = 0;
     progress_.index = 0;
     progress_.fingerprint.clear();
+    progress_.left_out.clear();
+    progress_.retry_index = -1;
     paths_.clear();
     has_plan_ = false;
   }
@@ -315,6 +357,9 @@ void MowingJob::SetPlan(std::vector<JobPath> paths, const std::string& fingerpri
       static_cast<size_t>(progress_.path) >= paths.size()) {
     progress_.path = 0;
     progress_.index = 0;
+    // The area is mowed from its start again, the pieces with it.
+    progress_.left_out.clear();
+    progress_.retry_index = -1;
   }
   progress_.fingerprint = fingerprint;
   paths_ = std::move(paths);
@@ -341,15 +386,90 @@ const JobPose* MowingJob::CurrentPose() const {
 
 void MowingJob::OnIndex(size_t index) {
   const JobPath* path = CurrentPath();
-  if (!path) return;
-  progress_.index = static_cast<int>(std::min(index, path->poses.size() - 1));
+  if (!path || Retry()) return;
+  progress_.index = std::max(progress_.index, static_cast<int>(std::min(index, path->poses.size() - 1)));
 }
 
 void MowingJob::PathDone() {
-  if (!has_plan_) return;
+  if (!has_plan_ || Retry()) return;
   progress_.path++;
   progress_.index = 0;
-  if (static_cast<size_t>(progress_.path) >= paths_.size()) NextArea();
+  if (static_cast<size_t>(progress_.path) < paths_.size()) return;
+  const auto open = std::find_if(progress_.left_out.begin(), progress_.left_out.end(),
+                                 [](const LeftOutPiece& piece) { return piece.retry; });
+  if (open == progress_.left_out.end()) {
+    NextArea();
+    return;
+  }
+  // The plan stays at its end while the pieces are mowed: path and index never go back.
+  progress_.path = static_cast<int>(paths_.size()) - 1;
+  progress_.index = static_cast<int>(paths_.back().poses.size()) - 1;
+  progress_.retry_index = open->first;
+}
+
+void MowingJob::LeaveOut(const LeftOutPiece& piece) {
+  const JobPath* path = CurrentPath();
+  if (!path || Retry() || piece.path != progress_.path || piece.first != progress_.index) return;
+  progress_.left_out.push_back(piece);
+  if (!piece.retry) {
+    progress_.left_out_pieces++;
+    progress_.left_out_m += piece.m;
+  }
+  if (static_cast<size_t>(piece.last) + 1 >= path->poses.size()) {
+    PathDone();
+  } else {
+    progress_.index = piece.last;
+  }
+}
+
+const LeftOutPiece* MowingJob::Retry() const {
+  if (progress_.retry_index < 0) return nullptr;
+  for (const LeftOutPiece& piece : progress_.left_out) {
+    if (piece.retry) return &piece;
+  }
+  return nullptr;
+}
+
+void MowingJob::OnRetryIndex(size_t index) {
+  const LeftOutPiece* piece = Retry();
+  if (!piece) return;
+  const int at = static_cast<int>(std::min(index, static_cast<size_t>(piece->last)));
+  progress_.retry_index = std::max(progress_.retry_index, at);
+}
+
+void MowingJob::Retried(bool mowed) {
+  const auto piece = std::find_if(progress_.left_out.begin(), progress_.left_out.end(),
+                                  [](const LeftOutPiece& p) { return p.retry; });
+  if (!Retry() || piece == progress_.left_out.end()) return;
+  if (mowed) {
+    progress_.left_out.erase(piece);
+  } else {
+    piece->retry = false;
+    progress_.left_out_pieces++;
+    progress_.left_out_m += piece->m;
+  }
+  if (const LeftOutPiece* next = Retry()) {
+    progress_.retry_index = next->first;
+  } else {
+    NextArea();
+  }
+}
+
+int MowingJob::OpenPieces() const {
+  return static_cast<int>(std::count_if(progress_.left_out.begin(), progress_.left_out.end(),
+                                        [](const LeftOutPiece& piece) { return piece.retry; }));
+}
+
+int MowingJob::UnmowedPieces() const {
+  return progress_.left_out_pieces + OpenPieces();
+}
+
+double MowingJob::UnmowedM() const {
+  double m = progress_.left_out_m;
+  for (const LeftOutPiece& piece : progress_.left_out) {
+    if (piece.retry) m += piece.m;
+  }
+  return m;
 }
 
 void MowingJob::SkipPath() {
@@ -371,6 +491,8 @@ void MowingJob::NextArea() {
   progress_.path = 0;
   progress_.index = 0;
   progress_.fingerprint.clear();
+  progress_.left_out.clear();
+  progress_.retry_index = -1;
   paths_.clear();
   has_plan_ = false;
 }

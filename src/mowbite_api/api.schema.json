@@ -1250,6 +1250,12 @@
           "$ref": "#/$defs/event.AREA_SKIPPED"
         },
         {
+          "$ref": "#/$defs/event.PIECE_LEFT_OUT"
+        },
+        {
+          "$ref": "#/$defs/event.PIECE_MOWED"
+        },
+        {
           "$ref": "#/$defs/event.JOB_COMPLETE"
         },
         {
@@ -6955,6 +6961,15 @@
           "description": "The job of mowing it belongs to",
           "type": "string"
         },
+        "left_out": {
+          "description": "Their length, with left_out_pieces",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "left_out_pieces": {
+          "description": "Pieces of paths left unmowed (PIECE_LEFT_OUT), none without",
+          "type": "integer"
+        },
         "session_id": {
           "description": "The session of the logic since its start",
           "type": "string"
@@ -7012,6 +7027,15 @@
         "job_id": {
           "description": "The job of mowing it belongs to",
           "type": "string"
+        },
+        "left_out": {
+          "description": "Their length, with left_out_pieces",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "left_out_pieces": {
+          "description": "Pieces of paths left unmowed or not yet mowed again (PIECE_LEFT_OUT), none without",
+          "type": "integer"
         },
         "session_id": {
           "description": "The session of the logic since its start",
@@ -8165,6 +8189,223 @@
       ],
       "type": "object",
       "x-emitter": "net"
+    },
+    "event.PIECE_LEFT_OUT": {
+      "additionalProperties": false,
+      "description": "A piece of a path was left out: with retry the mower mows it once the plan of the area is done, without it the piece stays unmowed in this job",
+      "properties": {
+        "area_id": {
+          "description": "Id of the area",
+          "type": "string"
+        },
+        "area_name": {
+          "description": "Name of the area",
+          "type": "string"
+        },
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "first": {
+          "description": "Its first pose in the path",
+          "type": "integer"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "last": {
+          "description": "Its last pose in the path",
+          "type": "integer"
+        },
+        "left_out": {
+          "description": "Length of the piece",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "message": {
+          "description": "English text for the log and for apps that do not know the reason",
+          "type": "string"
+        },
+        "path": {
+          "description": "The path in the plan of the area, as in mowing.plan",
+          "type": "integer"
+        },
+        "pieces": {
+          "description": "With too many pieces of the area left out (PIECE_LEFT_OUT): their number",
+          "type": "integer"
+        },
+        "reason": {
+          "description": "Why: a fixed name in capitals, rated in x-reasons",
+          "enum": [
+            "POSITION_UNSTABLE",
+            "MANUAL"
+          ],
+          "type": "string"
+        },
+        "resume": {
+          "description": "auto when it goes on by itself, user when it waits for the user",
+          "enum": [
+            "auto",
+            "user"
+          ],
+          "type": "string"
+        },
+        "retry": {
+          "description": "Mowed once the plan of the area is done",
+          "type": "boolean"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "How bad it is",
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "times": {
+          "description": "Waits for a good position in a row that ended without getting on",
+          "type": "integer"
+        },
+        "type": {
+          "const": "PIECE_LEFT_OUT",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the position was lost, in the map frame",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the position was lost, in the map frame",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "area_id",
+        "area_name",
+        "x",
+        "y",
+        "left_out",
+        "path",
+        "first",
+        "last",
+        "retry",
+        "reason",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
+    "event.PIECE_MOWED": {
+      "additionalProperties": false,
+      "description": "A piece left out (PIECE_LEFT_OUT) was mowed once the plan of the area was done",
+      "properties": {
+        "area_id": {
+          "description": "Id of the area",
+          "type": "string"
+        },
+        "area_name": {
+          "description": "Name of the area",
+          "type": "string"
+        },
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "first": {
+          "description": "Its first pose in the path",
+          "type": "integer"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "last": {
+          "description": "Its last pose in the path",
+          "type": "integer"
+        },
+        "path": {
+          "description": "The path in the plan of the area, as in mowing.plan",
+          "type": "integer"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "PIECE_MOWED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "area_id",
+        "area_name",
+        "path",
+        "first",
+        "last"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
     },
     "event.POSITION_JUMP": {
       "additionalProperties": false,
@@ -9332,6 +9573,10 @@
           "type": "number",
           "x-unit": "m"
         },
+        "pieces": {
+          "description": "With too many pieces of the area left out (PIECE_LEFT_OUT): their number",
+          "type": "integer"
+        },
         "reason": {
           "description": "Why: a fixed name in capitals, rated in x-reasons",
           "enum": [
@@ -10070,6 +10315,8 @@
               "BATTERY_LOW",
               "AREA",
               "AREA_SKIPPED",
+              "PIECE_LEFT_OUT",
+              "PIECE_MOWED",
               "JOB_COMPLETE",
               "JOB_RESET",
               "MOW_MOTOR_SPINUP_FAILED",
@@ -15816,6 +16063,39 @@
           "description": "1 while the mower charges on the docking station",
           "type": "integer"
         },
+        "left_out": {
+          "description": "While mowing the pieces of paths of the area left out (PIECE_LEFT_OUT), in the order of the plan; empty otherwise. A piece mowed again later (PIECE_MOWED) goes, one left unmowed stays until the area ends",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "first": {
+                "description": "Its first pose in the path",
+                "type": "integer"
+              },
+              "last": {
+                "description": "Its last pose in the path",
+                "type": "integer"
+              },
+              "path": {
+                "description": "The path in the plan of the area",
+                "type": "integer"
+              },
+              "retry": {
+                "description": "Mowed once the plan of the area is done; false: stays unmowed in this job",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "first",
+              "last",
+              "retry"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "pause_kind": {
           "description": "With pause_reason OBSTACLE the kind that held it (PERSON, ANIMAL, OBJECT, UNKNOWN), otherwise empty",
           "type": "string"
@@ -15872,6 +16152,38 @@
           "description": "1 while the rain sensor reports rain",
           "type": "integer"
         },
+        "retry": {
+          "additionalProperties": false,
+          "description": "Once the plan of the area is done, while current_path and current_path_index stay at its end: the piece of left_out mowed again now; null otherwise",
+          "properties": {
+            "first": {
+              "description": "Its first pose in the path",
+              "type": "integer"
+            },
+            "index": {
+              "description": "The pose of the path the mower got to along it",
+              "type": "integer"
+            },
+            "last": {
+              "description": "Its last pose in the path",
+              "type": "integer"
+            },
+            "path": {
+              "description": "The path in the plan of the area",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "path",
+            "first",
+            "last",
+            "index"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "task_count": {
           "description": "While mowing the number of areas in the list of the job, otherwise -1",
           "type": "integer"
@@ -15890,6 +16202,8 @@
         "current_area",
         "current_path",
         "current_path_index",
+        "left_out",
+        "retry",
         "task_index",
         "task_count",
         "pause_reason",
@@ -30509,6 +30823,25 @@
         }
       }
     },
+    "PIECE_LEFT_OUT": {
+      "MANUAL": {
+        "class": "cause",
+        "description": "By the user",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info"
+      },
+      "POSITION_UNSTABLE": {
+        "class": "cause",
+        "description": "The position was lost again and again without the job getting on",
+        "fields": {
+          "pieces": "",
+          "times": ""
+        },
+        "resume": "auto",
+        "severity": "warning"
+      }
+    },
     "POSITION_JUMP": {
       "GAP": {
         "class": "cause",
@@ -33063,6 +33396,7 @@
         "class": "cause",
         "description": "The position was lost again and again without the job getting on",
         "fields": {
+          "pieces": "",
           "times": ""
         },
         "resume": "user",

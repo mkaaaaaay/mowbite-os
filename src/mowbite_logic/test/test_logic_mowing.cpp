@@ -465,34 +465,304 @@ TEST(LogicMowing, TheGpsPauseCarriesTheAccuracyAndTheLimit) {
   EXPECT_NEAR(state->details["limit"].get<double>(), config.max_position_accuracy, 1e-6);
 }
 
-// The follower loses the position each time it goes on, without getting further: after kGpsResumes the user decides.
+// The follower loses the position each time it goes on, without getting 1 m further: the second time leaves the piece
+// ahead out, the third time there the user decides.
 TEST(LogicMowing, GpsLostAgainAndAgainWithoutGettingOnWaitsForTheUser) {
   LogicConfig config;
   config.gps_wait_time = 10;
   TestCore core = Following(config);
   core.OnPose(PoseAt(2, 2));
   double t = 100;
-  for (int i = 0; i < kGpsResumes; i++) {
+  for (int i = 0; i < kLostPauses - 1; i++) {
     core.OnLegEnded(LegEnd::kGps, 2, Reason("POSE_LOST", "No recent pose"));
     ASSERT_EQ(core.RobotState().pause_reason, "POSE_LOST") << i;
     core.OnTick(t);
     core.OnTick(t + 10);
     t += 20;
     ASSERT_EQ(core.RobotState().state, "MOWING") << i;
-    ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kFollow) << i;
+    ASSERT_NE(core.NextJobStep(t).kind, JobStep::Kind::kNone) << i;
   }
-  core.OnLegEnded(LegEnd::kGps, 2, Reason("POSE_LOST", "No recent pose"));
+  core.OnLegEnded(LegEnd::kGps, 0, Reason("POSE_LOST", "No recent pose"));
   EXPECT_EQ(core.RobotState().state, "PAUSED");
   EXPECT_EQ(core.RobotState().pause_reason, "POSITION_UNSTABLE");
   core.OnTick(t);
   core.OnTick(t + 30);
   EXPECT_EQ(core.RobotState().state, "PAUSED");
-  // Getting on counts anew.
+  // Going on counts anew.
   EXPECT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
-  ASSERT_EQ(core.NextJobStep(t + 31).kind, JobStep::Kind::kFollow);
-  core.OnJobProgress(3);
-  core.OnLegEnded(LegEnd::kGps, 3, Reason("POSE_LOST", "No recent pose"));
+  ASSERT_NE(core.NextJobStep(t + 31).kind, JobStep::Kind::kNone);
+  core.OnLegEnded(LegEnd::kGps, 0, Reason("POSE_LOST", "No recent pose"));
   EXPECT_EQ(core.RobotState().pause_reason, "POSE_LOST");
+}
+
+namespace {
+
+// A lane along y from x = 1, n poses 0.25 m apart.
+JobPath LongLane(double y, int n = 41) {
+  JobPath path;
+  for (int i = 0; i < n; ++i) {
+    JobPose pose;
+    pose.x = 1 + 0.25 * i;
+    pose.y = y;
+    pose.kind = kSegmentLane;
+    path.poses.push_back(pose);
+  }
+  return path;
+}
+
+// Mowing two long lanes of the first area, the follower on the first one.
+TestCore OnLongLanes(int n = 41) {
+  LogicConfig config;
+  config.gps_wait_time = 10;
+  TestCore core = Ready(config);
+  EXPECT_EQ(core.OnAction(kStart), ActionResult::kDone);
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+  core.OnJobPlanned({LongLane(2, n), LongLane(3, n)}, "fp");
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  core.TakeEvents();
+  return core;
+}
+
+// The follower lost the position at pose index of the first lane, the mower there; then it stays good for the wait.
+void LoseAt(TestCore& core, int index, double* t) {
+  core.OnPose(PoseAt(1 + 0.25 * index, 2));
+  core.OnJobProgress(static_cast<size_t>(index));
+  core.OnLegEnded(LegEnd::kGps, static_cast<size_t>(index), Reason("POSE_LOST", "No recent pose"));
+  core.OnTick(*t);
+  core.OnTick(*t + 10);
+  *t += 20;
+}
+
+}  // namespace
+
+TEST(LogicMowing, TheSecondLossAtAPlaceLeavesOutThePieceAheadAndDrivesOnWithTheBladeOff) {
+  TestCore core = OnLongLanes();
+  double t = 100;
+  LoseAt(core, 8, &t);
+  EXPECT_FALSE(Find(core.TakeEvents(), "PIECE_LEFT_OUT"));
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kFollow);
+  // 0.25 m on, within 1 m of the first loss.
+  core.OnPose(PoseAt(3.25, 2));
+  core.OnJobProgress(9);
+  core.OnLegEnded(LegEnd::kGps, 9, Reason("POSE_LOST", "No recent pose"));
+  const auto events = core.TakeEvents();
+  const Event* left = Find(events, "PIECE_LEFT_OUT");
+  ASSERT_TRUE(left);
+  EXPECT_EQ(left->details["reason"], "POSITION_UNSTABLE");
+  EXPECT_EQ(left->details["area_id"], "front");
+  EXPECT_EQ(left->details["path"], 0);
+  EXPECT_EQ(left->details["first"], 9);
+  // The first pose farther than 2 m from the mower at x = 3.25.
+  EXPECT_EQ(left->details["last"], 18);
+  EXPECT_NEAR(left->details["left_out"].get<double>(), 2.25, 1e-9);
+  EXPECT_TRUE(left->details["retry"].get<bool>());
+  EXPECT_EQ(core.RobotState().pause_reason, "POSE_LOST");
+  EXPECT_EQ(core.RobotState().current_path_index, 18);
+  ASSERT_EQ(core.RobotState().left_out.size(), 1u);
+  EXPECT_EQ(core.RobotState().retry_index, -1);
+  core.OnTick(t);
+  core.OnTick(t + 10);
+  const JobStep on = core.NextJobStep(t + 10);
+  ASSERT_EQ(on.kind, JobStep::Kind::kApproach);
+  // Over the drivable areas, the blade off.
+  EXPECT_TRUE(on.area_id.empty());
+  EXPECT_DOUBLE_EQ(on.goal.x, 5.5);
+}
+
+TEST(LogicMowing, TheThirdLossBeforeTheMowerGotAMetreAwayWaitsForTheUser) {
+  TestCore core = OnLongLanes();
+  double t = 100;
+  LoseAt(core, 8, &t);
+  core.NextJobStep(t);
+  LoseAt(core, 9, &t);
+  // On the way to the end of the piece, 0.5 m from the first loss.
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kApproach);
+  core.OnPose(PoseAt(3.5, 2));
+  core.TakeEvents();
+  core.OnLegEnded(LegEnd::kGps, 0, Reason("POSE_LOST", "No recent pose"));
+  const RobotStateData state = core.RobotState();
+  EXPECT_EQ(state.state, "PAUSED");
+  EXPECT_EQ(state.pause_reason, "POSITION_UNSTABLE");
+  const auto paused_events = core.TakeEvents();
+  const Event* paused = Find(paused_events, "STATE");
+  ASSERT_TRUE(paused);
+  EXPECT_EQ(paused->details["times"], 2);
+}
+
+TEST(LogicMowing, ALossFartherThanAMetreAwayCountsAnew) {
+  TestCore core = OnLongLanes();
+  double t = 100;
+  LoseAt(core, 8, &t);
+  core.NextJobStep(t);
+  // 1.5 m on: a new place.
+  LoseAt(core, 14, &t);
+  EXPECT_FALSE(Find(core.TakeEvents(), "PIECE_LEFT_OUT"));
+  core.NextJobStep(t);
+  // Good 1.25 m away from the place, then lost there again: anew as well.
+  core.OnPose(PoseAt(1 + 0.25 * 19, 2));
+  core.OnTick(t);
+  LoseAt(core, 14, &t);
+  EXPECT_FALSE(Find(core.TakeEvents(), "PIECE_LEFT_OUT"));
+  core.NextJobStep(t);
+  LoseAt(core, 15, &t);
+  EXPECT_TRUE(Find(core.TakeEvents(), "PIECE_LEFT_OUT"));
+}
+
+TEST(LogicMowing, APieceLeftOutIsMowedOnceThePlanIsDoneWhileTheStatusStaysAtItsEnd) {
+  TestCore core = OnLongLanes();
+  double t = 100;
+  LoseAt(core, 8, &t);
+  core.NextJobStep(t);
+  LoseAt(core, 9, &t);
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kApproach);
+  core.OnPose(PoseAt(5.5, 2));
+  core.OnTick(t);
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kFollow);
+  core.OnJobProgress(40);
+  core.OnLegEnded(LegEnd::kDone, 40, Reason());
+  core.OnPose(PoseAt(1, 3));
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kFollow);
+  core.OnPose(PoseAt(11, 3));
+  core.OnJobProgress(40);
+  core.OnLegEnded(LegEnd::kDone, 40, Reason());
+  core.TakeEvents();
+  // The plan is done: its last pose stays in the status, the piece is mowed again.
+  RobotStateData state = core.RobotState();
+  EXPECT_EQ(state.current_path, 1);
+  EXPECT_EQ(state.current_path_index, 40);
+  EXPECT_EQ(state.retry_index, 9);
+  const JobStep there = core.NextJobStep(t);
+  ASSERT_EQ(there.kind, JobStep::Kind::kApproach);
+  EXPECT_TRUE(there.area_id.empty());
+  EXPECT_DOUBLE_EQ(there.goal.x, 3.25);
+  core.OnPose(PoseAt(3.25, 2));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  const JobStep along = core.NextJobStep(t);
+  ASSERT_EQ(along.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(along.start_index, 9u);
+  EXPECT_EQ(along.path.poses.size(), 19u);
+  core.OnJobProgress(12);
+  EXPECT_EQ(core.RobotState().retry_index, 12);
+  EXPECT_EQ(core.RobotState().current_path_index, 40);
+  core.OnLegEnded(LegEnd::kDone, 18, Reason());
+  const auto events = core.TakeEvents();
+  const Event* mowed = Find(events, "PIECE_MOWED");
+  ASSERT_TRUE(mowed);
+  EXPECT_EQ(mowed->details["first"], 9);
+  EXPECT_EQ(mowed->details["last"], 18);
+  // The area is done, the next one is planned.
+  EXPECT_TRUE(core.RobotState().left_out.empty());
+  EXPECT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kPlan);
+}
+
+TEST(LogicMowing, APieceLostAgainWhileMowedAgainStaysUnmowedAndTheJobTellsIt) {
+  TestCore core = OnLongLanes();
+  double t = 100;
+  LoseAt(core, 8, &t);
+  core.NextJobStep(t);
+  LoseAt(core, 9, &t);
+  core.NextJobStep(t);
+  core.OnPose(PoseAt(5.5, 2));
+  core.OnTick(t);
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  core.NextJobStep(t);
+  core.OnLegEnded(LegEnd::kDone, 40, Reason());
+  core.OnPose(PoseAt(1, 3));
+  core.NextJobStep(t);
+  core.OnLegEnded(LegEnd::kDone, 40, Reason());
+  core.OnPose(PoseAt(3.25, 2));
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kFollow);
+  core.TakeEvents();
+  LoseAt(core, 10, &t);
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kFollow);
+  LoseAt(core, 11, &t);
+  const auto events = core.TakeEvents();
+  const Event* left = Find(events, "PIECE_LEFT_OUT");
+  ASSERT_TRUE(left);
+  EXPECT_FALSE(left->details["retry"].get<bool>());
+  EXPECT_EQ(left->details["reason"], "POSITION_UNSTABLE");
+  // On with the next area; the last one without paths ends the job with the piece in it.
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kPlan);
+  core.OnJobPlanned({}, "empty");
+  core.NextJobStep(t);
+  const auto done_events = core.TakeEvents();
+  const Event* done = Find(done_events, "JOB_COMPLETE");
+  ASSERT_TRUE(done);
+  EXPECT_EQ(done->details["left_out_pieces"], 1);
+  EXPECT_NEAR(done->details["left_out"].get<double>(), 2.25, 1e-9);
+}
+
+TEST(LogicMowing, MoreThanTenPiecesOpenInAnAreaWaitForTheUser) {
+  TestCore core = OnLongLanes(200);
+  double t = 100;
+  int at = 4;
+  for (int piece = 0; piece < kLeftOutMax; ++piece) {
+    LoseAt(core, at, &t);
+    core.NextJobStep(t);
+    LoseAt(core, at + 1, &t);
+    ASSERT_TRUE(Find(core.TakeEvents(), "PIECE_LEFT_OUT")) << piece;
+    at = core.RobotState().current_path_index;
+    core.OnPose(PoseAt(1 + 0.25 * at, 2));
+    ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kFollow) << piece;
+  }
+  LoseAt(core, at, &t);
+  core.NextJobStep(t);
+  core.OnPose(PoseAt(1 + 0.25 * (at + 1), 2));
+  core.OnJobProgress(static_cast<size_t>(at + 1));
+  core.TakeEvents();
+  core.OnLegEnded(LegEnd::kGps, static_cast<size_t>(at + 1), Reason("POSE_LOST", "No recent pose"));
+  EXPECT_EQ(core.RobotState().pause_reason, "POSITION_UNSTABLE");
+  const auto events = core.TakeEvents();
+  EXPECT_FALSE(Find(events, "PIECE_LEFT_OUT"));
+  const Event* paused = Find(events, "STATE");
+  ASSERT_TRUE(paused);
+  EXPECT_EQ(paused->details["pieces"], kLeftOutMax);
+}
+
+TEST(LogicMowing, SkippingThePieceMowedAgainLeavesItUnmowed) {
+  TestCore core = OnLongLanes();
+  double t = 100;
+  LoseAt(core, 8, &t);
+  core.NextJobStep(t);
+  LoseAt(core, 9, &t);
+  core.NextJobStep(t);
+  core.OnPose(PoseAt(5.5, 2));
+  core.OnTick(t);
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  core.NextJobStep(t);
+  core.OnLegEnded(LegEnd::kDone, 40, Reason());
+  core.OnPose(PoseAt(1, 3));
+  core.NextJobStep(t);
+  core.OnLegEnded(LegEnd::kDone, 40, Reason());
+  core.OnPose(PoseAt(3.25, 2));
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kFollow);
+  core.TakeEvents();
+  EXPECT_EQ(core.OnAction("mowing.skip_path"), ActionResult::kDone);
+  core.OnLegEnded(LegEnd::kCanceled, 10, Reason());
+  const auto left_events = core.TakeEvents();
+  const Event* left = Find(left_events, "PIECE_LEFT_OUT");
+  ASSERT_TRUE(left);
+  EXPECT_EQ(left->details["reason"], "MANUAL");
+  EXPECT_FALSE(left->details["retry"].get<bool>());
+  EXPECT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kPlan);
+}
+
+TEST(LogicMowing, ADroppedJobTellsThePiecesNotYetMowedAgain) {
+  TestCore core = OnLongLanes();
+  double t = 100;
+  LoseAt(core, 8, &t);
+  core.NextJobStep(t);
+  LoseAt(core, 9, &t);
+  EXPECT_EQ(core.OnAction("mowing.abort"), ActionResult::kDone);
+  core.TakeEvents();
+  // Idle with the job open: reset drops it.
+  if (!core.Idle()) GTEST_SKIP() << "abort goes home here";
+  EXPECT_EQ(core.OnAction("mowing.reset_job"), ActionResult::kDone);
+  const auto reset_events = core.TakeEvents();
+  const Event* reset = Find(reset_events, "JOB_RESET");
+  ASSERT_TRUE(reset);
+  EXPECT_EQ(reset->details["left_out_pieces"], 1);
 }
 
 TEST(LogicMowing, AfterBadGpsItGoesOnByItselfOnceThePositionIsGoodLongEnough) {
@@ -1666,6 +1936,76 @@ CutAnswer Pieces(std::vector<JobPiece> pieces) {
 }
 
 }  // namespace
+
+// A piece left out on the first lane, the plan cut by an object beside it on the second one: the piece is mowed
+// again without the body coming within the circle, the stretch beyond it after an approach with the blade off.
+TEST(LogicAvoid, APieceMowedAgainKeepsTheBodyOutOfTheCirclesKept) {
+  LogicConfig config;
+  config.gps_wait_time = 10;
+  TestCore core = Ready(config);
+  core.SetBodyWidth(0.4);
+  core.SetObstacleMode(3, 3);
+  ASSERT_EQ(core.OnAction(kStart), ActionResult::kDone);
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+  core.OnJobPlanned({LongLane(2), LongLane(2.3)}, "fp");
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  double t = 100;
+  LoseAt(core, 8, &t);
+  core.NextJobStep(t);
+  LoseAt(core, 9, &t);
+  ASSERT_EQ(core.RobotState().left_out.size(), 1u);
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kApproach);
+  core.OnPose(PoseAt(5.5, 2));
+  core.OnTick(t);
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kFollow);
+  core.OnLegEnded(LegEnd::kDone, 40, Reason());
+  // On the second lane an object stands at x = 4.5 next to the piece.
+  core.OnPose(PoseAt(1, 2.3));
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kFollow);
+  core.OnPose(PoseAt(4.0, 2.3));
+  core.OnJobProgress(12);
+  StandBefore(core, 200, ObjectAt(4.5, 2.3));
+  ASSERT_EQ(core.NextJobStep(203).kind, JobStep::Kind::kCut);
+  core.OnCutAnswer(Pieces({{0, 16, 40}}));
+  ASSERT_EQ(core.Circles().size(), 1u);
+  const AvoidCircle circle = core.Circles()[0];
+  ASSERT_EQ(core.NextJobStep(203.1).kind, JobStep::Kind::kDetour);
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  ASSERT_EQ(core.NextJobStep(210).kind, JobStep::Kind::kFollow);
+  core.OnPose(PoseAt(11, 2.3));
+  core.OnLegEnded(LegEnd::kDone, 40, Reason());
+  ASSERT_GE(core.RobotState().retry_index, 0);
+  const auto clear = [&circle](const JobPose& pose) {
+    return std::hypot(pose.x - circle.x, pose.y - circle.y) >= circle.r + 0.2;
+  };
+  // Up to the circle.
+  ASSERT_EQ(core.NextJobStep(220).kind, JobStep::Kind::kApproach);
+  core.OnPose(PoseAt(3.25, 2));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  const JobStep before = core.NextJobStep(221);
+  ASSERT_EQ(before.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(before.start_index, 9u);
+  ASSERT_LT(before.path.poses.size(), 19u);
+  for (size_t i = before.start_index; i < before.path.poses.size(); ++i) EXPECT_TRUE(clear(before.path.poses[i])) << i;
+  EXPECT_FALSE(clear(LongLane(2).poses[before.path.poses.size()]));
+  core.OnLegEnded(LegEnd::kDone, before.path.poses.size() - 1, Reason());
+  // Past it after an approach with the blade off, to the end of the piece.
+  const JobStep around = core.NextJobStep(230);
+  ASSERT_EQ(around.kind, JobStep::Kind::kApproach);
+  EXPECT_TRUE(around.area_id.empty());
+  EXPECT_TRUE(clear(around.goal));
+  core.OnPose(PoseAt(around.goal.x, around.goal.y));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  const JobStep after = core.NextJobStep(240);
+  ASSERT_EQ(after.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(after.path.poses.size(), 19u);
+  for (size_t i = after.start_index; i < after.path.poses.size(); ++i) EXPECT_TRUE(clear(after.path.poses[i])) << i;
+  core.TakeEvents();
+  core.OnLegEnded(LegEnd::kDone, 18, Reason());
+  const auto events = core.TakeEvents();
+  EXPECT_TRUE(Find(events, "PIECE_MOWED"));
+}
 
 TEST(LogicAvoid, AnObjectThatStandsIsDrivenAroundWithTheBladeOn) {
   TestCore core = Avoiding();

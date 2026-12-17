@@ -35,6 +35,15 @@ std::optional<Teleop> ReadTeleop(std::string_view payload) {
 }
 
 std::string RobotStateText(const RobotStateView& s) {
+  Json left_out = Json::array();
+  Json retry = nullptr;
+  for (const LeftOutView& piece : s.left_out) {
+    left_out.push_back({{"path", piece.path}, {"first", piece.first}, {"last", piece.last}, {"retry", piece.retry}});
+    // The piece mowed again is the first one with retry.
+    if (s.retry_index >= 0 && piece.retry && retry.is_null()) {
+      retry = {{"path", piece.path}, {"first", piece.first}, {"last", piece.last}, {"index", s.retry_index}};
+    }
+  }
   return Dump(Json{{"battery_percentage", s.battery_percentage},
                    {"gps_percentage", s.gps_percentage},
                    {"current_action_progress", 0.0},
@@ -43,6 +52,8 @@ std::string RobotStateText(const RobotStateView& s) {
                    {"current_area", s.current_area},
                    {"current_path", s.current_path},
                    {"current_path_index", s.current_path_index},
+                   {"left_out", std::move(left_out)},
+                   {"retry", std::move(retry)},
                    {"task_index", s.task_index},
                    {"task_count", s.task_count},
                    {"pause_reason", s.pause_reason},

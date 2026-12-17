@@ -53,6 +53,18 @@ bool DriveOnAnswerFits(double length, bool asked);
 // the answer each pose faces the next one.
 std::vector<JobPath> JobPaths(const CoverageAnswer& answer);
 
+// A stretch of a path of the plan the job left out, poses first to last of the path; x, y where the position was
+// lost, m its length. retry: mowed once the plan of the area is done, else it stays unmowed.
+struct LeftOutPiece {
+  int path = 0;
+  int first = 0;
+  int last = 0;
+  bool retry = true;
+  double x = 0.0;
+  double y = 0.0;
+  double m = 0.0;
+};
+
 // Where a job stands, saved as the checkpoint in data_dir: a restart goes on from here.
 struct JobProgress {
   std::string job_id;
@@ -68,6 +80,13 @@ struct JobProgress {
   int task = 0;
   // deg the planner adds to its lane direction, from the plan of the schedule that began the job; none: its own.
   std::optional<double> angle_offset_deg;
+  // The pieces of the area left out, in the order of the plan. Once its plan is done the job stays at its last pose
+  // and mows the retry ones in turn; retry_index is the pose of the first of them the mower got to, -1 before.
+  std::vector<LeftOutPiece> left_out;
+  int retry_index = -1;
+  // Of the job: the pieces that stay unmowed and their m.
+  int left_out_pieces = 0;
+  double left_out_m = 0.0;
 };
 
 std::string CheckpointText(const JobProgress& progress);
@@ -116,17 +135,32 @@ class MowingJob {
   bool HasPlan() const {
     return has_plan_;
   }
-  // The plan of the current area. Path and index stay when the fingerprint is the saved one, else the area starts
-  // over. A plan without paths finishes the area.
+  // The plan of the current area. Path, index and the pieces left out stay when the fingerprint is the saved one,
+  // else the area starts over without them. A plan without paths finishes the area.
   void SetPlan(std::vector<JobPath> paths, const std::string& fingerprint);
   // A path of the plan by its number; nothing without a plan or for another number.
   const JobPath* Path(int number) const;
   // Nothing without a plan or after its last path.
   const JobPath* CurrentPath() const;
   const JobPose* CurrentPose() const;
-  // The mower got to this pose of the current path.
+  // The mower got to this pose of the current path; the job never goes back along it.
   void OnIndex(size_t index);
+  // After the last path the job mows the pieces left out to retry, else the area is done.
   void PathDone();
+  // Leaves out this piece of the current path, from the pose the job stands at: the job goes on from its last pose,
+  // or with the next path where it ends the path.
+  void LeaveOut(const LeftOutPiece& piece);
+  // The piece mowed again now, once the plan is done: the first one to retry; nothing before or without one.
+  const LeftOutPiece* Retry() const;
+  // The mower got to this pose of the path along the piece retried; never back, never past its last pose.
+  void OnRetryIndex(size_t index);
+  // The piece retried was mowed, or stays unmowed: on with the next one to retry, or the area is done.
+  void Retried(bool mowed);
+  // Pieces of the area to retry.
+  int OpenPieces() const;
+  // Pieces of the job unmowed so far, those still to retry with them, and their m.
+  int UnmowedPieces() const;
+  double UnmowedM() const;
   void SkipPath();
   void SkipArea();
   // All areas mowed: back to the first.

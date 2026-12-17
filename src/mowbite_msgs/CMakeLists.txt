@@ -19,6 +19,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/HardwareStatus.msg"
   "msg/MapStatus.msg"
   "msg/MotorState.msg"
+  "msg/LeftOutPiece.msg"
   "msg/RobotState.msg"
   "msg/ReasonChange.msg"
   "msg/SpotTurn.msg"

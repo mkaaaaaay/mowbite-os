@@ -422,6 +422,11 @@ has one.
   a stored datum within `datum_keep` stays). Without a datum no pose is published, but `gps/quality` is: every
   solution with its kind, accuracy and coordinates (height above the WGS84 ellipsoid where the receiver tells the
   geoid), judged as for a pose; the step `fix` judges the receiver by it.
+- The logic counts each loss of the position (accuracy above `max_position_accuracy`, or no pose) by place: the second
+  one within 1 m while mowing a path leaves out the piece ahead (up to 2 m) and mows it once the plan of the area is
+  done (`PIECE_LEFT_OUT`, `PIECE_MOWED`), the third one there waits for the user (`POSITION_UNSTABLE`), as do more
+  than 10 pieces open in an area. An accuracy that jumps above the limit for no reason turns good ground into pieces
+  left out: report what the receiver measures, not a figure of its kind.
 
 ## 4. Platform package
 

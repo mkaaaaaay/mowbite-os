@@ -380,7 +380,7 @@ Reason LogicCore::RunCommand(const mowbite_api::Command& command, const json& pa
     if (!mowing_.job().Unfinished()) return Reason("NO_JOB", "There is no unfinished job");
     out->result["job_id"] = mowing_.job().progress().job_id;
     // The event carries the id of the dropped job, the checkpoint is saved without it.
-    AddEvent("JOB_RESET", json::object());
+    AddEvent("JOB_RESET", mowing_.JobEndDetails());
     mowing_.job().Reset();
     CheckpointNow();
     SetDue<ActionsChanged>(true);
@@ -636,6 +636,8 @@ RobotStateData LogicCore::RobotState() const {
     s.current_area = mowing_.job().progress().area;
     s.current_path = mowing_.job().progress().path;
     s.current_path_index = mowing_.job().progress().index;
+    s.left_out = mowing_.job().progress().left_out;
+    s.retry_index = mowing_.job().Retry() ? mowing_.job().progress().retry_index : -1;
     s.task_index = mowing_.job().TaskIndex();
     s.task_count = mowing_.job().TaskCount();
     const Reason& paused = mowing_.PauseReason();

@@ -69,11 +69,24 @@ TEST(RobotState, FieldsInTheOrderOfTheAppWithSwitchesAsNumbers) {
   s.heading_valid = true;
   EXPECT_EQ(RobotStateText(s),
             R"({"battery_percentage":0.5,"gps_percentage":0.25,"current_action_progress":0.0,"current_state":"IDLE",)"
-            R"("current_sub_state":"","current_area":-1,"current_path":-1,"current_path_index":-1,"task_index":-1,)"
+            R"("current_sub_state":"","current_area":-1,"current_path":-1,"current_path_index":-1,"left_out":[],)"
+            R"("retry":null,"task_index":-1,)"
             R"("task_count":-1,"pause_reason":"","pause_kind":"","emergency":0,)"
             R"("emergency_reason":4,"is_charging":1,"rain_detected":0,"hardware":0,"blade_running":1,)"
             R"("pose":{"x":1.5,"y":0.0,"heading":0.0,)"
             R"("pos_accuracy":0.0,"heading_accuracy":0.0,"heading_valid":1}})");
+}
+
+TEST(RobotState, PiecesLeftOutAndTheOneMowedAgain) {
+  RobotStateView s;
+  s.left_out = {{1, 4, 20, false}, {1, 30, 45, true}, {1, 60, 70, true}};
+  const Json idle = Json::parse(RobotStateText(s));
+  EXPECT_EQ(idle["left_out"].size(), 3u);
+  EXPECT_EQ(idle["left_out"][0], Json::parse(R"({"path":1,"first":4,"last":20,"retry":false})"));
+  EXPECT_TRUE(idle["retry"].is_null());
+  s.retry_index = 33;
+  EXPECT_EQ(Json::parse(RobotStateText(s))["retry"],
+            Json::parse(R"({"path":1,"first":30,"last":45,"index":33})"));
 }
 
 TEST(RobotState, AFloatOfTheMessageKeepsItsDigits) {

@@ -18,6 +18,10 @@ bool blade_running
 int32 current_area
 int32 current_path
 int32 current_path_index
+# While mowing: the pieces of the area left out, in the order of the plan; retry_index: once the plan is done, the pose
+# the mower got to along the first one with retry, which is mowed again now; otherwise -1.
+LeftOutPiece[] left_out
+int32 retry_index
 # While mowing: the place of the area in the areas of the job and their number; otherwise -1.
 int32 task_index
 int32 task_count

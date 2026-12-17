@@ -253,6 +253,10 @@ struct RobotStateData {
   int current_area = -1;
   int current_path = -1;
   int current_path_index = -1;
+  // While mowing: the pieces of the area left out, in the order of the plan; retry_index: once the plan is done, the
+  // pose the mower got to along the first one with retry, which is mowed again now; else -1.
+  std::vector<LeftOutPiece> left_out;
+  int retry_index = -1;
   // While mowing: the place of the area in the areas of the job and their number; else -1.
   int task_index = -1;
   int task_count = -1;
@@ -446,8 +450,16 @@ constexpr double kReleaseSourceS = 2.0;
 
 // A job asks the planner again this often in a row when it gave no answer; then mowing ends and the mower goes home.
 constexpr int kPlannerRetries = 3;
-// Pauses for GPS in a row that ended on their own without the job getting on: the next one waits for the user.
-constexpr int kGpsResumes = 3;
+// The position lost within kLostPlace m of where it was lost first counts as lost there again, until the mower gets
+// farther than that from it with a good one. The second time there while mowing a path leaves out the poses ahead up
+// to the first one farther than kLeftOutReach m (straight) from the mower, to be mowed once the plan of the area is
+// done; while those are mowed it leaves the piece unmowed. The third time there, or a piece beyond kLeftOutMax open in
+// the area, waits for the user (POSITION_UNSTABLE).
+constexpr double kLostPlace = 1.0;
+constexpr int kLostLeavesOut = 2;
+constexpr int kLostPauses = 3;
+constexpr double kLeftOutReach = 2.0;
+constexpr int kLeftOutMax = 10;
 
 // A cut of the plan (cut_plan) that found no way in the planner's time is asked for once more.
 constexpr int kCutRetries = 1;

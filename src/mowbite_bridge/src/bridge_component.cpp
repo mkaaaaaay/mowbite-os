@@ -143,6 +143,8 @@ RobotStateView View(const msg::RobotState& m) {
   v.current_area = m.current_area;
   v.current_path = m.current_path;
   v.current_path_index = m.current_path_index;
+  for (const auto& piece : m.left_out) v.left_out.push_back({piece.path, piece.first, piece.last, piece.retry});
+  v.retry_index = m.retry_index;
   v.task_index = m.task_index;
   v.task_count = m.task_count;
   v.pause_reason = m.pause_reason;

@@ -21,6 +21,14 @@ struct Teleop {
 // teleop is a BSON document with the numbers vx and vz; anything else, or more than 1 kB, gives nothing.
 std::optional<Teleop> ReadTeleop(std::string_view payload);
 
+// A piece of a path of the plan left out (RobotState.msg).
+struct LeftOutView {
+  long long path = 0;
+  long long first = 0;
+  long long last = 0;
+  bool retry = true;
+};
+
 struct RobotStateView {
   double battery_percentage = 0.0;
   double gps_percentage = 0.0;
@@ -29,6 +37,8 @@ struct RobotStateView {
   long long current_area = -1;
   long long current_path = -1;
   long long current_path_index = -1;
+  std::vector<LeftOutView> left_out;
+  long long retry_index = -1;
   long long task_index = -1;
   long long task_count = -1;
   std::string pause_reason;

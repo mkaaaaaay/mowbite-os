@@ -403,3 +403,126 @@ TEST(MowingJob, AJobWithTasksFindsItsAreaByIdWhenTheMapChanged) {
   job.Complete();
   EXPECT_TRUE(job.progress().tasks.empty());
 }
+
+namespace {
+
+LeftOutPiece LeftAt(int path, int first, int last) {
+  LeftOutPiece piece;
+  piece.path = path;
+  piece.first = first;
+  piece.last = last;
+  piece.m = 0.1 * (last - first);
+  return piece;
+}
+
+MowingJob Planned() {
+  MowingJob job;
+  job.SetAreas(Garden());
+  EXPECT_TRUE(job.SeekArea(nullptr));
+  job.SetPlan(TwoPaths(), "fp");
+  return job;
+}
+
+}  // namespace
+
+TEST(MowingJob, APieceLeftOutMovesTheJobToItsEndAndNeverBack) {
+  MowingJob job = Planned();
+  job.OnIndex(1);
+  job.LeaveOut(LeftAt(0, 1, 3));
+  EXPECT_EQ(job.progress().index, 3);
+  job.OnIndex(2);
+  EXPECT_EQ(job.progress().index, 3);
+  // Up to the end of the path: the next path.
+  job.LeaveOut(LeftAt(0, 3, 4));
+  EXPECT_EQ(job.progress().path, 1);
+  EXPECT_EQ(job.progress().index, 0);
+  EXPECT_EQ(job.OpenPieces(), 2);
+  EXPECT_FALSE(job.Retry());
+}
+
+TEST(MowingJob, ThePiecesAreMowedAgainOnceThePlanIsDoneWithThePlanStayingAtItsEnd) {
+  MowingJob job = Planned();
+  job.OnIndex(1);
+  job.LeaveOut(LeftAt(0, 1, 3));
+  job.PathDone();
+  job.OnIndex(2);
+  job.LeaveOut(LeftAt(1, 2, 4));
+  ASSERT_TRUE(job.HasPlan());
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+  ASSERT_TRUE(job.Retry());
+  EXPECT_EQ(job.Retry()->path, 0);
+  EXPECT_EQ(job.progress().path, 1);
+  EXPECT_EQ(job.progress().index, 4);
+  EXPECT_EQ(job.progress().retry_index, 1);
+  job.OnRetryIndex(2);
+  job.OnRetryIndex(1);
+  job.OnRetryIndex(9);
+  EXPECT_EQ(job.progress().retry_index, 3);
+  // The plan does not move while the pieces are mowed.
+  job.OnIndex(0);
+  job.PathDone();
+  EXPECT_EQ(job.progress().path, 1);
+  job.Retried(true);
+  ASSERT_TRUE(job.Retry());
+  EXPECT_EQ(job.Retry()->path, 1);
+  EXPECT_EQ(job.progress().retry_index, 2);
+  EXPECT_EQ(job.UnmowedPieces(), 1);
+  job.Retried(false);
+  // Both done: the next area, without the pieces; the one unmowed stays with the job.
+  EXPECT_FALSE(job.HasPlan());
+  EXPECT_TRUE(job.progress().left_out.empty());
+  EXPECT_EQ(job.progress().left_out_pieces, 1);
+  EXPECT_NEAR(job.progress().left_out_m, 0.2, 1e-9);
+  EXPECT_EQ(job.UnmowedPieces(), 1);
+}
+
+TEST(MowingJob, AnotherPlanMowsTheAreaFromItsStartWithoutThePieces) {
+  MowingJob job = Planned();
+  job.OnIndex(1);
+  job.LeaveOut(LeftAt(0, 1, 3));
+  job.SetPlan(TwoPaths(), "fp");
+  EXPECT_EQ(job.OpenPieces(), 1);
+  job.SetPlan(TwoPaths(), "other");
+  EXPECT_EQ(job.OpenPieces(), 0);
+  EXPECT_EQ(job.progress().index, 0);
+  EXPECT_EQ(job.UnmowedPieces(), 0);
+}
+
+TEST(MowingJob, TheCheckpointKeepsThePiecesAndTheOneMowedAgain) {
+  MowingJob job = Planned();
+  job.OnIndex(1);
+  LeftOutPiece piece = LeftAt(0, 1, 3);
+  piece.x = 1.5;
+  piece.y = -2.25;
+  job.LeaveOut(piece);
+  job.PathDone();
+  job.PathDone();
+  job.OnRetryIndex(2);
+  JobProgress unmowed = job.progress();
+  unmowed.left_out_pieces = 2;
+  unmowed.left_out_m = 1.5;
+  const auto read = ParseCheckpoint(CheckpointText(unmowed));
+  ASSERT_TRUE(read);
+  ASSERT_EQ(read->left_out.size(), 1u);
+  EXPECT_EQ(read->left_out[0].first, 1);
+  EXPECT_EQ(read->left_out[0].last, 3);
+  EXPECT_TRUE(read->left_out[0].retry);
+  EXPECT_DOUBLE_EQ(read->left_out[0].x, 1.5);
+  EXPECT_DOUBLE_EQ(read->left_out[0].y, -2.25);
+  EXPECT_EQ(read->retry_index, 2);
+  EXPECT_EQ(read->left_out_pieces, 2);
+  EXPECT_DOUBLE_EQ(read->left_out_m, 1.5);
+  // After a restart with the same plan the piece is mowed on from where it was.
+  MowingJob again;
+  again.SetAreas(Garden());
+  again.Restore(*read);
+  ASSERT_TRUE(again.SeekArea(nullptr));
+  again.SetPlan(TwoPaths(), "fp");
+  ASSERT_TRUE(again.Retry());
+  EXPECT_EQ(again.progress().retry_index, 2);
+  // A checkpoint of before the pieces reads without them; a broken piece is no checkpoint.
+  EXPECT_FALSE(CheckpointText(Planned().progress()).find("left_out") != std::string::npos);
+  std::string broken = CheckpointText(unmowed);
+  broken.replace(broken.find("\"last\":3"), 8, "\"last\":0");
+  EXPECT_FALSE(ParseCheckpoint(broken));
+}
