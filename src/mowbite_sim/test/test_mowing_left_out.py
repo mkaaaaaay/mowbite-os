@@ -19,7 +19,7 @@ from mowbite_msgs.srv import ReplaceMap, SetPose
 from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from sim_common import LATCHED, SimProbe, sim_description, sim_files  # noqa: E402
+from sim_common import LATCHED, SimProbe, mqtt_connect, sim_description, sim_files  # noqa: E402
 
 WORK = tempfile.mkdtemp(prefix="mowbite_left_out_")
 STATE, FLAGS, RX, DATA = sim_files(WORK)
@@ -41,9 +41,11 @@ with open(CONFIG, "w") as f:
 NO_FIX = 0
 FIX = 4
 
+MQTT_PORT = 18839
+
 
 def generate_test_description():
-    return sim_description(WORK, 18839, extra_config=CONFIG)
+    return sim_description(WORK, MQTT_PORT, extra_config=CONFIG)
 
 
 class Probe(SimProbe):
@@ -52,13 +54,15 @@ class Probe(SimProbe):
         self.status = None
         self.pose = None
         self.robot = None
-        # (area, path, index) of every robot_state while mowing; the retry objects of robot_state/json.
+        # (area, path, index) of every robot_state while mowing; robot_state/json as the app gets it, its retry objects.
         self.places = []
+        self.state = None
         self.retries = []
         self.node.create_subscription(MapStatus, "map/status", self._set("status"), LATCHED)
         self.node.create_subscription(RobotPose, "localization/pose", self._set("pose"), 10)
         self.node.create_subscription(RobotState, "bridge/robot_state", self._robot, 10)
-        self.node.create_subscription(MqttPublish, "bridge/publish", self._app, 100)
+        self.node.create_subscription(MqttPublish, "bridge/publish", self._publish, 100)
+        self.app = mqtt_connect("left_out_app", MQTT_PORT, self._app, "robot_state/json")
         self.action_pub = self.node.create_publisher(String, "bridge/action", 10)
         self.replace_map = self.node.create_client(ReplaceMap, "map/replace")
         self.set_pose = self.node.create_client(SetPose, "localization/set_pose")
@@ -70,13 +74,12 @@ class Probe(SimProbe):
             if msg.current_state == "MOWING" and msg.current_path >= 0:
                 self.places.append((msg.current_area, msg.current_path, msg.current_path_index))
 
-    def _app(self, msg):
-        self._publish(msg)
-        if msg.topic == "robot_state/json":
-            retry = json.loads(msg.payload).get("retry")
-            if retry:
-                with self.lock:
-                    self.retries.append(retry)
+    def _app(self, _client, _userdata, message):
+        state = json.loads(message.payload)
+        with self.lock:
+            self.state = state
+            if state.get("retry"):
+                self.retries.append(state["retry"])
 
     def at(self):
         truth = self.truth()
@@ -99,6 +102,7 @@ class TestMowingLeftOut(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        cls.probe.app.loop_stop()
         cls.probe.stop()
         rclpy.shutdown()
         shutil.rmtree(WORK, ignore_errors=True)
@@ -140,7 +144,8 @@ class TestMowingLeftOut(unittest.TestCase):
         self.assertGreater(left["left_out"], 1.5)
         type(self).left = left
         self.assertTrue(p.wait(lambda: any(piece.retry for piece in p.robot.left_out), 5))
-        state = json.loads(p.texts["robot_state/json"])
+        self.assertTrue(p.wait(lambda: p.state is not None and p.state.get("left_out"), 5), p.state)
+        state = p.state
         self.assertEqual(state["left_out"][0]["first"], left["first"])
 
     def test_03_the_piece_is_mowed_once_the_plan_is_done_and_the_job_completes(self):
