@@ -13,13 +13,16 @@ import tempfile
 import time
 import unittest
 
+import launch
+import launch_testing.actions
 import rclpy
+from launch.actions import TimerAction
 from mowbite_msgs.msg import MapStatus, MqttPublish, RobotPose, RobotState
 from mowbite_msgs.srv import ReplaceMap, SetPose
 from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from sim_common import LATCHED, SimProbe, mqtt_connect, sim_description, sim_files  # noqa: E402
+from sim_common import LATCHED, SimProbe, mosquitto, mqtt_connect, sim_files, sim_stack  # noqa: E402
 
 WORK = tempfile.mkdtemp(prefix="mowbite_left_out_")
 STATE, FLAGS, RX, DATA = sim_files(WORK)
@@ -45,7 +48,10 @@ MQTT_PORT = 18839
 
 
 def generate_test_description():
-    return sim_description(WORK, MQTT_PORT, extra_config=CONFIG)
+    # A broker of its own: the probe reads robot_state/json as the app does.
+    return launch.LaunchDescription([mosquitto(WORK, MQTT_PORT),
+                                     TimerAction(period=1.0, actions=[sim_stack(WORK, MQTT_PORT, extra_config=CONFIG)]),
+                                     launch_testing.actions.ReadyToTest()]), {}
 
 
 class Probe(SimProbe):
