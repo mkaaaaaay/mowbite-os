@@ -632,18 +632,7 @@ RobotStateData LogicCore::RobotState() const {
   RobotStateData s;
   s.state = CurrentStateName();
   s.job_id = mowing_.trip_job_id();
-  if (state_ == State::kMowing) {
-    s.current_area = mowing_.job().progress().area;
-    s.current_path = mowing_.job().progress().path;
-    s.current_path_index = mowing_.job().progress().index;
-    s.left_out = mowing_.job().progress().left_out;
-    s.retry_index = mowing_.job().Retry() ? mowing_.job().progress().retry_index : -1;
-    s.task_index = mowing_.job().TaskIndex();
-    s.task_count = mowing_.job().TaskCount();
-    const Reason& paused = mowing_.PauseReason();
-    s.pause_reason = paused.code;
-    if (paused.fields.contains("kind")) s.pause_kind = paused.fields["kind"].get<std::string>();
-  }
+  if (state_ == State::kMowing) mowing_.FillState(&s);
   if (state_ == State::kAreaRecording) s.sub_state = recording_.recorder().SubState();
   if (state_ == State::kDriving) s.sub_state = "DRIVING";
   if (state_ == State::kCalibrating) s.sub_state = "CALIBRATING";

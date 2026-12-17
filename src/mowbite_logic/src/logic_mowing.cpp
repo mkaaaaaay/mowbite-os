@@ -328,6 +328,20 @@ const Reason& MowingPart::PauseReason() const {
   return kNone;
 }
 
+void MowingPart::FillState(RobotStateData* s) const {
+  const JobProgress& progress = job_.progress();
+  s->current_area = progress.area;
+  s->current_path = progress.path;
+  s->current_path_index = progress.index;
+  s->left_out = progress.left_out;
+  s->retry_index = job_.Retry() ? progress.retry_index : -1;
+  s->task_index = job_.TaskIndex();
+  s->task_count = job_.TaskCount();
+  const Reason& paused = PauseReason();
+  s->pause_reason = paused.code;
+  if (paused.fields.contains("kind")) s->pause_kind = paused.fields["kind"].get<std::string>();
+}
+
 void MowingPart::Unpause(CoreAccess core, int why) {
   if (pause_ == 0) return;
   if (why & pause_ & kPauseObstacle) avoid_failed_ = false;
