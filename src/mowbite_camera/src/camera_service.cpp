@@ -23,6 +23,9 @@ constexpr char kPathSuffix[] = ".mjpg";
 const std::vector<std::string> kNone;
 // A session the stream server lacks this often in a row is over.
 constexpr int kMissingLimit = 2;
+// The connection of a sender of the talk over RTSP from this host (tests): no session of WebRTC, so the API neither
+// lists nor kicks it; its place ends with CloseTalk.
+constexpr char kLocalSender[] = "local";
 
 using mowbite_bridge::Ok;
 using mowbite_bridge::Refusal;
@@ -60,8 +63,8 @@ std::string Text(const Json& json, const char* key) {
 
 CameraService::CameraService(ServiceConfig config, Clocks clocks, const RandomBytes& random,
                              std::function<std::string()> route)
-    : config_(std::move(config)), clocks_(std::move(clocks)), route_(std::move(route)),
-      api_password_(RandomHex(random, kTokenBytes)), seats_(random) {}
+    : config_(std::move(config)), clocks_(std::move(clocks)), route_(std::move(route)), random_(random),
+      api_password_(RandomHex(random, kTokenBytes)), seats_(random), talk_(random, 1) {}
 
 const std::vector<std::string>& CameraService::Methods() {
   static const std::vector<std::string> methods = {"camera.list", "camera.stream", "camera.unlock"};
@@ -90,8 +93,64 @@ void CameraService::SetWebrtc(const std::string& reason, const std::string& deta
 
 void CameraService::SetCellular(bool blocked) {
   const std::lock_guard<std::mutex> lock(mutex_);
+  cellular_blocked_ = blocked;
   list_.SetCellular(blocked);
   CollectLocked();
+}
+
+void CameraService::SetStreamUp(bool up) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  stream_up_ = up;
+}
+
+TalkSeat CameraService::OpenTalk() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  EndTalkLocked();
+  TalkSeat seat;
+  const std::string host = config_.public_host.empty() ? route_() : config_.public_host;
+  if (config_.talk_path.empty() || !stream_up_ || host.empty()) {
+    seat.refused = "NO_MEDIA_SERVER";
+    seat.message = config_.talk_path.empty() ? "This mower has no path for the talk"
+                   : !stream_up_            ? "The stream server is not up"
+                                            : "The mower has no default route to take its address from";
+    return seat;
+  }
+  // As the live picture: not over the modem unless the owner allowed it.
+  if (cellular_blocked_) {
+    seat.refused = "CELLULAR";
+    seat.message = "The mower is online over the modem and live_cellular is off";
+    return seat;
+  }
+  std::string token;
+  const std::string key = RandomHex(random_, kTokenBytes);
+  if (key.empty() || talk_.Grant("", config_.talk_path, kWebrtc, clocks_.steady(), &token) != Seats::Granted::kOk) {
+    seat.refused = "NO_MEDIA_SERVER";
+    seat.message = "No random numbers for a token";
+    return seat;
+  }
+  talk_key_ = key;
+  seat.number = ++talk_number_;
+  seat.url = "http://" + host + ":" + std::to_string(config_.webrtc_port) + "/" + config_.talk_path + "/whip?t=" + token;
+  seat.expires = static_cast<int64_t>(std::floor(clocks_.wall() + kTokenSeconds));
+  seat.source = "rtsp://127.0.0.1:" + std::to_string(config_.talk_rtsp_port) + "/" + config_.talk_path;
+  seat.key = key;
+  return seat;
+}
+
+void CameraService::CloseTalk() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  EndTalkLocked();
+}
+
+void CameraService::EndTalkLocked(bool kick) {
+  talk_key_.clear();
+  if (talk_.seats().empty()) return;
+  std::vector<Seat> dropped = talk_.DropProtocol(kWebrtc);
+  dropped.erase(std::remove_if(dropped.begin(), dropped.end(),
+                               [](const Seat& seat) { return seat.connection == kLocalSender; }),
+                dropped.end());
+  if (kick) End(dropped);
+  effects_.talk.push_back({talk_number_, "over"});
 }
 
 void CameraService::CollectLocked() {
@@ -300,7 +359,11 @@ std::string CameraService::Unrest() const {
 
 void CameraService::Tick() {
   const std::lock_guard<std::mutex> lock(mutex_);
-  seats_.Expire(clocks_.steady());
+  const double now = clocks_.steady();
+  seats_.Expire(now);
+  // A place of the talk whose sender did not come in time.
+  const std::vector<Seat>& talk = talk_.seats();
+  if (!talk.empty() && talk[0].connection.empty() && now > talk[0].expires) EndTalkLocked();
 }
 
 Effects CameraService::TakeEffects() {
@@ -338,8 +401,12 @@ std::vector<std::string> CameraService::MjpegCameras() const {
 std::vector<std::string> CameraService::WebrtcSessions() const {
   const std::lock_guard<std::mutex> lock(mutex_);
   std::vector<std::string> sessions;
-  for (const Seat& seat : seats_.seats()) {
-    if (seat.protocol == kWebrtc && !seat.connection.empty()) sessions.push_back(seat.connection);
+  for (const Seats* seats : {&seats_, &talk_}) {
+    for (const Seat& seat : seats->seats()) {
+      if (seat.protocol == kWebrtc && !seat.connection.empty() && seat.connection != kLocalSender) {
+        sessions.push_back(seat.connection);
+      }
+    }
   }
   return sessions;
 }
@@ -348,23 +415,28 @@ void CameraService::OnSessions(const std::vector<std::string>& alive) {
   const std::lock_guard<std::mutex> lock(mutex_);
   std::map<std::string, int> missing;
   std::vector<std::string> over;
-  for (const Seat& seat : seats_.seats()) {
-    if (seat.protocol != kWebrtc || seat.connection.empty()) continue;
-    if (std::find(alive.begin(), alive.end(), seat.connection) != alive.end()) continue;
-    const int count = missing_[seat.connection] + 1;
-    if (count >= kMissingLimit) {
-      over.push_back(seat.connection);
-    } else {
-      missing[seat.connection] = count;
+  for (const Seats* seats : {&seats_, &talk_}) {
+    for (const Seat& seat : seats->seats()) {
+      if (seat.protocol != kWebrtc || seat.connection.empty() || seat.connection == kLocalSender) continue;
+      if (std::find(alive.begin(), alive.end(), seat.connection) != alive.end()) continue;
+      const int count = missing_[seat.connection] + 1;
+      if (count >= kMissingLimit) {
+        over.push_back(seat.connection);
+      } else {
+        missing[seat.connection] = count;
+      }
     }
   }
   missing_ = std::move(missing);
-  for (const std::string& session : over) seats_.Release(kWebrtc, session);
+  for (const std::string& session : over) {
+    if (!seats_.Release(kWebrtc, session)) EndTalkLocked(false);
+  }
 }
 
 void CameraService::OnStreamServerGone() {
   const std::lock_guard<std::mutex> lock(mutex_);
   seats_.DropProtocol(kWebrtc);
+  EndTalkLocked(false);
   missing_.clear();
 }
 
@@ -403,6 +475,8 @@ HttpAnswer CameraService::OnAuth(const HttpRequest& request) {
     const bool user_fits = SameText(Text(asked, "user"), api_user_);
     const bool password_fits = SameText(Text(asked, "password"), api_password_);
     allowed = user_fits && password_fits && !api_password_.empty();
+  } else if (!config_.talk_path.empty() && Text(asked, "path") == config_.talk_path) {
+    return TalkAuth(action, asked);
   } else if (action == "read" && Text(asked, "protocol") == kWebrtc) {
     const std::string view = Text(asked, "path");
     const std::string given = QueryValue(Text(asked, "query"), "t");
@@ -411,6 +485,30 @@ HttpAnswer CameraService::OnAuth(const HttpRequest& request) {
     // Without a session the client only asks how to connect; the session that follows takes the place.
     allowed = session.empty() ? seats_.Waiting(given, view, kWebrtc, clocks_.steady())
                               : seats_.Connect(given, view, kWebrtc, session, clocks_.steady());
+  }
+  return {allowed ? 200 : 401, "", ""};
+}
+
+HttpAnswer CameraService::TalkAuth(const std::string& action, const Json& asked) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  bool allowed = false;
+  if (action == "publish") {
+    // WebRTC from the app; RTSP only from this host, where the tests send.
+    const std::string given = QueryValue(Text(asked, "query"), "t");
+    const std::string session = Text(asked, "id");
+    const auto sending = [this] { return !talk_.seats().empty() && !talk_.seats()[0].connection.empty(); };
+    const bool before = sending();
+    if (Text(asked, "protocol") == kWebrtc) {
+      allowed = session.empty() ? talk_.Waiting(given, config_.talk_path, kWebrtc, clocks_.steady())
+                                : talk_.Connect(given, config_.talk_path, kWebrtc, session, clocks_.steady());
+    } else if (Text(asked, "protocol") == "rtsp" && Text(asked, "ip") == "127.0.0.1") {
+      allowed = talk_.Connect(given, config_.talk_path, kWebrtc, kLocalSender, clocks_.steady());
+    }
+    if (!before && sending()) effects_.talk.push_back({talk_number_, "sending"});
+  } else if (action == "read" && Text(asked, "protocol") == "rtsp" && Text(asked, "ip") == "127.0.0.1") {
+    const bool user_fits = SameText(Text(asked, "user"), kTalkReader);
+    const bool key_fits = SameText(Text(asked, "password"), talk_key_);
+    allowed = user_fits && key_fits && !talk_key_.empty();
   }
   return {allowed ? 200 : 401, "", ""};
 }

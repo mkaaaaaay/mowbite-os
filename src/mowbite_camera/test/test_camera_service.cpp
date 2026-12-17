@@ -560,6 +560,191 @@ TEST_F(CameraServiceTest, EverythingElseTheStreamServerAsksIsKeptOut) {
   EXPECT_EQ(Reader("stereo", token, "s1").status, 200);
 }
 
+// The place of the talk on the stream server, for mowbite_sound.
+class TalkSeatTest : public ::testing::Test {
+ protected:
+  TalkSeatTest()
+      : service_(TalkConfig(), Clocks{[this] { return steady_; }, [this] { return wall_; }}, Counting(),
+                 [] { return std::string("198.51.100.20"); }) {
+    service_.SetStreamUp(true);
+  }
+
+  static ServiceConfig TalkConfig() {
+    ServiceConfig config;
+    config.talk_path = "talk";
+    return config;
+  }
+
+  HttpAnswer Auth(const Json& asked) {
+    return service_.OnAuth({1, 1, "POST", "/auth", "", asked.dump()});
+  }
+
+  HttpAnswer Sender(const TalkSeat& seat, const std::string& session, const std::string& protocol = "webrtc",
+                    const std::string& ip = "198.51.100.40") {
+    const std::string url = seat.url;
+    return Auth({{"ip", ip}, {"action", "publish"}, {"path", "talk"}, {"protocol", protocol},
+                 {"id", session.empty() ? Json() : Json(session)}, {"query", url.substr(url.find('?') + 1)}});
+  }
+
+  HttpAnswer Reader(const std::string& key, const std::string& ip = "127.0.0.1", const std::string& user = "talk") {
+    return Auth({{"ip", ip}, {"user", user}, {"password", key}, {"action", "read"}, {"path", "talk"},
+                 {"protocol", "rtsp"}, {"id", "r1"}, {"query", ""}});
+  }
+
+  std::vector<std::pair<uint64_t, std::string>> News() {
+    std::vector<std::pair<uint64_t, std::string>> news;
+    for (const TalkNews& item : service_.TakeEffects().talk) news.emplace_back(item.number, item.state);
+    return news;
+  }
+
+  double steady_ = 50.0;
+  double wall_ = 1700000000.75;
+  CameraService service_;
+};
+
+TEST_F(TalkSeatTest, GivesTheAppAWhipAddressAndTheReaderASourceWithAKey) {
+  const TalkSeat seat = service_.OpenTalk();
+  ASSERT_EQ(seat.refused, "") << seat.message;
+  EXPECT_EQ(seat.url.rfind("http://198.51.100.20:8889/talk/whip?t=", 0), 0u) << seat.url;
+  EXPECT_EQ(seat.expires, 1700000010);
+  EXPECT_EQ(seat.source, "rtsp://127.0.0.1:8554/talk");
+  EXPECT_EQ(seat.key.size(), 32u);
+  EXPECT_EQ(seat.number, 1u);
+  EXPECT_NE(seat.url.substr(seat.url.find("t=") + 2), seat.key);
+}
+
+TEST_F(TalkSeatTest, OneSenderWithTheTokenAndNoSecond) {
+  const TalkSeat seat = service_.OpenTalk();
+  EXPECT_EQ(Sender(seat, "").status, 200);
+  EXPECT_TRUE(News().empty());
+  EXPECT_EQ(Sender(seat, "s1").status, 200);
+  EXPECT_EQ(News(), (std::vector<std::pair<uint64_t, std::string>>{{1, "sending"}}));
+  EXPECT_EQ(Sender(seat, "s1").status, 200);
+  EXPECT_TRUE(News().empty());
+  // A double tap or an old token never takes the path from the first sender.
+  EXPECT_EQ(Sender(seat, "s2").status, 401);
+  TalkSeat wrong = seat;
+  wrong.url = seat.url.substr(0, seat.url.find("t=") + 2) + "00";
+  EXPECT_EQ(Sender(wrong, "s3").status, 401);
+  EXPECT_EQ(service_.WebrtcSessions(), std::vector<std::string>{"s1"});
+}
+
+TEST_F(TalkSeatTest, TheReaderOnlyFromThisHostOverRtspWithTheKeyOfThePlace) {
+  const TalkSeat seat = service_.OpenTalk();
+  EXPECT_EQ(Reader(seat.key).status, 200);
+  EXPECT_EQ(Reader(seat.key, "198.51.100.40").status, 401);
+  EXPECT_EQ(Reader(seat.key, "127.0.0.1", "other").status, 401);
+  EXPECT_EQ(Reader("").status, 401);
+  EXPECT_EQ(Reader(seat.key.substr(1) + "0").status, 401);
+  // Nobody reads the talk over WebRTC, nor sends to it with the key.
+  EXPECT_EQ(Auth({{"ip", "198.51.100.40"}, {"action", "read"}, {"path", "talk"}, {"protocol", "webrtc"},
+                  {"id", "v1"}, {"query", seat.url.substr(seat.url.find('?') + 1)}}).status, 401);
+  EXPECT_EQ(Auth({{"ip", "127.0.0.1"}, {"user", "talk"}, {"password", seat.key}, {"action", "publish"},
+                  {"path", "talk"}, {"protocol", "rtsp"}, {"query", ""}}).status, 401);
+  // The next place has another key.
+  const TalkSeat next = service_.OpenTalk();
+  EXPECT_EQ(Reader(seat.key).status, 401);
+  EXPECT_EQ(Reader(next.key).status, 200);
+  service_.CloseTalk();
+  EXPECT_EQ(Reader(next.key).status, 401);
+}
+
+TEST_F(TalkSeatTest, AnEndPutsTheSenderOffThePath) {
+  const TalkSeat seat = service_.OpenTalk();
+  ASSERT_EQ(Sender(seat, "s1").status, 200);
+  News();
+  service_.CloseTalk();
+  Effects effects = service_.TakeEffects();
+  EXPECT_EQ(effects.kick, std::vector<std::string>{"s1"});
+  ASSERT_EQ(effects.talk.size(), 1u);
+  EXPECT_EQ(effects.talk[0].state, "over");
+  EXPECT_EQ(Sender(seat, "s1").status, 401);
+  service_.CloseTalk();
+  EXPECT_TRUE(service_.TakeEffects().talk.empty());
+
+  // A new place ends the one before.
+  const TalkSeat first = service_.OpenTalk();
+  ASSERT_EQ(Sender(first, "s2").status, 200);
+  News();
+  const TalkSeat second = service_.OpenTalk();
+  effects = service_.TakeEffects();
+  EXPECT_EQ(effects.kick, std::vector<std::string>{"s2"});
+  ASSERT_EQ(effects.talk.size(), 1u);
+  EXPECT_EQ(effects.talk[0].number, first.number);
+  EXPECT_EQ(second.number, first.number + 1);
+}
+
+TEST_F(TalkSeatTest, APlaceWhoseSenderDidNotComeInTimeEnds) {
+  const TalkSeat seat = service_.OpenTalk();
+  steady_ += kTokenSeconds;
+  service_.Tick();
+  EXPECT_TRUE(News().empty());
+  steady_ += 0.5;
+  service_.Tick();
+  EXPECT_EQ(News(), (std::vector<std::pair<uint64_t, std::string>>{{1, "over"}}));
+  EXPECT_EQ(Sender(seat, "s1").status, 401);
+  EXPECT_EQ(Reader(seat.key).status, 401);
+}
+
+TEST_F(TalkSeatTest, ASenderTheStreamServerLostEndsThePlace) {
+  const TalkSeat seat = service_.OpenTalk();
+  ASSERT_EQ(Sender(seat, "s1").status, 200);
+  News();
+  service_.OnSessions({"s1"});
+  service_.OnSessions({});
+  EXPECT_TRUE(News().empty());
+  service_.OnSessions({});
+  EXPECT_EQ(News(), (std::vector<std::pair<uint64_t, std::string>>{{1, "over"}}));
+  EXPECT_TRUE(service_.TakeEffects().kick.empty());
+  EXPECT_TRUE(service_.WebrtcSessions().empty());
+
+  const TalkSeat next = service_.OpenTalk();
+  ASSERT_EQ(Sender(next, "s2").status, 200);
+  News();
+  service_.OnStreamServerGone();
+  EXPECT_EQ(News(), (std::vector<std::pair<uint64_t, std::string>>{{2, "over"}}));
+  EXPECT_EQ(Reader(next.key).status, 401);
+}
+
+TEST_F(TalkSeatTest, ASenderOverRtspOnlyFromThisHostAndNeverKicked) {
+  const TalkSeat seat = service_.OpenTalk();
+  EXPECT_EQ(Sender(seat, "", "rtsp").status, 401);
+  EXPECT_EQ(Sender(seat, "", "rtsp", "127.0.0.1").status, 200);
+  EXPECT_EQ(News(), (std::vector<std::pair<uint64_t, std::string>>{{1, "sending"}}));
+  // The API of WebRTC does not know it: it is not asked for, and a missing session does not end it.
+  EXPECT_TRUE(service_.WebrtcSessions().empty());
+  service_.OnSessions({});
+  service_.OnSessions({});
+  EXPECT_TRUE(News().empty());
+  service_.CloseTalk();
+  const Effects effects = service_.TakeEffects();
+  EXPECT_TRUE(effects.kick.empty());
+  EXPECT_EQ(effects.talk.size(), 1u);
+}
+
+TEST_F(TalkSeatTest, NoPlaceWithoutStreamServerPathOrRouteNorOverTheModem) {
+  service_.SetStreamUp(false);
+  EXPECT_EQ(service_.OpenTalk().refused, "NO_MEDIA_SERVER");
+  service_.SetStreamUp(true);
+  service_.SetCellular(true);
+  EXPECT_EQ(service_.OpenTalk().refused, "CELLULAR");
+  service_.SetCellular(false);
+  EXPECT_EQ(service_.OpenTalk().refused, "");
+
+  CameraService no_path(ServiceConfig(), Clocks{[] { return 1.0; }, [] { return 2.0; }}, Counting(),
+                        [] { return std::string("198.51.100.20"); });
+  no_path.SetStreamUp(true);
+  EXPECT_EQ(no_path.OpenTalk().refused, "NO_MEDIA_SERVER");
+  CameraService no_route(TalkConfig(), Clocks{[] { return 1.0; }, [] { return 2.0; }}, Counting(),
+                         [] { return std::string(); });
+  no_route.SetStreamUp(true);
+  EXPECT_EQ(no_route.OpenTalk().refused, "NO_MEDIA_SERVER");
+  // Without a path for the talk it is asked for like any other path: nobody gets in.
+  EXPECT_EQ(no_path.OnAuth({1, 1, "POST", "/auth", "",
+                            Json({{"ip", "127.0.0.1"}, {"action", "publish"}, {"path", "talk"}, {"protocol", "rtsp"},
+                                  {"query", "t=x"}}).dump()}).status, 401);
+}
+
 class UnlockTest : public CameraServiceTest {
  protected:
   UnlockTest() {

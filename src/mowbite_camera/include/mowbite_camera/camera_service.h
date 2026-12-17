@@ -26,6 +26,34 @@ struct ServiceConfig {
   uint16_t webrtc_port = StreamConfig().webrtc_port;
   // The host of the urls; empty: the IPv4 address of the default route at the time of camera.stream.
   std::string public_host;
+  // The path of the stream server the app sends its talk to, empty for none; mowbite_talk reads it over RTSP on
+  // 127.0.0.1:talk_rtsp_port.
+  std::string talk_path;
+  uint16_t talk_rtsp_port = StreamConfig().rtsp_port;
+};
+
+// The name mowbite_talk reads the talk with; its key is new with each place.
+constexpr char kTalkReader[] = "talk";
+
+// The place of the app's talk on the stream server (camera/talk_seat), or why there is none.
+struct TalkSeat {
+  // Empty when there is one, else NO_MEDIA_SERVER or CELLULAR with a few words.
+  std::string refused;
+  std::string message;
+  // Where the app sends (WHIP) with the token of the place, and when that token expires (unix s).
+  std::string url;
+  int64_t expires = 0;
+  // Where mowbite_talk reads the talk, with kTalkReader and this key.
+  std::string source;
+  std::string key;
+  // Counts the places from 1, for camera/talk.
+  uint64_t number = 0;
+};
+
+// What became of the place of the talk: its sender came (sending) or it ended (over).
+struct TalkNews {
+  uint64_t number = 0;
+  std::string state;
 };
 
 struct Clocks {
@@ -41,6 +69,7 @@ struct Effects {
   // Connections of the HTTP server and sessions of the stream server to end.
   std::vector<uint64_t> close;
   std::vector<std::string> kick;
+  std::vector<TalkNews> talk;
 };
 
 // How the unlock service of a camera answered camera.unlock, or that it did not.
@@ -88,6 +117,12 @@ class CameraService {
   void SetWebrtc(const std::string& reason, const std::string& detail);
   // host/cellular and logic/alarm (CellularBlocks); places that may no longer stream end.
   void SetCellular(bool blocked);
+  // Whether the stream server is up and takes the talk.
+  void SetStreamUp(bool up);
+  // A new place for the talk of the app; an earlier one ends first (mowbite_sound asks only while none talks).
+  TalkSeat OpenTalk();
+  // The place of the talk ends and its sender is put off the path; nothing without one.
+  void CloseTalk();
   // nullopt for a method of another node.
   std::optional<RpcOutcome> Call(const std::string& method, const Json& params);
   // camera.unlock: a refusal, or nullopt with the id of the camera; then the call waits for its unlock service
@@ -115,7 +150,7 @@ class CameraService {
   // The views someone watches over mjpeg (ViewOf).
   std::vector<std::string> MjpegCameras() const;
 
-  // The sessions of the stream server that hold a place.
+  // The sessions of the stream server that hold a place, the sender of the talk among them.
   std::vector<std::string> WebrtcSessions() const;
   // The sessions the stream server has now; a place whose session is missing twice in a row is free.
   void OnSessions(const std::vector<std::string>& alive);
@@ -125,7 +160,8 @@ class CameraService {
   // GET /camera/<view>.mjpg?t=<token> of a viewer, and the end of its connection.
   HttpAnswer OnViewer(const HttpRequest& request);
   void OnViewerGone(uint64_t connection);
-  // POST /auth of the stream server: 200 lets the request in, anything else keeps it out.
+  // POST /auth of the stream server: 200 lets the request in, anything else keeps it out. The talk: one sender with
+  // the token of its place, the reader only from 127.0.0.1 over RTSP with the key of that place.
   HttpAnswer OnAuth(const HttpRequest& request);
 
   // What the node sends with its own calls of the stream server; the password is empty without random numbers.
@@ -140,6 +176,9 @@ class CameraService {
   RpcOutcome Stream(const Json& params);
   // The connections of the dropped places end.
   void End(const std::vector<Seat>& dropped);
+  // The place of the talk ends, with news when there was one; kick: its sender is put off the path.
+  void EndTalkLocked(bool kick = true);
+  HttpAnswer TalkAuth(const std::string& action, const Json& asked);
   void CollectLocked();
   // Why the mower is not at rest now, empty when it is.
   std::string Unrest() const;
@@ -147,12 +186,19 @@ class CameraService {
   const ServiceConfig config_;
   const Clocks clocks_;
   const std::function<std::string()> route_;
+  const RandomBytes random_;
   const std::string api_user_ = "mowbite";
   const std::string api_password_;
 
   mutable std::mutex mutex_;
   CameraList list_;
   Seats seats_;
+  // The place of the talk: its seat, the key of its reader and its number; and the facts for a new one.
+  Seats talk_;
+  std::string talk_key_;
+  uint64_t talk_number_ = 0;
+  bool stream_up_ = false;
+  bool cellular_blocked_ = false;
   // Session -> how often in a row the stream server did not have it.
   std::map<std::string, int> missing_;
   Effects effects_;

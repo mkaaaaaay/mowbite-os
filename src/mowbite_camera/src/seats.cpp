@@ -38,12 +38,12 @@ bool SameText(const std::string& a, const std::string& b) {
   return differs == 0;
 }
 
-Seats::Seats(RandomBytes random) : random_(std::move(random)) {}
+Seats::Seats(RandomBytes random, size_t capacity) : random_(std::move(random)), capacity_(capacity) {}
 
 Seats::Granted Seats::Grant(const std::string& camera_id, const std::string& view, const std::string& protocol,
                             double now, std::string* token) {
   Expire(now);
-  if (seats_.size() >= kSeats) return Granted::kBusy;
+  if (seats_.size() >= capacity_) return Granted::kBusy;
   token->assign(RandomHex(random_, kTokenBytes));
   if (token->empty()) return Granted::kNoRandom;
   seats_.push_back({*token, camera_id, view, protocol, now + kTokenSeconds, ""});

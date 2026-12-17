@@ -31,12 +31,19 @@ bool IsPlain(const std::string& text) {
 std::string StreamConfigText(const StreamConfig& config) {
   std::ostringstream paths;
   for (const auto& [id, source] : config.sources) {
-    if (!IsPlain(id) || !IsPlain(source)) continue;
+    if (!IsPlain(id) || !IsPlain(source) || id == config.talk_path) continue;
     paths << "  \"" << id << "\":\n"
           << "    source: \"" << source << "\"\n"
           << "    rtspTransport: tcp\n"
           << "    sourceOnDemand: true\n"
           << "    maxReaders: " << kSeats << "\n";
+  }
+  const bool talk = IsPlain(config.talk_path);
+  if (talk) {
+    paths << "  \"" << config.talk_path << "\":\n"
+          << "    source: publisher\n"
+          << "    overridePublisher: false\n"
+          << "    maxReaders: 1\n";
   }
   std::ostringstream text;
   text << "logLevel: warn\n"
@@ -49,8 +56,14 @@ std::string StreamConfigText(const StreamConfig& config) {
        << "metrics: false\n"
        << "pprof: false\n"
        << "playback: false\n"
-       << "rtsp: false\n"
-       << "rtmp: false\n"
+       << "rtsp: " << (talk ? "true" : "false") << "\n";
+  if (talk) {
+    text << "rtspAddress: \"127.0.0.1:" << config.rtsp_port << "\"\n"
+         << "rtspTransports: [tcp]\n"
+         << "rtspEncryption: \"no\"\n"
+         << "rtspAuthMethods: [basic]\n";
+  }
+  text << "rtmp: false\n"
        << "hls: false\n"
        << "srt: false\n"
        << "moq: false\n"

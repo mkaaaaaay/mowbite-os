@@ -27,6 +27,7 @@ constexpr uint16_t kCameraPort = 18554;
 constexpr uint16_t kWebrtcPort = 18889;
 constexpr uint16_t kIcePort = 18189;
 constexpr uint16_t kApiPort = 18997;
+constexpr uint16_t kTalkPort = 18556;
 constexpr char kOthersOff[] = "logLevel: warn\nlogDestinations: [stdout]\napi: false\nrtmp: false\nhls: false\n"
                               "srt: false\nmoq: false\nwebrtc: false\n";
 
@@ -42,15 +43,21 @@ bool Until(const std::function<bool()>& done, double seconds) {
   return done();
 }
 
-// What a request without a body gets from the WHEP port: the head of the answer.
-std::string Ask(const std::string& method, const std::string& target, const std::string& fields = "") {
-  TestClient client(kWebrtcPort);
-  client.Send(method + " " + target + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n" + fields + "\r\n");
+// The head of the answer to a request without a body.
+std::string AskHead(uint16_t port, const std::string& request) {
+  TestClient client(port);
+  client.Send(request);
   Until([&] {
     client.Take();
     return client.closed() || client.in().find("\r\n\r\n") != std::string::npos;
   }, 5.0);
   return client.in().substr(0, client.in().find("\r\n\r\n"));
+}
+
+// What a request without a body gets from the WHEP port.
+std::string Ask(const std::string& method, const std::string& target, const std::string& fields = "") {
+  return AskHead(kWebrtcPort,
+                 method + " " + target + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n" + fields + "\r\n");
 }
 
 TEST(StreamSmoke, ARealSessionTakesAPlaceUntilItIsKicked) {
@@ -64,6 +71,8 @@ TEST(StreamSmoke, ARealSessionTakesAPlaceUntilItIsKicked) {
   ServiceConfig config;
   config.public_host = "127.0.0.1";
   config.webrtc_port = kWebrtcPort;
+  config.talk_path = "talk";
+  config.talk_rtsp_port = kTalkPort;
   CameraService service(config, Clocks{Now, Now});
   HttpServer http([&](const HttpRequest& request) { return service.OnAuth(request); }, [](uint64_t) {}, Now);
   ListenerRules asking;
@@ -101,6 +110,8 @@ TEST(StreamSmoke, ARealSessionTakesAPlaceUntilItIsKicked) {
   stream.webrtc_port = kWebrtcPort;
   stream.ice_port = kIcePort;
   stream.sources = service.WebrtcSources();
+  stream.talk_path = "talk";
+  stream.rtsp_port = kTalkPort;
   const std::string runtime = RuntimeDir(dir.string(), &error);
   ASSERT_NE(runtime, "") << error;
   ASSERT_TRUE(ReplaceFile(runtime, kStreamConfigFile, StreamConfigText(stream), &error)) << error;
@@ -157,6 +168,21 @@ TEST(StreamSmoke, ARealSessionTakesAPlaceUntilItIsKicked) {
   EXPECT_TRUE(Has(Ask("OPTIONS", target), " 401 "));
   EXPECT_TRUE(supervisor.Up());
   EXPECT_FALSE(supervisor.Tick(true));
+
+  // The talk: its reader gets in over RTSP on this host only with the key of the place (404: nobody sends yet).
+  service.SetStreamUp(supervisor.Up());
+  const TalkSeat talk = service.OpenTalk();
+  ASSERT_EQ(talk.refused, "") << talk.message;
+  EXPECT_EQ(talk.source, "rtsp://127.0.0.1:" + std::to_string(kTalkPort) + "/talk");
+  const auto describe = [&](const std::string& fields) {
+    return AskHead(kTalkPort, "DESCRIBE " + talk.source + " RTSP/1.0\r\nCSeq: 1\r\n" + fields + "\r\n");
+  };
+  EXPECT_TRUE(Has(describe(""), " 401 ")) << describe("");
+  EXPECT_TRUE(Has(describe("Authorization: Basic " + Base64(std::string(kTalkReader) + ":wrong") + "\r\n"), " 401 "));
+  const std::string reader = "Authorization: Basic " + Base64(std::string(kTalkReader) + ":" + talk.key) + "\r\n";
+  EXPECT_TRUE(Has(describe(reader), " 404 ")) << describe(reader);
+  service.CloseTalk();
+  EXPECT_TRUE(Has(describe(reader), " 401 "));
 
   viewer.Stop();
   const double before = Now();

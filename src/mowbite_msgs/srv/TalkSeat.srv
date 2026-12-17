@@ -1,0 +1,21 @@
+# camera/talk_seat (mowbite_camera): the place on the stream server the app sends its talk to. mowbite_sound asks for a
+# place in talk.start and gives it back when the talk ends; mowbite_camera answers at once. A new place ends an
+# earlier one. camera/talk (std_msgs/String, JSON {"number", "state"}) tells when its sender came (sending) and when it
+# ended (over).
+# true: a new place; false: the place ends and its sender is put off the path.
+bool open
+---
+# Empty when there is a place; else NO_MEDIA_SERVER (no path for the talk, stream server down or no address) or
+# CELLULAR (online over the modem with live_cellular off), with a few words in message.
+string REFUSED_NO_MEDIA_SERVER=NO_MEDIA_SERVER
+string REFUSED_CELLULAR=CELLULAR
+string refused
+string message
+# Where the app sends (WHIP) with the token of the place, good for one connection until expires (unix s).
+string url
+int64 expires
+# Where mowbite_talk reads the talk over RTSP on 127.0.0.1, with the user "talk" and this key of the place.
+string source
+string key
+# The place, as camera/talk names it.
+uint64 number

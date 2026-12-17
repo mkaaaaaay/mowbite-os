@@ -20,10 +20,15 @@ struct StreamConfig {
   uint16_t ice_port = 8189;
   // Camera id -> its RTSP address on this host.
   std::map<std::string, std::string> sources;
+  // The path the app sends its talk to over WebRTC (WHIP), read over RTSP on 127.0.0.1:rtsp_port; empty for none.
+  std::string talk_path;
+  uint16_t rtsp_port = 8554;
 };
 
-// The configuration file: only WebRTC towards the viewers, every request asked at auth_port, one path per camera
-// that pulls its source while someone watches. An id or address that is not plain text is left out.
+// The configuration file: WebRTC towards the viewers and the talk of the app, RTSP only on 127.0.0.1 for the reader
+// of the talk, every request asked at auth_port, one path per camera that pulls its source while someone watches, and
+// the path of the talk with one sender that no second one replaces. An id or address that is not plain text is left
+// out, as is a camera with the id of the talk.
 std::string StreamConfigText(const StreamConfig& config);
 
 // The folder for the files of this run: mowbite_camera in `parameter`, else in the first folder of

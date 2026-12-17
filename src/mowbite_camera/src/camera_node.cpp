@@ -16,6 +16,7 @@
 #include <mowbite_msgs/msg/rpc_request.hpp>
 #include <mowbite_msgs/msg/rpc_response.hpp>
 #include <mowbite_msgs/msg/robot_state.hpp>
+#include <mowbite_msgs/srv/talk_seat.hpp>
 #include <optional>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/compressed_image.hpp>
@@ -120,6 +121,10 @@ class CameraNode : public rclcpp::Node {
     stream_.webrtc_port = Port(declare_parameter("webrtc_port", int64_t{stream_.webrtc_port}), 1, "webrtc_port");
     stream_.ice_port = Port(declare_parameter("ice_port", int64_t{stream_.ice_port}), 1, "ice_port");
     stream_.api_port = Port(declare_parameter("media_api_port", int64_t{stream_.api_port}), 1, "media_api_port");
+    config.talk_path = declare_parameter("talk_path", std::string());
+    stream_.talk_path = config.talk_path;
+    stream_.rtsp_port = Port(declare_parameter("talk_rtsp_port", int64_t{stream_.rtsp_port}), 1, "talk_rtsp_port");
+    config.talk_rtsp_port = stream_.rtsp_port;
     std::string media_server = declare_parameter("media_server", std::string());
     if (media_server.empty()) media_server = DefaultMediaServer();
 
@@ -174,6 +179,7 @@ class CameraNode : public rclcpp::Node {
                              : "";
           OnCellular();
         });
+    if (!config.talk_path.empty()) OfferTalk();
     fast_timer_ = create_wall_timer(kFastPeriod, [this] { OnFast(); });
     slow_timer_ = create_wall_timer(kSlowPeriod, [this] { OnSlow(); });
     RCLCPP_INFO(get_logger(), "Pictures for viewers on port %d", config.mjpeg_port);
@@ -214,6 +220,33 @@ class CameraNode : public rclcpp::Node {
     }
     if (!methods_pub_ && service_->HasCameras()) StartRpc();
     Apply();
+  }
+
+  // camera/talk_seat for mowbite_sound, and camera/talk with what became of the place.
+  void OfferTalk() {
+    talk_pub_ = create_publisher<std_msgs::msg::String>("camera/talk", 10);
+    talk_service_ = create_service<mowbite_msgs::srv::TalkSeat>(
+        "camera/talk_seat", [this](const std::shared_ptr<mowbite_msgs::srv::TalkSeat::Request> request,
+                                   std::shared_ptr<mowbite_msgs::srv::TalkSeat::Response> response) {
+          // The answer does not wait for the kicks: the next OnFast passes them on.
+          if (!request->open) {
+            service_->CloseTalk();
+            return;
+          }
+          const TalkSeat seat = service_->OpenTalk();
+          response->refused = seat.refused;
+          response->message = seat.message;
+          response->url = seat.url;
+          response->expires = seat.expires;
+          response->source = seat.source;
+          response->key = seat.key;
+          response->number = seat.number;
+          if (seat.refused.empty()) {
+            RCLCPP_INFO(get_logger(), "Place %lu for the talk of the app", static_cast<unsigned long>(seat.number));
+          } else {
+            RCLCPP_INFO(get_logger(), "No place for the talk: %s", seat.message.c_str());
+          }
+        });
   }
 
   // The methods are offered from the first camera on.
@@ -308,6 +341,12 @@ class CameraNode : public rclcpp::Node {
     for (const uint64_t connection : effects.close) {
       server_->Post([this, connection] { server_->Close(connection); });
     }
+    for (const TalkNews& news : effects.talk) {
+      RCLCPP_INFO(get_logger(), "Talk %lu: %s", static_cast<unsigned long>(news.number), news.state.c_str());
+      std_msgs::msg::String msg;
+      msg.data = Dump(Json{{"number", news.number}, {"state", news.state}});
+      talk_pub_->publish(msg);
+    }
     for (const std::string& session : effects.kick) {
       if (supervisor_->Up() && !KickStreamSession(api_, session)) {
         RCLCPP_WARN(get_logger(), "The stream server did not end session %s, asked again", session.c_str());
@@ -384,6 +423,7 @@ class CameraNode : public rclcpp::Node {
     } else if (!supervisor_->Up()) {
       kick_again_.Clear();
     }
+    service_->SetStreamUp(problem.empty() && supervisor_->Up());
     const std::string reason = problem.empty() ? supervisor_->reason() : kNotSetUp;
     const std::string& detail = problem.empty() ? supervisor_->detail() : problem;
     service_->SetWebrtc(reason, detail);
@@ -431,6 +471,8 @@ class CameraNode : public rclcpp::Node {
   std::map<std::string, rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr> unlock_clients_;
 
   rclcpp::Publisher<mowbite_msgs::msg::MqttPublish>::SharedPtr publish_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr talk_pub_;
+  rclcpp::Service<mowbite_msgs::srv::TalkSeat>::SharedPtr talk_service_;
   rclcpp::Publisher<mowbite_msgs::msg::RpcMethods>::SharedPtr methods_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::RpcResponse>::SharedPtr response_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::RpcError>::SharedPtr error_pub_;

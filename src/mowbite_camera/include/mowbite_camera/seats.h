@@ -41,11 +41,11 @@ struct Seat {
   std::string connection;
 };
 
-// The places of the viewers. A token holds one until its connection begins or the token expires, the connection
-// holds it until it ends; a token is good for one connection.
+// The places of the viewers, at most capacity. A token holds one until its connection begins or the token expires,
+// the connection holds it until it ends; a token is good for one connection.
 class Seats {
  public:
-  explicit Seats(RandomBytes random = SystemRandom);
+  explicit Seats(RandomBytes random = SystemRandom, size_t capacity = kSeats);
 
   enum class Granted { kOk, kBusy, kNoRandom };
   // A place for one viewer of this view of the camera, with its token.
@@ -76,6 +76,7 @@ class Seats {
   std::vector<Seat> Drop(const std::function<bool(const Seat&)>& which);
 
   RandomBytes random_;
+  size_t capacity_;
   std::vector<Seat> seats_;
 };
 

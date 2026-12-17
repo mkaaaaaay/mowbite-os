@@ -79,6 +79,32 @@ TEST(StreamConfigText, IsTheFileTheStreamServerLoads) {
             "    maxReaders: 2\n");
 }
 
+TEST(StreamConfigText, TheTalkHasOneSenderAndRtspOnlyOnThisHost) {
+  StreamConfig config;
+  config.auth_port = 40123;
+  config.talk_path = "talk";
+  config.sources = {{"stereo", "rtsp://127.0.0.1:8555/stereo"}, {"talk", "rtsp://127.0.0.1:8556/talk"}};
+  const std::string text = StreamConfigText(config);
+  EXPECT_NE(text.find("rtsp: true\n"
+                      "rtspAddress: \"127.0.0.1:8554\"\n"
+                      "rtspTransports: [tcp]\n"
+                      "rtspEncryption: \"no\"\n"
+                      "rtspAuthMethods: [basic]\n"
+                      "rtmp: false\n"), std::string::npos) << text;
+  EXPECT_NE(text.find("paths:\n"
+                      "  \"stereo\":\n"
+                      "    source: \"rtsp://127.0.0.1:8555/stereo\"\n"
+                      "    rtspTransport: tcp\n"
+                      "    sourceOnDemand: true\n"
+                      "    maxReaders: 2\n"
+                      "  \"talk\":\n"
+                      "    source: publisher\n"
+                      "    overridePublisher: false\n"
+                      "    maxReaders: 1\n"), std::string::npos) << text;
+  // A camera with the id of the talk does not become its source.
+  EXPECT_EQ(text.find("8556"), std::string::npos) << text;
+}
+
 TEST(StreamConfigText, LeavesOutWhatWouldBreakTheFile) {
   StreamConfig config;
   config.sources = {{"a\"b", "rtsp://127.0.0.1:1/a"},
