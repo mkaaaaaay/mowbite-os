@@ -1108,7 +1108,8 @@ Around `mowbite_camera`:
   WHIP to `webrtc_port`; `mowbite_talk`, a process of its own, reads it over RTSP on the loopback address
   (`talk_rtsp_port`, default 8554, which no camera of the platform may use) and hands it to the player, before which
   every other sound ends the talk. Set `talk_max_gain` from a measurement on the mower: speech comes limited to
-  -6 dBFS and plays at the gain of the volume, at most this. `test_talk.py` of `mowbite_sim` runs it with
+  -6 dBFS and plays at `talk_max_gain` × (talk/100)², with `talk` of `sound.volume` (0 to 100, default 80), so at
+  most this; the volume of the other sounds does not count. `test_talk.py` of `mowbite_sim` runs it with
   `mowbite_talk_sender` in place of the app.
 
 ## 9. Obstacle sensors (optional)

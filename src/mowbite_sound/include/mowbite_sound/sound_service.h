@@ -131,6 +131,8 @@ struct SoundConfig {
   // The OS cannot tell whether a speaker is connected (a board that takes one as an option): nothing plays but the
   // test tone until the owner said so with sound.speaker.
   bool ask_speaker = false;
+  // Volume of the talk of the app (0 to 100) without one in sounds.json.
+  int talk = 80;
 };
 
 // What FinishUpload found: the file when it is good, else the refusal or error to answer with.
@@ -162,6 +164,7 @@ class SoundService {
   const std::map<std::string, SoundFile>& files() const { return files_; }
   const std::map<std::string, SoundFile>& uploads() const { return uploads_; }
   int volume() const { return volume_; }
+  int talk() const { return talk_; }
   const SoundQuiet& quiet() const { return quiet_; }
   // The owner said that the speaker he was asked for is there: the host plays the sounds of the mower.
   bool HostSounds() const { return config_.ask_speaker && MayPlay(); }
@@ -175,9 +178,9 @@ class SoundService {
   // Whether DOCKING_START would play now at a volume above 0: a speaker that may play and answers, a sound for it that is
   // at the speaker, no emergency and no quiet time. Docking does not start again by itself without it (sound/docking_tone).
   bool DockingTonePlays() const;
-  // Why the owner may not talk over the speaker now: EMERGENCY, NO_SPEAKER, MUTED (volume 0) or NOT_READY; empty when
-  // he may, with the gain of the volume in *gain. The quiet time does not count, as for sound.play.
-  std::string TalkRefusal(double* gain) const;
+  // Why the owner may not talk over the speaker now: EMERGENCY, NO_SPEAKER, MUTED (talk 0) or NOT_READY; empty when
+  // he may, with (talk/100)² in *share, the share of the most gain of a talk. Neither volume nor quiet time count.
+  std::string TalkRefusal(double* share) const;
   bool EmergencyNow() const { return InEmergency(); }
   // The sound of every situation that has one: SHA-256 of its original -> its WAV.
   std::map<std::string, std::string> ActiveWavs() const;
@@ -272,6 +275,7 @@ class SoundService {
   std::optional<Upload> upload_;
   std::optional<UploadJob> upload_job_;
   int volume_;
+  int talk_;
   // What the owner said of the speaker, nothing yet without a value.
   std::optional<bool> speaker_;
   // The board holds the definitions that keep its firmware quiet, as its driver told last; stored.

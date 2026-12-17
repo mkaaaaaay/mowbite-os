@@ -82,7 +82,7 @@ struct TalkPort {
 // method runs in the executor, OnPlayerEnded in any thread; nothing here waits.
 class TalkControl {
  public:
-  // max_gain: the most gain of a talk, as talk_max_gain of the platform.
+  // max_gain: the gain of a talk at talk 100 of sound.volume, as talk_max_gain of the platform; never more.
   TalkControl(const SoundService& sound, double max_gain, TalkPort port);
 
   static const std::vector<std::string>& Methods();

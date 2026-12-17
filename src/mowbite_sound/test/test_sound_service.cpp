@@ -289,10 +289,51 @@ TEST(SoundService, VolumeIsKeptAndRefusedOnlyToChangeInAHold) {
   EXPECT_EQ(refused->data, (Json{{"reason", "HOLD"}, {"until", 1800000000}}));
   const auto read = f.service->Call("sound.volume", Json::object(), 0);
   ASSERT_TRUE(read && read->ok);
-  EXPECT_EQ(read->result["volume"], 35);
-  for (const Json& bad : {Json{{"volume", 101}}, Json{{"volume", 2.5}}, Json{{"volume", "50"}}, Json("x")}) {
+  EXPECT_EQ(read->result, (Json{{"volume", 35}, {"talk", 80}}));
+  EXPECT_EQ(f.service->Call("sound.volume", {{"talk", 50}}, 0)->code, mowbite_bridge::kHold);
+  for (const Json& bad : {Json{{"volume", 101}}, Json{{"volume", 2.5}}, Json{{"volume", "50"}}, Json("x"),
+                          Json{{"talk", -1}}, Json{{"talk", 101}}, Json{{"volume", 50}, {"talk", "80"}}}) {
     EXPECT_EQ(f.service->Call("sound.volume", bad, 0)->code, mowbite_bridge::kInvalidParams) << bad;
   }
+  EXPECT_EQ(f.service->volume(), 35);
+  EXPECT_EQ(f.service->talk(), 80);
+}
+
+TEST(SoundService, TheTalkHasAVolumeOfItsOwn) {
+  Fixture f;
+  EXPECT_EQ(f.service->talk(), 80);
+  const auto talk = f.service->Call("sound.volume", {{"talk", 25}}, 0);
+  ASSERT_TRUE(talk && talk->ok);
+  EXPECT_EQ(talk->result, (Json{{"volume", 60}, {"talk", 25}}));
+  const auto both = f.service->Call("sound.volume", {{"volume", 0}, {"talk", 100}}, 0);
+  ASSERT_TRUE(both && both->ok);
+  EXPECT_EQ(both->result, (Json{{"volume", 0}, {"talk", 100}}));
+  SoundService again(f.config, &f.sink);
+  EXPECT_EQ(again.Load(), "");
+  EXPECT_EQ(again.volume(), 0);
+  EXPECT_EQ(again.talk(), 100);
+  // Volume 0 leaves the talk at its own volume.
+  double share = -1;
+  EXPECT_EQ(f.service->TalkRefusal(&share), "");
+  EXPECT_DOUBLE_EQ(share, 1.0);
+  ASSERT_TRUE(f.service->Call("sound.volume", {{"talk", 50}}, 0)->ok);
+  EXPECT_EQ(f.service->TalkRefusal(&share), "");
+  EXPECT_DOUBLE_EQ(share, 0.25);
+  ASSERT_TRUE(f.service->Call("sound.volume", {{"talk", 0}}, 0)->ok);
+  EXPECT_EQ(f.service->TalkRefusal(&share), "MUTED");
+}
+
+TEST(SoundService, AStoreWithoutTalkTakesTheDefault) {
+  TempDir dir;
+  FakeSink sink;
+  SoundService service({dir.path, 1.0, 60, 10.0}, &sink);
+  std::ofstream(dir.path + "/sounds.json") << R"({"schema":1,"volume":40,"situations":{},"uploads":{}})";
+  EXPECT_EQ(service.Load(), "");
+  EXPECT_EQ(service.volume(), 40);
+  EXPECT_EQ(service.talk(), SoundConfig{}.talk);
+  std::ofstream(dir.path + "/sounds.json") << R"({"schema":1,"volume":40,"talk":101,"situations":{},"uploads":{}})";
+  EXPECT_NE(service.Load(), "");
+  EXPECT_EQ(service.talk(), SoundConfig{}.talk);
 }
 
 // Quiet from 22:00 to 07:00 in UTC with a safe clock; 23:00 is within it.

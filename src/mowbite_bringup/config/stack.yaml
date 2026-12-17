@@ -389,8 +389,8 @@ mowbite_sound:
     # <data_dir>/sounds. vendor_codes: situation=code of their list. A platform without them: [""] for both.
     vendor_dirs: [<platform>]
     vendor_codes: [<platform>]
-    # The talk of the app (talk.start, only with alsa or file): the most gain on its samples, 0 offers no talk;
-    # talk_program reads it from the stream server, empty: mowbite_talk of the package.
+    # The talk of the app (talk.start, only with alsa or file): the gain on its samples at talk 100 of sound.volume,
+    # never more; 0 offers no talk. talk_program reads it from the stream server, empty: mowbite_talk of the package.
     talk_max_gain: 0.0
     talk_program: ""
 

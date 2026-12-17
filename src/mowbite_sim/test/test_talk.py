@@ -2,7 +2,7 @@
 mowbite_camera with the stream server of MOWBITE_MEDIAMTX, mowbite_sound with its file output and mowbite_talk. The test
 plays the host (mowbite/auth/status, mowbite/host/event), the driver (hw/status), a camera with webrtc (hw/cameras)
 and the app, which sends with mowbite_talk_sender over RTSP on this host instead of WebRTC. Checked: talk.* only for
-the accounts of the app; the talk plays at the gain of the volume and ends with talk.stop, the sender, an emergency
+the accounts of the app; the talk plays at the gain of its own volume and ends with talk.stop, the sender, an emergency
 (the alarm as fast as without a talk), a reader that hangs or crashes, a login opened and an account taken back. The
 stream server puts only senders over WebRTC off the path, so the test ends its own sender after each talk.
 
@@ -237,8 +237,8 @@ class TestTalk(unittest.TestCase):
         since = time.time()
         self.talking()
         start, _ = self.line(0, situation="talk", event="start")
-        # Volume 60: 0.36, below talk_max_gain.
-        self.assertAlmostEqual(start["gain"], 0.36)
+        # talk 80 of talk_max_gain 1.0; volume 60 does not count.
+        self.assertAlmostEqual(start["gain"], 0.64)
         self.assertEqual(start["rate"], 16000)
         self.assertTrue(wait_until(lambda: self.status and self.status[-1], 5))
         self.assertLessEqual(abs(self.status[-1]["since"] - since), 2)

@@ -33,7 +33,7 @@ double Steady() {
 std::string MessageOf(const std::string& reason) {
   if (reason == "EMERGENCY") return "No talk during an emergency";
   if (reason == "NO_SPEAKER") return "No speaker is confirmed for this mower, or it has no gain for the talk";
-  if (reason == "MUTED") return "The volume is 0";
+  if (reason == "MUTED") return "The volume of the talk is 0";
   if (reason == "NOT_READY") return "The speaker does not answer yet";
   if (reason == "LOGIN_OPEN") return "Only while the login has a password";
   return reason;
@@ -114,10 +114,12 @@ bool TalkControl::Call(const std::string& method, const std::string& request_id,
 
 std::string TalkControl::Refusal(double* gain) const {
   if (!access_.login) return "LOGIN_OPEN";
-  const std::string refused = sound_.TalkRefusal(gain);
+  double share = 0;
+  const std::string refused = sound_.TalkRefusal(&share);
   if (!refused.empty()) return refused;
   if (max_gain_ <= 0) return "NO_SPEAKER";
-  *gain = std::min(*gain, max_gain_);
+  // The limit holds whatever the share: no call plays a talk above max_gain_.
+  *gain = std::min(max_gain_ * share, max_gain_);
   return "";
 }
 

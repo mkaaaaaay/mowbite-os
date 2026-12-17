@@ -197,8 +197,8 @@ class TestSound(unittest.TestCase):
         self.publish_state()
 
     def test_4_volume_zero_is_silent(self):
-        self.assertEqual(self.rpc("sound.volume", {"volume": 0})["result"], {"volume": 0})
-        self.assertEqual(self.rpc("sound.volume")["result"], {"volume": 0})
+        self.assertEqual(self.rpc("sound.volume", {"volume": 0})["result"], {"volume": 0, "talk": 80})
+        self.assertEqual(self.rpc("sound.volume")["result"], {"volume": 0, "talk": 80})
         time.sleep(0.5)
         before = len(self.played())
         self.assertIn("result", self.rpc("sound.play", {"situation": "MOWING_START"}))
@@ -217,7 +217,7 @@ class TestSound(unittest.TestCase):
         return answers[-1]
 
     def test_5_an_upload_plays_until_it_is_deleted(self):
-        self.assertEqual(self.rpc("sound.volume", {"volume": 60})["result"], {"volume": 60})
+        self.assertEqual(self.rpc("sound.volume", {"volume": 60})["result"], {"volume": 60, "talk": 80})
         with open(tone_path(), "rb") as f:
             tone = f.read()
         sha256 = hashlib.sha256(tone).hexdigest()

@@ -169,6 +169,11 @@ std::string NoSpace(int64_t stored, int64_t adding, int64_t free, int64_t reserv
 
 }  // namespace
 
+// A whole number from 0 to 100.
+bool IsPercent(const Json& value) {
+  return value.is_number_integer() && value.get<int64_t>() >= 0 && value.get<int64_t>() <= 100;
+}
+
 bool IsSituation(const std::string& name) {
   const auto& all = mowbite_api::SoundSituations();
   return std::any_of(all.begin(), all.end(), [&](const auto& situation) { return situation.name == name; });
@@ -244,7 +249,7 @@ UploadResult FinishUpload(const UploadJob& job, const Convert& convert) {
 }
 
 SoundService::SoundService(SoundConfig config, Sink* sink)
-    : config_(std::move(config)), sink_(sink), volume_(config_.volume) {
+    : config_(std::move(config)), sink_(sink), volume_(config_.volume), talk_(config_.talk) {
   for (const auto& method : Methods()) {
     if (config_.ask_speaker || (method != kTestMethod && method != kSpeakerMethod && method != kLoginToneMethod)) {
       offered_.push_back(method);
@@ -257,6 +262,7 @@ std::string SoundService::Load() {
   uploads_.clear();
   upload_.reset();
   volume_ = config_.volume;
+  talk_ = config_.talk;
   speaker_.reset();
   board_quiet_ = false;
   quiet_ = SoundQuiet{};
@@ -297,10 +303,12 @@ std::string SoundService::LoadStore() {
   const Json volume = parsed.value("volume", Json());
   const Json situations = parsed.value("situations", Json::object());
   const Json uploads = parsed.value("uploads", Json::object());
-  if (!volume.is_number_integer() || volume.get<int>() < 0 || volume.get<int>() > 100 || !situations.is_object() ||
-      !uploads.is_object()) {
+  if (!IsPercent(volume) || !situations.is_object() || !uploads.is_object()) {
     return path + " has no volume 0 to 100, no situations or uploads that are no object";
   }
+  // Missing in a sounds.json from before the talk had a volume of its own.
+  const Json talk = parsed.value("talk", Json(config_.talk));
+  if (!IsPercent(talk)) return path + ": talk is 0 to 100";
   std::map<std::string, SoundFile> files;
   for (const auto& [name, entry] : situations.items()) {
     const auto file = FileFromJson(entry);
@@ -332,6 +340,7 @@ std::string SoundService::LoadStore() {
   files_ = std::move(files);
   uploads_ = std::move(kept);
   volume_ = volume.get<int>();
+  talk_ = talk.get<int>();
   speaker_ = speaker;
   board_quiet_ = board_quiet.get<bool>();
   quiet_ = quiet;
@@ -348,7 +357,7 @@ std::string SoundService::Save() {
   for (const auto& [name, file] : files_) situations[name] = ToJson(file);
   Json uploads = Json::object();
   for (const auto& [name, file] : uploads_) uploads[name] = ToJson(file);
-  Json store = {{"schema", kStoreSchema}, {"volume", volume_},
+  Json store = {{"schema", kStoreSchema}, {"volume", volume_}, {"talk", talk_},
                 {"situations", situations}, {"uploads", uploads},
                 {"quiet", QuietToJson(quiet_)}};
   if (speaker_) store["speaker"] = SpeakerText(speaker_);
@@ -511,12 +520,13 @@ bool SoundService::Announce(const std::string& situation, double now) {
   return true;
 }
 
-std::string SoundService::TalkRefusal(double* gain) const {
+std::string SoundService::TalkRefusal(double* share) const {
   if (InEmergency()) return "EMERGENCY";
   if (!MayPlay()) return "NO_SPEAKER";
-  if (volume_ == 0) return "MUTED";
+  if (talk_ == 0) return "MUTED";
   if (!sink_->Ready(Cue{})) return "NOT_READY";
-  *gain = Gain(volume_);
+  const double part = talk_ / 100.0;
+  *share = part * part;
   return "";
 }
 
@@ -679,21 +689,25 @@ RpcOutcome SoundService::Stop() {
 }
 
 RpcOutcome SoundService::Volume(const Json& params) {
-  if (!params.is_object()) return Invalid("params are {\"volume\": 0 to 100} or none");
+  constexpr char kParams[] = "params are {\"volume\": 0 to 100, \"talk\": 0 to 100}, either or none";
+  if (!params.is_object()) return Invalid(kParams);
   const Json volume = params.value("volume", Json());
-  if (volume.is_null()) return Ok(Json{{"volume", volume_}});
-  if (!volume.is_number_integer() || volume.get<int64_t>() < 0 || volume.get<int64_t>() > 100) {
-    return Invalid("volume is a whole number from 0 to 100");
+  const Json talk = params.value("talk", Json());
+  if ((!volume.is_null() && !IsPercent(volume)) || (!talk.is_null() && !IsPercent(talk))) return Invalid(kParams);
+  if (!volume.is_null() || !talk.is_null()) {
+    if (hold_until_ > 0) return RefuseInHold("The volume changes");
+    const int volume_before = volume_;
+    const int talk_before = talk_;
+    if (!volume.is_null()) volume_ = volume.get<int>();
+    if (!talk.is_null()) talk_ = talk.get<int>();
+    const std::string error = Save();
+    if (!error.empty()) {
+      volume_ = volume_before;
+      talk_ = talk_before;
+      return Internal(error);
+    }
   }
-  if (hold_until_ > 0) return RefuseInHold("The volume changes");
-  const int before = volume_;
-  volume_ = volume.get<int>();
-  const std::string error = Save();
-  if (!error.empty()) {
-    volume_ = before;
-    return Internal(error);
-  }
-  return Ok(Json{{"volume", volume_}});
+  return Ok(Json{{"volume", volume_}, {"talk", talk_}});
 }
 
 RpcOutcome SoundService::SetQuiet(const Json& params) {

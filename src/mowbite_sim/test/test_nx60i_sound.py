@@ -224,7 +224,7 @@ class TestNx60iSound(unittest.TestCase):
         self.assertTrue(self.release())
 
     def test_4_volume_and_quiet_time(self):
-        self.assertEqual(self.ok("sound.volume", {"volume": 100}), {"volume": 100})
+        self.assertEqual(self.ok("sound.volume", {"volume": 100}), {"volume": 100, "talk": 80})
         before = self.played_count()
         self.ok("sound.play", {"situation": "RAIN_DETECTED"})
         played = self.played_since(before, lambda e: e["kind"] == "mp3")
@@ -240,7 +240,7 @@ class TestNx60iSound(unittest.TestCase):
         played = self.played_since(before, lambda e: e["kind"] == "mp3")
         self.assertTrue(played and played["main_volume"] == 25, self.board()["sound"]["played"][before:])
         self.ok("sound.set_quiet", {"quiet": {"mode": "never"}})
-        self.assertEqual(self.ok("sound.volume", {"volume": 60}), {"volume": 60})
+        self.assertEqual(self.ok("sound.volume", {"volume": 60}), {"volume": 60, "talk": 80})
 
     def test_5_a_deleted_sound_leaves_the_board(self):
         path = board_file(self.sha256["RAIN_DETECTED"])

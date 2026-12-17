@@ -151,24 +151,28 @@ TEST_F(TalkTest, AStartGivesTheAppWhereToSendOnceThePlaceIsThere) {
   EXPECT_TRUE(talk_->Busy());
 }
 
-TEST_F(TalkTest, TheGainIsThatOfTheVolumeButNeverAboveTheMostOfThePlatform) {
+TEST_F(TalkTest, TheGainFollowsTalkUpToTheMostOfThePlatformAndNeverAbove) {
   Talking();
-  // Volume 50 of 0.8: 0.2, held to 0.1.
-  EXPECT_DOUBLE_EQ(port_.begun[0].gain, 0.1);
+  // talk 80 of 0.1; volume 50 of max_volume 0.8 does not count.
+  EXPECT_DOUBLE_EQ(port_.begun[0].gain, 0.1 * 0.8 * 0.8);
   talk_->Call("talk.stop", "2", kAccount, now_);
-  TalkControl loud(*sound_, 0.5, port_.Make());
-  loud.OnAccess({true, true, {}}, now_);
-  loud.Call("talk.start", "3", kAccount, now_);
-  loud.OnSeat(Seat(2), now_, wall_);
-  loud.OnCameraTalk(2, "sending", now_);
-  EXPECT_DOUBLE_EQ(port_.begun.back().gain, 0.2);
-  loud.Call("talk.stop", "4", kAccount, now_);
-  // The volume when the place comes counts.
-  loud.Call("talk.start", "5", kAccount, now_);
-  sound_->Call("sound.volume", {{"volume", 25}}, now_);
-  loud.OnSeat(Seat(3), now_, wall_);
-  loud.OnCameraTalk(3, "sending", now_);
-  EXPECT_DOUBLE_EQ(port_.begun.back().gain, 0.05);
+  // talk 100 reaches the most, also at volume 0.
+  ASSERT_TRUE(sound_->Call("sound.volume", {{"volume", 0}, {"talk", 100}}, now_)->ok);
+  talk_->Call("talk.start", "3", kAccount, now_);
+  talk_->OnSeat(Seat(2), now_, wall_);
+  talk_->OnCameraTalk(2, "sending", now_);
+  EXPECT_DOUBLE_EQ(port_.begun.back().gain, 0.1);
+  talk_->Call("talk.stop", "4", kAccount, now_);
+  // No call goes above it.
+  EXPECT_FALSE(sound_->Call("sound.volume", {{"talk", 101}}, now_)->ok);
+  EXPECT_EQ(sound_->talk(), 100);
+  // The talk volume when the place comes counts.
+  talk_->Call("talk.start", "5", kAccount, now_);
+  sound_->Call("sound.volume", {{"talk", 50}}, now_);
+  talk_->OnSeat(Seat(3), now_, wall_);
+  talk_->OnCameraTalk(3, "sending", now_);
+  EXPECT_DOUBLE_EQ(port_.begun.back().gain, 0.025);
+  for (const auto& begun : port_.begun) EXPECT_LE(begun.gain, 0.1);
 }
 
 TEST_F(TalkTest, RefusedWithoutLoginAppAccountSpeakerOrVolume) {
@@ -178,10 +182,10 @@ TEST_F(TalkTest, RefusedWithoutLoginAppAccountSpeakerOrVolume) {
   talk_->Call("talk.start", "2", kAccount, now_);
   ExpectRefused("2", "LOGIN_OPEN");
   talk_->OnAccess({true, true, {}}, now_);
-  sound_->Call("sound.volume", {{"volume", 0}}, now_);
+  sound_->Call("sound.volume", {{"talk", 0}}, now_);
   talk_->Call("talk.start", "3", kAccount, now_);
   ExpectRefused("3", "MUTED");
-  sound_->Call("sound.volume", {{"volume", 50}}, now_);
+  sound_->Call("sound.volume", {{"talk", 80}}, now_);
   sink_.ready = false;
   talk_->Call("talk.start", "4", kAccount, now_);
   ExpectRefused("4", "NOT_READY");
