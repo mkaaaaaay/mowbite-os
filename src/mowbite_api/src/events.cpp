@@ -1726,6 +1726,23 @@ ReasonEntry EscapeFreed() {
                       "Nothing to do."}}});
 }
 
+// PIECE_LEFT_OUT: the position was lost twice at one spot; the app adds the sentence of retry.
+ReasonEntry PieceUnstable() {
+  return WithTexts(R("POSITION_UNSTABLE", "warning", "auto"),
+                   {{"de",
+                     {"Position hier unsicher",
+                      "Der Mäher hat an dieser Stelle zweimal die Position verloren. Er überspringt das Stück und mäht "
+                      "den Rest der Fläche weiter.",
+                      "Passiert das an derselben Stelle öfter, prüfe dort den Empfang (z. B. an einer Hauswand oder "
+                      "unter Bäumen)."}},
+                    {"en",
+                     {"Position unreliable here",
+                      "The mower lost its position twice at this spot. It skips the piece and mows the rest of the "
+                      "area.",
+                      "If it happens at the same spot often, check the reception there (e.g. by a house wall or under "
+                      "trees)."}}});
+}
+
 // The way home found no room to start, and getting free did not help or did not work.
 ReasonEntry DockingEscapeFailed(std::string severity, std::string resume) {
   return WithTexts(R("approach_failed", std::move(severity), std::move(resume),
@@ -2471,7 +2488,7 @@ const std::vector<EventEntry>& Events() {
                          Integer("first", "", "Its first pose in the path", true),
                          Integer("last", "", "Its last pose in the path", true),
                          Bool("retry", "Mowed once the plan of the area is done")}),
-            {R("POSITION_UNSTABLE", "warning", "auto"), R("MANUAL", "info", "auto")}, "warning", "auto"),
+            {PieceUnstable(), R("MANUAL", "info", "auto")}, "warning", "auto"),
       Event("PIECE_MOWED", "logic", "A piece left out (PIECE_LEFT_OUT) was mowed once the plan of the area was done",
             {Text("area_id", "Id of the area", true), Text("area_name", "Name of the area", true),
              Integer("path", "", "The path in the plan of the area, as in mowing.plan", true),
