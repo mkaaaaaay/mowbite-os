@@ -49,7 +49,7 @@ Reason LogicCore::RecordingCommand(const mowbite_api::Command& command, const js
 }
 
 bool PlannerSkipsArea(const std::string& code) {
-  return code == "BODY_OUT" || code == "NO_PLAN" || code == "START_UNREACHABLE";
+  return code == "BODY_OUT" || code == "NO_PLAN" || code == "START_UNREACHABLE" || code == "BACKWARDS_REFUSED";
 }
 
 void LogicCore::OnCalibrationStatus(const CalibrationStatus& status, double now_s) {

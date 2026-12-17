@@ -526,3 +526,67 @@ TEST(MowingJob, TheCheckpointKeepsThePiecesAndTheOneMowedAgain) {
   broken.replace(broken.find("\"last\":3"), 8, "\"last\":0");
   EXPECT_FALSE(ParseCheckpoint(broken));
 }
+
+TEST(MowingJobPaths, APathBackwardsKeepsItsFlag) {
+  CoverageAnswer answer = Line(30);
+  Segment(answer, kSegmentLane, 0, 10);
+  Segment(answer, kSegmentTransit, 10, 20);
+  Segment(answer, kSegmentLane, 20, 29);
+  answer.segment_reverse = {false, true, false};
+  const auto paths = JobPaths(answer);
+  ASSERT_EQ(paths.size(), 3u);
+  EXPECT_FALSE(paths[0].reverse);
+  EXPECT_TRUE(paths[1].reverse);
+  EXPECT_FALSE(paths[2].reverse);
+  EXPECT_EQ(paths[1].poses.size(), 11u);
+}
+
+TEST(MowingJobPaths, BackwardsOnlyOnAStripAndWithinIt) {
+  const Ring strip = {{0, -0.3}, {5, -0.3}, {5, 0.3}, {0, 0.3}};
+  std::vector<JobPath> paths(2);
+  for (double x : {1.0, 2.0, 3.0}) paths[0].poses.push_back({x, 0, 0, kSegmentLane});
+  for (double x : {3.0, 2.0, 1.0}) paths[1].poses.push_back({x, 0, 0, kSegmentTransit});
+  // Forwards only: any area.
+  EXPECT_TRUE(BackwardsProblem(paths, std::nullopt).empty());
+  paths[1].reverse = true;
+  const Reason no_strip = BackwardsProblem(paths, std::nullopt);
+  EXPECT_EQ(no_strip.code, "BACKWARDS_REFUSED");
+  EXPECT_EQ(no_strip.fields.at("path"), 1);
+  EXPECT_TRUE(BackwardsProblem(paths, strip).empty());
+  // On the line of the area and kStripEdge beside it, not farther out.
+  paths[1].poses[1].y = 0.3;
+  EXPECT_TRUE(BackwardsProblem(paths, strip).empty());
+  paths[1].poses[1].y = 0.3 + kStripEdge - 0.001;
+  EXPECT_TRUE(BackwardsProblem(paths, strip).empty());
+  paths[1].poses[1].y = 0.3 + kStripEdge + 0.01;
+  EXPECT_EQ(BackwardsProblem(paths, strip).code, "BACKWARDS_REFUSED");
+  paths[1].poses[1].y = 0;
+  paths[1].poses[2].x = -0.2;
+  EXPECT_EQ(BackwardsProblem(paths, strip).code, "BACKWARDS_REFUSED");
+}
+
+TEST(MowingJobPaths, ThePathsOfAnAnswerOrWhyNot) {
+  CoverageAnswer answer = Line(30);
+  Segment(answer, kSegmentLane, 0, 10);
+  Segment(answer, kSegmentTransit, 10, 20);
+  Segment(answer, kSegmentLane, 20, 29);
+  answer.success = true;
+  std::vector<JobPath> paths(1);
+  EXPECT_TRUE(PlanPaths(answer, std::nullopt, &paths).empty());
+  EXPECT_EQ(paths.size(), 1u);
+  // A path backwards on an area that is no strip: nothing to drive.
+  answer.segment_reverse = {false, true, false};
+  EXPECT_EQ(PlanPaths(answer, std::nullopt, &paths).code, "BACKWARDS_REFUSED");
+  EXPECT_TRUE(paths.empty());
+  // A failed answer: its code where the job skips the area, else PLANNING_FAILED.
+  answer.success = false;
+  answer.code = "NO_PLAN";
+  answer.message = "too narrow";
+  const Reason skipped = PlanPaths(answer, std::nullopt, &paths);
+  EXPECT_EQ(skipped.code, "NO_PLAN");
+  EXPECT_EQ(skipped.message, "too narrow");
+  answer.code = "INTERNAL";
+  EXPECT_EQ(PlanPaths(answer, std::nullopt, &paths).code, "PLANNING_FAILED");
+  answer.code = "";
+  EXPECT_EQ(PlanPaths(answer, std::nullopt, &paths).code, "PLANNING_FAILED");
+}

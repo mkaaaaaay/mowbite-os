@@ -469,6 +469,8 @@ constexpr double kStuckPlace = 1.0;
 // Backing out: m the poses of its leg lie apart at most, and m short of its end at which it counts as done.
 constexpr double kBackSpacing = 0.1;
 constexpr double kBackDone = 0.05;
+// s the watch sensors have to see before a path backwards of the plan begins.
+constexpr double kBackLook = 2.0;
 // s the mower stands before the leg backwards is laid: wheels that slipped left the pose ahead of the GPS, and the
 // localization sets it back within that time (a run of GPS fixes against the estimate).
 constexpr double kBackSettle = 2.0;
@@ -482,8 +484,9 @@ bool PlannerSilent(const Reason& why);
 // Whether the planner found no way with what it was to keep out of: NO_WAY, START_OUTSIDE or GOAL_OUTSIDE, as the code
 // or as the cause of a failed transit.
 bool WayBarred(const Reason& why);
-// A code of PlanCoverage for an area the planner cannot plan as it is: the job skips it (BODY_OUT, NO_PLAN,
-// START_UNREACHABLE); any other failure pauses.
+// A code of PlanCoverage for an area the planner cannot plan as it is, or of a plan the mower may not drive
+// (BackwardsProblem): the job skips the area (BODY_OUT, NO_PLAN, START_UNREACHABLE, BACKWARDS_REFUSED); any other
+// failure pauses.
 bool PlannerSkipsArea(const std::string& code);
 
 // A start of a plan of the schedule (mowbite_msgs/StartRun).

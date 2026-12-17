@@ -3123,3 +3123,198 @@ TEST(LogicEscape, NotWithoutAGoodPose) {
   core.OnLegEnded(LegEnd::kFailed, 2, Outside({{0.25, 0}}));
   EXPECT_NE(core.NextJobStep(0).kind, JobStep::Kind::kEscape);
 }
+
+namespace {
+
+// The lane back along y = 2 from x 3 to x 1, the mower facing east all along: a path backwards of a strip. As lane
+// poses, the kind a plan with the blade on backwards would give them.
+JobPath LaneBack() {
+  JobPath path;
+  path.reverse = true;
+  for (int i = 0; i < 5; ++i) {
+    JobPose pose;
+    pose.x = 3 - 0.5 * i;
+    pose.y = 2;
+    pose.kind = kSegmentLane;
+    path.poses.push_back(pose);
+  }
+  return path;
+}
+
+// A strip: the lane in, the same lane backwards out, the next lane. The first lane is driven, the mower stands at its
+// end with the blade running; the path backwards is due.
+TestCore AtTheEndOfTheStrip(std::function<void(TestCore&)> before = {}) {
+  LogicConfig config;
+  config.mow_with_blade = true;
+  TestCore core = Ready(config);
+  if (before) before(core);
+  EXPECT_EQ(core.OnAction(kStart), ActionResult::kDone);
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+  core.OnJobPlanned({Lane(1), LaneBack(), Lane(1)}, "fp");
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  core.OnPose(PoseAt(3, 2));
+  core.OnJobProgress(4);
+  EXPECT_TRUE(core.BladeWanted());
+  core.OnLegEnded(LegEnd::kDone, 4, Reason("DONE", ""));
+  core.TakeEvents();
+  core.TakeDriveCancel();
+  core.TakeStopRequest();
+  return core;
+}
+
+}  // namespace
+
+TEST(LogicStrip, WithoutWatchSensorsThePathBackwardsGoesAtOnceWithTheBladeOff) {
+  TestCore core = AtTheEndOfTheStrip();
+  EXPECT_FALSE(core.BladeWanted());
+  EXPECT_FALSE(core.WatchWanted());
+  const JobStep step = core.NextJobStep(1.0);
+  ASSERT_EQ(step.kind, JobStep::Kind::kFollow);
+  EXPECT_TRUE(step.path.reverse);
+  EXPECT_EQ(step.start_index, 0u);
+  // Lane poses backwards switch no blade on, neither on the way nor at the end.
+  core.OnJobProgress(2);
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnPose(PoseAt(1, 2));
+  core.OnLegEnded(LegEnd::kDone, 4, Reason("DONE", ""));
+  EXPECT_FALSE(core.BladeWanted());
+  // The next lane forwards mows again.
+  const JobStep next = core.NextJobStep(2.0);
+  ASSERT_EQ(next.kind, JobStep::Kind::kFollow);
+  EXPECT_FALSE(next.path.reverse);
+  core.OnJobProgress(1);
+  EXPECT_TRUE(core.BladeWanted());
+}
+
+TEST(LogicStrip, WithWatchSensorsThePathBackwardsWaitsUntilTheySawForAWhile) {
+  TestCore core = AtTheEndOfTheStrip(Watched);
+  EXPECT_TRUE(core.WatchWanted());
+  const double wait = LogicConfig{}.obstacle.watch_wait;
+  // No sight: it waits, tells it once after obstacle_watch_wait and never goes without.
+  core.OnObstacleStatus(Rear(false, "NO_SIGNAL"), 1.0);
+  EXPECT_EQ(core.NextJobStep(1.0).kind, JobStep::Kind::kNone);
+  EXPECT_FALSE(Find(core.TakeEvents(), "WAITING_FOR_SIGHT"));
+  core.OnObstacleStatus(Rear(false, "NO_SIGNAL"), 1.5 + wait);
+  EXPECT_EQ(core.NextJobStep(1.5 + wait).kind, JobStep::Kind::kNone);
+  const auto events = core.TakeEvents();
+  const Event* told = Find(events, "WAITING_FOR_SIGHT");
+  ASSERT_NE(told, nullptr);
+  EXPECT_EQ(told->details.at("reason"), "NO_SIGNAL");
+  EXPECT_EQ(told->details.at("source"), "rear");
+  core.OnObstacleStatus(Rear(false, "NO_SIGNAL"), 100.0);
+  EXPECT_EQ(core.NextJobStep(100.0).kind, JobStep::Kind::kNone);
+  EXPECT_FALSE(Find(core.TakeEvents(), "WAITING_FOR_SIGHT"));
+  EXPECT_EQ(core.RobotState().pause_reason, "");
+  // Sight: kBackLook s of it first.
+  core.OnObstacleStatus(Rear(true), 101.0);
+  EXPECT_EQ(core.NextJobStep(101.0).kind, JobStep::Kind::kNone);
+  core.OnObstacleStatus(Rear(true), 101.0 + kBackLook - 0.1);
+  EXPECT_EQ(core.NextJobStep(101.0 + kBackLook - 0.1).kind, JobStep::Kind::kNone);
+  core.OnObstacleStatus(Rear(true), 101.0 + kBackLook);
+  const JobStep step = core.NextJobStep(101.0 + kBackLook);
+  ASSERT_EQ(step.kind, JobStep::Kind::kFollow);
+  EXPECT_TRUE(step.path.reverse);
+  EXPECT_FALSE(core.BladeWanted());
+}
+
+TEST(LogicStrip, SightLostOnThePathBackwardsStopsTheMowerUntilItIsBack) {
+  TestCore core = AtTheEndOfTheStrip(Watched);
+  core.OnObstacleStatus(Rear(true), 1.0);
+  core.NextJobStep(1.0);
+  core.OnObstacleStatus(Rear(true), 1.0 + kBackLook);
+  ASSERT_EQ(core.NextJobStep(1.0 + kBackLook).kind, JobStep::Kind::kFollow);
+  core.OnObstacleStatus(Rear(true), 3.9);
+  core.OnTick(4.0);
+  EXPECT_FALSE(core.TakeDriveCancel().has_value());
+  core.OnPose(PoseAt(2, 2));
+  core.OnJobProgress(2);
+  core.OnObstacleStatus(Rear(false, "NO_SIGNAL"), 4.5);
+  core.OnTick(4.5);
+  const auto cancel = core.TakeDriveCancel();
+  ASSERT_TRUE(cancel.has_value());
+  EXPECT_EQ(cancel->code, "STOPPED");
+  EXPECT_NE(cancel->message.find("see no more"), std::string::npos);
+  EXPECT_TRUE(core.TakeStopRequest());
+  // Once, not with every tick while the follower stops.
+  core.OnTick(4.6);
+  EXPECT_FALSE(core.TakeDriveCancel().has_value());
+  core.OnLegEnded(LegEnd::kCanceled, 2, Reason("CANCELED", "canceled"));
+  EXPECT_EQ(core.RobotState().pause_reason, "");
+  EXPECT_EQ(core.NextJobStep(5.0).kind, JobStep::Kind::kNone);
+  // Seen again for kBackLook s: on from the pose it got to.
+  core.OnObstacleStatus(Rear(true), 6.0);
+  EXPECT_EQ(core.NextJobStep(6.0).kind, JobStep::Kind::kNone);
+  core.OnObstacleStatus(Rear(true), 6.0 + kBackLook);
+  const JobStep step = core.NextJobStep(6.0 + kBackLook);
+  ASSERT_EQ(step.kind, JobStep::Kind::kFollow);
+  EXPECT_TRUE(step.path.reverse);
+  EXPECT_EQ(step.start_index, 2u);
+}
+
+TEST(LogicStrip, ThePositionLostAgainOnAStripLeavesNothingOutAndWaits) {
+  TestCore core = AtTheEndOfTheStrip();
+  double t = 1.0;
+  for (int loss = 0; loss < kLostLeavesOut; ++loss) {
+    const JobStep step = core.NextJobStep(t);
+    ASSERT_EQ(step.kind, JobStep::Kind::kFollow);
+    EXPECT_TRUE(step.path.reverse);
+    core.OnPose(PoseAt(2.5, 2));
+    core.OnJobProgress(1);
+    core.OnLegEnded(LegEnd::kGps, 1, Reason("POSE_LOST", "No recent pose"));
+    EXPECT_FALSE(Find(core.TakeEvents(), "PIECE_LEFT_OUT"));
+    EXPECT_EQ(core.RobotState().pause_reason, "POSE_LOST");
+    core.OnTick(t);
+    core.OnTick(t + 10);
+    t += 20;
+  }
+  EXPECT_TRUE(core.RobotState().left_out.empty());
+  // On backwards from where it stood, not forwards along a piece later.
+  const JobStep on = core.NextJobStep(t);
+  ASSERT_EQ(on.kind, JobStep::Kind::kFollow);
+  EXPECT_TRUE(on.path.reverse);
+  EXPECT_EQ(on.start_index, 1u);
+}
+
+TEST(LogicStrip, AnObjectBehindHoldsThePathBackwardsAndOneAheadDoesNot) {
+  const ObstacleSample ahead{true, {{7, "OBJECT", true, true, 0.2, 2, 2.6, 2.0, 0.1, 0.02, -0.8, 0}}, true, "", ""};
+  const ObstacleSample behind{true, {{7, "OBJECT", true, true, -1.4, 0, 1.0, 2.0, 0.1, 0.02, 0.8, 2}}, true, "", ""};
+  TestCore free = AtTheEndOfTheStrip(Watched);
+  free.OnObstacleStatus(ahead, 1.0);
+  free.NextJobStep(1.0);
+  free.OnObstacleStatus(ahead, 1.0 + kBackLook);
+  EXPECT_EQ(free.NextJobStep(1.0 + kBackLook).kind, JobStep::Kind::kFollow);
+  TestCore held = AtTheEndOfTheStrip(Watched);
+  held.OnObstacleStatus(behind, 1.0);
+  held.NextJobStep(1.0);
+  held.OnObstacleStatus(behind, 1.0 + kBackLook);
+  EXPECT_EQ(held.NextJobStep(1.0 + kBackLook).kind, JobStep::Kind::kNone);
+  EXPECT_NE(held.RobotState().pause_reason, "");
+}
+
+TEST(LogicStrip, StuckOnThePathBackwardsWaitsForTheUser) {
+  for (const char* code : {"TIMEOUT", "WHEELS_SLIPPING", "OUTSIDE"}) {
+    TestCore core = AtTheEndOfTheStrip();
+    ASSERT_EQ(core.NextJobStep(1.0).kind, JobStep::Kind::kFollow);
+    core.OnPose(PoseAt(2, 2));
+    core.OnJobProgress(2);
+    Reason why(code, "stuck");
+    if (why.code == "OUTSIDE") why.ways = {{-0.2, 0}};
+    core.OnLegEnded(LegEnd::kFailed, 2, why);
+    EXPECT_EQ(core.RobotState().pause_reason, code);
+    const JobStep step = core.NextJobStep(10.0);
+    EXPECT_EQ(step.kind, JobStep::Kind::kNone) << code;
+  }
+}
+
+TEST(LogicStrip, APlanThatMayNotGoBackwardsLeavesTheAreaOut) {
+  EXPECT_TRUE(PlannerSkipsArea("BACKWARDS_REFUSED"));
+  TestCore core = Ready();
+  EXPECT_EQ(core.OnAction(kStart), ActionResult::kDone);
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+  core.OnJobPlanFailed(Reason("BACKWARDS_REFUSED", "The plan drives backwards on an area that is not a strip"));
+  const auto events = core.TakeEvents();
+  const Event* skipped = Find(events, "AREA_SKIPPED");
+  ASSERT_NE(skipped, nullptr);
+  EXPECT_EQ(skipped->details.at("reason"), "BACKWARDS_REFUSED");
+  EXPECT_EQ(core.RobotState().pause_reason, "");
+}

@@ -1417,6 +1417,19 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
           {"Area out of reach",
            "No part of the plan of this area can be reached from the mower. The area was skipped.",
            "Check that a drivable area connects the mower with this area."}}}}},
+      {"BACKWARDS_REFUSED",
+       {"The plan drives backwards where the mower may not: only on an area set to be driven as a strip, and within it",
+        {Integer("path", "", "Number of the path of the plan that goes backwards")},
+        {{"de",
+          {"Plan fährt rückwärts",
+           "Der Plan dieser Fläche fährt rückwärts, obwohl die Fläche nicht als schmaler Streifen eingestellt ist "
+           "oder die Rückwärtsfahrt aus ihr herausführt. Die Fläche wurde übersprungen.",
+           "Prüfe die Fahrweise der Fläche in den Planer-Einstellungen."}},
+         {"en",
+          {"Plan drives backwards",
+           "The plan of this area drives backwards although the area is not set to be driven as a narrow strip, or "
+           "the way backwards leaves it. The area was skipped.",
+           "Check how the area is driven in the planner settings."}}}}},
       {"CELLULAR",
        {"The data go over the modem and live_cellular of host.cellular_set is off",
         {},
@@ -2106,6 +2119,7 @@ const std::map<std::string, std::set<std::string>>& ReasonSymptoms() {
       {"RECORDED_BODY_KEPT", {"SAVE_FAILED"}},
       {"RECORDING_REFUSED", {"EMERGENCY", "SAVE_FAILED"}},
       {"REVERSING_WITHOUT_SIGHT", {"NO_POSE", "NO_SIGNAL"}},
+      {"WAITING_FOR_SIGHT", {"NO_POSE", "NO_SIGNAL"}},
       {"SETUP_BLOCKED", {"DRIVER_MISSING", "EMERGENCY", "NO_DATA"}},
       {"SETUP_REFUSED", {"DRIVER_MISSING", "EMERGENCY"}},
       {"SETUP_STEP",
@@ -2475,7 +2489,7 @@ const std::vector<EventEntry>& Events() {
             Rated(true, {Text("area_id", "Id of the area", true), Text("area_name", "Name of the area", true)}),
             {R("MANUAL", "info", "auto"), R("SCHEDULE", "info", "auto"), R("BODY_OUT", "warning", "auto"),
              R("NO_PLAN", "warning", "auto"), R("START_UNREACHABLE", "warning", "auto"),
-             R("OBSTACLES_COVER_REST", "warning", "auto")},
+             R("BACKWARDS_REFUSED", "warning", "auto"), R("OBSTACLES_COVER_REST", "warning", "auto")},
             "info", "auto"),
       Event("PIECE_LEFT_OUT", "logic",
             "A piece of a path was left out: with retry the mower mows it once the plan of the area is done, without "
@@ -2775,6 +2789,15 @@ const std::vector<EventEntry>& Events() {
             "that watches behind the mower (obstacle_watch_sources) does not see: it waited for it up to "
             "obstacle_watch_wait s. Once per docking or backing out, only while obstacle_mode is stop or more, never "
             "for a sensor that is not set up. A reminder only: the sight of OBSTACLE_SIGHT stays as it was",
+            {Text("reason", "Why it does not see (x-reasons)"), Text("source", "The sensor, e.g. rear"),
+             Text("severity", "Always warning", true, {"warning"}), Text("resume", "Always auto", true, {"auto"})},
+            WatchReasons(), "warning", "auto"),
+      Event("WAITING_FOR_SIGHT", "logic",
+            "Mowing stands before or on a path backwards of the plan (an area driven as a strip) because a sensor "
+            "that watches behind the mower (obstacle_watch_sources) does not see; it goes on by itself once the "
+            "sensor saw for 2 s, never without. Once per wait, after obstacle_watch_wait s, only while obstacle_mode "
+            "is stop or more, never for a sensor that is not set up; a mower without such a sensor drives these "
+            "paths without waiting. The blade is off on every path backwards",
             {Text("reason", "Why it does not see (x-reasons)"), Text("source", "The sensor, e.g. rear"),
              Text("severity", "Always warning", true, {"warning"}), Text("resume", "Always auto", true, {"auto"})},
             WatchReasons(), "warning", "auto"),

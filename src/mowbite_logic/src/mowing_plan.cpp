@@ -125,7 +125,8 @@ void MoveCuts(const CoverageAnswer& answer, size_t max_poses, std::vector<Piece>
     Piece& before = (*pieces)[k];
     Piece& after = (*pieces)[k + 1];
     const size_t cut = before.last;
-    if (after.first != cut || CutFits(answer, before.first, cut)) continue;
+    // Where the mower changes between forwards and backwards it stands, on that pose and no other.
+    if (after.first != cut || before.reverse != after.reverse || CutFits(answer, before.first, cut)) continue;
     const auto fits = [&](size_t at) {
       return at >= before.first + 2 && at + 2 <= after.last && at - before.first < max_poses &&
              after.last - at < max_poses && CutFits(answer, before.first, at);
@@ -166,13 +167,16 @@ std::vector<Piece> CutIntoPieces(const CoverageAnswer& answer, size_t max_poses)
     size_t first;
     size_t last;
     size_t section;
+    bool reverse;
   };
   std::vector<Run> runs;
   for (size_t i = 0; i < count; ++i) {
-    if (!runs.empty() && runs.back().is_outline == outline[i] && runs.back().section == section[i]) {
+    const bool reverse = i < answer.segment_reverse.size() && answer.segment_reverse[i];
+    if (!runs.empty() && runs.back().is_outline == outline[i] && runs.back().section == section[i] &&
+        runs.back().reverse == reverse) {
       runs.back().last = answer.segment_end[i];
     } else {
-      runs.push_back({outline[i], answer.segment_start[i], answer.segment_end[i], section[i]});
+      runs.push_back({outline[i], answer.segment_start[i], answer.segment_end[i], section[i], reverse});
     }
   }
   std::vector<Piece> pieces;
@@ -183,7 +187,8 @@ std::vector<Piece> CutIntoPieces(const CoverageAnswer& answer, size_t max_poses)
     // at least 2 steps a piece, the next one starts on the pose the last one ended on
     const size_t parts = std::min((steps + step - 1) / step, steps / 2);
     for (size_t k = 0; k < parts; ++k) {
-      pieces.push_back({run.is_outline, run.first + steps * k / parts, run.first + steps * (k + 1) / parts});
+      pieces.push_back(
+          {run.is_outline, run.first + steps * k / parts, run.first + steps * (k + 1) / parts, run.reverse});
     }
   }
   MoveCuts(answer, std::max<size_t>(3, max_poses), &pieces);
@@ -261,6 +266,11 @@ void MowingPlanner::SetMap(const std::string& text) {
       // mowbite_map takes only heights within the limits of the setting.
       const auto height = properties.find("mow_height_mm");
       if (height != properties.end() && height->is_number()) area.mow_height_mm = height->get<double>();
+      const auto planner = properties.find("planner");
+      if (planner != properties.end() && planner->is_object()) {
+        const auto drive = planner->find("drive");
+        area.strip = drive != planner->end() && drive->is_string() && drive->get<std::string>() == kDriveStrip;
+      }
       map_.push_back(std::move(area));
     }
   } catch (const PlanError&) {
@@ -321,6 +331,13 @@ std::vector<JobArea> MowingPlanner::MowAreas() const {
 std::optional<double> MowingPlanner::MowHeight(const std::string& area_id) const {
   for (const auto& area : map_) {
     if (area.id == area_id) return area.mow_height_mm;
+  }
+  return std::nullopt;
+}
+
+std::optional<Ring> MowingPlanner::StripOutline(const std::string& area_id) const {
+  for (const auto& area : map_) {
+    if (area.id == area_id && area.strip) return area.outline;
   }
   return std::nullopt;
 }
@@ -411,7 +428,11 @@ json MowingPlanner::Result(const PlanQuestion& question, const CoverageAnswer& a
       points.push_back({Millimetres(poses[i].x), Millimetres(poses[i].y)});
       pose_index.push_back(i);
     }
-    paths.push_back({{"is_outline", piece.is_outline}, {"points", std::move(points)}, {"pose_index", std::move(pose_index)}});
+    json path = {{"is_outline", piece.is_outline}, {"points", std::move(points)},
+                 {"pose_index", std::move(pose_index)}};
+    // Only where set: the answer for any other plan stays as it was.
+    if (piece.reverse) path["reverse"] = true;
+    paths.push_back(std::move(path));
   }
   return json{{"area_id", question.area_id},
               {"angle", answer.angle},

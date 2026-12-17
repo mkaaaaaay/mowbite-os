@@ -901,7 +901,7 @@ void LogicCore::OnTick(double now_s) {
   mowing_.TickGpsWait(CoreAccess(*this), now_s);
   WatchHome(now_s);
   if (state_ != State::kMowing) return;
-  mowing_.TickCheckpoint(CoreAccess(*this), now_s);
+  mowing_.TickPath(CoreAccess(*this), now_s);
 }
 
 bool LogicCore::BladeWanted() const {
@@ -914,10 +914,10 @@ bool LogicCore::BladeWanted() const {
       !safety_measured_ || !hw_.telemetry_ok || hw_.dock_contact) {
     return false;
   }
-  if (mowing_.spinup_since()) return true;
-  // Backwards the blade stays off, from the wait for the watch on: nothing proves yet what the watch sensors make
-  // out behind the mower (G41).
+  // Backwards the blade stays off, from the wait for the watch on and on every path backwards of the plan: nothing
+  // proves yet what the watch sensors make out behind the mower (G41), and a mower without them goes blind (G89).
   if (mowing_.Reversing()) return false;
+  if (mowing_.spinup_since()) return true;
   // From a mow segment on to the next leg in the same area: between the legs and on an approach within the area (the
   // board faults on an on while the blade still runs down). A transit of the plan keeps it off, as the planner made it.
   if (mowing_.blade_carry() && (mowing_.leg() == Leg::kNone || mowing_.leg() == Leg::kApproach)) return true;

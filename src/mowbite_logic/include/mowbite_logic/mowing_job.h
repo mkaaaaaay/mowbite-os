@@ -23,6 +23,8 @@ struct JobPose {
 struct JobPath {
   bool is_outline = false;
   std::vector<JobPose> poses;
+  // Driven backwards all along: the poses face the way the mower faces, it moves against it. The blade is off.
+  bool reverse = false;
 };
 
 // The perimeter, lanes and the turns between them are mowed; the blade is off on a transit.
@@ -64,6 +66,15 @@ struct LeftOutPiece {
   double y = 0.0;
   double m = 0.0;
 };
+
+// Why the mower may not drive these paths of an area's plan, empty if it may. A path backwards counts only on an area
+// with the drive of a strip (strip is its outline, MowingPlanner::StripOutline) and with base_link of every pose in
+// the area or within kStripEdge of its line; the job leaves the area out for the code (PlannerSkipsArea).
+Reason BackwardsProblem(const std::vector<JobPath>& paths, const std::optional<Ring>& strip);
+
+// The paths of the planner's answer for an area into paths, or why the job does not get them: a failed answer's own
+// code where the job skips the area for it (PlannerSkipsArea), else PLANNING_FAILED; BackwardsProblem's.
+Reason PlanPaths(const CoverageAnswer& answer, const std::optional<Ring>& strip, std::vector<JobPath>* paths);
 
 // Where a job stands, saved as the checkpoint in data_dir: a restart goes on from here.
 struct JobProgress {
@@ -140,6 +151,8 @@ class MowingJob {
   void SetPlan(std::vector<JobPath> paths, const std::string& fingerprint);
   // A path of the plan by its number; nothing without a plan or for another number.
   const JobPath* Path(int number) const;
+  // The plan has a path backwards (a strip).
+  bool PlanBacks() const;
   // Nothing without a plan or after its last path.
   const JobPath* CurrentPath() const;
   const JobPose* CurrentPose() const;

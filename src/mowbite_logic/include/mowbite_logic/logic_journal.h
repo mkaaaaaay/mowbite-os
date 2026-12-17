@@ -93,7 +93,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(DockPoseSample, time, x, y, head
                                                 heading_accuracy, speed)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ChargeConfig, current, time, timeout, expected_below, lost_time)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(JobPose, x, y, heading, kind)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(JobPath, is_outline, poses)
+// With defaults: reverse came later, journals from before stay readable.
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(JobPath, is_outline, poses, reverse)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LeftOutPiece, path, first, last, retry, x, y, m)
 // With defaults: tasks and the pieces left out came later, journals from before stay readable.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(JobProgress, job_id, area, area_id, path, index, fingerprint, tasks,
@@ -186,7 +187,7 @@ static_assert(sizeof(DockLearnLimits) == 40);
 static_assert(sizeof(DockingLeg) == 120);
 static_assert(sizeof(ChargeConfig) == 40);
 static_assert(sizeof(JobPose) == 32);
-static_assert(sizeof(JobPath) == 32);
+static_assert(sizeof(JobPath) == 40);
 static_assert(sizeof(LeftOutPiece) == 40);
 static_assert(sizeof(JobProgress) == 200);
 static_assert(sizeof(HardwareSnapshot) == 72);
@@ -202,7 +203,7 @@ static_assert(sizeof(CalibrationGoal) == 16);
 static_assert(sizeof(CalibrationOutcome) == 128);
 static_assert(sizeof(UndockOutcome) == 112);
 static_assert(sizeof(CommandOutcome) == 208);
-static_assert(sizeof(JobStep) == 160);
+static_assert(sizeof(JobStep) == 168);
 static_assert(sizeof(RestartReport) == 160);
 static_assert(sizeof(DriveCancel) == 104);
 static_assert(sizeof(ReferenceCheck) == 8);

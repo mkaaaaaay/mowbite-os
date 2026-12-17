@@ -1162,6 +1162,7 @@ const std::vector<Method>& Methods() {
                Number("angle", "rad", "Direction of the lanes the planner used"),
                Rows("paths", "A path of the plan",
                     {Bool("is_outline", "A loop along the outline"),
+                     Bool("reverse", "Only where true: driven backwards all along, the blade off (a strip)", false),
                      List("points", "Points [x, y] in m, simplified to 1 cm", Type::kArray),
                      List("pose_index", "Index of each point in its path", Type::kInteger)}),
                Text("fingerprint", "The planner's fingerprint of the plan")}),

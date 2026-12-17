@@ -21,6 +21,11 @@ constexpr uint8_t kSegmentLane = 1;
 constexpr uint8_t kSegmentTurn = 2;
 constexpr uint8_t kSegmentTransit = 3;
 
+// The drive of an area (properties.planner.drive) whose plan may go backwards, and m base_link may lie outside of the
+// area on a path backwards (the outline is the line of the mower's middle).
+inline constexpr char kDriveStrip[] = "strip";
+constexpr double kStripEdge = 0.05;
+
 // A path of the answer has at most this many poses, like the planner's own export: OpenMower counts them in an int16.
 constexpr size_t kMaxPathPoses = 30000;
 
@@ -56,6 +61,8 @@ struct CoverageAnswer {
   std::vector<uint32_t> segment_start;
   std::vector<uint32_t> segment_end;
   std::vector<uint8_t> segment_type;
+  // Driven backwards; may be empty: none is
+  std::vector<bool> segment_reverse;
   // rad, the lane direction
   double angle = 0;
   std::string fingerprint;
@@ -88,10 +95,13 @@ struct Piece {
   bool is_outline = false;
   size_t first = 0;
   size_t last = 0;
+  // Driven backwards all along.
+  bool reverse = false;
 };
 
 // The route cut into the paths of OpenMower: a new one for every section, where the route changes between the perimeter
-// loops and the rest (a transit goes with what follows it) and when one gets longer than max_poses. Runs of fewer than 3
+// loops and the rest (a transit goes with what follows it), where it changes between forwards and backwards and when
+// one gets longer than max_poses. Runs of fewer than 3
 // poses are left out, the follower needs 3. A cut within a drive lies on a pose the route comes to straight and passes
 // along its heading, up to 20 poses from where it would be: anywhere else the follower would turn on the spot.
 std::vector<Piece> CutIntoPieces(const CoverageAnswer& answer, size_t max_poses = kMaxPathPoses);
@@ -127,6 +137,9 @@ class MowingPlanner {
   std::optional<DockPose> Dock() const;
   // The cutting height of the area (properties.mow_height_mm), none without one or for an unknown id.
   std::optional<double> MowHeight(const std::string& area_id) const;
+  // The outline of the area where the user gave it the drive of a strip (properties.planner.drive); none for any
+  // other area or an unknown id.
+  std::optional<Ring> StripOutline(const std::string& area_id) const;
 
  private:
   struct MapArea {
@@ -138,6 +151,8 @@ class MowingPlanner {
     Ring outline;
     // properties.mow_height_mm, none without one.
     std::optional<double> mow_height_mm;
+    // properties.planner.drive names a strip: mowed forwards in, driven backwards out.
+    bool strip = false;
   };
 
   std::vector<MapArea> map_;

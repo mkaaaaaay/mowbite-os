@@ -4,6 +4,9 @@
 #include <cmath>
 #include <limits>
 
+#include "mowbite_logic/logic_types.h"
+#include "mowbite_logic/undocking.h"
+
 namespace mowbite_logic {
 
 namespace {
@@ -95,6 +98,7 @@ std::vector<JobPath> JobPaths(const CoverageAnswer& answer) {
     if (piece.last >= n) continue;
     JobPath path;
     path.is_outline = piece.is_outline;
+    path.reverse = piece.reverse;
     for (size_t i = piece.first; i <= piece.last; ++i) {
       JobPose pose;
       pose.x = answer.poses[i].x;
@@ -113,6 +117,34 @@ std::vector<JobPath> JobPaths(const CoverageAnswer& answer) {
     paths.push_back(std::move(path));
   }
   return paths;
+}
+
+Reason BackwardsProblem(const std::vector<JobPath>& paths, const std::optional<Ring>& strip) {
+  for (size_t number = 0; number < paths.size(); ++number) {
+    const JobPath& path = paths[number];
+    if (!path.reverse) continue;
+    if (!strip) {
+      return Reason("BACKWARDS_REFUSED", "The plan drives backwards on an area that is not set to be driven as a strip")
+          .With("path", static_cast<int>(number));
+    }
+    for (const JobPose& pose : path.poses) {
+      if (InsideRing(*strip, pose.x, pose.y) || DistanceToRing(*strip, pose.x, pose.y) <= kStripEdge) continue;
+      return Reason("BACKWARDS_REFUSED", "The plan drives backwards out of the area set to be driven as a strip")
+          .With("path", static_cast<int>(number));
+    }
+  }
+  return Reason();
+}
+
+Reason PlanPaths(const CoverageAnswer& answer, const std::optional<Ring>& strip, std::vector<JobPath>* paths) {
+  paths->clear();
+  if (!answer.success) {
+    return Reason(PlannerSkipsArea(answer.code) ? answer.code : std::string("PLANNING_FAILED"), answer.message);
+  }
+  std::vector<JobPath> got = JobPaths(answer);
+  const Reason refused = BackwardsProblem(got, strip);
+  if (refused.empty()) *paths = std::move(got);
+  return refused;
 }
 
 std::string CheckpointText(const JobProgress& p) {
@@ -362,6 +394,10 @@ void MowingJob::SetPlan(std::vector<JobPath> paths, const std::string& fingerpri
   paths_ = std::move(paths);
   has_plan_ = true;
   if (paths_.empty()) NextArea();
+}
+
+bool MowingJob::PlanBacks() const {
+  return has_plan_ && std::any_of(paths_.begin(), paths_.end(), [](const JobPath& path) { return path.reverse; });
 }
 
 const JobPath* MowingJob::Path(int number) const {

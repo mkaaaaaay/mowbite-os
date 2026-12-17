@@ -436,6 +436,9 @@ mowbite_planner:
     turn_types: [u_turn, bulb, detour]
     # MowBite OS drives every plan forwards, so none may hold a stretch to back up on.
     back_up_with_plan: false
+    # Strips (an area's planner drive "strip"): each track mowed forwards, backed out along it with the blade off. The
+    # logic drives a backing stretch only where the area is a strip, the rear watch sees and the blade stays off.
+    drive_strip: true
     # drawn_edge_default: what the line of an area or obstacle drawn or changed by hand is where the map does not say
     # (properties.drawn_edge). centre: the line of the middle of the mower, as a recorded line, so the body reaches
     # over it; hard: the real edge, the body stays inside.

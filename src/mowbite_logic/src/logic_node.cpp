@@ -1071,12 +1071,12 @@ void LogicNode::OnJobPlan(uint64_t seq, const mowbite_planner_interfaces::srv::P
       }
       return;
     }
+    std::vector<JobPath> paths;
+    const Reason refused = PlanPaths(answer, planner_.StripOutline(job_plan_.area_id), &paths);
     job_plan_ = JobPlan();
-    if (!answer.success) {
-      const std::string code = PlannerSkipsArea(answer.code) ? answer.code : "PLANNING_FAILED";
-      core_.Call<&LogicCore::OnJobPlanFailed>(Reason(code, answer.message));
+    if (!refused.empty()) {
+      core_.Call<&LogicCore::OnJobPlanFailed>(refused);
     } else {
-      std::vector<JobPath> paths = JobPaths(answer);
       RCLCPP_INFO(get_logger(), "Mowing: %zu paths from %zu poses", paths.size(), answer.poses.size());
       core_.Call<&LogicCore::OnJobPlanned>(std::move(paths), answer.fingerprint);
     }
@@ -1154,7 +1154,7 @@ void LogicNode::FollowJobPath(const JobPath& path, size_t start_index) {
   drive_ = Drive();
   drive_.purpose = Purpose::kMow;
   FollowPath::Goal goal;
-  goal.start_index = 0;
+  goal.reverse = path.reverse;
   for (size_t i = 0; i < path.poses.size(); ++i) {
     const JobPose& p = path.poses[i];
     if (!goal.poses.empty() &&
@@ -1181,7 +1181,7 @@ void LogicNode::FollowJobPath(const JobPath& path, size_t start_index) {
   drive_.active = true;
   drive_.sent = MonotonicSeconds();
   char text[64];
-  std::snprintf(text, sizeof(text), "%zu poses from %zu", path.poses.size(), start_index);
+  std::snprintf(text, sizeof text, "%zu poses from %zu%s", path.poses.size(), start_index, path.reverse ? " back" : "");
   SendFollow(goal, text);
 }
 

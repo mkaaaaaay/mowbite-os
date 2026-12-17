@@ -228,7 +228,8 @@ void MowingPart::LosePosition(CoreAccess core, const Reason& reason, bool on_pat
 bool MowingPart::LeaveOutHere(CoreAccess core, const JobPose& here) {
   const JobPath* path = job_.CurrentPath();
   const JobArea* area = job_.CurrentArea();
-  if (!path || !area || job_.OpenPieces() >= kLeftOutMax) return false;
+  // A strip leaves no room to come back for a piece: there the mower waits for the position.
+  if (!path || !area || job_.PlanBacks() || job_.OpenPieces() >= kLeftOutMax) return false;
   const std::vector<JobPose>& poses = path->poses;
   const size_t first = static_cast<size_t>(job_.progress().index);
   if (first + 1 >= poses.size()) return false;
@@ -291,12 +292,14 @@ void MowingPart::Hold(CoreAccess core, int why, const Reason& reason) {
   for (size_t bit = 0; bit < pause_reasons_.size(); ++bit) {
     if ((why & (1 << bit)) && !(pause_ & (1 << bit))) pause_reasons_[bit] = reason;
   }
-  // Along a piece retried objects hold the mower: the cut is one of the plan.
+  // Along a piece retried objects hold the mower (the cut is one of the plan), and on a strip (no room to drive
+  // around) until they are gone.
   if ((why & kPauseObstacle) && !(pause_ & kPauseObstacle)) {
-    hold_on_lane_ = (leg_ == Leg::kFollow || leg_ == Leg::kDetour) && !job_.Retry();
+    hold_on_lane_ = (leg_ == Leg::kFollow || leg_ == Leg::kDetour) && !job_.Retry() && !job_.PlanBacks();
   }
   pause_ |= why;
   blade_carry_ = false;
+  plan_back_seen_.reset();
   if (why == kPauseGps) gps_good_since_.reset();
   // An obstacle behind holds the leg backwards until it is seen free; any other pause ends backing out.
   if (why & ~kPauseObstacle) {
@@ -415,7 +418,7 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
   }
   if (recut_) {
     recut_ = false;
-    if (!core.obstacle_part().circles().empty()) return CutStep(core, {});
+    if (!job_.PlanBacks() && !core.obstacle_part().circles().empty()) return CutStep(core, {});
     // No circle left: the plan as it is from where the job stands.
     if (cut_) {
       cut_.reset();
@@ -462,8 +465,14 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
     step.goal = *goal;
     return step;
   }
-  // The blade gets up to speed before a path that starts mowing, like in OpenMower.
-  if (IsMowKind(goal->kind) && !BladeReady(core, now_s)) return step;
+  const bool backwards = job_.CurrentPath()->reverse;
+  if (backwards) {
+    spinup_since_.reset();
+    if (!BackwardsReady(core, now_s)) return step;
+  } else if (IsMowKind(goal->kind) && !BladeReady(core, now_s)) {
+    // The blade gets up to speed before a path that starts mowing, like in OpenMower.
+    return step;
+  }
   leg_ = Leg::kFollow;
   step.kind = JobStep::Kind::kFollow;
   step.path = *job_.CurrentPath();
@@ -476,6 +485,44 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
   if (resume) StartAtFoot(&step, pose_now->x, pose_now->y);
   resume_at_.reset();
   return step;
+}
+
+bool MowingPart::BackwardsWatched(CoreFacts core) const {
+  const ObstaclePart& obstacles = core.obstacle_part();
+  return !obstacles.watch().empty() && obstacles.Armed() && obstacles.WatchReason() != "NOT_SET_UP";
+}
+
+bool MowingPart::BackwardsReady(CoreAccess core, double now_s) {
+  const ObstaclePart& obstacles = core.obstacle_part();
+  if (!BackwardsWatched(core)) return true;
+  if (obstacles.WatchSees()) {
+    if (!plan_back_seen_) plan_back_seen_ = now_s;
+    if (now_s - *plan_back_seen_ < kBackLook) return false;
+    plan_back_seen_.reset();
+    plan_back_wait_.reset();
+    plan_back_told_ = false;
+    return true;
+  }
+  plan_back_seen_.reset();
+  if (!plan_back_wait_) plan_back_wait_ = now_s;
+  if (now_s - *plan_back_wait_ >= core.config().obstacle.watch_wait && !std::exchange(plan_back_told_, true)) {
+    core.AddEvent("WAITING_FOR_SIGHT", {{"reason", obstacles.WatchReason()},
+                                        {"source", obstacles.WatchSource()},
+                                        {"severity", "warning"},
+                                        {"resume", "auto"}});
+    core.Notify("Mowing: waiting for sight behind the mower before the path backwards (" + obstacles.WatchSource() +
+                ": " + obstacles.WatchReason() + ")");
+  }
+  return false;
+}
+
+void MowingPart::TickBackwards(CoreAccess core) {
+  if (core.state() != State::kMowing || leg_ != Leg::kFollow || stopping_ || !BacksAlongPlan()) return;
+  if (!BackwardsWatched(core) || core.obstacle_part().WatchSees()) return;
+  // The leg ends here and begins again from this pose once the sensors see (BackwardsReady).
+  stopping_ = true;
+  core.CancelDrive(Reason("STOPPED", "Sensors behind the mower see no more: " + core.obstacle_part().WatchReason()));
+  core.effects().SetDue<StopRequest>(true);
 }
 
 bool MowingPart::BladeReady(CoreAccess core, double now_s) {
@@ -711,7 +758,7 @@ void MowingPart::OnJobProgress(CoreFacts core, size_t index) {
   }
   job_.OnIndex(index);
   const JobPose* pose = job_.CurrentPose();
-  blade_carry_ = pose && IsMowKind(pose->kind);
+  blade_carry_ = pose && IsMowKind(pose->kind) && !job_.CurrentPath()->reverse;
 }
 
 void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Reason& reason) {
@@ -837,8 +884,10 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
     case LegEnd::kFailed: {
       approached_ = false;
       Reason why = reason;
-      if (follow && (why.code == "TIMEOUT" || why.code == "WHEELS_SLIPPING") && BackOut(core, &why)) break;
-      if (why.code == "OUTSIDE" && GetFree(core, &why)) break;
+      // On a path backwards of the plan the mower gets itself out of nothing: it waits for the user.
+      const bool alone = !(follow && BacksAlongPlan());
+      if (alone && follow && (why.code == "TIMEOUT" || why.code == "WHEELS_SLIPPING") && BackOut(core, &why)) break;
+      if (alone && why.code == "OUTSIDE" && GetFree(core, &why)) break;
       Pause(core, kPauseFault, why);
       break;
     }
@@ -1034,6 +1083,8 @@ const JobPath* MowingPart::SkippedPathHere(CoreFacts core) const {
     return nullptr;
   }
   const JobPath* path = job_.Path(skipped_->path);
+  // A path backwards is never driven on forwards.
+  if (path && path->reverse) return nullptr;
   if (!path || skipped_->index < 0 || static_cast<size_t>(skipped_->index) + 1 >= path->poses.size()) return nullptr;
   const JobPose& at = path->poses[static_cast<size_t>(skipped_->index)];
   return std::hypot(at.x - mower->x, at.y - mower->y) <= core.config().approach_distance ? path : nullptr;
@@ -1106,6 +1157,9 @@ void MowingPart::Leave(CoreAccess core) {
   stuck_at_.reset();
   way_out_.reset();
   escape_tries_.reset();
+  plan_back_seen_.reset();
+  plan_back_wait_.reset();
+  plan_back_told_ = false;
   core.obstacle_part().ClearSeen();
   spinup_since_.reset();
   gps_good_since_.reset();
@@ -1198,11 +1252,12 @@ JobStep MowingPart::RetryStep(CoreAccess core, double now_s) {
   return step;
 }
 
-void MowingPart::TickCheckpoint(CoreAccess core, double now_s) {
+void MowingPart::TickPath(CoreAccess core, double now_s) {
   if (leg_ == Leg::kFollow && now_s - last_checkpoint_s_ >= core.config().checkpoint_period) {
     last_checkpoint_s_ = now_s;
     core.CheckpointNow();
   }
+  TickBackwards(core);
 }
 
 }  // namespace mowbite_logic

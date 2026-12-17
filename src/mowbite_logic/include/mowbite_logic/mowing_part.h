@@ -57,8 +57,9 @@ class MowingPart {
   void TickGpsWait(CoreAccess core, double now_s);
   // JOB_COMPLETE and JOB_RESET: the pieces of the job that stay unmowed and their m, none without.
   json JobEndDetails() const;
-  // On a path the checkpoint is saved every checkpoint_period.
-  void TickCheckpoint(CoreAccess core, double now_s);
+  // On a path the checkpoint is saved every checkpoint_period; on a path backwards of the plan the mower stands as
+  // soon as watch sensors it goes by see no more.
+  void TickPath(CoreAccess core, double now_s);
 
   MowingJob& job() {
     return job_;
@@ -105,9 +106,15 @@ class MowingPart {
   bool Backing() const {
     return back_.has_value();
   }
-  // Backing out, or getting free backwards: due or on its way; the watch sensors look and objects behind hold.
+  // The path of the plan the job stands at goes backwards (a strip) and is due or on its way.
+  bool BacksAlongPlan() const {
+    const JobPath* path = job_.CurrentPath();
+    return path && path->reverse && (leg_ == Leg::kNone || leg_ == Leg::kFollow);
+  }
+  // Backing out, getting free backwards or a path backwards of the plan: due or on its way; the watch sensors look
+  // and objects behind hold.
   bool Reversing() const {
-    return back_ || (way_out_ && way_out_->back);
+    return back_ || (way_out_ && way_out_->back) || BacksAlongPlan();
   }
   bool& skip_path() {
     return skip_path_;
@@ -134,6 +141,13 @@ class MowingPart {
   JobStep SkippedPiece(CoreAccess core, const JobPath& path);
   // The blade got up to speed for a leg that mows; false while it spins up (a pause after mower_spinup_timeout).
   bool BladeReady(CoreAccess core, double now_s);
+  // Watch sensors that are armed and set up: a path backwards of the plan goes only while they see. A mower without
+  // them goes blind, the blade off (G89).
+  bool BackwardsWatched(CoreFacts core) const;
+  // A path backwards of the plan may begin: at once without watch sensors, else once they saw for kBackLook s; told
+  // once after obstacle_watch_wait s without sight, then it waits on.
+  bool BackwardsReady(CoreAccess core, double now_s);
+  void TickBackwards(CoreAccess core);
   // Asks the planner to cut the rest of the plan by the circles kept now and the ones added (from a hold).
   JobStep CutStep(CoreAccess core, std::vector<AvoidCircle> added);
   // The circles cannot be kept out of: they go with the cut, and objects in the way hold the mower again. With circles
@@ -151,7 +165,8 @@ class MowingPart {
   // The position was lost while mowing (on_path: along a path of the plan): counted by place (kLostPlace), it leaves
   // a piece out, leaves the piece retried unmowed or waits for the user; else, and then too, the pause for GPS.
   void LosePosition(CoreAccess core, const Reason& reason, bool on_path);
-  // The piece ahead of the mower at here left out, to be retried: false where none is left or kLeftOutMax are open.
+  // The piece ahead of the mower at here left out, to be retried: false where none is left, on a strip
+  // or with kLeftOutMax open.
   bool LeaveOutHere(CoreAccess core, const JobPose& here);
   // The piece retried now is done: mowed (PIECE_MOWED) or left unmowed for why (PIECE_LEFT_OUT).
   void Retried(CoreAccess core, bool mowed, const Reason& why = Reason());
@@ -232,6 +247,11 @@ class MowingPart {
     bool told = false;
   };
   std::optional<Back> back_;
+  // A path backwards of the plan waits for the watch sensors: since when they see, since when it waits, whether it
+  // told that it does.
+  std::optional<double> plan_back_seen_;
+  std::optional<double> plan_back_wait_;
+  bool plan_back_told_ = false;
   // Getting free of a place where the follower refused the turn at the start of a way (OUTSIDE with its ways): the
   // poses of the way out, whether it goes back, the reason of the way, since when it waits for the watch sensors; the
   // tries at the place so far.

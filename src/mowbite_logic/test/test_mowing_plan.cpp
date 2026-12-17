@@ -668,3 +668,60 @@ TEST(MowingPlanDock, TheFirstActiveStationOfTheMap) {
   planner.SetMapStatus(true, Reason());
   EXPECT_EQ(planner.MapProblem().code, "MAP_UNREADABLE");
 }
+
+TEST(MowingPlanPieces, AStretchBackwardsIsAPathOfItsOwnAndItsCutsStay) {
+  // A lane in, the same lane backwards out as a transit, a transit and the next lane.
+  CoverageAnswer answer = Route(100);
+  answer.section_start = {0};
+  AddSegment(answer, kSegmentLane, 0, 30);
+  AddSegment(answer, kSegmentTransit, 30, 60);
+  AddSegment(answer, kSegmentTransit, 60, 70);
+  AddSegment(answer, kSegmentLane, 70, 99);
+  answer.segment_reverse = {false, true, false, false};
+  // The mower stands where it changes its way: neither pose fits a cut within a drive.
+  for (size_t i = 30; i <= 60; ++i) answer.poses[i] = {0.05 * static_cast<double>(60 - i), 0.0};
+  answer.headings.assign(answer.poses.size(), 0.0);
+  const auto pieces = CutIntoPieces(answer);
+  ASSERT_EQ(pieces.size(), 3u);
+  EXPECT_FALSE(pieces[0].reverse);
+  EXPECT_EQ(pieces[0].first, 0u);
+  EXPECT_EQ(pieces[0].last, 30u);
+  EXPECT_TRUE(pieces[1].reverse);
+  EXPECT_EQ(pieces[1].first, 30u);
+  EXPECT_EQ(pieces[1].last, 60u);
+  EXPECT_FALSE(pieces[2].reverse);
+  EXPECT_EQ(pieces[2].first, 60u);
+  EXPECT_EQ(pieces[2].last, 99u);
+  // mowing.plan names the path backwards, and only that one.
+  MowingPlanner planner;
+  PlanQuestion question;
+  const json result = planner.Result(question, answer);
+  ASSERT_EQ(result.at("paths").size(), 3u);
+  EXPECT_FALSE(result["paths"][0].contains("reverse"));
+  EXPECT_EQ(result["paths"][1].value("reverse", false), true);
+  EXPECT_FALSE(result["paths"][2].contains("reverse"));
+  // Without the flags nothing changes.
+  answer.segment_reverse.clear();
+  for (const auto& piece : CutIntoPieces(answer)) EXPECT_FALSE(piece.reverse);
+}
+
+TEST(MowingPlanMap, TheOutlineOfAStrip) {
+  MowingPlanner planner;
+  planner.SetMapStatus(true, Reason());
+  std::string map = kMap;
+  const std::string from = R"("outline_count": 2})";
+  ASSERT_NE(map.find(from), std::string::npos);
+  planner.SetMap(map);
+  EXPECT_EQ(planner.StripOutline("lawn"), std::nullopt);
+  map.replace(map.find(from), from.size(), R"("outline_count": 2, "planner": {"drive": "strip"}})");
+  planner.SetMap(map);
+  ASSERT_TRUE(planner.StripOutline("lawn").has_value());
+  EXPECT_GE(planner.StripOutline("lawn")->size(), 3u);
+  EXPECT_EQ(planner.StripOutline("side"), std::nullopt);
+  EXPECT_EQ(planner.StripOutline("nowhere"), std::nullopt);
+  // Any other drive is none.
+  std::string other = kMap;
+  other.replace(other.find(from), from.size(), R"("outline_count": 2, "planner": {"drive": "reverse"}})");
+  planner.SetMap(other);
+  EXPECT_EQ(planner.StripOutline("lawn"), std::nullopt);
+}

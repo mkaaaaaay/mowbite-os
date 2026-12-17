@@ -286,6 +286,7 @@ CoverageAnswer LogicNode::ToAnswer(const mowbite_planner_interfaces::srv::PlanCo
   answer.segment_start = r.segment_start;
   answer.segment_end = r.segment_end;
   answer.segment_type = r.segment_type;
+  answer.segment_reverse = r.segment_reverse;
   return answer;
 }
 

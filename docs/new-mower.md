@@ -1175,6 +1175,16 @@ shows it on the simulated Tron.
   `obstacle_watch_wait` (5 s) from the first request, then goes without it and tells `REVERSING_WITHOUT_SIGHT`;
   `NOT_SET_UP` is not waited for. Backwards the stop zones lie behind the back (`zone_behind`, the same distances as
   ahead); near the station only persons and animals hold the mower, the station is an object itself.
+- Strips (an area with `properties.planner.drive` `strip`, too narrow to turn in): the plan mows a lane forwards and
+  drives the same lane backwards out. The logic takes a path backwards only on such an area and with `base_link` of
+  every pose within it (0.05 m beside its line at most), else it leaves the area out (`AREA_SKIPPED`,
+  `BACKWARDS_REFUSED`). On every path backwards the blade is off, whatever the plan says, at the 0.12 m/s of
+  `mowbite_safety`; nothing is driven around on such an area, a path backwards that gets stuck waits for the user.
+  With a watch that is set up and `obstacle_mode` stop or more the path begins once the watch saw for 2 s and the
+  mower stands as soon as it sees no more (`WAITING_FOR_SIGHT` after `obstacle_watch_wait`, it never goes without);
+  objects behind hold it. A mower without `obstacle_watch_sources` drives these paths blind: measure before the
+  first strip that what it meets behind stops it (a rear bumper that latches the emergency, the stall of the
+  follower) and how far it gets until then, as part of its safety measurement.
 - Photos only while `obstacles/photos_wanted` (latched) is true: then at most one `hw/obstacle_images` a second, the
   whole image of a frame with finds as JPEG under 100 KB, with the stamp and source of that frame; the boxes are in
   its pixels. While it is false, no image leaves the process of the sensor.
