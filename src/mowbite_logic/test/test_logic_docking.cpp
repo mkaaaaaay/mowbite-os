@@ -1683,6 +1683,58 @@ TEST(ChargingLost, AStayThatNeverChargesIsToldOnceAfterTheDeadline) {
   EXPECT_FALSE(Find(stopped.TakeEvents(), "CHARGING_LOST"));
 }
 
+TEST(ChargingSlow, ASlowChargeIsToldInsteadOfALossAndDockedOnceTheCurrentIsFull) {
+  // Off: a current below the limit is no charge.
+  TestCore off = Ready();
+  off.OnHardwareStatus(Charging(10.0, 0.2f, 0));
+  off.OnHardwareStatus(Charging(30.0, 0.2f, 0));
+  EXPECT_EQ(Types(off.TakeEvents()), (std::vector<std::string>{"CHARGING_LOST"}));
+  LogicConfig config = Tron();
+  config.charge.slow_current = 0.1;
+  TestCore core = Ready(config);
+  core.OnHardwareStatus(Charging(10.0, 0.2f, 0));
+  core.OnHardwareStatus(Charging(14.9, 0.2f, 0));
+  EXPECT_TRUE(core.TakeEvents().empty());
+  core.OnHardwareStatus(Charging(15.0, 0.2f, 0));
+  const auto events = core.TakeEvents();
+  ASSERT_EQ(Types(events), (std::vector<std::string>{"CHARGING_SLOW"}));
+  EXPECT_NEAR(events[0].details["current"].get<double>(), 0.2, 1e-6);
+  EXPECT_DOUBLE_EQ(events[0].details["limit"].get<double>(), 0.5);
+  EXPECT_EQ(events[0].details["battery_percentage"], 0);
+  EXPECT_EQ(events[0].details["severity"], "info");
+  EXPECT_EQ(events[0].details["resume"], "auto");
+  // Past the deadline no loss, and a gap shorter than lost_time tells nothing.
+  core.OnHardwareStatus(Charging(30.0, 0.2f, 0));
+  core.OnHardwareStatus(Charging(61.0, 0.0f, 0));
+  core.OnHardwareStatus(Charging(70.9, 0.0f, 0));
+  core.OnHardwareStatus(Charging(71.0, 0.2f, 1));
+  EXPECT_TRUE(core.TakeEvents().empty());
+  core.OnHardwareStatus(Charging(80.0, 4.2f, 1));
+  core.OnHardwareStatus(Charging(85.0, 4.2f, 1));
+  EXPECT_EQ(Types(core.TakeEvents()), (std::vector<std::string>{"DOCKED"}));
+}
+
+TEST(ChargingSlow, ASlowChargeThatStopsIsToldOnceAsALoss) {
+  LogicConfig config = Tron();
+  config.charge.slow_current = 0.1;
+  TestCore core = Ready(config);
+  core.OnHardwareStatus(Charging(10.0, 0.2f, 0));
+  core.OnHardwareStatus(Charging(15.0, 0.2f, 0));
+  EXPECT_EQ(Types(core.TakeEvents()), (std::vector<std::string>{"CHARGING_SLOW"}));
+  core.OnHardwareStatus(Charging(20.0, 0.0f, 0));
+  core.OnHardwareStatus(Charging(29.9, 0.0f, 0));
+  EXPECT_TRUE(core.TakeEvents().empty());
+  core.OnHardwareStatus(Charging(30.0, 0.0f, 0));
+  const auto events = core.TakeEvents();
+  ASSERT_EQ(Types(events), (std::vector<std::string>{"CHARGING_LOST"}));
+  EXPECT_EQ(events[0].details["reason"], "NO_CHARGE_CURRENT");
+  EXPECT_DOUBLE_EQ(events[0].details["limit"].get<double>(), 0.1);
+  EXPECT_NE(events[0].details["message"].get<std::string>().find("slow charge"), std::string::npos);
+  // Once: the deadline tells nothing more.
+  core.OnHardwareStatus(Charging(60.0, 0.0f, 0));
+  EXPECT_TRUE(core.TakeEvents().empty());
+}
+
 TEST(ChargingLost, LostTelemetryKeepsTheConfirmationAndStartsTheStayAnew) {
   // Confirmed before: no second DOCKED once telemetry is back.
   TestCore docked = OnTheStation();

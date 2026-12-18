@@ -207,12 +207,16 @@ mowbite_logic:
     # a charger stays off near full. Without either within charge_confirm_timeout s the try fails (NO_CHARGE_CURRENT):
     # charging off over hw/charge, out to the approach point, the next try; after the last one the mower stays on the
     # contacts (DOCKING_FAILED). In IDLE on the station CHARGING_LOST tells when the contact, or the current it had
-    # below charge_expected_below, is gone for charge_lost_time s.
+    # below charge_expected_below, is gone for charge_lost_time s. A current of at least charge_slow_current A but below
+    # charge_confirm_current for charge_confirm_time s in an unconfirmed stay is a slow charge (a battery charged
+    # gently, deep discharged or cold): CHARGING_SLOW instead of CHARGING_LOST, which comes once it is gone for
+    # charge_lost_time s; 0 off.
     charge_confirm_current: <platform>
     charge_confirm_time: 5.0
     charge_confirm_timeout: <platform>
     charge_expected_below: <platform>
     charge_lost_time: 10.0
+    charge_slow_current: 0.0
     # mowing.plan and the job ask the planner for a plan and set only what the request carries: width, passes and angle
     # are the planner's (mowbite_planner below). plan_timeout in s, also for the way to a path or to the station. A
     # job asks for a way again up to three times, standing with the blade off; after that, or once the plan of an area

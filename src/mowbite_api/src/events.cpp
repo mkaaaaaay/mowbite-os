@@ -2587,6 +2587,12 @@ const std::vector<EventEntry>& Events() {
             {R("LIFTED", "warning", "user"), R("LEFT_DOCK", "warning", "user"), R("FAR_FROM_DOCK", "error", "user"),
              R("OUTSIDE_AREAS", "error", "user"), R("CLEARED", "info", "auto")},
             "warning", "user"),
+      Event("CHARGING_SLOW", "logic",
+            "On the docking station a charge current flows, but below the one that confirms charging (a battery "
+            "charged gently: deep discharged or cold); once per stay until DOCKED, CHARGING_LOST once it stops",
+            Notice({Number("current", "A", "The charge current", true),
+                    Number("limit", "A", "The current that confirms charging", true),
+                    Integer("battery_percentage", "%", "Charge of the battery", true)})),
       Event("CHARGING_LOST", "logic", "Charging stopped while the mower stood on the docking station; it stays there",
             Rated(true, {Integer("battery_percentage", "%", "Charge of the battery")}),
             User({{"NO_DOCK_CONTACT", "warning"}, {"NO_CHARGE_CURRENT", "warning"}}), "warning", "user"),

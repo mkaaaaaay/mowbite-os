@@ -139,11 +139,16 @@ LogicConfig LoadLogicConfig(rclcpp::Node& node) {
   config.charge.timeout = param("charge_confirm_timeout", config.charge.timeout);
   config.charge.expected_below = param("charge_expected_below", config.charge.expected_below);
   config.charge.lost_time = param("charge_lost_time", config.charge.lost_time);
+  config.charge.slow_current = param("charge_slow_current", config.charge.slow_current);
   if (!(config.charge.current > 0) || !(config.charge.time >= 0) || !(config.charge.timeout > config.charge.time) ||
       !(config.charge.lost_time > 0)) {
     throw std::invalid_argument(
         "charge_confirm_current and charge_lost_time need to be above 0, charge_confirm_timeout above "
         "charge_confirm_time");
+  }
+  // At charge_confirm_current or above (a profile may lower that) no current is slow: off as well.
+  if (!(config.charge.slow_current >= 0) || !std::isfinite(config.charge.slow_current)) {
+    throw std::invalid_argument("charge_slow_current needs to be 0 (off) or above");
   }
   // The calibration drive: what a start needs, and how long the program may be silent.
   config.calibration.max_position_accuracy =

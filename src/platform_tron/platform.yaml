@@ -188,6 +188,8 @@ mowbite_logic:
     charge_confirm_current: 0.5
     charge_confirm_timeout: 20.0
     charge_expected_below: 95.0
+    # A deep discharged battery (17.6 V) was charged with 0.20 A at first (Tron 1, 18.12.).
+    charge_slow_current: 0.1
     # The blade turns only with allow_blade of tron_mcu as well; its rpm for the spin-up is not measured yet.
     blade_running_rpm: 100
     # ASSUMPTION until the discharge curve and question 47 (iv): 3.28 V per cell, 2 s against dips under load

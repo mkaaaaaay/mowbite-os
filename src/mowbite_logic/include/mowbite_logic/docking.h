@@ -222,6 +222,8 @@ struct ChargeConfig {
   double timeout = 20.0;
   double expected_below = 95.0;
   double lost_time = 10.0;
+  // A below current but at least this is a slow charge (a battery charged gently: deep discharged or cold); 0 off.
+  double slow_current = 0.0;
 };
 
 // What one report of hw/status says about charging.
@@ -273,9 +275,11 @@ class ChargeCheck {
 // on the contacts without a confirmed charge; each confirmation from there is a DOCKED.
 class ChargeWatch {
  public:
-  // kConfirmed: DOCKED. kContactLost, kCurrentLost (it charged, and stopped below expected_below) and kNoCurrent
-  // (unconfirmed for timeout s without a current, once per stay): CHARGING_LOST.
-  enum class Change { kNone, kConfirmed, kContactLost, kCurrentLost, kNoCurrent };
+  // kConfirmed: DOCKED. kSlow (unconfirmed, at least slow_current for time s, once until confirmed or it stops):
+  // CHARGING_SLOW. kContactLost, kCurrentLost (it charged, and stopped below expected_below), kSlowStopped (the slow
+  // charge below slow_current for lost_time s) and kNoCurrent (unconfirmed for timeout s without a current, once per
+  // stay): CHARGING_LOST.
+  enum class Change { kNone, kConfirmed, kSlow, kContactLost, kCurrentLost, kSlowStopped, kNoCurrent };
 
   explicit ChargeWatch(const ChargeConfig& config = ChargeConfig()) : config_(config) {}
 
@@ -294,6 +298,9 @@ class ChargeWatch {
  private:
   // The stay ends: off the station.
   void Leave();
+  // Unconfirmed: whether a slow charge begins or stops; trickle: at least slow_current now.
+  Change WatchSlow(const ChargeSample& sample, bool trickle, bool emergency);
+  void ForgetSlow();
 
   ChargeConfig config_;
   bool confirmed_ = false;
@@ -307,6 +314,10 @@ class ChargeWatch {
   bool emergency_ = false;
   std::optional<double> good_since_;
   bool charging_ = false;
+  // The slow charge: told, since when at least slow_current without a gap, since when below it once told.
+  bool slow_ = false;
+  std::optional<double> slow_since_;
+  std::optional<double> slow_gone_since_;
 };
 
 }  // namespace mowbite_logic

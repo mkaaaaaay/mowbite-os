@@ -359,8 +359,9 @@ has one.
   file. While one is left for a node the platform starts, the start halts with `PLATFORM_CONFIG` and its names before
   any node runs; `test_layers.py` of `mowbite_bringup` holds the same for every platform of the workspace, yours
   among them once its package is built. A part that is off in `stack.yaml` (dock marker, `dock_guide`, `turn_hold_gain`,
-  `crash_record`) is
-  turned on only where the mower has it. No value of another mower comes along by itself: one you take over
+  `crash_record`, `charge_slow_current`) is
+  turned on only where the mower has it; `charge_slow_current` where the battery is charged slowly at first (deep
+  discharged: the Tron with 0.20 A), set about half of that current. No value of another mower comes along by itself: one you take over
   unmeasured stands in your file as an assumption (the NX60i marks them "Of the Tron"), and that list is what the
   safety measurement has to settle. The battery voltages stand only
   here: a driver that sets them on its board gets them from `platform.py`, which reads them with

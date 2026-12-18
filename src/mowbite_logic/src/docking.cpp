@@ -349,6 +349,8 @@ ChargeWatch::Change ChargeWatch::OnSample(const ChargeSample& sample, bool emerg
   if (!sample.contact) {
     good_since_.reset();
     current_gone_since_.reset();
+    slow_since_.reset();
+    slow_gone_since_.reset();
     charging_ = false;
     if (!on_station_) return Change::kNone;
     if (!contact_gone_since_) {
@@ -381,9 +383,15 @@ ChargeWatch::Change ChargeWatch::OnSample(const ChargeSample& sample, bool emerg
   if (!confirmed_) {
     if (good_since_ && sample.time - *good_since_ >= config_.time) {
       confirmed_ = true;
+      ForgetSlow();
       return Change::kConfirmed;
     }
-    if (no_current_told_ || good_since_ || emergency || sample.time - stay_since_ < config_.timeout) {
+    const bool trickle =
+        config_.slow_current > 0 && sample.battery_ok && sample.charge_current >= config_.slow_current && !current;
+    const Change slow = WatchSlow(sample, trickle, emergency);
+    if (slow != Change::kNone) return slow;
+    if (no_current_told_ || good_since_ || slow_ || slow_since_ || emergency ||
+        sample.time - stay_since_ < config_.timeout) {
       return Change::kNone;
     }
     no_current_told_ = true;
@@ -412,11 +420,42 @@ ChargeWatch::Change ChargeWatch::OnSample(const ChargeSample& sample, bool emerg
   return emergency_ ? Change::kNone : Change::kCurrentLost;
 }
 
+ChargeWatch::Change ChargeWatch::WatchSlow(const ChargeSample& sample, bool trickle, bool emergency) {
+  if (!trickle) {
+    slow_since_.reset();
+  } else if (!slow_since_) {
+    slow_since_ = sample.time;
+  }
+  if (!slow_) {
+    if (!slow_since_ || emergency || sample.time - *slow_since_ < config_.time) return Change::kNone;
+    slow_ = true;
+    slow_gone_since_.reset();
+    return Change::kSlow;
+  }
+  if (trickle) {
+    slow_gone_since_.reset();
+    return Change::kNone;
+  }
+  if (!slow_gone_since_) slow_gone_since_ = sample.time;
+  if (sample.time - *slow_gone_since_ < config_.lost_time) return Change::kNone;
+  ForgetSlow();
+  no_current_told_ = true;
+  return emergency ? Change::kNone : Change::kSlowStopped;
+}
+
+void ChargeWatch::ForgetSlow() {
+  slow_ = false;
+  slow_since_.reset();
+  slow_gone_since_.reset();
+}
+
 void ChargeWatch::OnBusy(bool contact_ended) {
   on_station_ = false;
   contact_gone_since_.reset();
   current_gone_since_.reset();
   good_since_.reset();
+  slow_since_.reset();
+  slow_gone_since_.reset();
   charging_ = false;
   emergency_ = false;
   if (contact_ended) Leave();
@@ -425,11 +464,13 @@ void ChargeWatch::OnBusy(bool contact_ended) {
 void ChargeWatch::Confirm() {
   confirmed_ = true;
   no_current_told_ = false;
+  ForgetSlow();
 }
 
 void ChargeWatch::Unconfirm(bool told) {
   confirmed_ = false;
   no_current_told_ = told;
+  ForgetSlow();
 }
 
 void ChargeWatch::Leave() {
@@ -441,6 +482,7 @@ void ChargeWatch::Leave() {
   good_since_.reset();
   charging_ = false;
   emergency_ = false;
+  ForgetSlow();
 }
 
 }  // namespace mowbite_logic

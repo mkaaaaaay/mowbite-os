@@ -91,7 +91,9 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(MarkerConfig, range, blind_dista
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(DockMarkerSample, time, state, valid, yaw_valid, reason)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(DockPoseSample, time, x, y, heading, heading_valid, position_accuracy,
                                                 heading_accuracy, speed)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ChargeConfig, current, time, timeout, expected_below, lost_time)
+// With defaults: slow_current came later, journals from before read it as off.
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ChargeConfig, current, time, timeout, expected_below, lost_time,
+                                                slow_current)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(JobPose, x, y, heading, kind)
 // With defaults: reverse came later, journals from before stay readable.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(JobPath, is_outline, poses, reverse)
@@ -185,7 +187,7 @@ static_assert(sizeof(UndockPath) == 72);
 static_assert(sizeof(DockConfig) == 144);
 static_assert(sizeof(DockLearnLimits) == 40);
 static_assert(sizeof(DockingLeg) == 120);
-static_assert(sizeof(ChargeConfig) == 40);
+static_assert(sizeof(ChargeConfig) == 48);
 static_assert(sizeof(JobPose) == 32);
 static_assert(sizeof(JobPath) == 40);
 static_assert(sizeof(LeftOutPiece) == 40);
@@ -193,7 +195,7 @@ static_assert(sizeof(JobProgress) == 200);
 static_assert(sizeof(HardwareSnapshot) == 72);
 static_assert(sizeof(PoseSnapshot) == 40);
 static_assert(sizeof(CalibrationConfig) == 32);
-static_assert(sizeof(LogicConfig) == 760);
+static_assert(sizeof(LogicConfig) == 768);
 static_assert(sizeof(StuckConfig) == 24);
 static_assert(sizeof(MarkerConfig) == 64);
 static_assert(sizeof(DockMarkerSample) == 48);

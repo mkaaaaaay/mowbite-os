@@ -28,6 +28,16 @@ void DockingPart::WatchCharge(CoreAccess core) {
       BeginStay(core, false);
       core.Notify("Docked: charging confirmed on the docking station");
       return;
+    case ChargeWatch::Change::kSlow:
+      core.AddEvent("CHARGING_SLOW", {{"current", now.charge_current},
+                                      {"limit", c.current},
+                                      {"battery_percentage", now.percentage},
+                                      {"severity", "info"},
+                                      {"resume", "auto"}});
+      std::snprintf(text, sizeof(text), "Charging slowly: %.2f A, below the %.2f A of a charge, the battery at %d %%",
+                    now.charge_current, c.current, now.percentage);
+      core.Notify(text);
+      return;
     case ChargeWatch::Change::kContactLost:
       ChargingLost(core, Reason("NO_DOCK_CONTACT", "The mower lost the contact with the docking station"));
       ContactLost(core);
@@ -39,6 +49,14 @@ void DockingPart::WatchCharge(CoreAccess core) {
                     c.lost_time, c.current, now.percentage);
       ChargingLost(core,
                    Reason("NO_CHARGE_CURRENT", text).With("current", now.charge_current).With("limit", c.current));
+      return;
+    case ChargeWatch::Change::kSlowStopped:
+      std::snprintf(text, sizeof(text),
+                    "The slow charge on the docking station stopped for %.0f s (below %.2f A, the battery at %d %%)",
+                    c.lost_time, c.slow_current, now.percentage);
+      ChargingLost(core, Reason("NO_CHARGE_CURRENT", text)
+                             .With("current", now.charge_current)
+                             .With("limit", c.slow_current));
       return;
     case ChargeWatch::Change::kNoCurrent:
       std::snprintf(text, sizeof(text),
