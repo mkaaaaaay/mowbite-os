@@ -1,0 +1,22 @@
+ASoC: es8323: the speaker switch starts on
+
+OUT2 gates LOUT2 and ROUT2, the speaker of the Tron. As a register-less
+switch it started off, so nothing reached the amplifier until userspace
+set "OUT2 Switch". Inverted, it starts connected and reads and sets as
+before.
+
+diff --git a/sound/soc/codecs/es8323.c b/sound/soc/codecs/es8323.c
+index df6b25f..c287ee1 100644
+--- a/sound/soc/codecs/es8323.c
++++ b/sound/soc/codecs/es8323.c
+@@ -240,8 +240,9 @@ static const struct snd_kcontrol_new es8323_right_mixer_controls[] = {
+ static const struct snd_kcontrol_new es8323_out1_switch =
+ 	SOC_DAPM_SINGLE("Switch", SND_SOC_NOPM, 0, 1, 0);
+ 
++/* Starts on (inverted register-less switch): the speaker plays without userspace setting it. */
+ static const struct snd_kcontrol_new es8323_out2_switch =
+-	SOC_DAPM_SINGLE("Switch", SND_SOC_NOPM, 0, 1, 0);
++	SOC_DAPM_SINGLE("Switch", SND_SOC_NOPM, 0, 1, 1);
+ 
+ static const struct snd_soc_dapm_widget es8323_dapm_widgets[] = {
+ 	SND_SOC_DAPM_INPUT("LINPUT1"),
