@@ -1041,6 +1041,41 @@ class Watchdog(Base):
         self.pump(15, 15.0)
         self.assertAlmostEqual(self._until_fault(), cellular.FAULT_RETRY, delta=60)
 
+    def test_an_sms_in_the_wait_of_a_fault_goes_out_and_ends_it_with_a_network(self):
+        self.modem.registered = "+CEREG: 0,2"
+        self.cell.set(mode="always")
+        self.pump(self._until_fault() + 15, 15.0)
+        self._until_fault()
+        self.modem.registered = "+CEREG: 0,1"
+        self.cell.sms_send("+4915112345678", "Angehoben", "emergency")
+        self.cell.tick()
+        self.assertEqual(self.modem.sms, [("+4915112345678", "Angehoben")])
+        self.assertNotEqual(self.cell.get()["state"], "fault")
+        self.assertEqual(self.cell._fault_wait, cellular.FAULT_RETRY)
+        self.assertIn("fault: ended, the modem found a network", self.cell.log.read())
+
+    def test_an_sms_in_the_wait_of_a_fault_without_a_network_leaves_the_wait(self):
+        self.modem.registered = "+CEREG: 0,2"
+        self.cell.set(mode="always")
+        self._until_fault()
+        retry_at, wait = self.cell._fault_retry_at, self.cell._fault_wait
+        self.cell.sms_send("+4915112345678", "Angehoben", "emergency")
+        self.cell.tick()
+        self.assertEqual(self.modem.sms, [])
+        self.assertEqual(self.cell.get()["state"], "fault")
+        self.assertEqual((self.cell._fault_retry_at, self.cell._fault_wait), (retry_at, wait))
+        self.pump(60, 15.0)
+        self.assertFalse(self.cell._powered)
+
+    def test_an_sms_does_not_start_the_modem_in_a_fault_of_the_protection(self):
+        with self.cell._lock:
+            self.cell._fault = "the modem was turned off 3 times within an hour: no rules"
+        self.cell.sms_send("+4915112345678", "Angehoben", "emergency")
+        self.cell.tick()
+        self.assertEqual(self.modem.sms, [])
+        self.assertFalse(self.cell._powered)
+        self.assertIn("sms: failed", self.cell.log.read())
+
     def test_restart_after_a_fault_tries_again(self):
         self.cell.set(mode="always")
         self.pump(3)

@@ -761,7 +761,7 @@ class Cellular:
         with self._lock:
             self._message = why
             self._powered = self._data = False
-            if failures >= RESTARTS_PER_HOUR:
+            if failures >= RESTARTS_PER_HOUR and not self._fault:
                 self._set_fault(f"the modem did not start {failures} times within an hour: {why}")
             self._retry_at = self._clock() + min(900.0, 60.0 * 2 ** (failures - 1))
 
@@ -1136,14 +1136,20 @@ class Cellular:
         self.log.line(f"{kind}: {state}" + (f": {message}" if message else ""))
 
     @contextlib.contextmanager
-    def _modem(self):
-        """The modem is on while the job runs (and stays on when the mode wants it)."""
+    def _modem(self, despite_fault=False):
+        """The modem is on while the job runs (and stays on when the mode wants it). despite_fault: also during the
+        wait of a fault of starts and restarts (not of the protection), one start; with a network that fault ends."""
         started = not self._powered
+        trying = despite_fault and self._fault is not None and self._fault_retry_at is not None
         if started:
-            if self._fault:
+            if self._fault and not trying:
                 raise Refused("MODEM_FAILED", "the modem is in a fault state; set the mode again to try anew")
             self._keep = True
             self._bring_up()
+        if trying and self._powered and self._registered:
+            self.log.line("fault: ended, the modem found a network")
+            with self._lock:
+                self._clear_fault()
         if not self._powered or self._fault:
             self._keep = False
             raise Refused("MODEM_FAILED", self._message or "the modem does not start")
@@ -1161,7 +1167,8 @@ class Cellular:
         self.log.line(f"fault: next try in {self._fault_wait:.0f} s")
         self._fault_wait = min(FAULT_RETRY_MAX, self._fault_wait * 2)
 
-    # Under self._lock. Tried anew: the budget of starts begins anew; by the owner also the wait of the next fault.
+    # Under self._lock. Tried anew: the budget of starts begins anew; by_owner (the owner, or a network found by an
+    # SMS during the wait) also the wait of the next fault.
     def _clear_fault(self, by_owner=True):
         if by_owner:
             self._fault_wait = FAULT_RETRY
@@ -1209,8 +1216,9 @@ class Cellular:
             raise
         done(True)
 
+    # An SMS of an alarm may start the modem also during the wait of a fault.
     def _send_sms(self, number, text, kind):
-        with self._modem():
+        with self._modem(despite_fault=True):
             if not self._registered and not self._wait_registered(REGISTER_WAIT):
                 raise Refused("MODEM_FAILED", "no network for an SMS")
             last = None
