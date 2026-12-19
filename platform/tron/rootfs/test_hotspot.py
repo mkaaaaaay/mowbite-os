@@ -30,7 +30,7 @@ PSK = "apfel baum\\2026"
 # becomes the active profile of wlan1. A loaded key file is read back the way NetworkManager reads it: a name of
 # numbers and semicolons as bytes, backslash escapes in the password. Connecting the home WLAN moves it to 2.4 GHz
 # when it is bound there and seen there (file seen24), or loses it (file no_return). A number in file busy fails that
-# many reads.
+# many reads, a number in file empty_psk hands out that many empty passwords of the home WLAN.
 NMCLI = r'''#!/usr/bin/env python3
 import os, re, sys
 d = os.path.dirname(os.path.abspath(__file__))
@@ -61,6 +61,9 @@ if a == ["-t", "-g", "GENERAL.CON-UUID", "device", "show", "wlan0"]:
 if a == ["-t", "-g", "GENERAL.CONNECTION", "device", "show", "wlan1"]:
     print(read("active").strip()); sys.exit(0)
 if a[:4] == ["-s", "-e", "no", "-g"] and a[5:] == ["connection", "show", "uuid", UUID]:
+    empty = read("empty_psk").strip()
+    if a[4] == "802-11-wireless-security.psk" and empty and int(empty) > 0:
+        write("empty_psk", str(int(empty) - 1)); print(""); sys.exit(0)
     print(read(home[a[4]]).rstrip("\n")); sys.exit(0)
 if a[:4] == ["-s", "-e", "no", "-g"] and a[5:] == ["connection", "show", "mowbite-hotspot"]:
     if not read("loaded"):
@@ -459,6 +462,15 @@ class TestHeld(Case):
         self.assertEqual(self.report()["state"], "up")
         self.assertEqual(self.calls().count(UP), 1)
 
+    def test_an_empty_password_now_and_then_keeps_it_up(self):
+        self.up()
+        for _ in range(2):
+            self.put("empty_psk", "2")
+            self.wait(lambda: self.get("empty_psk").strip() == "0")
+            time.sleep(2.5)
+        self.assertEqual(self.report()["state"], "up")
+        self.assertEqual(self.calls().count(UP), 1)
+
     def test_a_read_that_keeps_failing_holds_it(self):
         self.up()
         self.put("busy", "1000")
@@ -611,6 +623,9 @@ class TestBand(Case):
         self.start()
         self.wait(lambda: os.path.exists(self.band_file))
         self.wait_report("held", "RADAR_CHANNEL")
+        # The wait for the home WLAN counts from the end of the bind.
+        self.wait(lambda: f"-w 0 connection up uuid {UUID} ifname wlan0" in self.calls())
+        time.sleep(0.5)
         os.remove(os.path.join(self.dir.name, "no_return"))
         self.clock(1010)
         self.wait(lambda: not os.path.exists(self.band_file))

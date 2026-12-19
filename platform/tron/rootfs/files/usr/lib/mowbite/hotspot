@@ -81,6 +81,16 @@ active() { nm_read -t -g GENERAL.CONNECTION device show "$IFACE" | head -n 1; }
 home() { nm_read -t -g GENERAL.CON-UUID device show "$UPLINK" | head -n 1; }
 # setting <uuid> <field>: a value of a profile, secrets included; never printed by the callers.
 setting() { nm_read -s -e no -g "$2" connection show uuid "$1"; }
+# The password of a profile; NetworkManager hands it out empty at times (seen on the Tron), so that is asked again.
+psk_of() {
+    local i psk
+    for i in 1 2 3; do
+        psk=$(setting "$1" 802-11-wireless-security.psk)
+        [ -z "$psk" ] || { printf '%s\n' "$psk"; return 0; }
+        [ "$i" = 3 ] || sleep 1
+    done
+    return 1
+}
 # Frequency and channel of the home WLAN, empty when not connected.
 freq() { iw dev "$UPLINK" link 2>/dev/null | sed -n 's/^[[:space:]]*freq: *\([0-9]*\).*/\1/p' | head -n 1; }
 channel() { iw dev "$UPLINK" info 2>/dev/null | sed -n 's/^[[:space:]]*channel \([0-9]*\) .*/\1/p' | head -n 1; }
@@ -110,7 +120,7 @@ setup_first() { setup_has_it || { [ -e "$TRIAL" ] && ! connected; }; }
 key_ok() {
     local mgmt psk note=""
     mgmt=$(setting "$1" 802-11-wireless-security.key-mgmt)
-    psk=$(setting "$1" 802-11-wireless-security.psk)
+    psk=$(psk_of "$1")
     if [ "$mgmt" != wpa-psk ]; then note="key management ${mgmt:-none}"
     elif [ -z "$psk" ]; then note="key empty"
     elif ! [[ $psk =~ ^[\ -~]{8,63}$ || $psk =~ ^[0-9a-fA-F]{64}$ ]]; then note="key not 8-63 printable or 64 hex"
@@ -120,9 +130,11 @@ key_ok() {
     [ -z "$note" ]
 }
 
-# The name and the key of the home WLAN as one hash, to see a change without keeping either.
+# The name and the key of the home WLAN as one hash, to see a change without keeping either; fails when unread.
 fingerprint() {
-    { setting "$1" 802-11-wireless.ssid; setting "$1" 802-11-wireless-security.psk; } | sha256sum | cut -c1-64
+    local ssid psk
+    ssid=$(setting "$1" 802-11-wireless.ssid) && psk=$(psk_of "$1") || return 1
+    printf '%s\n%s\n' "$ssid" "$psk" | sha256sum | cut -c1-64
 }
 
 # The home WLAN is on a channel the chip may not open an access point on (radar, no IR, disabled).
@@ -219,7 +231,7 @@ entries_gone() {
 profile() {
     local ssid psk hidden f ch band bytes="" n i escaped
     ssid=$(setting "$1" 802-11-wireless.ssid)
-    psk=$(setting "$1" 802-11-wireless-security.psk)
+    psk=$(psk_of "$1")
     hidden=$(setting "$1" 802-11-wireless.hidden)
     f=$(freq)
     ch=$(channel)
@@ -365,7 +377,7 @@ run() {
                 fail=HELPER_FAILED
                 ends="$ends $(now)"
             elif ! switches 1; then fail=HELPER_FAILED
-            elif [ "$(channel)" != "$chan" ] || [ "$(fingerprint "$uuid")" != "$print" ]; then fail=
+            elif [ "$(channel)" != "$chan" ] || { t=$(fingerprint "$uuid") && [ "$t" != "$print" ]; }; then fail=
             elif [ "$(iw dev "$UPLINK" link 2>/dev/null | awk '/Connected to/ {print $3}')" \
                 = "$(cat "$SYS_CLASS_NET/$IFACE/address" 2>/dev/null)" ]; then fail=NO_UPLINK
             else fail=ok
