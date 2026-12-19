@@ -19,4 +19,8 @@ set_control 'Left Mixer Left Bypass Switch' off
 set_control 'Right Mixer Right Bypass Switch' off
 set_control 'Speaker Switch' on
 set_control 'Headphone Switch' off
+# The 6.12 codec driver gates LOUT2/ROUT2 (speaker) behind this switch, off by default; older kernels lack it.
+if amixer -q -c "$CARD" cget name='OUT2 Switch' >/dev/null 2>&1; then
+    set_control 'OUT2 Switch' on
+fi
 exit $rc
