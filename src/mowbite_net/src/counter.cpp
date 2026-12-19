@@ -56,7 +56,7 @@ std::optional<Rejection> CheckCountGet(const json& params) {
 
 std::optional<std::string> CountReport(CountState* state, const std::string& day,
                                        const std::function<std::string()>& new_id, const std::string& platform,
-                                       const std::string& version, const std::string& channel) {
+                                       const std::string& version, const std::string& channel, const std::string& app) {
   if (!state->enabled || day.empty() || state->day == day) return std::nullopt;
   if (state->id.empty()) state->id = new_id();
   state->day = day;
@@ -67,8 +67,17 @@ std::optional<std::string> CountReport(CountState* state, const std::string& day
                      {"system", "mowbite-os"},
                      {"platform", Field(platform, kPlatform)},
                      {"version", Field(version, kVersion)},
-                     {"channel", Field(channel, kChannel)}};
+                     {"channel", Field(channel, kChannel)},
+                     {"app", app.empty() ? app : Field(app, kVersion)}};
   return body.dump();
+}
+
+std::string AppVersion(const std::string& version_json) {
+  const json value = json::parse(version_json, nullptr, false);
+  if (value.is_object() && value.contains("version") && value["version"].is_string()) {
+    return value["version"].get<std::string>();
+  }
+  return kUnknown;
 }
 
 std::string UtcDay(int64_t unix_s) {

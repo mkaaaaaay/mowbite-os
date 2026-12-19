@@ -11,8 +11,9 @@
 namespace mowbite_net {
 
 // The count of mowers (count.get, count.set): at most once on a UTC day a report of a random id (128 bits made on the
-// mower, from nothing of it), mowbite-os, the platform, the version of the OS and its channel to the counter of
-// MowBite; nothing else, no retry. On from the start; off deletes the id, on again makes a new one at the next report.
+// mower, from nothing of it), mowbite-os, the platform, the version of the OS, its channel and the version of the app
+// the mower serves to the counter of MowBite; nothing else, no retry. On from the start; off deletes the id, on again
+// makes a new one at the next report.
 constexpr char kCountUrl[] = "https://count.mowbite.com/v1/report";
 
 // count.json in data_dir; day is the UTC date (YYYY-MM-DD) of the last report, id empty for none.
@@ -36,10 +37,17 @@ std::optional<Rejection> ApplyCountSet(const json& params, CountState* state);
 std::optional<Rejection> CheckCountGet(const json& params);
 
 // The body of the report due on day while on and not yet reported on it: the id from new_id where there is none, day
-// set in state before the report goes; none for an empty day. Values that do not fit the counter go as "unknown".
+// set in state before the report goes; none for an empty day. Values that do not fit the counter go as "unknown"; app
+// empty for none.
 std::optional<std::string> CountReport(CountState* state, const std::string& day,
                                        const std::function<std::string()>& new_id, const std::string& platform,
-                                       const std::string& version, const std::string& channel);
+                                       const std::string& version, const std::string& channel, const std::string& app);
+
+// Where the web server (web/mowbite_web.py) serves the app from, in its order: the own installation the host chose,
+// else the one of the OS. The first folder there is the app served.
+constexpr const char* kAppRoots[] = {"/opt/mowbite-app/active/app", "/opt/mowbite/current/app"};
+// The version in the text of a version.json of the app, "unknown" when it has none.
+std::string AppVersion(const std::string& version_json);
 
 // The UTC date of unix_s as YYYY-MM-DD, empty before 2026 (a clock not set yet).
 std::string UtcDay(int64_t unix_s);

@@ -1654,8 +1654,9 @@ const std::vector<Method>& Methods() {
        ""},
       {"count.get", "mowbite_net",
        "The count of mowers, on from the start: at most once on a UTC day the OS sends a random id (128 bits made on "
-       "the mower, from nothing of it), mowbite-os, the platform, the version of the OS and its channel to the "
-       "counter of MowBite; nothing else, no retry. Where no OS runs the MowBite Updater counts instead",
+       "the mower, from nothing of it), mowbite-os, the platform, the version of the OS, its channel and the version "
+       "of the app the mower serves to the counter of MowBite; nothing else, no retry. Where no OS runs the MowBite "
+       "Updater counts instead",
        NoParams(), Object("result", "The state", {Bool("enabled", "The count is on")}), ""},
       {"count.set", "mowbite_net",
        "Turns the count on or off: off sends nothing more and deletes the id, on makes a new one at the next report. "

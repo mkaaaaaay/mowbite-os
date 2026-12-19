@@ -583,7 +583,7 @@ class NetNode : public rclcpp::Node {
         if (stop_) break;
         wait = kCountEvery;
         body = CountReport(&count_, UtcDay(static_cast<int64_t>(WallSeconds())), NewCountId, platform_, version,
-                           channel);
+                           channel, ServedApp());
         if (body) Write(kCountFile, CountToJson(count_));
       }
       if (!body) continue;
@@ -595,6 +595,19 @@ class NetNode : public rclcpp::Node {
         RCLCPP_WARN(get_logger(), "Count: not sent (%s)", HttpWhy(result).c_str());
       }
     }
+  }
+
+  // The version of the app the web server serves, empty for none.
+  static std::string ServedApp() {
+    for (const char* root : kAppRoots) {
+      std::error_code ec;
+      if (!std::filesystem::is_directory(root, ec)) continue;
+      std::string text, error;
+      const std::string file = (std::filesystem::path(root) / "version.json").string();
+      const auto read = mowbite_hold::ReadSmallFile(file, kMaxFileBytes, &text, &error);
+      return read == mowbite_hold::FileRead::kText ? AppVersion(text) : "unknown";
+    }
+    return "";
   }
 
   void PublishMethods(bool way_back) {
