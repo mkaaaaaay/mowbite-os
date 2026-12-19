@@ -30,7 +30,8 @@ PSK = "apfel baum\\2026"
 # becomes the active profile of wlan1. A loaded key file is read back the way NetworkManager reads it: a name of
 # numbers and semicolons as bytes, backslash escapes in the password. Connecting the home WLAN moves it to 2.4 GHz
 # when it is bound there and seen there (file seen24), or loses it (file no_return). A number in file busy fails that
-# many reads, a number in file empty_psk hands out that many empty passwords of the home WLAN.
+# many reads, a counter in file flaky fails every other read, a number in file empty_psk hands out that many empty
+# passwords of the home WLAN.
 NMCLI = r'''#!/usr/bin/env python3
 import os, re, sys
 d = os.path.dirname(os.path.abspath(__file__))
@@ -54,17 +55,24 @@ home = {"802-11-wireless.ssid": "home_ssid", "802-11-wireless-security.psk": "ho
 busy = read("busy").strip()
 if busy and int(busy) > 0 and "show" in a:
     write("busy", str(int(busy) - 1)); sys.exit(8)
-if a == ["-t", "-g", "GENERAL.STATE", "device", "show", "wlan0"]:
-    print(read("state").strip()); sys.exit(0)
-if a == ["-t", "-g", "GENERAL.CON-UUID", "device", "show", "wlan0"]:
-    print(UUID if read("state").startswith("100") else ""); sys.exit(0)
+flaky = read("flaky").strip()
+if flaky and "show" in a:
+    write("flaky", str(int(flaky) + 1))
+    if int(flaky) %% 2 == 0:
+        sys.exit(8)
+if a[:2] == ["-t", "-g"] and a[3:] == ["device", "show", "wlan0"]:
+    uplink = {"GENERAL.STATE": read("state").strip(),
+              "GENERAL.CON-UUID": UUID if read("state").startswith("100") else ""}
+    print("\n".join(uplink[f] for f in a[2].split(","))); sys.exit(0)
 if a == ["-t", "-g", "GENERAL.CONNECTION", "device", "show", "wlan1"]:
     print(read("active").strip()); sys.exit(0)
 if a[:4] == ["-s", "-e", "no", "-g"] and a[5:] == ["connection", "show", "uuid", UUID]:
     empty = read("empty_psk").strip()
-    if a[4] == "802-11-wireless-security.psk" and empty and int(empty) > 0:
-        write("empty_psk", str(int(empty) - 1)); print(""); sys.exit(0)
-    print(read(home[a[4]]).rstrip("\n")); sys.exit(0)
+    blank = "802-11-wireless-security.psk" in a[4].split(",") and empty and int(empty) > 0
+    if blank:
+        write("empty_psk", str(int(empty) - 1))
+    print("\n".join("" if blank and f.endswith(".psk") else read(home[f]).rstrip("\n") for f in a[4].split(",")))
+    sys.exit(0)
 if a[:4] == ["-s", "-e", "no", "-g"] and a[5:] == ["connection", "show", "mowbite-hotspot"]:
     if not read("loaded"):
         sys.exit(10)
@@ -471,6 +479,30 @@ class TestHeld(Case):
         self.assertEqual(self.report()["state"], "up")
         self.assertEqual(self.calls().count(UP), 1)
 
+    def test_reads_that_answer_late_keep_the_report_fresh(self):
+        self.up()
+        self.put("flaky", "0")
+        state = os.path.join(self.run_dir, "hotspot.state")
+        seen = []
+        end = time.time() + 15
+        while time.time() < end:
+            m = os.stat(state).st_mtime
+            if not seen or m != seen[-1]:
+                seen.append(m)
+            time.sleep(0.05)
+        os.remove(os.path.join(self.dir.name, "flaky"))
+        self.assertLess(max(b - a for a, b in zip(seen, seen[1:])), 5.5)
+        self.assertEqual(self.report()["state"], "up")
+        self.assertEqual(self.calls().count(UP), 1)
+
+    def test_without_a_lease_it_goes_down_while_networkmanager_does_not_answer(self):
+        self.up()
+        self.put("busy", "1000")
+        os.remove(os.path.join(self.run_dir, "hotspot.lease"))
+        self.wait(lambda: self.report().get("state") == "down", 8)
+        self.assert_closed()
+        self.put("busy", "0")
+
     def test_a_read_that_keeps_failing_holds_it(self):
         self.up()
         self.put("busy", "1000")
@@ -483,6 +515,9 @@ class TestHeld(Case):
         self.wait(lambda: self.calls().count(UP) == 2)
         self.wait_report("up")
         self.assertIn("psk=birnbaum-2026-neu\n", self.get("loaded"))
+        # The channel is taken right after the helper starts.
+        self.wait(lambda: self.calls().count(START) == 2)
+        time.sleep(0.5)
         self.put("chan", "44\n")
         self.wait(lambda: self.calls().count(UP) == 3)
         self.wait_report("up")
@@ -667,14 +702,14 @@ class TestFiles(unittest.TestCase):
 
     def test_the_platform_file_names_what_the_host_needs(self):
         conf = self.conf()
-        self.assertEqual(sorted(conf), ["iface", "tool", "unit", "uplink_wifi"])
-        self.assertTrue(os.access(os.path.join(FILES, conf["tool"].lstrip("/")), os.X_OK))
+        self.assertEqual(sorted(conf), ["iface", "unit", "uplink_wifi"])
+        self.assertTrue(os.access(os.path.join(FILES, "usr/lib/mowbite/hotspot"), os.X_OK))
 
     def test_the_unit_runs_the_tool_and_only_the_host_starts_it(self):
         conf = self.conf()
         unit = self.unit(conf["unit"])
-        self.assertIn(f"ExecStart={conf['tool']} run\n", unit)
-        self.assertIn(f"ExecStopPost={conf['tool']} down\n", unit)
+        self.assertIn("ExecStart=/usr/lib/mowbite/hotspot run\n", unit)
+        self.assertIn("ExecStopPost=/usr/lib/mowbite/hotspot down\n", unit)
         for name in (conf["unit"], "mowbite-repeater.service"):
             self.assertNotIn("[Install]", self.unit(name))
             self.assertFalse(os.path.lexists(os.path.join(SYSTEMD, "multi-user.target.wants", name)))
