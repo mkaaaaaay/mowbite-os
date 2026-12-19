@@ -5,7 +5,7 @@
 <h1 align="center">MowBite OS for the Airseekers Tron</h1>
 
 <p align="center">
-  The software that runs a robot mower: positioning, mowing, docking and updates.<br>
+  Open-source software that runs a robot mower: positioning, mowing, docking and updates.<br>
   All of it on the mower itself. No cloud and no account.
 </p>
 
@@ -80,9 +80,9 @@ the [MowBite Discord](https://discord.gg/VpPFRx9Ce4).
 
 ![Install, first start, set up, map, mow](docs/first-mow.svg)
 
-1. **Install.** The [MowBite OS installer](https://github.com/mkaaaaaay/mowbite-installer) puts MowBite OS on an
-   Airseekers Tron from a Windows or Linux PC over a USB cable. It reads a full backup of the mower's flash first, and
-   that backup is the way back to the vendor system. What you need and how it runs is in its README.
+1. **Install.** The [MowBite OS installer](https://github.com/mkaaaaaay/airseekers-tron-installer) puts MowBite OS
+   on an Airseekers Tron from a Windows or Linux PC over a USB cable. It reads a full backup of the mower's flash
+   first, and that backup is the way back to the vendor system. What you need and how it runs is in its README.
 2. **First start.** The mower joins your Wi-Fi and installs the OS, the planner and the app from what the installer
    gave it. The installer finds it in your network and confirms the start.
 3. **Set up.** Open the app and follow the setup. You check every stop button, the lift sensor, the bumper and the
@@ -309,8 +309,8 @@ The packages in `src/`:
 - [MowBite](https://github.com/mkaaaaaay/mowbite): the app on the mower, with live dashboard, map editor, recording
   areas by driving, schedule and history. Also on
   [Google Play](https://play.google.com/store/apps/details?id=io.github.mkaaaaaay.mowbite).
-- [MowBite OS installer](https://github.com/mkaaaaaay/mowbite-installer): puts MowBite OS on an Airseekers Tron over
-  USB and takes it back to the vendor system.
+- [MowBite OS installer](https://github.com/mkaaaaaay/airseekers-tron-installer): puts MowBite OS on an Airseekers
+  Tron over USB and takes it back to the vendor system.
 - [MowBite Planner](https://github.com/mkaaaaaay/mowbite-planner): the mowing planner, it keeps the whole mower away
   from edges and obstacles, not just its middle.
 - [mowbite-releases](https://github.com/mkaaaaaay/mowbite-releases): the signed release files of MowBite OS.
