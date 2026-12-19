@@ -1,5 +1,5 @@
 [Unit]
-Description=Hotspot on the second WLAN interface while mowbite-host lends it
+Description=Repeater of the home WLAN on the second WLAN interface while mowbite-host lends it
 ConditionPathExists=/usr/lib/mowbite/hotspot.conf
 After=NetworkManager.service
 Requires=NetworkManager.service

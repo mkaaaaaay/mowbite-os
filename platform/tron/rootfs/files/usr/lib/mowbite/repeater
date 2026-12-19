@@ -1,0 +1,19 @@
+#!/usr/bin/python3
+"""The helper of the repeater (mowbite-repeater.service): mowbite_host.programs.repeater from the library of
+mowbite-host that is confirmed (an installed one or the seed in the rootfs); a host without it ends with 5.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.environ.get("MOWBITE_BOOT_LIB", "/usr/lib/mowbite-boot"))
+import mowbite_boot  # noqa: E402
+
+mowbite_boot.load(service=False)
+try:
+    from mowbite_host.programs import repeater  # noqa: E402
+except ImportError as error:
+    print(f"repeater: not in this mowbite-host ({error})", flush=True)
+    sys.exit(5)
+
+if __name__ == "__main__":
+    sys.exit(repeater.main())

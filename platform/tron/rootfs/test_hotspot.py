@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""files/usr/lib/mowbite/hotspot against stand-ins for nmcli, iw and ip: the access point is up only while the lease
-of the host runs and its way out is there, the setup access point comes first, an overlapping network, a radar channel
-and a failing access point hold it, forwarding follows the access point, the report is fresh and names no guest, and
-the profile takes a name and a password without printing them.
+"""files/usr/lib/mowbite/hotspot against stand-ins for nmcli, iw, ip and systemctl: the repeater is up only while the
+lease of the host runs over the home WLAN, the setup access point comes first, a key it cannot repeat, a radar channel
+and a failing access point or helper hold it, the switches follow it and are read back, the band of the home WLAN is
+bound for a radar channel and given back, and name and key of the home WLAN go only into the profile.
   python3 -I platform/tron/rootfs/test_hotspot.py
 """
+import json
 import os
-import re
 import signal
 import stat
 import subprocess
@@ -18,16 +18,23 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = os.path.join(HERE, "files")
 TOOL = os.path.join(FILES, "usr", "lib", "mowbite", "hotspot")
 CONF = os.path.join(FILES, "usr", "lib", "mowbite", "hotspot.conf")
+SYSTEMD = os.path.join(FILES, "etc", "systemd", "system")
+UUID = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
 UP = "-w 8 connection up mowbite-hotspot ifname wlan1"
 DOWN = "connection down mowbite-hotspot"
-# Notes every call that changes something. Reads the state of wlan0 and the profile active on wlan1 from files; an
-# access point coming up becomes the active profile and switches IPv4 forwarding on, as NetworkManager does with a
-# shared profile. A loaded key file is read back the way NetworkManager reads it: a name of numbers and semicolons
-# as bytes, backslash escapes in the password, blanks at the edge dropped.
+START = "start mowbite-repeater.service"
+STOP = "stop mowbite-repeater.service"
+SSID = "Garten 7"
+PSK = "apfel baum\\2026"
+# Notes every call that changes something. The home WLAN (profile UUID) is in files home_*; the access point coming up
+# becomes the active profile of wlan1. A loaded key file is read back the way NetworkManager reads it: a name of
+# numbers and semicolons as bytes, backslash escapes in the password. Connecting the home WLAN moves it to 2.4 GHz
+# when it is bound there and seen there (file seen24), or loses it (file no_return).
 NMCLI = r'''#!/usr/bin/env python3
 import os, re, sys
 d = os.path.dirname(os.path.abspath(__file__))
 a = sys.argv[1:]
+UUID = "%s"
 def read(name):
     try:
         return open(os.path.join(d, name)).read()
@@ -37,88 +44,127 @@ def write(name, text):
     with open(os.path.join(d, name), "w") as f:
         f.write(text)
 def value(section, key):
-    m = re.search(r"^\[%s\]$(.*?)(?=^\[|\Z)" % section, read("loaded"), re.M | re.S)
-    m = m and re.search(r"^%s=(.*)$" % key, m.group(1), re.M)
-    return m.group(1).strip() if m else ""
+    m = re.search(r"^\[%%s\]$(.*?)(?=^\[|\Z)" %% section, read("loaded"), re.M | re.S)
+    m = m and re.search(r"^%%s=(.*)$" %% key, m.group(1), re.M)
+    return m.group(1) if m else ""
+home = {"802-11-wireless.ssid": "home_ssid", "802-11-wireless-security.psk": "home_psk",
+        "802-11-wireless-security.key-mgmt": "home_mgmt", "802-11-wireless.band": "home_band",
+        "802-11-wireless.hidden": "home_hidden"}
 if a == ["-t", "-g", "GENERAL.STATE", "device", "show", "wlan0"]:
     print(read("state").strip()); sys.exit(0)
+if a == ["-t", "-g", "GENERAL.CON-UUID", "device", "show", "wlan0"]:
+    print(UUID if read("state").startswith("100") else ""); sys.exit(0)
 if a == ["-t", "-g", "GENERAL.CONNECTION", "device", "show", "wlan1"]:
     print(read("active").strip()); sys.exit(0)
+if a[:4] == ["-s", "-e", "no", "-g"] and a[5:] == ["connection", "show", "uuid", UUID]:
+    print(read(home[a[4]]).rstrip("\n")); sys.exit(0)
 if a[:4] == ["-s", "-e", "no", "-g"] and a[5:] == ["connection", "show", "mowbite-hotspot"]:
     if not read("loaded"):
         sys.exit(10)
     if a[4] == "802-11-wireless.ssid":
         raw = value("wifi", "ssid")
-        if os.path.exists(os.path.join(d, "other_name")):
-            print("other")
-        elif re.fullmatch(r"[0-9; ]+", raw):
-            print(bytes(int(n) for n in raw.split(";") if n.strip()).decode())
-        else:
-            print(raw)
+        print(bytes(int(n) for n in raw.split(";") if n.strip()).decode() if re.fullmatch(r"[0-9;]+", raw) else raw)
     else:
         print(re.sub(r"\\(.)", lambda m: {"s": " ", "\\": "\\"}[m.group(1)], value("wifi-security", "psk")))
     sys.exit(0)
+if a == ["-t", "-f", "SSID,FREQ", "device", "wifi", "list", "ifname", "wlan0"]:
+    print(read("scan"), end=""); sys.exit(0)
 with open(os.path.join(d, "calls"), "a") as f:
     f.write(" ".join(a[:3] if a[:2] == ["connection", "load"] else a) + "\n")
 if a[:2] == ["connection", "load"]:
     write("loaded", open(a[2]).read())
 elif a[:2] == ["connection", "delete"]:
     write("loaded", "")
+elif a[:3] == ["connection", "modify", "uuid"]:
+    write("home_band", a[5] + "\n")
+elif a[2:5] == ["connection", "up", "uuid"]:
+    if os.path.exists(os.path.join(d, "no_return")):
+        write("state", "30 (disconnected)\n")
+    elif read("home_band").strip() == "bg" and os.path.exists(os.path.join(d, "seen24")):
+        write("freq", "2437.0\n"); write("chan", "6\n")
 elif a[2:4] == ["connection", "up"]:
     if os.path.exists(os.path.join(d, "fail_up")):
         sys.exit(4)
     write("active", a[4] + "\n")
-    if os.path.isfile(os.path.join(d, "net/ipv4/ip_forward")):
-        write("net/ipv4/ip_forward", "1\n")
 elif a[:2] == ["connection", "down"]:
     write("active", "")
-'''
+''' % UUID
 IW = """#!/bin/bash
 dir=$(dirname "$0")
 case "$*" in
-    "dev wlan0 link") printf 'Connected to 00:00:00:00:00:00 (on wlan0)\\n\\tfreq: %s\\n' "$(cat "$dir/freq")" ;;
-    "dev wlan1 station dump") cat "$dir/stations" 2>/dev/null ;;
-    list) printf '\\t\\t\\t* %s\\n' "5240.0 MHz [48] (30.0 dBm)" "5260.0 MHz [52] (20 dBm) (no IR, radar detection)" ;;
+    "dev wlan0 link") printf 'Connected to %s (on wlan0)\\n\\tfreq: %s\\n' "$(cat "$dir/bssid")" "$(cat "$dir/freq")" ;;
+    "dev wlan0 info") printf '\\tchannel %s (%s MHz), width: 80 MHz\\n' "$(cat "$dir/chan")" "$(cat "$dir/freq")" ;;
+    list) printf '\\t\\t\\t* %s\\n' "2437.0 MHz [6] (20.0 dBm)" "5240.0 MHz [48] (30.0 dBm)" \\
+        "5260.0 MHz [52] (20 dBm) (no IR, radar detection)" ;;
 esac
 """
 IP = """#!/bin/bash
 dir=$(dirname "$0")
-if [ "$*" = "-4 -o addr show" ]; then cat "$dir/addrs"
-elif [ "$1 $2 $3 $4 $5" = "-4 -o addr show dev" ]; then grep " $6 " "$dir/addrs"
-fi
+case "$*" in
+    "-4 route show dev wlan1") cat "$dir/routes" 2>/dev/null ;;
+    "-4 neigh show nud permanent dev wlan1") cat "$dir/neigh" 2>/dev/null ;;
+    "-4 neigh show proxy dev wlan0") cat "$dir/proxy" 2>/dev/null ;;
+    *) echo "ip $*" >> "$dir/calls" ;;
+esac
 """
-ADDRS = """1: lo    inet 127.0.0.1/8 scope host lo
-2: wlan0    inet 192.168.2.61/24 brd 192.168.2.255 scope global dynamic wlan0
+# The helper unit: started and stopped by the tool, active while the file helper says so.
+SYSTEMCTL = """#!/bin/bash
+dir=$(dirname "$0")
+case "$*" in
+    "start mowbite-repeater.service")
+        echo "$*" >> "$dir/calls"
+        [ -e "$dir/helper_fail" ] && exit 1
+        echo active > "$dir/helper" ;;
+    "stop mowbite-repeater.service") echo "$*" >> "$dir/calls"; rm -f "$dir/helper" ;;
+    "-q is-active mowbite-repeater.service") [ -e "$dir/helper" ] ;;
+    "show -p ExecMainStatus --value mowbite-repeater.service") cat "$dir/helper_code" 2>/dev/null || echo 0 ;;
+    *) exit 1 ;;
+esac
 """
-MODEM = "4: usb0    inet 192.168.225.26/24 brd 192.168.225.255 scope global usb0\n"
-GUEST = "aa:bb:cc:dd:ee:01"
+# Switches of the kernel the tool sets (relative to net/) and their values before.
+SWITCHES = {"ipv4/ip_forward": "0", "ipv6/conf/all/forwarding": "0", "ipv4/conf/all/proxy_arp": "0",
+            "ipv4/conf/wlan0/proxy_arp": "0", "ipv4/conf/wlan1/proxy_arp": "0", "ipv4/conf/wlan1/proxy_arp_pvlan": "0",
+            "ipv4/neigh/wlan0/proxy_delay": "80"}
+SWITCHES_UP = {"ipv4/ip_forward": "1", "ipv6/conf/all/forwarding": "0", "ipv4/conf/all/proxy_arp": "0",
+               "ipv4/conf/wlan0/proxy_arp": "0", "ipv4/conf/wlan1/proxy_arp": "1",
+               "ipv4/conf/wlan1/proxy_arp_pvlan": "1", "ipv4/neigh/wlan0/proxy_delay": "0"}
+AP_MAC = "02:00:00:00:00:01"
 
 
 class Case(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         d = self.dir.name
-        for name, text in (("nmcli", NMCLI), ("iw", IW), ("ip", IP)):
+        for name, text in (("nmcli", NMCLI), ("iw", IW), ("ip", IP), ("systemctl", SYSTEMCTL)):
             self.put(name, text)
             os.chmod(os.path.join(d, name), 0o755)
         self.run_dir = os.path.join(d, "run")
         self.nm = os.path.join(d, "nm")
         self.net = os.path.join(d, "net")
         self.trial = os.path.join(d, "probezeit")
+        self.band_file = os.path.join(d, "var", "hotspot-band")
+        self.file = os.path.join(self.nm, "mowbite-hotspot.nmconnection")
         os.makedirs(self.run_dir)
-        os.makedirs(self.nm)
-        os.makedirs(os.path.join(self.net, "ipv4"))
-        os.makedirs(os.path.join(self.net, "ipv6", "conf", "all"))
-        self.put("net/ipv4/ip_forward", "0\n")
-        self.put("net/ipv6/conf/all/forwarding", "0\n")
+        os.makedirs(os.path.join(d, "class", "wlan1"))
+        for path, v in SWITCHES.items():
+            os.makedirs(os.path.join(self.net, os.path.dirname(path)), exist_ok=True)
+            self.put("net/" + path, v + "\n")
+        self.put("class/wlan1/address", AP_MAC + "\n")
         self.put("state", "100 (connected)\n")
+        self.put("bssid", "00:00:00:00:00:aa")
         self.put("freq", "5240.0\n")
-        self.put("addrs", ADDRS)
-        self.put("nm/mowbite-hotspot.nmconnection", "")
+        self.put("chan", "48\n")
+        self.put("home_ssid", SSID + "\n")
+        self.put("home_psk", PSK + "\n")
+        self.put("home_mgmt", "wpa-psk\n")
+        self.put("home_band", "\n")
+        self.put("home_hidden", "no\n")
         self.clock(1000)
         self.env = dict(os.environ, PATH=f"{d}:/usr/bin:/bin", HOTSPOT_CONF=CONF, HOTSPOT_RUN=self.run_dir,
                         HOTSPOT_NM_DIR=self.nm, HOTSPOT_SYS_NET=self.net, HOTSPOT_UPTIME=os.path.join(d, "uptime"),
-                        HOTSPOT_TRIAL=self.trial, HOTSPOT_POLL_S="1", HOTSPOT_RETRY_S="3", HOTSPOT_IDLE_S="30")
+                        HOTSPOT_SYS_CLASS_NET=os.path.join(d, "class"), HOTSPOT_TRIAL=self.trial,
+                        HOTSPOT_BAND_FILE=self.band_file, HOTSPOT_HELPER_STATE=os.path.join(d, "helper.json"),
+                        HOTSPOT_POLL_S="1", HOTSPOT_RETRY_S="3", HOTSPOT_IDLE_S="30", HOTSPOT_BAND_WAIT_S="10")
 
     def tearDown(self):
         self.dir.cleanup()
@@ -145,11 +191,17 @@ class Case(unittest.TestCase):
     def calls(self):
         return self.get("calls").splitlines()
 
+    def changes(self):
+        """The calls after the cleanup at the start of the unit."""
+        calls = self.calls()
+        return calls[calls.index("device set wlan1 managed no") + 1:] if "device set wlan1 managed no" in calls \
+            else calls
+
     def report(self):
         return dict(line.split("=", 1) for line in self.get("run/hotspot.state").splitlines())
 
-    def forward(self):
-        return self.get("net/ipv4/ip_forward").strip()
+    def switches(self):
+        return {path: self.get("net/" + path).strip() for path in SWITCHES}
 
     def start(self, **env):
         p = subprocess.Popen([TOOL, "run"], env=dict(self.env, **env), stdout=subprocess.PIPE,
@@ -179,31 +231,66 @@ class Case(unittest.TestCase):
         self.wait_report("up")
         return p
 
+    def assert_closed(self):
+        self.assertEqual(self.switches(), SWITCHES)
+        self.assertFalse(os.path.exists(self.file))
+        self.assertEqual(self.get("loaded"), "")
+        self.assertEqual(self.get("helper"), "")
+
 
 class TestLease(Case):
-    def test_without_a_lease_nothing_is_touched_and_the_unit_ends(self):
+    def test_without_a_lease_nothing_opens_and_the_unit_ends(self):
         p = self.start(HOTSPOT_IDLE_S="2")
         self.assertEqual(p.wait(timeout=10), 0)
-        self.assertEqual(self.calls(), [])
+        self.assertNotIn(UP, self.calls())
+        self.assertNotIn(START, self.calls())
         self.assertEqual(self.report()["state"], "down")
-        self.assertEqual(self.forward(), "0")
+        self.assert_closed()
 
     def test_up_with_the_lease_and_down_within_a_poll_when_it_is_gone(self):
-        self.put("stations", f"Station {GUEST} (on wlan1)\n\tinactive time:\t10 ms\n"
-                             "Station aa:bb:cc:dd:ee:02 (on wlan1)\n")
         p = self.up()
-        self.assertEqual(self.calls(), ["device set wlan1 managed yes", UP])
-        self.assertEqual(self.forward(), "1")
+        self.assertEqual(self.changes(), ["connection load " + self.file, "device set wlan1 managed yes", UP, START])
+        self.assertEqual(self.switches(), SWITCHES_UP)
+        self.put("helper.json", json.dumps({"devices": 2}))
         self.wait(lambda: self.report().get("devices") == "2")
         os.remove(os.path.join(self.run_dir, "hotspot.lease"))
         self.wait_report("down")
-        self.assertEqual(self.calls()[2:], [DOWN, "device set wlan1 managed no"])
-        self.assertEqual(self.forward(), "0")
+        self.assertEqual(self.changes()[4:7], [STOP, DOWN, "connection delete mowbite-hotspot"])
+        self.assert_closed()
         self.assertEqual(self.report()["devices"], "0")
         p.terminate()
         out, _ = p.communicate(timeout=10)
-        # Nothing of a guest in the journal or the report.
-        self.assertNotIn("aa:bb", out + self.get("run/hotspot.state"))
+        # Name and key of the home WLAN nowhere but in the profile.
+        for secret in (SSID, "apfel", "Garten"):
+            self.assertNotIn(secret, out + self.get("run/hotspot.state") + self.get("calls"))
+
+    def test_the_profile_repeats_the_home_wlan_on_its_channel(self):
+        self.up()
+        text = self.get("loaded")
+        self.assertEqual(stat.S_IMODE(os.stat(self.file).st_mode), 0o600)
+        name = ";".join(str(b) for b in SSID.encode()) + ";"
+        for line in ("id=mowbite-hotspot", "interface-name=wlan1", "autoconnect=false", "mode=ap", f"ssid={name}",
+                     "hidden=false", "band=a", "channel=48", "ap-isolation=1", "key-mgmt=wpa-psk",
+                     "psk=apfel\\sbaum\\\\2026"):
+            self.assertIn(line + "\n", text)
+        self.assertEqual(text.count("method=disabled\n"), 2)
+        self.assertNotIn("address1", text)
+
+    def test_names_and_keys_of_all_kinds_come_through(self):
+        for ssid, psk in (("123", "a;b#c=d  e "), ("Gärten:\\x", " " * 3 + "x" * 5), ("a b", "x" * 63),
+                          ("h", "0123456789abcdef" * 4)):
+            with self.subTest(ssid=ssid):
+                self.put("home_ssid", ssid + "\n")
+                self.put("home_psk", psk + "\n")
+                p = self.up()
+                self.end(p)
+                os.remove(os.path.join(self.run_dir, "hotspot.state"))
+                self.put("active", "")
+
+    def test_a_hidden_home_wlan_stays_hidden(self):
+        self.put("home_hidden", "yes\n")
+        self.up()
+        self.assertIn("hidden=true\n", self.get("loaded"))
 
     def test_a_lease_ends_by_the_boot_clock(self):
         self.up()
@@ -212,8 +299,7 @@ class TestLease(Case):
         self.assertEqual(self.report()["state"], "up")
         self.clock(1030)
         self.wait_report("down")
-        self.assertEqual(self.forward(), "0")
-        # Renewed: up again.
+        self.assert_closed()
         self.lease(1060)
         self.wait_report("up")
 
@@ -224,8 +310,15 @@ class TestLease(Case):
             self.put("run/hotspot.lease", line)
             time.sleep(1.5)
             self.assertEqual(self.report()["state"], "down", line)
-        self.assertEqual(self.calls(), [])
+        self.assertNotIn(UP, self.calls())
         self.assertIsNone(p.poll())
+
+    def test_the_way_of_the_modem_is_never_taken(self):
+        self.lease(1030, "usb0")
+        self.start()
+        self.wait_report("held", "NO_UPLINK")
+        time.sleep(1.5)
+        self.assertNotIn(UP, self.calls())
 
     def test_the_report_is_written_new_every_poll(self):
         self.up()
@@ -240,223 +333,283 @@ class TestLease(Case):
         p = self.up()
         p.send_signal(signal.SIGTERM)
         self.assertEqual(p.wait(timeout=10), 0)
-        self.assertEqual(self.calls()[2:], [DOWN, "device set wlan1 managed no"])
-        self.assertEqual(self.forward(), "0")
+        self.assert_closed()
         self.assertEqual(self.report()["state"], "down")
 
-    def test_down_after_a_killed_unit(self):
+    def test_down_after_a_killed_unit_removes_the_entries_of_the_helper(self):
         p = self.up()
         p.kill()
         p.wait()
-        self.assertEqual(self.forward(), "1")
+        self.put("routes", "192.168.2.50 scope link\n10.42.0.0/24 proto kernel scope link src 10.42.0.1\n")
+        self.put("neigh", "192.168.2.50 lladdr aa:bb:cc:dd:ee:01 PERMANENT\n")
+        self.put("proxy", "192.168.2.50 proxy\n192.168.2.51 proxy\n")
         r = subprocess.run([TOOL, "down"], env=self.env, capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.calls()[2:], [DOWN, "device set wlan1 managed no"])
-        self.assertEqual(self.forward(), "0")
+        calls = self.calls()
+        for call in ("ip -4 route del 192.168.2.50/32 dev wlan1", "ip -4 neigh del 192.168.2.50 dev wlan1",
+                     "ip -4 neigh del proxy 192.168.2.50 dev wlan0", "ip -4 neigh del proxy 192.168.2.51 dev wlan0"):
+            self.assertIn(call, calls)
+        # The network of the setup access point stays.
+        self.assertFalse([c for c in calls if "10.42" in c])
+        self.assert_closed()
         self.assertEqual(self.report()["state"], "down")
+
+    def test_a_profile_left_by_a_crash_is_gone_at_the_start(self):
+        os.makedirs(self.nm)
+        self.put("nm/mowbite-hotspot.nmconnection", "[wifi-security]\npsk=old\n")
+        self.start(HOTSPOT_IDLE_S="2").wait(timeout=10)
+        self.assertFalse(os.path.exists(self.file))
+        self.assertIn("connection delete mowbite-hotspot", self.calls())
 
 
 class TestHeld(Case):
-    def test_no_way_out(self):
+    def test_no_home_wlan(self):
         self.put("state", "30 (disconnected)\n")
         self.lease(1030)
         self.start()
         self.wait_report("held", "NO_UPLINK")
-        self.assertEqual(self.calls(), [])
+        self.assertNotIn(UP, self.calls())
         self.put("state", "100 (connected)\n")
         self.wait_report("up")
-        # The home WLAN goes: the access point with it.
         self.put("state", "30 (disconnected)\n")
         self.wait_report("held", "NO_UPLINK")
-        self.assertEqual(self.calls()[2:], [DOWN, "device set wlan1 managed no"])
-        self.assertEqual(self.forward(), "0")
-
-    def test_the_way_of_the_modem_needs_its_address(self):
-        self.put("state", "30 (disconnected)\n")
-        self.lease(1030, "usb0")
-        self.start()
-        self.wait_report("held", "NO_UPLINK")
-        self.put("addrs", ADDRS + MODEM)
-        self.wait_report("up")
+        self.assert_closed()
 
     def test_the_setup_access_point_comes_first(self):
         self.put("run/setup-ap.until", f"{int(time.time()) + 60}\n")
         self.lease(1030)
         self.start()
         self.wait_report("held", "SETUP_AP")
-        self.assertEqual(self.calls(), [])
-        # A deadline that passed counts as none.
+        self.assertNotIn(UP, self.calls())
         self.put("run/setup-ap.until", f"{int(time.time()) - 1}\n")
         self.wait_report("up")
 
     def test_in_the_trial_period_without_the_home_wlan_the_setup_access_point_comes_first(self):
         open(self.trial, "w").close()
         self.put("state", "30 (disconnected)\n")
-        self.put("addrs", ADDRS + MODEM)
-        self.lease(1030, "usb0")
+        self.lease(1030)
         self.start()
         self.wait_report("held", "SETUP_AP")
-        self.assertEqual(self.calls(), [])
         os.remove(self.trial)
-        self.wait_report("up")
+        self.wait_report("held", "NO_UPLINK")
 
     def test_the_setup_access_point_takes_the_interface_over(self):
         self.up()
         self.put("active", "mowbite-setup\n")
         self.wait_report("held", "SETUP_AP")
-        # Its profile and its interface are left alone.
-        self.assertEqual(self.calls(), ["device set wlan1 managed yes", UP])
-        self.assertEqual(self.forward(), "0")
+        # Its interface is left managed.
+        self.assertNotIn("device set wlan1 managed no", self.changes())
+        self.assertEqual(self.switches(), SWITCHES)
         self.put("active", "")
         self.wait_report("up")
 
-    def test_an_overlapping_network_holds_it(self):
-        for other in ("10.88.7.20/24", "10.88.0.1/16", "10.88.7.129/25"):
-            with self.subTest(other=other):
-                self.put("addrs", ADDRS + f"4: usb0    inet {other} scope global usb0\n")
+    def test_a_key_the_access_point_cannot_repeat(self):
+        for mgmt, psk in (("sae", PSK), ("", ""), ("wpa-eap", ""), ("wpa-psk", ""), ("wpa-psk", "kurz"),
+                          ("wpa-psk", "x" * 64)):
+            with self.subTest(mgmt=mgmt, psk=psk):
+                self.put("home_mgmt", mgmt + "\n")
+                self.put("home_psk", psk + "\n")
                 self.lease(1030)
                 p = self.start()
-                self.wait_report("held", "ADDRESS_CLASH")
+                self.wait_report("held", "KEY_UNSUPPORTED")
                 self.end(p)
                 os.remove(os.path.join(self.run_dir, "hotspot.state"))
-        self.assertEqual(self.calls(), [])
-        self.put("addrs", ADDRS + "4: usb0    inet 10.88.8.1/24 scope global usb0\n")
-        self.start()
-        self.wait_report("up")
-
-    def test_a_radar_channel_of_the_home_wlan_holds_it(self):
-        self.put("freq", "5260.0\n")
-        self.lease(1030)
-        self.start()
-        self.wait_report("held", "RADAR_CHANNEL")
-        self.assertEqual(self.calls(), [])
-        self.put("freq", "5240.0\n")
-        self.wait_report("up")
-        self.put("freq", "5260.0\n")
-        self.wait_report("held", "RADAR_CHANNEL")
-        self.assertEqual(self.forward(), "0")
-
-    def test_the_channel_does_not_count_on_the_way_of_the_modem(self):
-        self.put("freq", "5260.0\n")
-        self.put("addrs", ADDRS + MODEM)
-        self.lease(1030, "usb0")
-        self.start()
-        self.wait_report("up")
+        self.assertNotIn(UP, self.calls())
 
     def test_a_failing_access_point_is_tried_again_later(self):
         self.put("fail_up", "")
         self.lease(1030)
         self.start()
         self.wait_report("held", "AP_FAILED")
-        self.assertEqual(self.calls(), ["device set wlan1 managed yes", UP, "device set wlan1 managed no"])
-        self.assertEqual(self.forward(), "0")
+        self.assert_closed()
         os.remove(os.path.join(self.dir.name, "fail_up"))
         time.sleep(1.5)
-        self.assertEqual(len(self.calls()), 3)
+        self.assertEqual(self.calls().count(UP), 1)
         self.clock(1003)
         self.wait_report("up")
-
-    def test_without_a_profile_no_access_point(self):
-        os.remove(os.path.join(self.nm, "mowbite-hotspot.nmconnection"))
-        self.lease(1030)
-        self.start()
-        self.wait_report("held", "AP_FAILED")
-        self.assertEqual(self.calls(), [])
 
     def test_an_access_point_that_went_comes_back(self):
         self.up()
         self.put("active", "")
+        self.wait_report("held", "AP_FAILED")
+        self.clock(1003)
         self.wait(lambda: self.calls().count(UP) == 2)
         self.wait_report("up")
-        self.assertEqual(self.forward(), "1")
 
-    def test_forwarding_follows_the_access_point(self):
+    def test_a_new_key_or_channel_of_the_home_wlan_opens_it_again_at_once(self):
+        self.up()
+        self.put("home_psk", "birnbaum-2026-neu\n")
+        self.wait(lambda: self.calls().count(UP) == 2)
+        self.wait_report("up")
+        self.assertIn("psk=birnbaum-2026-neu\n", self.get("loaded"))
+        self.put("chan", "44\n")
+        self.wait(lambda: self.calls().count(UP) == 3)
+        self.wait_report("up")
+        self.assertIn("channel=44\n", self.get("loaded"))
+
+    def test_the_home_wlan_on_the_own_access_point_takes_it_down(self):
+        self.up()
+        self.put("bssid", AP_MAC)
+        self.wait_report("held", "NO_UPLINK")
+        self.assert_closed()
+
+
+class TestSwitches(Case):
+    def test_switched_off_under_it_on_again_at_the_next_poll(self):
         self.put("net/ipv6/conf/all/forwarding", "1\n")
         self.up()
-        self.assertEqual(self.get("net/ipv6/conf/all/forwarding").strip(), "0")
-        # Switched off under it: on again at the next poll.
-        self.put("net/ipv4/ip_forward", "0\n")
-        self.wait(lambda: self.forward() == "1")
+        self.assertEqual(self.switches(), SWITCHES_UP)
+        self.put("net/ipv4/conf/wlan1/proxy_arp", "0\n")
+        self.put("net/ipv4/conf/all/proxy_arp", "1\n")
+        self.wait(lambda: self.switches() == SWITCHES_UP)
         self.assertEqual(self.report()["state"], "up")
 
-    def test_forwarding_that_cannot_be_switched_takes_it_down(self):
-        os.remove(os.path.join(self.net, "ipv4", "ip_forward"))
+    def test_a_switch_that_is_missing_holds_it(self):
+        for path in ("ipv4/ip_forward", "ipv4/conf/wlan1/proxy_arp_pvlan", "ipv4/neigh/wlan0/proxy_delay"):
+            with self.subTest(path=path):
+                os.remove(os.path.join(self.net, path))
+                self.lease(1030)
+                p = self.start()
+                self.wait_report("held", "HELPER_FAILED")
+                self.assertNotIn(UP, self.calls())
+                p.terminate()
+                out, _ = p.communicate(timeout=10)
+                self.assertIn(f"hotspot: no {self.net}/{path}", out)
+                self.put("net/" + path, SWITCHES[path] + "\n")
+                os.remove(os.path.join(self.run_dir, "hotspot.state"))
+
+    def test_a_switch_that_does_not_take_the_value_holds_it(self):
+        os.remove(os.path.join(self.net, "ipv4", "conf", "wlan1", "proxy_arp"))
+        os.mkdir(os.path.join(self.net, "ipv4", "conf", "wlan1", "proxy_arp"))
         self.lease(1030)
         p = self.start()
-        self.wait_report("held", "AP_FAILED")
-        self.assertEqual(self.calls(), ["device set wlan1 managed yes", UP, DOWN, "device set wlan1 managed no"])
+        self.wait_report("held", "HELPER_FAILED")
+        self.assertNotIn(UP, self.calls())
         p.terminate()
         out, _ = p.communicate(timeout=10)
-        self.assertIn("hotspot: no ", out)
+        self.assertIn("hotspot: ipv4/conf/wlan1/proxy_arp is not 1", out)
 
-    def test_forwarding_that_does_not_take_the_value_takes_it_down(self):
-        os.remove(os.path.join(self.net, "ipv4", "ip_forward"))
-        os.mkdir(os.path.join(self.net, "ipv4", "ip_forward"))
+
+class TestHelper(Case):
+    def test_a_helper_that_does_not_start_holds_it(self):
+        self.put("helper_fail", "")
         self.lease(1030)
-        p = self.start()
-        self.wait_report("held", "AP_FAILED")
-        self.assertEqual(self.calls(), ["device set wlan1 managed yes", UP, DOWN, "device set wlan1 managed no"])
-        p.terminate()
-        out, _ = p.communicate(timeout=10)
-        self.assertIn("hotspot: forwarding is not 1", out)
+        self.start()
+        self.wait_report("held", "HELPER_FAILED")
+        self.assert_closed()
+        os.remove(os.path.join(self.dir.name, "helper_fail"))
+        self.clock(1003)
+        self.wait_report("up")
+
+    def test_a_helper_that_ends_takes_it_down_and_is_tried_again_later(self):
+        self.up()
+        self.put("helper_code", "4\n")
+        os.remove(os.path.join(self.dir.name, "helper"))
+        self.wait_report("held", "HELPER_FAILED")
+        self.assert_closed()
+        time.sleep(1.5)
+        self.assertEqual(self.calls().count(START), 1)
+        self.clock(1003)
+        self.wait_report("up")
+
+    def test_a_helper_that_saw_the_uplink_change_is_started_again_at_once(self):
+        self.up()
+        self.put("helper_code", "3\n")
+        os.remove(os.path.join(self.dir.name, "helper"))
+        self.wait(lambda: self.calls().count(START) == 2)
+        self.wait_report("up")
+
+    def test_a_helper_that_keeps_ending_stays_down(self):
+        self.up()
+        self.put("helper_code", "3\n")
+        for n in (2, 3):
+            os.remove(os.path.join(self.dir.name, "helper"))
+            self.wait(lambda: self.calls().count(START) == n)
+            # Up for a poll before it ends again.
+            self.wait_report("up")
+            time.sleep(1.2)
+        os.remove(os.path.join(self.dir.name, "helper"))
+        self.wait_report("held", "HELPER_FAILED")
+        time.sleep(2)
+        self.assertEqual(self.calls().count(START), 3)
+        # Out of the window: tried again.
+        self.clock(1700)
+        self.lease(1730)
+        self.wait_report("up")
 
 
-class TestProfile(Case):
+class TestBand(Case):
     def setUp(self):
         super().setUp()
-        self.file = os.path.join(self.nm, "mowbite-hotspot.nmconnection")
-        os.remove(self.file)
+        self.put("freq", "5260.0\n")
+        self.put("chan", "52\n")
 
-    def tool(self, command, text=""):
-        return subprocess.run([TOOL, command], env=self.env, input=text, capture_output=True, text=True, timeout=20)
-
-    def test_name_and_password_go_into_the_profile_unprinted(self):
-        for name, password in (("Garten", "apfelbaum-2026"), ("123", r"a \b; c#d=e  "), ("4;5", " zwoelf zeichen"),
-                               ("a b", "x" * 63)):
-            with self.subTest(name=name):
-                r = self.tool("profile", f"{name}\n{password}\n")
-                self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
-                self.assertEqual(stat.S_IMODE(os.stat(self.file).st_mode), 0o600)
-                self.assertEqual(self.calls()[-1], f"connection load {self.file}")
-                r = self.tool("password")
-                self.assertEqual((r.returncode, r.stdout), (0, password + "\n"))
-        text = self.get("nm/mowbite-hotspot.nmconnection")
-        for line in ("id=mowbite-hotspot", "interface-name=wlan1", "autoconnect=false", "mode=ap", "ap-isolation=1",
-                     "key-mgmt=wpa-psk", "method=shared", "address1=10.88.7.1/24", "method=disabled"):
-            self.assertIn(line + "\n", text)
-        # The chip puts the access point on the channel of the home WLAN: the profile names none.
-        self.assertNotRegex(text, r"(?m)^(band|channel)=")
-
-    def test_refused_without_a_trace(self):
-        secret = "geheim-geheim-1"
-        for text in (f"\n{secret}\n", f" rand\n{secret}\n", f"rand \n{secret}\n", f"{'n' * 33}\n{secret}\n",
-                     f"Gärten\n{secret}\n", f"name\r\n{secret}\n", "name\nzu-kurz-11\n", f"name\n{'p' * 64}\n",
-                     "name\npasswört-zwölf\n", f"name\n{secret}\nmehr\n", f"name\n{secret}\r\n", "name\n", ""):
-            with self.subTest(text=text):
-                r = self.tool("profile", text)
-                self.assertEqual(r.returncode, 1)
-                self.assertEqual(r.stdout, "")
-                self.assertEqual(len(r.stderr.splitlines()), 1)
-                self.assertNotIn(secret, r.stderr)
-                self.assertFalse(os.path.exists(self.file))
-        self.assertEqual(self.calls(), [])
-        self.assertEqual(self.tool("password").returncode, 1)
-
-    def test_a_profile_networkmanager_reads_differently_is_removed(self):
-        self.put("other_name", "")
-        r = self.tool("profile", "Garten\napfelbaum-2026\n")
-        self.assertEqual(r.returncode, 1)
-        self.assertNotIn("apfelbaum", r.stdout + r.stderr)
-        self.assertFalse(os.path.exists(self.file))
-        self.assertEqual(self.calls()[-1], "connection delete mowbite-hotspot")
-
-    def test_a_new_profile_brings_a_running_access_point_back_with_it(self):
-        self.assertEqual(self.tool("profile", "Garten\napfelbaum-2026\n").returncode, 0)
+    def test_a_radar_channel_binds_the_home_wlan_to_24_ghz_and_down_gives_it_back(self):
+        self.put("seen24", "")
+        self.put("scan", "Nachbar:2412 MHz\nGarten 7:5260 MHz\nGarten 7:2437 MHz\n")
         self.up()
-        self.assertEqual(self.tool("profile", "Garten\nbirnbaum-2026-neu\n").returncode, 0)
-        self.wait(lambda: self.calls().count(UP) == 2)
-        self.wait_report("up")
-        self.assertEqual(self.tool("password").stdout, "birnbaum-2026-neu\n")
+        self.assertEqual(self.changes()[:2], [f"connection modify uuid {UUID} 802-11-wireless.band bg",
+                                              f"-w 0 connection up uuid {UUID} ifname wlan0"])
+        self.assertIn("band=bg\nchannel=6\n", self.get("loaded"))
+        with open(self.band_file) as f:
+            self.assertEqual(f.read(), f"{UUID} -\n")
+        os.remove(os.path.join(self.run_dir, "hotspot.lease"))
+        self.wait_report("down")
+        self.assertEqual(self.calls()[-1], f"connection modify uuid {UUID} 802-11-wireless.band ")
+        self.assertFalse(os.path.exists(self.band_file))
+        # Given back without cutting the home WLAN.
+        self.assertEqual(self.calls().count(f"-w 0 connection up uuid {UUID} ifname wlan0"), 1)
+
+    def test_a_name_with_a_colon_is_found_in_the_scan(self):
+        self.put("home_ssid", "a:b\\c\n")
+        self.put("seen24", "")
+        self.put("scan", "a\\:b\\\\c:2437 MHz\n")
+        self.up()
+
+    def test_not_seen_on_24_ghz_it_stays_held(self):
+        self.put("scan", "Garten 7:5260 MHz\nGarten 77:2437 MHz\n")
+        self.lease(1030)
+        self.start()
+        self.wait_report("held", "RADAR_CHANNEL")
+        time.sleep(1.5)
+        self.assertFalse([c for c in self.calls() if "modify" in c or c == UP])
+
+    def test_a_home_wlan_that_does_not_come_back_gets_its_band_back(self):
+        self.put("home_band", "a\n")
+        self.put("no_return", "")
+        self.put("scan", "Garten 7:2437 MHz\n")
+        self.lease(1030)
+        self.start()
+        self.wait(lambda: os.path.exists(self.band_file))
+        self.wait_report("held", "RADAR_CHANNEL")
+        os.remove(os.path.join(self.dir.name, "no_return"))
+        self.clock(1010)
+        self.wait(lambda: not os.path.exists(self.band_file))
+        self.assertEqual(self.calls()[-2:], [f"connection modify uuid {UUID} 802-11-wireless.band a",
+                                             f"-w 0 connection up uuid {UUID} ifname wlan0"])
+        self.assertEqual(self.get("home_band"), "a\n")
+        self.wait_report("held", "RADAR_CHANNEL")
+        # Not bound again while the unit runs.
+        time.sleep(2)
+        self.assertEqual(len([c for c in self.calls() if "band bg" in c]), 1)
+
+    def test_a_band_left_by_a_crash_goes_back_at_the_start(self):
+        os.makedirs(os.path.dirname(self.band_file))
+        with open(self.band_file, "w") as f:
+            f.write(f"{UUID} a\n")
+        self.put("home_band", "bg\n")
+        self.start(HOTSPOT_IDLE_S="2").wait(timeout=10)
+        self.assertEqual(self.get("home_band"), "a\n")
+        self.assertFalse(os.path.exists(self.band_file))
+
+    def test_a_broken_band_file_is_dropped_untouched(self):
+        os.makedirs(os.path.dirname(self.band_file))
+        for text in ("x a\n", f"{UUID} 5ghz\n", f"{UUID} a more\n", ""):
+            with open(self.band_file, "w") as f:
+                f.write(text)
+            self.start(HOTSPOT_IDLE_S="1").wait(timeout=10)
+            self.assertFalse(os.path.exists(self.band_file))
+        self.assertFalse([c for c in self.calls() if "modify" in c])
 
 
 class TestFiles(unittest.TestCase):
@@ -464,23 +617,39 @@ class TestFiles(unittest.TestCase):
         with open(CONF) as f:
             return dict(line.strip().split("=", 1) for line in f if line.strip() and not line.startswith("#"))
 
+    def unit(self, name):
+        with open(os.path.join(SYSTEMD, name)) as f:
+            return f.read()
+
     def test_the_platform_file_names_what_the_host_needs(self):
         conf = self.conf()
-        self.assertEqual(sorted(conf), ["iface", "max_devices", "net", "tool", "unit", "uplink_wifi"])
+        self.assertEqual(sorted(conf), ["iface", "tool", "unit", "uplink_wifi"])
         self.assertTrue(os.access(os.path.join(FILES, conf["tool"].lstrip("/")), os.X_OK))
-        self.assertRegex(conf["net"], r"^\d+\.\d+\.\d+\.0/24$")
-        with open(os.path.join(FILES, "etc", "NetworkManager", "dnsmasq-shared.d", "mowbite.conf")) as f:
-            self.assertIn(f"dhcp-lease-max={conf['max_devices']}\n", f.read())
 
     def test_the_unit_runs_the_tool_and_only_the_host_starts_it(self):
         conf = self.conf()
-        with open(os.path.join(FILES, "etc", "systemd", "system", conf["unit"])) as f:
-            unit = f.read()
+        unit = self.unit(conf["unit"])
         self.assertIn(f"ExecStart={conf['tool']} run\n", unit)
         self.assertIn(f"ExecStopPost={conf['tool']} down\n", unit)
-        self.assertNotIn("[Install]", unit)
-        wants = os.path.join(FILES, "etc", "systemd", "system", "multi-user.target.wants", conf["unit"])
-        self.assertFalse(os.path.lexists(wants))
+        for name in (conf["unit"], "mowbite-repeater.service"):
+            self.assertNotIn("[Install]", self.unit(name))
+            self.assertFalse(os.path.lexists(os.path.join(SYSTEMD, "multi-user.target.wants", name)))
+
+    def test_the_helper_runs_without_root_with_two_capabilities(self):
+        unit = self.unit("mowbite-repeater.service")
+        for line in ("PartOf=mowbite-hotspot.service", "DynamicUser=yes", "NoNewPrivileges=yes",
+                     "AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN", "CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN",
+                     "ProtectSystem=strict", "ProtectKernelTunables=yes", "Restart=no",
+                     "RestrictAddressFamilies=AF_PACKET AF_NETLINK AF_UNIX AF_INET"):
+            self.assertIn(line + "\n", unit)
+        self.assertIn("--uplink ${uplink_wifi} --ap ${iface}", unit)
+        self.assertIn("--state /run/mowbite-repeater/state.json", unit)
+        self.assertNotIn("--debug", unit)
+        self.assertTrue(os.access(os.path.join(FILES, "usr", "lib", "mowbite", "repeater"), os.X_OK))
+
+    def test_the_tool_reads_the_state_where_the_helper_writes_it(self):
+        with open(TOOL) as f:
+            self.assertIn("HELPER_STATE=${HOTSPOT_HELPER_STATE:-/run/mowbite-repeater/state.json}", f.read())
 
 
 if __name__ == "__main__":

@@ -42,14 +42,17 @@ for f in /etc/mowbite/probezeit /usr/lib/mowbite/probezeit /usr/lib/mowbite/tron
          /usr/lib/mowbite/setup-ap /etc/systemd/system/multi-user.target.wants/mowbite-setup-ap.service \
          /usr/lib/mowbite/wifi-gesture \
          /usr/lib/mowbite/hotspot /usr/lib/mowbite/hotspot.conf /etc/systemd/system/mowbite-hotspot.service \
+         /usr/lib/mowbite/repeater /etc/systemd/system/mowbite-repeater.service \
          /etc/NetworkManager/dnsmasq-shared.d/mowbite.conf \
          /usr/lib/mowbite/bluesleep-lock /etc/systemd/system/sysinit.target.wants/mowbite-bluesleep-lock.service; do
     "$DEBUGFS" -c -R "stat $f" "$IMG" 2>/dev/null | grep -q '^Inode:'; result "present: $f" $?
 done
-# The hotspot is the host's to start.
-! "$DEBUGFS" -c -R "stat /etc/systemd/system/multi-user.target.wants/mowbite-hotspot.service" "$IMG" 2>/dev/null \
-    | grep -q '^Inode:'
-result "off: mowbite-hotspot.service" $?
+# The repeater is the host's to start, its helper the repeater's.
+for u in mowbite-hotspot mowbite-repeater; do
+    ! "$DEBUGFS" -c -R "stat /etc/systemd/system/multi-user.target.wants/$u.service" "$IMG" 2>/dev/null \
+        | grep -q '^Inode:'
+    result "off: $u.service" $?
+done
 for t in motd-news apt-daily apt-daily-upgrade; do
     ! "$DEBUGFS" -c -R "stat /etc/systemd/system/timers.target.wants/$t.timer" "$IMG" 2>/dev/null | grep -q '^Inode:'
     result "off: $t.timer" $?

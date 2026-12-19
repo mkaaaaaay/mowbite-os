@@ -1,37 +1,50 @@
 #!/bin/bash
-# Hotspot of the mower on the second WLAN interface, lent by mowbite-host: the host decides (switch, way out, guards,
-# firewall), this is the only thing that touches the interface and NetworkManager for it. Names come from
-# /usr/lib/mowbite/hotspot.conf (iface, uplink_wifi, net).
-#   hotspot run        the unit: holds the access point while the lease of the host runs
-#   hotspot down       access point down, interface unmanaged, forwarding off (also ExecStopPost)
-#   hotspot profile    writes the NetworkManager profile from two lines on stdin, name and password; prints neither
-#   hotspot password   prints the password of the profile
-# Lease, /run/mowbite/hotspot.lease: one line "<end, s of CLOCK_BOOTTIME> <interface of the way out>", written by the
-# host once its rules for that way are set and read back, renewed while they hold. No file or an end that passed: the
-# access point is down within one poll. Report, /run/mowbite/hotspot.state, written new every poll: state
-# (up|held|down), reason (SETUP_AP, NO_UPLINK, ADDRESS_CLASH, RADAR_CHANNEL, AP_FAILED), devices (a count, nothing
-# else of the guests anywhere), since and at (s of CLOCK_BOOTTIME).
-# The setup access point (setup-ap) comes first on the interface. IPv4 forwarding is on only while the access point is
-# up, IPv6 forwarding never. The profile names neither band nor channel: next to a connected home WLAN the chip puts
-# the access point on its channel.
+# Repeater of the mower on the second WLAN interface, lent by mowbite-host: an access point under the name and key of
+# the home WLAN on the first interface, and the helper (mowbite-repeater.service) that lets the devices on it live in
+# the home network. The host decides (switch, guards, firewall); this is the only thing that touches the interface,
+# the kernel switches, the band of the home WLAN and the helper for it. Names come from /usr/lib/mowbite/hotspot.conf.
+#   hotspot run    the unit: holds the access point while the lease of the host runs
+#   hotspot down   helper, access point and their entries down, switches off, band of the home WLAN back
+# Lease, /run/mowbite/hotspot.lease: one line "<end, s of CLOCK_BOOTTIME> <uplink_wifi>", written by the host once its
+# rules are set and read back, renewed while they hold; another way out (the modem) is never taken. No file or an end
+# that passed: the access point is down within one poll. Report, /run/mowbite/hotspot.state, written new every poll:
+# state (up|held|down), reason (SETUP_AP, NO_UPLINK, RADAR_CHANNEL, KEY_UNSUPPORTED, AP_FAILED, HELPER_FAILED),
+# devices (a count from the helper, nothing else of the devices anywhere), since and at (s of CLOCK_BOOTTIME).
+# Name and key of the home WLAN are copied only into the profile of the access point (0600 root), written anew at each
+# opening and removed at each closing and by down, so also after a crash at the next start of the unit.
+# The chip opens the access point only on the channel of the home WLAN and not on a radar channel. On one the profile
+# of the home WLAN is bound to 2.4 GHz when the home WLAN is seen there; down gives the band back (it applies at the
+# next connect, the home WLAN is not cut for it).
+# The setup access point (setup-ap) comes first on the interface. Forwarding and proxy ARP are on only while the
+# access point is up, IPv6 forwarding never.
 set -uo pipefail
 export LC_ALL=C
 CONF=${HOTSPOT_CONF:-/usr/lib/mowbite/hotspot.conf}
 RUN=${HOTSPOT_RUN:-/run/mowbite}
 NM_DIR=${HOTSPOT_NM_DIR:-/etc/NetworkManager/system-connections}
 SYS_NET=${HOTSPOT_SYS_NET:-/proc/sys/net}
+SYS_CLASS_NET=${HOTSPOT_SYS_CLASS_NET:-/sys/class/net}
 UPTIME=${HOTSPOT_UPTIME:-/proc/uptime}
 TRIAL=${HOTSPOT_TRIAL:-/etc/mowbite/probezeit}
+# Survives a power cut: the band of the home WLAN before it was bound, "<uuid> <band or ->".
+BAND_FILE=${HOTSPOT_BAND_FILE:-/var/lib/mowbite/hotspot-band}
+HELPER_STATE=${HOTSPOT_HELPER_STATE:-/run/mowbite-repeater/state.json}
 POLL_S=${HOTSPOT_POLL_S:-5}
-# A failed access point is tried again this much later.
+# A failed access point or helper is tried again this much later; after HELPER_MAX ends of the helper within
+# HELPER_WINDOW_S it stays down until the unit starts again.
 RETRY_S=${HOTSPOT_RETRY_S:-60}
+HELPER_MAX=3
+HELPER_WINDOW_S=600
 # Without a lease this long the unit ends; the host starts it with the next lease.
 IDLE_S=${HOTSPOT_IDLE_S:-60}
+# The home WLAN gets this long to come back on 2.4 GHz, else its band goes back.
+BAND_WAIT_S=${HOTSPOT_BAND_WAIT_S:-60}
 # The host renews its lease well within this; an end further away is not a lease of the host.
 MAX_LEASE_S=120
 # nmcli waits this long for the access point; the report must not get older than the host accepts (15 s).
 UP_WAIT_S=8
 PROFILE=mowbite-hotspot
+HELPER=mowbite-repeater.service
 FILE=$NM_DIR/$PROFILE.nmconnection
 LEASE=$RUN/hotspot.lease
 STATE=$RUN/hotspot.state
@@ -42,16 +55,22 @@ conf() { sed -n "s/^$1=//p" "$CONF" 2>/dev/null | head -n 1; }
 now() { cut -d. -f1 "$UPTIME"; }
 
 IFACE=$(conf iface)
-UPLINK_WIFI=$(conf uplink_wifi)
-NET=$(conf net)
-if ! [[ $IFACE =~ ^[a-z0-9]{1,15}$ && $UPLINK_WIFI =~ ^[a-z0-9]{1,15}$ && $NET =~ ^([0-9]{1,3}\.){3}0/24$ ]]; then
-    echo "hotspot: iface, uplink_wifi or net missing in $CONF" >&2
+UPLINK=$(conf uplink_wifi)
+if ! [[ $IFACE =~ ^[a-z0-9]{1,15}$ && $UPLINK =~ ^[a-z0-9]{1,15}$ && $IFACE != "$UPLINK" ]]; then
+    echo "hotspot: iface or uplink_wifi missing in $CONF" >&2
     exit 1
 fi
 
-connected() { [ "$(nmcli -t -g GENERAL.STATE device show "$UPLINK_WIFI" 2>/dev/null | cut -d' ' -f1)" = 100 ]; }
+connected() { [ "$(nmcli -t -g GENERAL.STATE device show "$UPLINK" 2>/dev/null | cut -d' ' -f1)" = 100 ]; }
 # The profile active on the interface, empty without one.
 active() { nmcli -t -g GENERAL.CONNECTION device show "$IFACE" 2>/dev/null | head -n 1; }
+# The uuid of the profile of the home WLAN, empty without one.
+home() { nmcli -t -g GENERAL.CON-UUID device show "$UPLINK" 2>/dev/null | head -n 1; }
+# setting <uuid> <field>: a value of a profile, secrets included; never printed by the callers.
+setting() { nmcli -s -e no -g "$2" connection show uuid "$1" 2>/dev/null; }
+# Frequency and channel of the home WLAN, empty when not connected.
+freq() { iw dev "$UPLINK" link 2>/dev/null | sed -n 's/^[[:space:]]*freq: *\([0-9]*\).*/\1/p' | head -n 1; }
+channel() { iw dev "$UPLINK" info 2>/dev/null | sed -n 's/^[[:space:]]*channel \([0-9]*\) .*/\1/p' | head -n 1; }
 
 # The way out of a lease that still runs, else nothing.
 lease_way() {
@@ -73,61 +92,181 @@ setup_has_it() {
 # In the trial period the setup access point opens on its own once the home WLAN is gone.
 setup_first() { setup_has_it || { [ -e "$TRIAL" ] && ! connected; }; }
 
-uplink() {
-    if [ "$1" = "$UPLINK_WIFI" ]; then
-        connected
-    else
-        ip -4 -o addr show dev "$1" scope global 2>/dev/null | grep -q .
-    fi
+# The home WLAN uses a key the access point can repeat: WPA2 with a password kept in the profile (not open, not WPA3
+# alone, not enterprise).
+key_ok() {
+    local psk
+    [ "$(setting "$1" 802-11-wireless-security.key-mgmt)" = wpa-psk ] || return 1
+    psk=$(setting "$1" 802-11-wireless-security.psk)
+    [[ $psk =~ ^[\ -~]{8,63}$ || $psk =~ ^[0-9a-fA-F]{64}$ ]]
 }
 
-ip4() { local a b c d; IFS=. read -r a b c d <<< "$1"; echo $(((a << 24) | (b << 16) | (c << 8) | d)); }
-# Another interface has an IPv4 network that overlaps the one of the hotspot.
-clash() {
-    local dev addr bits mask own=${NET#*/}
-    while read -r dev addr; do
-        if [ "$dev" = "$IFACE" ] || [ "$dev" = lo ]; then continue; fi
-        bits=${addr#*/}
-        [ "$bits" -lt "$own" ] || bits=$own
-        mask=$(((0xffffffff << (32 - bits)) & 0xffffffff))
-        [ $(($(ip4 "${addr%/*}") & mask)) -eq $(($(ip4 "${NET%/*}") & mask)) ] && return 0
-    done < <(ip -4 -o addr show 2>/dev/null | awk '{print $2, $4}')
-    return 1
+# The name and the key of the home WLAN as one hash, to see a change without keeping either.
+fingerprint() {
+    { setting "$1" 802-11-wireless.ssid; setting "$1" 802-11-wireless-security.psk; } | sha256sum | cut -c1-64
 }
 
 # The home WLAN is on a channel the chip may not open an access point on (radar, no IR, disabled).
 radar() {
-    local freq
-    freq=$(iw dev "$UPLINK_WIFI" link 2>/dev/null | sed -n 's/^[[:space:]]*freq: *\([0-9]*\).*/\1/p' | head -n 1)
-    [ -n "$freq" ] || return 1
-    iw list 2>/dev/null | grep -E "^[[:space:]]*\* $freq(\.[0-9]+)? MHz" | grep -qE 'radar|no IR|disabled'
+    local f
+    f=$(freq)
+    [ -n "$f" ] || return 1
+    iw list 2>/dev/null | grep -E "^[[:space:]]*\* $f(\.[0-9]+)? MHz" | grep -qE 'radar|no IR|disabled'
 }
 
-# IPv4 forwarding to $1 (1 with the access point, else 0), IPv6 forwarding off (it may be absent); false when a switch
-# cannot be read back.
-forwarding() {
-    local f want
-    for f in "$SYS_NET/ipv4/ip_forward=$1" "$SYS_NET/ipv6/conf/all/forwarding=0"; do
-        want=${f##*=}
-        f=${f%=*}
-        [ -e "$f" ] || { [[ $f == */ipv6/* ]] && continue; log "no $f"; return 1; }
-        [ "$(cat "$f" 2>/dev/null)" = "$want" ] && continue
-        echo "$want" 2>/dev/null > "$f"
-        [ "$(cat "$f" 2>/dev/null)" = "$want" ] || { log "forwarding is not $want in $f"; return 1; }
+# The home WLAN (profile $1) is seen on 2.4 GHz. Terse nmcli escapes : and \ in the name.
+seen_24() {
+    local ssid line
+    ssid=$(setting "$1" 802-11-wireless.ssid)
+    [ -n "$ssid" ] || return 1
+    ssid=${ssid//\\/\\\\}
+    ssid=${ssid//:/\\:}
+    while IFS= read -r line; do
+        [ "${line%:*}" = "$ssid" ] && [ "${line##*:}" -lt 5000 ] 2>/dev/null && return 0
+    done < <(nmcli -t -f SSID,FREQ device wifi list ifname "$UPLINK" 2>/dev/null | sed 's/ MHz$//')
+    return 1
+}
+
+# Binds the home WLAN to 2.4 GHz and reconnects it without waiting; false when it is not seen there.
+band_bind() {
+    local old
+    seen_24 "$1" || return 1
+    old=$(setting "$1" 802-11-wireless.band)
+    mkdir -p "$(dirname "$BAND_FILE")"
+    [ -e "$BAND_FILE" ] || { echo "$1 ${old:--}" > "$BAND_FILE.new" && sync "$BAND_FILE.new" \
+        && mv "$BAND_FILE.new" "$BAND_FILE"; } || return 1
+    nmcli connection modify uuid "$1" 802-11-wireless.band bg || return 1
+    log "home WLAN bound to 2.4 GHz"
+    nmcli -w 0 connection up uuid "$1" ifname "$UPLINK" >/dev/null 2>&1
+    return 0
+}
+
+# Gives the band of the home WLAN back; $1 = again: reconnects it as well.
+band_back() {
+    local uuid="" old="" rest=""
+    [ -e "$BAND_FILE" ] || return 0
+    read -r uuid old rest < "$BAND_FILE" 2>/dev/null
+    if [[ $uuid =~ ^[0-9a-f-]{36}$ && $old =~ ^(-|a|bg)$ && -z $rest ]]; then
+        [ "$old" = - ] && old=
+        if nmcli connection modify uuid "$uuid" 802-11-wireless.band "$old" 2>/dev/null; then
+            log "band of the home WLAN back"
+            [ "${1:-}" = again ] && nmcli -w 0 connection up uuid "$uuid" ifname "$UPLINK" >/dev/null 2>&1
+        fi
+    fi
+    rm -f "$BAND_FILE"
+}
+
+# switch <path below SYS_NET> <value>: sets and reads back; a missing IPv6 switch is no error.
+switch() {
+    local f=$SYS_NET/$1
+    [ -e "$f" ] || { [[ $1 == ipv6/* ]] && return 0; log "no $f"; return 1; }
+    [ "$(cat "$f" 2>/dev/null)" = "$2" ] && return 0
+    echo "$2" 2>/dev/null > "$f"
+    [ "$(cat "$f" 2>/dev/null)" = "$2" ] || { log "$1 is not $2"; return 1; }
+}
+
+# The switches of a repeater that is up (1) or down (0); false when one cannot be read back. The mower stands in for
+# the devices in the home network only by the proxy entries of the helper, never by proxy_arp on the uplink.
+switches() {
+    local ok=0
+    switch ipv4/ip_forward "$1" || ok=1
+    switch ipv6/conf/all/forwarding 0 || ok=1
+    switch ipv4/conf/all/proxy_arp 0 || ok=1
+    switch "ipv4/conf/$UPLINK/proxy_arp" 0 || ok=1
+    switch "ipv4/conf/$IFACE/proxy_arp" "$1" || ok=1
+    switch "ipv4/conf/$IFACE/proxy_arp_pvlan" "$1" || ok=1
+    if [ "$1" = 1 ]; then switch "ipv4/neigh/$UPLINK/proxy_delay" 0 || ok=1
+    else switch "ipv4/neigh/$UPLINK/proxy_delay" 80 || ok=1; fi
+    return $ok
+}
+
+# The entries of the helper: host routes and fixed neighbours on the interface, proxy entries on the uplink. Routes
+# of a whole network (the setup access point) stay.
+entries_gone() {
+    local a
+    ip -4 route show dev "$IFACE" 2>/dev/null | awk '$1 ~ /^[0-9.]+$/ {print $1}' | while read -r a; do
+        ip -4 route del "$a/32" dev "$IFACE" 2>/dev/null
+    done
+    ip -4 neigh show nud permanent dev "$IFACE" 2>/dev/null | awk '{print $1}' | while read -r a; do
+        ip -4 neigh del "$a" dev "$IFACE" 2>/dev/null
+    done
+    ip -4 neigh show proxy dev "$UPLINK" 2>/dev/null | awk '{print $1}' | while read -r a; do
+        ip -4 neigh del proxy "$a" dev "$UPLINK" 2>/dev/null
     done
 }
 
-# Leaves the interface to the setup access point when that has it.
-down() {
-    [ "$(active)" = "$PROFILE" ] && nmcli connection down "$PROFILE" >/dev/null 2>&1
-    setup_has_it || nmcli device set "$IFACE" managed no
-    forwarding 0
+# Writes the profile of the access point from the home WLAN (profile $1) on its present channel; false when
+# NetworkManager does not have it as written.
+profile() {
+    local ssid psk hidden f ch band bytes="" n i escaped
+    ssid=$(setting "$1" 802-11-wireless.ssid)
+    psk=$(setting "$1" 802-11-wireless-security.psk)
+    hidden=$(setting "$1" 802-11-wireless.hidden)
+    f=$(freq)
+    ch=$(channel)
+    [ -n "$ssid" ] && [ -n "$psk" ] && [[ $f =~ ^[0-9]+$ && $ch =~ ^[0-9]+$ ]] || return 1
+    band=bg
+    [ "$f" -lt 5000 ] || band=a
+    # The name as a list of bytes and the blanks of the password escaped: a key file reads a name of digits as bytes
+    # and drops blanks at the edge.
+    for ((i = 0; i < ${#ssid}; i++)); do
+        printf -v n %d "'${ssid:i:1}"
+        bytes+="$((n & 255));"
+    done
+    escaped=${psk//\\/\\\\}
+    escaped=${escaped// /\\s}
+    mkdir -p "$NM_DIR"
+    rm -f "$FILE.new"
+    (umask 077 && cat > "$FILE.new") << EOF || return 1
+[connection]
+id=$PROFILE
+type=wifi
+interface-name=$IFACE
+autoconnect=false
+
+[wifi]
+mode=ap
+ssid=$bytes
+hidden=$([ "$hidden" = yes ] && echo true || echo false)
+band=$band
+channel=$ch
+ap-isolation=1
+
+[wifi-security]
+key-mgmt=wpa-psk
+psk=$escaped
+
+[ipv4]
+method=disabled
+
+[ipv6]
+method=disabled
+EOF
+    mv "$FILE.new" "$FILE" && nmcli connection load "$FILE" >/dev/null 2>&1 \
+        && [ "$(stat -c %a "$FILE")" = 600 ] \
+        && [ "$(nmcli -s -e no -g 802-11-wireless.ssid connection show "$PROFILE" 2>/dev/null)" = "$ssid" ] \
+        && [ "$(nmcli -s -e no -g 802-11-wireless-security.psk connection show "$PROFILE" 2>/dev/null)" = "$psk" ]
 }
 
-raise() {
-    nmcli device set "$IFACE" managed yes || return 1
-    nmcli -w "$UP_WAIT_S" connection up "$PROFILE" ifname "$IFACE" >/dev/null 2>&1 || return 1
-    forwarding 1
+profile_gone() {
+    [ "$(active)" = "$PROFILE" ] && nmcli connection down "$PROFILE" >/dev/null 2>&1
+    nmcli connection delete "$PROFILE" >/dev/null 2>&1
+    rm -f "$FILE" "$FILE.new"
+}
+
+# Helper, access point and entries down; leaves the interface to the setup access point when that has it.
+close() {
+    systemctl stop "$HELPER" 2>/dev/null
+    profile_gone
+    entries_gone
+    setup_has_it || nmcli device set "$IFACE" managed no
+    switches 0
+    rm -f "$HELPER_STATE"
+}
+
+down() {
+    close
+    band_back
 }
 
 state=down
@@ -143,41 +282,109 @@ report() {
         since=$t
         log "$1${2:+ $2}"
     fi
-    [ "$1" = up ] && n=$(iw dev "$IFACE" station dump 2>/dev/null | grep -c '^Station ')
-    printf 'state=%s\nreason=%s\ndevices=%s\nsince=%s\nat=%s\n' "$1" "$2" "$n" "$since" "$t" > "$STATE.new" \
+    if [ "$1" = up ]; then
+        n=$(head -c 256 "$HELPER_STATE" 2>/dev/null | sed -n 's/.*"devices": *\([0-9]\{1,3\}\).*/\1/p')
+    fi
+    printf 'state=%s\nreason=%s\ndevices=%s\nsince=%s\nat=%s\n' "$1" "$2" "${n:-0}" "$since" "$t" > "$STATE.new" \
         && mv "$STATE.new" "$STATE"
 }
 
+# Opens the access point for the home WLAN $1; sets fail to the reason when it does not.
+open_ap() {
+    fail=HELPER_FAILED
+    switches 1 || return 1
+    fail=AP_FAILED
+    profile "$1" || return 1
+    nmcli device set "$IFACE" managed yes >/dev/null 2>&1 \
+        && nmcli -w "$UP_WAIT_S" connection up "$PROFILE" ifname "$IFACE" >/dev/null 2>&1 || return 1
+    fail=HELPER_FAILED
+    systemctl start "$HELPER" 2>/dev/null && systemctl -q is-active "$HELPER"
+}
+
 run() {
-    local up=0 way why idle=0 retry_at=0
+    local up=0 way why uuid idle=0 retry_at=0 fail="" print="" chan="" ends="" code="" t e kept
+    local band_until=0 band_failed=0
     mkdir -p "$RUN"
     trap 'down; report down ""; exit 0' TERM INT
+    down
     while :; do
         way=$(lease_way)
+        uuid=$(home)
         why=
         if [ -z "$way" ]; then why=none
         elif setup_first; then why=SETUP_AP
-        elif ! uplink "$way"; then why=NO_UPLINK
-        elif clash; then why=ADDRESS_CLASH
-        elif [ "$way" = "$UPLINK_WIFI" ] && radar; then why=RADAR_CHANNEL
-        elif [ ! -e "$FILE" ]; then why=AP_FAILED
+        elif [ "$way" != "$UPLINK" ] || ! connected || [ -z "$uuid" ]; then why=NO_UPLINK
+        elif ! key_ok "$uuid"; then why=KEY_UNSUPPORTED
+        elif radar; then
+            why=RADAR_CHANNEL
+            if [ "$band_failed" = 0 ] && [ "$band_until" = 0 ] && [ ! -e "$BAND_FILE" ]; then
+                report held RADAR_CHANNEL
+                band_bind "$uuid" && band_until=$(($(now) + BAND_WAIT_S))
+            fi
+        fi
+        # The home WLAN on its way to 2.4 GHz: held until it is there, its band goes back when it does not come.
+        if [ "$band_until" != 0 ]; then
+            if [ -z "$why" ] || [ "$why" = none ]; then
+                band_until=0
+            elif [ "$(now)" -ge "$band_until" ]; then
+                log "home WLAN not back on 2.4 GHz"
+                band_back again
+                band_until=0
+                band_failed=1
+                why=RADAR_CHANNEL
+            else
+                why=RADAR_CHANNEL
+            fi
+        fi
+        if [ "$up" = 1 ] && [ -z "$why" ]; then
+            # Gone without us, the helper ended, a switch changed, the home WLAN moved or got another name or key, or
+            # the uplink hangs on the own access point.
+            if [ "$(active)" != "$PROFILE" ]; then fail=AP_FAILED
+            elif ! systemctl -q is-active "$HELPER"; then
+                code=$(systemctl show -p ExecMainStatus --value "$HELPER" 2>/dev/null)
+                log "helper ended (${code:-?})"
+                fail=HELPER_FAILED
+                ends="$ends $(now)"
+            elif ! switches 1; then fail=HELPER_FAILED
+            elif [ "$(channel)" != "$chan" ] || [ "$(fingerprint "$uuid")" != "$print" ]; then fail=
+            elif [ "$(iw dev "$UPLINK" link 2>/dev/null | awk '/Connected to/ {print $3}')" \
+                = "$(cat "$SYS_CLASS_NET/$IFACE/address" 2>/dev/null)" ]; then fail=NO_UPLINK
+            else fail=ok
+            fi
+            if [ "$fail" != ok ]; then
+                close
+                up=0
+                # Moved, a new name or key, or the helper saw the uplink change (exit 3): open again at once.
+                if [ -z "$fail" ] || [ "$code" = 3 ]; then retry_at=0; else retry_at=$(($(now) + RETRY_S)); fi
+                code=
+            fi
         fi
         if [ -n "$why" ]; then
-            if [ "$up" = 1 ]; then down; up=0; fi
+            if [ "$up" = 1 ]; then close; up=0; fi
+            [ "$why" = none ] && [ "$band_until" = 0 ] && band_back
             retry_at=0
-        else
-            # Gone without us: a new profile, or NetworkManager gave up.
-            if [ "$up" = 1 ] && [ "$(active)" != "$PROFILE" ]; then down; up=0; fi
-            if [ "$up" = 0 ] && [ "$(now)" -ge "$retry_at" ]; then
+        elif [ "$up" = 0 ]; then
+            # Ends of the helper within the window; too many and it stays down.
+            kept=""
+            t=$(now)
+            for e in $ends; do [ $((t - e)) -lt "$HELPER_WINDOW_S" ] && kept="$kept $e"; done
+            ends=$kept
+            if [ "$(wc -w <<< "$ends")" -ge "$HELPER_MAX" ]; then
+                why=HELPER_FAILED
+            elif [ "$t" -ge "$retry_at" ]; then
                 # A fresh report first: nmcli may wait.
                 report "$state" "$reason"
-                if raise; then up=1; else down; retry_at=$(($(now) + RETRY_S)); fi
-            elif [ "$up" = 1 ] && ! forwarding 1; then
-                down
-                up=0
-                retry_at=$(($(now) + RETRY_S))
+                if open_ap "$uuid"; then
+                    up=1
+                    chan=$(channel)
+                    print=$(fingerprint "$uuid")
+                else
+                    close
+                    retry_at=$(($(now) + RETRY_S))
+                    [ "$fail" = HELPER_FAILED ] && ends="$ends $(now)"
+                fi
             fi
-            [ "$up" = 1 ] || why=AP_FAILED
+            [ "$up" = 1 ] || why=${why:-$fail}
         fi
         case $why in
             "") report up "" ;;
@@ -186,7 +393,7 @@ run() {
         esac
         if [ "$why" = none ]; then
             idle=$((idle + POLL_S))
-            [ "$idle" -lt "$IDLE_S" ] || exit 0
+            [ "$idle" -lt "$IDLE_S" ] || { down; report down ""; exit 0; }
         else
             idle=0
         fi
@@ -195,73 +402,8 @@ run() {
     done
 }
 
-refuse() { echo "hotspot: $*" >&2; exit 1; }
-
-profile() {
-    local ssid="" psk="" more="" bytes="" n i
-    IFS= read -r ssid
-    IFS= read -r psk
-    IFS= read -r more
-    [ -z "$more" ] || refuse "more than a name and a password"
-    [[ $ssid =~ ^[\ -~]{1,32}$ && $ssid != " "* && $ssid != *" " ]] || refuse "the name needs 1 to 32 ASCII characters"
-    [[ $psk =~ ^[\ -~]{12,63}$ ]] || refuse "the password needs 12 to 63 ASCII characters"
-    # The name as a list of bytes and the blanks of the password escaped: a key file reads a name of digits as bytes
-    # and drops blanks at the edge.
-    for ((i = 0; i < ${#ssid}; i++)); do
-        printf -v n %d "'${ssid:i:1}"
-        bytes+="$n;"
-    done
-    local escaped=${psk//\\/\\\\}
-    escaped=${escaped// /\\s}
-    mkdir -p "$NM_DIR"
-    (umask 077 && cat > "$FILE.new") << EOF || refuse "cannot write the profile"
-[connection]
-id=$PROFILE
-type=wifi
-interface-name=$IFACE
-autoconnect=false
-
-[wifi]
-mode=ap
-ssid=$bytes
-ap-isolation=1
-
-[wifi-security]
-key-mgmt=wpa-psk
-psk=$escaped
-
-[ipv4]
-method=shared
-address1=${NET%.0/24}.1/24
-
-[ipv6]
-method=disabled
-EOF
-    mv "$FILE.new" "$FILE" && nmcli connection load "$FILE" >/dev/null 2>&1 \
-        && [ "$(stat -c %a "$FILE")" = 600 ] \
-        && [ "$(nmcli -s -e no -g 802-11-wireless.ssid connection show "$PROFILE" 2>/dev/null)" = "$ssid" ] \
-        && [ "$(nmcli -s -e no -g 802-11-wireless-security.psk connection show "$PROFILE" 2>/dev/null)" = "$psk" ] \
-        || {
-            rm -f "$FILE" "$FILE.new"
-            nmcli connection delete "$PROFILE" >/dev/null 2>&1
-            refuse "NetworkManager does not have the profile as written"
-        }
-    # An access point that is up comes back with the new profile at the next poll of the unit.
-    if [ "$(active)" = "$PROFILE" ]; then nmcli connection down "$PROFILE" >/dev/null 2>&1; fi
-    return 0
-}
-
-password() {
-    local psk
-    psk=$(nmcli -s -e no -g 802-11-wireless-security.psk connection show "$PROFILE" 2>/dev/null)
-    [ -n "$psk" ] || refuse "no profile"
-    printf '%s\n' "$psk"
-}
-
 case ${1:-} in
     run) run ;;
     down) mkdir -p "$RUN"; down; report down "" ;;
-    profile) profile ;;
-    password) password ;;
-    *) echo "usage: hotspot run|down|profile|password" >&2; exit 2 ;;
+    *) echo "usage: hotspot run|down" >&2; exit 2 ;;
 esac
