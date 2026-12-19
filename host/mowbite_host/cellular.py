@@ -43,8 +43,10 @@ INBOX_EVERY = 600.0
 FAILS_BEFORE_RESTART = 3
 RESTARTS_PER_HOUR = 3
 UNREGISTERED_RESTART = 900.0
-# A fault of starts and restarts is tried anew once per this time; one of the protection stays until the owner.
+# A fault of starts and restarts is tried anew after this time, doubled with each fault up to FAULT_RETRY_MAX and
+# back to it once the modem finds a network or the owner tries again; one of the protection stays until the owner.
 FAULT_RETRY = 3600.0
+FAULT_RETRY_MAX = 86400.0
 REGISTER_WAIT = 120.0
 DATA_RETRY = 60.0
 # Without an address from the network the wait doubles up to this; a new start of the modem or APN resets it.
@@ -216,6 +218,7 @@ class Cellular:
         self._data = False
         self._fault = None
         self._fault_retry_at = None
+        self._fault_wait = FAULT_RETRY
         self._message = None
         self._seen = {}
         self._registered = False
@@ -509,9 +512,9 @@ class Cellular:
     def _periodic(self):
         now = self._clock()
         if self._fault and self._fault_retry_at is not None and now >= self._fault_retry_at:
-            self.log.line(f"fault: trying anew after {FAULT_RETRY:.0f} s")
+            self.log.line("fault: trying anew")
             with self._lock:
-                self._clear_fault()
+                self._clear_fault(by_owner=False)
         if self._fault:
             if self._powered:
                 self._shutdown("fault")
@@ -576,6 +579,7 @@ class Cellular:
         self._check_data()
         if self._registered:
             self._unregistered_since = None
+            self._fault_wait = FAULT_RETRY
         elif self._unregistered_since is None:
             self._unregistered_since = self._clock()
         elif self._clock() - self._unregistered_since > UNREGISTERED_RESTART:
@@ -758,8 +762,7 @@ class Cellular:
             self._message = why
             self._powered = self._data = False
             if failures >= RESTARTS_PER_HOUR:
-                self._fault = f"the modem did not start {failures} times within an hour: {why}"
-                self._fault_retry_at = self._clock() + FAULT_RETRY
+                self._set_fault(f"the modem did not start {failures} times within an hour: {why}")
             self._retry_at = self._clock() + min(900.0, 60.0 * 2 ** (failures - 1))
 
     def _init(self, at):
@@ -818,8 +821,7 @@ class Cellular:
             if len(self._recent()) >= RESTARTS_PER_HOUR:
                 self.log.line(f"fault: {RESTARTS_PER_HOUR} restarts within an hour ({why})")
                 with self._lock:
-                    self._fault = f"the modem was restarted {RESTARTS_PER_HOUR} times within an hour: {why}"
-                    self._fault_retry_at = self._clock() + FAULT_RETRY
+                    self._set_fault(f"the modem was restarted {RESTARTS_PER_HOUR} times within an hour: {why}")
                 self._shutdown("fault")
                 return
             self._restarts.append(self._clock())
@@ -1152,8 +1154,17 @@ class Cellular:
             if started and self._powered and not self._wanted():
                 self._shutdown("job done")
 
-    # Under self._lock. The owner tries again: the budget of starts begins anew.
-    def _clear_fault(self):
+    # Under self._lock. A fault of starts and restarts, tried anew after the current wait, which then doubles.
+    def _set_fault(self, text):
+        self._fault = text
+        self._fault_retry_at = self._clock() + self._fault_wait
+        self.log.line(f"fault: next try in {self._fault_wait:.0f} s")
+        self._fault_wait = min(FAULT_RETRY_MAX, self._fault_wait * 2)
+
+    # Under self._lock. Tried anew: the budget of starts begins anew; by the owner also the wait of the next fault.
+    def _clear_fault(self, by_owner=True):
+        if by_owner:
+            self._fault_wait = FAULT_RETRY
         if self._fault:
             self._fault, self._fails, self._restarts, self._retry_at = None, 0, [], 0.0
             self._fault_retry_at = None

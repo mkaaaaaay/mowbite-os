@@ -1003,6 +1003,44 @@ class Watchdog(Base):
         self.pump(120, step=5)
         self.assertEqual(self.cell.get()["state"], "data")
 
+    # Without a network the modem is restarted until the fault; the wait left until its next try.
+    def _until_fault(self):
+        for _ in range(int(4 * cellular.UNREGISTERED_RESTART / 15) + 100):
+            if self.cell.get()["state"] == "fault":
+                return self.cell._fault_retry_at - self.clock()
+            self.pump(15, 15.0)
+        self.fail("no fault")
+
+    def test_the_wait_after_a_fault_doubles_up_to_a_day(self):
+        self.modem.registered = "+CEREG: 0,2"
+        self.cell.set(mode="always")
+        waits = []
+        for _ in range(7):
+            waits.append(self._until_fault())
+            self.pump(waits[-1] + 15, 15.0)
+        for got, want in zip(waits, [3600, 7200, 14400, 28800, 57600, 86400, 86400]):
+            self.assertAlmostEqual(got, want, delta=60)
+
+    def test_the_wait_after_a_fault_starts_anew_with_a_network(self):
+        self.modem.registered = "+CEREG: 0,2"
+        self.cell.set(mode="always")
+        self.pump(self._until_fault() + 15, 15.0)
+        self.assertAlmostEqual(self._until_fault(), 2 * cellular.FAULT_RETRY, delta=60)
+        self.modem.registered = "+CEREG: 0,1"
+        self.pump(2 * cellular.FAULT_RETRY + 120, 15.0)
+        self.assertEqual(self.cell.get()["state"], "data")
+        self.modem.registered = "+CEREG: 0,2"
+        self.assertAlmostEqual(self._until_fault(), cellular.FAULT_RETRY, delta=60)
+
+    def test_the_owner_trying_again_starts_the_wait_anew(self):
+        self.modem.registered = "+CEREG: 0,2"
+        self.cell.set(mode="always")
+        self.pump(self._until_fault() + 15, 15.0)
+        self.assertAlmostEqual(self._until_fault(), 2 * cellular.FAULT_RETRY, delta=60)
+        self.cell.restart()
+        self.pump(15, 15.0)
+        self.assertAlmostEqual(self._until_fault(), cellular.FAULT_RETRY, delta=60)
+
     def test_restart_after_a_fault_tries_again(self):
         self.cell.set(mode="always")
         self.pump(3)
