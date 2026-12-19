@@ -984,7 +984,7 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
          {"en",
           {"Camera not set up",
            "Something this camera needs is missing on the mower, for example a model or the service for the live "
-           "picture.",
+           "view.",
            "Set the camera up as the guide says."}}}}},
       {"NOT_STANDING", {"The mower moves while it should stand", {}}},
       {"NOT_TURNING", {"The mower does not turn", {}}},
@@ -1455,9 +1455,9 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "Warte, bis der Mäher wieder im WLAN ist, oder aktiviere das Livebild unter Einstellungen › Mäher › "
            "Mobilfunk."}},
          {"en",
-          {"Live picture over Wi-Fi only",
-           "The mower is connected over mobile data. The live picture is off to save data.",
-           "Wait until the mower is back on Wi-Fi, or turn on the live picture in Settings › Mower › Mobile data."}}}}},
+          {"Live view over Wi-Fi only",
+           "The mower is connected over mobile data. The live view is off to save data.",
+           "Wait until the mower is back on Wi-Fi, or turn on the live view in Settings › Mower › Mobile data."}}}}},
       {"CONTACT_LOST",
        {"The contact went while the mower stood in the dock: it drives onto the contacts once more",
         {},
@@ -3000,8 +3000,8 @@ std::vector<ReasonEntry> TalkRefusals() {
             "Warte, bis der Mäher wieder im WLAN ist, oder aktiviere das Livebild unter Einstellungen › Mäher › "
             "Mobilfunk."},
            {"Talking only over Wi-Fi",
-            "The mower is connected over mobile data. To save data, talking is off like the live picture.",
-            "Wait until the mower is back on Wi-Fi, or turn on the live picture in Settings › Mower › Mobile data."}),
+            "The mower is connected over mobile data. To save data, talking is off like the live view.",
+            "Wait until the mower is back on Wi-Fi, or turn on the live view in Settings › Mower › Mobile data."}),
       user("NOT_READY", "info",
            {"Lautsprecher noch nicht bereit", "Der Lautsprecher des Mähers antwortet noch nicht.",
             "Warte kurz und versuche es noch einmal."},
