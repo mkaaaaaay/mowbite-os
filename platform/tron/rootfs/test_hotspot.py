@@ -29,7 +29,8 @@ PSK = "apfel baum\\2026"
 # Notes every call that changes something. The home WLAN (profile UUID) is in files home_*; the access point coming up
 # becomes the active profile of wlan1. A loaded key file is read back the way NetworkManager reads it: a name of
 # numbers and semicolons as bytes, backslash escapes in the password. Connecting the home WLAN moves it to 2.4 GHz
-# when it is bound there and seen there (file seen24), or loses it (file no_return).
+# when it is bound there and seen there (file seen24), or loses it (file no_return). A number in file busy fails that
+# many reads.
 NMCLI = r'''#!/usr/bin/env python3
 import os, re, sys
 d = os.path.dirname(os.path.abspath(__file__))
@@ -50,6 +51,9 @@ def value(section, key):
 home = {"802-11-wireless.ssid": "home_ssid", "802-11-wireless-security.psk": "home_psk",
         "802-11-wireless-security.key-mgmt": "home_mgmt", "802-11-wireless.band": "home_band",
         "802-11-wireless.hidden": "home_hidden"}
+busy = read("busy").strip()
+if busy and int(busy) > 0 and "show" in a:
+    write("busy", str(int(busy) - 1)); sys.exit(8)
 if a == ["-t", "-g", "GENERAL.STATE", "device", "show", "wlan0"]:
     print(read("state").strip()); sys.exit(0)
 if a == ["-t", "-g", "GENERAL.CON-UUID", "device", "show", "wlan0"]:
@@ -435,6 +439,20 @@ class TestHeld(Case):
         self.clock(1003)
         self.wait(lambda: self.calls().count(UP) == 2)
         self.wait_report("up")
+
+    def test_a_read_that_fails_twice_keeps_it_up(self):
+        self.up()
+        self.put("busy", "2")
+        self.wait(lambda: self.get("busy").strip() == "0")
+        time.sleep(2.5)
+        self.assertEqual(self.report()["state"], "up")
+        self.assertEqual(self.calls().count(UP), 1)
+
+    def test_a_read_that_keeps_failing_holds_it(self):
+        self.up()
+        self.put("busy", "1000")
+        self.wait(lambda: self.report()["state"] == "held", 15)
+        self.put("busy", "0")
 
     def test_a_new_key_or_channel_of_the_home_wlan_opens_it_again_at_once(self):
         self.up()

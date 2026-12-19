@@ -61,13 +61,24 @@ if ! [[ $IFACE =~ ^[a-z0-9]{1,15}$ && $UPLINK =~ ^[a-z0-9]{1,15}$ && $IFACE != "
     exit 1
 fi
 
-connected() { [ "$(nmcli -t -g GENERAL.STATE device show "$UPLINK" 2>/dev/null | cut -d' ' -f1)" = 100 ]; }
+# A read of NetworkManager, tried twice more after a failure: it answers late at times (seen while the modem
+# reconnects), and a failed read must not take the access point down.
+nm_read() {
+    local i
+    for i in 1 2 3; do
+        nmcli "$@" 2>/dev/null && return 0
+        [ "$i" = 3 ] || sleep 1
+    done
+    log "nmcli read failed: ${*: -3}" >&2
+    return 1
+}
+connected() { [ "$(nm_read -t -g GENERAL.STATE device show "$UPLINK" | cut -d' ' -f1)" = 100 ]; }
 # The profile active on the interface, empty without one.
-active() { nmcli -t -g GENERAL.CONNECTION device show "$IFACE" 2>/dev/null | head -n 1; }
+active() { nm_read -t -g GENERAL.CONNECTION device show "$IFACE" | head -n 1; }
 # The uuid of the profile of the home WLAN, empty without one.
-home() { nmcli -t -g GENERAL.CON-UUID device show "$UPLINK" 2>/dev/null | head -n 1; }
+home() { nm_read -t -g GENERAL.CON-UUID device show "$UPLINK" | head -n 1; }
 # setting <uuid> <field>: a value of a profile, secrets included; never printed by the callers.
-setting() { nmcli -s -e no -g "$2" connection show uuid "$1" 2>/dev/null; }
+setting() { nm_read -s -e no -g "$2" connection show uuid "$1"; }
 # Frequency and channel of the home WLAN, empty when not connected.
 freq() { iw dev "$UPLINK" link 2>/dev/null | sed -n 's/^[[:space:]]*freq: *\([0-9]*\).*/\1/p' | head -n 1; }
 channel() { iw dev "$UPLINK" info 2>/dev/null | sed -n 's/^[[:space:]]*channel \([0-9]*\) .*/\1/p' | head -n 1; }
