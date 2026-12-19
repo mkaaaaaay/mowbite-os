@@ -11842,133 +11842,22 @@
     },
     "host.hotspot_get.result": {
       "additionalProperties": false,
-      "description": "The result of host.hotspot_get: hotspot of mowbite/host/status, the password and the limits",
+      "description": "The result of host.hotspot_get: repeater of mowbite/host/status",
       "properties": {
-        "access": {
-          "description": "app: the guests reach the internet and the app of the mower (MQTT only, no live picture); internet: the internet only",
-          "enum": [
-            "app",
-            "internet"
-          ],
-          "type": "string"
-        },
-        "address": {
-          "description": "Address of the mower in its WLAN: a client that reached the broker under it is a guest there, with no live picture and no first sign-in",
-          "type": "string"
-        },
         "devices": {
-          "description": "Devices in the WLAN now; nothing else about them is kept",
-          "type": "integer"
-        },
-        "limit_day_mb": {
-          "description": "MB: Data of the guests over the mobile connection per day",
-          "type": "integer"
-        },
-        "limit_month_mb": {
-          "description": "MB: The same per month",
-          "type": "integer"
-        },
-        "limits": {
-          "additionalProperties": false,
-          "description": "What host.hotspot_set takes",
-          "properties": {
-            "limit_day_mb": {
-              "description": "[least, most]",
-              "items": {
-                "description": "One item",
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            "limit_month_mb": {
-              "description": "[least, most]",
-              "items": {
-                "description": "One item",
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            "max_devices": {
-              "description": "[least, most], the same number twice",
-              "items": {
-                "description": "One item",
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            "modes": {
-              "description": "The modes this OS takes",
-              "items": {
-                "description": "One item",
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "password_made": {
-              "description": "Characters of a password the mower makes",
-              "type": "integer"
-            },
-            "password_max": {
-              "description": "Characters of password at most",
-              "type": "integer"
-            },
-            "password_min": {
-              "description": "Characters of password at least",
-              "type": "integer"
-            },
-            "ssid_max": {
-              "description": "Characters of ssid at most",
-              "type": "integer"
-            }
-          },
-          "required": [
-            "ssid_max",
-            "password_min",
-            "password_max",
-            "password_made",
-            "modes",
-            "limit_day_mb",
-            "limit_month_mb",
-            "max_devices"
-          ],
-          "type": "object"
-        },
-        "max_devices": {
-          "description": "Devices the WLAN takes at once, fixed by the platform",
+          "description": "Devices at the access point now; nothing else about them is kept",
           "type": "integer"
         },
         "mode": {
-          "description": "off or extender: the WLAN leads into the home WLAN (extender_cellular is not released yet)",
+          "description": "off or repeater: the mower sends the home WLAN on under its name and key",
           "enum": [
             "off",
-            "extender"
+            "repeater"
           ],
           "type": "string"
         },
-        "modes": {
-          "description": "The modes this OS takes, as limits.modes of host.hotspot_get",
-          "items": {
-            "description": "One item",
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "password": {
-          "description": "Password of the WLAN, null before it was switched on once",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "reason": {
           "description": "Why it is held, a reason of HOTSPOT; null while it starts. LOGIN with state off: the login was opened and switched it off",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "ssid": {
-          "description": "Name of the WLAN, null before it was switched on once",
           "type": [
             "string",
             "null"
@@ -11982,37 +11871,13 @@
             "held"
           ],
           "type": "string"
-        },
-        "used_day_mb": {
-          "description": "MB: Data of the guests over the mobile connection today; 0 until it is released",
-          "type": "integer"
-        },
-        "used_month_mb": {
-          "description": "MB: The same for the month",
-          "type": "integer"
-        },
-        "while_mowing": {
-          "description": "Always false: the WLAN is off while the mower is not at rest",
-          "type": "boolean"
         }
       },
       "required": [
+        "mode",
         "state",
         "reason",
-        "devices",
-        "used_day_mb",
-        "used_month_mb",
-        "mode",
-        "ssid",
-        "access",
-        "while_mowing",
-        "limit_day_mb",
-        "limit_month_mb",
-        "max_devices",
-        "address",
-        "modes",
-        "password",
-        "limits"
+        "devices"
       ],
       "type": "object"
     },
@@ -12020,180 +11885,38 @@
       "additionalProperties": false,
       "description": "The params of host.hotspot_set: What changes",
       "properties": {
-        "access": {
-          "description": "app or internet",
-          "enum": [
-            "app",
-            "internet"
-          ],
-          "type": "string"
-        },
-        "limit_day_mb": {
-          "description": "MB: Within limit_day_mb of limits",
-          "type": "integer"
-        },
-        "limit_month_mb": {
-          "description": "MB: Within limit_month_mb of limits",
-          "type": "integer"
-        },
-        "max_devices": {
-          "description": "Only the number of the mower",
-          "type": "integer"
-        },
         "mode": {
-          "description": "off or extender",
+          "description": "off or repeater",
           "enum": [
             "off",
-            "extender",
-            "extender_cellular"
+            "repeater"
           ],
           "type": "string"
-        },
-        "password": {
-          "description": "password_min to password_max printable ASCII characters",
-          "type": "string"
-        },
-        "ssid": {
-          "description": "1 to ssid_max printable ASCII characters, no blank at its ends",
-          "type": "string"
-        },
-        "while_mowing": {
-          "description": "Only false",
-          "type": "boolean"
         }
       },
-      "required": [],
+      "required": [
+        "mode"
+      ],
       "type": "object"
     },
     "host.hotspot_set.result": {
       "additionalProperties": false,
-      "description": "The result of host.hotspot_set: hotspot of mowbite/host/status, the password and the limits",
+      "description": "The result of host.hotspot_set: repeater of mowbite/host/status",
       "properties": {
-        "access": {
-          "description": "app: the guests reach the internet and the app of the mower (MQTT only, no live picture); internet: the internet only",
-          "enum": [
-            "app",
-            "internet"
-          ],
-          "type": "string"
-        },
-        "address": {
-          "description": "Address of the mower in its WLAN: a client that reached the broker under it is a guest there, with no live picture and no first sign-in",
-          "type": "string"
-        },
         "devices": {
-          "description": "Devices in the WLAN now; nothing else about them is kept",
-          "type": "integer"
-        },
-        "limit_day_mb": {
-          "description": "MB: Data of the guests over the mobile connection per day",
-          "type": "integer"
-        },
-        "limit_month_mb": {
-          "description": "MB: The same per month",
-          "type": "integer"
-        },
-        "limits": {
-          "additionalProperties": false,
-          "description": "What host.hotspot_set takes",
-          "properties": {
-            "limit_day_mb": {
-              "description": "[least, most]",
-              "items": {
-                "description": "One item",
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            "limit_month_mb": {
-              "description": "[least, most]",
-              "items": {
-                "description": "One item",
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            "max_devices": {
-              "description": "[least, most], the same number twice",
-              "items": {
-                "description": "One item",
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            "modes": {
-              "description": "The modes this OS takes",
-              "items": {
-                "description": "One item",
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "password_made": {
-              "description": "Characters of a password the mower makes",
-              "type": "integer"
-            },
-            "password_max": {
-              "description": "Characters of password at most",
-              "type": "integer"
-            },
-            "password_min": {
-              "description": "Characters of password at least",
-              "type": "integer"
-            },
-            "ssid_max": {
-              "description": "Characters of ssid at most",
-              "type": "integer"
-            }
-          },
-          "required": [
-            "ssid_max",
-            "password_min",
-            "password_max",
-            "password_made",
-            "modes",
-            "limit_day_mb",
-            "limit_month_mb",
-            "max_devices"
-          ],
-          "type": "object"
-        },
-        "max_devices": {
-          "description": "Devices the WLAN takes at once, fixed by the platform",
+          "description": "Devices at the access point now; nothing else about them is kept",
           "type": "integer"
         },
         "mode": {
-          "description": "off or extender: the WLAN leads into the home WLAN (extender_cellular is not released yet)",
+          "description": "off or repeater: the mower sends the home WLAN on under its name and key",
           "enum": [
             "off",
-            "extender"
+            "repeater"
           ],
           "type": "string"
         },
-        "modes": {
-          "description": "The modes this OS takes, as limits.modes of host.hotspot_get",
-          "items": {
-            "description": "One item",
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "password": {
-          "description": "Password of the WLAN, null before it was switched on once",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "reason": {
           "description": "Why it is held, a reason of HOTSPOT; null while it starts. LOGIN with state off: the login was opened and switched it off",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "ssid": {
-          "description": "Name of the WLAN, null before it was switched on once",
           "type": [
             "string",
             "null"
@@ -12207,37 +11930,13 @@
             "held"
           ],
           "type": "string"
-        },
-        "used_day_mb": {
-          "description": "MB: Data of the guests over the mobile connection today; 0 until it is released",
-          "type": "integer"
-        },
-        "used_month_mb": {
-          "description": "MB: The same for the month",
-          "type": "integer"
-        },
-        "while_mowing": {
-          "description": "Always false: the WLAN is off while the mower is not at rest",
-          "type": "boolean"
         }
       },
       "required": [
+        "mode",
         "state",
         "reason",
-        "devices",
-        "used_day_mb",
-        "used_month_mb",
-        "mode",
-        "ssid",
-        "access",
-        "while_mowing",
-        "limit_day_mb",
-        "limit_month_mb",
-        "max_devices",
-        "address",
-        "modes",
-        "password",
-        "limits"
+        "devices"
       ],
       "type": "object"
     },
@@ -25627,11 +25326,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:112",
+  "$id": "urn:mowbite-os:api:113",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 112,
+  "x-api": 113,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -26625,16 +26324,16 @@
       "result": "#/$defs/host.hardware.result"
     },
     "host.hotspot_get": {
-      "description": "The WLAN the mower opens for other devices next to the home WLAN, with its password. hotspot in mowbite/host/status shows the same without the password, null on a mower without one",
+      "description": "The repeater of the home WLAN: the mower sends the home WLAN on under its name and key on its second WLAN interface, devices there get their address from the router and are in the home WLAN in both directions. repeater in mowbite/host/status shows the same, null on a mower without one",
       "node": "mowbite_host",
-      "offered": "never in rpc.methods or on rpc/request: only in the box of a confirmation (auth.confirmed), only for a device of the app (NOT_APP for Home Assistant), where hotspot of mowbite/host/status is not null (else UNSUPPORTED)",
+      "offered": "never in rpc.methods or on rpc/request: only in the box of a confirmation (auth.confirmed), only for a device of the app (NOT_APP for Home Assistant), where repeater of mowbite/host/status is not null (else UNSUPPORTED)",
       "params": "#/$defs/host.hotspot_get.params",
       "result": "#/$defs/host.hotspot_get.result"
     },
     "host.hotspot_set": {
-      "description": "Changes what is given and answers like host.hotspot_get. Anything but {mode: off} needs the login with a password (LOGIN_OPEN); a login that is opened switches the hotspot off until the next call. Switched on without a name or password the mower makes them (MowBite-XXXX, password_made characters). The WLAN is up only while the mower is at rest (held with MOWING else). INVALID names the field in data.field; NOT_YET with data.field for mode extender_cellular and while_mowing true; INTERNAL when the profile was not written",
+      "description": "Switches the repeater and answers like host.hotspot_get. repeater needs the login with a password (LOGIN_OPEN); a login that is opened switches it off until the next call. The access point is up only while the mower is at rest (held with MOWING else). INVALID names the field in data.field",
       "node": "mowbite_host",
-      "offered": "never in rpc.methods or on rpc/request: only in the box of a confirmation (auth.confirmed), only for a device of the app (NOT_APP for Home Assistant), where hotspot of mowbite/host/status is not null (else UNSUPPORTED)",
+      "offered": "never in rpc.methods or on rpc/request: only in the box of a confirmation (auth.confirmed), only for a device of the app (NOT_APP for Home Assistant), where repeater of mowbite/host/status is not null (else UNSUPPORTED)",
       "params": "#/$defs/host.hotspot_set.params",
       "result": "#/$defs/host.hotspot_set.result"
     },
@@ -30035,28 +29734,9 @@
       }
     },
     "HOTSPOT": {
-      "ADDRESS_CLASH": {
-        "class": "cause",
-        "description": "The network of the hotspot overlaps one the mower is in",
-        "fields": {},
-        "resume": "user",
-        "severity": "warning",
-        "texts": {
-          "de": {
-            "fix": "Hilft ein Neustart des Mähers nicht, erstelle ein Support-Paket.",
-            "help": "Das Netz des Mäher-WLANs überschneidet sich mit einem anderen Netz, deshalb bleibt es aus.",
-            "name": "WLAN-Repeater pausiert"
-          },
-          "en": {
-            "fix": "If restarting the mower doesn't help, make a support package.",
-            "help": "The network of the mower's Wi-Fi clashes with another network, so it stays off.",
-            "name": "Wi-Fi extender paused"
-          }
-        }
-      },
       "AP_FAILED": {
         "class": "cause",
-        "description": "The access point of the hotspot did not come up; it is tried again",
+        "description": "The access point of the repeater did not come up; it is tried again",
         "fields": {},
         "resume": "auto",
         "severity": "warning",
@@ -30073,9 +29753,28 @@
           }
         }
       },
+      "HELPER_FAILED": {
+        "class": "cause",
+        "description": "The helper of the repeater ended or a switch of the kernel did not hold: the access point is closed",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Er versucht es gleich noch einmal. Klappt es weiterhin nicht, starte den Mäher neu.",
+            "help": "Der Mäher konnte die Geräte an seinem WLAN nicht ins Heimnetz weiterleiten.",
+            "name": "WLAN-Repeater pausiert"
+          },
+          "en": {
+            "fix": "It tries again shortly; if it keeps failing, restart the mower.",
+            "help": "The mower couldn't pass the devices on its Wi-Fi on to your home network.",
+            "name": "Wi-Fi extender paused"
+          }
+        }
+      },
       "HOT": {
         "class": "cause",
-        "description": "The mower is too warm for the hotspot, or its temperature cannot be read: off for 10 min",
+        "description": "The mower is too warm for the repeater, or its temperature cannot be read: off for 10 min",
         "fields": {},
         "resume": "auto",
         "severity": "warning",
@@ -30092,9 +29791,28 @@
           }
         }
       },
+      "KEY_UNSUPPORTED": {
+        "class": "cause",
+        "description": "The home WLAN is open, WPA3 only or Enterprise: the repeater takes WPA2 or WPA2/WPA3",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Stell am Router WPA2 oder WPA2/WPA3 ein oder lass den Repeater aus.",
+            "help": "Dein Heim-WLAN ist offen, nutzt nur WPA3 oder eine Firmen-Anmeldung. Der Repeater geht nur mit WPA2 oder WPA2/WPA3.",
+            "name": "WLAN-Repeater nicht möglich"
+          },
+          "en": {
+            "fix": "Set your router to WPA2 or WPA2/WPA3, or leave the extender off.",
+            "help": "Your home Wi-Fi is open, uses WPA3 only or an enterprise sign-in. The extender only works with WPA2 or WPA2/WPA3.",
+            "name": "Wi-Fi extender not possible"
+          }
+        }
+      },
       "LOGIN": {
         "class": "cause",
-        "description": "The hotspot needs the login with a password: not set yet, or it was opened and switched the hotspot off",
+        "description": "The repeater needs the login with a password: not set yet, or it was opened and switched the repeater off",
         "fields": {},
         "resume": "user",
         "severity": "info",
@@ -30113,7 +29831,7 @@
       },
       "MOWING": {
         "class": "cause",
-        "description": "The mower is not at rest: the hotspot is off until it is",
+        "description": "The mower is not at rest: the repeater is off until it is",
         "fields": {},
         "resume": "auto",
         "severity": "info",
@@ -30132,7 +29850,7 @@
       },
       "NO_FIREWALL": {
         "class": "cause",
-        "description": "The rules for the guests of the hotspot could not be set or read back: nothing is forwarded",
+        "description": "The rules of the repeater could not be set or read back: nothing is forwarded",
         "fields": {},
         "resume": "auto",
         "severity": "error",
@@ -30151,7 +29869,7 @@
       },
       "NO_UPLINK": {
         "class": "cause",
-        "description": "The home WLAN is not connected: the hotspot has no way out",
+        "description": "The home WLAN is not connected: the repeater has nothing to send on",
         "fields": {},
         "resume": "auto",
         "severity": "info",
@@ -30170,26 +29888,26 @@
       },
       "RADAR_CHANNEL": {
         "class": "cause",
-        "description": "The home WLAN is on a channel the mower may not open an access point on",
+        "description": "The home WLAN is on a channel the mower may not open an access point on and not to be had on 2.4 GHz; also while the mower changes to 2.4 GHz",
         "fields": {},
         "resume": "user",
         "severity": "info",
         "texts": {
           "de": {
-            "fix": "Stell deinen Router auf einen Kanal zwischen 36 und 48.",
-            "help": "Dein Heim-WLAN liegt auf einem Radarkanal, auf dem der Mäher kein eigenes WLAN öffnen darf.",
+            "fix": "Stell deinen Router auf einen Kanal zwischen 36 und 48 oder schalte dort 2,4 GHz ein.",
+            "help": "Dein Heim-WLAN liegt auf einem Radarkanal, auf dem der Mäher kein WLAN senden darf, und ist am Mäher auf 2,4 GHz nicht zu empfangen.",
             "name": "WLAN-Repeater pausiert"
           },
           "en": {
-            "fix": "Set your router to a channel from 36 to 48.",
-            "help": "Your home Wi-Fi is on a radar channel, where the mower may not open a Wi-Fi of its own.",
+            "fix": "Set your router to a channel from 36 to 48, or switch on 2.4 GHz there.",
+            "help": "Your home Wi-Fi is on a radar channel, where the mower may not send Wi-Fi, and the mower can't pick it up on 2.4 GHz.",
             "name": "Wi-Fi extender paused"
           }
         }
       },
       "SETUP_AP": {
         "class": "cause",
-        "description": "The setup WLAN has the interface of the hotspot",
+        "description": "The setup WLAN has the interface of the repeater",
         "fields": {},
         "resume": "auto",
         "severity": "info",
@@ -31645,7 +31363,7 @@
       },
       "LOGIN_OPEN": {
         "class": "cause",
-        "description": "Only while the login has a password: the hotspot takes nothing but switching off without it, the branch of an account of the app takes no call",
+        "description": "Only while the login has a password: the repeater takes nothing but switching off without it, the branch of an account of the app takes no call",
         "fields": {},
         "resume": "user",
         "severity": "info"
@@ -34234,7 +33952,7 @@
       },
       "LOGIN_OPEN": {
         "class": "cause",
-        "description": "Only while the login has a password: the hotspot takes nothing but switching off without it, the branch of an account of the app takes no call",
+        "description": "Only while the login has a password: the repeater takes nothing but switching off without it, the branch of an account of the app takes no call",
         "fields": {},
         "resume": "user",
         "severity": "info",
@@ -35126,7 +34844,7 @@
       },
       "LOGIN_OPEN": {
         "class": "cause",
-        "description": "Only while the login has a password: the hotspot takes nothing but switching off without it, the branch of an account of the app takes no call",
+        "description": "Only while the login has a password: the repeater takes nothing but switching off without it, the branch of an account of the app takes no call",
         "fields": {},
         "resume": "user",
         "severity": "info"

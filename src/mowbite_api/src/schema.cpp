@@ -549,12 +549,19 @@ void Compare(const Json& older, const Json& newer, const std::string& path, bool
 }
 
 // Corrections of older schemas that promised what the OS never held: no break against the versions before since.
-// Any other entry only through the Master (23.11.).
+// below: the entry is a path that ends with a dot and covers every problem under it, not a name that only starts
+// the same. Any other entry only through the Master (23.11.).
 struct Correction {
   const char* problem;
   int since;
   const char* why;
+  bool below = false;
 };
+// Master 19.12.: the last published OS (os-cc779cea) had api 100, api 104 to 112 were in no release, the app shows
+// the box of the repeater from 113 on.
+constexpr char kGuestWlanGone[] =
+    "the repeater replaced the guest WLAN of api 104 to 112, which was in no release (last published OS os-cc779cea, "
+    "api 100); the app shows the box from 113 on";
 constexpr Correction kCorrections[] = {
     {"refusal.state: no longer always there", 54, "SOUND_, CAMERA_ and UPDATE_REFUSED never sent it"},
     {"refusal.sub_state: no longer always there", 54, "SOUND_, CAMERA_ and UPDATE_REFUSED never sent it"},
@@ -578,11 +585,20 @@ constexpr Correction kCorrections[] = {
      "a reason reckoned from the installed OS has no time"},
     {"update.set_auto.result.components[].available.blocked.t: type null new", 15,
      "a reason reckoned from the installed OS has no time"},
+    {"host.hotspot_get.result.", 113, kGuestWlanGone, true},
+    {"host.hotspot_set.params.", 113, kGuestWlanGone, true},
+    {"host.hotspot_set.result.", 113, kGuestWlanGone, true},
+    {"x-reasons.HOTSPOT.ADDRESS_CLASH: gone", 113, kGuestWlanGone},
 };
 
 bool Corrected(const std::string& problem, int older_api) {
-  return std::any_of(std::begin(kCorrections), std::end(kCorrections),
-                     [&](const Correction& c) { return problem == c.problem && older_api < c.since; });
+  return std::any_of(std::begin(kCorrections), std::end(kCorrections), [&](const Correction& c) {
+    const std::string path = c.problem;
+    const bool matches = c.below ? path.back() == '.' && problem.size() > path.size() &&
+                                       problem.compare(0, path.size(), path) == 0
+                                 : problem == path;
+    return matches && older_api < c.since;
+  });
 }
 
 bool EndsWith(const std::string& text, const std::string& end) {

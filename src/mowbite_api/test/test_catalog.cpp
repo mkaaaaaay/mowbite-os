@@ -538,11 +538,11 @@ TEST(Catalog, RefusalsOfTheCameraUnlock) {
   EXPECT_EQ(NodeOf("camera.unlock"), "mowbite_camera");
 }
 
-// The reasons a hotspot is held tell the app in both languages what goes on and what helps.
-TEST(Catalog, ReasonsOfTheHotspot) {
+// The reasons the repeater is held tell the app in both languages what goes on and what helps.
+TEST(Catalog, ReasonsOfTheRepeater) {
   const EventEntry* group = FindReasonGroup("HOTSPOT");
   ASSERT_NE(group, nullptr);
-  ASSERT_EQ(group->reasons.size(), 9u);
+  ASSERT_EQ(group->reasons.size(), 10u);
   for (const ReasonEntry& reason : group->reasons) {
     for (const char* language : {"de", "en"}) {
       ASSERT_TRUE(reason.texts.count(language)) << reason.code;

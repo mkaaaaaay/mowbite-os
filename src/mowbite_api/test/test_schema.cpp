@@ -129,6 +129,32 @@ TEST(Schema, CommandsAndBits) {
   EXPECT_TRUE(schema["x-reasons"]["SETUP_BLOCKED"]["SAFETY_STEPS"].dump().find("skipped") != std::string::npos);
 }
 
+// The guest WLAN of api 104 to 112 went with 113: under the three paths anything goes against older versions, but not
+// against 113 on, and nothing under a name that only starts the same.
+TEST(Additive, TheGuestWlanIsCorrectedOnlyBelowItsPathsAndBefore113) {
+  Json older = Schema();
+  older["x-api"] = 112;
+  Json& result = older["$defs"]["host.hotspot_get.result"];
+  result["properties"]["ssid"] = Json{{"type", "string"}};
+  result["required"].push_back("ssid");
+  older["$defs"]["host.hotspot_set.params"]["properties"]["password"] = Json{{"type", "string"}};
+  older["$defs"]["host.hotspot_get.resultx"] = Json{{"type", "object"}};
+  older["x-reasons"]["HOTSPOT"]["ADDRESS_CLASH"] = Json::object();
+  std::vector<std::string> problems = CheckAdditive(older, Schema());
+  EXPECT_EQ(problems, std::vector<std::string>{"host.hotspot_get.resultx: gone"});
+  older["x-api"] = 113;
+  problems = CheckAdditive(older, Schema());
+  EXPECT_TRUE(Has(problems, "host.hotspot_get.result.ssid: gone"));
+  EXPECT_TRUE(Has(problems, "host.hotspot_get.result.ssid: no longer always there"));
+  EXPECT_TRUE(Has(problems, "host.hotspot_set.params.password: gone"));
+  EXPECT_TRUE(Has(problems, "x-reasons.HOTSPOT.ADDRESS_CLASH: gone"));
+  // a path of another method is no matter of these entries
+  Json other = Schema();
+  other["x-api"] = 112;
+  other["$defs"]["host.ssh.result"]["properties"]["ssid"] = Json{{"type", "string"}};
+  EXPECT_TRUE(Has(CheckAdditive(other, Schema()), "host.ssh.result.ssid: gone"));
+}
+
 // The named corrections count only against versions before the one that made them.
 TEST(Additive, ACorrectionCountsOnlyAgainstOlderVersions) {
   Json older = Schema();

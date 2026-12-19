@@ -199,50 +199,22 @@ Field CellularStatus() {
 // host.cellular_* and host.esim_*: listed by mowbite-host only where the platform has a modem.
 const char kModemOffered[] = "while mowbite/host/status says online and lists it: a mower with a modem";
 
-// host.hotspot_*: a secret goes either way, and Home Assistant has no use for them.
+// host.hotspot_*: switching on lets more devices into the home WLAN; Home Assistant has no use for them.
 const char kHotspotOffered[] =
     "never in rpc.methods or on rpc/request: only in the box of a confirmation (auth.confirmed), only for a device "
-    "of the app (NOT_APP for Home Assistant), where hotspot of mowbite/host/status is not null (else UNSUPPORTED)";
+    "of the app (NOT_APP for Home Assistant), where repeater of mowbite/host/status is not null (else UNSUPPORTED)";
 
-// hotspot of mowbite/host/status.
-std::vector<Field> HotspotFields() {
-  return {Text("state", "off, on (the access point is up) or held (wanted, but not up)", true, {"off", "on", "held"}),
-          Nullable(Text("reason",
-                        "Why it is held, a reason of HOTSPOT; null while it starts. LOGIN with state off: the login "
-                        "was opened and switched it off")),
-          Integer("devices", "Devices in the WLAN now; nothing else about them is kept"),
-          Integer("used_day_mb", "MB: Data of the guests over the mobile connection today; 0 until it is released"),
-          Integer("used_month_mb", "MB: The same for the month"),
-          Text("mode", "off or extender: the WLAN leads into the home WLAN (extender_cellular is not released yet)",
-               true, {"off", "extender"}),
-          Nullable(Text("ssid", "Name of the WLAN, null before it was switched on once")),
-          Text("access",
-               "app: the guests reach the internet and the app of the mower (MQTT only, no live picture); internet: "
-               "the internet only",
-               true, {"app", "internet"}),
-          Bool("while_mowing", "Always false: the WLAN is off while the mower is not at rest"),
-          Integer("limit_day_mb", "MB: Data of the guests over the mobile connection per day"),
-          Integer("limit_month_mb", "MB: The same per month"),
-          Integer("max_devices", "Devices the WLAN takes at once, fixed by the platform"),
-          Text("address",
-               "Address of the mower in its WLAN: a client that reached the broker under it is a guest there, with no "
-               "live picture and no first sign-in"),
-          List("modes", "The modes this OS takes, as limits.modes of host.hotspot_get", Type::kString)};
-}
-
-Field HotspotAnswer() {
-  std::vector<Field> fields = HotspotFields();
-  fields.push_back(Nullable(Text("password", "Password of the WLAN, null before it was switched on once")));
-  fields.push_back(Object("limits", "What host.hotspot_set takes",
-                          {Integer("ssid_max", "Characters of ssid at most"),
-                           Integer("password_min", "Characters of password at least"),
-                           Integer("password_max", "Characters of password at most"),
-                           Integer("password_made", "Characters of a password the mower makes"),
-                           List("modes", "The modes this OS takes", Type::kString),
-                           List("limit_day_mb", "[least, most]", Type::kInteger),
-                           List("limit_month_mb", "[least, most]", Type::kInteger),
-                           List("max_devices", "[least, most], the same number twice", Type::kInteger)}));
-  return Object("result", "hotspot of mowbite/host/status, the password and the limits", std::move(fields));
+// repeater of mowbite/host/status, and the answer of host.hotspot_get and host.hotspot_set.
+Field RepeaterStatus() {
+  return Object(
+      "result", "repeater of mowbite/host/status",
+      {Text("mode", "off or repeater: the mower sends the home WLAN on under its name and key", true,
+            {"off", "repeater"}),
+       Text("state", "off, on (the access point is up) or held (wanted, but not up)", true, {"off", "on", "held"}),
+       Nullable(Text("reason",
+                     "Why it is held, a reason of HOTSPOT; null while it starts. LOGIN with state off: the login was "
+                     "opened and switched it off")),
+       Integer("devices", "Devices at the access point now; nothing else about them is kept")});
 }
 
 const char kCameraOffered[] = "with at least one camera";
@@ -2187,25 +2159,16 @@ const std::vector<Method>& Methods() {
               {Bool("enabled", "SSH is on"), Bool("password", "root has a password")}),
        kHostOffered},
       {"host.hotspot_get", "mowbite_host",
-       "The WLAN the mower opens for other devices next to the home WLAN, with its password. hotspot in "
-       "mowbite/host/status shows the same without the password, null on a mower without one",
-       NoParams(), HotspotAnswer(), kHotspotOffered},
+       "The repeater of the home WLAN: the mower sends the home WLAN on under its name and key on its second WLAN "
+       "interface, devices there get their address from the router and are in the home WLAN in both directions. "
+       "repeater in mowbite/host/status shows the same, null on a mower without one",
+       NoParams(), RepeaterStatus(), kHotspotOffered},
       {"host.hotspot_set", "mowbite_host",
-       "Changes what is given and answers like host.hotspot_get. Anything but {mode: off} needs the login with a "
-       "password (LOGIN_OPEN); a login that is opened switches the hotspot off until the next call. Switched on "
-       "without a name or password the mower makes them (MowBite-XXXX, password_made characters). The WLAN is up only "
-       "while the mower is at rest (held with MOWING else). INVALID names the field in data.field; NOT_YET with "
-       "data.field for mode extender_cellular and while_mowing true; INTERNAL when the profile was not written",
-       Object("params", "What changes",
-              {Text("mode", "off or extender", false, {"off", "extender", "extender_cellular"}),
-               Text("ssid", "1 to ssid_max printable ASCII characters, no blank at its ends", false),
-               Text("password", "password_min to password_max printable ASCII characters", false),
-               Text("access", "app or internet", false, {"app", "internet"}),
-               Bool("while_mowing", "Only false", false),
-               Integer("limit_day_mb", "MB: Within limit_day_mb of limits", false),
-               Integer("limit_month_mb", "MB: Within limit_month_mb of limits", false),
-               Integer("max_devices", "Only the number of the mower", false)}),
-       HotspotAnswer(), kHotspotOffered},
+       "Switches the repeater and answers like host.hotspot_get. repeater needs the login with a password "
+       "(LOGIN_OPEN); a login that is opened switches it off until the next call. The access point is up only while "
+       "the mower is at rest (held with MOWING else). INVALID names the field in data.field",
+       Object("params", "What changes", {Text("mode", "off or repeater", true, {"off", "repeater"})}),
+       RepeaterStatus(), kHotspotOffered},
   };
   return methods;
 }
