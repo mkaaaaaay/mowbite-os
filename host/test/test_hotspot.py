@@ -1,5 +1,6 @@
-"""The WLAN for other devices (hotspot.py) and its rules (nftables.py): what a guest may reach, with real packets where
-the kernel lets a test have network namespaces; the order of rules, lease and unit; what switches the hotspot off.
+"""The repeater of the home WLAN (hotspot.py) and its rules (nftables.py): what a device at the access point may
+reach, with real packets where the kernel lets a test have network namespaces; the order of rules, lease and unit;
+what switches the repeater off.
 
   python3 -I host/test/test_hotspot.py
 """
@@ -9,7 +10,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 
@@ -21,165 +21,100 @@ sys.path.insert(0, HERE)
 from mowbite_host import Refused, hotspot, nftables, paths  # noqa: E402
 from test_cellular import FakeNft  # noqa: E402
 
-DOORS = {1883: 1885, 9001: 9002}
-NET = "10.88.7.0/24"
-CONF = "unit=mowbite-hotspot.service\ntool=/usr/lib/mowbite/hotspot\niface=wlan1\nuplink_wifi=wlan0\n" \
-       f"max_devices=8\nnet={NET}\n"
-SECRET = "correct horse 42"
+CONF = "unit=mowbite-hotspot.service\niface=wlan1\nuplink_wifi=wlan0\n"
 
 
-def on(access="app", rate=1250):
-    return nftables.guests_on("wlan1", "wlan0", NET, access, rate, DOORS)
+def on():
+    return nftables.repeater_on("wlan1", "wlan0")
+
+
+def off():
+    return nftables.repeater_off("wlan1")
 
 
 def match(left, right, op="=="):
     return {"match": {"op": op, "left": left, "right": right}}
 
 
-FROM_GUESTS = match({"meta": {"key": "iifname"}}, "wlan1")
-TO_GUESTS = match({"meta": {"key": "oifname"}}, "wlan1")
-TO_DOORS = match({"payload": {"protocol": "tcp", "field": "dport"}}, {"set": [1885, 9002]})
+FROM_AP = match({"meta": {"key": "iifname"}}, "wlan1")
+TO_AP = match({"meta": {"key": "oifname"}}, "wlan1")
+FROM_WAY = match({"meta": {"key": "iifname"}}, "wlan0")
+TO_WAY = match({"meta": {"key": "oifname"}}, "wlan0")
 DROP, ACCEPT = {"drop": None}, {"accept": None}
+JUMP = {"jump": {"target": "repeater"}}
 
 
 class Rules(unittest.TestCase):
-    def test_off_forwards_nothing_and_shuts_the_guest_listeners(self):
-        chains, sets = nftables.guests_off("wlan1", DOORS)
-        self.assertEqual(sets, {})
-        # what comes in from the interface stays free for the setup WLAN, but for the guest listeners
-        self.assertEqual(chains, {"input": [[TO_DOORS, DROP]], "forward": [[FROM_GUESTS, DROP], [TO_GUESTS, DROP]]})
+    def test_off_forwards_nothing_and_leaves_what_comes_in(self):
+        # what comes in from the interface stays free for the setup WLAN
+        self.assertEqual(off().chains, {"forward": [[FROM_AP, DROP], [TO_AP, DROP]]})
 
-    def test_on_lets_a_guest_to_dhcp_dns_and_the_guest_listeners_only(self):
-        chains, sets = on()
-        self.assertEqual(sorted(chains), ["forward", "guests", "guests_back", "guests_out", "input", "postrouting",
-                                          "prerouting"])
-        # the guest listeners only through the chain of the guests
-        self.assertEqual(chains["input"], [[FROM_GUESTS, {"jump": {"target": "guests"}}], [TO_DOORS, DROP]])
-        guests = chains["guests"]
-        self.assertEqual([list(rule[-1]) for rule in guests],
-                         [["drop"], ["accept"], ["drop"], ["accept"], ["accept"], ["drop"], ["accept"], ["drop"]])
-        self.assertEqual(guests[-1], [DROP])
-        self.assertTrue(all(len(rule) >= 2 for rule in guests[:-1]))
-        self.assertEqual(guests[0][0], match({"meta": {"key": "nfproto"}}, "ipv4", "!="))
-        # DHCP before the source is looked at, everything after it only from the network of the guests
-        self.assertEqual([m["match"]["right"] for m in guests[1][:-1]], [68, 67])
-        self.assertEqual(guests[2][0], match({"payload": {"protocol": "ip", "field": "saddr"}},
-                                             {"prefix": {"addr": "10.88.7.0", "len": 24}}, "!="))
-        self.assertEqual([(r[0]["match"]["left"]["payload"]["protocol"], r[0]["match"]["right"]) for r in guests[3:5]],
-                         [("udp", 53), ("tcp", 53)])
-        # new connections to the listeners are counted per address before they are taken
-        tries = guests[5][2]["set"]
-        self.assertEqual((guests[5][0], guests[6]), (TO_DOORS, [TO_DOORS, ACCEPT]))
-        self.assertEqual((tries["op"], tries["set"], tries["elem"]),
-                         ("update", "@tries", {"payload": {"protocol": "ip", "field": "saddr"}}))
-        self.assertEqual(tries["stmt"], [{"limit": {"rate": 10, "per": "minute", "burst": 5, "inv": True}}])
-        # room for every address of the network: a full set would let the rule pass
-        self.assertEqual(sets["tries"]["size"], 256)
-        self.assertEqual(chains["prerouting"],
-                         [[FROM_GUESTS, match({"payload": {"protocol": "tcp", "field": "dport"}}, port),
-                           {"redirect": {"port": door}}] for port, door in DOORS.items()])
+    def test_on_forwards_ipv4_between_the_access_point_and_the_home_wlan(self):
+        chains = on().chains
+        self.assertEqual(sorted(chains), ["forward", "input", "repeater"])
+        # every packet from the access point passes the checks first, to the mower as well
+        self.assertEqual(chains["input"], [[FROM_AP, JUMP]])
+        self.assertEqual(chains["forward"],
+                         [[FROM_AP, JUMP], [FROM_AP, TO_WAY, ACCEPT], [FROM_AP, TO_AP, ACCEPT], [FROM_AP, DROP],
+                          [FROM_WAY, TO_AP, match({"meta": {"key": "nfproto"}}, "ipv4"), ACCEPT], [TO_AP, DROP],
+                          [FROM_WAY, TO_WAY, DROP]])
+        # no NAT, no other base chain
+        self.assertNotIn("masquerade", json.dumps(chains))
 
-    def test_on_forwards_guests_to_the_way_and_answers_back(self):
-        chains, _ = on()
-        from_way = match({"meta": {"key": "iifname"}}, "wlan0")
-        to_way = match({"meta": {"key": "oifname"}}, "wlan0")
-        self.assertEqual(chains["forward"], [[FROM_GUESTS, to_way, {"jump": {"target": "guests_out"}}],
-                                             [from_way, TO_GUESTS, {"jump": {"target": "guests_back"}}],
-                                             [FROM_GUESTS, DROP], [TO_GUESTS, DROP], [from_way, to_way, DROP]])
-        out, back = chains["guests_out"], chains["guests_back"]
-        for chain in (out, back):
-            self.assertEqual(chain[0], [match({"meta": {"key": "nfproto"}}, "ipv4", "!="), DROP])
-            self.assertEqual(chain[-1], [DROP])
-            # one rule accepts, after the limit
-            self.assertEqual([list(rule[-1]) for rule in chain].count("accept"), 0)
-            self.assertEqual(sum(rule[-1] == ACCEPT for rule in chain), 1)
-            limit = chain[-3][0]["limit"]
-            self.assertEqual((limit["rate"], limit["rate_unit"], limit["per"], limit["inv"]),
-                             (1250, "kbytes", "second", True))
-            self.assertEqual(chain[-3][1], DROP)
-        private = out[1][0]["match"]["right"]["set"]
-        self.assertEqual([f"{p['prefix']['addr']}/{p['prefix']['len']}" for p in private], list(nftables.PRIVATE))
-        self.assertEqual(out[1][1], DROP)
-        self.assertEqual(out[3][1]["match"]["right"], ["established", "new"])
-        self.assertEqual(back[2][0]["match"]["right"], ["established", "related"])
-        self.assertEqual(chains["postrouting"],
-                         [[to_way, match({"payload": {"protocol": "ip", "field": "saddr"}},
-                                         {"prefix": {"addr": "10.88.7.0", "len": 24}}), {"masquerade": None}]])
-
-    def test_internet_only_opens_no_listener(self):
-        chains, sets = on("internet")
-        self.assertEqual(sets, {})
-        self.assertNotIn("prerouting", chains)
-        self.assertNotIn(json.dumps(TO_DOORS), json.dumps(chains["guests"]))
-        self.assertEqual(chains["input"][1], [TO_DOORS, DROP])
-        self.assertEqual({name: rules for name, rules in chains.items() if name not in ("guests", "prerouting")},
-                         {name: rules for name, rules in on().chains.items() if name not in ("guests", "prerouting")})
+    def test_a_source_counts_only_with_its_route_back_over_the_access_point(self):
+        self.assertEqual(on().chains["repeater"],
+                         [[match({"meta": {"key": "nfproto"}}, "ipv4", "!="), DROP],
+                          [match({"fib": {"result": "oif", "flags": ["saddr", "iif"]}}, False), DROP]])
 
     def test_bad_values(self):
-        good = ("wlan1", "wlan0", NET, "app", 1250, DOORS)
-        for at, value in ((0, "wlan1; accept"), (1, "wlan1"), (1, ""), (2, "8.8.8.0/24"), (2, "10.88.0.0/16"),
-                          (2, "fd88::/64"), (3, "all"), (4, 0), (4, 2048), (4, 12.5), (5, {}), (5, {1883: 70000})):
-            args = list(good)
-            args[at] = value
-            with self.assertRaises(ValueError, msg=value):
-                nftables.guests_on(*args)
-        for iface, doors in (("wlan 1", DOORS), ("wlan1", {})):
-            with self.assertRaises(ValueError):
-                nftables.guests_off(iface, doors)
+        for iface, way in (("wlan1; accept", "wlan0"), ("wlan1", "wlan1"), ("wlan1", ""), ("", "wlan0")):
+            with self.assertRaises(ValueError, msg=(iface, way)):
+                nftables.repeater_on(iface, way)
+        with self.assertRaises(ValueError):
+            nftables.repeater_off("wlan 1")
 
     def test_parts_share_the_base_chains_mobile_first(self):
         mobile = nftables.mobile("usb0", (32768, 60999))
-        whole = nftables.merged({"guests": on(), "mobile": mobile})
-        self.assertEqual(list(whole.chains), ["input", "forward", "prerouting", "postrouting", "mobile", "guests",
-                                              "guests_out", "guests_back"])
+        whole = nftables.merged({"repeater": on(), "mobile": mobile})
+        self.assertEqual(list(whole.chains), ["input", "forward", "mobile", "repeater"])
         for base in ("input", "forward"):
             self.assertEqual(whole.chains[base], mobile.chains[base] + on().chains[base])
-        self.assertEqual(list(whole.sets), ["tries"])
         self.assertEqual(nftables.merged({"mobile": mobile}), mobile)
         # a chain of its own belongs to one part
         with self.assertRaises(ValueError):
-            nftables.merged({"mobile": mobile, "guests": nftables.Part({"mobile": [[DROP]]}, {})})
+            nftables.merged({"mobile": mobile, "repeater": nftables.Part({"mobile": [[DROP]]})})
         cmds = nftables.commands(whole)
         kinds = [next(iter(cmd["add"])) for cmd in cmds[3:]]
-        self.assertEqual(kinds[:9], ["set"] + ["chain"] * 8)
-        self.assertEqual(set(kinds[9:]), {"rule"})
-        hooks = {cmd["add"]["chain"]["name"]: cmd["add"]["chain"] for cmd in cmds[4:12]}
-        self.assertEqual({key: hooks["prerouting"][key] for key in ("type", "hook", "prio")},
-                         {"type": "nat", "hook": "prerouting", "prio": -100})
-        self.assertEqual({key: hooks["postrouting"][key] for key in ("type", "hook", "prio")},
-                         {"type": "nat", "hook": "postrouting", "prio": 100})
+        self.assertEqual(kinds[:4], ["chain"] * 4)
+        self.assertEqual(set(kinds[4:]), {"rule"})
 
     def test_table_holds_each_part_beside_the_other(self):
         nft = FakeNft()
         table = nftables.Table(nft)
         mobile = nftables.mobile("usb0", (32768, 60999))
-        off = nftables.guests_off("wlan1", DOORS)
-        self.assertTrue(table.hold("guests", off))
+        self.assertTrue(table.hold("repeater", off()))
         self.assertTrue(table.hold("mobile", mobile))
-        self.assertFalse(table.hold("guests", off))
-        self.assertEqual(nftables.normalized(nft.table), nftables.expected(nftables.merged({"mobile": mobile,
-                                                                                            "guests": off})))
-        self.assertTrue(table.hold("guests", on()))
+        self.assertFalse(table.hold("repeater", off()))
+        self.assertEqual(nftables.normalized(nft.table),
+                         nftables.expected(nftables.merged({"mobile": mobile, "repeater": off()})))
+        self.assertTrue(table.hold("repeater", on()))
         self.assertFalse(table.hold("mobile", mobile))
-        # the addresses the set holds at the moment are no difference, another size of it is one
-        tries = next(item["set"] for item in nft.table if "set" in item)
-        tries["elem"] = [{"elem": {"val": "10.88.7.2", "expires": 100}}]
-        self.assertFalse(table.hold("guests", on()))
-        tries["size"] = 8
-        self.assertTrue(table.hold("guests", on()))
+        # a set left in the table, as an older version had one, is a difference
+        nft.table.append({"set": {"family": "inet", "table": "mowbite", "name": "tries", "type": "ipv4_addr"}})
+        self.assertTrue(table.hold("repeater", on()))
         # a part that cannot be set does not count as held: the next hold of the other part keeps the old one
-        nft.forgets = on("internet").chains["guests"][-1]
+        nft.forgets = off().chains["forward"][-1]
         with self.assertRaisesRegex(nftables.Unavailable, "read back differ"):
-            table.hold("guests", on("internet"))
+            table.hold("repeater", off())
         nft.forgets = None
         self.assertTrue(table.hold("mobile", mobile))
         self.assertEqual(nftables.normalized(nft.table),
-                         nftables.expected(nftables.merged({"mobile": mobile, "guests": on()})))
+                         nftables.expected(nftables.merged({"mobile": mobile, "repeater": on()})))
 
     def test_rules_hold_against_packets(self):
         probe = os.path.join(HERE, "firewall_probe.py")
         try:
-            done = subprocess.run(["unshare", "-rn", sys.executable, "-I", probe, "guests"], capture_output=True,
+            done = subprocess.run(["unshare", "-rn", sys.executable, "-I", probe, "repeater"], capture_output=True,
                                   text=True, timeout=300)
         except (FileNotFoundError, subprocess.TimeoutExpired) as error:
             self.skipTest(f"no unshare: {error}")
@@ -190,81 +125,53 @@ class Rules(unittest.TestCase):
         if not result["forwarding"]:
             self.skipTest("the namespace does not forward")
         self.assertTrue(result["kept"])
-        guest, home, mower = "open from 10.88.7.2", "open from 10.98.0.1", "open from 10.98.0.2"
-        names = [name for name in result["internet"]]
-        self.assertEqual(len(names), 28)
-        mobile = [name for name in result["held"]]
-        # the mobile interface is held as without the guests, whatever their WLAN does
-        for state in ("off", "app"):
+        mobile = list(result["held"])
+        names = [name for name in result["on"] if name not in mobile]
+        self.assertEqual(len(names), 11)
+        # the mobile interface is held as without the repeater, whatever the repeater does
+        for state in ("off", "on"):
             self.assertEqual({name: result[state][name] for name in mobile}, result["held"], state)
-        seen = {state: {name: result[state][name] for name in names} for state in ("open", "off", "app", "internet")}
-        counted = ("guest connections to the app at once", "guest sends", "guest receives")
-        # without rules a guest reaches everything, the listeners on the ports asked for
-        wanted = {name: "open" for name in names if name not in counted}
-        wanted.update({name: guest for name in names if "over udp" not in name and "dhcp" not in name
-                       and "pings" not in name and "another network" not in name and name not in counted})
-        wanted.update({"guest dns from another network": "open", "guest to the app": "1883",
-                       "guest to the app over websocket": "9001",
-                       "guest from another network to the internet": "open from 10.77.0.5", "home to a guest": home,
-                       "guest over ipv6": "open from fd88::2",
-                       "home to the guest listener": home, "home to the app": home})
-        self.assertEqual({name: seen["open"][name] for name in wanted}, wanted)
-        self.assertEqual(seen["open"]["guest connections to the app at once"], " ".join(["1883"] * 7))
-        self.assertGreater(min(seen["open"]["guest sends"], seen["open"]["guest receives"]), 900)
+        seen = {state: {name: result[state][name] for name in names} for state in ("open", "off", "on")}
+        device, other, home = "open from 10.98.0.50", "open from 10.98.0.51", "open from 10.98.0.1"
+        # without rules the forged and the IPv6 ones get through as well, and to the mobile network
+        self.assertEqual(seen["open"], {
+            "device to home": device, "device to the mower": device, "home to the device": home,
+            "device to the other device": device, "other device to the device": other,
+            "forged source to home": "open", "forged source to the mower": "open",
+            "forged source to the other device": "open", "device over ipv6 to home": "open from fd88::50",
+            "home to the device over ipv6": "open from fd98::1", "device to the mobile network": device})
+        # off: nothing forwarded from or to the access point; what comes in to the mower stays free (setup WLAN)
+        wanted = {name: "silent" for name in names}
+        wanted.update({"device to the mower": device, "forged source to the mower": "open"})
+        self.assertEqual(seen["off"], wanted)
+        # on: IPv4 of the devices the helper took, both ways and between them; nothing forged, no IPv6
+        wanted = {name: "silent" for name in names}
+        wanted.update({"device to home": device, "device to the mower": device, "home to the device": home,
+                       "device to the other device": device, "other device to the device": other})
+        self.assertEqual(seen["on"], wanted)
 
-        # off: as before for what comes in (the setup WLAN), nothing forwarded, the guest listeners shut for all
-        through = [name for name in names if "internet" in name or "network" in name and "dns" not in name
-                   and "dhcp" not in name or name.startswith("home to a guest")]
-        wanted = {name: "silent" if name in through else seen["open"][name] for name in names if name not in counted}
-        wanted.update({"guest to the guest listener": "silent", "home to the guest listener": "silent"})
-        self.assertEqual({name: seen["off"][name] for name in wanted}, wanted)
-        self.assertEqual((seen["off"]["guest sends"], seen["off"]["guest receives"]), (0, 0))
 
-        # on: DHCP, DNS and the internet as the mower; with access app the ports of the app land on the guest listeners
-        still = {"guest dhcp": "open", "guest dhcp without an address of the network": "open",
-                 "guest dns over udp": "open", "guest dns over tcp": guest, "guest to the internet": mower,
-                 "guest to the internet over udp": "open", "guest pings the internet": "open", "home to the app": home}
-        for state, doors in (("app", {"guest to the app": "1885", "guest to the app over websocket": "9002",
-                                      "guest to the guest listener": guest}), ("internet", {})):
-            wanted = {name: "silent" for name in names if name not in counted}
-            wanted.update(still)
-            wanted.update(doors)
-            self.assertEqual({name: seen[state][name] for name in wanted}, wanted, state)
-            # the rate of the probe is 125 kbytes/s with as much at once: far less than was sent arrives
-            for name in counted[1:]:
-                self.assertTrue(100 <= seen[state][name] <= 450, (state, name, seen[state][name]))
-        # five new connections of an address at once, two of them were used before; then one per 6 s
-        landed = seen["app"]["guest connections to the app at once"].split()
-        self.assertTrue(set(landed) == {"1885"} and 1 <= len(landed) <= 5, landed)
-        self.assertEqual(seen["internet"]["guest connections to the app at once"], "silent")
+class Contract(unittest.TestCase):
+    def test_every_reason_shown_is_one_of_the_interface(self):
+        with open(os.path.join(HERE, "..", "..", "src", "mowbite_api", "api.schema.json")) as f:
+            reasons = set(json.load(f)["x-reasons"]["HOTSPOT"])
+        self.assertEqual(reasons, {*hotspot.UNIT_REASONS, "LOGIN", "MOWING", "HOT", "NO_FIREWALL"})
 
 
 class Run:
-    """The tool of the platform and systemctl as the host calls them."""
+    """systemctl as the host calls it."""
 
     def __init__(self, events):
         self.events = events
-        self.password = None
-        self.ssid = None
-        self.fail = None
-        self.argv = []
 
     def __call__(self, argv, timeout=30, input=None, env=None):  # noqa: A002 - as command.run
-        self.argv.append(list(argv))
-        if argv[0] == "systemctl":
-            self.events.append(" ".join(argv[1:]))
-            return 0, "", ""
-        if argv[1] == "password":
-            return (0, self.password + "\n", "") if self.password else (1, "", "no profile")
-        if self.fail:
-            return 1, "", self.fail
-        self.ssid, self.password = input.split("\n")[:2]
-        self.events.append("profile")
+        assert argv[0] == "systemctl", argv
+        self.events.append(" ".join(argv[1:]))
         return 0, "", ""
 
 
 class Table:
-    """nftables.Table as the hotspot sees it: which part of the guests it holds."""
+    """nftables.Table as the repeater sees it: which part it holds."""
 
     def __init__(self, events, lease):
         self.events, self.lease = events, lease
@@ -272,10 +179,10 @@ class Table:
         self.down = False
 
     def hold(self, name, part):
-        assert name == "guests"
+        assert name == "repeater"
         if self.down:
             raise nftables.Unavailable("libnftables (2): no libnftables.so.1")
-        kind = "rules on" if "guests" in part.chains else "rules off"
+        kind = "rules on" if "repeater" in part.chains else "rules off"
         changed = part != self.part
         self.part = part
         if changed:
@@ -305,7 +212,7 @@ class Base(unittest.TestCase):
         self.spot = self.make()
 
     def make(self):
-        return hotspot.Hotspot(self.paths, hotspot.platform(self.paths), self.table, DOORS,
+        return hotspot.Hotspot(self.paths, hotspot.platform(self.paths), self.table,
                                login_state=lambda: self.login, at_rest=lambda: self.rest,
                                setup_open=lambda: self.setup, run=self.run, clock=lambda: self.now,
                                boot=lambda: self.boot)
@@ -338,36 +245,33 @@ class Base(unittest.TestCase):
         status = self.spot.status()
         return status["state"], status["reason"], status["devices"]
 
-    def switch_on(self, **more):
-        self.spot.set({"mode": "extender", "password": SECRET, **more})
+    def switch_on(self):
+        self.spot.set({"mode": "repeater"})
         self.unit("up", devices=2)
         self.spot.tick()
 
 
 class Platform(Base):
     def test_the_file_of_the_platform(self):
-        p = hotspot.platform(self.paths)
-        self.assertEqual(p, ("mowbite-hotspot.service", self.root + "/usr/lib/mowbite/hotspot", "wlan1", "wlan0", 8,
-                             NET, 125 * hotspot.RATE_MBIT, hotspot.HOT_C))
+        self.assertEqual(hotspot.platform(self.paths), ("mowbite-hotspot.service", "wlan1", "wlan0", hotspot.HOT_C))
         with open(self.paths.hotspot_conf, "a") as f:
-            f.write("rate_mbit=50\nhot_c=65\n")
-        self.assertEqual(hotspot.platform(self.paths)[-2:], (6250, 65))
+            f.write("hot_c=65\n")
+        self.assertEqual(hotspot.platform(self.paths).hot, 65)
+        # lines for the unit alone are no matter of the host
+        with open(self.paths.hotspot_conf, "a") as f:
+            f.write("tool=/usr/lib/mowbite/hotspot\nnet=10.88.7.0/24\n")
+        self.assertEqual(hotspot.platform(self.paths).hot, 65)
 
-    def test_no_file_or_one_that_does_not_fit_means_no_hotspot(self):
-        for line in ("net=8.8.8.0/24", "net=10.88.0.0/16", "iface=wlan0", "iface=wlan1;x", "unit=x.timer",
-                     "tool=hotspot", "max_devices=0", "max_devices=many", "rate_mbit=0", "rate_mbit=1024", "hot_c=20"):
+    def test_no_file_or_one_that_does_not_fit_means_no_repeater(self):
+        for line in ("iface=wlan0", "iface=wlan1;x", "uplink_wifi=", "unit=x.timer", "hot_c=20", "hot_c=warm"):
             with open(self.paths.hotspot_conf, "w") as f:
                 f.write(CONF + line + "\n")
             self.assertIsNone(hotspot.platform(self.paths), line)
         with open(self.paths.hotspot_conf, "w") as f:
-            f.write(CONF.replace("net=", "#net="))
+            f.write(CONF.replace("uplink_wifi=", "#uplink_wifi="))
         self.assertIsNone(hotspot.platform(self.paths))
         os.remove(self.paths.hotspot_conf)
         self.assertIsNone(hotspot.platform(self.paths))
-
-    def test_every_rate_of_the_file_makes_rules(self):
-        for mbit in range(1, 1001):
-            nftables.guests_on("wlan1", "wlan0", NET, "app", 125 * mbit, DOORS)
 
     def test_the_hottest_zone_counts(self):
         self.assertEqual(hotspot.temperature(self.paths), 40.0)
@@ -398,10 +302,10 @@ class Switch(Base):
     def test_on_rules_first_then_the_lease_then_the_unit(self):
         self.spot.tick()
         del self.events[:]
-        answer = self.spot.set({"mode": "extender", "ssid": "Garten", "password": SECRET})
-        self.assertEqual((answer["mode"], answer["ssid"], answer["password"]), ("extender", "Garten", SECRET))
+        answer = self.spot.set({"mode": "repeater"})
+        self.assertEqual(answer, {"mode": "repeater", "state": "off", "reason": None, "devices": 0})
         self.spot.tick()
-        self.assertEqual(self.events, ["profile", "rules on, lease gone", "--no-block start mowbite-hotspot.service"])
+        self.assertEqual(self.events, ["rules on, lease gone", "--no-block start mowbite-hotspot.service"])
         self.assertEqual(self.lease(), f"{int(self.boot) + 30} wlan0\n")
         # the unit has not told its state yet
         self.assertEqual(self.shown(), ("held", None, 0))
@@ -411,7 +315,7 @@ class Switch(Base):
         self.assertEqual(self.shown(), ("on", None, 3))
         # every round a new lease and a start, which a running unit ignores
         self.assertEqual(self.lease(), f"{int(self.boot) + 30} wlan0\n")
-        self.assertEqual(self.events[3:], ["--no-block start mowbite-hotspot.service"])
+        self.assertEqual(self.events[2:], ["--no-block start mowbite-hotspot.service"])
         self.assertEqual(self.table.part, on())
 
     def test_off_rules_first_then_the_lease_then_the_unit(self):
@@ -423,16 +327,9 @@ class Switch(Base):
         self.assertIsNone(self.lease())
         self.assertEqual(self.shown(), ("off", None, 0))
 
-    def test_the_rules_follow_the_access(self):
-        self.switch_on(access="internet")
-        self.assertEqual(self.table.part, on("internet"))
-        self.spot.set({"access": "app"})
-        self.spot.tick()
-        self.assertEqual(self.table.part, on())
-
     def test_no_rules_no_hotspot(self):
         self.table.down = True
-        self.spot.set({"mode": "extender", "password": SECRET})
+        self.spot.set({"mode": "repeater"})
         self.unit("up")
         self.spot.tick()
         self.assertEqual(self.shown(), ("held", "NO_FIREWALL", 0))
@@ -468,7 +365,7 @@ class Switch(Base):
     def test_the_thread_takes_it_down_within_seconds(self):
         self.spot._clock, self.spot._boot = time.monotonic, hotspot.boottime
         self.boot = hotspot.boottime()
-        self.spot.set({"mode": "extender", "password": SECRET})
+        self.spot.set({"mode": "repeater"})
         self.unit("up")
         self.spot.start()
         self.addCleanup(self.spot.stop)
@@ -515,7 +412,7 @@ class Switch(Base):
         self.spot.tick()
         self.assertEqual(self.shown(), ("off", "LOGIN", 0))
         self.assertIsNone(self.lease())
-        self.assertEqual(self.table.part, nftables.guests_off("wlan1", DOORS))
+        self.assertEqual(self.table.part, off())
         # a new login does not bring it back, a new service neither
         self.login = "set"
         self.later(5)
@@ -523,7 +420,7 @@ class Switch(Base):
         self.assertEqual(self.shown(), ("off", "LOGIN", 0))
         self.spot = self.make()
         self.assertEqual(self.shown(), ("off", "LOGIN", 0))
-        self.spot.set({"mode": "extender"})
+        self.spot.set({"mode": "repeater"})
         self.spot.tick()
         self.assertEqual(self.shown(), ("on", None, 2))
 
@@ -541,7 +438,7 @@ class Switch(Base):
             self.assertEqual(self.shown()[0], "on")
 
     def test_a_unit_that_tells_nothing_counts_as_dead(self):
-        self.spot.set({"mode": "extender", "password": SECRET})
+        self.spot.set({"mode": "repeater"})
         self.spot.tick()
         self.later(hotspot.STATE_GRACE_S - 1)
         self.spot.tick()
@@ -551,7 +448,7 @@ class Switch(Base):
         self.spot.tick()
         self.assertEqual(self.shown(), ("held", "AP_FAILED", 0))
         self.assertIsNone(self.lease())
-        self.assertEqual(self.table.part, nftables.guests_off("wlan1", DOORS))
+        self.assertEqual(self.table.part, off())
         self.assertEqual(self.events[-1], "--no-block stop mowbite-hotspot.service")
         # kept off for a while, then tried again
         self.unit("up")
@@ -578,7 +475,7 @@ class Switch(Base):
 
     def test_what_the_unit_holds_for_is_shown(self):
         self.switch_on()
-        for reason in ("NO_UPLINK", "RADAR_CHANNEL", "ADDRESS_CLASH", "AP_FAILED"):
+        for reason in ("NO_UPLINK", "RADAR_CHANNEL", "AP_FAILED", "HELPER_FAILED", "KEY_UNSUPPORTED"):
             self.later(5)
             self.unit("held", reason, devices=4)
             self.spot.tick()
@@ -587,7 +484,7 @@ class Switch(Base):
             self.assertIsNotNone(self.lease())
             self.assertEqual(self.table.part, on())
         self.later(5)
-        self.unit("held", "SOMETHING_NEW")
+        self.unit("held", "ADDRESS_CLASH")
         self.spot.tick()
         self.assertEqual(self.shown(), ("held", "AP_FAILED", 0))
         self.later(5)
@@ -597,16 +494,16 @@ class Switch(Base):
 
     def test_the_setup_wlan_goes_first(self):
         self.switch_on()
-        # the unit gave the interface to the setup WLAN: its devices must reach the mower, the rules of the guests go
+        # the unit gave the interface to the setup WLAN: its devices must reach the mower, the rules of the repeater go
         self.later(5)
         self.unit("held", "SETUP_AP")
         self.spot.tick()
         self.assertEqual(self.shown(), ("held", "SETUP_AP", 0))
-        self.assertEqual(self.table.part, nftables.guests_off("wlan1", DOORS))
+        self.assertEqual(self.table.part, off())
         self.assertIsNone(self.lease())
         self.later(hotspot.SETUP_RETRY_S - 5)
         self.spot.tick()
-        self.assertEqual(self.table.part, nftables.guests_off("wlan1", DOORS))
+        self.assertEqual(self.table.part, off())
         self.later(10)
         self.unit("up")
         self.spot.tick()
@@ -621,102 +518,55 @@ class Switch(Base):
     def test_the_end_of_the_service_closes(self):
         self.switch_on()
         self.spot.stop()
-        self.assertEqual(self.table.part, nftables.guests_off("wlan1", DOORS))
+        self.assertEqual(self.table.part, off())
         self.assertIsNone(self.lease())
         self.assertEqual(self.events[-1], "--no-block stop mowbite-hotspot.service")
         # the settings stay for the next start
         again = self.make()
-        self.assertEqual(again.status()["mode"], "extender")
+        self.assertEqual(again.status()["mode"], "repeater")
 
 
 class Settings(Base):
     def test_status_and_get(self):
-        status = self.spot.status()
-        self.assertEqual(status, {"state": "off", "reason": None, "devices": 0, "used_day_mb": 0, "used_month_mb": 0,
-                                  "mode": "off", "ssid": None, "access": "app", "while_mowing": False,
-                                  "limit_day_mb": 200, "limit_month_mb": 1000, "max_devices": 8,
-                                  "address": "10.88.7.1", "modes": ["off", "extender"]})
-        got = self.spot.get()
-        self.assertIsNone(got["password"])
-        self.assertEqual(got["limits"], {"ssid_max": 32, "password_min": 12, "password_max": 63, "password_made": 16,
-                                         "modes": ["off", "extender"],
-                                         "limit_day_mb": [10, 10000], "limit_month_mb": [10, 100000],
-                                         "max_devices": [8, 8]})
-        self.assertEqual({k: v for k, v in got.items() if k not in ("password", "limits")}, status)
+        status = {"mode": "off", "state": "off", "reason": None, "devices": 0}
+        self.assertEqual(self.spot.status(), status)
+        self.assertEqual(self.spot.get(), status)
 
-    def test_name_and_password_are_made_when_none_is_given(self):
-        got = self.spot.set({"mode": "extender"})
-        self.assertRegex(got["ssid"], r"^MowBite-[A-Z2-9]{4}$")
-        self.assertRegex(got["password"], r"^[A-Za-z2-9]{16}$")
-        self.assertEqual((self.run.ssid, self.run.password), (got["ssid"], got["password"]))
-        # switching on again writes no profile, a new name keeps the password
-        self.spot.set({"mode": "off"})
-        self.spot.set({"mode": "extender"})
-        self.assertEqual(self.events.count("profile"), 1)
-        password = got["password"]
-        self.assertEqual(self.spot.set({"ssid": "Garten"})["password"], password)
-        self.assertEqual((self.run.ssid, self.events.count("profile")), ("Garten", 2))
-        self.assertEqual(self.spot.set({"ssid": "Garten", "limit_day_mb": 50})["limit_day_mb"], 50)
-        self.assertEqual(self.events.count("profile"), 2)
-
-    def test_the_password_stays_in_the_profile(self):
-        self.switch_on(ssid="Garten")
+    def test_only_the_mode_is_kept(self):
+        self.switch_on()
         with open(self.spot.config) as f:
-            kept = f.read()
-        self.assertNotIn(SECRET, kept)
-        self.assertEqual(json.loads(kept), {"mode": "extender", "ssid": "Garten", "access": "app",
-                                            "limit_day_mb": 200, "limit_month_mb": 1000, "off_reason": None})
-        self.assertNotIn(SECRET, json.dumps(self.spot.status()))
-        # to the tool over stdin, never as an argument
-        self.assertNotIn(SECRET, json.dumps(self.run.argv))
+            self.assertEqual(json.load(f), {"mode": "repeater", "off_reason": None})
         self.assertEqual(os.stat(os.path.dirname(self.spot.config)).st_mode & 0o777, 0o700)
 
+    def test_an_older_hotspot_is_off_and_its_fields_go(self):
+        os.makedirs(os.path.dirname(self.spot.config), exist_ok=True)
+        for mode in ("extender", "extender_cellular", "repeater"):
+            with open(self.spot.config, "w") as f:
+                json.dump({"mode": mode, "ssid": "Garten", "access": "app", "limit_day_mb": 200,
+                           "limit_month_mb": 1000, "off_reason": None}, f)
+            self.assertEqual(self.make().status()["mode"], "off" if mode != "repeater" else "repeater", mode)
+            with open(self.spot.config) as f:
+                self.assertEqual(set(json.load(f)), {"mode", "off_reason"})
+
     def test_values_that_do_not_fit(self):
-        for field, value in (("mode", "on"), ("mode", None), ("ssid", ""), ("ssid", "x" * 33), ("ssid", " Garten"),
-                             ("ssid", "Gärten"), ("ssid", 5), ("password", "short"), ("password", "x" * 64),
-                             ("password", "zwölf zeichen!"), ("password", None), ("access", "all"),
-                             ("while_mowing", "yes"), ("limit_day_mb", 5), ("limit_day_mb", "200"),
-                             ("limit_day_mb", True), ("limit_month_mb", 100001), ("max_devices", 4),
-                             ("color", "green")):
-            with self.assertRaises(hotspot.Invalid, msg=(field, value)) as refused:
-                self.spot.set({"mode": "extender", field: value})
+        for params, field in (({"mode": "on"}, "mode"), ({"mode": None}, "mode"), ({}, "mode"),
+                              ({"mode": "extender"}, "mode"), ({"mode": "repeater", "ssid": "Garten"}, "ssid"),
+                              ({"mode": "repeater", "password": "x" * 12}, "password"), ({"color": "green"}, "color")):
+            with self.assertRaises(hotspot.Invalid, msg=params) as refused:
+                self.spot.set(params)
             self.assertEqual((refused.exception.reason, refused.exception.data), ("INVALID", {"field": field}))
         self.assertEqual(self.spot.status()["mode"], "off")
         self.assertEqual(self.events, [])
-        # the number of devices is the one of the platform
-        self.assertEqual(self.spot.set({"max_devices": 8})["max_devices"], 8)
-
-    def test_not_yet(self):
-        for params, field in (({"mode": "extender_cellular"}, "mode"), ({"while_mowing": True}, "while_mowing")):
-            with self.assertRaises(Refused) as refused:
-                self.spot.set(params)
-            self.assertEqual((refused.exception.reason, refused.exception.data), ("NOT_YET", {"field": field}))
-        self.assertFalse(self.spot.set({"while_mowing": False})["while_mowing"])
-        # a mode kept from a later version is not taken either
-        with open(self.spot.config, "w") as f:
-            json.dump({"mode": "extender_cellular"}, f)
-        self.assertEqual(self.make().status()["mode"], "off")
 
     def test_only_switching_off_goes_without_the_login(self):
         self.switch_on()
         for state in ("open", "unset", None):
             self.login = state
-            for params in ({"mode": "extender"}, {"ssid": "Garten"}, {"access": "internet"}, {},
-                           {"mode": "off", "password": SECRET + "!"}):
-                with self.assertRaises(Refused, msg=(state, params)) as refused:
-                    self.spot.set(params)
-                self.assertEqual(refused.exception.reason, "LOGIN_OPEN")
-        self.assertEqual((self.spot.status()["mode"], self.run.password), ("extender", SECRET))
+            with self.assertRaises(Refused, msg=state) as refused:
+                self.spot.set({"mode": "repeater"})
+            self.assertEqual(refused.exception.reason, "LOGIN_OPEN")
+        self.assertEqual(self.spot.status()["mode"], "repeater")
         self.assertEqual(self.spot.set({"mode": "off"})["mode"], "off")
-
-    def test_a_profile_that_is_not_written_changes_nothing(self):
-        self.run.fail = f"nmcli: bad secret {SECRET}"
-        with self.assertRaises(Refused) as refused:
-            self.spot.set({"mode": "extender", "password": SECRET})
-        self.assertEqual(refused.exception.reason, "INTERNAL")
-        self.assertNotIn(SECRET, str(refused.exception))
-        self.assertEqual(self.spot.status()["mode"], "off")
-        self.assertFalse(os.path.exists(self.spot.config))
 
     def test_a_set_ends_the_time_it_was_kept_off(self):
         self.switch_on()
@@ -724,7 +574,7 @@ class Settings(Base):
         self.later(5)
         self.spot.tick()
         self.heat(40)
-        self.spot.set({"mode": "extender"})
+        self.spot.set({"mode": "repeater"})
         self.spot.tick()
         self.assertEqual(self.shown()[0], "on")
 

@@ -101,7 +101,7 @@ def _reset_jobs(params):
 class Host:
     """updater: updater.Updater; watch: os_state.OsWatch; carrier: what runs the OS; publish(topic, text, retain,
     correlation=None) sends when connected; run: command.run; cellular: cellular.Cellular of a mower with a modem;
-    hotspot: hotspot.Hotspot of a mower that can open a WLAN for other devices."""
+    hotspot: hotspot.Hotspot of a mower that can repeat the home WLAN."""
 
     def __init__(self, paths, updater, watch, carrier, publish, run=command.run, auth=None, cellular=None,
                  hotspot=None):
@@ -168,7 +168,7 @@ class Host:
                 "trial": trial.active(self.paths), "wifi": self.wifi.status(),
                 "setup_wifi": {"until": self._setup_until} if self._setup_until else None,
                 "setup_wifi_gesture": self.gesture.describe(), "ssh": self.ssh.status(),
-                "hardware": self._drivers_on(), "hotspot": self.hotspot.status() if self.hotspot else None,
+                "hardware": self._drivers_on(), "repeater": self.hotspot.status() if self.hotspot else None,
                 **{f"{name}_failed": failed for name, failed in self.reboot_failed.items()}, **self._kernel_shown()}
 
     # The kernel and what of the hardware came up under it, and the features it lacks; only on a Tron.
@@ -184,7 +184,7 @@ class Host:
         return self.paths.env().get("MOWBITE_HARDWARE") != "false"
 
     # Sends mowbite/host/status when the OS, the trial period, the WLAN change, the setup WLAN, a failed restart into
-    # the USB mode, SSH, the drivers or the hotspot changed.
+    # the USB mode, SSH, the drivers or the repeater changed.
     def look(self):
         self._os = self.watch.read()
         if self.gesture.take():
@@ -357,7 +357,7 @@ class Host:
 
     def _hotspot(self):
         if self.hotspot is None:
-            raise Refused("UNSUPPORTED", "this mower opens no WLAN for other devices")
+            raise Refused("UNSUPPORTED", "this mower cannot repeat the home WLAN")
         return self.hotspot
 
     def _cellular_set(self, params):

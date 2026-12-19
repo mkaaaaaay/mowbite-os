@@ -78,7 +78,7 @@ class Paths:
         self.cellular_dir = p + "/userdata/mowbite-cellular"
         self.cellular_lock = p + "/run/mowbite-cellular.lock"
         self.lpac = p + "/usr/lib/mowbite/lpac"
-        # The WLAN for other devices (hotspot.py): what the platform can, the settings (root only), the lease the
+        # The repeater of the home WLAN (hotspot.py): what the platform can, the settings (root only), the lease the
         # service writes for the unit of the platform and the state that unit writes.
         self.hotspot_conf = p + "/usr/lib/mowbite/hotspot.conf"
         self.hotspot_dir = p + "/userdata/mowbite-hotspot"

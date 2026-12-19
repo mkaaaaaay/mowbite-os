@@ -7,10 +7,6 @@ each with a key of its own, and the outer listeners 1883 and 9001, which allow e
 is open and only the anteroom once it is armed. Accounts change by a reload (SIGHUP), which drops a client whose
 account is gone; arming and disarming restart the broker, which drops every connection.
 
-A mower that can open a WLAN for other devices (hotspot.py) has two guest listeners besides, with the accounts and
-rights of the outer ones but without anonymous clients: the rules of the host send the devices of that WLAN there
-and let nobody else in, so the anteroom cannot be reached from it.
-
 A mower whose broker still runs another configuration is migrated: the host writes this one and restarts the broker
 once the mower is at rest (at once when the list is armed), then starts again itself to connect internally.
 """
@@ -40,10 +36,6 @@ EVENT = "mowbite/host/event"
 CLIENT = re.compile(r"[A-Za-z0-9._-]{1,64}")
 SESSION_USER = re.compile(r"(?:d|ha)-[a-z0-9]{10}")
 INTERNAL_PORT = 1884
-# {outer listener: its guest listener}, MQTT and WebSocket.
-GUEST_PORTS = {1883: 1885, 9001: 9002}
-# Connections a guest listener takes: the WLAN of the guests holds few devices.
-GUEST_CONNECTIONS = 16
 INTERNAL_USERS = ("bridge", "host")
 # How many clients the broker has; with the status of the bridge the count of clients from outside while open.
 CLIENTS = "$SYS/broker/clients/connected"
@@ -102,14 +94,13 @@ def new_key():
 
 
 class BrokerFiles:
-    """The configuration of mosquitto and the files it names. run: command.run; guests: with the guest listeners."""
+    """The configuration of mosquitto and the files it names. run: command.run."""
 
-    def __init__(self, paths, run, guests=False):
+    def __init__(self, paths, run):
         self.paths, self.run = paths, run
         self.folder = paths.broker_files
-        # internal, MQTT, WebSocket; the guest listeners of the last two
+        # internal, MQTT, WebSocket
         self.ports = (INTERNAL_PORT, 1883, 9001)
-        self.guest_ports = tuple(GUEST_PORTS[port] for port in self.ports[1:]) if guests else ()
 
     def path(self, name):
         return os.path.join(self.folder, name)
@@ -131,10 +122,7 @@ class BrokerFiles:
                 f"listener {mqtt}\nmax_connections {OUTER_CONNECTIONS}\nallow_anonymous true\n"
                 f"password_file {f}/external.passwd\nacl_file {f}/external.acl\n\n"
                 f"listener {ws}\nprotocol websockets\nmax_connections {OUTER_CONNECTIONS}\nallow_anonymous true\n"
-                f"password_file {f}/external.passwd\nacl_file {f}/external.acl\n"
-                + "".join(f"\nlistener {port}\n{protocol}max_connections {GUEST_CONNECTIONS}\n"
-                          f"allow_anonymous false\npassword_file {f}/external.passwd\nacl_file {f}/external.acl\n"
-                          for port, protocol in zip(self.guest_ports, ("", "protocol websockets\n"))))
+                f"password_file {f}/external.passwd\nacl_file {f}/external.acl\n")
 
     def _write(self, path, text, mode=0o640):
         old = files.read_text(path)
@@ -258,10 +246,10 @@ class Auth:
     os_ready(since): the OS is not running or its robot_state came after since; connected()."""
 
     def __init__(self, paths, run, at_rest, quiet, info, read_topics=None, play=lambda notes: None,
-                 speaker=lambda: True, clock=time.time, guests=False):
+                 speaker=lambda: True, clock=time.time):
         read_topics = read_topics or (lambda: topics_of_os(paths))
         self.paths, self.run = paths, run
-        self.files = BrokerFiles(paths, run, guests)
+        self.files = BrokerFiles(paths, run)
         self.read_topics, self.play, self.clock = read_topics, play, clock
         self.quiet, self.speaker = quiet, speaker
         self.publish = lambda topic, text, retain: False

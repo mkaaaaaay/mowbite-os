@@ -106,8 +106,8 @@ def run():
 
     host = None
     rpc = None
-    # What the platform says about a WLAN for other devices, None without one.
-    guests = hotspot.platform(where)
+    # What the platform says about a repeater of the home WLAN, None without one.
+    repeats = hotspot.platform(where)
     sound = auth.OsSound(lambda: rpc)
     # The login plays on the speaker of the host where it has one (Tron), else on the one of the OS (xCore board).
     def host_speaker():
@@ -116,8 +116,7 @@ def run():
     login = auth.Auth(where, command.run, at_rest=lambda: host.login_rest() if host else "the host starts",
                       quiet=sound.quiet, info=lambda: {"name": None, "platform": tool.platform()},
                       speaker=lambda: host_speaker() or sound.speaker(),
-                      play=lambda notes: host and (host.gesture.play(notes) if host_speaker() else sound.play(notes)),
-                      guests=guests is not None)
+                      play=lambda notes: host and (host.gesture.play(notes) if host_speaker() else sound.play(notes)))
     try:
         session = gate.session_of_this_boot(where)
         login.prepare(at_rest=session is None or (session.get("clean") is False and session.get("state") == "IDLE"))
@@ -152,25 +151,25 @@ def run():
         except Exception as error:  # noqa: BLE001
             print(f"{name}: {type(error).__name__}: {error}", flush=True)
     tool.login_needs = login.target_refusal
-    # One table of rules for the service: the modem and the hotspot each hold their part of it.
+    # One table of rules for the service: the modem and the repeater each hold their part of it.
     table = nftables.Table()
     mobile = mobile_of(where, tool.platform(), client.publish, lambda: host.login_rest() is None, table)
     if mobile and tool.net:
         tool.net.may_download = mobile.downloads_allowed
-    guest_wlan = None
-    if guests is not None:
-        guest_wlan = hotspot.Hotspot(where, guests, table, auth.GUEST_PORTS,
-                                     login_state=lambda: login.login.state if login.mode == "login" else None,
-                                     at_rest=lambda: host.login_rest() is None,
-                                     setup_open=lambda: host.gesture.until() is not None)
+    repeater = None
+    if repeats is not None:
+        repeater = hotspot.Hotspot(where, repeats, table,
+                                   login_state=lambda: login.login.state if login.mode == "login" else None,
+                                   at_rest=lambda: host.login_rest() is None,
+                                   setup_open=lambda: host.gesture.until() is not None)
     host = service.Host(where, tool, os_state.OsWatch(where, service_os, tool), service_os, client.publish,
-                        auth=login if login.mode != "none" else None, cellular=mobile, hotspot=guest_wlan)
+                        auth=login if login.mode != "none" else None, cellular=mobile, hotspot=repeater)
     host.restart_self = lambda: stopping.append(True)
     client.start()
     if mobile:
         mobile.start()
-    if guest_wlan:
-        guest_wlan.start()
+    if repeater:
+        repeater.start()
     settle = Settle(tool, client)
 
     def alive():
@@ -180,8 +179,8 @@ def run():
         host.run(alive=alive, stop=lambda: bool(stopping))
     finally:
         notify("STOPPING=1")
-        if guest_wlan:
-            guest_wlan.stop()
+        if repeater:
+            repeater.stop()
         if mobile:
             mobile.stop()
         client.publish(service.HOST_STATUS, service.OFFLINE, True)

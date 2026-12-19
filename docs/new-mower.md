@@ -753,40 +753,41 @@ A silent one ends the process (code 86) and the launch starts a latched driver, 
   file, else through `sound.login_tone` on the speaker the OS plays (a board, once the owner confirmed it). A press
   always gets its tone; the drops of a waiting request and an open window stay away in the quiet time of the sounds,
   and `tone` of `mowbite/auth/status` says whether they can be heard now.
-- Hotspot (optional): a mower with a second WLAN interface can open a WLAN of its own next to the home WLAN. The
-  host decides and sets the firewall, the platform holds the access point. The platform names its part in
-  `/usr/lib/mowbite/hotspot.conf` (`unit`, `tool`, `iface`, `uplink_wifi`: the interface of the home WLAN, `net`: a
-  /24 for the guests with the mower on its first address, `max_devices`); without the file the mower has no
-  hotspot (`hotspot` of `mowbite/host/status` is null, the calls answer UNSUPPORTED). `<tool> profile` reads two
-  lines from stdin, name and password (1 to 32 and 12 to 63 printable ASCII characters), writes the NetworkManager profile and ends with 0 only once NetworkManager has it as given;
-  `<tool> password` prints the password; neither logs a value. The host lends the interface with
-  `/run/mowbite/hotspot.lease`, one line `<end> <way out>` (end in whole seconds of CLOCK_BOOTTIME, the way out an
-  interface), written once its rules for that way are set and read back and renewed while they hold, and starts the
-  unit. The unit holds the access point only while the lease runs and its way out is there (the home WLAN connected,
-  another interface with an address) and writes `/run/mowbite/hotspot.state` new every poll: `state` (up, held,
-  down), `reason` of a held one (SETUP_AP, NO_UPLINK, ADDRESS_CLASH: `net` overlaps a network of the mower,
-  RADAR_CHANNEL: the home WLAN is on a channel the chip may not open an access point on, AP_FAILED), `devices` (a
-  count, nothing else of a guest is written anywhere), `since` and `at` (seconds of CLOCK_BOOTTIME). The setup
-  access point comes first on the interface. IPv4 forwarding is on only while the access point is up, switched by
-  the unit and read back, and off again when it ends, also after a kill (`ExecStopPost`). The Tron:
-  `mowbite-hotspot.service`, `/usr/lib/mowbite/hotspot`, wlan1 next to wlan0; one radio, so the access point follows
-  the channel of the home WLAN (the profile names neither band nor channel) and every packet is sent twice.
-  What the host does with it (`host/mowbite_host/hotspot.py`, the same for every platform): the owner switches
-  the hotspot with `host.hotspot_set` and reads it with `host.hotspot_get`, both only in the box of the login
-  (`auth.confirmed`) and only from a device of the app; anything but switching off needs the login with a password,
-  and a login that is opened switches the hotspot off for good. `hotspot` of `mowbite/host/status` is null without
-  the file, else `{state, reason, devices, mode, ssid, access, ...}` without the password: `state` off, on or held,
-  `reason` of a held one from the unit or LOGIN, MOWING (the mower is not at rest), HOT, NO_FIREWALL. The rules
-  (`nftables.py`, part guests of the table `inet mowbite`) let a guest reach DHCP and DNS on the mower and the
-  internet over `uplink_wifi`, with the addresses of `net` hidden behind the mower, never a private address behind
-  it, another guest or the mobile interface; with `access` app also the guest listeners of the broker (1885 and
-  9002, where the ports 1883 and 9001 of the app are redirected), which take no client without an account. While the
-  hotspot is off nothing is forwarded from or to `iface`. Two optional lines of `hotspot.conf` replace the cautious
-  values of the host once the platform measured its own: `rate_mbit` (1 to 1000, forwarded each way, more is
-  dropped; 10 without) and `hot_c` (40 to 100, the temperature of the hottest thermal zone above which the hotspot
-  goes off for 10 min; 70 without). A platform needs at least one thermal zone the kernel shows in
-  `/sys/class/thermal`; without a temperature there is no hotspot. Try the rules with real packets:
-  `python3 -I host/test/test_hotspot.py` (it needs `unshare -rn` and libnftables).
+- Repeater (optional): a mower with a second WLAN interface can send the home WLAN on under its name and key, as a
+  repeater without WDS: devices that join get their address from the router and are in the home network both ways.
+  The host decides and sets the firewall, the platform holds the access point and its helper. The platform names
+  its part in `/usr/lib/mowbite/hotspot.conf` (`unit`, `iface`, `uplink_wifi`: the interface of the home WLAN, and
+  for itself `tool`); without the file the mower has no repeater (`repeater` of `mowbite/host/status` is null, the
+  calls answer UNSUPPORTED). The host lends the interface with `/run/mowbite/hotspot.lease`, one line
+  `<end> <uplink_wifi>` (end in whole seconds of CLOCK_BOOTTIME), written once its rules are set and read back and
+  renewed while they hold, and starts the unit. The unit holds the access point only while the lease runs and the
+  home WLAN is connected, copies name and key from the profile of the home WLAN into the profile of the access point
+  only (root, removed at each closing), sets and reads back the kernel switches (IPv4 forwarding, proxy ARP and
+  proxy_arp_pvlan on `iface`, none on `uplink_wifi`) and runs the helper (`host/mowbite_host/programs/repeater.py`
+  from the installed host: hands DHCP on to the router unchanged, takes a device by the router's DHCPACK or an
+  unanswered ARP probe, sets a route to each device over `iface` and answers for it in the home WLAN; at most 16
+  devices, never the router, the mower, network or broadcast address). It writes `/run/mowbite/hotspot.state` new
+  every poll: `state` (up, held, down), `reason` of a held one (SETUP_AP, NO_UPLINK, RADAR_CHANNEL: the home WLAN is
+  on a channel the chip may not open an access point on and not to be had on 2.4 GHz, KEY_UNSUPPORTED: open, WPA3
+  only or Enterprise, AP_FAILED, HELPER_FAILED), `devices` (a count, nothing else of a device is written anywhere),
+  `since` and `at`. The setup access point comes first on the interface. The Tron: `mowbite-hotspot.service`,
+  `/usr/lib/mowbite/hotspot`, the helper in `mowbite-repeater.service` (own user, only CAP_NET_RAW and
+  CAP_NET_ADMIN), wlan1 next to wlan0 with ap-isolation; one radio, so the access point follows the channel of the
+  home WLAN and every packet is sent twice.
+  What the host does with it (`host/mowbite_host/hotspot.py`, the same for every platform): the owner switches it
+  with `host.hotspot_set {mode: off|repeater}` and reads it with `host.hotspot_get`, both only in the box of the
+  login (`auth.confirmed`) and only from a device of the app; switching on needs the login with a password, and a
+  login that is opened switches it off for good. `repeater` of `mowbite/host/status` is `{mode, state, reason,
+  devices}`: `state` off, on or held, `reason` of a held one from the unit or LOGIN, MOWING (the mower is not at
+  rest), HOT, NO_FIREWALL. The rules (`nftables.py`, part repeater of the table `inet mowbite`) forward IPv4 between
+  `iface` and `uplink_wifi` and between two devices on `iface`, no NAT, nothing to the mobile interface; a packet
+  from `iface` counts only when the route back to its source leads over `iface` (fib, so only the addresses the
+  helper took), to the mower as well. While the repeater is off nothing is forwarded from or to `iface`. One
+  optional line of `hotspot.conf` replaces the cautious value of the host once the platform measured its own:
+  `hot_c` (40 to 100, the temperature of the hottest thermal zone above which the repeater goes off for 10 min; 70
+  without). A platform needs at least one thermal zone the kernel shows in `/sys/class/thermal`; without a
+  temperature there is no repeater. Try the rules with real packets: `python3 -I host/test/test_hotspot.py` (it
+  needs `unshare -rn`, iproute2 and libnftables).
 - SSH of the owner (optional): `host.ssh` turns SSH on with a password of root the owner gives, or off; it is off
   from the start. The host handles it only where `/etc/ssh/sshd_config.d/mowbite.conf` is (the rootfs of MowBite:
   root with a password from private networks only) and sshd starts by `ssh.socket`; `ssh` of `mowbite/host/status`
