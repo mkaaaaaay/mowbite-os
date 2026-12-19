@@ -550,7 +550,7 @@ class FakeNft:
 
 class Firewall(unittest.TestCase):
     def test_rules(self):
-        chains = nftables.mobile("usb0", (32768, 60999)).chains
+        chains = nftables.mobile("usb0", (32768, 60999))
         self.assertEqual(sorted(chains), ["forward", "input", "mobile"])
         from_net = {"match": {"op": "==", "left": {"meta": {"key": "iifname"}}, "right": "usb0"}}
         to_net = {"match": {"op": "==", "left": {"meta": {"key": "oifname"}}, "right": "usb0"}}
@@ -572,7 +572,7 @@ class Firewall(unittest.TestCase):
         self.assertEqual([rule[0]["match"]["right"] for rule in mobile[5:8]],
                          ["echo-reply", "destination-unreachable", "time-exceeded"])
         # a range of one port is the port, as the library lists it
-        self.assertEqual(nftables.mobile("usb0", (40000, 40000)).chains["mobile"][2][1]["match"]["right"], 40000)
+        self.assertEqual(nftables.mobile("usb0", (40000, 40000))["mobile"][2][1]["match"]["right"], 40000)
 
     def test_bad_values(self):
         for net, ports in (('usb0" -j ACCEPT', (32768, 60999)), ("usb0", (1024, 60999)), ("usb0", (60999, 32768)),

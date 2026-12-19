@@ -147,7 +147,7 @@ class Host:
             "host.usb_mode": self._usb_mode,
             "host.kernel_probe": self._kernel_probe,
             "host.ssh": self._ssh,
-            "host.hotspot_get": lambda p: self._hotspot().get(),
+            "host.hotspot_get": lambda p: self._hotspot().status(),
             "host.hotspot_set": lambda p: self._hotspot().set(p),
         }
         if cellular:

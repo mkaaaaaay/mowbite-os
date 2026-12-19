@@ -12,7 +12,7 @@ The mower comes first: no repeater without a login that has a password (a login 
 good), while the mower is not at rest, above a temperature of its processor or without the rules. Name and key of the
 home WLAN stay with the unit; nothing about the devices but their number is kept or shown.
 
-One thread does the periodic work (run); set() and get() come from the main loop of the service.
+One thread does the periodic work (run); set() and status() come from the main loop of the service.
 """
 import collections
 import glob
@@ -133,13 +133,9 @@ class Hotspot:
             state, reason, devices = self._shown
             return {"mode": self._mode, "state": state, "reason": reason, "devices": devices}
 
-    def get(self):
-        """host.hotspot_get, in the box only."""
-        return self.status()
-
     def set(self, params):
         """host.hotspot_set, in the box only: {mode}. Anything but switching off needs the armed login. Raises
-        Invalid or Refused; answers get()."""
+        Invalid or Refused; answers status()."""
         unknown = sorted(set(params) - {"mode"})
         if unknown:
             raise Invalid(unknown[0], f"host.hotspot_set takes mode, not {', '.join(unknown)}")
@@ -156,7 +152,7 @@ class Hotspot:
             self._save()
             self._due = True
         self._wake.set()
-        return self.get()
+        return self.status()
 
     def _save(self):
         os.makedirs(os.path.dirname(self.config), mode=0o700, exist_ok=True)
@@ -253,7 +249,7 @@ class Hotspot:
     def _hold_open(self, now):
         p = self.platform
         try:
-            self.table.hold("repeater", nftables.repeater_on(p.iface, p.uplink_wifi))
+            self.table.hold(nftables.REPEATER, nftables.repeater_on(p.iface, p.uplink_wifi))
         except (nftables.Unavailable, OSError, ValueError) as error:
             return "NO_FIREWALL", f"no rules for the repeater: {error}"
         self._open = True
@@ -287,7 +283,7 @@ class Hotspot:
         was_open, self._open = self._open, False
         if was_open or check or now >= self._closed_check:
             try:
-                self.table.hold("repeater", nftables.repeater_off(p.iface))
+                self.table.hold(nftables.REPEATER, nftables.repeater_off(p.iface))
                 self._closed_check = now + OFF_CHECK_S
             except (nftables.Unavailable, OSError, ValueError) as error:
                 self._closed_check = 0.0

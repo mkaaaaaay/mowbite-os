@@ -1097,15 +1097,12 @@ class FakeHotspot:
     def status(self):
         return {"mode": "off", "state": self.state, "reason": None, "devices": 0}
 
-    def get(self):
-        return self.status()
-
     def set(self, params):
         self.calls.append(params)
         if "color" in params:
             from mowbite_host import hotspot
             raise hotspot.Invalid("color", "host.hotspot_set takes no color")
-        return self.get()
+        return self.status()
 
 
 class HotspotTest(HostBase):

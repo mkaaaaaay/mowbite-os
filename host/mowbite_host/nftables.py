@@ -17,7 +17,6 @@ that changes sets the whole table anew. After setting, and at every later check,
 what was asked for; anything else in it is replaced. Tables of others stay as they are: a rule of theirs cannot let
 through what a chain here drops.
 """
-import collections
 import json
 import os
 import re
@@ -34,16 +33,14 @@ INTERFACE = re.compile(r"[a-z][a-z0-9]{0,14}")
 # Sources whose answers come in over UDP: DNS, NTP, DHCP (server port 67 to the client port 68).
 UDP_ANSWERS = (53, 123)
 ICMP_TYPES = ("echo-reply", "destination-unreachable", "time-exceeded")
-# Base chains: (type, hook, priority); packets pass unless a rule drops them. A table holds those that have rules.
-BASE = {"input": ("filter", "input", 0), "forward": ("filter", "forward", 0)}
-MOBILE = "mobile"
-# The parts of the table in the order of their rules in a base chain.
-PARTS = ("mobile", "repeater")
-REPEATER = "repeater"
+# Base chains, each a filter at its hook of the same name, priority 0; packets pass unless a rule drops them. A table
+# holds those that have rules.
+BASE = ("input", "forward")
+MOBILE, REPEATER = "mobile", "repeater"
+# The parts of the table in the order of their rules in a base chain; a part is {chain: [rule]}, each rule the list of
+# its expressions as libnftables prints them.
+PARTS = (MOBILE, REPEATER)
 ACCEPT, DROP = {"accept": None}, {"drop": None}
-
-# chains: {chain: [rule]}, each rule the list of its expressions as libnftables prints them.
-Part = collections.namedtuple("Part", "chains")
 
 
 class Unavailable(Exception):
@@ -64,7 +61,6 @@ def _payload(protocol, field):
 
 def _jump(chain):
     return {"jump": {"target": chain}}
-
 
 
 def _interface(name):
@@ -89,15 +85,15 @@ def mobile(net, ports):
     chain.append([_match(_payload("udp", "sport"), 67), _match(_payload("udp", "dport"), 68), ACCEPT])
     chain += [[_match(_payload("icmp", "type"), kind), ACCEPT] for kind in ICMP_TYPES]
     chain.append([DROP])
-    return Part({"input": [[from_net, _jump(MOBILE)]],
-                 "forward": [[from_net, DROP], [_match(_meta("oifname"), net), DROP]], MOBILE: chain})
+    return {"input": [[from_net, _jump(MOBILE)]],
+            "forward": [[from_net, DROP], [_match(_meta("oifname"), net), DROP]], MOBILE: chain}
 
 
 def repeater_off(iface):
     """The part for the interface of the repeater while it is off (the setup WLAN may use the interface: what comes in
     from it stays free): nothing is forwarded from or to it."""
     _interface(iface)
-    return Part({"forward": [[_match(_meta("iifname"), iface), DROP], [_match(_meta("oifname"), iface), DROP]]})
+    return {"forward": [[_match(_meta("iifname"), iface), DROP], [_match(_meta("oifname"), iface), DROP]]}
 
 
 def repeater_on(iface, way):
@@ -117,36 +113,34 @@ def repeater_on(iface, way):
     # back to its source over the interface it came in by; the rest returns.
     checks = [[_match(_meta("nfproto"), "ipv4", "!="), DROP],
               [_match({"fib": {"result": "oif", "flags": ["saddr", "iif"]}}, False), DROP]]
-    return Part({"input": [[from_ap, _jump(REPEATER)]],
-                 "forward": [[from_ap, _jump(REPEATER)], [from_ap, to_way, ACCEPT], [from_ap, to_ap, ACCEPT],
-                             [from_ap, DROP], [from_way, to_ap, ipv4, ACCEPT], [to_ap, DROP],
-                             [from_way, to_way, DROP]],
-                 REPEATER: checks})
+    return {"input": [[from_ap, _jump(REPEATER)]],
+            "forward": [[from_ap, _jump(REPEATER)], [from_ap, to_way, ACCEPT], [from_ap, to_ap, ACCEPT],
+                        [from_ap, DROP], [from_way, to_ap, ipv4, ACCEPT], [to_ap, DROP], [from_way, to_way, DROP]],
+            REPEATER: checks}
 
 
 def merged(parts):
-    """One Part of {name: Part}: the base chains first, each with the rules of the parts in the order of PARTS; a
+    """One part of {name: part}: the base chains first, each with the rules of the parts in the order of PARTS; a
     chain of a part's own belongs to that part alone."""
     chains = {}
     held = [parts[name] for name in PARTS if name in parts]
     for base in BASE:
-        entries = [rule for part in held for rule in part.chains.get(base, ())]
+        entries = [rule for part in held for rule in part.get(base, ())]
         if entries:
             chains[base] = entries
     for part in held:
-        for name, entries in part.chains.items():
+        for name, entries in part.items():
             if name not in BASE:
                 if name in chains:
                     raise ValueError(name)
                 chains[name] = list(entries)
-    return Part(chains)
+    return chains
 
 
 def _chain(name):
     chain = {"family": FAMILY, "table": NAME, "name": name}
     if name in BASE:
-        kind, hook, prio = BASE[name]
-        chain.update(type=kind, hook=hook, prio=prio, policy="accept")
+        chain.update(type="filter", hook=name, prio=0, policy="accept")
     return chain
 
 
@@ -155,16 +149,16 @@ def commands(part):
     table = {"table": {"family": FAMILY, "name": NAME}}
     # Deleting needs a table that is there; all of this is one transaction.
     out = [{"add": table}, {"delete": table}, {"add": table}]
-    out += [{"add": {"chain": _chain(name)}} for name in part.chains]
+    out += [{"add": {"chain": _chain(name)}} for name in part]
     out += [{"add": {"rule": {"family": FAMILY, "table": NAME, "chain": name, "expr": expr}}}
-            for name, entries in part.chains.items() for expr in entries]
+            for name, entries in part.items() for expr in entries]
     return out
 
 
 def expected(part):
     """What normalized() makes of the listing of a table that holds part and nothing else."""
-    return {"table": {"family": FAMILY, "name": NAME}, "chains": {name: _chain(name) for name in part.chains},
-            "rules": {name: list(entries) for name, entries in part.chains.items()}, "other": []}
+    return {"table": {"family": FAMILY, "name": NAME}, "chains": {name: _chain(name) for name in part},
+            "rules": {name: list(entries) for name, entries in part.items()}, "other": []}
 
 
 def normalized(listing):

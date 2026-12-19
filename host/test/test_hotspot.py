@@ -47,10 +47,10 @@ JUMP = {"jump": {"target": "repeater"}}
 class Rules(unittest.TestCase):
     def test_off_forwards_nothing_and_leaves_what_comes_in(self):
         # what comes in from the interface stays free for the setup WLAN
-        self.assertEqual(off().chains, {"forward": [[FROM_AP, DROP], [TO_AP, DROP]]})
+        self.assertEqual(off(), {"forward": [[FROM_AP, DROP], [TO_AP, DROP]]})
 
     def test_on_forwards_ipv4_between_the_access_point_and_the_home_wlan(self):
-        chains = on().chains
+        chains = on()
         self.assertEqual(sorted(chains), ["forward", "input", "repeater"])
         # every packet from the access point passes the checks first, to the mower as well
         self.assertEqual(chains["input"], [[FROM_AP, JUMP]])
@@ -62,7 +62,7 @@ class Rules(unittest.TestCase):
         self.assertNotIn("masquerade", json.dumps(chains))
 
     def test_a_source_counts_only_with_its_route_back_over_the_access_point(self):
-        self.assertEqual(on().chains["repeater"],
+        self.assertEqual(on()["repeater"],
                          [[match({"meta": {"key": "nfproto"}}, "ipv4", "!="), DROP],
                           [match({"fib": {"result": "oif", "flags": ["saddr", "iif"]}}, False), DROP]])
 
@@ -76,13 +76,13 @@ class Rules(unittest.TestCase):
     def test_parts_share_the_base_chains_mobile_first(self):
         mobile = nftables.mobile("usb0", (32768, 60999))
         whole = nftables.merged({"repeater": on(), "mobile": mobile})
-        self.assertEqual(list(whole.chains), ["input", "forward", "mobile", "repeater"])
+        self.assertEqual(list(whole), ["input", "forward", "mobile", "repeater"])
         for base in ("input", "forward"):
-            self.assertEqual(whole.chains[base], mobile.chains[base] + on().chains[base])
+            self.assertEqual(whole[base], mobile[base] + on()[base])
         self.assertEqual(nftables.merged({"mobile": mobile}), mobile)
         # a chain of its own belongs to one part
         with self.assertRaises(ValueError):
-            nftables.merged({"mobile": mobile, "repeater": nftables.Part({"mobile": [[DROP]]})})
+            nftables.merged({"mobile": mobile, "repeater": {"mobile": [[DROP]]}})
         cmds = nftables.commands(whole)
         kinds = [next(iter(cmd["add"])) for cmd in cmds[3:]]
         self.assertEqual(kinds[:4], ["chain"] * 4)
@@ -103,7 +103,7 @@ class Rules(unittest.TestCase):
         nft.table.append({"set": {"family": "inet", "table": "mowbite", "name": "tries", "type": "ipv4_addr"}})
         self.assertTrue(table.hold("repeater", on()))
         # a part that cannot be set does not count as held: the next hold of the other part keeps the old one
-        nft.forgets = off().chains["forward"][-1]
+        nft.forgets = off()["forward"][-1]
         with self.assertRaisesRegex(nftables.Unavailable, "read back differ"):
             table.hold("repeater", off())
         nft.forgets = None
@@ -182,7 +182,7 @@ class Table:
         assert name == "repeater"
         if self.down:
             raise nftables.Unavailable("libnftables (2): no libnftables.so.1")
-        kind = "rules on" if "repeater" in part.chains else "rules off"
+        kind = "rules on" if "repeater" in part else "rules off"
         changed = part != self.part
         self.part = part
         if changed:
@@ -257,9 +257,9 @@ class Platform(Base):
         with open(self.paths.hotspot_conf, "a") as f:
             f.write("hot_c=65\n")
         self.assertEqual(hotspot.platform(self.paths).hot, 65)
-        # lines for the unit alone are no matter of the host
+        # other lines are no matter of the host
         with open(self.paths.hotspot_conf, "a") as f:
-            f.write("tool=/usr/lib/mowbite/hotspot\nnet=10.88.7.0/24\n")
+            f.write("other=1\n")
         self.assertEqual(hotspot.platform(self.paths).hot, 65)
 
     def test_no_file_or_one_that_does_not_fit_means_no_repeater(self):
@@ -527,10 +527,9 @@ class Switch(Base):
 
 
 class Settings(Base):
-    def test_status_and_get(self):
+    def test_status(self):
         status = {"mode": "off", "state": "off", "reason": None, "devices": 0}
         self.assertEqual(self.spot.status(), status)
-        self.assertEqual(self.spot.get(), status)
 
     def test_only_the_mode_is_kept(self):
         self.switch_on()
