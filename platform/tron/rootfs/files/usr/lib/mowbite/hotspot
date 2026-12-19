@@ -44,6 +44,8 @@ MAX_LEASE_S=120
 # nmcli waits this long for the access point; the report must not get older than the host accepts (15 s).
 UP_WAIT_S=8
 PROFILE=mowbite-hotspot
+# Why the key of the home WLAN was last refused, empty while it is fine.
+KEY_NOTE=""
 HELPER=mowbite-repeater.service
 FILE=$NM_DIR/$PROFILE.nmconnection
 LEASE=$RUN/hotspot.lease
@@ -106,10 +108,16 @@ setup_first() { setup_has_it || { [ -e "$TRIAL" ] && ! connected; }; }
 # The home WLAN uses a key the access point can repeat: WPA2 with a password kept in the profile (not open, not WPA3
 # alone, not enterprise).
 key_ok() {
-    local psk
-    [ "$(setting "$1" 802-11-wireless-security.key-mgmt)" = wpa-psk ] || return 1
+    local mgmt psk note=""
+    mgmt=$(setting "$1" 802-11-wireless-security.key-mgmt)
     psk=$(setting "$1" 802-11-wireless-security.psk)
-    [[ $psk =~ ^[\ -~]{8,63}$ || $psk =~ ^[0-9a-fA-F]{64}$ ]]
+    if [ "$mgmt" != wpa-psk ]; then note="key management ${mgmt:-none}"
+    elif [ -z "$psk" ]; then note="key empty"
+    elif ! [[ $psk =~ ^[\ -~]{8,63}$ || $psk =~ ^[0-9a-fA-F]{64}$ ]]; then note="key not 8-63 printable or 64 hex"
+    fi
+    # Said once per change, without the key.
+    [ "$note" = "$KEY_NOTE" ] || { [ -z "$note" ] || log "home WLAN $note"; KEY_NOTE=$note; }
+    [ -z "$note" ]
 }
 
 # The name and the key of the home WLAN as one hash, to see a change without keeping either.

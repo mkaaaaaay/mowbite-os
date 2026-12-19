@@ -420,6 +420,17 @@ class TestHeld(Case):
                 os.remove(os.path.join(self.run_dir, "hotspot.state"))
         self.assertNotIn(UP, self.calls())
 
+    def test_the_refused_key_is_named_once_without_the_key(self):
+        self.put("home_psk", "kurz\n")
+        self.lease(1030)
+        p = self.start()
+        self.wait_report("held", "KEY_UNSUPPORTED")
+        time.sleep(2.5)
+        p.kill()
+        out = p.communicate()[0]
+        self.assertEqual(out.count("home WLAN key not 8-63 printable or 64 hex"), 1)
+        self.assertNotIn("kurz", out)
+
     def test_a_failing_access_point_is_tried_again_later(self):
         self.put("fail_up", "")
         self.lease(1030)
