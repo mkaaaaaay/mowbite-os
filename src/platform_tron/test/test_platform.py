@@ -5,7 +5,9 @@ Run in a sourced workspace (stack.py of mowbite_bringup): python3 -m pytest /ws/
 """
 import functools
 import os
+import re
 import sys
+from xml.etree import ElementTree
 
 import pytest
 import yaml
@@ -323,3 +325,10 @@ def test_the_left_picture_is_a_side_node_of_its_own(launched):
 def test_the_switches_go_before_the_files(executables, vendor_ai):
     assert "tron_vision_node" not in executables(vision="off", right_node="side")
     assert executables(vision="off").count("tron_vision_node") == 1
+
+
+def test_each_package_the_platform_starts_is_an_exec_depend():
+    with open(os.path.join(HERE, "..", "platform.py")) as f:
+        started = set(re.findall(r'package="(\w+)"', f.read()))
+    depends = {e.text for e in ElementTree.parse(os.path.join(HERE, "..", "package.xml")).iter("exec_depend")}
+    assert started and started <= depends, started - depends

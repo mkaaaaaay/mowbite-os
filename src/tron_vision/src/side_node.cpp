@@ -86,10 +86,11 @@ SideNode::SideNode(const rclcpp::NodeOptions& options, std::unique_ptr<Camera> c
   loop_ = std::make_unique<PreviewLoop>(std::move(config), *camera_, *guard_, MonotonicSeconds, video_->Stream());
   unlock_srv_ = OfferUnlock(*this, camera_entry_.id, unlock_requests_, [this] { wake_.notify_all(); });
 
-  // The only publishers of this process; test_side_node checks the list.
+  // The only publishers of this process; test_side_node checks the list. Absolute names, so that an instance in a
+  // namespace of its own publishes on the same topics.
   cameras_pub_ = create_publisher<mowbite_msgs::msg::Camera>(
-      "hw/cameras", rclcpp::QoS(rclcpp::KeepLast(4)).reliable().transient_local());
-  picture_pub_ = create_publisher<sensor_msgs::msg::CompressedImage>("camera/" + camera_id_ + "/jpeg",
+      "/hw/cameras", rclcpp::QoS(rclcpp::KeepLast(4)).reliable().transient_local());
+  picture_pub_ = create_publisher<sensor_msgs::msg::CompressedImage>("/camera/" + camera_id_ + "/jpeg",
                                                                      rclcpp::QoS(rclcpp::KeepLast(1)).best_effort());
 
   thread_ = std::thread([this] { Run(); });

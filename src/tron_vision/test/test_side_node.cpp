@@ -179,6 +179,29 @@ TEST_F(SideNodeTest, ShowsTheLeftCameraUnderItsId) {
 }
 
 // A camera locked after a crash comes back over camera/<id>/unlock, without a restart of the process.
+// In the namespace /left, as platform.py starts it without the camera AI: the camera and its pictures stay on the
+// topics of the stack.
+TEST_F(SideNodeTest, InANamespacePublishesOnTheTopicsOfTheStack) {
+  rclcpp::NodeOptions options = Options();
+  options.arguments({"--ros-args", "-r", "__ns:=/left"});
+  options.parameter_overrides({{"camera_id", "oa_left"},
+                               {"crash_dir", Dir()},
+                               {"max_rss_mb", 8192},
+                               {"video", false},
+                               {"rtsp_port", 0},
+                               {"encoder_library", std::string(FAKE_MPP_LIB)}});
+  auto node = std::make_shared<SideNode>(options);
+  Spin spin(node);
+  EXPECT_STREQ(node->get_namespace(), "/left");
+  const auto publishers =
+      node->get_node_graph_interface()->get_publisher_names_and_types_by_node("tron_side", "/left");
+  EXPECT_TRUE(publishers.count("/hw/cameras"));
+  EXPECT_TRUE(publishers.count("/camera/oa_left/jpeg"));
+  const std::vector<Camera> got = Entries([](const Camera& c) { return c.id == "oa_left"; });
+  ASSERT_FALSE(got.empty());
+  EXPECT_EQ(got.back().id, "oa_left");
+}
+
 TEST_F(SideNodeTest, UnlockOverTheServiceFreesTheCamera) {
   std::ofstream(Dir() + "/locked-oa_right") << "1700000000 Oops\n";
   auto node = std::make_shared<SideNode>(Options());
