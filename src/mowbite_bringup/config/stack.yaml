@@ -106,7 +106,7 @@ mowbite_localization:
     accuracy_growth_per_m: <platform>
     accuracy_growth_per_s: <platform>
     # On a slope the base slides as well: the way counts accuracy_slope_growth_per_m more per m, none up to a tilt of
-    # accuracy_slope_start degrees, all of it from accuracy_slope_full, linear between, also in the spread of the filter.
+    # accuracy_slope_start degrees, all of it from accuracy_slope_full, linear between; the filter stays as on level.
     accuracy_slope_growth_per_m: <platform>
     accuracy_slope_start: 4.0
     accuracy_slope_full: 11.0

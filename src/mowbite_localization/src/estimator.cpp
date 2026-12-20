@@ -75,12 +75,12 @@ bool Estimator::AddImu(double t, double rate) {
   turn_rate_ = bias_.Corrected(rate);
   gyro_heading_ = WrapAngle(gyro_heading_ + turn_rate_ * dt);
   motion_ = Motion{t, speed * dt, turn_rate_ * dt, bias_.holding() ? 0.0 : dt, bias_.holding()};
-  // Wheels that turn the base more or less than the gyro, and the way on a slope, where the base slides too.
-  const double slip = (fresh ? 0.5 * wheel_distance_ * std::abs(wheel_turn - turn_rate_) * dt : 0.0) +
-                      config_.accuracy.SlopeGrowth(TiltAngle(TiltAt(t))) * std::abs(motion_.distance);
+  const double slip = fresh ? 0.5 * wheel_distance_ * std::abs(wheel_turn - turn_rate_) * dt : 0.0;
   filter_.Predict(motion_.distance, motion_.turn, motion_.gyro_time, slip);
   accuracy_.OnDistance(motion_.distance);
-  accuracy_.OnSlip(fresh ? slip : config_.stale_wheel_speed * dt);
+  // On a slope the base slides as well: only the accuracy takes it, the filter judges returning fixes as on level.
+  const double slope = config_.accuracy.SlopeGrowth(TiltAngle(TiltAt(t))) * std::abs(motion_.distance);
+  accuracy_.OnSlip(fresh ? slip + slope : config_.stale_wheel_speed * dt);
   Remember(t);
   return true;
 }

@@ -38,6 +38,9 @@ double SpeedPlan::At(size_t segment, double remaining) const {
 double SpeedPlan::Floor(size_t segment) const { return std::min(limits_.creep_speed, cap_[segment]); }
 
 double SlopeCap::Update(double roll, double pitch, double t) {
+  if (last_ && !(t - *last_ <= kSlopeGap)) below_since_.reset();
+  last_ = t;
+  if (!std::isfinite(roll) || !std::isfinite(pitch)) below_since_.reset();
   if (std::isfinite(roll) && std::isfinite(pitch) && config_.speed > 0) {
     tilt_ = std::acos(std::clamp(std::cos(roll) * std::cos(pitch), -1.0, 1.0));
     if (tilt_ > config_.angle) {

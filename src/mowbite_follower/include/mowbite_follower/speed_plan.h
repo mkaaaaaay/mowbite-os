@@ -41,8 +41,8 @@ class SlopeCap {
  public:
   explicit SlopeCap(const SlopeConfig& config) : config_(config) {}
 
-  // Roll and pitch (rad) at t (s); an unknown tilt (no number) leaves the cap as it is. The cap in m/s, infinite
-  // while it does not hold.
+  // Roll and pitch (rad) at t (s); an unknown tilt (no number) leaves the cap as it is and, like a gap of more than
+  // kSlopeGap s between calls, starts the release time again. The cap in m/s, infinite while it does not hold.
   double Update(double roll, double pitch, double t);
   bool active() const { return active_; }
   // rad off the vertical by the last known roll and pitch.
@@ -53,7 +53,11 @@ class SlopeCap {
   bool active_ = false;
   double tilt_ = 0;
   std::optional<double> below_since_;
+  std::optional<double> last_;
 };
+
+// s between two tilts of SlopeCap beyond which the release time starts again.
+constexpr double kSlopeGap = 0.5;
 
 // The highest speed along a path, computed once per path: a cap per segment and, going back from every stop (corners
 // and the end), the speed from which the mower can still brake to creep_speed there.

@@ -524,7 +524,7 @@ TEST(L7Accuracy, GrowsWithWayAndTime) {
   EXPECT_NEAR(w.est.PositionAccuracy(w.t), 0.02, 1e-9);
 }
 
-// L7: on a slope the way counts more, none below slope_start, all of it from slope_full; the filter spreads as much.
+// L7: on a slope the way counts more, none below slope_start, all of it from slope_full; the filter stays as on level.
 TEST(L7Accuracy, GrowsFasterOnASlope) {
   EstimatorConfig config;
   config.accuracy.slope_growth_per_m = 0.1;
@@ -544,7 +544,7 @@ TEST(L7Accuracy, GrowsFasterOnASlope) {
   EXPECT_NEAR(drive(0.0, -11.0 * kDeg).first, level + 0.06, 1e-6);
   const auto [steep, steep_spread] = drive(-15.0 * kDeg, 0.0);
   EXPECT_NEAR(steep, level + 0.06, 1e-6);
-  EXPECT_GT(steep_spread, level_spread + 0.05);
+  EXPECT_NEAR(steep_spread, level_spread, 1e-9);
 }
 
 TEST(L7Accuracy, ExpiresAndTheLimitsOfTheLogicReplaceTheDefaults) {

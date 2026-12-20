@@ -197,8 +197,9 @@ PathFollower::Command PathFollower::Follow(const Pose2& pose, const Pose2& trave
   }
 
   const double to_next = path_.s(foot.segment + 1) - foot.along;
-  double speed =
-      std::min({plan_.At(foot.segment, to_next), speed_ + config_.speed.acceleration * step_dt_, speed_cap_});
+  // Onto a lower cap the mower brakes as before a corner.
+  const double cap = std::max(speed_cap_, speed_ - config_.speed.deceleration * step_dt_);
+  double speed = std::min({plan_.At(foot.segment, to_next), speed_ + config_.speed.acceleration * step_dt_, cap});
   speed = std::max(speed, plan_.Floor(foot.segment));
   double angular = 0;
   if (!config_.straight) {

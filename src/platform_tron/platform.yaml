@@ -149,7 +149,8 @@ mowbite_localization:
     accuracy_growth_per_m: 0.05
     accuracy_growth_per_s: 0.01
     # Replays of Tron drives without RTK in another stack: at 8 degrees and more the p90 error was 0.18 m after 1 m and
-    # 0.53 m after 5 m, on level lawn 0.07 and 0.15 m. Assumption until measured: 0.15 m per m from 11 degrees.
+    # 0.53 m after 5 m, on level lawn 0.07 and 0.15 m. Assumption until measured: 0.10 m per m on top of
+    # accuracy_growth_per_m from 11 degrees, 0.15 in all.
     accuracy_slope_growth_per_m: 0.10
     # Assumptions until phases 6 and 7.
     odometry_noise: 0.03

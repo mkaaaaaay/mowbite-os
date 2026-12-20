@@ -342,21 +342,24 @@ TEST(PathFollower, SpeedsUpAtTheAcceleration) {
   EXPECT_NEAR(last, 0.3, 1e-9);
 }
 
-// A cap of a slope holds from the next step on, the speed falls to it at once, and after it the ramp goes on from
-// there.
+// A cap of a slope holds once the mower braked onto it at the deceleration, and after it the ramp goes on from there.
 TEST(PathFollower, ACapOfASlopeHoldsThenTheRampGoesOn) {
   FollowerConfig config;
   config.speed.speed_fast = config.speed.max_linear = 0.5;
+  config.speed.deceleration = 0.8;
   PathFollower follower{config};
   ASSERT_EQ(follower.Start(Line(0, 0, 0, 20.0), {}, 0), "");
   Robot robot;
   for (int i = 0; i < 120; i++) robot.Move(follower.Step(robot.pose, kDt), kDt);
   ASSERT_NEAR(robot.last_linear, 0.5, 1e-9);
   follower.SetSpeedCap(0.3);
+  double before = robot.last_linear;
   for (int i = 0; i < 40; i++) {
     robot.Move(follower.Step(robot.pose, kDt), kDt);
-    ASSERT_NEAR(robot.last_linear, 0.3, 1e-9) << i;
+    EXPECT_NEAR(robot.last_linear, std::max(0.3, before - 0.8 * kDt), 1e-9) << i;
+    before = robot.last_linear;
   }
+  ASSERT_NEAR(robot.last_linear, 0.3, 1e-9);
   follower.SetSpeedCap(std::numeric_limits<double>::infinity());
   double last = robot.last_linear;
   for (int i = 0; i < 60; i++) {

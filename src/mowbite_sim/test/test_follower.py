@@ -473,7 +473,8 @@ class TestFollower(unittest.TestCase):
         self.assertGreater(max(level), 0.29)
         with w.lock:
             w.roll = math.radians(10.0)
-        time.sleep(0.3)
+        # Braking onto the cap at the deceleration of the follower (0.1 m/s² here) takes 1 s.
+        time.sleep(1.5)
         t = time.time()
         time.sleep(3.0)
         sloped = [v for _, v, _ in w.commands_since(t)]
@@ -481,5 +482,9 @@ class TestFollower(unittest.TestCase):
         self.assertLessEqual(max(sloped), 0.2 + 1e-6)
         with w.lock:
             w.roll = 0.0
+        # Level for 2 s: full speed again.
+        time.sleep(3.5)
+        level = [v for _, v, _ in w.commands_since(time.time() - 0.5)]
+        self.assertGreater(max(level), 0.25)
         result = w.result(handle)
         self.assertEqual(result.reason, Result.REASON_DONE, result.message)

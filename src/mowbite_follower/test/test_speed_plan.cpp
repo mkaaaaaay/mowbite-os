@@ -107,25 +107,42 @@ TEST(SpeedPlan, BrakesWithItsOwnDeceleration) {
 }
 
 // Above the angle by roll, pitch or both the cap holds at once; it ends only after release_time below release, and an
-// unknown tilt changes nothing.
+// unknown tilt holds it and starts that time again, as a gap between calls does.
 TEST(SlopeCap, HoldsAboveTheAngleAndEndsAfterTheReleaseTime) {
   SlopeConfig config;
   config.speed = 0.3;
   SlopeCap cap(config);
   const double none = std::numeric_limits<double>::infinity();
-  EXPECT_EQ(cap.Update(7.9 * kDeg, 0.0, 0.0), none);
-  EXPECT_EQ(cap.Update(0.0, -8.1 * kDeg, 0.1), 0.3);
-  EXPECT_EQ(cap.Update(NAN, NAN, 10.0), 0.3);
+  double t = 0.0;
+  // The tilt every 0.1 s for s seconds, the cap after the last.
+  const auto hold = [&](double roll, double pitch, double s) {
+    double result = 0.0;
+    for (int i = 0; i < static_cast<int>(std::lround(s / 0.1)); i++) result = cap.Update(roll, pitch, t += 0.1);
+    return result;
+  };
+  EXPECT_EQ(hold(7.9 * kDeg, 0.0, 1.0), none);
+  EXPECT_EQ(hold(0.0, -8.1 * kDeg, 0.1), 0.3);
   // 6 and 6 degrees make 8.5 off the vertical.
-  EXPECT_EQ(cap.Update(6.0 * kDeg, 6.0 * kDeg, 10.1), 0.3);
+  EXPECT_EQ(hold(6.0 * kDeg, 6.0 * kDeg, 0.1), 0.3);
   EXPECT_NEAR(cap.tilt(), 8.48 * kDeg, 0.01 * kDeg);
   // Between release and angle the cap holds and the release time starts again.
-  EXPECT_EQ(cap.Update(6.0 * kDeg, 0.0, 10.2), 0.3);
-  EXPECT_EQ(cap.Update(7.0 * kDeg, 0.0, 11.0), 0.3);
-  EXPECT_EQ(cap.Update(6.0 * kDeg, 0.0, 12.9), 0.3);
-  EXPECT_EQ(cap.Update(1.0 * kDeg, 0.0, 14.8), 0.3);
-  EXPECT_EQ(cap.Update(1.0 * kDeg, 0.0, 14.9), none);
+  EXPECT_EQ(hold(6.0 * kDeg, 0.0, 1.5), 0.3);
+  EXPECT_EQ(hold(7.0 * kDeg, 0.0, 0.1), 0.3);
+  EXPECT_EQ(hold(1.0 * kDeg, 0.0, 2.0), 0.3);
+  EXPECT_EQ(hold(1.0 * kDeg, 0.0, 0.2), none);
   EXPECT_FALSE(cap.active());
+  // An unknown tilt keeps it, a level one after it counts from there.
+  EXPECT_EQ(hold(10.0 * kDeg, 0.0, 0.1), 0.3);
+  EXPECT_EQ(hold(1.0 * kDeg, 0.0, 1.5), 0.3);
+  EXPECT_EQ(hold(NAN, NAN, 3.0), 0.3);
+  EXPECT_EQ(hold(1.0 * kDeg, 0.0, 2.0), 0.3);
+  EXPECT_EQ(hold(1.0 * kDeg, 0.0, 0.2), none);
+  // No call for 5 s (the gate held the mower): the next level tilt starts the time, it does not end it.
+  EXPECT_EQ(hold(10.0 * kDeg, 0.0, 0.1), 0.3);
+  EXPECT_EQ(hold(1.0 * kDeg, 0.0, 1.5), 0.3);
+  t += 5.0;
+  EXPECT_EQ(hold(1.0 * kDeg, 0.0, 2.0), 0.3);
+  EXPECT_EQ(hold(1.0 * kDeg, 0.0, 0.2), none);
 }
 
 TEST(SlopeCap, NoneWithoutASpeed) {

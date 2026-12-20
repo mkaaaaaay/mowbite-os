@@ -159,8 +159,8 @@ class PathFollower {
   void Cancel();
   // The mower stood for the gate of the logic: it starts again from the floor of the speed plan, with its ramp.
   void Halted() { speed_ = 0; }
-  // m/s the mower drives at most from the next step on (SlopeCap), infinite for no such cap; turns on the spot keep
-  // their rate.
+  // m/s the mower drives at most (SlopeCap), braking onto it at the deceleration, infinite for no such cap; turns on
+  // the spot keep their rate.
   void SetSpeedCap(double cap) { speed_cap_ = cap; }
 
   Phase phase() const { return phase_; }
