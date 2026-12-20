@@ -35,6 +35,7 @@ std::optional<RpcOutcome> CheckClient(const json& params);
 
 constexpr char kHistoryMethod[] = "sensors.history";
 constexpr char kStopsMethod[] = "stats.stops";
+constexpr char kStopsDeleteMethod[] = "stats.stops.delete";
 
 // All methods of mowbite_stats: stats.*, sensors.history, journal.status and incidents.* (Incidents::Methods).
 const std::vector<std::string>& StatsMethods();
@@ -43,6 +44,8 @@ const std::vector<std::string>& StatsMethods();
 RpcOutcome HandleStats(Counter& counter, const std::string& method, const json& params, double now);
 // The answer to stats.stops: the book with the blade hours of each week from the counter.
 RpcOutcome HandleStops(const StopBook& book, const Counter& counter, const json& params, double now);
+// The answer to stats.stops.delete: empties the book, {deleted}.
+RpcOutcome HandleStopsDelete(StopBook& book, const json& params, double now);
 // The answer to sensors.history.
 RpcOutcome HandleHistory(const SensorHistory& history, const json& params, double now);
 

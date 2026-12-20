@@ -279,6 +279,28 @@ TEST(StopBook, KeepsEightWeeksTheLastEntriesAndLimitedReasons) {
   EXPECT_TRUE(other);
 }
 
+TEST(StopBook, ClearEmptiesTheWeeksAndStillDecidesOpenEnds) {
+  Book b;
+  EXPECT_TRUE(b.book.OnMark("m", kWall - 1000));
+  b.At(0, State("MOWING"));
+  b.At(10, State("IDLE", "", {{"reason", "FOLLOWER_MISSING"}}));
+  b.Tick(20);
+  // An end whose window is still open.
+  b.At(200, State("MOWING"));
+  b.At(300, State("IDLE"));
+  EXPECT_EQ(b.book.Clear(kWall + 300), 2);
+  EXPECT_TRUE(b.book.last().empty());
+  EXPECT_TRUE(b.book.Json(kWall + 300)["weeks"].empty());
+  EXPECT_TRUE(b.Tick(302));
+  EXPECT_EQ(b.Last().reason, "UNKNOWN");
+  EXPECT_EQ(b.Last().incident, "stop-2");
+  const json week = b.book.Json(kWall + 302)["weeks"][0];
+  EXPECT_EQ(week["stops"], 1);
+  EXPECT_EQ(week["reasons"].size(), 1u);
+  // Weeks older than the book keeps do not count.
+  EXPECT_EQ(b.book.Clear(kWall + mowbite_api::kStopBookWeeks * 7 * 86400), 0);
+}
+
 TEST(StopBook, StoredAndReadBack) {
   Book b;
   b.At(0, State("MOWING"));

@@ -87,6 +87,10 @@ class StopBook {
   // no mark of the same incident.
   bool OnMark(const std::string& incident, double wall);
 
+  // Empties the weeks and the last entries (stats.stops.delete); ends still in their window are decided as before.
+  // Returns the entries of the weeks it kept at now.
+  int64_t Clear(double now);
+
   // The answer of stats.stops and stats/stops.json; blade_h per week start only in the answer.
   json Json(double now, const std::map<int64_t, double>* blade_h = nullptr) const;
 

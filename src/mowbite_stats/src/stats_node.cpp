@@ -93,8 +93,8 @@ rclcpp::QoS LatchedQos(size_t depth) {
 // the blade hours of the parts since they were last seen to; stats.get, .part_done and .part_due through the bridge,
 // stats/parts for the pushes of mowbite_net; min, mean and max of the number sensors of bridge/sensor_value per
 // minute for sensors.history. Files under <data_dir>/stats. The incidents of the journal in journal_dir/incidents
-// (journal.status, incidents.*, event INCIDENT): Incidents. The stop book in stats/stops.json for stats.stops:
-// StopBook, whose unexplained stops open incidents. Reads only, moves nothing.
+// (journal.status, incidents.*, event INCIDENT): Incidents. The stop book in stats/stops.json for stats.stops and
+// stats.stops.delete: StopBook, whose unexplained stops open incidents. Reads only, moves nothing.
 class StatsNode : public rclcpp::Node {
  public:
   explicit StatsNode(const rclcpp::NodeOptions& options)
@@ -372,6 +372,13 @@ class StatsNode : public rclcpp::Node {
       out = HandleHistory(history_, params, WallSeconds());
     } else if (request.method == kStopsMethod) {
       out = HandleStops(stops_, counter_, params, WallSeconds());
+    } else if (request.method == kStopsDeleteMethod) {
+      out = HandleStopsDelete(stops_, params, WallSeconds());
+      if (!out.error) {
+        SaveStops();
+        RCLCPP_INFO(get_logger(), "%s: %s, %s entries", request.method.c_str(), params.dump().c_str(),
+                    out.result["deleted"].dump().c_str());
+      }
     } else if (std::find(Incidents::Methods().begin(), Incidents::Methods().end(), request.method) !=
                Incidents::Methods().end()) {
       Incidents::Notices notices;

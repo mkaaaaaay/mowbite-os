@@ -1327,6 +1327,13 @@ const std::vector<Method>& Methods() {
            std::to_string(kStopBookWeeks) + "), and the last " + std::to_string(kStopBookLast) +
            "; a stop no event explains opens an incident",
        Object("params", "None", {Client()}, false), StopBookAnswer(), ""},
+      {"stats.stops.delete", "mowbite_stats",
+       "Empties the stop book (its weeks and last stops); it counts anew from then on. Blade hours, maintenance and "
+       "incidents stay",
+       Object("params", "None", {Client()}, false),
+       Object("result", "How many were deleted",
+              {Integer("deleted", "Entries of the weeks of the book: stops, standstills and marks")}),
+       ""},
       {"journal.status", "mowbite_stats", "What the journal of the OS keeps, and its incidents", NoParams(),
        Object("result", "The journal and its incidents",
               {Bool("enabled", "Whether the OS records a journal (journal_enabled; a change counts from the next start)"),

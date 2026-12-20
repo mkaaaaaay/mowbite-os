@@ -112,6 +112,22 @@ TEST(StatsRpc, StopsGiveTheKeysOfTheCatalogAndTheBladeHours) {
   EXPECT_FALSE(HandleStops(book, c, nullptr, kNow).error);
 }
 
+TEST(StatsRpc, StopsDeleteEmptiesTheBook) {
+  StopBook book(nullptr);
+  book.OnEvent({{"type", "STATE"}, {"state", "MOWING"}}, 0, kNow - 100);
+  book.OnEvent({{"type", "STATE"}, {"state", "IDLE"}}, 1, kNow - 99);
+  book.Tick(5);
+  EXPECT_EQ(Reason(HandleStopsDelete(book, json::parse(R"({"x": 1})"), kNow))["reason"], "unknown");
+  EXPECT_EQ(Reason(HandleStopsDelete(book, json::parse(R"({"client": 5})"), kNow))["reason"], "type");
+  EXPECT_EQ(book.last().size(), 1u);
+  const RpcOutcome out = HandleStopsDelete(book, json::parse(R"({"client": "app"})"), kNow);
+  ASSERT_FALSE(out.error);
+  EXPECT_EQ(Keys(out.result), Names(MethodOf(kStopsDeleteMethod).result.fields));
+  EXPECT_EQ(out.result["deleted"], 1);
+  EXPECT_TRUE(book.last().empty());
+  EXPECT_EQ(HandleStopsDelete(book, nullptr, kNow).result["deleted"], 0);
+}
+
 TEST(StatsRpc, HistoryGivesTheKeysOfTheCatalog) {
   SensorHistory h;
   ASSERT_TRUE(h.Describe("v", "Battery", "V", true));

@@ -236,6 +236,18 @@ void StopBook::Prune(double now) {
   while (!weeks_.empty() && weeks_.front().start < oldest) weeks_.pop_front();
 }
 
+int64_t StopBook::Clear(double now) {
+  const int64_t oldest = OldestWeek(now);
+  int64_t entries = 0;
+  for (const StopWeek& week : weeks_) {
+    if (week.start < oldest) continue;
+    for (const auto& [reason, count] : week.reasons) entries += count.count;
+  }
+  weeks_.clear();
+  last_.clear();
+  return entries;
+}
+
 json StopBook::Json(double now, const std::map<int64_t, double>* blade_h) const {
   const int64_t oldest = OldestWeek(now);
   json weeks = json::array();

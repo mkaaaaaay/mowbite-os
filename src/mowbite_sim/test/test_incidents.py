@@ -3,7 +3,7 @@ password, notify token, push address), then the stop button. The rising emergenc
 segments of every journaled run, seals it after its window and serves it over incidents.*: the manifest and timeline,
 a replay of its runs bit-identical, the archive in pieces with sha256, without location without the datum and with
 the date moved. No decoy is in any segment of the journal or in any archive. incidents.mark is throttled per minute,
-incidents.delete removes one or all.
+incidents.delete removes one or all, stats.stops.delete empties the stop book.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_incidents.py
 """
@@ -287,3 +287,8 @@ class TestIncidents(unittest.TestCase):
         week = result["weeks"][-1]
         self.assertEqual((week["stops"], week["unexplained"], week["reasons"]),
                          (0, 1, [{"reason": "MARK", "class": "symptom", "count": 1}]), week)
+
+    def test_8_the_stop_book_can_be_emptied(self):
+        self.assertEqual(self.probe.result("stats.stops.delete", {"client": "app"}), {"deleted": 1})
+        result = self.probe.result("stats.stops")
+        self.assertEqual((result["weeks"], result["last"]), ([], []), result)

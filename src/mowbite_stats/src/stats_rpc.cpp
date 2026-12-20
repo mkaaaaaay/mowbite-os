@@ -59,8 +59,9 @@ std::optional<RpcOutcome> CheckClient(const json& params) {
 
 const std::vector<std::string>& StatsMethods() {
   static const std::vector<std::string> methods = {
-      "stats.get",      "stats.part_done", "stats.part_due",     kStopsMethod,     kHistoryMethod,   "journal.status",
-      "incidents.list", "incidents.get",   "incidents.download", "incidents.mark", "incidents.delete"};
+      "stats.get",      "stats.part_done",  "stats.part_due",     kStopsMethod,     kStopsDeleteMethod,
+      kHistoryMethod,   "journal.status",   "incidents.list",     "incidents.get",  "incidents.download",
+      "incidents.mark", "incidents.delete"};
   return methods;
 }
 
@@ -102,6 +103,12 @@ RpcOutcome HandleStops(const StopBook& book, const Counter& counter, const json&
   }
   for (auto& [week, hours] : blade_h) hours = std::round(hours * 100.0) / 100.0;
   return {book.Json(now, &blade_h), std::nullopt, false};
+}
+
+RpcOutcome HandleStopsDelete(StopBook& book, const json& params, double now) {
+  if (auto bad = CheckKeys(params, {"client"}, true)) return *bad;
+  if (auto bad = CheckClient(params)) return *bad;
+  return {{{"deleted", book.Clear(now)}}, std::nullopt, false};
 }
 
 RpcOutcome HandleHistory(const SensorHistory& history, const json& params, double now) {
