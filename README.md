@@ -98,7 +98,7 @@ The first drive of a mower: RTK fix, slow, someone at the stop button.
 
 | Mower | Board | Status |
 | --- | --- | --- |
-| Airseekers Tron | its MCU on a serial port, GNSS and IMU read directly | **Beta**: recording, mowing, driving home and docking run. Needs vendor software 1.3.32 or 1.3.33 before the installation. |
+| Airseekers Tron | its MCU on a serial port, GNSS and IMU read directly | **Beta**: recording, mowing, driving home and docking run. Needs vendor software up to 1.3.33; the installer checks the mower before it writes anything. |
 | YardForce NX60i with an xCore board | xCore on Ethernet | **In progress.** Driver, platform package and simulation are there. The safety measurement on the mower is still open, so it is not ready for use. |
 
 Every mower is reached through one neutral contract (`hw/*`). Nothing above the driver knows a mower by name, so a
