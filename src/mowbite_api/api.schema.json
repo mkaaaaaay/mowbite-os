@@ -29767,7 +29767,7 @@
           },
           "en": {
             "fix": "It tries again shortly; if it keeps failing, restart the mower.",
-            "help": "The mower couldn't pass the devices on its Wi-Fi on to your home network.",
+            "help": "The mower couldn't connect the devices on its Wi-Fi to your home network.",
             "name": "Wi-Fi extender paused"
           }
         }

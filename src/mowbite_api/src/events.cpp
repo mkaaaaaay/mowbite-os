@@ -331,7 +331,7 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "Er versucht es gleich noch einmal. Klappt es weiterhin nicht, starte den Mäher neu."}},
          {"en",
           {"Wi-Fi extender paused",
-           "The mower couldn't pass the devices on its Wi-Fi on to your home network.",
+           "The mower couldn't connect the devices on its Wi-Fi to your home network.",
            "It tries again shortly; if it keeps failing, restart the mower."}}}}},
       {"IDLE_TIMEOUT",
        {"No drive command for 30 s while the blade ran",
