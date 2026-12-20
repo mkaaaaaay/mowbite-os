@@ -1710,7 +1710,7 @@ ReasonEntry WithTexts(ReasonEntry reason, UserTexts texts) {
 
 // TALK_ENDED: texts of their own where the shared ones mean something else.
 std::vector<ReasonEntry> TalkEnds() {
-  const auto own = [](const char* code, const char* text) { return ReasonEntry{code, "info", "auto", text}; };
+  const auto own = [](const char* code, const char* text) { return ReasonEntry{code, "info", "auto", text, {}}; };
   return {R("STOPPED", "info", "auto"),
           own("CLOSED", "The app ended its connection"),
           own("TIME", "600 s since talk.start"),
