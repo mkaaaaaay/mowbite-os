@@ -91,7 +91,7 @@ struct CalibrationConfig {
 };
 
 // A path of the job that got stuck (TIMEOUT, WHEELS_SLIPPING): the mower backs back_distance m straight along its
-// heading at back_speed m/s, the blade on, and goes on along the path from there, up to tries times at one place.
+// heading at back_speed m/s, the blade off, and goes on along the path from there, up to tries times at one place.
 struct StuckConfig {
   double back_distance = 0.3;
   double back_speed = 0.1;
