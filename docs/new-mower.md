@@ -387,7 +387,9 @@ Values to measure before trusting or raising them:
   reverse), at least every 0.5 s. Stuck detection, backing out, and area recording rely on it. Never report unmeasured
   speeds.
 - **GNSS accuracy:** Report the accuracy measured by the receiver rather than a fixed nominal figure for the fix type;
-  jumping accuracy values cause the mower to skip lawn segments.
+  jumping accuracy values cause the mower to skip lawn segments. Keep it no better than what you measured while
+  driving, and count an RTK fixed solution the receiver itself doubts as float (Tron: GST above 0.10 m, the accuracy
+  mowing needs anyway).
 - **Docking contacts:** Measure `contact_speed`, `dock_overshoot` (in meters, based on how late the board reports
   contact), `undock_contact_end_time` (above the measured drop time of the contact after leaving; Tron: 8 s), and
   `dock_wheel_current` (well above peak wheel current on the ramp; keep at 0 until measured). Keep `dock_learn_along`,

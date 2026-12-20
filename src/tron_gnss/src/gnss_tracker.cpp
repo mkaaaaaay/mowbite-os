@@ -39,6 +39,39 @@ void GnssTracker::SetMotion(bool valid, const std::optional<double>& speed, cons
   }
 }
 
+void GnssTracker::SetGst(const GstData& gst) {
+  std::optional<double> sigma;
+  for (const auto& value : {gst.semi_major_m, gst.lat_m, gst.lon_m}) {
+    if (value) sigma = std::max(sigma.value_or(0.0), *value);
+  }
+  // An epoch without an estimate leaves none for the next GGA either.
+  if (sigma) {
+    gst_ = Gst{gst.utc_s, *sigma};
+  } else {
+    gst_.reset();
+  }
+}
+
+std::optional<double> GnssTracker::GstFor(double utc_s) const {
+  if (!gst_) return std::nullopt;
+  const double d = Elapsed(gst_->utc_s, utc_s);
+  if (d < -1e-6 || d > config_.gst_max_age_s + 1e-6) return std::nullopt;
+  return gst_->sigma_m;
+}
+
+void GnssTracker::Count(const GnssPose& pose, const std::optional<double>& sigma) {
+  if (!sigma) {
+    gst_stats_.without++;
+    return;
+  }
+  GstStats::Range& range = pose.solution == Solution::kRtkFixed   ? gst_stats_.fixed
+                           : pose.solution == Solution::kRtkFloat ? gst_stats_.float_
+                                                                  : gst_stats_.other;
+  range.count++;
+  range.sum_m += *sigma;
+  range.max_m = std::max(range.max_m, *sigma);
+}
+
 std::optional<GnssPose> GnssTracker::Update(const NmeaMessage& message, double now_s) {
   switch (message.type) {
     case NmeaMessage::Type::kRmc:
@@ -46,6 +79,9 @@ std::optional<GnssPose> GnssTracker::Update(const NmeaMessage& message, double n
       return std::nullopt;
     case NmeaMessage::Type::kVtg:
       SetMotion(message.vtg.valid, message.vtg.speed_mps, message.vtg.course_deg, now_s);
+      return std::nullopt;
+    case NmeaMessage::Type::kGst:
+      SetGst(message.gst);
       return std::nullopt;
     case NmeaMessage::Type::kBoardRtk: return std::nullopt;
     case NmeaMessage::Type::kGga: break;
@@ -63,48 +99,60 @@ std::optional<GnssPose> GnssTracker::Update(const NmeaMessage& message, double n
     fixes_.clear();
     return std::nullopt;
   }
+  const std::optional<double> sigma = GstFor(gga.utc_s);
+  // The receiver's estimate where there is one, never better than least; the nominal figure without.
+  auto accuracy = [&sigma](double nominal, double least) { return sigma ? std::max(*sigma, least) : nominal; };
+  const double least = config_.min_accuracy_not_fixed_m;
   GnssPose pose;
   switch (gga.quality) {
     case static_cast<int>(FixQuality::kSingle):
       pose.solution = Solution::kSingle;
-      pose.accuracy_m = config_.accuracy_single_m;
+      pose.accuracy_m = accuracy(config_.accuracy_single_m, least);
       break;
     case static_cast<int>(FixQuality::kDgps):
       pose.solution = Solution::kDgps;
-      pose.accuracy_m = config_.accuracy_dgps_m;
+      pose.accuracy_m = accuracy(config_.accuracy_dgps_m, least);
       break;
     case static_cast<int>(FixQuality::kRtkFixed): {
       std::optional<double> age = gga.correction_age_s;
       // The host counts only while NTRIP is set up: corrections it passed before stay out of a fix over LoRa.
       if (age && host_required_ && host_correction_age_s_) age = std::max(*age, *host_correction_age_s_);
       const bool before_host = host_required_ && !host_correction_age_s_;
-      if (!before_host && age && *age <= config_.max_correction_age_s) {
+      const bool fresh = !before_host && age && *age <= config_.max_correction_age_s;
+      const bool uncertain = config_.gst_fixed_max_m > 0 && sigma && *sigma > config_.gst_fixed_max_m;
+      if (fresh && !uncertain) {
         pose.solution = Solution::kRtkFixed;
-        pose.accuracy_m = config_.accuracy_rtk_fixed_m;
+        pose.accuracy_m = accuracy(config_.accuracy_rtk_fixed_m, config_.accuracy_rtk_fixed_m);
         break;
       }
-      // Without fresh corrections from the expected source the fix may rest on old or other data: worth no more than
-      // float.
+      // Without fresh corrections from the expected source the fix may rest on old or other data, and one the receiver
+      // itself doubts may be a wrong one: worth no more than float, however sure the receiver is.
       if (before_host) {
         fixed_before_host_++;
-      } else {
+      } else if (!fresh) {
         old_corrections_++;
         last_old_correction_age_ = age;
+      } else {
+        uncertain_fixed_++;
+        last_uncertain_sigma_m_ = *sigma;
       }
-      [[fallthrough]];
+      pose.solution = Solution::kRtkFloat;
+      pose.accuracy_m = std::max(sigma.value_or(0.0), config_.accuracy_rtk_float_m);
+      break;
     }
     case static_cast<int>(FixQuality::kRtkFloat):
       pose.solution = Solution::kRtkFloat;
-      pose.accuracy_m = config_.accuracy_rtk_float_m;
+      pose.accuracy_m = accuracy(config_.accuracy_rtk_float_m, least);
       break;
     case static_cast<int>(FixQuality::kDeadReckoning):
       pose.solution = Solution::kDeadReckoning;
-      pose.accuracy_m = config_.accuracy_dead_reckoning_m;
+      pose.accuracy_m = accuracy(config_.accuracy_dead_reckoning_m, least);
       break;
     default:
       fixes_.clear();
       return std::nullopt;
   }
+  Count(pose, sigma);
   pose.sensor_stamp_ms = static_cast<uint32_t>(std::lround(gga.utc_s * 1000.0));
   pose.satellites = gga.satellites;
   pose.lat_deg = *gga.lat_deg;

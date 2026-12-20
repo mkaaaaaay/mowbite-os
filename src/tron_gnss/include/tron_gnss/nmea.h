@@ -44,6 +44,15 @@ struct VtgData {
   std::optional<double> course_deg;
 };
 
+// Error estimate of the receiver for one epoch (GST), 1 sigma in m; empty fields stay empty.
+struct GstData {
+  double utc_s = 0;
+  std::optional<double> semi_major_m;  // along the worst axis of the error ellipse
+  std::optional<double> lat_m;
+  std::optional<double> lon_m;
+  std::optional<double> alt_m;
+};
+
 // $GNRTK of the RTK board (AT32 in front of the UM960): whether it passes the host's corrections (network RTK, ON) or
 // uses its LoRa radio (OFF).
 struct BoardRtkData {
@@ -51,17 +60,18 @@ struct BoardRtkData {
 };
 
 struct NmeaMessage {
-  enum class Type { kGga, kRmc, kVtg, kBoardRtk } type = Type::kGga;
+  enum class Type { kGga, kRmc, kVtg, kGst, kBoardRtk } type = Type::kGga;
   GgaData gga;
   RmcData rmc;
   VtgData vtg;
+  GstData gst;
   BoardRtkData board;
   // The sentence as received, without line end.
   std::string sentence;
 };
 
-// Splits a byte stream into lines, checks the checksum and decodes GGA, RMC and VTG of any talker and the board's RTK
-// report. Other sentences are counted and dropped. Lines longer than kMaxLine are discarded up to their end.
+// Splits a byte stream into lines, checks the checksum and decodes GGA, RMC, VTG and GST of any talker and the board's
+// RTK report. Other sentences are counted and dropped. Lines longer than kMaxLine are discarded up to their end.
 class NmeaParser {
  public:
   static constexpr size_t kMaxLine = 256;

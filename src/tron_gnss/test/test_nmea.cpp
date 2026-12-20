@@ -287,5 +287,38 @@ TEST(Nmea, TimeWithAndWithoutFractionAndSatellitesLeftEmpty) {
   EXPECT_EQ(parser.malformed(), 0u);
 }
 
+TEST(Nmea, DecodesGst) {
+  NmeaParser parser;
+  auto out = Parse(parser, Sentence("GNGST,101530.00,0.62,0.016,0.009,35.1,0.012,0.014,0.030"));
+  ASSERT_EQ(out.size(), 1u);
+  ASSERT_EQ(out[0].type, NmeaMessage::Type::kGst);
+  const GstData& g = out[0].gst;
+  EXPECT_NEAR(g.utc_s, 10 * 3600 + 15 * 60 + 30, 1e-9);
+  EXPECT_NEAR(*g.semi_major_m, 0.016, 1e-12);
+  EXPECT_NEAR(*g.lat_m, 0.012, 1e-12);
+  EXPECT_NEAR(*g.lon_m, 0.014, 1e-12);
+  EXPECT_NEAR(*g.alt_m, 0.030, 1e-12);
+  EXPECT_EQ(parser.ignored(), 0u);
+}
+
+TEST(Nmea, GstWithEmptyOrNegativeSigmasKeepsThemEmpty) {
+  NmeaParser parser;
+  auto out = Parse(parser, Sentence("GPGST,101530.00,,,,,-0.5,0.014,"));
+  ASSERT_EQ(out.size(), 1u);
+  const GstData& g = out[0].gst;
+  EXPECT_FALSE(g.semi_major_m);
+  EXPECT_FALSE(g.lat_m);
+  EXPECT_NEAR(*g.lon_m, 0.014, 1e-12);
+  EXPECT_FALSE(g.alt_m);
+}
+
+TEST(Nmea, GstWithoutTimeOrTooShortIsMalformed) {
+  NmeaParser parser;
+  auto out = Parse(parser, Sentence("GNGST,,0.62,0.016,0.009,35.1,0.012,0.014,0.030") +
+                               Sentence("GNGST,101530.00,0.62,0.016,0.009,35.1,0.012,0.014"));
+  EXPECT_TRUE(out.empty());
+  EXPECT_EQ(parser.malformed(), 2u);
+}
+
 }  // namespace
 }  // namespace tron

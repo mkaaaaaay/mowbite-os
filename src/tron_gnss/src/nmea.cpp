@@ -130,6 +130,25 @@ bool ParseVtg(const std::vector<std::string>& f, VtgData& out) {
   return true;
 }
 
+// A sigma of GST: empty, malformed or negative gives nullopt.
+std::optional<double> Sigma(const std::string& s) {
+  auto v = Number(s);
+  if (v && *v < 0.0) return std::nullopt;
+  return v;
+}
+
+bool ParseGst(const std::vector<std::string>& f, GstData& out) {
+  if (f.size() < 9) return false;
+  auto time = Time(f[1]);
+  if (!time) return false;
+  out.utc_s = *time;
+  out.semi_major_m = Sigma(f[3]);
+  out.lat_m = Sigma(f[6]);
+  out.lon_m = Sigma(f[7]);
+  out.alt_m = Sigma(f[8]);
+  return true;
+}
+
 int HexValue(char c) {
   if (c >= '0' && c <= '9') return c - '0';
   if (c >= 'A' && c <= 'F') return c - 'A' + 10;
@@ -223,6 +242,9 @@ void NmeaParser::HandleLine(const std::string& line, std::vector<NmeaMessage>& o
   } else if (kind == "VTG") {
     message.type = NmeaMessage::Type::kVtg;
     ok = ParseVtg(fields, message.vtg);
+  } else if (kind == "GST") {
+    message.type = NmeaMessage::Type::kGst;
+    ok = ParseGst(fields, message.gst);
   } else if (kind == "RTK") {
     // Format assumed as the command the board takes ($GNRTK,ON / OFF), checked on the device in phase 5.
     message.type = NmeaMessage::Type::kBoardRtk;

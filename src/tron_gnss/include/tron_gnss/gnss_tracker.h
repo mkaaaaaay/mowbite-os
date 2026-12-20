@@ -16,12 +16,16 @@ using mowbite_gnss::LocalFrame;
 using mowbite_gnss::Solution;
 
 struct GnssConfig {
-  // Accuracy assumed per fix type until BESTNAVA sigmas are logged on the device.
+  // Accuracy per fix type while the receiver gives no error estimate (GST) for the epoch. With one, the estimate counts,
+  // never better than accuracy_rtk_fixed_m for RTK fixed (driving on Tron 1: p90 1.5 cm, 2026-11-15) and never better
+  // than min_accuracy_not_fixed_m for the rest. A fixed solution counted as float is worth no more than
+  // accuracy_rtk_float_m, whatever the receiver estimates.
   double accuracy_rtk_fixed_m = 0.02;
   double accuracy_rtk_float_m = 0.3;
   double accuracy_dgps_m = 1.0;
   double accuracy_single_m = 3.0;
   double accuracy_dead_reckoning_m = 5.0;
+  double min_accuracy_not_fixed_m = 0.05;
   // Where the motion vector comes from: the speed and course of the receiver (RMC, VTG), or the RTK fixed positions
   // themselves. The RTK board of the Tron (LG290P, firmware 0.9.50) holds its course at one value at mowing speed
   // (285.91 in every RMC while driving, measured 2026-11-15), so there it is the positions.
@@ -38,6 +42,24 @@ struct GnssConfig {
   // A receiver can hold RTK fixed for a while after its corrections stop. Fixed counts as float when the corrections are
   // older than this or of unknown age.
   double max_correction_age_s = 30.0;
+  // RTK fixed counts as float while the receiver's own error estimate (GST, worst axis, 1 sigma) is above this, the
+  // accuracy mowing needs anyway (max_position_accuracy), so that it stops no more often; 0 turns it off. The estimate
+  // of the GGA's epoch counts, else the latest one at most gst_max_age_s before it.
+  double gst_fixed_max_m = 0.10;
+  double gst_max_age_s = 1.5;
+};
+
+// The receiver's error estimates (GST, worst axis) by the solution of the pose they went with.
+struct GstStats {
+  struct Range {
+    uint64_t count = 0;
+    double sum_m = 0;
+    double max_m = 0;
+  };
+  Range fixed;   // poses RTK fixed after all checks
+  Range float_;  // RTK float, also fixed counted as float
+  Range other;
+  uint64_t without = 0;  // poses with no estimate in time
 };
 
 struct GnssPose {
@@ -104,6 +126,19 @@ class GnssTracker {
   uint64_t fixed_before_host() const {
     return fixed_before_host_;
   }
+  // Fixed solutions counted as float for the receiver's own error estimate, and the last such estimate.
+  uint64_t uncertain_fixed() const {
+    return uncertain_fixed_;
+  }
+  double last_uncertain_sigma() const {
+    return last_uncertain_sigma_m_;
+  }
+  // The statistics since the last call.
+  GstStats TakeGstStats() {
+    GstStats out = gst_stats_;
+    gst_stats_ = GstStats{};
+    return out;
+  }
 
  private:
   struct Motion {
@@ -115,7 +150,15 @@ class GnssTracker {
     double utc_s;
     Enu position;
   };
+  struct Gst {
+    double utc_s;
+    double sigma_m;
+  };
   void SetMotion(bool valid, const std::optional<double>& speed, const std::optional<double>& course, double now_s);
+  void SetGst(const GstData& gst);
+  // The receiver's error estimate for a GGA of this time, if one is recent enough.
+  std::optional<double> GstFor(double utc_s) const;
+  void Count(const GnssPose& pose, const std::optional<double>& sigma);
   // The motion of the recent RTK fixed positions into pose, or nothing.
   void MotionFromFixes(GnssPose& pose);
 
@@ -131,6 +174,10 @@ class GnssTracker {
   std::optional<double> host_correction_age_s_;
   bool host_required_ = false;
   uint64_t fixed_before_host_ = 0;
+  std::optional<Gst> gst_;
+  uint64_t uncertain_fixed_ = 0;
+  double last_uncertain_sigma_m_ = 0;
+  GstStats gst_stats_;
 };
 
 }  // namespace tron

@@ -75,6 +75,10 @@ class GnssNode : public rclcpp::Node {
     config.motion_max_window_s = declare_parameter("motion_max_window", config.motion_max_window_s);
     config.motion_straight_deg = declare_parameter("motion_straight_deg", config.motion_straight_deg);
     config.max_correction_age_s = declare_parameter("max_correction_age", config.max_correction_age_s);
+    config.min_accuracy_not_fixed_m = declare_parameter("min_accuracy_not_fixed", config.min_accuracy_not_fixed_m);
+    config.gst_fixed_max_m = declare_parameter("gst_fixed_max", config.gst_fixed_max_m);
+    config.gst_max_age_s = declare_parameter("gst_max_age", config.gst_max_age_s);
+    gst_fixed_max_m_ = config.gst_fixed_max_m;
     max_correction_age_s_ = config.max_correction_age_s;
     tron::BoardConfig board;
     board.keepalive_s = declare_parameter("board_keepalive", board.keepalive_s);
@@ -357,12 +361,37 @@ class GnssNode : public rclcpp::Node {
                            "RTK fixed before any NTRIP corrections went to the receiver (another source such as a LoRa "
                            "base may give it): counted as float");
     }
+    if (tracker_->uncertain_fixed() != reported_uncertain_) {
+      reported_uncertain_ = tracker_->uncertain_fixed();
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 10000,
+                           "RTK fixed with an error estimate of %.3f m from the receiver (limit %.3f m): counted as float",
+                           tracker_->last_uncertain_sigma(), gst_fixed_max_m_);
+    }
+    if (now - last_gst_report_ >= kGstReportS) {
+      last_gst_report_ = now;
+      ReportGst(tracker_->TakeGstStats());
+    }
     if (parser_.checksum_errors() + parser_.malformed() != reported_errors_) {
       reported_errors_ = parser_.checksum_errors() + parser_.malformed();
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 30000, "NMEA errors so far: %lu checksum, %lu malformed",
                            static_cast<unsigned long>(parser_.checksum_errors()),
                            static_cast<unsigned long>(parser_.malformed()));
     }
+  }
+
+  // The receiver's error estimates of the last kGstReportS, so that its accuracy can be judged from the journal.
+  void ReportGst(const tron::GstStats& stats) {
+    auto range = [](const tron::GstStats::Range& r) {
+      char text[64];
+      if (r.count == 0) return std::string("0");
+      std::snprintf(text, sizeof(text), "%lu mean %.3f max %.3f", static_cast<unsigned long>(r.count),
+                    r.sum_m / static_cast<double>(r.count), r.max_m);
+      return std::string(text);
+    };
+    if (stats.fixed.count + stats.float_.count + stats.other.count + stats.without == 0) return;
+    RCLCPP_INFO(get_logger(), "Receiver error estimate (m) by solution: fixed %s, float %s, other %s, without %lu",
+                range(stats.fixed).c_str(), range(stats.float_).c_str(), range(stats.other).c_str(),
+                static_cast<unsigned long>(stats.without));
   }
 
   void OnBoardReport(bool on, double now) {
@@ -450,7 +479,11 @@ class GnssNode : public rclcpp::Node {
   uint64_t reported_stale_ = 0;
   uint64_t reported_old_corrections_ = 0;
   uint64_t reported_before_host_ = 0;
+  uint64_t reported_uncertain_ = 0;
+  static constexpr double kGstReportS = 600.0;
+  double last_gst_report_ = -1e9;
   double max_correction_age_s_ = 0;
+  double gst_fixed_max_m_ = 0;
   std::string access_file_;
   // Whether access_file_ was there at the last look, unknown before the first.
   std::optional<bool> host_required_;

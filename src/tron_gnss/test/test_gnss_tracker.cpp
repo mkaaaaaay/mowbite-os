@@ -43,6 +43,17 @@ NmeaMessage Rmc(double speed, double course, bool valid = true) {
   return m;
 }
 
+NmeaMessage Gst(double utc, std::optional<double> major, std::optional<double> lat = std::nullopt,
+                std::optional<double> lon = std::nullopt) {
+  NmeaMessage m;
+  m.type = NmeaMessage::Type::kGst;
+  m.gst.utc_s = utc;
+  m.gst.semi_major_m = major;
+  m.gst.lat_m = lat;
+  m.gst.lon_m = lon;
+  return m;
+}
+
 GnssConfig ReceiverMotion() {
   GnssConfig config;
   config.motion_from_fixes = false;
@@ -526,6 +537,163 @@ TEST_F(FixMotionTest, ReceiverCourseWhenSwitchedBack) {
   const auto pose = receiver.Update(Gga(4, 52.0, 9.0), 0.1);
   ASSERT_TRUE(pose && pose->motion_valid);
   EXPECT_NEAR(pose->motion_heading, (90.0 - 285.91) * M_PI / 180.0 + 2.0 * M_PI, 1e-9);
+}
+
+TEST_F(TrackerTest, TheReceiverEstimateIsTheAccuracyAboveTheLeastOfItsKind) {
+  struct Case {
+    int quality;
+    double sigma;
+    Solution solution;
+    double accuracy;
+  };
+  const Case cases[] = {
+      {4, 0.008, Solution::kRtkFixed, 0.02},  // never better than the nominal of fixed
+      {4, 0.03, Solution::kRtkFixed, 0.03},
+      {4, 0.08, Solution::kRtkFixed, 0.08},
+      {5, 0.02, Solution::kRtkFloat, 0.05},  // float never better than min_accuracy_not_fixed
+      {5, 0.07, Solution::kRtkFloat, 0.07},
+      {2, 0.4, Solution::kDgps, 0.4},
+      {1, 1.2, Solution::kSingle, 1.2},
+      {6, 0.01, Solution::kDeadReckoning, 0.05},
+  };
+  double utc = 50000.0;
+  for (const Case& c : cases) {
+    utc += 1.0;
+    EXPECT_FALSE(tracker.Update(Gst(utc, c.sigma), 0));
+    auto pose = tracker.Update(Gga(c.quality, 52.0, 9.0, 60.0, utc), 0);
+    ASSERT_TRUE(pose) << c.quality;
+    EXPECT_EQ(pose->solution, c.solution) << c.quality;
+    EXPECT_DOUBLE_EQ(pose->accuracy_m, c.accuracy) << c.quality << " " << c.sigma;
+  }
+  EXPECT_EQ(tracker.uncertain_fixed(), 0u);
+}
+
+TEST_F(TrackerTest, WithoutAnEstimateTheNominalAccuracyCounts) {
+  tracker.Update(Gst(50000.0, std::nullopt), 0);
+  auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.0), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_DOUBLE_EQ(pose->accuracy_m, 0.02);
+  pose = tracker.Update(Gga(5, 52.0, 9.0, 60.0, 50001.0), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_DOUBLE_EQ(pose->accuracy_m, 0.3);
+}
+
+TEST_F(TrackerTest, FixedTheReceiverDoubtsCountsAsFloat) {
+  tracker.Update(Gst(50000.0, 0.15), 0);
+  auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.0), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFloat);
+  EXPECT_DOUBLE_EQ(pose->accuracy_m, 0.3);
+  EXPECT_EQ(tracker.uncertain_fixed(), 1u);
+  EXPECT_DOUBLE_EQ(tracker.last_uncertain_sigma(), 0.15);
+  EXPECT_EQ(tracker.old_corrections(), 0u);
+}
+
+TEST_F(TrackerTest, TheWorstAxisOfTheEstimateCounts) {
+  // Semi-major empty, latitude small, longitude above the limit.
+  tracker.Update(Gst(50000.0, std::nullopt, 0.01, 0.12), 0);
+  auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.0), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFloat);
+  tracker.Update(Gst(50001.0, 0.12, 0.01, 0.01), 0);
+  pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50001.0), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFloat);
+  // At the limit it still counts as fixed.
+  tracker.Update(Gst(50002.0, 0.10, 0.10, 0.10), 0);
+  pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50002.0), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFixed);
+}
+
+TEST_F(TrackerTest, AnEstimateAfterItsGgaCountsForTheNextOne) {
+  // Receivers that send GST after GGA: the epoch before counts, at most gst_max_age_s back.
+  auto first = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.0), 0);
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first->solution, Solution::kRtkFixed);
+  tracker.Update(Gst(50000.0, 0.15), 0);
+  auto next = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50001.0), 0);
+  ASSERT_TRUE(next);
+  EXPECT_EQ(next->solution, Solution::kRtkFloat);
+  // Two seconds later the old estimate counts no more.
+  auto later = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50002.0), 0);
+  ASSERT_TRUE(later);
+  EXPECT_EQ(later->solution, Solution::kRtkFixed);
+}
+
+TEST_F(TrackerTest, AnEstimateOfALaterEpochDoesNotCount) {
+  tracker.Update(Gst(50001.0, 0.15), 0);
+  auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.0), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFixed);
+}
+
+TEST_F(TrackerTest, AnEpochWithoutSigmasClearsTheEstimate) {
+  tracker.Update(Gst(50000.0, 0.15), 0);
+  tracker.Update(Gst(50000.5, std::nullopt), 0);
+  auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50001.0), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFixed);
+}
+
+TEST_F(TrackerTest, EstimatesAcrossMidnight) {
+  tracker.Update(Gst(86399.5, 0.15), 0);
+  auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 0.2), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFloat);
+}
+
+TEST(GnssTracker, ZeroLimitIgnoresTheEstimate) {
+  GnssConfig config;
+  config.gst_fixed_max_m = 0.0;
+  GnssTracker tracker(config, LocalFrame(52.0, 9.0, 60.0));
+  tracker.Update(Gst(50000.0, 0.5), 0);
+  auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.0), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFixed);
+}
+
+TEST_F(TrackerTest, OldCorrectionsStayTheReasonBeforeTheEstimate) {
+  tracker.Update(Gst(50000.0, 0.09), 0);
+  auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.0, 45.0), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFloat);
+  EXPECT_EQ(tracker.old_corrections(), 1u);
+  EXPECT_EQ(tracker.uncertain_fixed(), 0u);
+}
+
+TEST_F(TrackerTest, FixedCountedAsFloatTakesNoSmallEstimate) {
+  // The receiver is sure of its fix, but the corrections are old: the float nominal counts.
+  tracker.Update(Gst(50000.0, 0.01), 0);
+  auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.0, 45.0), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFloat);
+  EXPECT_DOUBLE_EQ(pose->accuracy_m, 0.3);
+  // A doubted fix above the float nominal keeps the receiver's figure.
+  tracker.Update(Gst(50001.0, 0.45), 0);
+  pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50001.0), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_DOUBLE_EQ(pose->accuracy_m, 0.45);
+}
+
+TEST_F(TrackerTest, StatisticsBySolutionUntilTaken) {
+  tracker.Update(Gst(50000.0, 0.01), 0);
+  tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.0), 0);
+  tracker.Update(Gst(50001.0, 0.03), 0);
+  tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50001.0), 0);
+  tracker.Update(Gst(50002.0, 0.2), 0);
+  tracker.Update(Gga(5, 52.0, 9.0, 60.0, 50002.0), 0);
+  tracker.Update(Gga(1, 52.0, 9.0, 60.0, 50004.0), 0);
+  GstStats stats = tracker.TakeGstStats();
+  EXPECT_EQ(stats.fixed.count, 2u);
+  EXPECT_NEAR(stats.fixed.sum_m, 0.04, 1e-12);
+  EXPECT_DOUBLE_EQ(stats.fixed.max_m, 0.03);
+  EXPECT_EQ(stats.float_.count, 1u);
+  EXPECT_DOUBLE_EQ(stats.float_.max_m, 0.2);
+  EXPECT_EQ(stats.other.count, 0u);
+  EXPECT_EQ(stats.without, 1u);
+  GstStats empty = tracker.TakeGstStats();
+  EXPECT_EQ(empty.fixed.count + empty.float_.count + empty.other.count + empty.without, 0u);
 }
 
 }  // namespace
