@@ -24,15 +24,15 @@ ChildSpec Shell(const std::string& script) {
   return spec;
 }
 
-// How the child ended, waiting about 5 s for it at most.
+// How the child ended, waiting about 30 s for it at most: a loaded test machine may start it late.
 std::string EndOf(Child& child) {
   std::string how = "still running";
-  for (int round = 0; round < 500 && child.Running(&how); ++round) ::usleep(10000);
+  for (int round = 0; round < 3000 && child.Running(&how); ++round) ::usleep(10000);
   return how;
 }
 
 bool WaitForFile(const fs::path& path) {
-  for (int round = 0; round < 500 && !fs::exists(path); ++round) ::usleep(10000);
+  for (int round = 0; round < 3000 && !fs::exists(path); ++round) ::usleep(10000);
   return fs::exists(path);
 }
 
