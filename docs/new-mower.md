@@ -352,11 +352,12 @@ marked `<platform>` there:
 
 - under `/**`: journal and incident limits, `dock_overshoot` (meters past the station where the contact stretch ends),
   `contact_timeout`, and `dock_max_position_accuracy`;
-- in `mowbite_localization`: gyro, noise, `min_speed`, and accuracy growth;
+- in `mowbite_localization`: gyro, noise, `min_speed`, and accuracy growth, also on slopes
+  (`accuracy_slope_growth_per_m`);
 - in `mowbite_logic`: battery and charge checks, undocking, docking speeds and gate, `dock_reference_limit`, and
   `blade_running_rpm`;
 - in `mowbite_calibration`: `spin_rate` and `line_min_speed`;
-- in `mowbite_follower`: speeds, turns, and acceleration;
+- in `mowbite_follower`: speeds, turns, acceleration, and `slope_speed` (0 for no cap on slopes);
 - in `mowbite_safety`: tilt and ramps;
 - in `mowbite_planner`: `turn_radius`;
 - in `mowbite_light` and `mowbite_sound`: device parameters whenever the platform launches those nodes.
@@ -378,6 +379,9 @@ Values to measure before trusting or raising them:
   `turn_deceleration`, `wheel_min_speed`, plus `ramp_linear` and `ramp_angular` (placeholders without defaults: start
   conservatively). Measure wheel response first. For slipping wheels, tune `turn_feedback`, `turn_hold_gain`, and
   `max_turn_slide`.
+- **Slopes:** `slope_speed` caps the follower above `slope_angle` (8 degrees of tilt); `accuracy_slope_growth_per_m`
+  is how much faster the position gets inaccurate without RTK there (the Tron's 0.10 is an assumption from replays of
+  Tron drives). Measure both with drives without RTK on the steepest lawn the mower should mow.
 - **Wheel distance:** Report the real `wheel_distance` in `hw/capabilities`; localization relies on it.
 - **Wheel odometry:** Report actual measured wheel speeds on `hw/wheel_odom` even while stationary, signed (negative in
   reverse), at least every 0.5 s. Stuck detection, backing out, and area recording rely on it. Never report unmeasured

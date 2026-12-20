@@ -15,6 +15,17 @@ struct AccuracyConfig {
   double growth_per_m = 0.05;
   double growth_per_s = 0.01;
   double timeout = 10.0;
+  // On a slope the way counts slope_growth_per_m more per m: none up to a tilt of slope_start, all of it from
+  // slope_full (rad), linear between.
+  double slope_growth_per_m = 0.0;
+  double slope_start = 4.0 * M_PI / 180.0;
+  double slope_full = 11.0 * M_PI / 180.0;
+
+  // m per m driven on top of growth_per_m at that tilt (rad).
+  double SlopeGrowth(double tilt) const {
+    if (!std::isfinite(tilt) || !(slope_full > slope_start)) return 0.0;
+    return slope_growth_per_m * std::clamp((tilt - slope_start) / (slope_full - slope_start), 0.0, 1.0);
+  }
 };
 
 // The accuracy of the position: that of the last fix the estimate took, worse with the way, the slip and the time

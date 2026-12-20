@@ -35,6 +35,7 @@ mowbite_localization:
     min_speed: 0.04
     accuracy_growth_per_m: 0.05
     accuracy_growth_per_s: 0.01
+    accuracy_slope_growth_per_m: 0.10
     odometry_noise: 0.03
     gyro_noise: 0.005
 
@@ -99,6 +100,8 @@ mowbite_follower:
     creep_speed: 0.06
     min_arc_radius: 0.3
     max_turn_slide: 0.15
+    # Of the Tron, no cap below max_linear here.
+    slope_speed: 0.3
 
 mowbite_safety:
   ros__parameters:

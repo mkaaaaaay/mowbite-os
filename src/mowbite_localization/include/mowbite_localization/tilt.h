@@ -13,6 +13,9 @@ struct Tilt {
   double pitch = 0.0;
 };
 
+// The angle (rad) between the up axis of base_link and the vertical.
+double TiltAngle(const Tilt& tilt);
+
 // The tilt of base_link that gravity says: the reading of a resting accelerometer (any length) in the frame of the IMU
 // as its driver reports it, with that frame turned by mounting against base_link (robot.geometry imu_roll, imu_pitch:
 // what the IMU reads on level ground).

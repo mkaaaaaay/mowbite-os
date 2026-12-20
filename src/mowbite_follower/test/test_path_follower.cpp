@@ -342,6 +342,31 @@ TEST(PathFollower, SpeedsUpAtTheAcceleration) {
   EXPECT_NEAR(last, 0.3, 1e-9);
 }
 
+// A cap of a slope holds from the next step on, the speed falls to it at once, and after it the ramp goes on from
+// there.
+TEST(PathFollower, ACapOfASlopeHoldsThenTheRampGoesOn) {
+  FollowerConfig config;
+  config.speed.speed_fast = config.speed.max_linear = 0.5;
+  PathFollower follower{config};
+  ASSERT_EQ(follower.Start(Line(0, 0, 0, 20.0), {}, 0), "");
+  Robot robot;
+  for (int i = 0; i < 120; i++) robot.Move(follower.Step(robot.pose, kDt), kDt);
+  ASSERT_NEAR(robot.last_linear, 0.5, 1e-9);
+  follower.SetSpeedCap(0.3);
+  for (int i = 0; i < 40; i++) {
+    robot.Move(follower.Step(robot.pose, kDt), kDt);
+    ASSERT_NEAR(robot.last_linear, 0.3, 1e-9) << i;
+  }
+  follower.SetSpeedCap(std::numeric_limits<double>::infinity());
+  double last = robot.last_linear;
+  for (int i = 0; i < 60; i++) {
+    robot.Move(follower.Step(robot.pose, kDt), kDt);
+    EXPECT_LE(robot.last_linear - last, 0.1 * kDt + 1e-9);
+    last = robot.last_linear;
+  }
+  EXPECT_NEAR(last, 0.5, 1e-9);
+}
+
 // After a step that came late the mower may stand, its driver stops without commands: the ramp starts again from the
 // creep speed.
 TEST(PathFollower, AfterALateStepTheRampStartsAgain) {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "mowbite_follower/speed_plan.h"
 #include "paths.h"
@@ -9,6 +10,8 @@
 using mowbite_follower::Kind;
 using mowbite_follower::Path;
 using mowbite_follower::Pose2;
+using mowbite_follower::SlopeCap;
+using mowbite_follower::SlopeConfig;
 using mowbite_follower::SpeedLimits;
 using mowbite_follower::SpeedPlan;
 using namespace mowbite_follower::test;
@@ -101,4 +104,32 @@ TEST(SpeedPlan, BrakesWithItsOwnDeceleration) {
   EXPECT_DOUBLE_EQ(plan.at_pose(49), 0.3);
   // From 0.3 m/s the brake takes (0.09 - 0.0036) / 1.6 = 0.054 m.
   EXPECT_DOUBLE_EQ(plan.at_pose(48), 0.3);
+}
+
+// Above the angle by roll, pitch or both the cap holds at once; it ends only after release_time below release, and an
+// unknown tilt changes nothing.
+TEST(SlopeCap, HoldsAboveTheAngleAndEndsAfterTheReleaseTime) {
+  SlopeConfig config;
+  config.speed = 0.3;
+  SlopeCap cap(config);
+  const double none = std::numeric_limits<double>::infinity();
+  EXPECT_EQ(cap.Update(7.9 * kDeg, 0.0, 0.0), none);
+  EXPECT_EQ(cap.Update(0.0, -8.1 * kDeg, 0.1), 0.3);
+  EXPECT_EQ(cap.Update(NAN, NAN, 10.0), 0.3);
+  // 6 and 6 degrees make 8.5 off the vertical.
+  EXPECT_EQ(cap.Update(6.0 * kDeg, 6.0 * kDeg, 10.1), 0.3);
+  EXPECT_NEAR(cap.tilt(), 8.48 * kDeg, 0.01 * kDeg);
+  // Between release and angle the cap holds and the release time starts again.
+  EXPECT_EQ(cap.Update(6.0 * kDeg, 0.0, 10.2), 0.3);
+  EXPECT_EQ(cap.Update(7.0 * kDeg, 0.0, 11.0), 0.3);
+  EXPECT_EQ(cap.Update(6.0 * kDeg, 0.0, 12.9), 0.3);
+  EXPECT_EQ(cap.Update(1.0 * kDeg, 0.0, 14.8), 0.3);
+  EXPECT_EQ(cap.Update(1.0 * kDeg, 0.0, 14.9), none);
+  EXPECT_FALSE(cap.active());
+}
+
+TEST(SlopeCap, NoneWithoutASpeed) {
+  SlopeCap cap{SlopeConfig{}};
+  EXPECT_EQ(cap.Update(30.0 * kDeg, 0.0, 0.0), std::numeric_limits<double>::infinity());
+  EXPECT_FALSE(cap.active());
 }

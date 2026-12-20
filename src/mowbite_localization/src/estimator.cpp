@@ -75,7 +75,9 @@ bool Estimator::AddImu(double t, double rate) {
   turn_rate_ = bias_.Corrected(rate);
   gyro_heading_ = WrapAngle(gyro_heading_ + turn_rate_ * dt);
   motion_ = Motion{t, speed * dt, turn_rate_ * dt, bias_.holding() ? 0.0 : dt, bias_.holding()};
-  const double slip = fresh ? 0.5 * wheel_distance_ * std::abs(wheel_turn - turn_rate_) * dt : 0.0;
+  // Wheels that turn the base more or less than the gyro, and the way on a slope, where the base slides too.
+  const double slip = (fresh ? 0.5 * wheel_distance_ * std::abs(wheel_turn - turn_rate_) * dt : 0.0) +
+                      config_.accuracy.SlopeGrowth(TiltAngle(TiltAt(t))) * std::abs(motion_.distance);
   filter_.Predict(motion_.distance, motion_.turn, motion_.gyro_time, slip);
   accuracy_.OnDistance(motion_.distance);
   accuracy_.OnSlip(fresh ? slip : config_.stale_wheel_speed * dt);
@@ -299,8 +301,13 @@ void Estimator::AddTilt(double t, double roll, double pitch) {
   tilt_time_ = t;
 }
 
+std::optional<Tilt> Estimator::RecentTilt(double t) const {
+  if (tilt_time_ && std::abs(t - *tilt_time_) <= config_.max_imu_gap) return tilt_;
+  return std::nullopt;
+}
+
 Tilt Estimator::TiltAt(double t) const {
-  return tilt_time_ && std::abs(t - *tilt_time_) <= config_.max_imu_gap ? tilt_ : Tilt{};
+  return RecentTilt(t).value_or(Tilt{});
 }
 
 Eigen::Vector2d Estimator::Lever(const Tilt& tilt) const {

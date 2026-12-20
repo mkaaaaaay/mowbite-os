@@ -124,6 +124,8 @@ class Estimator {
   void LoosenHeading();
   // Roll and pitch (rad) of base_link at t; without one for max_imu_gap s the lever counts level.
   void AddTilt(double t, double roll, double pitch);
+  // The last roll and pitch, none older than max_imu_gap s at t.
+  std::optional<Tilt> RecentTilt(double t) const;
 
   // The last jump, once.
   std::optional<Jump> TakeJump();

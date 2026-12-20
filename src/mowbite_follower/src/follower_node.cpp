@@ -146,6 +146,18 @@ class FollowerNode : public rclcpp::Node {
       throw std::invalid_argument("mowbite_follower: max_turn_slide from 0, turn_slide_retries from 0 to 5 and "
                                   "turn_retry_rate above 0 up to 1 needed");
     }
+    SlopeConfig slope;
+    slope.speed = declare_parameter("slope_speed", slope.speed);
+    slope.angle = Radians(declare_parameter("slope_angle", Degrees(slope.angle)));
+    slope.release = Radians(declare_parameter("slope_release", Degrees(slope.release)));
+    slope.release_time = declare_parameter("slope_release_time", slope.release_time);
+    if (!(slope.speed == 0 || (slope.speed >= v.creep_speed && std::isfinite(slope.speed))) ||
+        !(slope.release > 0 && slope.release <= slope.angle && slope.angle < M_PI / 2) ||
+        !(slope.release_time >= 0 && std::isfinite(slope.release_time))) {
+      throw std::invalid_argument("mowbite_follower: slope_speed 0 or from creep_speed, 0 < slope_release <= "
+                                  "slope_angle < 90 and slope_release_time from 0 needed");
+    }
+    slope_ = SlopeCap(slope);
     geofence_margin_ = declare_parameter("geofence_margin", 0.5);
     turn_room_tolerance_ = declare_parameter("turn_room_tolerance", turn_room_tolerance_);
     line_tolerance_ = declare_parameter("line_tolerance", line_tolerance_);
@@ -497,6 +509,12 @@ class FollowerNode : public rclcpp::Node {
     wheel_step_ = wheels ? std::optional<WheelMark>({wheel_angle_, wheel_travel_}) : std::nullopt;
     // In the map no turn on the spot on a pose whose last fix is older than turn_fix_timeout; 0: no such rule.
     const bool fresh_fix = dock_frame_ || TurnFixFresh(pose.fix_age, in.pose_age, turn_fix_timeout_);
+    const bool was_sloped = slope_.active();
+    follower_->SetSpeedCap(slope_.Update(pose.roll, pose.pitch, now));
+    if (slope_.active() != was_sloped) {
+      RCLCPP_INFO(get_logger(), slope_.active() ? "Slope of %.1f deg: slower" : "Slope of %.1f deg: full speed again",
+                  Degrees(slope_.tilt()));
+    }
     const PathFollower::Command cmd = follower_->Step(pose.pose, dt, wheel_turn, fresh_fix, wheel_travel);
     ReportTurn();
     if (follower_->returns() != returns_) {
@@ -605,6 +623,9 @@ class FollowerNode : public rclcpp::Node {
     float accuracy = 999;
     bool heading_valid = false;
     float fix_age = 999;
+    // rad, no number while unknown.
+    double roll = std::nan("");
+    double pitch = std::nan("");
     std::optional<double> time;
     // How much older than its arrival its stamp of the ROS clock was, s; 0 without a stamp.
     double late = 0;
@@ -616,6 +637,8 @@ class FollowerNode : public rclcpp::Node {
       accuracy = msg.position_accuracy;
       heading_valid = msg.heading_valid;
       fix_age = msg.fix_age;
+      roll = msg.roll;
+      pitch = msg.pitch;
       time = now;
     }
   };
@@ -630,6 +653,8 @@ class FollowerNode : public rclcpp::Node {
   // s the last fix behind localization/pose may be old for a turn on the spot.
   double turn_fix_timeout_ = 0.5;
   double geofence_margin_ = 0.5;
+  // The cap of a slope, over all paths.
+  SlopeCap slope_{SlopeConfig{}};
   // m the body may get out of its room turning on the spot (FollowPath body).
   double turn_room_tolerance_ = 0.05;
   double line_tolerance_ = 0.1;

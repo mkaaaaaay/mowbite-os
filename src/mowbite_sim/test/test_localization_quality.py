@@ -343,6 +343,9 @@ class TestLocalizationQuality(unittest.TestCase):
         across = [abs(-(s[2][0] - s[1]["x"]) * math.sin(s[1]["yaw"]) + (s[2][1] - s[1]["y"]) * math.cos(s[1]["yaw"]))
                   for s in samples if abs(s[1]["linear"]) > 0.1]
         self.assertTrue(still and across, "no samples at rest or driving")
+        # The pose tells the tilt (REP 103: the right side down), for the slope speed of the follower.
+        rolls = [math.degrees(s[3].roll) for s in samples if s[3] is not None and abs(s[1]["linear"]) < 0.01]
+        self.assertAlmostEqual(quantile(rolls, 0.5), 10.0, delta=1.5)
         report("slope_still_median", quantile(still, 0.5), "m")
         report("slope_across_driving_median", quantile(across, 0.5), "m")
         self.check("slope_still_median_m", quantile(still, 0.5))

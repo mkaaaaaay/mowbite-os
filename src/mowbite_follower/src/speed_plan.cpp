@@ -1,6 +1,7 @@
 #include "mowbite_follower/speed_plan.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace mowbite_follower {
 
@@ -35,5 +36,21 @@ double SpeedPlan::At(size_t segment, double remaining) const {
 }
 
 double SpeedPlan::Floor(size_t segment) const { return std::min(limits_.creep_speed, cap_[segment]); }
+
+double SlopeCap::Update(double roll, double pitch, double t) {
+  if (std::isfinite(roll) && std::isfinite(pitch) && config_.speed > 0) {
+    tilt_ = std::acos(std::clamp(std::cos(roll) * std::cos(pitch), -1.0, 1.0));
+    if (tilt_ > config_.angle) {
+      active_ = true;
+      below_since_.reset();
+    } else if (active_ && tilt_ < config_.release) {
+      if (!below_since_) below_since_ = t;
+      if (t - *below_since_ >= config_.release_time) active_ = false;
+    } else {
+      below_since_.reset();
+    }
+  }
+  return active_ ? config_.speed : std::numeric_limits<double>::infinity();
+}
 
 }  // namespace mowbite_follower

@@ -11,6 +11,10 @@ constexpr double kGravity = 9.80665;
 
 }  // namespace
 
+double TiltAngle(const Tilt& tilt) {
+  return std::acos(std::clamp(std::cos(tilt.roll) * std::cos(tilt.pitch), -1.0, 1.0));
+}
+
 Tilt TiltFromGravity(const Eigen::Vector3d& gravity, const Tilt& mounting) {
   if (!gravity.allFinite() || gravity.norm() <= 0.0) return Tilt{};
   // The IMU reads gravity turned by the transpose of Ry(pitch) Rx(roll) of its mounting: turned back into base_link.

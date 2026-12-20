@@ -159,6 +159,9 @@ class PathFollower {
   void Cancel();
   // The mower stood for the gate of the logic: it starts again from the floor of the speed plan, with its ramp.
   void Halted() { speed_ = 0; }
+  // m/s the mower drives at most from the next step on (SlopeCap), infinite for no such cap; turns on the spot keep
+  // their rate.
+  void SetSpeedCap(double cap) { speed_cap_ = cap; }
 
   Phase phase() const { return phase_; }
   Failure failure_kind() const { return failure_kind_; }
@@ -241,6 +244,7 @@ class PathFollower {
   Escape escape_;
   std::vector<EscapeWay> escape_ways_;
   double speed_ = 0;
+  double speed_cap_ = std::numeric_limits<double>::infinity();
   double step_dt_ = 0;
   // Of this step: the pose, the turn of the wheels, a fresh fix behind the pose and the travel of the wheels.
   Pose2 at_;

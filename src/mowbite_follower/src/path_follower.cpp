@@ -197,7 +197,8 @@ PathFollower::Command PathFollower::Follow(const Pose2& pose, const Pose2& trave
   }
 
   const double to_next = path_.s(foot.segment + 1) - foot.along;
-  double speed = std::min(plan_.At(foot.segment, to_next), speed_ + config_.speed.acceleration * step_dt_);
+  double speed =
+      std::min({plan_.At(foot.segment, to_next), speed_ + config_.speed.acceleration * step_dt_, speed_cap_});
   speed = std::max(speed, plan_.Floor(foot.segment));
   double angular = 0;
   if (!config_.straight) {
@@ -371,7 +372,7 @@ PathFollower::Command PathFollower::Return() {
   }
   const SpeedLimits& v = config_.speed;
   const double brake = std::sqrt(2.0 * v.deceleration * std::abs(along));
-  const double cap = std::min({v.speed_slow, v.max_linear, std::max(v.creep_speed, brake)});
+  const double cap = std::min({v.speed_slow, v.max_linear, speed_cap_, std::max(v.creep_speed, brake)});
   speed_ = std::min(cap, speed_ + v.acceleration * step_dt_);
   return {std::copysign(speed_, along), 0.0};
 }

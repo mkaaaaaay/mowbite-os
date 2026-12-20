@@ -30,7 +30,7 @@ Result = FollowPath.Result
 
 def generate_test_description():
     follower = Node(package="mowbite_follower", executable="mowbite_follower_node", output="screen",
-                    parameters=[{"max_turn_slide": 0.15, "turn_slide_retries": 3}])
+                    parameters=[{"max_turn_slide": 0.15, "turn_slide_retries": 3, "slope_speed": 0.2}])
     return launch.LaunchDescription([follower, launch_testing.actions.ReadyToTest()]), {}
 
 
@@ -81,6 +81,8 @@ class World(SimProbe):
         # m/s the mower slides along its heading while it turns, for the first slide_s s of turning.
         self.slide_ahead = 0.0
         self.slide_s = 0.0
+        # rad the base stands rolled on a slope.
+        self.roll = 0.0
         self.caps_pub = self.node.create_publisher(HardwareCapabilities, "hw/capabilities", LATCHED)
         self.hw_pub = self.node.create_publisher(HardwareStatus, "hw/status", 10)
         self.pose_pub = self.node.create_publisher(RobotPose, "localization/pose", 10)
@@ -143,6 +145,7 @@ class World(SimProbe):
                 pose.position_accuracy = self.accuracy
                 pose.heading_valid = True
                 pose.fix_age = self.fix_age
+                pose.roll = self.roll
                 publish_pose = self.publish_pose
                 dock = None
                 if self.dock:
@@ -220,6 +223,7 @@ class TestFollower(unittest.TestCase):
             w.slide = 0.0
             w.slide_ahead = 0.0
             w.slide_s = 0.0
+            w.roll = 0.0
         w.capabilities("2026-01-01")
         w.place(0.0, 0.0, 0.0)
         time.sleep(0.3)
@@ -458,4 +462,24 @@ class TestFollower(unittest.TestCase):
             self.assertEqual(w.yaw, 0.0)
         # Turning the other way it has the room.
         result = w.follow(line_poses(2.0, 3.7, -math.pi / 2, 1.0), body=body)
+        self.assertEqual(result.reason, Result.REASON_DONE, result.message)
+
+    def test_17_slower_on_a_slope(self):
+        w = self.world
+        handle = w.follow(line_poses(0, 0, 0, 10.0), wait=False)
+        self.assertTrue(handle.accepted)
+        time.sleep(4.0)
+        level = [v for _, v, _ in w.commands_since(time.time() - 1.0)]
+        self.assertGreater(max(level), 0.29)
+        with w.lock:
+            w.roll = math.radians(10.0)
+        time.sleep(0.3)
+        t = time.time()
+        time.sleep(3.0)
+        sloped = [v for _, v, _ in w.commands_since(t)]
+        self.assertTrue(sloped)
+        self.assertLessEqual(max(sloped), 0.2 + 1e-6)
+        with w.lock:
+            w.roll = 0.0
+        result = w.result(handle)
         self.assertEqual(result.reason, Result.REASON_DONE, result.message)

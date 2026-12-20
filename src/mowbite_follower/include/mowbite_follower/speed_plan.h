@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 #include "mowbite_follower/path.h"
@@ -24,6 +25,34 @@ struct SpeedLimits {
   double deceleration = 0.1;
   // m/s the mower creeps onto corners and the end with, above the dead band of the wheels.
   double creep_speed = 0.06;
+};
+
+// On a slope the mower drives at most speed (m/s): from a tilt above angle (rad) on, until the tilt stayed below
+// release for release_time s. speed 0: no such cap.
+struct SlopeConfig {
+  double speed = 0;
+  double angle = 8.0 * M_PI / 180.0;
+  double release = 6.5 * M_PI / 180.0;
+  double release_time = 2.0;
+};
+
+// Whether the cap of SlopeConfig holds, from the roll and pitch of base_link.
+class SlopeCap {
+ public:
+  explicit SlopeCap(const SlopeConfig& config) : config_(config) {}
+
+  // Roll and pitch (rad) at t (s); an unknown tilt (no number) leaves the cap as it is. The cap in m/s, infinite
+  // while it does not hold.
+  double Update(double roll, double pitch, double t);
+  bool active() const { return active_; }
+  // rad off the vertical by the last known roll and pitch.
+  double tilt() const { return tilt_; }
+
+ private:
+  SlopeConfig config_;
+  bool active_ = false;
+  double tilt_ = 0;
+  std::optional<double> below_since_;
 };
 
 // The highest speed along a path, computed once per path: a cap per segment and, going back from every stop (corners

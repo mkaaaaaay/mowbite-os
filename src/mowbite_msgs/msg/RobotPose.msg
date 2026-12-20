@@ -17,5 +17,9 @@ bool gnss_recent
 float32 fix_age
 # Along the heading, negative when backing up, m/s.
 float64 speed
+# Roll and pitch of base_link (rad, REP 103: positive roll lowers the right side, positive pitch the front); no number
+# without a recent IMU sample.
+float32 roll
+float32 pitch
 # Of x, y and heading, row by row.
 float64[9] covariance

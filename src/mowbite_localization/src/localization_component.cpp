@@ -3,6 +3,7 @@
 #include <cmath>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
+#include <limits>
 #include <memory>
 #include <mowbite_component/node_options.h>
 #include <mowbite_msgs/msg/dock_hint.hpp>
@@ -212,6 +213,19 @@ class LocalizationNode : public rclcpp::Node {
     config.motion_confirm_time = declare_parameter("motion_confirm_time", config.motion_confirm_time);
     config.accuracy.growth_per_m = declare_parameter("accuracy_growth_per_m", config.accuracy.growth_per_m);
     config.accuracy.growth_per_s = declare_parameter("accuracy_growth_per_s", config.accuracy.growth_per_s);
+    config.accuracy.slope_growth_per_m =
+        declare_parameter("accuracy_slope_growth_per_m", config.accuracy.slope_growth_per_m);
+    config.accuracy.slope_start =
+        declare_parameter("accuracy_slope_start", config.accuracy.slope_start * 180.0 / M_PI) * M_PI / 180.0;
+    config.accuracy.slope_full =
+        declare_parameter("accuracy_slope_full", config.accuracy.slope_full * 180.0 / M_PI) * M_PI / 180.0;
+    if (!(config.accuracy.slope_growth_per_m >= 0.0) || !std::isfinite(config.accuracy.slope_growth_per_m) ||
+        !(config.accuracy.slope_start >= 0.0 && config.accuracy.slope_start < config.accuracy.slope_full &&
+          config.accuracy.slope_full < M_PI / 2)) {
+      throw std::invalid_argument(
+          "accuracy_slope_growth_per_m must be a number of 0 or more and 0 <= accuracy_slope_start < "
+          "accuracy_slope_full < 90");
+    }
     config.accuracy.timeout = declare_parameter("gps_timeout", config.accuracy.timeout);
     config.gate.max_accuracy = declare_parameter("max_position_accuracy", config.gate.max_accuracy);
     config.noise.odometry = declare_parameter("odometry_noise", config.noise.odometry);
@@ -494,6 +508,7 @@ class LocalizationNode : public rclcpp::Node {
     msg.gnss_recent = estimator_.View().RecentGps(now);
     msg.fix_age = static_cast<float>(estimator_.View().FixAge(now));
     msg.speed = estimator_.View().speed();
+    SetTilt(now, &msg);
     for (int r = 0; r < 3; ++r) {
       for (int c = 0; c < 3; ++c) msg.covariance[3 * r + c] = p(r, c);
     }
@@ -525,6 +540,13 @@ class LocalizationNode : public rclcpp::Node {
     }
   }
 
+  // Roll and pitch of the pose, no number without a recent IMU sample. Called with the mutex held.
+  void SetTilt(double now, PoseMsg* msg) {
+    const std::optional<Tilt> tilt = estimator_.View().RecentTilt(now);
+    msg->roll = tilt ? static_cast<float>(tilt->roll) : std::numeric_limits<float>::quiet_NaN();
+    msg->pitch = tilt ? static_cast<float>(tilt->pitch) : std::numeric_limits<float>::quiet_NaN();
+  }
+
   // localization/dock_pose while there is an estimate, and once with the accuracy unknown when it was dropped. Called
   // with the mutex held.
   void PublishDock(double now) {
@@ -545,6 +567,7 @@ class LocalizationNode : public rclcpp::Node {
     msg.heading_accuracy = static_cast<float>(dock.HeadingAccuracy());
     msg.gnss_recent = false;
     msg.speed = estimator_.View().speed();
+    SetTilt(now, &msg);
     for (int r = 0; r < 3; ++r) {
       for (int c = 0; c < 3; ++c) msg.covariance[3 * r + c] = p(r, c);
     }

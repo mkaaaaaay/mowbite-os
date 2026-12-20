@@ -8,6 +8,7 @@
 #include <limits>
 #include <optional>
 #include <random>
+#include <utility>
 #include <vector>
 
 #include "mowbite_localization/estimator.h"
@@ -521,6 +522,29 @@ TEST(L7Accuracy, GrowsWithWayAndTime) {
   w.Run(0.2, 0.0, 0.0);
   EXPECT_EQ(w.last(), FixResult::kFused);
   EXPECT_NEAR(w.est.PositionAccuracy(w.t), 0.02, 1e-9);
+}
+
+// L7: on a slope the way counts more, none below slope_start, all of it from slope_full; the filter spreads as much.
+TEST(L7Accuracy, GrowsFasterOnASlope) {
+  EstimatorConfig config;
+  config.accuracy.slope_growth_per_m = 0.1;
+  const auto drive = [&](double roll, double pitch) {
+    World w(config, Eigen::Vector2d::Zero());
+    w.Aligned();
+    w.tilt = Tilt{roll, pitch};
+    w.gnss = false;
+    w.Run(2.0, 0.3, 0.0);
+    return std::pair(w.est.PositionAccuracy(w.t), std::sqrt(w.est.covariance()(0, 0)));
+  };
+  const auto [level, level_spread] = drive(0.0, 0.0);
+  EXPECT_NEAR(level, 0.02 + 0.03 + 0.02, 1e-9);
+  EXPECT_NEAR(drive(3.0 * kDeg, 0.0).first, level, 1e-9);
+  // 0.6 m: half of 0.1 per m at 7.5 degrees, all of it at 11 and beyond, whichever way the slope falls.
+  EXPECT_NEAR(drive(7.5 * kDeg, 0.0).first, level + 0.03, 1e-6);
+  EXPECT_NEAR(drive(0.0, -11.0 * kDeg).first, level + 0.06, 1e-6);
+  const auto [steep, steep_spread] = drive(-15.0 * kDeg, 0.0);
+  EXPECT_NEAR(steep, level + 0.06, 1e-6);
+  EXPECT_GT(steep_spread, level_spread + 0.05);
 }
 
 TEST(L7Accuracy, ExpiresAndTheLimitsOfTheLogicReplaceTheDefaults) {
