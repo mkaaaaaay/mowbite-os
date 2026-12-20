@@ -57,14 +57,22 @@ def _keyfile_text(text):
     return "\\s" + text[1:] if text.startswith(" ") else text
 
 
-def profile(ssid, key, connection_id, hidden=False):
+# True when every entry of the scan for a network offers WPA3 and none WPA1 or WPA2 (SECURITY of nmcli: "WPA3",
+# "WPA2 WPA3", ...). Such a network gets SAE with PMF required; any other keeps wpa-psk.
+def only_wpa3(securities):
+    kinds = [set(security.split()) for security in securities]
+    return bool(kinds) and all("WPA3" in kind and not kind & {"WPA1", "WPA2"} for kind in kinds)
+
+
+def profile(ssid, key, connection_id, hidden=False, sae=False):
     # The SSID as its bytes, which a key file of NetworkManager takes for any name.
     lines = ["[connection]", f"id={PREFIX}{connection_id[:8]}", f"uuid={connection_id}", "type=wifi",
              "autoconnect-priority=10", "", "[wifi]", "mode=infrastructure",
              "ssid=" + "".join(f"{byte};" for byte in ssid.encode())]
     lines += ["hidden=true", ""] if hidden else [""]
     if key is not None:
-        lines += ["[wifi-security]", "key-mgmt=wpa-psk", "psk=" + _keyfile_text(key), ""]
+        lines += ["[wifi-security]"] + (["key-mgmt=sae", "pmf=3"] if sae else ["key-mgmt=wpa-psk"])
+        lines += ["psk=" + _keyfile_text(key), ""]
     # The name servers of the router over IPv4 only, as in every profile of the image (make-image.sh).
     lines += ["[ipv4]", "method=auto", "", "[ipv6]", "method=auto", "ignore-auto-dns=true", ""]
     return "\n".join(lines)
@@ -118,18 +126,21 @@ class Wifi:
                 return fields[0]
         raise Refused("UNSUPPORTED", "the mower has no WLAN device")
 
-    def scan(self):
-        self._device()
+    # Lines of IN-USE, SSID, SIGNAL, SECURITY; rescan "yes" or "auto" (only when the list is older than 30 s).
+    def _list(self, rescan):
         fields = ("-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list")
-        code, out, err = self._nmcli(*fields, "--rescan", "yes")
+        code, out, err = self._nmcli(*fields, "--rescan", rescan)
         if code != 0:
             # Right after a scan NetworkManager refuses a new one; its list is fresh then.
             code, out, err = self._nmcli(*fields, "--rescan", "no")
         if code != 0:
             raise Refused("WIFI_FAILED", f"the scan failed: {err or code}")
+        return [(nmcli_fields(line) + ["", "", "", ""])[:4] for line in out.splitlines()]
+
+    def scan(self):
+        self._device()
         networks = {}
-        for line in out.splitlines():
-            in_use, ssid, signal, security = (nmcli_fields(line) + ["", "", "", ""])[:4]
+        for in_use, ssid, signal, security in self._list("yes"):
             if not ssid:
                 continue
             seen = networks.get(ssid)
@@ -180,6 +191,17 @@ class Wifi:
         if self._worker is not None:
             self._worker.join()
 
+    # A failed scan keeps wpa-psk: the change goes on as before.
+    def _only_wpa3(self, ssid):
+        try:
+            securities = [security for _, name, _, security in self._list("auto") if name == ssid]
+        except Refused:
+            return False
+        if only_wpa3(securities):
+            print(f"wifi: {ssid!r} offers only WPA3, the profile uses SAE", flush=True)
+            return True
+        return False
+
     def _active_on(self, device):
         code, out, _ = self._nmcli("-t", "-f", "UUID,DEVICE", "connection", "show", "--active")
         if code == 0:
@@ -226,7 +248,9 @@ class Wifi:
         connection_id = str(uuid.uuid4())
         path = os.path.join(self.paths.nm_connections, f"{PREFIX}{connection_id[:8]}.nmconnection")
         others = [p for p in self._own_profiles() if p != path]
-        files.write_new(path, profile(ssid, key, connection_id, hidden), 0o600)
+        # SAE takes a password only, not the 64 hex digits of a key.
+        sae = key is not None and not HEX_KEY.fullmatch(key) and not hidden and self._only_wpa3(ssid)
+        files.write_new(path, profile(ssid, key, connection_id, hidden, sae), 0o600)
         code, _, err = self._nmcli("connection", "load", path)
         if code == 0:
             code, _, err = self._nmcli("--wait", str(CONNECT_WAIT), "connection", "up", "uuid", connection_id,

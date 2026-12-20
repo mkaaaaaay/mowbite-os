@@ -961,6 +961,56 @@ class WifiTest(CallsBase):
         with open(os.path.join(self.paths.nm_connections, new[0])) as f:
             self.assertNotIn("wifi-security", f.read())
 
+    def new_profile(self):
+        new = [name for name in self.own() if name != os.path.basename(self.old)]
+        with open(os.path.join(self.paths.nm_connections, new[0])) as f:
+            return f.read()
+
+    def scan_shows(self, lines):
+        self.commands.on(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY"], (0, lines, ""))
+
+    def test_only_wpa3_gets_sae_with_pmf_required(self):
+        self.scan_shows(":Neu:70:WPA3\n:Neu:40:WPA3\n:Heim\\:netz:60:WPA2\n")
+        self.set({"ssid": "Neu", "password": KEY})
+        text = self.new_profile()
+        self.assertIn("[wifi-security]\nkey-mgmt=sae\npmf=3\npsk=Geheim:Schl\\\\uessel 42\n", text)
+        self.assertIn("'Neu' offers only WPA3", self.out.getvalue())
+        self.assertEqual(self.commands.ran("nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY")[0][-2:],
+                         ["--rescan", "auto"])
+        self.assert_key_kept()
+
+    def test_wpa2_anywhere_keeps_wpa_psk(self):
+        # No connection before: each change is kept at once and drops the profile of the one before.
+        self.commands.on(["nmcli", "-t", "-f", "UUID,DEVICE"], (0, "2222:lo\n", ""))
+        for lines in (":Neu:70:WPA2 WPA3\n", ":Neu:70:WPA3\n:Neu:40:WPA2\n", ":Neu:70:WPA1 WPA3\n",
+                      ":Anders:70:WPA3\n"):
+            with self.subTest(lines=lines):
+                self.scan_shows(lines)
+                self.set({"ssid": "Neu", "password": KEY})
+                self.assertIn("[wifi-security]\nkey-mgmt=wpa-psk\npsk=", self.new_profile())
+
+    def test_hidden_keeps_wpa_psk(self):
+        self.scan_shows(":Versteckt:70:WPA3\n")
+        self.set({"ssid": "Versteckt", "password": KEY, "hidden": True})
+        self.assertIn("key-mgmt=wpa-psk\n", self.new_profile())
+
+    def test_a_hex_key_keeps_wpa_psk(self):
+        self.scan_shows(":Neu:70:WPA3\n")
+        self.set({"ssid": "Neu", "password": "ab" * 32})
+        self.assertIn("key-mgmt=wpa-psk\n", self.new_profile())
+
+    def test_a_failed_scan_keeps_wpa_psk_and_goes_on(self):
+        self.commands.on(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY"], (1, "", "Error: NetworkManager"))
+        self.set({"ssid": "Neu", "password": KEY})
+        self.assertIn("key-mgmt=wpa-psk\n", self.new_profile())
+        self.assertEqual(self.host.wifi.status()["state"], "connected")
+
+    def test_only_wpa3(self):
+        self.assertTrue(wifi.only_wpa3(["WPA3"]))
+        self.assertTrue(wifi.only_wpa3(["WPA3", "WPA3"]))
+        for securities in ([], ["WPA2 WPA3"], ["WPA3", "WPA2"], ["WPA1 WPA3"], ["--"], [""], ["WPA2"]):
+            self.assertFalse(wifi.only_wpa3(securities), securities)
+
     def test_invalid(self):
         for params in ({"ssid": ""}, {"ssid": "x" * 33}, {"ssid": "a\nb"}, {"ssid": "Heim", "password": "kurz"},
                        {"ssid": "Heim", "password": "Geheim\nzeile"}, {"ssid": "Heim", "password": 12345678}):
