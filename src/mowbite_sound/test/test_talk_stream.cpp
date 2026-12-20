@@ -177,7 +177,7 @@ struct Child {
       bytes.append(chunk, static_cast<size_t>(n));
     }
     std::vector<int16_t> samples(bytes.size() / 2);
-    std::memcpy(samples.data(), bytes.data(), samples.size() * 2);
+    if (!samples.empty()) std::memcpy(samples.data(), bytes.data(), samples.size() * 2);
     return samples;
   }
 };
