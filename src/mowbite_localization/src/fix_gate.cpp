@@ -1,18 +1,38 @@
 #include "mowbite_localization/fix_gate.h"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace mowbite_localization {
 
 FixGate::FixGate(const GateConfig& config) : config_(config) {
 }
 
-std::optional<FixResult> FixGate::Reject(const GnssFix& fix) const {
-  if (fix.solution != kSolutionRtkFixed) return FixResult::kNotFixed;
-  if (!(fix.accuracy <= config_.max_accuracy) || !std::isfinite(fix.x) || !std::isfinite(fix.y)) {
+std::optional<FixResult> FixGate::Reject(const GnssFix& fix, double t) {
+  const bool fixed = fix.solution == kSolutionRtkFixed;
+  if (!fixed && !(config_.float_counts && fix.solution == kSolutionRtkFloat)) return FixResult::kNotFixed;
+  const double limit = fixed ? config_.max_accuracy : std::min(config_.max_accuracy, kFloatMaxAccuracy);
+  if (!(fix.accuracy <= limit) || !std::isfinite(fix.x) || !std::isfinite(fix.y)) {
     return FixResult::kInaccurate;
   }
+  if (fixed) return std::nullopt;
+  if (!float_since_) float_since_ = t;
+  if (!(t >= *float_since_ && t - *float_since_ <= kFloatMaxTime)) {
+    // Also after a clock that went back.
+    SpendFloat();
+    return FixResult::kNotFixed;
+  }
   return std::nullopt;
+}
+
+bool FixGate::Bridges(double t, const Eigen::Vector2d& antenna, const Eigen::Vector2d& expected) const {
+  return initialized() && last_accepted_ && t - *last_accepted_ < config_.restart_gap &&
+         (antenna - expected).norm() < config_.outlier_distance;
+}
+
+void FixGate::SpendFloat() {
+  float_since_ = -std::numeric_limits<double>::infinity();
 }
 
 FixResult FixGate::StartWarmup(double t, const Eigen::Vector2d& antenna, WarmupReason reason) {

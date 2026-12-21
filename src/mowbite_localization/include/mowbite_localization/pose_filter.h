@@ -46,6 +46,8 @@ class PoseFilter {
   void UpdateHeading(double innovation, double variance);
   // Sets the position and its variance, keeps the heading; the two are no longer correlated.
   void SetPosition(double x, double y, double variance);
+  // The position is less sure by this variance.
+  void WidenPosition(double variance);
   // Sets the heading and its variance, keeps the position; the two are no longer correlated.
   void SetHeading(double heading, double variance);
   // Moves the state by delta without touching the covariance.

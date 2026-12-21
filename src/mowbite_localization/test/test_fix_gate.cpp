@@ -31,15 +31,86 @@ FixResult Feed(FixGate& gate, double& t, int count, double x, double y) {
 // L3: only RTK fixed with a good accuracy counts.
 TEST(L3FixesThatCount, OnlyRtkFixedWithinTheAccuracy) {
   FixGate gate({});
-  EXPECT_FALSE(gate.Reject(Fixed(1, 1)));
+  EXPECT_FALSE(gate.Reject(Fixed(1, 1), 0.0));
   GnssFix fl = Fixed(1, 1);
   fl.solution = kSolutionRtkFloat;
-  EXPECT_EQ(gate.Reject(fl), FixResult::kNotFixed);
-  EXPECT_EQ(gate.Reject(Fixed(1, 1, 0.11)), FixResult::kInaccurate);
-  EXPECT_EQ(gate.Reject(Fixed(1, 1, std::numeric_limits<double>::quiet_NaN())), FixResult::kInaccurate);
-  EXPECT_EQ(gate.Reject(Fixed(std::numeric_limits<double>::quiet_NaN(), 1)), FixResult::kInaccurate);
+  EXPECT_EQ(gate.Reject(fl, 0.0), FixResult::kNotFixed);
+  EXPECT_EQ(gate.Reject(Fixed(1, 1, 0.11), 0.0), FixResult::kInaccurate);
+  EXPECT_EQ(gate.Reject(Fixed(1, 1, std::numeric_limits<double>::quiet_NaN()), 0.0), FixResult::kInaccurate);
+  EXPECT_EQ(gate.Reject(Fixed(std::numeric_limits<double>::quiet_NaN(), 1), 0.0), FixResult::kInaccurate);
   gate.SetMaxAccuracy(0.01);
-  EXPECT_EQ(gate.Reject(Fixed(1, 1, 0.02)), FixResult::kInaccurate);
+  EXPECT_EQ(gate.Reject(Fixed(1, 1, 0.02), 0.0), FixResult::kInaccurate);
+}
+
+// With float_counts RTK float counts within the same accuracy; single, DGPS and dead reckoning never.
+TEST(L3FixesThatCount, RtkFloatWithinTheAccuracyWhereThePlatformLetsIt) {
+  GateConfig config;
+  config.float_counts = true;
+  FixGate gate(config);
+  GnssFix fl = Fixed(1, 1, 0.08);
+  fl.solution = kSolutionRtkFloat;
+  EXPECT_FALSE(gate.Reject(fl, 0.0));
+  EXPECT_FALSE(gate.Reject(Fixed(1, 1), 0.0));
+  fl.accuracy = 0.11;
+  EXPECT_EQ(gate.Reject(fl, 0.0), FixResult::kInaccurate);
+  // A higher limit lets fixed further, float stays at 0.10 m.
+  gate.SetMaxAccuracy(0.3);
+  EXPECT_FALSE(gate.Reject(Fixed(1, 1, 0.25), 0.0));
+  EXPECT_EQ(gate.Reject(fl, 0.0), FixResult::kInaccurate);
+  fl.accuracy = 0.1;
+  EXPECT_FALSE(gate.Reject(fl, 0.0));
+  fl.accuracy = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_EQ(gate.Reject(fl, 0.0), FixResult::kInaccurate);
+  for (uint8_t other : {0, 1, 2, 5}) {
+    GnssFix fix = Fixed(1, 1);
+    fix.solution = other;
+    EXPECT_EQ(gate.Reject(fix, 0.0), FixResult::kNotFixed) << int(other);
+  }
+}
+
+// RTK float counts for kFloatMaxTime s from its first fix that counted, then only after an RTK fixed that counts.
+TEST(L3FixesThatCount, RtkFloatForAMinuteInARowOnly) {
+  GateConfig config;
+  config.float_counts = true;
+  FixGate gate(config);
+  GnssFix fl = Fixed(1, 1, 0.08);
+  fl.solution = kSolutionRtkFloat;
+  EXPECT_FALSE(gate.Reject(fl, 100.0));
+  // A float that is too inaccurate neither counts nor stops the time.
+  GnssFix bad = fl;
+  bad.accuracy = 0.2;
+  EXPECT_EQ(gate.Reject(bad, 130.0), FixResult::kInaccurate);
+  EXPECT_FALSE(gate.Reject(fl, 100.0 + kFloatMaxTime));
+  EXPECT_EQ(gate.Reject(fl, 100.1 + kFloatMaxTime), FixResult::kNotFixed);
+  // Nor does an RTK fixed that does not count give float its time back.
+  EXPECT_EQ(gate.Reject(Fixed(1, 1, 0.5), 170.0), FixResult::kInaccurate);
+  EXPECT_EQ(gate.Reject(fl, 171.0), FixResult::kNotFixed);
+  EXPECT_EQ(gate.Reject(fl, 1000.0), FixResult::kNotFixed);
+  // Nor one that could count but that the estimate did not take.
+  EXPECT_FALSE(gate.Reject(Fixed(1, 1), 1001.0));
+  EXPECT_EQ(gate.Reject(fl, 1001.5), FixResult::kNotFixed);
+  gate.FixedCounted();
+  EXPECT_FALSE(gate.Reject(fl, 1002.0));
+  EXPECT_FALSE(gate.Reject(fl, 1002.0 + kFloatMaxTime));
+  EXPECT_EQ(gate.Reject(fl, 1003.0 + kFloatMaxTime), FixResult::kNotFixed);
+}
+
+// A clock that went back ends the time of float; forgetting the estimate gives it none.
+TEST(L3FixesThatCount, TheTimeOfFloatDoesNotStartAgainByItself) {
+  GateConfig config;
+  config.float_counts = true;
+  FixGate gate(config);
+  GnssFix fl = Fixed(1, 1, 0.08);
+  fl.solution = kSolutionRtkFloat;
+  EXPECT_FALSE(gate.Reject(fl, 100.0));
+  EXPECT_EQ(gate.Reject(fl, 99.0), FixResult::kNotFixed);
+  EXPECT_EQ(gate.Reject(fl, 101.0), FixResult::kNotFixed);
+  gate.Forget();
+  EXPECT_EQ(gate.Reject(fl, 102.0), FixResult::kNotFixed);
+  gate.FixedCounted();
+  EXPECT_FALSE(gate.Reject(fl, 201.0));
+  gate.SpendFloat();
+  EXPECT_EQ(gate.Reject(fl, 202.0), FixResult::kNotFixed);
 }
 
 // L4: the first fix starts a warmup, ten more that agree end it.

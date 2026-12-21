@@ -155,6 +155,8 @@ mowbite_localization:
     # Assumptions until phases 6 and 7.
     odometry_noise: 0.03
     gyro_noise: 0.005
+    # Off until the accuracy tron_gnss gives float is measured against RTK fixed.
+    rtk_float_counts: false
 
 mowbite_logic:
   ros__parameters:

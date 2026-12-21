@@ -38,6 +38,8 @@ mowbite_localization:
     accuracy_slope_growth_per_m: 0.10
     odometry_noise: 0.03
     gyro_noise: 0.005
+    # The accuracy the xCore board gives float is not measured.
+    rtk_float_counts: false
 
 mowbite_logic:
   ros__parameters:

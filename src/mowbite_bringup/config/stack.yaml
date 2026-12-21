@@ -116,6 +116,10 @@ mowbite_localization:
     gyro_noise: <platform>
     # How old (s) a GNSS position is when it arrives, 0 until the receiver of the platform is measured.
     gnss_latency: 0.0
+    # RTK float bridges a position that RTK fixed set while its accuracy is 0.10 m and max_position_accuracy or
+    # better and it agrees with the estimate, for 60 s at most until RTK fixed counts again, and never sets the
+    # heading: only where the driver gives float the receiver's own estimate of its error for that epoch.
+    rtk_float_counts: <platform>
 
 mowbite_logic:
   ros__parameters:

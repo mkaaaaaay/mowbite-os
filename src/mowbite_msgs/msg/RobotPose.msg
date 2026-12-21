@@ -15,6 +15,9 @@ float32 position_accuracy_at_heading
 bool gnss_recent
 # s since the estimate took its last GNSS fix, 999 without one. 0 on localization/dock_pose.
 float32 fix_age
+# That fix was RTK float, not fixed: good for driving slowly away from hard edges, not for a reference, a recording or
+# the station.
+bool rtk_float
 # Along the heading, negative when backing up, m/s.
 float64 speed
 # Roll and pitch of base_link (rad, REP 103: positive roll lowers the right side, positive pitch the front); no number

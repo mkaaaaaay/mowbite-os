@@ -90,6 +90,10 @@ void PoseFilter::SetPosition(double x, double y, double variance) {
   covariance_.block<1, 2>(2, 0).setZero();
 }
 
+void PoseFilter::WidenPosition(double variance) {
+  covariance_.topLeftCorner<2, 2>() += Eigen::Matrix2d::Identity() * variance;
+}
+
 void PoseFilter::SetHeading(double heading, double variance) {
   state_(2) = WrapAngle(heading);
   covariance_(2, 2) = variance;

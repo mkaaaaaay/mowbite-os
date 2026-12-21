@@ -114,6 +114,7 @@ class World {
   bool gnss = true;
   double gnss_delay = 0.0;
   double accuracy = 0.02;
+  uint8_t solution = kSolutionRtkFixed;
   Eigen::Vector2d fix_offset = Eigen::Vector2d::Zero();
   // The receiver reports its velocity turned by this (rad), at the right speed.
   double course_error = 0.0;
@@ -140,7 +141,7 @@ class World {
       if (it->t <= t - gnss_delay + 1e-9) break;
     }
     GnssFix fix;
-    fix.solution = kSolutionRtkFixed;
+    fix.solution = solution;
     fix.accuracy = accuracy;
     fix.x = then->antenna(0) + fix_offset(0);
     fix.y = then->antenna(1) + fix_offset(1);
@@ -361,6 +362,255 @@ TEST(L3FixesThatCount, NeedCalibrationGeometryAndGnssOn) {
   fix.solution = kSolutionRtkFloat;
   fix.accuracy = 0.02;
   EXPECT_EQ(w.est.AddFix(fix, w.t), FixResult::kNotFixed);
+}
+
+// Where RTK float counts, it sets and corrects the position like fixed, but never the heading.
+TEST(L3FixesThatCount, RtkFloatStartsNothing) {
+  EstimatorConfig config;
+  config.gate.float_counts = true;
+  World w(config);
+  w.solution = kSolutionRtkFloat;
+  w.accuracy = 0.08;
+  w.x = 10.0;
+  w.Geometry();
+  w.Calibrate();
+  w.Run(5.0, 0.0, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kNotFixed);
+  EXPECT_FALSE(w.est.gps_valid());
+  // Nor after RTK fixed was gone for restart_gap: the warmup is one of RTK fixed.
+  w.solution = kSolutionRtkFixed;
+  w.accuracy = 0.02;
+  w.Run(2.4, 0.0, 0.0);
+  EXPECT_TRUE(w.est.gps_valid());
+  w.gnss = false;
+  w.Run(config.gate.restart_gap + 0.2, 0.0, 0.0);
+  w.gnss = true;
+  w.solution = kSolutionRtkFloat;
+  w.accuracy = 0.08;
+  w.Run(3.0, 0.0, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kNotFixed);
+  EXPECT_FALSE(w.est.OnFloat());
+  w.accuracy = 0.15;
+  w.Run(0.2, 0.0, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kInaccurate);
+}
+
+TEST(L3FixesThatCount, RtkFloatBridgesThePositionAndLeavesTheHeading) {
+  EstimatorConfig config;
+  config.gate.float_counts = true;
+  World w(config);
+  w.Aligned();
+  const double heading = w.est.pose().heading;
+  // 4 cm beside on a straight drive: the position follows, a heading that followed too would turn.
+  w.solution = kSolutionRtkFloat;
+  w.accuracy = 0.05;
+  w.fix_offset = Eigen::Vector2d(0.0, 0.04);
+  w.Run(10.0, 0.3, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kFused);
+  EXPECT_TRUE(w.est.OnFloat());
+  EXPECT_GT(w.est.pose().y, 0.02);
+  EXPECT_NEAR(w.est.pose().heading, heading, 1e-9);
+  EXPECT_NEAR(w.est.PositionAccuracy(w.t), 0.05, 0.02);
+}
+
+TEST(L3FixesThatCount, AnRtkFixedThatAgreesAfterFloatTakesThePositionBack) {
+  EstimatorConfig config;
+  config.gate.float_counts = true;
+  World w(config);
+  w.Aligned();
+  // At rest float pulls the estimate to where it says, 8 cm beside, and the filter grows sure of it.
+  w.solution = kSolutionRtkFloat;
+  w.accuracy = 0.06;
+  w.fix_offset = Eigen::Vector2d(0.0, 0.08);
+  w.Run(30.0, 0.0, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kFused);
+  EXPECT_GT(w.PositionError(), 0.06);
+  w.solution = kSolutionRtkFixed;
+  w.accuracy = 0.02;
+  w.fix_offset = Eigen::Vector2d::Zero();
+  w.results.clear();
+  // The first one takes nearly all of it back, and the estimate does not claim more than that fix.
+  while (w.results.empty()) w.Run(0.02, 0.0, 0.0);
+  EXPECT_LT(w.PositionError(), 0.015);
+  EXPECT_GE(w.est.PositionAccuracy(w.t), 0.02 - 1e-9);
+  w.Run(0.5, 0.0, 0.0);
+  EXPECT_EQ(std::count(w.results.begin(), w.results.end(), FixResult::kFused), static_cast<long>(w.results.size()));
+  EXPECT_FALSE(w.est.OnFloat());
+  EXPECT_LT(w.PositionError(), 0.005);
+  EXPECT_FALSE(w.est.TakeJump());
+}
+
+TEST(L3FixesThatCount, AfterFloatAnRtkFixedCountsWithinWhatFloatSaidOfItself) {
+  EstimatorConfig config;
+  config.gate.float_counts = true;
+  World w(config);
+  w.Aligned();
+  w.solution = kSolutionRtkFloat;
+  w.accuracy = 0.06;
+  w.Run(30.0, 0.0, 0.0);
+  ASSERT_TRUE(w.est.OnFloat());
+  // 15 cm beside: more than a filter sure of float would let pass, well within 0.06 m of float itself.
+  w.solution = kSolutionRtkFixed;
+  w.accuracy = 0.02;
+  w.fix_offset = Eigen::Vector2d(0.0, 0.15);
+  w.results.clear();
+  while (w.results.empty()) w.Run(0.02, 0.0, 0.0);
+  EXPECT_EQ(w.results, std::vector<FixResult>{FixResult::kFused});
+  EXPECT_FALSE(w.est.OnFloat());
+  EXPECT_GT(w.PositionError(), 0.12);
+  // Farther than max_position_accuracy: told as a jump.
+  const auto jump = w.est.TakeJump();
+  ASSERT_TRUE(jump);
+  EXPECT_EQ(jump->reason, WarmupReason::kGap);
+  EXPECT_NEAR(jump->distance(), 0.14, 0.03);
+}
+
+TEST(L3FixesThatCount, AWrongRtkFixedAfterFloatIsNotTakenAtOnce) {
+  EstimatorConfig config;
+  config.gate.float_counts = true;
+  World w(config);
+  w.Aligned();
+  w.solution = kSolutionRtkFloat;
+  w.accuracy = 0.06;
+  w.Run(55.0, 0.0, 0.0);
+  ASSERT_TRUE(w.est.OnFloat());
+  // Half a metre beside an estimate that rests on float: one RTK fixed alone moves nothing, and float goes on.
+  w.solution = kSolutionRtkFixed;
+  w.accuracy = 0.02;
+  w.fix_offset = Eigen::Vector2d(0.0, 0.5);
+  w.results.clear();
+  while (w.results.empty()) w.Run(0.02, 0.0, 0.0);
+  EXPECT_EQ(w.results, std::vector<FixResult>{FixResult::kContradicting});
+  EXPECT_TRUE(w.est.OnFloat());
+  EXPECT_LT(w.PositionError(), 0.02);
+  // Fixes that stay there set the position as after any contradiction, and the jump is told.
+  for (int i = 0; i < 200 && w.last() != FixResult::kContradictionReset; ++i) w.Run(0.02, 0.0, 0.0);
+  ASSERT_EQ(w.last(), FixResult::kContradictionReset);
+  EXPECT_FALSE(w.est.OnFloat());
+  const auto jump = w.est.TakeJump();
+  ASSERT_TRUE(jump);
+  EXPECT_NEAR(jump->distance(), 0.5, 0.03);
+  // That RTK fixed was taken: float has its whole time again.
+  w.solution = kSolutionRtkFloat;
+  w.accuracy = 0.06;
+  w.Run(10.0, 0.0, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kFused);
+  EXPECT_TRUE(w.est.OnFloat());
+}
+
+TEST(L3FixesThatCount, AnAntennaMovedAtRestIsNotPlacedBehindRtkFloat) {
+  EstimatorConfig config;
+  config.gate.float_counts = true;
+  World w(config);
+  w.Aligned();
+  w.solution = kSolutionRtkFloat;
+  w.accuracy = 0.06;
+  w.Run(5.0, 0.0, 0.0);
+  ASSERT_TRUE(w.est.OnFloat());
+  const double x = w.est.pose().x;
+  const double y = w.est.pose().y;
+  w.est.SetAntennaOffset(0.3, 0.1, w.t);
+  EXPECT_DOUBLE_EQ(w.est.pose().x, x);
+  EXPECT_DOUBLE_EQ(w.est.pose().y, y);
+}
+
+TEST(L3FixesThatCount, RtkFloatNeverTakesTheEstimateAway) {
+  EstimatorConfig config;
+  config.gate.float_counts = true;
+  World w(config);
+  w.Aligned();
+  w.solution = kSolutionRtkFloat;
+  w.accuracy = 0.06;
+  // As far off as an outlier it does not count at all.
+  w.fix_offset = Eigen::Vector2d(8.0, 0.0);
+  w.Run(0.2, 0.0, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kNotFixed);
+  w.fix_offset = Eigen::Vector2d(0.0, 0.3);
+  w.Run(4.0, 0.0, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kContradicting);
+  EXPECT_EQ(std::count(w.results.begin(), w.results.end(), FixResult::kContradictionReset), 0);
+  EXPECT_FALSE(w.est.OnFloat());
+  EXPECT_LT(w.PositionError(), 0.02);
+  // Nor one that is far off, however long: no warmup starts on it.
+  w.fix_offset = Eigen::Vector2d(8.0, 0.0);
+  w.Run(4.0, 0.0, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kNotFixed);
+  EXPECT_TRUE(w.est.gps_valid());
+  EXPECT_LT(w.PositionError(), 0.02);
+}
+
+TEST(L3FixesThatCount, AnRtkFixedFarFromAnEstimateOnFloatEndsFloat) {
+  EstimatorConfig config;
+  config.gate.float_counts = true;
+  World w(config);
+  w.Aligned();
+  w.solution = kSolutionRtkFloat;
+  w.accuracy = 0.06;
+  w.Run(1.0, 0.0, 0.0);
+  EXPECT_TRUE(w.est.OnFloat());
+  // One RTK fixed 8 m away is an outlier; float in between must not keep it one for good.
+  w.solution = kSolutionRtkFixed;
+  w.accuracy = 0.02;
+  w.fix_offset = Eigen::Vector2d(8.0, 0.0);
+  w.Run(0.2, 0.0, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kOutlier);
+  w.solution = kSolutionRtkFloat;
+  w.accuracy = 0.06;
+  w.fix_offset = Eigen::Vector2d::Zero();
+  w.Run(0.2, 0.0, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kNotFixed);
+}
+
+TEST(L3FixesThatCount, RtkFloatIsMarkedLimitedAndNoReference) {
+  EstimatorConfig config;
+  config.gate.float_counts = true;
+  World w(config);
+  w.Ready();
+  EXPECT_FALSE(w.est.OnFloat());
+  EXPECT_LT(w.est.PositionAccuracyAtHeading(w.t), kFloatMinAccuracy);
+  EXPECT_TRUE(w.est.SetHeading(0.0, w.t).has_value());
+  w.solution = kSolutionRtkFloat;
+  w.accuracy = 0.02;
+  w.Run(1.0, 0.0, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kFused);
+  EXPECT_TRUE(w.est.OnFloat());
+  EXPECT_GE(w.est.PositionAccuracyAtHeading(w.t), kFloatMinAccuracy);
+  EXPECT_FALSE(w.est.SetHeading(0.0, w.t).has_value());
+  w.Run(kFloatMaxTime, 0.0, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kNotFixed);
+  // One RTK fixed that the estimate takes, and float may bridge anew.
+  w.solution = kSolutionRtkFixed;
+  w.Run(0.2, 0.0, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kFused);
+  EXPECT_FALSE(w.est.OnFloat());
+  EXPECT_TRUE(w.est.SetHeading(0.0, w.t).has_value());
+  w.solution = kSolutionRtkFloat;
+  w.Run(0.2, 0.0, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kFused);
+}
+
+TEST(L3FixesThatCount, TheTimeOfFloatRunsOnlyWhileNoRtkFixedIsTaken) {
+  EstimatorConfig config;
+  config.gate.float_counts = true;
+  World w(config);
+  w.Aligned();
+  // RTK fixed and a float that does not agree take turns for longer than float may bridge.
+  for (int i = 0; i < 160; ++i) {
+    w.solution = kSolutionRtkFixed;
+    w.accuracy = 0.02;
+    w.fix_offset = Eigen::Vector2d::Zero();
+    w.Run(0.2, 0.0, 0.0);
+    ASSERT_EQ(w.last(), FixResult::kFused);
+    w.solution = kSolutionRtkFloat;
+    w.accuracy = 0.06;
+    w.fix_offset = Eigen::Vector2d(0.0, 0.3);
+    w.Run(0.2, 0.0, 0.0);
+    ASSERT_EQ(w.last(), FixResult::kContradicting);
+  }
+  w.fix_offset = Eigen::Vector2d::Zero();
+  w.Run(0.2, 0.0, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kFused);
+  EXPECT_TRUE(w.est.OnFloat());
 }
 
 // L4: a warmup of the first fix and ten more, then GNSS sets the estimate.

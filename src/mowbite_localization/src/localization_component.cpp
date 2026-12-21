@@ -228,6 +228,7 @@ class LocalizationNode : public rclcpp::Node {
     }
     config.accuracy.timeout = declare_parameter("gps_timeout", config.accuracy.timeout);
     config.gate.max_accuracy = declare_parameter("max_position_accuracy", config.gate.max_accuracy);
+    config.gate.float_counts = declare_parameter("rtk_float_counts", config.gate.float_counts);
     config.noise.odometry = declare_parameter("odometry_noise", config.noise.odometry);
     config.noise.gyro = declare_parameter("gyro_noise", config.noise.gyro);
     config.gnss_latency = declare_parameter("gnss_latency", config.gnss_latency);
@@ -478,7 +479,7 @@ class LocalizationNode : public rclcpp::Node {
     const std::optional<Pose2> pose = estimator_.Call<&Estimator::SetHeading>(req.heading, now);
     if (!pose) {
       res.success = false;
-      res.message = std::isfinite(req.heading) ? "no recent RTK fix taken by the localization"
+      res.message = std::isfinite(req.heading) ? "no recent RTK fixed position taken by the localization"
                                                : "the heading is not a number";
       return;
     }
@@ -507,6 +508,7 @@ class LocalizationNode : public rclcpp::Node {
     msg.heading_accuracy = static_cast<float>(estimator_.View().HeadingAccuracy());
     msg.gnss_recent = estimator_.View().RecentGps(now);
     msg.fix_age = static_cast<float>(estimator_.View().FixAge(now));
+    msg.rtk_float = estimator_.View().OnFloat();
     msg.speed = estimator_.View().speed();
     SetTilt(now, &msg);
     for (int r = 0; r < 3; ++r) {

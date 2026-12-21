@@ -13,7 +13,8 @@ namespace mowbite_localization {
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(GyroBiasConfig, calibration_time, still_spread, offset_limit, skip_calibration,
                                    initial_offset, still_time, still_rate, tracking_time)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(FilterNoise, odometry, gyro)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(GateConfig, max_accuracy, restart_gap, warmup_fixes, outlier_distance, outlier_reset)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(GateConfig, max_accuracy, restart_gap, warmup_fixes, outlier_distance,
+                                                outlier_reset, float_counts)
 // With defaults: journals before the track check have none of its fields.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CourseConfig, min_speed, speed_tolerance, speed_ratio, run, agreement,
                                                 max_age, velocity_noise, track_window, track_distance, track_agreement)

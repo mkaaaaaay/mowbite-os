@@ -106,10 +106,20 @@ FixResult Estimator::AddFix(const GnssFix& fix, double t) {
   if (!bias_.calibrated()) return FixResult::kNotReady;
   if (!gps_enabled_) return FixResult::kDisabled;
   if (!geometry_known_) return FixResult::kNoGeometry;
-  if (auto rejected = gate_.Reject(fix)) return *rejected;
+  if (auto rejected = gate_.Reject(fix, t)) return *rejected;
   const Eigen::Vector2d antenna(fix.x, fix.y);
   const double then_time = t - config_.gnss_latency;
   const Moment then = MomentAt(then_time);
+  if (fix.solution != kSolutionRtkFixed) {
+    // RTK float only bridges: it counts where it agrees with an estimate that RTK fixed set, as no better than
+    // kFloatMinAccuracy. It starts no warmup, sets no heading and never takes the estimate away.
+    const double accuracy = std::max(fix.accuracy, kFloatMinAccuracy);
+    if (!gate_.Bridges(t, antenna, AntennaPosition(then.state, Lever(then.tilt)))) return FixResult::kNotFixed;
+    if (Contradicts(antenna, accuracy, then)) return FixResult::kContradicting;
+    gate_.Bridged(t);
+    Fuse(antenna, accuracy, then, t, false);
+    return FixResult::kFused;
+  }
   const auto course_then = [&] {
     return fix.motion_window > 0.0 ? CourseMomentAt(then_time - 0.5 * fix.motion_window) : MomentAt(then_time);
   };
@@ -117,6 +127,8 @@ FixResult Estimator::AddFix(const GnssFix& fix, double t) {
   // A new warmup starts the track again; an outlier is no part of it.
   if (result == FixResult::kRestarted || result == FixResult::kOutlierReset) track_.Clear();
   if (result != FixResult::kOutlier) track_.Add(antenna, t);
+  // An RTK fixed far from an estimate that rests on RTK float speaks against that float.
+  if (result == FixResult::kOutlier && OnFloat()) gate_.SpendFloat();
   if (result != FixResult::kFused) contradictions_ = 0;
   // What the course of this fix changes the heading by.
   const double heading_before = filter_.state()(2);
@@ -135,12 +147,19 @@ FixResult Estimator::AddFix(const GnssFix& fix, double t) {
       // Without a heading, and when the course just set it, the dead reckoning since the last fix went the wrong
       // way: the fix sets the position.
       const bool turned = Course(fix, course_then(), t);
+      // The filter took the error of RTK float for noise: for the first RTK fixed after it the position is no
+      // surer than the last float fix was. One that still contradicts is not taken, like any other.
+      const double widen = OnFloat() ? last_fix_->accuracy * last_fix_->accuracy : 0.0;
       if (turned || !heading_valid_) {
         contradictions_ = 0;
         SetOntoFix(antenna, fix.accuracy, MomentAt(then_time), t, turn(), std::nullopt);
-      } else if (!Contradicts(antenna, fix.accuracy, MomentAt(then_time))) {
+      } else if (!Contradicts(antenna, fix.accuracy, MomentAt(then_time), widen)) {
         contradictions_ = 0;
-        Fuse(antenna, fix.accuracy, MomentAt(then_time), t);
+        const State before = filter_.state();
+        filter_.WidenPosition(widen);
+        Fuse(antenna, fix.accuracy, MomentAt(then_time), t, true);
+        // What RTK fixed moved the position by after float is told like the jump after a gap.
+        if (widen > 0.0) TellJump(before, WarmupReason::kGap);
       } else if (++contradictions_ < config_.contradiction_reset) {
         result = FixResult::kContradicting;
       } else {
@@ -167,14 +186,18 @@ void Estimator::SetOntoFix(const Eigen::Vector2d& antenna, double accuracy, cons
   filter_.SetPosition(base(0), base(1), accuracy * accuracy);
   ShiftHistory(before);
   accuracy_.OnFix(accuracy, t);
-  last_fix_ = LastFix{antenna, t};
-  if (!jump_reason) return;
+  last_fix_ = LastFix{antenna, t, true, accuracy};
+  gate_.FixedCounted();
+  if (jump_reason) TellJump(before, *jump_reason);
+}
+
+void Estimator::TellJump(const State& before, WarmupReason reason) {
   Jump jump;
-  jump.reason = *jump_reason;
+  jump.reason = reason;
   jump.from_x = before(0);
   jump.from_y = before(1);
-  jump.to_x = base(0);
-  jump.to_y = base(1);
+  jump.to_x = filter_.state()(0);
+  jump.to_y = filter_.state()(1);
   if (jump.distance() > config_.gate.max_accuracy) {
     jump_ = jump;
     LoosenHeading();
@@ -188,27 +211,31 @@ void Estimator::LoosenHeading() {
   filter_.SetHeading(filter_.state()(2), variance);
 }
 
-bool Estimator::Contradicts(const Eigen::Vector2d& antenna, double accuracy, const Moment& then) const {
+bool Estimator::Contradicts(const Eigen::Vector2d& antenna, double accuracy, const Moment& then,
+                            double widen) const {
   const Eigen::Vector2d lever = Lever(then.tilt);
   const Eigen::Vector2d innovation = antenna - AntennaPosition(then.state, lever);
   if (innovation.norm() <= config_.gate.max_accuracy) return false;
   const AntennaJacobian h = AntennaPositionJacobian(then.state, lever);
   const double sigma = std::max(accuracy, 0.005);
-  const Eigen::Matrix2d s = h * filter_.covariance() * h.transpose() + sigma * sigma * Eigen::Matrix2d::Identity();
+  const Eigen::Matrix2d s =
+      h * filter_.covariance() * h.transpose() + (sigma * sigma + widen) * Eigen::Matrix2d::Identity();
   return innovation.dot(s.ldlt().solve(innovation)) > config_.contradiction_chi2;
 }
 
-void Estimator::Fuse(const Eigen::Vector2d& antenna, double accuracy, const Moment& then, double t) {
+void Estimator::Fuse(const Eigen::Vector2d& antenna, double accuracy, const Moment& then, double t, bool fixed) {
   const State before = filter_.state();
   const Eigen::Vector2d lever = Lever(then.tilt);
   const Eigen::Vector2d innovation = antenna - AntennaPosition(then.state, lever);
   const double sigma = std::max(accuracy, 0.005);
-  // An antenna at rest says nothing about the heading: only the fixes of a drive correct it.
-  const bool heading = std::abs(speed_) >= config_.min_speed && std::abs(turn_rate_) <= config_.steady_turn_rate;
+  // An antenna at rest says nothing about the heading: only the fixes of a drive correct it, and RTK float never.
+  const bool heading =
+      fixed && std::abs(speed_) >= config_.min_speed && std::abs(turn_rate_) <= config_.steady_turn_rate;
   filter_.UpdatePosition(innovation, AntennaPositionJacobian(then.state, lever), sigma * sigma, heading);
   ShiftHistory(before);
   accuracy_.OnFix(accuracy, t);
-  last_fix_ = LastFix{antenna, t};
+  last_fix_ = LastFix{antenna, t, fixed, sigma};
+  if (fixed) gate_.FixedCounted();
   last_innovation_ = innovation;
 }
 
@@ -288,7 +315,8 @@ bool Estimator::StillSinceFix() const {
 }
 
 void Estimator::PlaceBehindLastFix(double t) {
-  if (!gate_.initialized() || !last_fix_ || t - last_fix_->time >= accuracy_.timeout()) return;
+  // Only behind an RTK fixed: RTK float sets no position.
+  if (!gate_.initialized() || !last_fix_ || !last_fix_->fixed || t - last_fix_->time >= accuracy_.timeout()) return;
   const State before = filter_.state();
   const Eigen::Vector2d base = last_fix_->antenna - Turned(Lever(TiltAt(t)), before(2));
   filter_.Shift(State(base(0) - before(0), base(1) - before(1), 0.0));
@@ -331,7 +359,9 @@ void Estimator::SetPose(const Pose2& pose) {
 }
 
 std::optional<Pose2> Estimator::SetHeading(double heading, double t) {
-  if (!std::isfinite(heading) || !gate_.initialized() || !last_fix_ || t - last_fix_->time >= accuracy_.timeout()) {
+  // RTK float is no reference for the heading of the station.
+  if (!std::isfinite(heading) || !gate_.initialized() || !last_fix_ || !last_fix_->fixed ||
+      t - last_fix_->time >= accuracy_.timeout()) {
     return std::nullopt;
   }
   const State before = filter_.state();

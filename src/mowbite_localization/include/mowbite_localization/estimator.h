@@ -121,6 +121,8 @@ class Estimator {
   // Sets the heading and puts base_link behind the antenna of the last fix, if the estimate took a recent one.
   std::optional<Pose2> SetHeading(double heading, double t);
   // The mower was lifted or moved by other means than its wheels: a valid heading gets disturbed_heading_sigma.
+  // A move of the position from before to where the estimate is now: kept as a jump when farther than max_accuracy.
+  void TellJump(const State& before, WarmupReason reason);
   void LoosenHeading();
   // Roll and pitch (rad) of base_link at t; without one for max_imu_gap s the lever counts level.
   void AddTilt(double t, double roll, double pitch);
@@ -158,6 +160,8 @@ class Estimator {
   double PositionAccuracyAtHeading(double t) const;
   // s since the estimate took its last fix, kNoAccuracy without one.
   double FixAge(double t) const;
+  // The last fix the estimate took was RTK float.
+  bool OnFloat() const { return gate_.initialized() && last_fix_ && !last_fix_->fixed; }
   bool geometry_known() const { return geometry_known_; }
   const Eigen::Vector2d& antenna_offset() const { return lever_; }
   // Measured minus expected antenna position of the last fused fix (m).
@@ -167,6 +171,9 @@ class Estimator {
   struct LastFix {
     Eigen::Vector2d antenna;
     double time;
+    bool fixed;
+    // The accuracy it was taken with.
+    double accuracy;
   };
   // The estimate, the heading of the gyro alone, the tilt, the speed and the turn rate at a moment.
   struct Moment {
@@ -194,8 +201,10 @@ class Estimator {
   void SetOntoFix(const Eigen::Vector2d& antenna, double accuracy, const Moment& then, double t, double turn,
                   std::optional<WarmupReason> jump_reason);
   // The fix lies further from the estimate than its covariance allows and than max_position_accuracy.
-  bool Contradicts(const Eigen::Vector2d& antenna, double accuracy, const Moment& then) const;
-  void Fuse(const Eigen::Vector2d& antenna, double accuracy, const Moment& then, double t);
+  // widen: variance by which the position of the estimate counts as less sure for this test.
+  bool Contradicts(const Eigen::Vector2d& antenna, double accuracy, const Moment& then, double widen = 0.0) const;
+  // Corrects the estimate by the fix; the heading too while driving, only by RTK fixed.
+  void Fuse(const Eigen::Vector2d& antenna, double accuracy, const Moment& then, double t, bool fixed);
   // True when the course of a fix at t set the heading; then is the moment the course belongs to.
   bool Course(const GnssFix& fix, const Moment& then, double t);
   // The gyro turned no faster than steady_turn_rate from t until now.
