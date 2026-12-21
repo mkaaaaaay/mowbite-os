@@ -44,7 +44,8 @@ for f in /etc/mowbite/probezeit /usr/lib/mowbite/probezeit /usr/lib/mowbite/tron
          /usr/lib/mowbite/hotspot /usr/lib/mowbite/hotspot.conf /etc/systemd/system/mowbite-hotspot.service \
          /usr/lib/mowbite/repeater /etc/systemd/system/mowbite-repeater.service \
          /etc/NetworkManager/dnsmasq-shared.d/mowbite.conf \
-         /usr/lib/mowbite/bluesleep-lock /etc/systemd/system/sysinit.target.wants/mowbite-bluesleep-lock.service; do
+         /usr/lib/mowbite/bluesleep-lock /etc/systemd/system/sysinit.target.wants/mowbite-bluesleep-lock.service \
+         /etc/systemd/system/sysinit.target.wants/mowbite-kernel-start.service; do
     "$DEBUGFS" -c -R "stat $f" "$IMG" 2>/dev/null | grep -q '^Inode:'; result "present: $f" $?
 done
 # The repeater is the host's to start, its helper the repeater's.
@@ -58,6 +59,7 @@ for t in motd-news apt-daily apt-daily-upgrade; do
     result "off: $t.timer" $?
 done
 test "$(stat_of /usr/lib/mowbite/crash)" = "0755 0:0"; result "crash script 0755 root" $?
+test "$(stat_of /usr/lib/mowbite/kernel-write)" = "0755 0:0"; result "kernel-write 0755 root" $?
 # tron_stereo reads the vendor's calibration from where tron-hwinit copies it (factory_calibration_path).
 "$DEBUGFS" -c -R "cat /usr/lib/mowbite/tron-hwinit" "$IMG" 2>/dev/null \
     | grep -q '^FACTORY=/run/mowbite/stereo-factory-calibration$'
@@ -248,8 +250,9 @@ result "os-setup takes the planner active names" $?
 test "$(readlink "$TREE/etc/systemd/system/multi-user.target.wants/mowbite-host.service")" = ../mowbite-host.service
 result "mowbite-host.service enabled" $?
 grep -qx '[0-9]\+' "$TREE/usr/lib/mowbite/base"; result "rootfs version in /usr/lib/mowbite/base" $?
-# A lost key must not lock every mower out: a main and a reserve key, both for bundles and the index.
-namespaces="mowbite-os,mowbite-app,mowbite-planner,mowbite-host,mowbite-index"
+# A lost key must not lock every mower out: a main and a reserve key, both for bundles, the index and kernel packages
+# (mowbite-host offers a kernel update only when the rootfs names mowbite-kernel and has kernel-write).
+namespaces="mowbite-os,mowbite-app,mowbite-planner,mowbite-host,mowbite-index,mowbite-kernel"
 test "$(grep -cE "^mowbite namespaces=\"$namespaces\" ssh-ed25519 " "$TREE/etc/mowbite/allowed_signers")" -ge 2
 result "two keys in allowed_signers" $?
 test "$(readlink "$TREE/etc/systemd/system/multi-user.target.wants/mowbite-os.service")" = ../mowbite-os.service

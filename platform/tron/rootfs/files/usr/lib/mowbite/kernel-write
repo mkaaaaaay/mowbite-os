@@ -1,0 +1,817 @@
+#!/usr/bin/python3 -I
+"""Kernel updates from the app on the Tron, run as root: the only writer of the recovery partition, and the starter
+that picks the kernel early in each start. boot holds the fixed MowBite kernel the installer put there and is never
+written here; recovery takes the kernel from the app. A selection on /userdata names it with the sha256 of its image
+and the starts it has left. Under the boot kernel, `start` counts one start down and then restarts into recovery,
+only while starts are left and recovery reads back to that sha256; otherwise the boot kernel stays. A new kernel has
+one start; `confirm` under it, once the host found it healthy, gives it TRIES. U-Boot does not fall back from a
+broken kernel, so boot, the kernel that always starts, is never part of an update.
+It trusts no caller: stage takes only the folder of an unpacked kernel package (kernel.json, boot.itb, modules.tar of
+platform/tron/kernel/package.sh), copies it to its own place and checks the copies against kernel.json (size,
+sha256). The identity of the Tron it reads itself, as the installer does: sha256 of the whole uboot partition and of
+the device tree in the vendor FIT in recovery, both among approved in kernel.json; the latter is kept at the first
+update, as recovery loses the vendor kernel then.
+  kernel-write stage <package folder>  check and copy the package, put its modules beside the others
+  kernel-write recovery                drop the selection, write the kernel into recovery, read it back, select it
+                                       with one start
+  kernel-write start                   early in each start: restart into the selected kernel or stay
+  kernel-write confirm                 under the selected kernel: TRIES starts
+  kernel-write deselect                the next starts stay on the boot kernel
+  kernel-write cleanup                 the end of an update: modules no kernel here needs and the staged files go
+  kernel-write status                  only reads
+The update state lives in /userdata/mowbite/kernel-write/state.json and is saved before and after the write, so a step
+cut off runs again from its start; every step may run again. Partitions only by partlabel at their factory layout; the
+area before the first partition, uboot and boot stay the same over every write; every write is read back past the
+cache.
+Answer: one JSON line on stdout; exit 0 done, 1 refused ({"error": CODE, "message": ...}), 2 usage.
+"""
+import errno
+import fcntl
+import hashlib
+import json
+import mmap
+import os
+import posixpath
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+
+# Tests only: a folder that stands in for /, and with it a smaller layout.
+ROOT = os.environ.get("KERNEL_WRITE_ROOT", "")
+SECTOR = 512
+# Sectors before uboot, the first partition: loader and partition table.
+BOOT_AREA = 16384
+# name: (device, first sector, sectors), as read from the Tron in phase 1.
+LAYOUT = {"uboot": ("mmcblk0p1", 16384, 8192), "boot": ("mmcblk0p3", 32768, 524288),
+          "recovery": ("mmcblk0p4", 557056, 524288)}
+if ROOT and os.environ.get("KERNEL_WRITE_LAYOUT"):
+    LAYOUT = {k: tuple(v) for k, v in json.loads(os.environ["KERNEL_WRITE_LAYOUT"]).items()}
+MAX_ITB = 256 << 20
+MAX_MODULES = 64 << 20
+MAX_JSON = 64 << 10
+CHUNK = 1 << 20
+TRIES = 3
+STATE_DIR = "/userdata/mowbite/kernel-write"
+START_NOTE = "/run/mowbite/kernel-start.json"
+MODULES = "/usr/lib/modules"
+RELEASE = re.compile(r"[0-9][0-9.]*-[0-9]+-mowbite")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+META_KEYS = {"schema", "platform", "release", "inputs", "boot_itb", "modules_tar", "approved"}
+SELECT_KEYS = {"release", "length", "sha256", "left", "confirmed"}
+
+
+class Refused(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def p(path):
+    return ROOT + path
+
+
+def state_dir(*parts):
+    return os.path.join(p(STATE_DIR), *parts)
+
+
+def pad(n):
+    return -(-n // SECTOR) * SECTOR
+
+
+def part_bytes(name):
+    return LAYOUT[name][2] * SECTOR
+
+
+def running():
+    with open(p("/proc/sys/kernel/osrelease")) as f:
+        return f.read().strip()
+
+
+def sha256_file(path, length=None):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        left = length
+        while left is None or left > 0:
+            block = f.read(CHUNK if left is None else min(CHUNK, left))
+            if not block:
+                break
+            h.update(block)
+            if left is not None:
+                left -= len(block)
+    if left:
+        raise Refused("DEVICE", f"{path} is shorter than {length} bytes")
+    return h.hexdigest()
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_json(path, value):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(value, f, indent=1, sort_keys=True)
+        f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    sync_dir(os.path.dirname(path))
+
+
+# --- the flash ----------------------------------------------------------------------------------------------------
+
+def device(name):
+    """The device of partition name, after checking its partlabel link and its layout against phase 1."""
+    dev, first, count = LAYOUT[name]
+    want = p("/dev/" + dev)
+    seen = os.path.realpath(p("/dev/disk/by-partlabel/" + name))
+    if seen != want:
+        raise Refused("DEVICE", f"partlabel {name} is {seen}, not {want}")
+    for field, value in (("start", first), ("size", count)):
+        with open(p(f"/sys/class/block/{dev}/{field}")) as f:
+            got = int(f.read())
+        if got != value:
+            raise Refused("DEVICE", f"{name}: {field} {got} instead of {value}")
+    fd = os.open(want, os.O_RDONLY)
+    try:
+        size = os.lseek(fd, 0, os.SEEK_END)
+    finally:
+        os.close(fd)
+    if size != count * SECTOR:
+        raise Refused("DEVICE", f"{name}: {size} bytes instead of {count * SECTOR}")
+    return want
+
+
+def fixed():
+    """sha256 of what no step may change: the area before the first partition, uboot and boot, each whole."""
+    return {"boot_area": sha256_file(p("/dev/mmcblk0"), BOOT_AREA * SECTOR), "uboot": sha256_file(device("uboot")),
+            "boot": sha256_file(device("boot"))}
+
+
+def check_fixed(st):
+    now = fixed()
+    if now != st["fixed"]:
+        changed = ", ".join(k for k in now if now[k] != st["fixed"][k])
+        raise Refused("DEVICE", f"changed since stage: {changed}")
+
+
+def read_back(path, length):
+    """sha256 of the first length bytes of path, read past the page cache."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECT)
+    except OSError as e:
+        if e.errno != errno.EINVAL or not ROOT:
+            raise
+        fd = os.open(path, os.O_RDONLY)  # tmpfs in tests has no O_DIRECT
+    h = hashlib.sha256()
+    buf = mmap.mmap(-1, CHUNK)
+    try:
+        at = 0
+        while at < length:
+            n = os.preadv(fd, [buf], at)
+            if n <= 0:
+                raise Refused("WRITE", f"{path} ends at {at} bytes")
+            take = min(n, length - at)
+            h.update(buf[:take])
+            at += take
+    finally:
+        buf.close()
+        os.close(fd)
+    return h.hexdigest()
+
+
+def write_image(name, image_path, want_sha):
+    """image_path onto the start of partition name, synced and read back against want_sha."""
+    dev = device(name)
+    length = os.path.getsize(image_path)
+    if length % SECTOR or length > part_bytes(name):
+        raise Refused("WRITE", f"{image_path} does not fit {name}")
+    fd = os.open(dev, os.O_WRONLY)
+    try:
+        with open(image_path, "rb") as src:
+            at = 0
+            while block := memoryview(src.read(CHUNK)):
+                while block:
+                    n = os.pwrite(fd, block, at)
+                    block, at = block[n:], at + n
+        os.fsync(fd)
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    finally:
+        os.close(fd)
+    seen = read_back(dev, length)
+    if seen != want_sha:
+        raise Refused("WRITE", f"{name} read back {seen[:12]} instead of {want_sha[:12]}")
+
+
+def save_prefix(src, dst, length):
+    """The first length bytes of src, zeros past its end, into the new file dst; their sha256."""
+    h = hashlib.sha256()
+    with open(src, "rb") as s, open(dst, "wb") as d:
+        left = length
+        while left:
+            block = s.read(min(CHUNK, left)) or bytes(min(CHUNK, left))
+            h.update(block)
+            d.write(block)
+            left -= len(block)
+        d.flush()
+        os.fsync(d.fileno())
+    return h.hexdigest()
+
+
+# --- FIT ----------------------------------------------------------------------------------------------------------
+
+def be32(b, at):
+    if at + 4 > len(b):
+        raise ValueError("device tree cut short")
+    return int.from_bytes(b[at:at + 4], "big")
+
+
+def fdt_props(blob):
+    """{(node path without the leading slash, property): bytes} of a flattened device tree."""
+    if be32(blob, 0) != 0xD00DFEED:
+        raise ValueError("no device tree")
+    total = be32(blob, 4)
+    if total > len(blob):
+        raise ValueError("device tree longer than its data")
+    blob = blob[:total]
+    structs, strings = be32(blob, 8), be32(blob, 12)
+
+    def c_str(at):
+        end = blob.index(b"\0", at)
+        return blob[at:end].decode()
+
+    props, path, at = {}, [], structs
+    while True:
+        token = be32(blob, at)
+        at += 4
+        if token == 1:
+            name = c_str(at)
+            at = (at + len(name) + 1 + 3) & ~3
+            path.append(name)
+        elif token == 2:
+            if not path:
+                raise ValueError("device tree closes a node it never opened")
+            path.pop()
+        elif token == 3:
+            size, name_at = be32(blob, at), be32(blob, at + 4)
+            at += 8
+            if at + size > total or not path:
+                raise ValueError("bad device tree property")
+            props[("/".join(path[1:]), c_str(strings + name_at))] = blob[at:at + size]
+            at = (at + size + 3) & ~3
+        elif token == 4:
+            pass
+        elif token == 9:
+            return props
+        else:
+            raise ValueError(f"unknown device tree token {token}")
+
+
+def fit_info(path, limit):
+    """Of the FIT at the start of path (at most limit bytes): its length with external data, the kernel release from
+    the Linux version line (None when it cannot be read) and the sha256 of the device tree of the default
+    configuration."""
+    with open(path, "rb") as f:
+        head = f.read(40)
+        total = be32(head, 4)
+        if be32(head, 0) != 0xD00DFEED or total > limit:
+            raise ValueError("no FIT")
+        f.seek(0)
+        blob = f.read(total)
+        props = fdt_props(blob)
+
+        def u32(node, prop):
+            v = props.get((node, prop))
+            return int.from_bytes(v, "big") if v is not None and len(v) == 4 else None
+
+        def text(node, prop):
+            v = props.get((node, prop))
+            return None if v is None else v.rstrip(b"\0").decode()
+
+        def external(node):
+            """(position, size) of data after the FIT header (mkimage -E), None for data inside."""
+            size, at, off = u32(node, "data-size"), u32(node, "data-position"), u32(node, "data-offset")
+            if at is None and off is not None:
+                at = ((total + 3) & ~3) + off
+            return None if size is None or at is None else (at, size)
+
+        def data(node):
+            if (node, "data") in props:
+                return props[(node, "data")]
+            if external(node) is None or sum(external(node)) > limit:
+                raise ValueError(f"{node} has no data")
+            at, size = external(node)
+            f.seek(at)
+            out = f.read(size)
+            if len(out) != size:
+                raise ValueError(f"{node} data cut short")
+            return out
+
+        length = max([total] + [sum(external(n)) for n, prop in props
+                                 if prop == "data-size" and n.startswith("images/") and external(n)])
+        if length > limit:
+            raise ValueError("FIT longer than its partition")
+        conf = text("configurations", "default")
+        if conf is None:
+            raise ValueError("FIT without default configuration")
+        conf = "configurations/" + conf
+        kernel, fdt = text(conf, "kernel"), text(conf, "fdt")
+        release = None
+        if kernel is not None and (text("images/" + kernel, "compression") or "none") == "none":
+            image = data("images/" + kernel)
+            at = image.find(b"Linux version ")
+            if at >= 0:
+                release = image[at + 14:at + 14 + 128].split(b" ")[0].decode(errors="replace") or None
+        fdt_sha = hashlib.sha256(data("images/" + fdt)).hexdigest() if fdt is not None else None
+    return {"length": length, "release": release, "fdt_sha256": fdt_sha}
+
+
+def boot_release():
+    """The release of the fixed kernel in boot; DEVICE when boot holds no FIT."""
+    try:
+        return fit_info(device("boot"), part_bytes("boot"))["release"]
+    except ValueError as e:
+        raise Refused("DEVICE", f"boot holds no FIT: {e}") from None
+
+
+# --- the package --------------------------------------------------------------------------------------------------
+
+def check_meta(meta):
+    if not isinstance(meta, dict) or set(meta) != META_KEYS:
+        raise Refused("PACKAGE", "kernel.json does not have exactly the fields of schema 1")
+    if meta["schema"] != 1 or meta["platform"] != "tron":
+        raise Refused("PACKAGE", "kernel.json is not of schema 1 for the tron")
+    if not isinstance(meta["release"], str) or not RELEASE.fullmatch(meta["release"]):
+        raise Refused("PACKAGE", "kernel release has no build number or ending -mowbite")
+    if not isinstance(meta["inputs"], str) or not SHA256.fullmatch(meta["inputs"]):
+        raise Refused("PACKAGE", "kernel.json: inputs is no sha256")
+    for name, limit in (("boot_itb", MAX_ITB), ("modules_tar", MAX_MODULES)):
+        f = meta[name]
+        if (not isinstance(f, dict) or set(f) != {"size", "sha256"} or type(f["size"]) is not int
+                or not 0 < f["size"] <= limit or not isinstance(f["sha256"], str) or not SHA256.fullmatch(f["sha256"])):
+            raise Refused("PACKAGE", f"kernel.json: {name} needs size and sha256 within limits")
+    a = meta["approved"]
+    if (not isinstance(a, dict) or set(a) != {"uboot", "fdt"}
+            or not all(isinstance(v, list) and v and all(isinstance(s, str) and SHA256.fullmatch(s) for s in v)
+                       for v in a.values())):
+        raise Refused("PACKAGE", "kernel.json: approved needs sha256 values for uboot and fdt")
+
+
+def open_plain(folder_fd, name):
+    """name in the package folder, only as a plain file (no link, no pipe that would block)."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder_fd)
+    except OSError as e:
+        raise Refused("PACKAGE", f"{name}: {e.strerror}") from None
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise Refused("PACKAGE", f"{name} is no plain file")
+    return fd
+
+
+def copy_in(folder_fd, name, to, limit):
+    """name from the package folder to the path to; its size and sha256."""
+    fd = open_plain(folder_fd, name)
+    h, size = hashlib.sha256(), 0
+    try:
+        with open(fd, "rb", closefd=False) as src, open(to, "wb") as dst:
+            while block := src.read(CHUNK):
+                size += len(block)
+                if size > limit:
+                    raise Refused("PACKAGE", f"{name} is too large")
+                h.update(block)
+                dst.write(block)
+            dst.flush()
+            os.fsync(dst.fileno())
+    finally:
+        os.close(fd)
+    return {"size": size, "sha256": h.hexdigest()}
+
+
+def module_members(tar_path, release):
+    """The entries of modules.tar below lib/modules/<release>/ as (relative path, member); anything else refuses."""
+    prefix = f"lib/modules/{release}"
+    out, any_module, dep = [], False, False
+    try:
+        with tarfile.open(tar_path, "r:") as t:
+            listed = t.getmembers()
+    except tarfile.TarError as e:
+        raise Refused("PACKAGE", f"modules.tar: {e}") from None
+    for m in listed:
+        name = m.name.rstrip("/")
+        if name.startswith("/") or name != posixpath.normpath(name) or ".." in name.split("/"):
+            raise Refused("PACKAGE", f"modules.tar: {m.name} is not a plain relative path")
+        if name in ("lib", "lib/modules", prefix):
+            if not m.isdir():
+                raise Refused("PACKAGE", f"modules.tar: {name} is no folder")
+            continue
+        if not name.startswith(prefix + "/"):
+            raise Refused("PACKAGE", f"modules.tar holds {name}, outside {prefix}")
+        if not (m.isfile() or m.isdir()):
+            raise Refused("PACKAGE", f"modules.tar: {name} is neither file nor folder")
+        rel = name[len(prefix) + 1:]
+        any_module |= rel.endswith(".ko")
+        dep |= rel == "modules.dep" and m.isfile()
+        out.append((rel, m))
+    if not any_module or not dep:
+        raise Refused("PACKAGE", "modules.tar holds no module or no modules.dep")
+    return out
+
+
+def install_modules(tar_path, release):
+    """The modules of release into /usr/lib/modules/<release> (/lib is a link to usr/lib), whole or not at all."""
+    members = module_members(tar_path, release)
+    size = sum(m.size for _, m in members)
+    free = os.statvfs(p(MODULES))
+    if free.f_bavail * free.f_frsize < size + (64 << 20):
+        raise Refused("SPACE", f"{MODULES} needs {(size >> 20) + 64} MiB free")
+    final = p(f"{MODULES}/{release}")
+    tmp = p(f"{MODULES}/.kernel-write-{release}")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, 0o755)
+    with tarfile.open(tar_path, "r:") as t:
+        for rel, m in members:
+            dest = os.path.join(tmp, rel)
+            if m.isdir():
+                os.makedirs(dest, 0o755, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(dest), 0o755, exist_ok=True)
+            with t.extractfile(m) as src, open(dest, "wb") as dst:
+                shutil.copyfileobj(src, dst, CHUNK)
+            os.chmod(dest, 0o644)
+    os.sync()
+    shutil.rmtree(final, ignore_errors=True)
+    os.rename(tmp, final)
+
+
+def remove_modules(*releases):
+    """The modules of releases that no kernel here needs: not the running one, not boot's, not the selected one.
+    When that cannot be told, nothing goes."""
+    try:
+        sel = load_select()
+        keep = {running(), boot_release(), sel and sel["release"]}
+    except (Refused, OSError):
+        return
+    for release in releases:
+        if release and RELEASE.fullmatch(release) and release not in keep:
+            shutil.rmtree(p(f"{MODULES}/{release}"), ignore_errors=True)
+
+
+def check_stage(st):
+    """The staged copies still have the sha256 of kernel.json."""
+    for name, key in (("boot.itb", "boot_itb"), ("modules.tar", "modules_tar")):
+        path = state_dir("stage", name)
+        if not os.path.exists(path) or sha256_file(path) != st[key]["sha256"]:
+            raise Refused("PACKAGE", f"the staged {name} changed")
+    if sha256_file(state_dir("stage", "image")) != st["image_sha256"]:
+        raise Refused("PACKAGE", "the staged image changed")
+
+
+def board_fdt(recovery):
+    """sha256 of the vendor device tree: from the vendor FIT in recovery, else as kept at the first update; and
+    whether it came from recovery."""
+    try:
+        info = fit_info(recovery, part_bytes("recovery"))
+        if info["release"] and not RELEASE.fullmatch(info["release"]) and info["fdt_sha256"]:
+            return info["fdt_sha256"], True
+    except ValueError:
+        pass
+    try:
+        with open(state_dir("identity.json")) as f:
+            kept = json.load(f)["fdt_sha256"]
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        raise Refused("NOT_APPROVED", "recovery holds no vendor kernel and no update kept the board of this Tron: "
+                                      "the installer brings the kernel") from None
+    if not isinstance(kept, str) or not SHA256.fullmatch(kept):
+        raise Refused("NOT_APPROVED", "the kept board of this Tron is damaged")
+    return kept, False
+
+
+# --- state and selection ------------------------------------------------------------------------------------------
+
+def load():
+    try:
+        with open(state_dir("state.json")) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+
+
+def save(st):
+    write_json(state_dir("state.json"), st)
+
+
+def need(st):
+    if st is None or st["step"] == "staging":
+        raise Refused("NO_STAGE", "no kernel is staged")
+    return st
+
+
+def load_select():
+    try:
+        with open(state_dir("select.json")) as f:
+            sel = json.load(f)
+    except FileNotFoundError:
+        return None
+    except ValueError:
+        raise Refused("SELECTION_DAMAGED", "select.json is no JSON") from None
+    if (not isinstance(sel, dict) or set(sel) != SELECT_KEYS
+            or not isinstance(sel["release"], str) or not RELEASE.fullmatch(sel["release"])
+            or type(sel["length"]) is not int or not 0 < sel["length"] <= part_bytes("recovery")
+            or sel["length"] % SECTOR or not isinstance(sel["sha256"], str) or not SHA256.fullmatch(sel["sha256"])
+            or type(sel["left"]) is not int or not 0 <= sel["left"] <= TRIES or type(sel["confirmed"]) is not bool):
+        raise Refused("SELECTION_DAMAGED", "select.json does not have the fields of a selection")
+    return sel
+
+
+def write_select(sel):
+    write_json(state_dir("select.json"), sel)
+
+
+def drop_select():
+    try:
+        os.unlink(state_dir("select.json"))
+    except FileNotFoundError:
+        return
+    sync_dir(state_dir())
+
+
+def lock():
+    os.makedirs(p("/run/mowbite"), 0o755, exist_ok=True)
+    fd = os.open(p("/run/mowbite/kernel-write.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise Refused("BUSY", "another kernel-write runs") from None
+    return fd
+
+
+def answer(st):
+    out = {"running": running(), "state": None if st is None else
+           {k: st.get(k) for k in ("release", "replaced", "step", "recovery")}}
+    try:
+        sel = load_select()
+        out["selection"] = sel and {k: sel[k] for k in ("release", "left", "confirmed")}
+    except Refused as e:
+        out["selection"] = {"error": e.code}
+    try:
+        with open(p(START_NOTE)) as f:
+            out["start"] = json.load(f)
+    except (FileNotFoundError, ValueError):
+        out["start"] = None
+    return out
+
+
+# --- update steps -------------------------------------------------------------------------------------------------
+
+def stage(folder):
+    try:
+        folder_fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as e:
+        raise Refused("PACKAGE", f"{folder}: {e.strerror}") from None
+    try:
+        with open(open_plain(folder_fd, "kernel.json"), "rb") as f:
+            text = f.read(MAX_JSON + 1)
+        if len(text) > MAX_JSON:
+            raise Refused("PACKAGE", "kernel.json is too large")
+        try:
+            meta = json.loads(text)
+        except ValueError:
+            raise Refused("PACKAGE", "kernel.json is no JSON") from None
+        check_meta(meta)
+        st = load()
+        if st is not None and st["step"] != "staging":
+            if (st["release"], st["boot_itb"], st["modules_tar"]) == (
+                    meta["release"], meta["boot_itb"], meta["modules_tar"]):
+                return answer(st)
+            raise Refused("BUSY", f"the update to {st['release']} is under way: cleanup first")
+        try:
+            return _stage(folder_fd, meta, st)
+        except BaseException:
+            # A refused or cut off stage leaves nothing staged; recovery was only read.
+            drop_staging()
+            raise
+    finally:
+        os.close(folder_fd)
+
+
+def drop_staging():
+    st = load()
+    if st is not None and st["step"] == "staging":
+        remove_modules(st["release"])
+        shutil.rmtree(p(f"{MODULES}/.kernel-write-{st['release']}"), ignore_errors=True)
+        shutil.rmtree(state_dir("stage"), ignore_errors=True)
+        os.unlink(state_dir("state.json"))
+
+
+def _stage(folder_fd, meta, st):
+    if not ROOT and not os.path.ismount("/userdata"):
+        raise Refused("DEVICE", "/userdata is not mounted")
+    release, now = meta["release"], running()
+    if not RELEASE.fullmatch(now):
+        raise Refused("NOT_MOWBITE_KERNEL", f"the running kernel {now} is no MowBite kernel: the installer brings it")
+    fixed_kernel = boot_release()
+    if not fixed_kernel or not RELEASE.fullmatch(fixed_kernel):
+        raise Refused("NOT_MOWBITE_KERNEL", f"boot holds {fixed_kernel}, no MowBite kernel: the installer brings it")
+    if release in (now, fixed_kernel):
+        raise Refused("SAME_KERNEL", f"the kernel {release} runs or is in boot already")
+    fix = fixed()
+    if fix["uboot"] not in meta["approved"]["uboot"]:
+        raise Refused("NOT_APPROVED", "the kernel was not tried with the U-Boot of this Tron")
+    fdt, from_vendor = board_fdt(device("recovery"))
+    if fdt not in meta["approved"]["fdt"]:
+        raise Refused("NOT_APPROVED", "the kernel was not tried on the board of this Tron")
+
+    length = pad(meta["boot_itb"]["size"])
+    if length > part_bytes("recovery"):
+        raise Refused("PACKAGE", "boot.itb is larger than the partition")
+    os.makedirs(state_dir(), 0o700, exist_ok=True)
+    os.chmod(state_dir(), 0o700)
+    need_bytes = meta["boot_itb"]["size"] + meta["modules_tar"]["size"] + length + (64 << 20)
+    free = os.statvfs(state_dir())
+    if free.f_bavail * free.f_frsize < need_bytes:
+        raise Refused("SPACE", f"/userdata needs {need_bytes >> 20} MiB free")
+    if from_vendor:
+        write_json(state_dir("identity.json"), {"fdt_sha256": fdt})
+    if st is not None and st["release"] != release:
+        drop_staging()
+    sel = load_select()
+    st = {"step": "staging", "release": release, "replaced": sel and sel["release"],
+          "boot_itb": meta["boot_itb"], "modules_tar": meta["modules_tar"]}
+    save(st)
+    stage_dir = state_dir("stage")
+    shutil.rmtree(stage_dir, ignore_errors=True)
+    os.makedirs(stage_dir, 0o700)
+    for name, key, limit in (("boot.itb", "boot_itb", MAX_ITB), ("modules.tar", "modules_tar", MAX_MODULES)):
+        if copy_in(folder_fd, name, os.path.join(stage_dir, name), limit) != meta[key]:
+            raise Refused("PACKAGE", f"{name} is not the one kernel.json names")
+    write_json(os.path.join(stage_dir, "kernel.json"), meta)
+    itb = os.path.join(stage_dir, "boot.itb")
+    try:
+        new = fit_info(itb, part_bytes("recovery"))
+    except ValueError as e:
+        raise Refused("PACKAGE", f"boot.itb: {e}") from None
+    if new["release"] != release or new["length"] > meta["boot_itb"]["size"]:
+        raise Refused("PACKAGE", f"boot.itb starts {new['release']}, not {release}")
+    # The image on the partition is boot.itb up to whole sectors.
+    st.update({"step": "staged", "recovery": "old", "fixed": fix, "length": length,
+               "image_sha256": save_prefix(itb, state_dir("stage", "image"), length)})
+    install_modules(os.path.join(stage_dir, "modules.tar"), release)
+    save(st)
+    return answer(st)
+
+
+def recovery():
+    st = need(load())
+    dev = device("recovery")
+    if st["recovery"] == "new" and read_back(dev, st["length"]) == st["image_sha256"]:
+        sel = load_select()
+        if sel is None or sel["release"] != st["release"]:
+            # Selected again after deselect, with one start; a selection of this kernel keeps its count.
+            write_select({"release": st["release"], "length": st["length"], "sha256": st["image_sha256"],
+                          "left": 1, "confirmed": False})
+        return answer(st)
+    check_stage(st)
+    check_fixed(st)
+    # Written again, this kernel keeps the starts it had; a new one has one.
+    sel = load_select()
+    if sel is None or (sel["release"], sel["sha256"]) != (st["release"], st["image_sha256"]):
+        sel = {"release": st["release"], "length": st["length"], "sha256": st["image_sha256"],
+               "left": 1, "confirmed": False}
+    # No start may pick recovery while it is written.
+    drop_select()
+    st["recovery"] = "writing"
+    save(st)
+    write_image("recovery", state_dir("stage", "image"), st["image_sha256"])
+    check_fixed(st)
+    write_select(sel)
+    st["recovery"] = "new"
+    save(st)
+    return answer(st)
+
+
+def cleanup():
+    st = load()
+    if st is None or st["step"] == "staging":
+        drop_staging()
+        return answer(None)
+    sel, now = load_select(), running()
+    done = sel is not None and sel["release"] == st["release"]
+    if done and now != st["release"]:
+        if sel["left"] > 0:
+            raise Refused("ORDER", f"the start of {st['release']} is still to come: start again or deselect first")
+        drop_select()  # it had its starts and fell back
+        done = False
+    if done and not sel["confirmed"]:
+        raise Refused("ORDER", f"{st['release']} runs but is not confirmed")
+    if not done and now == st["release"]:
+        raise Refused("ORDER", f"{st['release']} still runs: start the mower again first")
+    remove_modules(st.get("replaced"), None if done else st["release"])
+    shutil.rmtree(state_dir("stage"), ignore_errors=True)
+    os.unlink(state_dir("state.json"))
+    return answer(None)
+
+
+# --- starting -----------------------------------------------------------------------------------------------------
+
+def restart_into_recovery():
+    if ROOT:
+        with open(p("/run/mowbite/kernel-write.restart"), "w") as f:
+            f.write("recovery\n")
+        return
+    subprocess.run(["systemctl", "--no-block", "--reboot-argument=recovery", "reboot"], check=True)
+
+
+def start():
+    """Early in each start, before the host: under the boot kernel, one start of the selected kernel is counted down
+    and the mower restarts into recovery; any doubt keeps the boot kernel."""
+    now, sel, decision, reason = running(), None, "boot", None
+    try:
+        sel = load_select()
+        if sel is None:
+            reason = "NO_SELECTION"
+        elif now == sel["release"]:
+            decision = "selected"
+        elif now != boot_release():
+            decision, reason = "other", "NOT_BOOT_KERNEL"
+        elif sel["left"] < 1:
+            reason = "COUNT_EXHAUSTED"
+        elif not os.path.isdir(p(f"{MODULES}/{sel['release']}")):
+            reason = "NO_MODULES"
+        elif read_back(device("recovery"), sel["length"]) != sel["sha256"]:
+            reason = "SHA_MISMATCH"
+        else:
+            sel["left"] -= 1
+            write_select(sel)
+            decision = "recovery"
+    except Refused as e:
+        reason = e.code
+    except OSError:
+        reason = "IO"
+    except Exception:
+        reason = "ERROR"
+    note = {"decision": decision, "reason": reason, "running": now,
+            "selected": sel and sel["release"], "left": sel and sel["left"]}
+    os.makedirs(p("/run/mowbite"), 0o755, exist_ok=True)
+    write_json(p(START_NOTE), note)
+    if decision == "recovery":
+        restart_into_recovery()
+    return note
+
+
+def confirm():
+    sel = load_select()
+    if sel is None or running() != sel["release"]:
+        raise Refused("NOT_SELECTED", "only the selected kernel confirms itself")
+    if read_back(device("recovery"), sel["length"]) != sel["sha256"]:
+        raise Refused("CHANGED", "recovery no longer holds the selected kernel")
+    if not sel["confirmed"] or sel["left"] != TRIES:
+        sel.update(left=TRIES, confirmed=True)
+        write_select(sel)
+    return answer(load())
+
+
+def deselect():
+    drop_select()
+    return answer(load())
+
+
+def status():
+    return answer(load())
+
+
+def main(argv):
+    cmd, args = (argv[0], argv[1:]) if argv else (None, [])
+    calls = {"stage": (stage, 1), "recovery": (recovery, 0), "start": (start, 0), "confirm": (confirm, 0),
+             "deselect": (deselect, 0), "cleanup": (cleanup, 0), "status": (status, 0)}
+    if cmd not in calls or len(args) != calls[cmd][1]:
+        print("usage: kernel-write stage <package folder> | recovery | start | confirm | deselect | cleanup | status",
+              file=sys.stderr)
+        return 2
+    try:
+        held = None if cmd == "status" else lock()
+        try:
+            out = calls[cmd][0](*args)
+        finally:
+            if held is not None:
+                os.close(held)
+    except Refused as e:
+        print(json.dumps({"error": e.code, "message": str(e)}))
+        return 1
+    except OSError as e:
+        print(json.dumps({"error": "IO", "message": f"{e.filename or ''}: {e.strerror or e}"}))
+        return 1
+    print(json.dumps(out, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

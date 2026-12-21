@@ -2,8 +2,8 @@
 # The kernel package for the installer from an output folder of build.sh: <out dir>/mowbite-kernel-<release>.tar.gz
 # with kernel.json, boot.itb and modules.tar. kernel.json names the release, size and sha256 of both files, the hash of
 # the build inputs and, from approved.json beside this script, the U-Boot partitions and vendor device trees the kernel
-# was tried on: the installer offers it only to a Tron whose saved uboot and boot match them. It is no bundle of
-# mowbite-host (no update path on the mower). Unsigned; sign it with
+# was tried on: the installer offers it only to a Tron whose saved uboot and boot match them, and kernel-write of the
+# rootfs writes it on the mower only when they match. It is no bundle of mowbite-host. Unsigned; sign it with
 #   ssh-keygen -Y sign -f <private key> -n mowbite-kernel <package>
 #   package.sh <output dir of build.sh> <out dir>
 set -euo pipefail

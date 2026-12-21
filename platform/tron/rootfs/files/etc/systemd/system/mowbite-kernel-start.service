@@ -1,0 +1,16 @@
+[Unit]
+Description=MowBite kernel start: restart into the kernel selected in recovery, or stay
+DefaultDependencies=no
+RequiresMountsFor=/userdata
+After=local-fs.target
+Before=sysinit.target
+ConditionPathExists=/userdata/mowbite/kernel-write/select.json
+
+[Service]
+Type=oneshot
+# Stays active, so a later start job in the same boot does not run it again.
+RemainAfterExit=yes
+ExecStart=/usr/lib/mowbite/kernel-write start
+
+[Install]
+WantedBy=sysinit.target
