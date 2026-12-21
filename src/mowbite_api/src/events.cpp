@@ -48,10 +48,11 @@ Field Seconds() {
   return Number("seconds", "s", "How long it lasted");
 }
 
-// A path of mowing that got stuck pauses: how often the mower backed out at that place first, and why the last
+// A path of mowing that got stuck pauses: how often the mower got free at that place first, and why the last
 // backing out did not free it (the reason of that leg, e.g. TIMEOUT when the mower did not move backwards either).
+// The way it took (escape_way) and escape_result none or failed come from getting free as well.
 Field StuckTries() {
-  return Integer("backed_out", "", "How often the mower backed out at that place before it paused");
+  return Integer("backed_out", "", "How often the mower got free at that place before it paused");
 }
 
 Field StuckBack() {
@@ -59,7 +60,7 @@ Field StuckBack() {
 }
 
 // A turn at the start of a way the follower refused, or a start the planner refused with the body out of its room
-// (OUTSIDE): where the follower found room, and what getting free did.
+// (OUTSIDE), or a stuck path (TIMEOUT, WHEELS_SLIPPING): where the follower found room, and what getting free did.
 Field Escape() {
   return Number("escape", "m", "How far the mower got free along its way: ahead (above 0) or back (below 0)");
 }
@@ -78,7 +79,8 @@ Field EscapeResult() {
   return Text("escape_result",
               "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did "
               "not help, none was left or getting free did not work, none when there was no way out (none found, "
-              "backwards without a watch sensor that sees, no good pose)",
+              "backwards without a watch sensor that sees, no good pose; for a stuck path no room or no answer of "
+              "the follower)",
               false, {"freed", "failed", "none"});
 }
 
@@ -1554,7 +1556,7 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "The storage of the mower cannot be written. Starting is blocked until writing works again.",
            "Restart the mower. If it stays, the storage is full or broken: keep the log for a report."}}}}},
       {"TILT_UNKNOWN", {"The tilt of the mower is not known", {Seconds()}}},
-      {"TIMEOUT", {"It took too long", {StuckTries(), StuckBack()}}},
+      {"TIMEOUT", {"It took too long", {StuckTries(), StuckBack(), EscapeWay(), EscapeResult()}}},
       {"TURN_SLIDE",
        {"Turning on the spot, the mower slid too far from its place",
         {},
@@ -1657,7 +1659,7 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "Try again later. If it stays so, keep the log for a report."}}}}},
       {"WHEELS_SLIPPING",
        {"The mower got stuck while its wheels turned: they spin on the spot",
-        {StuckTries(), StuckBack()},
+        {StuckTries(), StuckBack(), EscapeWay(), EscapeResult()},
         {{"de",
           {"Räder drehen durch",
            "Die Räder drehten sich, aber der Mäher kam nicht vom Fleck: nasser Rasen, eine Mulde oder etwas unter dem "
@@ -2830,18 +2832,21 @@ const std::vector<EventEntry>& Events() {
             "while the sensors see, whatever plays",
             Notice({Integer("seconds", "s", "When the mower starts backwards", true)})),
       Event("STUCK", "logic",
-            "A path of mowing got stuck (no progress, or the wheels turned while the mower stood): the mower backs "
-            "out stuck_back_distance m straight along its heading, the blade off until the path goes on, the watch "
-            "sensors asked like a leg backwards of docking and things behind holding it, then goes on along the path "
-            "from there. Without the pose changing backwards, or after stuck_tries tries at one place, mowing pauses "
-            "for the reason instead. OUTSIDE: the follower refused the turn at the start of a way, or the planner the "
-            "start itself with the body too far in an obstacle of the map or past an edge, and the follower found "
-            "room up to 0.5 m straight ahead, on an arc ahead or straight back (escape, escape_way); the mower drove "
-            "there at stuck_back_speed, the blade off, objects ahead holding it, backwards only while a watch sensor "
-            "sees, and goes on along the way from there (escape_result freed, try and tries 1); the way home the "
-            "same, then it asks for the way again. Up to 3 tries at a place (escape_try); refused there again, mowing "
-            "pauses with OUTSIDE and escape_result failed, the way home counts a try of docking (approach_failed, "
-            "cause OUTSIDE)",
+            "A path of mowing got stuck (no progress, or the wheels turned while the mower stood): once the pose "
+            "settled the mower gets free stuck_back_distance m where the map leaves 0.3 m more room, the blade off, "
+            "at stuck_back_speed: straight back along its heading or on an arc ahead to the left or the right "
+            "(escape_way). The first try at a place goes back where it can, else on the freer arc; later tries on "
+            "the freer arc, else back. Back the watch sensors are asked like a leg backwards of docking and things "
+            "behind hold it, then it goes on along the path from there; after an arc it drives back to the path, the "
+            "blade off. Without room mowing pauses with escape_result none; when getting free does not move the "
+            "mower, or after stuck_tries tries at one place, it pauses for the reason. OUTSIDE: the follower refused "
+            "the turn at the start of a way, or the planner the start itself with the body too far in an obstacle "
+            "of the map or past an edge, and the follower found room up to 0.5 m straight ahead, on an arc ahead or "
+            "straight back (escape, escape_way); the mower drove there at stuck_back_speed, the blade off, objects "
+            "ahead holding it, backwards only while a watch sensor sees, and goes on along the way from there "
+            "(escape_result freed, try and tries 1); the way home the same, then it asks for the way again. Up to 3 "
+            "tries at a place (escape_try); refused there again, mowing pauses with OUTSIDE and escape_result "
+            "failed, the way home counts a try of docking (approach_failed, cause OUTSIDE)",
             Rated(true, {Integer("try", "", "This try at the place, from 1", true),
                          Integer("tries", "", "Tries at one place at most", true)}),
             {R("TIMEOUT", "info", "auto"), R("WHEELS_SLIPPING", "info", "auto"), EscapeFreed()}, "info", "auto"),

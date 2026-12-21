@@ -165,8 +165,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
         }
         Step();
       });
-  // The calibration drive: the status of the program for calibration.check and .start, its commands while
-  // calibrating.
+  // The calibration drive: the status of the program for calibration.check and .start, its commands while calibrating.
   calibration_client_ = rclcpp_action::create_client<Calibrate>(this, "calibration/run");
   calibration_status_sub_ = create_subscription<mowbite_msgs::msg::CalibrationStatus>(
       "calibration/status", 10,
@@ -1025,6 +1024,7 @@ void LogicNode::PumpJob() {
     case JobStep::Kind::kFollow: FollowJobPath(step.path, step.start_index); return;
     case JobStep::Kind::kCut: CutJobPlan(step); return;
     case JobStep::Kind::kDetour: Detour(step); return;
+    case JobStep::Kind::kStuckWays: AskStuckWays(step); return;
     case JobStep::Kind::kBack: BackOut(step.path, kBack); return;
     case JobStep::Kind::kEscape: BackOut(step.path, kEscape); return;
   }

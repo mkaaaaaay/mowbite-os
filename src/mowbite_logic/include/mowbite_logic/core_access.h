@@ -122,6 +122,12 @@ constexpr double kEscapeSeen = 0.1;
 // new point, none without a way out (none found, no good pose, backwards without a watch sensor set up behind the
 // mower).
 std::optional<EscapeWay> FindWayOut(CoreFacts core, Reason* why, std::optional<EscapeTries>* tries, int path);
+// The name of a way out in events (escape_way): back, left, right, ahead.
+const char* WayName(const EscapeWay& way);
+// The way to get unstuck at the attempt-th try at a place (the user 20.12.), of the follower's ways in its order
+// (WaysOut with stuck_m: back first when free, then the arcs ahead, the freer first): the first at the first try, an
+// arc ahead first from the second on, else back; none without one. Only ways of at most max_m count.
+std::optional<EscapeWay> StuckWayFor(const std::vector<EscapeWay>& ways, int attempt, double max_m);
 // The poses from the mower along way, at most kBackSpacing apart, facing along it.
 std::vector<DockPose> WayOutPoses(const DockPose& from, const EscapeWay& way);
 // The way out for the log: "0.35 m straight ahead", "0.40 m on an arc to the left", "0.20 m straight back".

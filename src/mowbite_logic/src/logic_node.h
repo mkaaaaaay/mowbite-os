@@ -188,6 +188,8 @@ class LogicNode : public rclcpp::Node {
   Reason DockTestProblemLocked() const;
   void FollowJobPath(const JobPath& path, size_t start_index);
   void BackOut(const JobPath& path, Purpose purpose);
+  void AskStuckWays(const JobStep& step);
+  void OnStuckWays(uint64_t seq, const WaysOut::Response& response);
   void UpdateBlade();
   void UpdateBladeLocked();
   // Tells the core the safety measurement by the one rule (date and lock) when it changed; true if it did. Called with
@@ -392,6 +394,14 @@ class LogicNode : public rclcpp::Node {
     NotReadyRetry retry;
   };
 
+  // The question for the ways to get unstuck (kStuckWays) on its way to the follower.
+  struct StuckAsk {
+    bool active = false;
+    uint64_t seq = 0;
+    double sent = 0;
+    int64_t request_id = 0;
+  };
+
   // A cut of the job's plan on its way to the planner: where each path of it starts in its poses.
   struct JobCut {
     bool active = false;
@@ -482,6 +492,7 @@ class LogicNode : public rclcpp::Node {
   Drive drive_;
   JobPlan job_plan_;
   JobCut job_cut_;
+  StuckAsk stuck_ask_;
   std::string data_dir_;
   LogicParams logic_params_;
   double blade_lease_s_ = 1.0;

@@ -211,6 +211,13 @@ void LogicNode::ExpirePlans() {
       const Reason refused = *drive_.refused;
       EndDrive(false, refused, FollowPath::Result::REASON_INVALID, 0);
     }
+    if (stuck_ask_.active && t - stuck_ask_.sent > kWaysOutTimeoutS) {
+      ways_out_client_->remove_pending_request(stuck_ask_.request_id);
+      stuck_ask_ = StuckAsk();
+      StuckWaysAnswer late;
+      late.message = "no answer from the follower in " + std::to_string(static_cast<int>(kWaysOutTimeoutS)) + " s";
+      core_.Call<&LogicCore::OnStuckWays>(late);
+    }
     if (job_cut_.active && t - job_cut_.sent > plan_timeout_s_) {
       cut_client_->remove_pending_request(job_cut_.request_id);
       job_cut_ = JobCut();

@@ -558,6 +558,10 @@ void LogicCore::OnCutAnswer(const CutAnswer& answer) {
   ApplyObstacleHold();
 }
 
+void LogicCore::OnStuckWays(const StuckWaysAnswer& answer) {
+  mowing_.OnStuckWays(CoreAccess(*this), answer);
+}
+
 void LogicCore::ApplySkips() {
   mowing_.ApplySkips(CoreAccess(*this));
 }

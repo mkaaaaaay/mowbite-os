@@ -128,6 +128,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ObstacleNote, track_id, action, 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(AvoidCircle, track_id, follows, x, y, r, pass_r, since)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(JobPiece, path, first, last)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(CutAnswer, ok, code, message, pieces)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(StuckWaysAnswer, ok, message, ways)
 // With defaults: marker and obstacle came later, journals from before stay readable.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(LogicConfig, battery_empty_voltage, battery_full_voltage,
                                                 battery_low_window, dock_charge_voltage, max_position_accuracy,
@@ -221,6 +222,7 @@ static_assert(sizeof(ScheduleRun) == 112);
 static_assert(sizeof(AvoidCircle) == 48);
 static_assert(sizeof(JobPiece) == 24);
 static_assert(sizeof(CutAnswer) == 96);
+static_assert(sizeof(StuckWaysAnswer) == 64);
 
 // What the logic decides: state, sub_state, the reason bits of an emergency, blade wanted, follower driving.
 struct LogicView {
@@ -258,7 +260,7 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::SetDataRollback, &L::CalibrationStart, &L::OnSetupBladeWithHold, &L::TickAlign,
       &L::OnBladeAllowed, &L::SetBodyWidth, &L::RestoreDriveOnLock, &L::SetObstacleWatch, &L::TickManual,
       &L::RestoreDockingHistory, &L::RestoreAlarm, &L::ClearAlarm, &L::RestoreDockLearner, &L::ResetDockLearner,
-      &L::OnAppAction, &L::OnDockingTone, &L::SetDockingLearning);
+      &L::OnAppAction, &L::OnDockingTone, &L::SetDockingLearning, &L::OnStuckWays);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};

@@ -448,6 +448,10 @@ class LogicCore {
   // again, the mower waits like with obstacle_mode stop. After the circles changed it cuts the plan anew; with an
   // error the circles go.
   void OnCutAnswer(const CutAnswer& answer);
+  // The ways to get unstuck asked for by kStuckWays: the leg to get free along the one for the try at the place (back
+  // as kBack, an arc ahead as kEscape with an approach back to the path after it), or without one the pause of the
+  // stuck path with escape_result none.
+  void OnStuckWays(const StuckWaysAnswer& answer);
   // Timers of the job: GPS back, going home (HomeWatch), checkpoint period. While mowing and not waiting for the user
   // the first reason that holds sends the mower home with the event DOCKING; without a way home only the battery
   // ends mowing (BATTERY_LOW, IDLE). A pause that waits for the user (manual, emergency, fault) never goes home: there
@@ -495,7 +499,10 @@ class LogicCore {
   double AvoidSpeed() const {
     return config_.obstacle.avoid_speed;
   }
-  // Backing out of where a path got stuck: m/s, and s it may stand while driven (as undocking, G41).
+  // Getting free of where a path got stuck: m, m/s, and s it may stand while driven (as undocking, G41).
+  double BackDistance() const {
+    return config_.stuck.back_distance;
+  }
   double BackSpeed() const {
     return config_.stuck.back_speed;
   }

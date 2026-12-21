@@ -2723,7 +2723,7 @@
           "type": "string"
         },
         "backed_out": {
-          "description": "How often the mower backed out at that place before it paused",
+          "description": "How often the mower got free at that place before it paused",
           "type": "integer"
         },
         "battery_percentage": {
@@ -2754,6 +2754,25 @@
           "description": "The distance the reason is about",
           "type": "number",
           "x-unit": "m"
+        },
+        "escape_result": {
+          "description": "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did not help, none was left or getting free did not work, none when there was no way out (none found, backwards without a watch sensor that sees, no good pose; for a stuck path no room or no answer of the follower)",
+          "enum": [
+            "freed",
+            "failed",
+            "none"
+          ],
+          "type": "string"
+        },
+        "escape_way": {
+          "description": "Which way it got free: straight ahead, on an arc ahead to the left or the right, straight back",
+          "enum": [
+            "ahead",
+            "left",
+            "right",
+            "back"
+          ],
+          "type": "string"
         },
         "free_length": {
           "description": "The free length in front of the mower",
@@ -4666,7 +4685,7 @@
           "x-unit": "m"
         },
         "escape_result": {
-          "description": "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did not help, none was left or getting free did not work, none when there was no way out (none found, backwards without a watch sensor that sees, no good pose)",
+          "description": "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did not help, none was left or getting free did not work, none when there was no way out (none found, backwards without a watch sensor that sees, no good pose; for a stuck path no room or no answer of the follower)",
           "enum": [
             "freed",
             "failed",
@@ -5212,7 +5231,7 @@
           "x-unit": "m"
         },
         "escape_result": {
-          "description": "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did not help, none was left or getting free did not work, none when there was no way out (none found, backwards without a watch sensor that sees, no good pose)",
+          "description": "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did not help, none was left or getting free did not work, none when there was no way out (none found, backwards without a watch sensor that sees, no good pose; for a stuck path no room or no answer of the follower)",
           "enum": [
             "freed",
             "failed",
@@ -6266,7 +6285,7 @@
           "type": "string"
         },
         "backed_out": {
-          "description": "How often the mower backed out at that place before it paused",
+          "description": "How often the mower got free at that place before it paused",
           "type": "integer"
         },
         "cause": {
@@ -6300,7 +6319,7 @@
           "x-unit": "m"
         },
         "escape_result": {
-          "description": "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did not help, none was left or getting free did not work, none when there was no way out (none found, backwards without a watch sensor that sees, no good pose)",
+          "description": "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did not help, none was left or getting free did not work, none when there was no way out (none found, backwards without a watch sensor that sees, no good pose; for a stuck path no room or no answer of the follower)",
           "enum": [
             "freed",
             "failed",
@@ -9678,7 +9697,7 @@
           "type": "string"
         },
         "backed_out": {
-          "description": "How often the mower backed out at that place before it paused",
+          "description": "How often the mower got free at that place before it paused",
           "type": "integer"
         },
         "client": {
@@ -9712,7 +9731,7 @@
           "x-unit": "m"
         },
         "escape_result": {
-          "description": "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did not help, none was left or getting free did not work, none when there was no way out (none found, backwards without a watch sensor that sees, no good pose)",
+          "description": "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did not help, none was left or getting free did not work, none when there was no way out (none found, backwards without a watch sensor that sees, no good pose; for a stuck path no room or no answer of the follower)",
           "enum": [
             "freed",
             "failed",
@@ -10010,14 +10029,14 @@
     },
     "event.STUCK": {
       "additionalProperties": false,
-      "description": "A path of mowing got stuck (no progress, or the wheels turned while the mower stood): the mower backs out stuck_back_distance m straight along its heading, the blade off until the path goes on, the watch sensors asked like a leg backwards of docking and things behind holding it, then goes on along the path from there. Without the pose changing backwards, or after stuck_tries tries at one place, mowing pauses for the reason instead. OUTSIDE: the follower refused the turn at the start of a way, or the planner the start itself with the body too far in an obstacle of the map or past an edge, and the follower found room up to 0.5 m straight ahead, on an arc ahead or straight back (escape, escape_way); the mower drove there at stuck_back_speed, the blade off, objects ahead holding it, backwards only while a watch sensor sees, and goes on along the way from there (escape_result freed, try and tries 1); the way home the same, then it asks for the way again. Up to 3 tries at a place (escape_try); refused there again, mowing pauses with OUTSIDE and escape_result failed, the way home counts a try of docking (approach_failed, cause OUTSIDE)",
+      "description": "A path of mowing got stuck (no progress, or the wheels turned while the mower stood): once the pose settled the mower gets free stuck_back_distance m where the map leaves 0.3 m more room, the blade off, at stuck_back_speed: straight back along its heading or on an arc ahead to the left or the right (escape_way). The first try at a place goes back where it can, else on the freer arc; later tries on the freer arc, else back. Back the watch sensors are asked like a leg backwards of docking and things behind hold it, then it goes on along the path from there; after an arc it drives back to the path, the blade off. Without room mowing pauses with escape_result none; when getting free does not move the mower, or after stuck_tries tries at one place, it pauses for the reason. OUTSIDE: the follower refused the turn at the start of a way, or the planner the start itself with the body too far in an obstacle of the map or past an edge, and the follower found room up to 0.5 m straight ahead, on an arc ahead or straight back (escape, escape_way); the mower drove there at stuck_back_speed, the blade off, objects ahead holding it, backwards only while a watch sensor sees, and goes on along the way from there (escape_result freed, try and tries 1); the way home the same, then it asks for the way again. Up to 3 tries at a place (escape_try); refused there again, mowing pauses with OUTSIDE and escape_result failed, the way home counts a try of docking (approach_failed, cause OUTSIDE)",
       "properties": {
         "back": {
           "description": "Why backing out did not free it: how that leg ended",
           "type": "string"
         },
         "backed_out": {
-          "description": "How often the mower backed out at that place before it paused",
+          "description": "How often the mower got free at that place before it paused",
           "type": "integer"
         },
         "client": {
@@ -10031,7 +10050,7 @@
           "x-unit": "m"
         },
         "escape_result": {
-          "description": "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did not help, none was left or getting free did not work, none when there was no way out (none found, backwards without a watch sensor that sees, no good pose)",
+          "description": "In mowing and on the way home: freed after getting free there, failed when 3 tries at the place did not help, none was left or getting free did not work, none when there was no way out (none found, backwards without a watch sensor that sees, no good pose; for a stuck path no room or no answer of the follower)",
           "enum": [
             "freed",
             "failed",
@@ -27783,7 +27802,9 @@
         "description": "It took too long",
         "fields": {
           "back": "",
-          "backed_out": ""
+          "backed_out": "",
+          "escape_result": "",
+          "escape_way": ""
         },
         "resume": "user",
         "severity": "error"
@@ -28419,7 +28440,9 @@
         "description": "It took too long",
         "fields": {
           "back": "",
-          "backed_out": ""
+          "backed_out": "",
+          "escape_result": "",
+          "escape_way": ""
         },
         "resume": "user",
         "severity": "warning",
@@ -29141,7 +29164,9 @@
         "description": "It took too long",
         "fields": {
           "back": "",
-          "backed_out": ""
+          "backed_out": "",
+          "escape_result": "",
+          "escape_way": ""
         },
         "resume": "user",
         "severity": "error"
@@ -29191,7 +29216,9 @@
         "description": "The mower got stuck while its wheels turned: they spin on the spot",
         "fields": {
           "back": "",
-          "backed_out": ""
+          "backed_out": "",
+          "escape_result": "",
+          "escape_way": ""
         },
         "resume": "user",
         "severity": "error",
@@ -33744,7 +33771,9 @@
         "description": "It took too long",
         "fields": {
           "back": "",
-          "backed_out": ""
+          "backed_out": "",
+          "escape_result": "",
+          "escape_way": ""
         },
         "resume": "user",
         "severity": "error"
@@ -33773,7 +33802,9 @@
         "description": "The mower got stuck while its wheels turned: they spin on the spot",
         "fields": {
           "back": "",
-          "backed_out": ""
+          "backed_out": "",
+          "escape_result": "",
+          "escape_way": ""
         },
         "resume": "user",
         "severity": "error",
@@ -33829,7 +33860,9 @@
         "description": "It took too long",
         "fields": {
           "back": "",
-          "backed_out": ""
+          "backed_out": "",
+          "escape_result": "",
+          "escape_way": ""
         },
         "resume": "auto",
         "severity": "info"
@@ -33839,7 +33872,9 @@
         "description": "The mower got stuck while its wheels turned: they spin on the spot",
         "fields": {
           "back": "",
-          "backed_out": ""
+          "backed_out": "",
+          "escape_result": "",
+          "escape_way": ""
         },
         "resume": "auto",
         "severity": "info",

@@ -181,6 +181,69 @@ void LogicNode::BackOut(const JobPath& path, Purpose purpose) {
   SendFollow(goal, text);
 }
 
+// Asks the follower for the ways to get unstuck from the pose of step, kept out of what a leg to get free keeps out
+// of (BackOut); its answer goes to the core, also when it fails or does not come (ExpirePlans). Called with the mutex
+// held.
+void LogicNode::AskStuckWays(const JobStep& step) {
+  std::vector<Ring> drivable;
+  std::vector<Ring> obstacles;
+  HardEdges hard;
+  Reason why = planner_.TransitAreas(&drivable, &obstacles, "", &hard);
+  if (why.empty() && !ways_out_client_->service_is_ready()) {
+    why = Reason("FOLLOWER_MISSING", "the follower is not running");
+  }
+  if (!why.empty()) {
+    StuckWaysAnswer failed;
+    failed.message = why.message;
+    core_.Call<&LogicCore::OnStuckWays>(failed);
+    return;
+  }
+  auto ask = std::make_shared<WaysOut::Request>();
+  ask->pose = PoseAt(step.goal.x, step.goal.y, step.goal.heading);
+  ToFollowAreas(drivable, obstacles, hard).PutInto(ask.get());
+  ask->obstacles = CirclePolygons(true);
+  Ring body;
+  for (const auto& p : geometry_.BodyOutline()) body.push_back({p[0], p[1]});
+  ask->body = ToPolygon(body);
+  ask->stuck_m = static_cast<float>(core_.View().BackDistance());
+  stuck_ask_ = StuckAsk();
+  stuck_ask_.active = true;
+  stuck_ask_.seq = ++drive_seq_;
+  stuck_ask_.sent = MonotonicSeconds();
+  const uint64_t seq = stuck_ask_.seq;
+  stuck_ask_.request_id = ways_out_client_
+                               ->async_send_request(ask,
+                                                    [this, seq](rclcpp::Client<WaysOut>::SharedFuture f) {
+                                                      OnStuckWays(seq, *f.get());
+                                                    })
+                               .request_id;
+}
+
+void LogicNode::OnStuckWays(uint64_t seq, const WaysOut::Response& response) {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!stuck_ask_.active || seq != stuck_ask_.seq) return;
+    stuck_ask_ = StuckAsk();
+    StuckWaysAnswer answer;
+    answer.ok = response.success;
+    answer.message = response.message;
+    if (response.escape.size() != response.escape_curve.size()) {
+      answer.ok = false;
+      answer.message = "the ways and their curves do not go together";
+    }
+    for (size_t i = 0; answer.ok && i < response.escape.size(); ++i) {
+      answer.ways.push_back({response.escape[i], response.escape_curve[i]});
+    }
+    if (answer.ok) {
+      RCLCPP_INFO(get_logger(), "Mowing: %zu way(s) to get unstuck", answer.ways.size());
+    } else {
+      RCLCPP_WARN(get_logger(), "Mowing: no ways to get unstuck: %s", answer.message.c_str());
+    }
+    core_.Call<&LogicCore::OnStuckWays>(answer);
+  }
+  Step();
+}
+
 void LogicNode::CutJobPlan(const JobStep& step) {
   std::vector<Ring> drivable;
   std::vector<Ring> obstacles;

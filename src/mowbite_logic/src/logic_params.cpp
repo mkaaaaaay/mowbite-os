@@ -41,10 +41,10 @@ std::string ConfigRangeProblem(const LogicConfig& config) {
   }
   // G41: backwards straight and at most at the docking speed.
   const StuckConfig& s = config.stuck;
-  if (!(s.back_distance > 0 && s.back_distance <= 0.5) || !(s.back_speed > 0 && s.back_speed <= d.speed) ||
-      s.tries < 0 || s.tries > 5) {
+  if (!(s.back_distance > 0 && s.back_distance <= 0.5) ||
+      !(s.back_speed > 0 && s.back_speed <= d.speed && s.back_speed <= kStuckMaxSpeed) || s.tries < 0 || s.tries > 5) {
     return "stuck_back_distance needs to be above 0 and at most 0.5, stuck_back_speed above 0 and at most "
-           "docking_speed, stuck_tries 0 to 5";
+           "docking_speed and 0.2, stuck_tries 0 to 5";
   }
   const CalibrationConfig& c = config.calibration;
   if (!finite({c.status_timeout, c.timeout, c.max_position_accuracy}) || !(c.status_timeout > 0) ||

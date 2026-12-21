@@ -42,6 +42,7 @@ class MowingPart {
   void OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Reason& reason);
   // The planner's cut of the plan by the circles (JobStep kCut); the pieces carry the numbers of the plan's paths.
   void OnCutAnswer(CoreAccess core, const CutAnswer& answer);
+  void OnStuckWays(CoreAccess core, const StuckWaysAnswer& answer);
   // The follower drives a leg of the job.
   bool LegDrives() const;
   // SetState into MOWING: the job id once, a new session.
@@ -174,11 +175,12 @@ class MowingPart {
   // The next leg along the piece retried: an approach to where it goes on, the blade off, or the stretch up to the
   // next circle kept or its end; poses where the body would come within the radius of a circle kept are passed over.
   JobStep RetryStep(CoreAccess core, double now_s);
-  // A path stuck (TIMEOUT, WHEELS_SLIPPING): the mower backs out to go on along it from there, while tries are left at
-  // that place. False: it pauses for why, which then tells the tries made.
+  // A path stuck (TIMEOUT, WHEELS_SLIPPING): the mower gets free to go on along it from there, while tries are left
+  // at that place. False: it pauses for why, which then tells the tries made.
   bool BackOut(CoreAccess core, Reason* why);
-  // The leg backwards, once the watch sensors see or obstacle_watch_wait s after it first waited for them; none while
-  // it waits or once the mower is back that far.
+  // Once the pose settled the question for the ways to get unstuck (kStuckWays); with the way back the leg backwards,
+  // once the watch sensors see or obstacle_watch_wait s after it first waited for them; none while it waits or once
+  // the mower is back that far.
   JobStep BackStep(CoreAccess core, double now_s);
   // A way the follower ended with OUTSIDE: true when a leg to get free is due; else why tells escape_result.
   bool GetFree(CoreAccess core, Reason* why);
@@ -237,12 +239,14 @@ class MowingPart {
   bool avoid_failed_ = false;
   // The map changed since the plan was made while the plan stayed (out of MOWING): until the next plan.
   bool plan_outdated_ = false;
-  // Backing out of where a path got stuck: why the path stuck, since when the pose settles (kBackSettle), where the
-  // leg ends (laid once it has), since when it waits for the watch sensors and whether it told that it went without
-  // them. The tries at the place a path stuck last (its path in the plan and where the mower stood).
+  // Getting free of where a path got stuck: why the path stuck, since when the pose settles (kBackSettle), where the
+  // follower was asked for the ways from (once it has), where the leg backwards ends (laid once the way back came),
+  // since when it waits for the watch sensors and whether it told that it went without them. The tries at the place a
+  // path stuck last (its path in the plan and where the mower stood).
   struct Back {
     Reason why;
     std::optional<double> since;
+    std::optional<JobPose> from;
     std::optional<JobPose> to;
     std::optional<double> watch_since;
     bool told = false;
@@ -254,16 +258,19 @@ class MowingPart {
   std::optional<double> plan_back_wait_;
   bool plan_back_told_ = false;
   bool plan_back_announced_ = false;
-  // Getting free of a place where the follower refused the turn at the start of a way (OUTSIDE with its ways): the
-  // poses of the way out, whether it goes back, the reason of the way, since when it waits for the watch sensors; the
-  // tries at the place so far.
+  // Getting free of a place where the follower refused the turn at the start of a way (OUTSIDE with its ways), or on
+  // an arc ahead of where a path got stuck (stuck): the poses of the way out, whether it goes back, the reason of the
+  // way, since when it waits for the watch sensors; the tries at the place so far.
   struct WayOut {
     std::vector<DockPose> poses;
     bool back = false;
     Reason why;
     std::optional<double> watch_since;
+    bool stuck = false;
   };
   std::optional<WayOut> way_out_;
+  // Off a stuck path on an arc ahead: the next leg is an approach back to it, the blade off, until one ends there.
+  bool rejoin_ = false;
   std::optional<EscapeTries> escape_tries_;
   // Where the job stood when backing out ended: its next path goes on from beside the mower (StartAtFoot).
   std::optional<JobProgress> resume_at_;

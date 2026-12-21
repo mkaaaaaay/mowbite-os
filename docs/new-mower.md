@@ -387,8 +387,10 @@ Values to measure before trusting or raising them:
   first; if it is too large, the mower stops where nothing is wrong. Measure the outline first.
 - **Wheel distance:** Report the real `wheel_distance` in `hw/capabilities`; localization relies on it.
 - **Wheel odometry:** Report actual measured wheel speeds on `hw/wheel_odom` even while stationary, signed (negative in
-  reverse), at least every 0.5 s. Stuck detection, backing out, and area recording rely on it. Never report unmeasured
-  speeds.
+  reverse), at least every 0.5 s. Stuck detection, getting free, and area recording rely on it. Never report unmeasured
+  speeds. A stuck path gets free `stuck_back_distance` straight back or on an arc ahead (radius 0.5 m) at
+  `stuck_back_speed`, the blade off, only where the body outline stays clear of the map edges: check that speed and
+  that slip ends the leg.
 - **GNSS accuracy:** Report the accuracy measured by the receiver rather than a fixed nominal figure for the fix type;
   jumping accuracy values cause the mower to skip lawn segments. Keep it no better than what you measured while
   driving, and count an RTK fixed solution the receiver itself doubts as float (Tron: GST above 0.10 m, the accuracy

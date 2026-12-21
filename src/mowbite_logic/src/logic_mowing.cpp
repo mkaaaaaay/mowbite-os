@@ -146,6 +146,7 @@ void MowingPart::ApplySkips(CoreAccess core) {
   back_.reset();
   way_out_.reset();
   resume_at_.reset();
+  rejoin_ = false;
   blade_carry_ = false;
   if (skip_area_) {
     if (const JobArea* area = job_.CurrentArea()) core.AreaSkipped(*area, skip_why_);
@@ -438,7 +439,8 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
     // Moved meanwhile: the way is asked for again from where the mower stands now.
     if (const JobPath* path = SkippedPathHere(core)) return SkippedPiece(core, *path);
   }
-  if (detour_) {
+  // Back onto the path after getting free ahead always by an approach, the blade off, never around circles with it.
+  if (detour_ && !rejoin_) {
     if (!BladeReady(core, now_s)) return step;
     leg_ = Leg::kDetour;
     step.kind = JobStep::Kind::kDetour;
@@ -450,11 +452,11 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
   const JobProgress& at = job_.progress();
   const bool resume = resume_at_ && resume_at_->area == at.area && resume_at_->path == at.path &&
                       resume_at_->index == at.index;
-  if (!approached_ && !resume &&
-      std::hypot(goal->x - pose_now->x, goal->y - pose_now->y) > core.config().approach_distance) {
+  if (rejoin_ || (!approached_ && !resume &&
+                  std::hypot(goal->x - pose_now->x, goal->y - pose_now->y) > core.config().approach_distance)) {
     // The blade running on from the path before: the way within the area. Else no blade on the way to the start of
     // the path, and a spin up begun before counts no more.
-    if (blade_carry_ && !carry_refused_) {
+    if (blade_carry_ && !carry_refused_ && !rejoin_) {
       step.area_id = job_.CurrentArea()->id;
     } else {
       blade_carry_ = false;
@@ -846,6 +848,7 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
       } else if (approach) {
         if (detour) detour_ = false;
         approached_ = true;
+        rejoin_ = false;
       }
       break;
     case LegEnd::kCanceled: approached_ = false; break;
@@ -915,18 +918,48 @@ bool MowingPart::BackOut(CoreAccess core, Reason* why) {
     stuck_at_ = JobPose{mower->x, mower->y, mower->heading};
   }
   if (stuck_tries_ >= config.tries) {
-    why->WithMessage(why->message + ", after backing out " + std::to_string(stuck_tries_) + " times here")
+    why->WithMessage(why->message + ", after getting free " + std::to_string(stuck_tries_) + " times here")
         .With("backed_out", stuck_tries_);
     return false;
   }
   ++stuck_tries_;
-  back_ = Back{*why, std::nullopt, std::nullopt, std::nullopt, false};
-  core.Notify("Mowing: the path got stuck (" + why->message + "), backing out " + Metres(config.back_distance) +
-              " m, try " + std::to_string(stuck_tries_) + " of " + std::to_string(config.tries));
-  json details = {{"try", stuck_tries_}, {"tries", config.tries}};
-  PutReason(&details, "STUCK", *why);
-  core.AddEvent("STUCK", std::move(details));
+  back_ = Back{*why, std::nullopt, std::nullopt, std::nullopt, std::nullopt, false};
+  core.Notify("Mowing: the path got stuck (" + why->message + "), looking for a way to get free, try " +
+              std::to_string(stuck_tries_) + " of " + std::to_string(config.tries));
   return true;
+}
+
+void MowingPart::OnStuckWays(CoreAccess core, const StuckWaysAnswer& answer) {
+  if (core.state() != State::kMowing || !back_ || !back_->from || back_->to) return;
+  Back& back = *back_;
+  const JobPose from = *back.from;
+  const std::optional<EscapeWay> way =
+      answer.ok ? StuckWayFor(answer.ways, stuck_tries_, core.config().stuck.back_distance) : std::nullopt;
+  if (!way) {
+    Reason why = back.why;
+    back_.reset();
+    const std::string none = answer.ok ? "no room to get free" : "no ways to get free (" + answer.message + ")";
+    why.WithMessage(why.message + "; " + none).With("escape_result", "none");
+    Pause(core, kPauseFault, why);
+    core.CheckpointNow();
+    return;
+  }
+  back.why.With("escape_way", WayName(*way));
+  json details = {{"try", stuck_tries_}, {"tries", core.config().stuck.tries}};
+  PutReason(&details, "STUCK", back.why);
+  core.AddEvent("STUCK", std::move(details));
+  core.Notify("Mowing: getting free " + WayOutText(*way) + ", the blade off");
+  if (way->metres < 0) {
+    back.to = JobPose{from.x + way->metres * std::cos(from.heading), from.y + way->metres * std::sin(from.heading),
+                      from.heading};
+    return;
+  }
+  // Ahead the mower leaves the path: an approach back to it follows, the blade off, also after a pause on the way.
+  way_out_ = WayOut{WayOutPoses({from.x, from.y, from.heading}, *way), false, back.why, std::nullopt, true};
+  rejoin_ = true;
+  back_.reset();
+  blade_carry_ = false;
+  spinup_since_.reset();
 }
 
 JobStep MowingPart::BackStep(CoreAccess core, double now_s) {
@@ -936,13 +969,14 @@ JobStep MowingPart::BackStep(CoreAccess core, double now_s) {
   // NOLINTNEXTLINE(bugprone-unchecked-optional-access): as above
   const auto& mower = *core.pose();
   const double h = mower.heading;
-  // The pose settles first (kBackSettle), the watch sensors are asked meanwhile; then the leg ends back_distance
-  // behind where the mower stands.
+  // The pose settles first (kBackSettle), the watch sensors are asked meanwhile; then the follower for the ways from
+  // where the mower stands (OnStuckWays).
   if (!back.since) back.since = now_s;
-  const bool settled = now_s - *back.since >= kBackSettle;
-  if (settled && !back.to) {
-    const double d = core.config().stuck.back_distance;
-    back.to = JobPose{mower.x - d * std::cos(h), mower.y - d * std::sin(h), h};
+  if (now_s - *back.since >= kBackSettle && !back.from) {
+    back.from = JobPose{mower.x, mower.y, h};
+    step.kind = JobStep::Kind::kStuckWays;
+    step.goal = *back.from;
+    return step;
   }
   // Straight back along the heading the mower has now, as far as the end of the leg lies behind it.
   const double left = back.to ? (mower.x - back.to->x) * std::cos(h) + (mower.y - back.to->y) * std::sin(h) : 0.0;
@@ -958,7 +992,7 @@ JobStep MowingPart::BackStep(CoreAccess core, double now_s) {
   const bool set_up = obstacles.WatchReason() != "NOT_SET_UP";
   if (watched && set_up && !obstacles.WatchSees()) {
     if (!back.watch_since) back.watch_since = now_s;
-    if (now_s - *back.watch_since < core.config().obstacle.watch_wait || !settled) return step;
+    if (now_s - *back.watch_since < core.config().obstacle.watch_wait || !back.to) return step;
     if (!std::exchange(back.told, true)) {
       core.AddEvent("REVERSING_WITHOUT_SIGHT", {{"reason", obstacles.WatchReason()},
                                                 {"source", obstacles.WatchSource()},
@@ -968,7 +1002,7 @@ JobStep MowingPart::BackStep(CoreAccess core, double now_s) {
                   obstacles.WatchReason() + ")");
     }
   }
-  if (!settled) return step;
+  if (!back.to) return step;
   const int count = static_cast<int>(std::ceil(left / kBackSpacing));
   for (int i = 0; i <= count; ++i) {
     const double d = left * i / count;
@@ -1052,7 +1086,8 @@ void MowingPart::Freed(CoreAccess core) {
   // The way again from here: the approach to the pose the job stands at.
   approached_ = false;
   core.Notify("Mowing: got free, on with the way from here");
-  TellFreed(core, out.why);
+  // Off a stuck path ahead the approach is due however near (rejoin_); STUCK told the way already.
+  if (!out.stuck) TellFreed(core, out.why);
 }
 
 void MowingPart::OnWayOutEnded(CoreAccess core, LegEnd end, const Reason& reason) {
@@ -1160,6 +1195,7 @@ void MowingPart::Leave(CoreAccess core) {
   cut_retries_ = 0;
   back_.reset();
   resume_at_.reset();
+  rejoin_ = false;
   stuck_tries_ = 0;
   stuck_path_ = -1;
   stuck_at_.reset();
@@ -1243,7 +1279,8 @@ JobStep MowingPart::RetryStep(CoreAccess core, double now_s) {
   const bool resume = resume_at_.has_value();
   resume_at_.reset();
   blade_carry_ = false;
-  if (!approached_ && !resume && std::hypot(goal.x - mower.x, goal.y - mower.y) > core.config().approach_distance) {
+  if (rejoin_ ||
+      (!approached_ && !resume && std::hypot(goal.x - mower.x, goal.y - mower.y) > core.config().approach_distance)) {
     spinup_since_.reset();
     leg_ = Leg::kApproach;
     step.kind = JobStep::Kind::kApproach;

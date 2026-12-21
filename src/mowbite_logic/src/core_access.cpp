@@ -283,13 +283,26 @@ ObstaclePart& CoreAccess::obstacle_part() {
   return core_->obstacle_part_;
 }
 
-namespace {
-
 const char* WayName(const EscapeWay& way) {
   if (way.metres < 0) return "back";
   if (way.curve > 0) return "left";
   return way.curve < 0 ? "right" : "ahead";
 }
+
+std::optional<EscapeWay> StuckWayFor(const std::vector<EscapeWay>& ways, int attempt, double max_m) {
+  const auto fits = [max_m](const EscapeWay& w) {
+    return std::isfinite(w.curve) && std::fabs(w.metres) > 0 && std::fabs(w.metres) <= max_m + 1e-6;
+  };
+  if (attempt >= 2) {
+    const auto arc =
+        std::find_if(ways.begin(), ways.end(), [&](const EscapeWay& w) { return fits(w) && w.metres > 0; });
+    if (arc != ways.end()) return *arc;
+  }
+  const auto any = std::find_if(ways.begin(), ways.end(), fits);
+  return any != ways.end() ? std::optional<EscapeWay>(*any) : std::nullopt;
+}
+
+namespace {
 
 DockPose AlongWay(const DockPose& from, const EscapeWay& way) {
   if (way.curve == 0) {

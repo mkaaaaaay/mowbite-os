@@ -90,8 +90,9 @@ struct CalibrationConfig {
   double timeout = 2.0;
 };
 
-// A path of the job that got stuck (TIMEOUT, WHEELS_SLIPPING): the mower backs back_distance m straight along its
-// heading at back_speed m/s, the blade off, and goes on along the path from there, up to tries times at one place.
+// A path of the job that got stuck (TIMEOUT, WHEELS_SLIPPING): the mower gets free back_distance m at back_speed m/s
+// (at most kStuckMaxSpeed), the blade off, straight back along its heading or on an arc ahead where the follower finds
+// room (StuckWayFor), and goes on along the path from there, up to tries times at one place.
 struct StuckConfig {
   double back_distance = 0.3;
   double back_speed = 0.1;
@@ -426,13 +427,14 @@ enum class LegEnd { kDone, kCanceled, kGps, kEmergency, kFailed, kNoWay };
 
 // What the node does next for the job.
 struct JobStep {
-  enum class Kind { kNone, kPlan, kApproach, kFollow, kSkippedPath, kCut, kDetour, kBack, kEscape };
+  // By number in the journal: new kinds at the end.
+  enum class Kind { kNone, kPlan, kApproach, kFollow, kSkippedPath, kCut, kDetour, kBack, kEscape, kStuckWays };
   Kind kind = Kind::kNone;
   // kPlan: the area to plan. kCut, kDetour: the area of the job, the only one they drive in; kApproach the same when
   // the blade runs on from the path before, else none.
   std::string area_id;
   // kApproach: where to drive to, over the drivable areas. kDetour: the same within the area, around the circles,
-  // the blade on.
+  // the blade on. kStuckWays: where the follower is asked for the ways to get unstuck from (OnStuckWays).
   JobPose goal;
   // kCut: the paths of the plan from the current one on, cut from start_index of the first, by the circles.
   std::vector<JobPath> paths;
@@ -474,6 +476,8 @@ constexpr double kBackLook = 2.0;
 // s the mower stands before the leg backwards is laid: wheels that slipped left the pose ahead of the GPS, and the
 // localization sets it back within that time (a run of GPS fixes against the estimate).
 constexpr double kBackSettle = 2.0;
+// m/s getting unstuck goes at most (the master 21.12.).
+constexpr double kStuckMaxSpeed = 0.2;
 
 // m of the path a skip left that the mower drives on at a time, the blade off, while the planner finds no way from
 // there to the next path; after each piece the job asks for that way again.
@@ -561,6 +565,13 @@ struct JobPiece {
   int path = 0;
   size_t first = 0;
   size_t last = 0;
+};
+
+// The follower's answer to kStuckWays (WaysOut with stuck_m): ok with the ways in its order, else why not.
+struct StuckWaysAnswer {
+  bool ok = false;
+  std::string message;
+  std::vector<EscapeWay> ways;
 };
 
 // The answer of the planner's cut_plan: the pieces to mow, in order; ok false with code where it gave none.
