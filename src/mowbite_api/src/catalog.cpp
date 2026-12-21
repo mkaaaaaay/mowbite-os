@@ -511,6 +511,31 @@ Field Component(std::string name = "component") {
   return Text(std::move(name), "The component", true, kComponents);
 }
 
+// component of update.start and update.rollback: a component, or the kernel of a Tron beside them.
+Field UpdateTarget() {
+  std::vector<std::string> names = kComponents;
+  names.push_back("kernel");
+  return Text("component", "The component, or kernel: the kernel of a Tron (kernel of update.status)", true,
+              std::move(names));
+}
+
+// confirm of update.start and update.rollback.
+Field KernelConfirm() {
+  return Bool("confirm",
+              "kernel only (nothing for the components): true from the dialog of the app that tells the restart of "
+              "the mower; without it the kernel is refused with KERNEL_CONFIRM_NEEDED",
+              false);
+}
+
+// The charge and what the update of a kernel asks for, beside the reason BATTERY_LOW at the gate and in last.
+Field GateCharge() {
+  return Integer("battery_percentage", "Only with reason BATTERY_LOW: the charge of the battery, %", false);
+}
+
+Field GateLimit() {
+  return Integer("limit", "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %", false);
+}
+
 // The automatic update: on or off and its window.
 std::vector<Field> Auto(bool required) {
   return {Bool("enabled", "On or off", required), Text("from", "Start of the window, HH:MM local time", required),
@@ -569,15 +594,62 @@ Field UpdateOrigin() {
       false);
 }
 
+// kernel of update.status: the kernel of a Tron, beside the components and never one of them.
+Field UpdateKernel() {
+  const std::vector<std::string> slots = {"boot", "recovery"};
+  return Nullable(Object(
+      "kernel",
+      "The kernel of a Tron that takes kernels over the app: it runs a MowBite kernel, its rootfs trusts a signer for "
+      "kernels and brings their writer; null on every other mower. A row like one of components, revision being "
+      "the release of a kernel as uname -r tells it. boot keeps the fixed kernel the installer wrote; a kernel of "
+      "the app goes to recovery and is selected with one start, three once the host found it healthy, and the "
+      "mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the "
+      "switch to the result MowBite OS stays held over every restart and phase stays checking",
+      {Text("id", "Always kernel", true, {"kernel"}), Text("name", "Its name to show"),
+       Revision("running", "The kernel that runs"), Available(),
+       Revision("previous", "Where update.rollback goes: the fixed kernel; null while it runs"),
+       Time("installed_at", "When the kernel of the app was confirmed, null on the fixed kernel"),
+       Integer("crashes_since_install", "Crashes of the kernel since then"),
+       Bool("auto", "Always false: update.set_auto never reaches the kernel, it is never installed by itself"),
+       Text("slot", "Where the kernel that runs came from: boot (the fixed kernel) or recovery (one of the app)", true,
+            slots),
+       Bool("vendor_exit",
+            "Whether recovery still carries the kernel of the vendor, the way back to its system; gone with the "
+            "first kernel of the app, which the dialog of the app says"),
+       Nullable(Object("fallback",
+                       "The last time a selected kernel did not stay and the fixed one took over, also outside an "
+                       "update; null without one and after the next kernel update that is confirmed. The same went "
+                       "out as KERNEL_FELL_BACK",
+                       {Text("reason", "Why: a reason of KERNEL_FALLBACK in x-reasons"),
+                        Text("release", "The kernel that fell back, written like revision"),
+                        Integer("t", "When the host found it, unix s")})),
+       Object("times", "Fixed values of the platform for the dialog and the wait of the app, in s",
+              {Integer("expected_s", "How long the restart into a kernel takes until the mower answers again"),
+               Integer("guide_after_s",
+                       "From when the app says that it takes longer and the mower goes back by itself"),
+               Integer("battery_after_s",
+                       "From when the app asks to take the battery off and put it on again, not before"),
+               Integer("check_s", "How long after its start a new kernel has to be healthy")}),
+       Nullable(Object("restart",
+                       "Set and published just before each restart of a kernel update or rollback, null in the first "
+                       "status after it and else. The broker is gone with the restart, so the app keeps it and counts "
+                       "from when it came",
+                       {Integer("at", "When the mower restarts, unix s by its clock"),
+                        Text("slot", "What starts then: recovery (the new kernel) or boot (the fixed one)", true,
+                             slots)}))},
+      false));
+}
+
 // update.status, the same as retained on mowbite/update/status.
 Field UpdateStatus() {
   return Object(
       "result", "What the updater does, what runs and what is available, the last result",
       {Text("phase", "What it does now", true,
             {"idle", "verifying", "unpacking", "waiting_gate", "switching", "checking"}),
-       Nullable(Text("component", "The component of the update that runs, null in idle")),
+       Nullable(Text("component", "The component of the update that runs or kernel, null in idle")),
        Nullable(Text("revision", "The revision it installs or goes back to, null in idle")),
        Nullable(Text("reason", "Why the gate waits in waiting_gate: a reason of UPDATE in x-reasons")),
+       GateCharge(), GateLimit(),
        Time("at", "With reason SCHEDULED_START: when the plan starts; else null"),
        Nullable(Integer("percent", "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100; else "
                         "null")),
@@ -595,13 +667,14 @@ Field UpdateStatus() {
                              "planner and app: their own installation the OS does not use, null without one",
                              {Text("revision", "The revision"),
                               Text("reason", "Why: a reason of UPDATE in x-reasons")}, false))}),
-       Object("auto", "The automatic update", Auto(true)), UpdateOrigin(),
+       UpdateKernel(), Object("auto", "The automatic update", Auto(true)), UpdateOrigin(),
        Nullable(Object(
            "last", "The result of the last update or rollback, null before the first",
            {Text("result", "How it ended", true, {"installed", "rolled_back", "refused", "aborted", "failed"}),
             Nullable(Text("reason", "Why: a reason of UPDATE in x-reasons, null when installed")),
             Text("message", "English text for the log"), Nullable(Text("revision", "The revision")),
-            Text("component", "The component"), Integer("t", "When, unix s")}))});
+            Text("component", "The component or kernel"), Text("name", "Its name to show", false),
+            GateCharge(), GateLimit(), Integer("t", "When, unix s")}))});
 }
 
 // os of mowbite/host/status: how the OS is, from systemd and its files.
@@ -1994,10 +2067,16 @@ const std::vector<Method>& Methods() {
        "planner wait for the gate (IDLE on the charging contacts, the hold granted) for up to 30 min, the planner also "
        "for the end of the mowing job, the app and the host for none. The host starts itself anew and gives the result "
        "once the new one confirmed itself after 60 s, else it goes back. Refused (UPDATE_REFUSED) when none is there "
-       "or one runs",
-       UpdateParams({Component(),
+       "or one runs. kernel (a Tron with kernel in update.status): only with confirm; its gate asks besides for "
+       "charging (NOT_CHARGING), the charge of battery_min of the platform (BATTERY_LOW with battery_percentage and "
+       "limit) and no unfinished mowing job (JOB_OPEN). kernel.restart tells the restart; under the new kernel the "
+       "host confirms it once the hardware checks of host.confirm_start are ok and MowBite OS is healthy, else the "
+       "mower restarts into the fixed kernel after kernel.times.check_s and last ends rolled_back with "
+       "KERNEL_FELL_BACK. A write that fails restarts nothing (KERNEL_WRITE_FAILED). BUSY while a kernel on trial "
+       "of the installer waits in recovery",
+       UpdateParams({UpdateTarget(),
                      Text("revision", "A revision of available or found by update.check; the newest without", false),
-                     ResetJobs()},
+                     ResetJobs(), KernelConfirm()},
                     true),
        UpdateStatus(), kHostOffered},
       {"update.abort", "mowbite_host", "Stops the update before its switch; after it the health check decides",
@@ -2005,8 +2084,10 @@ const std::vector<Method>& Methods() {
       {"update.rollback", "mowbite_host",
        "Goes back to the previous installation through the same gate, planner and app without an own one before to "
        "the bundled one, the host to its seed in the rootfs; that revision is then not installed by itself. "
-       "NO_PREVIOUS on the bundled one or the seed",
-       UpdateParams({Component(), ResetJobs()}, true), UpdateStatus(), kHostOffered},
+       "NO_PREVIOUS on the bundled one or the seed. kernel: only with confirm, through the gate of its update back to "
+       "the fixed kernel with one restart (kernel.restart), nothing is written; NO_PREVIOUS while the fixed kernel "
+       "runs",
+       UpdateParams({UpdateTarget(), ResetJobs(), KernelConfirm()}, true), UpdateStatus(), kHostOffered},
       {"update.check", "mowbite_host",
        "Looks for bundles in the inbox now and asks the release index on the net in the background, as it does every "
        "6 h; a bundle newer than what runs is downloaded, never installed by that. Over the modem only with "
@@ -2149,7 +2230,8 @@ const std::vector<Method>& Methods() {
        "Tron only: restarts the mower once into the kernel the installer wrote to recovery, through the gate of "
        "host.usb_mode; any later start comes from boot again. Its report comes in host.confirm_start of that start. "
        "INVALID while that kernel runs already, NO_TRIAL_KERNEL unless recovery carries it "
-       "(/etc/mowbite/kernel-trial.json), UNSUPPORTED on other mowers. A restart that fails gives the hold back and "
+       "(/etc/mowbite/kernel-trial.json), UNSUPPORTED on other mowers, BUSY while a kernel of the app is selected "
+       "or its update waits for its result (they share recovery). A restart that fails gives the hold back and "
        "shows as kernel_probe_failed {t (unix s), error} in mowbite/host/status until the next try. kernel {release, "
        "kind}, kernel_checks and features_off {feature: reason} (what the app leaves out, reason KERNEL_VENDOR) in "
        "mowbite/host/status tell the running kernel on a Tron, null, {} and {} elsewhere",

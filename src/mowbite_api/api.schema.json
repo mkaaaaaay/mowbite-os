@@ -1187,6 +1187,9 @@
           "$ref": "#/$defs/event.CELLULAR"
         },
         {
+          "$ref": "#/$defs/event.KERNEL_FELL_BACK"
+        },
+        {
           "$ref": "#/$defs/event.CELLULAR_LIMIT"
         },
         {
@@ -7289,6 +7292,69 @@
       "type": "object",
       "x-emitter": "logic"
     },
+    "event.KERNEL_FELL_BACK": {
+      "additionalProperties": false,
+      "description": "Tron: a kernel the app selected did not stay and the fixed kernel of the installer runs again, once per fall back and also outside an update; kernel.fallback of update.status keeps the same",
+      "properties": {
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why: a fixed name in capitals",
+          "enum": [
+            "SHA_MISMATCH",
+            "COUNT_EXHAUSTED",
+            "NO_MODULES",
+            "SELECTION_DAMAGED",
+            "NOT_BOOT_KERNEL",
+            "STARTER_DEVICE",
+            "STARTER_IO",
+            "STARTER_ERROR",
+            "UNHEALTHY"
+          ],
+          "type": "string"
+        },
+        "release": {
+          "description": "The kernel that fell back, as uname -r names it; empty when its name was lost",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always warning",
+          "enum": [
+            "warning"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "KERNEL_FELL_BACK",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "reason",
+        "release",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "host"
+    },
     "event.MANUAL_BLADE_OFF": {
       "additionalProperties": false,
       "description": "The blade of MANUAL_MOWING went off, and stays off until the next manual_mowing.blade_on",
@@ -10701,6 +10767,7 @@
               "AUTH_DEVICE_REVOKED",
               "AUTH_DISARMED",
               "CELLULAR",
+              "KERNEL_FELL_BACK",
               "CELLULAR_LIMIT",
               "STATE",
               "MOWING_REFUSED",
@@ -21388,6 +21455,10 @@
           ],
           "type": "object"
         },
+        "battery_percentage": {
+          "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
+          "type": "integer"
+        },
         "bytes": {
           "description": "In verifying and unpacking: the bytes copied or unpacked so far; else null",
           "type": [
@@ -21396,7 +21467,7 @@
           ]
         },
         "component": {
-          "description": "The component of the update that runs, null in idle",
+          "description": "The component of the update that runs or kernel, null in idle",
           "type": [
             "string",
             "null"
@@ -21650,16 +21721,341 @@
           },
           "type": "array"
         },
+        "kernel": {
+          "additionalProperties": false,
+          "description": "The kernel of a Tron that takes kernels over the app: it runs a MowBite kernel, its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel the installer wrote; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "properties": {
+            "auto": {
+              "description": "Always false: update.set_auto never reaches the kernel, it is never installed by itself",
+              "type": "boolean"
+            },
+            "available": {
+              "additionalProperties": false,
+              "description": "The newest revision found that is newer than what runs, null without one",
+              "properties": {
+                "api": {
+                  "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "api_break": {
+                  "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blocked": {
+                  "additionalProperties": false,
+                  "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                  "properties": {
+                    "reason": {
+                      "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "How the attempt ended",
+                      "enum": [
+                        "rolled_back",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "t": {
+                      "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "x-unit": "unix s"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "t"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "date": {
+                  "description": "When it was built",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "from": {
+                  "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                  "enum": [
+                    "inbox",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "min_app": {
+                  "description": "The oldest app it works with",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "revision": {
+                  "description": "The revision",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version",
+                "min_app",
+                "blocked"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "crashes_since_install": {
+              "description": "Crashes of the kernel since then",
+              "type": "integer"
+            },
+            "fallback": {
+              "additionalProperties": false,
+              "description": "The last time a selected kernel did not stay and the fixed one took over, also outside an update; null without one and after the next kernel update that is confirmed. The same went out as KERNEL_FELL_BACK",
+              "properties": {
+                "reason": {
+                  "description": "Why: a reason of KERNEL_FALLBACK in x-reasons",
+                  "type": "string"
+                },
+                "release": {
+                  "description": "The kernel that fell back, written like revision",
+                  "type": "string"
+                },
+                "t": {
+                  "description": "When the host found it, unix s",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "release",
+                "t"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Always kernel",
+              "enum": [
+                "kernel"
+              ],
+              "type": "string"
+            },
+            "installed_at": {
+              "description": "When the kernel of the app was confirmed, null on the fixed kernel",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "previous": {
+              "additionalProperties": false,
+              "description": "Where update.rollback goes: the fixed kernel; null while it runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "restart": {
+              "additionalProperties": false,
+              "description": "Set and published just before each restart of a kernel update or rollback, null in the first status after it and else. The broker is gone with the restart, so the app keeps it and counts from when it came",
+              "properties": {
+                "at": {
+                  "description": "When the mower restarts, unix s by its clock",
+                  "type": "integer"
+                },
+                "slot": {
+                  "description": "What starts then: recovery (the new kernel) or boot (the fixed one)",
+                  "enum": [
+                    "boot",
+                    "recovery"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "slot"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "running": {
+              "additionalProperties": false,
+              "description": "The kernel that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "slot": {
+              "description": "Where the kernel that runs came from: boot (the fixed kernel) or recovery (one of the app)",
+              "enum": [
+                "boot",
+                "recovery"
+              ],
+              "type": "string"
+            },
+            "times": {
+              "additionalProperties": false,
+              "description": "Fixed values of the platform for the dialog and the wait of the app, in s",
+              "properties": {
+                "battery_after_s": {
+                  "description": "From when the app asks to take the battery off and put it on again, not before",
+                  "type": "integer"
+                },
+                "check_s": {
+                  "description": "How long after its start a new kernel has to be healthy",
+                  "type": "integer"
+                },
+                "expected_s": {
+                  "description": "How long the restart into a kernel takes until the mower answers again",
+                  "type": "integer"
+                },
+                "guide_after_s": {
+                  "description": "From when the app says that it takes longer and the mower goes back by itself",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected_s",
+                "guide_after_s",
+                "battery_after_s",
+                "check_s"
+              ],
+              "type": "object"
+            },
+            "vendor_exit": {
+              "description": "Whether recovery still carries the kernel of the vendor, the way back to its system; gone with the first kernel of the app, which the dialog of the app says",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "running",
+            "available",
+            "previous",
+            "installed_at",
+            "crashes_since_install",
+            "auto",
+            "slot",
+            "vendor_exit",
+            "fallback",
+            "times",
+            "restart"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "last": {
           "additionalProperties": false,
           "description": "The result of the last update or rollback, null before the first",
           "properties": {
+            "battery_percentage": {
+              "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
+              "type": "integer"
+            },
             "component": {
-              "description": "The component",
+              "description": "The component or kernel",
               "type": "string"
+            },
+            "limit": {
+              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+              "type": "integer"
             },
             "message": {
               "description": "English text for the log",
+              "type": "string"
+            },
+            "name": {
+              "description": "Its name to show",
               "type": "string"
             },
             "reason": {
@@ -21704,6 +22100,10 @@
             "object",
             "null"
           ]
+        },
+        "limit": {
+          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+          "type": "integer"
         },
         "origin": {
           "additionalProperties": false,
@@ -21868,6 +22268,10 @@
           ],
           "type": "object"
         },
+        "battery_percentage": {
+          "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
+          "type": "integer"
+        },
         "bytes": {
           "description": "In verifying and unpacking: the bytes copied or unpacked so far; else null",
           "type": [
@@ -21876,7 +22280,7 @@
           ]
         },
         "component": {
-          "description": "The component of the update that runs, null in idle",
+          "description": "The component of the update that runs or kernel, null in idle",
           "type": [
             "string",
             "null"
@@ -22130,16 +22534,341 @@
           },
           "type": "array"
         },
+        "kernel": {
+          "additionalProperties": false,
+          "description": "The kernel of a Tron that takes kernels over the app: it runs a MowBite kernel, its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel the installer wrote; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "properties": {
+            "auto": {
+              "description": "Always false: update.set_auto never reaches the kernel, it is never installed by itself",
+              "type": "boolean"
+            },
+            "available": {
+              "additionalProperties": false,
+              "description": "The newest revision found that is newer than what runs, null without one",
+              "properties": {
+                "api": {
+                  "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "api_break": {
+                  "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blocked": {
+                  "additionalProperties": false,
+                  "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                  "properties": {
+                    "reason": {
+                      "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "How the attempt ended",
+                      "enum": [
+                        "rolled_back",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "t": {
+                      "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "x-unit": "unix s"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "t"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "date": {
+                  "description": "When it was built",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "from": {
+                  "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                  "enum": [
+                    "inbox",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "min_app": {
+                  "description": "The oldest app it works with",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "revision": {
+                  "description": "The revision",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version",
+                "min_app",
+                "blocked"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "crashes_since_install": {
+              "description": "Crashes of the kernel since then",
+              "type": "integer"
+            },
+            "fallback": {
+              "additionalProperties": false,
+              "description": "The last time a selected kernel did not stay and the fixed one took over, also outside an update; null without one and after the next kernel update that is confirmed. The same went out as KERNEL_FELL_BACK",
+              "properties": {
+                "reason": {
+                  "description": "Why: a reason of KERNEL_FALLBACK in x-reasons",
+                  "type": "string"
+                },
+                "release": {
+                  "description": "The kernel that fell back, written like revision",
+                  "type": "string"
+                },
+                "t": {
+                  "description": "When the host found it, unix s",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "release",
+                "t"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Always kernel",
+              "enum": [
+                "kernel"
+              ],
+              "type": "string"
+            },
+            "installed_at": {
+              "description": "When the kernel of the app was confirmed, null on the fixed kernel",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "previous": {
+              "additionalProperties": false,
+              "description": "Where update.rollback goes: the fixed kernel; null while it runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "restart": {
+              "additionalProperties": false,
+              "description": "Set and published just before each restart of a kernel update or rollback, null in the first status after it and else. The broker is gone with the restart, so the app keeps it and counts from when it came",
+              "properties": {
+                "at": {
+                  "description": "When the mower restarts, unix s by its clock",
+                  "type": "integer"
+                },
+                "slot": {
+                  "description": "What starts then: recovery (the new kernel) or boot (the fixed one)",
+                  "enum": [
+                    "boot",
+                    "recovery"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "slot"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "running": {
+              "additionalProperties": false,
+              "description": "The kernel that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "slot": {
+              "description": "Where the kernel that runs came from: boot (the fixed kernel) or recovery (one of the app)",
+              "enum": [
+                "boot",
+                "recovery"
+              ],
+              "type": "string"
+            },
+            "times": {
+              "additionalProperties": false,
+              "description": "Fixed values of the platform for the dialog and the wait of the app, in s",
+              "properties": {
+                "battery_after_s": {
+                  "description": "From when the app asks to take the battery off and put it on again, not before",
+                  "type": "integer"
+                },
+                "check_s": {
+                  "description": "How long after its start a new kernel has to be healthy",
+                  "type": "integer"
+                },
+                "expected_s": {
+                  "description": "How long the restart into a kernel takes until the mower answers again",
+                  "type": "integer"
+                },
+                "guide_after_s": {
+                  "description": "From when the app says that it takes longer and the mower goes back by itself",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected_s",
+                "guide_after_s",
+                "battery_after_s",
+                "check_s"
+              ],
+              "type": "object"
+            },
+            "vendor_exit": {
+              "description": "Whether recovery still carries the kernel of the vendor, the way back to its system; gone with the first kernel of the app, which the dialog of the app says",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "running",
+            "available",
+            "previous",
+            "installed_at",
+            "crashes_since_install",
+            "auto",
+            "slot",
+            "vendor_exit",
+            "fallback",
+            "times",
+            "restart"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "last": {
           "additionalProperties": false,
           "description": "The result of the last update or rollback, null before the first",
           "properties": {
+            "battery_percentage": {
+              "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
+              "type": "integer"
+            },
             "component": {
-              "description": "The component",
+              "description": "The component or kernel",
               "type": "string"
+            },
+            "limit": {
+              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+              "type": "integer"
             },
             "message": {
               "description": "English text for the log",
+              "type": "string"
+            },
+            "name": {
+              "description": "Its name to show",
               "type": "string"
             },
             "reason": {
@@ -22184,6 +22913,10 @@
             "object",
             "null"
           ]
+        },
+        "limit": {
+          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+          "type": "integer"
         },
         "origin": {
           "additionalProperties": false,
@@ -22309,14 +23042,19 @@
           "type": "string"
         },
         "component": {
-          "description": "The component",
+          "description": "The component, or kernel: the kernel of a Tron (kernel of update.status)",
           "enum": [
             "os",
             "planner",
             "app",
-            "host"
+            "host",
+            "kernel"
           ],
           "type": "string"
+        },
+        "confirm": {
+          "description": "kernel only (nothing for the components): true from the dialog of the app that tells the restart of the mower; without it the kernel is refused with KERNEL_CONFIRM_NEEDED",
+          "type": "boolean"
         },
         "reset_jobs": {
           "description": "planner only (else INVALID): switch without waiting for an unfinished mowing job (JOB_OPEN), which then starts its area anew",
@@ -22364,6 +23102,10 @@
           ],
           "type": "object"
         },
+        "battery_percentage": {
+          "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
+          "type": "integer"
+        },
         "bytes": {
           "description": "In verifying and unpacking: the bytes copied or unpacked so far; else null",
           "type": [
@@ -22372,7 +23114,7 @@
           ]
         },
         "component": {
-          "description": "The component of the update that runs, null in idle",
+          "description": "The component of the update that runs or kernel, null in idle",
           "type": [
             "string",
             "null"
@@ -22626,16 +23368,341 @@
           },
           "type": "array"
         },
+        "kernel": {
+          "additionalProperties": false,
+          "description": "The kernel of a Tron that takes kernels over the app: it runs a MowBite kernel, its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel the installer wrote; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "properties": {
+            "auto": {
+              "description": "Always false: update.set_auto never reaches the kernel, it is never installed by itself",
+              "type": "boolean"
+            },
+            "available": {
+              "additionalProperties": false,
+              "description": "The newest revision found that is newer than what runs, null without one",
+              "properties": {
+                "api": {
+                  "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "api_break": {
+                  "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blocked": {
+                  "additionalProperties": false,
+                  "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                  "properties": {
+                    "reason": {
+                      "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "How the attempt ended",
+                      "enum": [
+                        "rolled_back",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "t": {
+                      "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "x-unit": "unix s"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "t"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "date": {
+                  "description": "When it was built",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "from": {
+                  "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                  "enum": [
+                    "inbox",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "min_app": {
+                  "description": "The oldest app it works with",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "revision": {
+                  "description": "The revision",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version",
+                "min_app",
+                "blocked"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "crashes_since_install": {
+              "description": "Crashes of the kernel since then",
+              "type": "integer"
+            },
+            "fallback": {
+              "additionalProperties": false,
+              "description": "The last time a selected kernel did not stay and the fixed one took over, also outside an update; null without one and after the next kernel update that is confirmed. The same went out as KERNEL_FELL_BACK",
+              "properties": {
+                "reason": {
+                  "description": "Why: a reason of KERNEL_FALLBACK in x-reasons",
+                  "type": "string"
+                },
+                "release": {
+                  "description": "The kernel that fell back, written like revision",
+                  "type": "string"
+                },
+                "t": {
+                  "description": "When the host found it, unix s",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "release",
+                "t"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Always kernel",
+              "enum": [
+                "kernel"
+              ],
+              "type": "string"
+            },
+            "installed_at": {
+              "description": "When the kernel of the app was confirmed, null on the fixed kernel",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "previous": {
+              "additionalProperties": false,
+              "description": "Where update.rollback goes: the fixed kernel; null while it runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "restart": {
+              "additionalProperties": false,
+              "description": "Set and published just before each restart of a kernel update or rollback, null in the first status after it and else. The broker is gone with the restart, so the app keeps it and counts from when it came",
+              "properties": {
+                "at": {
+                  "description": "When the mower restarts, unix s by its clock",
+                  "type": "integer"
+                },
+                "slot": {
+                  "description": "What starts then: recovery (the new kernel) or boot (the fixed one)",
+                  "enum": [
+                    "boot",
+                    "recovery"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "slot"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "running": {
+              "additionalProperties": false,
+              "description": "The kernel that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "slot": {
+              "description": "Where the kernel that runs came from: boot (the fixed kernel) or recovery (one of the app)",
+              "enum": [
+                "boot",
+                "recovery"
+              ],
+              "type": "string"
+            },
+            "times": {
+              "additionalProperties": false,
+              "description": "Fixed values of the platform for the dialog and the wait of the app, in s",
+              "properties": {
+                "battery_after_s": {
+                  "description": "From when the app asks to take the battery off and put it on again, not before",
+                  "type": "integer"
+                },
+                "check_s": {
+                  "description": "How long after its start a new kernel has to be healthy",
+                  "type": "integer"
+                },
+                "expected_s": {
+                  "description": "How long the restart into a kernel takes until the mower answers again",
+                  "type": "integer"
+                },
+                "guide_after_s": {
+                  "description": "From when the app says that it takes longer and the mower goes back by itself",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected_s",
+                "guide_after_s",
+                "battery_after_s",
+                "check_s"
+              ],
+              "type": "object"
+            },
+            "vendor_exit": {
+              "description": "Whether recovery still carries the kernel of the vendor, the way back to its system; gone with the first kernel of the app, which the dialog of the app says",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "running",
+            "available",
+            "previous",
+            "installed_at",
+            "crashes_since_install",
+            "auto",
+            "slot",
+            "vendor_exit",
+            "fallback",
+            "times",
+            "restart"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "last": {
           "additionalProperties": false,
           "description": "The result of the last update or rollback, null before the first",
           "properties": {
+            "battery_percentage": {
+              "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
+              "type": "integer"
+            },
             "component": {
-              "description": "The component",
+              "description": "The component or kernel",
               "type": "string"
+            },
+            "limit": {
+              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+              "type": "integer"
             },
             "message": {
               "description": "English text for the log",
+              "type": "string"
+            },
+            "name": {
+              "description": "Its name to show",
               "type": "string"
             },
             "reason": {
@@ -22680,6 +23747,10 @@
             "object",
             "null"
           ]
+        },
+        "limit": {
+          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+          "type": "integer"
         },
         "origin": {
           "additionalProperties": false,
@@ -22856,6 +23927,10 @@
           ],
           "type": "object"
         },
+        "battery_percentage": {
+          "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
+          "type": "integer"
+        },
         "bytes": {
           "description": "In verifying and unpacking: the bytes copied or unpacked so far; else null",
           "type": [
@@ -22864,7 +23939,7 @@
           ]
         },
         "component": {
-          "description": "The component of the update that runs, null in idle",
+          "description": "The component of the update that runs or kernel, null in idle",
           "type": [
             "string",
             "null"
@@ -23118,16 +24193,341 @@
           },
           "type": "array"
         },
+        "kernel": {
+          "additionalProperties": false,
+          "description": "The kernel of a Tron that takes kernels over the app: it runs a MowBite kernel, its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel the installer wrote; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "properties": {
+            "auto": {
+              "description": "Always false: update.set_auto never reaches the kernel, it is never installed by itself",
+              "type": "boolean"
+            },
+            "available": {
+              "additionalProperties": false,
+              "description": "The newest revision found that is newer than what runs, null without one",
+              "properties": {
+                "api": {
+                  "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "api_break": {
+                  "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blocked": {
+                  "additionalProperties": false,
+                  "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                  "properties": {
+                    "reason": {
+                      "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "How the attempt ended",
+                      "enum": [
+                        "rolled_back",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "t": {
+                      "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "x-unit": "unix s"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "t"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "date": {
+                  "description": "When it was built",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "from": {
+                  "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                  "enum": [
+                    "inbox",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "min_app": {
+                  "description": "The oldest app it works with",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "revision": {
+                  "description": "The revision",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version",
+                "min_app",
+                "blocked"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "crashes_since_install": {
+              "description": "Crashes of the kernel since then",
+              "type": "integer"
+            },
+            "fallback": {
+              "additionalProperties": false,
+              "description": "The last time a selected kernel did not stay and the fixed one took over, also outside an update; null without one and after the next kernel update that is confirmed. The same went out as KERNEL_FELL_BACK",
+              "properties": {
+                "reason": {
+                  "description": "Why: a reason of KERNEL_FALLBACK in x-reasons",
+                  "type": "string"
+                },
+                "release": {
+                  "description": "The kernel that fell back, written like revision",
+                  "type": "string"
+                },
+                "t": {
+                  "description": "When the host found it, unix s",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "release",
+                "t"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Always kernel",
+              "enum": [
+                "kernel"
+              ],
+              "type": "string"
+            },
+            "installed_at": {
+              "description": "When the kernel of the app was confirmed, null on the fixed kernel",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "previous": {
+              "additionalProperties": false,
+              "description": "Where update.rollback goes: the fixed kernel; null while it runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "restart": {
+              "additionalProperties": false,
+              "description": "Set and published just before each restart of a kernel update or rollback, null in the first status after it and else. The broker is gone with the restart, so the app keeps it and counts from when it came",
+              "properties": {
+                "at": {
+                  "description": "When the mower restarts, unix s by its clock",
+                  "type": "integer"
+                },
+                "slot": {
+                  "description": "What starts then: recovery (the new kernel) or boot (the fixed one)",
+                  "enum": [
+                    "boot",
+                    "recovery"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "slot"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "running": {
+              "additionalProperties": false,
+              "description": "The kernel that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "slot": {
+              "description": "Where the kernel that runs came from: boot (the fixed kernel) or recovery (one of the app)",
+              "enum": [
+                "boot",
+                "recovery"
+              ],
+              "type": "string"
+            },
+            "times": {
+              "additionalProperties": false,
+              "description": "Fixed values of the platform for the dialog and the wait of the app, in s",
+              "properties": {
+                "battery_after_s": {
+                  "description": "From when the app asks to take the battery off and put it on again, not before",
+                  "type": "integer"
+                },
+                "check_s": {
+                  "description": "How long after its start a new kernel has to be healthy",
+                  "type": "integer"
+                },
+                "expected_s": {
+                  "description": "How long the restart into a kernel takes until the mower answers again",
+                  "type": "integer"
+                },
+                "guide_after_s": {
+                  "description": "From when the app says that it takes longer and the mower goes back by itself",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected_s",
+                "guide_after_s",
+                "battery_after_s",
+                "check_s"
+              ],
+              "type": "object"
+            },
+            "vendor_exit": {
+              "description": "Whether recovery still carries the kernel of the vendor, the way back to its system; gone with the first kernel of the app, which the dialog of the app says",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "running",
+            "available",
+            "previous",
+            "installed_at",
+            "crashes_since_install",
+            "auto",
+            "slot",
+            "vendor_exit",
+            "fallback",
+            "times",
+            "restart"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "last": {
           "additionalProperties": false,
           "description": "The result of the last update or rollback, null before the first",
           "properties": {
+            "battery_percentage": {
+              "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
+              "type": "integer"
+            },
             "component": {
-              "description": "The component",
+              "description": "The component or kernel",
               "type": "string"
+            },
+            "limit": {
+              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+              "type": "integer"
             },
             "message": {
               "description": "English text for the log",
+              "type": "string"
+            },
+            "name": {
+              "description": "Its name to show",
               "type": "string"
             },
             "reason": {
@@ -23172,6 +24572,10 @@
             "object",
             "null"
           ]
+        },
+        "limit": {
+          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+          "type": "integer"
         },
         "origin": {
           "additionalProperties": false,
@@ -23346,6 +24750,10 @@
           ],
           "type": "object"
         },
+        "battery_percentage": {
+          "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
+          "type": "integer"
+        },
         "bytes": {
           "description": "In verifying and unpacking: the bytes copied or unpacked so far; else null",
           "type": [
@@ -23354,7 +24762,7 @@
           ]
         },
         "component": {
-          "description": "The component of the update that runs, null in idle",
+          "description": "The component of the update that runs or kernel, null in idle",
           "type": [
             "string",
             "null"
@@ -23608,16 +25016,341 @@
           },
           "type": "array"
         },
+        "kernel": {
+          "additionalProperties": false,
+          "description": "The kernel of a Tron that takes kernels over the app: it runs a MowBite kernel, its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel the installer wrote; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "properties": {
+            "auto": {
+              "description": "Always false: update.set_auto never reaches the kernel, it is never installed by itself",
+              "type": "boolean"
+            },
+            "available": {
+              "additionalProperties": false,
+              "description": "The newest revision found that is newer than what runs, null without one",
+              "properties": {
+                "api": {
+                  "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "api_break": {
+                  "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blocked": {
+                  "additionalProperties": false,
+                  "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                  "properties": {
+                    "reason": {
+                      "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "How the attempt ended",
+                      "enum": [
+                        "rolled_back",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "t": {
+                      "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "x-unit": "unix s"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "t"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "date": {
+                  "description": "When it was built",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "from": {
+                  "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                  "enum": [
+                    "inbox",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "min_app": {
+                  "description": "The oldest app it works with",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "revision": {
+                  "description": "The revision",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version",
+                "min_app",
+                "blocked"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "crashes_since_install": {
+              "description": "Crashes of the kernel since then",
+              "type": "integer"
+            },
+            "fallback": {
+              "additionalProperties": false,
+              "description": "The last time a selected kernel did not stay and the fixed one took over, also outside an update; null without one and after the next kernel update that is confirmed. The same went out as KERNEL_FELL_BACK",
+              "properties": {
+                "reason": {
+                  "description": "Why: a reason of KERNEL_FALLBACK in x-reasons",
+                  "type": "string"
+                },
+                "release": {
+                  "description": "The kernel that fell back, written like revision",
+                  "type": "string"
+                },
+                "t": {
+                  "description": "When the host found it, unix s",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "release",
+                "t"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Always kernel",
+              "enum": [
+                "kernel"
+              ],
+              "type": "string"
+            },
+            "installed_at": {
+              "description": "When the kernel of the app was confirmed, null on the fixed kernel",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "previous": {
+              "additionalProperties": false,
+              "description": "Where update.rollback goes: the fixed kernel; null while it runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "restart": {
+              "additionalProperties": false,
+              "description": "Set and published just before each restart of a kernel update or rollback, null in the first status after it and else. The broker is gone with the restart, so the app keeps it and counts from when it came",
+              "properties": {
+                "at": {
+                  "description": "When the mower restarts, unix s by its clock",
+                  "type": "integer"
+                },
+                "slot": {
+                  "description": "What starts then: recovery (the new kernel) or boot (the fixed one)",
+                  "enum": [
+                    "boot",
+                    "recovery"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "slot"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "running": {
+              "additionalProperties": false,
+              "description": "The kernel that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "slot": {
+              "description": "Where the kernel that runs came from: boot (the fixed kernel) or recovery (one of the app)",
+              "enum": [
+                "boot",
+                "recovery"
+              ],
+              "type": "string"
+            },
+            "times": {
+              "additionalProperties": false,
+              "description": "Fixed values of the platform for the dialog and the wait of the app, in s",
+              "properties": {
+                "battery_after_s": {
+                  "description": "From when the app asks to take the battery off and put it on again, not before",
+                  "type": "integer"
+                },
+                "check_s": {
+                  "description": "How long after its start a new kernel has to be healthy",
+                  "type": "integer"
+                },
+                "expected_s": {
+                  "description": "How long the restart into a kernel takes until the mower answers again",
+                  "type": "integer"
+                },
+                "guide_after_s": {
+                  "description": "From when the app says that it takes longer and the mower goes back by itself",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected_s",
+                "guide_after_s",
+                "battery_after_s",
+                "check_s"
+              ],
+              "type": "object"
+            },
+            "vendor_exit": {
+              "description": "Whether recovery still carries the kernel of the vendor, the way back to its system; gone with the first kernel of the app, which the dialog of the app says",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "running",
+            "available",
+            "previous",
+            "installed_at",
+            "crashes_since_install",
+            "auto",
+            "slot",
+            "vendor_exit",
+            "fallback",
+            "times",
+            "restart"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "last": {
           "additionalProperties": false,
           "description": "The result of the last update or rollback, null before the first",
           "properties": {
+            "battery_percentage": {
+              "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
+              "type": "integer"
+            },
             "component": {
-              "description": "The component",
+              "description": "The component or kernel",
               "type": "string"
+            },
+            "limit": {
+              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+              "type": "integer"
             },
             "message": {
               "description": "English text for the log",
+              "type": "string"
+            },
+            "name": {
+              "description": "Its name to show",
               "type": "string"
             },
             "reason": {
@@ -23662,6 +25395,10 @@
             "object",
             "null"
           ]
+        },
+        "limit": {
+          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+          "type": "integer"
         },
         "origin": {
           "additionalProperties": false,
@@ -23787,14 +25524,19 @@
           "type": "string"
         },
         "component": {
-          "description": "The component",
+          "description": "The component, or kernel: the kernel of a Tron (kernel of update.status)",
           "enum": [
             "os",
             "planner",
             "app",
-            "host"
+            "host",
+            "kernel"
           ],
           "type": "string"
+        },
+        "confirm": {
+          "description": "kernel only (nothing for the components): true from the dialog of the app that tells the restart of the mower; without it the kernel is refused with KERNEL_CONFIRM_NEEDED",
+          "type": "boolean"
         },
         "reset_jobs": {
           "description": "planner only (else INVALID): switch without waiting for an unfinished mowing job (JOB_OPEN), which then starts its area anew",
@@ -23846,6 +25588,10 @@
           ],
           "type": "object"
         },
+        "battery_percentage": {
+          "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
+          "type": "integer"
+        },
         "bytes": {
           "description": "In verifying and unpacking: the bytes copied or unpacked so far; else null",
           "type": [
@@ -23854,7 +25600,7 @@
           ]
         },
         "component": {
-          "description": "The component of the update that runs, null in idle",
+          "description": "The component of the update that runs or kernel, null in idle",
           "type": [
             "string",
             "null"
@@ -24108,16 +25854,341 @@
           },
           "type": "array"
         },
+        "kernel": {
+          "additionalProperties": false,
+          "description": "The kernel of a Tron that takes kernels over the app: it runs a MowBite kernel, its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel the installer wrote; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "properties": {
+            "auto": {
+              "description": "Always false: update.set_auto never reaches the kernel, it is never installed by itself",
+              "type": "boolean"
+            },
+            "available": {
+              "additionalProperties": false,
+              "description": "The newest revision found that is newer than what runs, null without one",
+              "properties": {
+                "api": {
+                  "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "api_break": {
+                  "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blocked": {
+                  "additionalProperties": false,
+                  "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                  "properties": {
+                    "reason": {
+                      "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "How the attempt ended",
+                      "enum": [
+                        "rolled_back",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "t": {
+                      "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "x-unit": "unix s"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "t"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "date": {
+                  "description": "When it was built",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "from": {
+                  "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                  "enum": [
+                    "inbox",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "min_app": {
+                  "description": "The oldest app it works with",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "revision": {
+                  "description": "The revision",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version",
+                "min_app",
+                "blocked"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "crashes_since_install": {
+              "description": "Crashes of the kernel since then",
+              "type": "integer"
+            },
+            "fallback": {
+              "additionalProperties": false,
+              "description": "The last time a selected kernel did not stay and the fixed one took over, also outside an update; null without one and after the next kernel update that is confirmed. The same went out as KERNEL_FELL_BACK",
+              "properties": {
+                "reason": {
+                  "description": "Why: a reason of KERNEL_FALLBACK in x-reasons",
+                  "type": "string"
+                },
+                "release": {
+                  "description": "The kernel that fell back, written like revision",
+                  "type": "string"
+                },
+                "t": {
+                  "description": "When the host found it, unix s",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "release",
+                "t"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Always kernel",
+              "enum": [
+                "kernel"
+              ],
+              "type": "string"
+            },
+            "installed_at": {
+              "description": "When the kernel of the app was confirmed, null on the fixed kernel",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "previous": {
+              "additionalProperties": false,
+              "description": "Where update.rollback goes: the fixed kernel; null while it runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "restart": {
+              "additionalProperties": false,
+              "description": "Set and published just before each restart of a kernel update or rollback, null in the first status after it and else. The broker is gone with the restart, so the app keeps it and counts from when it came",
+              "properties": {
+                "at": {
+                  "description": "When the mower restarts, unix s by its clock",
+                  "type": "integer"
+                },
+                "slot": {
+                  "description": "What starts then: recovery (the new kernel) or boot (the fixed one)",
+                  "enum": [
+                    "boot",
+                    "recovery"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "slot"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "running": {
+              "additionalProperties": false,
+              "description": "The kernel that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "slot": {
+              "description": "Where the kernel that runs came from: boot (the fixed kernel) or recovery (one of the app)",
+              "enum": [
+                "boot",
+                "recovery"
+              ],
+              "type": "string"
+            },
+            "times": {
+              "additionalProperties": false,
+              "description": "Fixed values of the platform for the dialog and the wait of the app, in s",
+              "properties": {
+                "battery_after_s": {
+                  "description": "From when the app asks to take the battery off and put it on again, not before",
+                  "type": "integer"
+                },
+                "check_s": {
+                  "description": "How long after its start a new kernel has to be healthy",
+                  "type": "integer"
+                },
+                "expected_s": {
+                  "description": "How long the restart into a kernel takes until the mower answers again",
+                  "type": "integer"
+                },
+                "guide_after_s": {
+                  "description": "From when the app says that it takes longer and the mower goes back by itself",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected_s",
+                "guide_after_s",
+                "battery_after_s",
+                "check_s"
+              ],
+              "type": "object"
+            },
+            "vendor_exit": {
+              "description": "Whether recovery still carries the kernel of the vendor, the way back to its system; gone with the first kernel of the app, which the dialog of the app says",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "running",
+            "available",
+            "previous",
+            "installed_at",
+            "crashes_since_install",
+            "auto",
+            "slot",
+            "vendor_exit",
+            "fallback",
+            "times",
+            "restart"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "last": {
           "additionalProperties": false,
           "description": "The result of the last update or rollback, null before the first",
           "properties": {
+            "battery_percentage": {
+              "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
+              "type": "integer"
+            },
             "component": {
-              "description": "The component",
+              "description": "The component or kernel",
               "type": "string"
+            },
+            "limit": {
+              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+              "type": "integer"
             },
             "message": {
               "description": "English text for the log",
+              "type": "string"
+            },
+            "name": {
+              "description": "Its name to show",
               "type": "string"
             },
             "reason": {
@@ -24162,6 +26233,10 @@
             "object",
             "null"
           ]
+        },
+        "limit": {
+          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+          "type": "integer"
         },
         "origin": {
           "additionalProperties": false,
@@ -24326,6 +26401,10 @@
           ],
           "type": "object"
         },
+        "battery_percentage": {
+          "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
+          "type": "integer"
+        },
         "bytes": {
           "description": "In verifying and unpacking: the bytes copied or unpacked so far; else null",
           "type": [
@@ -24334,7 +26413,7 @@
           ]
         },
         "component": {
-          "description": "The component of the update that runs, null in idle",
+          "description": "The component of the update that runs or kernel, null in idle",
           "type": [
             "string",
             "null"
@@ -24588,16 +26667,341 @@
           },
           "type": "array"
         },
+        "kernel": {
+          "additionalProperties": false,
+          "description": "The kernel of a Tron that takes kernels over the app: it runs a MowBite kernel, its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel the installer wrote; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "properties": {
+            "auto": {
+              "description": "Always false: update.set_auto never reaches the kernel, it is never installed by itself",
+              "type": "boolean"
+            },
+            "available": {
+              "additionalProperties": false,
+              "description": "The newest revision found that is newer than what runs, null without one",
+              "properties": {
+                "api": {
+                  "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "api_break": {
+                  "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blocked": {
+                  "additionalProperties": false,
+                  "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                  "properties": {
+                    "reason": {
+                      "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "How the attempt ended",
+                      "enum": [
+                        "rolled_back",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "t": {
+                      "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "x-unit": "unix s"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "t"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "date": {
+                  "description": "When it was built",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "from": {
+                  "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                  "enum": [
+                    "inbox",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "min_app": {
+                  "description": "The oldest app it works with",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "revision": {
+                  "description": "The revision",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version",
+                "min_app",
+                "blocked"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "crashes_since_install": {
+              "description": "Crashes of the kernel since then",
+              "type": "integer"
+            },
+            "fallback": {
+              "additionalProperties": false,
+              "description": "The last time a selected kernel did not stay and the fixed one took over, also outside an update; null without one and after the next kernel update that is confirmed. The same went out as KERNEL_FELL_BACK",
+              "properties": {
+                "reason": {
+                  "description": "Why: a reason of KERNEL_FALLBACK in x-reasons",
+                  "type": "string"
+                },
+                "release": {
+                  "description": "The kernel that fell back, written like revision",
+                  "type": "string"
+                },
+                "t": {
+                  "description": "When the host found it, unix s",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "release",
+                "t"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Always kernel",
+              "enum": [
+                "kernel"
+              ],
+              "type": "string"
+            },
+            "installed_at": {
+              "description": "When the kernel of the app was confirmed, null on the fixed kernel",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "previous": {
+              "additionalProperties": false,
+              "description": "Where update.rollback goes: the fixed kernel; null while it runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "restart": {
+              "additionalProperties": false,
+              "description": "Set and published just before each restart of a kernel update or rollback, null in the first status after it and else. The broker is gone with the restart, so the app keeps it and counts from when it came",
+              "properties": {
+                "at": {
+                  "description": "When the mower restarts, unix s by its clock",
+                  "type": "integer"
+                },
+                "slot": {
+                  "description": "What starts then: recovery (the new kernel) or boot (the fixed one)",
+                  "enum": [
+                    "boot",
+                    "recovery"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "slot"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "running": {
+              "additionalProperties": false,
+              "description": "The kernel that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "slot": {
+              "description": "Where the kernel that runs came from: boot (the fixed kernel) or recovery (one of the app)",
+              "enum": [
+                "boot",
+                "recovery"
+              ],
+              "type": "string"
+            },
+            "times": {
+              "additionalProperties": false,
+              "description": "Fixed values of the platform for the dialog and the wait of the app, in s",
+              "properties": {
+                "battery_after_s": {
+                  "description": "From when the app asks to take the battery off and put it on again, not before",
+                  "type": "integer"
+                },
+                "check_s": {
+                  "description": "How long after its start a new kernel has to be healthy",
+                  "type": "integer"
+                },
+                "expected_s": {
+                  "description": "How long the restart into a kernel takes until the mower answers again",
+                  "type": "integer"
+                },
+                "guide_after_s": {
+                  "description": "From when the app says that it takes longer and the mower goes back by itself",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected_s",
+                "guide_after_s",
+                "battery_after_s",
+                "check_s"
+              ],
+              "type": "object"
+            },
+            "vendor_exit": {
+              "description": "Whether recovery still carries the kernel of the vendor, the way back to its system; gone with the first kernel of the app, which the dialog of the app says",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "running",
+            "available",
+            "previous",
+            "installed_at",
+            "crashes_since_install",
+            "auto",
+            "slot",
+            "vendor_exit",
+            "fallback",
+            "times",
+            "restart"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "last": {
           "additionalProperties": false,
           "description": "The result of the last update or rollback, null before the first",
           "properties": {
+            "battery_percentage": {
+              "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
+              "type": "integer"
+            },
             "component": {
-              "description": "The component",
+              "description": "The component or kernel",
               "type": "string"
+            },
+            "limit": {
+              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+              "type": "integer"
             },
             "message": {
               "description": "English text for the log",
+              "type": "string"
+            },
+            "name": {
+              "description": "Its name to show",
               "type": "string"
             },
             "reason": {
@@ -24642,6 +27046,10 @@
             "object",
             "null"
           ]
+        },
+        "limit": {
+          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+          "type": "integer"
         },
         "origin": {
           "additionalProperties": false,
@@ -25372,11 +27780,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:114",
+  "$id": "urn:mowbite-os:api:115",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 114,
+  "x-api": 115,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -26384,7 +28792,7 @@
       "result": "#/$defs/host.hotspot_set.result"
     },
     "host.kernel_probe": {
-      "description": "Tron only: restarts the mower once into the kernel the installer wrote to recovery, through the gate of host.usb_mode; any later start comes from boot again. Its report comes in host.confirm_start of that start. INVALID while that kernel runs already, NO_TRIAL_KERNEL unless recovery carries it (/etc/mowbite/kernel-trial.json), UNSUPPORTED on other mowers. A restart that fails gives the hold back and shows as kernel_probe_failed {t (unix s), error} in mowbite/host/status until the next try. kernel {release, kind}, kernel_checks and features_off {feature: reason} (what the app leaves out, reason KERNEL_VENDOR) in mowbite/host/status tell the running kernel on a Tron, null, {} and {} elsewhere",
+      "description": "Tron only: restarts the mower once into the kernel the installer wrote to recovery, through the gate of host.usb_mode; any later start comes from boot again. Its report comes in host.confirm_start of that start. INVALID while that kernel runs already, NO_TRIAL_KERNEL unless recovery carries it (/etc/mowbite/kernel-trial.json), UNSUPPORTED on other mowers, BUSY while a kernel of the app is selected or its update waits for its result (they share recovery). A restart that fails gives the hold back and shows as kernel_probe_failed {t (unix s), error} in mowbite/host/status until the next try. kernel {release, kind}, kernel_checks and features_off {feature: reason} (what the app leaves out, reason KERNEL_VENDOR) in mowbite/host/status tell the running kernel on a Tron, null, {} and {} elsewhere",
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/host.kernel_probe.params",
@@ -27154,7 +29562,7 @@
       "result": "#/$defs/update.check.result"
     },
     "update.rollback": {
-      "description": "Goes back to the previous installation through the same gate, planner and app without an own one before to the bundled one, the host to its seed in the rootfs; that revision is then not installed by itself. NO_PREVIOUS on the bundled one or the seed",
+      "description": "Goes back to the previous installation through the same gate, planner and app without an own one before to the bundled one, the host to its seed in the rootfs; that revision is then not installed by itself. NO_PREVIOUS on the bundled one or the seed. kernel: only with confirm, through the gate of its update back to the fixed kernel with one restart (kernel.restart), nothing is written; NO_PREVIOUS while the fixed kernel runs",
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/update.rollback.params",
@@ -27175,7 +29583,7 @@
       "result": "#/$defs/update.set_channel.result"
     },
     "update.start": {
-      "description": "Installs the newest available revision of the component or the one given, one update at a time; os and planner wait for the gate (IDLE on the charging contacts, the hold granted) for up to 30 min, the planner also for the end of the mowing job, the app and the host for none. The host starts itself anew and gives the result once the new one confirmed itself after 60 s, else it goes back. Refused (UPDATE_REFUSED) when none is there or one runs",
+      "description": "Installs the newest available revision of the component or the one given, one update at a time; os and planner wait for the gate (IDLE on the charging contacts, the hold granted) for up to 30 min, the planner also for the end of the mowing job, the app and the host for none. The host starts itself anew and gives the result once the new one confirmed itself after 60 s, else it goes back. Refused (UPDATE_REFUSED) when none is there or one runs. kernel (a Tron with kernel in update.status): only with confirm; its gate asks besides for charging (NOT_CHARGING), the charge of battery_min of the platform (BATTERY_LOW with battery_percentage and limit) and no unfinished mowing job (JOB_OPEN). kernel.restart tells the restart; under the new kernel the host confirms it once the hardware checks of host.confirm_start are ok and MowBite OS is healthy, else the mower restarts into the fixed kernel after kernel.times.check_s and last ends rolled_back with KERNEL_FELL_BACK. A write that fails restarts nothing (KERNEL_WRITE_FAILED). BUSY while a kernel on trial of the installer waits in recovery",
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/update.start.params",
@@ -30070,6 +32478,352 @@
         "fields": {},
         "resume": "auto",
         "severity": "info"
+      }
+    },
+    "KERNEL_FALLBACK": {
+      "COUNT_EXHAUSTED": {
+        "class": "symptom",
+        "description": "The selected kernel used up its starts without one the host found healthy",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Nutze weiter den bisherigen Kernel. Sichere das Protokoll für eine Meldung.",
+            "help": "Der neue Kernel ist nicht gesund gestartet, deshalb läuft wieder der bisherige Kernel.",
+            "name": "Kernel startete nicht"
+          },
+          "en": {
+            "fix": "Keep using the kernel before. Keep the log for a report.",
+            "help": "The new kernel didn't start up healthy, so the kernel before runs again.",
+            "name": "Kernel didn't start"
+          }
+        }
+      },
+      "NOT_BOOT_KERNEL": {
+        "class": "cause",
+        "description": "The mower started from another kernel than the fixed one, so the starter left the selected kernel alone",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Installiere das Kernel-Update noch einmal.",
+            "help": "Der Mäher ist anders gestartet als erwartet und hat den neuen Kernel deshalb nicht gestartet.",
+            "name": "Kernel nicht gestartet"
+          },
+          "en": {
+            "fix": "Install the kernel update again.",
+            "help": "The mower started in another way than expected, so it didn't start the new kernel.",
+            "name": "Kernel not started"
+          }
+        }
+      },
+      "NO_MODULES": {
+        "class": "cause",
+        "description": "The modules of the selected kernel were not on the mower",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Installiere das Kernel-Update noch einmal.",
+            "help": "Zum neuen Kernel fehlten Teile auf dem Mäher, deshalb läuft wieder der bisherige Kernel.",
+            "name": "Kernel unvollständig"
+          },
+          "en": {
+            "fix": "Install the kernel update again.",
+            "help": "Parts of the new kernel were missing on the mower, so the kernel before runs again.",
+            "name": "Kernel incomplete"
+          }
+        }
+      },
+      "SELECTION_DAMAGED": {
+        "class": "cause",
+        "description": "The note that selects the kernel could not be read",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Installiere das Kernel-Update noch einmal.",
+            "help": "Der Mäher konnte nicht lesen, welcher Kernel starten soll, und hat den bisherigen gestartet.",
+            "name": "Kernel-Auswahl unlesbar"
+          },
+          "en": {
+            "fix": "Install the kernel update again.",
+            "help": "The mower couldn't read which kernel to start, so it started the one before.",
+            "name": "Kernel choice unreadable"
+          }
+        }
+      },
+      "SHA_MISMATCH": {
+        "class": "cause",
+        "description": "recovery did not hold the selected kernel unchanged any more",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Installiere das Kernel-Update noch einmal.",
+            "help": "Der gespeicherte Kernel war nicht mehr unversehrt, deshalb hat der Mäher den bisherigen Kernel gestartet.",
+            "name": "Kernel beschädigt"
+          },
+          "en": {
+            "fix": "Install the kernel update again.",
+            "help": "The stored kernel was no longer intact, so the mower started the kernel before.",
+            "name": "Kernel damaged"
+          }
+        }
+      },
+      "STARTER_DEVICE": {
+        "class": "cause",
+        "description": "The starter did not find the partitions of the kernels",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "help": "Der Mäher hat den Speicher des neuen Kernels nicht gefunden und den bisherigen Kernel gestartet.",
+            "name": "Speicher nicht gefunden"
+          },
+          "en": {
+            "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
+            "help": "The mower didn't find the storage of the new kernel and started the kernel before.",
+            "name": "Storage not found"
+          }
+        }
+      },
+      "STARTER_ERROR": {
+        "class": "symptom",
+        "description": "The starter failed in a way it has no name for",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "help": "Beim Start des neuen Kernels ist ein Fehler aufgetreten, deshalb läuft wieder der bisherige Kernel.",
+            "name": "Kernel nicht gestartet"
+          },
+          "en": {
+            "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
+            "help": "Something went wrong when the new kernel was started, so the kernel before runs again.",
+            "name": "Kernel not started"
+          }
+        }
+      },
+      "STARTER_IO": {
+        "class": "cause",
+        "description": "The starter could not read the selected kernel or its notes",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "help": "Der Mäher konnte den neuen Kernel nicht lesen und hat den bisherigen gestartet.",
+            "name": "Kernel nicht lesbar"
+          },
+          "en": {
+            "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
+            "help": "The mower couldn't read the new kernel and started the one before.",
+            "name": "Kernel not readable"
+          }
+        }
+      },
+      "UNHEALTHY": {
+        "class": "symptom",
+        "description": "After the update MowBite OS did not come up healthy, the mower went back",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Nutze weiter den bisherigen Kernel. Sichere das Protokoll für eine Meldung.",
+            "help": "Mit dem neuen Kernel lief der Mäher nicht richtig, deshalb ist er zum bisherigen Kernel zurückgekehrt.",
+            "name": "Kernel nicht gesund"
+          },
+          "en": {
+            "fix": "Keep using the kernel before. Keep the log for a report.",
+            "help": "The mower didn't run properly with the new kernel, so it went back to the kernel before.",
+            "name": "Kernel not healthy"
+          }
+        }
+      }
+    },
+    "KERNEL_FELL_BACK": {
+      "COUNT_EXHAUSTED": {
+        "class": "symptom",
+        "description": "The selected kernel used up its starts without one the host found healthy",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Nutze weiter den bisherigen Kernel. Sichere das Protokoll für eine Meldung.",
+            "help": "Der neue Kernel ist nicht gesund gestartet, deshalb läuft wieder der bisherige Kernel.",
+            "name": "Kernel startete nicht"
+          },
+          "en": {
+            "fix": "Keep using the kernel before. Keep the log for a report.",
+            "help": "The new kernel didn't start up healthy, so the kernel before runs again.",
+            "name": "Kernel didn't start"
+          }
+        }
+      },
+      "NOT_BOOT_KERNEL": {
+        "class": "cause",
+        "description": "The mower started from another kernel than the fixed one, so the starter left the selected kernel alone",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Installiere das Kernel-Update noch einmal.",
+            "help": "Der Mäher ist anders gestartet als erwartet und hat den neuen Kernel deshalb nicht gestartet.",
+            "name": "Kernel nicht gestartet"
+          },
+          "en": {
+            "fix": "Install the kernel update again.",
+            "help": "The mower started in another way than expected, so it didn't start the new kernel.",
+            "name": "Kernel not started"
+          }
+        }
+      },
+      "NO_MODULES": {
+        "class": "cause",
+        "description": "The modules of the selected kernel were not on the mower",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Installiere das Kernel-Update noch einmal.",
+            "help": "Zum neuen Kernel fehlten Teile auf dem Mäher, deshalb läuft wieder der bisherige Kernel.",
+            "name": "Kernel unvollständig"
+          },
+          "en": {
+            "fix": "Install the kernel update again.",
+            "help": "Parts of the new kernel were missing on the mower, so the kernel before runs again.",
+            "name": "Kernel incomplete"
+          }
+        }
+      },
+      "SELECTION_DAMAGED": {
+        "class": "cause",
+        "description": "The note that selects the kernel could not be read",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Installiere das Kernel-Update noch einmal.",
+            "help": "Der Mäher konnte nicht lesen, welcher Kernel starten soll, und hat den bisherigen gestartet.",
+            "name": "Kernel-Auswahl unlesbar"
+          },
+          "en": {
+            "fix": "Install the kernel update again.",
+            "help": "The mower couldn't read which kernel to start, so it started the one before.",
+            "name": "Kernel choice unreadable"
+          }
+        }
+      },
+      "SHA_MISMATCH": {
+        "class": "cause",
+        "description": "recovery did not hold the selected kernel unchanged any more",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Installiere das Kernel-Update noch einmal.",
+            "help": "Der gespeicherte Kernel war nicht mehr unversehrt, deshalb hat der Mäher den bisherigen Kernel gestartet.",
+            "name": "Kernel beschädigt"
+          },
+          "en": {
+            "fix": "Install the kernel update again.",
+            "help": "The stored kernel was no longer intact, so the mower started the kernel before.",
+            "name": "Kernel damaged"
+          }
+        }
+      },
+      "STARTER_DEVICE": {
+        "class": "cause",
+        "description": "The starter did not find the partitions of the kernels",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "help": "Der Mäher hat den Speicher des neuen Kernels nicht gefunden und den bisherigen Kernel gestartet.",
+            "name": "Speicher nicht gefunden"
+          },
+          "en": {
+            "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
+            "help": "The mower didn't find the storage of the new kernel and started the kernel before.",
+            "name": "Storage not found"
+          }
+        }
+      },
+      "STARTER_ERROR": {
+        "class": "symptom",
+        "description": "The starter failed in a way it has no name for",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "help": "Beim Start des neuen Kernels ist ein Fehler aufgetreten, deshalb läuft wieder der bisherige Kernel.",
+            "name": "Kernel nicht gestartet"
+          },
+          "en": {
+            "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
+            "help": "Something went wrong when the new kernel was started, so the kernel before runs again.",
+            "name": "Kernel not started"
+          }
+        }
+      },
+      "STARTER_IO": {
+        "class": "cause",
+        "description": "The starter could not read the selected kernel or its notes",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "help": "Der Mäher konnte den neuen Kernel nicht lesen und hat den bisherigen gestartet.",
+            "name": "Kernel nicht lesbar"
+          },
+          "en": {
+            "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
+            "help": "The mower couldn't read the new kernel and started the one before.",
+            "name": "Kernel not readable"
+          }
+        }
+      },
+      "UNHEALTHY": {
+        "class": "symptom",
+        "description": "After the update MowBite OS did not come up healthy, the mower went back",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Nutze weiter den bisherigen Kernel. Sichere das Protokoll für eine Meldung.",
+            "help": "Mit dem neuen Kernel lief der Mäher nicht richtig, deshalb ist er zum bisherigen Kernel zurückgekehrt.",
+            "name": "Kernel nicht gesund"
+          },
+          "en": {
+            "fix": "Keep using the kernel before. Keep the log for a report.",
+            "help": "The mower didn't run properly with the new kernel, so it went back to the kernel before.",
+            "name": "Kernel not healthy"
+          }
+        }
       }
     },
     "MANUAL_BLADE_OFF": {
@@ -34371,6 +37125,28 @@
           }
         }
       },
+      "BATTERY_LOW": {
+        "class": "cause",
+        "description": "The battery is too low",
+        "fields": {
+          "battery_percentage": "%",
+          "limit": "%"
+        },
+        "resume": "auto",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun, der Mäher lädt weiter.",
+            "help": "Das Update wartet, bis der Akku genug geladen ist.",
+            "name": "Akku zu leer"
+          },
+          "en": {
+            "fix": "Nothing to do, the mower keeps charging.",
+            "help": "The update waits until the battery has charged enough.",
+            "name": "Battery too low"
+          }
+        }
+      },
       "BLOCKED": {
         "class": "cause",
         "description": "The automatic update skips this revision; available.blocked says why",
@@ -34470,19 +37246,19 @@
       },
       "JOB_OPEN": {
         "class": "cause",
-        "description": "A mowing job is unfinished; the planner waits for its end unless reset_jobs",
+        "description": "A mowing job is unfinished; the planner waits for its end unless reset_jobs, the kernel always",
         "fields": {},
         "resume": "user",
         "severity": "info",
         "texts": {
           "de": {
-            "fix": "Mähe den Auftrag zu Ende oder setze ihn zurück, oder starte das Update mit Zurücksetzen der Aufträge.",
-            "help": "Das Update des Planers wartet, bis der begonnene Mähauftrag fertig oder zurückgesetzt ist.",
+            "fix": "Mähe den Auftrag zu Ende oder setze ihn zurück. Das Update des Planers kannst du auch mit Zurücksetzen der Aufträge starten.",
+            "help": "Das Update wartet, bis der begonnene Mähauftrag fertig oder zurückgesetzt ist.",
             "name": "Auftrag offen"
           },
           "en": {
-            "fix": "Finish or reset the job, or start the update with resetting the jobs.",
-            "help": "The planner update waits until the started mowing job is finished or reset.",
+            "fix": "Finish or reset the job. The planner update can also be started with resetting the jobs.",
+            "help": "The update waits until the started mowing job is finished or reset.",
             "name": "Job open"
           }
         }
@@ -34506,6 +37282,44 @@
           }
         }
       },
+      "KERNEL_FELL_BACK": {
+        "class": "symptom",
+        "description": "The new kernel did not stay, the mower runs the fixed kernel again; kernel.fallback tells why",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Nutze weiter den bisherigen Kernel. Der Grund steht beim Kernel in den Updates.",
+            "help": "Der neue Kernel lief nicht richtig, deshalb ist der Mäher zum bisherigen Kernel zurückgekehrt.",
+            "name": "Kernel zurückgesetzt"
+          },
+          "en": {
+            "fix": "Keep using the kernel before. The reason is shown with the kernel in the updates.",
+            "help": "The new kernel didn't run properly, so the mower went back to the kernel before.",
+            "name": "Kernel went back"
+          }
+        }
+      },
+      "KERNEL_WRITE_FAILED": {
+        "class": "symptom",
+        "description": "The kernel could not be written or read back: nothing is selected, the mower does not restart",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Versuche es später noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "help": "Der neue Kernel konnte nicht gespeichert werden. Der Mäher läuft unverändert weiter.",
+            "name": "Kernel nicht geschrieben"
+          },
+          "en": {
+            "fix": "Try again later. If it stays so, keep the log for a report.",
+            "help": "The new kernel couldn't be stored. The mower keeps running unchanged.",
+            "name": "Kernel not written"
+          }
+        }
+      },
       "LIBRARY_MISSING": {
         "class": "cause",
         "description": "A library the update needs is missing on the mower",
@@ -34522,6 +37336,25 @@
             "fix": "Choose an update that fits this mower, or renew the base system.",
             "help": "A library the update needs is missing on the mower.",
             "name": "Library missing"
+          }
+        }
+      },
+      "NOT_CHARGING": {
+        "class": "cause",
+        "description": "The mower does not charge",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Prüfe, ob die Ladestation Strom hat und der Mäher richtig auf den Kontakten steht.",
+            "help": "Das Update wartet, bis der Mäher lädt.",
+            "name": "Lädt nicht"
+          },
+          "en": {
+            "fix": "Check that the charging station has power and the mower sits properly on the contacts.",
+            "help": "The update waits until the mower charges.",
+            "name": "Not charging"
           }
         }
       },
@@ -34889,6 +37722,25 @@
             "fix": "Update the app, then try again.",
             "help": "The mower didn't accept this request.",
             "name": "Request not valid"
+          }
+        }
+      },
+      "KERNEL_CONFIRM_NEEDED": {
+        "class": "cause",
+        "description": "A change of the kernel restarts the mower: only with confirm, which the dialog of the app sends",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Starte das Kernel-Update in der MowBite-App.",
+            "help": "Ein Kernel-Update startet den Mäher neu und braucht deshalb eine Bestätigung in der App.",
+            "name": "Bestätigung fehlt"
+          },
+          "en": {
+            "fix": "Start the kernel update in the MowBite app.",
+            "help": "A kernel update restarts the mower, so it needs a confirmation in the app.",
+            "name": "Confirmation missing"
           }
         }
       },

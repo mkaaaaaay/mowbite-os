@@ -655,6 +655,17 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
    restart, and let both units take SIGTERM as success: the restart ends them.
    `update.json` beside `checks.json` gives the host the battery minimum for a kernel update and the times the app
    shows around the restarts (`expected_s`, `guide_after_s`, `battery_after_s`, `check_s`), measured on the mower.
+7. The host offers kernels as `kernel` of `update.status` (`host/mowbite_host/kernel_update.py`) once the mower runs
+   a `-mowbite` kernel, the helper is executable at `/usr/lib/mowbite/kernel-write` and `allowed_signers` names a key
+   for the namespace `mowbite-kernel`. It talks to the helper only (`kernel.Writer`: one JSON line per step with
+   `running`, `boot`, `vendor_exit`, `state`, `selection`, `start`) and never writes a partition. From the switch to
+   the result it keeps the update in `/var/lib/mowbite-host/kernel.json`; `mowbite-update-recover` has to run before
+   the OS while that file exists, so the OS starts held on every restart in between. A kernel that runs unconfirmed
+   from the second partition with no update waiting for it (selected by hand, or left by a switch that failed) is
+   taken up the same way. The helper's `status` has to answer within 30 s. The host knows the Tron only
+   (`kernel.is_tron`): name another platform there. Publish the kernel package of the installer with `publish.py`
+   (component `kernel`, its build number is the serial). `host/test/test_kernel_update.py` runs the host against the
+   platform's helper on files; add your helper there.
 
 ### 4.7 Optional host features
 
