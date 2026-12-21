@@ -634,16 +634,25 @@ std::vector<EscapeWay> BodyRoom::WaysIn(const Pose2& at, double max_m) const {
   return Ways(at, max_m, [this](const Pose2& p) { return InRoom(p); });
 }
 
-double BodyRoom::HardDepth(const Pose2& pose) const {
+double BodyRoom::HardDepth(const Pose2& pose, double grow) const {
   const double c = std::cos(pose.yaw);
   const double s = std::sin(pose.yaw);
+  Ring grown_body;
+  std::vector<Point2> grown_edge;
+  if (grow > 0) {
+    grown_body = Grown(body_, grow);
+    grown_edge = EdgePoints(grown_body);
+  }
+  const Ring& body = grow > 0 ? grown_body : body_;
+  const std::vector<Point2>& edge = grow > 0 ? grown_edge : edge_;
+  const double radius = grow > 0 ? Radius(grown_body) : radius_;
   Ring placed;
-  for (const Point2& p : body_) placed.push_back({pose.x + c * p.x - s * p.y, pose.y + s * p.x + c * p.y});
+  for (const Point2& p : body) placed.push_back({pose.x + c * p.x - s * p.y, pose.y + s * p.x + c * p.y});
   std::vector<Point2> outline;
-  for (const Point2& p : edge_) outline.push_back({pose.x + c * p.x - s * p.y, pose.y + s * p.x + c * p.y});
+  for (const Point2& p : edge) outline.push_back({pose.x + c * p.x - s * p.y, pose.y + s * p.x + c * p.y});
   double depth = 0;
   for (const Ring& ring : fence_.hard()) {
-    if (!InReach(ring, pose.x, pose.y, radius_)) continue;
+    if (!InReach(ring, pose.x, pose.y, radius)) continue;
     for (const Point2& q : outline) {
       if (InsideRing(ring, q.x, q.y)) depth = std::max(depth, DistanceToRing(ring, q.x, q.y));
     }
@@ -658,8 +667,8 @@ double BodyRoom::HardDepth(const Pose2& pose) const {
   std::vector<size_t> near;
   bool any_hard = false;
   for (size_t i = 0; i < allowed.size(); i++) {
-    if (!InReach(allowed[i], pose.x, pose.y, 2 * radius_ + fence_.margin())) continue;
-    if (InsideRing(allowed[i], pose.x, pose.y) && DistanceToRing(allowed[i], pose.x, pose.y) > radius_) return depth;
+    if (!InReach(allowed[i], pose.x, pose.y, 2 * radius + fence_.margin())) continue;
+    if (InsideRing(allowed[i], pose.x, pose.y) && DistanceToRing(allowed[i], pose.x, pose.y) > radius) return depth;
     near.push_back(i);
     any_hard = any_hard || fence_.HardEdge(i);
   }

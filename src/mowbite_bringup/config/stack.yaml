@@ -339,6 +339,9 @@ mowbite_follower:
     # it was since the path began and than the poses of the path have it, for 0.3 s in a row; the path ends with
     # OUTSIDE beyond (FollowPath hard_obstacles).
     hard_edge_tolerance: 0.1
+    # On RTK float (localization/pose rtk_float) the mower drives speed_slow at most, and a path ends with
+    # POSITION_ACCURACY while the body is closer than this (m) to a hard edge of the map.
+    float_edge_distance: 0.5
     # m base_link may get from the place a turn on the spot began at, the path ends with TURN_SLIDE beyond (0: no such
     # limit).
     max_turn_slide: <platform>

@@ -166,6 +166,7 @@ class FollowerNode : public rclcpp::Node {
     line_tolerance_ = declare_parameter("line_tolerance", line_tolerance_);
     max_line_escape_ = declare_parameter("max_line_escape", max_line_escape_);
     hard_edge_tolerance_ = declare_parameter("hard_edge_tolerance", hard_edge_tolerance_);
+    float_edge_distance_ = declare_parameter("float_edge_distance", float_edge_distance_);
     const double rate = declare_parameter("control_rate", 20.0);
     // Every limit a number in its range: one that is no number would switch its check off.
     const auto above = [](std::initializer_list<double> values) {
@@ -178,12 +179,14 @@ class FollowerNode : public rclcpp::Node {
                 c.steering.approach_distance, c.steering.heading_gain, guard_config_.pose_timeout,
                 guard_config_.hw_timeout, guard_config_.max_cross_track, guard_config_.max_position_accuracy,
                 gate_timeout_, rate, c.phase_timeout, c.progress_timeout, c.max_start_distance, c.goal_tolerance}) ||
-        !from_zero({geofence_margin_, turn_room_tolerance_, line_tolerance_, max_line_escape_, hard_edge_tolerance_})) {
+        !from_zero({geofence_margin_, turn_room_tolerance_, line_tolerance_, max_line_escape_, hard_edge_tolerance_,
+                    float_edge_distance_})) {
       throw std::invalid_argument(
           "mowbite_follower: max_angular, max_linear, speed_fast, speed_slow, speed_turn, creep_speed, turn_rate, "
           "approach_distance, heading_gain, pose_timeout, hw_status_timeout, max_cross_track, max_position_accuracy, "
           "gate_timeout, control_rate, phase_timeout, progress_timeout, max_start_distance and goal_tolerance above 0, "
-          "geofence_margin, turn_room_tolerance, line_tolerance, max_line_escape and hard_edge_tolerance from 0 needed");
+          "geofence_margin, turn_room_tolerance, line_tolerance, max_line_escape, hard_edge_tolerance and "
+          "float_edge_distance from 0 needed");
     }
     // The lock of the setup program, looked at with every step of a path; empty without data_dir.
     const std::string data_dir = declare_parameter("data_dir", std::string());
@@ -526,6 +529,14 @@ class FollowerNode : public rclcpp::Node {
         Finish(FollowPath::Result::REASON_OUTSIDE, text, follower_->index(), pose.pose);
         return;
       }
+      // RTK float may be off by more than the hard edges forgive: near one the path waits for RTK fixed.
+      if (pose.rtk_float && room_->HardDepth(pose.pose, float_edge_distance_) > 0) {
+        char text[160];
+        std::snprintf(text, sizeof(text), "RTK float with the body closer than %.2f m to a hard edge of the map at "
+                      "(%.2f, %.2f)", float_edge_distance_, pose.pose.x, pose.pose.y);
+        Finish(FollowPath::Result::REASON_POSITION_ACCURACY, text, follower_->index());
+        return;
+      }
     }
     // Without a fresh go of the logic the mower stands and the path waits; what the wheels turned meanwhile is not its.
     const double gate_age = gate_time_ ? now - *gate_time_ : -1.0;
@@ -583,7 +594,7 @@ class FollowerNode : public rclcpp::Node {
     geometry_msgs::msg::Twist twist;
     twist.linear.x = cmd.linear;
     twist.angular.z = cmd.angular;
-    if (gate_ && gate_slow_) CapLinear(speed_slow_, &twist.linear.x, &twist.angular.z);
+    if ((gate_ && gate_slow_) || pose.rtk_float) CapLinear(speed_slow_, &twist.linear.x, &twist.angular.z);
     // The driver's limits as they are now, also when they fell since the path began.
     CapLinear(driver_max_linear_, &twist.linear.x, &twist.angular.z);
     CapAngular(driver_max_angular_, &twist.linear.x, &twist.angular.z);
@@ -679,6 +690,7 @@ class FollowerNode : public rclcpp::Node {
     float accuracy = 999;
     bool heading_valid = false;
     float fix_age = 999;
+    bool rtk_float = false;
     // rad, no number while unknown.
     double roll = std::nan("");
     double pitch = std::nan("");
@@ -693,6 +705,7 @@ class FollowerNode : public rclcpp::Node {
       accuracy = msg.position_accuracy;
       heading_valid = msg.heading_valid;
       fix_age = msg.fix_age;
+      rtk_float = msg.rtk_float;
       roll = msg.roll;
       pitch = msg.pitch;
       time = now;
@@ -716,6 +729,7 @@ class FollowerNode : public rclcpp::Node {
   double line_tolerance_ = 0.1;
   double max_line_escape_ = 0.25;
   double hard_edge_tolerance_ = 0.1;
+  double float_edge_distance_ = 0.5;
   // Per path with a body in the map and hard edges: the room of a way and the watch of the body against those edges.
   std::shared_ptr<const BodyRoom> room_;
   HardEdgeWatch hard_watch_;

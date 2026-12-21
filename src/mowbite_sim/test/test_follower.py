@@ -81,6 +81,8 @@ class World(SimProbe):
         # m/s the mower slides along its heading while it turns, for the first slide_s s of turning.
         self.slide_ahead = 0.0
         self.slide_s = 0.0
+        # The pose comes from RTK float.
+        self.rtk_float = False
         # rad the base stands rolled on a slope.
         self.roll = 0.0
         self.caps_pub = self.node.create_publisher(HardwareCapabilities, "hw/capabilities", LATCHED)
@@ -145,6 +147,7 @@ class World(SimProbe):
                 pose.position_accuracy = self.accuracy
                 pose.heading_valid = True
                 pose.fix_age = self.fix_age
+                pose.rtk_float = self.rtk_float
                 pose.roll = self.roll
                 publish_pose = self.publish_pose
                 dock = None
@@ -222,6 +225,7 @@ class TestFollower(unittest.TestCase):
             w.dock = False
             w.dock_accuracy = 0.02
             w.fix_age = 0.0
+            w.rtk_float = False
             w.slide = 0.0
             w.slide_ahead = 0.0
             w.slide_s = 0.0
@@ -514,3 +518,36 @@ class TestFollower(unittest.TestCase):
                 else:
                     # Where the edge is the line of the mower's middle it steers back and goes on.
                     self.assertEqual(result.reason, Result.REASON_DONE, result.message)
+
+    def test_19_on_rtk_float_slow_and_not_near_a_hard_edge(self):
+        w = self.world
+        handle = w.follow(line_poses(0, 0, 0, 8.0), wait=False)
+        self.assertTrue(handle.accepted)
+        time.sleep(4.0)
+        self.assertGreater(max(v for _, v, _ in w.commands_since(time.time() - 1.0)), 0.29)
+        with w.lock:
+            w.rtk_float = True
+        time.sleep(2.5)
+        t = time.time()
+        time.sleep(2.0)
+        slow = [v for _, v, _ in w.commands_since(t)]
+        self.assertTrue(slow)
+        self.assertLessEqual(max(slow), 0.15 + 1e-6)
+        with w.lock:
+            w.rtk_float = False
+        result = w.result(handle)
+        self.assertEqual(result.reason, Result.REASON_DONE, result.message)
+        # Along a bed 0.165 m beside the body: fine on RTK fixed, on RTK float the path ends at once.
+        body = [(0.6, 0.235), (-0.12, 0.235), (-0.12, -0.235), (0.6, -0.235)]
+        bed = [(0.5, 0.4), (6.0, 0.4), (6.0, 1.4), (0.5, 1.4)]
+        for rtk_float in (False, True):
+            w.place(1.0, 0.0, 0.0)
+            with w.lock:
+                w.rtk_float = rtk_float
+            result = w.follow(line_poses(1.0, 0.0, 0.0, 3.0), body=body, hard=[bed])
+            if rtk_float:
+                self.assertEqual(result.reason, Result.REASON_POSITION_ACCURACY, result.message)
+                self.assertIn("RTK float", result.message)
+                self.assertLess(w.x, 1.2)
+            else:
+                self.assertEqual(result.reason, Result.REASON_DONE, result.message)

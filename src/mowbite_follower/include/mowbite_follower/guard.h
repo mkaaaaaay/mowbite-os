@@ -131,8 +131,9 @@ class BodyRoom {
   std::vector<FreeWay> StuckWays(const Pose2& at, double stuck_m) const;
   // m the body at pose is beyond the hard edges: the deepest point of its outline in a hard obstacle, or out of the
   // allowed areas where the nearest of them has a hard edge; a hard obstacle within the body by how deep its corners
-  // are in it. 0 within.
-  double HardDepth(const Pose2& pose) const;
+  // are in it. 0 within. grow: of the body with its edges moved out that far (m), so above 0 where the body is
+  // closer than that to a hard edge.
+  double HardDepth(const Pose2& pose, double grow = 0.0) const;
 
  private:
   // The most the body gets out of the allowed areas, into an obstacle and beyond a band of an obstacle of the map;

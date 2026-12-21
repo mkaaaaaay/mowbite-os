@@ -780,6 +780,19 @@ TEST(HardEdge, TheBodyInAHardObstacleNotInALine) {
   EXPECT_NEAR(over.HardDepth({25, 1, 0}), 0.185, 1e-9);
 }
 
+TEST(HardEdge, TheGrownBodyIsBeyondWhereTheBodyIsCloserThanThat) {
+  const BodyRoom lawn(HardFence({kLawn}, {true}), kTron, 0.05);
+  // The side 0.565 m from the top edge, then 0.465 m.
+  EXPECT_EQ(lawn.HardDepth({5, 5.2, 0}, 0.5), 0.0);
+  EXPECT_NEAR(lawn.HardDepth({5, 5.3, 0}, 0.5), 0.035, 1e-9);
+  EXPECT_EQ(lawn.HardDepth({5, 5.3, 0}), 0.0);
+  EXPECT_EQ(BodyRoom(HardFence({kLawn}, {false}), kTron, 0.05).HardDepth({5, 5.3, 0}, 0.5), 0.0);
+  // The nose 0.595 m before the bed, then 0.095 m.
+  const BodyRoom bed(HardFence({kField}, {}, {kBed}), kTron, 0.05);
+  EXPECT_EQ(bed.HardDepth({25, 1.8, M_PI / 2}, 0.5), 0.0);
+  EXPECT_NEAR(bed.HardDepth({25, 2.3, M_PI / 2}, 0.5), 0.405, 1e-9);
+}
+
 TEST(HardEdge, ATurnOnTheSpotHasNoBandAlongAHardEdge) {
   // Half a metre from the edge the nose stays within the band of the line, not within a hard edge.
   EXPECT_EQ(BodyRoom(HardFence({kLawn}, {false}), kBody, 0.05).Check({5, 5.5, 0}, M_PI), "");
