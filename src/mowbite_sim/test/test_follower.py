@@ -164,7 +164,7 @@ class World(SimProbe):
             time.sleep(dt)
 
     def follow(self, poses, start_index=0, allowed=None, obstacles=(), wait=True, frame=FollowPath.Goal.FRAME_MAP,
-               reverse=False, body=()):
+               reverse=False, body=(), hard_edges=(), hard=()):
         goal = FollowPath.Goal()
         goal.frame = frame
         goal.reverse = reverse
@@ -172,6 +172,8 @@ class World(SimProbe):
         goal.start_index = start_index
         goal.allowed_areas = [polygon(allowed or LAWN)]
         goal.obstacles = [polygon(o) for o in obstacles]
+        goal.hard_area_edges = list(hard_edges)
+        goal.hard_obstacles = [polygon(o) for o in hard]
         goal.body = polygon(body)
         assert self.client.wait_for_server(timeout_sec=10.0), "follow_path not offered"
         future = self.client.send_goal_async(goal)
@@ -488,3 +490,27 @@ class TestFollower(unittest.TestCase):
         self.assertGreater(max(level), 0.25)
         result = w.result(handle)
         self.assertEqual(result.reason, Result.REASON_DONE, result.message)
+
+    def test_18_the_body_over_a_hard_edge_ends_the_path(self):
+        w = self.world
+        body = [(0.6, 0.235), (-0.12, 0.235), (-0.12, -0.235), (0.6, -0.235)]
+        bed = [(0.5, 0.4), (6.0, 0.4), (6.0, 1.4), (0.5, 1.4)]
+        # Along the upper edge of the lawn, along a bed: the path keeps the body inside. Pushed aside, the side gets
+        # 0.185 m over the edge, into the bed, and the follower steers back slower than kHardEdgeHold.
+        for y0, y1, edges, hard in ((3.5, 3.95, [True], []), (0.0, 0.35, [], [bed])):
+            for hard_edge in (True, False):
+                w.place(1.0, y0, 0.0)
+                handle = w.follow(line_poses(1.0, y0, 0.0, 6.0), body=body, wait=False,
+                                  hard_edges=edges if hard_edge else [], hard=hard if hard_edge else [])
+                self.assertTrue(handle.accepted)
+                time.sleep(2.0)
+                with w.lock:
+                    w.y = y1
+                result = w.result(handle)
+                if hard_edge:
+                    self.assertEqual(result.reason, Result.REASON_OUTSIDE, result.message)
+                    self.assertIn("beyond a hard edge of the map", result.message)
+                    self.assertTrue(result.escape, "no way back in")
+                else:
+                    # Where the edge is the line of the mower's middle it steers back and goes on.
+                    self.assertEqual(result.reason, Result.REASON_DONE, result.message)

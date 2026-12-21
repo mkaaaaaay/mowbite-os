@@ -382,6 +382,9 @@ Values to measure before trusting or raising them:
 - **Slopes:** `slope_speed` caps the follower above `slope_angle` (8 degrees of tilt); `accuracy_slope_growth_per_m`
   is how much faster the position gets inaccurate without RTK there (the Tron's 0.10 is an assumption from replays of
   Tron drives). Measure both with drives without RTK on the steepest lawn the mower should mow.
+- **Hard edges:** `hard_edge_tolerance` (0.10 m) is how far the body outline from `robot.geometry` may go past a hard
+  edge of the map (`drawn_edge`) before the follower stops. If the outline is too small, the body touches the edge
+  first; if it is too large, the mower stops where nothing is wrong. Measure the outline first.
 - **Wheel distance:** Report the real `wheel_distance` in `hw/capabilities`; localization relies on it.
 - **Wheel odometry:** Report actual measured wheel speeds on `hw/wheel_odom` even while stationary, signed (negative in
   reverse), at least every 0.5 s. Stuck detection, backing out, and area recording rely on it. Never report unmeasured

@@ -96,6 +96,11 @@ Geofence::Geofence(std::vector<Ring> allowed, std::vector<Ring> obstacles, doubl
       lines_(std::move(lines)),
       line_allowance_(line_allowance) {}
 
+void Geofence::SetHard(std::vector<Ring> obstacles, std::vector<bool> area_edges) {
+  hard_ = std::move(obstacles);
+  hard_edges_ = std::move(area_edges);
+}
+
 double Geofence::LineDepth(double x, double y) const {
   double depth = 0;
   for (const auto& ring : lines_) {
@@ -113,7 +118,7 @@ std::string Geofence::Problem() const {
   for (const auto& ring : allowed_) {
     if (!finite(ring)) return "a point of an allowed area is no number";
   }
-  for (const auto* list : {&obstacles_, &lines_}) {
+  for (const auto* list : {&obstacles_, &lines_, &hard_}) {
     for (const auto& ring : *list) {
       if (!finite(ring)) return "a point of an obstacle is no number";
     }
@@ -121,18 +126,21 @@ std::string Geofence::Problem() const {
   for (const auto& ring : allowed_) {
     if (OpenSize(ring) < 3) return "an allowed area has fewer than 3 points";
   }
-  for (const auto* list : {&obstacles_, &lines_}) {
+  for (const auto* list : {&obstacles_, &lines_, &hard_}) {
     for (const auto& ring : *list) {
       if (OpenSize(ring) < 3) return "an obstacle has fewer than 3 points";
     }
   }
+  if (hard_edges_.size() > allowed_.size()) return "more hard area edges than allowed areas";
   if (!(line_allowance_ >= 0) || !std::isfinite(line_allowance_)) return "the line allowance is no number from 0";
   return "";
 }
 
 std::string Geofence::Check(double x, double y) const {
-  for (const auto& ring : obstacles_) {
-    if (InsideRing(ring, x, y)) return Format("the mower is in an obstacle at (%.2f, %.2f)", x, y);
+  for (const auto* list : {&obstacles_, &hard_}) {
+    for (const auto& ring : *list) {
+      if (InsideRing(ring, x, y)) return Format("the mower is in an obstacle at (%.2f, %.2f)", x, y);
+    }
   }
   if (const double depth = LineDepth(x, y); depth > line_allowance_) {
     char text[160];
@@ -372,7 +380,8 @@ BodyRoom::BodyRoom(Geofence fence, Ring body, double tolerance)
       whole_(fence_.lines().size(), -1),
       bands_(fence_.lines().size()),
       area_bands_(fence_.allowed().size()) {
-  samples_ = EdgePoints(body_);
+  edge_ = EdgePoints(body_);
+  samples_ = edge_;
   double x_min = 0, x_max = 0, y_min = 0, y_max = 0;
   for (const Point2& p : body_) {
     x_min = std::min(x_min, p.x);
@@ -405,7 +414,7 @@ void BodyRoom::LinesInReach(double x, double y, std::vector<std::pair<const Ring
 bool BodyRoom::InAreaBand(const Point2& q) const {
   const auto& allowed = fence_.allowed();
   for (size_t i = 0; i < allowed.size(); i++) {
-    if (!InReach(allowed[i], q.x, q.y, grown_radius_)) continue;
+    if (fence_.HardEdge(i) || !InReach(allowed[i], q.x, q.y, grown_radius_)) continue;
     if (!area_bands_[i]) area_bands_[i] = std::make_shared<const LineBand>(allowed[i], grown_radius_);
     if (area_bands_[i]->Covers(grown_, q)) return true;
   }
@@ -437,13 +446,15 @@ BodyRoom::Depth BodyRoom::Measure(const Pose2& at, double delta, Depth* at_start
   for (const auto& ring : fence_.allowed()) {
     if (InReach(ring, at.x, at.y, reach)) allowed.push_back(&ring);
   }
-  for (const auto& ring : fence_.obstacles()) {
-    if (InReach(ring, at.x, at.y, reach)) obstacles.push_back(&ring);
+  for (const auto* list : {&fence_.obstacles(), &fence_.hard()}) {
+    for (const auto& ring : *list) {
+      if (InReach(ring, at.x, at.y, reach)) obstacles.push_back(&ring);
+    }
   }
   std::vector<std::pair<const Ring*, const LineBand*>> banded;
   LinesInReach(at.x, at.y, &banded, &obstacles);
   const BandCells cells(at.x, at.y, radius_ + kRoomStep, banded, grown_);
-  const std::vector<Point2> edge = EdgePoints(body_);
+  const std::vector<Point2>& edge = edge_;
   Depth most;
   const int steps = std::max(1, static_cast<int>(std::ceil(std::abs(delta) / kTurnStep)));
   for (int k = 0; k <= steps; k++) {
@@ -558,6 +569,9 @@ bool BodyRoom::InRoom(const Pose2& pose) const {
   std::vector<std::pair<const Ring*, const LineBand*>> banded;
   std::vector<const Ring*> edges;
   LinesInReach(pose.x, pose.y, &banded, &edges);
+  for (const auto& ring : fence_.hard()) {
+    if (InReach(ring, pose.x, pose.y, radius_)) edges.push_back(&ring);
+  }
   const BandCells cells(pose.x, pose.y, radius_ + kRoomStep, banded, grown_);
   const auto in_areas = [&](const Point2& q) {
     for (const Ring& ring : fence_.allowed()) {
@@ -581,6 +595,71 @@ bool BodyRoom::InRoom(const Pose2& pose) const {
 std::vector<EscapeWay> BodyRoom::WaysIn(const Pose2& at, double max_m) const {
   if (InRoom(at)) return {};
   return Ways(at, max_m, [this](const Pose2& p) { return InRoom(p); });
+}
+
+double BodyRoom::HardDepth(const Pose2& pose) const {
+  const double c = std::cos(pose.yaw);
+  const double s = std::sin(pose.yaw);
+  Ring placed;
+  for (const Point2& p : body_) placed.push_back({pose.x + c * p.x - s * p.y, pose.y + s * p.x + c * p.y});
+  std::vector<Point2> outline;
+  for (const Point2& p : edge_) outline.push_back({pose.x + c * p.x - s * p.y, pose.y + s * p.x + c * p.y});
+  double depth = 0;
+  for (const Ring& ring : fence_.hard()) {
+    if (!InReach(ring, pose.x, pose.y, radius_)) continue;
+    for (const Point2& q : outline) {
+      if (InsideRing(ring, q.x, q.y)) depth = std::max(depth, DistanceToRing(ring, q.x, q.y));
+    }
+    for (const Point2& q : ring) {
+      if (InsideRing(placed, q.x, q.y)) depth = std::max(depth, DistanceToRing(placed, q.x, q.y));
+    }
+  }
+  // Out of the allowed areas only near an edge: not where one holds the whole body, its middle further in than reach.
+  // base_link is at most the margin of the fence out of an area, so none farther than twice the reach and that margin
+  // is the nearest to a point of the body.
+  const auto& allowed = fence_.allowed();
+  std::vector<size_t> near;
+  bool any_hard = false;
+  for (size_t i = 0; i < allowed.size(); i++) {
+    if (!InReach(allowed[i], pose.x, pose.y, 2 * radius_ + fence_.margin())) continue;
+    if (InsideRing(allowed[i], pose.x, pose.y) && DistanceToRing(allowed[i], pose.x, pose.y) > radius_) return depth;
+    near.push_back(i);
+    any_hard = any_hard || fence_.HardEdge(i);
+  }
+  if (!any_hard) return depth;
+  for (const Point2& q : outline) {
+    double nearest = std::numeric_limits<double>::infinity();
+    bool hard = false;
+    bool inside = false;
+    for (size_t k = 0; k < near.size() && !inside; k++) {
+      const Ring& ring = allowed[near[k]];
+      if (InsideRing(ring, q.x, q.y)) {
+        inside = true;
+      } else if (const double d = DistanceToRing(ring, q.x, q.y); d < nearest) {
+        nearest = d;
+        hard = fence_.HardEdge(near[k]);
+      }
+    }
+    if (!inside && hard) depth = std::max(depth, nearest);
+  }
+  return depth;
+}
+
+bool HardEdgeWatch::Step(double depth, double planned, double now) {
+  if (std::isfinite(depth)) recent_.emplace_back(now, depth);
+  while (recent_.size() > 1 && recent_[1].first <= now - kHardEdgeHold) recent_.pop_front();
+  if (!recent_.empty() && recent_.front().first <= now - kHardEdgeHold) {
+    double deepest = 0;
+    for (const auto& entry : recent_) deepest = std::max(deepest, entry.second);
+    least_ = std::min(least_, deepest);
+  }
+  limit_ = std::max(least_, std::isfinite(planned) ? planned : 0.0) + tolerance_;
+  if (!(depth <= limit_)) {
+    if (!since_) since_ = now;
+    return now - *since_ >= kHardEdgeHold;
+  }
+  since_.reset();
+  return false;
 }
 
 double LineEscape::Step(double depth) {

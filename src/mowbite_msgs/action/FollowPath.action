@@ -21,10 +21,18 @@ geometry_msgs/Polygon[] obstacles
 # follower's line_tolerance m into one and steers back (the user 03.12.). A path whose first pose lies outside of them
 # may also start with base_link deeper in one, up to max_line_escape m, as long as it gets no deeper.
 geometry_msgs/Polygon[] line_obstacles
+# Hard edges of the map (properties.drawn_edge): obstacles the body must stay out of, base_link never in one, and per
+# allowed area from the first on whether the body must stay inside its edge (none for those beyond the end of the list).
+# With a body, in FRAME_MAP: the body getting more than the follower's hard_edge_tolerance m deeper beyond them than
+# both the least it was since the path began and the poses of the path have it there, for 0.3 s in a row, ends the
+# path with REASON_OUTSIDE.
+geometry_msgs/Polygon[] hard_obstacles
+bool[] hard_area_edges
 # The body seen from above in base_link (at least 3 points): before every turn on the spot but those at corners of the
 # path (checked by the planner) what it sweeps is checked against allowed_areas, obstacles and the band of each of
-# line_obstacles (where the body is with its middle on the line, as the planner has it), counting only what the turn
-# adds, by at most the follower's turn_room_tolerance (else REASON_OUTSIDE before it turns). Empty: no such check.
+# line_obstacles (where the body is with its middle on the line, as the planner has it; no band along hard area edges,
+# hard_obstacles as obstacles), counting only what the turn adds, by at most the follower's turn_room_tolerance (else
+# REASON_OUTSIDE before it turns). Empty: no such check, nor one of the hard edges.
 geometry_msgs/Polygon body
 # m/s at most on this path, below the limits of the follower and the driver; 0: those limits.
 float32 max_speed
@@ -77,8 +85,8 @@ string message
 # The pose the mower got to; a new goal with this start_index goes on from there.
 uint32 index
 # With REASON_OUTSIDE at the start of the path: the ways to where the turn on the spot would be allowed
-# (BodyRoom::Escapes), shortest first, empty for none: m along each (above 0 ahead, below 0 back) and its curve (1/m,
-# left above 0, 0 straight).
+# (BodyRoom::Escapes); beyond a hard edge: the ways back into the room a way may start in (BodyRoom::WaysIn). Shortest
+# first, empty for none: m along each (above 0 ahead, below 0 back) and its curve (1/m, left above 0, 0 straight).
 float32[] escape
 float32[] escape_curve
 ---

@@ -147,7 +147,8 @@ void LogicNode::Detour(const JobStep& step) {
 void LogicNode::BackOut(const JobPath& path, Purpose purpose) {
   std::vector<Ring> drivable;
   std::vector<Ring> obstacles;
-  const Reason why = planner_.TransitAreas(&drivable, &obstacles);
+  HardEdges hard;
+  const Reason why = planner_.TransitAreas(&drivable, &obstacles, "", &hard);
   if (!why.empty()) {
     core_.Call<&LogicCore::OnLegEnded>(LegEnd::kFailed, 0, why);
     return;
@@ -155,8 +156,7 @@ void LogicNode::BackOut(const JobPath& path, Purpose purpose) {
   FollowPath::Goal goal;
   for (const JobPose& p : path.poses) goal.poses.push_back(PoseAt(p.x, p.y, p.heading));
   goal.start_index = 0;
-  for (const auto& ring : drivable) goal.allowed_areas.push_back(ToPolygon(ring));
-  for (const auto& ring : obstacles) goal.line_obstacles.push_back(ToPolygon(ring));
+  ToFollowAreas(drivable, obstacles, hard).PutInto(&goal);
   const auto circles = CirclePolygons(true);
   goal.obstacles.insert(goal.obstacles.end(), circles.begin(), circles.end());
   const double speed = core_.View().BackSpeed();

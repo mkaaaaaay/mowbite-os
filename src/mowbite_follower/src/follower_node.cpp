@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cmath>
 #include <geometry_msgs/msg/twist.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
@@ -162,6 +163,7 @@ class FollowerNode : public rclcpp::Node {
     turn_room_tolerance_ = declare_parameter("turn_room_tolerance", turn_room_tolerance_);
     line_tolerance_ = declare_parameter("line_tolerance", line_tolerance_);
     max_line_escape_ = declare_parameter("max_line_escape", max_line_escape_);
+    hard_edge_tolerance_ = declare_parameter("hard_edge_tolerance", hard_edge_tolerance_);
     const double rate = declare_parameter("control_rate", 20.0);
     // Every limit a number in its range: one that is no number would switch its check off.
     const auto above = [](std::initializer_list<double> values) {
@@ -174,12 +176,12 @@ class FollowerNode : public rclcpp::Node {
                 c.steering.approach_distance, c.steering.heading_gain, guard_config_.pose_timeout,
                 guard_config_.hw_timeout, guard_config_.max_cross_track, guard_config_.max_position_accuracy,
                 gate_timeout_, rate, c.phase_timeout, c.progress_timeout, c.max_start_distance, c.goal_tolerance}) ||
-        !from_zero({geofence_margin_, turn_room_tolerance_, line_tolerance_, max_line_escape_})) {
+        !from_zero({geofence_margin_, turn_room_tolerance_, line_tolerance_, max_line_escape_, hard_edge_tolerance_})) {
       throw std::invalid_argument(
           "mowbite_follower: max_angular, max_linear, speed_fast, speed_slow, speed_turn, creep_speed, turn_rate, "
           "approach_distance, heading_gain, pose_timeout, hw_status_timeout, max_cross_track, max_position_accuracy, "
           "gate_timeout, control_rate, phase_timeout, progress_timeout, max_start_distance and goal_tolerance above 0, "
-          "geofence_margin, turn_room_tolerance, line_tolerance and max_line_escape from 0 needed");
+          "geofence_margin, turn_room_tolerance, line_tolerance, max_line_escape and hard_edge_tolerance from 0 needed");
     }
     // The lock of the setup program, looked at with every step of a path; empty without data_dir.
     const std::string data_dir = declare_parameter("data_dir", std::string());
@@ -321,13 +323,16 @@ class FollowerNode : public rclcpp::Node {
     std::vector<Ring> allowed;
     std::vector<Ring> obstacles;
     std::vector<Ring> lines;
+    std::vector<Ring> hard;
     for (const auto& p : request.allowed_areas) allowed.push_back(ToRing(p));
     for (const auto& p : request.obstacles) obstacles.push_back(ToRing(p));
     for (const auto& p : request.line_obstacles) lines.push_back(ToRing(p));
+    for (const auto& p : request.hard_obstacles) hard.push_back(ToRing(p));
     const Ring body = ToRing(request.body);
     const Pose2 at{request.pose.position.x, request.pose.position.y, Yaw(request.pose.orientation)};
     const auto finite = [](const Point2& p) { return std::isfinite(p.x) && std::isfinite(p.y); };
     Geofence fence(std::move(allowed), std::move(obstacles), geofence_margin_, std::move(lines), line_tolerance_);
+    fence.SetHard(std::move(hard), request.hard_area_edges);
     response->message = fence.Problem();
     if (body.size() < 3) response->message = "a body needs at least 3 points";
     if (!std::all_of(body.begin(), body.end(), finite)) response->message = "a point of the body is no number";
@@ -368,6 +373,8 @@ class FollowerNode : public rclcpp::Node {
     for (const auto& p : goal->obstacles) obstacles.push_back(ToRing(p));
     std::vector<Ring> lines;
     for (const auto& p : goal->line_obstacles) lines.push_back(ToRing(p));
+    std::vector<Ring> hard;
+    for (const auto& p : goal->hard_obstacles) hard.push_back(ToRing(p));
     const Ring body = ToRing(goal->body);
     if (!goal->body.points.empty() && body.size() < 3) problem = "a body needs at least 3 points";
     const auto finite = [](const Point2& p) { return std::isfinite(p.x) && std::isfinite(p.y); };
@@ -401,6 +408,7 @@ class FollowerNode : public rclcpp::Node {
     speed_slow_ = config.speed.speed_slow;
     follower_ = std::make_unique<PathFollower>(config);
     fence_ = Geofence(std::move(allowed), std::move(obstacles), geofence_margin_, std::move(lines), line_tolerance_);
+    fence_.SetHard(std::move(hard), goal->hard_area_edges);
     if (problem.empty()) problem = fence_.Problem();
     // A start deeper in an obstacle of the map may get out of it only along a path that begins outside of them.
     line_escape_ = LineEscape(line_tolerance_, max_line_escape_, kLineNoise,
@@ -409,10 +417,19 @@ class FollowerNode : public rclcpp::Node {
                                       line_tolerance_);
     line_first_ = true;
     // In the map only: in the station frame the guides and the marker lead the turns.
+    room_.reset();
+    hard_watch_ = HardEdgeWatch(hard_edge_tolerance_);
     if (body.size() >= 3 && !dock) {
       auto room = std::make_shared<const BodyRoom>(fence_, body, turn_room_tolerance_);
       follower_->SetTurnRoom([room](const Pose2& at, double delta) { return room->Check(at, delta); });
       follower_->SetEscape([room](const Pose2& at, double delta) { return room->Escapes(at, delta, kEscapeMax); });
+      // Beyond the hard edges only with some: the room a way may start in, as WaysOut has it.
+      if (!fence_.hard().empty() ||
+          std::any_of(goal->hard_area_edges.begin(), goal->hard_area_edges.end(), [](bool hard) { return hard; })) {
+        room_ = std::make_shared<const BodyRoom>(fence_, body, kStartDepth - kStartMargin);
+        hard_poses_ = poses;
+        planned_.assign(poses.size(), std::nan(""));
+      }
     }
     if (problem.empty()) problem = follower_->Start(poses, kinds, goal->start_index);
     active_ = handle;
@@ -482,6 +499,16 @@ class FollowerNode : public rclcpp::Node {
     if (guard.reason != StopReason::kNone) {
       Finish(static_cast<uint8_t>(guard.reason), guard.message, follower_->index());
       return;
+    }
+    if (room_) {
+      const double depth = room_->HardDepth(pose.pose);
+      if (hard_watch_.Step(depth, PlannedDepth(follower_->index()), now)) {
+        char text[160];
+        std::snprintf(text, sizeof(text), "the body is %.2f m beyond a hard edge of the map at (%.2f, %.2f), at most "
+                      "%.2f m", depth, pose.pose.x, pose.pose.y, hard_watch_.limit());
+        Finish(FollowPath::Result::REASON_OUTSIDE, text, follower_->index(), pose.pose);
+        return;
+      }
     }
     // Without a fresh go of the logic the mower stands and the path waits; what the wheels turned meanwhile is not its.
     const double gate_age = gate_time_ ? now - *gate_time_ : -1.0;
@@ -557,6 +584,16 @@ class FollowerNode : public rclcpp::Node {
     }
   }
 
+  // m the body is beyond the hard edges on the poses of the path round index, as planned. Called with the mutex held.
+  double PlannedDepth(size_t index) {
+    double depth = 0;
+    for (size_t i = index > 0 ? index - 1 : 0; i <= index + 1 && i < planned_.size(); i++) {
+      if (std::isnan(planned_[i])) planned_[i] = room_->HardDepth(hard_poses_[i]);
+      depth = std::max(depth, planned_[i]);
+    }
+    return depth;
+  }
+
   // The topic of the frame of the active path. Called with the mutex held.
   rclcpp::Publisher<geometry_msgs::msg::Twist>& CmdPublisher() { return dock_frame_ ? *dock_cmd_pub_ : *cmd_pub_; }
 
@@ -585,7 +622,9 @@ class FollowerNode : public rclcpp::Node {
   }
 
   // Ends the active goal with one zero command. Called with the mutex held.
-  void Finish(uint8_t reason, const std::string& message, size_t index) {
+  // beyond_hard: the pose of a stop beyond a hard edge, whose ways out are those back into the room of a way.
+  void Finish(uint8_t reason, const std::string& message, size_t index,
+              const std::optional<Pose2>& beyond_hard = std::nullopt) {
     CmdPublisher().publish(geometry_msgs::msg::Twist());
     follower_->Cancel();
     ReportTurn();
@@ -599,7 +638,7 @@ class FollowerNode : public rclcpp::Node {
     result->message = message;
     result->index = static_cast<uint32_t>(index);
     if (reason == FollowPath::Result::REASON_OUTSIDE) {
-      for (const EscapeWay& way : follower_->escape()) {
+      for (const EscapeWay& way : beyond_hard ? room_->WaysIn(*beyond_hard, kEscapeMax) : follower_->escape()) {
         result->escape.push_back(static_cast<float>(way.metres));
         result->escape_curve.push_back(static_cast<float>(way.curve));
       }
@@ -659,6 +698,13 @@ class FollowerNode : public rclcpp::Node {
   double turn_room_tolerance_ = 0.05;
   double line_tolerance_ = 0.1;
   double max_line_escape_ = 0.25;
+  double hard_edge_tolerance_ = 0.1;
+  // Per path with a body in the map and hard edges: the room of a way and the watch of the body against those edges.
+  std::shared_ptr<const BodyRoom> room_;
+  HardEdgeWatch hard_watch_;
+  // The poses of that path and, once worked out, how far beyond the hard edges the body is on each.
+  std::vector<Pose2> hard_poses_;
+  std::vector<double> planned_;
   // Per path: getting out of an obstacle of the map after a start in it, and its first fresh pose is yet to come.
   LineEscape line_escape_;
   bool line_first_ = false;

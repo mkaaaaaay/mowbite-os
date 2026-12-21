@@ -109,6 +109,19 @@ std::vector<Piece> CutIntoPieces(const CoverageAnswer& answer, size_t max_poses 
 // Indices of the points Douglas-Peucker keeps within tolerance (m), the first and the last always.
 std::vector<size_t> SimplifiedIndices(const std::vector<Point2>& points, double tolerance);
 
+// Of the areas TransitAreas gives, one per ring: whether its edge is hard (the body stays inside a drivable area, out of
+// an obstacle) or the line of the mower's middle.
+struct HardEdges {
+  std::vector<bool> drivable;
+  std::vector<bool> obstacles;
+};
+
+// Whether an area of the map (its properties) has a hard edge, as the planner has it (mapfile.drawn) with its
+// drawn_edge_default centre (stack.yaml, the user 01.12. and 02.12.): only one drawn by hand (drawn true); an obstacle
+// whose drawn_edge is there and not centre; a mow or nav area whose drawn_edge is there and not centre, or without one
+// that is inactive or mowable false with mow_around true.
+bool HardEdge(const json& properties);
+
 // mowing.plan: plans an area the way mowing would, without starting anything. Not thread safe.
 class MowingPlanner {
  public:
@@ -126,9 +139,9 @@ class MowingPlanner {
   json Result(const PlanQuestion& question, const CoverageAnswer& answer) const;
   // Where a drive between areas may go: the active mow and nav areas (also those not to be mowed) and the active
   // obstacles. Empty if the map allows it, else why not (MAP_*, NO_MOWING_AREA). With only_area: that mow area alone
-  // is drivable.
-  Reason TransitAreas(std::vector<Ring>* drivable, std::vector<Ring>* obstacles,
-                      const std::string& only_area = "") const;
+  // is drivable. With hard: which of them have a hard edge.
+  Reason TransitAreas(std::vector<Ring>* drivable, std::vector<Ring>* obstacles, const std::string& only_area = "",
+                      HardEdges* hard = nullptr) const;
   // The mow areas of the map in map order, inactive ones included; nothing while the map is not readable.
   std::vector<JobArea> MowAreas() const;
   // Whether mowing may plan from the map: readable and fitting the datum in use; else why not (MAP_*).
@@ -153,6 +166,7 @@ class MowingPlanner {
     std::optional<double> mow_height_mm;
     // properties.planner.drive names a strip: mowed forwards in, driven backwards out.
     bool strip = false;
+    bool hard = false;
   };
 
   std::vector<MapArea> map_;

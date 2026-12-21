@@ -6,6 +6,8 @@ geometry_msgs/Pose pose
 geometry_msgs/Polygon[] allowed_areas
 geometry_msgs/Polygon[] obstacles
 geometry_msgs/Polygon[] line_obstacles
+geometry_msgs/Polygon[] hard_obstacles
+bool[] hard_area_edges
 geometry_msgs/Polygon body
 ---
 # False: not worked out (a path is being followed, the areas or the body are no good), message says why.

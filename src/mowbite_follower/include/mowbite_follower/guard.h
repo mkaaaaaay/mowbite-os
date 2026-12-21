@@ -1,8 +1,11 @@
 #ifndef MOWBITE_FOLLOWER_GUARD_H
 #define MOWBITE_FOLLOWER_GUARD_H
 
+#include <deque>
 #include <functional>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,7 +27,8 @@ bool InsideRing(const Ring& ring, double x, double y);
 double DistanceToRing(const Ring& ring, double x, double y);
 
 // Where base_link may be: in one of the allowed areas or at most margin (m) outside of all of them, never in an
-// obstacle, at most the line allowance (m) into an obstacle of the map, whose edge is the line of the mower's middle.
+// obstacle or a hard obstacle, at most the line allowance (m) into an obstacle of the map, whose edge is the line of
+// the mower's middle.
 class Geofence {
  public:
   Geofence() = default;
@@ -36,11 +40,17 @@ class Geofence {
   // m the point is in the deepest obstacle of the map it is in, 0 outside of them.
   double LineDepth(double x, double y) const;
   void SetLineAllowance(double allowance) { line_allowance_ = allowance; }
+  // The hard edges of the map: obstacles the body stays out of, and per allowed area from the first on whether the
+  // body stays inside it (FollowPath hard_obstacles, hard_area_edges).
+  void SetHard(std::vector<Ring> obstacles, std::vector<bool> area_edges);
+  const std::vector<Ring>& hard() const { return hard_; }
+  bool HardEdge(size_t allowed) const { return allowed < hard_edges_.size() && hard_edges_[allowed]; }
   // Why the areas cannot be a geofence, empty if they can.
   std::string Problem() const;
   const std::vector<Ring>& allowed() const { return allowed_; }
   const std::vector<Ring>& obstacles() const { return obstacles_; }
   const std::vector<Ring>& lines() const { return lines_; }
+  double margin() const { return margin_; }
 
  private:
   std::vector<Ring> allowed_;
@@ -48,6 +58,8 @@ class Geofence {
   double margin_ = 0;
   std::vector<Ring> lines_;
   double line_allowance_ = 0;
+  std::vector<Ring> hard_;
+  std::vector<bool> hard_edges_;
 };
 
 // A line of the mower's middle prepared for the band: its edges, and per square of side reach those within reach of
@@ -76,8 +88,8 @@ struct LineBand {
 // the user 05.12.): an obstacle of the map is a line of the mower's middle, the body may be where it was with its
 // middle on that line either way round (its band); of one smaller than that band nothing is (less than kRestArea
 // left), its line is its edge then, as with obstacles. The edge of an allowed area is such a line too: a turn may
-// take the body over it within its band. The band here is that of the body grown by tolerance, for the noise of the
-// pose.
+// take the body over it within its band, unless it is hard. Hard obstacles count as obstacles. The band here is that
+// of the body grown by tolerance, for the noise of the pose.
 // The pose metres along way from at.
 Pose2 AlongWay(const Pose2& at, const EscapeWay& way);
 
@@ -105,6 +117,10 @@ class BodyRoom {
   // The ways for a body that is not InRoom at at to where it is: those of Escapes with the same rules on the way.
   // Empty for none, also for a body in room already.
   std::vector<EscapeWay> WaysIn(const Pose2& at, double max_m) const;
+  // m the body at pose is beyond the hard edges: the deepest point of its outline in a hard obstacle, or out of the
+  // allowed areas where the nearest of them has a hard edge; a hard obstacle within the body by how deep its corners
+  // are in it. 0 within.
+  double HardDepth(const Pose2& pose) const;
 
  private:
   // The most the body gets out of the allowed areas, into an obstacle and beyond a band of an obstacle of the map;
@@ -131,8 +147,9 @@ class BodyRoom {
   double tolerance_ = 0;
   double radius_ = 0;
   double grown_radius_ = 0;
-  // The points of the body checked against the bands, its edges and inside, in base_link.
+  // The points of the body checked against the bands, its edges and inside, in base_link; those of its edges alone.
   std::vector<Point2> samples_;
+  std::vector<Point2> edge_;
   // Per obstacle of the map, worked out once it is in reach: 1 its band takes all of it, 0 not; the band of the grown
   // body.
   mutable std::vector<signed char> whole_;
@@ -172,6 +189,29 @@ class LineEscape {
   bool first_ = true;
   // m base_link may still be in, 0 without such a start or once out.
   double escape_ = 0;
+};
+
+// The user 20.12. (mikey's idea 2): the body against the hard edges of the map while driving. A path ends once the body
+// is more than tolerance m deeper beyond them (BodyRoom::HardDepth) for kHardEdgeHold s in a row than both the least
+// it was since the path began (the deepest of kHardEdgeHold s, so that one pose that jumps sets nothing) and the path
+// has it there (planned: where the planner let the body out, a start or goal beside the areas, a corridor).
+constexpr double kHardEdgeHold = 0.3;
+class HardEdgeWatch {
+ public:
+  HardEdgeWatch() = default;
+  explicit HardEdgeWatch(double tolerance) : tolerance_(tolerance) {}
+  // With the depth and the planned one at now (s): true once the path has to end.
+  bool Step(double depth, double planned, double now);
+  // m the body may be beyond the hard edges at the last step.
+  double limit() const { return limit_; }
+
+ private:
+  double tolerance_ = 0;
+  double least_ = std::numeric_limits<double>::infinity();
+  double limit_ = std::numeric_limits<double>::infinity();
+  // The depths of the last kHardEdgeHold s, and since when the body is beyond the limit.
+  std::deque<std::pair<double, double>> recent_;
+  std::optional<double> since_;
 };
 
 // m a turn on the spot may slide beyond max_turn_slide while the follower drives back to its place itself: one step

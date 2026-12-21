@@ -62,9 +62,8 @@ void LogicNode::OnTransit(uint64_t seq, const PlanTransit::Response& response) {
     } else {
       FollowPath::Goal goal;
       for (const auto& pose : response.path.poses) goal.poses.push_back(pose.pose);
-      goal.allowed_areas = drive_.allowed;
+      drive_.areas.PutInto(&goal);
       goal.obstacles = drive_.obstacles;
-      goal.line_obstacles = drive_.lines;
       goal.max_speed = drive_.max_speed;
       char text[96];
       if (response.drive_on_length > 0) {
@@ -87,9 +86,8 @@ bool LogicNode::AskWaysOut(const Reason& refused) {
   if (!ways_out_client_->service_is_ready()) return false;
   auto ask = std::make_shared<WaysOut::Request>();
   ask->pose = drive_.start;
-  ask->allowed_areas = drive_.allowed;
+  drive_.areas.PutInto(ask.get());
   ask->obstacles = drive_.obstacles;
-  ask->line_obstacles = drive_.lines;
   Ring body;
   for (const auto& p : geometry_.BodyOutline()) body.push_back({p[0], p[1]});
   ask->body = ToPolygon(body);

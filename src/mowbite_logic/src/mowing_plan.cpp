@@ -271,6 +271,7 @@ void MowingPlanner::SetMap(const std::string& text) {
         const auto drive = planner->find("drive");
         area.strip = drive != planner->end() && drive->is_string() && drive->get<std::string>() == kDriveStrip;
       }
+      area.hard = HardEdge(properties);
       map_.push_back(std::move(area));
     }
   } catch (const PlanError&) {
@@ -286,24 +287,46 @@ void MowingPlanner::SetMap(const std::string& text) {
   map_readable_ = true;
 }
 
+bool HardEdge(const json& properties) {
+  const auto value = [&](const char* name) { return properties.contains(name) ? properties[name] : json(); };
+  if (value("drawn") != json(true)) return false;
+  const json type = value("type");
+  const json edge = value("drawn_edge");
+  if (!edge.is_null()) return edge != json("centre");
+  if (type == json("obstacle")) return false;
+  return value("active") == json(false) || (value("mowable") == json(false) && value("mow_around") == json(true));
+}
+
 std::optional<DockPose> MowingPlanner::Dock() const {
   return map_readable_ ? dock_ : std::nullopt;
 }
 
 Reason MowingPlanner::TransitAreas(std::vector<Ring>* drivable, std::vector<Ring>* obstacles,
-                                   const std::string& only_area) const {
+                                   const std::string& only_area, HardEdges* hard) const {
+  HardEdges edges;
+  if (!hard) hard = &edges;
   drivable->clear();
   obstacles->clear();
+  *hard = HardEdges();
   if (!map_fits_) return Reason(map_reason_).WithMessage("Cannot drive on the map: " + map_reason_.message);
   if (!map_readable_) return Reason("MAP_UNREADABLE", "Cannot drive on the map: map/json is not readable");
   for (const auto& area : map_) {
     if (!area.active) continue;
     const bool drivable_type = only_area.empty() ? area.type == "mow" || area.type == "nav"
                                                  : area.type == "mow" && area.id == only_area;
-    if (drivable_type) drivable->push_back(area.outline);
-    if (area.type == "obstacle") obstacles->push_back(area.outline);
+    if (drivable_type) {
+      drivable->push_back(area.outline);
+      hard->drivable.push_back(area.hard);
+    }
+    if (area.type == "obstacle") {
+      obstacles->push_back(area.outline);
+      hard->obstacles.push_back(area.hard);
+    }
   }
-  if (drivable->empty()) return Reason("NO_MOWING_AREA", "The map has no active mowing or navigation area");
+  if (drivable->empty()) {
+    *hard = HardEdges();
+    return Reason("NO_MOWING_AREA", "The map has no active mowing or navigation area");
+  }
   return {};
 }
 

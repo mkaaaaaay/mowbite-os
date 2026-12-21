@@ -340,9 +340,8 @@ class LogicNode : public rclcpp::Node {
     int64_t request_id = 0;
     // MonotonicSeconds() when the request went out, like every time the node measures against a limit.
     double sent = 0;
-    std::vector<geometry_msgs::msg::Polygon> allowed;
-    // The obstacles of the map (line_obstacles of FollowPath) and those base_link must never enter.
-    std::vector<geometry_msgs::msg::Polygon> lines;
+    // The areas of the map for the follower, and what base_link must never enter besides.
+    FollowAreas areas;
     std::vector<geometry_msgs::msg::Polygon> obstacles;
     // The keep-out of the docking station the way was asked with, and the heading of the mower then.
     Ring station;

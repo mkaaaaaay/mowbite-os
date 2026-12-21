@@ -1,6 +1,7 @@
 """The dimensions of the platform stand in one file, its geometry.yaml. One place repeats one of them, the
 station of fake_tron in sim.yaml: it has to agree. No node may be given an antenna offset or contact position of its
 own any more, and no planner section the body or the blade, which the planner takes from /mowbite_geometry.
+Every planner takes a line drawn by hand for the mower's middle, as the logic does for the hard edges.
 The fence of mowbite_safety lies beyond the one of the follower, so that it acts only when the follower does not.
 The NX60i the same way: its platform.yaml on top of stack.yaml has the battery voltages, which its platform.py hands
 to the driver, so its own file has none; the driver
@@ -59,6 +60,12 @@ class ConfigConsistency(unittest.TestCase):
         follower = layers.parameters(self.files, "mowbite_follower")
         self.assertGreater(safety["fence_margin"], follower["geofence_margin"])
         self.assertLess(safety["tilt_release"], safety["tilt_limit"])
+
+    def test_every_planner_takes_a_drawn_line_for_the_centre_as_the_logic_does(self):
+        # mowbite_logic HardEdge (mowing_plan.h) has the hard edges of the map by this default.
+        for platform in layers.platforms():
+            planner = layers.parameters(layers.files(platform), "mowbite_planner")
+            self.assertEqual(planner.get("drawn_edge_default"), "centre", platform)
 
     def test_the_battery_voltages_go_critical_empty_full(self):
         logic = layers.parameters(self.files, "mowbite_logic")

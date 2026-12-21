@@ -142,15 +142,15 @@ void LogicNode::SendDockingLeg(const DockingLeg& leg) {
   }
   std::vector<Ring> drivable;
   std::vector<Ring> obstacles;
+  HardEdges hard;
   const bool station = leg.frame == LegFrame::kDock;
-  if (!station) planner_.TransitAreas(&drivable, &obstacles);
+  if (!station) planner_.TransitAreas(&drivable, &obstacles, "", &hard);
   FollowPath::Goal goal;
   goal.frame = station ? FollowPath::Goal::FRAME_DOCK : FollowPath::Goal::FRAME_MAP;
   for (const auto& p : leg.poses) goal.poses.push_back(PoseAt(p.x, p.y, p.heading));
   goal.start_index = 0;
-  for (const auto& ring : drivable) goal.allowed_areas.push_back(ToPolygon(ring));
+  ToFollowAreas(drivable, obstacles, hard).PutInto(&goal);
   if (!leg.corridor.empty()) goal.allowed_areas.push_back(ToPolygon(leg.corridor));
-  for (const auto& ring : obstacles) goal.line_obstacles.push_back(ToPolygon(ring));
   goal.max_speed = static_cast<float>(leg.speed);
   goal.stall_time = static_cast<float>(leg.stall_time);
   goal.straight = leg.straight;

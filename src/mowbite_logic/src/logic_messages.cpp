@@ -44,6 +44,18 @@ geometry_msgs::msg::Polygon ToPolygon(const Ring& ring) {
   return polygon;
 }
 
+FollowAreas ToFollowAreas(const std::vector<Ring>& drivable, const std::vector<Ring>& obstacles, const HardEdges& hard) {
+  FollowAreas areas;
+  for (size_t i = 0; i < drivable.size(); i++) {
+    areas.allowed.push_back(ToPolygon(drivable[i]));
+    areas.hard_edges.push_back(i < hard.drivable.size() && hard.drivable[i]);
+  }
+  for (size_t i = 0; i < obstacles.size(); i++) {
+    (i < hard.obstacles.size() && hard.obstacles[i] ? areas.hard : areas.lines).push_back(ToPolygon(obstacles[i]));
+  }
+  return areas;
+}
+
 geometry_msgs::msg::Pose PoseAt(double x, double y, double heading) {
   geometry_msgs::msg::Pose pose;
   pose.position.x = x;

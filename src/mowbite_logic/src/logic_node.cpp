@@ -748,7 +748,8 @@ void LogicNode::PlanDrive(const mowbite_msgs::srv::DriveTo::Request& request,
                           const std::shared_ptr<rmw_request_id_t>& header) {
   std::vector<Ring> drivable;
   std::vector<Ring> obstacles;
-  Reason why = planner_.TransitAreas(&drivable, &obstacles);
+  HardEdges hard;
+  Reason why = planner_.TransitAreas(&drivable, &obstacles, "", &hard);
   if (why.empty() && !transit_client_->service_is_ready()) why = PlannerMissing();
   if (!why.empty()) {
     RCLCPP_WARN(get_logger(), "Drive ended: %s (%s)", why.code.c_str(), why.message.c_str());
@@ -771,8 +772,7 @@ void LogicNode::PlanDrive(const mowbite_msgs::srv::DriveTo::Request& request,
   drive_.header = header;
   drive_.planning = true;
   drive_.sent = MonotonicSeconds();
-  drive_.allowed = plan->drivable_areas;
-  drive_.lines = plan->obstacles;
+  drive_.areas = ToFollowAreas(drivable, obstacles, hard);
   AddKeepOuts(plan.get(), state.pose_heading);
   const uint64_t seq = drive_.seq;
   drive_.request_id =
@@ -1103,7 +1103,8 @@ Reason LogicNode::PlanWay(Purpose purpose, double x, double y, double heading, c
                           double max_speed) {
   std::vector<Ring> drivable;
   std::vector<Ring> obstacles;
-  Reason why = planner_.TransitAreas(&drivable, &obstacles, only_area);
+  HardEdges hard;
+  Reason why = planner_.TransitAreas(&drivable, &obstacles, only_area, &hard);
   if (!why.empty()) return why;
   if (!transit_client_->service_is_ready()) return PlannerMissing();
   const RobotStateData state = core_.View().RobotState();
@@ -1129,8 +1130,7 @@ Reason LogicNode::PlanWay(Purpose purpose, double x, double y, double heading, c
   drive_.active = true;
   drive_.planning = true;
   drive_.sent = MonotonicSeconds();
-  drive_.allowed = plan->drivable_areas;
-  drive_.lines = plan->obstacles;
+  drive_.areas = ToFollowAreas(drivable, obstacles, hard);
   AddKeepOuts(plan.get(), state.pose_heading);
   const uint64_t seq = drive_.seq;
   drive_.request_id =
@@ -1146,7 +1146,8 @@ Reason LogicNode::PlanWay(Purpose purpose, double x, double y, double heading, c
 void LogicNode::FollowJobPath(const JobPath& path, size_t start_index) {
   std::vector<Ring> drivable;
   std::vector<Ring> obstacles;
-  const Reason why = planner_.TransitAreas(&drivable, &obstacles);
+  HardEdges hard;
+  const Reason why = planner_.TransitAreas(&drivable, &obstacles, "", &hard);
   if (!why.empty()) {
     core_.Call<&LogicCore::OnLegEnded>(LegEnd::kFailed, start_index, why);
     return;
@@ -1173,8 +1174,7 @@ void LogicNode::FollowJobPath(const JobPath& path, size_t start_index) {
                                        Reason("DONE", ""));
     return;
   }
-  for (const auto& ring : drivable) goal.allowed_areas.push_back(ToPolygon(ring));
-  for (const auto& ring : obstacles) goal.line_obstacles.push_back(ToPolygon(ring));
+  ToFollowAreas(drivable, obstacles, hard).PutInto(&goal);
   const auto circles = CirclePolygons(true);
   goal.obstacles.insert(goal.obstacles.end(), circles.begin(), circles.end());
   drive_.seq = ++drive_seq_;
@@ -1964,13 +1964,13 @@ void LogicNode::SendCharge(bool on) {
 void LogicNode::SendUndock(const UndockPath& path) {
   std::vector<Ring> drivable;
   std::vector<Ring> obstacles;
-  planner_.TransitAreas(&drivable, &obstacles);
+  HardEdges hard;
+  planner_.TransitAreas(&drivable, &obstacles, "", &hard);
   FollowPath::Goal goal;
   for (const auto& p : path.poses) goal.poses.push_back(PoseAt(p.x, p.y, p.heading));
   goal.start_index = 0;
-  for (const auto& ring : drivable) goal.allowed_areas.push_back(ToPolygon(ring));
+  ToFollowAreas(drivable, obstacles, hard).PutInto(&goal);
   goal.allowed_areas.push_back(ToPolygon(path.corridor));
-  for (const auto& ring : obstacles) goal.line_obstacles.push_back(ToPolygon(ring));
   goal.max_speed = static_cast<float>(path.speed);
   goal.stall_time = static_cast<float>(path.stall_time);
   goal.straight = true;

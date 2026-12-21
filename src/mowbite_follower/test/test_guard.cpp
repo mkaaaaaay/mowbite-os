@@ -725,3 +725,131 @@ TEST(WaysIn, NoneForABodyInRoomAndNoneIntoWhatBaseLinkKeepsOutOf) {
   ASSERT_FALSE(barred.InRoom({25, 2.75, M_PI / 2}));
   EXPECT_TRUE(barred.WaysIn({25, 2.75, M_PI / 2}, 0.5).empty());
 }
+
+namespace {
+
+using mowbite_follower::HardEdgeWatch;
+
+Geofence HardFence(std::vector<Ring> allowed, std::vector<bool> edges, std::vector<Ring> hard = {},
+                   std::vector<Ring> lines = {}) {
+  Geofence fence(std::move(allowed), {}, 0.5, std::move(lines), 0.1);
+  fence.SetHard(std::move(hard), std::move(edges));
+  return fence;
+}
+
+}  // namespace
+
+TEST(HardEdge, BaseLinkNeverInAHardObstacleAndNoMoreEdgesThanAreas) {
+  Geofence fence = HardFence({kLawn}, {true}, {kTree});
+  EXPECT_EQ(fence.Problem(), "");
+  EXPECT_NE(fence.Check(4.5, 2.5).find("in an obstacle"), std::string::npos);
+  EXPECT_EQ(fence.Check(3.5, 2.5), "");
+  EXPECT_NE(HardFence({kLawn}, {true, false}).Problem(), "");
+  EXPECT_NE(HardFence({kLawn}, {}, {{{1, 1}, {2, 1}}}).Problem(), "");
+}
+
+TEST(HardEdge, TheBodyOverAHardEdgeOfAnAreaAndOnlyThere) {
+  const BodyRoom hard(HardFence({kLawn}, {true}), kTron, 0.05);
+  const BodyRoom centre(HardFence({kLawn}, {false}), kTron, 0.05);
+  EXPECT_EQ(hard.HardDepth({5, 3, 1}), 0.0);
+  // Along the top edge the side 0.135 m over it, the nose 0.155 m facing it.
+  EXPECT_NEAR(hard.HardDepth({5, 5.9, 0}), 0.135, 1e-9);
+  EXPECT_NEAR(hard.HardDepth({5, 5.55, M_PI / 2}), 0.155, 1e-9);
+  EXPECT_EQ(centre.HardDepth({5, 5.9, 0}), 0.0);
+  // Over the edge of a neighbour whose edge is the line of the mower's middle: nothing, between them nothing either.
+  const Ring west = {{0, 0}, {5, 0}, {5, 6}, {0, 6}};
+  const Ring east = {{5, 0}, {10, 0}, {10, 6}, {5, 6}};
+  const BodyRoom both(HardFence({west, east}, {true}), kTron, 0.05);
+  EXPECT_EQ(both.HardDepth({8, 5.9, 0}), 0.0);
+  EXPECT_EQ(both.HardDepth({4.8, 3, 0}), 0.0);
+  EXPECT_NEAR(both.HardDepth({2, 5.9, 0}), 0.135, 1e-9);
+  // An area beyond the list of hard edges (a corridor) has none.
+  EXPECT_EQ(both.HardDepth({9.5, 3, 0}), 0.0);
+}
+
+TEST(HardEdge, TheBodyInAHardObstacleNotInALine) {
+  const BodyRoom hard(HardFence({kField}, {}, {kBed}), kTron, 0.05);
+  const BodyRoom line(HardFence({kField}, {}, {}, {kBed}), kTron, 0.05);
+  // Facing the bed 0.1 m before it, then the nose 0.105 m in it.
+  EXPECT_EQ(hard.HardDepth({25, 2.3, M_PI / 2}), 0.0);
+  EXPECT_NEAR(hard.HardDepth({25, 2.5, M_PI / 2}), 0.105, 1e-9);
+  EXPECT_EQ(line.HardDepth({25, 2.5, M_PI / 2}), 0.0);
+  // One within the body: as deep as its corners are in the body.
+  const Ring stone = {{25.2, 0.95}, {25.3, 0.95}, {25.3, 1.05}, {25.2, 1.05}};
+  const BodyRoom over(HardFence({kField}, {}, {stone}), kTron, 0.05);
+  EXPECT_NEAR(over.HardDepth({25, 1, 0}), 0.185, 1e-9);
+}
+
+TEST(HardEdge, ATurnOnTheSpotHasNoBandAlongAHardEdge) {
+  // Half a metre from the edge the nose stays within the band of the line, not within a hard edge.
+  EXPECT_EQ(BodyRoom(HardFence({kLawn}, {false}), kBody, 0.05).Check({5, 5.5, 0}, M_PI), "");
+  EXPECT_NE(BodyRoom(HardFence({kLawn}, {true}), kBody, 0.05).Check({5, 5.5, 0}, M_PI), "");
+  EXPECT_EQ(BodyRoom(HardFence({kLawn}, {true}), kBody, 0.05).Check({5, 5.2, 0}, M_PI), "");
+  // A hard obstacle as an obstacle: the turn takes the nose into the bed.
+  EXPECT_EQ(BodyRoom(HardFence({kField}, {}, {}, {kBed}), kBody, 0.05).Check({25, 2.5, 0}, M_PI / 2), "");
+  EXPECT_NE(BodyRoom(HardFence({kField}, {}, {kBed}), kBody, 0.05).Check({25, 2.5, 0}, M_PI / 2), "");
+}
+
+TEST(HardEdge, AWayStartsOnlyWithTheBodyWithinHardEdgesAndGetsBackThere) {
+  const double tolerance = kStartDepth - kStartMargin;
+  EXPECT_TRUE(BodyRoom(HardFence({kLawn}, {false}), kTron, tolerance).InRoom({5, 5.95, 0}));
+  EXPECT_FALSE(BodyRoom(HardFence({kLawn}, {true}), kTron, tolerance).InRoom({5, 5.95, 0}));
+  EXPECT_TRUE(BodyRoom(HardFence({kLawn}, {true}), kTron, tolerance).InRoom({5, 5.75, 0}));
+  EXPECT_TRUE(StartRoomOf(kBed).InRoom({25, 2.6, M_PI / 2}));
+  const BodyRoom bed(HardFence({kField}, {}, {kBed}), kTron, tolerance);
+  EXPECT_FALSE(bed.InRoom({25, 2.6, M_PI / 2}));
+  EXPECT_TRUE(bed.InRoom({25, 2.37, M_PI / 2}));
+  // The nose 0.2 m over the hard edge facing it: back out of it.
+  const Geofence fence = HardFence({kLawn}, {true});
+  const BodyRoom room(fence, kTron, tolerance);
+  const mowbite_follower::Pose2 at{5, 5.6, M_PI / 2};
+  const std::vector<EscapeWay> ways = room.WaysIn(at, 0.5);
+  ASSERT_FALSE(ways.empty());
+  EXPECT_LT(ways[0].metres, -0.1);
+  EXPECT_TRUE(EndsInRoom(room, at, ways[0]));
+  EXPECT_TRUE(BaseStaysIn(fence, at, ways[0]));
+}
+
+TEST(HardEdge, TheWatchStopsOnlyWhenTheBodyStaysDeeperForAWhile) {
+  HardEdgeWatch watch(0.1);
+  // Nothing before the first kHardEdgeHold s set the least depth.
+  EXPECT_FALSE(watch.Step(0.0, 0.0, 0.0));
+  EXPECT_FALSE(watch.Step(0.0, 0.0, 0.31));
+  EXPECT_NEAR(watch.limit(), 0.1, 1e-12);
+  // One pose that jumps and comes back stops nothing.
+  EXPECT_FALSE(watch.Step(0.15, 0.0, 1.0));
+  EXPECT_FALSE(watch.Step(0.05, 0.0, 1.2));
+  EXPECT_FALSE(watch.Step(0.15, 0.0, 2.0));
+  EXPECT_FALSE(watch.Step(0.16, 0.0, 2.29));
+  EXPECT_TRUE(watch.Step(0.16, 0.0, 2.31));
+  // Where the path has the body beyond, that is the limit: a goal beside the areas, a corridor.
+  HardEdgeWatch planned(0.1);
+  EXPECT_FALSE(planned.Step(0.0, 0.0, 0.0));
+  EXPECT_FALSE(planned.Step(0.0, 0.0, 0.31));
+  EXPECT_FALSE(planned.Step(0.25, 0.2, 0.5));
+  EXPECT_FALSE(planned.Step(0.25, 0.2, 1.0));
+  EXPECT_FALSE(planned.Step(0.25, 0.0, 1.1));
+  EXPECT_TRUE(planned.Step(0.25, 0.0, 1.41));
+  // A path that starts beyond the edge: the deepest of its first kHardEdgeHold s, then less while it gets out.
+  HardEdgeWatch out(0.1);
+  EXPECT_FALSE(out.Step(0.3, 0.0, 0.0));
+  EXPECT_FALSE(out.Step(0.38, 0.0, 0.31));
+  EXPECT_NEAR(out.limit(), 0.48, 1e-12);
+  EXPECT_FALSE(out.Step(0.1, 0.0, 1.0));
+  EXPECT_FALSE(out.Step(0.1, 0.0, 1.31));
+  EXPECT_NEAR(out.limit(), 0.2, 1e-12);
+  EXPECT_FALSE(out.Step(0.25, 0.0, 1.4));
+  EXPECT_TRUE(out.Step(0.25, 0.0, 1.71));
+  // A pose that jumps inwards does not lower the least depth.
+  HardEdgeWatch jump(0.1);
+  EXPECT_FALSE(jump.Step(0.25, 0.0, 0.0));
+  EXPECT_FALSE(jump.Step(0.25, 0.0, 0.31));
+  EXPECT_FALSE(jump.Step(0.05, 0.0, 0.4));
+  EXPECT_FALSE(jump.Step(0.25, 0.0, 0.5));
+  EXPECT_FALSE(jump.Step(0.25, 0.0, 0.9));
+  EXPECT_NEAR(jump.limit(), 0.35, 1e-12);
+  // A depth that is no number counts as beyond.
+  HardEdgeWatch broken(0.1);
+  EXPECT_FALSE(broken.Step(std::nan(""), 0.0, 0.0));
+  EXPECT_TRUE(broken.Step(std::nan(""), 0.0, 0.3));
+}

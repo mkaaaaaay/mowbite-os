@@ -628,6 +628,50 @@ TEST(MowingPlanTransit, OneMowAreaAloneWithTheObstacles) {
   EXPECT_EQ(planner.TransitAreas(&drivable, &obstacles, "no_such_area").code, "NO_MOWING_AREA");
 }
 
+// As the planner's mapfile.drawn with drawn_edge_default centre: hard only drawn by hand and not on the centre line.
+TEST(MowingPlanTransit, HardEdgesOnlyWhereDrawnAndNotTheCentre) {
+  const auto hard = [](const char* text) { return HardEdge(json::parse(text)); };
+  EXPECT_FALSE(hard(R"({"type": "obstacle", "drawn_edge": "hard"})"));
+  EXPECT_FALSE(hard(R"({"type": "obstacle", "drawn": "true", "drawn_edge": "hard"})"));
+  EXPECT_TRUE(hard(R"({"type": "obstacle", "drawn": true, "drawn_edge": "hard"})"));
+  EXPECT_TRUE(hard(R"({"type": "obstacle", "drawn": true, "drawn_edge": 1})"));
+  EXPECT_FALSE(hard(R"({"type": "obstacle", "drawn": true, "drawn_edge": "centre"})"));
+  EXPECT_FALSE(hard(R"({"type": "obstacle", "drawn": true})"));
+  EXPECT_FALSE(hard(R"({"type": "obstacle", "drawn": true, "drawn_edge": null})"));
+  EXPECT_TRUE(hard(R"({"type": "mow", "drawn": true, "drawn_edge": "hard"})"));
+  EXPECT_FALSE(hard(R"({"type": "nav", "drawn": true, "drawn_edge": "centre", "active": false})"));
+  EXPECT_FALSE(hard(R"({"type": "mow", "drawn": true})"));
+  EXPECT_FALSE(hard(R"({"type": "mow", "drawn": true, "mowable": false})"));
+  EXPECT_TRUE(hard(R"({"type": "nav", "drawn": true, "active": false})"));
+  EXPECT_TRUE(hard(R"({"type": "mow", "drawn": true, "mowable": false, "mow_around": true})"));
+  EXPECT_FALSE(hard(R"({"type": "mow", "mowable": false, "mow_around": true})"));
+}
+
+TEST(MowingPlanTransit, EachAreaWithItsEdge) {
+  MowingPlanner planner;
+  planner.SetMapStatus(true, Reason());
+  planner.SetMap(R"({"areas": [
+    {"id": "lawn", "properties": {"type": "mow", "drawn": true, "drawn_edge": "hard"},
+     "outline": [{"x": 0, "y": 0}, {"x": 10, "y": 0}, {"x": 10, "y": 6}, {"x": 0, "y": 6}]},
+    {"id": "path", "properties": {"type": "nav"},
+     "outline": [{"x": 10, "y": 0}, {"x": 12, "y": 0}, {"x": 12, "y": 2}]},
+    {"id": "bed", "properties": {"type": "obstacle", "drawn": true, "drawn_edge": "hard"},
+     "outline": [{"x": 4, "y": 2}, {"x": 5, "y": 2}, {"x": 5, "y": 3}]},
+    {"id": "tree", "properties": {"type": "obstacle", "drawn": true},
+     "outline": [{"x": 7, "y": 2}, {"x": 8, "y": 2}, {"x": 8, "y": 3}]}]})");
+  std::vector<Ring> drivable;
+  std::vector<Ring> obstacles;
+  HardEdges hard;
+  ASSERT_TRUE(planner.TransitAreas(&drivable, &obstacles, "", &hard).empty());
+  EXPECT_EQ(hard.drivable, (std::vector<bool>{true, false}));
+  EXPECT_EQ(hard.obstacles, (std::vector<bool>{true, false}));
+  ASSERT_TRUE(planner.TransitAreas(&drivable, &obstacles, "lawn", &hard).empty());
+  EXPECT_EQ(hard.drivable, (std::vector<bool>{true}));
+  EXPECT_EQ(planner.TransitAreas(&drivable, &obstacles, "path", &hard).code, "NO_MOWING_AREA");
+  EXPECT_TRUE(hard.drivable.empty());
+  EXPECT_TRUE(hard.obstacles.empty());
+}
+
 TEST(MowingPlanTransit, NeedsAMapThatFitsAndAnArea) {
   MowingPlanner planner;
   std::vector<Ring> drivable;
