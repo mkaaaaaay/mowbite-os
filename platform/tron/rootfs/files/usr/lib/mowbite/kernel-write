@@ -16,14 +16,19 @@ update, as recovery loses the vendor kernel then.
                                        with one start
   kernel-write start                   early in each start: restart into the selected kernel or stay
   kernel-write confirm                 under the selected kernel: TRIES starts
+  kernel-write deadline                late in a start (mowbite-kernel-deadline.timer): a selected kernel that runs
+                                       unconfirmed gets no start more and the mower restarts into boot; never under
+                                       boot's kernel
   kernel-write deselect                the next starts stay on the boot kernel
   kernel-write cleanup                 the end of an update: modules no kernel here needs and the staged files go
-  kernel-write status                  only reads
+  kernel-write status                  only reads; also the release in boot and whether recovery still holds the
+                                       vendor kernel
 The update state lives in /userdata/mowbite/kernel-write/state.json and is saved before and after the write, so a step
 cut off runs again from its start; every step may run again. Partitions only by partlabel at their factory layout; the
 area before the first partition, uboot and boot stay the same over every write; every write is read back past the
 cache.
-Answer: one JSON line on stdout; exit 0 done, 1 refused ({"error": CODE, "message": ...}), 2 usage.
+A fall back the starter cannot see (deadline, and the host's own) is kept in fallback.json {reason, release, t}.
+Answer: one JSON line on stdout, before any restart; exit 0 done, 1 refused ({"error": CODE, "message": ...}), 2 usage.
 """
 import errno
 import fcntl
@@ -38,6 +43,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import time
 
 # Tests only: a folder that stands in for /, and with it a smaller layout.
 ROOT = os.environ.get("KERNEL_WRITE_ROOT", "")
@@ -54,6 +60,7 @@ MAX_MODULES = 64 << 20
 MAX_JSON = 64 << 10
 CHUNK = 1 << 20
 TRIES = 3
+LOCK_WAIT_S = 60
 STATE_DIR = "/userdata/mowbite/kernel-write"
 START_NOTE = "/run/mowbite/kernel-start.json"
 MODULES = "/usr/lib/modules"
@@ -474,15 +481,21 @@ def check_stage(st):
         raise Refused("PACKAGE", "the staged image changed")
 
 
+def vendor_fit(recovery):
+    """fit_info of recovery while it holds the vendor kernel (a release that is no MowBite one), else None."""
+    try:
+        info = fit_info(recovery, part_bytes("recovery"))
+    except ValueError:
+        return None
+    return info if info["release"] and not RELEASE.fullmatch(info["release"]) else None
+
+
 def board_fdt(recovery):
     """sha256 of the vendor device tree: from the vendor FIT in recovery, else as kept at the first update; and
     whether it came from recovery."""
-    try:
-        info = fit_info(recovery, part_bytes("recovery"))
-        if info["release"] and not RELEASE.fullmatch(info["release"]) and info["fdt_sha256"]:
-            return info["fdt_sha256"], True
-    except ValueError:
-        pass
+    info = vendor_fit(recovery)
+    if info and info["fdt_sha256"]:
+        return info["fdt_sha256"], True
     try:
         with open(state_dir("identity.json")) as f:
             kept = json.load(f)["fdt_sha256"]
@@ -535,23 +548,32 @@ def write_select(sel):
     write_json(state_dir("select.json"), sel)
 
 
-def drop_select():
+def remove(name):
+    """name in the state folder gone, also after a power cut."""
     try:
-        os.unlink(state_dir("select.json"))
+        os.unlink(state_dir(name))
     except FileNotFoundError:
         return
     sync_dir(state_dir())
 
 
-def lock():
+def drop_select():
+    remove("select.json")
+
+
+def lock(wait_s=0):
     os.makedirs(p("/run/mowbite"), 0o755, exist_ok=True)
     fd = os.open(p("/run/mowbite/kernel-write.lock"), os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(fd)
-        raise Refused("BUSY", "another kernel-write runs") from None
-    return fd
+    end = time.monotonic() + wait_s
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                os.close(fd)
+                raise Refused("BUSY", "another kernel-write runs") from None
+            time.sleep(0.2)
 
 
 def answer(st):
@@ -567,6 +589,14 @@ def answer(st):
             out["start"] = json.load(f)
     except (FileNotFoundError, ValueError):
         out["start"] = None
+    try:
+        out["boot"] = boot_release()
+    except (Refused, OSError):
+        out["boot"] = None
+    try:
+        out["vendor_exit"] = vendor_fit(device("recovery")) is not None
+    except (Refused, OSError):
+        out["vendor_exit"] = False
     return out
 
 
@@ -609,7 +639,7 @@ def drop_staging():
         remove_modules(st["release"])
         shutil.rmtree(p(f"{MODULES}/.kernel-write-{st['release']}"), ignore_errors=True)
         shutil.rmtree(state_dir("stage"), ignore_errors=True)
-        os.unlink(state_dir("state.json"))
+        remove("state.json")
 
 
 def _stage(folder_fd, meta, st):
@@ -716,18 +746,20 @@ def cleanup():
         raise Refused("ORDER", f"{st['release']} still runs: start the mower again first")
     remove_modules(st.get("replaced"), None if done else st["release"])
     shutil.rmtree(state_dir("stage"), ignore_errors=True)
-    os.unlink(state_dir("state.json"))
+    remove("state.json")
     return answer(None)
 
 
 # --- starting -----------------------------------------------------------------------------------------------------
 
-def restart_into_recovery():
+def restart(into):
+    """A restart into recovery (once, U-Boot clears the argument) or into boot."""
     if ROOT:
         with open(p("/run/mowbite/kernel-write.restart"), "w") as f:
-            f.write("recovery\n")
+            f.write(into + "\n")
         return
-    subprocess.run(["systemctl", "--no-block", "--reboot-argument=recovery", "reboot"], check=True)
+    arg = ["--reboot-argument=recovery"] if into == "recovery" else []
+    subprocess.run(["systemctl", "--no-block", *arg, "reboot"], check=True)
 
 
 def start():
@@ -762,8 +794,6 @@ def start():
             "selected": sel and sel["release"], "left": sel and sel["left"]}
     os.makedirs(p("/run/mowbite"), 0o755, exist_ok=True)
     write_json(p(START_NOTE), note)
-    if decision == "recovery":
-        restart_into_recovery()
     return note
 
 
@@ -779,6 +809,29 @@ def confirm():
     return answer(load())
 
 
+def deadline():
+    """A selected kernel that still runs unconfirmed has no start left and the mower restarts into boot, the reason in
+    fallback.json. Never when boot's kernel runs or boot cannot be read: a restart there would come back to the same."""
+    now, sel = running(), load_select()
+    out = {"restart": None, "reason": None, "running": now, "selected": sel and sel["release"]}
+    if sel is None:
+        out["reason"] = "NO_SELECTION"
+    elif sel["confirmed"]:
+        out["reason"] = "CONFIRMED"
+    elif now != sel["release"]:
+        out["reason"] = "NOT_SELECTED"
+    else:
+        fixed_kernel = boot_release()
+        if not fixed_kernel or not RELEASE.fullmatch(fixed_kernel) or fixed_kernel == now:
+            out["reason"] = "BOOT_KERNEL"
+        else:
+            sel["left"] = 0
+            write_select(sel)
+            write_json(state_dir("fallback.json"), {"reason": "DEADLINE", "release": now, "t": int(time.time())})
+            out.update(restart="boot", reason="DEADLINE")
+    return out
+
+
 def deselect():
     drop_select()
     return answer(load())
@@ -791,13 +844,13 @@ def status():
 def main(argv):
     cmd, args = (argv[0], argv[1:]) if argv else (None, [])
     calls = {"stage": (stage, 1), "recovery": (recovery, 0), "start": (start, 0), "confirm": (confirm, 0),
-             "deselect": (deselect, 0), "cleanup": (cleanup, 0), "status": (status, 0)}
+             "deadline": (deadline, 0), "deselect": (deselect, 0), "cleanup": (cleanup, 0), "status": (status, 0)}
     if cmd not in calls or len(args) != calls[cmd][1]:
-        print("usage: kernel-write stage <package folder> | recovery | start | confirm | deselect | cleanup | status",
-              file=sys.stderr)
+        print("usage: kernel-write stage <package folder> | recovery | start | confirm | deadline | deselect | cleanup"
+              " | status", file=sys.stderr)
         return 2
     try:
-        held = None if cmd == "status" else lock()
+        held = None if cmd == "status" else lock(LOCK_WAIT_S if cmd == "deadline" else 0)
         try:
             out = calls[cmd][0](*args)
         finally:
@@ -809,7 +862,19 @@ def main(argv):
     except OSError as e:
         print(json.dumps({"error": "IO", "message": f"{e.filename or ''}: {e.strerror or e}"}))
         return 1
-    print(json.dumps(out, sort_keys=True))
+    # The line reaches the journal before the restart ends this process.
+    print(json.dumps(out, sort_keys=True), flush=True)
+    into = None
+    if cmd == "start" and out["decision"] == "recovery":
+        into = "recovery"
+    elif cmd == "deadline":
+        into = out["restart"]
+    if into:
+        try:
+            restart(into)
+        except (OSError, subprocess.CalledProcessError) as e:
+            print(f"kernel-write: no restart into {into}: {e}", file=sys.stderr)
+            return 1
     return 0
 
 

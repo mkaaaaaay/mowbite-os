@@ -45,7 +45,9 @@ for f in /etc/mowbite/probezeit /usr/lib/mowbite/probezeit /usr/lib/mowbite/tron
          /usr/lib/mowbite/repeater /etc/systemd/system/mowbite-repeater.service \
          /etc/NetworkManager/dnsmasq-shared.d/mowbite.conf \
          /usr/lib/mowbite/bluesleep-lock /etc/systemd/system/sysinit.target.wants/mowbite-bluesleep-lock.service \
-         /etc/systemd/system/sysinit.target.wants/mowbite-kernel-start.service; do
+         /etc/systemd/system/sysinit.target.wants/mowbite-kernel-start.service \
+         /etc/systemd/system/timers.target.wants/mowbite-kernel-deadline.timer \
+         /etc/systemd/system/mowbite-kernel-deadline.service; do
     "$DEBUGFS" -c -R "stat $f" "$IMG" 2>/dev/null | grep -q '^Inode:'; result "present: $f" $?
 done
 # The repeater is the host's to start, its helper the repeater's.

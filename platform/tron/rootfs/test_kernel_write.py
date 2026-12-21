@@ -16,11 +16,15 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+import time
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "files/usr/lib/mowbite/kernel-write")
+UNITS = os.path.join(HERE, "files/etc/systemd/system")
 _loader = importlib.machinery.SourceFileLoader("kernel_write", TOOL)
 _spec = importlib.util.spec_from_loader("kernel_write", _loader)
 kw = importlib.util.module_from_spec(_spec)
@@ -225,6 +229,19 @@ class KernelWrite(unittest.TestCase):
         out = self.ok("start")
         return out["decision"], out["reason"], os.path.exists(restart)
 
+    def deadline(self):
+        """kernel-write deadline; whether it restarted, the reason, and the restart it asked for."""
+        restart = self.path("run/mowbite/kernel-write.restart")
+        if os.path.exists(restart):
+            os.unlink(restart)
+        out = self.ok("deadline")
+        asked = read(restart).decode().strip() if os.path.exists(restart) else None
+        return out["restart"], out["reason"], asked
+
+    def fallback(self):
+        path = self.path("userdata/mowbite/kernel-write/fallback.json")
+        return load(path) if os.path.exists(path) else None
+
     def modules(self):
         return sorted(os.listdir(self.path("usr/lib/modules")))
 
@@ -299,15 +316,27 @@ class KernelWrite(unittest.TestCase):
         self.ok("confirm")
         self.assertEqual(self.selection()["left"], kw.TRIES)
 
-    def test_the_count_goes_down_before_the_restart(self):
+    def test_the_count_goes_down_and_the_decision_is_out_before_the_restart(self):
         self.ok("stage", self.package)
         self.ok("recovery")
         seen = []
-        real = kw.restart_into_recovery
-        kw.restart_into_recovery = lambda: seen.append(self.selection()["left"])
-        self.addCleanup(setattr, kw, "restart_into_recovery", real)
-        self.ok("start")
-        self.assertEqual(seen, [0])
+        # The restart ends the process: what is not printed by then never reaches the journal.
+        with mock.patch.object(kw, "restart", lambda into: seen.append(
+                (into, self.selection()["left"], json.loads(sys.stdout.getvalue())["decision"]))):
+            self.ok("start")
+        self.assertEqual(seen, [("recovery", 0, "recovery")])
+
+    def test_status_names_the_boot_kernel_and_the_vendor_exit(self):
+        out = self.ok("status")
+        self.assertEqual((out["boot"], out["vendor_exit"]), (OLD, True))
+        self.ok("stage", self.package)
+        self.ok("recovery")
+        out = self.ok("status")
+        self.assertEqual((out["boot"], out["vendor_exit"]), (OLD, False))
+        put(self.dev("mmcblk0p3"), bytes(64))
+        put(self.dev("mmcblk0p4"), bytes(64))
+        out = self.ok("status")
+        self.assertEqual((out["boot"], out["vendor_exit"]), (None, False))
 
     def test_a_second_update_from_the_selected_kernel(self):
         self.installed()
@@ -406,6 +435,70 @@ class KernelWrite(unittest.TestCase):
         self.refused("CHANGED", "confirm")
         self.assertEqual(self.selection()["left"], 0)
 
+    # --- the deadline ---------------------------------------------------------------------------------------------
+
+    def test_an_unconfirmed_kernel_goes_back_to_boot_at_the_deadline(self):
+        self.ok("stage", self.package)
+        self.ok("recovery")
+        self.start()
+        self.run_kernel(NEW)
+        self.select(left=1)  # whatever it has left
+        before = int(time.time())
+        self.assertEqual(self.deadline(), ("boot", "DEADLINE", "boot"))
+        self.assertEqual((self.selection()["left"], self.selection()["confirmed"]), (0, False))
+        fb = self.fallback()
+        self.assertEqual((fb["reason"], fb["release"]), ("DEADLINE", NEW))
+        self.assertGreaterEqual(fb["t"], before)
+        self.run_kernel(OLD)
+        self.assertEqual(self.start(), ("boot", "COUNT_EXHAUSTED", False))
+
+    def test_a_confirmed_kernel_or_none_stays_at_the_deadline(self):
+        self.assertEqual(self.deadline(), (None, "NO_SELECTION", None))
+        self.installed()
+        self.assertEqual(self.deadline(), (None, "CONFIRMED", None))
+        self.assertIsNone(self.fallback())
+
+    def test_the_deadline_never_restarts_the_boot_kernel(self):
+        self.ok("stage", self.package)
+        self.ok("recovery")
+        self.start()
+        # After the fall back the boot kernel runs with the selection still there.
+        self.assertEqual(self.deadline(), (None, "NOT_SELECTED", None))
+        # A selection that names boot's own kernel (stage refuses one) must not restart it either.
+        self.select(release=OLD, left=0)
+        self.assertEqual(self.deadline(), (None, "BOOT_KERNEL", None))
+        # Nor when boot cannot be read: the restart would not get away from the kernel that runs.
+        self.select(release=NEW)
+        self.run_kernel(NEW)
+        put(self.dev("mmcblk0p3"), bytes(64))
+        self.refused("DEVICE", "deadline")
+        self.assertFalse(os.path.exists(self.path("run/mowbite/kernel-write.restart")))
+        self.assertIsNone(self.fallback())
+        self.assertEqual(self.selection()["left"], 0)
+
+    def test_the_deadline_waits_for_another_kernel_write(self):
+        self.ok("stage", self.package)
+        self.ok("recovery")
+        self.start()
+        self.run_kernel(NEW)
+        os.makedirs(self.path("run/mowbite"), exist_ok=True)
+        fd = os.open(self.path("run/mowbite/kernel-write.lock"), os.O_RDWR | os.O_CREAT)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        threading.Timer(0.5, os.close, (fd,)).start()
+        self.assertEqual(self.deadline()[1], "DEADLINE")
+
+    def test_units_of_the_starter_and_the_deadline(self):
+        def unit(name):
+            with open(os.path.join(UNITS, name)) as f:
+                return f.read().splitlines()
+        # A restart asked for ends the unit by TERM: that is no failure.
+        for name in ("mowbite-kernel-start.service", "mowbite-kernel-deadline.service"):
+            self.assertIn("SuccessExitStatus=SIGTERM", unit(name), name)
+        self.assertIn("ExecStart=/usr/lib/mowbite/kernel-write deadline", unit("mowbite-kernel-deadline.service"))
+        self.assertIn("OnBootSec=15min", unit("mowbite-kernel-deadline.timer"))
+        self.assertEqual(os.readlink(os.path.join(UNITS, "timers.target.wants/mowbite-kernel-deadline.timer")),
+                         "../mowbite-kernel-deadline.timer")
+
     # --- the order ------------------------------------------------------------------------------------------------
 
     def test_cleanup_waits_for_the_start_and_the_confirm(self):
@@ -440,6 +533,17 @@ class KernelWrite(unittest.TestCase):
         other = self.path("other")
         self.write_package(folder=other, itb=fit(NEW, b"own tree", external=True, filler=900))
         self.refused("BUSY", "stage", other)
+
+    def test_removed_state_stays_removed_after_a_power_cut(self):
+        self.installed()
+        order = []
+        real_unlink, real_sync = os.unlink, kw.sync_dir
+        with mock.patch.object(kw.os, "unlink", lambda path, **kw_: (
+                order.append(("unlink", os.path.basename(path))), real_unlink(path, **kw_))), \
+                mock.patch.object(kw, "sync_dir", lambda path: (order.append(("sync", path)), real_sync(path))):
+            self.ok("cleanup")
+        at = order.index(("unlink", "state.json"))
+        self.assertIn(("sync", self.path("userdata/mowbite/kernel-write")), order[at + 1:])
 
     def test_a_second_writer_is_refused(self):
         os.makedirs(self.path("run/mowbite"), exist_ok=True)
@@ -656,6 +760,8 @@ class KernelWrite(unittest.TestCase):
         done = run("start")
         self.assertEqual(json.loads(done.stdout)["reason"], "NO_SELECTION")
         self.assertEqual(load(self.path("run/mowbite/kernel-start.json"))["decision"], "boot")
+        done = run("deadline")
+        self.assertEqual((done.returncode, json.loads(done.stdout)["reason"]), (0, "NO_SELECTION"))
         self.assertEqual((run("boot", "--idle").returncode, run("start", "now").returncode), (2, 2))
 
 

@@ -644,6 +644,15 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
    powered at boot across all hardware variants, naming devices at their driver paths. Currently `pack.sh` reads
    `checks.json` and `features.json` only from `platform/tron/kernel/`; another platform needs its own path wired up
    there first.
+6. Kernel updates from the app (optional; Tron: `/usr/lib/mowbite/kernel-write`): measure first what the bootloader
+   does with a broken kernel (the Tron's U-Boot hangs on a FIT with a wrong hash and never tries another partition).
+   Keep a fixed kernel that only the installer writes (Tron: boot) and put the app's kernel on a second partition
+   (Tron: recovery). One root helper is the only writer of it: it copies and checks the package itself, checks the
+   board, and selects the kernel with one start only after the read back. Early in each start the starter
+   (`mowbite-kernel-start`) counts one start down and restarts into it; any doubt stays on the fixed kernel. The host
+   confirms a healthy kernel (three starts). A timer (`mowbite-kernel-deadline`, 15 min) sends an unconfirmed kernel
+   back when the host never confirms, never while the fixed kernel runs. Print each decision before asking for the
+   restart, and let both units take SIGTERM as success: the restart ends them.
 
 ### 4.7 Optional host features
 
