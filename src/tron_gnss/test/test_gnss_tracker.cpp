@@ -622,6 +622,47 @@ TEST_F(TrackerTest, AnEstimateAfterItsGgaCountsForTheNextOne) {
   EXPECT_EQ(later->solution, Solution::kRtkFixed);
 }
 
+TEST_F(TrackerTest, TheEstimateOfAFixedEpochSaysNothingAboutTheFloatAfterIt) {
+  ASSERT_TRUE(tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.0), 0));
+  tracker.Update(Gst(50000.0, 0.008), 0);
+  auto pose = tracker.Update(Gga(5, 52.0, 9.0, 60.0, 50000.1), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFloat);
+  EXPECT_DOUBLE_EQ(pose->accuracy_m, 0.3);
+  // The estimate of the first float epoch counts for the next float one.
+  tracker.Update(Gst(50000.1, 0.12), 0);
+  pose = tracker.Update(Gga(5, 52.0, 9.0, 60.0, 50000.2), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_DOUBLE_EQ(pose->accuracy_m, 0.12);
+}
+
+TEST_F(TrackerTest, TheFirstFixedAfterFloatHasNoEstimateYet) {
+  ASSERT_TRUE(tracker.Update(Gga(5, 52.0, 9.0, 60.0, 50000.0), 0));
+  tracker.Update(Gst(50000.0, 0.2), 0);
+  auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.1), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFixed);
+  EXPECT_DOUBLE_EQ(pose->accuracy_m, 0.02);
+  // From the next epoch on the receiver's doubt about the fix counts.
+  tracker.Update(Gst(50000.1, 0.15), 0);
+  pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.2), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFloat);
+  EXPECT_EQ(tracker.uncertain_fixed(), 1u);
+}
+
+TEST_F(TrackerTest, AnEstimateBeforeItsGgaCountsForThatGgaOnly) {
+  // The GGA before is of another epoch: its fix quality says nothing about the estimate.
+  ASSERT_TRUE(tracker.Update(Gga(4, 52.0, 9.0, 60.0, 49999.9), 0));
+  tracker.Update(Gst(50000.0, 0.15), 0);
+  auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.0), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFloat);
+  pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.1), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFixed);
+}
+
 TEST_F(TrackerTest, AnEstimateOfALaterEpochDoesNotCount) {
   tracker.Update(Gst(50001.0, 0.15), 0);
   auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.0), 0);
@@ -630,6 +671,7 @@ TEST_F(TrackerTest, AnEstimateOfALaterEpochDoesNotCount) {
 }
 
 TEST_F(TrackerTest, AnEpochWithoutSigmasClearsTheEstimate) {
+  ASSERT_TRUE(tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.0), 0));
   tracker.Update(Gst(50000.0, 0.15), 0);
   tracker.Update(Gst(50000.5, std::nullopt), 0);
   auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50001.0), 0);
@@ -638,6 +680,7 @@ TEST_F(TrackerTest, AnEpochWithoutSigmasClearsTheEstimate) {
 }
 
 TEST_F(TrackerTest, EstimatesAcrossMidnight) {
+  ASSERT_TRUE(tracker.Update(Gga(4, 52.0, 9.0, 60.0, 86399.5), 0));
   tracker.Update(Gst(86399.5, 0.15), 0);
   auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 0.2), 0);
   ASSERT_TRUE(pose);

@@ -72,18 +72,21 @@ void GnssTracker::SetGst(const GstData& gst, double now_s) {
   }
   // An epoch without an estimate leaves none for the next GGA either.
   if (sigma) {
-    gst_ = Gst{gst.utc_s, *sigma, now_s};
+    const bool after_its_gga = last_gga_utc_s_ && std::fabs(Elapsed(*last_gga_utc_s_, gst.utc_s)) < 1e-6;
+    gst_ = Gst{gst.utc_s, *sigma, now_s, after_its_gga ? std::optional<int>(last_gga_quality_) : std::nullopt};
   } else {
     gst_.reset();
   }
 }
 
-std::optional<double> GnssTracker::GstFor(double utc_s, double now_s) const {
+std::optional<double> GnssTracker::GstFor(double utc_s, int quality, double now_s) const {
   if (!gst_) return std::nullopt;
   const double d = Elapsed(gst_->utc_s, utc_s);
   if (d < -1e-6 || d > config_.gst_max_age_s + 1e-6) return std::nullopt;
   // The time of day alone repeats after a day.
   if (now_s - gst_->received_s > config_.gst_max_age_s + 1e-6) return std::nullopt;
+  // An earlier epoch's estimate only for the same kind of solution.
+  if (d > 1e-6 && gst_->quality != quality) return std::nullopt;
   return gst_->sigma_m;
 }
 
@@ -118,6 +121,7 @@ std::optional<GnssPose> GnssTracker::Update(const NmeaMessage& message, double n
   const GgaData& gga = message.gga;
   const bool advanced = !last_gga_utc_s_ || Advances(*last_gga_utc_s_, gga.utc_s);
   last_gga_utc_s_ = gga.utc_s;
+  last_gga_quality_ = gga.quality;
   if (!advanced) {
     stale_gga_++;
     return std::nullopt;
@@ -127,7 +131,7 @@ std::optional<GnssPose> GnssTracker::Update(const NmeaMessage& message, double n
     fixes_.clear();
     return std::nullopt;
   }
-  const std::optional<double> sigma = GstFor(gga.utc_s, now_s);
+  const std::optional<double> sigma = GstFor(gga.utc_s, gga.quality, now_s);
   // The receiver's estimate where there is one, never better than least; the nominal figure without.
   auto accuracy = [&sigma](double nominal, double least) { return sigma ? std::max(*sigma, least) : nominal; };
   const double least = config_.min_accuracy_not_fixed_m;

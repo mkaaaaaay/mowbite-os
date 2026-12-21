@@ -46,7 +46,8 @@ struct GnssConfig {
   // RTK fixed counts as float while the receiver's own error estimate (GST, worst axis, 1 sigma) is above this, the
   // accuracy mowing needs anyway (max_position_accuracy), so that it stops no more often; 0 turns it off. The estimate
   // of the GGA's epoch counts, else the latest one at most gst_max_age_s before it, by the receiver's time of day and
-  // by the host's clock. Of several estimates for one epoch the worst counts.
+  // by the host's clock, and only if the GGA of its epoch had the same fix quality: the estimate of a fixed solution
+  // says nothing about the float one after it. Of several estimates for one epoch the worst counts.
   double gst_fixed_max_m = 0.10;
   double gst_max_age_s = 1.5;
 };
@@ -160,11 +161,12 @@ class GnssTracker {
     double utc_s;
     double sigma_m;
     double received_s;
+    std::optional<int> quality;  // of the GGA of its epoch, empty if that came after it or not at all
   };
   void SetMotion(bool valid, const std::optional<double>& speed, const std::optional<double>& course, double now_s);
   void SetGst(const GstData& gst, double now_s);
-  // The receiver's error estimate for a GGA of this time received at now_s, if one is recent enough.
-  std::optional<double> GstFor(double utc_s, double now_s) const;
+  // The receiver's error estimate for a GGA of this time and fix quality received at now_s, if one is recent enough.
+  std::optional<double> GstFor(double utc_s, int quality, double now_s) const;
   void Count(const GnssPose& pose, const std::optional<double>& sigma);
   // The motion of the recent RTK fixed positions into pose, or nothing.
   void MotionFromFixes(GnssPose& pose);
@@ -175,6 +177,7 @@ class GnssTracker {
   // RTK fixed positions within motion_max_window_s, oldest first.
   std::deque<Fix> fixes_;
   std::optional<double> last_gga_utc_s_;
+  int last_gga_quality_ = 0;
   uint64_t stale_gga_ = 0;
   uint64_t old_corrections_ = 0;
   std::optional<double> last_old_correction_age_;
