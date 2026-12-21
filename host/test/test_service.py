@@ -30,6 +30,7 @@ from mowbite_host.command import nmcli_fields  # noqa: E402
 from mowbite_host.broker import Message  # noqa: E402
 import support  # noqa: E402
 from test_components import P1, X, ComponentBase  # noqa: E402
+from test_kernel_update import FakeTron  # noqa: E402
 from test_updater import A, B, Base  # noqa: E402
 
 
@@ -831,6 +832,68 @@ SCAN = ("*:Heim\\:netz:70:WPA2\n:Heim\\:netz:40:WPA2\n:Gast:90:--\n:::\n:Nachbar
         ":Gast:20:--\n")
 
 
+class KernelUpdateTest(CallsBase):
+    """update.* of the kernel as the app calls it; the way itself is in test_kernel_update.py."""
+
+    def setUp(self):
+        super().setUp()
+        self.install()
+        self.tron = FakeTron()
+        self.write(self.paths.device_tree, "airseekers,tron\0rockchip,rk3588\0")
+        self.write(self.paths.env_files[1], "MOWBITE_PLATFORM=tron\n")
+        self.write(self.paths.osrelease, self.tron.running + "\n")
+        self.write(self.paths.kernel_write, "#!/bin/sh\n")
+        os.chmod(self.paths.kernel_write, 0o755)
+        with open(self.paths.signers) as f:
+            signers = f.read()
+        self.write(self.paths.signers, signers.replace("mowbite-index", "mowbite-index,mowbite-kernel"))
+        self.updater.run = self.tron
+        self.updater.check(fetch=True)
+        self.tron.calls.clear()
+
+    def refusal(self, method, params):
+        error = self.answer(method, params)["error"]
+        return error["code"], error["data"]["event"], error["data"]["reason"]
+
+    def test_the_status_tells_the_kernel_beside_the_components(self):
+        status = self.answer("update.status")["result"]
+        self.assertEqual((status["kernel"]["id"], status["kernel"]["slot"], status["kernel"]["auto"]),
+                         ("kernel", "boot", False))
+        self.assertNotIn("kernel", [component["id"] for component in status["components"]])
+
+    def test_no_kernel_on_another_mower(self):
+        self.write(self.paths.env_files[1], "MOWBITE_PLATFORM=nx60i\n")
+        self.updater.check(fetch=True)
+        self.assertIsNone(self.answer("update.status")["result"]["kernel"])
+        self.assertEqual(self.refusal("update.start", {"component": "kernel", "confirm": True}),
+                         (-32600, "UPDATE_REFUSED", "UNSUPPORTED"))
+        self.assertEqual(self.tron.calls, [])
+
+    def test_start_and_rollback_of_the_kernel_need_confirm(self):
+        for method in ("update.start", "update.rollback"):
+            for params in ({"component": "kernel"}, {"component": "kernel", "confirm": False}):
+                self.assertEqual(self.refusal(method, params), (-32600, "UPDATE_REFUSED", "KERNEL_CONFIRM_NEEDED"))
+            for params in ({"component": "kernel", "confirm": "true"}, {"component": "kernel", "confirm": 1},
+                           {"component": "kernel", "confirm": True, "reset_jobs": True}):
+                self.assertEqual(self.refusal(method, params), (-32602, "UPDATE_REFUSED", "INVALID"))
+        self.assertEqual(self.refusal("update.rollback", {"component": "kernel", "confirm": True}),
+                         (-32600, "UPDATE_REFUSED", "NO_PREVIOUS"))
+        self.assertEqual(self.refusal("update.start", {"component": "kernel", "confirm": True}),
+                         (-32600, "UPDATE_REFUSED", "NO_NEWER"))
+        self.assertEqual((self.tron.reboots, self.tron.selection), (0, None))
+
+    def test_confirm_changes_nothing_for_the_components(self):
+        self.bundle(B)
+        self.updater.check()
+        self.assertIn("result", self.answer("update.start", {"component": "os", "confirm": True}))
+        self.assertEqual(self.updater.join()["result"], "installed")
+
+    def test_the_probe_of_the_installer_is_busy_while_a_kernel_of_the_app_is_selected(self):
+        self.tron.selection = {"release": "6.12.69-12-mowbite", "left": 3, "confirmed": True}
+        self.assertEqual(self.refusal("host.kernel_probe", None), (-32600, "UPDATE_REFUSED", "BUSY"))
+        self.assertEqual(self.tron.reboots, 0)
+
+
 class WifiTest(CallsBase):
     def setUp(self):
         super().setUp()
@@ -1622,6 +1685,17 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(check.settled()[0], True)
         rpc.answers["system.info"] = {"api": 13}
         self.assertEqual(check(since), (False, "system.info says api 13, the bundle 14"))
+        # The charge for the gate of a kernel update: only from a fresh robot_state that tells it.
+        self.assertIsNone(check.power())
+        for level in (None, True, "0.5", -0.1, 1.5):
+            check.on_robot_state(json.dumps({"battery_percentage": level, "is_charging": 1}))
+            self.assertIsNone(check.power(), level)
+        check.on_robot_state(json.dumps({"battery_percentage": 0.5, "is_charging": 1}))
+        self.assertEqual(check.power(), (50.0, True))
+        check.on_robot_state(json.dumps({"battery_percentage": 1, "is_charging": 0}))
+        self.assertEqual(check.power(), (100.0, False))
+        check._state_t -= probe.STATE_FRESH + 1
+        self.assertIsNone(check.power())
         rpc.answers["rpc.methods"] = ["rpc.methods"]
         self.assertFalse(check(since)[0])
 

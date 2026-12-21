@@ -1,0 +1,685 @@
+"""The part of updater.Updater for the kernel of a Tron: offered beside the components as kernel of update.status,
+installed only on update.start with confirm, never by itself.
+
+boot keeps the fixed kernel of the installer; kernel-write puts the kernel of the app into recovery and selects it
+with one start. The update: verifying (signature for mowbite-kernel, platform), unpacking (kernel-write stage),
+waiting_gate (MowBite OS idles on its charging contacts and charges, no mowing job is open, the battery holds
+battery_min, the hold is granted), switching (kernel-write recovery, then the restart), checking under the new kernel
+until the host confirmed it or the mower is back on the fixed one. A rollback deselects and restarts through the same
+gate; nothing is written for it.
+
+From the switch until the result the update waits in kernel.json beside update.json: the host of every start takes it
+up again, and MowBite OS stays held meanwhile (hold.json, written anew before each start of the OS by mowbite-update
+recover and asked for again while the host checks), so no plan, job or blade starts before the result.
+
+A kernel on trial is healthy once every check of the kernel is ok and MowBite OS answered healthy for the stable time
+of a switch. Not healthy check_s after the start, the host notes UNHEALTHY and restarts the mower, and only then: the
+selected kernel runs unconfirmed and this update waits for it. It never restarts the mower on the fixed kernel, nor
+on a kernel confirmed before; such a one is confirmed again at each healthy start, and the starter counts its starts
+down by itself when it never gets that far.
+"""
+import os
+import shutil
+import threading
+import time
+
+from mowbite_host import Aborted, Refused, bundle, command, files, gate, installer, kernel
+
+KERNEL = bundle.KERNEL
+NAME = "MowBite Kernel"
+# The hold over the restarts: the longest MowBite OS keeps one. Asked for again once less than HOLD_LEFT is left, at
+# most every HOLD_ASK_EVERY.
+HOLD_SECONDS = 1800
+HOLD_LEFT = 900
+HOLD_ASK_EVERY = 10.0
+# restart of the status goes out this long before the mower restarts.
+RESTART_AFTER = 3.0
+REBOOT = ("systemctl", "--no-block", "reboot")
+# A restart the host asked for has this long to come; then it is asked for once more, and after that the update ends.
+RESTART_GRACE = 90.0
+# The host restarts the mower only while MowBite OS does not run or its hold stands at least this long (s).
+HOLD_FOR_RESTART = 60
+# How long a host that finds the fixed kernel waits for the starter to decide, and how often it asks.
+START_WAIT = 120.0
+START_EVERY = 5.0
+# A kernel confirmed before is confirmed again once healthy; not looked at any more after this uptime (s).
+CONFIRM_UNTIL = 1800.0
+
+
+class Failed(Exception):
+    """The switch itself failed: nothing is selected and the mower does not restart."""
+
+    def __init__(self, reason, text):
+        super().__init__(text)
+        self.reason = reason
+
+
+class KernelUpdates:
+    def _kernel_init(self):
+        # command.run for kernel-write and the restart; (charge in %, charging) of the mower or None
+        # (probe.Probe.power); an event of the host to send.
+        self.run = command.run
+        self.power = lambda: None
+        self.on_event = lambda event: None
+        self.writer = kernel.Writer(self.paths, lambda *args, **kwargs: self.run(*args, **kwargs))
+        # The last answer of kernel-write, None on a mower that takes no kernel; whether it was asked yet.
+        self._kernel_seen = None
+        self._kernel_asked = False
+        # The update that waits for its result over the restarts: {op install|rollback, release, from, boot, done,
+        # again}; boot: the boot of the switch, then of the last restart asked for; done once kernel-write selected the
+        # kernel or dropped the selection; again: the boot the restart was asked for a second time in.
+        self._kernel_waits = files.read_json(self.paths.kernel_pending)
+        # restart of the status, and whether this process has asked for the restart.
+        self._kernel_restart = None
+        self._kernel_leaving = False
+        self._kernel_left = 0.0
+        self._kernel_looked = False
+        self._kernel_born = time.monotonic()
+        self._kernel_hold_asked = 0.0
+        self.state["kernel"] = {"installed_at": None, "crashes_since_install": 0, "crash_boot": None, "blocked": {},
+                                "fallback": None, **(self.state.get("kernel") or {})}
+
+    def _tron(self):
+        return kernel.is_tron(self.paths, self.platform())
+
+    # What kernel-write tells is there. Its status reads both kernel partitions, so it is asked once and then only
+    # fresh: at update.check and the check every 6 h, before a start, a rollback or a probe, and while an update waits.
+    def _kernel_look(self, fresh=False):
+        if self._kernel_asked and not fresh:
+            return self._kernel_seen
+        seen = None
+        if self._tron() and kernel.takes_updates(self.paths):
+            try:
+                seen = self.writer.call("status")
+            except Refused as why:
+                print(f"kernel: {why}", flush=True)
+        self._kernel_seen, self._kernel_asked = seen, True
+        return seen
+
+    # A step of kernel-write; its answer is what is there now.
+    def _kernel_call(self, step, *args):
+        self._kernel_seen = self.writer.call(step, *args)
+        self._kernel_asked = True
+        return self._kernel_seen
+
+    # The same, for a step whose refusal changes nothing in what the host does next.
+    def _kernel_try(self, step):
+        try:
+            return self._kernel_call(step)
+        except Refused as why:
+            print(f"kernel: {why}", flush=True)
+            return None
+
+    # What kernel-write told last when the app may offer kernels here: boot holds a MowBite kernel. Else None.
+    def _kernel_there(self):
+        seen = self._kernel_look()
+        return seen if seen is not None and bundle.kernel_build(seen.get("boot")) is not None else None
+
+    # The build the kernel of a bundle has to be newer than; no bundle is on a mower that takes none.
+    def _kernel_serial(self):
+        seen = self._kernel_there()
+        if seen is None:
+            return float("inf")
+        return max(bundle.kernel_build(seen.get("running")) or 0, bundle.kernel_build(seen["boot"]))
+
+    # kernel of update.status, None where no kernel comes over the app.
+    def _kernel_shown(self):
+        seen = self._kernel_there()
+        if seen is None:
+            return None
+        entry = self.state["kernel"]
+        limits = kernel.limits(self.paths)
+        on_boot = kernel.slot(seen) == "boot"
+        fallback = entry["fallback"]
+        return {"id": KERNEL, "name": NAME, "running": self._info(seen.get("running"), {}),
+                "available": self._available(KERNEL, self.platform()),
+                "previous": None if on_boot else self._info(seen["boot"], {}),
+                "installed_at": entry["installed_at"], "crashes_since_install": entry["crashes_since_install"],
+                "auto": False, "slot": kernel.slot(seen), "vendor_exit": seen.get("vendor_exit") is True,
+                "fallback": fallback and {key: fallback.get(key) for key in ("reason", "release", "t")},
+                "times": {key: limits[key] for key in kernel.TIMES}, "restart": self._kernel_restart}
+
+    def _kernel_note(self, record):
+        with self._lock:
+            self._kernel_waits = record
+            if record is None:
+                files.remove(self.paths.kernel_pending)
+                if os.path.isdir(self.paths.var):
+                    files.sync_dir(self.paths.var)
+            else:
+                os.makedirs(self.paths.var, mode=0o700, exist_ok=True)
+                files.write_json(self.paths.kernel_pending, record)
+
+    # update.start of the kernel: only with confirm, which the app sends from its dialog.
+    def start_kernel(self, revision=None, confirm=False):
+        with self._lock:
+            seen = self._kernel_ready(confirm)
+            if seen.get("running") not in (seen["boot"], kernel.selected(seen)):
+                raise Refused("BUSY", f"the kernel {seen.get('running')} runs on trial: start the mower again first")
+            if kernel.trial_open(self.paths, seen):
+                raise Refused("BUSY", "a kernel on trial of the installer waits in recovery")
+            candidate = self._pick(KERNEL, revision)
+            self._run("update", lambda: self._install_kernel(candidate, seen.get("running")))
+
+    # update.rollback of the kernel: back to the fixed kernel in boot.
+    def rollback_kernel(self, confirm=False):
+        with self._lock:
+            seen = self._kernel_ready(confirm)
+            if kernel.slot(seen) == "boot":
+                raise Refused("NO_PREVIOUS", "the fixed kernel runs already")
+            self._run("rollback", lambda: self._roll_back_kernel(seen["boot"], seen.get("running")))
+
+    def _kernel_ready(self, confirm):
+        self._kernel_look(fresh=True)
+        seen = self._kernel_there()
+        if seen is None:
+            raise Refused("UNSUPPORTED", "this mower takes no kernel over the app")
+        if confirm is not True:
+            raise Refused("KERNEL_CONFIRM_NEEDED", "a change of the kernel restarts the mower: only with confirm")
+        return seen
+
+    # host.kernel_probe shares recovery with the kernel of the app: refused while one is selected or on its way.
+    def refuse_probe(self):
+        seen = self._kernel_look(fresh=True) or {}
+        if self._kernel_waits is not None or seen.get("selection") is not None:
+            raise Refused("BUSY", "a kernel of the app is selected or on its way")
+
+    # Why the gate of a kernel update is closed before the hold, None when it is open: (reason, text) or (reason,
+    # text, fields of the status).
+    def _kernel_closed(self):
+        state, _, started = self.carrier.show()
+        if state not in ("active", "inactive", "failed"):
+            return "BUSY", "MowBite OS is starting or stopping"
+        if state != "active" or gate.off(self.paths, started) is not None:
+            return "NO_HOLD", "MowBite OS does not run: it has to hold the mower over the restart"
+        why = self._closed(True, True)
+        if why is not None:
+            return why
+        if not self.connected():
+            return "BUSY", "the broker of the OS is not connected: the health of the new kernel cannot be judged"
+        power = self.power()
+        if power is None:
+            return "BUSY", "MowBite OS has not told the charge of the battery"
+        percent, charging = power
+        if not charging:
+            return "NOT_CHARGING", "the mower does not charge"
+        limit = kernel.limits(self.paths)["battery_min"]
+        if percent < limit:
+            return ("BATTERY_LOW", f"the battery has {percent:.0f} %, a kernel update needs {limit} %",
+                    {"battery_percentage": int(percent), "limit": limit})
+        return None
+
+    # Waits until the gate opens and MowBite OS granted its hold; Refused with the last reason when it stays closed.
+    def _wait_kernel_gate(self):
+        deadline = time.monotonic() + self.gate_wait
+        while True:
+            self._check_abort()
+            why = self._kernel_closed() or self._ask_hold(True)
+            if why is None:
+                return
+            fields = why[2] if len(why) > 2 and isinstance(why[2], dict) else {}
+            at = why[2] if len(why) > 2 and not fields else None
+            self._set_phase("waiting_gate", why[0], at=at, **fields)
+            if time.monotonic() >= deadline:
+                refused = Refused(why[0], f"the gate stayed closed: {why[1]}")
+                refused.fields = fields
+                raise refused
+            self._gate_pause()
+
+    def _install_kernel(self, candidate, before):
+        release = candidate["revision"]
+        self._kernel_steps(release, lambda: self._prepare_kernel(candidate),
+                           lambda: self._switch_kernel("install", release, before))
+
+    def _roll_back_kernel(self, fixed, current):
+        self._kernel_steps(fixed, lambda: self._set_phase("waiting_gate", component=KERNEL, revision=fixed),
+                           lambda: self._switch_kernel("rollback", fixed, current))
+
+    def _prepare_kernel(self, candidate):
+        self._set_phase("verifying", component=KERNEL, revision=candidate["revision"])
+        source = self.net if candidate.get("from") == "net" else self.inbox
+        staged = source.stage(candidate, self._progress())
+        bundle.check_platform(staged, self.platform())
+        self._check_abort()
+        self._set_phase("unpacking")
+        bundle.check_space(staged, self.inbox.install_stage())
+        folder = bundle.unpack_kernel(staged, os.path.join(self.inbox.install_stage(), "kernel"), self._progress())
+        self._kernel_call("stage", folder)
+        self._set_phase("waiting_gate")
+
+    # prepare, the gate, switch; every end but the restart gives the hold back and leaves nothing staged.
+    def _kernel_steps(self, release, prepare, switch):
+        leaving = False
+        try:
+            prepare()
+            self._wait_kernel_gate()
+            switch()
+            leaving = True
+        except Aborted:
+            self._finish("aborted", None, "aborted before the switch", KERNEL, release)
+        except Refused as why:
+            self._finish("refused", why.reason, str(why), KERNEL, release, extra=getattr(why, "fields", None))
+        except Failed as why:
+            self._finish("failed", why.reason, str(why), KERNEL, release)
+        except Exception as error:  # noqa: BLE001 - the result has to say it, the host goes on
+            self._finish("failed", "INTERNAL", f"{type(error).__name__}: {error}", KERNEL, release)
+        finally:
+            shutil.rmtree(self.inbox.install_stage(), ignore_errors=True)
+            if not leaving:
+                self._kernel_note(None)
+                self._kernel_try("cleanup")
+                self._release_hold()
+
+    # The switch: the update is noted before anything is selected, so every later start of the host knows of it.
+    def _switch_kernel(self, op, release, before):
+        with self._lock:
+            # An abort accepted until here wins.
+            self._check_abort()
+            self._kernel_note({"op": op, "release": release, "from": before or "", "boot": self._boot()})
+            self._phase_to("switching", component=KERNEL, revision=release)
+        self._changed()
+        # A note of an earlier fall back would speak for this update.
+        files.remove(self.paths.kernel_fallback)
+        try:
+            try:
+                self._kernel_call("recovery" if op == "install" else "deselect")
+            except Refused as why:
+                raise Failed("KERNEL_WRITE_FAILED", str(why)) from None
+            self._kernel_note({**self._kernel_waits, "done": True})
+            if not self._kernel_restart_now("recovery" if op == "install" else "boot"):
+                raise Failed("INTERNAL", "the restart failed" if op == "install" else
+                             "the restart failed: the fixed kernel starts at the next restart")
+        except Exception:
+            # Selected without a restart to follow, the kernel would start unwatched at the next one; kernel-write
+            # may have selected it before it failed.
+            if op == "install":
+                self._kernel_try("deselect")
+            raise
+
+    # Tells restart, asks for the whole hold once more and restarts the mower; False when the restart failed or
+    # MowBite OS does not hold the mower.
+    def _kernel_restart_now(self, slot):
+        self._kernel_note({**self._kernel_waits, "boot": self._boot()})
+        with self._lock:
+            self._kernel_restart = {"at": int(time.time() + RESTART_AFTER), "slot": slot}
+        self._changed()
+        self._keep_hold(force=True)
+        time.sleep(RESTART_AFTER)
+        if not self._held():
+            code, err = 1, "MowBite OS does not hold the mower"
+        else:
+            try:
+                code, _, err = self.run(list(REBOOT))
+            except OSError as error:
+                code, err = 1, str(error)
+        if code == 0:
+            self._kernel_left = time.monotonic()
+            self._kernel_leaving = True
+            return True
+        print(f"kernel: the restart failed: {err or code}", flush=True)
+        with self._lock:
+            self._kernel_restart = None
+        return False
+
+    # From mowbite-update recover, before MowBite OS starts: a kernel on trial without an update is taken up, and
+    # the OS starts held while an update waits. What fails here does not keep the recovery of the OS from running.
+    def kernel_at_boot(self):
+        try:
+            self._kernel_adopt(self._kernel_there())
+            self.kernel_hold_at_boot()
+        except OSError as error:
+            print(f"kernel: at boot: {error}", flush=True)
+
+    # A kernel on trial that runs with no update waiting for it (a switch that could not take its selection back,
+    # kernel-write by hand) is judged like the one of an update: MowBite OS held, then confirmed or restarted back.
+    def _kernel_adopt(self, seen):
+        selection = (seen or {}).get("selection")
+        if not (isinstance(selection, dict) and selection.get("confirmed") is False
+                and seen.get("running") == selection.get("release") and kernel.slot(seen) == "recovery"):
+            return False
+        with self._lock:
+            if self._working or self._kernel_waits is not None:
+                return False
+            self._kernel_note({"op": "install", "release": seen["running"], "from": seen.get("boot") or "",
+                               "boot": "", "done": True})
+        print(f"kernel: {seen['running']} runs on trial with no update that waits for it", flush=True)
+        return True
+
+    # hold.json for the OS that starts next, while a kernel update waits.
+    def kernel_hold_at_boot(self):
+        if self._kernel_waits is None or not os.path.isdir(os.path.dirname(self.paths.hold)):
+            return
+        now = int(time.time())
+        files.write_new(self.paths.hold, f'{{"until": {now + HOLD_SECONDS}, "set_at": {now}}}\n')
+        print(f"kernel: MowBite OS starts held, the update to {self._kernel_waits.get('release')} waits", flush=True)
+
+    # The hold stands as long as the update waits: asked for again before it runs out, written while no OS runs.
+    def _keep_hold(self, force=False):
+        self._holding = True
+        now = time.monotonic()
+        if not force and now - self._kernel_hold_asked < HOLD_ASK_EVERY:
+            return
+        until = (files.read_json(self.paths.hold) or {}).get("until")
+        if not force and isinstance(until, int) and until - time.time() >= HOLD_LEFT:
+            return
+        self._kernel_hold_asked = now
+        if self.carrier.active():
+            self.os_rpc.request_hold(HOLD_SECONDS)
+        else:
+            self.kernel_hold_at_boot()
+
+    # Nothing moves over a restart: MowBite OS does not run, or its hold stands for a while yet.
+    def _held(self):
+        if not self.carrier.active():
+            return True
+        until = (files.read_json(self.paths.hold) or {}).get("until")
+        return isinstance(until, int) and until - time.time() >= HOLD_FOR_RESTART
+
+    def _boot(self):
+        return (files.read_text(self.paths.boot_id) or "").strip()
+
+    def _uptime(self):
+        try:
+            return float((files.read_text(self.paths.uptime) or "").split()[0])
+        except (ValueError, IndexError):
+            return time.monotonic() - self._kernel_born
+
+    # Whether the kernel that runs and MowBite OS on it came up: (True, line) once every check of the kernel is ok
+    # and the OS answered healthy for the stable time of a switch without starting again, (False, why) once over()
+    # says the time is up. hold: the hold of the update is kept meanwhile.
+    def _kernel_healthy(self, over, hold=False):
+        health = self.installer.health
+        first_ok = entered = None
+        misses = 0
+        while True:
+            if hold:
+                self._keep_hold()
+            state, _, started = self.carrier.show()
+            checks = kernel.checks(self.paths)
+            missing = [name for name, seen in checks.items() if seen != "ok"]
+            if not checks or missing:
+                ok, line = False, f"of the kernel missing: {', '.join(missing) or 'the rules of its checks'}"
+            elif state != "active" or started is None:
+                ok, line = False, "MowBite OS does not run"
+            else:
+                ok, line = health.answers(started)
+            now = time.monotonic()
+            if ok and (first_ok is None or started == entered):
+                misses = 0
+                if first_ok is None:
+                    first_ok, entered = now, started
+                if now - first_ok >= health.stable:
+                    settled, why = health.probe.settled()
+                    if settled:
+                        return True, line
+                    first_ok, line = None, why
+            elif first_ok is not None:
+                # One answer that comes late is no verdict; a crash, a halt or a new start begins anew.
+                misses += 1
+                if ok is not None or misses >= installer.HEALTH_MISSES:
+                    first_ok = None
+            if over():
+                return False, line
+            time.sleep(health.every)
+
+    # From the main loop: takes up the update that waits; else, once per start of the host, a fall back outside an
+    # update is told and a kernel confirmed before is confirmed again; then the event that still waits goes out.
+    def kernel_due(self):
+        if self._working:
+            return
+        if self._kernel_leaving:
+            # The hold stands until the mower goes down; a restart that does not come is taken up by _check_kernel.
+            self._keep_hold()
+            if time.monotonic() - self._kernel_left < RESTART_GRACE:
+                return
+            print("kernel: the restart did not come", flush=True)
+            self._kernel_leaving = False
+            with self._lock:
+                self._kernel_restart = None
+        if self._kernel_waits is not None:
+            self._begin("kernel", self._check_kernel)
+            return
+        if not self._kernel_looked:
+            self._kernel_looked = True
+            self._kernel_look(fresh=True)
+            self._kernel_at_start()
+        self._kernel_tell()
+
+    def _kernel_at_start(self):
+        seen = self._kernel_there()
+        if seen is None:
+            return
+        self._count_kernel_crash()
+        selection, start = seen.get("selection"), seen.get("start")
+        if kernel.slot(seen) == "boot":
+            decided = isinstance(start, dict) and start.get("decision") != "recovery"
+            # A note of this start about another selection, or one told in this boot already, tells nothing new.
+            stale = decided and (kernel.selected(seen) not in (None, start.get("selected"))
+                                 or (self.state["kernel"]["fallback"] or {}).get("boot") == self._boot())
+            if selection is not None and decided and not stale and start.get("reason") not in (None, "NO_SELECTION"):
+                release = kernel.selected(seen) or start.get("selected") or ""
+                reason = self._kernel_back(seen, release)
+                print(f"kernel: {release or 'the selected kernel'} did not start, {reason}: the fixed kernel runs",
+                      flush=True)
+                self._changed()
+        elif seen.get("running") == kernel.selected(seen) and not self._kernel_adopt(seen):
+            threading.Thread(target=self._confirm_again, name="kernel-confirm", daemon=True).start()
+
+    # A healthy start of the selected kernel gives it all its starts again; what an update left staged goes then.
+    def _confirm_again(self):
+        ok, line = self._kernel_healthy(lambda: self._uptime() >= CONFIRM_UNTIL or self.busy())
+        with self._lock:
+            if not ok or self.busy():
+                if not ok:
+                    print(f"kernel: not confirmed again: {line}", flush=True)
+                return
+            self._working = True
+        try:
+            self._confirm_kernel()
+        except Refused as why:
+            print(f"kernel: not confirmed again: {why}", flush=True)
+        finally:
+            self._working = False
+        self._changed()
+
+    def _confirm_kernel(self):
+        seen = self._kernel_call("confirm")
+        selection = seen.get("selection")
+        if (seen.get("state") is not None and isinstance(selection, dict) and selection.get("confirmed") is True
+                and seen.get("running") == selection.get("release")):
+            self._kernel_try("cleanup")
+
+    # The selected kernel release fell back to the fixed one: why (KERNEL_FALLBACK), kept as fallback of the status
+    # and for the event; the selection and what it left go, and the release is not offered by itself again.
+    def _kernel_back(self, seen, release):
+        reason = kernel.fallback_reason(self.paths, seen, release)
+        self._kernel_try("deselect")
+        self._kernel_try("cleanup")
+        files.remove(self.paths.kernel_fallback)
+        with self._lock:
+            entry = self.state["kernel"]
+            entry["fallback"] = {"reason": reason, "release": release, "t": int(time.time()), "told": False,
+                                 "boot": self._boot()}
+            entry["installed_at"] = None
+            self._save_or_log()
+        if release:
+            self._block(KERNEL, release, "KERNEL_FELL_BACK", "rolled_back")
+        return reason
+
+    # KERNEL_FELL_BACK once, when MowBite OS is heard: its bridge passes the events of the host on.
+    def _kernel_tell(self):
+        fallback = self.state["kernel"]["fallback"]
+        if not fallback or fallback.get("told") is not False:
+            return
+        if not self.connected() or not self.installer.health.probe.hears():
+            return
+        self.on_event({"type": "KERNEL_FELL_BACK", "reason": fallback["reason"], "release": fallback["release"],
+                       "severity": "warning", "resume": "auto"})
+        with self._lock:
+            fallback["told"] = True
+            self._save_or_log()
+
+    # A crash of the kernel before this boot (the record of mowbite-crash) counts once.
+    def _count_kernel_crash(self):
+        boot = self._boot()
+        entry = self.state["kernel"]
+        if not boot or not os.path.exists(self.paths.crash) or entry["crash_boot"] == boot:
+            return
+        with self._lock:
+            entry["crash_boot"] = boot
+            entry["crashes_since_install"] += 1
+            self._save_or_log()
+
+    # The worker of a host that starts while a kernel update waits: its result, or the restart back to the fixed
+    # kernel.
+    def _check_kernel(self):
+        waits = self._kernel_waits
+        release = waits.get("release") or ""
+        self._holding = True
+        self._count_kernel_crash()
+        leaving = False
+        try:
+            if waits.get("boot") and waits["boot"] == self._boot():
+                leaving = self._restart_again(waits)
+                return
+            seen = self._kernel_decided(waits.get("op") == "install"
+                                        and kernel.kernel(self.paths)["release"] == release)
+            if waits.get("op") == "rollback":
+                self._rolled_back(seen, waits)
+            elif seen.get("running") == release == kernel.selected(seen):
+                # This start of the kernel is judged here, not once more by _kernel_at_start.
+                self._kernel_looked = True
+                leaving = self._judge_kernel(seen, release)
+            elif waits.get("done") is not True and kernel.selected(seen) != release:
+                # Cut off while recovery was written: nothing was selected, nothing fell back.
+                self._kernel_try("cleanup")
+                self._finish("failed", "INTERRUPTED", f"the switch to {release} was cut off", KERNEL, release)
+            else:
+                self._kernel_looked = True
+                reason = self._kernel_back(seen, release)
+                self._finish("rolled_back", "KERNEL_FELL_BACK",
+                             f"{release} did not stay, {reason}: the fixed kernel {seen.get('running')} runs",
+                             KERNEL, release)
+        except Refused as why:
+            self._finish("failed", why.reason, str(why), KERNEL, release)
+        except Exception as error:  # noqa: BLE001 - the update ends with a result, the host goes on
+            self._finish("failed", "INTERNAL", f"{type(error).__name__}: {error}", KERNEL, release)
+        finally:
+            if not leaving:
+                self._kernel_note(None)
+                self._release_hold()
+
+    # What kernel-write tells once the starter of this start decided; under the fixed kernel with a start into
+    # recovery still to come the host waits, the mower restarts under it.
+    # on_trial: the kernel of the update runs; while kernel-write tells nothing of it the hold stays until the
+    # deadline of the platform had its time.
+    def _kernel_decided(self, on_trial):
+        until = time.monotonic() + START_WAIT
+        give_up = kernel.limits(self.paths)["battery_after_s"]
+        while True:
+            self._keep_hold()
+            seen = self._kernel_look(fresh=True)
+            if seen is None:
+                if time.monotonic() >= until and not (on_trial and self._uptime() < give_up):
+                    raise Refused("KERNEL_WRITE_FAILED", "kernel-write does not answer")
+            else:
+                start = seen.get("start")
+                waiting = seen.get("selection") is not None and (start is None or start.get("decision") == "recovery")
+                if kernel.slot(seen) != "boot" or not waiting or time.monotonic() >= until:
+                    return seen
+            time.sleep(START_EVERY)
+
+    # The mower has not restarted since the switch began: the host started again or the restart did not come, and
+    # the start note of the starter is an old one that tells nothing. After the selection the restart is asked for
+    # once more (True); else, and when that fails too, the update ends with nothing selected.
+    def _restart_again(self, waits):
+        release, install, done = waits.get("release"), waits.get("op") == "install", waits.get("done") is True
+        if done and waits.get("again") != self._boot():
+            self._kernel_note({**waits, "again": self._boot()})
+            seen = self._kernel_look(fresh=True)
+            to_recovery = (install and kernel.kernel(self.paths)["release"] != release
+                           and (seen is None or kernel.selected(seen) == release))
+            if self._kernel_restart_now("recovery" if to_recovery else "boot"):
+                return True
+        if install:
+            self._kernel_try("deselect")
+            self._kernel_try("cleanup")
+        self._finish("failed", "INTERRUPTED", f"the restart for {release} did not come" if done else
+                     f"the switch to {release} was cut off", KERNEL, release)
+        return False
+
+    def _rolled_back(self, seen, waits):
+        fixed, left = waits.get("release"), waits.get("from") or None
+        if seen.get("running") != fixed:
+            reason = "INTERNAL" if waits.get("done") is True else "INTERRUPTED"
+            self._finish("failed", reason, f"{seen.get('running')} runs, not the fixed kernel {fixed}", KERNEL, fixed)
+            return
+        self._kernel_try("cleanup")
+        with self._lock:
+            self.state["kernel"]["installed_at"] = None
+        if left:
+            self._block(KERNEL, left, "ROLLED_BACK_BY_HAND", "rolled_back")
+        self._finish("installed", None, f"back on the fixed kernel {fixed}", KERNEL, fixed)
+
+    # The selected kernel runs: confirmed once healthy. On trial and not healthy in time the mower restarts to the
+    # fixed kernel (True); the result comes from the host of that start.
+    def _judge_kernel(self, seen, release):
+        selection = seen["selection"]
+        on_trial = selection.get("confirmed") is False
+        limit = kernel.limits(self.paths)["check_s"] if on_trial else CONFIRM_UNTIL
+        ok, line = self._kernel_healthy(lambda: self._uptime() >= limit, hold=True)
+        if ok:
+            try:
+                self._confirm_kernel()
+            except Refused as why:
+                ok, line = False, str(why)
+        if ok:
+            with self._lock:
+                entry = self.state["kernel"]
+                entry.update(installed_at=int(time.time()), crashes_since_install=0, fallback=None)
+            self._finish("installed", None, line, KERNEL, release)
+            return False
+        # Left selected on trial, the deadline of the platform restarts the mower: the hold stays until the
+        # selection is gone or that deadline had its time.
+        give_up = kernel.limits(self.paths)["battery_after_s"]
+        while True:
+            left = self._restart_unhealthy(release, line)
+            if left is not None or self._uptime() >= give_up:
+                break
+            self._keep_hold()
+            time.sleep(START_EVERY)
+        if left:
+            return True
+        self._finish("failed", "UNHEALTHY", f"{release} runs and is not healthy: {line}", KERNEL, release)
+        return False
+
+    # The restart of a kernel on trial that is not healthy: only while kernel-write says that the selected kernel
+    # runs unconfirmed and boot holds another MowBite kernel to go back to. The note tells the next start why.
+    # True: the mower restarts. False: it does not, and nothing is on trial any more. None: the selection may still
+    # stand.
+    def _restart_unhealthy(self, release, line):
+        seen = self._kernel_look(fresh=True)
+        if seen is None:
+            return None
+        selection = seen.get("selection")
+        fixed = seen.get("boot")
+        if not (seen.get("running") == release and isinstance(selection, dict) and selection.get("release") == release
+                and selection.get("confirmed") is False and bundle.kernel_build(fixed) is not None
+                and fixed != release):
+            return False
+        # Taken back only with a restart to follow: without the hold the selection stays for the deadline.
+        self._keep_hold()
+        if not self._held():
+            return None
+        print(f"kernel: {release} is not healthy, back to the fixed kernel {fixed}: {line}", flush=True)
+        try:
+            os.makedirs(os.path.dirname(self.paths.kernel_fallback), mode=0o700, exist_ok=True)
+            files.write_json(self.paths.kernel_fallback,
+                             {"reason": "UNHEALTHY", "release": release, "t": int(time.time()), "message": line[:500]})
+        except OSError as error:
+            print(f"kernel: {self.paths.kernel_fallback}: {error}", flush=True)
+        gone = self._kernel_try("deselect")
+        if gone is not None and gone.get("selection") is None and self._kernel_restart_now("boot"):
+            return True
+        files.remove(self.paths.kernel_fallback)
+        return None if gone is None or gone.get("selection") is not None else False

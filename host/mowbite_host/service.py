@@ -14,7 +14,7 @@ import time
 
 from mowbite_host import Refused, alerts, cellular, command, files, gate, gesture, kernel, ssh, trial, wifi
 from mowbite_host.auth import APP_BOX_HOST
-from mowbite_host.updater import COMPONENTS
+from mowbite_host.updater import COMPONENTS, KERNEL
 
 SCHEMA = 1
 HOST_STATUS = "mowbite/host/status"
@@ -85,8 +85,8 @@ def _flag(params, key):
 
 def _component(params):
     component = _text(params, "component")
-    if component not in COMPONENTS:
-        raise Invalid(f"component is one of {', '.join(COMPONENTS)}")
+    if component not in COMPONENTS and component != KERNEL:
+        raise Invalid(f"component is one of {', '.join((*COMPONENTS, KERNEL))}")
     return component
 
 
@@ -132,10 +132,9 @@ class Host:
         # None: the answer is update.status.
         self._methods = {
             "update.status": lambda p: None,
-            "update.start": lambda p: self.updater.start(_component(p), _text(p, "revision", required=False),
-                                                         reset_jobs=_reset_jobs(p)),
+            "update.start": self._update_start,
             "update.abort": lambda p: self.updater.abort(),
-            "update.rollback": lambda p: self.updater.rollback(_component(p), reset_jobs=_reset_jobs(p)),
+            "update.rollback": self._update_rollback,
             "update.check": lambda p: self.updater.check(fetch=True),
             "update.set_auto": self._set_auto,
             "update.set_channel": lambda p: self.updater.set_channel(_text(p, "channel")),
@@ -366,6 +365,22 @@ class Host:
             raise Invalid(f"host.cellular_set takes {', '.join(CELLULAR_KEYS)}, not {', '.join(sorted(unknown))}")
         return self.cellular.set(**params)
 
+    # The kernel only with confirm (KERNEL_CONFIRM_NEEDED), which the other components do not look at.
+    def _update_start(self, params):
+        component, revision = _component(params), _text(params, "revision", required=False)
+        reset, confirm = _reset_jobs(params), _flag(params, "confirm")
+        if component == KERNEL:
+            self.updater.start_kernel(revision, confirm)
+        else:
+            self.updater.start(component, revision, reset_jobs=reset)
+
+    def _update_rollback(self, params):
+        component, reset, confirm = _component(params), _reset_jobs(params), _flag(params, "confirm")
+        if component == KERNEL:
+            self.updater.rollback_kernel(confirm)
+        else:
+            self.updater.rollback(component, reset_jobs=reset)
+
     def _set_auto(self, params):
         auto = self.updater.state["auto"]
         enabled = params.get("enabled", auto["enabled"])
@@ -431,12 +446,7 @@ class Host:
         return result
 
     def _tron(self):
-        try:
-            with open(self.paths.device_tree, "rb") as f:
-                rockchip = b"rockchip,rk3588" in f.read()
-        except OSError:
-            rockchip = False
-        return rockchip and self.updater.platform() == "tron"
+        return kernel.is_tron(self.paths, self.updater.platform())
 
     # Tron only: through the gate (hold_for_reboot), then a reboot into the loader mode of U-Boot, where the PC program
     # reaches the mower over USB. The answer goes out before the reboot.
@@ -451,6 +461,7 @@ class Host:
     def _kernel_probe(self, params):
         if not self._tron():
             raise Refused("UNSUPPORTED", "only a Tron has a kernel on trial")
+        self.updater.refuse_probe()
         kernel.check_probe(self.paths)
         self._reboot_soon("kernel_probe", RECOVERY_REBOOT)
         return {"rebooting": True}
@@ -524,6 +535,7 @@ class Host:
                 next_look = now + LOOK_EVERY
                 self._step("look", self.look)
                 self._step("recover", self.updater.recover_due)
+                self._step("kernel", self.updater.kernel_due)
                 self._step("net", self.updater.poll)
                 self._step("first", self.updater.first_install)
                 self._step("trial", self._hold_trial)

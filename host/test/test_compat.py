@@ -123,7 +123,7 @@ class CompatTest(unittest.TestCase):
     def test_tables_name_the_same_components(self):
         # The host is no place of the installer: mowbite_boot takes it back.
         self.assertEqual(set(updater.COMPONENTS), {*paths.PLACES, "host"})
-        self.assertEqual(set(updater.COMPONENTS), set(bundle.MAX_BUNDLE))
+        self.assertEqual({*updater.COMPONENTS, updater.KERNEL}, set(bundle.MAX_BUNDLE))
         self.assertEqual(sorted(updater.AUTO_ORDER), sorted(updater.COMPONENTS))
         self.assertEqual({c for c, (_, overlay) in paths.PLACES.items() if overlay}, set(compat.CHECKS))
 

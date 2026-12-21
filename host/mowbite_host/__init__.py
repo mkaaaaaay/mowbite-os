@@ -7,3 +7,7 @@ class Refused(Exception):
     def __init__(self, reason, text):
         super().__init__(text)
         self.reason = reason
+
+
+class Aborted(Exception):
+    """update.abort ended the update before its switch."""

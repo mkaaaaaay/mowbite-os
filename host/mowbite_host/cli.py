@@ -3,7 +3,8 @@ as mowbite-host.
 
   mowbite-update install [--reset-jobs] <bundle.tar.gz> [<signature>]   (signature default <bundle>.sig)
   mowbite-update rollback [--reset-jobs] [os|planner|app|host]          back to the installation before (default os)
-  mowbite-update recover                                  after an update that did not finish (at boot)
+  mowbite-update recover                                  after an update that did not finish (at boot); MowBite OS
+                                                          starts held while a kernel update waits for its result
   mowbite-update status
   mowbite-update unfinished                               0 when no update is unfinished, else 1 and which
 
@@ -135,6 +136,8 @@ def main(argv):
             return 1
         try:
             if command == "recover":
+                # First: MowBite OS starts held also when the recovery below fails.
+                tool.kernel_at_boot()
                 tool.recover()
                 installer.settle(tool.paths)
                 return 1 if gate.unfinished(tool.paths) else 0

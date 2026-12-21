@@ -15,6 +15,8 @@ component; releases stay. Needs gh logged in with write access to the repo; GH r
 --listed names bundles whose release is already there with the same file. --base names base systems of the installer
 by their release, from its base.json (<platform>-base, base number); updaters take no such entry, the installer takes
 the newest base an OS bundle fits from it.
+A kernel package of the installer (mowbite-kernel-<release>.tar.gz of platform/tron/kernel/package.sh, signed for
+mowbite-kernel) is published like a bundle: component kernel, its release as revision, its build number as serial.
 --image adds the container image of an OS in the index (IMAGE, by its digest) to its entry, for mowers that run the
 OS with Docker: the MowBite Updater of a mower on OpenMower offers it to the mowers models.txt of the folder names
 (docker/mower/models). The image has to be public, built from the commit of the entry and for arm64; the files of the
@@ -94,8 +96,9 @@ def current_index(work):
 
 # The index entry of a signed bundle.
 def entry_of(path, channel):
+    kernel = os.path.basename(path).startswith(f"mowbite-{bundle.KERNEL}-")
     try:
-        meta, _ = bundle.read_meta(path)
+        meta, _ = bundle.read_kernel_meta(path) if kernel else bundle.read_meta(path)
         bundle.verify(path, path + ".sig", meta["component"], SIGNERS)
     except (Refused, KeyError) as why:
         raise Stop(f"{path}: {why}")

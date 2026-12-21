@@ -71,6 +71,14 @@ class Paths:
         self.recovery = p + "/dev/disk/by-partlabel/recovery"
         self.kernel_checks = os.path.join(PACKAGE, "kernel", "checks.json")
         self.kernel_features = os.path.join(PACKAGE, "kernel", "features.json")
+        # Kernel updates over the app (kernel.py, updater.py): the tool of the rootfs that alone writes recovery, the
+        # note of a fall back it shares with the host, the limits of the platform that come with the host, and the
+        # update that waits for its result over the restarts (root only, there only meanwhile).
+        self.kernel_write = p + "/usr/lib/mowbite/kernel-write"
+        self.kernel_fallback = p + "/userdata/mowbite/kernel-write/fallback.json"
+        self.kernel_update = os.path.join(PACKAGE, "kernel", "update.json")
+        self.kernel_pending = p + mowbite_boot.VAR + "/kernel.json"
+        self.uptime = p + "/proc/uptime"
         # Profiles of NetworkManager; the host writes its WLAN profiles there as mowbite-wifi-*.nmconnection.
         self.nm_connections = p + "/etc/NetworkManager/system-connections"
         # The mobile modem (cellular.py): its pins, its settings and log (root only), the lock of its AT port, lpac.

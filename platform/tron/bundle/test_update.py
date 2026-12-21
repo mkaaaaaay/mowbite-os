@@ -1157,6 +1157,49 @@ class PublishTest(Base):
         self.assertNotEqual(done.returncode, 0)
         self.assertEqual(os.listdir(self.store), [])
 
+    # A kernel package as platform/tron/kernel/package.sh makes it, signed for namespace.
+    def kernel_package(self, release, namespace="mowbite-kernel"):
+        members = {"boot.itb": b"itb", "modules.tar": b"modules"}
+        members["kernel.json"] = json.dumps({
+            "schema": 1, "platform": "tron", "release": release, "inputs": "x", "approved": {},
+            "boot_itb": {"size": 3, "sha256": "0" * 64}, "modules_tar": {"size": 7, "sha256": "0" * 64}}).encode()
+        path = os.path.join(self.root, f"mowbite-kernel-{release}.tar.gz")
+        with tarfile.open(path, "w:gz") as tar:
+            for name, data in sorted(members.items()):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        if os.path.exists(path + ".sig"):
+            os.remove(path + ".sig")
+        subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", self.key, "-n", namespace, path],
+                       check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+        return path
+
+    def test_a_kernel_package_is_published_by_its_release_and_build(self):
+        release = "6.12.69-12-mowbite"
+        package = self.kernel_package(release)
+        # Not with signers that name no key for kernels, nor signed as another component.
+        self.assertNotEqual(self.publish(self.key, package).returncode, 0)
+        with open(os.environ["MOWBITE_SIGNERS"]) as f:
+            signers = f.read()
+        self.write(os.environ["MOWBITE_SIGNERS"], signers.replace("mowbite-index", "mowbite-index,mowbite-kernel"))
+        self.assertNotEqual(self.publish(self.key, self.kernel_package(release, "mowbite-os")).returncode, 0)
+        self.assertEqual(os.listdir(self.store), [])
+        done = self.publish(self.key, self.kernel_package(release), self.bundle(A))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        entry = next(e for e in self.index()["bundles"] if e["component"] == "kernel")
+        name = f"mowbite-kernel-{release}.tar.gz"
+        self.assertEqual({key: entry[key] for key in ("revision", "serial", "platforms", "url", "release", "file",
+                                                      "channel")},
+                         {"revision": release, "serial": 12, "platforms": ["tron"], "url": f"kernel-{release}/{name}",
+                          "release": f"kernel-{release}", "file": name, "channel": "preview"})
+        result, taken = self.taken("preview")
+        self.assertEqual((result["result"], taken), ("ok", [("kernel", release), ("os", A)]))
+        # A package that is no kernel package under that name is refused.
+        other = os.path.join(self.root, "mowbite-kernel-6.12.69-13-mowbite.tar.gz")
+        shutil.copyfile(self.bundle(B), other)
+        self.assertNotEqual(self.publish(self.key, other).returncode, 0)
+
 
 A, B, C, D, E = "aaaaaaa", "bbbbbbb", "ccccccc", "ddddddd", "eeeeeee"
 # An OS release by the twelve places of its commit, with an image for mowers that run it with Docker.

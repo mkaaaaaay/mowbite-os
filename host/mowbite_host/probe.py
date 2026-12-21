@@ -115,6 +115,18 @@ class Probe:
             reason = (self._state or {}).get("emergency_reason")
         return reason if isinstance(reason, int) else 0
 
+    # (charge of the battery in %, whether it charges) of a robot_state within STATE_FRESH s; None without one or
+    # without a level in it.
+    def power(self):
+        with self._lock:
+            state, state_t = self._state, self._state_t
+        if state_t is None or time.time() - state_t > STATE_FRESH:
+            return None
+        level = state.get("battery_percentage")
+        if isinstance(level, bool) or not isinstance(level, (int, float)) or not 0 <= level <= 1:
+            return None
+        return level * 100.0, state.get("is_charging") in (1, True)
+
     # Before the switch: the bits that stand now do not fail it.
     def begin(self):
         self._bits_before = self.bits() if self.hears() else 0

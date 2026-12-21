@@ -1,14 +1,44 @@
 """The kernel of a Tron: which one runs, whether the hardware MowBite OS needs came up under it, the
 features only the MowBite kernel brings, and the one trial start into a MowBite kernel the installer wrote to recovery.
-The rules come with the host (platform/tron/kernel/checks.json and features.json, copied in by pack.sh).
+The rules come with the host (platform/tron/kernel/checks.json, features.json and update.json, copied in by pack.sh).
+
+Kernel updates over the app go through kernel-write of the rootfs (Writer): boot keeps the fixed kernel the installer
+wrote, recovery takes the one of the app, and a starter early in each start restarts into it while its selection
+holds. The host never writes a partition itself.
 """
 import functools
 import json
 import os
 
-from mowbite_host import Refused, files, origin, trial
+from mowbite_host import Refused, bundle, command, files, origin, trial
 
 KINDS = ("mowbite", "vendor")
+# What update.json of the platform sets when it is there; the same names go out as kernel.times of update.status.
+# battery_min: the charge in % the gate of a kernel update asks for. expected_s: how long the restart into a new
+# kernel takes. guide_after_s: from when the app says that the mower goes back by itself. battery_after_s: from when
+# it asks for the battery to be taken off. check_s: how long after its start a kernel on trial has to be healthy.
+LIMITS = {"battery_min": 50, "expected_s": 60, "guide_after_s": 180, "battery_after_s": 1080, "check_s": 600}
+TIMES = ("expected_s", "guide_after_s", "battery_after_s", "check_s")
+# Why the starter kept the fixed kernel, as KERNEL_FALLBACK names it; any other code of it is STARTER_ERROR.
+STARTER_REASONS = {"SHA_MISMATCH": "SHA_MISMATCH", "COUNT_EXHAUSTED": "COUNT_EXHAUSTED", "NO_MODULES": "NO_MODULES",
+                   "SELECTION_DAMAGED": "SELECTION_DAMAGED", "NOT_BOOT_KERNEL": "NOT_BOOT_KERNEL",
+                   "DEVICE": "STARTER_DEVICE", "IO": "STARTER_IO"}
+# A refusal of kernel-write as a reason of UPDATE; any other is KERNEL_WRITE_FAILED.
+WRITER_REASONS = {"PACKAGE": "BAD_BUNDLE", "SPACE": "UPDATE_NO_SPACE", "NOT_APPROVED": bundle.PLATFORM_MISMATCH,
+                  "BUSY": "BUSY"}
+# kernel-write reads recovery back and unpacks modules: its longest step by far stays below this (s).
+WRITER_TIMEOUT = 600
+# status only reads; it is asked for before MowBite OS starts and from the main loop of the host.
+STATUS_TIMEOUT = 30
+
+
+# Whether this mower is a Tron: its board and the platform it runs as.
+def is_tron(paths, platform):
+    try:
+        with open(paths.device_tree, "rb") as f:
+            return b"rockchip,rk3588" in f.read() and platform == "tron"
+    except OSError:
+        return False
 
 
 def kernel(paths):
@@ -89,3 +119,94 @@ def check_probe(paths):
         raise Refused("NO_TRIAL_KERNEL", f"recovery cannot be read: {error.strerror or error}") from None
     if seen != meta["boot_itb"]["sha256"].lower():
         raise Refused("NO_TRIAL_KERNEL", "recovery does not carry the kernel on trial")
+
+
+@functools.lru_cache(maxsize=4)
+def _limits(path):
+    said = files.read_json(path) or {}
+    return {key: said[key] if isinstance(said.get(key), int) and not isinstance(said[key], bool) and said[key] > 0
+            else default for key, default in LIMITS.items()}
+
+
+# LIMITS with what the platform sets of them.
+def limits(paths):
+    return dict(_limits(paths.kernel_update))
+
+
+# Whether this mower takes kernels over the app: a Tron (told by the caller) on a MowBite kernel whose rootfs trusts
+# a signer for mowbite-kernel and brings kernel-write. The first MowBite kernel stays with the installer.
+def takes_updates(paths):
+    if kernel(paths)["kind"] != "mowbite" or not os.access(paths.kernel_write, os.X_OK):
+        return False
+    signers = files.read_text(paths.signers) or ""
+    return any(bundle.namespace(bundle.KERNEL) in _namespaces(line) for line in signers.splitlines())
+
+
+# The namespaces a line of allowed_signers holds for; none for a comment or a line without the option.
+def _namespaces(line):
+    if line.lstrip().startswith("#") or 'namespaces="' not in line:
+        return ()
+    return line.split('namespaces="', 1)[1].split('"', 1)[0].split(",")
+
+
+class Writer:
+    """kernel-write of the rootfs: one JSON line per call, exit 0 done, 1 refused {error, message}. Every answer but a
+    refusal tells {running, boot, vendor_exit, state, selection, start}."""
+
+    def __init__(self, paths, run=command.run):
+        self.paths, self.run = paths, run
+
+    # The answer of kernel-write <step>; Refused with its code as far as UPDATE names it, the code itself in code.
+    def call(self, step, *args):
+        try:
+            code, out, err = self.run([self.paths.kernel_write, step, *args],
+                                      timeout=STATUS_TIMEOUT if step == "status" else WRITER_TIMEOUT)
+        except OSError as error:
+            code, out, err = 127, "", str(error)
+        try:
+            answer = json.loads(out.strip().splitlines()[-1]) if out.strip() else None
+        except ValueError:
+            answer = None
+        if code == 0 and isinstance(answer, dict) and "error" not in answer:
+            return answer
+        said = answer if isinstance(answer, dict) else {}
+        refused = Refused(WRITER_REASONS.get(said.get("error"), "KERNEL_WRITE_FAILED"),
+                          f"kernel-write {step}: {said.get('error') or f'exit code {code}'}: "
+                          f"{said.get('message') or err or 'no answer'}")
+        refused.code = said.get("error")
+        raise refused
+
+
+# The release the selection of kernel-write names, None without a readable one.
+def selected(seen):
+    selection = seen.get("selection")
+    return selection.get("release") if isinstance(selection, dict) else None
+
+
+# boot or recovery: where the kernel that runs came from. Only the fixed kernel starts from boot; one from recovery
+# stays there when its selection is gone already.
+def slot(seen):
+    return "boot" if seen.get("running") == seen.get("boot") else "recovery"
+
+
+# Why the fixed kernel runs although release was selected: UNHEALTHY when the note of the host or of the platform's
+# deadline says so for it, else the reason of the starter.
+def fallback_reason(paths, seen, release):
+    note = files.read_json(paths.kernel_fallback)
+    if note is not None and note.get("release") == release:
+        return "UNHEALTHY"
+    start = seen.get("start")
+    code = start.get("reason") if isinstance(start, dict) else None
+    return STARTER_REASONS.get(code, "STARTER_ERROR")
+
+
+# Whether a kernel on trial of the installer waits in recovery (kernel-trial.json names what recovery holds) that is
+# not the fixed kernel yet: the installer and the app share recovery.
+def trial_open(paths, seen):
+    meta = _trial(paths)
+    if meta is None or meta["release"] == seen.get("boot"):
+        return False
+    try:
+        return origin.sha256(paths.recovery, meta["boot_itb"]["size"]) == meta["boot_itb"]["sha256"].lower()
+    except OSError:
+        return False

@@ -7,6 +7,11 @@ app/ and tools/; planner with version, interface, files_version and requires bes
 api {min, max, break} beside app/; host with base beside mowbite_host/. Only the copy in the stage folder is checked
 and unpacked: the file in the inbox may change after its signature was checked. What comes out of a bundle is never
 run as root, but the host itself, and a bundle of the planner, the app or the host holds no machine code.
+
+The kernel of a Tron comes as the package of platform/tron/kernel/package.sh, the same file the installer takes: a
+tar.gz of kernel.json, boot.itb and modules.tar without a folder, signed for mowbite-kernel. Its revision is the
+release of the kernel, its serial the build number in it. The host only unpacks it; kernel-write of the rootfs checks
+and writes it.
 """
 import json
 import os
@@ -22,7 +27,7 @@ from mowbite_host import Refused, compat
 FORMAT = 2
 # The largest bundle of each component, checked before its signature.
 MAX_BUNDLE = {"os": 300 * 1024 * 1024, "planner": 20 * 1024 * 1024, "app": 50 * 1024 * 1024,
-              "host": 5 * 1024 * 1024}
+              "host": 5 * 1024 * 1024, "kernel": 100 * 1024 * 1024}
 # What a bundle of the component has to hold beside bundle.json.
 NEEDS = {"planner": "planner/local_setup.bash", "app": "app/index.html", "host": "mowbite_host/__init__.py"}
 MAX_SIGNATURE = 64 * 1024
@@ -30,6 +35,11 @@ MAX_SIGNATURE = 64 * 1024
 SPACE_MARGIN = 100 * 1024 * 1024
 PRINCIPAL = "mowbite"
 REVISION = re.compile(r"[0-9a-f]{7,40}")
+KERNEL = "kernel"
+# The release of a MowBite kernel as uname -r tells it; its second part is the build number, raised with every build.
+KERNEL_RELEASE = re.compile(r"[0-9][0-9.]*-([0-9]+)-mowbite")
+KERNEL_FILES = ("boot.itb", "kernel.json", "modules.tar")
+MAX_KERNEL_JSON = 64 * 1024
 # The reason of a bundle built for other platforms than the one of this mower.
 PLATFORM_MISMATCH = "PLATFORM_MISMATCH"
 # The user that runs the OS; the libraries of a bundle are checked as this user.
@@ -114,7 +124,7 @@ def _copies(src, signature, stage_dir, limit, progress=None):
 
 
 def _checked(path, component):
-    meta, size = read_meta(path)
+    meta, size = read_kernel_meta(path) if component == KERNEL else read_meta(path)
     if meta["component"] != component:
         raise Refused("BAD_BUNDLE", f"the bundle is of {meta['component']}, not of {component}")
     return Bundle(path, meta, size)
@@ -181,6 +191,60 @@ def read_meta(path):
     _integer(meta, "base", 0)
     _check_fields(meta, {member.name for member in members if member.isfile()})
     return meta, sum(member.size for member in members)
+
+
+# The build number of the MowBite kernel release, by which kernels are ordered; None for any other text.
+def kernel_build(release):
+    match = KERNEL_RELEASE.fullmatch(release) if isinstance(release, str) else None
+    return int(match.group(1)) if match else None
+
+
+def _sized(entry):
+    return (isinstance(entry, dict) and isinstance(entry.get("size"), int) and not isinstance(entry["size"], bool)
+            and entry["size"] > 0 and isinstance(entry.get("sha256"), str))
+
+
+# What a signed kernel package says of itself, as the meta of a bundle (kernel: its kernel.json), and its bytes
+# unpacked. Sizes and sums of its files are checked by kernel-write, which alone writes them.
+def read_kernel_meta(path):
+    try:
+        with tarfile.open(path) as tar:
+            members = tar.getmembers()
+            if sorted(member.name for member in members) != list(KERNEL_FILES) or not all(
+                    member.isfile() for member in members):
+                raise Refused("BAD_BUNDLE", f"a kernel package holds the files {', '.join(KERNEL_FILES)} only")
+            sizes = {member.name: member.size for member in members}
+            if sizes["kernel.json"] > MAX_KERNEL_JSON:
+                raise Refused("BAD_BUNDLE", "kernel.json is too large")
+            said = json.load(tar.extractfile("kernel.json"))
+    except (tarfile.TarError, KeyError, OSError, ValueError, AttributeError) as error:
+        raise Refused("BAD_BUNDLE", f"the kernel package cannot be read: {error}")
+    if not isinstance(said, dict) or said.get("schema") != 1:
+        raise Refused("BAD_BUNDLE", "kernel.json is not of schema 1")
+    build = kernel_build(said.get("release"))
+    if not build:
+        raise Refused("BAD_BUNDLE", f"release {said.get('release')!r} in kernel.json is no MowBite kernel with a build")
+    if not _names([said.get("platform")]):
+        raise Refused("BAD_BUNDLE", "kernel.json names no platform")
+    for name, key in (("boot.itb", "boot_itb"), ("modules.tar", "modules_tar")):
+        if not _sized(said.get(key)) or said[key]["size"] != sizes[name]:
+            raise Refused("BAD_BUNDLE", f"{name} is not the size kernel.json names")
+    meta = {"format": FORMAT, "component": KERNEL, "revision": said["release"], "serial": build, "date": None,
+            "platforms": [said["platform"]], "kernel": said}
+    return meta, sum(sizes.values())
+
+
+# The three files of a staged kernel package in folder, new and for root only; the folder.
+def unpack_kernel(staged, folder, progress=None):
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder, mode=0o700)
+    try:
+        with tarfile.open(staged.path) as tar:
+            tar.extractall(folder, members=_counted(tar, staged.size, progress) if progress else None, filter="data")
+    except (tarfile.TarError, OSError) as error:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise Refused("BAD_BUNDLE", f"the kernel package cannot be unpacked: {error}")
+    return folder
 
 
 # What bundle.json of the planner and the app has to name, and the file the component is used through.
