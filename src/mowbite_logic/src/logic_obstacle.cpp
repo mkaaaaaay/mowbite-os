@@ -201,6 +201,7 @@ std::optional<AvoidCircle> ObstaclePart::TakeBumped(double now_s) {
 }
 
 void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool driving) {
+  const bool after_gap = !last_at_ || now_s - *last_at_ > config_.stale;
   // A circle goes once the track in it ended in view (its place seen free) while the sensors see and the status before
   // was fresh; else it stays without one. A confirmed object inside a circle without a track is its track from then
   // on.
@@ -245,6 +246,17 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
   slow_ = sample.slow || std::any_of(sample.tracks.begin(), sample.tracks.end(), [](const ObstacleTrackSample& t) {
            return t.confirmed && t.zone == kZoneSlow;
          });
+  // The sensors ahead see kBlindClear s on end only in statuses without a gap.
+  if (last_.sight) {
+    blind_since_.reset();
+    if (after_gap) seeing_since_.reset();
+    if (!seeing_since_) seeing_since_ = now_s;
+    if (now_s - *seeing_since_ >= kBlindClear) blind_ = false;
+  } else {
+    seeing_since_.reset();
+    if (!blind_since_) blind_since_ = now_s;
+    if (now_s - *blind_since_ >= kBlindSlowAfter) blind_ = true;
+  }
   const auto holders = Holders(sample);
   if (driving && mode() >= 1) {
     for (const auto* track : holders) Note(track->id, Armed() ? "stopped" : "would_stop");
@@ -301,6 +313,12 @@ void ObstaclePart::Tick(double now_s) {
     expected_since_.reset();
   } else if (!expected_since_) {
     expected_since_ = now_s;
+  }
+  // No status counts as no sight, from the last one on (or since one was expected).
+  if (const auto age = StatusAge(now_s); age && *age > config_.stale) {
+    seeing_since_.reset();
+    if (!blind_since_) blind_since_ = now_s - *age;
+    if (now_s - *blind_since_ >= kBlindSlowAfter) blind_ = true;
   }
   if (!last_at_ || now_s - *last_at_ <= config_.stale) return;
   fresh_ = false;

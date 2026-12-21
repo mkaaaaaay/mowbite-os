@@ -476,7 +476,8 @@ class LogicCore {
   void OnObstacleStatus(const ObstacleSample& sample, double now_s);
   // obstacle_mode, and obstacle_mode_max of hw/capabilities.
   void SetObstacleMode(int setting, int mode_max);
-  // logic/drive_gate for paths with gate: go while no obstacle holds the mower, slow for a person or animal ahead.
+  // logic/drive_gate for paths with gate: go while no obstacle holds the mower, slow for a person or animal ahead or
+  // sensors ahead without sight (ObstaclePart::BlindSlow).
   bool GateGo() const;
   bool GateSlow() const;
   // A path given to the follower now has to follow logic/drive_gate: the hold is armed, and it is a leg of MOWING, a
@@ -664,6 +665,10 @@ class LogicCore {
   void Pause(int why, const Reason& reason);
   // The hold of ObstaclePart on MOWING (kPauseObstacle) and DOCKING; notes for obstacles/action.
   void ApplyObstacleHold();
+  // Tells when the obstacle part made the mower slow for blind sensors ahead or ended it; before: BlindSlow before.
+  void TellBlindSlow(bool before);
+  // The tick of the obstacle part, telling of it.
+  void TickObstacles(double now_s);
   // The mower drives by itself now: a leg of the job or of docking towards the station.
   bool ObstacleDriving() const;
   // The mower drives by itself over the map: a leg of the job, of docking in the map, or drive_to.

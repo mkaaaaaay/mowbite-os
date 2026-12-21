@@ -3,5 +3,5 @@
 std_msgs/Header header
 # False while the logic holds the mower for an obstacle.
 bool go
-# A person or animal ahead: at most speed_slow of the follower.
+# A person or animal ahead, or the sensors ahead blind for 10 s: at most speed_slow of the follower.
 bool slow

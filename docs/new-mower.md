@@ -844,13 +844,15 @@ An obstacle sensor must:
 
 **Modes and calibration:** Controlled by `obstacle_mode_max` in `hw/capabilities` (default `1`, show only). Raise to `2`
 (stop) only after measuring detection range and latency per class on the mower and counting stops recorded in show-only
-mode. Raise to `3` (avoid) only after observing real stops and measuring braking distance and clearance. List calibrated
-levels in `obstacle_sensitivities` (subset of `careful`, `normal`, `relaxed`, in that order; empty offers no choice) and
-follow `hw/obstacle_sensitivity` (unknown values default to `normal`). Only `OBJECT` thresholds change across
-sensitivity levels; persons and animals require the same score at every level. Expose a level only after measuring its
-misses and false stops. Leave `mowbite_obstacles` zone and confirmation parameters at their defaults until the sensor is
-measured. Before measuring lens calibration manually, check whether the camera module stores one (Tron: per-unit
-calibration in the module's EEPROM).
+mode. Raise to `3` (avoid) only after observing real stops and measuring braking distance and clearance. From `2` on,
+sensors ahead that report no sight for 10 s (dark, covered, no signal) cap the speed at the follower's `speed_slow`
+until they see again for 3 s: report `sight` false honestly, and set `speed_slow` to a speed safe to drive blind. List
+calibrated levels in `obstacle_sensitivities` (subset of `careful`, `normal`, `relaxed`, in that order; empty offers no
+choice) and follow `hw/obstacle_sensitivity` (unknown values default to `normal`). Only `OBJECT` thresholds change
+across sensitivity levels; persons and animals require the same score at every level. Expose a level only after
+measuring its misses and false stops. Leave `mowbite_obstacles` zone and confirmation parameters at their defaults until
+the sensor is measured. Before measuring lens calibration manually, check whether the camera module stores one (Tron:
+per-unit calibration in the module's EEPROM).
 
 **Narrow strips** (mown forward and exited in reverse): the blade is always off in reverse. A mower without a watch
 sensor backs out blind; before running the first strip, measure what stops it in reverse and how far it travels.

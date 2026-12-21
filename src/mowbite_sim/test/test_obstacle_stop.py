@@ -4,7 +4,8 @@ simulated Tron reports the camera stereo, obstacle_mode_max 2 and the levels car
 and obstacle_sensitivity careful, which the logic tells the sensors. Checked on the true pose of fake_tron: an object
 stops the mower with the blade off before it and it goes on once the place is seen free; a person slows it, stops it
 farther off and lets it go on after it walked away; an animal beside the mower out of view holds it until the user
-continues; after a person right at the nose it waits 30 s; without sight nothing stops it.
+continues; after a person right at the nose it waits 30 s; without sight nothing stops it, and after 10 s without
+it drives no faster than speed_slow until the camera sees again for 3 s.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_obstacle_stop.py
 """
@@ -185,3 +186,24 @@ class TestObstacleStop(ObstacleSim, unittest.TestCase):
         STAGE.place()
         p.flags()
         self.assertTrue(p.wait(lambda: p.obstacles is not None and p.obstacles.sight, 10))
+
+    def test_07_blind_for_ten_seconds_it_drives_slow_until_it_sees_again(self):
+        p = self.probe
+        # Seeing 3 s on end first: a slow drive from the dark of test_06 has ended.
+        self.assertTrue(p.wait(lambda: p.gate is not None and not p.gate.slow, 10), "slow with sight")
+        p.flags(obstacles_dark=1)
+        dark = time.time()
+        self.assertTrue(p.wait(lambda: p.gate.slow, 16), "not slow without sight")
+        self.assertGreater(time.time() - dark, 9.0)
+        # A second to brake, then on lanes as in turns at most speed_slow.
+        time.sleep(1.5)
+        speeds = []
+        end = time.time() + 8.0
+        while time.time() < end:
+            speeds.append(p.speed())
+            time.sleep(0.5)
+        self.assertLessEqual(max(speeds), SPEED_SLOW + 0.05, speeds)
+        self.assertGreater(max(speeds), 0.1, speeds)
+        p.flags()
+        self.assertTrue(p.wait(lambda: not p.gate.slow, 8), "still slow with sight")
+        self.assertTrue(p.wait(lambda: p.speed() > SPEED_SLOW + 0.1, 60), "never faster than speed_slow again")

@@ -50,6 +50,11 @@ struct ObstacleSample {
   bool slow = false;
 };
 
+// The sensors ahead without sight this long (s) while obstacles hold the mower: it drives slow (DriveGate slow, the
+// speed_slow of the follower) until they see again for kBlindClear s.
+constexpr double kBlindSlowAfter = 10.0;
+constexpr double kBlindClear = 3.0;
+
 struct ObstacleConfig {
   // s the stop zone has to be seen free before the mower goes on; near_wait when a thing in it came nearer to the nose
   // than near_ahead (m), where the sensor sees only what stands higher.
@@ -176,9 +181,15 @@ class ObstaclePart {
   bool Holding() const {
     return hold_;
   }
-  // A person or animal lies ahead in the zone to go slow; a stale status keeps what the last one said.
+  // A person or animal lies ahead in the zone to go slow, or the sensors ahead are blind (BlindSlow); a stale status
+  // keeps what the last one said.
   bool Slow() const {
-    return Armed() && slow_;
+    return Armed() && (slow_ || blind_);
+  }
+  // The sensors ahead did not see, or no status came, for kBlindSlowAfter s, and they have not seen kBlindClear s
+  // since (why: OBSTACLE_SIGHT, OBSTACLE_STATUS_MISSING).
+  bool BlindSlow() const {
+    return Armed() && blind_;
   }
   // OBSTACLE with kind (the most of what held it: PERSON, ANIMAL, then OBJECT, UNKNOWN).
   Reason Why() const;
@@ -285,6 +296,10 @@ class ObstaclePart {
   // The first tick with obstacle_mode show or more since it was off.
   std::optional<double> expected_since_;
   bool slow_ = false;
+  // Since when the sensors ahead do not see, since when they see again, and whether that makes the mower slow.
+  std::optional<double> blind_since_;
+  std::optional<double> seeing_since_;
+  bool blind_ = false;
   bool hold_ = false;
   // The worst kind that held it, and whether a thing came within near_ahead, in this hold.
   std::string kind_;

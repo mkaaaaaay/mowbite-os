@@ -129,6 +129,68 @@ TEST(ObstaclePart, APersonWithoutAPlaceSlowsTheMower) {
   EXPECT_FALSE(part.Slow());
 }
 
+TEST(ObstaclePart, SensorsAheadBlindFor10sSlowTheMowerUntilTheySee3s) {
+  ObstaclePart part = Armed();
+  const ObstacleSample blind = Seen({}, false);
+  Feed(part, blind, 0, 9.9, true);
+  EXPECT_FALSE(part.Slow());
+  Feed(part, blind, 10.0, 10.0, true);
+  EXPECT_TRUE(part.Slow());
+  EXPECT_TRUE(part.BlindSlow());
+  // Seeing for a moment changes nothing; 3 s on end end it.
+  Feed(part, Seen({}), 10.1, 11.0, true);
+  Feed(part, blind, 11.1, 11.1, true);
+  Feed(part, Seen({}), 11.2, 14.1, true);
+  EXPECT_TRUE(part.Slow());
+  Feed(part, Seen({}), 14.25, 14.25, true);
+  EXPECT_FALSE(part.Slow());
+  // Blind again: 10 s anew.
+  Feed(part, blind, 14.3, 24.2, true);
+  EXPECT_FALSE(part.Slow());
+  Feed(part, blind, 24.35, 24.35, true);
+  EXPECT_TRUE(part.Slow());
+}
+
+TEST(ObstaclePart, NoStatusFor10sSlowsTheMowerTooAndSightCountsAnewAfterAGap) {
+  ObstaclePart part = Armed();
+  part.Tick(0);
+  part.OnStatus(Seen({}), 0.1, true);
+  part.Tick(5.0);
+  EXPECT_FALSE(part.Slow());
+  part.Tick(10.05);
+  EXPECT_FALSE(part.Slow());
+  part.Tick(10.2);
+  EXPECT_TRUE(part.Slow());
+  // Seeing for 3 s ends it, counted from the first status after the gap.
+  Feed(part, Seen({}), 10.3, 13.2, true);
+  EXPECT_TRUE(part.Slow());
+  Feed(part, Seen({}), 13.35, 13.35, true);
+  EXPECT_FALSE(part.Slow());
+  // A gap between statuses that see starts the 3 s again.
+  Feed(part, Seen({}, false), 13.4, 23.5, true);
+  ASSERT_TRUE(part.Slow());
+  part.OnStatus(Seen({}), 23.6, true);
+  Feed(part, Seen({}), 25.0, 27.9, true);
+  EXPECT_TRUE(part.Slow());
+  Feed(part, Seen({}), 28.05, 28.05, true);
+  EXPECT_FALSE(part.Slow());
+}
+
+TEST(ObstaclePart, BlindSensorsSlowOnlyWhileObstaclesHoldTheMower) {
+  ObstaclePart part;
+  part.SetMode(1, 3);
+  Feed(part, Seen({}, false), 0, 12, true);
+  EXPECT_FALSE(part.Slow());
+  part.SetMode(2, 3);
+  EXPECT_TRUE(part.Slow());
+  // An unreadable track sees nothing either.
+  ObstaclePart unread = Armed();
+  ObstacleTrackSample bad = Track(1, "OBJECT", kNone);
+  bad.ahead = NAN;
+  Feed(unread, Seen({bad}), 0, 10.5, true);
+  EXPECT_TRUE(unread.Slow());
+}
+
 TEST(ObstaclePart, AStatusThatDoesNotComeIsMissingWhileTheModeWantsOne) {
   ObstaclePart part;
   part.Tick(1.0);

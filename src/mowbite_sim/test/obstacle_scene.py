@@ -10,8 +10,8 @@ import tempfile
 import time
 
 import rclpy
-from mowbite_msgs.msg import MapStatus, MqttPublish, ObstacleStatus, RobotPose, RobotState, RpcError, RpcResponse
-from mowbite_msgs.msg import RpcRequest
+from mowbite_msgs.msg import DriveGate, MapStatus, MqttPublish, ObstacleStatus, RobotPose, RobotState, RpcError
+from mowbite_msgs.msg import RpcRequest, RpcResponse
 from mowbite_msgs.srv import ReplaceMap, SetPose
 from std_msgs.msg import String
 
@@ -104,7 +104,8 @@ class Stage:
 
 
 class ObstacleProbe(SimProbe):
-    """The probe on the stack: map, pose, robot state and obstacles status, actions, RPC, and the true track."""
+    """The probe on the stack: map, pose, robot state, obstacles status and the gate of the logic, actions, RPC, and
+    the true track."""
 
     def __init__(self, name, stage, lawn):
         super().__init__(name, state=stage.state, flags=stage.flags, log=stage.rx)
@@ -113,12 +114,14 @@ class ObstacleProbe(SimProbe):
         self.pose = None
         self.robot = None
         self.obstacles = None
+        self.gate = None
         self.sensitivity = None
         self.node.create_subscription(String, "hw/obstacle_sensitivity", self._set("sensitivity"), LATCHED)
         self.node.create_subscription(MapStatus, "map/status", self._set("status"), LATCHED)
         self.node.create_subscription(RobotPose, "localization/pose", self._set("pose"), 10)
         self.node.create_subscription(RobotState, "bridge/robot_state", self._set("robot"), 10)
         self.node.create_subscription(ObstacleStatus, "obstacles/status", self._set("obstacles"), 10)
+        self.node.create_subscription(DriveGate, "logic/drive_gate", self._set("gate"), 10)
         self.node.create_subscription(MqttPublish, "bridge/publish", self._publish, 100)
         self.action_pub = self.node.create_publisher(String, "bridge/action", 10)
         self.rpc_pub = self.node.create_publisher(RpcRequest, "bridge/rpc/request", 10)

@@ -400,8 +400,14 @@ void LogicCore::WatchObstacleStatus(double now_s) {
   }
 }
 
-void LogicCore::AgeObstacles(double now_s) {
+void LogicCore::TickObstacles(double now_s) {
+  const bool blind = obstacle_part_.BlindSlow();
   obstacle_part_.Tick(now_s);
+  TellBlindSlow(blind);
+}
+
+void LogicCore::AgeObstacles(double now_s) {
+  TickObstacles(now_s);
   SettleBump(now_s);
   ApplyObstacleHold();
 }
@@ -586,12 +592,23 @@ void LogicCore::OnObstacleStatus(const ObstacleSample& sample, double now_s) {
   const bool leaving = state_ == State::kUndocking && undocking_.Leaving();
   obstacle_part_.SetMotion((leg && leg->reverse) || backing || (leaving && !ContactsBack()),
                            (leg && leg->living_only) || leaving);
+  const bool blind = obstacle_part_.BlindSlow();
   obstacle_part_.OnStatus(sample, now_s, ObstacleDriving());
+  TellBlindSlow(blind);
   ApplyObstacleHold();
 }
 
+void LogicCore::TellBlindSlow(bool before) {
+  if (obstacle_part_.BlindSlow() == before) return;
+  Notify(before ? "Obstacles: the sensors ahead see again, the speed is free"
+                : "Obstacles: the sensors ahead did not see for " + std::to_string(static_cast<int>(kBlindSlowAfter)) +
+                      " s, slow until they see again");
+}
+
 void LogicCore::SetObstacleMode(int setting, int mode_max) {
+  const bool blind = obstacle_part_.BlindSlow();
   obstacle_part_.SetMode(setting, mode_max);
+  TellBlindSlow(blind);
   ApplyObstacleHold();
 }
 

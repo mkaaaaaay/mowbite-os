@@ -886,7 +886,7 @@ void LogicCore::OnTick(double now_s) {
                     .With("bits", mowbite_api::EmergencyNameList(reason_)));
   }
   WatchAnnouncement();
-  obstacle_part_.Tick(now_s);
+  TickObstacles(now_s);
   WatchObstacleStatus(now_s);
   SettleBump(now_s);
   ApplyObstacleHold();
