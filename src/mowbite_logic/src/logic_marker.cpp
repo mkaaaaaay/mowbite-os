@@ -51,7 +51,7 @@ std::optional<DockStartHint> DockingPart::StartHint(CoreFacts core) const {
   DockStartHint hint;
   if (core.PoseGood()) hint.heading = std::remainder(map.heading - station.heading, 2 * M_PI);
   const double limit = core.DockAccuracyLimit();
-  if (map.position_accuracy <= limit) {
+  if (DockAccurate(map, limit)) {
     const double c = std::cos(station.heading);
     const double s = std::sin(station.heading);
     const double dx = map.x - station.x;
@@ -107,6 +107,8 @@ std::string DockingPart::MarkerMapCheck(CoreAccess core, bool gate) {
   const auto& marker = marker_.pose();
   if (!station || !core.PoseGood() || !marker) return "";
   const PoseSnapshot& map = *mower;  // NOLINT(bugprone-unchecked-optional-access): good means there is one
+  // RTK float says nothing against the marker.
+  if (map.rtk_float) return "";
   const DockPose by_marker = StationByMarker(map.x, map.y, map.heading, *marker);
   // The position of the map errs by its accuracy on top of the limit of the reference check.
   std::string problem = MarkerMapProblem(by_marker, *station,
@@ -403,6 +405,7 @@ Reason DockingPart::GateProblem(CoreAccess core, GateMiss* miss) {
   };
   if (!marker_docking_) {
     if (!mower || !mower->orientation_valid) return failed("at the gate there was no position with a heading");
+    if (mower->rtk_float) return failed("at the gate the position was RTK float, not fixed");
     const double across = docking_.Across(mower->x, mower->y);
     NoteGate(core, across, docking_.HeadingOff(mower->heading), mower->position_accuracy);
     return failed(

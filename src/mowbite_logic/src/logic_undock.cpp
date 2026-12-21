@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <optional>
 #include <string>
 #include <utility>
@@ -64,6 +65,36 @@ void LogicCore::OnChargeOff(bool ok, const std::string& message) {
     return;
   }
   undocking_.OnChargeOff(CoreAccess(*this), ok, message);
+}
+
+Reason LogicCore::AccuracyReason(float accuracy, double limit) const {
+  char text[160];
+  std::snprintf(text, sizeof(text), "Position accuracy %.3f m is worse than %.3f m", accuracy, limit);
+  return Reason("POSITION_ACCURACY", text).With("accuracy", accuracy).With("limit", limit);
+}
+
+Reason LogicCore::PositionProblem(bool need_heading) const {
+  if (!pose_) return Reason("NO_POSITION", "No position from the localization");
+  // On the docking station the reference check sets the heading, and it wants a better position; until then the
+  // spread of the heading counts not.
+  const bool docked = DockContact();
+  const double limit = docked ? DockAccuracyLimit() : config_.max_position_accuracy;
+  const float accuracy =
+      docked ? std::min(pose_->position_accuracy, pose_->position_accuracy_at_heading) : pose_->position_accuracy;
+  if (!(accuracy <= limit)) {
+    Reason why = AccuracyReason(accuracy, limit);
+    if (docked) why.message += " on the docking station";
+    return why;
+  }
+  if (docked && pose_->rtk_float) {
+    Reason why = AccuracyReason(accuracy, limit);
+    why.message = "The position on the docking station comes from RTK float, its reference check needs RTK fixed";
+    return why;
+  }
+  if (!pose_->orientation_valid && !docked && need_heading && !assume_heading_) {
+    return Reason("NO_HEADING", "The heading is not aligned yet");
+  }
+  return {};
 }
 
 }  // namespace mowbite_logic

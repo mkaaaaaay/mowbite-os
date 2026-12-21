@@ -422,9 +422,10 @@ AreaRecorder::Result AreaRecorder::RecordDock() {
   if (!map_writable_) return Refuse(action, map_reason_);
   if (!pose_) return Refuse(action, NoPosition());
   // As exact as docking needs it: a station recorded worse puts the marker beside it (MARKER_MISMATCH).
-  if (!(pose_->accuracy <= config_.dock_position_accuracy)) {
+  if (pose_->rtk_float || !(pose_->accuracy <= config_.dock_position_accuracy)) {
     return Refuse(action, Reason("POSITION_ACCURACY", "Position accuracy " + Metres(pose_->accuracy) +
-                                                          " m, the docking station needs " +
+                                                          (pose_->rtk_float ? " m from RTK float" : " m") +
+                                                          ", the docking station needs RTK fixed with " +
                                                           Metres(config_.dock_position_accuracy) + " m or better")
                               .With("accuracy", pose_->accuracy)
                               .With("limit", config_.dock_position_accuracy));
@@ -604,13 +605,15 @@ bool AreaRecorder::TakeBackReversing(double x, double y, double heading) {
   return true;
 }
 
-void AreaRecorder::OnPose(double x, double y, double heading, float position_accuracy, bool heading_valid) {
-  pose_ = Pose{x, y, position_accuracy, heading_valid};
+void AreaRecorder::OnPose(double x, double y, double heading, float position_accuracy, bool heading_valid,
+                          bool rtk_float) {
+  pose_ = Pose{x, y, position_accuracy, heading_valid, rtk_float};
   if (!recording_) return;
-  if (!(position_accuracy <= config_.max_position_accuracy)) {
+  if (rtk_float || !(position_accuracy <= config_.max_position_accuracy)) {
     const Reason reason = Reason("POSITION_ACCURACY", "Position accuracy " + Metres(position_accuracy) +
-                                                          " m, points need " + Metres(config_.max_position_accuracy) +
-                                                          " m or better")
+                                                          (rtk_float ? " m from RTK float" : " m") +
+                                                          ", points need RTK fixed with " +
+                                                          Metres(config_.max_position_accuracy) + " m or better")
                               .With("accuracy", position_accuracy)
                               .With("limit", config_.max_position_accuracy);
     if (collect_requested_) {

@@ -62,6 +62,8 @@ struct PoseSnapshot {
   float position_accuracy = 999;
   float orientation_accuracy = 999;
   bool orientation_valid = false;
+  // The position comes from RTK float: not for the station, a recording or a start again near a hard edge.
+  bool rtk_float = false;
   // position_accuracy without the part of the heading, for the station: its reference check sets the heading.
   float position_accuracy_at_heading = 999;
 };
@@ -174,6 +176,11 @@ struct LogicConfig {
 // The accuracy docking and the recording of the docking station need (m).
 inline double DockAccuracyLimit(const LogicConfig& config) {
   return std::min(config.dock_max_position_accuracy, config.max_position_accuracy);
+}
+
+// The position is as good as the docking station and its reference need: within limit, and never from RTK float.
+inline bool DockAccurate(const PoseSnapshot& pose, double limit) {
+  return !pose.rtk_float && pose.position_accuracy <= limit;
 }
 
 // Why the battery voltages of the config do not fit (critical < empty < full), empty when they do.

@@ -155,6 +155,10 @@ bool CoreFacts::PoseGood() const {
   return read_->PoseGood();
 }
 
+bool CoreFacts::PoseFixed() const {
+  return read_->PoseFixed();
+}
+
 Reason CoreFacts::PositionProblem() const {
   return read_->PositionProblem();
 }

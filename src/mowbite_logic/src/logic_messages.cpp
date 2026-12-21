@@ -124,6 +124,7 @@ PoseSnapshot ToPose(const mowbite_msgs::msg::RobotPose& msg) {
   // A publisher that leaves it out (0) gets no allowance for the heading.
   pose.position_accuracy_at_heading =
       msg.position_accuracy_at_heading > 0 ? msg.position_accuracy_at_heading : msg.position_accuracy;
+  pose.rtk_float = msg.rtk_float;
   return pose;
 }
 

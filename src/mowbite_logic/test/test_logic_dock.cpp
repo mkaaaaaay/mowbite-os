@@ -80,6 +80,21 @@ void StartChecking(TestCore& core) {
 
 }  // namespace
 
+// RTK float is no position for the reference check, however good it calls itself.
+TEST(DockStart, OnTheContactsRtkFloatIsNoPosition) {
+  TestCore core = Docked();
+  PoseSnapshot pose = PoseAt(kDock.x, kDock.y, 0.02f, false);
+  pose.rtk_float = true;
+  core.OnPose(pose);
+  const Reason why = core.StartProblem();
+  EXPECT_EQ(why.code, "POSITION_ACCURACY");
+  EXPECT_NE(why.message.find("RTK float"), std::string::npos);
+  EXPECT_FALSE(Enabled(core, "mowing.start"));
+  pose.rtk_float = false;
+  core.OnPose(pose);
+  EXPECT_TRUE(core.StartProblem().empty()) << core.StartProblem().code;
+}
+
 TEST(DockStart, OnTheContactsNoHeadingIsNeededButAStricterPosition) {
   TestCore core = Docked();
   EXPECT_TRUE(core.StartProblem().empty()) << core.StartProblem().code;

@@ -690,6 +690,8 @@ class LogicCore {
   // with why as the reason of the event DOCKING.
   void EndJob(bool finished, bool home, const Reason& why = Reason());
   bool PoseGood() const;
+  // PoseGood and not from RTK float: what a drive that waited for the position starts again with.
+  bool PoseFixed() const;
   // The lock of the drive-on after every change of the emergency and of the pose.
   void WatchDriveOn();
   // The lock stands from where the mower is now.

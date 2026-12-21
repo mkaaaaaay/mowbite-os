@@ -1214,7 +1214,8 @@ void MowingPart::Leave(CoreAccess core) {
 
 void MowingPart::TickGpsWait(CoreAccess core, double now_s) {
   if (pause_ & kPauseGps) {
-    if (!core.PoseGood()) {
+    // RTK float does not start the mower again: near a hard edge the follower would end the path at once.
+    if (!core.PoseFixed()) {
       gps_good_since_.reset();
     } else if (!gps_good_since_) {
       gps_good_since_ = now_s;

@@ -245,6 +245,8 @@ class DockingPart {
   bool docking_hold_ = false;
   std::optional<Reason> docking_failure_;
   bool docking_gps_wait_ = false;
+  // RTK float at the gate was waited for once in this try.
+  bool gate_float_waited_ = false;
   bool docking_obstacle_wait_ = false;
   std::optional<double> docking_gps_since_;
   std::optional<double> docking_gps_good_since_;

@@ -793,6 +793,24 @@ TEST(LogicMowing, AfterBadGpsItGoesOnByItselfOnceThePositionIsGoodLongEnough) {
   EXPECT_EQ(core.OnAction("mowing.continue"), ActionResult::kRejected);
 }
 
+// RTK float lets a drive go on, it does not start one again: the wait asks for RTK fixed.
+TEST(LogicMowing, AfterBadGpsRtkFloatDoesNotStartTheMowerAgain) {
+  LogicConfig config;
+  config.gps_wait_time = 10;
+  TestCore core = Following(config);
+  core.OnLegEnded(LegEnd::kGps, 2, Reason("POSITION_ACCURACY", "RTK float near a hard edge"));
+  PoseSnapshot on_float = PoseAt(2, 2);
+  on_float.rtk_float = true;
+  core.OnPose(on_float);
+  core.OnTick(100);
+  core.OnTick(130);
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+  core.OnPose(PoseAt(2, 2));
+  core.OnTick(131);
+  core.OnTick(141);
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+}
+
 TEST(LogicMowing, GpsSettingsCountAtOnceAndOnlyIdleTakesSettings) {
   TestCore core = Ready();
   EXPECT_TRUE(core.Idle());

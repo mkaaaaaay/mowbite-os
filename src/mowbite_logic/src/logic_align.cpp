@@ -28,7 +28,7 @@ Reason AlignPart::RoomProblem(CoreFacts core) const {
   const PoseSnapshot& pose = *core.pose();
   char text[200];
   const double limit = core.DockAccuracyLimit();
-  if (!(pose.position_accuracy <= limit)) {
+  if (!DockAccurate(pose, limit)) {
     std::snprintf(text, sizeof(text),
                   "to align itself the mower needs RTK fixed (%.3f m, %.3f m needed); wait for it or drive the mower "
                   "1 to 2 m straight ahead by hand",
@@ -81,7 +81,7 @@ bool AlignPart::Tick(CoreAccess core, double now_s) {
   // logic/drive_gate does not reach this drive: a thing that holds the mower ends it.
   if (why.empty() && core.obstacle_part().Holding()) why = core.obstacle_part().Why();
   char text[160];
-  if (why.empty() && !(pose->position_accuracy <= core.DockAccuracyLimit())) {
+  if (why.empty() && !DockAccurate(*pose, core.DockAccuracyLimit())) {
     std::snprintf(text, sizeof(text), "the position became worse than RTK fixed (%.3f m) while aligning",
                   pose->position_accuracy);
     why = NoHeading("ACCURACY", text);

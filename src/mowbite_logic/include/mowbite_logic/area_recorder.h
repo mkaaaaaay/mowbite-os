@@ -173,8 +173,8 @@ class AreaRecorder {
     return trimmed_points_;
   }
   // heading (rad) counts only with heading_valid: the localization has its heading, else base_link may be off by the
-  // antenna offset.
-  void OnPose(double x, double y, double heading, float position_accuracy, bool heading_valid);
+  // antenna offset. rtk_float: the position comes from RTK float, which gives no points and no docking station.
+  void OnPose(double x, double y, double heading, float position_accuracy, bool heading_valid, bool rtk_float = false);
   // The pose got too old.
   void OnPoseLost();
   // The localization jumped back onto GPS.
@@ -291,6 +291,7 @@ class AreaRecorder {
     double y;
     float accuracy;
     bool heading_valid;
+    bool rtk_float;
   };
   std::optional<Pose> pose_;
   bool accuracy_blocked_ = false;

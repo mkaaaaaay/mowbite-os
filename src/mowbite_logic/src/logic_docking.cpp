@@ -131,6 +131,7 @@ void DockingPart::BeginDocking(CoreAccess core) {
   realigns_ = 0;
   realign_out_ = false;
   docking_gps_wait_ = false;
+  gate_float_waited_ = false;
   docking_obstacle_wait_ = false;
   docking_gps_since_.reset();
   docking_gps_good_since_.reset();
@@ -164,7 +165,8 @@ void DockingPart::NextDockingTry(CoreAccess core) {
     return;
   }
   const bool may_use_marker = Guided(core) && !try_by_position_;
-  if (!pose_now || !core.PoseGood()) {
+  // A try by the map starts on RTK fixed: its gate takes nothing else.
+  if (!pose_now || !core.PoseFixed()) {
     // A marker in sight may guide the try without the map, then without the comparison.
     if (may_use_marker && DockPoseGood(core)) return ChooseGuide(core);
     WaitForDockingGps(core);
@@ -366,9 +368,17 @@ void DockingPart::OnDockingLegEnded(CoreAccess core, LegEnd end, const Reason& r
       }
       break;
     case DockingLeg::Kind::kLine: {
+      // RTK float at the gate is no miss the first time: the try waits for RTK fixed like one that lost its
+      // position. The second time in a try it is a miss, so that a station where RTK fixed does not hold ends the
+      // docking.
+      if (!marker_docking_ && core.pose() && core.pose()->rtk_float && !std::exchange(gate_float_waited_, true)) {
+        WaitForDockingGps(core);
+        break;
+      }
       GateMiss miss = GateMiss::kNone;
       const Reason gate = GateProblem(core, &miss);
       if (gate.empty()) {
+        gate_float_waited_ = false;
         core.Notify("Docking: through the gate, onto the contacts");
         docking_leg_due_ = Legs().AfterGate();
       } else if (miss == GateMiss::kAccuracy || miss == GateMiss::kNone || !Realign(core, "gate", gate.message)) {
@@ -609,6 +619,7 @@ void DockingPart::CountDockingFailure(CoreAccess core, Reason why, bool last) {
   realigned_ = false;
   nudged_ = false;
   realign_out_ = false;
+  gate_float_waited_ = false;
   // In a series of docking.test the first failure ends it.
   const bool again = docking_.Failed() && !last && !Series();
   const char* type = again ? "DOCKING_RETRY" : "DOCKING_FAILED";
@@ -656,7 +667,7 @@ void DockingPart::TickDocking(CoreAccess core, double now_s) {
   if (marker_docking_) return TickMarkerDocking(core, now_s);
   if (!docking_gps_wait_) return;
   if (!docking_gps_since_) docking_gps_since_ = now_s;
-  if (core.PoseGood()) {
+  if (core.PoseFixed()) {
     if (!docking_gps_good_since_) docking_gps_good_since_ = now_s;
     if (now_s - *docking_gps_good_since_ < core.config().gps_wait_time) return;
     docking_gps_wait_ = false;
@@ -677,7 +688,7 @@ void DockingPart::TickDocking(CoreAccess core, double now_s) {
     why = Reason("NO_HEADING", std::string(text) + ": the heading is not known");
   } else {
     why = core.AccuracyReason(mower->position_accuracy, core.config().max_position_accuracy);
-    why.message = std::string(text) + ": " + why.message;
+    why.message = std::string(text) + ": " + (core.PoseGood() ? "only RTK float" : why.message);
   }
   CountDockingFailure(core, why, true);
 }
@@ -957,7 +968,7 @@ void DockingPart::Learn(CoreAccess core) {
   const auto& pose = core.pose();
   if (!learning_ || redock_ || docking_test_ || marker_docking_ || try_by_marker_ || !pose || !core.dock()) return;
   // Only where the position was as good as the station needs, RTK fixed (G19 confirmed the charge already).
-  if (!core.RtkFixed() || !pose->orientation_valid || !(pose->position_accuracy <= core.DockAccuracyLimit())) return;
+  if (!core.RtkFixed() || !pose->orientation_valid || !DockAccurate(*pose, core.DockAccuracyLimit())) return;
   DockedSample sample;
   sample.station = OffsetOnStation(*core.dock(), core.ContactsBack(), pose->x, pose->y, pose->heading);
   if (contact_along_ && contact_fixed_) sample.contact_along = contact_along_;

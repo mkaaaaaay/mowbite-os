@@ -56,6 +56,7 @@ class CoreFacts {
   std::optional<double> UndockDistance(double x, double y) const;
   bool CanDock() const;
   bool PoseGood() const;
+  bool PoseFixed() const;
   Reason PositionProblem() const;
   const std::vector<Ring>& drivable() const;
   const std::vector<Ring>& obstacles() const;

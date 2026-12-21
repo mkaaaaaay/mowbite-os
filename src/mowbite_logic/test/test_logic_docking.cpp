@@ -1291,6 +1291,91 @@ TEST(DockingStart, DocksFromIdle) {
   EXPECT_EQ(core.StartDocking().code, "BUSY");
 }
 
+TEST(Docking, RtkFloatAtTheGateWaitsForRtkFixedAndCountsNoTry) {
+  TestCore core = AtTheGate();
+  PoseSnapshot pose = PoseAt(-0.74, 0.0, 0.0);
+  pose.rtk_float = true;
+  core.OnPose(pose);
+  core.TakeEvents();
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  EXPECT_FALSE(Find(core.TakeEvents(), "DOCKING_RETRY"));
+  EXPECT_FALSE(core.TakeDockingLeg());
+  EXPECT_TRUE(core.DockingHistoryNow().tries().empty());
+  // RTK float keeps it waiting, RTK fixed for gps_wait_time lets it go on.
+  core.OnTick(0.0);
+  core.OnTick(15.0);
+  EXPECT_FALSE(core.TakeDockingLeg());
+  pose.rtk_float = false;
+  core.OnPose(pose);
+  core.OnTick(16.0);
+  core.OnTick(30.0);
+  EXPECT_TRUE(core.TakeDockingLeg());
+  EXPECT_FALSE(Find(core.TakeEvents(), "DOCKING_RETRY"));
+}
+
+TEST(Docking, RtkFloatAtTheGateASecondTimeCountsTheTry) {
+  TestCore core = AtTheGate();
+  PoseSnapshot gate = PoseAt(-0.74, 0.0, 0.0);
+  gate.rtk_float = true;
+  core.OnPose(gate);
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  ASSERT_FALSE(core.TakeDockingLeg());
+  // RTK fixed came back: on along the legs of this try until it stands at the gate again, on float again.
+  core.OnPose(PoseAt(-0.74, 0.0, 0.0));
+  core.OnTick(0.0);
+  core.OnTick(15.0);
+  bool again = false;
+  for (int i = 0; i < 6 && !again; i++) {
+    const auto leg = core.TakeDockingLeg();
+    ASSERT_TRUE(leg) << i;
+    again = leg->kind == DockingLeg::Kind::kLine;
+    core.OnPose(again ? gate : PoseAt(-0.21, 0.01, Rad(3)));
+    if (again) core.TakeEvents();
+    core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  }
+  ASSERT_TRUE(again);
+  // Out to the approach point, then the try counts.
+  Take(core, DockingLeg::Kind::kOut);
+  core.OnPose(PoseAt(-0.21, 0.0, 0.0));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  const auto events = core.TakeEvents();
+  const Event* retry = Find(events, "DOCKING_RETRY");
+  ASSERT_TRUE(retry);
+  EXPECT_NE(retry->details["message"].get<std::string>().find("RTK float"), std::string::npos) << retry->details;
+  // The next try waits once again.
+  for (int i = 0; i < 6; i++) {
+    const auto leg = core.TakeDockingLeg();
+    ASSERT_TRUE(leg) << i;
+    const bool line = leg->kind == DockingLeg::Kind::kLine;
+    core.OnPose(line ? gate : PoseAt(-0.21, 0.01, Rad(3)));
+    core.TakeEvents();
+    core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+    if (!line) continue;
+    EXPECT_FALSE(core.TakeDockingLeg());
+    EXPECT_TRUE(core.TakeEvents().empty());
+    return;
+  }
+  FAIL() << "no line in the next try";
+}
+
+TEST(DockingStart, OnRtkFloatItWaitsForRtkFixed) {
+  TestCore core = Ready();
+  ASSERT_EQ(core.OnAction(kStart), ActionResult::kDone);
+  PoseSnapshot pose = PoseAt(2.0, 0.5, M_PI);
+  pose.rtk_float = true;
+  core.OnPose(pose);
+  core.TakeEvents();
+  ASSERT_EQ(core.OnAction(kAbortMowing), ActionResult::kDone);
+  EXPECT_TRUE(core.Docking());
+  EXPECT_FALSE(core.TakeDockingLeg());
+  core.OnTick(0.0);
+  pose.rtk_float = false;
+  core.OnPose(pose);
+  core.OnTick(5.0);
+  core.OnTick(15.0);
+  Take(core, DockingLeg::Kind::kApproach);
+}
+
 TEST(DockingStart, WithABadPositionItWaitsForAGoodOne) {
   TestCore core = Ready();
   ASSERT_EQ(core.OnAction(kStart), ActionResult::kDone);

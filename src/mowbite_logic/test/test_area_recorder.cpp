@@ -744,6 +744,27 @@ TEST(RecorderDock, NeedsAnAccuratePositionAndAWritableMap) {
   EXPECT_EQ(recorder.SubState(), "");
 }
 
+// RTK float gives no points and no docking station, whatever accuracy it tells.
+TEST(Recorder, NoPointsAndNoStationFromRtkFloat) {
+  AreaRecorder recorder = Writable();
+  recorder.OnAction("recording.ring_start");
+  recorder.OnPose(0, 0, 0, 0.02f, true);
+  recorder.OnPose(1, 0, 0, 0.02f, true, true);
+  recorder.OnPose(2, 0, 0, 0.02f, true, true);
+  EXPECT_EQ(recorder.current().size(), 1u);
+  auto events = recorder.TakeEvents();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].details["reason"], "POSITION_ACCURACY");
+  EXPECT_NE(events[0].details["message"].get<std::string>().find("RTK float"), std::string::npos);
+  recorder.OnPose(2, 0, 0, 0.02f, true);
+  EXPECT_EQ(recorder.current().size(), 2u);
+  AreaRecorder station = Writable();
+  station.OnPose(0, 0, 0, 0.02f, true, true);
+  EXPECT_EQ(station.OnAction("recording.dock"), AreaRecorder::Result::kRefused);
+  station.OnPose(0, 0, 0, 0.02f, true);
+  EXPECT_EQ(station.OnAction("recording.dock"), AreaRecorder::Result::kDone);
+}
+
 // Points good enough for an outline (0.1 m) put the station beside the marker: it needs what docking needs.
 TEST(RecorderDock, TakesItsPointsOnlyAsExactAsDockingNeeds) {
   AreaRecorder recorder = Writable();

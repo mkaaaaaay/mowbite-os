@@ -146,7 +146,8 @@ void LogicCore::OnPose(const PoseSnapshot& pose) {
   WatchDriveOn();
   if (state_ == State::kDocking) WatchMarkerNear();
   if (state_ != State::kAreaRecording) return;
-  recording_.recorder().OnPose(pose.x, pose.y, pose.heading, pose.position_accuracy, pose.orientation_valid);
+  recording_.recorder().OnPose(pose.x, pose.y, pose.heading, pose.position_accuracy, pose.orientation_valid,
+                               pose.rtk_float);
   recording_.PullRecorder(CoreAccess(*this));
 }
 
@@ -702,6 +703,10 @@ bool LogicCore::PoseGood() const {
          std::isfinite(pose_->x) && std::isfinite(pose_->y) && std::isfinite(pose_->heading);
 }
 
+bool LogicCore::PoseFixed() const {
+  return PoseGood() && !pose_->rtk_float;
+}
+
 Reason LogicCore::Busy() const {
   if (state_ == State::kIdle) {
     if (undocking_.dock_check() == DockCheck::kNone) return {};
@@ -720,31 +725,6 @@ Reason LogicCore::Unsafe() const {
   if (!safety_measured_) {
     return Reason("NO_SAFETY_MEASUREMENT",
                   "No safety measurement of this platform (hw/capabilities): mowing and driving are blocked");
-  }
-  return {};
-}
-
-Reason LogicCore::AccuracyReason(float accuracy, double limit) const {
-  char text[160];
-  std::snprintf(text, sizeof(text), "Position accuracy %.3f m is worse than %.3f m", accuracy, limit);
-  return Reason("POSITION_ACCURACY", text).With("accuracy", accuracy).With("limit", limit);
-}
-
-Reason LogicCore::PositionProblem(bool need_heading) const {
-  if (!pose_) return Reason("NO_POSITION", "No position from the localization");
-  // On the docking station the reference check sets the heading, and it wants a better position; until then the
-  // spread of the heading counts not.
-  const bool docked = DockContact();
-  const double limit = docked ? DockAccuracyLimit() : config_.max_position_accuracy;
-  const float accuracy =
-      docked ? std::min(pose_->position_accuracy, pose_->position_accuracy_at_heading) : pose_->position_accuracy;
-  if (!(accuracy <= limit)) {
-    Reason why = AccuracyReason(accuracy, limit);
-    if (docked) why.message += " on the docking station";
-    return why;
-  }
-  if (!pose_->orientation_valid && !docked && need_heading && !assume_heading_) {
-    return Reason("NO_HEADING", "The heading is not aligned yet");
   }
   return {};
 }
