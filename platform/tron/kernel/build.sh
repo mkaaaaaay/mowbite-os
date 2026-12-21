@@ -18,6 +18,7 @@ GCC_URL=https://developer.arm.com/-/media/Files/downloads/gnu-a/10.3-2021.07/bin
 GCC_SHA256=1e33d53dea59c8de823bbdfe0798280bdcd138636c7060da9d77a97ded095a84
 # Raised for every build that goes to a mower: each build has its own release name, so the modules of the kernel on
 # boot and of the one on trial in recovery lie side by side. The name ends in -mowbite, which the rootfs looks for.
+# Never set back, also not for a new kernel version: mowbite-host orders kernels by this number (index serial).
 BUILD=11
 RELEASE=6.12.69-$BUILD-mowbite
 # Fixed build stamps (the commit time of the source), so the same inputs give the same files.

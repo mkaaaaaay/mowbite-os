@@ -30,7 +30,8 @@ host_files() {
     mkdir -p "$2"
     git -C "$repo" archive "$commit" host/mowbite_host | tar -x -C "$2" --strip-components=1
     mkdir -p "$2/mowbite_host/kernel"
-    git -C "$repo" archive "$commit" platform/tron/kernel/checks.json platform/tron/kernel/features.json |
+    git -C "$repo" archive "$commit" platform/tron/kernel/checks.json platform/tron/kernel/features.json \
+        platform/tron/kernel/update.json |
         tar -x -C "$2/mowbite_host/kernel" --strip-components=3
     bundle_json host "{\"commit\": \"$commit\", \"serial\": $serial, \"base\": $base}" > "$2/bundle.json"
 }

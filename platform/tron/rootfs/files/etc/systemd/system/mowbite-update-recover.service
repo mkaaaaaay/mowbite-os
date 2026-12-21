@@ -3,6 +3,8 @@ Description=MowBite OS, planner and app back to their installation before an unf
 ConditionPathExists=|/opt/mowbite/pending
 ConditionPathExists=|/opt/mowbite-planner/pending
 ConditionPathExists=|/opt/mowbite-app/pending
+# A kernel update waiting for its result: the OS starts held after every restart until then.
+ConditionPathExists=|/var/lib/mowbite-host/kernel.json
 Before=mowbite-os.service
 # Inbox, downloads and recoveries live on /userdata, never under its empty mount point in the rootfs.
 RequiresMountsFor=/userdata

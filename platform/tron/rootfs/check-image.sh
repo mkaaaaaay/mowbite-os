@@ -206,7 +206,7 @@ diff -r --exclude=__pycache__ --exclude=kernel "$HERE/../../../host/mowbite_host
 result "library of mowbite-host as in host/ of the repo" $?
 # pack.sh puts the kernel rules of the Tron beside the library, in mowbite_host/kernel.
 same=0
-for f in checks.json features.json; do
+for f in checks.json features.json update.json; do
     cmp -s "$HERE/../kernel/$f" "$TREE/usr/lib/mowbite-host/mowbite_host/kernel/$f" || same=1
 done
 result "kernel rules of mowbite-host as in platform/tron/kernel" $same
@@ -247,6 +247,8 @@ for d in $places; do
     grep -qx "ConditionPathExists=|$d/pending" "$TREE/etc/systemd/system/mowbite-update-recover.service"
     result "mowbite-update-recover for $d" $?
 done
+grep -qx 'ConditionPathExists=|/var/lib/mowbite-host/kernel.json' "$TREE/etc/systemd/system/mowbite-update-recover.service"
+result "mowbite-update-recover for a kernel update" $?
 grep -q 'readlink -e /opt/mowbite-planner/active)' "$TREE/usr/lib/mowbite/os-setup"
 result "os-setup takes the planner active names" $?
 test "$(readlink "$TREE/etc/systemd/system/multi-user.target.wants/mowbite-host.service")" = ../mowbite-host.service

@@ -642,8 +642,8 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
    (Tron: `mowbite-crash`). Verify both clean power-off and reboot.
 5. Define `checks.json` for the installer's trial boot: include only paths present when a driver is bound and subsystems
    powered at boot across all hardware variants, naming devices at their driver paths. Currently `pack.sh` reads
-   `checks.json` and `features.json` only from `platform/tron/kernel/`; another platform needs its own path wired up
-   there first.
+   `checks.json`, `features.json` and `update.json` only from `platform/tron/kernel/`; another platform needs its own
+   path wired up there first.
 6. Kernel updates from the app (optional; Tron: `/usr/lib/mowbite/kernel-write`): measure first what the bootloader
    does with a broken kernel (the Tron's U-Boot hangs on a FIT with a wrong hash and never tries another partition).
    Keep a fixed kernel that only the installer writes (Tron: boot) and put the app's kernel on a second partition
@@ -653,6 +653,8 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
    confirms a healthy kernel (three starts). A timer (`mowbite-kernel-deadline`, 15 min) sends an unconfirmed kernel
    back when the host never confirms, never while the fixed kernel runs. Print each decision before asking for the
    restart, and let both units take SIGTERM as success: the restart ends them.
+   `update.json` beside `checks.json` gives the host the battery minimum for a kernel update and the times the app
+   shows around the restarts (`expected_s`, `guide_after_s`, `battery_after_s`, `check_s`), measured on the mower.
 
 ### 4.7 Optional host features
 
