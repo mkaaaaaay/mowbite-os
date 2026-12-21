@@ -154,6 +154,13 @@ class KernelUpdates:
                 "fallback": fallback and {key: fallback.get(key) for key in ("reason", "release", "t")},
                 "times": {key: limits[key] for key in kernel.TIMES}, "restart": self._kernel_restart}
 
+    # kernel_trial_hold of update.status: the hold stands for a kernel that is selected and not confirmed. Not while
+    # recovery is still written, nor on the way back to the fixed kernel, which is never on trial.
+    def _kernel_trial_hold(self):
+        waits = self._kernel_waits
+        return (waits is not None and waits.get("op") == "install"
+                and (waits.get("done") is True or kernel.kernel(self.paths)["release"] == waits.get("release")))
+
     def _kernel_note(self, record):
         with self._lock:
             self._kernel_waits = record
@@ -496,8 +503,13 @@ class KernelUpdates:
                 print(f"kernel: {release or 'the selected kernel'} did not start, {reason}: the fixed kernel runs",
                       flush=True)
                 self._changed()
-        elif seen.get("running") == kernel.selected(seen) and not self._kernel_adopt(seen):
-            threading.Thread(target=self._confirm_again, name="kernel-confirm", daemon=True).start()
+        elif seen.get("running") == kernel.selected(seen):
+            if self._kernel_adopt(seen):
+                # Asked for first: kernel_trial_hold tells a hold that stands.
+                self._keep_hold()
+                self._changed()
+            else:
+                threading.Thread(target=self._confirm_again, name="kernel-confirm", daemon=True).start()
 
     # A healthy start of the selected kernel gives it all its starts again; what an update left staged goes then.
     def _confirm_again(self):

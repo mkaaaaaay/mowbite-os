@@ -296,6 +296,7 @@ class Updater(KernelUpdates):
                     "auto": self.state["auto"]["enabled"]})
             origin = self.state["origin"]
             return {**self._phase, "components": components, "kernel": self._kernel_shown(),
+                    "kernel_trial_hold": self._kernel_trial_hold(),
                     "auto": dict(self.state["auto"]), "last": self.state["last"],
                     "origin": {"channel": origin["channel"], "url": net.INDEX_URL if self.net else None,
                                "downloading": bool(self.net and self.net.busy()), **(origin["last"] or {})}}

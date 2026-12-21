@@ -954,6 +954,44 @@ class CheckTest(KernelBase):
         self.settle()
         self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
 
+    def test_the_status_tells_the_hold_for_a_kernel_on_trial_also_in_idle(self):
+        self.assertFalse(self.updater.status()["kernel_trial_hold"])
+        self.install()
+        # Not while recovery is written, from the selection on.
+        self.assertEqual([status["kernel_trial_hold"] for status in self.told if status["phase"] == "switching"],
+                         [False, True])
+        self.assertTrue(self.updater.status()["kernel_trial_hold"])
+        files.remove(self.paths.kernel_pending)
+        self.tron.restart()
+        self.write(self.paths.osrelease, K12 + "\n")
+        self.fake.stop()
+        self.fake.boot += "+"
+        self.write(self.paths.boot_id, self.fake.boot + "\n")
+        self.updater = self.host()
+        self.fake.start()
+        self.assertFalse(self.updater.status()["kernel_trial_hold"])
+        files.remove(self.paths.hold)
+        told = []
+        self.updater.on_change = lambda status: told.append((status["phase"], status["kernel_trial_hold"], self.held()))
+        # Taken up by the host itself, selected by hand: no update runs, the hold stands and is told at once.
+        self.updater.kernel_due()
+        self.assertEqual(told, [("idle", True, True)])
+        self.updater.on_change = self.told.append
+        last = self.settle()
+        self.assertEqual(last["result"], "installed")
+        self.assertFalse(self.updater.status()["kernel_trial_hold"])
+        self.assertFalse(self.told[-1]["kernel_trial_hold"])
+
+    def test_the_status_tells_the_hold_past_the_result_while_the_trial_stands(self):
+        self.install()
+        self.restart()
+        self.tron.selection = {"error": "SELECTION_DAMAGED"}
+        self.tron.refuse.update(deselect="IO", cleanup="IO")
+        self.settle()
+        self.assertTrue(self.held())
+        self.assertTrue(self.updater.status()["kernel_trial_hold"])
+        self.assertTrue(self.told[-1]["kernel_trial_hold"])
+
     def by_hand(self):
         """K12 runs on trial after a start no update of the host waits for; the new host."""
         self.install()
@@ -1496,6 +1534,8 @@ class RollbackTest(KernelBase):
         self.assertEqual((status["phase"], status["revision"], status["kernel"]["restart"]["slot"]),
                          ("switching", K11, "boot"))
         self.assertTrue(self.held())
+        # Held for the way back, not for a kernel on trial.
+        self.assertFalse(status["kernel_trial_hold"])
         self.restart()
         last = self.settle()
         self.assertEqual((last["result"], last["revision"]), ("installed", K11))
