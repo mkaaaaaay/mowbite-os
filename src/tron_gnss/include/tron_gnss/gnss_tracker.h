@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <string>
 
 #include "mowbite_gnss/geodesy.h"
 #include "mowbite_gnss/solution.h"
@@ -16,9 +17,9 @@ using mowbite_gnss::LocalFrame;
 using mowbite_gnss::Solution;
 
 struct GnssConfig {
-  // Accuracy per fix type while the receiver gives no error estimate (GST) for the epoch. With one, the estimate counts,
-  // never better than accuracy_rtk_fixed_m for RTK fixed (driving on Tron 1: p90 1.5 cm, 2026-11-15) and never better
-  // than min_accuracy_not_fixed_m for the rest. A fixed solution counted as float is worth no more than
+  // Accuracy per fix type while the receiver gives no error estimate (GST) for the epoch. With one, the estimate
+  // counts, never better than accuracy_rtk_fixed_m for RTK fixed (driving on Tron 1: p90 1.5 cm, 2026-11-15) and never
+  // better than min_accuracy_not_fixed_m for the rest. A fixed solution counted as float is worth no more than
   // accuracy_rtk_float_m, whatever the receiver estimates.
   double accuracy_rtk_fixed_m = 0.02;
   double accuracy_rtk_float_m = 0.3;
@@ -44,10 +45,15 @@ struct GnssConfig {
   double max_correction_age_s = 30.0;
   // RTK fixed counts as float while the receiver's own error estimate (GST, worst axis, 1 sigma) is above this, the
   // accuracy mowing needs anyway (max_position_accuracy), so that it stops no more often; 0 turns it off. The estimate
-  // of the GGA's epoch counts, else the latest one at most gst_max_age_s before it.
+  // of the GGA's epoch counts, else the latest one at most gst_max_age_s before it, by the receiver's time of day and
+  // by the host's clock. Of several estimates for one epoch the worst counts.
   double gst_fixed_max_m = 0.10;
   double gst_max_age_s = 1.5;
 };
+
+// Empty when the accuracy figures are usable: all accuracies and gst_max_age_s finite and above 0, gst_fixed_max_m
+// finite and not below 0. Else what is wrong; a NaN or negative figure would turn checks off.
+std::string ConfigError(const GnssConfig& config);
 
 // The receiver's error estimates (GST, worst axis) by the solution of the pose they went with.
 struct GstStats {
@@ -153,11 +159,12 @@ class GnssTracker {
   struct Gst {
     double utc_s;
     double sigma_m;
+    double received_s;
   };
   void SetMotion(bool valid, const std::optional<double>& speed, const std::optional<double>& course, double now_s);
-  void SetGst(const GstData& gst);
-  // The receiver's error estimate for a GGA of this time, if one is recent enough.
-  std::optional<double> GstFor(double utc_s) const;
+  void SetGst(const GstData& gst, double now_s);
+  // The receiver's error estimate for a GGA of this time received at now_s, if one is recent enough.
+  std::optional<double> GstFor(double utc_s, double now_s) const;
   void Count(const GnssPose& pose, const std::optional<double>& sigma);
   // The motion of the recent RTK fixed positions into pose, or nothing.
   void MotionFromFixes(GnssPose& pose);

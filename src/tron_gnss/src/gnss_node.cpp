@@ -17,6 +17,8 @@
 #include <rclcpp_components/register_node_macro.hpp>
 #include <sensor_msgs/msg/nav_sat_fix.hpp>
 #include <std_msgs/msg/string.hpp>
+#include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -78,6 +80,7 @@ class GnssNode : public rclcpp::Node {
     config.min_accuracy_not_fixed_m = declare_parameter("min_accuracy_not_fixed", config.min_accuracy_not_fixed_m);
     config.gst_fixed_max_m = declare_parameter("gst_fixed_max", config.gst_fixed_max_m);
     config.gst_max_age_s = declare_parameter("gst_max_age", config.gst_max_age_s);
+    if (const std::string error = tron::ConfigError(config); !error.empty()) throw std::invalid_argument(error);
     gst_fixed_max_m_ = config.gst_fixed_max_m;
     max_correction_age_s_ = config.max_correction_age_s;
     tron::BoardConfig board;
@@ -364,7 +367,7 @@ class GnssNode : public rclcpp::Node {
     if (tracker_->uncertain_fixed() != reported_uncertain_) {
       reported_uncertain_ = tracker_->uncertain_fixed();
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 10000,
-                           "RTK fixed with an error estimate of %.3f m from the receiver (limit %.3f m): counted as float",
+                           "RTK fixed with a receiver error estimate of %.3f m (limit %.3f m): counted as float",
                            tracker_->last_uncertain_sigma(), gst_fixed_max_m_);
     }
     if (now - last_gst_report_ >= kGstReportS) {

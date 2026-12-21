@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
+#include <vector>
 
 namespace tron {
 
@@ -30,6 +32,25 @@ double Way(const Enu& a, const Enu& b) {
 
 }  // namespace
 
+std::string ConfigError(const GnssConfig& config) {
+  const std::vector<std::pair<const char*, double>> above_zero = {
+      {"accuracy_rtk_fixed", config.accuracy_rtk_fixed_m},
+      {"accuracy_rtk_float", config.accuracy_rtk_float_m},
+      {"accuracy_dgps", config.accuracy_dgps_m},
+      {"accuracy_single", config.accuracy_single_m},
+      {"accuracy_dead_reckoning", config.accuracy_dead_reckoning_m},
+      {"min_accuracy_not_fixed", config.min_accuracy_not_fixed_m},
+      {"gst_max_age", config.gst_max_age_s},
+  };
+  for (const auto& [name, value] : above_zero) {
+    if (!std::isfinite(value) || value <= 0.0) return std::string(name) + " must be finite and above 0";
+  }
+  if (!std::isfinite(config.gst_fixed_max_m) || config.gst_fixed_max_m < 0.0) {
+    return "gst_fixed_max must be finite and not below 0";
+  }
+  return {};
+}
+
 void GnssTracker::SetMotion(bool valid, const std::optional<double>& speed, const std::optional<double>& course,
                             double now_s) {
   if (valid && speed && course) {
@@ -39,23 +60,30 @@ void GnssTracker::SetMotion(bool valid, const std::optional<double>& speed, cons
   }
 }
 
-void GnssTracker::SetGst(const GstData& gst) {
+void GnssTracker::SetGst(const GstData& gst, double now_s) {
   std::optional<double> sigma;
   for (const auto& value : {gst.semi_major_m, gst.lat_m, gst.lon_m}) {
     if (value) sigma = std::max(sigma.value_or(0.0), *value);
   }
+  // Another estimate for the same epoch (another talker): the worst counts, one without figures takes none away.
+  if (gst_ && std::fabs(Elapsed(gst_->utc_s, gst.utc_s)) < 1e-6 && now_s - gst_->received_s <= config_.gst_max_age_s) {
+    if (sigma) gst_->sigma_m = std::max(gst_->sigma_m, *sigma);
+    return;
+  }
   // An epoch without an estimate leaves none for the next GGA either.
   if (sigma) {
-    gst_ = Gst{gst.utc_s, *sigma};
+    gst_ = Gst{gst.utc_s, *sigma, now_s};
   } else {
     gst_.reset();
   }
 }
 
-std::optional<double> GnssTracker::GstFor(double utc_s) const {
+std::optional<double> GnssTracker::GstFor(double utc_s, double now_s) const {
   if (!gst_) return std::nullopt;
   const double d = Elapsed(gst_->utc_s, utc_s);
   if (d < -1e-6 || d > config_.gst_max_age_s + 1e-6) return std::nullopt;
+  // The time of day alone repeats after a day.
+  if (now_s - gst_->received_s > config_.gst_max_age_s + 1e-6) return std::nullopt;
   return gst_->sigma_m;
 }
 
@@ -81,7 +109,7 @@ std::optional<GnssPose> GnssTracker::Update(const NmeaMessage& message, double n
       SetMotion(message.vtg.valid, message.vtg.speed_mps, message.vtg.course_deg, now_s);
       return std::nullopt;
     case NmeaMessage::Type::kGst:
-      SetGst(message.gst);
+      SetGst(message.gst, now_s);
       return std::nullopt;
     case NmeaMessage::Type::kBoardRtk: return std::nullopt;
     case NmeaMessage::Type::kGga: break;
@@ -99,7 +127,7 @@ std::optional<GnssPose> GnssTracker::Update(const NmeaMessage& message, double n
     fixes_.clear();
     return std::nullopt;
   }
-  const std::optional<double> sigma = GstFor(gga.utc_s);
+  const std::optional<double> sigma = GstFor(gga.utc_s, now_s);
   // The receiver's estimate where there is one, never better than least; the nominal figure without.
   auto accuracy = [&sigma](double nominal, double least) { return sigma ? std::max(*sigma, least) : nominal; };
   const double least = config_.min_accuracy_not_fixed_m;

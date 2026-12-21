@@ -44,7 +44,7 @@ struct VtgData {
   std::optional<double> course_deg;
 };
 
-// Error estimate of the receiver for one epoch (GST), 1 sigma in m; empty fields stay empty.
+// Error estimate of the receiver for one epoch (GST), 1 sigma in m; empty or zero fields stay empty.
 struct GstData {
   double utc_s = 0;
   std::optional<double> semi_major_m;  // along the worst axis of the error ellipse

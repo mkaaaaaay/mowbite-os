@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 #include <optional>
 
 #include "tron_gnss/gnss_tracker.h"
@@ -641,6 +642,75 @@ TEST_F(TrackerTest, EstimatesAcrossMidnight) {
   auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 0.2), 0);
   ASSERT_TRUE(pose);
   EXPECT_EQ(pose->solution, Solution::kRtkFloat);
+}
+
+TEST_F(TrackerTest, AnotherTalkerOfTheSameEpochTakesNoDoubtAway) {
+  // An empty estimate of the same epoch keeps the one before.
+  tracker.Update(Gst(50000.0, 0.15), 0);
+  tracker.Update(Gst(50000.0, std::nullopt), 0);
+  auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.0), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFloat);
+  // A smaller one of a single system does not replace the combined one.
+  tracker.Update(Gst(50001.0, 0.15), 0);
+  tracker.Update(Gst(50001.0, 0.01), 0);
+  pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50001.0), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFloat);
+  EXPECT_DOUBLE_EQ(tracker.last_uncertain_sigma(), 0.15);
+  // The worse one coming second counts as well.
+  tracker.Update(Gst(50002.0, 0.01), 0);
+  tracker.Update(Gst(50002.0, 0.15), 0);
+  pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50002.0), 0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFloat);
+}
+
+TEST_F(TrackerTest, AnEstimateADayOldDoesNotCount) {
+  // Same time of day, received a day before by the host's clock.
+  tracker.Update(Gst(50000.0, 0.15), 0);
+  auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.0), 86400.0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFixed);
+  EXPECT_DOUBLE_EQ(pose->accuracy_m, 0.02);
+  // Received just before, it counts.
+  tracker.Update(Gst(50001.0, 0.15), 86400.9);
+  pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50001.0), 86401.0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFloat);
+}
+
+TEST_F(TrackerTest, AnEstimateOfTheSameTimeADayLaterIsANewOne) {
+  tracker.Update(Gst(50000.0, 0.01), 0);
+  tracker.Update(Gst(50000.0, 0.15), 86400.0);
+  auto pose = tracker.Update(Gga(4, 52.0, 9.0, 60.0, 50000.0), 86400.0);
+  ASSERT_TRUE(pose);
+  EXPECT_EQ(pose->solution, Solution::kRtkFloat);
+}
+
+TEST(GnssTracker, ConfigErrorNamesFiguresThatTurnChecksOff) {
+  EXPECT_EQ(ConfigError(GnssConfig{}), "");
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  using Field = double GnssConfig::*;
+  for (Field field : {&GnssConfig::accuracy_rtk_fixed_m, &GnssConfig::accuracy_rtk_float_m,
+                      &GnssConfig::accuracy_dgps_m, &GnssConfig::accuracy_single_m,
+                      &GnssConfig::accuracy_dead_reckoning_m, &GnssConfig::min_accuracy_not_fixed_m,
+                      &GnssConfig::gst_max_age_s}) {
+    for (double bad : {nan, inf, 0.0, -0.1}) {
+      GnssConfig config;
+      config.*field = bad;
+      EXPECT_NE(ConfigError(config), "") << bad;
+    }
+  }
+  GnssConfig off;
+  off.gst_fixed_max_m = 0.0;
+  EXPECT_EQ(ConfigError(off), "");
+  for (double bad : {nan, inf, -0.1}) {
+    GnssConfig config;
+    config.gst_fixed_max_m = bad;
+    EXPECT_NE(ConfigError(config), "") << bad;
+  }
 }
 
 TEST(GnssTracker, ZeroLimitIgnoresTheEstimate) {

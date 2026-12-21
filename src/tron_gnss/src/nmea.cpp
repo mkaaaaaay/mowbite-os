@@ -130,10 +130,10 @@ bool ParseVtg(const std::vector<std::string>& f, VtgData& out) {
   return true;
 }
 
-// A sigma of GST: empty, malformed or negative gives nullopt.
+// A sigma of GST: empty, malformed, zero or negative gives nullopt; zero is no estimate.
 std::optional<double> Sigma(const std::string& s) {
   auto v = Number(s);
-  if (v && *v < 0.0) return std::nullopt;
+  if (v && *v <= 0.0) return std::nullopt;
   return v;
 }
 

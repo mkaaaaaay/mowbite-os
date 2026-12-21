@@ -312,6 +312,17 @@ TEST(Nmea, GstWithEmptyOrNegativeSigmasKeepsThemEmpty) {
   EXPECT_FALSE(g.alt_m);
 }
 
+TEST(Nmea, GstWithZeroSigmaKeepsItEmpty) {
+  NmeaParser parser;
+  auto out = Parse(parser, Sentence("GNGST,101530.00,0.9,0.000,0.000,0.0,0.000,0.0,0.000"));
+  ASSERT_EQ(out.size(), 1u);
+  const GstData& g = out[0].gst;
+  EXPECT_FALSE(g.semi_major_m);
+  EXPECT_FALSE(g.lat_m);
+  EXPECT_FALSE(g.lon_m);
+  EXPECT_FALSE(g.alt_m);
+}
+
 TEST(Nmea, GstWithoutTimeOrTooShortIsMalformed) {
   NmeaParser parser;
   auto out = Parse(parser, Sentence("GNGST,,0.62,0.016,0.009,35.1,0.012,0.014,0.030") +
