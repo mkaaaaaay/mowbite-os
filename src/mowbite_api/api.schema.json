@@ -32517,13 +32517,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Nutze weiter den bisherigen Kernel. Sichere das Protokoll für eine Meldung.",
-            "help": "Der neue Kernel ist nicht gesund gestartet, deshalb läuft wieder der bisherige Kernel.",
+            "fix": "Sichere das Protokoll für eine Meldung.",
+            "help": "Der neue Kernel ist nicht richtig gestartet, deshalb läuft wieder der bisherige Kernel.",
             "name": "Kernel startete nicht"
           },
           "en": {
-            "fix": "Keep using the kernel before. Keep the log for a report.",
-            "help": "The new kernel didn't start up healthy, so the kernel before runs again.",
+            "fix": "Keep the log for a report.",
+            "help": "The new kernel didn't start properly, so the previous kernel runs again.",
             "name": "Kernel didn't start"
           }
         }
@@ -32542,7 +32542,7 @@
           },
           "en": {
             "fix": "Install the kernel update again.",
-            "help": "The mower started in another way than expected, so it didn't start the new kernel.",
+            "help": "The mower started differently than expected, so it didn't start the new kernel.",
             "name": "Kernel not started"
           }
         }
@@ -32561,7 +32561,7 @@
           },
           "en": {
             "fix": "Install the kernel update again.",
-            "help": "Parts of the new kernel were missing on the mower, so the kernel before runs again.",
+            "help": "Parts of the new kernel were missing on the mower, so the previous kernel runs again.",
             "name": "Kernel incomplete"
           }
         }
@@ -32580,7 +32580,7 @@
           },
           "en": {
             "fix": "Install the kernel update again.",
-            "help": "The mower couldn't read which kernel to start, so it started the one before.",
+            "help": "The mower couldn't read which kernel to start, so it started the previous one.",
             "name": "Kernel choice unreadable"
           }
         }
@@ -32594,12 +32594,12 @@
         "texts": {
           "de": {
             "fix": "Installiere das Kernel-Update noch einmal.",
-            "help": "Der gespeicherte Kernel war nicht mehr unversehrt, deshalb hat der Mäher den bisherigen Kernel gestartet.",
+            "help": "Der gespeicherte Kernel war beschädigt, deshalb hat der Mäher den bisherigen Kernel gestartet.",
             "name": "Kernel beschädigt"
           },
           "en": {
             "fix": "Install the kernel update again.",
-            "help": "The stored kernel was no longer intact, so the mower started the kernel before.",
+            "help": "The stored kernel was damaged, so the mower started the previous kernel.",
             "name": "Kernel damaged"
           }
         }
@@ -32618,7 +32618,7 @@
           },
           "en": {
             "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
-            "help": "The mower didn't find the storage of the new kernel and started the kernel before.",
+            "help": "The mower didn't find the storage of the new kernel and started the previous kernel.",
             "name": "Storage not found"
           }
         }
@@ -32637,7 +32637,7 @@
           },
           "en": {
             "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
-            "help": "Something went wrong when the new kernel was started, so the kernel before runs again.",
+            "help": "Something went wrong when the new kernel was started, so the previous kernel runs again.",
             "name": "Kernel not started"
           }
         }
@@ -32656,7 +32656,7 @@
           },
           "en": {
             "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
-            "help": "The mower couldn't read the new kernel and started the one before.",
+            "help": "The mower couldn't read the new kernel and started the previous one.",
             "name": "Kernel not readable"
           }
         }
@@ -32669,13 +32669,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Nutze weiter den bisherigen Kernel. Sichere das Protokoll für eine Meldung.",
+            "fix": "Sichere das Protokoll für eine Meldung.",
             "help": "Mit dem neuen Kernel lief der Mäher nicht richtig, deshalb ist er zum bisherigen Kernel zurückgekehrt.",
             "name": "Kernel nicht gesund"
           },
           "en": {
-            "fix": "Keep using the kernel before. Keep the log for a report.",
-            "help": "The mower didn't run properly with the new kernel, so it went back to the kernel before.",
+            "fix": "Keep the log for a report.",
+            "help": "The mower didn't run properly with the new kernel, so it went back to the previous kernel.",
             "name": "Kernel not healthy"
           }
         }
@@ -32690,13 +32690,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Nutze weiter den bisherigen Kernel. Sichere das Protokoll für eine Meldung.",
-            "help": "Der neue Kernel ist nicht gesund gestartet, deshalb läuft wieder der bisherige Kernel.",
+            "fix": "Sichere das Protokoll für eine Meldung.",
+            "help": "Der neue Kernel ist nicht richtig gestartet, deshalb läuft wieder der bisherige Kernel.",
             "name": "Kernel startete nicht"
           },
           "en": {
-            "fix": "Keep using the kernel before. Keep the log for a report.",
-            "help": "The new kernel didn't start up healthy, so the kernel before runs again.",
+            "fix": "Keep the log for a report.",
+            "help": "The new kernel didn't start properly, so the previous kernel runs again.",
             "name": "Kernel didn't start"
           }
         }
@@ -32715,7 +32715,7 @@
           },
           "en": {
             "fix": "Install the kernel update again.",
-            "help": "The mower started in another way than expected, so it didn't start the new kernel.",
+            "help": "The mower started differently than expected, so it didn't start the new kernel.",
             "name": "Kernel not started"
           }
         }
@@ -32734,7 +32734,7 @@
           },
           "en": {
             "fix": "Install the kernel update again.",
-            "help": "Parts of the new kernel were missing on the mower, so the kernel before runs again.",
+            "help": "Parts of the new kernel were missing on the mower, so the previous kernel runs again.",
             "name": "Kernel incomplete"
           }
         }
@@ -32753,7 +32753,7 @@
           },
           "en": {
             "fix": "Install the kernel update again.",
-            "help": "The mower couldn't read which kernel to start, so it started the one before.",
+            "help": "The mower couldn't read which kernel to start, so it started the previous one.",
             "name": "Kernel choice unreadable"
           }
         }
@@ -32767,12 +32767,12 @@
         "texts": {
           "de": {
             "fix": "Installiere das Kernel-Update noch einmal.",
-            "help": "Der gespeicherte Kernel war nicht mehr unversehrt, deshalb hat der Mäher den bisherigen Kernel gestartet.",
+            "help": "Der gespeicherte Kernel war beschädigt, deshalb hat der Mäher den bisherigen Kernel gestartet.",
             "name": "Kernel beschädigt"
           },
           "en": {
             "fix": "Install the kernel update again.",
-            "help": "The stored kernel was no longer intact, so the mower started the kernel before.",
+            "help": "The stored kernel was damaged, so the mower started the previous kernel.",
             "name": "Kernel damaged"
           }
         }
@@ -32791,7 +32791,7 @@
           },
           "en": {
             "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
-            "help": "The mower didn't find the storage of the new kernel and started the kernel before.",
+            "help": "The mower didn't find the storage of the new kernel and started the previous kernel.",
             "name": "Storage not found"
           }
         }
@@ -32810,7 +32810,7 @@
           },
           "en": {
             "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
-            "help": "Something went wrong when the new kernel was started, so the kernel before runs again.",
+            "help": "Something went wrong when the new kernel was started, so the previous kernel runs again.",
             "name": "Kernel not started"
           }
         }
@@ -32829,7 +32829,7 @@
           },
           "en": {
             "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
-            "help": "The mower couldn't read the new kernel and started the one before.",
+            "help": "The mower couldn't read the new kernel and started the previous one.",
             "name": "Kernel not readable"
           }
         }
@@ -32842,13 +32842,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Nutze weiter den bisherigen Kernel. Sichere das Protokoll für eine Meldung.",
+            "fix": "Sichere das Protokoll für eine Meldung.",
             "help": "Mit dem neuen Kernel lief der Mäher nicht richtig, deshalb ist er zum bisherigen Kernel zurückgekehrt.",
             "name": "Kernel nicht gesund"
           },
           "en": {
-            "fix": "Keep using the kernel before. Keep the log for a report.",
-            "help": "The mower didn't run properly with the new kernel, so it went back to the kernel before.",
+            "fix": "Keep the log for a report.",
+            "help": "The mower didn't run properly with the new kernel, so it went back to the previous kernel.",
             "name": "Kernel not healthy"
           }
         }
@@ -37318,13 +37318,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Nutze weiter den bisherigen Kernel. Der Grund steht beim Kernel in den Updates.",
+            "fix": "Der Grund steht beim Kernel in den Updates.",
             "help": "Der neue Kernel lief nicht richtig, deshalb ist der Mäher zum bisherigen Kernel zurückgekehrt.",
             "name": "Kernel zurückgesetzt"
           },
           "en": {
-            "fix": "Keep using the kernel before. The reason is shown with the kernel in the updates.",
-            "help": "The new kernel didn't run properly, so the mower went back to the kernel before.",
+            "fix": "The reason is shown with the kernel in the updates.",
+            "help": "The new kernel didn't run properly, so the mower went back to the previous kernel.",
             "name": "Kernel went back"
           }
         }
