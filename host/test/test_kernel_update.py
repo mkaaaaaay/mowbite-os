@@ -861,6 +861,21 @@ class CheckTest(KernelBase):
         self.assertFalse(os.path.exists(self.paths.kernel_pending))
         self.assertFalse(os.path.exists(self.paths.hold))
 
+    def test_an_os_switch_undone_at_the_start_of_the_host_leaves_the_hold_of_the_kernel(self):
+        self.install()
+        self.restart()
+        self.assertTrue(self.held())
+        os.makedirs(self.paths.os.of(B))
+        self.write(self.paths.os.pending, json.dumps({"from": A, "to": B}))
+        asked = len(self.fake.holds)
+        self.updater.recover(start_stopped=True)
+        self.assertFalse(os.path.lexists(self.paths.os.pending))
+        self.assertNotIn(0, self.fake.holds[asked:])
+        self.assertTrue(self.held())
+        # The check of the kernel gives it back with its result.
+        self.assertEqual(self.settle()["result"], "installed")
+        self.assertFalse(os.path.exists(self.paths.hold))
+
     def test_the_hold_is_looked_after_before_every_step_of_kernel_write_in_a_check(self):
         self.install()
         self.restart()

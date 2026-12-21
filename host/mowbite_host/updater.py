@@ -977,7 +977,9 @@ class Updater(KernelUpdates):
             try:
                 pending = installer.recover(start_stopped)
             finally:
-                self._release_hold()
+                # The hold of a kernel update that waits stays: its check gives it back.
+                if self._kernel_waits is None:
+                    self._release_hold()
             installer.prune()
             if pending is None:
                 continue
