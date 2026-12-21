@@ -500,8 +500,9 @@ class TestDock(Base):
             truth = p.truth()
             # Without a fix at most the contact stretch, the nudge included.
             self.assertLess(math.hypot(truth["x"] - start["x"], truth["y"] - start["y"]), 0.25 + 0.05 + 0.03, truth)
+            # Backwards at contact_speed; a try that ends just below the limit may begin its way out (0.15 m/s).
             rx = [e for e in received(sim_since) if moving(e)]
-            self.assertTrue(all(abs(e["speed"][0]) <= 0.06 + 1e-3 for e in rx), rx)
+            self.assertTrue(all(-0.06 - 1e-3 <= e["speed"][0] <= 0.15 + 1e-3 for e in rx), rx)
             self.assertFalse(any(f["cutter"] > 0 for f in p.cutter_frames()[cutters:]))
             peak = max(a for a, _ in samples)
             print(f"test_11: accuracy over 0.1 m from sample {crossed}, peak {peak:.3f} m", file=sys.stderr)
