@@ -81,7 +81,9 @@ with open(CONFIG, "w") as f:
             "mowbite_logic:\n  ros__parameters:\n    dock_guide: none\n"
             "    geometry:\n      antenna_x: 0.098\n      antenna_y: 0.0\n"
             # The station of sim.yaml.
-            "fake_tron:\n  ros__parameters:\n    dock: [-1.0, 0.0, 180.0]\n    dock_contact_x: -0.10\n")
+            "fake_tron:\n  ros__parameters:\n    dock: [-1.0, 0.0, 180.0]\n    dock_contact_x: -0.10\n"
+            # No speaker here: mowbite_sound would tell each second that the tone of docking does not play.
+            "mowbite_sound:\n  ros__parameters:\n    output: none\n")
 
 
 def generate_test_description():
@@ -113,7 +115,7 @@ class Probe(SimProbe):
         self.rpc_pub = self.node.create_publisher(RpcRequest, "bridge/rpc/request", 10)
         self.replace_map = self.node.create_client(ReplaceMap, "map/replace")
         self.drive_to = self.node.create_client(DriveTo, "logic/drive_to")
-        # mowbite_sound is not in the stack: the probe tells whether the tone of docking plays, from a thread of its own
+        # mowbite_sound has no output here: the probe tells whether the tone of docking plays, from a thread of its own
         # every 0.5 s (the logic counts it for 3 s; a timer of the busy probe executor came too late).
         self.tone = False
         self.tone_pub = self.node.create_publisher(Bool, "sound/docking_tone", LATCHED)
