@@ -342,6 +342,10 @@ void MowingPart::FillState(RobotStateData* s) const {
   s->retry_index = job_.Retry() ? progress.retry_index : -1;
   s->task_index = job_.TaskIndex();
   s->task_count = job_.TaskCount();
+  // Shown only, never for a preview of mowing.plan. Also before the plan is asked for: after a skip or a change of the
+  // map the node first waits out the plan on its way.
+  const bool waits = leg_ == Leg::kPlanning || (leg_ == Leg::kNone && !job_.HasPlan() && job_.AreaLeft());
+  if (pause_ == 0 && waits) s->sub_state = "PLANNING";
   const Reason& paused = PauseReason();
   s->pause_reason = paused.code;
   if (paused.fields.contains("kind")) s->pause_kind = paused.fields["kind"].get<std::string>();

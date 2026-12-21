@@ -1172,6 +1172,88 @@ TEST(LogicMowing, GoesOnFromARestoredCheckpoint) {
   EXPECT_EQ(core.RobotState().current_path, 1);
 }
 
+namespace {
+
+// Started, the plan of the first area asked for and not come yet.
+TestCore WaitingForThePlan() {
+  TestCore core = Ready();
+  EXPECT_EQ(core.OnAction(kStart), ActionResult::kDone);
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+  return core;
+}
+
+std::string StateOf(const TestCore& core) {
+  const RobotStateData state = core.RobotState();
+  return state.state + "/" + state.sub_state;
+}
+
+}  // namespace
+
+// PLANNING only while the job waits for the plan of its area, and in MOWING only; it switches nothing.
+TEST(LogicMowing, PlanningIsToldWhileTheJobWaitsForThePlanOfItsArea) {
+  {
+    TestCore core = WaitingForThePlan();
+    EXPECT_EQ(StateOf(core), "MOWING/PLANNING");
+    EXPECT_FALSE(core.BladeWanted());
+    core.OnJobPlanned({Lane(1)}, "fp");
+    EXPECT_EQ(StateOf(core), "MOWING/");
+  }
+  {
+    // A pause is a change of the state; on again it still waits for the plan asked for before it.
+    TestCore core = WaitingForThePlan();
+    EXPECT_EQ(core.OnAction("mowing.pause"), ActionResult::kDone);
+    EXPECT_EQ(StateOf(core), "PAUSED/");
+    EXPECT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
+    EXPECT_EQ(StateOf(core), "MOWING/PLANNING");
+    auto hw = Healthy();
+    hw.emergency = true;
+    hw.emergency_reason = kEmergencyLatch | kEmergencyLift;
+    core.OnHardwareStatus(hw);
+    EXPECT_EQ(StateOf(core), "PAUSED/");
+  }
+  {
+    TestCore core = WaitingForThePlan();
+    core.OnJobPlanFailed(Reason("PLANNER_TIMEOUT", "No answer from the planner in 600 s"));
+    EXPECT_NE(core.RobotState().sub_state, "PLANNING");
+  }
+  {
+    TestCore core = WaitingForThePlan();
+    core.OnJobPlanFailed(Reason("PLANNING_FAILED", "no lanes fit"));
+    EXPECT_EQ(StateOf(core), "PAUSED/");
+  }
+  {
+    TestCore core = WaitingForThePlan();
+    // The next area waits for its plan too, also while the answer for the skipped one is still on its way.
+    EXPECT_EQ(core.OnAction("mowing.skip_area"), ActionResult::kDone);
+    EXPECT_EQ(StateOf(core), "MOWING/PLANNING");
+    core.OnJobPlanned({Lane(1)}, "late");
+    EXPECT_EQ(StateOf(core), "MOWING/PLANNING");
+    ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+    // No area is left after the last one.
+    EXPECT_EQ(core.OnAction("mowing.skip_area"), ActionResult::kDone);
+    EXPECT_EQ(StateOf(core), "MOWING/");
+  }
+  {
+    // The areas after the only one of the job do not wait for a plan.
+    TestCore core = Ready();
+    ASSERT_TRUE(core.Command("mowing.start", json::parse(R"({"tasks": [{"area_id": "front"}]})")).accepted);
+    ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+    EXPECT_EQ(StateOf(core), "MOWING/PLANNING");
+    EXPECT_EQ(core.OnAction("mowing.skip_area"), ActionResult::kDone);
+    EXPECT_EQ(StateOf(core), "MOWING/");
+  }
+  {
+    TestCore core = WaitingForThePlan();
+    EXPECT_EQ(core.OnAction("mowing.abort"), ActionResult::kDone);
+    EXPECT_FALSE(core.Mowing());
+    EXPECT_NE(core.RobotState().sub_state, "PLANNING");
+  }
+  {
+    TestCore core = Following();
+    EXPECT_EQ(StateOf(core), "MOWING/");
+  }
+}
+
 TEST(LogicMowing, AFailedPlanOrLegPausesUntilContinue) {
   TestCore core = Ready();
   core.OnAction(kStart);

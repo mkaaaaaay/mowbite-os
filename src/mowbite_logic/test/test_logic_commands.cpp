@@ -448,7 +448,7 @@ TEST(LogicCommands, StartAnswersWithTheState) {
   TestCore core = Idle();
   CommandOutcome outcome = Rpc(core, "mowing.start");
   ASSERT_TRUE(outcome.accepted);
-  EXPECT_EQ(outcome.result, json::parse(R"({"state": "MOWING", "sub_state": "", "check": false})"));
+  EXPECT_EQ(outcome.result, json::parse(R"({"state": "MOWING", "sub_state": "PLANNING", "check": false})"));
   // On the station the reference check comes first.
   core = OnDock();
   outcome = Rpc(core, "mowing.start");

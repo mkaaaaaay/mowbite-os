@@ -127,10 +127,12 @@ class Probe(SimProbe):
         self.status = None
         self.pose = None
         self.robot = None
+        # (current_state, current_sub_state) of every robot_state, in order.
+        self.robots = []
         self.node.create_subscription(MapStatus, "map/status", self._set("status"), LATCHED)
         self.node.create_subscription(String, "map/json", self._map, LATCHED)
         self.node.create_subscription(RobotPose, "localization/pose", self._set("pose"), 10)
-        self.node.create_subscription(RobotState, "bridge/robot_state", self._set("robot"), 10)
+        self.node.create_subscription(RobotState, "bridge/robot_state", self._robot, 10)
         self.node.create_subscription(HardwareStatus, "hw/status", self._set("hw"), 10)
         self.node.create_subscription(MqttPublish, "bridge/publish", self._publish, 100)
         self.node.create_subscription(RpcResponse, "bridge/rpc/response", self._response, 10)
@@ -140,6 +142,10 @@ class Probe(SimProbe):
         self.replace_map = self.node.create_client(ReplaceMap, "map/replace")
         self.set_pose = self.node.create_client(SetPose, "localization/set_pose")
         self.start()
+
+    def _robot(self, msg):
+        self.robot = msg
+        self.robots.append((msg.current_state, msg.current_sub_state))
 
 
 class TestHomeDirect(unittest.TestCase):
@@ -318,10 +324,14 @@ class TestHomeDirect(unittest.TestCase):
         p = self.probe
         self.answering()
         self.silence()
+        seen = len(p.robots)
         sent = time.monotonic()
         self.assertIsNone(p.rpc("mowing.plan", {"area_id": "patch"}, PLAN_TIMEOUT + 2, rid="late"))
         answer = p.wait(lambda: p.answers.get("late"), AREA_PLAN_TIMEOUT)
         self.assertIsNotNone(answer)
+        # A preview is no job: never PLANNING.
+        self.assertNotIn("PLANNING", [sub for _, sub in p.robots[seen:]])
+        self.assertNotEqual(p.robot.current_sub_state, "PLANNING")
         self.assertGreater(time.monotonic() - sent, AREA_PLAN_TIMEOUT - 0.5)
         self.assertIn(f"No answer from the planner in {int(AREA_PLAN_TIMEOUT)} s", json.dumps(answer.get("error")))
 
@@ -330,17 +340,22 @@ class TestHomeDirect(unittest.TestCase):
         self.answering()
         self.carry(2.0, 0.8, 90.0)
         self.silence()
+        seen = len(p.robots)
         since, answer = p.started(lambda: p.rpc("mowing.start", {"restart": True}))
         self.assertEqual(answer.get("result", {}).get("state"), "MOWING", answer)
-        # Longer than a way may take, standing in MOWING.
+        # Longer than a way may take, standing in MOWING and telling PLANNING.
         self.assertIsNone(p.event(since, "DOCKING", PLAN_TIMEOUT + 2), p.events[since:])
-        self.assertEqual(p.robot.current_state, "MOWING")
+        self.assertEqual((p.robot.current_state, p.robot.current_sub_state), ("MOWING", "PLANNING"))
         truth = p.truth()
         self.assertLess(math.hypot(truth["x"] - 2.0, truth["y"] - 0.8), 0.02, truth)
         docking = p.event(since, "DOCKING", AREA_PLAN_TIMEOUT - PLAN_TIMEOUT + 2)
         self.assertIsNotNone(docking, p.events[since:])
         self.assertEqual(docking["reason"], "PLANNER_TIMEOUT", docking)
         self.assertEqual(docking["message"], "Going home: the planner does not answer", docking)
+        # Ended with the timeout: PLANNING only ever in MOWING, and gone with the way home.
+        self.assertTrue(p.wait(lambda: p.robot.current_state != "MOWING", 5), p.robot.current_state)
+        self.assertEqual({state for state, sub in p.robots[seen:] if sub == "PLANNING"}, {"MOWING"})
+        self.assertNotEqual(p.robot.current_sub_state, "PLANNING")
         direct = p.event(since, "DOCKING_DIRECT", PLAN_TIMEOUT + 8)
         self.assertIsNotNone(direct, p.events[since:])
         self.assertIn(direct["cause"], ("PLANNER_TIMEOUT", "PLANNER_MISSING"), direct)
