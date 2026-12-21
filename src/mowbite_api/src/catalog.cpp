@@ -667,7 +667,13 @@ Field UpdateStatus() {
                              "planner and app: their own installation the OS does not use, null without one",
                              {Text("revision", "The revision"),
                               Text("reason", "Why: a reason of UPDATE in x-reasons")}, false))}),
-       UpdateKernel(), Object("auto", "The automatic update", Auto(true)), UpdateOrigin(),
+       UpdateKernel(),
+       Bool("kernel_trial_hold",
+            "Whether the host holds MowBite OS for a kernel of a Tron that is selected and not confirmed: over the "
+            "restarts of its update to the result, and also for one selected by hand or whose update has ended. "
+            "phase may be idle and kernel null meanwhile. Always false on every other mower",
+            false),
+       Object("auto", "The automatic update", Auto(true)), UpdateOrigin(),
        Nullable(Object(
            "last", "The result of the last update or rollback, null before the first",
            {Text("result", "How it ended", true, {"installed", "rolled_back", "refused", "aborted", "failed"}),
@@ -753,7 +759,9 @@ const std::vector<Field>& RobotState() {
       Number("current_action_progress", "", "Always 0, kept for the app of OpenMower"),
       Text("current_state",
            "State of the logic: IDLE, MOWING, DOCKING, UNDOCKING, AREA_RECORDING, MANUAL_MOWING and the like"),
-      Text("current_sub_state", "What the state does right now, empty for nothing in particular"),
+      Text("current_sub_state",
+           "What the state does right now, empty for nothing in particular. PLANNING in MOWING: the job waits for the "
+           "plan of its area, the mower stands; never for a preview of mowing.plan"),
       Integer("current_area", "While mowing the index of the area among the mowing areas of the map, otherwise -1"),
       Integer("current_path", "While mowing the index of the path in the plan of the area, otherwise -1"),
       Integer("current_path_index", "While mowing the index of the pose in the path, otherwise -1"),

@@ -145,6 +145,7 @@ class CompatTest(unittest.TestCase):
                               "NOT_CHARGING", "BATTERY_LOW"}, set(schema["x-reasons"]["UPDATE"]))
         self.assertIn("KERNEL_CONFIRM_NEEDED", schema["x-reasons"]["UPDATE_REFUSED"])
         self.assertEqual(sorted(status["kernel"]["properties"]["times"]["properties"]), sorted(kernel.TIMES))
+        self.assertEqual(status["kernel_trial_hold"]["type"], "boolean")
         # Every method the host answers, and every reason its own methods refuse with.
         self.assertLessEqual(set(service.METHODS), set(schema["x-methods"]))
         own = {"HOLD", "BUSY", "EMERGENCY", "INVALID", "INTERNAL", "UNFINISHED", "KERNEL_CRASH", "NO_HOLD",

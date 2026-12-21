@@ -672,7 +672,8 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
    runs before the OS then too, and the host goes by that mark (`{"release"}`) where the helper's `status` fails at
    boot. The host keeps the OS held as long as that kernel stays selected and unconfirmed, or the helper does not
    tell, so a restart by the deadline of the platform never meets a running job; it gives the result of the update
-   once and from then on only tries to take the kernel back. The helper's `status` has to answer within 30 s. The
+   once and from then on only tries to take the kernel back. `kernel_trial_hold` of `update.status` tells that
+   hold, also while `phase` is `idle` or `kernel` is null. The helper's `status` has to answer within 30 s. The
    host knows the Tron only (`kernel.is_tron`): name another platform there. Publish the kernel package of the
    installer with `publish.py` (component `kernel`, its build number is the serial).
    `host/test/test_kernel_update.py` runs the host against the platform's helper on files; add your helper there.
