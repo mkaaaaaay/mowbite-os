@@ -76,6 +76,8 @@ class Paths:
         # update that waits for its result over the restarts (root only, there only meanwhile).
         self.kernel_write = p + "/usr/lib/mowbite/kernel-write"
         self.kernel_fallback = p + "/userdata/mowbite/kernel-write/fallback.json"
+        # Written by the starter while the selected kernel runs unconfirmed: {release}.
+        self.kernel_trial_mark = p + "/run/mowbite/kernel-trial"
         self.kernel_update = os.path.join(PACKAGE, "kernel", "update.json")
         self.kernel_pending = p + mowbite_boot.VAR + "/kernel.json"
         self.uptime = p + "/proc/uptime"

@@ -230,6 +230,14 @@ class KernelBase(Base):
         hold = files.read_json(self.paths.hold)
         return hold is not None and hold["until"] > time.time()
 
+    # The main loop goes on until done() or 5 s are over.
+    def rounds(self, done):
+        end = time.time() + 5
+        while not done() and time.time() < end:
+            self.updater.kernel_due()
+            time.sleep(0.02)
+        self.assertTrue(done())
+
 
 class PackageTest(KernelBase):
     def test_a_kernel_package_reads_as_a_bundle_of_its_release_and_build(self):
@@ -686,10 +694,17 @@ class CheckTest(KernelBase):
         self.assertTrue(self.updater.busy())
         self.assertEqual((self.tron.reboots, self.tron.selection["release"]), (1, K12))
         self.assertFalse(os.path.exists(self.paths.kernel_fallback))
-        self.write(self.paths.uptime, "1081 1\n")
-        last = self.updater.join()
-        self.assertEqual((last["result"], last["reason"]), ("failed", "UNHEALTHY"))
-        self.assertEqual((self.tron.reboots, self.tron.selection["release"]), (1, K12))
+        self.write(self.paths.uptime, "5000 1\n")
+        time.sleep(0.3)
+        self.assertTrue(self.updater._working)
+        # Held again, the mower goes back to the fixed kernel.
+        self.fake.grant = True
+        self.updater._kernel_hold_asked = 0.0
+        deadline = time.time() + 5
+        while self.tron.reboots < 2 and time.time() < deadline:
+            time.sleep(0.05)
+        self.updater.join()
+        self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
 
     def test_a_kernel_that_stays_selected_on_trial_keeps_the_hold(self):
         self.install()
@@ -712,17 +727,156 @@ class CheckTest(KernelBase):
         self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
         self.assertTrue(self.held())
 
-    def test_the_hold_goes_once_the_deadline_of_the_platform_had_its_time(self):
+    def test_the_hold_stays_past_every_time_limit_while_the_kernel_on_trial_is_selected(self):
         self.install()
         self.restart()
         os.remove(self.paths.prefix + "/sys/mcu")
-        self.write(self.paths.uptime, "1080 1\n")
+        self.write(self.paths.uptime, "5000 1\n")
         self.tron.refuse["deselect"] = "IO"
-        last = self.settle()
+        self.updater.kernel_due()
+        time.sleep(0.4)
+        self.assertTrue(self.updater.busy())
+        self.assertTrue(self.held())
+        self.assertIsNone(self.updater.state["last"])
+        # Once the selection is gone by another hand the update ends and the hold goes.
+        self.tron.selection = None
+        last = self.updater.join()
         self.assertEqual((last["result"], last["reason"]), ("failed", "UNHEALTHY"))
         self.assertEqual(self.tron.reboots, 1)
         self.assertFalse(os.path.exists(self.paths.hold))
         self.assertFalse(os.path.exists(self.paths.kernel_fallback))
+
+    def test_a_selection_that_can_neither_be_read_nor_taken_back_keeps_the_hold(self):
+        self.install()
+        self.restart()
+        self.tron.selection = {"error": "SELECTION_DAMAGED"}
+        self.tron.refuse.update(deselect="IO", cleanup="IO")
+        self.settle()
+        self.assertTrue(self.updater.busy())
+        self.assertTrue(self.held())
+        self.assertTrue(os.path.exists(self.paths.kernel_pending))
+
+    def check_breaks_and_leaves(self, leave):
+        self.install()
+        self.restart()
+
+        def broken(seen, release):
+            leave()
+            raise RuntimeError("broken")
+
+        self.updater._judge_kernel = broken
+        last = self.settle()
+        self.assertEqual((last["result"], last["reason"]), ("failed", "INTERNAL"))
+        self.assertTrue(self.updater.busy())
+        self.assertTrue(self.held())
+        self.assertTrue(os.path.exists(self.paths.kernel_pending))
+
+    def test_a_check_that_breaks_keeps_the_hold_while_kernel_write_tells_nothing(self):
+        self.check_breaks_and_leaves(lambda: self.tron.refuse.update(status="IO"))
+
+    def test_a_check_that_breaks_keeps_the_hold_while_the_selection_cannot_be_read(self):
+        self.check_breaks_and_leaves(lambda: setattr(self.tron, "selection", {"error": "SELECTION_DAMAGED"}))
+
+    def test_after_a_check_that_broke_the_kernel_on_trial_is_taken_back(self):
+        self.install()
+        self.restart()
+
+        def broken(seen, release):
+            raise RuntimeError("broken")
+
+        self.updater._judge_kernel = broken
+        last = self.settle()
+        self.assertEqual((last["result"], last["reason"]), ("failed", "INTERNAL"))
+        self.assertTrue(self.updater.busy())
+        self.assertTrue(self.held())
+        self.assertIs(files.read_json(self.paths.kernel_pending)["ended"], True)
+        self.rounds(lambda: self.tron.reboots == 2)
+        self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
+        self.assertEqual(self.updater.state["last"]["reason"], "INTERNAL")
+        # Under the fixed kernel the fall back is the result.
+        self.restart()
+        last = self.settle()
+        self.assertEqual((last["result"], last["reason"]), ("rolled_back", "KERNEL_FELL_BACK"))
+        self.assertEqual(self.shown()["fallback"]["reason"], "UNHEALTHY")
+        self.assertFalse(self.updater.busy())
+        self.assertFalse(os.path.exists(self.paths.hold))
+
+    def test_a_result_is_given_once_while_the_kernel_on_trial_stays(self):
+        self.install()
+        self.restart()
+        self.tron.selection = {"error": "SELECTION_DAMAGED"}
+        self.tron.refuse.update(deselect="IO", cleanup="IO")
+        last = self.settle()
+        self.assertEqual((last["result"], last["reason"]), ("failed", "KERNEL_WRITE_FAILED"))
+        self.assertNotIn("fixed kernel", last["message"])
+        self.assertEqual(self.updater.state["kernel"]["blocked"], {})
+        self.assertIsNone(self.updater.state["kernel"]["fallback"])
+        written, told, calls = os.stat(self.paths.state).st_mtime_ns, len(self.told), len(self.tron.calls)
+        self.rounds(lambda: len(self.tron.calls) >= calls + 3)
+        self.assertEqual((os.stat(self.paths.state).st_mtime_ns, len(self.told)), (written, told))
+        self.assertEqual(set(self.tron.calls[calls:]), {"status"})
+        self.assertTrue(self.held())
+        # A host that starts again in this boot gives no second result either.
+        self.updater.join()
+        self.updater = self.host()
+        self.rounds(lambda: len(self.tron.calls) >= calls + 6)
+        self.assertEqual(os.stat(self.paths.state).st_mtime_ns, written)
+        self.assertTrue(self.held())
+
+    def test_the_tries_to_take_a_kernel_on_trial_back_come_less_and_less_often(self):
+        self.install()
+        self.restart()
+        kernel_update.START_EVERY = 5.0
+        self.updater._kernel_pause = 5.0
+        self.assertEqual([self.updater._trial_pause() for _ in range(6)], [5.0, 10.0, 20.0, 40.0, 60.0, 60.0])
+
+    def test_a_confirmation_kernel_write_does_not_keep_is_no_installation(self):
+        self.install()
+        self.restart()
+        confirm = self.tron._confirm
+
+        def lost():
+            confirm()
+            self.tron.selection.update(left=0, confirmed=False)
+
+        self.tron._confirm = lost
+        self.updater.kernel_due()
+        self.rounds(lambda: self.tron.reboots == 2)
+        self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
+        self.assertIsNone(self.updater.state["kernel"]["installed_at"])
+        self.assertNotEqual((self.updater.state["last"] or {}).get("result"), "installed")
+
+    def test_a_confirmed_kernel_ends_the_update_also_when_kernel_write_tells_nothing_after(self):
+        self.install()
+        self.restart()
+        confirm = self.tron._confirm
+
+        def then_silent():
+            confirm()
+            self.tron.refuse["status"] = "IO"
+
+        self.tron._confirm = then_silent
+        self.assertEqual(self.settle()["result"], "installed")
+        self.assertFalse(self.updater.busy())
+        self.assertFalse(os.path.exists(self.paths.kernel_pending))
+        self.assertFalse(os.path.exists(self.paths.hold))
+
+    def test_the_hold_is_looked_after_before_every_step_of_kernel_write_in_a_check(self):
+        self.install()
+        self.restart()
+        self.tron.start_reason = "SHA_MISMATCH"
+        self.restart()
+        kept = []
+        keep = self.updater._keep_hold
+
+        def counted(force=False):
+            kept.append(len(self.tron.calls))
+            keep(force)
+
+        self.updater._keep_hold = counted
+        self.settle()
+        for step in ("deselect", "cleanup"):
+            self.assertIn(self.tron.calls.index(step), kept, (step, self.tron.calls, kept))
 
     def test_a_kernel_write_that_does_not_answer_at_once_is_asked_again(self):
         self.install()
@@ -742,9 +896,12 @@ class CheckTest(KernelBase):
         time.sleep(0.6)
         self.assertTrue(self.updater.busy())
         self.assertTrue(self.held())
-        self.write(self.paths.uptime, "1081 1\n")
-        last = self.updater.join()
-        self.assertEqual((last["result"], last["reason"]), ("failed", "KERNEL_WRITE_FAILED"))
+        self.write(self.paths.uptime, "5000 1\n")
+        time.sleep(0.3)
+        self.assertTrue(self.updater._working)
+        self.assertTrue(self.held())
+        del self.tron.refuse["status"]
+        self.assertEqual(self.updater.join()["result"], "installed")
 
     def test_under_the_fixed_kernel_a_kernel_write_that_tells_nothing_ends_the_update(self):
         self.install()
@@ -781,6 +938,117 @@ class CheckTest(KernelBase):
         self.assertEqual(self.updater._kernel_waits["release"], K12)
         self.settle()
         self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
+
+    def by_hand(self):
+        """K12 runs on trial after a start no update of the host waits for; the new host."""
+        self.install()
+        files.remove(self.paths.kernel_pending)
+        files.remove(self.paths.hold)
+        self.tron.restart()
+        self.write(self.paths.osrelease, K12 + "\n")
+        self.fake.stop()
+        self.fake.boot += "+"
+        self.write(self.paths.boot_id, self.fake.boot + "\n")
+        self.updater = self.host()
+
+    def test_the_mark_of_the_starter_holds_the_os_where_kernel_write_tells_nothing_at_boot(self):
+        self.by_hand()
+        self.tron.refuse["status"] = "BUSY"
+        self.write(self.paths.kernel_trial_mark, json.dumps({"release": K12}))
+        self.updater.kernel_at_boot()
+        self.assertEqual(files.read_json(self.paths.kernel_pending)["release"], K12)
+        self.assertTrue(self.held())
+
+    def test_a_mark_for_another_kernel_or_none_takes_nothing_up(self):
+        for mark in (None, {"release": K13}, "x"):
+            with self.subTest(mark):
+                self.by_hand()
+                self.tron.refuse["status"] = "BUSY"
+                if mark is not None:
+                    self.write(self.paths.kernel_trial_mark, json.dumps(mark))
+                self.updater.kernel_at_boot()
+                self.assertFalse(os.path.exists(self.paths.kernel_pending))
+                self.assertFalse(os.path.exists(self.paths.hold))
+                self.tron = FakeTron()
+                self.tearDown()
+                self.setUp()
+
+    def test_the_mark_of_the_starter_is_not_the_trial_kernel_of_the_installer(self):
+        self.assertNotEqual(self.paths.kernel_trial_mark, self.paths.kernel_trial)
+        self.assertTrue(self.paths.kernel_trial.endswith("/etc/mowbite/kernel-trial.json"))
+        self.assertTrue(self.paths.kernel_trial_mark.endswith("/run/mowbite/kernel-trial"))
+
+    def test_a_kernel_taken_up_by_the_mark_is_judged_once_kernel_write_answers(self):
+        self.by_hand()
+        self.tron.refuse["status"] = "BUSY"
+        self.write(self.paths.kernel_trial_mark, json.dumps({"release": K12}))
+        self.updater.kernel_at_boot()
+        self.fake.start()
+        self.updater.kernel_due()
+        time.sleep(0.2)
+        del self.tron.refuse["status"]
+        self.assertEqual(self.updater.join()["result"], "installed")
+        self.assertEqual(self.tron.selection, {"release": K12, "left": 3, "confirmed": True})
+        self.assertFalse(os.path.exists(self.paths.kernel_pending))
+
+    def test_a_selection_kernel_write_tells_half_keeps_the_hold(self):
+        for selection in ({"release": K12, "left": 2}, {"release": K12, "left": 2, "confirmed": None}, ["x"], "x",
+                          {"left": 1, "confirmed": True}):
+            with self.subTest(selection):
+                self.tron.running = K12
+                self.write(self.paths.osrelease, K12 + "\n")
+                self.tron.selection = selection
+                self.tron.answer = lambda: {"running": K12, "boot": K11, "vendor_exit": False, "state": None,
+                                            "selection": self.tron.selection, "start": None}
+                self.assertTrue(self.updater._trial_stands({"op": "install", "release": K12}))
+
+    def test_what_kernel_write_tells_clearly_ends_the_trial(self):
+        self.tron.running = K12
+        self.write(self.paths.osrelease, K12 + "\n")
+        for selection, stands in ((None, False), ({"release": K12, "left": 3, "confirmed": True}, False),
+                                  ({"release": K13, "left": 1, "confirmed": False}, False),
+                                  ({"release": K12, "left": 1, "confirmed": False}, True)):
+            with self.subTest(selection):
+                self.tron.selection = selection
+                self.assertIs(self.updater._trial_stands({"op": "install", "release": K12}), stands)
+        # Silent now, what it told last counts; an answer without anything in it is an answer.
+        self.tron.selection = None
+        self.updater._kernel_look(fresh=True)
+        self.tron.refuse["status"] = "IO"
+        self.assertFalse(self.updater._trial_stands({"op": "install", "release": K12}))
+
+    def test_with_an_answer_of_kernel_write_the_mark_takes_nothing_up(self):
+        self.by_hand()
+        self.tron.selection.update(left=3, confirmed=True)
+        self.write(self.paths.kernel_trial_mark, json.dumps({"release": K12}))
+        self.updater.kernel_at_boot()
+        self.assertFalse(os.path.exists(self.paths.kernel_pending))
+
+    def test_a_host_kernel_write_does_not_answer_at_its_start_asks_again(self):
+        self.by_hand()
+        self.fake.start()
+        again, kernel_update.LOOK_AGAIN = kernel_update.LOOK_AGAIN, 0.05
+        self.addCleanup(setattr, kernel_update, "LOOK_AGAIN", again)
+        self.tron.refuse["status"] = "BUSY"
+        calls = len(self.tron.calls)
+        self.updater.kernel_due()
+        self.updater.kernel_due()
+        self.assertEqual(self.tron.calls[calls:], ["status"])
+        self.assertIsNone(self.updater._kernel_waits)
+        del self.tron.refuse["status"]
+        time.sleep(0.06)
+        self.updater.kernel_due()
+        self.assertEqual(self.updater._kernel_waits["release"], K12)
+
+    def test_a_host_stops_asking_a_kernel_write_that_never_answers_at_its_start(self):
+        self.by_hand()
+        again, kernel_update.LOOK_AGAIN = kernel_update.LOOK_AGAIN, 0.0
+        self.addCleanup(setattr, kernel_update, "LOOK_AGAIN", again)
+        self.tron.refuse["status"] = "BUSY"
+        calls = len(self.tron.calls)
+        for _ in range(kernel_update.LOOK_TRIES + 3):
+            self.updater.kernel_due()
+        self.assertEqual(self.tron.calls[calls:], ["status"] * kernel_update.LOOK_TRIES)
 
     def test_a_confirmed_kernel_is_not_taken_up_as_one_on_trial(self):
         self.install()
@@ -1163,6 +1431,18 @@ class RollbackTest(KernelBase):
         self.install()
         self.restart()
         self.assertEqual(self.settle()["result"], "installed")
+
+    def test_a_rollback_ends_also_when_kernel_write_tells_nothing_after_it(self):
+        self.on_recovery()
+        self.updater.rollback_kernel(confirm=True)
+        self.updater.join()
+        self.tron.refuse["status"] = "IO"
+        self.restart()
+        last = self.settle()
+        self.assertEqual((last["result"], last["reason"]), ("failed", "KERNEL_WRITE_FAILED"))
+        self.assertFalse(self.updater.busy())
+        self.assertFalse(os.path.exists(self.paths.kernel_pending))
+        self.assertFalse(os.path.exists(self.paths.hold))
 
     def test_no_way_back_on_the_fixed_kernel(self):
         with self.assertRaises(Refused) as refused:
