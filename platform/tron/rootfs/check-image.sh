@@ -249,6 +249,8 @@ for d in $places; do
 done
 grep -qx 'ConditionPathExists=|/var/lib/mowbite-host/kernel.json' "$TREE/etc/systemd/system/mowbite-update-recover.service"
 result "mowbite-update-recover for a kernel update" $?
+grep -qx 'ConditionPathExists=|/run/mowbite/kernel-trial' "$TREE/etc/systemd/system/mowbite-update-recover.service"
+result "mowbite-update-recover for a kernel on trial" $?
 grep -q 'readlink -e /opt/mowbite-planner/active)' "$TREE/usr/lib/mowbite/os-setup"
 result "os-setup takes the planner active names" $?
 test "$(readlink "$TREE/etc/systemd/system/multi-user.target.wants/mowbite-host.service")" = ../mowbite-host.service

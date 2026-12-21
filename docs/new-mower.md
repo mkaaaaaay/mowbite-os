@@ -662,7 +662,8 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
    the result it keeps the update in `/var/lib/mowbite-host/kernel.json`; `mowbite-update-recover` has to run before
    the OS while that file exists, so the OS starts held on every restart in between. A kernel that runs unconfirmed
    from the second partition with no update waiting for it (selected by hand, or left by a switch that failed) is
-   taken up the same way. The helper's `status` has to answer within 30 s. The host knows the Tron only
+   taken up the same way: the starter marks that start (`/run/mowbite/kernel-trial`), so `mowbite-update-recover`
+   runs before the OS then too. The helper's `status` has to answer within 30 s. The host knows the Tron only
    (`kernel.is_tron`): name another platform there. Publish the kernel package of the installer with `publish.py`
    (component `kernel`, its build number is the serial). `host/test/test_kernel_update.py` runs the host against the
    platform's helper on files; add your helper there.

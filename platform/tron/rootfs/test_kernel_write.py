@@ -288,6 +288,23 @@ class KernelWrite(unittest.TestCase):
         out = self.ok("status")
         self.assertEqual((out["state"], out["running"], out["start"]["decision"]), (None, NEW, "selected"))
 
+    def test_the_selected_kernel_on_trial_is_marked_for_the_held_start(self):
+        mark = self.path("run/mowbite/kernel-trial")
+        self.ok("stage", self.package)
+        self.ok("recovery")
+        self.start()
+        self.assertFalse(os.path.exists(mark))  # under the boot kernel, on its way to recovery
+        self.run_kernel(NEW)
+        self.start()
+        self.assertEqual(load(mark), {"release": NEW})
+        self.ok("confirm")
+        self.start()
+        self.assertFalse(os.path.exists(mark))
+        self.ok("deselect")
+        self.run_kernel(OLD)
+        self.start()
+        self.assertFalse(os.path.exists(mark))
+
     def test_a_new_kernel_has_one_start(self):
         self.ok("stage", self.package)
         self.ok("recovery")
@@ -496,6 +513,8 @@ class KernelWrite(unittest.TestCase):
             self.assertIn("SuccessExitStatus=SIGTERM", unit(name), name)
         self.assertIn("ExecStart=/usr/lib/mowbite/kernel-write deadline", unit("mowbite-kernel-deadline.service"))
         self.assertIn("OnBootSec=15min", unit("mowbite-kernel-deadline.timer"))
+        # The OS starts held while the kernel runs on trial, also without a kernel update from the host.
+        self.assertIn("ConditionPathExists=|" + kw.TRIAL_MARK, unit("mowbite-update-recover.service"))
         self.assertEqual(os.readlink(os.path.join(UNITS, "timers.target.wants/mowbite-kernel-deadline.timer")),
                          "../mowbite-kernel-deadline.timer")
 

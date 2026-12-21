@@ -64,6 +64,8 @@ TRIES = 3
 LOCK_WAIT_S = 60
 STATE_DIR = "/userdata/mowbite/kernel-write"
 START_NOTE = "/run/mowbite/kernel-start.json"
+# Present while the selected kernel runs unconfirmed: mowbite-update-recover holds the OS before it starts.
+TRIAL_MARK = "/run/mowbite/kernel-trial"
 MODULES = "/usr/lib/modules"
 RELEASE = re.compile(r"[0-9][0-9.]*-[0-9]+-mowbite")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -796,6 +798,10 @@ def start():
     note = {"decision": decision, "reason": reason, "running": now,
             "selected": sel and sel["release"], "left": sel and sel["left"]}
     os.makedirs(p("/run/mowbite"), 0o755, exist_ok=True)
+    if decision == "selected" and not sel["confirmed"]:
+        write_json(p(TRIAL_MARK), {"release": now})
+    elif os.path.exists(p(TRIAL_MARK)):
+        os.unlink(p(TRIAL_MARK))
     write_json(p(START_NOTE), note)
     return note
 
