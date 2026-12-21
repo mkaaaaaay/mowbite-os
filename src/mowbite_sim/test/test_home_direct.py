@@ -5,7 +5,8 @@ the point in front of the station, base_link no farther than direct_margin off t
 confirmed. Where the straight way is not free (the mower stands too close to the end of the yard) the try fails with
 DOCKING_RETRY, cause and direct_blocked, and the next one docks over the way of the planner once it answers again. A
 job whose approach gets no answer asks again three times, standing in MOWING, then ends with DOCKING and the reason
-PLANNER_TIMEOUT and goes home the straight way.
+PLANNER_TIMEOUT and goes home the straight way. The plan of an area has area_plan_timeout instead, for mowing.plan and
+for a job, which waits for it standing and then goes home the same way.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_home_direct.py
 """
@@ -46,6 +47,7 @@ APPROACH = (-0.2, 0.0)
 # logic finds no service and a job pauses with APPROACH_FAILED. Planning the patch takes less than 0.1 s. Half a
 # second off the step of 1 s in which the logic looks at its questions, so each one takes the same time.
 PLAN_TIMEOUT = 3.5
+AREA_PLAN_TIMEOUT = 9.5
 MARGIN = 0.15
 GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                      "outline": [{"x": x, "y": y} for x, y in YARD]},
@@ -58,6 +60,7 @@ with open(CONFIG, "w") as f:
             # The antenna of fake_tron, as in sim.yaml, which this file replaces.
             "mowbite_logic:\n  ros__parameters:\n    dock_guide: none\n"
             f"    gps_wait_time: 2.0\n    plan_timeout: {PLAN_TIMEOUT}\n"
+            f"    area_plan_timeout: {AREA_PLAN_TIMEOUT}\n"
             "    geometry:\n      antenna_x: 0.098\n      antenna_y: 0.0\n"
             # The station of sim.yaml.
             "fake_tron:\n  ros__parameters:\n    dock: [-1.0, 0.0, 180.0]\n    dock_contact_x: -0.10\n")
@@ -157,6 +160,14 @@ class TestHomeDirect(unittest.TestCase):
         """Stops the planner process until the end of the test: it keeps its services and answers nothing."""
         self.addCleanup(signal_planner, signal.SIGCONT)
         self.assertTrue(signal_planner(signal.SIGSTOP), "no planner process")
+
+    def answering(self):
+        """Waits until the planner, stopped before, answers the logic again."""
+        p = self.probe
+        end = time.time() + 60
+        while "result" not in (p.rpc("mowing.plan", {"area_id": "patch"}, 5) or {}):
+            self.assertLess(time.time(), end, "the planner does not answer")
+            time.sleep(0.5)
 
     def carry(self, x, y, yaw_deg):
         """Carried to (x, y) in the yard, off the station, and the localization told, as the gyro of the simulation
@@ -302,3 +313,36 @@ class TestHomeDirect(unittest.TestCase):
             self.assertNotIn(absent, types, events)
         # The job is kept: the next start goes on with it.
         self.assertEqual(docking["job_id"], next(e for e in events if e["type"] == "STATE")["job_id"], events)
+
+    def test_05_the_plan_of_an_area_has_more_time_than_a_way(self):
+        p = self.probe
+        self.answering()
+        self.silence()
+        sent = time.monotonic()
+        self.assertIsNone(p.rpc("mowing.plan", {"area_id": "patch"}, PLAN_TIMEOUT + 2, rid="late"))
+        answer = p.wait(lambda: p.answers.get("late"), AREA_PLAN_TIMEOUT)
+        self.assertIsNotNone(answer)
+        self.assertGreater(time.monotonic() - sent, AREA_PLAN_TIMEOUT - 0.5)
+        self.assertIn(f"No answer from the planner in {int(AREA_PLAN_TIMEOUT)} s", json.dumps(answer.get("error")))
+
+    def test_06_a_job_waits_that_long_for_its_plan_then_goes_home(self):
+        p = self.probe
+        self.answering()
+        self.carry(2.0, 0.8, 90.0)
+        self.silence()
+        since, answer = p.started(lambda: p.rpc("mowing.start", {"restart": True}))
+        self.assertEqual(answer.get("result", {}).get("state"), "MOWING", answer)
+        # Longer than a way may take, standing in MOWING.
+        self.assertIsNone(p.event(since, "DOCKING", PLAN_TIMEOUT + 2), p.events[since:])
+        self.assertEqual(p.robot.current_state, "MOWING")
+        truth = p.truth()
+        self.assertLess(math.hypot(truth["x"] - 2.0, truth["y"] - 0.8), 0.02, truth)
+        docking = p.event(since, "DOCKING", AREA_PLAN_TIMEOUT - PLAN_TIMEOUT + 2)
+        self.assertIsNotNone(docking, p.events[since:])
+        self.assertEqual(docking["reason"], "PLANNER_TIMEOUT", docking)
+        self.assertEqual(docking["message"], "Going home: the planner does not answer", docking)
+        direct = p.event(since, "DOCKING_DIRECT", PLAN_TIMEOUT + 8)
+        self.assertIsNotNone(direct, p.events[since:])
+        self.assertIn(direct["cause"], ("PLANNER_TIMEOUT", "PLANNER_MISSING"), direct)
+        self.straight(since, direct)
+        self.docked(since)

@@ -223,11 +223,14 @@ mowbite_logic:
     charge_lost_time: 10.0
     charge_slow_current: 0.0
     # mowing.plan and the job ask the planner for a plan and set only what the request carries: width, passes and angle
-    # are the planner's (mowbite_planner below). plan_timeout in s, also for the way to a path or to the station. A
-    # job asks for a way again up to three times, standing with the blade off; after that, or once the plan of an area
-    # got no answer, mowing ends, the job kept, and the mower goes home (DOCKING with the reason PLANNER_TIMEOUT).
-    # Where it cannot go home it pauses as for a way or a plan that failed.
+    # are the planner's (mowbite_planner below). plan_timeout in s for the way to a path or to the station and for a
+    # cut, area_plan_timeout for the plan of an area (the job and mowing.plan): a platform sets it to what its
+    # processor needs for a large garden. The job waits for the plan standing, the blade off. It asks for a way again
+    # up to three times; after that, or once the plan of an area got no answer, mowing ends, the job kept, and the
+    # mower goes home (DOCKING with the reason PLANNER_TIMEOUT). Where it cannot go home it pauses as for a way or a
+    # plan that failed.
     plan_timeout: 30.0
+    area_plan_timeout: 30.0
     # Mowing. The blade turns only with mow_with_blade here and where the driver allows it, and only on mow segments;
     # with mow_with_blade and a driver that does not allow it mowing does not start (BLADE_NOT_RELEASED).
     # It runs on a lease of blade_lease s, renewed every blade_renew s. mower_spinup_rpm 0: no wait for the blade;

@@ -528,6 +528,7 @@ class LogicNode : public rclcpp::Node {
   std::map<uint64_t, PendingPlan> pending_plans_;
   uint64_t plan_seq_ = 0;
   double plan_timeout_s_ = 30.0;
+  double area_plan_timeout_s_ = 30.0;
   // MonotonicSeconds() of the last hw/status and localization/pose: a step of the system clock moves no limit.
   std::optional<double> last_hw_;
   std::optional<double> last_pose_;

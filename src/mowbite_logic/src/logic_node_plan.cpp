@@ -195,7 +195,37 @@ void LogicNode::OnPlanAnswer(uint64_t seq, const mowbite_planner_interfaces::srv
   rpc_response_pub_->publish(msg);
 }
 
-// A plan the planner does not answer in time is dropped, with an error for the app.
+// first: when the area was first asked for, below 0 for now. Called with the mutex held.
+void LogicNode::PlanJobArea(const std::string& area_id, double first) {
+  PlanQuestion question = planner_.Prepare(json{{"area_id", area_id}});
+  question.request.angle_offset_deg = core_.View().PlanAngle();
+  if (!question.ok) {
+    core_.Call<&LogicCore::OnJobPlanFailed>(Reason("PLANNING_FAILED", question.message));
+    return;
+  }
+  if (!plan_client_->service_is_ready()) {
+    core_.Call<&LogicCore::OnJobPlanFailed>(PlannerMissing());
+    return;
+  }
+  if (first < 0) RCLCPP_INFO(get_logger(), "Mowing: planning area %s", area_id.c_str());
+  const uint64_t seq = ++plan_seq_;
+  job_plan_.active = true;
+  job_plan_.seq = seq;
+  job_plan_.sent = MonotonicSeconds();
+  job_plan_.area_id = area_id;
+  job_plan_.retry = {first < 0 ? job_plan_.sent : first, 0};
+  job_plan_.request_id =
+      plan_client_
+          ->async_send_request(
+              ToServiceRequest(question.request),
+              [this, seq](rclcpp::Client<mowbite_planner_interfaces::srv::PlanCoverage>::SharedFuture f) {
+                OnJobPlan(seq, *f.get());
+              })
+          .request_id;
+}
+
+// A question the planner does not answer in time is dropped: plan_timeout for a way or a cut, area_plan_timeout
+// for the plan of an area, which takes longer.
 void LogicNode::ExpirePlans() {
   std::vector<std::string> expired;
   {
@@ -232,19 +262,19 @@ void LogicNode::ExpirePlans() {
           const JobPlan waiting = std::exchange(job_plan_, JobPlan());
           PlanJobArea(waiting.area_id, waiting.retry.first);
         }
-      } else if (t - job_plan_.sent > plan_timeout_s_) {
+      } else if (t - job_plan_.sent > area_plan_timeout_s_) {
         plan_client_->remove_pending_request(job_plan_.request_id);
         job_plan_ = JobPlan();
         core_.Call<&LogicCore::OnJobPlanFailed>(
             Reason("PLANNER_TIMEOUT",
-                   "No answer from the planner in " + std::to_string(static_cast<int>(plan_timeout_s_)) + " s"));
+                   "No answer from the planner in " + std::to_string(static_cast<int>(area_plan_timeout_s_)) + " s"));
       }
     }
     for (auto it = pending_plans_.begin(); it != pending_plans_.end();) {
       if (it->second.retry.retry_at > 0) {
         if (t >= it->second.retry.retry_at) SendPlan(it->first, it->second);
         ++it;
-      } else if (t - it->second.sent > plan_timeout_s_) {
+      } else if (t - it->second.sent > area_plan_timeout_s_) {
         plan_client_->remove_pending_request(it->second.request_id);
         expired.push_back(it->second.rpc_id);
         it = pending_plans_.erase(it);
@@ -254,9 +284,9 @@ void LogicNode::ExpirePlans() {
     }
   }
   for (const auto& id : expired) {
-    RCLCPP_WARN(get_logger(), "mowing.plan: no answer from the planner in %.0f s", plan_timeout_s_);
+    RCLCPP_WARN(get_logger(), "mowing.plan: no answer from the planner in %.0f s", area_plan_timeout_s_);
     PublishRpcError(id, kPlanInternal,
-                    "No answer from the planner in " + std::to_string(static_cast<int>(plan_timeout_s_)) + " s");
+                    "No answer from the planner in " + std::to_string(static_cast<int>(area_plan_timeout_s_)) + " s");
   }
 }
 

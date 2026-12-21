@@ -148,6 +148,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
 
   // mowing.plan: asks the planner process for the paths of an area, answers through the bridge.
   plan_timeout_s_ = declare_parameter("plan_timeout", 30.0);
+  area_plan_timeout_s_ = declare_parameter("area_plan_timeout", 30.0);
   plan_client_ = create_client<mowbite_planner_interfaces::srv::PlanCoverage>("mowbite_planner/plan_coverage");
   rpc_response_pub_ = create_publisher<mowbite_msgs::msg::RpcResponse>("bridge/rpc/response", 100);
   rpc_error_pub_ = create_publisher<mowbite_msgs::msg::RpcError>("bridge/rpc/error", 100);
@@ -1028,35 +1029,6 @@ void LogicNode::PumpJob() {
     case JobStep::Kind::kBack: BackOut(step.path, kBack); return;
     case JobStep::Kind::kEscape: BackOut(step.path, kEscape); return;
   }
-}
-
-// first: when the area was first asked for, below 0 for now. Called with the mutex held.
-void LogicNode::PlanJobArea(const std::string& area_id, double first) {
-  PlanQuestion question = planner_.Prepare(json{{"area_id", area_id}});
-  question.request.angle_offset_deg = core_.View().PlanAngle();
-  if (!question.ok) {
-    core_.Call<&LogicCore::OnJobPlanFailed>(Reason("PLANNING_FAILED", question.message));
-    return;
-  }
-  if (!plan_client_->service_is_ready()) {
-    core_.Call<&LogicCore::OnJobPlanFailed>(PlannerMissing());
-    return;
-  }
-  if (first < 0) RCLCPP_INFO(get_logger(), "Mowing: planning area %s", area_id.c_str());
-  const uint64_t seq = ++plan_seq_;
-  job_plan_.active = true;
-  job_plan_.seq = seq;
-  job_plan_.sent = MonotonicSeconds();
-  job_plan_.area_id = area_id;
-  job_plan_.retry = {first < 0 ? job_plan_.sent : first, 0};
-  job_plan_.request_id =
-      plan_client_
-          ->async_send_request(
-              ToServiceRequest(question.request),
-              [this, seq](rclcpp::Client<mowbite_planner_interfaces::srv::PlanCoverage>::SharedFuture f) {
-                OnJobPlan(seq, *f.get());
-              })
-          .request_id;
 }
 
 void LogicNode::OnJobPlan(uint64_t seq, const mowbite_planner_interfaces::srv::PlanCoverage::Response& response) {
