@@ -528,6 +528,30 @@ class KernelWrite(unittest.TestCase):
         kw.remove_modules(OLD, NEW)
         self.assertEqual(self.modules(), [OLD, NEW])
 
+    def test_cleanup_takes_the_modules_of_a_kernel_given_up_after_its_update(self):
+        vendor = self.path("usr/lib/modules/5.10.209")
+        os.makedirs(vendor)
+        # Rolled back: deselected, the boot kernel runs, the update was cleaned up long before.
+        self.installed()
+        self.ok("cleanup")
+        self.ok("deselect")
+        self.run_kernel(OLD)
+        self.ok("cleanup")
+        self.assertEqual(self.modules(), ["5.10.209", OLD])
+        # Fallen back: a confirmed kernel used up its starts, the host deselects and cleans up.
+        self.ok("stage", self.package)
+        self.ok("recovery")
+        self.start()
+        self.run_kernel(NEW)
+        self.ok("confirm")
+        self.ok("cleanup")
+        self.run_kernel(OLD)
+        self.select(left=0)
+        self.ok("deselect")
+        self.ok("cleanup")
+        self.assertEqual(self.modules(), ["5.10.209", OLD])
+        self.assertTrue(os.path.isdir(vendor))
+
     def test_a_second_package_waits_for_the_first(self):
         self.ok("stage", self.package)
         other = self.path("other")

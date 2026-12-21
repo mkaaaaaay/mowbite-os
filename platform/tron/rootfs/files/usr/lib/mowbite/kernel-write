@@ -20,7 +20,8 @@ update, as recovery loses the vendor kernel then.
                                        unconfirmed gets no start more and the mower restarts into boot; never under
                                        boot's kernel
   kernel-write deselect                the next starts stay on the boot kernel
-  kernel-write cleanup                 the end of an update: modules no kernel here needs and the staged files go
+  kernel-write cleanup                 the end of an update or a fall back: the staged files and the modules of every
+                                       MowBite kernel but the running, the boot and the selected one go
   kernel-write status                  only reads; also the release in boot and whether recovery still holds the
                                        vendor kernel
 The update state lives in /userdata/mowbite/kernel-write/state.json and is saved before and after the write, so a step
@@ -732,6 +733,8 @@ def cleanup():
     st = load()
     if st is None or st["step"] == "staging":
         drop_staging()
+        # Also after a rollback or a fall back of a kernel whose update was cleaned up before.
+        remove_modules(*os.listdir(p(MODULES)))
         return answer(None)
     sel, now = load_select(), running()
     done = sel is not None and sel["release"] == st["release"]
@@ -744,7 +747,7 @@ def cleanup():
         raise Refused("ORDER", f"{st['release']} runs but is not confirmed")
     if not done and now == st["release"]:
         raise Refused("ORDER", f"{st['release']} still runs: start the mower again first")
-    remove_modules(st.get("replaced"), None if done else st["release"])
+    remove_modules(*os.listdir(p(MODULES)))
     shutil.rmtree(state_dir("stage"), ignore_errors=True)
     remove("state.json")
     return answer(None)
