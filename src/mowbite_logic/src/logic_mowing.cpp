@@ -365,6 +365,12 @@ void MowingPart::Unpause(CoreAccess core, int why) {
   core.AddEvent("STATE", {{"state", "MOWING"}});
 }
 
+bool MowingPart::DropPlanOnItsWay() {
+  if (leg_ != Leg::kPlanning) return false;
+  leg_ = Leg::kNone;
+  return true;
+}
+
 JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
   const auto& pose_now = core.pose();
   JobStep step;

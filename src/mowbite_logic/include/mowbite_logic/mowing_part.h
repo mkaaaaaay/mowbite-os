@@ -25,6 +25,8 @@ class MowingPart {
   void ApplySkips(CoreAccess core);
   // The plan, its cut and a plan or cut on its way go; the place stays for the next plan.
   void DropPlan();
+  // The answer of a plan asked for is not taken any more, the area is planned anew; false when none is on its way.
+  bool DropPlanOnItsWay();
   // The map is no longer the one the plan was made of.
   void PlanOutdated() {
     plan_outdated_ = true;

@@ -303,6 +303,38 @@ TEST(LogicMowing, AnotherShapeOfTheAreaMowedPausesAndPlansAnew) {
   EXPECT_EQ(next.area_id, "front");
 }
 
+// Changed while its plan is on its way: the plan of the old shape is not taken, the area is planned anew.
+TEST(LogicMowing, AnotherShapeWhileTheAreaIsPlannedDropsThePlanOnItsWay) {
+  TestCore core = Ready();
+  core.OnAction(kStart);
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+  std::vector<JobArea> areas = Garden();
+  // The same shapes again: the plan still fits.
+  core.OnMowMap(areas, Reason());
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kNone);
+  for (auto& area : areas) area.shape = 7;
+  core.OnMowMap(areas, Reason());
+  core.OnJobPlanned({Lane(1)}, "old shape");
+  EXPECT_FALSE(core.FollowerActive());
+  JobStep next = core.NextJobStep(0);
+  ASSERT_EQ(next.kind, JobStep::Kind::kPlan);
+  EXPECT_EQ(next.area_id, "front");
+  // Not mowed any more: on to the next one.
+  areas[0].mowable = false;
+  core.OnMowMap(areas, Reason());
+  core.OnJobPlanned({Lane(1)}, "not mowed");
+  next = core.NextJobStep(0);
+  ASSERT_EQ(next.kind, JobStep::Kind::kPlan);
+  EXPECT_EQ(next.area_id, "back");
+  // Also in a pause.
+  EXPECT_EQ(core.OnAction("mowing.pause"), ActionResult::kDone);
+  for (auto& area : areas) area.shape = 8;
+  core.OnMowMap(areas, Reason());
+  core.OnJobPlanned({Lane(1)}, "old shape");
+  EXPECT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+}
+
 // A continue before the follower ended the leg the pause stopped: neither blade nor follower until it did.
 TEST(LogicMowing, AQuickContinueWaitsForTheStoppedLeg) {
   LogicConfig config;
