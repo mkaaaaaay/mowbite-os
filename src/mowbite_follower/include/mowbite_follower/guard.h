@@ -84,15 +84,21 @@ struct LineBand {
   std::vector<std::vector<int>> near;
 };
 
+// The pose metres along way from at.
+Pose2 AlongWay(const Pose2& at, const EscapeWay& way);
+
+// A way to get unstuck and m it is free for (BodyRoom::StuckWays).
+struct FreeWay {
+  EscapeWay way;
+  double free = 0;
+};
+
 // The room of the body (base_link) for turns on the spot within a geofence. The rule of the planner (space._body_space,
 // the user 05.12.): an obstacle of the map is a line of the mower's middle, the body may be where it was with its
 // middle on that line either way round (its band); of one smaller than that band nothing is (less than kRestArea
 // left), its line is its edge then, as with obstacles. The edge of an allowed area is such a line too: a turn may
 // take the body over it within its band, unless it is hard. Hard obstacles count as obstacles. The band here is that
 // of the body grown by tolerance, for the noise of the pose.
-// The pose metres along way from at.
-Pose2 AlongWay(const Pose2& at, const EscapeWay& way);
-
 class BodyRoom {
  public:
   BodyRoom(Geofence fence, Ring body, double tolerance);
@@ -117,6 +123,12 @@ class BodyRoom {
   // The ways for a body that is not InRoom at at to where it is: those of Escapes with the same rules on the way.
   // Empty for none, also for a body in room already.
   std::vector<EscapeWay> WaysIn(const Pose2& at, double max_m) const;
+  // m from at along the direction of way (the sign of its metres, its curve) the steps of Ways keep to, up to max_m.
+  double FreeLength(const Pose2& at, const EscapeWay& way, double max_m) const;
+  // The ways to get unstuck stuck_m from at (the user 20.12.): straight back and an arc of kEscapeRadius ahead to the
+  // left and to the right, those with stuck_m plus kStuckClearance free (FreeLength). Back first, then the arcs, the
+  // freer first (left when equal); metres of each is stuck_m with its sign.
+  std::vector<FreeWay> StuckWays(const Pose2& at, double stuck_m) const;
   // m the body at pose is beyond the hard edges: the deepest point of its outline in a hard obstacle, or out of the
   // allowed areas where the nearest of them has a hard edge; a hard obstacle within the body by how deep its corners
   // are in it. 0 within.
@@ -140,6 +152,12 @@ class BodyRoom {
   bool InAreaBand(const Point2& q) const;
   // The ways of Escapes to the nearest place along each where there holds.
   std::vector<EscapeWay> Ways(const Pose2& at, double max_m, const std::function<bool(const Pose2&)>& there) const;
+  // The fence for base_link on those ways: the allowed areas and hard obstacles, an obstacle of the map not deeper.
+  Geofence BaseLinkFence() const;
+  // m walked from at in the direction of way in steps of kEscapeStep up to max_m while the rules of Ways hold; stops
+  // at the first place where there holds (*found), if given.
+  double Walk(const Geofence& areas, const Pose2& at, const EscapeWay& way, double max_m,
+              const std::function<bool(const Pose2&)>& there, bool* found) const;
 
   Geofence fence_;
   Ring body_;
@@ -170,6 +188,10 @@ constexpr double kDepthNoise = 0.005;
 // the planner has to take the start, with the noise of the pose and the end of that way.
 constexpr double kStartDepth = 0.05;
 constexpr double kStartMargin = 0.02;
+// m a way to get unstuck has to be free for beyond its length, as the maker keeps from things in the way; m each is
+// measured up to at least, so that the freer arc is known.
+constexpr double kStuckClearance = 0.3;
+constexpr double kStuckLook = 1.0;
 
 // The user 03.12.: a path whose first pose lies within tolerance (m) of the obstacles of the map may start with
 // base_link deeper in one, up to max_escape m, and get out of it never deeper than it was plus noise m, until it is

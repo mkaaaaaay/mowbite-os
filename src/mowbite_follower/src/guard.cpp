@@ -521,41 +521,78 @@ Pose2 AlongWay(const Pose2& at, const EscapeWay& way) {
           yaw};
 }
 
-std::vector<EscapeWay> BodyRoom::Ways(const Pose2& at, double max_m,
-                                      const std::function<bool(const Pose2&)>& there) const {
+Geofence BodyRoom::BaseLinkFence() const {
   // base_link stays in the allowed areas and out of hard obstacles on the way, and no deeper in an obstacle of the map.
   Geofence areas = fence_;
   areas.SetLineAllowance(std::numeric_limits<double>::infinity());
+  return areas;
+}
+
+double BodyRoom::Walk(const Geofence& areas, const Pose2& at, const EscapeWay& way, double max_m,
+                      const std::function<bool(const Pose2&)>& there, bool* found) const {
+  Depth last;
+  Measure(at, 0, &last);
+  double line = fence_.LineDepth(at.x, at.y);
+  double walked = 0;
+  for (int n = 1; n * kEscapeStep <= max_m + 1e-9; n++) {
+    const double metres = n * kEscapeStep;
+    const Pose2 p = AlongWay(at, {way.metres < 0 ? -metres : metres, way.curve});
+    const double line_here = fence_.LineDepth(p.x, p.y);
+    if (!areas.Check(p.x, p.y).empty() || line_here > line + kDepthNoise) break;
+    Depth here;
+    Measure(p, 0, &here);
+    // Never deeper out of the room on the way, at no step.
+    if (here.out > last.out + kDepthNoise || here.into > last.into + kDepthNoise ||
+        here.beyond > last.beyond + kDepthNoise) {
+      break;
+    }
+    last = here;
+    line = line_here;
+    walked = metres;
+    if (there && there(p)) {
+      *found = true;
+      break;
+    }
+  }
+  return walked;
+}
+
+std::vector<EscapeWay> BodyRoom::Ways(const Pose2& at, double max_m,
+                                      const std::function<bool(const Pose2&)>& there) const {
+  const Geofence areas = BaseLinkFence();
   std::vector<EscapeWay> found;
   for (const EscapeWay way : {EscapeWay{1, 0}, EscapeWay{1, 1 / kEscapeRadius}, EscapeWay{1, -1 / kEscapeRadius},
                               EscapeWay{-1, 0}}) {
-    Depth last;
-    Measure(at, 0, &last);
-    double line = fence_.LineDepth(at.x, at.y);
-    for (int n = 1; n * kEscapeStep <= max_m + 1e-9; n++) {
-      const EscapeWay here_way{way.metres * n * kEscapeStep, way.curve};
-      const Pose2 p = AlongWay(at, here_way);
-      const double line_here = fence_.LineDepth(p.x, p.y);
-      if (!areas.Check(p.x, p.y).empty() || line_here > line + kDepthNoise) break;
-      Depth here;
-      Measure(p, 0, &here);
-      // Never deeper out of the room on the way, at no step.
-      if (here.out > last.out + kDepthNoise || here.into > last.into + kDepthNoise ||
-          here.beyond > last.beyond + kDepthNoise) {
-        break;
-      }
-      last = here;
-      line = line_here;
-      if (there(p)) {
-        found.push_back(here_way);
-        break;
-      }
-    }
+    bool reached = false;
+    const double metres = Walk(areas, at, way, max_m, there, &reached);
+    if (reached) found.push_back({way.metres * metres, way.curve});
   }
   std::stable_sort(found.begin(), found.end(), [](const EscapeWay& a, const EscapeWay& b) {
     return std::abs(a.metres) < std::abs(b.metres) - 1e-9;
   });
   return found;
+}
+
+double BodyRoom::FreeLength(const Pose2& at, const EscapeWay& way, double max_m) const {
+  bool unused = false;
+  return Walk(BaseLinkFence(), at, way, max_m, nullptr, &unused);
+}
+
+std::vector<FreeWay> BodyRoom::StuckWays(const Pose2& at, double stuck_m) const {
+  const double needed = stuck_m + kStuckClearance;
+  const double look = std::max(kStuckLook, needed);
+  const Geofence areas = BaseLinkFence();
+  bool unused = false;
+  std::vector<FreeWay> back;
+  std::vector<FreeWay> arcs;
+  for (const EscapeWay way : {EscapeWay{-1, 0}, EscapeWay{1, 1 / kEscapeRadius}, EscapeWay{1, -1 / kEscapeRadius}}) {
+    const double free = Walk(areas, at, way, look, nullptr, &unused);
+    if (free < needed - 1e-9) continue;
+    (way.metres < 0 ? back : arcs).push_back({{way.metres * stuck_m, way.curve}, free});
+  }
+  std::stable_sort(arcs.begin(), arcs.end(), [](const FreeWay& a, const FreeWay& b) { return a.free > b.free + 1e-9; });
+  back.insert(back.end(), arcs.begin(), arcs.end());
+  return back;
 }
 
 std::vector<EscapeWay> BodyRoom::Escapes(const Pose2& at, double delta, double max_m) const {

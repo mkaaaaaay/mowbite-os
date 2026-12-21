@@ -853,3 +853,72 @@ TEST(HardEdge, TheWatchStopsOnlyWhenTheBodyStaysDeeperForAWhile) {
   EXPECT_FALSE(broken.Step(std::nan(""), 0.0, 0.0));
   EXPECT_TRUE(broken.Step(std::nan(""), 0.0, 0.3));
 }
+
+namespace {
+
+using mowbite_follower::FreeWay;
+
+const mowbite_follower::Pose2 kAtWestEdge{0.52, 3, 0};
+
+}  // namespace
+
+TEST(StuckWays, InTheOpenBackFirstThenTheArcsLeftFirst) {
+  const BodyRoom room(Geofence({kField}, {}, 0.5), kTron, kStartDepth - kStartMargin);
+  const std::vector<FreeWay> ways = room.StuckWays({10, 10, 0.4}, 0.3);
+  ASSERT_EQ(ways.size(), 3u);
+  EXPECT_EQ(ways[0].way, (EscapeWay{-0.3, 0}));
+  EXPECT_EQ(ways[1].way, (EscapeWay{0.3, 1 / mowbite_follower::kEscapeRadius}));
+  EXPECT_EQ(ways[2].way, (EscapeWay{0.3, -1 / mowbite_follower::kEscapeRadius}));
+  for (const FreeWay& way : ways) EXPECT_NEAR(way.free, mowbite_follower::kStuckLook, 1e-9);
+}
+
+TEST(StuckWays, AHardEdgeBehindLeavesTheArcs) {
+  const BodyRoom room(HardFence({kLawn}, {true}), kTron, kStartDepth - kStartMargin);
+  // Facing east, the back of the body 0.4 m from the west edge: back is free for 0.4 m, short of 0.3 m and the
+  // clearance; the arcs turn the back away from the edge.
+  EXPECT_NEAR(room.FreeLength(kAtWestEdge, {-1, 0}, 1.0), 0.4, 1e-9);
+  const std::vector<FreeWay> ways = room.StuckWays(kAtWestEdge, 0.3);
+  ASSERT_EQ(ways.size(), 2u);
+  EXPECT_GT(ways[0].way.curve, 0.0);
+  EXPECT_LT(ways[1].way.curve, 0.0);
+  for (const FreeWay& way : ways) EXPECT_EQ(way.way.metres, 0.3);
+  // 0.1 m to get unstuck fits behind.
+  const std::vector<FreeWay> short_ways = room.StuckWays(kAtWestEdge, 0.1);
+  ASSERT_EQ(short_ways.size(), 3u);
+  EXPECT_EQ(short_ways[0].way, (EscapeWay{-0.1, 0}));
+}
+
+TEST(StuckWays, AHardObstacleBehindCountsLikeTheEdge) {
+  const Ring stone = {{-1, 2}, {0.3, 2}, {0.3, 4}, {-1, 4}};
+  const BodyRoom room(HardFence({kField}, {}, {stone}), kTron, kStartDepth - kStartMargin);
+  EXPECT_NEAR(room.FreeLength(kAtWestEdge, {-1, 0}, 1.0), 0.1, 1e-9);
+  const std::vector<FreeWay> ways = room.StuckWays(kAtWestEdge, 0.3);
+  ASSERT_FALSE(ways.empty());
+  EXPECT_GT(ways[0].way.metres, 0.0);
+}
+
+TEST(StuckWays, TheFreerArcFirst) {
+  // A hard obstacle ahead to the left ends the arc to the left before kStuckLook, not before 0.6 m.
+  const Ring bed = {{0.3, 4.2}, {1.6, 4.2}, {1.6, 5}, {0.3, 5}};
+  const BodyRoom room(HardFence({kLawn}, {true}, {bed}), kTron, kStartDepth - kStartMargin);
+  const double left = room.FreeLength(kAtWestEdge, {1, 1 / mowbite_follower::kEscapeRadius}, 1.0);
+  EXPECT_GE(left, 0.6 - 1e-9);
+  EXPECT_LT(left, 1.0 - 1e-9);
+  const std::vector<FreeWay> ways = room.StuckWays(kAtWestEdge, 0.3);
+  ASSERT_EQ(ways.size(), 2u);
+  EXPECT_LT(ways[0].way.curve, 0.0);
+  EXPECT_NEAR(ways[0].free, 1.0, 1e-9);
+  EXPECT_GT(ways[1].way.curve, 0.0);
+  EXPECT_NEAR(ways[1].free, left, 1e-9);
+}
+
+TEST(StuckWays, NoneWhereNothingIsFreeAndNoneWithoutRoomForBaseLink) {
+  // A strip of lawn as wide as the body with hard edges: the arcs take the body over them, behind is the end.
+  const Ring strip = {{0, 0}, {3, 0}, {3, 0.6}, {0, 0.6}};
+  const BodyRoom room(HardFence({strip}, {true}), kTron, kStartDepth - kStartMargin);
+  EXPECT_TRUE(room.StuckWays({0.4, 0.3, 0}, 0.3).empty());
+  // Back is free further along it.
+  const std::vector<FreeWay> ways = room.StuckWays({1.5, 0.3, 0}, 0.3);
+  ASSERT_EQ(ways.size(), 1u);
+  EXPECT_EQ(ways[0].way, (EscapeWay{-0.3, 0}));
+}

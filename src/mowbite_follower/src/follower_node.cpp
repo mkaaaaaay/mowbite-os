@@ -50,6 +50,8 @@ constexpr double kLineNoise = 0.02;
 // m along a way the follower looks for a place where a refused turn at the start of a path goes, or where a body out
 // of its room is in it again (the user 05.12. and 07.12.: up to 0.5 m).
 constexpr double kEscapeMax = 0.5;
+// m a way to get unstuck may be long at most (WaysOut stuck_m).
+constexpr double kStuckMax = 0.5;
 // s without logic/drive_gate after which a path with gate ends: the logic that sent it is gone.
 constexpr double kGateLost = 5.0;
 
@@ -339,9 +341,24 @@ class FollowerNode : public rclcpp::Node {
     if (!std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(at.yaw)) {
       response->message = "the pose is no number";
     }
+    // 0 or a length: a value that is no number must not count as 0.
+    if (!(request.stuck_m >= 0 && request.stuck_m <= kStuckMax)) response->message = "stuck_m must be 0 to 0.5";
     if (!response->message.empty()) return;
     const BodyRoom room(std::move(fence), body, kStartDepth - kStartMargin);
     response->success = true;
+    if (request.stuck_m > 0) {
+      std::string told;
+      for (const FreeWay& free : room.StuckWays(at, request.stuck_m)) {
+        response->escape.push_back(static_cast<float>(free.way.metres));
+        response->escape_curve.push_back(static_cast<float>(free.way.curve));
+        char text[48];
+        std::snprintf(text, sizeof(text), " %.2f m curve %.1f free %.2f m", free.way.metres, free.way.curve, free.free);
+        told += text;
+      }
+      RCLCPP_INFO(get_logger(), "Stuck at (%.2f, %.2f): %zu way(s) to get free%s", at.x, at.y,
+                  response->escape.size(), told.c_str());
+      return;
+    }
     response->outside = !room.InRoom(at);
     if (!response->outside) return;
     for (const EscapeWay& way : room.WaysIn(at, kEscapeMax)) {
