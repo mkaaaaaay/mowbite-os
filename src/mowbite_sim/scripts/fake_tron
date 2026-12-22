@@ -13,8 +13,8 @@ goes to the log (quiet_rx). The GNSS pty carries NMEA GGA, RMC and VTG for the
 antenna position (every 0.2 s, flag gnss_period), the IMU pty WIT standard frames 0x51, 0x52, 0x53 (50 Hz) for an
 upright sensor.
 Optional: a JSON file with flags (lift, stop, bumper, bumper_left, bumper_right, rain, dock, host_timeout, fast_speed_hold, gnss_quality, gnss_noise, gnss_age, gnss_delay,
-gnss_drift, gnss_noise_tau, gnss_period, gnss_course_error, yaw_drift, wheel_deadband, odom_scale, track, spot_slip,
-drive_slip, imu_off, cutter_ignores_off,
+gnss_drift, gnss_noise_tau, gnss_period, gnss_course_error, gnss_offset, gnss_share, yaw_drift, wheel_deadband,
+odom_scale, track, spot_slip, drive_slip, imu_off, cutter_ignores_off,
 cutter_holds, gnss_rtcm, dock_shift_x,
 dock_shift_y, dock_hollow_speed, place, tilt_roll, tilt_pitch, lift_tilt, lift_front_only, gyro_bias_dps,
 charge_current, battery_percentage, battery_voltage, battery_temperature, blade_temperature, standstill_noise,
@@ -30,7 +30,9 @@ gnss_noise is the standard deviation (m) of the antenna position, new each fix; 
 standard deviation that drifts with the time constant gnss_noise_tau (s), as multipath does; gnss_age the age of the
 corrections in GGA (s, default
 1.0, null leaves the field empty), gnss_delay how old (s) the position is when it is sent, gnss_course_error degrees
-added to the course of RMC and VTG (a receiver with a wrong course at the right speed), yaw_drift the yaw error (rad)
+added to the course of RMC and VTG (a receiver with a wrong course at the right speed), gnss_offset the metres [east,
+north] every position is off (a solution fixed wrong), gnss_share the share of the way the position makes from then on
+(0 for a receiver that hangs with its time going on, 1 is right again), yaw_drift the yaw error (rad)
 per metre driven, as omni wheels slip, wheel_deadband the speed (m/s) below which a wheel stands, odom_scale the factor
 between the reported and the real wheel speed, track the real track (m), spot_slip the shares [left, right] of
 their speed the wheels lose on the ground while they run against each other (wet lawn), drive_slip the shares
@@ -890,7 +892,8 @@ def main():
     parser.add_argument("--imu-link", default="/tmp/mowbite_sim_imu", help="symlink to the IMU pty")
     parser.add_argument("--flags", help="JSON file with lift, stop, bumper, bumper_left, bumper_right, rain, dock, "
                         "host_timeout, gnss_quality, gnss_noise, gnss_drift, "
-                        "gnss_noise_tau, gnss_period, gnss_course_error, gnss_age, gnss_delay, yaw_drift, wheel_deadband, odom_scale, "
+                        "gnss_noise_tau, gnss_period, gnss_course_error, gnss_offset, gnss_share, gnss_age, "
+                        "gnss_delay, yaw_drift, wheel_deadband, odom_scale, "
                         "track, spot_slip, drive_slip, imu_off, cutter_ignores_off, cutter_ignores_stop, "
                         "cutter_holds, "
                         "gnss_rtcm, dock_shift_x, dock_shift_y, dock_hollow_speed, place, tilt_roll, tilt_pitch, "
@@ -979,6 +982,8 @@ def main():
     stood_at, moved = None, t0
     next_sensor = next_status = next_motors = next_gnss = next_imu = next_state = next_port_check = 0.0
     gnss_error = DriftingError()
+    last_antenna = None
+    gnss_behind = [0.0, 0.0]
     try:
         while True:
             now = time.monotonic() - t0
@@ -1101,7 +1106,13 @@ def main():
                 # The receiver sends the position of an earlier epoch, with the time of that epoch.
                 delay = min(max(float(flags.get("gnss_delay", args.gnss_delay)), 0.0), antenna_history.limit)
                 antenna, (vx, vy) = antenna_history.get(now, delay)
-                ax, ay = noisy(rng, sigma, *antenna)
+                share = float(flags.get("gnss_share", 1.0))
+                gnss_behind = [b + (1.0 - share) * (a - last) if share != 1.0 else 0.0
+                               for b, a, last in zip(gnss_behind, antenna, last_antenna or antenna)]
+                last_antenna = antenna
+                vx, vy = share * vx, share * vy
+                ax, ay = noisy(rng, sigma, *(a - b + o for a, b, o in zip(
+                    antenna, gnss_behind, flags.get("gnss_offset", (0.0, 0.0)))))
                 if tau > 0.0 and drift > 0.0:
                     ex, ey = gnss_error.get(rng, drift, tau, now)
                     ax, ay = ax + ex, ay + ey
