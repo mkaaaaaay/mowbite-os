@@ -1512,6 +1512,7 @@ TEST(PathFollower, ATurnThatSlidesDrivesBackAndTurnsAgainSlower) {
   // m from the place of the turn at most until the path drives on.
   double turning_off = 0;
   bool driving = false;
+  bool told_back = false;
   for (double t = 0; t < 60 && Running(follower); t += kDt) {
     const auto cmd = follower.Step(robot.pose, kDt, robot.wheel_turn);
     if (follower.returns() > 0 && cmd.linear == 0.0) after_return = std::max(after_return, std::abs(cmd.angular));
@@ -1519,6 +1520,8 @@ TEST(PathFollower, ATurnThatSlidesDrivesBackAndTurnsAgainSlower) {
     if (follower.phase() == Phase::kReturn) {
       EXPECT_EQ(cmd.angular, 0.0);
     }
+    EXPECT_TRUE(cmd.linear >= 0.0 || follower.GoesBack());
+    told_back = told_back || follower.GoesBack();
     robot.Move(cmd, kDt);
     driving = driving || follower.phase() == Phase::kFollowing;
     if (!driving) turning_off = std::max(turning_off, std::hypot(robot.pose.x, robot.pose.y));
@@ -1528,6 +1531,7 @@ TEST(PathFollower, ATurnThatSlidesDrivesBackAndTurnsAgainSlower) {
   EXPECT_EQ(follower.returns(), 1u);
   EXPECT_EQ(follower.return_reason(), "slid 0.15 m from the place of the turn on the spot (limit 0.15 m)");
   EXPECT_LE(turning_off, 0.16);
+  EXPECT_TRUE(told_back);
   // It slid ahead, so it drove back backwards.
   EXPECT_GT(robot.max_backwards, 0.0);
   // Half of 0.7 rad/s is below min_turn_rate 0.45: that.

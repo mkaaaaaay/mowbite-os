@@ -81,6 +81,8 @@ void LogicNode::PublishGateLocked() {
   msg.header.stamp = now();
   msg.go = core_.View().GateGo();
   msg.slow = core_.View().GateSlow();
+  msg.back = core_.View().GateBack();
+  msg.on = core_.View().GateOn();
   gate_pub_->publish(msg);
 }
 
@@ -120,6 +122,7 @@ void LogicNode::TellObstacleSensitivityLocked() {
 LogicNode::FollowPath::Goal LogicNode::Gated(const FollowPath::Goal& goal) const {
   FollowPath::Goal gated = goal;
   gated.gate = core_.View().GateWanted();
+  gated.ask_back = core_.View().Mowing();
   return gated;
 }
 

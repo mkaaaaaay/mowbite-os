@@ -569,6 +569,10 @@ void LogicCore::OnCutAnswer(const CutAnswer& answer) {
   ApplyObstacleHold();
 }
 
+void LogicCore::OnTurnBack(bool back) {
+  mowing_.OnTurnBack(CoreFacts(*this), back);
+}
+
 void LogicCore::OnWayLate() {
   mowing_.OnWayLate(CoreAccess(*this));
 }
@@ -627,6 +631,14 @@ bool LogicCore::GateGo() const {
 
 bool LogicCore::GateSlow() const {
   return obstacle_part_.Slow();
+}
+
+bool LogicCore::GateBack() const {
+  return state_ == State::kMowing && mowing_.TurnBackGo(CoreFacts(*this));
+}
+
+bool LogicCore::GateOn() const {
+  return mowing_.TurnOnGo();
 }
 
 bool LogicCore::GateWanted() const {

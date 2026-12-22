@@ -851,6 +851,10 @@ void LogicNode::SendFollow(const FollowPath::Goal& goal, const std::string& what
     if (seq != drive_.seq) return;
     drive_.follower_sign = MonotonicSeconds();
     drive_.follower_index = feedback->index;
+    if (feedback->back != core_.View().TurningBack()) {
+      core_.Call<&LogicCore::OnTurnBack>(feedback->back);
+      if (!core_.View().BladeWanted()) UpdateBladeLocked();
+    }
     if (drive_.purpose != Purpose::kMow) return;
     core_.Call<&LogicCore::OnJobProgress>(drive_.PathIndex(feedback->index));
   };

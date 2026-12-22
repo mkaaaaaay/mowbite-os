@@ -61,6 +61,9 @@ uint8 FRAME_DOCK=1
 uint8 frame
 # Moves only while logic/drive_gate says go and is fresh, at most speed_slow while it says slow; else it stands.
 bool gate
+# Before a path forwards goes straight back to the place of a turn on the spot that slid, it stands and tells so in
+# back of the feedback until logic/drive_gate says back; there it stands until the gate says on.
+bool ask_back
 ---
 uint8 REASON_DONE=0
 uint8 REASON_CANCELED=1
@@ -93,3 +96,5 @@ float32[] escape_curve
 uint32 index
 # m, left of the path positive
 float32 cross_track
+# With ask_back: the mower is to go straight back, or does.
+bool back

@@ -18,7 +18,7 @@ import rclpy
 from geometry_msgs.msg import Point32, Polygon, Pose, Twist
 from launch_ros.actions import Node
 from mowbite_msgs.action import FollowPath
-from mowbite_msgs.msg import HardwareCapabilities, HardwareStatus, RobotPose
+from mowbite_msgs.msg import DriveGate, HardwareCapabilities, HardwareStatus, RobotPose
 from rclpy.action import ActionClient
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -81,6 +81,9 @@ class World(SimProbe):
         # m/s the mower slides along its heading while it turns, for the first slide_s s of turning.
         self.slide_ahead = 0.0
         self.slide_s = 0.0
+        # back of the last feedback; back and on of logic/drive_gate, sent while they are no None.
+        self.back = False
+        self.gate = None
         # The pose comes from RTK float.
         self.rtk_float = False
         # rad the base stands rolled on a slope.
@@ -88,6 +91,7 @@ class World(SimProbe):
         self.caps_pub = self.node.create_publisher(HardwareCapabilities, "hw/capabilities", LATCHED)
         self.hw_pub = self.node.create_publisher(HardwareStatus, "hw/status", 10)
         self.pose_pub = self.node.create_publisher(RobotPose, "localization/pose", 10)
+        self.gate_pub = self.node.create_publisher(DriveGate, "logic/drive_gate", 10)
         self.dock_pub = self.node.create_publisher(RobotPose, "localization/dock_pose", 10)
         self.node.create_subscription(Twist, "follower/cmd_vel", self._cmd, 50)
         self.node.create_subscription(Twist, "follower/dock_cmd_vel", self._dock_cmd, 50)
@@ -150,6 +154,7 @@ class World(SimProbe):
                 pose.rtk_float = self.rtk_float
                 pose.roll = self.roll
                 publish_pose = self.publish_pose
+                gate = self.gate
                 dock = None
                 if self.dock:
                     dock = RobotPose()
@@ -162,15 +167,18 @@ class World(SimProbe):
             self.hw_pub.publish(hw)
             if publish_pose:
                 self.pose_pub.publish(pose)
+            if gate is not None:
+                self.gate_pub.publish(DriveGate(go=True, back=gate[0], on=gate[1]))
             if dock is not None:
                 self.dock_pub.publish(dock)
             time.sleep(dt)
 
     def follow(self, poses, start_index=0, allowed=None, obstacles=(), wait=True, frame=FollowPath.Goal.FRAME_MAP,
-               reverse=False, body=(), hard_edges=(), hard=()):
+               reverse=False, body=(), hard_edges=(), hard=(), ask_back=False):
         goal = FollowPath.Goal()
         goal.frame = frame
         goal.reverse = reverse
+        goal.ask_back = ask_back
         goal.poses = poses
         goal.start_index = start_index
         goal.allowed_areas = [polygon(allowed or LAWN)]
@@ -179,7 +187,7 @@ class World(SimProbe):
         goal.hard_obstacles = [polygon(o) for o in hard]
         goal.body = polygon(body)
         assert self.client.wait_for_server(timeout_sec=10.0), "follow_path not offered"
-        future = self.client.send_goal_async(goal)
+        future = self.client.send_goal_async(goal, feedback_callback=self._feedback)
         end = time.time() + 10
         while not future.done() and time.time() < end:
             time.sleep(0.02)
@@ -195,6 +203,10 @@ class World(SimProbe):
             time.sleep(0.05)
         assert future.done(), "no result in time"
         return future.result().result
+
+    def _feedback(self, msg):
+        with self.lock:
+            self.back = msg.feedback.back
 
     def commands_since(self, t):
         with self.lock:
@@ -230,6 +242,8 @@ class TestFollower(unittest.TestCase):
             w.slide_ahead = 0.0
             w.slide_s = 0.0
             w.roll = 0.0
+            w.back = False
+            w.gate = None
         w.capabilities("2026-01-01")
         w.place(0.0, 0.0, 0.0)
         time.sleep(0.3)
@@ -455,6 +469,34 @@ class TestFollower(unittest.TestCase):
             cmds = list(w.cmds)
         # Back to the place of the turn: backwards without turning, before the path drove on.
         self.assertTrue(any(v < 0 and w_ == 0 for _, v, w_ in cmds), cmds[:40])
+
+    def test_15c_with_ask_back_it_goes_back_and_on_only_on_the_gate(self):
+        w = self.world
+        with w.lock:
+            w.slide_ahead = 0.12
+            w.slide_s = 1.5
+            w.cmds = []
+            # As the logic says before it knows: on, not back.
+            w.gate = (False, True)
+        handle = w.follow(line_poses(0, 0, math.pi / 2, 1.0), wait=False, ask_back=True)
+        self.assertTrue(handle.accepted)
+        self.assertTrue(w.wait(lambda: w.back, 10), "it never asked to go back")
+        t = time.time()
+        time.sleep(4.0)
+        self.assertTrue(all(v == 0 and turn == 0 for _, v, turn in w.commands_since(t)), "it did not wait")
+        with w.lock:
+            w.gate = (True, False)
+        self.assertTrue(w.wait(lambda: not w.back, 15), "it never got back")
+        self.assertTrue(any(v < 0 for _, v, _ in w.commands_since(t)))
+        t = time.time()
+        time.sleep(1.5)
+        self.assertTrue(all(v == 0 and turn == 0 for _, v, turn in w.commands_since(t)), "it did not wait to go on")
+        with w.lock:
+            w.gate = (False, True)
+        result = w.result(handle)
+        with w.lock:
+            w.gate = None
+        self.assertEqual(result.reason, Result.REASON_DONE, result.message)
 
     def test_16_a_turn_without_room_for_the_body_ends_the_path_before_it(self):
         w = self.world

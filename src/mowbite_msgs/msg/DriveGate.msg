@@ -5,3 +5,8 @@ std_msgs/Header header
 bool go
 # A person or animal ahead, or the sensors ahead blind for 10 s: at most speed_slow of the follower.
 bool slow
+# The answer to back of the feedback of FollowPath, for a path with ask_back. back: the blade stands and the watch
+# sensors look behind the mower, it may go straight back now. on: it does not go back, and the blade has the speed the
+# path needs.
+bool back
+bool on

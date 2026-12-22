@@ -261,6 +261,8 @@ class FollowerNode : public rclcpp::Node {
           gate_time_ = MonotonicSeconds();
           gate_go_ = msg->go;
           gate_slow_ = msg->slow;
+          gate_back_ = msg->back;
+          gate_on_ = msg->on;
         });
     // max_position_accuracy of the parameter files holds until the logic tells its own (params.set).
     limits_sub_ = create_subscription<mowbite_msgs::msg::GpsLimits>(
@@ -426,6 +428,9 @@ class FollowerNode : public rclcpp::Node {
     max_off_path_ = goal->max_cross_track;
     dock_frame_ = goal->frame == FollowPath::Goal::FRAME_DOCK;
     gate_ = goal->gate;
+    ask_back_ = goal->ask_back;
+    back_gate_ = {};
+    told_back_ = false;
     speed_slow_ = config.speed.speed_slow;
     follower_ = std::make_unique<PathFollower>(config);
     fence_ = Geofence(std::move(allowed), std::move(obstacles), geofence_margin_, std::move(lines), line_tolerance_);
@@ -549,7 +554,7 @@ class FollowerNode : public rclcpp::Node {
     }
     // Without a fresh go of the logic the mower stands and the path waits; what the wheels turned meanwhile is not its.
     const double gate_age = gate_time_ ? now - *gate_time_ : -1.0;
-    if (GateLost(gate_, gate_age, now - path_start_, kGateLost)) {
+    if (GateLost(gate_ || back_gate_.asked(), gate_age, now - path_start_, kGateLost)) {
       Finish(static_cast<uint8_t>(StopReason::kTimeout), "no gate from the logic for a while: the path ends",
              follower_->index());
       return;
@@ -564,6 +569,10 @@ class FollowerNode : public rclcpp::Node {
     }
     if (gated_) RCLCPP_INFO(get_logger(), "Going on: the gate of the logic is open");
     gated_ = false;
+    if (!BackOpen(gate_age)) {
+      StandForBack(pose.pose, now);
+      return;
+    }
     // What the wheels turned since the last step, no number while they do not report.
     const bool wheels = wheel_time_ && now - *wheel_time_ <= kWheelGap;
     const double wheel_turn = wheels && wheel_step_ ? wheel_angle_ - wheel_step_->angle : std::nan("");
@@ -598,6 +607,10 @@ class FollowerNode : public rclcpp::Node {
       Finish(FollowPath::Result::REASON_DONE, "done", follower_->index());
       return;
     }
+    if (!BackOpen(gate_age)) {
+      StandForBack(pose.pose, now);
+      return;
+    }
     geometry_msgs::msg::Twist twist;
     twist.linear.x = cmd.linear;
     twist.angular.z = cmd.angular;
@@ -610,13 +623,32 @@ class FollowerNode : public rclcpp::Node {
       return;
     }
     CmdPublisher().publish(twist);
-    if (now - last_feedback_ >= 0.5) {
-      last_feedback_ = now;
-      auto feedback = std::make_shared<FollowPath::Feedback>();
-      feedback->index = static_cast<uint32_t>(follower_->index());
-      feedback->cross_track = static_cast<float>(follower_->CrossTrack(pose.pose));
-      active_->publish_feedback(feedback);
-    }
+    TellFeedback(pose.pose, now);
+  }
+
+  // Every 0.5 s, and at once when back changes. Called with the mutex held.
+  void TellFeedback(const Pose2& pose, double now) {
+    const bool back = ask_back_ && follower_->GoesBack();
+    if (now - last_feedback_ < 0.5 && back == told_back_) return;
+    last_feedback_ = now;
+    told_back_ = back;
+    auto feedback = std::make_shared<FollowPath::Feedback>();
+    feedback->index = static_cast<uint32_t>(follower_->index());
+    feedback->cross_track = static_cast<float>(follower_->CrossTrack(pose));
+    feedback->back = back;
+    active_->publish_feedback(feedback);
+  }
+
+  // The path may move as far as ask_back goes. Called with the mutex held.
+  bool BackOpen(double gate_age) {
+    return !ask_back_ || back_gate_.Open(follower_->GoesBack(), gate_age >= 0 && gate_age <= gate_timeout_, gate_back_,
+                                         gate_on_);
+  }
+
+  // Called with the mutex held.
+  void StandForBack(const Pose2& pose, double now) {
+    Stand();
+    TellFeedback(pose, now);
   }
 
   // No speed in this step; what the wheels turn meanwhile is not the path's. Called with the mutex held.
@@ -818,8 +850,14 @@ class FollowerNode : public rclcpp::Node {
   double path_start_ = 0;
   bool gate_go_ = false;
   bool gate_slow_ = false;
+  bool gate_back_ = false;
+  bool gate_on_ = false;
   bool gate_ = false;
   bool gated_ = false;
+  // ask_back of the path, and what the last feedback said.
+  bool ask_back_ = false;
+  BackGate back_gate_;
+  bool told_back_ = false;
   // Below pose_timeout and gate_timeout, so no age grows over its limit in a gap that still counts as on time.
   mowbite_watch::TickGap step_gap_{0.3};
   double speed_slow_ = 0;

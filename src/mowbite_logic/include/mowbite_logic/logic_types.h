@@ -483,6 +483,8 @@ constexpr double kBackLook = 2.0;
 // s the mower stands before the leg backwards is laid: wheels that slipped left the pose ahead of the GPS, and the
 // localization sets it back within that time (a run of GPS fixes against the estimate).
 constexpr double kBackSettle = 2.0;
+// s the blade may take to stand before the follower goes back to the place of a turn; then the job pauses.
+constexpr double kTurnBackWait = 30.0;
 // m/s getting unstuck goes at most (the master 21.12.).
 constexpr double kStuckMaxSpeed = 0.2;
 

@@ -311,6 +311,18 @@ bool GateOpen(bool gate, double age, bool go, double timeout);
 // The logic that sent a path with gate is gone: no gate for more than lost s, counted from the start of the path
 // (waiting) while none came yet (age below 0). The path ends then instead of waiting without end.
 bool GateLost(bool gate, double age, double waiting, double lost);
+// ask_back of FollowPath: whether the path may move, asked in every step and once more with what the step decided.
+class BackGate {
+ public:
+  // goes_back: the path goes straight back next. fresh, back, on: the last logic/drive_gate. Once it goes back the path
+  // moves on back alone, afterwards on on alone.
+  bool Open(bool goes_back, bool fresh, bool back, bool on);
+  // It waits for the gate to go back, goes back, or waits to go on.
+  bool asked() const { return asked_; }
+
+ private:
+  bool asked_ = false;
+};
 // The command at most max_linear fast forwards or backwards, scaled down whole so the curve stays.
 void CapLinear(double max_linear, double* linear, double* angular);
 // The same for the rate of turn, at most max_angular either way.

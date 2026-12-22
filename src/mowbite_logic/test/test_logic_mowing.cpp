@@ -3218,6 +3218,122 @@ TEST(LogicMowing, BackingOutWaitsForTheWatchThenGoesWithAWarning) {
   EXPECT_FALSE(core.WatchWanted());
 }
 
+namespace {
+
+auto Blade(int rpm) {
+  auto hw = Healthy();
+  hw.blade.ok = true;
+  hw.blade.rpm = static_cast<int16_t>(rpm);
+  hw.blade_may_turn = rpm != 0;
+  return hw;
+}
+
+// Mowing the second lane pose on, the blade at speed.
+TestCore OnTheLaneWithTheBlade(void (*before)(TestCore&) = nullptr) {
+  LogicConfig config;
+  config.mow_with_blade = true;
+  config.mower_spinup_rpm = 2000;
+  TestCore core = Ready(config);
+  if (before) before(core);
+  core.OnAction(kStart);
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+  JobPath lane = Lane(1);
+  lane.poses[0].kind = kSegmentLane;
+  core.OnJobPlanned({lane, lane}, "fp");
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kNone);
+  core.OnHardwareStatus(Blade(2600));
+  EXPECT_EQ(core.NextJobStep(0.5).kind, JobStep::Kind::kFollow);
+  core.OnJobProgress(1);
+  core.OnTick(1.0);
+  EXPECT_TRUE(core.BladeWanted());
+  EXPECT_TRUE(core.GateOn());
+  EXPECT_FALSE(core.GateBack());
+  core.TakeEvents();
+  return core;
+}
+
+}  // namespace
+
+// The follower asks before it goes straight back to the place of a turn that slid.
+TEST(LogicTurnBack, TheBladeStandsBeforeTheMowerGoesBackAndIsAtSpeedBeforeItGoesOn) {
+  TestCore core = OnTheLaneWithTheBlade();
+  core.OnTurnBack(true);
+  EXPECT_FALSE(core.BladeWanted());
+  EXPECT_FALSE(core.GateOn());
+  for (double t = 1.1; t < 5.0; t += 0.1) {
+    core.OnTick(t);
+    EXPECT_FALSE(core.GateBack()) << t;
+  }
+  core.OnHardwareStatus(Blade(0));
+  EXPECT_TRUE(core.GateBack());
+  EXPECT_FALSE(core.GateOn());
+  // Back at the place: the blade on, the path goes on with it at speed.
+  core.OnTurnBack(false);
+  EXPECT_FALSE(core.GateBack());
+  EXPECT_FALSE(core.GateOn());
+  EXPECT_TRUE(core.BladeWanted());
+  core.OnTick(5.1);
+  core.OnHardwareStatus(Blade(900));
+  core.OnTick(5.2);
+  EXPECT_FALSE(core.GateOn());
+  core.OnHardwareStatus(Blade(2600));
+  core.OnTick(5.3);
+  EXPECT_TRUE(core.GateOn());
+  EXPECT_EQ(core.RobotState().pause_reason, "");
+}
+
+TEST(LogicTurnBack, TheWatchLooksFirstAndAnObjectBehindHolds) {
+  TestCore core = OnTheLaneWithTheBlade(Watched);
+  EXPECT_FALSE(core.WatchWanted());
+  core.OnTurnBack(true);
+  EXPECT_TRUE(core.WatchWanted());
+  core.OnHardwareStatus(Blade(0));
+  core.OnTick(1.0);
+  core.OnObstacleStatus(Rear(false, "NO_SIGNAL"), 3.5);
+  core.OnTick(3.5);
+  EXPECT_FALSE(core.GateBack());
+  core.OnObstacleStatus(Rear(true), 3.6);
+  core.OnTick(3.6);
+  EXPECT_TRUE(core.GateBack());
+  EXPECT_TRUE(core.GateGo());
+  const ObstacleSample behind{true, {{7, "OBJECT", true, true, -1.4, 0, 1.0, 2.0, 0.1, 0.02, 0.8, 2}}, true, "", ""};
+  core.OnObstacleStatus(behind, 3.7);
+  EXPECT_FALSE(core.GateGo());
+}
+
+TEST(LogicTurnBack, WithoutSightBehindItGoesAfterTheWaitAndABladeThatTurnsOnPauses) {
+  TestCore core = OnTheLaneWithTheBlade(Watched);
+  core.OnTurnBack(true);
+  core.OnHardwareStatus(Blade(0));
+  const double wait = LogicConfig{}.obstacle.watch_wait;
+  for (double t = 1.0; t <= 1.1 + wait; t += 0.1) {
+    core.OnObstacleStatus(Rear(false, "TOO_DARK"), t);
+    core.OnTick(t);
+    EXPECT_TRUE(t > 0.9 + wait || !core.GateBack()) << t;
+  }
+  EXPECT_TRUE(core.GateBack());
+  TestCore stays = OnTheLaneWithTheBlade();
+  stays.OnTurnBack(true);
+  stays.OnTick(1.0);
+  stays.OnTick(1.0 + kTurnBackWait);
+  EXPECT_EQ(stays.RobotState().pause_reason, "");
+  stays.OnTick(1.1 + kTurnBackWait);
+  EXPECT_FALSE(stays.GateBack());
+  EXPECT_EQ(stays.RobotState().pause_reason, "TURN_SLIDE");
+}
+
+TEST(LogicTurnBack, TheEndOfTheLegEndsIt) {
+  TestCore core = OnTheLaneWithTheBlade();
+  core.OnTurnBack(true);
+  core.OnTick(1.1);
+  core.OnLegEnded(LegEnd::kDone, 4, Reason("DONE", ""));
+  EXPECT_FALSE(core.TurningBack());
+  EXPECT_TRUE(core.GateOn());
+  // Nothing drives: nothing to go back from.
+  core.OnTurnBack(true);
+  EXPECT_FALSE(core.TurningBack());
+}
+
 TEST(LogicMowing, AnArcAheadDoesNotWaitForTheWatchBehind) {
   TestCore core = StuckAt(LogicConfig{}, "WHEELS_SLIPPING", Watched);
   core.OnObstacleStatus(Rear(false, "TOO_DARK"), 1.0);

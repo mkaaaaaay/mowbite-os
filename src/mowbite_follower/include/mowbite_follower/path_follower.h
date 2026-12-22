@@ -184,6 +184,8 @@ class PathFollower {
   // A slide beyond turn_slide_limit now is the follower's: it drives back to the place of the turn itself, and the
   // guard stops only kTurnSlideAllowance m further.
   bool ReturnsOnSlide() const;
+  // It goes straight back to the place of a turn, on a path forwards.
+  bool GoesBack() const { return phase_ == Phase::kReturn && return_side_ < 0 && !config_.reverse; }
   // The drives back to the place of a turn since the path began, and why the last one.
   size_t returns() const { return returns_; }
   const std::string& return_reason() const { return return_reason_; }

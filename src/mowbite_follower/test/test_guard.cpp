@@ -780,6 +780,26 @@ TEST(HardEdge, TheBodyInAHardObstacleNotInALine) {
   EXPECT_NEAR(over.HardDepth({25, 1, 0}), 0.185, 1e-9);
 }
 
+TEST(BackGate, GoesBackOnlyOnTheGateAndOnOnlyOnceTheBladeIsReady) {
+  mowbite_follower::BackGate gate;
+  EXPECT_TRUE(gate.Open(false, false, false, false));
+  EXPECT_FALSE(gate.asked());
+  // The gate of before the question says on, not back.
+  EXPECT_FALSE(gate.Open(true, true, false, true));
+  EXPECT_TRUE(gate.asked());
+  EXPECT_FALSE(gate.Open(true, false, true, false));
+  EXPECT_TRUE(gate.Open(true, true, true, false));
+  // Taken back on the way.
+  EXPECT_FALSE(gate.Open(true, true, false, false));
+  EXPECT_TRUE(gate.Open(true, true, true, false));
+  // At the place of the turn.
+  EXPECT_FALSE(gate.Open(false, true, true, false));
+  EXPECT_FALSE(gate.Open(false, false, false, true));
+  EXPECT_TRUE(gate.Open(false, true, false, true));
+  EXPECT_FALSE(gate.asked());
+  EXPECT_TRUE(gate.Open(false, false, false, false));
+}
+
 TEST(HardEdge, TheGrownBodyIsBeyondWhereTheBodyIsCloserThanThat) {
   const BodyRoom lawn(HardFence({kLawn}, {true}), kTron, 0.05);
   // The side 0.565 m from the top edge, then 0.465 m.

@@ -120,10 +120,24 @@ class MowingPart {
     const JobPath* path = job_.CurrentPath();
     return path && path->reverse && (leg_ == Leg::kNone || leg_ == Leg::kFollow);
   }
-  // Backing out, getting free backwards or a path backwards of the plan: due or on its way; the watch sensors look
-  // and objects behind hold.
+  // Backing out, getting free backwards, a path backwards of the plan or the way back to the place of a turn that
+  // slid: due or on its way; the watch sensors look and objects behind hold.
   bool Reversing() const {
-    return back_ || (way_out_ && way_out_->back) || BacksAlongPlan();
+    return back_ || (way_out_ && way_out_->back) || BacksAlongPlan() || turn_back_;
+  }
+  // The blade belongs on where the mower is: along a mow segment, around an object, on the way to the next leg.
+  bool LegMows() const;
+  // The follower tells whether its path is to go straight back to the place of a turn that slid (or does): the blade
+  // stops for it.
+  void OnTurnBack(CoreFacts core, bool back);
+  bool TurningBack() const {
+    return turn_back_.has_value();
+  }
+  // It may go back now: the blade stands, the watch sensors see or obstacle_watch_wait s went by.
+  bool TurnBackGo(CoreFacts core) const;
+  // It may go on: not back, the blade up to speed again.
+  bool TurnOnGo() const {
+    return !turn_back_ && !turn_respin_;
   }
   bool& skip_path() {
     return skip_path_;
@@ -158,6 +172,7 @@ class MowingPart {
   // obstacle_watch_wait s without sight, then it waits on.
   bool BackwardsReady(CoreAccess core, double now_s);
   void TickBackwards(CoreAccess core);
+  void TickTurnBack(CoreAccess core, double now_s);
   // Asks the planner to cut the rest of the plan by the circles kept now and the ones added (from a hold).
   JobStep CutStep(CoreAccess core, std::vector<AvoidCircle> added);
   // The circles cannot be kept out of: they go with the cut, and objects in the way hold the mower again. With circles
@@ -272,6 +287,14 @@ class MowingPart {
   std::optional<double> plan_back_wait_;
   bool plan_back_told_ = false;
   bool plan_back_announced_ = false;
+  // The follower goes straight back to the place of a turn that slid, or waits to: since when the logic knows, whether
+  // the watch behind the mower is settled. Afterwards the blade gets up to speed before the path goes on.
+  struct TurnBack {
+    std::optional<double> since;
+    bool watched = false;
+  };
+  std::optional<TurnBack> turn_back_;
+  bool turn_respin_ = false;
   // Getting free of a place where the follower refused the turn at the start of a way (OUTSIDE with its ways), or on
   // an arc ahead of where a path got stuck (stuck): the poses of the way out, whether it goes back, the reason of the
   // way, since when it waits for the watch sensors; the tries at the place so far.

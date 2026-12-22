@@ -765,6 +765,47 @@ void MowingPart::OnJobPlanFailed(CoreAccess core, const Reason& why) {
   Pause(core, kPauseFault, pause);
 }
 
+bool MowingPart::LegMows() const {
+  // From a mow segment on to the next leg in the same area: between the legs and on an approach within the area (the
+  // board faults on an on while the blade still runs down). A transit of the plan keeps it off, as the planner made it.
+  if (blade_carry_ && (leg_ == Leg::kNone || leg_ == Leg::kApproach)) return true;
+  // Around an object the blade runs (G46).
+  if (DetourMows()) return true;
+  const JobPose* pose = job_.CurrentPose();
+  return leg_ == Leg::kFollow && pose && IsMowKind(pose->kind);
+}
+
+void MowingPart::OnTurnBack(CoreFacts core, bool back) {
+  if (core.state() != State::kMowing || !LegDrives() || back == turn_back_.has_value()) return;
+  spinup_since_.reset();
+  turn_respin_ = !back;
+  if (back) turn_back_ = TurnBack();
+  else turn_back_.reset();
+}
+
+bool MowingPart::TurnBackGo(CoreFacts core) const {
+  return turn_back_ && turn_back_->watched && !stopping_ && core.hw().telemetry_ok && !core.hw().blade_may_turn;
+}
+
+void MowingPart::TickTurnBack(CoreAccess core, double now_s) {
+  if (turn_respin_ && pause_ == 0 && !stopping_ && (!LegMows() || BladeReady(core, now_s))) turn_respin_ = false;
+  if (!turn_back_ || stopping_) return;
+  TurnBack& back = *turn_back_;
+  if (!back.since) {
+    back.since = now_s;
+    core.Notify("Mowing: a turn on the spot slid, the blade off and back to its place");
+  }
+  const double waited = now_s - *back.since;
+  // As on backing out: the watch sensors first, up to obstacle_watch_wait.
+  if (waited >= kBackSettle && (!BackwardsWatched(core) || core.obstacle_part().WatchSees() ||
+                                waited >= core.config().obstacle.watch_wait)) {
+    back.watched = true;
+  }
+  if (waited > kTurnBackWait && core.hw().blade_may_turn) {
+    Pause(core, kPauseFault, Reason("TURN_SLIDE", "The blade did not stop for the way back to the place of a turn"));
+  }
+}
+
 void MowingPart::OnWayLate(CoreAccess core) {
   if (core.state() != State::kMowing || (leg_ != Leg::kApproach && leg_ != Leg::kDetour)) return;
   if (leg_ == Leg::kApproach ? !blade_carry_ : detour_blade_off_) return;
@@ -804,6 +845,9 @@ void MowingPart::OnJobProgress(CoreFacts core, size_t index) {
 void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Reason& reason) {
   const auto& mower = core.pose();
   stopping_ = false;
+  turn_back_.reset();
+  if (turn_respin_) spinup_since_.reset();
+  turn_respin_ = false;
   if (core.state() != State::kMowing || !LegDrives()) return;
   const bool follow = leg_ == Leg::kFollow;
   const bool detour = leg_ == Leg::kDetour;
@@ -1339,6 +1383,7 @@ void MowingPart::TickPath(CoreAccess core, double now_s) {
     core.CheckpointNow();
   }
   TickBackwards(core);
+  TickTurnBack(core, now_s);
 }
 
 }  // namespace mowbite_logic

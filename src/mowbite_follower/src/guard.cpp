@@ -769,6 +769,15 @@ bool GateLost(bool gate, double age, double waiting, double lost) {
   return gate && (age >= 0 ? age > lost : waiting > lost);
 }
 
+bool BackGate::Open(bool goes_back, bool fresh, bool back, bool on) {
+  if (goes_back) {
+    asked_ = true;
+    return fresh && back;
+  }
+  if (asked_ && fresh && on) asked_ = false;
+  return !asked_;
+}
+
 void CapAngular(double max_angular, double* linear, double* angular) {
   if (!(std::abs(*angular) > max_angular) || !(max_angular >= 0)) return;
   const double scale = max_angular / std::abs(*angular);

@@ -457,6 +457,8 @@ class LogicCore {
   // as kBack, an arc ahead as kEscape with an approach back to the path after it), or without one the pause of the
   // stuck path with escape_result none.
   void OnStuckWays(const StuckWaysAnswer& answer);
+  // back of the feedback of the follower (ask_back): MowingPart::OnTurnBack.
+  void OnTurnBack(bool back);
   // The node waits longer than follower_timeout for the way of an approach or a detour, the mower standing.
   void OnWayLate();
   // Timers of the job: GPS back, going home (HomeWatch), checkpoint period. While mowing and not waiting for the user
@@ -487,6 +489,12 @@ class LogicCore {
   // sensors ahead without sight (ObstaclePart::BlindSlow).
   bool GateGo() const;
   bool GateSlow() const;
+  // back and on of logic/drive_gate: MowingPart::TurnBackGo, TurnOnGo.
+  bool TurningBack() const {
+    return mowing_.TurningBack();
+  }
+  bool GateBack() const;
+  bool GateOn() const;
   // A path given to the follower now has to follow logic/drive_gate: the hold is armed, and it is a leg of MOWING, a
   // drive to a point, the way out of UNDOCKING (persons and animals only) or a leg of DOCKING
   // (DockingPart::ObstacleLegNow). A hold in CALIBRATING ends the drive.
