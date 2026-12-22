@@ -18,6 +18,10 @@ constexpr int kLowestQuality = 30;
 constexpr int kQualityStep = 15;
 // s before and after the frame of a photo without photos of persons in which no frame may show a person or lack sight.
 constexpr double kPeopleWindow = 1.0;
+// A shape with at least this share of its box in that of a thing with a name is that thing, unless it begins this far
+// in front of it (m).
+constexpr double kSameShare = 0.5;
+constexpr double kInFront = 0.5;
 
 double WallSeconds() {
   return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -32,6 +36,13 @@ std::string Fixed(double value, const char* format) {
   char buf[48];
   std::snprintf(buf, sizeof(buf), format, value);
   return buf;
+}
+
+// The share of a box that lies inside another one.
+double ShareInside(const PixelBox& box, const PixelBox& other) {
+  const double width = std::min(box.x2, other.x2) - std::max(box.x1, other.x1);
+  const double height = std::min(box.y2, other.y2) - std::max(box.y1, other.y1);
+  return width > 0.0 && height > 0.0 ? width * height / ((box.x2 - box.x1) * (box.y2 - box.y1)) : 0.0;
 }
 
 bool Contains(const std::vector<std::string>& list, const std::string& name) {
@@ -145,6 +156,7 @@ ObstacleKind ObstacleCore::KindOf(const std::string& class_name) const {
 bool ObstacleCore::Load() {
   StopWorker();
   shadow_.reset();
+  shapes_.reset();
   not_set_up_ = config_.not_set_up;
   if (!not_set_up_.empty()) return false;
   if (!CheckObjectScores(config_, not_set_up_)) return false;
@@ -229,6 +241,16 @@ bool ObstacleCore::Load() {
                                             config_.eye_height, WallSeconds);
     shadow_->Start(now_());
   }
+  if (config_.find_shapes) {
+    ShapeFinder finder;
+    // The obstacles of the model go on without the shapes.
+    if (finder.Prepare(calibration_, config_.mount, config_.wheel_radius, config_.shape, error)) {
+      shapes_ = std::make_unique<ShapeWorker>(
+          [finder = std::move(finder)](const HalfPair& half) mutable { return finder.Find(half); });
+    } else {
+      status_.shape = "off: " + error;
+    }
+  }
   return true;
 }
 
@@ -265,6 +287,7 @@ void ObstacleCore::OnFrame(const CapturedFrame& frame, double now, const FrameCo
   worker_->Submit();
   busy_ = true;
   if (shadow_) shadow_->Offer(job_.frame, job_.line_bytes, job_.taken, now);
+  if (shapes_) shapes_->Offer(pair, job_.taken);
   next_submit_ = std::max(next_submit_ + 1.0 / config_.rate, now);
   if (last_submit_ >= 0.0 && now > last_submit_) {
     const double rate = 1.0 / (now - last_submit_);
@@ -381,6 +404,7 @@ bool ObstacleCore::Analyse(const std::vector<Detection>& detections, ObstacleRep
   const StereoPair pair = PairOf(job_.frame.data(), config_.eye_width, config_.eye_height, job_.line_bytes);
   std::string text;
   bool person = false;
+  std::vector<Named> named;
   const auto object_score = static_cast<float>(ObjectScore(config_, sensitivity_));
   for (const Detection& d : detections) {
     const Detection box = ToSource(d, place_);
@@ -389,10 +413,15 @@ bool ObstacleCore::Analyse(const std::vector<Detection>& detections, ObstacleRep
     found.kind = KindOf(name);
     if (box.score < (found.kind == ObstacleKind::kObject ? object_score : config_.decode.score_threshold)) continue;
     person = person || found.kind == ObstacleKind::kPerson;
-    if (found.kind == ObstacleKind::kIgnore) continue;
+    if (found.kind == ObstacleKind::kIgnore && !shapes_) continue;
     found.class_name = name;
     found.score = box.score;
     const Placing placing = Locate(box, pair, found);
+    if (shapes_ && (placing == Placing::kPlaced || placing == Placing::kMayBeNearer)) {
+      named.push_back({found.box, std::hypot(found.spot.x - config_.mount.x, found.spot.y - config_.mount.y) -
+                                      found.radius});
+    }
+    if (found.kind == ObstacleKind::kIgnore) continue;
     if ((found.kind == ObstacleKind::kPerson || found.kind == ObstacleKind::kAnimal) &&
         (placing == Placing::kNone || placing == Placing::kMayBeNearer)) {
       // A person or an animal without a sure place is told by its directions.
@@ -429,7 +458,28 @@ bool ObstacleCore::Analyse(const std::vector<Detection>& detections, ObstacleRep
   }
   status_.last = text.empty() ? "none" : text;
   status_.analyses++;
+  if (shapes_) AddShapes(named, report);
   return person;
+}
+
+void ObstacleCore::AddShapes(const std::vector<Named>& named, ObstacleReport& report) {
+  std::optional<ShapeResult> seen = shapes_->Take(report.taken);
+  if (!seen) {
+    status_.late++;
+    status_.shape = "late (" + std::to_string(status_.late) + " so far)";
+    return;
+  }
+  report.shape_range = seen->range;
+  for (const ShapeFind& find : seen->finds) {
+    const bool known = std::any_of(named.begin(), named.end(), [&find](const Named& n) {
+      return ShareInside(find.box, n.box) >= kSameShare && find.range > n.range - kInFront;
+    });
+    if (!known) report.shapes.push_back(find);
+  }
+  status_.shape = report.shapes.empty() ? "none"
+                                        : std::to_string(report.shapes.size()) + ", the nearest at " +
+                                              Fixed(report.shapes.front().range, "%.1f") + " m";
+  status_.shape += ", ground to " + Fixed(seen->range, "%.1f") + " m, " + Fixed(seen->run_s * 1000.0, "%.0f") + " ms";
 }
 
 void ObstacleCore::Photos(bool person, ObstacleReport& report) {
@@ -442,7 +492,9 @@ void ObstacleCore::Photos(bool person, ObstacleReport& report) {
     held_.reset();
   }
   const double now = now_();
-  if (!wanted || report.obstacles.empty() || held_ || !report.photo.jpeg.empty() ||
+  // Without photos of persons none for a shape alone: it could be one.
+  const bool found = !report.obstacles.empty() || (people && !report.shapes.empty());
+  if (!wanted || !found || held_ || !report.photo.jpeg.empty() ||
       (last_photo_ >= 0.0 && now - last_photo_ < config_.photo_interval_s)) {
     return;
   }

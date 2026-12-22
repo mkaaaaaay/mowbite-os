@@ -614,6 +614,7 @@ struct CoreRig {
     const auto stamp = static_cast<int64_t>((clock + stamp_offset) * 1e6);
     CapturedFrame f{0, frame.data(), frame.size(), 2560, ++sequence, stamp, -1};
     Core().OnFrame(f, clock, {moving, true});
+    std::this_thread::sleep_for(pause);
     const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(wait_s);
     while (std::chrono::steady_clock::now() < until) {
       clock += 0.0005;
@@ -629,6 +630,8 @@ struct CoreRig {
   StereoStatus camera;
   double clock = 50.0;
   uint32_t sequence = 0;
+  // Real time from a frame to the first look for its report.
+  std::chrono::milliseconds pause{0};
   std::vector<uint8_t> frame;
   std::unique_ptr<ObstacleCore> core;
 };
@@ -848,6 +851,133 @@ TEST(ObstacleCore, AnOwnModelInTroubleLeavesTheObstaclesAlone) {
     EXPECT_TRUE(HasLine(lines, "Own model off: ")) << trouble;
     EXPECT_FALSE(HasLine(lines, "differently")) << trouble;
   }
+}
+
+// The camera as it sits on the first Tron, with the shapes on and a thing on the ground.
+struct ShapeRig : CoreRig {
+  explicit ShapeRig(const std::string& hits = "") : CoreRig(hits) {
+    scene = Stage();
+    static const std::vector<uint8_t> drawn = scene.Render();
+    frame = drawn;
+    config.mount = scene.mount;
+    config.find_shapes = true;
+  }
+  static Scene Stage() {
+    Scene s;
+    s.mount = {0.4726, 0.0307, 0.1394, 0.00087, 0.02862, 0.00436};
+    s.cell = 0.02;
+    s.scales = true;
+    s.blocks = {kThing};
+    return s;
+  }
+  // The thing seen by the model.
+  static std::string Hit(int cls) {
+    return HitFor(BoxOf(Stage(), kThing), cls);
+  }
+  // The next report with the ground checked, however long this machine takes for the shapes.
+  bool Look(ObstacleReport& report) {
+    static std::chrono::milliseconds enough = 25ms;
+    for (; enough < 20s; enough *= 2) {
+      pause = enough;
+      if (!Analyse(report)) return false;
+      if (report.shape_range > 0.0) return true;
+      clock += 0.25;
+    }
+    return false;
+  }
+
+  static constexpr Block kThing{1.5, 1.8, -0.1, 0.1, 0.25};
+};
+
+TEST(ShapeReport, WhatStandsOutWithoutANameIsTold) {
+  ShapeRig rig;
+  ASSERT_TRUE(rig.Core().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Look(report));
+  EXPECT_TRUE(report.obstacles.empty());
+  ASSERT_EQ(report.shapes.size(), 1U);
+  EXPECT_NEAR(report.shapes[0].range, 1.5 - rig.scene.mount.x, 0.05);
+  EXPECT_NEAR(report.shapes[0].height, 0.25, 0.03);
+  EXPECT_GT(report.shape_range, 1.0);
+  EXPECT_LE(report.shape_range, rig.config.shape.range_max);
+  EXPECT_EQ(rig.Core().Status().shape.rfind("1, the nearest at 1.0 m, ground to ", 0), 0U) << rig.Core().Status().shape;
+
+  // Off, the ground counts as not checked.
+  ShapeRig off;
+  off.config.find_shapes = false;
+  ASSERT_TRUE(off.Core().Load());
+  ASSERT_TRUE(off.Analyse(report));
+  EXPECT_TRUE(report.shapes.empty());
+  EXPECT_DOUBLE_EQ(report.shape_range, 0.0);
+  EXPECT_TRUE(off.Core().Status().shape.empty());
+}
+
+TEST(ShapeReport, WhatHasANameIsNotToldAsAShapeToo) {
+  // A stone, and a manhole, which the platform ignores.
+  for (const int cls : {4, 3}) {
+    ShapeRig rig(ShapeRig::Hit(cls));
+    ASSERT_TRUE(rig.Core().Load());
+    ObstacleReport report;
+    ASSERT_TRUE(rig.Look(report));
+    EXPECT_EQ(report.obstacles.size(), cls == 4 ? 1U : 0U);
+    EXPECT_TRUE(report.shapes.empty()) << cls;
+    EXPECT_GT(report.shape_range, 1.0);
+  }
+  // A box over a small part of it names another thing.
+  const Scene scene = ShapeRig::Stage();
+  PixelBox part = BoxOf(scene, ShapeRig::kThing);
+  part.x2 = part.x1 + 0.3 * (part.x2 - part.x1);
+  ShapeRig beside(HitFor(part, 4));
+  ASSERT_TRUE(beside.Core().Load());
+  ObstacleReport both;
+  ASSERT_TRUE(beside.Look(both));
+  EXPECT_EQ(both.obstacles.size(), 1U);
+  EXPECT_EQ(both.shapes.size(), 1U);
+  // Something in front of a person, most of it inside the box of the person.
+  const Block person{2.6, 2.9, -0.3, 0.3, 0.7};
+  const Block toy{1.5, 1.6, 0.06, 0.14, 0.4};
+  ShapeRig rig(HitFor(BoxOf(scene, person), 0));
+  rig.scene.blocks = {person, toy};
+  rig.frame = rig.scene.Render();
+  ASSERT_TRUE(rig.Core().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Look(report));
+  ASSERT_EQ(report.obstacles.size(), 1U);
+  EXPECT_GT(report.obstacles[0].spot.x, 2.3);
+  ASSERT_EQ(report.shapes.size(), 1U);
+  EXPECT_NEAR(report.shapes[0].range, 1.5 - rig.scene.mount.x, 0.05);
+}
+
+// The model is faster than the shapes: its report goes out without them, as not checked.
+TEST(ShapeReport, DoesNotWaitForTheShapes) {
+  ShapeRig rig(ShapeRig::Hit(0));
+  ASSERT_TRUE(rig.Core().Load());
+  uint64_t late = 0;
+  for (int i = 0; i < 5; i++) {
+    ObstacleReport report;
+    ASSERT_TRUE(rig.Analyse(report));
+    ASSERT_EQ(report.obstacles.size(), 1U);
+    if (rig.Core().Status().late > late) {
+      EXPECT_DOUBLE_EQ(report.shape_range, 0.0);
+      EXPECT_TRUE(report.shapes.empty());
+    } else {
+      EXPECT_GT(report.shape_range, 0.0);
+    }
+    late = rig.Core().Status().late;
+    rig.clock += 0.25;
+  }
+}
+
+TEST(ShapeReport, WithoutTheShapesTheObstaclesGoOn) {
+  ShapeRig rig(ShapeRig::Hit(0));
+  // Nearer than the lower edge of the image.
+  rig.config.shape.range_max = 0.2;
+  ASSERT_TRUE(rig.Core().Load());
+  EXPECT_EQ(rig.Core().Status().shape.rfind("off: ", 0), 0U) << rig.Core().Status().shape;
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Analyse(report));
+  EXPECT_EQ(report.obstacles.size(), 1U);
+  EXPECT_DOUBLE_EQ(report.shape_range, 0.0);
 }
 
 TEST(ObstacleCore, TheFileOfTheOwnerGoesBeforeTheFactoryBlock) {
@@ -1331,6 +1461,39 @@ TEST(ObstacleCore, WithPhotosOfPersonsAPhotoGoesAtOnce) {
   ASSERT_FALSE(report.photo.jpeg.empty());
   EXPECT_EQ(report.photo.taken, report.taken);
   EXPECT_EQ(report.unplaced.size(), 1U);
+}
+
+// A shape may be a person the model did not see.
+TEST(ShapeReport, AShapeAloneGivesAPhotoOnlyWithPhotosOfPersons) {
+  for (const bool people : {false, true}) {
+    ShapeRig rig(ShapeRig::Hit(4));
+    rig.config.late_s = 5.0;
+    ASSERT_TRUE(rig.Core().Load());
+    rig.Core().SetPhotosWanted(true);
+    rig.Core().SetPhotosPeople(people);
+    HiddenClass hidden(4);
+    int photos = 0;
+    // Without photos of persons one goes a second after its frame, and none is taken in the first second.
+    for (int i = 0; i < 3; i++) {
+      ObstacleReport report;
+      ASSERT_TRUE(rig.Look(report));
+      EXPECT_EQ(report.shapes.size(), 1U);
+      photos += report.photo.jpeg.empty() ? 0 : 1;
+      rig.clock += 1.1;
+    }
+    EXPECT_EQ(photos > 0, people);
+    // In the same time a thing with a name gets one either way.
+    HiddenClass::Set(-1);
+    photos = 0;
+    for (int i = 0; i < 3; i++) {
+      ObstacleReport report;
+      ASSERT_TRUE(rig.Analyse(report));
+      EXPECT_EQ(report.obstacles.size(), 1U);
+      photos += report.photo.jpeg.empty() ? 0 : 1;
+      rig.clock += 1.1;
+    }
+    EXPECT_GT(photos, 0);
+  }
 }
 
 TEST(ObstacleCore, AtTheFixedRate) {

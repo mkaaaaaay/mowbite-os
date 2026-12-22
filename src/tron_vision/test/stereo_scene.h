@@ -1,11 +1,14 @@
-// Computed pictures of the stereo camera: flat textured ground and upright textured boxes in base_link, seen by both
-// eyes of a calibration, as one YUYV frame with the eyes side by side.
+// Computed pictures of the stereo camera: textured ground, flat or rising from somewhere on, with or without grass,
+// and upright textured boxes in base_link, seen by both eyes of a calibration, as one YUYV frame with the eyes side by
+// side.
 #ifndef TRON_VISION_TEST_STEREO_SCENE_H
 #define TRON_VISION_TEST_STEREO_SCENE_H
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -67,13 +70,22 @@ inline V3 CameraToBase(const mowbite_obstacles::Mount& m, const V3& v) {
   return Turn(m, {v.z, -v.x, -v.y});
 }
 
-// An upright box standing on the ground: x from near to far, y from right to left, up to height.
+// An upright box standing on the ground: x from near to far, y from right to left, from bottom up to height; a plain
+// one is of one dark luma.
 struct Block {
   double near = 0.0;
   double far = 0.0;
   double right = 0.0;
   double left = 0.0;
   double height = 0.0;
+  double bottom = 0.0;
+  bool plain = false;
+};
+
+// Rows of blades across the view, 5 cm apart and 1 cm wide, each of a height between low and high.
+struct Grass {
+  double low = 0.0;
+  double high = 0.0;
 };
 
 struct Scene {
@@ -81,63 +93,108 @@ struct Scene {
   mowbite_obstacles::Mount mount{0.62, 0.03, 0.19, 0.0, 0.26, 0.0};
   double ground_z = -0.1125;
   std::vector<Block> blocks;
-  // Size of a cell of the texture (m).
+  // The ground rises by slope from slope_from on (x of base_link).
+  double slope = 0.0;
+  double slope_from = 0.0;
+  Grass grass;
+  // Size of a cell of the texture (m); with `scales` also of a quarter and of four times that size.
   double cell = 0.01;
+  bool scales = false;
   uint8_t sky = 120;
 
-  // Luma of a point from a hash of its cell.
-  uint8_t Texture(double a, double b) const {
-    const auto i = static_cast<int64_t>(std::floor(a / cell));
-    const auto j = static_cast<int64_t>(std::floor(b / cell));
+  static uint64_t Hash(double a, double b, double side) {
+    const auto i = static_cast<int64_t>(std::floor(a / side));
+    const auto j = static_cast<int64_t>(std::floor(b / side));
     uint64_t h = static_cast<uint64_t>(i) * 0x9E3779B97F4A7C15ULL ^ static_cast<uint64_t>(j) * 0xC2B2AE3D27D4EB4FULL;
     h ^= h >> 29;
     h *= 0xBF58476D1CE4E5B9ULL;
-    h ^= h >> 32;
-    return static_cast<uint8_t>(40 + h % 160);
+    return h ^ h >> 32;
+  }
+
+  // Luma of a point from a hash of its cell.
+  uint8_t Texture(double a, double b) const {
+    if (!scales) return static_cast<uint8_t>(40 + Hash(a, b, cell) % 160);
+    return static_cast<uint8_t>(40 + (Hash(a, b, 0.25 * cell) % 160 + 2 * (Hash(a, b, cell) % 160) +
+                                      Hash(a, b, 4.0 * cell) % 160) / 4);
+  }
+
+  double GroundAt(double x) const {
+    return ground_z + slope * std::max(0.0, x - slope_from);
+  }
+
+  // Where along the ray it meets the ground; infinite for none.
+  double MeetsGround(const V3& origin, const V3& dir) const {
+    double t = (ground_z - origin.z) / dir.z;
+    if (dir.z < -1e-9 && t > 0.0 && (slope == 0.0 || origin.x + t * dir.x <= slope_from)) return t;
+    t = (ground_z + slope * (origin.x - slope_from) - origin.z) / (dir.z - slope * dir.x);
+    if (slope != 0.0 && t > 0.0 && origin.x + t * dir.x >= slope_from) return t;
+    return std::numeric_limits<double>::infinity();
+  }
+
+  // The first blade a ray meets nearer than `until`.
+  bool MeetsGrass(const V3& origin, const V3& dir, double until, uint8_t* value) const {
+    if (grass.high <= 0.0 || dir.x < 1e-9) return false;
+    for (double x = std::ceil((origin.x + 0.1) / 0.05) * 0.05; x < origin.x + std::min(until * dir.x, 6.0); x += 0.05) {
+      const double t = (x - origin.x) / dir.x;
+      const double y = origin.y + t * dir.y;
+      const double z = origin.z + t * dir.z - GroundAt(x);
+      if (z > grass.high) continue;
+      const double share = static_cast<double>(Hash(x + 0.01, y, 0.01) % 100) / 100.0;
+      if (z > grass.low + (grass.high - grass.low) * share) continue;
+      *value = Texture(y + 31.0 * x, z);
+      return true;
+    }
+    return false;
   }
 
   // What a ray from `origin` along `dir` (base_link) meets first.
   uint8_t Trace(const V3& origin, const V3& dir) const {
-    double best = 1e9;
-    uint8_t value = sky;
-    if (dir.z < -1e-9) {
-      const double t = (ground_z - origin.z) / dir.z;
-      if (t > 0.0 && t < best) {
-        best = t;
-        value = Texture(origin.x + t * dir.x, origin.y + t * dir.y);
-      }
-    }
+    double best = MeetsGround(origin, dir);
+    uint8_t value = std::isfinite(best) ? Texture(origin.x + best * dir.x, origin.y + best * dir.y) : sky;
     for (const Block& b : blocks) {
       // The face towards the camera.
       if (std::abs(dir.x) < 1e-9) continue;
       const double t = (b.near - origin.x) / dir.x;
       const double y = origin.y + t * dir.y;
-      const double z = origin.z + t * dir.z;
-      if (t > 0.0 && t < best && y >= b.right && y <= b.left && z >= ground_z && z <= ground_z + b.height) {
+      const double z = origin.z + t * dir.z - GroundAt(b.near);
+      if (t > 0.0 && t < best && y >= b.right && y <= b.left && z >= b.bottom && z <= b.height) {
         best = t;
-        value = Texture(y + 7.0, z);
+        value = b.plain ? 45 : Texture(y + 7.0, z);
       }
     }
+    MeetsGrass(origin, dir, best, &value);
     return value;
   }
 
-  // Mean of 2 x 2 rays across a pixel, like the blur of a lens.
-  uint8_t Pixel(const EyeLens& lens, double x, double y, const V3& origin, bool right) const {
+  // Where an eye stands in base_link.
+  V3 Origin(bool right) const {
+    if (!right) return {mount.x, mount.y, mount.z};
+    // Center of the right eye in the left frame: -R^T T.
     const double* r = calibration.rotation;
+    const double* t = calibration.translation;
+    const V3 center{-(r[0] * t[0] + r[3] * t[1] + r[6] * t[2]), -(r[1] * t[0] + r[4] * t[1] + r[7] * t[2]),
+                    -(r[2] * t[0] + r[5] * t[1] + r[8] * t[2])};
+    const V3 c = CameraToBase(mount, center);
+    return {mount.x + c.x, mount.y + c.y, mount.z + c.z};
+  }
+
+  // What an eye sees along the ray of a place in its image.
+  uint8_t Sample(double x, double y, const V3& origin, bool right) const {
+    Point2 ray;
+    if (!ToRay(right ? calibration.right : calibration.left, {x, y}, ray)) return sky;
+    // A ray of the right eye turned into the frame of the left one: R^T d.
+    const double* r = calibration.rotation;
+    const V3 d = right ? V3{r[0] * ray.x + r[3] * ray.y + r[6], r[1] * ray.x + r[4] * ray.y + r[7],
+                            r[2] * ray.x + r[5] * ray.y + r[8]}
+                       : V3{ray.x, ray.y, 1.0};
+    return Trace(origin, CameraToBase(mount, d));
+  }
+
+  // Mean of 2 x 2 rays across a pixel, like the blur of a lens.
+  uint8_t Pixel(double x, double y, const V3& origin, bool right) const {
     int sum = 0;
     for (const double dy : {-0.25, 0.25}) {
-      for (const double dx : {-0.25, 0.25}) {
-        Point2 ray;
-        if (!ToRay(lens, {x + dx, y + dy}, ray)) {
-          sum += sky;
-          continue;
-        }
-        // A ray of the right eye turned into the frame of the left one: R^T d.
-        const V3 d = right ? V3{r[0] * ray.x + r[3] * ray.y + r[6], r[1] * ray.x + r[4] * ray.y + r[7],
-                                r[2] * ray.x + r[5] * ray.y + r[8]}
-                           : V3{ray.x, ray.y, 1.0};
-        sum += Trace(origin, CameraToBase(mount, d));
-      }
+      for (const double dx : {-0.25, 0.25}) sum += Sample(x + dx, y + dy, origin, right);
     }
     return static_cast<uint8_t>((sum + 2) / 4);
   }
@@ -147,18 +204,12 @@ struct Scene {
     const uint32_t w = calibration.width;
     const uint32_t h = calibration.height;
     std::vector<uint8_t> frame(static_cast<size_t>(4) * w * h, 128);
-    const V3 origin{mount.x, mount.y, mount.z};
-    // Center of the right eye in the left frame: -R^T T.
-    const double* r = calibration.rotation;
-    const double* t = calibration.translation;
-    const V3 right_center{-(r[0] * t[0] + r[3] * t[1] + r[6] * t[2]), -(r[1] * t[0] + r[4] * t[1] + r[7] * t[2]),
-                          -(r[2] * t[0] + r[5] * t[1] + r[8] * t[2])};
-    const V3 rc = CameraToBase(mount, right_center);
-    const V3 right_origin{origin.x + rc.x, origin.y + rc.y, origin.z + rc.z};
+    const V3 left_origin = Origin(false);
+    const V3 right_origin = Origin(true);
     for (uint32_t y = 0; y < h; y++) {
       for (uint32_t x = 0; x < w; x++) {
-        frame[static_cast<size_t>(y) * 4 * w + 2 * x] = Pixel(calibration.left, x, y, origin, false);
-        frame[static_cast<size_t>(y) * 4 * w + 2 * w + 2 * x] = Pixel(calibration.right, x, y, right_origin, true);
+        frame[static_cast<size_t>(y) * 4 * w + 2 * x] = Pixel(x, y, left_origin, false);
+        frame[static_cast<size_t>(y) * 4 * w + 2 * w + 2 * x] = Pixel(x, y, right_origin, true);
       }
     }
     return frame;

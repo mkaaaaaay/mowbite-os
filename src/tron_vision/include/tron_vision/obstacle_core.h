@@ -19,6 +19,7 @@
 #include "tron_vision/obstacle_kinds.h"
 #include "tron_vision/obstacle_sight.h"
 #include "tron_vision/shadow_model.h"
+#include "tron_vision/shape_worker.h"
 #include "tron_vision/stereo_depth.h"
 #include "tron_vision/stereo_lens.h"
 #include "tron_vision/stereo_loop.h"
@@ -94,6 +95,9 @@ struct ObstacleConfig {
   int photo_quality = 85;
   // A second model that only reports beside this one; off while its model_path is empty.
   ShadowConfig shadow;
+  // Also tells what stands out of the ground without a name.
+  bool find_shapes = false;
+  ShapeParams shape;
 };
 
 enum class PositionFrom { kGround, kStereo, kBoth };
@@ -149,6 +153,10 @@ struct ObstacleReport {
   std::vector<FoundObstacle> obstacles;
   // No obstacles: they stop nothing, but a track of their kind in their direction is not seen free.
   std::vector<UnplacedSight> unplaced;
+  // What stands out of the ground without a name, the nearest first, and how far ahead of the camera the ground was
+  // checked for it (m), 0 when it was not.
+  std::vector<ShapeFind> shapes;
+  double shape_range = 0.0;
   // When one was wanted and something was found; without photos of persons of an earlier frame than this report.
   ObstaclePhoto photo;
 };
@@ -161,6 +169,9 @@ struct ObstacleStatus {
   uint64_t unplaced = 0;
   // A few words on the last analysis ("person 0.81 at 1.4 m" or "none").
   std::string last;
+  // The same on the shapes, empty without them; `late` counts the reports that did not wait for theirs.
+  std::string shape;
+  uint64_t late = 0;
   // Where the calibration came from, after Load: the file or "factory <path>".
   std::string calibration;
   int exit_code = kExitNone;
@@ -221,6 +232,13 @@ class ObstacleCore : public FrameSink {
   // The directions of a box by the rays of its sides and its middle at half its height, kept inside the view; the
   // whole view where none of them has a ray.
   UnplacedSight DirectionsOf(const Detection& d, ObstacleKind kind, const mowbite_obstacles::View& view) const;
+  // A box of the model with a place, and how far ahead of the camera the thing in it begins (m).
+  struct Named {
+    PixelBox box;
+    double range = 0.0;
+  };
+  // The shapes of the frame go into the report, without those the model has a name for.
+  void AddShapes(const std::vector<Named>& named, ObstacleReport& report);
   void MakePhoto(ObstacleReport& report);
   // After the analysis of a frame: the held photo goes into the report or is dropped, then a new one when due.
   void Photos(bool person, ObstacleReport& report);
@@ -262,6 +280,7 @@ class ObstacleCore : public FrameSink {
   YuyvJpeg jpeg_;
   ObstacleStatus status_;
   std::unique_ptr<ShadowModel> shadow_;
+  std::unique_ptr<ShapeWorker> shapes_;
 };
 
 // Whether the object scores of the config hold (see ObstacleConfig::object_score); false with why.

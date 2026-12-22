@@ -29,7 +29,8 @@ add_library(tron_vision_core STATIC src/npu_model.cpp src/model_check.cpp src/yo
   src/stereo_camera.cpp src/stereo_loop.cpp src/lens_model.cpp src/dock_marker.cpp src/dock_pose.cpp
   src/dock_exposure.cpp src/jpeg_luma.cpp src/rear_camera.cpp src/rear_loop.cpp src/preview_loop.cpp src/inference_worker.cpp
   src/video_feed.cpp src/dma_frames.cpp src/frame_recorder.cpp src/gain_level.cpp src/stereo_lens.cpp src/stereo_depth.cpp
-  src/obstacle_sight.cpp src/obstacle_core.cpp src/shadow_model.cpp src/rear_watch.cpp src/shot_ring.cpp)
+  src/obstacle_sight.cpp src/obstacle_core.cpp src/shadow_model.cpp src/shape.cpp src/shape_worker.cpp
+  src/rear_watch.cpp src/shot_ring.cpp)
 target_include_directories(tron_vision_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -106,15 +107,18 @@ if(BUILD_TESTING)
   # Stand-in for the media library, for the tests only.
   add_library(tron_vision_fake_mpp SHARED test/fake_mpp.cpp src/h264_rtp.cpp)
   target_include_directories(tron_vision_fake_mpp PRIVATE include)
-  ament_add_gtest(tron_vision_test test/test_model_check.cpp test/test_yolo_decode.cpp test/test_frame_convert.cpp
-                  test/test_exposure.cpp test/test_npu_model.cpp test/test_crash_guard.cpp test/test_budget.cpp
-                  test/test_vision_loop.cpp test/test_tron_camera.cpp test/test_preview.cpp
-                  test/test_v4l2_capture.cpp test/test_h264_rtp.cpp test/test_rtsp_server.cpp
-                  test/test_h264_encoder.cpp test/test_stereo_camera.cpp test/test_stereo_loop.cpp
-                  test/test_rear_camera.cpp test/test_preview_loop.cpp test/test_dma_frames.cpp
-                  test/test_gain_level.cpp test/test_stereo_obstacles.cpp test/test_shot_ring.cpp
-                  # The loops are tested in real time, about a minute in all and three with the sanitizers.
-                  TIMEOUT 300)
+  ament_add_gtest_executable(tron_vision_test test/test_model_check.cpp test/test_yolo_decode.cpp
+                             test/test_frame_convert.cpp test/test_exposure.cpp test/test_npu_model.cpp
+                             test/test_crash_guard.cpp test/test_budget.cpp test/test_vision_loop.cpp
+                             test/test_tron_camera.cpp test/test_preview.cpp test/test_v4l2_capture.cpp
+                             test/test_h264_rtp.cpp test/test_rtsp_server.cpp test/test_h264_encoder.cpp
+                             test/test_stereo_camera.cpp test/test_stereo_loop.cpp test/test_rear_camera.cpp
+                             test/test_preview_loop.cpp test/test_dma_frames.cpp test/test_gain_level.cpp
+                             test/test_stereo_obstacles.cpp test/test_shot_ring.cpp test/test_shape.cpp)
+  # The loops are tested in real time, about a minute in all and three with the sanitizers; the shapes on drawn images
+  # take two more with them, in a run of their own.
+  ament_add_gtest_test(tron_vision_test TIMEOUT 300 ENV GTEST_FILTER=-Shape*)
+  ament_add_gtest_test(tron_vision_test TEST_NAME tron_vision_shape_test TIMEOUT 300 ENV GTEST_FILTER=Shape*)
   target_link_libraries(tron_vision_test tron_vision_core)
   target_compile_definitions(tron_vision_test PRIVATE FAKE_NPU_LIB="$<TARGET_FILE:tron_vision_fake_npu>"
                              FAKE_MPP_LIB="$<TARGET_FILE:tron_vision_fake_mpp>")

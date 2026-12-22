@@ -576,7 +576,13 @@ TEST_F(StereoNodeTest, ObstaclesAddOnlyTheirTopics) {
   test::TempDir dir;
   rclcpp::NodeOptions options = Options(dir.Path(), FreePort(), "/nonexistent/librockchip_mpp.so.1");
   options.append_parameter_override("obstacles", true);
-  auto node = std::make_shared<StereoNode>(options);
+  ObstacleConfig got;
+  StereoNodeSeams seams;
+  seams.adjust_obstacles = [&got](ObstacleConfig& config) { got = config; };
+  auto node = std::make_shared<StereoNode>(options, seams);
+  // Shapes only where the setup asks for them.
+  EXPECT_FALSE(got.find_shapes);
+  EXPECT_DOUBLE_EQ(got.shape.min_height, 0.15);
   const std::set<std::string> allowed = {"/bridge/sensor_info", "/bridge/sensor_value", "/hw/cameras", "/rosout",
                                          "/parameter_events",    "/hw/obstacles",        "/hw/obstacle_images"};
   const auto graph = node->get_node_graph_interface();
@@ -619,6 +625,8 @@ TEST_F(StereoNodeTest, TheOwnModelTakesItsValuesFromOwn) {
     options.append_parameter_override("own.kind_person", std::vector<std::string>{"person"});
     options.append_parameter_override("own.kind_animal", std::vector<std::string>{"dog", "bird"});
     options.append_parameter_override("own.known_heights", std::vector<std::string>{"bucket_can=0.3"});
+    options.append_parameter_override("find_shapes", true);
+    options.append_parameter_override("shape_min_height", 0.2);
     ObstacleConfig got;
     StereoNodeSeams seams;
     seams.adjust_obstacles = [&got](ObstacleConfig& config) { got = config; };
@@ -633,6 +641,9 @@ TEST_F(StereoNodeTest, TheOwnModelTakesItsValuesFromOwn) {
     EXPECT_EQ(got.kinds.animal, animal) << model;
     EXPECT_EQ(got.kinds.ignore, ignore) << model;
     EXPECT_EQ(got.known_height.size(), own ? 1U : 0U) << model;
+    // The shapes need no model.
+    EXPECT_TRUE(got.find_shapes) << model;
+    EXPECT_DOUBLE_EQ(got.shape.min_height, 0.2) << model;
     const ShadowConfig& shadow = got.shadow;
     if (model != "shadow") {
       EXPECT_TRUE(shadow.model_path.empty()) << model;

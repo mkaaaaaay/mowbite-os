@@ -101,6 +101,8 @@ void ReadObstacleConfig(rclcpp::Node& node, ObstacleConfig& config) {
   }
   ReadModel(node, model == kOwn ? std::string(kOwn) + "." : "", config);
   if (model == kShadow) ReadShadow(node, config.shadow);
+  config.find_shapes = node.declare_parameter("find_shapes", config.find_shapes);
+  config.shape.min_height = node.declare_parameter("shape_min_height", config.shape.min_height);
   config.rate = node.declare_parameter("obstacle_rate", config.rate);
   config.range_max = node.declare_parameter("range_max", config.range_max);
   config.calibration_path = node.declare_parameter("calibration_path", config.calibration_path);
@@ -304,6 +306,9 @@ void StereoNode::Run() {
       mowbite_watch::Watch load("tron_stereo_load", kLoadLimit);
       if (obstacles_->Load()) {
         RCLCPP_INFO(get_logger(), "Stereo calibration: %s", obstacles_->Status().calibration.c_str());
+        // Only what is wrong with the shapes is told before the first frame.
+        const std::string& shape = obstacles_->Status().shape;
+        if (!shape.empty()) RCLCPP_WARN(get_logger(), "Shapes %s", shape.c_str());
       }
     }
   }
@@ -439,7 +444,7 @@ void StereoNode::PublishObstacles(const ObstacleReport& report, double now) {
   if (report.reason == SightReason::kNone) {
     char rate[48];
     std::snprintf(rate, sizeof(rate), " (%.1f/s, %.0f ms)", core.rate, core.infer_ms);
-    reported_obstacles_ = core.last + rate;
+    reported_obstacles_ = core.last + rate + (core.shape.empty() ? "" : "; shapes " + core.shape);
   } else {
     reported_obstacles_ = ObstacleReasonName(report.reason) + ": " + report.detail;
   }
