@@ -446,10 +446,11 @@ struct JobStep {
   // kCut: the paths of the plan from the current one on, cut from start_index of the first, by the circles.
   std::vector<JobPath> paths;
   std::vector<AvoidCircle> circles;
-  // kFollow: the path and the pose to start at. kSkippedPath: the same for a piece of the path a skip left; the path
-  // ends with the piece and is a transit all along. kBack: straight backwards out of where a path got stuck, from
-  // where the mower stands along its heading (StuckConfig). kEscape: straight ahead or back along the heading, or on an
-  // arc ahead, to where the follower found room for a turn it refused at the start of a way, the blade off.
+  // kFollow: the path and the pose to start at. kSkippedPath: the same for a piece of the path a skip left, or of the
+  // path of the job up to the pose it goes on at (WaysOn); the path ends with the piece and is a transit all along.
+  // kBack: straight backwards out of where a path got stuck, from where the mower stands along its heading
+  // (StuckConfig). kEscape: straight ahead or back along the heading, or on an arc ahead, to where the follower found
+  // room for a turn it refused at the start of a way, the blade off.
   JobPath path;
   size_t start_index = 0;
 };
@@ -497,6 +498,9 @@ bool PlannerSilent(const Reason& why);
 // Whether the planner found no way with what it was to keep out of: NO_WAY, START_OUTSIDE or GOAL_OUTSIDE, as the code
 // or as the cause of a failed transit.
 bool WayBarred(const Reason& why);
+// Whether the planner found no way for the goal of it, code or cause as in WayBarred: NO_WAY, GOAL_OUTSIDE or
+// SEARCH_LIMIT. Another place may be reached.
+bool GoalBarred(const Reason& why);
 // Whether the code of the planner for a way means there is none: NO_WAY or START_OUTSIDE; within one area with the
 // blade on also GOAL_OUTSIDE and SEARCH_LIMIT, for over all the areas with it off there may be one.
 bool NoWayThere(const std::string& code, bool in_area);

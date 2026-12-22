@@ -158,6 +158,10 @@ class MowingPart {
   // The planner gave the job no answer: it asks again where retry is set and tries are left, else the mower goes
   // home; pause: the pause where it cannot.
   void JobWithoutPlanner(CoreAccess core, const Reason& silent, const Reason& pause, bool retry);
+  // The piece of the cut the job is in; nullptr without a cut.
+  const JobPiece* PieceOfCut() const;
+  // The poses 0 to last of path as a transit from start on, the blade off (kSkippedPath).
+  JobStep AlongWithoutBlade(const JobPath& path, size_t start, size_t last);
   // The path the last skip left, while the job stands at the start of the one after it, the mower within
   // approach_distance of the pose it got to on the path left, and poses of it are left; else nothing.
   const JobPath* SkippedPathHere(CoreFacts core) const;
@@ -195,6 +199,22 @@ class MowingPart {
   // The piece ahead of the mower at here left out, to be retried: false where none is left, on a strip
   // or with kLeftOutMax open.
   bool LeaveOutHere(CoreAccess core, const JobPose& here);
+  // The poses of the path from the one the job stands at to last left out for why, to be retried; here goes with it.
+  void LeaveOutTo(CoreAccess core, int last, const JobPose& here, const Reason& why);
+  // An approach ended for why: true where the job goes on another way, along the path the mower stands on or by the
+  // next of the places tried instead (way_on_). False: it pauses for why, which then tells how many were tried.
+  bool SeekWayOn(CoreAccess core, Reason* why);
+  // The body would come within the radius of a circle kept there: no planner cuts what the job drives by itself.
+  bool KeptOut(CoreFacts core, const JobPose& pose) const;
+  // The first pose of path from which the mower may drive along it to index, the blade off: after what the job left the
+  // path for there (a circle kept, a piece left out that ends at index, the place it got stuck at).
+  int AlongFrom(CoreFacts core, int path, int index) const;
+  // way_on_ is for the pose of the path the job goes on at now. One for another place is dropped, or where the mower
+  // was moved off the path on its way along it.
+  bool WayOnFor(CoreFacts core, int path, int index);
+  // The approach to the place in turn, or from there along the path with the blade off.
+  JobStep WayOnStep();
+  void OnWayOnReached(CoreAccess core);
   // The piece retried now is done: mowed (PIECE_MOWED) or left unmowed for why (PIECE_LEFT_OUT).
   void Retried(CoreAccess core, bool mowed, const Reason& why = Reason());
   // The next leg along the piece retried: an approach to where it goes on, the blade off, or the stretch up to the
@@ -243,6 +263,24 @@ class MowingPart {
   std::optional<JobProgress> skipped_;
   // The planner found no way from there to the next path: a piece of the path left is the next step.
   bool drive_on_ = false;
+  // No way led to the pose index of path the job goes on at (or the piece retried does): the places tried instead,
+  // the one in turn first, and why. along: the mower drives along the path from there to index and got to this pose.
+  struct WayOn {
+    // left_to: once reached, the poses of the path from index to this one are left out; without it the mower drives
+    // along the path to index.
+    struct Place {
+      int path = 0;
+      int index = 0;
+      std::optional<int> left_to;
+    };
+    Place at;
+    std::string fingerprint;
+    std::vector<Place> places;
+    size_t tried = 0;
+    std::optional<int> along;
+    Reason why;
+  };
+  std::optional<WayOn> way_on_;
   std::string announced_area_;
   std::optional<double> spinup_since_;
   std::optional<double> gps_good_since_;
@@ -311,8 +349,13 @@ class MowingPart {
   // Off a stuck path on an arc ahead: the next leg is an approach back to it, the blade off, until one ends there.
   bool rejoin_ = false;
   std::optional<EscapeTries> escape_tries_;
-  // Where the job stood when backing out ended: its next path goes on from beside the mower (StartAtFoot).
-  std::optional<JobProgress> resume_at_;
+  // Backing out ended, or no way led to where the job stands while the mower stood on its path: there the path goes on
+  // from beside the mower (StartAtFoot), from the pose from, that of the job or one before it.
+  struct Resume {
+    JobProgress at;
+    int from = 0;
+  };
+  std::optional<Resume> resume_;
   int stuck_tries_ = 0;
   int stuck_path_ = -1;
   std::optional<JobPose> stuck_at_;

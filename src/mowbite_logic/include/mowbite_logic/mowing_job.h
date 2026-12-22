@@ -1,6 +1,7 @@
 #ifndef MOWBITE_LOGIC_MOWING_JOB_H
 #define MOWBITE_LOGIC_MOWING_JOB_H
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -50,6 +51,20 @@ std::vector<JobPose> LaneAhead(const JobPath& path, int index, double x, double 
 // above 0 only for a request that had poses to drive on along (asked).
 constexpr double kDriveOnAnswerMaxM = 3.0;
 bool DriveOnAnswerFits(double length, bool asked);
+
+// Where no way leads to the pose of its path the job goes on at, others of the path are tried, in turn: m along it
+// before that pose, from where the mower drives along the path to it with the blade off, and m after it, the poses
+// between left out until the plan of the area is done.
+constexpr std::array<double, 3> kWaysOnBeforeM = {2.0, 5.0, 10.0};
+constexpr std::array<double, 5> kWaysOnAfterM = {2.0, 5.0, 10.0, 20.0, 40.0};
+// Those poses of path: the ones before index, none before from, last of them the start of an outline (its loops begin
+// with a way in from the lawn), then the ones after index that leave 3 poses to drive up to the pose to.
+std::vector<int> WaysOn(const JobPath& path, int index, int from, int to);
+
+// The pose of path that begins the stretch the mower at here stands on, within kStandsOnReachM m along the path of
+// index on either side: at most kDriveOnAsideM beside it and kDriveOnAngle off its course. Nothing beside the path.
+constexpr double kStandsOnReachM = 3.0;
+std::optional<int> StandsOn(const JobPath& path, int index, const JobPose& here);
 
 // The route cut into the paths of mowing.plan, with the heading and segment type of every pose. Without headings in
 // the answer each pose faces the next one.

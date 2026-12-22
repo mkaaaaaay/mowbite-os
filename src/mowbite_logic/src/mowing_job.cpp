@@ -82,6 +82,61 @@ bool DriveOnAnswerFits(double length, bool asked) {
   return asked || length == 0;
 }
 
+std::vector<int> WaysOn(const JobPath& path, int index, int from, int to) {
+  const std::vector<JobPose>& poses = path.poses;
+  const int count = static_cast<int>(poses.size());
+  std::vector<int> places;
+  if (index < 0 || index >= count) return places;
+  const auto length = [&poses](int i) {
+    return std::hypot(poses[i + 1].x - poses[i].x, poses[i + 1].y - poses[i].y);
+  };
+  double m = 0;
+  size_t due = 0;
+  for (int i = index - 1; i >= std::max(from, 0) && due < kWaysOnBeforeM.size(); --i) {
+    m += length(i);
+    if (!(m >= kWaysOnBeforeM[due])) continue;
+    places.push_back(i);
+    while (due < kWaysOnBeforeM.size() && m >= kWaysOnBeforeM[due]) ++due;
+  }
+  if (path.is_outline && from <= 0 && index > 0 && (places.empty() || places.back() != 0)) places.push_back(0);
+  m = 0;
+  due = 0;
+  for (int i = index + 1; i + 2 <= std::min(to, count - 1) && due < kWaysOnAfterM.size(); ++i) {
+    m += length(i - 1);
+    if (!(m >= kWaysOnAfterM[due])) continue;
+    places.push_back(i);
+    while (due < kWaysOnAfterM.size() && m >= kWaysOnAfterM[due]) ++due;
+  }
+  return places;
+}
+
+std::optional<int> StandsOn(const JobPath& path, int index, const JobPose& here) {
+  const std::vector<JobPose>& poses = path.poses;
+  const int count = static_cast<int>(poses.size());
+  std::optional<int> on;
+  if (index < 0 || index >= count) return on;
+  double aside = kDriveOnAsideM;
+  // Takes the stretch from pose i for a nearer one; its length.
+  const auto look = [&](int i) {
+    const double dx = poses[i + 1].x - poses[i].x;
+    const double dy = poses[i + 1].y - poses[i].y;
+    const double len = std::hypot(dx, dy);
+    if (len < kDriveOnNoStretchM) return len;
+    const double t = std::clamp(((here.x - poses[i].x) * dx + (here.y - poses[i].y) * dy) / (len * len), 0.0, 1.0);
+    const double d = std::hypot(poses[i].x + t * dx - here.x, poses[i].y + t * dy - here.y);
+    if (d <= aside && std::abs(std::remainder(std::atan2(dy, dx) - here.heading, 2 * M_PI)) <= kDriveOnAngle) {
+      aside = d;
+      on = i;
+    }
+    return len;
+  };
+  double m = 0;
+  for (int i = index; i + 1 < count && m <= kStandsOnReachM; ++i) m += look(i);
+  m = 0;
+  for (int i = index - 1; i >= 0 && m <= kStandsOnReachM; --i) m += look(i);
+  return on;
+}
+
 std::vector<JobPath> JobPaths(const CoverageAnswer& answer) {
   const size_t n = answer.poses.size();
   // The type of the stretch from each pose to the next; where two segments meet, the later one.

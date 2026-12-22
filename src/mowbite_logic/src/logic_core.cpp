@@ -220,8 +220,11 @@ void LogicCore::OnPositionJump(double to_x, double to_y, double distance_m, bool
 
 // Every event carries the position where it happened, and the client of the command that caused it.
 std::string LogicCore::AddEvent(const std::string& type, json details) {
-  details["x"] = last_x_;
-  details["y"] = last_y_;
+  // An event about a place of its own keeps it.
+  if (!details.contains("x")) {
+    details["x"] = last_x_;
+    details["y"] = last_y_;
+  }
   if (!mowing_.job().progress().job_id.empty()) details["job_id"] = mowing_.job().progress().job_id;
   if (!mowing_.session_id().empty()) details["session_id"] = mowing_.session_id();
   if (!client_.empty() && !details.contains("client")) details["client"] = client_;

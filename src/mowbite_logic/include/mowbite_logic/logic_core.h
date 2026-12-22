@@ -449,6 +449,9 @@ class LogicCore {
   // After a skip an approach that ended with kNoWay does not pause while the mower stands on the path it left and
   // poses of it are left: the next step is kSkippedPath, a piece of that path with the blade off, and after it the
   // approach is asked for again. For kSkippedPath index is the pose of that path the mower got to.
+  // An approach no way was found for goes on where the mower stands on the path, else to other poses of it (WaysOn),
+  // the blade off up to the pose the job stands at or the poses between left out (PIECE_LEFT_OUT with NO_WAY), before
+  // the job pauses.
   void OnLegEnded(LegEnd end, size_t index, const Reason& reason);
   // The cut of the plan asked for by kCut (obstacle_mode avoid). From a hold of objects alone: with pieces the circles
   // count, the hold ends and the next leg is a detour within the area with the blade on (kDetour), then the pieces

@@ -153,8 +153,8 @@ class TestRtkWrong(unittest.TestCase):
             print(f"position with {share:.1f} of the way: at most {max(wrong):.2f} m wrong, from {at}", flush=True)
             self.assertGreater(max(wrong), 0.8)
             self.assertLess(max(wrong), 1.5, end)
-            # Put back to where it believes to be, the receiver right again, and told to go on, it mows.
-            p.flags(place=[p.pose.x, p.pose.y, math.degrees(p.pose.heading)])
+            # The receiver right again and told to go on, it mows from where it stands, ahead of its place on the path.
+            p.flags()
             self.assertTrue(p.wait(lambda: math.hypot(p.pose.x - p.truth()["x"], p.pose.y - p.truth()["y"]) < 0.1
                                    and p.pose.position_accuracy < 0.1, 20), (p.pose, p.truth()))
             since = len(p.events)

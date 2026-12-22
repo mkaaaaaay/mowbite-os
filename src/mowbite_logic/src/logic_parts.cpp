@@ -18,10 +18,24 @@ bool PlannerSilent(const Reason& why) {
   return why.code == "PLANNER_TIMEOUT" || why.code == "PLANNER_MISSING";
 }
 
-bool WayBarred(const Reason& why) {
+namespace {
+
+// The code of the planner: the cause of a failed transit, else the code itself.
+std::string PlannerCode(const Reason& why) {
   const auto cause = why.fields.find("cause");
-  const std::string code = cause != why.fields.end() && cause->is_string() ? cause->get<std::string>() : why.code;
+  return cause != why.fields.end() && cause->is_string() ? cause->get<std::string>() : why.code;
+}
+
+}  // namespace
+
+bool WayBarred(const Reason& why) {
+  const std::string code = PlannerCode(why);
   return code == "NO_WAY" || code == "START_OUTSIDE" || code == "GOAL_OUTSIDE";
+}
+
+bool GoalBarred(const Reason& why) {
+  const std::string code = PlannerCode(why);
+  return code == "NO_WAY" || code == "GOAL_OUTSIDE" || code == "SEARCH_LIMIT";
 }
 
 bool NoWayThere(const std::string& code, bool in_area) {

@@ -1,6 +1,8 @@
-"""Leaving out a piece of a path where the position is lost again (W1): the position goes twice at one place of the
-fill of a small lawn, the logic leaves out the piece ahead of the mower, mows the rest and the piece once the plan is
-done, and the job completes with nothing left out. The status never goes back along the plan and shows the piece.
+"""The way back to where the job stands, and leaving out a piece of a path. Put aside on the outline, where the planner
+finds no way back to a pose along the edge, the mower gets there along the path with the blade off instead of pausing.
+Where the position goes twice at one place of the fill of a small lawn (W1), the logic leaves out the piece ahead of the
+mower, mows the rest and the piece once the plan is done, and the job completes with nothing left out. The status never
+goes back along the plan and shows the piece.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_mowing_left_out.py
 """
@@ -129,7 +131,38 @@ class TestMowingLeftOut(unittest.TestCase):
         since, _ = p.started(lambda: p.act("mowing.start"))
         self.assertIsNotNone(p.event(since, "STATE", 10, state="MOWING"))
 
-    def test_02_the_second_loss_at_a_place_of_the_fill_leaves_the_piece_out(self):
+    def test_02_put_aside_on_the_outline_it_comes_back_along_it_with_the_blade_off(self):
+        p = self.probe
+
+        def straight():
+            t = p.truth()
+            on = p.robot is not None and p.robot.current_path == 0 and p.robot.blade_running
+            if not on or abs(math.sin(t["yaw"])) > 0.05 or not 1.0 < t["x"] < 2.4 or t["linear"] < 0.1:
+                return None
+            return t
+        at = p.wait(straight, 200)
+        self.assertIsNotNone(at, "the mower never mowed straight along the edge")
+        p.act("mowing.pause")
+        still, poses = p.standing()
+        self.assertTrue(still, poses)
+        stopped = p.truth()
+        p.flags(gnss_quality=FIX, place=[stopped["x"], 0.89, math.degrees(stopped["yaw"])])
+        self.assertTrue(p.wait(lambda: abs(p.pose.y - 0.89) < 0.1 and p.pose.position_accuracy < 0.1, 30), p.pose)
+        since = len(p.events)
+        rows = len(p.places)
+        p.act("mowing.continue")
+        self.assertIsNotNone(p.event(since, "BLADES", 180, enabled=True), [e["type"] for e in p.events[since:]])
+        back = p.truth()
+        types = [(e["type"], e.get("state"), e.get("reason")) for e in p.events[since:]]
+        self.assertFalse(any(e["type"] == "STATE" and e["state"] == "PAUSED" for e in p.events[since:]), types)
+        left = [e for e in p.events[since:] if e["type"] == "PIECE_LEFT_OUT"]
+        print(f"put aside at {stopped['x']:.2f}, {stopped['y']:.2f}: mows on at {back['x']:.2f}, {back['y']:.2f}, "
+              f"left out {left}", flush=True)
+        self.assertGreater(len(p.places), rows)
+        self.assertFalse(left, types)
+        self.assertLess(math.dist((back["x"], back["y"]), (stopped["x"], stopped["y"])), 0.5, types)
+
+    def test_03_the_second_loss_at_a_place_of_the_fill_leaves_the_piece_out(self):
         p = self.probe
         # Along the fill, with the blade on.
         self.assertTrue(p.wait(lambda: p.robot is not None and p.robot.current_state == "MOWING"
@@ -154,7 +187,7 @@ class TestMowingLeftOut(unittest.TestCase):
         state = p.state
         self.assertEqual(state["left_out"][0]["first"], left["first"])
 
-    def test_03_the_piece_is_mowed_once_the_plan_is_done_and_the_job_completes(self):
+    def test_04_the_piece_is_mowed_once_the_plan_is_done_and_the_job_completes(self):
         p = self.probe
         self.assertIsNotNone(getattr(self, "left", None), "no piece was left out")
         mowed = p.event(0, "PIECE_MOWED", 900)

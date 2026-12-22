@@ -590,3 +590,51 @@ TEST(MowingJobPaths, ThePathsOfAnAnswerOrWhyNot) {
   answer.code = "";
   EXPECT_EQ(PlanPaths(answer, std::nullopt, &paths).code, "PLANNING_FAILED");
 }
+
+namespace {
+
+// A path along x from 0, a pose every 0.25 m.
+JobPath Straight(int n, bool outline) {
+  JobPath path;
+  path.is_outline = outline;
+  for (int i = 0; i < n; ++i) path.poses.push_back({0.25 * i, 0, 0, kSegmentPerimeter});
+  return path;
+}
+
+}  // namespace
+
+TEST(MowingJob, OtherPlacesOfThePathAreTriedBeforeThePoseThenAfterIt) {
+  EXPECT_EQ(WaysOn(Straight(201, true), 60, 0, 200), (std::vector<int>{52, 40, 20, 0, 68, 80, 100, 140}));
+  EXPECT_EQ(WaysOn(Straight(201, false), 60, 0, 200), (std::vector<int>{52, 40, 20, 68, 80, 100, 140}));
+  EXPECT_EQ(WaysOn(Straight(201, true), 60, 0, 60), (std::vector<int>{52, 40, 20, 0}));
+  // Not from before from, and then not from the start either.
+  EXPECT_EQ(WaysOn(Straight(201, true), 60, 45, 60), (std::vector<int>{52}));
+  EXPECT_TRUE(WaysOn(Straight(201, true), 60, 60, 60).empty());
+  // 3 poses are left to drive after the last one, the start is none twice.
+  EXPECT_EQ(WaysOn(Straight(201, true), 60, 60, 82), (std::vector<int>{68, 80}));
+  EXPECT_EQ(WaysOn(Straight(201, true), 60, 60, 81), (std::vector<int>{68}));
+  EXPECT_EQ(WaysOn(Straight(71, true), 60, 60, 200), (std::vector<int>{68}));
+  EXPECT_TRUE(WaysOn(Straight(70, true), 60, 60, 200).empty());
+  EXPECT_EQ(WaysOn(Straight(70, true), 8, 0, 8), (std::vector<int>{0}));
+  EXPECT_TRUE(WaysOn(Straight(70, true), 0, 0, 0).empty());
+  EXPECT_TRUE(WaysOn(Straight(70, true), 70, 0, 200).empty());
+}
+
+TEST(MowingJob, StandingOnThePathIsNearItAlongItsCourse) {
+  const JobPath path = Straight(81, true);
+  EXPECT_EQ(StandsOn(path, 20, {5.1, 0.1, 0.1}), 20);
+  EXPECT_EQ(StandsOn(path, 20, {5.7, -0.19, 0}), 22);
+  EXPECT_EQ(StandsOn(path, 20, {4.4, 0, 0}), 17);
+  EXPECT_FALSE(StandsOn(path, 20, {5.1, 0.21, 0}));
+  EXPECT_FALSE(StandsOn(path, 20, {5.1, 0, 0.6}));
+  EXPECT_FALSE(StandsOn(path, 20, {5.1, 0, M_PI}));
+  // More than 3 m along the path away.
+  EXPECT_FALSE(StandsOn(path, 20, {8.6, 0, 0}));
+  EXPECT_FALSE(StandsOn(path, 20, {1.4, 0, 0}));
+  // The next loop, 0.19 m beside, is nearer.
+  JobPath loops = Straight(9, true);
+  for (int i = 8; i >= 0; --i) loops.poses.push_back({0.25 * i, 0.19, M_PI, kSegmentPerimeter});
+  EXPECT_EQ(StandsOn(loops, 4, {1.1, 0.02, 0}), 4);
+  EXPECT_FALSE(StandsOn(path, 81, {0, 0, 0}));
+  EXPECT_FALSE(StandsOn(path, 20, {std::nan(""), 0, 0}));
+}

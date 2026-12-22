@@ -8524,6 +8524,7 @@
           "description": "Why: a fixed name in capitals, rated in x-reasons",
           "enum": [
             "POSITION_UNSTABLE",
+            "NO_WAY",
             "MANUAL"
           ],
           "type": "string"
@@ -8574,12 +8575,12 @@
           "description": "What happened; a type this version does not know carries only the envelope for sure"
         },
         "x": {
-          "description": "Where the position was lost, in the map frame",
+          "description": "Where the position was lost or no way led to, in the map frame",
           "type": "number",
           "x-unit": "m"
         },
         "y": {
-          "description": "Where the position was lost, in the map frame",
+          "description": "Where the position was lost or no way led to, in the map frame",
           "type": "number",
           "x-unit": "m"
         }
@@ -34129,6 +34130,25 @@
         "fields": {},
         "resume": "auto",
         "severity": "info"
+      },
+      "NO_WAY": {
+        "class": "cause",
+        "description": "The planner found no way to where the job stood; the app adds the sentence of retry",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Passiert das an derselben Stelle öfter, schau nach, ob dort etwas im Weg steht oder die Fläche sehr schmal ist.",
+            "help": "Der Mäher fand keinen Weg an die Stelle, an der er weitermähen wollte. Er überspringt das Stück und mäht den Rest der Fläche weiter.",
+            "name": "Kein Weg zu dieser Stelle"
+          },
+          "en": {
+            "fix": "If it happens at the same spot often, check whether something is in the way there or the area is very narrow.",
+            "help": "The mower found no way to the spot where it wanted to go on mowing. It skips the piece and mows the rest of the area.",
+            "name": "No way to this spot"
+          }
+        }
       },
       "POSITION_UNSTABLE": {
         "class": "cause",
