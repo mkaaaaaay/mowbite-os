@@ -329,6 +329,77 @@ TEST(RearWatch, APersonAboveTheHorizonIsToldByItsDirections) {
   EXPECT_EQ(rig.Watch().Status().unplaced, 1U);
 }
 
+// On ground that is not flat the lower edge puts a person that stands near beyond the range: told by its directions
+// where its box is as large as that of a small child 2 m away, or ends at the top of the image.
+TEST(RearWatch, APersonTheGroundPutsTooFarIsToldWhereItMayStandNear) {
+  const auto told = [](double range, double height, int cls) {
+    Point2 foot;
+    EXPECT_TRUE(ToImage(RearScene(), Vec3{-0.2 - range, 0.0, -kWheelRadius}, foot));
+    WatchRig rig(HitFor({foot.x - 60.0, foot.y - height, foot.x + 60.0, foot.y}, cls));
+    EXPECT_TRUE(rig.Watch().Load());
+    ObstacleReport report;
+    EXPECT_TRUE(rig.Analyse(report));
+    EXPECT_TRUE(report.obstacles.empty());
+    return report.unplaced;
+  };
+  // Half the height of the image and more.
+  const std::vector<UnplacedSight> person = told(3.5, 570.0, 0);
+  ASSERT_EQ(person.size(), 1U);
+  EXPECT_EQ(person[0].kind, ObstacleKind::kPerson);
+  EXPECT_TRUE(told(3.5, 400.0, 0).empty());
+  // The image cuts it at the top, or may: nobody knows how high it is.
+  EXPECT_EQ(told(11.0, 520.0, 0).size(), 1U);
+  EXPECT_EQ(told(11.0, 330.0, 0).size(), 1U);
+  EXPECT_TRUE(told(11.0, 290.0, 0).empty());
+  // An animal is smaller, an object is never told.
+  const std::vector<UnplacedSight> animal = told(3.5, 240.0, 1);
+  ASSERT_EQ(animal.size(), 1U);
+  EXPECT_EQ(animal[0].kind, ObstacleKind::kAnimal);
+  EXPECT_TRUE(told(3.5, 130.0, 1).empty());
+  EXPECT_TRUE(told(3.5, 570.0, 4).empty());
+}
+
+// The camera of the Tron sees 0.8 m of what stands 2 m behind it. An adult there with its feet in the grass, put at 4.6
+// m, shows less than 0.7 m of itself, and the model puts the upper edge of the box some lines below that of the image.
+TEST(RearWatch, OnTheTronABoxNearTheTopOfTheImageMayStandNear) {
+  const auto told = [](double pitch, float top, float bottom) {
+    WatchRig rig(HitFor({900.0F, top, 1060.0F, bottom}, 0));
+    rig.config.mount = {-0.105, 0.0, 0.074, M_PI, pitch, 0.017};
+    EXPECT_TRUE(rig.Watch().Load());
+    ObstacleReport report;
+    EXPECT_TRUE(rig.Analyse(report));
+    EXPECT_TRUE(report.obstacles.empty());
+    return report.unplaced.size();
+  };
+  EXPECT_EQ(told(0.038, -20.0F, 524.0F), 1U);
+  EXPECT_EQ(told(0.038, 12.0F, 524.0F), 1U);
+  EXPECT_EQ(told(0.038, 44.0F, 524.0F), 1U);
+  EXPECT_EQ(told(0.038, 108.0F, 524.0F), 0U);
+  // Looking further down the image ends below the head of a small child 2 m behind: only its edge counts.
+  EXPECT_EQ(told(0.12, -20.0F, 428.0F), 1U);
+  EXPECT_EQ(told(0.12, 12.0F, 428.0F), 0U);
+}
+
+// Within the range as well: a person the ground puts beyond 2 m keeps that place and is told by its directions too,
+// where its box is large enough to stand nearer.
+TEST(RearWatch, APersonThatMayStandNearerIsToldBothWays) {
+  const auto seen = [](double range, double height, int cls) {
+    Point2 foot;
+    EXPECT_TRUE(ToImage(RearScene(), Vec3{-0.2 - range, 0.0, -kWheelRadius}, foot));
+    WatchRig rig(HitFor({foot.x - 60.0, foot.y - height, foot.x + 60.0, foot.y}, cls));
+    EXPECT_TRUE(rig.Watch().Load());
+    ObstacleReport report;
+    EXPECT_TRUE(rig.Analyse(report));
+    EXPECT_EQ(report.obstacles.size(), 1U);
+    EXPECT_EQ(rig.Watch().Status().unplaced, report.unplaced.size());
+    return report.unplaced.size();
+  };
+  EXPECT_EQ(seen(2.5, 560.0, 0), 1U);
+  EXPECT_EQ(seen(2.5, 240.0, 0), 0U);
+  EXPECT_EQ(seen(1.7, 560.0, 0), 0U);
+  EXPECT_EQ(seen(2.5, 560.0, 4), 0U);
+}
+
 TEST(RearWatch, EveryAnalysisReportsAlsoEmptyAtTheRate) {
   WatchRig rig;
   ASSERT_TRUE(rig.Watch().Load());

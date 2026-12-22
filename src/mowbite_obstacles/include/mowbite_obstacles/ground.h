@@ -51,6 +51,9 @@ Vec3 RayInBase(const Mount& mount, const Ray& ray);
 bool RayOf(const Mount& mount, const Vec3& point, Ray* ray);
 // Where a ray meets the ground; false where it does not go down to it ahead of the camera.
 bool HitGround(const Mount& mount, const Plane& ground, const Ray& ray, Vec3* point);
+// How high above the ground a ray passes at this distance from the camera along the ground (m); NaN for one straight up
+// or down.
+double HeightAt(const Mount& mount, const Plane& ground, const Ray& ray, double range);
 
 // A box by the rays of the middle of its lower edge, of its two lower corners and of the middle of its upper edge.
 struct BoxRays {
@@ -60,6 +63,8 @@ struct BoxRays {
   Ray top;
   // The box touches the lower edge of the image: its lower edge is not where it stands.
   bool cut_bottom = false;
+  // The upper edge of the image cuts it, or may, or the lens has no ray there: the thing is at least as high.
+  bool cut_top = false;
 };
 
 // How far a ray may be off (rad, about one or two pixels of a box edge over the focal length) and how well the mount
@@ -91,6 +96,16 @@ struct Footprint {
 };
 Footprint FootprintOf(const Mount& mount, const Plane& ground, const BoxRays& box, const Errors& errors,
                       double range_max);
+
+// What a small person (a toddler standing, a child lying) and a small animal (a hedgehog from the side) show at least,
+// in height or width (m). What shows less, as a child crawling towards the camera, passes MayStandNear only nearer.
+constexpr double kSmallPerson = 0.7;
+constexpr double kSmallAnimal = 0.25;
+// Near is up to here from the camera (m): twice as far as a person stops the mower.
+constexpr double kNear = 2.0;
+// Whether a thing that shows at least size (m) may stand within kNear of the camera, by its box alone: on ground that
+// is not flat, or with its feet in the grass, FootprintOf puts it far beyond where it stands.
+bool MayStandNear(const BoxRays& box, double size);
 
 // A point stereo depth gives: the ray and the distance along the view (z in the frame of the camera, m) with its
 // spread (m) and that of the ray (rad).

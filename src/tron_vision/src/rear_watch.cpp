@@ -94,8 +94,9 @@ bool RearWatch::Prepare() {
   not_set_up_ = config_.not_set_up;
   if (!not_set_up_.empty()) return false;
   const LensModel& lens = config_.lens;
-  // The view and a box cut at the bottom are those of the part of the image the model sees.
+  // The view and a box cut at the top or bottom are those of the part of the image the model sees.
   const Placement used = PlaceFrame(config_.width, config_.height, config_.fit, kModelWidth, kModelHeight);
+  used_top_ = used.src_y;
   used_bottom_ = used.src_y + used.src_h - 1.0;
   Point2 left;
   Point2 right;
@@ -358,22 +359,21 @@ void RearWatch::Analyse(const std::vector<Detection>& detections, ObstacleReport
     if (found.kind == ObstacleKind::kIgnore) continue;
     found.class_name = name;
     found.score = box.score;
-    const mowbite_obstacles::GroundResult placed = Locate(box, found);
-    if (placed != mowbite_obstacles::GroundResult::kOk) {
-      // Not on the ground: no obstacle, but a person or an animal is told by its directions; beyond the range nothing.
-      const bool living = found.kind == ObstacleKind::kPerson || found.kind == ObstacleKind::kAnimal;
-      if (placed == mowbite_obstacles::GroundResult::kAboveHorizon && living) {
-        if (report.unplaced.size() < kLastShown) {
-          text += (text.empty() ? "" : ", ") + name + " " + Fixed(box.score, "%.2f") + " without a place";
-        }
-        report.unplaced.push_back(DirectionsOf(box, found.kind));
-        status_.unplaced++;
+    const Placing placing = Locate(box, found);
+    if ((found.kind == ObstacleKind::kPerson || found.kind == ObstacleKind::kAnimal) &&
+        (placing == Placing::kNone || placing == Placing::kMayBeNearer)) {
+      // A person or an animal without a sure place is told by its directions.
+      if (placing == Placing::kNone && report.unplaced.size() < kLastShown) {
+        text += (text.empty() ? "" : ", ") + name + " " + Fixed(box.score, "%.2f") + " without a place";
       }
-      continue;
+      report.unplaced.push_back(DirectionsOf(box, found.kind));
+      status_.unplaced++;
     }
+    if (placing == Placing::kNone || placing == Placing::kTooFar) continue;
     if (report.obstacles.size() < kLastShown) {
       text += (text.empty() ? "" : ", ") + name + " " + Fixed(box.score, "%.2f") + " at " +
-              Fixed(std::hypot(found.spot.x, found.spot.y), "%.1f") + " m";
+              Fixed(std::hypot(found.spot.x, found.spot.y), "%.1f") + " m" +
+              (placing == Placing::kMayBeNearer ? " or nearer" : "");
     }
     report.obstacles.push_back(std::move(found));
   }
@@ -399,8 +399,7 @@ void RearWatch::Analyse(const std::vector<Detection>& detections, ObstacleReport
   status_.analyses++;
 }
 
-mowbite_obstacles::GroundResult RearWatch::Locate(const Detection& d, FoundObstacle& found) const {
-  using mowbite_obstacles::GroundResult;
+Placing RearWatch::Locate(const Detection& d, FoundObstacle& found) const {
   const LensModel& lens = config_.lens;
   found.box = {d.x1, d.y1, d.x2, d.y2};
   found.cut_bottom = d.y2 >= used_bottom_ - config_.box_edge_px;
@@ -409,7 +408,7 @@ mowbite_obstacles::GroundResult RearWatch::Locate(const Detection& d, FoundObsta
   Point2 bottom_left;
   Point2 bottom_right;
   Point2 top;
-  if (!ToRay(lens, {middle, d.y2}, bottom)) return GroundResult::kAboveHorizon;
+  if (!ToRay(lens, {middle, d.y2}, bottom)) return Placing::kNone;
   // The lower corners give the width and the upper edge the height: where the lens model has no ray for them, the
   // place stands without them.
   const bool have_sides = ToRay(lens, {d.x1, d.y2}, bottom_left) && ToRay(lens, {d.x2, d.y2}, bottom_right);
@@ -420,16 +419,20 @@ mowbite_obstacles::GroundResult RearWatch::Locate(const Detection& d, FoundObsta
   rays.bottom_right = have_sides ? mowbite_obstacles::Ray{bottom_right.x, bottom_right.y} : rays.bottom;
   rays.top = have_top ? mowbite_obstacles::Ray{top.x, top.y} : rays.bottom;
   rays.cut_bottom = found.cut_bottom;
+  // The image ends just above the head of a small person at kNear: what reaches there may be cut.
+  rays.cut_top = !have_top || d.y1 <= used_top_ + config_.box_edge_px ||
+                 HeightAt(mount_, ground_, rays.top, mowbite_obstacles::kNear) >= mowbite_obstacles::kSmallPerson;
   const mowbite_obstacles::Errors errors{config_.box_edge_px / lens.fx, config_.pitch_sigma, config_.height_sigma};
   const mowbite_obstacles::Footprint ground = FootprintOf(mount_, ground_, rays, errors, config_.range_max);
-  if (ground.result != GroundResult::kOk) return ground.result;
+  const Placing placing = PlacedByGround(ground, rays, found.kind);
+  if (ground.result != mowbite_obstacles::GroundResult::kOk) return placing;
   found.spot = ground.spot;
   found.from = PositionFrom::kGround;
   found.agrees = false;
   // Without the corners: half the width of the box at the range of the footprint.
   found.radius = have_sides ? ground.radius : 0.5 * (d.x2 - d.x1) * ground.range / lens.fx;
   found.height = have_top ? ground.height : std::numeric_limits<double>::quiet_NaN();
-  return GroundResult::kOk;
+  return placing;
 }
 
 UnplacedSight RearWatch::DirectionsOf(const Detection& d, ObstacleKind kind) const {

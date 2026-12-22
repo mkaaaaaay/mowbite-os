@@ -871,6 +871,10 @@ An obstacle sensor must:
   mower and keep a stop that already holds, so publish them down to the lowest score you trust. Map detector classes in
   `platform.yaml`, default unknown classes to `OBJECT`, and filter out the charging station, drain covers, and leaves.
   Place any person or animal without a reliable ground position into `unplaced`, never with a fabricated position.
+  This includes one placed beyond `view_range_max` whose bounding box is large enough to stand close
+  (`mowbite_obstacles::MayStandNear`): slopes and feet hidden in grass push the computed position too far away. Between
+  2 m (`mowbite_obstacles::kNear`) and `view_range_max` such a one, placed by its ground position alone, goes into both
+  `obstacles` and `unplaced`.
 - **Validity checks:** The OS treats a frame as having no sight if the sector, position, score, radius, or covariance is
   non-finite (`height` may be `NaN`), the sector violates `0 <= view_range_min < view_range_max`, more than
   `UNPLACED_MAX` (16) entries are unplaced or the bearing of one lies outside the sector, or no pose lies within

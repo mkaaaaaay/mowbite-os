@@ -80,6 +80,16 @@ bool HitGround(const Mount& mount, const Plane& ground, const Ray& ray, Vec3* po
   return true;
 }
 
+double HeightAt(const Mount& mount, const Plane& ground, const Ray& ray, double range) {
+  const Vec3 v = RayInBase(mount, ray);
+  const double reach = std::hypot(v.x, v.y);
+  if (reach <= kTiny) return std::numeric_limits<double>::quiet_NaN();
+  const double t = range / reach;
+  const double base = (ground.offset - ground.normal.x * (mount.x + t * v.x) - ground.normal.y * (mount.y + t * v.y)) /
+                      ground.normal.z;
+  return mount.z + t * v.z - base;
+}
+
 Footprint FootprintOf(const Mount& mount, const Plane& ground, const BoxRays& box, const Errors& errors,
                       double range_max) {
   Footprint out;
@@ -105,14 +115,9 @@ Footprint FootprintOf(const Mount& mount, const Plane& ground, const BoxRays& bo
   out.spot.x = foot.x + (foot.x - origin.x) * shift;
   out.spot.y = foot.y + (foot.y - origin.y) * shift;
 
-  // The upper edge where the thing stands: the point of its ray as far from the camera as the footprint.
-  out.height = std::numeric_limits<double>::quiet_NaN();
-  const Vec3 up = RayInBase(mount, box.top);
-  const double reach = std::hypot(up.x, up.y);
-  if (reach > kTiny) {
-    const double top_z = origin.z + up.z * out.range / reach;
-    out.height = std::max(0.0, top_z - foot.z);
-  }
+  // The upper edge where the thing stands: its ray as far from the camera as the footprint.
+  out.height = HeightAt(mount, ground, box.top, out.range);
+  if (out.height < 0.0) out.height = 0.0;
 
   // Spread of the footprint: the lower edge off in each direction, the pitch and the height of the camera.
   const auto moved = [&](const Mount& m, const Ray& r, double* dx, double* dy, double step) {
@@ -132,6 +137,13 @@ Footprint FootprintOf(const Mount& mount, const Plane& ground, const BoxRays& bo
   raised.z += kStep;
   if (moved(raised, box.bottom, &dx, &dy, kStep)) AddSpread(&out.spot, dx, dy, errors.height);
   return out;
+}
+
+bool MayStandNear(const BoxRays& box, double size) {
+  if (box.cut_top) return true;
+  const double high = std::hypot(box.top.x - box.bottom.x, box.top.y - box.bottom.y);
+  const double wide = std::hypot(box.bottom_right.x - box.bottom_left.x, box.bottom_right.y - box.bottom_left.y);
+  return std::max(high, wide) * kNear >= size;
 }
 
 Spot StereoSpot(const Mount& mount, const Ray& ray, double depth, double depth_sigma, double ray_sigma) {

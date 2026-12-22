@@ -142,8 +142,8 @@ class RearWatch : public WatchSink {
   void Stop(const std::string& why, double now, bool again);
   void Forget();
   void Analyse(const std::vector<Detection>& detections, ObstacleReport& report);
-  // The box in pixels of the camera image on the ground: kOk placed, else why not.
-  mowbite_obstacles::GroundResult Locate(const Detection& box, FoundObstacle& found) const;
+  // The box in pixels of the camera image on the ground.
+  Placing Locate(const Detection& box, FoundObstacle& found) const;
   // The directions of a box by the rays of its sides and its middle at half its height, kept inside the view; the
   // whole view where none of them has a ray.
   UnplacedSight DirectionsOf(const Detection& box, ObstacleKind kind) const;
@@ -164,7 +164,8 @@ class RearWatch : public WatchSink {
   uint32_t decoded_width_ = 0;
   uint32_t decoded_height_ = 0;
   Placement place_;
-  // The lowest line of the camera image the model sees.
+  // The highest and the lowest line of the camera image the model sees.
+  double used_top_ = 0.0;
   double used_bottom_ = 0.0;
   SightCheck sight_;
   std::shared_ptr<Job> job_;

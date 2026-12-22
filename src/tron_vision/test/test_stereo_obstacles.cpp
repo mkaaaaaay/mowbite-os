@@ -1025,21 +1025,110 @@ TEST(ObstacleCore, APersonTooFarIsNotTold) {
   EXPECT_EQ(rig.Core().Status().unplaced, 0U);
 }
 
-// A lens whose model folds back in the corners of the image: the lower left corner of the box has no ray, the
-// middle of its lower edge has one, and that is enough for the place on the ground.
-TEST(ObstacleCore, TheGroundPlacesABoxWhoseCornerHasNoRay) {
-  const FisheyeLens folding{446.43, 447.85, 318.99, 232.69, -0.2315, 0.0, 0.0, 0.0};
+// On ground that is not flat, or with its feet in the grass, the lower edge puts a person that stands near beyond the
+// range, and without texture stereo gives no depth: told by its directions where its box is as large as that of a
+// small child 2 m away.
+TEST(ObstacleCore, APersonTheGroundPutsTooFarIsToldWhereItMayStandNear) {
+  Scene level;
+  level.mount.pitch = 0.03;
+  Point2 foot;
+  ASSERT_TRUE(level.Project({level.mount.x + 3.5, 0.0, level.ground_z}, foot));
+  const auto told = [&](double height, int cls) {
+    CoreRig rig(HitFor({foot.x - 20.0, foot.y - height, foot.x + 20.0, foot.y}, cls));
+    rig.scene = level;
+    rig.config.mount = level.mount;
+    EXPECT_TRUE(rig.Core().Load());
+    ObstacleReport report;
+    EXPECT_TRUE(rig.Analyse(report));
+    EXPECT_TRUE(report.obstacles.empty());
+    return report.unplaced;
+  };
+  // Half the height of the image.
+  const std::vector<UnplacedSight> person = told(240.0, 0);
+  ASSERT_EQ(person.size(), 1U);
+  EXPECT_EQ(person[0].kind, ObstacleKind::kPerson);
+  EXPECT_TRUE(told(120.0, 0).empty());
+  // An animal is smaller, an object is never told.
+  const std::vector<UnplacedSight> animal = told(80.0, 1);
+  ASSERT_EQ(animal.size(), 1U);
+  EXPECT_EQ(animal[0].kind, ObstacleKind::kAnimal);
+  EXPECT_TRUE(told(35.0, 1).empty());
+  EXPECT_TRUE(told(240.0, 4).empty());
+}
+
+// Within the range as well: a person the ground alone puts beyond 2 m keeps that place and is told by its directions
+// too, where its box is large enough to stand nearer.
+TEST(ObstacleCore, APersonThatMayStandNearerIsToldBothWays) {
+  Scene level;
+  level.mount.pitch = 0.03;
+  const auto seen = [&](const PixelBox& box, PositionFrom from) {
+    CoreRig rig(HitFor(box, 0));
+    rig.scene = level;
+    rig.config.mount = level.mount;
+    EXPECT_TRUE(rig.Core().Load());
+    ObstacleReport report;
+    EXPECT_TRUE(rig.Analyse(report));
+    EXPECT_EQ(report.obstacles.size(), 1U);
+    if (!report.obstacles.empty()) {
+      EXPECT_EQ(report.obstacles[0].from, from);
+    }
+    EXPECT_EQ(rig.Core().Status().unplaced, report.unplaced.size());
+    return report.unplaced.size();
+  };
+  const auto high = [&](double range, float height) {
+    Point2 foot;
+    EXPECT_TRUE(level.Project({level.mount.x + range, 0.0, level.ground_z}, foot));
+    const auto x = static_cast<float>(foot.x);
+    const auto y = static_cast<float>(foot.y);
+    return PixelBox{x - 20.0F, y - height, x + 20.0F, y};
+  };
+  EXPECT_EQ(seen(high(2.6, 240.0F), PositionFrom::kGround), 1U);
+  EXPECT_EQ(seen(high(2.6, 120.0F), PositionFrom::kGround), 0U);
+  EXPECT_EQ(seen(high(1.8, 240.0F), PositionFrom::kGround), 0U);
+  // With the depth of stereo the place is sure.
+  const Block block{level.mount.x + 2.6, level.mount.x + 2.9, -0.3, 0.3, 1.2};
+  level.blocks = {block};
+  EXPECT_EQ(seen(BoxOf(level, block), PositionFrom::kBoth), 0U);
+}
+
+// A lens whose model folds back in the corners of the image, in both eyes.
+const FisheyeLens kFolding{446.43, 447.85, 318.99, 232.69, -0.2315, 0.0, 0.0, 0.0};
+constexpr char kFoldingCalibration[] =
+    "size 640 480\nleft 446.43 447.85 318.99 232.69 -0.2315 0 0 0\n"
+    "right 446.43 447.85 318.99 232.69 -0.2315 0 0 0\n"
+    "rotation 0.99996 0.00309 0.00856 -0.00312 0.99999 0.00287 -0.00855 -0.00290 0.99996\n"
+    "translation -0.06033 0.00015 0.00325\n";
+
+// No ray for the top of a person beyond the range: nobody knows how high it is, so it is told.
+TEST(ObstacleCore, APersonWhoseTopHasNoRayMayStandNear) {
+  Scene level;
+  level.mount.pitch = 0.03;
+  level.calibration.left = level.calibration.right = kFolding;
+  Point2 foot;
+  ASSERT_TRUE(level.Project({level.mount.x + 2.5, 2.4, level.ground_z}, foot));
   Point2 ray;
-  ASSERT_FALSE(ToRay(folding, {5.0, 440.0}, ray));
-  ASSERT_TRUE(ToRay(folding, {120.0, 440.0}, ray));
+  ASSERT_FALSE(ToRay(kFolding, {foot.x, 20.0}, ray));
+  CoreRig rig(HitFor({foot.x - 14.0, 20.0, foot.x + 14.0, foot.y}, 0));
+  rig.scene = level;
+  rig.config.mount = level.mount;
+  rig.config.calibration_path = rig.tmp.Write("folding.txt", kFoldingCalibration);
+  ASSERT_TRUE(rig.Core().Load());
+  ObstacleReport report;
+  ASSERT_TRUE(rig.Analyse(report));
+  EXPECT_TRUE(report.obstacles.empty());
+  EXPECT_EQ(report.unplaced.size(), 1U);
+}
+
+// The lower left corner of the box has no ray, the middle of its lower edge has one, and that is enough for the place
+// on the ground.
+TEST(ObstacleCore, TheGroundPlacesABoxWhoseCornerHasNoRay) {
+  Point2 ray;
+  ASSERT_FALSE(ToRay(kFolding, {5.0, 440.0}, ray));
+  ASSERT_TRUE(ToRay(kFolding, {120.0, 440.0}, ray));
   CoreRig rig(HitFor({5.0, 300.0, 235.0, 440.0}, 0));
-  rig.scene.calibration.left = folding;
-  rig.scene.calibration.right = folding;
-  rig.config.calibration_path = rig.tmp.Write(
-      "folding.txt", "size 640 480\nleft 446.43 447.85 318.99 232.69 -0.2315 0 0 0\n"
-                     "right 446.43 447.85 318.99 232.69 -0.2315 0 0 0\n"
-                     "rotation 0.99996 0.00309 0.00856 -0.00312 0.99999 0.00287 -0.00855 -0.00290 0.99996\n"
-                     "translation -0.06033 0.00015 0.00325\n");
+  rig.scene.calibration.left = kFolding;
+  rig.scene.calibration.right = kFolding;
+  rig.config.calibration_path = rig.tmp.Write("folding.txt", kFoldingCalibration);
   ASSERT_TRUE(rig.Core().Load());
   ObstacleReport report;
   ASSERT_TRUE(rig.Analyse(report));

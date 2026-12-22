@@ -393,20 +393,20 @@ bool ObstacleCore::Analyse(const std::vector<Detection>& detections, ObstacleRep
     found.class_name = name;
     found.score = box.score;
     const Placing placing = Locate(box, pair, found);
-    if (placing != Placing::kPlaced) {
-      // Neither the ground nor stereo places it: no obstacle, but a person or an animal is told by its directions.
-      if (placing == Placing::kNone && (found.kind == ObstacleKind::kPerson || found.kind == ObstacleKind::kAnimal)) {
-        if (report.unplaced.size() < kLastShown) {
-          text += (text.empty() ? "" : ", ") + name + " " + Fixed(box.score, "%.2f") + " without a place";
-        }
-        report.unplaced.push_back(DirectionsOf(box, found.kind, report.view));
-        status_.unplaced++;
+    if ((found.kind == ObstacleKind::kPerson || found.kind == ObstacleKind::kAnimal) &&
+        (placing == Placing::kNone || placing == Placing::kMayBeNearer)) {
+      // A person or an animal without a sure place is told by its directions.
+      if (placing == Placing::kNone && report.unplaced.size() < kLastShown) {
+        text += (text.empty() ? "" : ", ") + name + " " + Fixed(box.score, "%.2f") + " without a place";
       }
-      continue;
+      report.unplaced.push_back(DirectionsOf(box, found.kind, report.view));
+      status_.unplaced++;
     }
+    if (placing == Placing::kNone || placing == Placing::kTooFar) continue;
     if (report.obstacles.size() < kLastShown) {
       text += (text.empty() ? "" : ", ") + name + " " + Fixed(box.score, "%.2f") + " at " +
-              Fixed(std::hypot(found.spot.x, found.spot.y), "%.1f") + " m";
+              Fixed(std::hypot(found.spot.x, found.spot.y), "%.1f") + " m" +
+              (placing == Placing::kMayBeNearer ? " or nearer" : "");
     }
     report.obstacles.push_back(std::move(found));
   }
@@ -482,7 +482,18 @@ UnplacedSight ObstacleCore::DirectionsOf(const Detection& d, ObstacleKind kind,
           std::clamp(right, view.angle_right, view.angle_left)};
 }
 
-ObstacleCore::Placing ObstacleCore::Locate(const Detection& d, const StereoPair& pair, FoundObstacle& found) const {
+Placing PlacedByGround(const mowbite_obstacles::Footprint& ground, const mowbite_obstacles::BoxRays& box,
+                       ObstacleKind kind) {
+  using mowbite_obstacles::GroundResult;
+  if (ground.result == GroundResult::kAboveHorizon) return Placing::kNone;
+  const double size =
+      kind == ObstacleKind::kAnimal ? mowbite_obstacles::kSmallAnimal : mowbite_obstacles::kSmallPerson;
+  const bool near = mowbite_obstacles::MayStandNear(box, size);
+  if (ground.result == GroundResult::kTooFar) return near ? Placing::kNone : Placing::kTooFar;
+  return near && ground.range > mowbite_obstacles::kNear ? Placing::kMayBeNearer : Placing::kPlaced;
+}
+
+Placing ObstacleCore::Locate(const Detection& d, const StereoPair& pair, FoundObstacle& found) const {
   using mowbite_obstacles::Footprint;
   using mowbite_obstacles::GroundResult;
   const EyeLens& lens = calibration_.left;
@@ -505,6 +516,7 @@ ObstacleCore::Placing ObstacleCore::Locate(const Detection& d, const StereoPair&
   rays.bottom_right = have_sides ? mowbite_obstacles::Ray{bottom_right.x, bottom_right.y} : rays.bottom;
   rays.top = have_top ? mowbite_obstacles::Ray{top.x, top.y} : rays.bottom;
   rays.cut_bottom = found.cut_bottom;
+  rays.cut_top = cut_top || !have_top;
   const mowbite_obstacles::Errors errors{config_.box_edge_px / FocalX(lens), config_.pitch_sigma, config_.height_sigma};
   Footprint ground;
   if (have_bottom) ground = FootprintOf(config_.mount, ground_, rays, errors, config_.range_max);
@@ -531,19 +543,20 @@ ObstacleCore::Placing ObstacleCore::Locate(const Detection& d, const StereoPair&
     stereo_spot = mowbite_obstacles::StereoSpot(config_.mount, {ray.x, ray.y}, depth, sigma, errors.ray);
     stereo = true;
   }
+  Placing placing = Placing::kPlaced;
   if (on_ground && stereo) {
     const mowbite_obstacles::Fused fused = mowbite_obstacles::Fuse(ground.spot, stereo_spot, config_.fuse_gate);
     found.spot = fused.spot;
     found.agrees = fused.agrees;
     found.from = PositionFrom::kBoth;
-  } else if (on_ground) {
-    found.spot = ground.spot;
-    found.from = PositionFrom::kGround;
   } else if (stereo) {
     found.spot = stereo_spot;
     found.from = PositionFrom::kStereo;
   } else {
-    return have_bottom && ground.result == GroundResult::kTooFar ? Placing::kTooFar : Placing::kNone;
+    placing = PlacedByGround(ground, rays, found.kind);
+    if (!on_ground) return placing;
+    found.spot = ground.spot;
+    found.from = PositionFrom::kGround;
   }
   if (on_ground) {
     // Without the corners: half the width of the box at the range of the footprint.
@@ -554,7 +567,7 @@ ObstacleCore::Placing ObstacleCore::Locate(const Detection& d, const StereoPair&
     found.height = found.cut_bottom || cut_top ? std::numeric_limits<double>::quiet_NaN()
                                                : (d.y2 - d.y1) * depth / FocalY(lens);
   }
-  return Placing::kPlaced;
+  return placing;
 }
 
 void ObstacleCore::MakePhoto(ObstacleReport& report) {

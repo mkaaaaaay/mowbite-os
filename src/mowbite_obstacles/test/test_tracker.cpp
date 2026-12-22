@@ -974,6 +974,57 @@ TEST_F(TrackerTest, AThingSeenWithoutAPlaceInItsDirectionIsNotSeenFree) {
   EXPECT_TRUE(tracker.tracks().empty());
 }
 
+// A person that stopped the mower walks away ahead and has no place any more beyond 3 m, only its direction: its track
+// went along, the stop ends where the slow zone does, and the mower stays slow.
+TEST_F(TrackerTest, APersonThatWalkedAwayBeforeItLostItsPlaceStopsNoMore) {
+  Feed(1.0, {Thing(Kind::kPerson, 1.4, 0.0)});
+  Feed(1.2, {Thing(Kind::kPerson, 1.4, 0.0)});
+  ASSERT_TRUE(tracker.StatusAt(1.2).stop);
+  double x = 1.4;
+  double t = 1.4;
+  for (; x < 3.4; t += 0.2) {
+    x += 0.2;
+    Feed(t, {Thing(Kind::kPerson, x, 0.0)});
+    tracker.Tick(t);
+  }
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  for (const double end = t + 5.0; t < end; t += 0.2) {
+    pose.stamp = t;
+    tracker.OnPose(pose, t);
+    tracker.OnFrame(Unplaced(t, Kind::kPerson, 5.0 * kDeg, -5.0 * kDeg), t + 0.05);
+    tracker.Tick(t);
+    EXPECT_FALSE(tracker.StatusAt(t).stop) << t;
+    EXPECT_TRUE(tracker.StatusAt(t + 0.1).slow) << t;
+  }
+}
+
+// A person whose place the ground puts too far comes as a find there and by its direction: the nearer track of it from
+// before keeps the stop, and once nobody is seen any more both end.
+TEST_F(TrackerTest, APersonToldBothWaysKeepsTheStopUntilItIsGone) {
+  Feed(1.0, {Thing(Kind::kPerson, 1.4, 0.0)});
+  Feed(1.2, {Thing(Kind::kPerson, 1.4, 0.0)});
+  ASSERT_TRUE(tracker.StatusAt(1.2).stop);
+  double t = 1.4;
+  for (; t < 6.0; t += 0.2) {
+    pose.stamp = t;
+    tracker.OnPose(pose, t);
+    Frame both = Unplaced(t, Kind::kPerson, 5.0 * kDeg, -5.0 * kDeg);
+    both.finds = {Thing(Kind::kPerson, 3.1, 0.0)};
+    tracker.OnFrame(both, t + 0.05);
+    tracker.Tick(t + 0.05);
+    EXPECT_TRUE(tracker.StatusAt(t + 0.1).stop) << t;
+    EXPECT_TRUE(tracker.StatusAt(t + 0.1).slow) << t;
+  }
+  EXPECT_EQ(tracker.tracks().size(), 2u);
+  for (const double end = t + 1.5; t < end; t += 0.2) {
+    Feed(t);
+    tracker.Tick(t + 0.05);
+  }
+  EXPECT_TRUE(tracker.tracks().empty());
+  EXPECT_FALSE(tracker.StatusAt(t).stop);
+  EXPECT_FALSE(tracker.StatusAt(t).slow);
+}
+
 TEST_F(TrackerTest, APersonWithoutAPlaceSlowsTheMowerWhileItIsSeen) {
   Feed(1.0);
   EXPECT_FALSE(tracker.StatusAt(1.1).slow);

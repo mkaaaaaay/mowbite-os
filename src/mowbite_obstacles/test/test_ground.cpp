@@ -100,6 +100,10 @@ TEST(Ground, AFootprintHasTheMiddleTheRadiusAndTheHeightOfTheThing) {
     EXPECT_NEAR(foot.radius, 0.2, 0.02);
     EXPECT_NEAR(foot.height, 0.4, 1e-6);
   }
+  // Never below the ground, not even with the upper edge below the lower one.
+  BoxRays turned = BoxOf(Level(), 2.0, 0.3, 0.2, 0.4);
+  turned.top.y = turned.bottom.y + 0.1;
+  EXPECT_EQ(FootprintOf(Level(), FlatGround(kWheel), turned, {}, 5.0).height, 0.0);
 }
 
 TEST(Ground, AFootprintFartherThanTheRangeIsTooFar) {
@@ -114,6 +118,47 @@ TEST(Ground, ALowerEdgeAboveTheHorizonHasNoFootprint) {
   const Footprint foot = FootprintOf(Level(), FlatGround(kWheel), box, {}, 5.0);
   EXPECT_EQ(foot.result, GroundResult::kAboveHorizon);
   EXPECT_TRUE(std::isnan(foot.height));
+}
+
+TEST(Ground, HowHighARayPassesAtADistance) {
+  for (const Mount& mount : {Level(), Tilted()}) {
+    const Ray ray = See(mount, mount.x + 2.0, 0.0, 0.8 - kWheel);
+    EXPECT_NEAR(HeightAt(mount, FlatGround(kWheel), ray, 2.0), 0.8, 1e-9);
+    // Twice as far it has risen twice as much above the camera, which is 0.25 m high.
+    EXPECT_NEAR(HeightAt(mount, FlatGround(kWheel), ray, 4.0), 1.35, 1e-9);
+    // Over ground that rises 0.1 m per meter it is that much lower.
+    const double norm = std::hypot(1.0, 0.1);
+    const Plane slope{{-0.1 / norm, 0.0, 1.0 / norm}, -kWheel / norm};
+    EXPECT_NEAR(HeightAt(mount, slope, ray, 2.0), 0.8 - 0.1 * (mount.x + 2.0), 1e-9);
+  }
+  Mount up = Level();
+  up.pitch = -90.0 * kDeg;
+  EXPECT_TRUE(std::isnan(HeightAt(up, FlatGround(kWheel), {0.0, 0.0}, 2.0)));
+}
+
+// The size of a box holds on any ground: here the camera takes the ground 5 deg off, so that what stands 1.5 to 2 m
+// away has its footprint beyond 3 m.
+TEST(Ground, AThingPutTooFarMayStandNearByTheSizeOfItsBox) {
+  Mount off = Level();
+  off.pitch = -5.0 * kDeg;
+  const auto box = [](double range, double width, double height) {
+    return BoxOf(Level(), Level().x + range, 0.0, 0.5 * width, height);
+  };
+  const BoxRays child = box(1.9, 0.3, 0.8);
+  EXPECT_EQ(FootprintOf(off, FlatGround(kWheel), child, {}, 3.0).result, GroundResult::kTooFar);
+  EXPECT_TRUE(MayStandNear(child, kSmallPerson));
+  EXPECT_FALSE(MayStandNear(box(3.2, 0.3, 0.8), kSmallPerson));
+  EXPECT_TRUE(MayStandNear(box(4.0, 0.5, 1.75), kSmallPerson));
+  EXPECT_FALSE(MayStandNear(box(6.0, 0.5, 1.75), kSmallPerson));
+  // Lying it is wide instead of high.
+  EXPECT_TRUE(MayStandNear(box(1.9, 0.8, 0.25), kSmallPerson));
+  EXPECT_TRUE(MayStandNear(box(1.9, 0.3, 0.15), kSmallAnimal));
+  EXPECT_FALSE(MayStandNear(box(3.2, 0.3, 0.15), kSmallAnimal));
+  // Cut at the top nobody knows how high it is.
+  BoxRays cut = box(6.0, 0.5, 1.0);
+  EXPECT_FALSE(MayStandNear(cut, kSmallPerson));
+  cut.cut_top = true;
+  EXPECT_TRUE(MayStandNear(cut, kSmallPerson));
 }
 
 TEST(Ground, TheSpreadOfAFootprintLiesAlongTheViewAndGrowsWithTheDistance) {

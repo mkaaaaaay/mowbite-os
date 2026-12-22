@@ -121,6 +121,13 @@ struct UnplacedSight {
   double angle_right = 0.0;
 };
 
+// What became of a box: at its place; at a place the ground puts too far, maybe; without a place; or beyond range_max,
+// where nothing is told.
+enum class Placing { kPlaced, kMayBeNearer, kNone, kTooFar };
+// For a box only the ground can place. Beyond kNear that place holds only for what looks too small to stand near.
+Placing PlacedByGround(const mowbite_obstacles::Footprint& ground, const mowbite_obstacles::BoxRays& box,
+                       ObstacleKind kind);
+
 // A report tells at most this many, more are merged into one per kind (UNPLACED_MAX of Obstacles.msg).
 constexpr size_t kMaxUnplaced = 16;
 
@@ -210,8 +217,6 @@ class ObstacleCore : public FrameSink {
   SeenKinds Seen(const std::vector<Detection>& detections) const;
   // Whether the model saw a box of a person class, placed or not.
   bool Analyse(const std::vector<Detection>& detections, ObstacleReport& report);
-  // kTooFar: the ground under the box lies beyond range_max and stereo gives no depth.
-  enum class Placing { kPlaced, kNone, kTooFar };
   Placing Locate(const Detection& d, const StereoPair& pair, FoundObstacle& found) const;
   // The directions of a box by the rays of its sides and its middle at half its height, kept inside the view; the
   // whole view where none of them has a ray.
