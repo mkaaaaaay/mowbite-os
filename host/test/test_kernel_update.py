@@ -1440,6 +1440,39 @@ class CheckTest(KernelBase):
         self.assertEqual((last["result"], self.shown()["fallback"]["reason"]), ("rolled_back", "COUNT_EXHAUSTED"))
         self.assertFalse(os.path.exists(self.paths.hold))
 
+    # MowBite OS answers nothing yet while it starts: the release after a fall back is lost, the hold does not stay.
+    def test_a_hold_whose_release_was_lost_is_given_back_later(self):
+        for again in (False, True):
+            with self.subTest(host_starts_again=again):
+                self.install()
+                self.tron.restart()
+                self.restart()
+                self.fake.lost_releases = updater.RELEASE_TRIES + 1
+                self.assertEqual(self.settle()["result"], "rolled_back")
+                self.assertTrue(self.held())
+                if again:
+                    self.updater = self.host()
+                with mock.patch.object(kernel_update, "HOLD_ASK_EVERY", 0.05):
+                    self.updater._hold_back_at = 0.0
+                    self.rounds(lambda: not self.held())
+
+    def test_only_a_left_hold_of_the_host_is_given_back(self):
+        self.restart()
+        self.settle()
+        for owner, holding in (("app", False), (None, False), (compat.HOLD_OWNER, True)):
+            with self.subTest(owner=owner, holding=holding):
+                files.remove(self.paths.hold)
+                self.fake.hold(600, owner)
+                self.updater._holding = holding
+                self.updater._hold_back_at = 0.0
+                self.updater.kernel_due()
+                self.assertTrue(self.held())
+
+    def test_the_hold_before_the_start_names_the_host(self):
+        self.install()
+        self.restart(os_runs=False)
+        self.assertEqual(files.read_json(self.paths.hold)["owner"], compat.HOLD_OWNER)
+
     def test_the_host_waits_while_the_starter_restarts_into_recovery(self):
         self.install()
         self.restart()

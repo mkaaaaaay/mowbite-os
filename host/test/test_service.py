@@ -1844,10 +1844,18 @@ class BrokerTest(unittest.TestCase):
         # A call of the host to the OS goes out with its own response topic and comes back.
         def answer_os(message):
             request = json.loads(message.payload)
+            if request["method"] == "system.hold":
+                hear(message)
             os_side.publish(message.response_topic, json.dumps({"jsonrpc": "2.0", "id": request["id"],
                                                                 "result": ["system.hold"]}))
+        hear = os_side._on_message
         os_side._on_message = answer_os
         self.assertEqual(rpc.call("rpc.methods"), ["system.hold"])
+        rpc.request_hold(600)
+        rpc.release_hold()
+        self.assertTrue(self.wait_for(os_got, os_arrived, lambda m: json.loads(m.payload)["params"]["seconds"] == 0))
+        self.assertEqual([json.loads(m.payload)["params"] for m in os_got],
+                         [{"seconds": 600, "owner": "host"}, {"seconds": 0, "owner": "host"}])
         # Retained status for the bridge and the app, then the last will when the host dies.
         host.publish(service.HOST_STATUS, json.dumps({"schema": 1, "online": True}), True)
         watcher, got, arrived = self.client("app", [(service.HOST_STATUS, 1)])

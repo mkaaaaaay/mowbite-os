@@ -629,8 +629,8 @@ class Updater(KernelUpdates):
     def _ask_hold(self, jobs, recovering=False, contacts=True):
         asked = time.time()
         until = time.monotonic() + HOLD_WAIT
-        why = _why_no_hold(self.os_rpc.request_hold(HOLD_SECONDS))
         self._holding = True
+        why = _why_no_hold(self.os_rpc.request_hold(HOLD_SECONDS))
         while time.monotonic() < until:
             if gate.hold_granted(self.paths, asked, time.time(), HOLD_SECONDS - 60):
                 # Granted only in IDLE; the files must still say so after it.

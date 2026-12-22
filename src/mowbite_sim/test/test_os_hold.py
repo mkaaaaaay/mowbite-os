@@ -1,6 +1,6 @@
 """A hold of an update across a restart of the whole stack (sim.launch.py on a private mosquitto): the OS starts with
 <data_dir>/hold.json from before, the logic holds for what is left of it and mirrors it on mowbite/hold, nothing
-starts; system.hold 0 lets go and removes the file. The stop at the end leaves a clean os-session.json.
+starts; system.hold 0 of its owner lets go and removes the file. The stop at the end leaves a clean os-session.json.
 
 Run in a sourced workspace with mosquitto installed: launch_test /ws/src/mowbite_sim/test/test_os_hold.py
 """
@@ -31,7 +31,7 @@ def generate_test_description():
     os.makedirs(DATA)
     # Left by an update that stopped half way: set five minutes ago for fifteen.
     with open(HOLD, "w") as f:
-        json.dump({"until": UNTIL, "set_at": UNTIL - 900}, f)
+        json.dump({"until": UNTIL, "set_at": UNTIL - 900, "owner": "host"}, f)
     return launch.LaunchDescription([mosquitto(WORK, MQTT_PORT),
                                      TimerAction(period=1.0, actions=[sim_stack(WORK, MQTT_PORT)]),
                                      launch_testing.actions.ReadyToTest()]), {}
@@ -67,7 +67,11 @@ class TestOsHold(unittest.TestCase):
 
     def test_3_zero_lets_go_and_removes_the_file(self):
         mark = len(self.broker.msgs)
-        r = self.broker.rpc("system.hold", {"seconds": 0}, "off")
+        # The hold from before the start still belongs to its owner.
+        r = self.broker.rpc("system.hold", {"seconds": 0}, "off_by_another")
+        self.assertEqual((r["result"]["hold_until"], r["result"]["owner"]), (UNTIL, "host"), r)
+        self.assertTrue(os.path.exists(HOLD))
+        r = self.broker.rpc("system.hold", {"seconds": 0, "owner": "host"}, "off")
         self.assertEqual(r["result"]["hold_until"], 0, r)
         self.assertFalse(os.path.exists(HOLD))
         cleared = self.broker.wait(

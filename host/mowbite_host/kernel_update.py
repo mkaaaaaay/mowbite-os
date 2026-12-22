@@ -91,6 +91,7 @@ class KernelUpdates:
         self._kernel_look_tries = 0
         self._kernel_born = time.monotonic()
         self._kernel_hold_asked = 0.0
+        self._hold_back_at = 0.0
         self.state["kernel"] = {"installed_at": None, "crashes_since_install": 0, "crash_boot": None, "blocked": {},
                                 "fallback": None, **(self.state.get("kernel") or {})}
 
@@ -417,6 +418,19 @@ class KernelUpdates:
         else:
             self.kernel_hold_at_boot()
 
+    # A hold of the host that nothing here wants any more: its release was lost while MowBite OS started, or the host
+    # started again. Asked again until the file is gone, else the mower stands for the rest of its time.
+    def _give_back_left_hold(self):
+        now = time.monotonic()
+        if (self._working or self._holding or self._kernel_waits is not None or not self._kernel_looked
+                or now < self._hold_back_at):
+            return
+        if (files.read_json(self.paths.hold) or {}).get("owner") != compat.HOLD_OWNER or not self.carrier.active():
+            return
+        self._hold_back_at = now + HOLD_ASK_EVERY
+        print("hold: left over from the host, given back to MowBite OS", flush=True)
+        self.os_rpc.release_hold()
+
     # Nothing moves over a restart: MowBite OS does not run, or its hold stands for a while yet.
     def _held(self):
         if not self.carrier.active():
@@ -507,6 +521,7 @@ class KernelUpdates:
                 self._kernel_looked = True
                 self._kernel_at_start()
         self._kernel_tell()
+        self._give_back_left_hold()
 
     def _kernel_at_start(self):
         if self._kernel_adopt(self._kernel_look()):
