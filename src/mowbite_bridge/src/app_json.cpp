@@ -181,7 +181,8 @@ std::string VersionText(const std::string& version) {
 
 Json SystemInfo(const std::string& version, const std::string& platform, int mqtt_version, const Json& stop_release,
                 const Json& blade_height, const std::string& update_path, bool openmower_names,
-                const Json& data_rollback, const Json& setup_wifi_gesture, const Json& board) {
+                const Json& data_rollback, const Json& setup_wifi_gesture, const Json& board,
+                const Json& setting_notices) {
   return Json{{"name", "mowbite-os"},
               {"version", version.empty() ? "UNKNOWN VERSION" : version},
               {"platform", platform},
@@ -195,7 +196,13 @@ Json SystemInfo(const std::string& version, const std::string& platform, int mqt
               {"update_path", update_path.empty() ? Json() : Json(update_path)},
               {"names", openmower_names ? "openmower" : "own"},
               {"data_rollback", data_rollback},
+              {"setting_notices", setting_notices},
               {"setup_wifi_gesture", setup_wifi_gesture}};
+}
+
+Json SettingNotices(std::string_view text) {
+  Json notices = Json::parse(text, nullptr, false);
+  return notices.is_array() ? notices : Json::array();
 }
 
 Json SetupWifiGesture(const Json& from_host) {

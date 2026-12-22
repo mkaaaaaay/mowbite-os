@@ -1189,6 +1189,22 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
           {"Rest of the area left out",
            "Obstacles kept in mind cover the rest of this area. The mower leaves it out and goes on with the job.",
            "Take the obstacles away and mow the area again later."}}}}},
+      {"OBSTACLE_MODE_AVOID",
+       {"The mower drives around objects and stops for persons and animals from this version on, unless obstacle_mode "
+        "says otherwise",
+        {},
+        {{"de",
+          {"Weicht Hindernissen jetzt aus",
+           "Seit dem Update fährt der Mäher um Gegenstände herum, die seine Kamera im Weg erkennt. Vor Menschen und "
+           "Tieren hält er an, bis der Weg frei ist. Kann die Kamera nichts sehen, etwa im Dunkeln, oder ist sie "
+           "nicht eingerichtet, fährt er langsamer.",
+           "Nichts zu tun. Du kannst das in den Einstellungen des Mähers ändern."}},
+         {"en",
+          {"Drives around obstacles now",
+           "Since the update the mower drives around objects its camera sees in the way. It stops for people and "
+           "animals until the way is clear. While the camera can't see, as in the dark, or isn't set up, the mower "
+           "drives slower.",
+           "Nothing to do. You can change this in the settings of the mower."}}}}},
       {"OLD_SERIAL",
        {"The update is not newer than what runs",
         {},
@@ -2844,6 +2860,14 @@ const std::vector<EventEntry>& Events() {
             {R("BELOW_DEFAULT", "warning", "user"), R("SHAPE_OUTSIDE", "warning", "user")}),
       Event("STORAGE", "logic", "Writing in data_dir failed; the reason tells what, once each time it begins",
             Rated(true), User({{"STORAGE_NOT_WRITABLE", "error"}}), "error", "user"),
+      Event("SETTING_CHANGED", "logic",
+            "An update took a setting to its new default, once per mower, with a notice for the user in setting_notices "
+            "of system.info (changed), or that notice went as the user confirmed it or changed the setting (confirmed)",
+            Rated(true, {Text("what", "changed or confirmed", true, {"changed", "confirmed"}),
+                         Text("setting", "The setting, a name of x-settings", true),
+                         Number("value", "", "What the update set it to", true),
+                         Number("before", "", "What was saved before; missing when nothing was")}),
+            {R("OBSTACLE_MODE_AVOID", "info", "auto")}, "info", "auto"),
       Event("DATA_ROLLBACK", "logic",
             "The data went back to an older backup (restored, at the start while its note is there), or the user "
             "confirmed the map and the note went (confirmed). With confirm nothing mows by itself until then: "

@@ -975,6 +975,16 @@ const std::vector<Command>& Commands() {
                          Bool("confirm", "The map changed since the update: nothing mows by itself until "
                                          "data.rollback.confirm")},
                         false)),
+        Rows("setting_notices",
+             "The settings an update took to a new default and the user has not heard of yet, each until "
+             "settings.notice.confirm or until the user changes that setting; empty or missing without one. Nothing "
+             "waits for them",
+             {Text("setting", "The setting, a name of x-settings"),
+              Number("value", "", "What the update set it to"),
+              Number("before", "", "What was saved before; missing when nothing was", false),
+              Text("reason", "A reason of SETTING_CHANGED, with its texts in x-reasons"),
+              Time("t", "When it was changed; null without a safe clock then")},
+             false),
         Nullable(Object("setup_wifi_gesture",
                         "The gesture at the mower that opens its setup WLAN once its own WLAN is gone: presses short "
                         "presses of button within within_s, only at rest; it stays open open_s. null or missing where "
@@ -1334,6 +1344,11 @@ const std::vector<Method>& Methods() {
        "The user checked the map after a way back of the data: the note goes and mowing by itself is free again "
        "(DATA_ROLLBACK confirmed); without a note nothing happens",
        NoParams(), Object("result", "What happened", {Bool("released", "A note was there and went")}), ""},
+      {"settings.notice.confirm", "mowbite_logic",
+       "The user knows of a change an update made to a setting: its notice in setting_notices of system.info goes for "
+       "every client (SETTING_CHANGED confirmed), the setting stays; without that notice nothing happens",
+       Object("params", "The notice", {Text("setting", "Its setting"), Text("reason", "Its reason")}),
+       Object("result", "What happened", {Bool("removed", "The notice was there and went")}), ""},
       {"calibration.check", "mowbite_logic", "Whether a calibration drive could start here, without a drive",
        NoParams(),
        Object("result", "The check",
@@ -2505,7 +2520,7 @@ const std::vector<SettingEntry>& LogicSettings() {
        "the platform"},
       {"journal_enabled", true, 0, 1, 1, "",
        "Whether the OS keeps a journal of its processes for incidents; a change counts from the next start"},
-      {"obstacle_mode", true, 0, 3, 0, "",
+      {"obstacle_mode", true, 0, 3, 3, "",
        "What obstacles the sensors see do: off; show them in the list and on the map without any effect on driving; "
        "stop: the mower stands with the blade off while one is in the way; avoid: as stop, but an object that stands "
        "3 s is driven around within its area with the blade on, a person or animal never. Above mode_max of "

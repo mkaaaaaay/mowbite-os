@@ -118,7 +118,8 @@ BridgeCore::BridgeCore(BridgeConfig config)
   local_["system.info"] = [this](const Json&) {
     return SystemInfo(config_.software_version, platform_, mqtt_version_, stop_release_, blade_height_,
                       config_.update_path, config_.openmower_names,
-                      config_.data_rollback ? config_.data_rollback() : Json(), setup_wifi_gesture_, board_);
+                      config_.data_rollback ? config_.data_rollback() : Json(), setup_wifi_gesture_, board_,
+                      setting_notices_);
   };
   // The catalog of the interface as JSON Schema; system.info.api tells whether a client knows it already.
   local_["system.api"] = [](const Json&) {
@@ -568,6 +569,10 @@ void BridgeCore::OnPlatform(const std::string& platform, const Json& stop_releas
   board_ = board;
   stop_release_ = stop_release;
   blade_height_ = blade_height;
+}
+
+void BridgeCore::OnSettingNotices(std::string_view text) {
+  Guard("setting notices", [&] { setting_notices_ = SettingNotices(text); });
 }
 
 void BridgeCore::OnRpcMethods(const std::string& node, const std::vector<std::string>& methods,

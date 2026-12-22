@@ -86,6 +86,7 @@
 #include "mowbite_logic/logic_messages.h"
 #include "mowbite_logic/logic_params.h"
 #include "mowbite_logic/mowing_plan.h"
+#include "mowbite_logic/new_defaults.h"
 #include "mowbite_logic/station_keep_out.h"
 #include "mowbite_watch/attach.h"
 #include "mowbite_watch/tick_gap.h"
@@ -277,6 +278,11 @@ class LogicNode : public rclcpp::Node {
   void TellRainWithoutSensor();
   bool SaveLogicParams(const LogicParams& params, std::string& error);
   void PublishLogicParams();
+  void RestoreNewDefaults(const std::optional<std::string>& settings);
+  void TakeNewDefaults();
+  bool TakeNewDefaultLocked(const NewDefault& entry);
+  void SaveNewDefaultsIfChanged();
+  void OnSettingsNoticeConfirm(const mowbite_msgs::msg::RpcRequest& request);
   Geometry FactoryGeometry();
   std::string GeometryPath() const;
   std::string RecordedBodyText() const;
@@ -506,6 +512,17 @@ class LogicNode : public rclcpp::Node {
   std::string alarm_published_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr alarm_pub_;
   rclcpp::TimerBase::SharedPtr alarm_timer_;
+  // The new defaults of settings: params/new_defaults.json (empty without data_dir), its text last queued and whether
+  // its last write failed, the areas on the map (none before map/status), whether the clock is safe, and
+  // logic/setting_notices with the text last published there.
+  NewDefaults new_defaults_;
+  std::string new_defaults_path_;
+  std::string new_defaults_saved_;
+  std::atomic<bool> new_defaults_failed_{false};
+  std::optional<uint32_t> map_areas_;
+  bool clock_ok_ = false;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr notices_pub_;
+  std::string notices_published_;
   // os-session.json and checkpoint.json after the start; null without data_dir and during the stop.
   std::unique_ptr<mowbite_hold::FileWriter> writer_;
   mowbite_hold::HoldTimer hold_;

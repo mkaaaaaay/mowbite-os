@@ -261,7 +261,7 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::OnBladeAllowed, &L::SetBodyWidth, &L::RestoreDriveOnLock, &L::SetObstacleWatch, &L::TickManual,
       &L::RestoreDockingHistory, &L::RestoreAlarm, &L::ClearAlarm, &L::RestoreDockLearner, &L::ResetDockLearner,
       &L::OnAppAction, &L::OnDockingTone, &L::SetDockingLearning, &L::OnStuckWays, &L::OnInactiveAreas, &L::OnWayLate,
-      &L::OnTurnBack);
+      &L::OnTurnBack, &L::TellSetting);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};
@@ -291,6 +291,8 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
     a.template Args<&L::SetDataRollback>([](const auto& o, mowbite_logic::json& note) {
       o.ShiftWallIn(&note, {"t", "backup_of"});
     });
+    a.template Args<&L::TellSetting>(
+        [](const auto& o, mowbite_logic::json& notice, bool&) { o.ShiftWallIn(&notice, {"t"}); });
     a.template Args<&L::RestoreDockingHistory>(
         [](const auto& o, mowbite_logic::json& tries) { o.ShiftWallIn(&tries, {"t"}); });
     a.template Args<&L::RestoreAlarm>(

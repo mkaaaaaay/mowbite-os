@@ -418,6 +418,9 @@ class LogicCore {
   const json& DataRollback() const {
     return data_rollback_;
   }
+  // An update took a setting to its new default, or the user knows of it now (confirmed): event SETTING_CHANGED with
+  // what the notice of NewDefaults says.
+  void TellSetting(const json& notice, bool confirmed);
   // The file in data_dir of the restart hold (os-session.json, restart-hold.json) that the node cannot write, empty
   // once it can again. While one cannot, every start from IDLE is refused with STORAGE_NOT_WRITABLE; the event STORAGE
   // tells it once each time it begins.

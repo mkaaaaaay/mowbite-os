@@ -132,6 +132,8 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
   hold_pub_ = create_publisher<std_msgs::msg::Int64>("logic/hold", LatchedQos(1));
   // For the schedule: true while mowing by itself waits for data.rollback.confirm.
   data_rollback_pub_ = create_publisher<std_msgs::msg::Bool>("logic/data_rollback", LatchedQos(1));
+  // For setting_notices of system.info.
+  notices_pub_ = create_publisher<std_msgs::msg::String>("logic/setting_notices", LatchedQos(1));
   PublishLogicParams();
   PublishGeometry();
   // Releases go through mowbite_safety, which keeps the emergency while the mower is tilted.
@@ -241,6 +243,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
       "time/clock", LatchedQos(1), [this](const mowbite_msgs::msg::ClockStatus::ConstSharedPtr& msg) {
         const double wall = rclcpp::Clock(RCL_SYSTEM_TIME).now().seconds();
         std::lock_guard<std::mutex> lock(mutex_);
+        clock_ok_ = msg->ok;
         core_.Call<&LogicCore::OnClock>(msg->ok, msg->reason, wall - MonotonicSeconds());
       });
   datum_sub_ = create_subscription<sensor_msgs::msg::NavSatFix>(
@@ -271,6 +274,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
       "map/status", LatchedQos(1), [this](const mowbite_msgs::msg::MapStatus::ConstSharedPtr& msg) {
         {
           std::lock_guard<std::mutex> lock(mutex_);
+          map_areas_ = msg->areas;
           core_.Call<&LogicCore::OnMapStatus>(ToDatum(msg->datum_state), msg->reason);
           planner_.SetMapStatus(msg->mowing_allowed,
                                 msg->mowing_allowed ? Reason() : MapReason(ToDatum(msg->datum_state), msg->reason));
@@ -395,6 +399,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
   SaveDriveOnLockIfChanged();
   SaveDockingHistoryIfChanged();
   SaveDockLearnerIfChanged();
+  SaveNewDefaultsIfChanged();
   SetUpAlarm();
   watch_ = mowbite_watch::Attach(*this);
 }
@@ -1205,8 +1210,8 @@ bool LogicNode::WriteSession(bool clean) {
   return session_holds_;
 }
 
-// The writer of os-session.json, checkpoint.json, drive-on-lock.json, docking_history.jsonl and alarm.json, after the
-// start has written its session.
+// The writer of os-session.json, checkpoint.json, drive-on-lock.json, docking_history.jsonl, alarm.json and
+// new_defaults.json, after the start has written its session.
 void LogicNode::StartWriter() {
   if (data_dir_.empty()) return;
   writer_ = std::make_unique<mowbite_hold::FileWriter>(
@@ -1226,6 +1231,7 @@ void LogicNode::OnWritten(const mowbite_hold::FileWriter::Done& done) {
   if (done.path == docking_history_path_) docking_history_failed_ = !done.ok;
   if (done.path == dock_learner_path_) dock_learner_failed_ = !done.ok;
   if (done.path == alarm_path_) alarm_failed_ = !done.ok;
+  if (done.path == new_defaults_path_) new_defaults_failed_ = !done.ok;
   if (!done.ok && (done.path == session_path_ || done.path == restart_hold_path_)) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Restart hold: %s", done.error.c_str());
   } else if (!done.ok && done.path == drive_on_path_) {
@@ -1236,6 +1242,8 @@ void LogicNode::OnWritten(const mowbite_hold::FileWriter::Done& done) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Learned values of docking: %s", done.error.c_str());
   } else if (!done.ok && done.path == alarm_path_) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Alarm: %s", done.error.c_str());
+  } else if (!done.ok && done.path == new_defaults_path_) {
+    RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "New defaults: %s", done.error.c_str());
   } else if (!done.ok) {
     RCLCPP_ERROR(get_logger(), "Checkpoint: %s", done.error.c_str());
   }
@@ -1370,6 +1378,7 @@ void LogicNode::OnStateTimer() {
     }
   }
   if (calibration_client_->action_server_is_ready() != calibration_offered_) PublishRpcMethods();
+  TakeNewDefaults();
   Step();
   ReportRestartWhenHeard();
   MirrorHold();
@@ -1396,6 +1405,7 @@ void LogicNode::OnRpcRequest(const mowbite_msgs::msg::RpcRequest& request) {
       {"robot.geometry.set", {&LogicNode::OnGeometrySet, true}},
       {"system.hold", {&LogicNode::OnSystemHold, true}},
       {"data.rollback.confirm", {&LogicNode::OnDataRollbackConfirm, true}},
+      {"settings.notice.confirm", {&LogicNode::OnSettingsNoticeConfirm, true}},
       {"alarm.get", {&LogicNode::OnAlarmGet, false}},
       {"alarm.clear", {&LogicNode::OnAlarmClear, true}},
       {"calibration.check", {&LogicNode::OnCalibrationCheck, false}},
@@ -1453,6 +1463,11 @@ void LogicNode::OnParamsSet(const mowbite_msgs::msg::RpcRequest& request) {
       RCLCPP_ERROR(get_logger(), "params.set: %s", error.c_str());
       PublishRpcError(request.id, RpcError::ERROR_INTERNAL, "Cannot save the settings: " + error);
       return;
+    }
+    for (const NewDefault& entry : kNewDefaults) {
+      if (changed.Get(entry.setting) == logic_params_.Get(entry.setting)) continue;
+      const json notice = new_defaults_.ChosenByUser(entry.setting);
+      if (notice.is_object()) core_.Call<&LogicCore::TellSetting>(notice, true);
     }
     logic_params_ = std::move(changed);
     ApplyLogicParams();
@@ -2088,6 +2103,7 @@ void LogicNode::Record(const std::vector<Effect>& effects) {
   SaveDockingHistoryIfChanged();
   SaveDockLearnerIfChanged();
   SaveAlarmIfChanged();
+  SaveNewDefaultsIfChanged();
 }
 
 void LogicNode::PublishIdleIfChanged() {

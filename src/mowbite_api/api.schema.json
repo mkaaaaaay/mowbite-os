@@ -1331,6 +1331,9 @@
           "$ref": "#/$defs/event.STORAGE"
         },
         {
+          "$ref": "#/$defs/event.SETTING_CHANGED"
+        },
+        {
           "$ref": "#/$defs/event.DATA_ROLLBACK"
         },
         {
@@ -9382,6 +9385,118 @@
       "type": "object",
       "x-emitter": "logic"
     },
+    "event.SETTING_CHANGED": {
+      "additionalProperties": false,
+      "description": "An update took a setting to its new default, once per mower, with a notice for the user in setting_notices of system.info (changed), or that notice went as the user confirmed it or changed the setting (confirmed)",
+      "properties": {
+        "before": {
+          "description": "What was saved before; missing when nothing was",
+          "type": "number"
+        },
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "message": {
+          "description": "English text for the log and for apps that do not know the reason",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why: a fixed name in capitals, rated in x-reasons",
+          "enum": [
+            "OBSTACLE_MODE_AVOID"
+          ],
+          "type": "string"
+        },
+        "resume": {
+          "description": "auto when it goes on by itself, user when it waits for the user",
+          "enum": [
+            "auto",
+            "user"
+          ],
+          "type": "string"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "setting": {
+          "description": "The setting, a name of x-settings",
+          "type": "string"
+        },
+        "severity": {
+          "description": "How bad it is",
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "SETTING_CHANGED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "value": {
+          "description": "What the update set it to",
+          "type": "number"
+        },
+        "what": {
+          "description": "changed or confirmed",
+          "enum": [
+            "changed",
+            "confirmed"
+          ],
+          "type": "string"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "what",
+        "setting",
+        "value",
+        "reason",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
     "event.SETUP": {
       "additionalProperties": false,
       "description": "The setup program reached a mark",
@@ -10815,6 +10930,7 @@
               "RECORDED_BODY_KEPT",
               "GEOMETRY_CHANGED",
               "STORAGE",
+              "SETTING_CHANGED",
               "DATA_ROLLBACK",
               "SCHEDULE_START",
               "SCHEDULE_START_CANCELED",
@@ -17407,6 +17523,39 @@
       },
       "type": "array"
     },
+    "settings.notice.confirm.params": {
+      "additionalProperties": false,
+      "description": "The params of settings.notice.confirm: The notice",
+      "properties": {
+        "reason": {
+          "description": "Its reason",
+          "type": "string"
+        },
+        "setting": {
+          "description": "Its setting",
+          "type": "string"
+        }
+      },
+      "required": [
+        "setting",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "settings.notice.confirm.result": {
+      "additionalProperties": false,
+      "description": "The result of settings.notice.confirm: What happened",
+      "properties": {
+        "removed": {
+          "description": "The notice was there and went",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "removed"
+      ],
+      "type": "object"
+    },
     "setup": {
       "additionalProperties": false,
       "description": "setup/json, retained where the platform has a step list: the state of the setup program, sent with every change and at most twice a second while a step runs; the same as setup.get",
@@ -21015,6 +21164,47 @@
         "schema": {
           "description": "Version of the data in data_dir",
           "type": "integer"
+        },
+        "setting_notices": {
+          "description": "The settings an update took to a new default and the user has not heard of yet, each until settings.notice.confirm or until the user changes that setting; empty or missing without one. Nothing waits for them",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "before": {
+                "description": "What was saved before; missing when nothing was",
+                "type": "number"
+              },
+              "reason": {
+                "description": "A reason of SETTING_CHANGED, with its texts in x-reasons",
+                "type": "string"
+              },
+              "setting": {
+                "description": "The setting, a name of x-settings",
+                "type": "string"
+              },
+              "t": {
+                "description": "When it was changed; null without a safe clock then",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "x-unit": "unix s"
+              },
+              "value": {
+                "description": "What the update set it to",
+                "type": "number"
+              }
+            },
+            "required": [
+              "setting",
+              "value",
+              "reason",
+              "t"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "setup_wifi_gesture": {
           "additionalProperties": false,
@@ -27818,11 +28008,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:117",
+  "$id": "urn:mowbite-os:api:118",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 117,
+  "x-api": 118,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -29332,6 +29522,13 @@
       "offered": "",
       "params": "#/$defs/sensors.list.params",
       "result": "#/$defs/sensors.list.result"
+    },
+    "settings.notice.confirm": {
+      "description": "The user knows of a change an update made to a setting: its notice in setting_notices of system.info goes for every client (SETTING_CHANGED confirmed), the setting stays; without that notice nothing happens",
+      "node": "mowbite_logic",
+      "offered": "",
+      "params": "#/$defs/settings.notice.confirm.params",
+      "result": "#/$defs/settings.notice.confirm.result"
     },
     "setup.abort": {
       "description": "Ends the running step with STOPPED; nothing happens without one",
@@ -34354,6 +34551,27 @@
         }
       }
     },
+    "SETTING_CHANGED": {
+      "OBSTACLE_MODE_AVOID": {
+        "class": "cause",
+        "description": "The mower drives around objects and stops for persons and animals from this version on, unless obstacle_mode says otherwise",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun. Du kannst das in den Einstellungen des Mähers ändern.",
+            "help": "Seit dem Update fährt der Mäher um Gegenstände herum, die seine Kamera im Weg erkennt. Vor Menschen und Tieren hält er an, bis der Weg frei ist. Kann die Kamera nichts sehen, etwa im Dunkeln, oder ist sie nicht eingerichtet, fährt er langsamer.",
+            "name": "Weicht Hindernissen jetzt aus"
+          },
+          "en": {
+            "fix": "Nothing to do. You can change this in the settings of the mower.",
+            "help": "Since the update the mower drives around objects its camera sees in the way. It stops for people and animals until the way is clear. While the camera can't see, as in the dark, or isn't set up, the mower drives slower.",
+            "name": "Drives around obstacles now"
+          }
+        }
+      }
+    },
     "SETUP_BLOCKED": {
       "BLADE_NOT_ALLOWED": {
         "class": "cause",
@@ -38738,7 +38956,7 @@
       "unit": "mm"
     },
     "obstacle_mode": {
-      "default": 0.0,
+      "default": 3.0,
       "description": "What obstacles the sensors see do: off; show them in the list and on the map without any effect on driving; stop: the mower stands with the blade off while one is in the way; avoid: as stop, but an object that stands 3 s is driven around within its area with the blade on, a person or animal never. Above mode_max of vision.obstacles.list it acts as that",
       "max": 3.0,
       "min": 0.0,

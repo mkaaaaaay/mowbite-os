@@ -327,6 +327,9 @@ class BridgeNode : public rclcpp::Node {
                                    m.blade_height_default_mm),
                        Board(m.board, m.board_variant));
     });
+    Subscribe<std_msgs::msg::String>("logic/setting_notices", Latched(1), [this](const std_msgs::msg::String& m) {
+      core_.OnSettingNotices(m.data);
+    });
     // Transient local: the WARN lines from before this node met the others are in logs.recent too.
     Subscribe<rcl_interfaces::msg::Log>("/rosout", Latched(1000), [this](const rcl_interfaces::msg::Log& m) {
       core_.OnLog(rclcpp::Time(m.stamp).seconds(), m.level, m.name, m.msg);

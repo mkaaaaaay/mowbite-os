@@ -246,6 +246,8 @@ class BridgeCore {
   // From hw/capabilities: the platform, stop_release, blade_height and board of system.info.
   void OnPlatform(const std::string& platform, const Json& stop_release = Json(), const Json& blade_height = Json(),
                   const Json& board = Json());
+  // logic/setting_notices, for system.info.
+  void OnSettingNotices(std::string_view text);
   // provider as for OnSensor. Another provider under the name of a node is a new instance of it: the calls its old
   // one still owes an answer get -32601.
   // app: its methods only for the accounts of the app (MethodTable::SetNode).
@@ -343,6 +345,7 @@ class BridgeCore {
   Json board_;
   // From the last mowbite/host/status of an online host; an offline host leaves it as it was.
   Json setup_wifi_gesture_;
+  Json setting_notices_ = Json::array();
   // current_state and current_sub_state of the last robot_state, for refused requests.
   std::string state_;
   std::string sub_state_;

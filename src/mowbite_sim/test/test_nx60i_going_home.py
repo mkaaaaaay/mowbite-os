@@ -34,7 +34,7 @@ from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sim_common import (LATCHED, ROSOUT, SimProbe, fake_xcore, layers, loopback_group, read_json,  # noqa: E402
-                        sim_files, station_frame, without_sunset, write_json)
+                        sim_files, station_frame, save_settings, write_json)
 
 WORK = tempfile.mkdtemp(prefix="mowbite_nx60i_home_")
 STATE, FLAGS, _, DATA = sim_files(WORK)
@@ -59,7 +59,7 @@ with open(EXTRA, "w") as f:
 
 
 def generate_test_description():
-    without_sunset(DATA)
+    save_settings(DATA, dock_at_sunset=0)
     board = fake_xcore(GROUP_PORT, "--origin", str(DATUM[0]), str(DATUM[1]), "--flags", FLAGS, "--state", STATE)
     stack = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(FindPackageShare("mowbite_bringup").find("mowbite_bringup"),

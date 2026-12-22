@@ -166,22 +166,26 @@ def schedule_allowed(work):
     return path
 
 
-def without_sunset(data_dir, **settings):
-    """Settings of params.set in data_dir with dock_at_sunset 0 and the given ones: a run in the simulation keeps mowing
-    past the real sunset at its datum, which falls into working hours in winter."""
+def save_settings(data_dir, **settings):
+    """Settings of params.set in data_dir as a user chose them, obstacle_mode off unless given: the simulated Tron
+    reports a camera but has none, and would drive slowly without sight."""
     os.makedirs(os.path.join(data_dir, "params"), exist_ok=True)
-    write_json(os.path.join(data_dir, "params", "mower_logic.json"), {"dock_at_sunset": 0, **settings})
+    write_json(os.path.join(data_dir, "params", "mower_logic.json"), {"obstacle_mode": 0, **settings})
+    write_json(os.path.join(data_dir, "params", "new_defaults.json"), {"taken": {"obstacle_mode": 3}, "notices": []})
 
 
 def sim_stack(work, mqtt_port, sunset=False, settings=None, **arguments):
-    """sim.launch.py with its links and files in work; arguments add to or replace the launch arguments. Without sunset
-    the run ignores the sunset (without_sunset), with settings of params.set besides."""
+    """sim.launch.py with its links and files in work; arguments add to or replace the launch arguments. settings are
+    those of params.set. Without sunset the run keeps mowing past the real sunset at its datum, which falls into working
+    hours in winter; with it and without settings nothing is written into data_dir."""
     state, flags, log, data = sim_files(work)
     values = {"link": os.path.join(work, "mcu"), "gnss_link": os.path.join(work, "gnss"),
               "imu_link": os.path.join(work, "imu"), "state": state, "flags": flags, "log": log, "data_dir": data,
               "mqtt_port": str(mqtt_port), **arguments}
     if not sunset:
-        without_sunset(values["data_dir"], **(settings or {}))
+        settings = {"dock_at_sunset": 0, **(settings or {})}
+    if settings:
+        save_settings(values["data_dir"], **settings)
     return IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(FindPackageShare("mowbite_sim").find("mowbite_sim"), "launch", "sim.launch.py")),

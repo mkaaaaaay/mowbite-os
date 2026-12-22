@@ -261,7 +261,8 @@ TEST_F(Core, LocalMethods) {
                              std::to_string(DataSchema()) + R"(,"api":)" + std::to_string(mowbite_api::kApi) +
                              R"(,"api_break":)" + std::to_string(mowbite_api::kApiBreak) +
                              R"(,"mqtt":5,"stop_release":null,"blade_height":null,"update_path":null,)"
-                             R"("names":"openmower","data_rollback":null,"setup_wifi_gesture":null})");
+                             R"("names":"openmower","data_rollback":null,"setting_notices":[],)"
+                             R"("setup_wifi_gesture":null})");
   core_.OnPlatform("airseekers_tron", StopRelease(2.0, 3.0, 10.0), BladeHeight(true, 30, 90, 60));
   const Json tron = Call(core_, "system.info")["result"];
   EXPECT_EQ(tron["platform"], "airseekers_tron");
@@ -273,6 +274,12 @@ TEST_F(Core, LocalMethods) {
   core_.OnPlatform("airseekers_tron", StopRelease(0.0, 0.0, 0.0));
   EXPECT_TRUE(Call(core_, "system.info")["result"]["stop_release"].is_null());
   EXPECT_TRUE(Call(core_, "system.info")["result"]["blade_height"].is_null());
+  const std::string notices =
+      R"([{"setting":"obstacle_mode","value":3,"before":0,"reason":"OBSTACLE_MODE_AVOID","t":null}])";
+  core_.OnSettingNotices(notices);
+  EXPECT_EQ(Call(core_, "system.info")["result"]["setting_notices"].dump(), notices);
+  core_.OnSettingNotices("[]");
+  EXPECT_EQ(Call(core_, "system.info")["result"]["setting_notices"].dump(), "[]");
   EXPECT_EQ(Call(core_, "rpc.methods", Json::array())["result"],
             Json({"logs.recent", "rpc.app_methods", "rpc.methods", "rpc.ping", "sensors.list", "system.api",
                   "system.info"}));

@@ -118,6 +118,18 @@ void LogicCore::SetDataRollback(const json& note) {
   if (was_open != DataRollbackOpen()) SetDue<ActionsChanged>(true);
 }
 
+void LogicCore::TellSetting(const json& notice, bool confirmed) {
+  json details = {{"what", confirmed ? "confirmed" : "changed"}};
+  for (const char* key : {"setting", "value", "before"}) {
+    if (notice.contains(key)) details[key] = notice[key];
+  }
+  const std::string setting = notice.value("setting", "");
+  PutReason(&details, "SETTING_CHANGED",
+            Reason(notice.value("reason", ""), confirmed ? "The user knows of the new default of " + setting
+                                                         : setting + " went to its new default"));
+  AddEvent("SETTING_CHANGED", std::move(details));
+}
+
 void LogicCore::SetHold(int64_t until) {
   if (until == hold_until_) return;
   hold_until_ = until;

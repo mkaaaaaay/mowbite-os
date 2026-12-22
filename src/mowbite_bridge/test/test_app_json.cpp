@@ -207,7 +207,7 @@ TEST(Fixed, CapabilitiesVersionAndSystemInfo) {
                 std::to_string(DataSchema()) + R"(,"api":)" + std::to_string(mowbite_api::kApi) +
                 R"(,"api_break":)" + std::to_string(mowbite_api::kApiBreak) +
                 R"(,"mqtt":5,"stop_release":null,"blade_height":null,"update_path":null,"names":"openmower",)"
-                R"("data_rollback":null,"setup_wifi_gesture":null})");
+                R"("data_rollback":null,"setting_notices":[],"setup_wifi_gesture":null})");
   EXPECT_EQ(SystemInfo("1.2.3", "", 3, Json(), Json(), "", false)["names"], "own");
   EXPECT_TRUE(Board("", "YardForce").is_null());
   EXPECT_EQ(Board("xcore", "YardForce").dump(), R"({"type":"xcore","variant":"YardForce"})");
@@ -232,6 +232,11 @@ TEST(Fixed, CapabilitiesVersionAndSystemInfo) {
   EXPECT_EQ(SystemInfo("1.2.3", "airseekers_tron", 5, Json(), BladeHeight(true, 30, 90, 60))["blade_height"].dump(),
             R"({"min_mm":30,"max_mm":90,"default_mm":60})");
   EXPECT_TRUE(BladeHeight(false, 0, 0, 0).is_null());
+}
+
+TEST(Fixed, SettingNoticesAreAList) {
+  EXPECT_EQ(SettingNotices(R"([{"setting":"obstacle_mode"}])").dump(), R"([{"setting":"obstacle_mode"}])");
+  for (const char* text : {"", "{broken", "null", "{}", "3"}) EXPECT_EQ(SettingNotices(text), Json::array()) << text;
 }
 
 TEST(Fixed, SetupWifiGestureOnlyWhole) {

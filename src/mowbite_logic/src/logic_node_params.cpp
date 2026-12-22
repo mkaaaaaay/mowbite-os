@@ -25,6 +25,7 @@ void LogicNode::LoadLogicParams() {
   base["docking_approach_distance"] = get_parameter("docking_approach_distance").as_double();
   base["docking_retry_count"] = get_parameter("docking_retry_count").as_int();
   logic_params_ = LogicParams(base);
+  std::optional<std::string> saved;
   const std::string path = LogicParamsPath();
   if (path.empty()) {
     RCLCPP_WARN(get_logger(), "No data_dir: what params.set changes is gone after a restart");
@@ -33,10 +34,12 @@ void LogicNode::LoadLogicParams() {
     text << in.rdbuf();
     if (logic_params_.Load(text.str())) {
       RCLCPP_INFO(get_logger(), "Settings from %s", path.c_str());
+      saved = text.str();
     } else {
       RCLCPP_ERROR(get_logger(), "%s is not valid, the settings of the parameter files hold", path.c_str());
     }
   }
+  RestoreNewDefaults(saved);
   ApplyLogicParams();
 }
 
@@ -93,6 +96,107 @@ void LogicNode::PublishLogicParams() {
   limits.max_position_accuracy = params.Get("max_position_accuracy");
   limits.gps_timeout = params.Get("gps_timeout");
   gps_limits_pub_->publish(limits);
+}
+
+// Which new defaults this mower took before, and the notices the user has not confirmed. Without data_dir none is due:
+// the parameter files hold after every start.
+void LogicNode::RestoreNewDefaults(const std::optional<std::string>& settings) {
+  if (data_dir_.empty()) return;
+  new_defaults_path_ = data_dir_ + "/" + NewDefaults::kFile;
+  std::string text;
+  std::string error;
+  const mowbite_hold::FileRead read =
+      mowbite_hold::ReadSmallFile(new_defaults_path_, NewDefaults::kMaxBytes, &text, &error);
+  std::optional<std::string> kept;
+  if (read == mowbite_hold::FileRead::kText) kept = text;
+  if (read != mowbite_hold::FileRead::kMissing && read != mowbite_hold::FileRead::kText) {
+    RCLCPP_ERROR(get_logger(), "%s cannot be read%s: the settings stay as saved", new_defaults_path_.c_str(),
+                 error.empty() ? "" : (": " + error).c_str());
+    kept = "";
+  }
+  new_defaults_ = NewDefaults(settings, kept);
+  new_defaults_saved_ = new_defaults_.Text();
+}
+
+// The new defaults this mower has not taken, at rest and outside a hold like params.set, once the map told its areas
+// and the bridge listens, so that the event reaches the history. Called every second, without the mutex.
+void LogicNode::TakeNewDefaults() {
+  bool changed = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (new_defaults_path_.empty() || !map_areas_ || !core_.View().Idle() || core_.View().Held()) return;
+    // Only where the driver of this mower can avoid.
+    if (obstacle_mode_max_ >= kObstacleModeDefault.now) changed = TakeNewDefaultLocked(kObstacleModeDefault);
+  }
+  if (changed) PublishLogicParams();
+}
+
+// Saves the setting first: a new default counts as taken only once it holds. The user of a mower without an area has
+// not used it yet and gets no notice. True when a setting changed.
+bool LogicNode::TakeNewDefaultLocked(const NewDefault& entry) {
+  const auto step = new_defaults_.Due(entry);
+  if (!step || !BridgeListens()) return false;
+  if (step->save) {
+    json value = json::object();
+    value[std::string(kLogicParamsNode) + "/" + entry.setting] = entry.now;
+    LogicParams changed = logic_params_;
+    std::string error;
+    if (!changed.Set(json{{"params", value}}).ok || !SaveLogicParams(changed, error)) {
+      RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "The new default of %s is not saved: %s", entry.setting,
+                            error.c_str());
+      return false;
+    }
+    logic_params_ = std::move(changed);
+    ApplyLogicParams();
+  }
+  json notice;
+  if (step->changed && *map_areas_ > 0) {
+    notice = json{{"setting", entry.setting}, {"value", logic_params_.Values()[entry.setting]}};
+    if (!step->before.is_null()) notice["before"] = step->before;
+    notice["reason"] = entry.reason;
+    notice["t"] = clock_ok_ ? json(static_cast<int64_t>(rclcpp::Clock(RCL_SYSTEM_TIME).now().seconds())) : json();
+    core_.Call<&LogicCore::TellSetting>(notice, false);
+  }
+  new_defaults_.Take(entry, notice);
+  RCLCPP_INFO(get_logger(), "The new default of %s (%g) is taken: %g holds", entry.setting, entry.now,
+              logic_params_.Get(entry.setting));
+  return step->save;
+}
+
+// logic/setting_notices and new_defaults.json follow the notices and what was taken; a write that failed is queued
+// again. Without the mutex.
+void LogicNode::SaveNewDefaultsIfChanged() {
+  std_msgs::msg::String msg;
+  std::string text;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    msg.data = new_defaults_.notices().dump();
+    text = new_defaults_.Text();
+  }
+  if (msg.data != notices_published_) {
+    notices_published_ = msg.data;
+    notices_pub_->publish(msg);
+  }
+  if (new_defaults_path_.empty() || !writer_) return;
+  if (text == new_defaults_saved_ && !new_defaults_failed_.exchange(false)) return;
+  new_defaults_saved_ = text;
+  writer_->Submit(new_defaults_path_, std::move(text));
+}
+
+void LogicNode::OnSettingsNoticeConfirm(const mowbite_msgs::msg::RpcRequest& request) {
+  json params;
+  if (!ReadMethodParams(request, &params)) return;
+  json notice;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    notice = new_defaults_.Confirm(params.value("setting", ""), params.value("reason", ""));
+    if (notice.is_object()) core_.Call<&LogicCore::TellSetting>(notice, true);
+  }
+  Step();
+  mowbite_msgs::msg::RpcResponse msg;
+  msg.result = json{{"removed", notice.is_object()}}.dump();
+  msg.id = request.id;
+  rpc_response_pub_->publish(msg);
 }
 
 std::string LogicNode::GeometryPath() const {
