@@ -35,17 +35,15 @@ struct RearWatchConfig {
   double rate = 4.0;
   // A result of a frame older than this (s) is dropped: no sight until a fresh one.
   double max_result_age_s = 0.5;
-  // A failed run or max_slow_runs runs over slow_run_s in a row stop the watch (NO_SIGNAL): the model is loaded anew
-  // after reload_wait_s, up to max_reloads times without a good run between them. After those, and after a run not
-  // ended within hang_s, which keeps its NPU core, the watch stays stopped until the process starts again. The marker
-  // goes on in every case.
+  // A model that does not open, a failed run or max_slow_runs runs over slow_run_s in a row stop the watch
+  // (NO_SIGNAL): the model is loaded anew after reload_wait_s, up to max_reloads times without a good run between
+  // them. After those, and after a run not ended within hang_s, which keeps its NPU core, the watch stays stopped
+  // until the process starts again. The marker goes on in every case.
   double slow_run_s = 2.0;
   int max_slow_runs = 3;
   double hang_s = 6.0;
   double reload_wait_s = 10.0;
   int max_reloads = 3;
-  // A model not open after this long counts as not set up.
-  double load_limit_s = 20.0;
   // Why the platform left the watch without a part of its setup (lens, mount, fit, wheel radius); empty when all is
   // there.
   std::string not_set_up;
@@ -77,7 +75,8 @@ struct RearWatchConfig {
 // decodes and analyses one per 1 / rate on a thread of its own, so that the marker never waits, and puts each box on
 // the ground plane. The model opens on a thread of its own as well. A person or an animal without a place there is
 // told by its directions. Every analysis gives a report, also an empty one; without sight one per 1 / rate with the
-// reason, also NOT_SET_UP.
+// reason. NOT_SET_UP lets the OS drive backwards without waiting for the watch: only where the files, lens, mount or
+// wheel radius are missing or give no view at the start, never for a model that is there and fails.
 class RearWatch : public WatchSink {
  public:
   // Arrival of the last request on the clock of the loop, a negative value without one.
@@ -88,10 +87,10 @@ class RearWatch : public WatchSink {
   RearWatch(const RearWatch&) = delete;
   RearWatch& operator=(const RearWatch&) = delete;
 
-  // Reads the class list and starts to open and check the model; Poll takes it over once it is open. What is missing
+  // Starts to read the class list and to open and check the model; Poll takes it over once it is open. What is missing
   // goes out as NOT_SET_UP.
-  void StartLoad(double now);
-  // StartLoad and the wait for the model, without a limit; false with the reason as NOT_SET_UP.
+  void StartLoad();
+  // StartLoad and the wait for the model, without a limit; false with the reason in the reports.
   bool Load();
   // The model is open and takes frames.
   bool Ready() const {
@@ -130,15 +129,15 @@ class RearWatch : public WatchSink {
     std::mutex mutex;
     bool done = false;
     std::shared_ptr<InferenceWorker> worker = std::make_shared<InferenceWorker>();
+    std::vector<std::string> names;
     ModelLayout layout;
     std::string error;
   };
 
   // The setup that cannot hang; false with the reason as NOT_SET_UP.
   bool Prepare();
-  // Takes over a model that is open, gives up one that is not after load_limit_s.
+  // Takes over a model that is open. One on its way is waited for, however long: never two at once.
   void CheckOpening(double now);
-  void LoadFailed(const std::string& why, double now);
   // Ends the analyses, the reason goes out as NO_SIGNAL; with `again` the model is loaded anew while tries are left.
   void Stop(const std::string& why, double now, bool again);
   void Forget();
@@ -182,14 +181,14 @@ class RearWatch : public WatchSink {
   double last_submit_ = -1.0;
   int slow_runs_ = 0;
   std::shared_ptr<Opening> opening_;
-  double opening_since_ = 0.0;
   // When the model is loaded anew after a stop, negative for never; the loads since the last good run.
   double reload_at_ = -1.0;
   int reloads_ = 0;
   ObstacleStatus status_;
 };
 
-// The reason of the rear camera as one of hw/obstacles.
+// The reason of the rear camera as one of hw/obstacles, never NOT_SET_UP: what the marker lacks is no setup of the
+// watch, which tells its own.
 SightReason SightOf(DockReason reason);
 
 }  // namespace tron_vision

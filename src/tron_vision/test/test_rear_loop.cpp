@@ -1206,6 +1206,25 @@ TEST(RearLoop, TooHotStopsTheWatch) {
   EXPECT_EQ(rig.watch.downs.back().first, DockReason::kTooHot);
 }
 
+// The mark of the crash guard that cannot be written, on a full or read-only disk, is a fault that passes: no missing
+// setup, neither for the marker nor for the watch.
+TEST(RearLoop, AMarkThatCannotBeWrittenIsNoMissingSetup) {
+  Rig rig;
+  rig.camera.jpeg = &Drawn().marker;
+  rig.config.marker_dir = rig.dir.Path() + "/none/markers";
+  rig.Make();
+  rig.watch.wanted = true;
+  rig.asking = true;
+  ASSERT_TRUE(rig.RunUntil(101.0));
+  const std::vector<DockReport> fault = rig.Of(DockState::kFault);
+  ASSERT_FALSE(fault.empty());
+  EXPECT_EQ(fault[0].reason, DockReason::kNoSignal);
+  EXPECT_EQ(fault[0].detail.rfind("create ", 0), 0U) << fault[0].detail;
+  EXPECT_EQ(rig.camera.calls, "open close ");
+  ASSERT_FALSE(rig.watch.downs.empty());
+  EXPECT_EQ(rig.watch.downs.back().first, DockReason::kNoSignal);
+}
+
 // A fault of the marker closes the camera for both; the watch hears the reason of the fault.
 TEST(RearLoop, AFaultOfTheMarkerReachesTheWatch) {
   Rig rig;

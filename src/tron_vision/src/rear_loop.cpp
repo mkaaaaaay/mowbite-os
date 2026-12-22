@@ -326,7 +326,7 @@ void RearLoop::Begin(double now) {
   }
   // The marker goes down before the first frame, a kernel crash while streaming then locks the camera.
   if (!guard_.Arm(config_.camera_id, detail)) {
-    Fault(DockReason::kNotSetUp, detail);
+    Fault(DockReason::kNoSignal, detail);
     return;
   }
   armed_ = true;

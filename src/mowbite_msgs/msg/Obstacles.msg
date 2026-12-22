@@ -13,7 +13,9 @@ string source
 # Whether the sensor sees now. Without sight obstacles is empty and tells nothing about the ground.
 bool sight
 # The names of hw/cameras where they mean the same: NOT_SET_UP also for a missing model, calibration or mount,
-# NO_SIGNAL also for frames that stand still.
+# NO_SIGNAL also for frames that stand still. For a source of obstacle_watch_sources NOT_SET_UP lets the mower drive
+# backwards without waiting for it: only where such a part is missing. One that is there and fails, as a model that
+# does not open, is NO_SIGNAL.
 string REASON_NOT_SET_UP=NOT_SET_UP
 string REASON_TOO_DARK=TOO_DARK
 string REASON_TOO_BRIGHT=TOO_BRIGHT

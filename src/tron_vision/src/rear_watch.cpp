@@ -3,6 +3,7 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -21,9 +22,10 @@ constexpr size_t kLastShown = 3;
 constexpr double kLatePeriods = 2.5;
 constexpr double kTwoPi = 2.0 * M_PI;
 
-bool Exists(const std::string& path) {
+// Nothing is there; what is there and cannot be read fails when the model opens.
+bool Missing(const std::string& path) {
   struct stat st {};
-  return stat(path.c_str(), &st) == 0;
+  return stat(path.c_str(), &st) != 0 && (errno == ENOENT || errno == ENOTDIR);
 }
 
 std::string Fixed(double value, const char* format) {
@@ -55,7 +57,6 @@ SightReason SightOf(DockReason reason) {
   switch (reason) {
     case DockReason::kTooDark: return SightReason::kTooDark;
     case DockReason::kTooBright: return SightReason::kTooBright;
-    case DockReason::kNotSetUp: return SightReason::kNotSetUp;
     case DockReason::kLockedAfterCrash: return SightReason::kLockedAfterCrash;
     case DockReason::kTooHot: return SightReason::kTooHot;
     case DockReason::kNone:
@@ -64,6 +65,7 @@ SightReason SightOf(DockReason reason) {
     case DockReason::kMarkerAmbiguous:
     case DockReason::kBlurred:
     case DockReason::kFitRejected:
+    case DockReason::kNotSetUp:
     case DockReason::kNoSignal: break;
   }
   return SightReason::kNoSignal;
@@ -106,17 +108,11 @@ bool RearWatch::Prepare() {
     return false;
   }
   for (const std::string* path : {&config_.library_path, &config_.model_path, &config_.labels_path}) {
-    if (!Exists(*path)) {
+    if (Missing(*path)) {
       not_set_up_ = path->empty() ? "model path not set" : "model: " + *path + " missing";
       return false;
     }
   }
-  std::string error;
-  if (!ReadClassList(config_.labels_path, names_, error)) {
-    not_set_up_ = "model: " + error;
-    return false;
-  }
-  if (!CheckKinds(config_.kinds, names_, config_.labels_path, not_set_up_)) return false;
   scale_ = ScaleFor(used);
   decoded_width_ = ScaledSize(config_.width, scale_);
   decoded_height_ = ScaledSize(config_.height, scale_);
@@ -124,29 +120,31 @@ bool RearWatch::Prepare() {
   return true;
 }
 
-void RearWatch::StartLoad(double now) {
+void RearWatch::StartLoad() {
   if (!Prepare()) return;
   auto opening = std::make_shared<Opening>();
-  std::thread([opening, library = config_.library_path, path = config_.model_path, core = config_.npu_core,
-               classes = names_.size()] {
+  std::thread([opening, library = config_.library_path, path = config_.model_path, labels = config_.labels_path,
+               kinds = config_.kinds, core = config_.npu_core] {
     NpuModel& model = opening->worker->Model();
+    std::vector<std::string> names;
     ModelLayout layout;
     std::string error;
-    if (model.Open(library, path, core, error) &&
-        !CheckModel(model.Inputs(), model.Outputs(), classes, layout, error)) {
+    if (ReadClassList(labels, names, error) && CheckKinds(kinds, names, labels, error) &&
+        model.Open(library, path, core, error) &&
+        !CheckModel(model.Inputs(), model.Outputs(), names.size(), layout, error)) {
       model.Close();
     }
     std::lock_guard<std::mutex> lock(opening->mutex);
+    opening->names = std::move(names);
     opening->layout = layout;
     opening->error = error;
     opening->done = true;
   }).detach();
   opening_ = std::move(opening);
-  opening_since_ = now;
 }
 
 bool RearWatch::Load() {
-  StartLoad(0.0);
+  StartLoad();
   while (opening_) {
     CheckOpening(0.0);
     if (opening_) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -156,41 +154,26 @@ bool RearWatch::Load() {
 
 void RearWatch::CheckOpening(double now) {
   if (!opening_) return;
-  const std::shared_ptr<Opening> opening = std::move(opening_);
   {
-    std::lock_guard<std::mutex> lock(opening->mutex);
-    if (!opening->done) {
-      if (now - opening_since_ <= config_.load_limit_s) {
-        opening_ = opening;
-      } else {
-        LoadFailed("model: not open after " + Fixed(config_.load_limit_s, "%.0f") + " s", now);
-      }
-      return;
-    }
+    std::lock_guard<std::mutex> lock(opening_->mutex);
+    if (!opening_->done) return;
   }
-  if (!opening->error.empty()) {
-    LoadFailed("model: " + opening->error, now);
-    return;
-  }
+  const std::shared_ptr<Opening> opening = std::move(opening_);
+  std::string error = opening->error;
   // The view and placement come from Prepare, before the model is open: for the portrait input only.
-  if (opening->layout.width != kModelWidth || opening->layout.height != kModelHeight) {
-    LoadFailed("model: the rear watch takes a portrait input [1,640,480,3]", now);
+  if (error.empty() && (opening->layout.width != kModelWidth || opening->layout.height != kModelHeight)) {
+    error = "the rear watch takes a portrait input [1,640,480,3]";
+  }
+  if (!error.empty()) {
+    Stop("model: " + error, now, true);
     return;
   }
+  names_ = std::move(opening->names);
   layout_ = opening->layout;
   job_ = std::make_shared<Job>();
   opening->worker->Start(layout_, config_.decode);
   worker_ = opening->worker;
   stopped_.clear();
-}
-
-void RearWatch::LoadFailed(const std::string& why, double now) {
-  if (stopped_.empty()) {
-    not_set_up_ = why;
-  } else {
-    // The model had worked in this process: the next try is due.
-    Stop(why, now, true);
-  }
 }
 
 bool RearWatch::Asked(double now) const {
@@ -273,7 +256,9 @@ bool RearWatch::Poll(double now, ObstacleReport& report) {
     reload_at_ = -1.0;
     reloads_++;
     slow_runs_ = 0;
-    StartLoad(now);
+    StartLoad();
+    // What was there at the start and is gone now is no missing setup.
+    if (!not_set_up_.empty()) Stop(std::exchange(not_set_up_, {}), now, true);
   }
   if (!Asked(now)) {
     if (asked_) Forget();

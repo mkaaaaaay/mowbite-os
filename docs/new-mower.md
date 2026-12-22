@@ -877,9 +877,11 @@ An obstacle sensor must:
   `pose_gap` (0.25 s) of the frame stamp (`NO_POSE`). A spot is considered clear only across consecutive frames with
   valid sight.
 - **Watch sensors (on request):** Each request holds for `REQUEST_HOLD_S` (3 s, `DockMarker.msg`); publish only while
-  active, at least 2 Hz, including `sight` and reason in every message (`NOT_SET_UP` if model, lens, or mount is
-  missing). The sector may cross `±pi` (sweeping counter-clockwise from `view_angle_right` to `view_angle_left`). When
-  sharing a camera with the dock marker, the dock marker takes priority.
+  active, at least 2 Hz, including `sight` and reason in every message. Report `NOT_SET_UP` only if the model, lens, or
+  mount is missing, because the OS then reverses without waiting for the sensor; a model that is present but fails to
+  open is `NO_SIGNAL`, and the platform retries it (Tron: three times, 10 s apart). The sector may cross `±pi` (sweeping
+  counter-clockwise from `view_angle_right` to `view_angle_left`). When sharing a camera with the dock marker, the dock
+  marker takes priority.
 - Project bounding boxes using `mowbite_obstacles::ground` (measure camera mounting accurately: 1 degree of pitch error
   shifts a point 2 m ahead by 0.3 m).
 - Publish photos on `hw/obstacle_images` only while `obstacles/photos_wanted` is true (at most one per second, JPEG

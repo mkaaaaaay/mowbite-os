@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <thread>
@@ -195,25 +196,42 @@ TEST(RearWatch, WhatIsMissingOfTheModel) {
   EXPECT_FALSE(missing.Watch().Load());
   ObstacleReport report;
   ASSERT_TRUE(missing.Watch().Poll(50.0, report));
+  EXPECT_EQ(report.reason, SightReason::kNotSetUp);
   EXPECT_EQ(report.detail, "model: " + missing.config.model_path + " missing");
-
-  WatchRig wrong_class;
-  wrong_class.config.kinds.animal = {"dog", "hedgehog"};
-  EXPECT_FALSE(wrong_class.Watch().Load());
-  ASSERT_TRUE(wrong_class.Watch().Poll(50.0, report));
-  EXPECT_EQ(report.detail, "class hedgehog is not in " + wrong_class.config.labels_path);
 
   WatchRig above;
   // Looking up: the lowest ray of the image misses the ground.
   above.config.mount.pitch = -0.6;
   EXPECT_FALSE(above.Watch().Load());
   ASSERT_TRUE(above.Watch().Poll(50.0, report));
+  EXPECT_EQ(report.reason, SightReason::kNotSetUp);
   EXPECT_EQ(report.detail, "with this mount the camera does not see the ground behind");
+}
 
+// The OS drives backwards without waiting where the watch is NOT_SET_UP: a model or class list that is there never
+// counts as that.
+TEST(RearWatch, AModelThatDoesNotFitIsNoMissingOne) {
   WatchRig landscape("input 480 640 3\n");
   EXPECT_FALSE(landscape.Watch().Load());
+  ObstacleReport report;
   ASSERT_TRUE(landscape.Watch().Poll(50.0, report));
+  EXPECT_EQ(report.reason, SightReason::kNoSignal);
   EXPECT_EQ(report.detail, "model: the rear watch takes a portrait input [1,640,480,3]");
+
+  WatchRig wrong_class;
+  wrong_class.config.kinds.animal = {"dog", "hedgehog"};
+  EXPECT_FALSE(wrong_class.Watch().Load());
+  ASSERT_TRUE(wrong_class.Watch().Poll(50.0, report));
+  EXPECT_EQ(report.reason, SightReason::kNoSignal);
+  EXPECT_EQ(report.detail, "model: class hedgehog is not in " + wrong_class.config.labels_path);
+
+  // Something is at the path, but the disk does not give it.
+  WatchRig unreadable;
+  unreadable.config.labels_path = unreadable.tmp.Path() + "/loop";
+  std::filesystem::create_symlink(unreadable.config.labels_path, unreadable.config.labels_path);
+  EXPECT_FALSE(unreadable.Watch().Load());
+  ASSERT_TRUE(unreadable.Watch().Poll(50.0, report));
+  EXPECT_EQ(report.reason, SightReason::kNoSignal) << report.detail;
 }
 
 TEST(RearWatch, OnlyAskedAndSetUpWantsTheCamera) {
@@ -535,28 +553,80 @@ TEST(RearWatch, SlowRunsInARowStopTheWatch) {
   EXPECT_EQ(report.detail, "inference over 0.0 s 3 times in a row");
 }
 
-// A model that does not open in time is not set up; the caller never waited for it.
-TEST(RearWatch, AModelThatDoesNotOpenInTimeIsNotSetUp) {
+// A model that does not open at the start of the process is tried again, without sight until then.
+TEST(RearWatch, AModelThatDoesNotOpenAtFirstIsTriedAgain) {
+  WatchRig rig("fail_init\n");
+  rig.config.reload_wait_s = 2.0;
+  EXPECT_FALSE(rig.Watch().Load());
+  ObstacleReport report;
+  rig.clock = 1.0;
+  rig.request_at = 1.0;
+  ASSERT_TRUE(rig.Watch().Poll(rig.clock, report));
+  EXPECT_EQ(report.reason, SightReason::kNoSignal);
+  EXPECT_EQ(report.detail.rfind("model: ", 0), 0U) << report.detail;
+  rig.tmp.Write("m.rknn", "classes 5\n");
+  rig.clock = 2.0;
+  bool seen = false;
+  for (int i = 0; i < 20 && !seen; i++) {
+    rig.request_at = rig.clock;
+    seen = rig.Analyse(report, Bright(), 0.3);
+  }
+  EXPECT_TRUE(seen) << report.detail;
+}
+
+// One that takes long is waited for, however long; the caller never waits.
+TEST(RearWatch, AModelThatOpensLateIsTakenOver) {
   WatchRig rig("init_ms 400\n");
-  rig.config.load_limit_s = 0.1;
   const auto before = std::chrono::steady_clock::now();
-  rig.Watch().StartLoad(rig.clock);
+  rig.Watch().StartLoad();
   EXPECT_LT(std::chrono::steady_clock::now() - before, 200ms);
   ObstacleReport report;
-  ASSERT_TRUE(rig.Watch().Poll(rig.clock + 0.05, report));
+  ASSERT_TRUE(rig.Watch().Poll(rig.clock, report));
   EXPECT_EQ(report.reason, SightReason::kNoSignal);
   EXPECT_EQ(report.detail, "model not open yet");
-  ASSERT_TRUE(rig.Watch().Poll(rig.clock + 0.5, report));
-  EXPECT_EQ(report.reason, SightReason::kNotSetUp);
-  EXPECT_EQ(report.detail, "model: not open after 0 s");
-  // The thread ends on its own.
-  std::this_thread::sleep_for(500ms);
+  rig.clock += 60.0;
+  rig.request_at = rig.clock;
+  ASSERT_TRUE(rig.Watch().Poll(rig.clock, report));
+  EXPECT_EQ(report.reason, SightReason::kNoSignal);
+  for (const auto until = std::chrono::steady_clock::now() + 5s;
+       !rig.Watch().Ready() && std::chrono::steady_clock::now() < until; std::this_thread::sleep_for(1ms)) {
+    rig.Watch().Poll(rig.clock, report);
+  }
+  EXPECT_TRUE(rig.Watch().Ready());
+  EXPECT_TRUE(rig.Analyse(report));
+}
+
+// What was there at the start and is gone when the model is loaded anew is no missing setup either.
+TEST(RearWatch, WhatGoesMissingLaterIsTriedAgain) {
+  WatchRig rig("fail_run\n");
+  rig.config.reload_wait_s = 0.5;
+  ASSERT_TRUE(rig.Watch().Load());
+  std::filesystem::remove(rig.config.model_path);
+  ObstacleReport report;
+  bool gone = false;
+  for (int i = 0; i < 40 && !gone; i++) {
+    rig.clock += 0.1;
+    rig.request_at = rig.clock;
+    EXPECT_FALSE(rig.Analyse(report, Bright(), 0.1));
+    EXPECT_EQ(report.reason, SightReason::kNoSignal) << report.detail;
+    gone = report.detail == "model: " + rig.config.model_path + " missing";
+  }
+  ASSERT_TRUE(gone) << report.detail;
+  rig.tmp.Write("m.rknn", "classes 5\n");
+  bool seen = false;
+  for (int i = 0; i < 20 && !seen; i++) {
+    rig.clock += 0.1;
+    rig.request_at = rig.clock;
+    seen = rig.Analyse(report, Bright(), 0.3);
+  }
+  EXPECT_TRUE(seen) << report.detail;
 }
 
 TEST(RearWatch, ReasonsOfTheCameraAsThoseOfTheObstacles) {
   EXPECT_EQ(SightOf(DockReason::kTooHot), SightReason::kTooHot);
   EXPECT_EQ(SightOf(DockReason::kLockedAfterCrash), SightReason::kLockedAfterCrash);
-  EXPECT_EQ(SightOf(DockReason::kNotSetUp), SightReason::kNotSetUp);
+  // The marker lacks a part of its setup, not the watch.
+  EXPECT_EQ(SightOf(DockReason::kNotSetUp), SightReason::kNoSignal);
   EXPECT_EQ(SightOf(DockReason::kNoSignal), SightReason::kNoSignal);
   EXPECT_EQ(SightOf(DockReason::kNone), SightReason::kNoSignal);
 }

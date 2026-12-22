@@ -292,7 +292,7 @@ void RearNode::WaitForRequest(double seconds) {
 
 void RearNode::Run() {
   // The model opens beside the loop: the marker does not wait for it.
-  watch_core_->StartLoad(MonotonicSeconds());
+  watch_core_->StartLoad();
   bool watch_ready = false;
   // Signed after each step: a step that hangs in the camera ends the process.
   mowbite_watch::Watch watch("tron_rear_loop", kWatchLimit);
