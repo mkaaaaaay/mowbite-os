@@ -3902,7 +3902,8 @@ TEST_F(DriveTriesTest, AtMostTheTriesPerStandstillThenAgainAfterADrive) {
   EXPECT_EQ(HoldClears().size(), 4u);
 }
 
-// The cutter board faults on an on frame shortly after an off: the on frame waits blade_restart_s after the off.
+// The cutter board faults on an on frame shortly after an off: the on frame waits for the first request later than
+// blade_restart_s after the off.
 class BladeRestartTest : public ControlTest {
  protected:
   static McuControlConfig RestartConfig() {
@@ -3945,15 +3946,16 @@ class BladeRestartTest : public ControlTest {
 };
 
 TEST_F(BladeRestartTest, AnOnShortlyAfterAnOffWaitsForTheRunDown) {
-  // The blade off frames of the start at 0.01 s: an on at 0.5 s goes out at 1.01 s.
+  // The blade off frames of the start at 0.01 s: an on at 0.5 s waits until 1.01 s and for the renewal after it.
   Run(0.5);
   ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
-  Run(0.9);
+  Run(1.1);
   EXPECT_TRUE(Times(IsBladeOn).empty());
   EXPECT_FALSE(control_.Status(now_).blade_on);
+  ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
   Run(1.2);
   ASSERT_EQ(Times(IsBladeOn).size(), 1u);
-  EXPECT_NEAR(Times(IsBladeOn)[0], 1.01, 0.015);
+  EXPECT_NEAR(Times(IsBladeOn)[0], 1.1, 0.015);
   // Off at 3 s and on again 0.4 s later, as between two paths: on 1 s after the off.
   for (double t = 1.5; t < 3.0; t += 0.5) {
     control_.SetBlade(BladeOn(), now_);
@@ -3986,6 +3988,33 @@ TEST_F(BladeRestartTest, ALeaseThatRunsOutDuringTheWaitSendsNothing) {
   Run(2.0);
   EXPECT_TRUE(Times(IsBladeOn).empty());
   EXPECT_EQ(control_.Status(now_).blade_off_reason, BladeOffReason::kLeaseExpired);
+}
+
+// As when the logic dies right after a pause and a go on: its lease outlives the wait, the blade must not start for it.
+TEST_F(BladeRestartTest, WhatWasAskedForDuringTheWaitStartsNothingAfterIt) {
+  BladeRuns();
+  const double off = now_;
+  ASSERT_EQ(control_.SetBlade(kBladeOff, now_), BladeResult::kOk);
+  Run(off + 0.1);
+  ASSERT_EQ(control_.SetBlade(BladeOn(1.0), now_), BladeResult::kOk);
+  Run(off + 0.6);
+  ASSERT_EQ(control_.SetBlade(BladeOn(1.0), now_), BladeResult::kOk);
+  ExpectNoOnSince(off, BladeOffReason::kLeaseExpired);
+}
+
+TEST_F(BladeRestartTest, TheFirstRenewalAfterTheWaitStartsTheBlade) {
+  const double off = OnWaits();
+  Run(off + 0.9);
+  ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+  Run(off + 1.4);
+  EXPECT_TRUE(Times(IsBladeOn, off + 0.001).empty());
+  EXPECT_FALSE(control_.Status(now_).blade_on);
+  ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+  Run(off + 1.9);
+  const auto on = Times(IsBladeOn, off + 0.001);
+  ASSERT_EQ(on.size(), 1u);
+  EXPECT_NEAR(on[0] - off, 1.4, 0.015);
+  EXPECT_TRUE(control_.Status(now_).blade_on);
 }
 
 TEST_F(BladeRestartTest, AnOffDuringTheWaitDropsTheOn) {
@@ -4030,7 +4059,10 @@ TEST_F(BladeRestartTest, TheOnAfterAMotorFaultWaitsToo) {
   control_.OnBladeMotorStatus(0);
   ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
   Run(fault + 0.95);
+  ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+  Run(fault + 1.1);
   EXPECT_TRUE(Times(IsBladeOn, fault + 0.001).empty());
+  ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
   Run(fault + 1.2);
   EXPECT_EQ(Times(IsBladeOn, fault + 0.001).size(), 1u);
 }

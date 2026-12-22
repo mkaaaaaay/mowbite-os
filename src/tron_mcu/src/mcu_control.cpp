@@ -968,10 +968,11 @@ std::vector<SubPacket> McuControl::Tick(double now, const WallClock& wall) {
   if (blade_request_ && !blade_held && now + kDeadlineSlackS >= blade_request_->until_s) {
     DropBlade(BladeOffReason::kLeaseExpired);
   }
-  // After an off the blade runs down first: the on frame waits, the request stays.
+  // After an off the blade runs down first: the request stays, the on frame goes out with the first one after that.
   const bool running_down = !blade_on_ && blade_off_since_s_ &&
                             now - *blade_off_since_s_ + kDeadlineSlackS < config_.blade_restart_s;
-  if (blade_request_ && blade_on_ != blade_request_->setting && !running_down) {
+  if (blade_request_ && running_down) blade_request_->waited = true;
+  if (blade_request_ && blade_on_ != blade_request_->setting && !blade_request_->waited) {
     CutterCommand command;
     command.blade_on = true;
     command.blade_speed_percent = blade_request_->setting.speed_percent;

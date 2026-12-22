@@ -129,6 +129,16 @@ class TestDriverContract(unittest.TestCase):
         self.assertEqual(moving(CASE.drive(since)), [])
         self.assertEqual(blade_on(CASE.blade(since)), [])
 
+    def blade_runs(self):
+        """The blade on, renewed as the logic does: a driver may let a blade just switched off run down first."""
+        p = self.probe
+        deadline = time.monotonic() + 3
+        while not p.status.blade_on:
+            self.assertLess(time.monotonic(), deadline, "blade_on not reported")
+            r = p.set_blade(True, lease_s=p.capabilities.blade_lease_max_s)
+            self.assertTrue(r.success, r.message)
+            p.wait_for(lambda p: p.status.blade_on, 0.3)
+
     def latched_until_release(self, flag, reason, timeout):
         """The input gives the emergency with its reason, which stays after the input went until the release."""
         p = self.probe
@@ -282,8 +292,7 @@ class TestDriverContract(unittest.TestCase):
         if not hasattr(CASE, "blade_fault"):
             self.skipTest("the board has no blade motor fault")
         p = self.probe
-        self.assertTrue(p.set_blade(True, lease_s=p.capabilities.blade_lease_max_s).success)
-        self.assertTrue(p.wait_for(lambda p: p.status.blade_on, 2), "blade_on not reported")
+        self.blade_runs()
         CASE.blade_fault(True)
         try:
             off = p.wait_for(lambda p: not p.status.blade_on and p.status, 3)
@@ -301,6 +310,20 @@ class TestDriverContract(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, "blade refused after the fault cleared")
             time.sleep(0.2)
         self.assertTrue(p.set_blade(False).success)
+
+    def test_fb_blade_on_right_after_its_request_or_not_at_all(self):
+        """One request right after an off and none later: whoever asked may be gone once the blade has run down."""
+        p = self.probe
+        lease = p.capabilities.blade_lease_max_s
+        self.blade_runs()
+        self.assertTrue(p.set_blade(False).success)
+        self.assertTrue(p.wait_for(lambda p: not p.status.blade_on, 2), "blade did not go off")
+        t0 = CASE.time()
+        self.assertTrue(p.set_blade(True, lease_s=lease).success)
+        time.sleep(lease + 0.5)
+        on = blade_on(CASE.blade(t0))
+        self.assertFalse(on and on[0] - t0 > 0.4, f"blade on {on[0] - t0 if on else 0:.2f} s after the request")
+        self.assertFalse(p.status.blade_on)
 
     def test_g_host_emergency_blocks_blade_and_drive(self):
         p = self.probe

@@ -57,9 +57,9 @@ struct McuControlConfig {
   double blade_stop_time_s = 5.0;
   int blade_still_rpm = 100;
   // The cutter board reports a fault (-1) for an on frame 0.3 to 0.5 s after an off, while the blade still runs down
-  // (05.12.; down within 0.6 s with the disc, 14.11.; its rpm report drops to 0 at once and does not show it). An on
-  // frame waits until blade_restart_s after the last off frame began; the request is taken at once and its lease runs.
-  // 0 sends it at once.
+  // (05.12.; down within 0.6 s with the disc, 14.11.; its rpm report drops to 0 at once and does not show it). For
+  // blade_restart_s after the last off frame began a request is taken and its lease runs, but only the first one after
+  // that sends the on frame: whoever asked before may be gone by then. 0 sends it at once.
   double blade_restart_s = 0;
   // The MCU does not confirm a stop either. A wheel it reports at wheel_still_mps or more for kWheelTurningS in a row,
   // wheel_stop_time_s or later after the stop frames began, latches MOWER_NOT_STOPPED and the stop frames go out
@@ -420,6 +420,8 @@ class McuControl {
   struct BladeLease {
     BladeSetting setting;
     double until_s;
+    // Asked for while the blade ran down; the on frame needs a later request.
+    bool waited = false;
   };
 
   // Latches the reason bits; a bit not latched yet counts as a new reason, once per call, as does rising.

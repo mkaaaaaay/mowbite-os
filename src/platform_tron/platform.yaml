@@ -105,7 +105,7 @@ tron_mcu:
     failsafe_without_host: -1.0
     safety_measurement_date: ""
     # The cutter board faulted on an on frame 0.3 to 0.5 s after an off between two paths (05.12.), one after about
-    # 1.1 s went on: an on waits 1 s after the off.
+    # 1.1 s went on: the on goes out with the first request later than 1 s after the off.
     blade_restart: 1.0
     # The right drive board held 9500 to 14500 raw at rest for hours after docking against the station (04. and
     # 05.12., up to 54 C), the left one below 1500. A restart of the driver (stop frames) took it to 4600 and cooling,
