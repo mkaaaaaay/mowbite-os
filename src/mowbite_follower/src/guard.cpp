@@ -174,6 +174,78 @@ double Radius(const Ring& body) {
   return radius;
 }
 
+bool Crosses(const Point2& a, const Point2& b, const Point2& c, const Point2& d) {
+  const auto side = [](const Point2& p, const Point2& q, const Point2& r) {
+    return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x) > 0;
+  };
+  return side(a, b, c) != side(a, b, d) && side(c, d, a) != side(c, d, b);
+}
+
+// How far a body reaches over the edges of an obstacle, into it or right through one narrower than that: for each edge
+// that meets the body the least way that takes the whole body off it, the most of them.
+class EdgeReach {
+ public:
+  // The body where it is, round centre within radius.
+  EdgeReach(const Ring& body, const Pose2& centre, double radius) : body_(body), centre_(centre), radius_(radius) {
+    for (size_t i = 0; i < body_.size(); i++) {
+      const Point2& a = body_[i];
+      const Point2& b = body_[(i + 1) % body_.size()];
+      AddNormals(a, b, &normals_);
+    }
+  }
+
+  double Over(const Ring& ring) const {
+    const size_t n = OpenSize(ring);
+    double most = 0;
+    for (size_t i = 0; i < n; i++) most = std::max(most, OverEdge(ring[i], ring[(i + 1) % n]));
+    return most;
+  }
+
+ private:
+  // A direction and how far the body reaches along it.
+  struct Normal {
+    double x, y, reach;
+  };
+
+  void AddNormals(const Point2& a, const Point2& b, std::vector<Normal>* normals) const {
+    const double length = std::hypot(b.x - a.x, b.y - a.y);
+    if (!(length > 0)) return;
+    for (const double sign : {1.0, -1.0}) {
+      Normal normal{sign * (b.y - a.y) / length, sign * (a.x - b.x) / length, -std::numeric_limits<double>::infinity()};
+      for (const Point2& p : body_) normal.reach = std::max(normal.reach, normal.x * p.x + normal.y * p.y);
+      normals->push_back(normal);
+    }
+  }
+
+  double OverEdge(const Point2& a, const Point2& b) const {
+    if (DistanceToRing({a, b}, centre_.x, centre_.y) > radius_) return 0;
+    // Body and edge apart along any normal of either do not meet; else the least overlap is the way off.
+    double least = std::numeric_limits<double>::infinity();
+    const auto overlap = [&](const Normal& u) {
+      least = std::min(least, u.reach - std::min(u.x * a.x + u.y * a.y, u.x * b.x + u.y * b.y));
+    };
+    for (const Normal& normal : normals_) overlap(normal);
+    std::vector<Normal> own;
+    AddNormals(a, b, &own);
+    for (const Normal& normal : own) overlap(normal);
+    return least > 0 && std::isfinite(least) && Meets(a, b) ? least : 0;
+  }
+
+  // In a notch of the body an edge meets nothing.
+  bool Meets(const Point2& a, const Point2& b) const {
+    if (InsideRing(body_, a.x, a.y) || InsideRing(body_, b.x, b.y)) return true;
+    for (size_t i = 0; i < body_.size(); i++) {
+      if (Crosses(a, b, body_[i], body_[(i + 1) % body_.size()])) return true;
+    }
+    return false;
+  }
+
+  Ring body_;
+  Pose2 centre_;
+  double radius_;
+  std::vector<Normal> normals_;
+};
+
 // The ring with each edge moved out by d, its corners mitred, at most 2 d out.
 Ring Grown(const Ring& ring, double d) {
   const size_t n = OpenSize(ring);
@@ -451,6 +523,10 @@ BodyRoom::Depth BodyRoom::Measure(const Pose2& at, double delta, Depth* at_start
       if (InReach(ring, at.x, at.y, reach)) obstacles.push_back(&ring);
     }
   }
+  std::vector<const Ring*> hard;
+  for (const auto& ring : fence_.hard()) {
+    if (InReach(ring, at.x, at.y, radius_)) hard.push_back(&ring);
+  }
   std::vector<std::pair<const Ring*, const LineBand*>> banded;
   LinesInReach(at.x, at.y, &banded, &obstacles);
   const BandCells cells(at.x, at.y, radius_ + kRoomStep, banded, grown_);
@@ -482,6 +558,10 @@ BodyRoom::Depth BodyRoom::Measure(const Pose2& at, double delta, Depth* at_start
       for (const Point2& p : *ring) {
         if (InsideRing(placed, p.x, p.y)) most.into = std::max(most.into, DistanceToRing(placed, p.x, p.y));
       }
+    }
+    if (!hard.empty()) {
+      const EdgeReach over(placed, {at.x, at.y, yaw}, radius_);
+      for (const Ring* ring : hard) most.into = std::max(most.into, over.Over(*ring));
     }
     // Inside the body too: what is left of an obstacle of the map beyond its band may be smaller than the body.
     for (const Point2& local : samples_) most.beyond = std::max(most.beyond, cells.At(place(local)));
@@ -521,6 +601,17 @@ Pose2 AlongWay(const Pose2& at, const EscapeWay& way) {
           yaw};
 }
 
+bool BodyRoom::OverHard(const Pose2& from, const Pose2& to) const {
+  const auto& hard = fence_.hard();
+  return std::any_of(hard.begin(), hard.end(), [&](const Ring& ring) {
+    const size_t n = OpenSize(ring);
+    for (size_t i = 0; i < n; i++) {
+      if (Crosses({from.x, from.y}, {to.x, to.y}, ring[i], ring[(i + 1) % n])) return true;
+    }
+    return false;
+  });
+}
+
 Geofence BodyRoom::BaseLinkFence() const {
   // base_link stays in the allowed areas and out of hard obstacles on the way, and no deeper in an obstacle of the map.
   Geofence areas = fence_;
@@ -534,11 +625,15 @@ double BodyRoom::Walk(const Geofence& areas, const Pose2& at, const EscapeWay& w
   Measure(at, 0, &last);
   double line = fence_.LineDepth(at.x, at.y);
   double walked = 0;
+  Pose2 before = at;
   for (int n = 1; n * kEscapeStep <= max_m + 1e-9; n++) {
     const double metres = n * kEscapeStep;
     const Pose2 p = AlongWay(at, {way.metres < 0 ? -metres : metres, way.curve});
     const double line_here = fence_.LineDepth(p.x, p.y);
     if (!areas.Check(p.x, p.y).empty() || line_here > line + kDepthNoise) break;
+    // A hard obstacle narrower than a step has base_link in it at none.
+    if (OverHard(before, p)) break;
+    before = p;
     Depth here;
     Measure(p, 0, &here);
     // Never deeper out of the room on the way, at no step.
@@ -626,6 +721,12 @@ bool BodyRoom::InRoom(const Pose2& pose) const {
     }
     if (!in_areas(q)) return false;
   }
+  Ring placed;
+  for (const Point2& p : body_) placed.push_back({pose.x + c * p.x - s * p.y, pose.y + s * p.x + c * p.y});
+  const EdgeReach over(placed, pose, radius_);
+  for (const Ring& ring : fence_.hard()) {
+    if (InReach(ring, pose.x, pose.y, radius_) && over.Over(ring) > tolerance_) return false;
+  }
   return true;
 }
 
@@ -651,8 +752,10 @@ double BodyRoom::HardDepth(const Pose2& pose, double grow) const {
   std::vector<Point2> outline;
   for (const Point2& p : edge) outline.push_back({pose.x + c * p.x - s * p.y, pose.y + s * p.x + c * p.y});
   double depth = 0;
+  const EdgeReach over(placed, pose, radius);
   for (const Ring& ring : fence_.hard()) {
     if (!InReach(ring, pose.x, pose.y, radius)) continue;
+    depth = std::max(depth, over.Over(ring));
     for (const Point2& q : outline) {
       if (InsideRing(ring, q.x, q.y)) depth = std::max(depth, DistanceToRing(ring, q.x, q.y));
     }

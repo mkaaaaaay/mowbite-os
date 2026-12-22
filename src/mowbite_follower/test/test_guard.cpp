@@ -774,10 +774,58 @@ TEST(HardEdge, TheBodyInAHardObstacleNotInALine) {
   EXPECT_EQ(hard.HardDepth({25, 2.3, M_PI / 2}), 0.0);
   EXPECT_NEAR(hard.HardDepth({25, 2.5, M_PI / 2}), 0.105, 1e-9);
   EXPECT_EQ(line.HardDepth({25, 2.5, M_PI / 2}), 0.0);
-  // One within the body: as deep as its corners are in the body.
+  // One within the body: the least way off it, to the side.
   const Ring stone = {{25.2, 0.95}, {25.3, 0.95}, {25.3, 1.05}, {25.2, 1.05}};
   const BodyRoom over(HardFence({kField}, {}, {stone}), kTron, 0.05);
-  EXPECT_NEAR(over.HardDepth({25, 1, 0}), 0.185, 1e-9);
+  EXPECT_NEAR(over.HardDepth({25, 1, 0}), 0.285, 1e-9);
+}
+
+// A wall or fence narrower than twice the tolerance: how far the body is through counts, not how deep in it.
+TEST(HardEdge, TheBodyThroughANarrowHardObstacle) {
+  for (const double width : {0.0, 0.05, 0.1, 0.15, 0.2}) {
+    const Ring wall = {{22, 2}, {28, 2}, {28, 2 + width}, {22, 2 + width}};
+    const BodyRoom room(HardFence({kField}, {}, {wall}), kTron, 0.05);
+    // Facing it: the nose before it, 0.05 m and 0.3 m beyond its near edge.
+    EXPECT_EQ(room.HardDepth({25, 1.3, M_PI / 2}), 0.0) << width;
+    EXPECT_NEAR(room.HardDepth({25, 1.445, M_PI / 2}), 0.05, 1e-9) << width;
+    EXPECT_NEAR(room.HardDepth({25, 1.695, M_PI / 2}), 0.3, 1e-9) << width;
+    // Beside it: the side 0.12 m over the near edge.
+    EXPECT_NEAR(room.HardDepth({25, 1.885, 0}), 0.12, 1e-9) << width;
+    // At 45 degrees the front corner first.
+    const double corner = (0.54 + 0.235) * M_SQRT1_2;
+    EXPECT_NEAR(room.HardDepth({25, 2.12 - corner, M_PI / 4}), 0.12, 1e-9) << width;
+    // Where a way may start and what a turn may take the body over follow.
+    EXPECT_FALSE(room.InRoom({25, 1.695, M_PI / 2})) << width;
+    EXPECT_TRUE(room.InRoom({25, 1.3, M_PI / 2})) << width;
+    EXPECT_NE(room.Check({25, 1.7, 0}, M_PI / 2), "") << width;
+    EXPECT_EQ(room.Check({25, 1.3, 0}, M_PI / 2), "") << width;
+    HardEdgeWatch watch(0.1);
+    double stopped_at = 0;
+    for (int n = 0; n < 200 && stopped_at == 0; n++) {
+      const double nose = 1.7 + n * 0.02 * 0.3;
+      if (watch.Step(room.HardDepth({25, nose - 0.605, M_PI / 2}), 0.0, n * 0.02)) stopped_at = nose;
+    }
+    EXPECT_GT(stopped_at, 2.1) << width;
+    EXPECT_LT(stopped_at, 2.21) << width;
+  }
+}
+
+TEST(HardEdge, NoWayToGetFreeTakesBaseLinkThroughAFence) {
+  for (const double ahead : {0.1, 0.2}) {
+    const Ring fence = {{20, 2 + ahead}, {30, 2 + ahead}, {30, 2.02 + ahead}, {20, 2.02 + ahead}};
+    const BodyRoom room(HardFence({kField}, {}, {fence}), kTron, 0.05);
+    for (const EscapeWay& way : room.WaysIn({25, 2, M_PI / 2}, 1.0)) EXPECT_LT(way.metres, 0) << ahead;
+  }
+}
+
+TEST(HardEdge, TheEndOfAFenceBesideTheBodyCountsNoMoreThanItReachesIn) {
+  // From the left, its end 0.04 m under the side.
+  const Ring fence = {{25.4, 1.195}, {25.45, 1.195}, {25.45, 3}, {25.4, 3}};
+  const BodyRoom room(HardFence({kField}, {}, {fence}), kTron, 0.05);
+  EXPECT_NEAR(room.HardDepth({25, 1, 0}), 0.04, 1e-9);
+  // Round a corner of walls, 0.04 m over both: no more than that.
+  const Ring angle = {{24, 1.195}, {25.565, 1.195}, {25.565, 0}, {25.6, 0}, {25.6, 1.23}, {24, 1.23}};
+  EXPECT_NEAR(BodyRoom(HardFence({kField}, {}, {angle}), kTron, 0.05).HardDepth({25, 1, 0}), 0.04, 1e-9);
 }
 
 TEST(BackGate, GoesBackOnlyOnTheGateAndOnOnlyOnceTheBladeIsReady) {

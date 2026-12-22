@@ -541,9 +541,11 @@ class TestFollower(unittest.TestCase):
         w = self.world
         body = [(0.6, 0.235), (-0.12, 0.235), (-0.12, -0.235), (0.6, -0.235)]
         bed = [(0.5, 0.4), (6.0, 0.4), (6.0, 1.4), (0.5, 1.4)]
-        # Along the upper edge of the lawn, along a bed: the path keeps the body inside. Pushed aside, the side gets
-        # 0.185 m over the edge, into the bed, and the follower steers back slower than kHardEdgeHold.
-        for y0, y1, edges, hard in ((3.5, 3.95, [True], []), (0.0, 0.35, [], [bed])):
+        # 0.1 m wide: the side gets right through it.
+        wall = [(0.5, 0.4), (6.0, 0.4), (6.0, 0.5), (0.5, 0.5)]
+        # Along the upper edge of the lawn, along a bed, along a wall: the path keeps the body inside. Pushed aside, the
+        # side gets 0.185 m over the edge, into the bed, and the follower steers back slower than kHardEdgeHold.
+        for y0, y1, edges, hard in ((3.5, 3.95, [True], []), (0.0, 0.35, [], [bed]), (0.0, 0.35, [], [wall])):
             for hard_edge in (True, False):
                 w.place(1.0, y0, 0.0)
                 handle = w.follow(line_poses(1.0, y0, 0.0, 6.0), body=body, wait=False,

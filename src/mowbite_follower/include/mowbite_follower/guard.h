@@ -130,9 +130,9 @@ class BodyRoom {
   // freer first (left when equal); metres of each is stuck_m with its sign.
   std::vector<FreeWay> StuckWays(const Pose2& at, double stuck_m) const;
   // m the body at pose is beyond the hard edges: the deepest point of its outline in a hard obstacle, or out of the
-  // allowed areas where the nearest of them has a hard edge; a hard obstacle within the body by how deep its corners
-  // are in it. 0 within. grow: of the body with its edges moved out that far (m), so above 0 where the body is
-  // closer than that to a hard edge.
+  // allowed areas where the nearest of them has a hard edge; one the body reaches over or through (a wall, a fence, a
+  // stone) by the least way that takes the body off it. 0 within. grow: of the body with its edges moved out that far
+  // (m), so above 0 where the body is closer than that to a hard edge.
   double HardDepth(const Pose2& pose, double grow = 0.0) const;
 
  private:
@@ -153,6 +153,8 @@ class BodyRoom {
   bool InAreaBand(const Point2& q) const;
   // The ways of Escapes to the nearest place along each where there holds.
   std::vector<EscapeWay> Ways(const Pose2& at, double max_m, const std::function<bool(const Pose2&)>& there) const;
+  // Whether base_link crosses an edge of a hard obstacle on the straight line between the two.
+  bool OverHard(const Pose2& from, const Pose2& to) const;
   // The fence for base_link on those ways: the allowed areas and hard obstacles, an obstacle of the map not deeper.
   Geofence BaseLinkFence() const;
   // m walked from at in the direction of way in steps of kEscapeStep up to max_m while the rules of Ways hold; stops
