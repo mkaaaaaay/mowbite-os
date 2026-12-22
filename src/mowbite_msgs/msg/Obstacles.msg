@@ -39,6 +39,10 @@ float32 view_angle_left
 float32 view_angle_right
 float32 view_range_min
 float32 view_range_max
+# How far from that point the sensor saw the ground in the way of the mower well enough to tell that nothing without a
+# class sticks out of it, in this message, at most view_range_max; 0: it did not. An UNKNOWN counts wherever it lies;
+# one no longer found is seen free only within this range.
+float32 shape_range_max
 
 Obstacle[] obstacles
 # Persons and animals the sensor sees without a sure place for them, each by its directions inside the view, at most

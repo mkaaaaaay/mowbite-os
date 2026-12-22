@@ -2920,8 +2920,8 @@ const std::vector<EventEntry>& Events() {
                     Number("seconds", "s", "How long since talk.start", true)}),
             TalkEnds(), "info", "auto"),
       Event("OBSTACLE_SEEN", "obstacles",
-            "A new entry in vision.obstacles.list; once per entry, after its photo or without one when none came. "
-            "Shown only while obstacle_mode is show or more",
+            "A new entry in vision.obstacles.list; once per entry, after its photo or without one when none came, "
+            "none for an entry of kind UNKNOWN. Shown only while obstacle_mode is show or more",
             Notice({Integer("obstacle_id", "", "Its id in vision.obstacles.list", true),
                     Text("kind", "What it is", true, ObstacleKinds()),
                     Text("class", "As the model names it, empty for UNKNOWN"),

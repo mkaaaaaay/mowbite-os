@@ -55,8 +55,8 @@ def thing(**fields):
     return dict({"kind": "OBJECT", "class_name": "box", "score": 0.8, "radius": 0.2, "height": 0.5}, **fields)
 
 
-def seen(things, t=0.0, pose=(0.0, 0.0, 0.0), image=1, sigma=EXACT, seed=1):
-    return fo.observe(things, t, pose, VIEW, image, sigma, random.Random(seed))
+def seen(things, t=0.0, pose=(0.0, 0.0, 0.0), image=1, sigma=EXACT, seed=1, view=VIEW):
+    return fo.observe(things, t, pose, view, image, sigma, random.Random(seed))
 
 
 class Scene(unittest.TestCase):
@@ -117,6 +117,13 @@ class View(unittest.TestCase):
         self.assertEqual(seen(scene([thing(x=0.466 + 0.6, y=0.0)])["obstacles"]), [])
         self.assertEqual(seen(scene([thing(x=0.466 + 3.9, y=0.0)])["obstacles"]), [])
         self.assertEqual(len(seen(scene([thing(x=0.466 + 0.7, y=0.0)])["obstacles"])), 1)
+
+    def test_a_thing_without_a_class_only_as_far_as_it_looks_for_shapes(self):
+        near, far = (scene([thing(kind="UNKNOWN", x=0.466 + d, y=0.0)])["obstacles"] for d in (2.0, 3.0))
+        self.assertEqual(seen(near), [])
+        view = VIEW._replace(shape_range=2.5)
+        self.assertEqual([o["kind"] for o in seen(near, view=view)], ["UNKNOWN"])
+        self.assertEqual(seen(far, view=view), [])
 
     def test_heading_90_turns_into_base_link(self):
         pose = (1.0, 1.0, math.pi / 2)

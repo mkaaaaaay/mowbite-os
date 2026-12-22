@@ -71,7 +71,7 @@ Frame ToFrame(const mowbite_msgs::msg::Obstacles& msg) {
   frame.sight = msg.sight;
   frame.reason = msg.reason;
   frame.view = {msg.view_x, msg.view_y, msg.view_angle_left, msg.view_angle_right, msg.view_range_min,
-                msg.view_range_max};
+                msg.view_range_max, msg.shape_range_max};
   for (const auto& obstacle : msg.obstacles) {
     Find find;
     // A kind the tracker does not know counts as a person, the most careful.
@@ -468,6 +468,7 @@ class ObstaclesNode : public rclcpp::Node {
     msg.slow = status.slow;
     for (const TrackView& view : status.tracks) {
       const Track& track = *view.track;
+      if (view.in_way) service_->OnInWay(track.id);
       mowbite_msgs::msg::ObstacleTrack out;
       out.id = track.id;
       out.kind = KindName(track.kind);

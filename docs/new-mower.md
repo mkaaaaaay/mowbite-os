@@ -875,6 +875,12 @@ An obstacle sensor must:
   (`mowbite_obstacles::MayStandNear`): slopes and feet hidden in grass push the computed position too far away. Between
   2 m (`mowbite_obstacles::kNear`) and `view_range_max` such a one, placed by its ground position alone, goes into both
   `obstacles` and `unplaced`.
+- **Things without a class:** Report what sticks out of the ground but has no class as `UNKNOWN`, never a second time
+  what is already reported with one; a find counts wherever it lies. Set `shape_range_max` in every message to how far
+  the sensor saw the ground in the way of the mower well enough to tell that nothing sticks out of it (0: it did not):
+  only within it is an `UNKNOWN` no longer found taken for gone. The app lists them with a photo and without an event;
+  those an object would have stopped the mower for while mowing carry `would_stop`. They stop nothing until
+  `unknown_stops` is true under `mowbite_obstacles`: set it only once `would_stop` was counted on real lawns.
 - **Validity checks:** The OS treats a frame as having no sight if the sector, position, score, radius, or covariance is
   non-finite (`height` may be `NaN`), the sector violates `0 <= view_range_min < view_range_max`, more than
   `UNPLACED_MAX` (16) entries are unplaced or the bearing of one lies outside the sector, or no pose lies within

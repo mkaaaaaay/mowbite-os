@@ -38,7 +38,7 @@ Frame At(double stamp, std::vector<Find> finds = {}) {
   frame.source = "stereo";
   frame.stamp = stamp;
   frame.sight = true;
-  frame.view = {0.466, 0.0, 0.75, -0.75, 0.4, 4.0};
+  frame.view = {0.466, 0.0, 0.75, -0.75, 0.4, 4.0, 4.0};
   frame.finds = std::move(finds);
   return frame;
 }
@@ -54,6 +54,15 @@ Find Ball(double x = 2.0) {
   find.box_y = 200;
   find.box_w = 20;
   find.box_h = 20;
+  return find;
+}
+
+// A thing known by its shape alone.
+Find Lump(double x = 2.0) {
+  Find find = Ball(x);
+  find.kind = Kind::kUnknown;
+  find.class_name.clear();
+  find.score = 1.0;
   return find;
 }
 
@@ -195,6 +204,35 @@ TEST_F(ServiceTest, AnEntryKeepsTheMostTheMowerDidAboutIt) {
   EXPECT_EQ(Call("vision.obstacles.list")["obstacles"][0]["action"], "would_stop");
   service->OnAction(track, "stopped");
   EXPECT_EQ(Call("vision.obstacles.list")["obstacles"][0]["action"], "stopped");
+}
+
+TEST_F(ServiceTest, AThingKnownByItsShapeIsListedWithItsPhotoAndNoEvent) {
+  service->SetMode(1);
+  service->SetPhotos(true);
+  service->SetPhotosPeople(true);
+  Feed(kT, {Lump()});
+  Feed(kT + 0.2, {Lump()});
+  service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "a photo"});
+  service->Tick(kT + 5.0);
+  EXPECT_TRUE(Types().empty());
+  const Json list = Call("vision.obstacles.list")["obstacles"];
+  ASSERT_EQ(list.size(), 1u);
+  EXPECT_EQ(list[0]["kind"], "UNKNOWN");
+  EXPECT_EQ(list[0]["class"], "");
+  EXPECT_FALSE(list[0]["image"].is_null());
+}
+
+TEST_F(ServiceTest, AThingKnownByItsShapeInTheWayCountsWhileItMows) {
+  service->SetMode(1);
+  Feed(kT, {Lump()});
+  Feed(kT + 0.2, {Lump()});
+  const uint32_t track = tracker.tracks().begin()->first;
+  service->OnRobotState("UNDOCKING", "job");
+  service->OnInWay(track);
+  EXPECT_EQ(Call("vision.obstacles.list")["obstacles"][0]["action"], "seen");
+  service->OnRobotState("MOWING", "job");
+  service->OnInWay(track);
+  EXPECT_EQ(Call("vision.obstacles.list")["obstacles"][0]["action"], "would_stop");
 }
 
 TEST_F(ServiceTest, ACircleDrivenAroundStandsInTheEntryUntilItGoes) {

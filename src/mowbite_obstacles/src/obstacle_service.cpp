@@ -228,6 +228,8 @@ void ObstacleService::OnFrame(const Tracker& tracker, const FrameResult& frame, 
     dirty_ = true;
     if (!seen.added) continue;
     added = true;
+    // Known by its shape alone: in the list only, an event for every tuft of grass would bury the others.
+    if (track->kind == Kind::kUnknown) continue;
     if (PhotosWanted() && !config_.dir.empty()) {
       pending_.push_back({seen.id, now + config_.photo_wait});
     } else {
@@ -273,6 +275,10 @@ std::optional<bool> ObstacleService::FreeOfPeople(const std::string& source, dou
 
 void ObstacleService::OnEnded(const std::vector<uint32_t>& tracks) {
   for (const uint32_t id : tracks) list_.ForgetTrack(id);
+}
+
+void ObstacleService::OnInWay(uint32_t track) {
+  if (robot_state_ == "MOWING") OnAction(track, "would_stop");
 }
 
 void ObstacleService::OnImage(const Tracker& tracker, Image image) {

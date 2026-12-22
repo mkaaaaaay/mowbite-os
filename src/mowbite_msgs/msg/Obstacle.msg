@@ -1,7 +1,7 @@
 # One obstacle on the ground as a sensor of the platform sees it, in base_link.
 
 # What it is. The platform maps the classes of its model to these in its own file; an unknown class is OBJECT.
-# UNKNOWN: only geometry (depth), no class.
+# UNKNOWN: only geometry (depth), no class; a thing sent with a class is not sent again as UNKNOWN.
 string KIND_PERSON=PERSON
 string KIND_ANIMAL=ANIMAL
 string KIND_OBJECT=OBJECT

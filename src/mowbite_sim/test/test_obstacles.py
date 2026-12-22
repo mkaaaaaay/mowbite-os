@@ -28,7 +28,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Bool, String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from obstacle_scene import ball, dog, person  # noqa: E402
+from obstacle_scene import ball, dog, person, thing  # noqa: E402
 from sim_common import (bridge_node, mosquitto, mqtt_connect, mqtt_rpc, package_program, sim_program,  # noqa: E402
                         stop_process, store_answer, wait_until, write_json)
 
@@ -40,13 +40,14 @@ STATE = os.path.join(WORK, "state.json")
 FLAGS = os.path.join(WORK, "flags.json")
 SCENE = os.path.join(WORK, "scene.json")
 METHODS = ["vision.obstacles.clear", "vision.obstacles.image", "vision.obstacles.list"]
-# A ball 0.7 m ahead of the nose of the Tron at the origin, a person on the left, a dog behind: the mower sees one at
-# a time by its heading.
+# A ball 0.7 m ahead of the nose of the Tron at the origin, a person on the left, a dog behind, a thing the sensor
+# knows by its shape alone on the right: the mower sees one at a time by its heading.
 BALL = (1.4, 0.0)
 PERSON = (0.0, 3.0)
 DOG = (-3.0, 0.0)
+LUMP = (0.0, -1.4)
 SIGHT_SENSOR = "sensors/os_obstacle_sight/data"
-SCENE_THINGS = {"obstacles": [ball(*BALL), person(*PERSON), dog(*DOG)]}
+SCENE_THINGS = {"obstacles": [ball(*BALL), person(*PERSON), dog(*DOG), thing("UNKNOWN", "", *LUMP, 0.1, 0.15)]}
 LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
 
@@ -102,7 +103,7 @@ class TestObstacles(unittest.TestCase):
         capabilities.obstacle_sensitivities = ["careful", "normal"]
         cls.capabilities_pub.publish(capabilities)
         cls.obstacles = program(package_program("mowbite_obstacles", "mowbite_obstacles_node"), data_dir=DATA_DIR)
-        cls.fake = program(sim_program("fake_obstacles"), state=STATE, flags=FLAGS, scene=SCENE)
+        cls.fake = program(sim_program("fake_obstacles"), state=STATE, flags=FLAGS, scene=SCENE, shape_range=3.0)
 
     @classmethod
     def tearDownClass(cls):
@@ -303,7 +304,30 @@ class TestObstacles(unittest.TestCase):
         kinds = [entry["kind"] for entry in self.result("vision.obstacles.list")["obstacles"]]
         self.assertNotIn("ANIMAL", kinds)
 
-    def test_5_clear_takes_the_entries_and_their_photos(self):
+    def test_5_a_thing_known_by_its_shape_is_listed_and_stops_nothing(self):
+        def lump():
+            listed = self.result("vision.obstacles.list")["obstacles"]
+            return next((entry for entry in listed if entry["kind"] == "UNKNOWN"), None)
+
+        def in_way():
+            entry = lump()
+            return entry if entry["action"] == "would_stop" else None
+        before = self.mark()
+        self.turn(-math.pi / 2)
+        entry = wait_until(lump, 15.0)
+        self.assertIsNotNone(entry, "the thing is not listed")
+        self.assertLess(math.hypot(entry["x"] - LUMP[0], entry["y"] - LUMP[1]), 0.2, entry)
+        self.assertEqual((entry["class"], entry["action"]), ("", "seen"))
+        status = self.status_where(lambda s: any(t.kind == "UNKNOWN" and t.confirmed for t in s.tracks))
+        self.assertFalse(status.stop or status.slow, status)
+        self.robot_state("MOWING")
+        self.assertIsNotNone(wait_until(in_way, 5.0), "not counted as in the way")
+        self.robot_state("IDLE")
+        time.sleep(2.5)
+        self.assertEqual([e for e in self.events[before:] if e.get("type") == "OBSTACLE_SEEN"], [])
+        self.turn(math.pi / 2)
+
+    def test_6_clear_takes_the_entries_and_their_photos(self):
         before = self.mark()
         listed = self.result("vision.obstacles.list")["obstacles"]
         person = next(entry for entry in listed if entry["kind"] == "PERSON")
@@ -318,7 +342,7 @@ class TestObstacles(unittest.TestCase):
         self.assertTrue(wait_until(lambda: not any(name.endswith(".jpg") for name in os.listdir(PHOTOS)), 5.0),
                         os.listdir(PHOTOS))
 
-    def test_6_a_sensitivity_the_platform_offers_is_named_another_acts_as_normal(self):
+    def test_7_a_sensitivity_the_platform_offers_is_named_another_acts_as_normal(self):
         def level():
             return self.result("vision.obstacles.list")["sensitivity"]
         self.settings(mode=1, photos=1, sensitivity=0)
@@ -326,7 +350,7 @@ class TestObstacles(unittest.TestCase):
         self.settings(mode=1, photos=1, sensitivity=2)
         self.assertTrue(wait_until(lambda: level() == "normal", 10.0))
 
-    def test_7_off_lists_nothing_and_wants_no_photos(self):
+    def test_8_off_lists_nothing_and_wants_no_photos(self):
         self.settings(mode=0, photos=1)
         self.assertTrue(wait_until(lambda: self.photos_wanted is False, 10.0))
         self.turn(0.0)

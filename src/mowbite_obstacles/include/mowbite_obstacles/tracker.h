@@ -48,6 +48,8 @@ struct ViewSector {
   double angle_right = 0.0;
   double range_min = 0.0;
   double range_max = 0.0;
+  // How far no find of UNKNOWN means that nothing is there; 0: nowhere.
+  double shape_range = 0.0;
 };
 // Whether a disc in base_link lies wholly inside the sector.
 bool Inside(const ViewSector& view, double x, double y, double radius);
@@ -74,8 +76,8 @@ struct Frame {
 };
 
 // Whether the numbers of a frame that sees can be used: place, score, size and spread of every find finite (its
-// height may be unknown), the sector finite with 0 <= range_min < range_max, at most kMaxUnplaced directions without
-// a place, each finite and inside the sector. A frame that fails sees nothing.
+// height may be unknown), the sector finite with 0 <= range_min < range_max and shape_range 0 or more, at most
+// kMaxUnplaced directions without a place, each finite and inside the sector. A frame that fails sees nothing.
 bool Readable(const Frame& frame);
 
 struct Pose {
@@ -149,7 +151,8 @@ struct TrackerConfig {
   // let the mower go and stop again as the pose wanders by a few cm. A living thing that stops it holds it out to
   // slow_ahead: a person standing in the way is waited for, however its place wavers.
   double zone_release = 0.2;
-  // Tracks of UNKNOWN (geometry only) stop as objects; off until false stops in the grass are measured.
+  // Tracks of UNKNOWN (geometry only) stop as objects; off until false stops in the grass are measured. While off they
+  // have no part in the tracks of the other kinds, and in_way of their view tells which would stop the mower.
   bool unknown_stops = false;
   // Finds with a box a track keeps for its photo.
   size_t shots = 10;
@@ -229,6 +232,8 @@ struct TrackView {
   // The zone for driving backwards, and the edge from the back against the heading (m, negative ahead of the back).
   Zone zone_behind = Zone::kNone;
   double behind = 0.0;
+  // A confirmed UNKNOWN that stops nothing lies where an object ahead stops the mower.
+  bool in_way = false;
 };
 
 struct Status {
@@ -289,11 +294,13 @@ class Tracker {
   };
 
   bool PoseAt(double stamp, Pose* pose) const;
+  // Whether a find of this kind can be the thing of such a track.
+  bool Compatible(Kind track, Kind find) const;
   // The track as seen from the pose, with its zone.
   TrackView ViewFrom(const Track& track, const Pose& pose) const;
-  // The zone of a confirmed track at bx, by of base_link, along an axis that points away from the edge `front` of the
-  // body, with `rear` the other edge: ahead with the nose, behind with the back.
-  Zone ZoneAt(const Track& track, double bx, double by, double front, double rear, double reach, bool stopping) const;
+  // The zone of a confirmed track of this kind at bx, by of base_link, along an axis that points away from the edge
+  // `front` of the body, with `rear` the other edge: ahead with the nose, behind with the back.
+  Zone ZoneAt(Kind kind, double bx, double by, double front, double rear, double reach, bool stopping) const;
   // The first of sources without sight, as Status has it: false without one.
   bool FirstBlind(const std::vector<std::string>& sources, double stale, double now, std::string* source,
                   std::string* reason) const;

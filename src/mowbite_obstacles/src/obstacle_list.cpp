@@ -164,6 +164,8 @@ std::vector<std::string> ObstacleList::Prune(double now) {
   }
   while (!entries_.empty() && (entries_.size() > limits_.entries || Bytes() > limits_.bytes)) {
     const auto oldest = std::min_element(entries_.begin(), entries_.end(), [](const auto& a, const auto& b) {
+      const bool shape = a.second.kind == Kind::kUnknown;
+      if (shape != (b.second.kind == Kind::kUnknown)) return shape;
       return a.second.last_t < b.second.last_t || (a.second.last_t == b.second.last_t && a.first < b.first);
     });
     drop(oldest->first);

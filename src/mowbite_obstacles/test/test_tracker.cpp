@@ -11,9 +11,9 @@ namespace {
 
 constexpr double kDeg = M_PI / 180.0;
 
-// The view of a camera on the nose: 43 deg to each side, from 0.4 to 4 m.
+// The view of a camera on the nose: 43 deg to each side, from 0.4 to 4 m, things by their shape alone up to 3 m.
 ViewSector Front() {
-  return {0.466, 0.0, 43.0 * kDeg, -43.0 * kDeg, 0.4, 4.0};
+  return {0.466, 0.0, 43.0 * kDeg, -43.0 * kDeg, 0.4, 4.0, 3.0};
 }
 
 Find Thing(Kind kind, double x, double y, double score = 0.8) {
@@ -447,12 +447,46 @@ TEST_F(TrackerTest, ALateFrameSeesNothing) {
   EXPECT_FALSE(result.used);
 }
 
-TEST_F(TrackerTest, AClassOfTheModelNamesAThingSeenByDepthAlone) {
+TEST_F(TrackerTest, WhereDepthAloneStopsAClassOfTheModelNamesTheSameThing) {
+  TrackerConfig config;
+  config.unknown_stops = true;
+  tracker = Tracker(config);
+  tracker.SetSources({"stereo"});
   Feed(1.0, {Thing(Kind::kUnknown, 2.0, 0.0)});
   Feed(1.2, {Thing(Kind::kAnimal, 2.0, 0.0)});
+  for (double t = 1.4; t < 4.0; t += 0.2) Feed(t, {Thing(Kind::kUnknown, 2.0, 0.0)});
   ASSERT_EQ(tracker.tracks().size(), 1u);
   EXPECT_EQ(tracker.tracks().begin()->second.kind, Kind::kAnimal);
   EXPECT_EQ(tracker.tracks().begin()->second.class_name, "hedgehog");
+}
+
+TEST_F(TrackerTest, WhileItStopsNothingDepthAloneHasNoPartInOtherTracks) {
+  const Find lump = Thing(Kind::kUnknown, 1.4, 0.0), person = Thing(Kind::kPerson, 1.4, 0.0);
+  Feed(1.0, {lump});
+  Feed(1.2, {lump});
+  // One find of a person there confirms nobody.
+  EXPECT_TRUE(Feed(1.4, {person, lump}).confirmed.empty());
+  ASSERT_EQ(tracker.tracks().size(), 2u);
+  EXPECT_FALSE(tracker.StatusAt(1.5).stop);
+  Feed(1.6, {person, lump});
+  EXPECT_TRUE(tracker.StatusAt(1.7).stop);
+  // The person leaves, the thing stays: it does not hold the place for the person.
+  for (double t = 1.8; t < 3.3; t += 0.2) Feed(t, {lump});
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  EXPECT_EQ(tracker.tracks().begin()->second.kind, Kind::kUnknown);
+  EXPECT_FALSE(tracker.StatusAt(3.3).stop);
+}
+
+TEST_F(TrackerTest, DepthAloneCountsAnywhereAndIsSeenFreeOnlyWhereTheGroundWasSeen) {
+  Feed(1.0, {Thing(Kind::kUnknown, 0.466 + 3.2, 0.0)});
+  Feed(1.2, {Thing(Kind::kUnknown, 0.466 + 3.2, 0.0)});
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  EXPECT_TRUE(tracker.tracks().begin()->second.confirmed);
+  // In the view, but beyond where the ground was seen.
+  for (double t = 1.4; t < 5.0; t += 0.2) EXPECT_TRUE(Feed(t).ended.empty()) << t;
+  Stand(0.9, 0.0, 0.0);
+  for (double t = 5.0; t < 6.5; t += 0.2) Feed(t);
+  EXPECT_TRUE(tracker.tracks().empty());
 }
 
 TEST_F(TrackerTest, AWalkingPersonKeepsItsTrack) {
@@ -650,7 +684,18 @@ TEST_F(TrackerTest, AnAnimalBesideTheBodyStops) {
 TEST_F(TrackerTest, DepthAloneStopsOnlyWhenAsked) {
   Find lump = Thing(Kind::kUnknown, 1.3, 0.0);
   lump.cov_xx = lump.cov_yy = 0.0;
-  EXPECT_FALSE(Confirmed(tracker, lump).stop);
+  const Status shown = Confirmed(tracker, lump);
+  EXPECT_FALSE(shown.stop);
+  EXPECT_FALSE(shown.slow);
+  ASSERT_EQ(shown.tracks.size(), 1u);
+  EXPECT_EQ(shown.tracks[0].zone, Zone::kNone);
+  EXPECT_TRUE(shown.tracks[0].in_way);
+  SetUpAgain();
+  Find beside = lump;
+  beside.y = 0.7;
+  const Status passed = Confirmed(tracker, beside);
+  ASSERT_EQ(passed.tracks.size(), 1u);
+  EXPECT_FALSE(passed.tracks[0].in_way);
   TrackerConfig config;
   config.unknown_stops = true;
   Tracker strict(config);
@@ -925,7 +970,8 @@ TEST_F(TrackerTest, AFrameWithAViewThatCannotBeReadSeesNothing) {
                               {0.466, 0.0, 0.75, -0.75, nan, 4.0},  {0.466, 0.0, 0.75, -0.75, -0.1, 4.0},
                               {0.466, 0.0, 0.75, -0.75, 4.0, 0.4},  {0.466, 0.0, nan, -0.75, 0.4, 4.0},
                               {0.466, 0.0, 0.75, inf, 0.4, 4.0},    {nan, 0.0, 0.75, -0.75, 0.4, 4.0},
-                              {0.466, nan, 0.75, -0.75, 0.4, 4.0}};
+                              {0.466, nan, 0.75, -0.75, 0.4, 4.0},  {0.466, 0.0, 0.75, -0.75, 0.4, 4.0, nan},
+                              {0.466, 0.0, 0.75, -0.75, 0.4, 4.0, -0.1}};
   for (const ViewSector& view : views) {
     tracker = Tracker();
     tracker.SetSources({"stereo"});

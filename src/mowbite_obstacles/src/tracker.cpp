@@ -45,13 +45,6 @@ double LargerSigma(double xx, double xy, double yy) {
   return std::sqrt(std::max(0.0, mean + half));
 }
 
-// A find of any kind at the place of a person or animal the sensor looks at keeps that track: a model that sees only
-// legs from close by must not end it.
-bool Compatible(Kind track, Kind find) {
-  return track == find || track == Kind::kUnknown || find == Kind::kUnknown || Living(track);
-}
-
-// PERSON before ANIMAL before OBJECT before UNKNOWN: a track takes the kind of a find above its own, never one below.
 // A find cut at the lower edge of the image as a disc from its place down to where the view begins, along the ray of
 // the sensor: how near it really is stays unknown.
 Find Reaching(const Find& find, const ViewSector& view) {
@@ -67,6 +60,7 @@ Find Reaching(const Find& find, const ViewSector& view) {
   return reaching;
 }
 
+// PERSON before ANIMAL before OBJECT before UNKNOWN: a track takes the kind of a find above its own, never one below.
 int Rank(Kind kind) {
   switch (kind) {
     case Kind::kPerson:
@@ -133,10 +127,11 @@ Tracker::Tracker(TrackerConfig config) : config_(config) {}
 
 bool Readable(const Frame& frame) {
   const ViewSector& view = frame.view;
-  for (const double value : {view.x, view.y, view.angle_left, view.angle_right, view.range_min, view.range_max}) {
+  for (const double value : {view.x, view.y, view.angle_left, view.angle_right, view.range_min, view.range_max,
+                             view.shape_range}) {
     if (!std::isfinite(value)) return false;
   }
-  if (view.range_min < 0.0 || view.range_max <= view.range_min) return false;
+  if (view.range_min < 0.0 || view.range_max <= view.range_min || view.shape_range < 0.0) return false;
   for (const Find& find : frame.finds) {
     for (const double value : {find.x, find.y, find.score, find.radius, find.cov_xx, find.cov_xy, find.cov_yy}) {
       if (!std::isfinite(value)) return false;
@@ -200,6 +195,15 @@ bool Tracker::PoseAt(double stamp, Pose* pose) const {
   *pose = {stamp, Interpolate(a.x, b.x, f), Interpolate(a.y, b.y, f), InterpolateAngle(a.heading, b.heading, f),
            std::max(a.accuracy, b.accuracy), std::max(a.heading_accuracy, b.heading_accuracy)};
   return true;
+}
+
+// A find of any kind at the place of a person or animal the sensor looks at keeps that track: a model that sees only
+// legs from close by must not end it. A thing known by its shape alone does so only once it stops the mower itself: a
+// bush must not hold the place a person left.
+bool Tracker::Compatible(Kind track, Kind find) const {
+  if (track == find) return true;
+  if (track == Kind::kUnknown || find == Kind::kUnknown) return config_.unknown_stops;
+  return Living(track);
 }
 
 double Tracker::MinScore(Kind kind) const {
@@ -488,6 +492,8 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
   }
 
   // The tracks this frame did not find: a miss where their place was in view.
+  ViewSector by_shape = frame.view;
+  by_shape.range_max = std::min(by_shape.range_max, by_shape.shape_range);
   for (auto it = tracks_.begin(); it != tracks_.end();) {
     Track& track = it->second;
     if (std::find(matched.begin(), matched.end(), track.id) != matched.end()) {
@@ -499,7 +505,8 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
     const double sigma = std::min(LargerSigma(track.cov_xx, track.cov_xy, track.cov_yy),
                                   std::hypot(track.find_sigma, config_.pose_spread_free));
     const double spare = config_.view_margin + 2.0 * sigma;
-    if (!Inside(frame.view, c * dx + s * dy, -s * dx + c * dy, track.radius + spare)) {
+    const ViewSector& looked = track.kind == Kind::kUnknown ? by_shape : frame.view;
+    if (!Inside(looked, c * dx + s * dy, -s * dx + c * dy, track.radius + spare)) {
       if (track.viewed_by.empty() || track.viewed_by == frame.source) {
         track.in_view = false;
         track.free_since = -1.0;
@@ -570,20 +577,21 @@ TrackView Tracker::ViewFrom(const Track& track, const Pose& pose) const {
   view.behind = -bx - reach - body_.rear;
   view.aside = by;
   if (!track.confirmed) return view;
-  view.zone = ZoneAt(track, bx, by, body_.front, body_.rear, reach, track.stopping);
+  view.zone = ZoneAt(track.kind, bx, by, body_.front, body_.rear, reach, track.stopping);
   // Behind: the same zones with the back as the nose.
-  view.zone_behind = ZoneAt(track, -bx, by, body_.rear, body_.front, reach, track.stopping_behind);
+  view.zone_behind = ZoneAt(track.kind, -bx, by, body_.rear, body_.front, reach, track.stopping_behind);
+  view.in_way = track.kind == Kind::kUnknown && !config_.unknown_stops &&
+                ZoneAt(Kind::kObject, bx, by, body_.front, body_.rear, reach, false) == Zone::kStop;
   return view;
 }
 
-Zone Tracker::ZoneAt(const Track& track, double bx, double by, double front, double rear, double reach,
-                     bool stopping) const {
+Zone Tracker::ZoneAt(Kind kind, double bx, double by, double front, double rear, double reach, bool stopping) const {
   const double ahead = bx - reach - front;
   const double release = stopping ? config_.zone_release : 0.0;
   // How far the thing stays off the body sideways, and whether any of it is level with the body or ahead.
   const double beside = std::abs(by) - reach - body_.half_width;
   const bool not_behind = bx + reach >= -rear;
-  if (Living(track.kind)) {
+  if (Living(kind)) {
     const double off_x = std::max({-rear - bx, 0.0, bx - front});
     const double off_y = std::max(std::abs(by) - body_.half_width, 0.0);
     const bool around = std::hypot(off_x, off_y) - reach < config_.stop_living_around + release;
@@ -595,7 +603,7 @@ Zone Tracker::ZoneAt(const Track& track, double bx, double by, double front, dou
       return Zone::kStop;
     }
     if (corridor && ahead <= config_.slow_ahead) return Zone::kSlow;
-  } else if (track.kind == Kind::kObject || config_.unknown_stops) {
+  } else if (kind == Kind::kObject || config_.unknown_stops) {
     if (not_behind && beside <= config_.stop_object_margin + release && ahead <= config_.stop_object_ahead + release) {
       return Zone::kStop;
     }

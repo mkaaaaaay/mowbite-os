@@ -101,6 +101,8 @@ class ObstacleService {
   // Every frame of hw/obstacles as it came, before OnFrame: whether it saw and showed a person, for the images.
   void OnSensorFrame(const Frame& frame);
   void OnEnded(const std::vector<uint32_t>& tracks);
+  // A thing known by its shape alone lies where an object stops the mower: while it mows, the entry gets would_stop.
+  void OnInWay(uint32_t track);
   void OnImage(const Tracker& tracker, Image image);
   // What the mower did about a track (obstacles/action), for its entry. avoided with keep_out_r above 0: the circle
   // goes into the entry with OBSTACLE_AVOIDED; with 0 it leaves the entry again, also after the track ended.

@@ -8154,7 +8154,7 @@
     },
     "event.OBSTACLE_SEEN": {
       "additionalProperties": false,
-      "description": "A new entry in vision.obstacles.list; once per entry, after its photo or without one when none came. Shown only while obstacle_mode is show or more",
+      "description": "A new entry in vision.obstacles.list; once per entry, after its photo or without one when none came, none for an entry of kind UNKNOWN. Shown only while obstacle_mode is show or more",
       "properties": {
         "action": {
           "description": "What the mower did",

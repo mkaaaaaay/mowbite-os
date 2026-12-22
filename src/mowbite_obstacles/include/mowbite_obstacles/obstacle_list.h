@@ -110,8 +110,9 @@ class ObstacleList {
   uint32_t ByPhoto(const std::string& name) const;
   // Removes one entry or, with 0, all; returns the photos gone with them.
   std::vector<std::string> Remove(uint32_t id);
-  // Keeps the limits: entries not seen for days, then the least recently seen until count and bytes fit. now is
-  // unix s; 0 while the clock is not set leaves the days alone. Returns the photos gone.
+  // Keeps the limits: entries not seen for days go, then the least recently seen until count and bytes fit, those of
+  // UNKNOWN before any other. now is unix s; 0 while the clock is not set leaves the days alone. Returns the photos
+  // gone.
   std::vector<std::string> Prune(double now);
   int64_t Bytes() const;
   size_t size() const { return entries_.size(); }

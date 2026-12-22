@@ -105,6 +105,24 @@ TEST(ObstacleList, TheLeastRecentlySeenGoFirst) {
   EXPECT_EQ(list.EntryOf(2), 0u);
 }
 
+TEST(ObstacleList, ThingsKnownByTheirShapeGoBeforeAnyOther) {
+  ListLimits limits;
+  limits.entries = 2;
+  ObstacleList list(limits);
+  list.OnConfirmed(Confirmed(1, Kind::kPerson, 0.0, 0.0, 100.0, 100.0));
+  list.OnConfirmed(Confirmed(2, Kind::kUnknown, 5.0, 0.0, 200.0, 200.0));
+  list.OnConfirmed(Confirmed(3, Kind::kUnknown, 9.0, 0.0, 300.0, 300.0));
+  list.Prune(0.0);
+  EXPECT_NE(list.Get(1), nullptr);
+  EXPECT_EQ(list.Get(2), nullptr);
+  EXPECT_NE(list.Get(3), nullptr);
+  list.OnConfirmed(Confirmed(4, Kind::kObject, 12.0, 0.0, 150.0, 150.0));
+  list.Prune(0.0);
+  EXPECT_NE(list.Get(1), nullptr);
+  EXPECT_EQ(list.Get(3), nullptr);
+  EXPECT_NE(list.Get(4), nullptr);
+}
+
 TEST(ObstacleList, PhotosCountToTheBytes) {
   ListLimits limits;
   limits.bytes = 3 * kEntryBytes + 1500;
