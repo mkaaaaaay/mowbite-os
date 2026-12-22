@@ -37276,8 +37276,8 @@
             "name": "Update unterbrochen"
           },
           "en": {
-            "fix": "Make sure the power stays on and start the update again by hand.",
-            "help": "The switch to this version was interrupted, e.g. by a power failure. The mower stays on the version before.",
+            "fix": "Make sure the power stays on and start the update again manually.",
+            "help": "Switching to this version was interrupted, for example by a power failure. The mower stays on the previous version.",
             "name": "Update interrupted"
           }
         }
@@ -37462,12 +37462,12 @@
         "texts": {
           "de": {
             "fix": "Aktualisiere zuerst MowBite OS.",
-            "help": "Dieses Update braucht ein neueres MowBite OS und wird erst danach verwendet.",
+            "help": "Dieses Update braucht ein neueres MowBite OS. Bis dahin wird es nicht angewendet.",
             "name": "MowBite OS zu alt"
           },
           "en": {
             "fix": "Update MowBite OS first.",
-            "help": "This update needs a newer MowBite OS and is only used after that.",
+            "help": "This update needs a newer MowBite OS. Until then, it won't be applied.",
             "name": "MowBite OS too old"
           }
         }
@@ -37596,14 +37596,14 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Nutze weiter die vorige Version. Dieses Update wird nicht mehr von selbst installiert.",
-            "help": "Nach dem Update lief der Mäher nicht richtig, deshalb kehrt er zur vorigen Version zurück.",
-            "name": "Update nicht gesund"
+            "fix": "Sichere das Protokoll für einen Fehlerbericht.",
+            "help": "Nach dem Update lief der Mäher nicht richtig.",
+            "name": "Problem nach dem Update"
           },
           "en": {
-            "fix": "Keep using the version before. This update is not installed automatically any more.",
-            "help": "After the update the mower did not run properly, so it goes back to the version before.",
-            "name": "Update not healthy"
+            "fix": "Save the log for a bug report.",
+            "help": "The mower didn't run properly after the update.",
+            "name": "Problem after the update"
           }
         }
       },
