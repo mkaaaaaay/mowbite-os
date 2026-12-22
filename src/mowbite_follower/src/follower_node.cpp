@@ -28,6 +28,7 @@
 #include "mowbite_follower/guard.h"
 #include "mowbite_follower/path_follower.h"
 #include "mowbite_watch/attach.h"
+#include "mowbite_watch/tick_gap.h"
 
 namespace mowbite_follower {
 
@@ -472,12 +473,20 @@ class FollowerNode : public rclcpp::Node {
 
   void OnTimer() {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!active_) return;
     const double now = MonotonicSeconds();
+    const bool on_time = step_gap_.Judge(now);
+    if (!active_) return;
     const double dt = now - last_step_;
     last_step_ = now;
     if (active_->is_canceling()) {
       Finish(FollowPath::Result::REASON_CANCELED, "canceled", follower_->index());
+      return;
+    }
+    // Right after this node stood still, hw/status, pose and gate may still wait in the queue: the next step judges
+    // them, this one stands.
+    if (!on_time) {
+      RCLCPP_WARN(get_logger(), "The follower stood still for %.2f s", dt);
+      Stand();
       return;
     }
     // The pose and accuracy limit of the frame of the path; guard and controller are the same in both.
@@ -550,9 +559,7 @@ class FollowerNode : public rclcpp::Node {
                                                                   ? "the logic holds the mower"
                                                                   : "no gate from the logic");
       gated_ = true;
-      follower_->Halted();
-      wheel_step_.reset();
-      CmdPublisher().publish(geometry_msgs::msg::Twist());
+      Stand();
       return;
     }
     if (gated_) RCLCPP_INFO(get_logger(), "Going on: the gate of the logic is open");
@@ -610,6 +617,13 @@ class FollowerNode : public rclcpp::Node {
       feedback->cross_track = static_cast<float>(follower_->CrossTrack(pose.pose));
       active_->publish_feedback(feedback);
     }
+  }
+
+  // No speed in this step; what the wheels turn meanwhile is not the path's. Called with the mutex held.
+  void Stand() {
+    follower_->Halted();
+    wheel_step_.reset();
+    CmdPublisher().publish(geometry_msgs::msg::Twist());
   }
 
   // m the body is beyond the hard edges on the poses of the path round index, as planned. Called with the mutex held.
@@ -806,6 +820,8 @@ class FollowerNode : public rclcpp::Node {
   bool gate_slow_ = false;
   bool gate_ = false;
   bool gated_ = false;
+  // Below pose_timeout and gate_timeout, so no age grows over its limit in a gap that still counts as on time.
+  mowbite_watch::TickGap step_gap_{0.3};
   double speed_slow_ = 0;
   rclcpp_action::Server<FollowPath>::SharedPtr server_;
   rclcpp::Service<WaysOut>::SharedPtr ways_out_srv_;

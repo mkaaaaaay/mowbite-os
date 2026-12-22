@@ -1,11 +1,13 @@
 """A follower that stops answering in the middle of a mow path (G22): the whole stack of sim.launch.py with the blade
-allowed, as in test_mowing.py. Once the blade turns, the follower node leaves the running container with its goal
-open: no feedback and no result of its own any more. The logic has to end the path by itself: PAUSED with
-FOLLOWER_MISSING, the blade off, the mower standing.
+allowed, as in test_mowing.py. Once the blade turns, the thread of the follower is held longer than its limits for
+hw/status and the pose, and the job goes on. Then the follower node leaves the running container with its goal open: no
+feedback and no result of its own any more. The logic has to end the path by itself: PAUSED with FOLLOWER_MISSING, the
+blade off, the mower standing.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_follower_stall.py
 """
 import json
+import math
 import os
 import shutil
 import sys
@@ -20,7 +22,8 @@ from mowbite_msgs.srv import ReplaceMap, SetPose
 from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from sim_common import LATCHED, SimProbe, sim_description, sim_files, wait_until  # noqa: E402
+from sim_common import (LATCHED, SimProbe, sim_description, sim_files, stall_thread, thread_owner,  # noqa: E402
+                        wait_until)
 
 WORK = tempfile.mkdtemp(prefix="mowbite_stall_")
 STATE, FLAGS, RX, _ = sim_files(WORK)
@@ -101,6 +104,19 @@ class TestFollowerStall(unittest.TestCase):
         self.assertIsNotNone(p.event(since, "BLADES", 90, enabled=True), "the blade never ran")
         # Well on the path, between two feedbacks of the follower.
         time.sleep(2.2)
+
+    def test_02b_a_follower_that_stood_still_reads_its_queue_first(self):
+        """G34: hw/status and the pose came all the time, only the follower read them late."""
+        p = self.probe
+        since = len(p.events)
+        for _ in range(5):
+            stall_thread(thread_owner("follower"), "follower", 1.2)
+            x, y = p.pose.x, p.pose.y
+            self.assertTrue(p.wait(lambda: math.hypot(p.pose.x - x, p.pose.y - y) > 0.1, 8),
+                            [e["type"] for e in p.events[since:]])
+        time.sleep(2.0)
+        self.assertEqual([e for e in p.events[since:] if e["type"] == "STATE"], [])
+        self.assertEqual(p.robot.current_state, "MOWING")
 
     def test_03_without_an_answer_of_the_follower_the_logic_stops_mower_and_blade(self):
         p = self.probe
