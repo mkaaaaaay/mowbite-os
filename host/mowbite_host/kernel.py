@@ -18,6 +18,8 @@ KINDS = ("mowbite", "vendor")
 # kernel takes. guide_after_s: from when the app says that the mower goes back by itself. battery_after_s: from when
 # it asks for the battery to be taken off. check_s: how long after its start a kernel on trial has to be healthy.
 LIMITS = {"battery_min": 50, "expected_s": 60, "guide_after_s": 180, "battery_after_s": 1080, "check_s": 600}
+# Until this uptime (s) a missing check may be a driver that is still coming up.
+SETTLE_S = 60
 TIMES = ("expected_s", "guide_after_s", "battery_after_s", "check_s")
 # Why the starter kept the fixed kernel, as KERNEL_FALLBACK names it; any other code of it is STARTER_ERROR.
 STARTER_REASONS = {"SHA_MISMATCH": "SHA_MISMATCH", "COUNT_EXHAUSTED": "COUNT_EXHAUSTED", "NO_MODULES": "NO_MODULES",
@@ -69,6 +71,25 @@ def checks(paths):
 
 def report(paths):
     return {"kernel": kernel(paths), "checks": checks(paths)}
+
+
+# Seconds since the start of the kernel, None when unreadable.
+def uptime(paths):
+    try:
+        return float((files.read_text(paths.uptime) or "").split()[0])
+    except (ValueError, IndexError):
+        return None
+
+
+# The installer judges a MowBite kernel by the first report it gets: BUSY, so that it asks again, while a check is
+# missing shortly after the start.
+def wait_for_drivers(paths):
+    up = uptime(paths)
+    if up is None or up >= SETTLE_S or kernel(paths)["kind"] != "mowbite":
+        return
+    missing = [name for name, state in checks(paths).items() if state == "missing"]
+    if missing:
+        raise Refused("BUSY", f"the kernel still brings up: {', '.join(missing)}")
 
 
 @functools.lru_cache(maxsize=4)

@@ -745,6 +745,30 @@ class KernelTest(CallsBase):
         self.assertEqual(result["kernel_proof"], want)
         self.assertNotIn("kernel_proof", self.answer("host.confirm_start")["result"])
 
+    # A camera that comes up late does not fail the kernel: the installer asks again, the trial period goes on.
+    def test_confirm_start_waits_for_late_drivers(self):
+        camera = self.paths.prefix + self.rules["cameras"]["all"][0]
+        challenge = {"challenge": "cd" * 16}
+        self.write(self.paths.osrelease, "6.12.123-13-mowbite\n")
+        self.write(self.paths.uptime, "10.50 20.00\n")
+        self.write(self.paths.trial, "")
+        os.remove(camera)
+        error = self.answer("host.confirm_start", challenge)["error"]["data"]
+        self.assertEqual((error["reason"], error["message"]), ("BUSY", "the kernel still brings up: cameras"))
+        self.assertTrue(os.path.exists(self.paths.trial))
+        os.remove(self.paths.trial)
+        self.write(self.paths.uptime, "60.00 100.00\n")
+        result = self.answer("host.confirm_start", challenge)["result"]
+        self.assertEqual(result["checks"]["cameras"], "missing")
+        self.write(self.paths.uptime, "12.00 20.00\n")
+        self.write(camera, "")
+        self.assertEqual(self.answer("host.confirm_start", challenge)["result"]["checks"]["cameras"], "ok")
+        # Neither without a challenge nor for the kernel of the vendor.
+        os.remove(camera)
+        self.assertIn("result", self.answer("host.confirm_start"))
+        self.write(self.paths.osrelease, "5.10.209\n")
+        self.assertIn("result", self.answer("host.confirm_start", challenge))
+
     # A name alone (ttyS9, watchdog0) can belong to another device: these rules name the device bound to its driver.
     def test_the_rules_name_devices_bound_to_their_drivers(self):
         for name in ("cameras", "imu", "mcu", "npu", "watchdog"):

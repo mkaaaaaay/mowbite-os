@@ -428,6 +428,8 @@ class Host:
         challenge = _text(params, "challenge", required=False)
         if challenge is not None and not CHALLENGE.fullmatch(challenge):
             raise Invalid("challenge has to be 32 to 128 hex digits")
+        if challenge is not None and self._tron():
+            kernel.wait_for_drivers(self.paths)
         result = trial.confirm(self.paths, self.run_command, self.watch.read(),
                                self.updater.state.get("first") is True, challenge)
         if self._tron():

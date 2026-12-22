@@ -413,10 +413,8 @@ class KernelUpdates:
         return (files.read_text(self.paths.boot_id) or "").strip()
 
     def _uptime(self):
-        try:
-            return float((files.read_text(self.paths.uptime) or "").split()[0])
-        except (ValueError, IndexError):
-            return time.monotonic() - self._kernel_born
+        up = kernel.uptime(self.paths)
+        return time.monotonic() - self._kernel_born if up is None else up
 
     # Whether the kernel that runs and MowBite OS on it came up: (True, line) once every check of the kernel is ok
     # and the OS answered healthy for the stable time of a switch without starting again, (False, why) once over()
