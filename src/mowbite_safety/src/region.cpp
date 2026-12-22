@@ -32,6 +32,14 @@ Point2 ToPoint(const json& p, const std::string& where) {
   return point;
 }
 
+Ring ToRing(const json& entry, const std::string& where) {
+  if (!entry.contains("outline") || !entry["outline"].is_array()) throw BadMap(where + ": no outline");
+  Ring ring;
+  for (const auto& p : entry["outline"]) ring.push_back(ToPoint(p, where));
+  if (OpenSize(ring) < 3) throw BadMap(where + ": fewer than 3 points");
+  return ring;
+}
+
 const json& Properties(const json& entry, const std::string& where) {
   static const json kNone = json::object();
   if (!entry.contains("properties")) return kNone;
@@ -89,12 +97,18 @@ std::optional<Region> ParseRegion(const std::string& map_json, std::string* erro
       if (properties.contains("type") && !properties["type"].is_string()) throw BadMap(where + ": type is not a text");
       const std::string type = properties.value("type", "");
       // decor and draft areas are neither allowed nor obstacles.
-      if (!Active(properties, where) || (type != "mow" && type != "nav" && type != "obstacle")) continue;
-      if (!entry.contains("outline") || !entry["outline"].is_array()) throw BadMap(where + ": no outline");
-      Ring ring;
-      for (const auto& p : entry["outline"]) ring.push_back(ToPoint(p, where));
-      if (OpenSize(ring) < 3) throw BadMap(where + ": fewer than 3 points");
-      (type == "obstacle" ? region.obstacles : region.allowed).push_back(std::move(ring));
+      const bool active = Active(properties, where);
+      const bool drivable = type == "mow" || type == "nav";
+      if (!drivable && (type != "obstacle" || !active)) continue;
+      if (!active) {
+        // Left out, a malformed one only keeps the mower from leaving it.
+        try {
+          region.inactive.push_back(ToRing(entry, where));
+        } catch (const BadMap&) {
+        }
+        continue;
+      }
+      (drivable ? region.allowed : region.obstacles).push_back(ToRing(entry, where));
     }
     if (j.contains("docking_stations")) {
       if (!j["docking_stations"].is_array()) throw BadMap("docking_stations is not a list");

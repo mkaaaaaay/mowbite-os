@@ -128,6 +128,8 @@ void SafetyFilter::OnDockPose(double x, double y, double accuracy, bool heading_
 void SafetyFilter::SetMap(const std::string& map_json) {
   region_ = ParseRegion(map_json, &region_error_);
   allowed_.clear();
+  leaving_.clear();
+  map_new_ = true;
   if (!region_) return;
   allowed_ = region_->allowed;
   if (region_->station) {
@@ -229,7 +231,14 @@ std::string SafetyFilter::AlignMoveProblem(double now) {
   const Pose& pose = *pose_;        // NOLINT(bugprone-unchecked-optional-access)
   const Region& region = *region_;  // NOLINT(bugprone-unchecked-optional-access)
   if (!align_start_) {
-    const std::string room = CircleProblem(region, pose.x, pose.y, body_radius_ + kAlignDistance + kAlignMargin);
+    const double radius = body_radius_ + kAlignDistance + kAlignMargin;
+    std::string room = CircleProblem(region, pose.x, pose.y, radius);
+    if (!room.empty() && !BladeMayTurn(now)) {
+      Region inactive;
+      inactive.allowed = region.inactive;
+      inactive.obstacles = region.obstacles;
+      if (CircleProblem(inactive, pose.x, pose.y, radius).empty()) room.clear();
+    }
     if (!room.empty()) return "too little room for the alignment: " + room;
     align_start_ = Point2{pose.x, pose.y};
     align_start_s_ = now;
@@ -271,9 +280,34 @@ std::string SafetyFilter::FenceProblem(double x, double y) const {
       return Format("base_link is %.2f m inside an obstacle at (%.2f, %.2f)", depth, x, y);
     }
   }
-  const double outside = OutsideDistance(x, y);
+  double outside = OutsideDistance(x, y);
+  for (const auto& ring : leaving_) {
+    outside = InsideRing(ring, x, y) ? 0 : std::min(outside, DistanceToRing(ring, x, y));
+  }
   if (outside > config_.fence_margin) {
     return Format("base_link is %.2f m outside of the allowed areas at (%.2f, %.2f)", outside, x, y);
+  }
+  return "";
+}
+
+std::string SafetyFilter::LeaveProblem(double x, double y, double now) {
+  const bool begins = moving_ != Source::kFollower || map_new_;
+  map_new_ = false;
+  const double outside = OutsideDistance(x, y);
+  if (begins) {
+    leaving_.clear();
+    for (const auto& ring : region_->inactive) {  // NOLINT(bugprone-unchecked-optional-access)
+      if (!InsideRing(ring, x, y)) continue;
+      if (outside > config_.fence_margin || DistanceToRing(ring, x, y) > kInactiveDepth) leaving_.push_back(ring);
+    }
+  }
+  if (leaving_.empty()) return "";
+  const bool here = std::any_of(leaving_.begin(), leaving_.end(), [&](const Ring& r) { return InsideRing(r, x, y); });
+  if (outside == 0 && !here) leaving_.clear();
+  if (outside > config_.fence_margin && BladeMayTurn(now)) {
+    if (begins || !blade_on_) return "on an inactive area, waits for the blade to stand";
+    // Commanded on, the plain fence counts.
+    leaving_.clear();
   }
   return "";
 }
@@ -319,7 +353,13 @@ std::string SafetyFilter::MoveProblem(Source source, double linear, double angul
   } else if (source == Source::kFollower || source == Source::kCalibration) {
     std::string problem = AutonomousProblem(now);
     if (!problem.empty()) return problem;
-    // AutonomousProblem found nothing, so pose_ is there.
+    // AutonomousProblem found nothing, so pose_ and region_ are there.
+    if (source == Source::kFollower) {
+      problem = LeaveProblem(pose_->x, pose_->y, now);  // NOLINT(bugprone-unchecked-optional-access)
+      if (!problem.empty()) return problem;
+    } else {
+      leaving_.clear();
+    }
     fence = FenceProblem(pose_->x, pose_->y);  // NOLINT(bugprone-unchecked-optional-access)
   } else if (source == Source::kAlign) {
     std::string problem = AlignProblem(now);
@@ -538,6 +578,10 @@ void SafetyFilter::OnRest(bool wheels_at_rest, bool blade_at_rest, bool blade_ma
   wheels_at_rest_ = wheels_at_rest;
   blade_at_rest_ = blade_at_rest;
   blade_may_turn_ = blade_may_turn;
+}
+
+void SafetyFilter::OnBlade(bool on) {
+  blade_on_ = on;
 }
 
 void SafetyFilter::OnLogicState(bool idle, double now) {

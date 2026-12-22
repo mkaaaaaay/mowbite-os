@@ -33,6 +33,18 @@ const char* kFarStation = R"({
   "docking_stations": [{"position": {"x": -5, "y": 3}, "heading": 3.141592653589793}]
 })";
 
+// The lawn with a second one east of it that is inactive or not.
+std::string East(const char* active) {
+  return std::string(R"({"areas": [
+    {"id": "a", "outline": [{"x": 0, "y": 0}, {"x": 10, "y": 0}, {"x": 10, "y": 6}, {"x": 0, "y": 6}],
+     "properties": {"type": "mow"}},
+    {"id": "b", "outline": [{"x": 10, "y": 0}, {"x": 18, "y": 0}, {"x": 18, "y": 6}, {"x": 10, "y": 6}],
+     "properties": {"type": "mow", "active": )") + active + "}}]}";
+}
+const std::string kEastOff = East("false"), kEastOn = East("true");
+const char* const kInactiveEast = kEastOff.c_str();
+const char* const kActiveEast = kEastOn.c_str();
+
 // Runs the filter in steps of 20 ms with the inputs below, like the IMU and the pose arrive.
 class FilterTest : public ::testing::Test {
  protected:
@@ -390,6 +402,125 @@ TEST_F(FilterTest, FenceLatchesForTheFollowerOnly) {
   Run(now_ + 0.1);
   EXPECT_TRUE(Moves(Cmd(Source::kTeleop, 0.2))) << filter_.LastRefusal();
   EXPECT_EQ(filter_.Latched(), 0u);
+}
+
+// Standing on an inactive area, the follower may leave it with the blade at rest; once off it stays outside.
+TEST_F(FilterTest, TheFollowerLeavesTheInactiveAreaItStandsOnWithTheBladeAtRest) {
+  filter_.SetMap(kInactiveEast);
+  const auto at = [&](double x, bool blade_may_turn) {
+    x_ = x;
+    Run(now_ + 0.1);
+    filter_.OnRest(false, !blade_may_turn, blade_may_turn, now_);
+  };
+  at(14, true);
+  EXPECT_EQ(Cmd(Source::kFollower, 0.2).refusal, "on an inactive area, waits for the blade to stand");
+  at(14, false);
+  EXPECT_TRUE(Moves(Cmd(Source::kFollower, 0.2))) << filter_.LastRefusal();
+  // A stop on the way ends nothing.
+  EXPECT_TRUE(Stops(Cmd(Source::kFollower, 0)));
+  for (const double x : {13.0, 12.0, 11.0, 10.3, 9.9, 9.5, 10.5}) {
+    at(x, false);
+    EXPECT_TRUE(Moves(Cmd(Source::kFollower, 0.2))) << x << ": " << filter_.LastRefusal();
+  }
+  EXPECT_EQ(filter_.Latched(), 0u);
+  at(10.7, false);
+  EXPECT_NE(Cmd(Source::kFollower, 0.2).refusal, "");
+  EXPECT_EQ(filter_.Latched(), kReasonFence);
+}
+
+TEST_F(FilterTest, TheBladeOnTheWayOffAnInactiveAreaLatchesFence) {
+  filter_.SetMap(kInactiveEast);
+  x_ = 14;
+  Run(now_ + 0.1);
+  filter_.OnRest(true, true, false, now_);
+  ASSERT_TRUE(Moves(Cmd(Source::kFollower, 0.2))) << filter_.LastRefusal();
+  // A speed other than 0 without the blade on: it stops and waits.
+  Run(now_ + 0.1);
+  filter_.OnBlade(false);
+  filter_.OnRest(false, false, true, now_);
+  EXPECT_TRUE(Stops(Cmd(Source::kFollower, 0.2)));
+  EXPECT_EQ(filter_.Latched(), 0u);
+  filter_.OnRest(false, true, false, now_);
+  ASSERT_TRUE(Moves(Cmd(Source::kFollower, 0.2))) << filter_.LastRefusal();
+  Run(now_ + 0.1);
+  filter_.OnBlade(true);
+  filter_.OnRest(false, false, true, now_);
+  EXPECT_NE(Cmd(Source::kFollower, 0.2).refusal, "");
+  EXPECT_EQ(filter_.Latched(), kReasonFence);
+}
+
+// Beginning near an allowed area or in the zone of the station, the way out may lead deeper first; a drive of another
+// source in between leaves nothing open.
+TEST_F(FilterTest, TheWayOffAnInactiveAreaMayBeginNearAnAllowedOne) {
+  const std::string station = kEastOff.substr(0, kEastOff.size() - 1) +
+                              R"(, "docking_stations": [{"position": {"x": 14, "y": 3}, "heading": 0}]})";
+  filter_.SetMap(station.c_str());
+  filter_.OnBlade(false);
+  const auto drives = [&](double x, double y) {
+    x_ = x;
+    y_ = y;
+    Run(now_ + 0.1);
+    filter_.OnRest(false, true, false, now_);
+    return Moves(Cmd(Source::kFollower, 0.2));
+  };
+  // The zone of the station lies from 11.9 to 14.15 m, 0.1 m to each side of y 3.
+  for (const auto& [x, y] : {std::pair{13.0, 3.0}, {13.0, 4.0}, {12.5, 3.0}, {12.0, 1.5}, {10.4, 1.5}, {9.0, 1.5}}) {
+    EXPECT_TRUE(drives(x, y)) << x << ", " << y << ": " << filter_.LastRefusal();
+  }
+  Cmd(Source::kFollower, 0);
+  // The blade still shown as on at the first command.
+  filter_.OnBlade(true);
+  filter_.OnRest(false, false, true, now_);
+  x_ = 10.4;
+  Run(now_ + 0.1);
+  EXPECT_TRUE(Moves(Cmd(Source::kFollower, 0.2))) << filter_.LastRefusal();
+  filter_.OnBlade(false);
+  EXPECT_TRUE(drives(11.2, 1.0)) << filter_.LastRefusal();
+  Cmd(Source::kFollower, 0);
+  EXPECT_TRUE(Moves(Cmd(Source::kTeleop, 0.2))) << filter_.LastRefusal();
+  Cmd(Source::kTeleop, 0);
+  Cmd(Source::kFollower, 0);
+  EXPECT_TRUE(drives(9.0, 1.0)) << filter_.LastRefusal();
+  EXPECT_EQ(filter_.Latched(), 0u);
+  EXPECT_FALSE(drives(11.0, 1.0));
+  EXPECT_EQ(filter_.Latched(), kReasonFence);
+}
+
+// Mowing while its area is set to inactive: it stops, and leaves once the blade stands.
+TEST_F(FilterTest, AnAreaSetToInactiveUnderTheMowerStopsItWithoutALatch) {
+  filter_.SetMap(kActiveEast);
+  x_ = 14;
+  Run(now_ + 0.1);
+  filter_.OnRest(false, false, true, now_);
+  ASSERT_TRUE(Moves(Cmd(Source::kFollower, 0.2))) << filter_.LastRefusal();
+  filter_.SetMap(kInactiveEast);
+  const Decision d = Cmd(Source::kFollower, 0.2);
+  EXPECT_TRUE(Stops(d));
+  EXPECT_NE(d.refusal, "");
+  EXPECT_EQ(filter_.Latched(), 0u);
+  Run(now_ + 0.1);
+  filter_.OnRest(true, true, false, now_);
+  EXPECT_TRUE(Moves(Cmd(Source::kFollower, 0.2))) << filter_.LastRefusal();
+}
+
+// Driven into it, or outside of every area: the fence as ever.
+TEST_F(FilterTest, AnInactiveAreaIsNoWayIn) {
+  for (const double y : {3.0, 8.0}) {
+    SafetyFilter filter = Ready(1.0, SafetyConfig{}, kInactiveEast);
+    filter.OnCommand(Source::kFollower, 0, 0, 1.0);
+    filter.OnPose(9, 3, 0.02, true, 1.0);
+    filter.OnRest(false, true, false, 1.0);
+    ASSERT_TRUE(Moves(filter.OnCommand(Source::kFollower, 0.2, 0, 1.0)));
+    filter.OnPose(11, y, 0.02, true, 1.1);
+    EXPECT_NE(filter.OnCommand(Source::kFollower, 0.2, 0, 1.1).refusal, "");
+    EXPECT_EQ(filter.Latched(), kReasonFence);
+  }
+  SafetyFilter filter = Ready(1.0, SafetyConfig{}, kInactiveEast);
+  filter.OnCommand(Source::kCalibration, 0, 0, 1.0);
+  filter.OnPose(14, 3, 0.02, true, 1.0);
+  filter.OnRest(true, true, false, 1.0);
+  EXPECT_NE(filter.OnCommand(Source::kCalibration, 0.2, 0, 1.0).refusal, "");
+  EXPECT_EQ(filter.Latched(), kReasonFence);
 }
 
 TEST_F(FilterTest, ObstaclesHaveASmallMargin) {
@@ -1564,6 +1695,17 @@ TEST_F(AlignTest, StartsOnlyWithRoomAroundInOneAreaClearOfObstacles) {
   x_ = 7.5;
   Run(now_ + 0.1);
   EXPECT_TRUE(Moves(Cmd(Source::kAlign, 0.2))) << filter_.LastRefusal();
+}
+
+TEST_F(AlignTest, StartsOnAnInactiveAreaWithTheBladeAtRest) {
+  filter_.SetMap(kInactiveEast);
+  x_ = 14;
+  Run(now_ + 0.1);
+  filter_.OnRest(true, false, true, now_);
+  EXPECT_EQ(Cmd(Source::kAlign, 0.2).refusal.rfind("too little room for the alignment", 0), 0u);
+  filter_.OnRest(true, true, false, now_);
+  EXPECT_TRUE(Moves(Cmd(Source::kAlign, 0.2))) << filter_.LastRefusal();
+  EXPECT_EQ(filter_.Latched(), 0u);
 }
 
 TEST_F(AlignTest, LeavingItsCircleLatchesFence) {

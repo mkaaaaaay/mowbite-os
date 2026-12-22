@@ -33,6 +33,20 @@ const char* kMap = R"({
   ]
 })";
 
+TEST(Region, KeepsInactiveAreasApartAndLeavesOutAMalformedOne) {
+  std::string error;
+  const auto region = ParseRegion(R"({"areas": [
+    {"outline": [{"x": 0, "y": 0}, {"x": 1, "y": 0}, {"x": 1, "y": 1}], "properties": {"type": "nav", "active": false}},
+    {"outline": [{"x": 0, "y": 0}], "properties": {"type": "mow", "active": false}},
+    {"outline": [{"x": 0, "y": 0}, {"x": 1, "y": 0}, {"x": 1, "y": 1}],
+     "properties": {"type": "obstacle", "active": false}}]})",
+                                  &error);
+  ASSERT_TRUE(region) << error;
+  EXPECT_EQ(region->inactive.size(), 1u);
+  EXPECT_TRUE(region->allowed.empty());
+  EXPECT_TRUE(region->obstacles.empty());
+}
+
 }  // namespace
 
 TEST(Region, InsideOutsideAndDistance) {

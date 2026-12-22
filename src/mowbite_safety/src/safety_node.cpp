@@ -115,6 +115,7 @@ class SafetyNode : public rclcpp::Node {
       filter_.Call<&SafetyFilter::OnHardware>(msg->emergency || !msg->telemetry_ok, msg->emergency_reason, now);
       filter_.Call<&SafetyFilter::OnRest>(msg->wheels_at_rest, msg->blade_at_rest, mowbite_msgs::BladeMayTurn(*msg),
                                           now);
+      filter_.Call<&SafetyFilter::OnBlade>(msg->blade_on);
       if (!pending_stops_.empty() && filter_.View().RemoteStopShown(now)) AnswerStops(true, "");
     });
     state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(

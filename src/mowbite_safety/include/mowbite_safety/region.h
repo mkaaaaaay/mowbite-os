@@ -27,9 +27,11 @@ struct Station {
 };
 
 // Where autonomous drives may take base_link, read from map.json: the active mow and navigation areas outside of the
-// active obstacles, and the line of the active docking station.
+// active obstacles, and the line of the active docking station. inactive: the inactive mow and navigation areas, which
+// a mower that stands on one may leave.
 struct Region {
   std::vector<Ring> allowed;
+  std::vector<Ring> inactive;
   std::vector<Ring> obstacles;
   std::optional<Station> station;
 };

@@ -42,13 +42,17 @@ constexpr double kSetupMotionTimeout = 0.6;
 // The alignment drive (G9: nothing watches behind the mower, and without a heading S2 cannot tell where ahead is):
 // straight forwards only, at most kAlignMaxLinear m/s, with a pose of dock_max_position_accuracy (RTK fixed) and the
 // body known. Its first move takes the pose as its start, and only if the circle of the body radius + kAlignDistance +
-// kAlignMargin around it lies inside one allowed area and clear of every obstacle. base_link farther than
-// kAlignDistance + kAlignMargin from the start latches FENCE. A move lasts kAlignMaxMove s at most, then it waits for
-// a zero; a zero of its own, a stop or another source that drives ends the start.
+// kAlignMargin around it lies inside one allowed area, or with the blade at rest one inactive area, and clear of every
+// obstacle. base_link farther than kAlignDistance + kAlignMargin from the start latches FENCE. A move lasts
+// kAlignMaxMove s at most, then it waits for a zero; a zero of its own, a stop or another source that drives ends the
+// start.
 constexpr double kAlignMaxLinear = 0.2;
 constexpr double kAlignDistance = 1.0;
 constexpr double kAlignMargin = 0.2;
 constexpr double kAlignMaxMove = 8.0;
+
+// m into an inactive area from which on the logic takes the mower for standing on it.
+constexpr double kInactiveDepth = 0.1;
 
 // The reason bits of hw/status the filter latches over hw/emergency.
 constexpr uint32_t kReasonTilt = 1u << 13;
@@ -90,6 +94,9 @@ struct SafetyConfig {
   double dock_accuracy_per_m = 0.09;
   // FENCE: an autonomous drive with base_link farther than fence_margin m outside of the allowed areas, or deeper than
   // obstacle_margin m in an obstacle. The follower stops at 0.5 m already, so this only acts when it does not.
+  // A drive of the follower that begins on an inactive area, deeper than kInactiveDepth, may leave it with the blade at
+  // rest, and so may one under way when the map changes: that area counts as allowed until base_link is off it and on
+  // an allowed one. The blade commanded on ends that; while it only runs down the drive waits.
   double fence_margin = 0.6;
   double obstacle_margin = 0.1;
   // The zone of the docking station: the longest approach and undocking of params.set (2 m) and the corridor of the
@@ -200,6 +207,8 @@ class SafetyFilter {
 
   // From the hw/status of OnHardware: its proof of rest (wheels_at_rest, blade_at_rest) and BladeMayTurn.
   void OnRest(bool wheels_at_rest, bool blade_at_rest, bool blade_may_turn, double now);
+  // From the same hw/status: the blade is commanded on.
+  void OnBlade(bool on);
   // robot_state of the logic: idle is IDLE without a sub state, no job that may move the mower or the blade.
   void OnLogicState(bool idle, double now);
   // The stop without a login (G51, N1): at rest only with a recent hw/status that proves wheels and blade at rest, the
@@ -256,6 +265,9 @@ class SafetyFilter {
   double OutsideDistance(double x, double y) const;
   // Empty if base_link may be at (x, y), else why not.
   std::string FenceProblem(double x, double y) const;
+  // Whether the follower may leave the inactive area it stands on: takes it into leaving_. Why it has to wait for the
+  // blade first, else empty.
+  std::string LeaveProblem(double x, double y, double now);
   // The same for (x, y) in the station frame.
   std::string DockFenceProblem(double x, double y) const;
   // Why a moving command of source may not pass, empty if it may; latches FENCE.
@@ -272,6 +284,7 @@ class SafetyFilter {
   bool wheels_at_rest_ = false;
   bool blade_at_rest_ = false;
   bool blade_may_turn_ = true;
+  bool blade_on_ = true;
   // The last robot_state and when it came.
   std::optional<double> logic_s_;
   bool logic_idle_ = false;
@@ -309,6 +322,9 @@ class SafetyFilter {
   std::optional<Region> region_;
   // The allowed areas of the region and the zone of its station.
   std::vector<Ring> allowed_;
+  // The inactive areas the follower leaves now, and whether the map is new since its last move.
+  std::vector<Ring> leaving_;
+  bool map_new_ = false;
   std::string region_error_ = "no map yet";
   bool map_fits_ = false;
   std::array<SourceState, 7> sources_;
