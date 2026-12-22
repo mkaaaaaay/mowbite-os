@@ -778,12 +778,15 @@ class KernelWrite(unittest.TestCase):
         self.assertIn("ExecStart=/usr/lib/mowbite/kernel-write deadline", unit("mowbite-kernel-deadline.service"))
         self.assertIn("OnBootSec=15min", unit("mowbite-kernel-deadline.timer"))
         # The OS starts held while the kernel runs on trial, also without a kernel update from the host.
-        self.assertIn("ConditionPathExists=|" + kw.TRIAL_MARK, unit("mowbite-update-recover.service"))
+        for mark in (kw.TRIAL_MARK, kw.PROBE_MARK):
+            self.assertIn("ConditionPathExists=|" + mark, unit("mowbite-update-recover.service"))
+        # The starter runs for a selection and for the trial start of the installer, the deadline for a selection.
         conditions = {name: [line for line in unit(name) if line.startswith("Condition")] for name in (
             "mowbite-kernel-start.service", "mowbite-kernel-deadline.service", "mowbite-kernel-deadline.timer")}
         select = kw.STATE_DIR + "/select.json"
         self.assertEqual(conditions, {
-            "mowbite-kernel-start.service": ["ConditionPathExists=" + select],
+            "mowbite-kernel-start.service": ["ConditionPathExists=|" + select,
+                                             "ConditionPathExists=|" + kw.TRIAL_NOTE],
             "mowbite-kernel-deadline.service": ["ConditionPathExists=" + select],
             "mowbite-kernel-deadline.timer": ["ConditionPathExists=" + select]})
         # Beside the data of the OS, never in a folder of its user.
@@ -1193,6 +1196,93 @@ class KernelWrite(unittest.TestCase):
                 self.assertEqual((os.stat(folder).st_mode & 0o777, modes), (0o755, {0o755, 0o644}))
 
     # --- the trial start of the installer -------------------------------------------------------------------------
+
+    def test_the_trial_start_of_the_installer_is_marked(self):
+        def note(text):
+            with open(self.path("etc/mowbite/kernel-trial.json"), "w") as f:
+                f.write(text)
+
+        def vendor():
+            put(self.dev("mmcblk0p3"), self.vendor)
+
+        def no_boot():
+            put(self.dev("mmcblk0p3"), bytes(64))
+
+        ours = json.dumps({"release": NEW, "boot_itb": {"size": 1, "sha256": "0" * 64}})
+        # name: what runs, the changes, the mark of the installer's trial, the one of a kernel from the app
+        cases = {
+            "its kernel runs, boot holds another": (NEW, [lambda: note(ours)], True, False),
+            "its kernel runs, boot holds the vendor's": (NEW, [lambda: note(ours), vendor], True, False),
+            "its kernel runs, boot cannot be read": (NEW, [lambda: note(ours), no_boot], True, False),
+            "before the trial": (OLD, [lambda: note(ours)], False, False),
+            "its kernel is in boot": (NEW, [lambda: note(ours), lambda: put(self.dev("mmcblk0p3"), self.image())],
+                                      False, False),
+            "no note": (NEW, [], False, False),
+            "a damaged note": (NEW, [lambda: note("[")], False, False),
+            "a note of another shape": (NEW, [lambda: note("[]")], False, False),
+            "its kernel runs, an older selection names another": (
+                NEW, [self.installed, lambda: self.select(release=NEWER), lambda: note(ours)], True, False),
+            "its kernel runs, an older selection names another, boot cannot be read": (
+                NEW, [self.installed, lambda: self.select(release=NEWER), lambda: note(ours), no_boot], True, False),
+            "its kernel runs, an older selection names it": (
+                NEW, [self.installed, lambda: self.select(confirmed=False), lambda: note(ours)], True, False),
+            "its kernel runs, an older selection confirms it": (
+                NEW, [self.installed, lambda: note(ours), vendor], True, False),
+            "its kernel runs, an older selection is damaged": (
+                NEW, [self.installed, self.damage_selection, lambda: note(ours)], True, False),
+            "another kernel runs, the selection is damaged": (
+                NEWER, [self.installed, self.damage_selection, lambda: note(ours)], False, True),
+        }
+        for name, (runs, changes, probe, trial) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                for change in changes:
+                    change()
+                self.run_kernel(runs)
+                for _ in range(2):
+                    self.start()
+                    for mark, there in (("kernel-probe", probe), ("kernel-trial", trial)):
+                        path = self.path("run/mowbite", mark)
+                        self.assertEqual(load(path) if os.path.exists(path) else None,
+                                         {"release": runs} if there else None, mark)
+
+    def test_a_selection_from_before_an_install_starts_nothing(self):
+        # Installed again with the kernel the app had selected: the vendor kernel in boot, a new rootfs with the
+        # modules of that kernel, recovery and /userdata as before.
+        for name, change in (("confirmed", lambda: None), ("damaged", self.damage_selection)):
+            with self.subTest(name):
+                self.setUp()
+                self.installed()
+                self.ok("cleanup")
+                change()
+                put(self.dev("mmcblk0p3"), self.vendor)
+                with open(self.path("etc/mowbite/kernel-trial.json"), "w") as f:
+                    json.dump({"release": NEW}, f)
+                self.run_kernel("5.10.209")
+                with mock.patch.object(kw, "remove", side_effect=OSError(errno.EROFS, "Read-only file system")):
+                    self.assertEqual(self.start(), ("boot", "IO", False))
+                self.assertEqual(self.start(), ("boot", "NO_SELECTION", False))
+                self.assertFalse(os.path.exists(self.path("userdata/mowbite-kernel/select.json")))
+                self.run_kernel(NEW)
+                self.assertEqual(self.start(), ("boot", "NO_SELECTION", False))
+                self.assertEqual(load(self.path("run/mowbite/kernel-probe")), {"release": NEW})
+
+    def test_the_note_of_the_installer_goes_once_boot_holds_its_kernel(self):
+        path = self.path("etc/mowbite/kernel-trial.json")
+        with open(path, "w") as f:
+            json.dump({"release": NEW}, f)
+        # Before the trial, in it and after one that failed the note stays.
+        for runs in (OLD, NEW, OLD):
+            self.run_kernel(runs)
+            self.start()
+            self.assertTrue(os.path.exists(path), runs)
+        # The installer wrote that kernel into boot.
+        put(self.dev("mmcblk0p3"), self.image())
+        self.run_kernel(NEW)
+        self.assertEqual(self.start(), ("boot", "NO_SELECTION", False))
+        self.assertFalse(os.path.exists(path))
+        for mark in (kw.PROBE_MARK, kw.TRIAL_MARK):
+            self.assertFalse(os.path.exists(kw.p(mark)), mark)
 
     # --- the Tron -------------------------------------------------------------------------------------------------
 

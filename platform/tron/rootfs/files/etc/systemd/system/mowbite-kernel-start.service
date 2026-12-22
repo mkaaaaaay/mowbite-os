@@ -6,7 +6,9 @@ RequiresMountsFor=/userdata
 After=local-fs.target mowbite-crash.service
 Before=sysinit.target shutdown.target
 Conflicts=shutdown.target
-ConditionPathExists=/userdata/mowbite-kernel/select.json
+ConditionPathExists=|/userdata/mowbite-kernel/select.json
+# The trial start of the installer is marked too, so MowBite OS starts held in it; the note goes after the trial.
+ConditionPathExists=|/etc/mowbite/kernel-trial.json
 
 [Service]
 Type=oneshot

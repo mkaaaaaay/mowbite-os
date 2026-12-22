@@ -675,31 +675,34 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
    root beside the data of the OS (Tron: `/userdata/mowbite-kernel`), never inside it, where the user of the OS could
    swap the folder, and let every step refuse a state that anyone but root may change; the starter then stays on the
    fixed kernel. Early in each start the starter (`mowbite-kernel-start`) counts one start down and restarts into it;
-   any doubt stays on the fixed kernel. That restart empties `/run`: order the starter after the crash record of step 4
-   and let it take the record along, or nobody notices a crash of the kernel from the app. The record counts once, in
-   the start that goes on. The host confirms a healthy kernel (three starts). A timer (`mowbite-kernel-deadline`, 15
-   min) sends an unconfirmed kernel back when the host never confirms, never while the fixed kernel runs. Print each
-   decision before asking for the restart, and let both units take SIGTERM as success: the restart ends them.
+   any doubt stays on the fixed kernel. Under the vendor kernel it drops the selection: an install put that kernel
+   back, and the selection of the system before it may name the very kernel the installer brings on trial. The restart
+   into the selected kernel empties `/run`: order the starter after the crash record of step 4 and let it take the
+   record along, or nobody notices a crash of the kernel from the app. The record counts once, in the start that goes
+   on. The host confirms a healthy kernel (three starts). A timer (`mowbite-kernel-deadline`, 15 min) sends an
+   unconfirmed kernel back when the host never confirms, never while the fixed kernel runs. Print each decision before
+   asking for the restart, and let both units take SIGTERM as success: the restart ends them.
    `update.json` beside `checks.json` gives the host the battery minimum for a kernel update and the times the app
    shows around the restarts (`expected_s`, `guide_after_s`, `battery_after_s`, `check_s`), measured on the mower.
-7. The host offers kernels as `kernel` of `update.status` (`host/mowbite_host/kernel_update.py`) once the mower runs
-   a `-mowbite` kernel, the helper is executable at `/usr/lib/mowbite/kernel-write` and `allowed_signers` names a key
-   for the namespace `mowbite-kernel`. It talks to the helper only (`kernel.Writer`: one JSON line per step with
-   `running`, `boot`, `vendor_exit`, `state`, `selection`, `start`) and never writes a partition. From the switch to
-   the result it keeps the update in `/var/lib/mowbite-host/kernel.json`; `mowbite-update-recover` has to run before
-   the OS while that file exists, so the OS starts held on every restart in between. A kernel that runs unconfirmed
-   from the second partition with no update waiting for it (selected by hand, or left by a switch that failed) is
-   taken up the same way: the starter marks that start (`/run/mowbite/kernel-trial`), so `mowbite-update-recover`
-   runs before the OS then too, and the host goes by that mark (`{"release"}`) where the helper's `status` fails at
-   boot. Mark every kernel that is neither the fixed one nor confirmed, also when the selection is damaged; only
-   without any selection there is no mark, for the trial boot of the installer. Confirming takes the mark away. The
-   host keeps the OS held as long as that kernel runs unconfirmed, selected or not, or the helper does not tell, so a
-   restart by the deadline of the platform never meets a running job; it gives the result of the update once and from
+7. The host offers kernels as `kernel` of `update.status` (`host/mowbite_host/kernel_update.py`) once the mower runs a
+   `-mowbite` kernel, the helper is executable at `/usr/lib/mowbite/kernel-write` and `allowed_signers` names a key for
+   the namespace `mowbite-kernel`. It talks to the helper only (`kernel.Writer`: one JSON line per step with `running`,
+   `boot`, `vendor_exit`, `state`, `selection`, `start`) and never writes a partition. From the switch to the result it
+   keeps the update in `/var/lib/mowbite-host/kernel.json`; `mowbite-update-recover` has to run before the OS while
+   that file exists, so the OS starts held on every restart in between. A kernel that runs unconfirmed from the second
+   partition with no update waiting for it (selected by hand, or left by a switch that failed) is taken up the same
+   way: the starter marks that start (`/run/mowbite/kernel-trial`), so `mowbite-update-recover` runs before the OS then
+   too, and the host goes by that mark (`{"release"}`) where the helper's `status` fails at boot. Mark every kernel
+   that is neither the fixed one nor confirmed, also when the selection is damaged. The trial boot of the installer has
+   a mark of its own (`/run/mowbite/kernel-probe`), whatever a selection says: its note names the running kernel and
+   the fixed kernel is another; once it is the fixed one the starter removes the note. Confirming takes the mark away.
+   The host keeps the OS held as long as that kernel runs unconfirmed, selected or not, or the helper does not tell, so
+   a restart by the deadline of the platform never meets a running job; it gives the result of the update once and from
    then on only tries to restart to the fixed kernel. That takes an OS of api 117 or newer, which renews a hold at any
    time and lets only its `owner` give it back; under an older one no kernel is offered. `kernel_trial_hold` of
    `update.status` tells that hold, also while `phase` is `idle` or `kernel` is null. The helper's `status` has to
-   answer within 30 s. The host knows the Tron only (`kernel.is_tron`): name another platform there. Publish the
-   kernel package of the installer with `publish.py` (component `kernel`, its build number is the serial).
+   answer within 30 s. The host knows the Tron only (`kernel.is_tron`): name another platform there. Publish the kernel
+   package of the installer with `publish.py` (component `kernel`, its build number is the serial).
    `host/test/test_kernel_update.py` runs the host against the platform's helper on files; add your helper there.
 
 ### 4.7 Optional host features
