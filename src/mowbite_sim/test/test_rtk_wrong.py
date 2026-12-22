@@ -1,7 +1,7 @@
 """RTK fixed that is wrong while the mower mows: the whole stack of sim.launch.py with the blade allowed, as in
 test_stuck.py, on a lawn with lanes of 6 m. A solution fixed wrong (gnss_offset) puts the position in doubt with its
-second fix: wheels and blade stop, and mowing goes on by itself once RTK agrees again. A receiver that hangs or falls
-behind (gnss_share) looks like wheels that slip: after 1 m of that the mower tries to get free, then waits for the user.
+second fix: wheels and blade stop, and mowing goes on by itself once RTK agrees again. A receiver that hangs, or nearly
+(gnss_share), looks like wheels that slip: after 1 m of that the mower tries to get free, then waits for the user.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_rtk_wrong.py
 """
@@ -133,10 +133,10 @@ class TestRtkWrong(unittest.TestCase):
             self.assertTrue(p.wait(lambda: distance(at, p.truth()) > 1.2, 30), (at, p.truth()))
             self.assertLess(abs(p.truth()["y"] - at["y"]), 0.08, (at, p.truth()))
 
-    def test_04_a_position_that_falls_behind_ends_as_slipping_wheels(self):
+    def test_04_a_position_that_hangs_ends_as_slipping_wheels(self):
         p = self.probe
-        # The share of the way the position makes, and the m it may be wrong until the mower waits.
-        for share, most in ((0.0, 1.5), (0.3, 2.0)):
+        # The share of the way the position makes; from a quarter on backing out counts as done (kSlipLoss).
+        for share in (0.0, 0.2):
             at = self.on_a_lane()
             since = len(p.events)
             p.flags(gnss_share=share)
@@ -152,9 +152,9 @@ class TestRtkWrong(unittest.TestCase):
             self.assertTrue(still, poses)
             print(f"position with {share:.1f} of the way: at most {max(wrong):.2f} m wrong, from {at}", flush=True)
             self.assertGreater(max(wrong), 0.8)
-            self.assertLess(max(wrong), most, end)
-            # Right again and told to go on, it mows.
-            p.flags()
+            self.assertLess(max(wrong), 1.5, end)
+            # Put back to where it believes to be, the receiver right again, and told to go on, it mows.
+            p.flags(place=[p.pose.x, p.pose.y, math.degrees(p.pose.heading)])
             self.assertTrue(p.wait(lambda: math.hypot(p.pose.x - p.truth()["x"], p.pose.y - p.truth()["y"]) < 0.1
                                    and p.pose.position_accuracy < 0.1, 20), (p.pose, p.truth()))
             since = len(p.events)

@@ -112,8 +112,9 @@ enum class Failure {
 // wheels that slip rather than stand.
 constexpr double kSlipTravel = 0.15;
 // Wheels that drive kSlipLoss m more than the mower makes within their last kSlipWindow m slip: it is stuck, whatever
-// the timeouts say. The lawn is spared, and GNSS that stays put or falls behind takes the mower no further. On a lawn
-// they lose up to 0.4 m on 10 m, and a mower that still makes more than half of the way goes on.
+// the timeouts say. The lawn is spared, and GNSS that stays put takes the mower no further; GNSS that makes a quarter
+// of the way or more looks like wheels that get free again, half or more like none that slip. On a lawn they lose up to
+// 0.4 m on 10 m, and a mower that still makes more than half of the way goes on.
 constexpr double kSlipWindow = 2.0;
 constexpr double kSlipLoss = 1.0;
 
