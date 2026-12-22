@@ -4,6 +4,7 @@
 #include <array>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "mowbite_logic/core_access.h"
@@ -204,6 +205,12 @@ class MowingPart {
   // An approach ended for why: true where the job goes on another way, along the path the mower stands on or by the
   // next of the places tried instead (way_on_). False: it pauses for why, which then tells how many were tried.
   bool SeekWayOn(CoreAccess core, Reason* why);
+  // A leg along the path of the job, or of the piece retried, begins at pose from.
+  void BeginFollow(size_t from);
+  // The pose that leg got to, null without its path.
+  const JobPose* FollowedPose() const;
+  // Backed out of where the path got stuck: on from the pose the leg got to.
+  void ResumeWhereStuck();
   // The body would come within the radius of a circle kept there: no planner cuts what the job drives by itself.
   bool KeptOut(CoreFacts core, const JobPose& pose) const;
   // The first pose of path from which the mower may drive along it to index, the blade off: after what the job left the
@@ -289,6 +296,12 @@ class MowingPart {
   int lost_times_ = 0;
   // The last pose of the stretch of the piece retried the follower drives now.
   size_t retry_to_ = 0;
+  // The pose of its path a leg along it began at and the one it got to: that one decides the blade, the job may stand
+  // farther on (StandsOn).
+  size_t follow_from_ = 0;
+  size_t followed_ = 0;
+  // Path and pose where a leg along the path could not even begin (OUTSIDE): no way on from the same pose again.
+  std::optional<std::pair<int, int>> no_start_;
   // obstacle_mode avoid: the pieces of the plan left to mow while the mower keeps out of the circles, in order (none:
   // the plan as it is); the circles the cut on its way adds and the area and plan it is for; the circles changed or a
   // plan came while there are some (the plan is cut anew before the next leg); poses were left out (the next leg drives

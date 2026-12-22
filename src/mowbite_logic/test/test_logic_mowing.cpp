@@ -1719,7 +1719,7 @@ TEST(LogicMowing, StoppedOnTheWayAlongAnOutlineItGoesOnFromThere) {
 }
 
 TEST(LogicMowing, WithoutAWayToItsPlaceAPieceIsLeftOutAndMowedAtTheEnd) {
-  // Lanes: their start is no way in, 5 m back is.
+  // Lanes: their start is no way in, 2 m back would be.
   TestCore core = StoppedAt({LongLane(2, 81), LongLane(3)}, 10, 3.5, 5);
   EXPECT_DOUBLE_EQ(Refused(core), 3.5);
   EXPECT_DOUBLE_EQ(Refused(core), 1.5);
@@ -1814,6 +1814,158 @@ TEST(LogicMowing, StandingOnItsPathTheMowerNeedsNoWayBack) {
   beside.NextJobStep(0);
   beside.OnLegEnded(LegEnd::kNoWay, 0, NoWay("START_OUTSIDE"));
   EXPECT_EQ(beside.RobotState().state, "PAUSED");
+}
+
+namespace {
+
+// An outline whose poses first..last are a transit, over a way for example.
+JobPath WithTransit(size_t first, size_t last) {
+  JobPath path = Outline(2, 81);
+  for (size_t i = first; i <= last; ++i) path.poses[i].kind = kSegmentTransit;
+  return path;
+}
+
+// Stopped at pose 20 (x = 6) with the mower at x on the path, whose turn there the planner refuses: it goes on along
+// the path from the pose it stands at.
+JobStep OnFromBefore(TestCore& core) {
+  EXPECT_DOUBLE_EQ(Refused(core), 6);
+  const JobStep on = core.NextJobStep(0);
+  EXPECT_EQ(on.kind, JobStep::Kind::kFollow);
+  EXPECT_LT(on.start_index, 20u);
+  return on;
+}
+
+}  // namespace
+
+TEST(LogicMowing, FromBeforeItsPlaceTheBladeGoesByThePoseTheMowerIsAt) {
+  // Poses 13 to 19 are a transit, the job stands at the first one mowed after it.
+  TestCore core = StoppedAt({WithTransit(13, 19), LongLane(3)}, 20, 4.3, 2);
+  EXPECT_EQ(OnFromBefore(core).start_index, 13u);
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnJobProgress(19);
+  EXPECT_FALSE(core.BladeWanted());
+  EXPECT_EQ(core.RobotState().current_path_index, 20);
+  core.OnJobProgress(20);
+  EXPECT_TRUE(core.BladeWanted());
+}
+
+TEST(LogicMowing, OnAPieceMowedAgainTheBladeIsOffOverItsTransit) {
+  TestCore core = StoppedAt({WithTransit(30, 50), LongLane(3)}, 10, 3.5, 5);
+  // No way to any pose of the path: the rest of it is left out, on with the next path.
+  JobStep next = core.NextJobStep(0);
+  while (next.kind == JobStep::Kind::kApproach && next.goal.y < 3) {
+    core.OnLegEnded(LegEnd::kFailed, 0, NoWay());
+    next = core.NextJobStep(0);
+  }
+  ASSERT_EQ(next.kind, JobStep::Kind::kApproach);
+  core.OnPose(PoseAt(1, 3));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  ASSERT_EQ(core.RobotState().left_out.size(), 1u);
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  core.OnPose(PoseAt(11, 3));
+  core.OnLegEnded(LegEnd::kDone, 40, Reason());
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kApproach);
+  core.OnPose(PoseAt(3.5, 2));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  EXPECT_TRUE(core.BladeWanted());
+  core.OnJobProgress(29);
+  EXPECT_TRUE(core.BladeWanted());
+  core.OnJobProgress(30);
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnJobProgress(50);
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnJobProgress(51);
+  EXPECT_TRUE(core.BladeWanted());
+}
+
+TEST(LogicMowing, LostBeforeItsPlaceNothingIsLeftOut) {
+  TestCore core = StoppedAt({Outline(2, 81), LongLane(3)}, 20, 3.55, 2);
+  OnFromBefore(core);
+  double t = 100;
+  for (int i = 0; i < 2; ++i) {
+    core.OnLegEnded(LegEnd::kGps, 11, Reason("POSE_LOST", "no position"));
+    ASSERT_EQ(core.RobotState().state, "PAUSED");
+    for (const double until = t + 40; t < until; t += 1) {
+      core.OnPose(PoseAt(3.75, 2));
+      core.OnTick(t);
+    }
+    ASSERT_EQ(core.RobotState().state, "MOWING");
+    OnFromBefore(core);
+  }
+  EXPECT_FALSE(Find(core.TakeEvents(), "PIECE_LEFT_OUT"));
+}
+
+// The way round by the start leads over the place where the position gets lost: it does not go round for ever.
+TEST(LogicMowing, LostAgainAndAgainOnTheWayRoundTheMowerWaitsForTheUser) {
+  TestCore core = StoppedAt({Outline(2, 81), LongLane(3)}, 40, 11, 5);
+  double t = 100;
+  int rounds = 0;
+  while (core.RobotState().state == "MOWING" && rounds < 10) {
+    ++rounds;
+    JobStep step = core.NextJobStep(t);
+    while (step.kind == JobStep::Kind::kApproach && step.goal.x > 1) {
+      core.OnLegEnded(LegEnd::kFailed, 0, NoWay());
+      step = core.NextJobStep(t);
+    }
+    ASSERT_EQ(step.kind, JobStep::Kind::kApproach);
+    core.OnPose(PoseAt(1, 2));
+    core.OnTick(t);
+    core.OnLegEnded(LegEnd::kDone, 0, Reason());
+    ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kSkippedPath);
+    core.OnPose(PoseAt(4, 2));
+    core.OnTick(t);
+    core.OnLegEnded(LegEnd::kGps, 12, Reason("POSE_LOST", "no position"));
+    // Found again 0.6 m beside the path.
+    for (const double until = t + 40; t < until; t += 1) {
+      core.OnPose(PoseAt(4, 2.6));
+      core.OnTick(t);
+    }
+  }
+  EXPECT_LT(rounds, 10);
+  EXPECT_EQ(core.RobotState().pause_reason, "POSITION_UNSTABLE");
+}
+
+TEST(LogicMowing, WhereItCannotBeginAlongItsPathItSeeksAnotherWay) {
+  TestCore core = StoppedAt({Outline(2, 81), LongLane(3)}, 20, 3.55, 2);
+  OnFromBefore(core);
+  core.OnLegEnded(LegEnd::kFailed, 10, Reason("OUTSIDE", "no room for the turn"));
+  ASSERT_EQ(core.RobotState().state, "PAUSED");
+  ASSERT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
+  EXPECT_DOUBLE_EQ(Refused(core), 6);
+  const JobStep other = core.NextJobStep(0);
+  ASSERT_EQ(other.kind, JobStep::Kind::kApproach);
+  EXPECT_DOUBLE_EQ(other.goal.x, 4);
+}
+
+TEST(LogicMowing, TakenOffTheWayAlongItsPathItAsksForTheWayAgain) {
+  TestCore core = StoppedAt({Outline(2, 81), LongLane(3)}, 10, 3.5, 5);
+  EXPECT_DOUBLE_EQ(Refused(core), 3.5);
+  ASSERT_DOUBLE_EQ(core.NextJobStep(0).goal.x, 1.5);
+  core.OnPose(PoseAt(1.5, 2));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  // The position is another one before the leg along the path begins: no blade there, no path from far.
+  core.OnPose(PoseAt(8, 5));
+  const JobStep again = core.NextJobStep(0);
+  ASSERT_EQ(again.kind, JobStep::Kind::kApproach);
+  EXPECT_DOUBLE_EQ(again.goal.x, 3.5);
+  EXPECT_FALSE(core.BladeWanted());
+}
+
+TEST(LogicMowing, AMapThatChangesOnAnotherWayDropsIt) {
+  TestCore core = StoppedAt({LongLane(2, 81), LongLane(3)}, 10, 3.5, 5);
+  EXPECT_DOUBLE_EQ(Refused(core), 3.5);
+  EXPECT_DOUBLE_EQ(Refused(core), 1.5);
+  ASSERT_DOUBLE_EQ(core.NextJobStep(0).goal.x, 5.5);
+  std::vector<JobArea> areas = Garden();
+  for (JobArea& area : areas) area.shape += 1;
+  core.OnMowMap(areas, Reason());
+  ASSERT_EQ(core.RobotState().state, "PAUSED");
+  core.OnPose(PoseAt(5.5, 2));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  EXPECT_FALSE(Find(core.TakeEvents(), "PIECE_LEFT_OUT"));
+  ASSERT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
 }
 
 // The position was lost twice there: the way by the start would lead past it again.
@@ -3136,6 +3288,21 @@ JobStep TakeBack(TestCore& core, double now_s = 0, const StuckWaysAnswer& answer
 }
 
 }  // namespace
+
+TEST(LogicMowing, StuckBeforeItsPlaceItGoesOnFromWhereItGotTo) {
+  TestCore core = StoppedAt({Outline(2, 81), LongLane(3)}, 20, 3.55, 2);
+  EXPECT_EQ(OnFromBefore(core).start_index, 10u);
+  core.OnPose(PoseAt(4, 2));
+  core.OnJobProgress(12);
+  core.OnLegEnded(LegEnd::kFailed, 12, Reason("WHEELS_SLIPPING", "the wheels drove"));
+  TakeBack(core, 10);
+  core.OnPose(PoseAt(3.7, 2));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  const JobStep on = core.NextJobStep(20);
+  ASSERT_EQ(on.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(on.start_index, 12u);
+  EXPECT_EQ(core.RobotState().current_path_index, 20);
+}
 
 TEST(LogicMowing, TheWayBackIsLaidFromWhereThePoseSettled) {
   // Wheels that slip run the pose ahead of the GPS (the simulation, 07.12.: by 0.36 m): stuck at x 2 by the estimate,

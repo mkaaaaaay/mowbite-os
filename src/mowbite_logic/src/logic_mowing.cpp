@@ -123,7 +123,9 @@ std::vector<JobPose> MowingPart::LaneAhead(double x, double y, double heading) c
   }
   const JobPath* path = job_.CurrentPath();
   if (!path) return {};
-  return mowbite_logic::LaneAhead(*path, job_.progress().index, x, y, heading);
+  const int index = job_.progress().index;
+  const int from = leg_ == Leg::kFollow ? std::min(static_cast<int>(followed_), index) : index;
+  return mowbite_logic::LaneAhead(*path, from, x, y, heading);
 }
 
 void MowingPart::DropPlan() {
@@ -135,6 +137,9 @@ void MowingPart::DropPlan() {
   recut_ = detour_ = false;
   approached_ = false;
   blade_carry_ = false;
+  way_on_.reset();
+  resume_.reset();
+  no_start_.reset();
 }
 
 void MowingPart::ApplySkips(CoreAccess core) {
@@ -220,9 +225,11 @@ void MowingPart::LosePosition(CoreAccess core, const Reason& reason, bool on_pat
     return;
   }
   if (here && lost_times_ >= kLostLeavesOut) {
+    // Before the pose the job stands at everything is mowed: nothing there to leave out.
+    const bool before = static_cast<int>(followed_) < job_.progress().index;
     if (job_.Retry()) {
       Retried(core, false, Reason("POSITION_UNSTABLE", "The position was lost again on the piece mowed again"));
-    } else if (on_path && !LeaveOutHere(core, *here) && job_.OpenPieces() >= kLeftOutMax) {
+    } else if (on_path && !before && !LeaveOutHere(core, *here) && job_.OpenPieces() >= kLeftOutMax) {
       Hold(core, kPauseFault,
            unstable("The position was lost again with " + std::to_string(kLeftOutMax) +
                     " pieces of the area left out").With("pieces", job_.OpenPieces()));
@@ -502,21 +509,22 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
     step.goal = *goal;
     return step;
   }
+  const size_t from = static_cast<size_t>(resume ? resume_->from : at.index);
   const bool backwards = job_.CurrentPath()->reverse;
   if (backwards) {
     spinup_since_.reset();
     if (!BackwardsReady(core, now_s)) return step;
-  } else if (IsMowKind(goal->kind) && !BladeReady(core, now_s)) {
+  } else if (IsMowKind(job_.CurrentPath()->poses[from].kind) && !BladeReady(core, now_s)) {
     // The blade gets up to speed before a path that starts mowing, like in OpenMower.
     return step;
   }
-  leg_ = Leg::kFollow;
+  BeginFollow(from);
   step.kind = JobStep::Kind::kFollow;
   step.path = *job_.CurrentPath();
   // A piece of a cut ends where it does.
   const JobPiece* piece = PieceOfCut();
   if (piece && piece->last + 1 < step.path.poses.size()) step.path.poses.resize(piece->last + 1);
-  step.start_index = static_cast<size_t>(resume ? resume_->from : at.index);
+  step.start_index = from;
   if (resume) StartAtFoot(&step, pose_now->x, pose_now->y);
   resume_.reset();
   return step;
@@ -584,6 +592,8 @@ bool MowingPart::BladeReady(CoreAccess core, double now_s) {
 JobStep MowingPart::CutStep(CoreAccess core, std::vector<AvoidCircle> added) {
   spinup_since_.reset();
   way_on_.reset();
+  // From before the pose of the job only at once: after the cut the mower may stand elsewhere.
+  if (resume_ && resume_->from < job_.progress().index) resume_.reset();
   JobStep step;
   step.kind = JobStep::Kind::kCut;
   step.area_id = job_.CurrentArea()->id;
@@ -755,6 +765,7 @@ void MowingPart::OnJobPlanned(CoreAccess core, std::vector<JobPath> paths, const
   job_.SetPlan(std::move(paths), fingerprint);
   plan_outdated_ = false;
   approached_ = false;
+  no_start_.reset();
   // A new plan is cut by the circles kept before the first leg.
   cut_.reset();
   detour_ = false;
@@ -784,14 +795,29 @@ void MowingPart::OnJobPlanFailed(CoreAccess core, const Reason& why) {
   Pause(core, kPauseFault, pause);
 }
 
+void MowingPart::BeginFollow(size_t from) {
+  leg_ = Leg::kFollow;
+  follow_from_ = followed_ = from;
+}
+
+const JobPose* MowingPart::FollowedPose() const {
+  const LeftOutPiece* retried = job_.Retry();
+  const JobPath* path = retried ? job_.Path(retried->path) : job_.CurrentPath();
+  return path && followed_ < path->poses.size() ? &path->poses[followed_] : nullptr;
+}
+
+void MowingPart::ResumeWhereStuck() {
+  resume_ = Resume{job_.progress(), std::min(static_cast<int>(followed_), job_.progress().index)};
+}
+
 bool MowingPart::LegMows() const {
   // From a mow segment on to the next leg in the same area: between the legs and on an approach within the area (the
   // board faults on an on while the blade still runs down). A transit of the plan keeps it off, as the planner made it.
   if (blade_carry_ && (leg_ == Leg::kNone || leg_ == Leg::kApproach)) return true;
   // Around an object the blade runs (G46).
   if (DetourMows()) return true;
-  const JobPose* pose = job_.CurrentPose();
-  return leg_ == Leg::kFollow && pose && IsMowKind(pose->kind);
+  const JobPose* pose = leg_ == Leg::kFollow ? FollowedPose() : nullptr;
+  return pose && IsMowKind(pose->kind);
 }
 
 void MowingPart::OnTurnBack(CoreFacts core, bool back) {
@@ -852,12 +878,13 @@ void MowingPart::JobWithoutPlanner(CoreAccess core, const Reason& silent, const 
 
 void MowingPart::OnJobProgress(CoreFacts core, size_t index) {
   if (core.state() != State::kMowing || leg_ != Leg::kFollow) return;
+  followed_ = std::max(followed_, index);
   if (job_.Retry()) {
     job_.OnRetryIndex(index);
     return;
   }
   job_.OnIndex(index);
-  const JobPose* pose = job_.CurrentPose();
+  const JobPose* pose = FollowedPose();
   blade_carry_ = pose && IsMowKind(pose->kind) && !job_.CurrentPath()->reverse;
 }
 
@@ -894,6 +921,7 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
     return;
   }
   const bool retrying = job_.Retry() != nullptr;
+  if (follow) followed_ = std::max(followed_, index);
   if (follow && retrying) {
     job_.OnRetryIndex(end == LegEnd::kDone ? retry_to_ : index);
   } else if (follow) {
@@ -999,6 +1027,9 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
         break;
       }
       Reason why = reason;
+      if (follow && !retrying && why.code == "OUTSIDE" && followed_ == follow_from_) {
+        no_start_ = std::make_pair(job_.progress().path, static_cast<int>(followed_));
+      }
       if (approach && !detour && SeekWayOn(core, &why)) break;
       // On a path backwards of the plan the mower gets itself out of nothing: it waits for the user.
       const bool alone = !(follow && BacksAlongPlan());
@@ -1087,7 +1118,7 @@ JobStep MowingPart::BackStep(CoreAccess core, double now_s) {
   const double left = back.to ? (mower.x - back.to->x) * std::cos(h) + (mower.y - back.to->y) * std::sin(h) : 0.0;
   if (back.to && left < kBackDone) {
     back_.reset();
-    resume_ = Resume{job_.progress(), job_.progress().index};
+    ResumeWhereStuck();
     core.Notify("Mowing: backed out, on along the path");
     return step;
   }
@@ -1123,7 +1154,7 @@ void MowingPart::OnBackEnded(CoreAccess core, LegEnd end, const Reason& reason) 
   switch (end) {
     case LegEnd::kDone:
       back_.reset();
-      resume_ = Resume{job_.progress(), job_.progress().index};
+      ResumeWhereStuck();
       core.Notify("Mowing: backed out, on along the path");
       break;
     // Stopped by a pause: one for an obstacle keeps the leg due (Pause).
@@ -1327,6 +1358,8 @@ bool MowingPart::SeekWayOn(CoreAccess core, Reason* why) {
     std::optional<int> on;
     if ((GoalBarred(*why) || WayBarred(*why)) && !retried && !core.OnInactive()) {
       on = StandsOn(*path, index, {mower->x, mower->y, mower->heading});
+      // Not where the follower could not begin.
+      if (on && no_start_ == std::make_pair(number, *on)) on.reset();
     }
     if (on && *on >= from && *on <= to && *on < end) {
       if (*on > index) {
@@ -1391,6 +1424,8 @@ void MowingPart::OnWayOnReached(CoreAccess core) {
   const WayOn::Place place = on.places.front();
   if (!place.left_to) {
     on.along = place.index;
+    // At a pose before the one of the job, which only the way along the path leads to.
+    approached_ = false;
     core.Notify("Mowing: along the path to pose " + std::to_string(on.at.index) + ", the blade off");
     return;
   }
@@ -1440,6 +1475,7 @@ void MowingPart::Leave(CoreAccess core) {
   back_.reset();
   resume_.reset();
   way_on_.reset();
+  no_start_.reset();
   rejoin_ = false;
   stuck_tries_ = 0;
   stuck_path_ = -1;
@@ -1471,7 +1507,8 @@ void MowingPart::TickGpsWait(CoreAccess core, double now_s) {
     return;
   }
   const auto& mower = core.pose();
-  if (lost_at_ && mower && core.PoseGood() &&
+  // Not on a way round to the same place, which may lead over where it was lost again.
+  if (lost_at_ && !way_on_ && mower && core.PoseGood() &&
       std::hypot(mower->x - lost_at_->x, mower->y - lost_at_->y) > kLostPlace) {
     lost_at_.reset();
     lost_times_ = 0;
@@ -1530,7 +1567,7 @@ JobStep MowingPart::RetryStep(CoreAccess core, double now_s) {
   }
   if (IsMowKind(goal.kind) && !BladeReady(core, now_s)) return step;
   retry_to_ = to;
-  leg_ = Leg::kFollow;
+  BeginFollow(from);
   step.kind = JobStep::Kind::kFollow;
   step.path.is_outline = path->is_outline;
   step.path.poses.assign(poses.begin(), poses.begin() + static_cast<std::ptrdiff_t>(to) + 1);
