@@ -1938,6 +1938,94 @@ TEST(LogicMowing, WhereItCannotBeginAlongItsPathItSeeksAnotherWay) {
   EXPECT_DOUBLE_EQ(other.goal.x, 4);
 }
 
+// The same where the mower stands just before the next pose and starts at that one.
+TEST(LogicMowing, WhereItCannotBeginJustBeforeAPoseItSeeksAnotherWay) {
+  TestCore core = StoppedAt({Outline(2, 81), LongLane(3)}, 20, 3.71, 2);
+  EXPECT_EQ(OnFromBefore(core).start_index, 11u);
+  core.OnLegEnded(LegEnd::kFailed, 11, Reason("OUTSIDE", "no room for the turn"));
+  ASSERT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
+  EXPECT_DOUBLE_EQ(Refused(core), 6);
+  const JobStep other = core.NextJobStep(0);
+  ASSERT_EQ(other.kind, JobStep::Kind::kApproach);
+  EXPECT_DOUBLE_EQ(other.goal.x, 4);
+}
+
+// What the follower still tells while a pause stops it lets no blade on after the pause.
+TEST(LogicMowing, ALateProgressLeavesTheBladeOffAfterThePause) {
+  TestCore core = StoppedAt({Outline(2, 81), LongLane(3)}, 20, 6, 2);
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  core.OnJobProgress(22);
+  ASSERT_EQ(core.OnAction("mowing.pause"), ActionResult::kDone);
+  core.OnJobProgress(23);
+  core.OnLegEnded(LegEnd::kCanceled, 23, Reason("CANCELED", "stopped"));
+  EXPECT_EQ(core.RobotState().current_path_index, 23);
+  // Pushed off the path meanwhile.
+  core.OnPose(PoseAt(6.75, 5));
+  ASSERT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
+  const JobStep back = core.NextJobStep(0);
+  ASSERT_EQ(back.kind, JobStep::Kind::kApproach);
+  EXPECT_TRUE(back.area_id.empty());
+  EXPECT_FALSE(core.BladeWanted());
+}
+
+namespace {
+
+// Lost twice at x on the path, the follower still under way each time: it ends with index.
+void LostTwiceUnderWay(TestCore& core, double x, double y, size_t index) {
+  double t = 100;
+  for (int i = 0; i < 2; ++i) {
+    JobStep step = core.NextJobStep(t);
+    if (step.kind == JobStep::Kind::kApproach) {
+      core.OnLegEnded(LegEnd::kDone, 0, Reason());
+      step = core.NextJobStep(t);
+    }
+    ASSERT_EQ(step.kind, JobStep::Kind::kFollow);
+    core.OnJobProgress(index);
+    core.OnPoseTimeout();
+    ASSERT_EQ(core.RobotState().state, "PAUSED");
+    core.OnJobProgress(index);
+    core.OnLegEnded(LegEnd::kCanceled, index, Reason("CANCELED", "stopped"));
+    for (const double until = t + 40; t < until; t += 1) {
+      core.OnPose(PoseAt(x, y));
+      core.OnTick(t);
+    }
+    ASSERT_EQ(core.RobotState().state, "MOWING");
+  }
+}
+
+}  // namespace
+
+// The end of a lane is left out while its follower still stops: where that one was counts for nothing on the next.
+TEST(LogicMowing, TheEndOfALegCountsOnlyForThePathItWasOn) {
+  TestCore core = StoppedAt({LongLane(2), LongLane(3)}, 36, 10, 2);
+  LostTwiceUnderWay(core, 10, 2, 37);
+  const auto events = core.TakeEvents();
+  const Event* left = Find(events, "PIECE_LEFT_OUT");
+  ASSERT_TRUE(left);
+  EXPECT_EQ(left->details["last"], 40);
+  EXPECT_EQ(core.RobotState().current_path, 1);
+  EXPECT_EQ(core.RobotState().current_path_index, 0);
+  const JobStep next = core.NextJobStep(1000);
+  ASSERT_EQ(next.kind, JobStep::Kind::kApproach);
+  EXPECT_DOUBLE_EQ(next.goal.x, 1);
+  EXPECT_DOUBLE_EQ(next.goal.y, 3);
+}
+
+// On the way home from before its place the lane it stands on is the one ahead of it.
+TEST(LogicMowing, HomeFromBeforeItsPlaceTheLaneAheadIsTheOneItStandsOn) {
+  TestCore core = StoppedAt({Outline(2, 81), LongLane(3)}, 20, 3.55, 2);
+  OnFromBefore(core);
+  core.OnJobProgress(11);
+  core.OnPose(PoseAt(3.8, 2));
+  ASSERT_FALSE(core.DriveOnPoses().empty());
+  EXPECT_NEAR(core.DriveOnPoses().front().x, 3.9, 1e-6);
+  ASSERT_EQ(core.OnAction("mowing.abort"), ActionResult::kDone);
+  ASSERT_NE(core.RobotState().state, "MOWING");
+  ASSERT_FALSE(core.DriveOnPoses().empty());
+  EXPECT_NEAR(core.DriveOnPoses().front().x, 3.9, 1e-6);
+}
+
 TEST(LogicMowing, TakenOffTheWayAlongItsPathItAsksForTheWayAgain) {
   TestCore core = StoppedAt({Outline(2, 81), LongLane(3)}, 10, 3.5, 5);
   EXPECT_DOUBLE_EQ(Refused(core), 3.5);

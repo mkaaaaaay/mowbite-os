@@ -156,6 +156,16 @@ class MowingPart {
   }
 
  private:
+  // What a leg along a path is for: the area, its path and the first pose of a piece mowed again, -1 without. Where
+  // the job moved on before the leg ended (a lost position), the poses it tells say nothing about the job.
+  struct FollowOf {
+    int area = -1;
+    int path = -1;
+    int first = -1;
+    bool operator==(const FollowOf& other) const {
+      return area == other.area && path == other.path && first == other.first;
+    }
+  };
   // The planner gave the job no answer: it asks again where retry is set and tries are left, else the mower goes
   // home; pause: the pause where it cannot.
   void JobWithoutPlanner(CoreAccess core, const Reason& silent, const Reason& pause, bool retry);
@@ -207,6 +217,7 @@ class MowingPart {
   bool SeekWayOn(CoreAccess core, Reason* why);
   // A leg along the path of the job, or of the piece retried, begins at pose from.
   void BeginFollow(size_t from);
+  FollowOf JobStandsOn() const;
   // The pose that leg got to, null without its path.
   const JobPose* FollowedPose() const;
   // Backed out of where the path got stuck: on from the pose the leg got to.
@@ -300,6 +311,9 @@ class MowingPart {
   // farther on (StandsOn).
   size_t follow_from_ = 0;
   size_t followed_ = 0;
+  // The pose the follower was given to start at: follow_from_ or the one after it (StartAtFoot).
+  size_t follow_start_ = 0;
+  std::optional<FollowOf> follow_of_;
   // Path and pose where a leg along the path could not even begin (OUTSIDE): no way on from the same pose again.
   std::optional<std::pair<int, int>> no_start_;
   // obstacle_mode avoid: the pieces of the plan left to mow while the mower keeps out of the circles, in order (none:

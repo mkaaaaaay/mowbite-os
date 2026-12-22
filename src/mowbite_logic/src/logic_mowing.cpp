@@ -124,7 +124,8 @@ std::vector<JobPose> MowingPart::LaneAhead(double x, double y, double heading) c
   const JobPath* path = job_.CurrentPath();
   if (!path) return {};
   const int index = job_.progress().index;
-  const int from = leg_ == Leg::kFollow ? std::min(static_cast<int>(followed_), index) : index;
+  // Also on the way home, where that leg is over.
+  const int from = follow_of_ == JobStandsOn() ? std::min(static_cast<int>(followed_), index) : index;
   return mowbite_logic::LaneAhead(*path, from, x, y, heading);
 }
 
@@ -140,6 +141,7 @@ void MowingPart::DropPlan() {
   way_on_.reset();
   resume_.reset();
   no_start_.reset();
+  follow_of_.reset();
 }
 
 void MowingPart::ApplySkips(CoreAccess core) {
@@ -526,6 +528,7 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
   if (piece && piece->last + 1 < step.path.poses.size()) step.path.poses.resize(piece->last + 1);
   step.start_index = from;
   if (resume) StartAtFoot(&step, pose_now->x, pose_now->y);
+  follow_start_ = step.start_index;
   resume_.reset();
   return step;
 }
@@ -766,6 +769,7 @@ void MowingPart::OnJobPlanned(CoreAccess core, std::vector<JobPath> paths, const
   plan_outdated_ = false;
   approached_ = false;
   no_start_.reset();
+  follow_of_.reset();
   // A new plan is cut by the circles kept before the first leg.
   cut_.reset();
   detour_ = false;
@@ -797,7 +801,15 @@ void MowingPart::OnJobPlanFailed(CoreAccess core, const Reason& why) {
 
 void MowingPart::BeginFollow(size_t from) {
   leg_ = Leg::kFollow;
-  follow_from_ = followed_ = from;
+  follow_from_ = followed_ = follow_start_ = from;
+  follow_of_ = JobStandsOn();
+}
+
+MowingPart::FollowOf MowingPart::JobStandsOn() const {
+  const JobProgress& at = job_.progress();
+  const LeftOutPiece* retried = job_.Retry();
+  return retried ? FollowOf{at.area, static_cast<int>(retried->path), static_cast<int>(retried->first)}
+                 : FollowOf{at.area, at.path, -1};
 }
 
 const JobPose* MowingPart::FollowedPose() const {
@@ -877,7 +889,7 @@ void MowingPart::JobWithoutPlanner(CoreAccess core, const Reason& silent, const 
 }
 
 void MowingPart::OnJobProgress(CoreFacts core, size_t index) {
-  if (core.state() != State::kMowing || leg_ != Leg::kFollow) return;
+  if (core.state() != State::kMowing || leg_ != Leg::kFollow || !(follow_of_ == JobStandsOn())) return;
   followed_ = std::max(followed_, index);
   if (job_.Retry()) {
     job_.OnRetryIndex(index);
@@ -885,7 +897,9 @@ void MowingPart::OnJobProgress(CoreFacts core, size_t index) {
   }
   job_.OnIndex(index);
   const JobPose* pose = FollowedPose();
-  blade_carry_ = pose && IsMowKind(pose->kind) && !job_.CurrentPath()->reverse;
+  const bool mows = pose && IsMowKind(pose->kind) && !job_.CurrentPath()->reverse;
+  // Once a pause stops the leg, what still comes of it lets no blade on for the time after the pause.
+  blade_carry_ = mows && (blade_carry_ || !stopping_);
 }
 
 void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Reason& reason) {
@@ -920,11 +934,19 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
     OnWayOutEnded(core, end, reason);
     return;
   }
+  const bool of_job = follow && follow_of_ == JobStandsOn();
+  if (follow && !of_job && end != LegEnd::kEmergency && end != LegEnd::kGps) {
+    // The job moved on while the leg was stopped: how it ended says nothing about the place it stands at now.
+    approached_ = false;
+    if (skip_area_ || skip_path_) ApplySkips(core);
+    core.CheckpointNow();
+    return;
+  }
   const bool retrying = job_.Retry() != nullptr;
-  if (follow) followed_ = std::max(followed_, index);
-  if (follow && retrying) {
+  if (of_job) followed_ = std::max(followed_, index);
+  if (of_job && retrying) {
     job_.OnRetryIndex(end == LegEnd::kDone ? retry_to_ : index);
-  } else if (follow) {
+  } else if (of_job) {
     job_.OnIndex(index);
   }
   if (along) {
@@ -996,9 +1018,9 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
       // The follower's text carries no numbers: the event gets the accuracy and the limit like a refused start.
       if (reason.code == "POSITION_ACCURACY" && mower &&
           !(mower->position_accuracy <= core.config().max_position_accuracy)) {
-        LosePosition(core, core.AccuracyReason(mower->position_accuracy, core.config().max_position_accuracy), follow);
+        LosePosition(core, core.AccuracyReason(mower->position_accuracy, core.config().max_position_accuracy), of_job);
       } else {
-        LosePosition(core, reason, follow);
+        LosePosition(core, reason, of_job);
       }
       break;
     case LegEnd::kEmergency: Pause(core, kPauseEmergency, reason); break;
@@ -1027,8 +1049,8 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
         break;
       }
       Reason why = reason;
-      if (follow && !retrying && why.code == "OUTSIDE" && followed_ == follow_from_) {
-        no_start_ = std::make_pair(job_.progress().path, static_cast<int>(followed_));
+      if (follow && !retrying && why.code == "OUTSIDE" && followed_ <= follow_start_) {
+        no_start_ = std::make_pair(job_.progress().path, static_cast<int>(follow_from_));
       }
       if (approach && !detour && SeekWayOn(core, &why)) break;
       // On a path backwards of the plan the mower gets itself out of nothing: it waits for the user.
@@ -1573,6 +1595,7 @@ JobStep MowingPart::RetryStep(CoreAccess core, double now_s) {
   step.path.poses.assign(poses.begin(), poses.begin() + static_cast<std::ptrdiff_t>(to) + 1);
   step.start_index = from;
   if (resume) StartAtFoot(&step, mower.x, mower.y);
+  follow_start_ = step.start_index;
   return step;
 }
 
