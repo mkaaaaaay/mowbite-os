@@ -1,0 +1,27 @@
+watchdog: dw_wdt: start in the probe
+
+The board stood still until the battery was taken off when the kernel
+hung before user space opened the watchdog. The watchdog core feeds a
+running one until then, without a limit: an older root file system may
+never open it.
+
+diff --git a/drivers/watchdog/dw_wdt.c b/drivers/watchdog/dw_wdt.c
+--- a/drivers/watchdog/dw_wdt.c
++++ b/drivers/watchdog/dw_wdt.c
+@@ -651,9 +651,14 @@
+ 	} else {
+ 		wdd->timeout = DW_WDT_DEFAULT_SECONDS;
+ 		watchdog_init_timeout(wdd, 0, dev);
+-		/* Limit timeout value to hardware constraints. */
+-		dw_wdt_set_timeout(wdd, wdd->timeout);
++		/*
++		 * Start it now, so that a hang before user space takes over
++		 * resets the board as well; the core feeds it until then.
++		 */
++		dw_wdt_start(wdd);
++		set_bit(WDOG_HW_RUNNING, &wdd->status);
+ 	}
++	dev_info(dev, "running, %u s\n", wdd->timeout);
+ 
+ 	platform_set_drvdata(pdev, dw_wdt);
+ 

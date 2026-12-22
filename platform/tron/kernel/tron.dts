@@ -1244,9 +1244,10 @@
 // MowBite changes against the vendor tree.
 
 // Boot arguments of rk3588-linux.dtsi plus the firmware directory of the vendor's system: bcmdhd asks for the WLAN
-// firmware by bare name (fw_bcm43456c5_ag.bin, nvram_ap6256.txt, config.txt), and it lies only there.
+// firmware by bare name (fw_bcm43456c5_ag.bin, nvram_ap6256.txt, config.txt), and it lies only there. A kernel that
+// does not find the root file system within 60 s panics and restarts instead of waiting forever.
 &chosen {
-	bootargs = "earlycon=uart8250,mmio32,0xfeb50000 console=ttyFIQ0 irqchip.gicv3_pseudo_nmi=0 root=PARTUUID=614e0000-0000 rw rootwait rcupdate.rcu_expedited=1 rcu_nocbs=all firmware_class.path=/vendor/etc/firmware";
+	bootargs = "earlycon=uart8250,mmio32,0xfeb50000 console=ttyFIQ0 irqchip.gicv3_pseudo_nmi=0 root=PARTUUID=614e0000-0000 rw rootwait=60 rcupdate.rcu_expedited=1 rcu_nocbs=all firmware_class.path=/vendor/etc/firmware";
 };
 
 // Two regulators without consumers whose enable pin another device muxes: GPIO0_D6 is pmic_sleep6 of the RK806,
@@ -1260,7 +1261,7 @@
 	status = "disabled";
 };
 
-// Hardware watchdog on: a hard hang resets the board instead of standing forever.
+// Hardware watchdog on, from the probe of its driver: a hard hang resets the board instead of standing forever.
 &wdt {
 	status = "okay";
 };

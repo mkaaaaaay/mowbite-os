@@ -133,15 +133,15 @@ judge() {
     fi
 }
 
-# Tests that must end in a panic and a reboot: <test> <log pattern>.
+# Tests that must end in a panic and a reboot: <test> <log pattern> [line before it, else the trigger of the guest].
 judge_panic() {
-    local test=$1 pattern=$2
-    if grep -q "TRON-TEST: $test: TRIGGERED" "$test.log" && grep -qE "$pattern" "$test.log" &&
+    local test=$1 pattern=$2 before=${3:-TRON-TEST: $1: TRIGGERED}
+    if grep -q "$before" "$test.log" && grep -qE "$pattern" "$test.log" &&
        grep -q "Kernel panic" "$test.log" && grep -qE "Rebooting in 10 seconds" "$test.log" &&
        ! grep -q "TRON-TEST: END" "$test.log"; then
         result PASS "$test (panic and reboot, $(cat "$test.time") s from boot)"
     else
-        result FAIL "$test: $(grep -E "TRON-TEST|panic|lockup|LOCKUP" "$test.log" | head -4 | tr '\n' ' ')"
+        result FAIL "$test: $(grep -E "$before|TRON-TEST|panic|lockup|LOCKUP" "$test.log" | head -4 | tr '\n' ' ')"
     fi
 }
 
@@ -170,6 +170,9 @@ judge_reset() {
 }
 
 run boot Image 300 && judge boot
+# Without its root file system the kernel restarts instead of waiting forever; qemu takes the last -append.
+run no-root Image 200 -append "console=ttyAMA0 root=/dev/vdb rw rootwait=5" &&
+    judge_panic no-root "VFS: Unable to mount root fs" "Waiting for root device /dev/vdb"
 run camera Image 300 -dtb virt-camera.dtb && judge camera
 run kunit Image 300 && judge kunit
 run rfkill Image 300 -dtb virt-bt.dtb && judge rfkill

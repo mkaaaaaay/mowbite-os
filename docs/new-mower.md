@@ -655,7 +655,8 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
    that drop missing cameras at the end of the boot have to keep its place.
 4. Use a kernel release suffix ending in `-mowbite` (which `mowbite-host` recognizes as a MowBite kernel) so vendor
    modules never load. Test in QEMU (`-M virt,virtualization=on`), then boot once on the mower from a spare partition as
-   a diagnostic build (panic on fault, watchdog active from probe, logs in `ramoops`). Break crash loops by powering off
+   a diagnostic build (panic on fault, logs in `ramoops`). Run the hardware watchdog from the probe of its driver on,
+   fed by the kernel until user space opens it, and limit `rootwait`. Break crash loops by powering off
    (Tron: `mowbite-crash`). Verify both clean power-off and reboot.
 5. Define `checks.json` for the installer's trial boot: include only paths present when a driver is bound and subsystems
    powered at boot across all hardware variants, naming devices at their driver paths. Currently `pack.sh` reads
