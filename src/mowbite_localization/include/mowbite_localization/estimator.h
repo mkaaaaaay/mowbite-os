@@ -20,11 +20,13 @@ namespace mowbite_localization {
 // One RTK fixed far off is dropped and nothing more; from the second in a row on the position is in doubt.
 constexpr int kDisagreeing = 2;
 // Wheels that slip claim more way than the mower makes. Two RTK fixed in a row that contradict the estimate show it:
-// each at most kSlipFixAge s after the one before, moved from there at most kSlipShare of the way the estimate made,
-// and at most max_position_accuracy beside it. The first alone may be a single wrong fix, and a second that keeps up
-// with the estimate says that the position jumped. For kSlipLasts s from then on one is enough.
-constexpr double kSlipFixAge = 1.0;
+// each at most kSlipFixAge s after the one before, moved from there at most kSlipShare of the way the estimate made
+// and at most kSlipBack m against it, and at most max_position_accuracy beside it. The first alone may be a single
+// wrong fix, and a second that keeps up with the estimate says that the position jumped. For kSlipLasts s from then on
+// one is enough. A wrong RTK fixed taken for slip moves the estimate back by hardly more than the way of kSlipFixAge s.
+constexpr double kSlipFixAge = 0.5;
 constexpr double kSlipShare = 0.9;
+constexpr double kSlipBack = 0.04;
 constexpr double kSlipLasts = 2.0;
 
 struct EstimatorConfig {

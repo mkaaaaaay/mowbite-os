@@ -728,10 +728,10 @@ TEST(L5Outliers, FixesInARowThatDisagreePutThePositionInDoubt) {
   }
 }
 
-// Wheels that turn while the base stands, falls behind them or slides back: the position goes with RTK fixed, without
-// doubt or jump, so that the follower sees a mower that is stuck. Only the first fix that shows it is dropped.
+// Wheels that turn while the base stands, falls behind them or slides back slowly: the position goes with RTK fixed,
+// without doubt or jump, so that the follower sees a mower that is stuck. Only the first fix that shows it is dropped.
 TEST(L5Outliers, WheelsThatSlipAreNoDoubtInTheFixes) {
-  for (const double share : {-0.5, 0.0, 0.5}) {
+  for (const double share : {-0.2, 0.0, 0.5}) {
     for (const double speed : {-0.3, 0.3, 0.55}) {
       World w;
       w.Aligned();
@@ -753,22 +753,20 @@ TEST(L5Outliers, WheelsThatSlipAreNoDoubtInTheFixes) {
   }
 }
 
-// Slip with up to three fixes missing meanwhile is none either.
-TEST(L5Outliers, WheelsThatSlipWhileFixesAreMissingAreNoDoubt) {
+// Slip with a fix missing meanwhile is none either.
+TEST(L5Outliers, WheelsThatSlipWhileAFixIsMissingAreNoDoubt) {
   for (const double speed : {0.3, 0.55}) {
-    for (const double gap : {0.2, 0.4, 0.6}) {
-      World w;
-      w.Aligned();
-      w.Run(20.0, speed, 0.0);
-      w.gnss = false;
-      w.Move(gap, 0.0, 0.0, speed, 0.0);
-      w.gnss = true;
-      for (int i = 0; i < 100; i++) {
-        w.Move(kStep, 0.0, 0.0, speed, 0.0);
-        EXPECT_LT(w.est.PositionAccuracy(w.t), 0.1) << speed << " " << gap << " " << i;
-      }
-      EXPECT_FALSE(w.est.TakeJump()) << speed << " " << gap;
+    World w;
+    w.Aligned();
+    w.Run(20.0, speed, 0.0);
+    w.gnss = false;
+    w.Move(0.2, 0.0, 0.0, speed, 0.0);
+    w.gnss = true;
+    for (int i = 0; i < 100; i++) {
+      w.Move(kStep, 0.0, 0.0, speed, 0.0);
+      EXPECT_LT(w.est.PositionAccuracy(w.t), 0.1) << speed << " " << i;
     }
+    EXPECT_FALSE(w.est.TakeJump()) << speed;
   }
 }
 
@@ -796,6 +794,31 @@ TEST(L5Outliers, FixesSetBackAreNoSlip) {
         EXPECT_EQ(w.last(), FixResult::kContradictionReset) << speed << " " << back << " " << pause;
         EXPECT_TRUE(w.est.TakeJump()) << speed << " " << back << " " << pause;
       }
+    }
+  }
+}
+
+// G7: the noise of the second one may make it fall short as well. No slip either where they lie behind the last fix
+// before the pause, or where the pause was long.
+TEST(L5Outliers, FixesSetBackAfterAPauseAreNoSlipByTheirNoise) {
+  struct Case {
+    double pause;
+    double back;
+  };
+  for (const double speed : {0.3, 0.55}) {
+    for (const Case& c : {Case{0.2, 0.4 * speed + 0.06}, Case{0.6, 0.2}}) {
+      World w;
+      w.Aligned();
+      w.Run(20.0, speed, 0.0);
+      w.gnss = false;
+      w.Run(c.pause, speed, 0.0);
+      w.gnss = true;
+      w.fix_offset = Eigen::Vector2d(-c.back, 0.0);
+      w.Run(0.2, speed, 0.0);
+      w.fix_offset = Eigen::Vector2d(-c.back - 0.015, 0.0);
+      w.Run(0.2, speed, 0.0);
+      EXPECT_EQ(w.last(), FixResult::kContradicting) << speed << " " << c.pause;
+      EXPECT_NEAR(w.est.PositionAccuracy(w.t), c.back, 0.03) << speed << " " << c.pause;
     }
   }
 }

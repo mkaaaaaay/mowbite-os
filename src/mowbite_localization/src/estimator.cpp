@@ -116,7 +116,7 @@ bool Estimator::Slips(const Eigen::Vector2d& antenna, const Moment& then, double
   const Eigen::Vector2d claimed = expected - (before ? before->expected : last_fix_->antenna);
   const Eigen::Vector2d made = antenna - (before ? before->antenna : last_fix_->antenna);
   const double way = claimed.norm();
-  if (!(way > 0.0) || made.norm() > kSlipShare * way) return false;
+  if (!(way > 0.0) || made.norm() > kSlipShare * way || made.dot(claimed) < -kSlipBack * way) return false;
   if (std::abs(made(0) * claimed(1) - made(1) * claimed(0)) > config_.gate.max_accuracy * way) return false;
   short_fix_ = ShortFix{antenna, expected, t};
   return before || Slipping(t);
