@@ -32671,12 +32671,12 @@
           "de": {
             "fix": "Sichere das Protokoll für eine Meldung.",
             "help": "Mit dem neuen Kernel lief der Mäher nicht richtig, deshalb ist er zum bisherigen Kernel zurückgekehrt.",
-            "name": "Kernel nicht gesund"
+            "name": "Kernel lief nicht richtig"
           },
           "en": {
             "fix": "Keep the log for a report.",
             "help": "The mower didn't run properly with the new kernel, so it went back to the previous kernel.",
-            "name": "Kernel not healthy"
+            "name": "Kernel didn't run properly"
           }
         }
       }
@@ -32844,12 +32844,12 @@
           "de": {
             "fix": "Sichere das Protokoll für eine Meldung.",
             "help": "Mit dem neuen Kernel lief der Mäher nicht richtig, deshalb ist er zum bisherigen Kernel zurückgekehrt.",
-            "name": "Kernel nicht gesund"
+            "name": "Kernel lief nicht richtig"
           },
           "en": {
             "fix": "Keep the log for a report.",
             "help": "The mower didn't run properly with the new kernel, so it went back to the previous kernel.",
-            "name": "Kernel not healthy"
+            "name": "Kernel didn't run properly"
           }
         }
       }

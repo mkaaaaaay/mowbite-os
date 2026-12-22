@@ -2071,11 +2071,11 @@ std::vector<ReasonEntry> KernelFallbackReasons() {
   reasons.push_back(WithTexts(
       R("UNHEALTHY", "warning", "auto"),
       {{"de",
-        {"Kernel nicht gesund",
+        {"Kernel lief nicht richtig",
          "Mit dem neuen Kernel lief der Mäher nicht richtig, deshalb ist er zum bisherigen Kernel zurückgekehrt.",
          "Sichere das Protokoll für eine Meldung."}},
        {"en",
-        {"Kernel not healthy",
+        {"Kernel didn't run properly",
          "The mower didn't run properly with the new kernel, so it went back to the previous kernel.",
          "Keep the log for a report."}}}));
   return reasons;
