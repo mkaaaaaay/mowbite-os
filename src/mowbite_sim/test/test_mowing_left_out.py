@@ -142,7 +142,10 @@ class TestMowingLeftOut(unittest.TestCase):
             return t
         at = p.wait(straight, 200)
         self.assertIsNotNone(at, "the mower never mowed straight along the edge")
+        since = len(p.events)
         p.act("mowing.pause")
+        self.assertIsNotNone(p.event(since, "STATE", 10, state="PAUSED"))
+        self.assertTrue(p.wait(lambda: (p.truth() or {}).get("linear") == 0.0, 3), p.truth())
         still, poses = p.standing()
         self.assertTrue(still, poses)
         stopped = p.truth()
