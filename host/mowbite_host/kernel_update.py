@@ -419,13 +419,17 @@ class KernelUpdates:
             self.kernel_hold_at_boot()
 
     # A hold of the host that nothing here wants any more: its release was lost while MowBite OS started, or the host
-    # started again. Asked again until the file is gone, else the mower stands for the rest of its time.
+    # started again. Asked again until the file is gone, else the mower stands for the rest of its time. Not under a
+    # kernel nobody confirmed (the trial boot of the installer): its hold runs out by itself.
     def _give_back_left_hold(self):
         now = time.monotonic()
         if (self._working or self._holding or self._kernel_waits is not None or not self._kernel_looked
                 or now < self._hold_back_at):
             return
         if (files.read_json(self.paths.hold) or {}).get("owner") != compat.HOLD_OWNER or not self.carrier.active():
+            return
+        seen = self._kernel_look()
+        if seen is not None and kernel.unconfirmed(seen, kernel.kernel(self.paths)["release"]):
             return
         self._hold_back_at = now + HOLD_ASK_EVERY
         print("hold: left over from the host, given back to MowBite OS", flush=True)

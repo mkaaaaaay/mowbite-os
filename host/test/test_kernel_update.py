@@ -1468,6 +1468,28 @@ class CheckTest(KernelBase):
                 self.updater.kernel_due()
                 self.assertTrue(self.held())
 
+    # The trial boot of the installer: no selection, no mark, no update that waits.
+    def test_no_left_hold_is_given_back_under_a_kernel_nobody_confirmed(self):
+        self.restart()
+        self.tron.running = K12
+        self.write(self.paths.osrelease, K12 + "\n")
+        self.fake.hold(600, compat.HOLD_OWNER)
+        self.settle()
+        self.assertEqual(self.updater.phase(), "idle")
+        self.assertTrue(self.held())
+
+    # kernel-write tells nothing yet and the note of the update is gone: the mark of the starter comes first.
+    def test_no_hold_is_given_back_before_the_kernel_was_looked_at(self):
+        self.install()
+        self.restart()
+        files.remove(self.paths.kernel_pending)
+        self.tron.refuse["status"] = "IO"
+        self.updater = self.host()
+        for _ in range(3):
+            self.updater.kernel_due()
+        self.assertFalse(self.updater._kernel_looked)
+        self.assertTrue(self.held())
+
     def test_the_hold_before_the_start_names_the_host(self):
         self.install()
         self.restart(os_runs=False)
