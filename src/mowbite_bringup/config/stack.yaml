@@ -327,7 +327,7 @@ mowbite_follower:
     goal_tolerance: 0.1
     # Stops: no pose for pose_timeout s, base_link further than max_cross_track m from the path or geofence_margin m
     # outside of the allowed areas, a turn on the spot longer than phase_timeout s, less than 5 cm of progress along
-    # the path in progress_timeout s (stuck).
+    # the path in progress_timeout s, or wheels that lose 1 m of their last 2 m (stuck).
     pose_timeout: 0.5
     max_cross_track: 0.5
     geofence_margin: 0.5

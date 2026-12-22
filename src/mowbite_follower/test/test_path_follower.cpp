@@ -12,6 +12,7 @@ using mowbite_follower::EscapeWay;
 using mowbite_follower::Failure;
 using mowbite_follower::FollowerConfig;
 using mowbite_follower::Kind;
+using mowbite_follower::kSlipLoss;
 using mowbite_follower::NormalizeAngle;
 using mowbite_follower::PathFollower;
 using mowbite_follower::Phase;
@@ -884,6 +885,94 @@ TEST(PathFollower, NoProgressWithTurningWheelsIsSlipping) {
   EXPECT_LT(t, 10.2);
 }
 
+// Wheels that lose 1 m of their way are stuck before any timeout, on the lawn or because GNSS stays put or falls
+// behind: the mower gets no further than that from where the pose has it. Forwards and backwards.
+TEST(PathFollower, WheelsThatLoseTheirWayEndThePath) {
+  for (const bool reverse : {false, true}) {
+    for (const double share : {-0.3, 0.0, 0.25, 0.45}) {
+      FollowerConfig config;
+      config.reverse = reverse;
+      PathFollower follower{config};
+      ASSERT_EQ(follower.Start(Line(0, 0, 0, 10.0), {}, 0), "");
+      const double sign = reverse ? -1.0 : 1.0;
+      Pose2 pose{0, 0, reverse ? M_PI : 0.0};
+      double driven = 0;
+      double travel = 0;
+      while (driven < 9.0 && Running(follower)) {
+        travel = sign * follower.Step(pose, kDt, 0.0, true, travel).linear * kDt;
+        driven += travel;
+        pose.x += share * travel;
+      }
+      EXPECT_EQ(follower.failure_kind(), Failure::kWheelsSlipping) << reverse << " " << share << follower.failure();
+      EXPECT_NEAR(driven - pose.x, kSlipLoss, 0.05) << reverse << " " << share;
+    }
+  }
+}
+
+// A mower that makes more than half of the way of its wheels, as on a wet slope, gets to the end; so does one whose
+// wheels spin for 0.8 m now and then.
+TEST(PathFollower, WheelsThatSlipOnTheWayDoNotEndThePath) {
+  for (const bool now_and_then : {false, true}) {
+    PathFollower follower{FollowerConfig()};
+    ASSERT_EQ(follower.Start(Line(0, 0, 0, 10.0), {}, 0), "");
+    Pose2 pose;
+    double driven = 0;
+    double travel = 0;
+    while (driven < 40.0 && Running(follower)) {
+      travel = follower.Step(pose, kDt, 0.0, true, travel).linear * kDt;
+      driven += travel;
+      pose.x += now_and_then ? (std::fmod(driven, 3.0) < 0.8 ? 0.0 : travel) : 0.6 * travel;
+    }
+    EXPECT_EQ(follower.phase(), Phase::kDone) << now_and_then << ": " << follower.failure();
+  }
+}
+
+// A hold of the logic, after which the first step has no travel of the wheels, does not forgive what they lost before;
+// what moved the mower meanwhile, wheels turning along, is no slip.
+TEST(PathFollower, AHoldNeitherForgivesNorMakesSlip) {
+  for (const bool slips : {false, true}) {
+    PathFollower follower{FollowerConfig()};
+    ASSERT_EQ(follower.Start(Line(0, 0, 0, 10.0), {}, 0), "");
+    Pose2 pose;
+    double driven = 0;
+    double pushed = 0;
+    double since_hold = 0;
+    double travel = 0;
+    while (driven < 6.0 && Running(follower)) {
+      if (since_hold >= 0.9) {
+        follower.Halted();
+        travel = std::nan("");
+        since_hold = 0;
+        if (!slips) pushed += 0.6;
+      }
+      pose.x = slips ? 0.0 : driven - pushed;
+      travel = follower.Step(pose, kDt, 0.0, true, travel).linear * kDt;
+      driven += travel;
+      since_hold += travel;
+    }
+    EXPECT_EQ(follower.failure_kind(), slips ? Failure::kWheelsSlipping : Failure::kNone) << follower.failure();
+    EXPECT_TRUE(slips ? driven < 1.2 : pushed > 3.0) << driven << " " << pushed;
+  }
+}
+
+// The way to the first pose is no progress along the path, and no slip either.
+TEST(PathFollower, TheWayToTheStartOfThePathIsNoSlip) {
+  for (const Pose2& start : {Pose2{-0.99, 0, 0}, Pose2{0, 0.45, 0}, Pose2{-0.8, -0.45, 0}, Pose2{-0.8, 0.45, M_PI}}) {
+    PathFollower follower{FollowerConfig()};
+    ASSERT_EQ(follower.Start(Line(0, 0, 0, 3.0), {}, 0), "");
+    Pose2 at = start;
+    double travel = 0;
+    for (double t = 0; t < 120 && follower.phase() != Phase::kDone && follower.phase() != Phase::kFailed; t += kDt) {
+      const auto command = follower.Step(at, kDt, 0.0, true, travel);
+      travel = command.linear * kDt;
+      at.x += travel * std::cos(at.yaw);
+      at.y += travel * std::sin(at.yaw);
+      at.yaw += command.angular * kDt;
+    }
+    EXPECT_EQ(follower.phase(), Phase::kDone) << start.x << " " << start.y << ": " << follower.failure();
+  }
+}
+
 // Wheels that barely creep (0.1 m in 10 s), or report nothing, are stuck wheels: TIMEOUT as before.
 TEST(PathFollower, NoProgressWithStandingWheelsStaysTimeout) {
   for (const double per_step : {0.0005, std::nan("")}) {
@@ -1539,6 +1628,24 @@ TEST(PathFollower, ATurnThatSlidesDrivesBackAndTurnsAgainSlower) {
   EXPECT_LE(after_return, 0.45 + 1e-9);
   // Two turns: the one that slid and the one after the drive back.
   EXPECT_GE(follower.turns(), 2u);
+}
+
+// The drive back ends as well when the pose does not follow the wheels.
+TEST(PathFollower, TheDriveBackToATurnEndsOnSlippingWheels) {
+  FollowerConfig config;
+  config.turn_slide_limit = 0.15;
+  config.turn_slide_retries = 3;
+  PathFollower follower{config};
+  ASSERT_EQ(follower.Start(Line(0, 0, M_PI / 2, 2.0), {}, 0), "");
+  follower.Step({0, 0, 0}, kDt);
+  double driven = 0;
+  double travel = 0;
+  while (driven < 9.0 && Running(follower)) {
+    travel = std::abs(follower.Step({0.2, 0, 0}, kDt, 0.0, true, travel).linear) * kDt;
+    driven += travel;
+  }
+  EXPECT_EQ(follower.failure_kind(), Failure::kWheelsSlipping) << follower.failure();
+  EXPECT_NEAR(driven, kSlipLoss, 0.05);
 }
 
 TEST(PathFollower, ATurnThatSlidesStopsWithTheGuardAfterItsTries) {

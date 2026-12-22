@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <limits>
+#include <utility>
 
 #include "mowbite_follower/guard.h"
 
@@ -101,6 +102,8 @@ std::string PathFollower::Start(const std::vector<Pose2>& poses, const std::vect
   returns_ = 0;
   return_reason_.clear();
   stuck_wheels_ = 0;
+  driven_from_.reset();
+  ways_.clear();
   phase_ = Phase::kFollowing;
   phase_start_ = 0;
   return "";
@@ -159,7 +162,7 @@ PathFollower::Command PathFollower::Follow(const Pose2& pose, const Pose2& trave
   segment_ = foot.segment;
   along_ = std::max(along_, foot.along);
   if (!joined_ && std::abs(foot.cross) <= config_.steering.approach_distance) joined_ = true;
-  if (CheckMoving(pose, foot)) return {};
+  if (CheckSlip(travel.yaw) || CheckMoving(pose, foot)) return {};
 
   const size_t last = path_.size() - 1;
   const double remaining = path_.s(stop_) - foot.along;
@@ -371,6 +374,7 @@ PathFollower::Command PathFollower::Return() {
     return Fail(Failure::kTurnSlide, Format("driving back to the place of the turn on the spot took longer than %.0f s",
                                             config_.phase_timeout));
   }
+  if (CheckSlip(return_side_ > 0 ? at_.yaw : at_.yaw + M_PI)) return {};
   const SpeedLimits& v = config_.speed;
   const double brake = std::sqrt(2.0 * v.deceleration * std::abs(along));
   const double cap = std::min({v.speed_slow, v.max_linear, speed_cap_, std::max(v.creep_speed, brake)});
@@ -431,6 +435,7 @@ void PathFollower::Enter(Phase phase) {
   }
   if (phase == Phase::kFollowing || Turning(phase)) still_at_.reset();
   if (Turning(phase) || phase == Phase::kReturn) speed_ = 0;
+  driven_from_.reset();
   // A turn on the spot got done: the next one starts with all its tries, at its full rate.
   if (phase == Phase::kFollowing || phase == Phase::kDone) {
     slide_tries_ = 0;
@@ -478,6 +483,29 @@ bool PathFollower::CheckMoving(const Pose2& pose, const Projection& foot) {
 
 void PathFollower::CountWheels() {
   if (std::isfinite(wheel_travel_)) stuck_wheels_ += std::abs(wheel_travel_);
+}
+
+bool PathFollower::CheckSlip(double course) {
+  const std::optional<Pose2> from = std::exchange(driven_from_, at_);
+  if (!from) return false;
+  const double made = std::cos(course) * (at_.x - from->x) + std::sin(course) * (at_.y - from->y);
+  if (!std::isfinite(wheel_travel_) || !std::isfinite(made)) return false;
+  if (ways_.empty() || ways_.back().wheels >= kMoved) ways_.push_back({});
+  ways_.back().wheels += std::abs(wheel_travel_);
+  ways_.back().made += made;
+  Way sum;
+  for (const Way& way : ways_) {
+    sum.wheels += way.wheels;
+    sum.made += way.made;
+  }
+  while (sum.wheels - ways_.front().wheels >= kSlipWindow) {
+    sum.wheels -= ways_.front().wheels;
+    sum.made -= ways_.front().made;
+    ways_.pop_front();
+  }
+  if (sum.wheels - sum.made < kSlipLoss) return false;
+  Fail(Failure::kWheelsSlipping, Format("the wheels drove %.2f m while the mower made %.2f m", sum.wheels, sum.made));
+  return true;
 }
 
 bool PathFollower::Stuck(double seconds, const std::string& message) {

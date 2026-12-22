@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <deque>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -104,12 +105,17 @@ enum class Failure {
   kTimeout,  // stuck, no progress or a turn took too long
   kTurnRoom,  // a turn on the spot would take the body out of its room
   kTurnSlide,  // a turn on the spot slid off its place and cannot go back to it
-  kWheelsSlipping,  // stuck as kTimeout, while the wheels drove at least kSlipTravel m by their odometry
+  kWheelsSlipping,  // stuck as kTimeout, while the wheels drove at least kSlipTravel m by their odometry, or kSlipLoss
 };
 
 // m the wheels drive at least, by their odometry, while the mower stands or makes no progress, for that to count as
 // wheels that slip rather than stand.
 constexpr double kSlipTravel = 0.15;
+// Wheels that drive kSlipLoss m more than the mower makes within their last kSlipWindow m slip: it is stuck, whatever
+// the timeouts say. The lawn is spared, and GNSS that stays put or falls behind takes the mower no further. On a lawn
+// they lose up to 0.4 m on 10 m, and a mower that still makes more than half of the way goes on.
+constexpr double kSlipWindow = 2.0;
+constexpr double kSlipLoss = 1.0;
 
 // What a turn on the spot did, by the commands, the wheels and the pose.
 struct TurnRecord {
@@ -219,6 +225,8 @@ class PathFollower {
   bool CheckMoving(const Pose2& pose, const Projection& foot);
   // Adds what the wheels drove in this step to what they drove since the mower last moved.
   void CountWheels();
+  // Fails the path if the wheels lost kSlipLoss m of their way; the mower drives towards course (rad).
+  bool CheckSlip(double course);
   // Fails as stuck after seconds without moving: kWheelsSlipping if the wheels drove meanwhile, else kTimeout.
   bool Stuck(double seconds, const std::string& message);
 
@@ -255,6 +263,14 @@ class PathFollower {
   double wheel_travel_ = 0;
   // m the wheels drove by their odometry since the mower last moved; steps without it count none.
   double stuck_wheels_ = 0;
+  // The pose of the last step of this drive, and what the wheels drove and the mower made in the last kSlipWindow m of
+  // them, in pieces of kMoved m.
+  std::optional<Pose2> driven_from_;
+  struct Way {
+    double wheels = 0;
+    double made = 0;
+  };
+  std::deque<Way> ways_;
   // Of the turn on the spot going on: the place it began at, the heading of the last step, its command, the rad/s
   // the turn stayed behind the commands, smoothed, what holds its place, and its record.
   std::optional<Pose2> pivot_;
