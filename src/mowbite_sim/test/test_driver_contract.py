@@ -218,10 +218,11 @@ class TestDriverContract(unittest.TestCase):
         time.sleep(CMD_VEL_TIMEOUT + 1.0)
         commands = CASE.drive(t0)
         speeds = moving(commands)
-        zeros = [t for t, v, w in commands if not v and not w]
         self.assertGreaterEqual(len(speeds), 8, commands)
         self.assertTrue(all(abs(v - limit) < 1e-3 and abs(w) < 1e-3 for _, v, w in speeds), speeds[:3])
-        # Three stops 100 ms apart once cmd_vel has been silent for its time, then nothing.
+        # Three stops 100 ms apart once cmd_vel has been silent for its time, then nothing. The stops a driver sends at
+        # its start may still go out before the drive.
+        zeros = [t for t, v, w in commands if not v and not w and t > speeds[0][0]]
         self.assertEqual(len(zeros), 3, commands[-6:])
         self.assertGreater(zeros[0], speeds[-1][0])
         self.assertAlmostEqual(zeros[0] - last, CMD_VEL_TIMEOUT, delta=0.2)
