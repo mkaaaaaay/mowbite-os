@@ -766,6 +766,51 @@ TEST(ObstaclesMessage, CarriesTheReport) {
   EXPECT_TRUE(dark.obstacles.empty());
 }
 
+TEST(ObstaclesMessage, CarriesWhatHasNoName) {
+  using mowbite_msgs::msg::Obstacle;
+  ObstacleReport report;
+  report.view = {0.47, 0.03, 0.75, -0.75, 0.4, 2.0};
+  FoundObstacle o;
+  o.class_name = "ball";
+  o.score = 0.7;
+  report.obstacles = {o};
+  ShapeFind s;
+  s.spot = {1.4, 0.2, 0.01, 0.002, 0.004};
+  s.radius = 0.15;
+  s.height = std::nan("");
+  s.range = 0.9;
+  s.cut_bottom = true;
+  s.box = {100.0, 200.0, 180.0, 300.0};
+  report.shapes = {s};
+  report.shape_range = 1.25;
+  builtin_interfaces::msg::Time stamp;
+  const auto m = ObstaclesMessage(report, "stereo", stamp);
+  EXPECT_FLOAT_EQ(m.shape_range_max, 1.25F);
+  ASSERT_EQ(m.obstacles.size(), 2U);
+  EXPECT_EQ(m.obstacles[0].kind, Obstacle::KIND_OBJECT);
+  const Obstacle& g = m.obstacles[1];
+  EXPECT_EQ(g.kind, Obstacle::KIND_UNKNOWN);
+  EXPECT_EQ(g.class_name, "");
+  EXPECT_FLOAT_EQ(g.score, 1.0F);
+  EXPECT_FLOAT_EQ(g.x, 1.4F);
+  EXPECT_FLOAT_EQ(g.y, 0.2F);
+  EXPECT_FLOAT_EQ(g.cov_yy, 0.004F);
+  EXPECT_FLOAT_EQ(g.radius, 0.15F);
+  EXPECT_TRUE(std::isnan(g.height));
+  EXPECT_TRUE(g.cut_bottom);
+  EXPECT_EQ(g.position_from, Obstacle::FROM_STEREO);
+  EXPECT_FALSE(g.agrees);
+  EXPECT_FLOAT_EQ(g.box_x, 100.0F);
+  EXPECT_FLOAT_EQ(g.box_h, 100.0F);
+  // Never farther than the view the message tells.
+  report.shape_range = 2.5;
+  EXPECT_FLOAT_EQ(ObstaclesMessage(report, "stereo", stamp).shape_range_max, 2.0F);
+  report.reason = SightReason::kTooDark;
+  const auto dark = ObstaclesMessage(report, "stereo", stamp);
+  EXPECT_TRUE(dark.obstacles.empty());
+  EXPECT_FLOAT_EQ(dark.shape_range_max, 0.0F);
+}
+
 // What is seen without a place goes out by its directions, as the tracker takes them: finite, left of right, inside
 // the view; never without sight.
 TEST(ObstaclesMessage, CarriesWhatHasNoPlace) {

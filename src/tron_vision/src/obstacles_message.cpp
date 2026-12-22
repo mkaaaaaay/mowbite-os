@@ -1,8 +1,33 @@
 #include "tron_vision/obstacles_message.h"
 
+#include <algorithm>
+
 namespace tron_vision {
 
 static_assert(kMaxUnplaced == mowbite_msgs::msg::Obstacles::UNPLACED_MAX);
+
+namespace {
+
+// Where a thing with or without a name stands, its size and its box.
+template <typename Found>
+mowbite_msgs::msg::Obstacle Placed(const Found& found) {
+  mowbite_msgs::msg::Obstacle o;
+  o.x = static_cast<float>(found.spot.x);
+  o.y = static_cast<float>(found.spot.y);
+  o.radius = static_cast<float>(found.radius);
+  o.height = static_cast<float>(found.height);
+  o.cov_xx = static_cast<float>(found.spot.cov_xx);
+  o.cov_xy = static_cast<float>(found.spot.cov_xy);
+  o.cov_yy = static_cast<float>(found.spot.cov_yy);
+  o.cut_bottom = found.cut_bottom;
+  o.box_x = static_cast<float>(found.box.x1);
+  o.box_y = static_cast<float>(found.box.y1);
+  o.box_w = static_cast<float>(found.box.x2 - found.box.x1);
+  o.box_h = static_cast<float>(found.box.y2 - found.box.y1);
+  return o;
+}
+
+}  // namespace
 
 std::string ObstacleReasonName(SightReason reason) {
   using mowbite_msgs::msg::Obstacles;
@@ -38,7 +63,7 @@ mowbite_msgs::msg::Obstacles ObstaclesMessage(const ObstacleReport& report, cons
   msg.view_range_max = static_cast<float>(report.view.range_max);
   if (!msg.sight) return msg;
   for (const FoundObstacle& found : report.obstacles) {
-    Obstacle o;
+    Obstacle o = Placed(found);
     switch (found.kind) {
       case ObstacleKind::kPerson: o.kind = Obstacle::KIND_PERSON; break;
       case ObstacleKind::kAnimal: o.kind = Obstacle::KIND_ANIMAL; break;
@@ -47,24 +72,20 @@ mowbite_msgs::msg::Obstacles ObstaclesMessage(const ObstacleReport& report, cons
     }
     o.class_name = found.class_name;
     o.score = static_cast<float>(found.score);
-    o.x = static_cast<float>(found.spot.x);
-    o.y = static_cast<float>(found.spot.y);
-    o.radius = static_cast<float>(found.radius);
-    o.height = static_cast<float>(found.height);
-    o.cov_xx = static_cast<float>(found.spot.cov_xx);
-    o.cov_xy = static_cast<float>(found.spot.cov_xy);
-    o.cov_yy = static_cast<float>(found.spot.cov_yy);
-    o.cut_bottom = found.cut_bottom;
     switch (found.from) {
       case PositionFrom::kGround: o.position_from = Obstacle::FROM_GROUND; break;
       case PositionFrom::kStereo: o.position_from = Obstacle::FROM_STEREO; break;
       case PositionFrom::kBoth: o.position_from = Obstacle::FROM_BOTH; break;
     }
     o.agrees = found.agrees;
-    o.box_x = static_cast<float>(found.box.x1);
-    o.box_y = static_cast<float>(found.box.y1);
-    o.box_w = static_cast<float>(found.box.x2 - found.box.x1);
-    o.box_h = static_cast<float>(found.box.y2 - found.box.y1);
+    msg.obstacles.push_back(o);
+  }
+  msg.shape_range_max = static_cast<float>(std::min(report.shape_range, report.view.range_max));
+  for (const ShapeFind& found : report.shapes) {
+    Obstacle o = Placed(found);
+    o.kind = Obstacle::KIND_UNKNOWN;
+    o.score = 1.0F;
+    o.position_from = Obstacle::FROM_STEREO;
     msg.obstacles.push_back(o);
   }
   for (const UnplacedSight& sight : report.unplaced) {

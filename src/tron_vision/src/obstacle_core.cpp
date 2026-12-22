@@ -413,6 +413,7 @@ bool ObstacleCore::Analyse(const std::vector<Detection>& detections, ObstacleRep
     found.kind = KindOf(name);
     if (box.score < (found.kind == ObstacleKind::kObject ? object_score : config_.decode.score_threshold)) continue;
     person = person || found.kind == ObstacleKind::kPerson;
+    // With shapes an ignored thing gets a place too, so that it is not told as one without a name.
     if (found.kind == ObstacleKind::kIgnore && !shapes_) continue;
     found.class_name = name;
     found.score = box.score;

@@ -367,8 +367,8 @@ tron_stereo:
     # obstacle_rate, range_max, score_threshold: the defaults of the node. object_score.<careful|normal|relaxed>: the
     # lowest score of an object at that level of hw/obstacle_sensitivity, set only once measured (platform.py offers
     # normal and these in hw/capabilities); a person or an animal needs score_threshold at every level.
-    # find_shapes true (default false) also looks for anything that stands shape_min_height (m, default 0.15) or more
-    # out of the ground, by the depth of both eyes and without a model; only the sensor text of the obstacles tells it.
+    # find_shapes true (default false) also reports as UNKNOWN whatever stands shape_min_height (m, default 0.15) or
+    # more out of the ground, by the depth of both eyes and without a model.
     obstacles: true
     camera_id: stereo
     calibration_path: /userdata/mowbite-vision/stereo-calibration.txt
