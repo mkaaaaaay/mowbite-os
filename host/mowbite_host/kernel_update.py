@@ -427,9 +427,8 @@ class KernelUpdates:
     # schedule is near), takes the one that stands away or does not answer: then the host writes it for the driver.
     def _hold_probe(self):
         self._keep_hold()
-        if self._hold_left() < HOLD_LEFT:
+        if self._hold_left() < HOLD_LEFT and self._write_hold():
             print("hold: none from MowBite OS under the kernel of the installer, written for the driver", flush=True)
-            self._write_hold()
 
     # The hold stands as long as the update waits or the kernel of the installer is on trial: asked for again before
     # it runs out, written while no OS runs.

@@ -80,6 +80,27 @@ class TestOsHold(unittest.TestCase):
         r = self.broker.rpc("params.set", {"params": {"/mower_logic/gps_wait_time": 20}}, "params_after")
         self.assertIn("result", r, r)
 
+    def test_4_a_hold_written_into_the_file_meanwhile_goes_on(self):
+        # The host writes it for the driver where MowBite OS did not answer in time.
+        mark = len(self.broker.msgs)
+        r = self.broker.rpc("system.hold", {"seconds": 6, "owner": "host"}, "short")
+        ended = r["result"]["hold_until"]
+        self.assertGreater(ended, 0, r)
+        until = int(time.time()) + 900
+        with open(HOLD + ".new", "w") as f:
+            json.dump({"until": until, "set_at": until - 900, "owner": "host"}, f)
+        os.replace(HOLD + ".new", HOLD)
+        mirrored = self.broker.wait(lambda: any(
+            top == "mowbite/hold" and p and json.loads(p) == {"until": until}
+            for top, p in self.broker.msgs[mark:]), 15)
+        self.assertTrue(mirrored, "the hold of the file does not stand")
+        self.assertTrue(os.path.exists(HOLD))
+        # No gap between the two.
+        self.assertFalse(any(top == "mowbite/hold" and p == b"" for top, p in self.broker.msgs[mark:]))
+        r = self.broker.rpc("system.hold", {"seconds": 0, "owner": "host"}, "off_again")
+        self.assertEqual(r["result"]["hold_until"], 0, r)
+        self.assertFalse(os.path.exists(HOLD))
+
 
 @launch_testing.post_shutdown_test()
 class TestShutdown(unittest.TestCase):

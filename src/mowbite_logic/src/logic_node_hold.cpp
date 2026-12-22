@@ -160,9 +160,24 @@ void LogicNode::RestoreHold() {
               static_cast<long long>(hold_.record()->until));
 }
 
-// The hold ran out: S3 lets go and the file goes, again at the next tick if it cannot. Called with the mutex held.
+// The hold ran out: S3 lets go and the file goes, again at the next tick if it cannot. Another hold in the file by then
+// (the host writes it for the driver where no answer comes from here) takes its place. Called with the mutex held.
 void LogicNode::ExpireHoldLocked(double t) {
   if (!hold_.record() || hold_.Active(t)) return;
+  if (!hold_path_.empty()) {
+    const int64_t wall = WallSeconds();
+    const mowbite_hold::HoldFile file = mowbite_hold::ReadHoldFile(hold_path_);
+    if (file.state == mowbite_hold::HoldFile::State::kRecord &&
+        mowbite_hold::HoldText(file.record) != mowbite_hold::HoldText(*hold_.record()) &&
+        mowbite_hold::HoldSeconds(file.record, wall) > 0) {
+      hold_.Start(file.record, t, wall);
+      core_.Call<&LogicCore::SetHold>(file.record.until);
+      hold_mirror_due_ = true;
+      RCLCPP_INFO(get_logger(), "Hold goes on until %lld (unix s), as written into its file meanwhile",
+                  static_cast<long long>(file.record.until));
+      return;
+    }
+  }
   if (core_.View().HoldUntil() > 0) {
     core_.Call<&LogicCore::SetHold>(0);
     hold_mirror_due_ = true;
