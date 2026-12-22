@@ -58,8 +58,7 @@ def generate_test_description():
 
 def next_minute(lead=20.0):
     """The next whole minute (unix s) at least lead s from now."""
-    at = math.ceil(time.time() / 60.0) * 60
-    return at + 60 if at - time.time() < lead else at
+    return math.ceil((time.time() + lead) / 60.0) * 60
 
 
 def clock_time(unix_s):
