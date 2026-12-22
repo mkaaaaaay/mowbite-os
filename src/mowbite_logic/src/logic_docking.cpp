@@ -56,11 +56,12 @@ DockPose DockingPart::StationForDocking(CoreFacts core) const {
 Reason DockingPart::ApproachProblem(CoreFacts core) const {
   const DockingSequence docking = NewDocking(core);
   const Point2 p = docking.ApproachPoint();
-  if (Reachable(core.drivable(), core.obstacles(), p.x, p.y)) return {};
+  if (Reachable(core.drivable(), core.KeepOuts(), p.x, p.y)) return {};
   const double distance = docking.config().approach_distance;
   return Reason("DOCK_UNREACHABLE", "The way onto the docking station begins " + Metres(distance) +
-                                        " m in front of it, outside of the mowing and navigation areas: let an area "
-                                        "reach there, or place the station closer to one")
+                                        " m in front of it, outside of the mowing and navigation areas or on an "
+                                        "inactive one: let an active area reach there, or place the station closer "
+                                        "to one")
       .With("distance", distance);
 }
 
@@ -98,9 +99,9 @@ void DockingPart::CheckDockInAreas(CoreAccess core) {
   if (!inside(station->x, station->y)) {
     why = Reason("STATION_OUTSIDE", "The docking station lies outside of the drivable areas: record a navigation area "
                                     "around it that touches the mowing area");
-  } else if (!Reachable(areas, core.obstacles(), approach.x, approach.y)) {
-    why = Reason("APPROACH_OUTSIDE", "The point in front of the docking station lies outside of the drivable areas: "
-                                     "record the mowing area or a navigation area up to and around the station");
+  } else if (!Reachable(areas, core.KeepOuts(), approach.x, approach.y)) {
+    why = Reason("APPROACH_OUTSIDE", "The point in front of the docking station lies outside of the drivable areas or on "
+                                     "an inactive one: record the mowing area or a navigation area up to and around the station");
   }
   if (why.code == dock_outside_) return;
   dock_outside_ = why.code;
@@ -471,7 +472,7 @@ void DockingPart::DockingWithoutPlanner(CoreAccess core, const Reason& silent) {
                             : 0.0;
   const Point2 to = docking_.ApproachPoint();
   const DirectRouteCheck check = CheckDirectRoute({pose_now->x, pose_now->y}, to, turning_radius_, margin,
-                                                  core.drivable(), core.obstacles());
+                                                  core.drivable(), core.KeepOuts());
   if (!check.free) {
     failed.message += "; the straight way is not free: " + check.why;
     DockingTryFailed(core, failed.With("direct_blocked", true));

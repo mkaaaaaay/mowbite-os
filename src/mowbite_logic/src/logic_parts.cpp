@@ -24,6 +24,11 @@ bool WayBarred(const Reason& why) {
   return code == "NO_WAY" || code == "START_OUTSIDE" || code == "GOAL_OUTSIDE";
 }
 
+bool NoWayThere(const std::string& code, bool in_area) {
+  if (code == "NO_WAY" || code == "START_OUTSIDE") return true;
+  return in_area && (code == "GOAL_OUTSIDE" || code == "SEARCH_LIMIT");
+}
+
 // A step of the recording: the recorder decides by the action the command stands for.
 Reason LogicCore::RecordingCommand(const mowbite_api::Command& command, const json& params, CommandOutcome* out) {
   if (state_ != State::kAreaRecording) return WrongState();
@@ -562,6 +567,10 @@ void LogicCore::OnLegEnded(LegEnd end, size_t index, const Reason& reason) {
 void LogicCore::OnCutAnswer(const CutAnswer& answer) {
   mowing_.OnCutAnswer(CoreAccess(*this), answer);
   ApplyObstacleHold();
+}
+
+void LogicCore::OnWayLate() {
+  mowing_.OnWayLate(CoreAccess(*this));
 }
 
 void LogicCore::OnStuckWays(const StuckWaysAnswer& answer) {

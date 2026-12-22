@@ -5,6 +5,8 @@
 #include <cmath>
 #include <optional>
 
+#include "mowbite_logic/inactive_area.h"
+
 namespace mowbite_logic {
 
 namespace {
@@ -262,6 +264,7 @@ void MowingPlanner::SetMap(const std::string& text) {
       area.name = properties.value("name", "");
       area.active = properties.value("active", true);
       area.mowable = properties.value("mowable", true);
+      area.mow_around = properties.contains("mow_around") && properties["mow_around"] == json(true);
       area.outline = Opened(RequirePoints(entry["outline"], "outline"));
       // mowbite_map takes only heights within the limits of the setting.
       const auto height = properties.find("mow_height_mm");
@@ -272,6 +275,9 @@ void MowingPlanner::SetMap(const std::string& text) {
         area.strip = drive != planner->end() && drive->is_string() && drive->get<std::string>() == kDriveStrip;
       }
       area.hard = HardEdge(properties);
+      json as_active = properties;
+      as_active.erase("active");
+      area.hard_as_active = HardEdge(as_active);
       map_.push_back(std::move(area));
     }
   } catch (const PlanError&) {
@@ -283,6 +289,13 @@ void MowingPlanner::SetMap(const std::string& text) {
     map_.clear();
     dock_.reset();
     return;
+  }
+  const auto drivable = [](const MapArea& area) { return area.type == "mow" || area.type == "nav"; };
+  for (auto& area : map_) {
+    area.closed = !area.active && drivable(area) && area.outline.size() >= 3 &&
+                  std::none_of(map_.begin(), map_.end(), [&](const MapArea& other) {
+                    return other.active && drivable(other) && Covers(area.outline, other.outline);
+                  });
   }
   map_readable_ = true;
 }
@@ -302,7 +315,8 @@ std::optional<DockPose> MowingPlanner::Dock() const {
 }
 
 Reason MowingPlanner::TransitAreas(std::vector<Ring>* drivable, std::vector<Ring>* obstacles,
-                                   const std::string& only_area, HardEdges* hard) const {
+                                   const std::string& only_area, HardEdges* hard,
+                                   const TransitRules& rules) const {
   HardEdges edges;
   if (!hard) hard = &edges;
   drivable->clear();
@@ -310,15 +324,28 @@ Reason MowingPlanner::TransitAreas(std::vector<Ring>* drivable, std::vector<Ring
   *hard = HardEdges();
   if (!map_fits_) return Reason(map_reason_).WithMessage("Cannot drive on the map: " + map_reason_.message);
   if (!map_readable_) return Reason("MAP_UNREADABLE", "Cannot drive on the map: map/json is not readable");
+  std::vector<const MapArea*> left;
+  const auto own = std::find_if(map_.begin(), map_.end(), [&](const MapArea& area) { return area.id == only_area; });
   for (const auto& area : map_) {
-    if (!area.active) continue;
+    if (!area.active) {
+      if (!rules.inactive || !area.closed) continue;
+      if (rules.out_of && InsideRing(area.outline, rules.out_of->x, rules.out_of->y)) {
+        left.push_back(&area);
+        continue;
+      }
+      obstacles->push_back(area.outline);
+      hard->obstacles.push_back(area.hard);
+      continue;
+    }
     const bool drivable_type = only_area.empty() ? area.type == "mow" || area.type == "nav"
                                                  : area.type == "mow" && area.id == only_area;
     if (drivable_type) {
       drivable->push_back(area.outline);
       hard->drivable.push_back(area.hard);
     }
-    if (area.type == "obstacle") {
+    const bool blade_off = rules.blade && area.type == "mow" && !area.mowable && area.id != only_area &&
+                           !(own != map_.end() && Covers(area.outline, own->outline));
+    if (area.type == "obstacle" || blade_off) {
       obstacles->push_back(area.outline);
       hard->obstacles.push_back(area.hard);
     }
@@ -327,7 +354,19 @@ Reason MowingPlanner::TransitAreas(std::vector<Ring>* drivable, std::vector<Ring
     *hard = HardEdges();
     return Reason("NO_MOWING_AREA", "The map has no active mowing or navigation area");
   }
+  for (const MapArea* area : left) {
+    drivable->push_back(area->outline);
+    hard->drivable.push_back(area->hard_as_active);
+  }
   return {};
+}
+
+std::vector<Ring> MowingPlanner::InactiveAreas() const {
+  std::vector<Ring> areas;
+  for (const auto& area : map_) {
+    if (area.closed) areas.push_back(area.outline);
+  }
+  return areas;
 }
 
 std::vector<JobArea> MowingPlanner::MowAreas() const {
@@ -335,16 +374,20 @@ std::vector<JobArea> MowingPlanner::MowAreas() const {
   if (!map_readable_) return areas;
   for (const auto& area : map_) {
     if (area.type != "mow") continue;
-    // What a plan of the area is made of (PlanRequest): its outline, the areas to drive on between its parts and the
-    // active obstacles.
+    // What a plan of the area is made of: its outline and every other area that counts, by its kind (the planner's
+    // mapfile); an inactive obstacle does not. Their order on the map changes no plan.
     uint64_t shape = ShapeOf(area.outline, kShapeSeed);
     for (const auto& other : map_) {
-      if (&other != &area && other.active && (other.type == "mow" || other.type == "nav")) {
-        shape = ShapeOf(other.outline, shape);
+      if (&other == &area) continue;
+      const bool drivable = other.type == "mow" || other.type == "nav";
+      if (!drivable && !(other.type == "obstacle" && other.active)) continue;
+      std::string kind = other.type;
+      if (!other.active) {
+        kind = "inactive";
+      } else if (other.type == "mow" && !other.mowable) {
+        kind = other.mow_around ? "around" : "unmowed";
       }
-    }
-    for (const auto& other : map_) {
-      if (other.active && other.type == "obstacle") shape = ShapeOf(other.outline, shape);
+      shape += ShapeOf(other.outline, HashBytes(kind.data(), kind.size(), kShapeSeed));
     }
     areas.push_back({area.id, area.name, area.active && area.mowable, shape});
   }

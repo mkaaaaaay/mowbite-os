@@ -158,6 +158,19 @@ TEST(Align, RefusedWithWhyAndWhatToDoWhereItCannotAlign) {
   EXPECT_EQ(refused->details["reason"], "NO_HEADING");
 }
 
+// Without a heading the mower never gets off an inactive area: it aligns there, beside the lawn too.
+TEST(Align, AlignsOnTheInactiveAreaItStandsOn) {
+  const Ring beside{{10.0, 0.0}, {16.0, 0.0}, {16.0, 6.0}, {10.0, 6.0}};
+  TestCore off = Ready(PoseAt(8.5, 3.0));
+  off.OnInactiveAreas({beside});
+  EXPECT_EQ(off.Command("mowing.start", kParams).why.fields["align"], "ROOM");
+  TestCore on = Ready(PoseAt(13.0, 3.0));
+  EXPECT_EQ(on.Command("mowing.start", kParams).why.fields["align"], "ROOM");
+  on.OnInactiveAreas({beside});
+  EXPECT_TRUE(on.Command("mowing.start", kParams).accepted);
+  EXPECT_TRUE(on.AlignActive());
+}
+
 TEST(Align, AnotherReasonGoesBeforeTheHeading) {
   TestCore core = Ready();
   core.OnMowMap({}, Reason());

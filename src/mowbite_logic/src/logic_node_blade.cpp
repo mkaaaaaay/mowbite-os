@@ -29,6 +29,7 @@ void LogicNode::UpdateBlade() {
       hw_late_ = hw_late;
       pose_late_ = pose_late;
       stalled = CheckFollowerLocked();
+      CheckWayLocked();
       // The calibration program's sign of life and the battery while it drives.
       ended = core_.Call<&LogicCore::TickCalibration>(t);
       // The setup program's sign of life, the station and a hold while a step moves the wheels.

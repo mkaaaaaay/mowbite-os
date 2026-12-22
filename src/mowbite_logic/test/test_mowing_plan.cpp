@@ -169,8 +169,8 @@ TEST(MowingPlanMap, ANewMapReplacesTheOldOne) {
   EXPECT_EQ(q.message, "Cannot plan from the map: The map is not readable");
 }
 
-// The shape of an area follows what its plan is made of: its outline, the other active mow and nav areas and the
-// active obstacles; not inactive areas, inactive obstacles or drafts.
+// The shape of an area follows what its plan is made of: its outline, the other mow and nav areas, inactive ones too,
+// and the active obstacles; not inactive obstacles or drafts.
 TEST(MowingPlanMap, TheShapeOfAnAreaFollowsWhatItsPlanIsMadeOf) {
   const auto shapes = [](const std::string& map) {
     MowingPlanner planner;
@@ -194,13 +194,10 @@ TEST(MowingPlanMap, TheShapeOfAnAreaFollowsWhatItsPlanIsMadeOf) {
   auto other = shapes(replaced(R"({"x": 10, "y": 6})", R"({"x": 11, "y": 6})"));
   EXPECT_NE(other.at("lawn"), base.at("lawn"));
   EXPECT_NE(other.at("side"), base.at("side"));
-  // An inactive area: only its own.
+  // An inactive area: every one, no way goes over it.
   other = shapes(replaced(R"({"x": 31, "y": 1})", R"({"x": 31, "y": 2})"));
   EXPECT_NE(other.at("bed"), base.at("bed"));
-  other.erase("bed");
-  auto rest = base;
-  rest.erase("bed");
-  EXPECT_EQ(other, rest);
+  EXPECT_NE(other.at("lawn"), base.at("lawn"));
   // An active obstacle moved: every area.
   other = shapes(replaced(R"({"x": 5, "y": 3})", R"({"x": 5, "y": 4})"));
   EXPECT_NE(other.at("lawn"), base.at("lawn"));
@@ -607,12 +604,14 @@ TEST(MowingPlanTransit, DrivesOnTheActiveMowAndNavAreasAroundTheActiveObstacles)
   std::vector<Ring> drivable;
   std::vector<Ring> obstacles;
   ASSERT_TRUE(planner.TransitAreas(&drivable, &obstacles).empty());
-  // lawn, path, back (not mowed, still drivable), side; not the inactive bed nor the draft
+  // lawn, path, back (not mowed, still drivable), side; not the draft
   ASSERT_EQ(drivable.size(), 4u);
   EXPECT_EQ(drivable[1].front().x, 10.0);
   EXPECT_EQ(drivable[2].front().x, 14.0);
-  ASSERT_EQ(obstacles.size(), 1u);
+  // The tree and the inactive bed; the inactive tree is gone.
+  ASSERT_EQ(obstacles.size(), 2u);
   EXPECT_EQ(obstacles[0].front().x, 4.0);
+  EXPECT_EQ(obstacles[1].front().x, 30.0);
   // Open rings like everywhere in the logic.
   EXPECT_EQ(drivable[0].size(), 4u);
 }
@@ -624,8 +623,118 @@ TEST(MowingPlanTransit, OneMowAreaAloneWithTheObstacles) {
   ASSERT_TRUE(planner.TransitAreas(&drivable, &obstacles, "lawn").empty());
   ASSERT_EQ(drivable.size(), 1u);
   EXPECT_EQ(drivable[0].front().x, 0.0);
-  EXPECT_EQ(obstacles.size(), 1u);
+  EXPECT_EQ(obstacles.size(), 2u);
   EXPECT_EQ(planner.TransitAreas(&drivable, &obstacles, "no_such_area").code, "NO_MOWING_AREA");
+}
+
+namespace {
+
+// A lawn of 9 x 5 m that a strip of 1 m parts, with the properties of the strip.
+std::string Parted(const std::string& strip, const std::string& more = "") {
+  return R"({"areas": [
+    {"id": "lawn", "properties": {"type": "mow"},
+     "outline": [{"x": 0, "y": 0}, {"x": 9, "y": 0}, {"x": 9, "y": 5}, {"x": 0, "y": 5}]},
+    {"id": "strip", "properties": )" + strip + R"(,
+     "outline": [{"x": 4, "y": -1}, {"x": 5, "y": -1}, {"x": 5, "y": 6}, {"x": 4, "y": 6}]})" + more + "]}";
+}
+
+std::vector<Ring> KeptOut(const std::string& map, const std::string& only_area, const TransitRules& rules) {
+  MowingPlanner planner;
+  planner.SetMapStatus(true, Reason());
+  planner.SetMap(map);
+  std::vector<Ring> drivable;
+  std::vector<Ring> obstacles;
+  HardEdges hard;
+  EXPECT_TRUE(planner.TransitAreas(&drivable, &obstacles, only_area, &hard, rules).empty());
+  EXPECT_EQ(hard.obstacles.size(), obstacles.size());
+  return obstacles;
+}
+
+constexpr const char* kUnmowed = R"({"type": "mow", "mowable": false})";
+constexpr const char* kAround = R"({"type": "mow", "mowable": false, "mow_around": true})";
+constexpr const char* kInactiveMow = R"({"type": "mow", "active": false})";
+constexpr const char* kInactiveNav = R"({"type": "nav", "active": false})";
+
+}  // namespace
+
+TEST(MowingPlanTransit, WithTheBladeOnNoWayGoesOverWhatIsNotMowed) {
+  TransitRules blade;
+  blade.blade = true;
+  for (const char* strip : {kUnmowed, kAround, kInactiveMow, kInactiveNav}) {
+    const auto kept = KeptOut(Parted(strip), "lawn", blade);
+    ASSERT_EQ(kept.size(), 1u) << strip;
+    EXPECT_EQ(kept[0].front().x, 4.0) << strip;
+  }
+  // With the blade off the mower drives over what is only not mowed.
+  EXPECT_TRUE(KeptOut(Parted(kUnmowed), "", {}).empty());
+  EXPECT_TRUE(KeptOut(Parted(kAround), "", {}).empty());
+}
+
+TEST(MowingPlanTransit, NoWayGoesOverAnInactiveArea) {
+  for (const char* strip : {kInactiveMow, kInactiveNav}) {
+    EXPECT_EQ(KeptOut(Parted(strip), "", {}).size(), 1u) << strip;
+    EXPECT_EQ(KeptOut(Parted(strip), "lawn", {}).size(), 1u) << strip;
+    TransitRules out;
+    out.out_of = Point2{4.5, 2};
+    EXPECT_TRUE(KeptOut(Parted(strip), "", out).empty()) << strip;
+    out.out_of = Point2{1, 2};
+    EXPECT_EQ(KeptOut(Parted(strip), "", out).size(), 1u) << strip;
+  }
+  EXPECT_TRUE(KeptOut(Parted(R"({"type": "obstacle", "active": false})"), "", {}).empty());
+  EXPECT_TRUE(KeptOut(Parted(R"({"type": "draft", "active": false})"), "", {}).empty());
+}
+
+TEST(MowingPlanTransit, OutOfAnInactiveAreaTheWayLeadsOverIt) {
+  const auto drivable = [](const std::string& strip, const TransitRules& rules) {
+    MowingPlanner planner;
+    planner.SetMapStatus(true, Reason());
+    planner.SetMap(Parted(strip));
+    std::vector<Ring> areas, obstacles;
+    HardEdges hard;
+    EXPECT_TRUE(planner.TransitAreas(&areas, &obstacles, "", &hard, rules).empty());
+    EXPECT_EQ(hard.drivable.size(), areas.size());
+    return std::pair(areas, hard.drivable);
+  };
+  TransitRules out;
+  out.out_of = Point2{4.5, 5.5};
+  for (const char* strip : {R"({"type": "mow", "active": false, "drawn": true})", kInactiveNav}) {
+    EXPECT_EQ(drivable(strip, {}).first.size(), 1u) << strip;
+    const auto [areas, hard] = drivable(strip, out);
+    ASSERT_EQ(areas.size(), 2u) << strip;
+    EXPECT_EQ(areas[1].front().x, 4.0) << strip;
+    EXPECT_FALSE(hard[1]) << strip;
+  }
+  EXPECT_TRUE(drivable(R"({"type": "mow", "active": false, "drawn": true, "drawn_edge": "body"})", out).second[1]);
+}
+
+// As in the planner: an older drawing of the same lawn, set to inactive or not to be mowed, closes nothing.
+TEST(MowingPlanTransit, AnAreaThatCoversTheWholeLawnDoesNotCount) {
+  const std::string outline =
+      R"("outline": [{"x": -1, "y": -1}, {"x": 9, "y": -1}, {"x": 9, "y": 5}, {"x": -1, "y": 5}]})";
+  TransitRules blade;
+  blade.blade = true;
+  for (const char* old : {kUnmowed, kAround, kInactiveMow}) {
+    const std::string more = std::string(R"(, {"id": "old", "properties": )") + old + ", " + outline;
+    EXPECT_EQ(KeptOut(Parted(kUnmowed, more), "lawn", blade).size(), 1u) << old;
+  }
+}
+
+TEST(MowingPlanTransit, TheShapeOfAnAreaFollowsTheKindOfTheOthers) {
+  const auto shape = [](const std::string& map) {
+    MowingPlanner planner;
+    planner.SetMapStatus(true, Reason());
+    planner.SetMap(map);
+    return planner.MowAreas().front().shape;
+  };
+  const std::vector<std::string> kinds = {
+      R"({"type": "mow"})", kUnmowed, kAround, kInactiveMow, R"({"type": "nav"})", R"({"type": "obstacle"})",
+      R"({"type": "draft"})"};
+  for (size_t i = 0; i < kinds.size(); ++i) {
+    for (size_t k = 0; k < i; ++k) EXPECT_NE(shape(Parted(kinds[i])), shape(Parted(kinds[k]))) << kinds[i] << kinds[k];
+  }
+  // What no plan is made of: the name, an inactive obstacle.
+  EXPECT_EQ(shape(Parted(R"({"type": "mow", "name": "x"})")), shape(Parted(kinds[0])));
+  EXPECT_EQ(shape(Parted(R"({"type": "obstacle", "active": false})")), shape(Parted(kinds.back())));
 }
 
 // As the planner's mapfile.drawn with drawn_edge_default centre: hard only drawn by hand and not on the centre line.

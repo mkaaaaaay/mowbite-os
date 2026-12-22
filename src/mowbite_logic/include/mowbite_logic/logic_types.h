@@ -437,11 +437,11 @@ struct JobStep {
   // By number in the journal: new kinds at the end.
   enum class Kind { kNone, kPlan, kApproach, kFollow, kSkippedPath, kCut, kDetour, kBack, kEscape, kStuckWays };
   Kind kind = Kind::kNone;
-  // kPlan: the area to plan. kCut, kDetour: the area of the job, the only one they drive in; kApproach the same when
-  // the blade runs on from the path before, else none.
+  // kPlan: the area to plan. kCut: the area of the job. kApproach, kDetour: the same with the blade on,
+  // the only one they drive in, else none.
   std::string area_id;
-  // kApproach: where to drive to, over the drivable areas. kDetour: the same within the area, around the circles,
-  // the blade on. kStuckWays: where the follower is asked for the ways to get unstuck from (OnStuckWays).
+  // kApproach: where to drive to, over the drivable areas. kDetour: the same around the circles, within the area while
+  // the blade is on. kStuckWays: where the follower is asked for the ways to get unstuck from (OnStuckWays).
   JobPose goal;
   // kCut: the paths of the plan from the current one on, cut from start_index of the first, by the circles.
   std::vector<JobPath> paths;
@@ -495,6 +495,9 @@ bool PlannerSilent(const Reason& why);
 // Whether the planner found no way with what it was to keep out of: NO_WAY, START_OUTSIDE or GOAL_OUTSIDE, as the code
 // or as the cause of a failed transit.
 bool WayBarred(const Reason& why);
+// Whether the code of the planner for a way means there is none: NO_WAY or START_OUTSIDE; within one area with the
+// blade on also GOAL_OUTSIDE and SEARCH_LIMIT, for over all the areas with it off there may be one.
+bool NoWayThere(const std::string& code, bool in_area);
 // A code of PlanCoverage for an area the planner cannot plan as it is, or of a plan the mower may not drive
 // (BackwardsProblem): the job skips the area (BODY_OUT, NO_PLAN, START_UNREACHABLE, BACKWARDS_REFUSED); any other
 // failure pauses.

@@ -1276,6 +1276,16 @@ TEST(DockingStart, RefusedWithAReason) {
   EXPECT_EQ(core.DockingProblem().code, "BUSY");
 }
 
+// The way onto the station never begins on an inactive area.
+TEST(DockingStart, NotWithTheApproachOnAnInactiveArea) {
+  TestCore core = Ready();
+  core.SetDockingSettings(1.2, 4);
+  ASSERT_TRUE(core.DockingProblem().empty()) << core.DockingProblem().code;
+  const Ring everywhere = {{-20, -20}, {20, -20}, {20, 20}, {-20, 20}};
+  core.OnInactiveAreas({everywhere});
+  EXPECT_EQ(core.DockingProblem().code, "DOCK_UNREACHABLE");
+}
+
 TEST(DockingStart, DocksFromIdle) {
   TestCore core = Ready();
   core.SetDockingSettings(1.2, 2);

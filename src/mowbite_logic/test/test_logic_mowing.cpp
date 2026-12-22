@@ -688,6 +688,37 @@ TEST(LogicMowing, APieceLeftOutIsMowedOnceThePlanIsDoneWhileTheStatusStaysAtItsE
   EXPECT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kPlan);
 }
 
+// The way to it is asked for over the drivable areas: none is a pause, also after an approach within the area.
+TEST(LogicMowing, NoWayToAPieceLeftOutWaitsForTheUser) {
+  TestCore core = OnLongLanes();
+  double t = 100;
+  LoseAt(core, 8, &t);
+  core.NextJobStep(t);
+  LoseAt(core, 9, &t);
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kApproach);
+  core.OnPose(PoseAt(5.5, 2));
+  core.OnTick(t);
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kFollow);
+  core.OnJobProgress(40);
+  core.OnLegEnded(LegEnd::kDone, 40, Reason());
+  core.OnPose(PoseAt(11, 2));
+  const JobStep within = core.NextJobStep(t);
+  ASSERT_EQ(within.kind, JobStep::Kind::kApproach);
+  ASSERT_FALSE(within.area_id.empty());
+  core.OnPose(PoseAt(1, 3));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kFollow);
+  core.OnPose(PoseAt(11, 3));
+  core.OnJobProgress(40);
+  core.OnLegEnded(LegEnd::kDone, 40, Reason());
+  const JobStep there = core.NextJobStep(t);
+  ASSERT_EQ(there.kind, JobStep::Kind::kApproach);
+  ASSERT_TRUE(there.area_id.empty());
+  core.OnLegEnded(LegEnd::kNoWay, 0, Reason("APPROACH_FAILED", "no way"));
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+}
+
 TEST(LogicMowing, APieceLostAgainWhileMowedAgainStaysUnmowedAndTheJobTellsIt) {
   TestCore core = OnLongLanes();
   double t = 100;
@@ -974,6 +1005,98 @@ TEST(LogicMowing, APauseBetweenThePathsEndsTheBladeThatRanOn) {
   EXPECT_FALSE(core.BladeWanted());
   ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
   EXPECT_FALSE(core.BladeWanted());
+}
+
+// The blade runs on along an approach in the area; the mower stands until the planner has the way.
+TEST(LogicMowing, AWayThatTakesLongStopsTheBladeUntilTheNextPath) {
+  LogicConfig config;
+  config.mow_with_blade = true;
+  TestCore core = Ready(config);
+  core.OnAction(kStart);
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+  core.OnJobPlanned({Lane(1), Lane(5)}, "fp");
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  core.OnWayLate();
+  core.OnJobProgress(3);
+  EXPECT_TRUE(core.BladeWanted());
+  core.OnLegEnded(LegEnd::kDone, 4, Reason("DONE", ""));
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kApproach);
+  EXPECT_TRUE(core.BladeWanted());
+  core.TakeNotices();
+  core.OnWayLate();
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnWayLate();
+  EXPECT_EQ(core.TakeNotices().size(), 1u);
+  // Asked again after no answer at all: still without it.
+  core.OnLegEnded(LegEnd::kFailed, 0, Reason("PLANNER_TIMEOUT", "no answer"));
+  const JobStep step = core.NextJobStep(1);
+  ASSERT_EQ(step.kind, JobStep::Kind::kApproach);
+  EXPECT_EQ(step.area_id, "");
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnPose(PoseAt(5, 2));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", ""));
+  ASSERT_EQ(core.NextJobStep(2).kind, JobStep::Kind::kFollow);
+  core.OnJobProgress(1);
+  EXPECT_TRUE(core.BladeWanted());
+}
+
+// The planner takes long to find that there is no way with the blade on: then over the drivable areas, no pause.
+TEST(LogicMowing, ALateNoWayWithinTheAreaStillGoesOverTheDrivableAreas) {
+  LogicConfig config;
+  config.mow_with_blade = true;
+  TestCore core = Ready(config);
+  core.OnAction(kStart);
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+  core.OnJobPlanned({Lane(1), Lane(5)}, "fp");
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  core.OnJobProgress(3);
+  core.OnLegEnded(LegEnd::kDone, 4, Reason("DONE", ""));
+  JobStep step = core.NextJobStep(0);
+  ASSERT_EQ(step.kind, JobStep::Kind::kApproach);
+  EXPECT_EQ(step.area_id, "front");
+  core.OnWayLate();
+  core.OnLegEnded(LegEnd::kNoWay, 0, Reason("NO_WAY", "no way"));
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+  EXPECT_FALSE(core.BladeWanted());
+  step = core.NextJobStep(1);
+  ASSERT_EQ(step.kind, JobStep::Kind::kApproach);
+  EXPECT_EQ(step.area_id, "");
+  // None over the drivable areas either: the pause as ever.
+  core.OnLegEnded(LegEnd::kNoWay, 0, Reason("APPROACH_FAILED", "no way"));
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+}
+
+TEST(LogicMowing, WhichCodesOfThePlannerMeanThereIsNoWay) {
+  for (const bool in_area : {false, true}) {
+    EXPECT_TRUE(NoWayThere("NO_WAY", in_area));
+    EXPECT_TRUE(NoWayThere("START_OUTSIDE", in_area));
+    EXPECT_EQ(NoWayThere("GOAL_OUTSIDE", in_area), in_area);
+    EXPECT_EQ(NoWayThere("SEARCH_LIMIT", in_area), in_area);
+    EXPECT_FALSE(NoWayThere("NOT_READY", in_area));
+  }
+}
+
+// Off an inactive area first by an approach with the blade off, also where the next pose is near.
+TEST(LogicMowing, FromAnInactiveAreaTheMowerApproachesWithTheBladeOff) {
+  LogicConfig config;
+  config.mow_with_blade = true;
+  config.mower_spinup_rpm = 2000;
+  TestCore core = Ready(config);
+  core.OnInactiveAreas({Ring{{0, 1}, {1.2, 1}, {1.2, 3}, {0, 3}}});
+  EXPECT_TRUE(core.OnInactive());
+  core.OnAction(kStart);
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+  core.OnJobPlanned({Lane(1), Lane(1)}, "fp");
+  const JobStep step = core.NextJobStep(0);
+  ASSERT_EQ(step.kind, JobStep::Kind::kApproach);
+  EXPECT_EQ(step.area_id, "");
+  EXPECT_FALSE(core.BladeWanted());
+  // Once an approach ended there the path goes on, wherever it did.
+  core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", ""));
+  EXPECT_NE(core.NextJobStep(1).kind, JobStep::Kind::kApproach);
+  // On its edge line the mower is beside it.
+  core.OnPose(PoseAt(1.15, 2));
+  EXPECT_FALSE(core.OnInactive());
 }
 
 TEST(LogicMowing, AnApproachInTheAreaKeepsTheBladeWithinItOrGoesWithoutIt) {
@@ -2204,6 +2327,59 @@ TEST(LogicAvoid, APieceEndsBeforeItsPathAndTheNextOneComesAfterADetour) {
   EXPECT_DOUBLE_EQ(detour.goal.x, 2.0);
 }
 
+TEST(LogicAvoid, WithoutAWayWithTheBladeOnTheDetourGoesWithoutIt) {
+  TestCore core = Avoiding();
+  StandBefore(core, 100, ObjectAt(2.0, 2.0));
+  ASSERT_EQ(core.NextJobStep(103).kind, JobStep::Kind::kCut);
+  core.OnCutAnswer(Pieces({{0, 1, 3}, {1, 2, 4}}));
+  JobStep detour = core.NextJobStep(103.1);
+  ASSERT_EQ(detour.kind, JobStep::Kind::kDetour);
+  EXPECT_FALSE(detour.area_id.empty());
+  EXPECT_TRUE(core.BladeWanted());
+  core.OnLegEnded(LegEnd::kNoWay, 0, Reason("TRANSIT_FAILED", "no way"));
+  EXPECT_FALSE(core.BladeWanted());
+  detour = core.NextJobStep(103.2);
+  ASSERT_EQ(detour.kind, JobStep::Kind::kDetour);
+  EXPECT_TRUE(detour.area_id.empty());
+  EXPECT_FALSE(core.BladeWanted());
+  EXPECT_EQ(core.Circles().size(), 1u);
+  core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", ""));
+  ASSERT_EQ(core.NextJobStep(103.3).kind, JobStep::Kind::kFollow);
+  core.OnLegEnded(LegEnd::kDone, 3, Reason("DONE", ""));
+  // The next one is asked for with the blade on again.
+  EXPECT_EQ(core.RobotState().pause_reason, "");
+  detour = core.NextJobStep(103.4);
+  ASSERT_EQ(detour.kind, JobStep::Kind::kDetour);
+  EXPECT_FALSE(detour.area_id.empty());
+}
+
+TEST(LogicAvoid, ADetourWhoseWayTakesLongGoesWithoutTheBlade) {
+  TestCore core = Avoiding();
+  StandBefore(core, 100, ObjectAt(2.0, 2.0));
+  ASSERT_EQ(core.NextJobStep(103).kind, JobStep::Kind::kCut);
+  core.OnCutAnswer(Pieces({{0, 2, 4}, {1, 0, 4}}));
+  ASSERT_EQ(core.NextJobStep(103.1).kind, JobStep::Kind::kDetour);
+  EXPECT_TRUE(core.BladeWanted());
+  core.OnWayLate();
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", ""));
+  EXPECT_EQ(core.NextJobStep(110).kind, JobStep::Kind::kFollow);
+}
+
+TEST(LogicAvoid, ALateNoWayForTheDetourAsksForOneWithoutTheBlade) {
+  TestCore core = Avoiding();
+  StandBefore(core, 100, ObjectAt(2.0, 2.0));
+  ASSERT_EQ(core.NextJobStep(103).kind, JobStep::Kind::kCut);
+  core.OnCutAnswer(Pieces({{0, 2, 4}, {1, 0, 4}}));
+  ASSERT_EQ(core.NextJobStep(103.1).kind, JobStep::Kind::kDetour);
+  core.OnWayLate();
+  core.OnLegEnded(LegEnd::kNoWay, 0, Reason("TRANSIT_FAILED", "no way"));
+  EXPECT_EQ(core.Circles().size(), 1u);
+  const JobStep detour = core.NextJobStep(110);
+  ASSERT_EQ(detour.kind, JobStep::Kind::kDetour);
+  EXPECT_TRUE(detour.area_id.empty());
+}
+
 TEST(LogicAvoid, APersonOrAnimalIsWaitedFor) {
   for (const char* kind : {"PERSON", "ANIMAL"}) {
     TestCore core = Avoiding();
@@ -2335,6 +2511,9 @@ TEST(LogicAvoid, ADetourWithoutAWayStopsAtTheObjectUntilItGoes) {
   ASSERT_EQ(core.NextJobStep(103).kind, JobStep::Kind::kCut);
   core.OnCutAnswer(Pieces({{0, 2, 4}, {1, 2, 4}}));
   ASSERT_EQ(core.NextJobStep(103.1).kind, JobStep::Kind::kDetour);
+  core.OnLegEnded(LegEnd::kNoWay, 0, Reason("TRANSIT_FAILED", "no way"));
+  // Nor one over the drivable areas with the blade off.
+  ASSERT_EQ(core.NextJobStep(103.2).kind, JobStep::Kind::kDetour);
   core.OnLegEnded(LegEnd::kNoWay, 0, Reason("TRANSIT_FAILED", "no way"));
   // No piece is left out silently: the circles go, and the object holds the mower again.
   EXPECT_TRUE(core.Circles().empty());
@@ -2592,6 +2771,8 @@ TEST(LogicBump, WithoutACutOrAWayAroundTheCirclesGoAndTheMowerWaitsForTheUser) {
   ASSERT_EQ(core.RobotState().state, "MOWING");
   ASSERT_EQ(core.Circles().size(), 1u);
   ASSERT_EQ(core.NextJobStep(61.1).kind, JobStep::Kind::kDetour);
+  core.OnLegEnded(LegEnd::kNoWay, 0, Reason("NO_WAY", "no way"));
+  ASSERT_EQ(core.NextJobStep(61.2).kind, JobStep::Kind::kDetour);
   core.OnLegEnded(LegEnd::kNoWay, 0, Reason("NO_WAY", "no way"));
   // Continue asks for the way to the piece again, without the circle.
   step = no_way_around(core);

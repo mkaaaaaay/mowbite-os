@@ -33,13 +33,129 @@ Reason TransitFailed(const std::string& code, const std::string& message) {
 
 }  // namespace
 
+// The straight ways off and onto the station may cross an inactive area the station stands in.
+TransitRules LogicNode::OutOfStation() const {
+  TransitRules rules;
+  if (const std::optional<DockPose> dock = planner_.Dock()) rules.out_of = Point2{dock->x, dock->y};
+  return rules;
+}
+
+// Off an inactive area the mower stands on.
+TransitRules LogicNode::OutOfHere() const {
+  TransitRules rules;
+  const RobotStateData state = core_.View().RobotState();
+  if (core_.View().OnInactive()) rules.out_of = Point2{state.pose_x, state.pose_y};
+  return rules;
+}
+
+Reason LogicNode::StandsOnInactive() {
+  return Reason("TRANSIT_FAILED", "The mower stands on an inactive area without a way off it: drive the mower into an "
+                                  "area, or set the area to active")
+      .With("cause", "START_OUTSIDE");
+}
+
+// Plans the way to the goal over the drivable areas, which the follower then drives (OnTransit): a drive of the user,
+// the approach to a path of the job or to the docking station. From an inactive area it first goes to the nearest place
+// beside it and is planned anew there (EndDrive). Empty, or why not. Called with the mutex held.
+Reason LogicNode::PlanWay(Purpose purpose, const WayGoal& goal) {
+  std::vector<Ring> drivable;
+  std::vector<Ring> obstacles;
+  HardEdges hard;
+  const RobotStateData state = core_.View().RobotState();
+  TransitRules rules = OutOfHere();
+  rules.blade = !goal.only_area.empty();
+  const bool leave = rules.out_of.has_value();
+  Reason why = planner_.TransitAreas(&drivable, &obstacles, goal.only_area, &hard, rules);
+  if (!why.empty()) return why;
+  if (!transit_client_->service_is_ready()) return PlannerMissing();
+  Drive drive;
+  if (leave) {
+    std::vector<Ring> keep_out = obstacles;
+    if (Ring station = StationRing(); !station.empty()) keep_out.push_back(std::move(station));
+    for (const auto& circle : core_.View().Circles()) keep_out.push_back(KeepOutRing(circle));
+    if (!goal.left_inactive) {
+      drive.exits = ExitPoints(state.pose_x, state.pose_y, planner_.InactiveAreas(), drivable, keep_out,
+                               geometry_.TurningRadius());
+    }
+    if (drive.exits.empty()) return StandsOnInactive();
+    drive.onward = goal;
+    drive.onward->left_inactive = true;
+  }
+  drive.purpose = purpose;
+  drive.max_speed = static_cast<float>(goal.max_speed);
+  drive.active = true;
+  drive.in_area = rules.blade;
+  drive.start = PoseAt(state.pose_x, state.pose_y, state.pose_heading);
+  drive.start_heading = state.pose_heading;
+  drive.areas = ToFollowAreas(drivable, obstacles, hard);
+  auto plan = std::make_shared<PlanTransit::Request>();
+  plan->start = drive.start;
+  plan->goal = PoseAt(goal.x, goal.y, goal.heading);
+  plan->use_goal_heading = goal.use_heading;
+  for (const auto& ring : drivable) plan->drivable_areas.push_back(ToPolygon(ring));
+  for (const auto& ring : obstacles) plan->obstacles.push_back(ToPolygon(ring));
+  // The way home alone may first go on along the lane the mower stands on, where the core allows it.
+  if (purpose == Purpose::kDock && !leave) {
+    for (const JobPose& pose : core_.View().DriveOnPoses()) {
+      plan->drive_on.push_back(PoseAt(pose.x, pose.y, pose.heading));
+    }
+  }
+  plan->max_outside = transit_max_outside_;
+  drive.drive_on = !plan->drive_on.empty();
+  drive_ = std::move(drive);
+  AddKeepOuts(plan.get());
+  drive_.asked = MonotonicSeconds();
+  if (leave) {
+    drive_.exit_plan = plan;
+    AskNextExit();
+  } else {
+    AskTransit(plan);
+  }
+  return {};
+}
+
+// Sends the question for the way of the current drive to the planner. Called with the mutex held.
+void LogicNode::AskTransit(const std::shared_ptr<PlanTransit::Request>& plan) {
+  drive_.seq = ++drive_seq_;
+  drive_.planning = true;
+  drive_.sent = MonotonicSeconds();
+  const uint64_t seq = drive_.seq;
+  drive_.request_id =
+      transit_client_
+          ->async_send_request(plan,
+                               [this, seq](rclcpp::Client<PlanTransit>::SharedFuture f) { OnTransit(seq, *f.get()); })
+          .request_id;
+}
+
+// Asks for the way to the next place beside the inactive area the mower stands on; false when none is left. Called with
+// the mutex held.
+bool LogicNode::AskNextExit() {
+  if (drive_.exits.empty()) return false;
+  const Point2 exit = drive_.exits.front();
+  drive_.exits.erase(drive_.exits.begin());
+  auto plan = std::make_shared<PlanTransit::Request>(*drive_.exit_plan);
+  plan->goal = PoseAt(exit.x, exit.y, 0.0);
+  plan->use_goal_heading = false;
+  AskTransit(plan);
+  RCLCPP_INFO(get_logger(), "%s: off the inactive area to (%.2f, %.2f) first", PurposeName(drive_.purpose), exit.x,
+              exit.y);
+  return true;
+}
+
 void LogicNode::OnTransit(uint64_t seq, const PlanTransit::Response& response) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (seq != drive_.seq || !drive_.planning) return;
     drive_.planning = false;
-    if (!response.success) {
-      drive_.no_way = response.code == "NO_WAY" || response.code == "START_OUTSIDE";
+    if (!response.success && drive_.onward) {
+      // Another place beside the inactive area may be reached where this one is not.
+      if (response.code == "NOT_READY" || !AskNextExit()) {
+        const Reason why =
+            response.code == "NOT_READY" ? TransitFailed(response.code, response.message) : StandsOnInactive();
+        EndDrive(false, why, FollowPath::Result::REASON_INVALID, 0);
+      }
+    } else if (!response.success) {
+      drive_.no_way = NoWayThere(response.code, drive_.in_area);
       const Reason refused = TransitFailed(response.code, response.message);
       // A start refused on a way of the job or home: the follower's answer ends the drive (OnWaysOut).
       if (response.code != "START_OUTSIDE" || !AskWaysOut(refused)) {

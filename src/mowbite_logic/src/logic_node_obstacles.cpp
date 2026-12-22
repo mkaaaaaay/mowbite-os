@@ -130,13 +130,17 @@ std::vector<geometry_msgs::msg::Polygon> LogicNode::CirclePolygons(bool inner) c
 }
 
 void LogicNode::Detour(const JobStep& step) {
-  const Reason why = PlanWay(Purpose::kApproach, step.goal.x, step.goal.y, step.goal.heading, step.area_id,
-                             core_.View().AvoidSpeed());
+  WayGoal goal{step.goal.x, step.goal.y, step.goal.heading};
+  goal.only_area = step.area_id;
+  goal.max_speed = core_.View().AvoidSpeed();
+  Reason why = PlanWay(Purpose::kApproach, goal);
   if (!why.empty()) {
+    if (why.code == "TRANSIT_FAILED") why.code = "APPROACH_FAILED";
     core_.Call<&LogicCore::OnLegEnded>(LegEnd::kFailed, 0, why);
     return;
   }
-  RCLCPP_INFO(get_logger(), "Mowing: around the obstacle to (%.2f, %.2f), the blade on", step.goal.x, step.goal.y);
+  RCLCPP_INFO(get_logger(), "Mowing: around the obstacle to (%.2f, %.2f), the blade %s", step.goal.x, step.goal.y,
+              step.area_id.empty() ? "off" : "on");
 }
 
 // Straight along the heading of the path: backwards out of where a path of the job got stuck (kBack), or ahead or back
@@ -148,7 +152,7 @@ void LogicNode::BackOut(const JobPath& path, Purpose purpose) {
   std::vector<Ring> drivable;
   std::vector<Ring> obstacles;
   HardEdges hard;
-  const Reason why = planner_.TransitAreas(&drivable, &obstacles, "", &hard);
+  const Reason why = planner_.TransitAreas(&drivable, &obstacles, "", &hard, OutOfHere());
   if (!why.empty()) {
     core_.Call<&LogicCore::OnLegEnded>(LegEnd::kFailed, 0, why);
     return;
@@ -188,7 +192,7 @@ void LogicNode::AskStuckWays(const JobStep& step) {
   std::vector<Ring> drivable;
   std::vector<Ring> obstacles;
   HardEdges hard;
-  Reason why = planner_.TransitAreas(&drivable, &obstacles, "", &hard);
+  Reason why = planner_.TransitAreas(&drivable, &obstacles, "", &hard, OutOfHere());
   if (why.empty() && !ways_out_client_->service_is_ready()) {
     why = Reason("FOLLOWER_MISSING", "the follower is not running");
   }

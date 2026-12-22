@@ -205,6 +205,11 @@ class LogicCore {
   // Where base_link may end leaving the station and where docking begins: the active mow and navigation areas, outside
   // of the obstacles; problem: why the map gives none (MAP_*), empty if it does.
   void OnDrivableAreas(std::vector<Ring> drivable, std::vector<Ring> obstacles, const Reason& problem = Reason());
+  // The inactive areas no way goes over (MowingPlanner::InactiveAreas), told before OnDrivableAreas, whose obstacles
+  // leave them out.
+  void OnInactiveAreas(std::vector<Ring> inactive);
+  // The mower stands deeper than kInactiveDepth in one of them: first a way out of it, the blade off.
+  bool OnInactive() const;
   // undock_distance of params.set.
   void SetUndockDistance(double distance);
   // The driver reports a debounced contact with the docking station.
@@ -452,6 +457,8 @@ class LogicCore {
   // as kBack, an arc ahead as kEscape with an approach back to the path after it), or without one the pause of the
   // stuck path with escape_result none.
   void OnStuckWays(const StuckWaysAnswer& answer);
+  // The node waits longer than follower_timeout for the way of an approach or a detour, the mower standing.
+  void OnWayLate();
   // Timers of the job: GPS back, going home (HomeWatch), checkpoint period. While mowing and not waiting for the user
   // the first reason that holds sends the mower home with the event DOCKING; without a way home only the battery
   // ends mowing (BATTERY_LOW, IDLE). A pause that waits for the user (manual, emergency, fault) never goes home: there
@@ -749,6 +756,7 @@ class LogicCore {
   std::optional<DockPose> dock_;
   std::vector<Ring> drivable_;
   std::vector<Ring> obstacles_;
+  std::vector<Ring> inactive_;
   Reason drivable_problem_;
   UndockingPart undocking_;
   DockingPart docking_part_;

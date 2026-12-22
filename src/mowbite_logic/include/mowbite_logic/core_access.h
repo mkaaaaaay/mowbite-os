@@ -59,6 +59,10 @@ class CoreFacts {
   bool PoseFixed() const;
   Reason PositionProblem() const;
   const std::vector<Ring>& drivable() const;
+  // The obstacles and the inactive areas.
+  std::vector<Ring> KeepOuts() const;
+  bool OnInactive() const;
+  const std::vector<Ring>& inactive() const;
   const std::vector<Ring>& obstacles() const;
   const Reason& mow_map_problem() const;
   Reason StartProblem(const std::vector<std::string>& tasks) const;

@@ -131,7 +131,7 @@ void LogicNode::PumpDocking() {
 // Called with the mutex held.
 void LogicNode::SendDockingLeg(const DockingLeg& leg) {
   if (leg.kind == DockingLeg::Kind::kApproach) {
-    const Reason why = PlanWay(Purpose::kDock, leg.goal.x, leg.goal.y, leg.goal.heading);
+    const Reason why = PlanWay(Purpose::kDock, WayGoal{leg.goal.x, leg.goal.y, leg.goal.heading});
     if (!why.empty()) {
       core_.Call<&LogicCore::OnDockingLegEnded>(LegEnd::kFailed, why);
       return;
@@ -144,7 +144,11 @@ void LogicNode::SendDockingLeg(const DockingLeg& leg) {
   std::vector<Ring> obstacles;
   HardEdges hard;
   const bool station = leg.frame == LegFrame::kDock;
-  if (!station) planner_.TransitAreas(&drivable, &obstacles, "", &hard);
+  if (!station) {
+    // Getting free starts where the mower stands, the other legs lead onto the station or off it.
+    const bool free = leg.kind == DockingLeg::Kind::kEscape;
+    planner_.TransitAreas(&drivable, &obstacles, "", &hard, free ? OutOfHere() : OutOfStation());
+  }
   FollowPath::Goal goal;
   goal.frame = station ? FollowPath::Goal::FRAME_DOCK : FollowPath::Goal::FRAME_MAP;
   for (const auto& p : leg.poses) goal.poses.push_back(PoseAt(p.x, p.y, p.heading));

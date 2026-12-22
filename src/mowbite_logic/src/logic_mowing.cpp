@@ -450,23 +450,32 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
     if (const JobPath* path = SkippedPathHere(core)) return SkippedPiece(core, *path);
   }
   // Back onto the path after getting free ahead always by an approach, the blade off, never around circles with it.
+  // Off an inactive area the blade stays off, however near the next pose is.
+  const bool off_inactive = !approached_ && core.OnInactive();
   if (detour_ && !rejoin_) {
-    if (!BladeReady(core, now_s)) return step;
+    if (off_inactive) detour_blade_off_ = true;
+    if (detour_blade_off_) {
+      spinup_since_.reset();
+    } else if (!BladeReady(core, now_s)) {
+      return step;
+    }
     leg_ = Leg::kDetour;
     step.kind = JobStep::Kind::kDetour;
     step.goal = *goal;
-    step.area_id = job_.CurrentArea()->id;
+    way_in_area_ = !detour_blade_off_;
+    if (way_in_area_) step.area_id = job_.CurrentArea()->id;
     return step;
   }
   // Backed out of where the path got stuck: on along it from beside the mower, never back to the pose it got to.
   const JobProgress& at = job_.progress();
   const bool resume = resume_at_ && resume_at_->area == at.area && resume_at_->path == at.path &&
                       resume_at_->index == at.index;
-  if (rejoin_ || (!approached_ && !resume &&
+  if (rejoin_ || off_inactive || (!approached_ && !resume &&
                   std::hypot(goal->x - pose_now->x, goal->y - pose_now->y) > core.config().approach_distance)) {
     // The blade running on from the path before: the way within the area. Else no blade on the way to the start of
     // the path, and a spin up begun before counts no more.
-    if (blade_carry_ && !carry_refused_ && !rejoin_) {
+    way_in_area_ = blade_carry_ && !carry_refused_ && !rejoin_ && !off_inactive;
+    if (way_in_area_) {
       step.area_id = job_.CurrentArea()->id;
     } else {
       blade_carry_ = false;
@@ -643,6 +652,7 @@ void MowingPart::OnCutAnswer(CoreAccess core, const CutAnswer& given) {
   }
   cut_ = answer.pieces;
   detour_ = true;
+  detour_blade_off_ = false;
   approached_ = false;
   if (!around) return;
   const double left_out = LeftOut(*cut_);
@@ -694,6 +704,7 @@ void MowingPart::FollowCut() {
   while (job_.HasPlan() && job_.progress().path < next.path) job_.PathDone();
   job_.OnIndex(next.first);
   detour_ = true;
+  detour_blade_off_ = false;
   approached_ = false;
 }
 
@@ -754,6 +765,15 @@ void MowingPart::OnJobPlanFailed(CoreAccess core, const Reason& why) {
   Pause(core, kPauseFault, pause);
 }
 
+void MowingPart::OnWayLate(CoreAccess core) {
+  if (core.state() != State::kMowing || (leg_ != Leg::kApproach && leg_ != Leg::kDetour)) return;
+  if (leg_ == Leg::kApproach ? !blade_carry_ : detour_blade_off_) return;
+  // The way asked for stays the one within the area; at its end the blade gets up to speed again.
+  blade_carry_ = false;
+  if (leg_ == Leg::kDetour) detour_blade_off_ = true;
+  core.Notify("Mowing: the way takes long to plan, the blade off meanwhile");
+}
+
 void MowingPart::JobWithoutPlanner(CoreAccess core, const Reason& silent, const Reason& pause, bool retry) {
   planner_silent_++;
   if (retry && planner_silent_ <= kPlannerRetries) {
@@ -791,8 +811,7 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
   const bool way_out = leg_ == Leg::kEscape;
   // A detour is an approach within the area with the blade on.
   const bool approach = leg_ == Leg::kApproach || detour;
-  // An approach within the area the blade ran on along.
-  const bool carried = leg_ == Leg::kApproach && blade_carry_;
+  const bool in_area = std::exchange(way_in_area_, false);
   leg_ = Leg::kNone;
   if (back) {
     if (skip_area_ || skip_path_) {
@@ -829,6 +848,17 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
   }
   // An approach the logic stopped itself tells nothing about the planner.
   if (approach && end != LegEnd::kCanceled) planner_silent_ = 0;
+  // No way within the area with the blade on: the next one goes over the drivable areas, the blade off.
+  if (end == LegEnd::kNoWay && approach && in_area) {
+    approached_ = false;
+    if (detour) {
+      detour_blade_off_ = true;
+    } else {
+      blade_carry_ = false;
+      carry_refused_ = true;
+    }
+    return;
+  }
   // The circles of the bumper may be what bars the way: they go with the cut.
   if (approach && (end == LegEnd::kNoWay || end == LegEnd::kFailed) && WayBarred(reason) &&
       core.obstacle_part().HasBumped()) {
@@ -856,7 +886,7 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
         if (!job_.HasPlan()) blade_carry_ = false;
         core.CheckpointNow();
       } else if (approach) {
-        if (detour) detour_ = false;
+        if (detour) detour_ = detour_blade_off_ = false;
         approached_ = true;
         rejoin_ = false;
       }
@@ -881,14 +911,7 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
         if (!GetFree(core, &why)) Pause(core, kPauseFault, why);
         break;
       }
-      // No way within the area with the blade on: the next approach goes over the drivable areas, the blade off.
-      if (carried) {
-        approached_ = false;
-        blade_carry_ = false;
-        carry_refused_ = true;
-        break;
-      }
-      // No way to the next piece within the area: nothing more is left out, the objects hold the mower like stop.
+      // No way to the next piece at all: nothing more is left out, the objects hold the mower like stop.
       if (detour) {
         approached_ = false;
         avoid_failed_ = true;
@@ -1290,9 +1313,10 @@ JobStep MowingPart::RetryStep(CoreAccess core, double now_s) {
   const bool resume = resume_at_.has_value();
   resume_at_.reset();
   blade_carry_ = false;
-  if (rejoin_ ||
+  if (rejoin_ || (!approached_ && core.OnInactive()) ||
       (!approached_ && !resume && std::hypot(goal.x - mower.x, goal.y - mower.y) > core.config().approach_distance)) {
     spinup_since_.reset();
+    way_in_area_ = false;
     leg_ = Leg::kApproach;
     step.kind = JobStep::Kind::kApproach;
     step.goal = goal;

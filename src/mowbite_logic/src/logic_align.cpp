@@ -39,13 +39,20 @@ Reason AlignPart::RoomProblem(CoreFacts core) const {
     return NoHeading("BODY", "the size of the body is not loaded yet; drive the mower 1 to 2 m straight ahead by hand");
   }
   const double needed = body_radius_ + kAlignDistance + kAlignMargin;
+  const auto in = [&pose](const Ring& ring) { return InsideRing(ring, pose.x, pose.y); };
+  const auto away = [&pose](const Ring& ring) { return DistanceToRing(ring, pose.x, pose.y); };
   bool clear = true;
-  for (const Ring& ring : core.obstacles()) {
-    if (InsideRing(ring, pose.x, pose.y) || DistanceToRing(ring, pose.x, pose.y) < needed) clear = false;
-  }
   double room = 0;
+  for (const Ring& ring : core.obstacles()) {
+    if (in(ring) || away(ring) < needed) clear = false;
+  }
   for (const Ring& ring : core.drivable()) {
-    if (InsideRing(ring, pose.x, pose.y)) room = std::max(room, DistanceToRing(ring, pose.x, pose.y));
+    if (in(ring)) room = std::max(room, away(ring));
+  }
+  // On an inactive area it aligns too: without a heading it never gets off it.
+  for (const Ring& ring : core.inactive()) {
+    if (in(ring)) room = std::max(room, away(ring));
+    else if (away(ring) < needed) clear = false;
   }
   if (clear && room >= needed) return {};
   std::snprintf(text, sizeof(text),

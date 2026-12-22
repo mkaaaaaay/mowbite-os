@@ -79,6 +79,7 @@
 #include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/trigger.hpp>
 #include "mowbite_logic/geometry.h"
+#include "mowbite_logic/inactive_area.h"
 #include "mowbite_logic/logic_config.h"
 #include "mowbite_logic/logic_core.h"
 #include "mowbite_logic/logic_journal.h"
@@ -154,6 +155,7 @@ class LogicNode : public rclcpp::Node {
   void OnWaysOut(uint64_t seq, const WaysOut::Response& response);
   void SendFollow(const FollowPath::Goal& goal, const std::string& what);
   bool CheckFollowerLocked();
+  void CheckWayLocked();
   void CancelGoal(const FollowHandle::SharedPtr& handle);
   void CancelDrive(const Reason& why);
   void EndDrive(bool arrived, const Reason& why, uint8_t reason, uint32_t index);
@@ -167,15 +169,30 @@ class LogicNode : public rclcpp::Node {
   // Asks the planner to cut the plan by the circles (kCut).
   void CutJobPlan(const JobStep& step);
   void OnCutPlan(uint64_t seq, const CutPlan::Response& response);
-  // only_area: that mow area alone; max_speed: m/s at most, 0 for the follower's.
-  Reason PlanWay(Purpose purpose, double x, double y, double heading, const std::string& only_area = "",
-                 double max_speed = 0.0);
+  struct WayGoal {
+    double x = 0;
+    double y = 0;
+    double heading = 0;
+    bool use_heading = true;
+    // Within that mow area alone, the blade running: off every area not to be mowed.
+    std::string only_area{};
+    // m/s at most, 0 for the follower's.
+    double max_speed = 0;
+    // The mower has left an inactive area for this way already.
+    bool left_inactive = false;
+  };
+  Reason PlanWay(Purpose purpose, const WayGoal& goal);
+  void AskTransit(const std::shared_ptr<PlanTransit::Request>& plan);
+  bool AskNextExit();
+  static Reason StandsOnInactive();
+  TransitRules OutOfStation() const;
+  TransitRules OutOfHere() const;
   // The circles kept out of while mowing, as polygons: on the way around, or the inner ones of lanes passing them.
   std::vector<geometry_msgs::msg::Polygon> CirclePolygons(bool inner = false) const;
   // What no planned way may touch of the docking station of the map, clearance m around it; empty without a
   // station. Called with the mutex held.
   Ring StationRing(double clearance = kStationClearance) const;
-  void AddKeepOuts(PlanTransit::Request* plan, double heading);
+  void AddKeepOuts(PlanTransit::Request* plan);
   // Why the way of the planner for the current drive must not be driven, empty if it may: the body would reach the
   // station. Called with the mutex held.
   std::string StationProblem(const PlanTransit::Response& response) const;
@@ -333,7 +350,8 @@ class LogicNode : public rclcpp::Node {
     uint64_t seq = 0;
     std::shared_ptr<rmw_request_id_t> header;
     bool planning = false;
-    bool no_way = false;  // the planner refused the way with NO_WAY or START_OUTSIDE
+    bool in_area = false;  // the way asked for stays within one mow area
+    bool no_way = false;   // the planner found none (NoWayThere)
     // The pose the way was asked from, and the refusal of the planner while the follower is asked for the ways to get
     // free there (WaysOut).
     geometry_msgs::msg::Pose start;
@@ -342,6 +360,14 @@ class LogicNode : public rclcpp::Node {
     int64_t request_id = 0;
     // MonotonicSeconds() when the request went out, like every time the node measures against a limit.
     double sent = 0;
+    // MonotonicSeconds() when the way was asked for first; 0 for a path the logic lays itself and once told
+    // (OnWayLate).
+    double asked = 0;
+    // The mower stands on an inactive area: this drive goes to a place beside it, then on to the goal. exits are the
+    // places not asked for yet, exit_plan is the question without its goal.
+    std::optional<WayGoal> onward;
+    std::vector<Point2> exits;
+    std::shared_ptr<PlanTransit::Request> exit_plan;
     // The areas of the map for the follower, and what base_link must never enter besides.
     FollowAreas areas;
     std::vector<geometry_msgs::msg::Polygon> obstacles;

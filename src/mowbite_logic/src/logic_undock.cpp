@@ -30,10 +30,16 @@ std::optional<double> LogicCore::UndockDistance(double x, double y) const {
   const double way_in = dock_ ? dock_->heading : 0.0;
   const double longest = config_.undock.distance;
   const double shortest = std::min(longest, kUndockShortest);
-  // The end in an area, and the whole way there clear of the obstacles.
+  // The end in an area, and the whole way there clear of the obstacles and the inactive areas; out of one the station
+  // stands in it may lead.
+  std::vector<Ring> inactive;
+  for (const Ring& ring : inactive_) {
+    if (!InsideRing(ring, x, y)) inactive.push_back(ring);
+  }
   const auto fits = [&](double d) {
     const Point2 end{x - d * std::cos(way_in), y - d * std::sin(way_in)};
-    return Reachable(drivable_, obstacles_, end.x, end.y) && !WayTouches(obstacles_, Point2{x, y}, end);
+    return Reachable(drivable_, obstacles_, end.x, end.y) && !Reachable(inactive_, {}, end.x, end.y) &&
+           !WayTouches(obstacles_, Point2{x, y}, end) && !WayTouches(inactive, Point2{x, y}, end);
   };
   for (double d = longest; d > shortest + 1e-9; d -= kUndockStep) {
     if (fits(d)) return d;
@@ -46,7 +52,8 @@ Reason LogicCore::UndockEndProblem(double x, double y) const {
   if (UndockDistance(x, y)) return {};
   const double distance = std::min(config_.undock.distance, kUndockShortest);
   return Reason("DOCK_UNREACHABLE", "Leaving the docking station " + Metres(distance) + " m " + LeaveWords() +
-                                        " ends outside of the mowing and navigation areas: let an area reach there, "
+                                        " ends outside of the mowing and navigation areas or on an inactive one: let "
+                                        "an active area reach there, "
                                         "or place the station closer to one")
       .With("distance", distance);
 }

@@ -85,8 +85,8 @@ struct JobArea {
   std::string name;
   // Active and mowable: the job mows it, else it is passed over.
   bool mowable = true;
-  // Of all a plan of it is made of (outline, active mow and nav areas, active obstacles): another value means its
-  // plan no longer fits.
+  // Of all a plan of it is made of (outline and kind of every area that counts, inactive ones too): another value means
+  // its plan no longer fits.
   uint64_t shape = 0;
 };
 
@@ -116,6 +116,17 @@ struct HardEdges {
   std::vector<bool> obstacles;
 };
 
+// What a way differs in for TransitAreas.
+struct TransitRules {
+  // The blade runs on the way: the areas not to be mowed (mowable false, mow_around or not) are obstacles too, but one
+  // that covers the whole only_area.
+  bool blade = false;
+  // The inactive areas this point lies in are drivable: the way leads out of them.
+  std::optional<Point2> out_of;
+  // No inactive area counts: who asks takes them by themselves.
+  bool inactive = true;
+};
+
 // Whether an area of the map (its properties) has a hard edge, as the planner has it (mapfile.drawn) with its
 // drawn_edge_default centre (stack.yaml, the user 01.12. and 02.12.): only one drawn by hand (drawn true); an obstacle
 // whose drawn_edge is there and not centre; a mow or nav area whose drawn_edge is there and not centre, or without one
@@ -137,11 +148,13 @@ class MowingPlanner {
   // The result of the RPC: {area_id, angle, paths: [{is_outline, points, pose_index}], fingerprint}; points in m,
   // simplified to 1 cm and rounded to mm, pose_index the index of each point in its path.
   json Result(const PlanQuestion& question, const CoverageAnswer& answer) const;
-  // Where a drive between areas may go: the active mow and nav areas (also those not to be mowed) and the active
-  // obstacles. Empty if the map allows it, else why not (MAP_*, NO_MOWING_AREA). With only_area: that mow area alone
-  // is drivable. With hard: which of them have a hard edge.
+  // Where a drive between areas may go: the active mow and nav areas (also those not to be mowed), and as obstacles the
+  // active ones and the inactive mow and nav areas (InactiveAreas). Empty if the map allows it, else why not (MAP_*,
+  // NO_MOWING_AREA). With only_area: that mow area alone is drivable. With hard: which of them have a hard edge.
   Reason TransitAreas(std::vector<Ring>* drivable, std::vector<Ring>* obstacles, const std::string& only_area = "",
-                      HardEdges* hard = nullptr) const;
+                      HardEdges* hard = nullptr, const TransitRules& rules = {}) const;
+  // The inactive mow and nav areas, which no way goes over; none that covers a whole active one.
+  std::vector<Ring> InactiveAreas() const;
   // The mow areas of the map in map order, inactive ones included; nothing while the map is not readable.
   std::vector<JobArea> MowAreas() const;
   // Whether mowing may plan from the map: readable and fitting the datum in use; else why not (MAP_*).
@@ -167,6 +180,11 @@ class MowingPlanner {
     // properties.planner.drive names a strip: mowed forwards in, driven backwards out.
     bool strip = false;
     bool hard = false;
+    // As hard, were it active: for the way out of it (TransitRules out_of).
+    bool hard_as_active = false;
+    bool mow_around = false;
+    // Inactive, a mow or nav area and none that covers a whole active one: nothing drives over it.
+    bool closed = false;
   };
 
   std::vector<MapArea> map_;

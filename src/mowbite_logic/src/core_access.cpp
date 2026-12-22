@@ -167,8 +167,22 @@ const std::vector<Ring>& CoreFacts::drivable() const {
   return read_->drivable_;
 }
 
+std::vector<Ring> CoreFacts::KeepOuts() const {
+  std::vector<Ring> rings = read_->obstacles_;
+  rings.insert(rings.end(), read_->inactive_.begin(), read_->inactive_.end());
+  return rings;
+}
+
+const std::vector<Ring>& CoreFacts::inactive() const {
+  return read_->inactive_;
+}
+
 const std::vector<Ring>& CoreFacts::obstacles() const {
   return read_->obstacles_;
+}
+
+bool CoreFacts::OnInactive() const {
+  return read_->OnInactive();
 }
 
 const Reason& CoreFacts::mow_map_problem() const {

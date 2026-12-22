@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "mowbite_api/catalog.h"
+#include "mowbite_logic/inactive_area.h"
 
 namespace mowbite_logic {
 
@@ -187,6 +188,14 @@ std::vector<Effect> LogicCore::TakeEffects() {
     }
   }
   return effects_.Take();
+}
+
+void LogicCore::OnInactiveAreas(std::vector<Ring> inactive) {
+  inactive_ = std::move(inactive);
+}
+
+bool LogicCore::OnInactive() const {
+  return pose_ && DeepInside(inactive_, pose_->x, pose_->y, kInactiveDepth);
 }
 
 void LogicCore::OnPositionJump(double to_x, double to_y, double distance_m, bool after_outliers) {
@@ -902,7 +911,7 @@ bool LogicCore::BladeWanted() const {
   // board faults on an on while the blade still runs down). A transit of the plan keeps it off, as the planner made it.
   if (mowing_.blade_carry() && (mowing_.leg() == Leg::kNone || mowing_.leg() == Leg::kApproach)) return true;
   // Around an object the blade runs (G46).
-  if (mowing_.leg() == Leg::kDetour) return true;
+  if (mowing_.DetourMows()) return true;
   const JobPose* pose = mowing_.job().CurrentPose();
   return mowing_.leg() == Leg::kFollow && pose && IsMowKind(pose->kind);
 }

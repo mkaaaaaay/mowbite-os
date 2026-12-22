@@ -280,6 +280,22 @@ TEST(Undock, AnObstacleOnTheWayOutStopsItNotOnlyAtItsEnd) {
   EXPECT_EQ(core.StartProblem().code, "DOCK_UNREACHABLE");
 }
 
+// Out of an inactive area the station stands in, but never across or into one.
+TEST(Undock, AnInactiveAreaOnTheWayOutStopsItUnlessTheStationStandsInIt) {
+  const auto box = [](double x0, double x1) {
+    return Ring{{kStartX + x0, -1.0}, {kStartX + x1, -1.0}, {kStartX + x1, 1.0}, {kStartX + x0, 1.0}};
+  };
+  TestCore core = Docked();
+  core.SetUndockDistance(1.2);
+  const auto problem = [&core](const Ring& inactive) {
+    core.OnInactiveAreas({inactive});
+    return core.StartProblem().code;
+  };
+  EXPECT_EQ(problem(box(0.3, 0.4)), "DOCK_UNREACHABLE");
+  EXPECT_EQ(problem(box(-0.5, 0.4)), "");
+  EXPECT_EQ(problem(box(-0.5, 3.0)), "DOCK_UNREACHABLE");
+}
+
 TEST(Undock, WithTheContactsInFrontTheMowerLeavesBackwards) {
   TestCore core = Docked(kLawn, Front());
   ASSERT_EQ(core.OnAction(kStart), ActionResult::kDone);

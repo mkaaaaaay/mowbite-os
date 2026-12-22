@@ -746,40 +746,16 @@ void LogicNode::OnDriveTo(const std::shared_ptr<rmw_request_id_t>& header,
 // Plans the way of the drive the core has started (state DRIVING). Called with the mutex held.
 void LogicNode::PlanDrive(const mowbite_msgs::srv::DriveTo::Request& request,
                           const std::shared_ptr<rmw_request_id_t>& header) {
-  std::vector<Ring> drivable;
-  std::vector<Ring> obstacles;
-  HardEdges hard;
-  Reason why = planner_.TransitAreas(&drivable, &obstacles, "", &hard);
-  if (why.empty() && !transit_client_->service_is_ready()) why = PlannerMissing();
+  WayGoal goal{request.x, request.y, request.heading};
+  goal.use_heading = request.use_heading;
+  const Reason why = PlanWay(Purpose::kDriveTo, goal);
   if (!why.empty()) {
     RCLCPP_WARN(get_logger(), "Drive ended: %s (%s)", why.code.c_str(), why.message.c_str());
     RespondDrive(header, false, why.message);
     core_.Call<&LogicCore::OnDriveEnded>(false, why);
     return;
   }
-  const RobotStateData state = core_.View().RobotState();
-  auto plan = std::make_shared<PlanTransit::Request>();
-  plan->start = PoseAt(state.pose_x, state.pose_y, state.pose_heading);
-  plan->goal = PoseAt(request.x, request.y, request.heading);
-  plan->use_goal_heading = request.use_heading;
-  for (const auto& ring : drivable) plan->drivable_areas.push_back(ToPolygon(ring));
-  for (const auto& ring : obstacles) plan->obstacles.push_back(ToPolygon(ring));
-  plan->max_outside = transit_max_outside_;
-  drive_ = Drive();
-  drive_.purpose = Purpose::kDriveTo;
-  drive_.seq = ++drive_seq_;
-  drive_.active = true;
   drive_.header = header;
-  drive_.planning = true;
-  drive_.sent = MonotonicSeconds();
-  drive_.areas = ToFollowAreas(drivable, obstacles, hard);
-  AddKeepOuts(plan.get(), state.pose_heading);
-  const uint64_t seq = drive_.seq;
-  drive_.request_id =
-      transit_client_
-          ->async_send_request(plan,
-                               [this, seq](rclcpp::Client<PlanTransit>::SharedFuture f) { OnTransit(seq, *f.get()); })
-          .request_id;
   RCLCPP_INFO(get_logger(), "Drive to (%.2f, %.2f): planning the way", request.x, request.y);
 }
 
@@ -793,9 +769,8 @@ Ring LogicNode::StationRing(double clearance) const {
 }
 
 // What a way keeps out of besides the areas of the map, for the planner (temporary obstacles) and for the follower of
-// the current drive: the circles around objects and the docking station. heading: of the mower now. Called with the
-// mutex held.
-void LogicNode::AddKeepOuts(PlanTransit::Request* plan, double heading) {
+// the current drive: the circles around objects and the docking station. Called with the mutex held.
+void LogicNode::AddKeepOuts(PlanTransit::Request* plan) {
   plan->temporary_obstacles = CirclePolygons();
   // G46: stopped right ahead of an object the way may turn away keeping the body out of the inner circles.
   plan->temporary_passing = CirclePolygons(true);
@@ -805,7 +780,6 @@ void LogicNode::AddKeepOuts(PlanTransit::Request* plan, double heading) {
   // station and none passes it closer, so the same ring goes into both lists; the follower turns nowhere on the spot
   // with the body in it.
   drive_.station = StationRing();
-  drive_.start_heading = heading;
   if (drive_.station.empty()) return;
   const auto ring = ToPolygon(drive_.station);
   plan->temporary_obstacles.insert(plan->temporary_obstacles.begin(), ring);
@@ -829,7 +803,10 @@ std::string LogicNode::StationProblem(const PlanTransit::Response& response) con
 void LogicNode::UpdateDrivableAreas() {
   std::vector<Ring> drivable;
   std::vector<Ring> obstacles;
-  const Reason problem = planner_.TransitAreas(&drivable, &obstacles);
+  TransitRules rules;
+  rules.inactive = false;
+  const Reason problem = planner_.TransitAreas(&drivable, &obstacles, "", nullptr, rules);
+  core_.Call<&LogicCore::OnInactiveAreas>(problem.empty() ? planner_.InactiveAreas() : std::vector<Ring>());
   if (!problem.empty()) {
     drivable.clear();
     obstacles.clear();
@@ -934,6 +911,15 @@ bool LogicNode::CheckFollowerLocked() {
   return true;
 }
 
+// G22: the mower stands while its way is asked for or handed over; after follower_timeout the blade stops for it.
+// Called with the mutex held.
+void LogicNode::CheckWayLocked() {
+  if (!drive_.active || drive_.asked <= 0 || drive_.handle) return;
+  if (MonotonicSeconds() - drive_.asked <= follower_timeout_s_) return;
+  drive_.asked = 0;
+  core_.Call<&LogicCore::OnWayLate>();
+}
+
 void LogicNode::CancelGoal(const FollowHandle::SharedPtr& handle) {
   try {
     follow_client_->async_cancel_goal(handle);
@@ -962,7 +948,19 @@ void LogicNode::CancelDrive(const Reason& why) {
 
 // Ends the drive, the approach or the path of the job; index is the pose of the follower's path it got to. Called
 // with the mutex held.
-void LogicNode::EndDrive(bool arrived, const Reason& why, uint8_t reason, uint32_t index) {
+void LogicNode::EndDrive(bool arrived, const Reason& ended_why, uint8_t reason, uint32_t index) {
+  Reason why = ended_why;
+  if (arrived && drive_.onward) {
+    // Beside the inactive area: from here the way asked for, unless the logic stopped the drive meanwhile.
+    const Drive left = drive_;
+    drive_ = Drive();
+    SendStop();
+    why = left.cancel_reason ? *left.cancel_reason : PlanWay(left.purpose, *left.onward);
+    if (why.empty()) return;
+    drive_ = left;
+    arrived = false;
+    reason = left.cancel_reason ? FollowPath::Result::REASON_CANCELED : FollowPath::Result::REASON_INVALID;
+  }
   if (drive_.header) RespondDrive(drive_.header, false, why.message);
   const char* name = PurposeName(drive_.purpose);
   if (arrived) {
@@ -1060,57 +1058,16 @@ void LogicNode::OnJobPlan(uint64_t seq, const mowbite_planner_interfaces::srv::P
 // from the path before. Called with the mutex held.
 void LogicNode::Approach(const JobStep& step) {
   const JobPose& goal = step.goal;
-  const Reason why = PlanWay(Purpose::kApproach, goal.x, goal.y, goal.heading, step.area_id);
+  WayGoal to{goal.x, goal.y, goal.heading};
+  to.only_area = step.area_id;
+  Reason why = PlanWay(Purpose::kApproach, to);
   if (!why.empty()) {
+    if (why.code == "TRANSIT_FAILED") why.code = "APPROACH_FAILED";
     core_.Call<&LogicCore::OnLegEnded>(LegEnd::kFailed, 0, why);
     return;
   }
   RCLCPP_INFO(get_logger(), "Mowing: approaching (%.2f, %.2f)%s", goal.x, goal.y,
               step.area_id.empty() ? "" : " within the area, the blade on");
-}
-
-// Plans the way to (x, y) facing heading over the drivable areas, which the follower then drives (OnTransit): the
-// approach to a path of the job or to the docking station. Empty, or why not. Called with the mutex held.
-Reason LogicNode::PlanWay(Purpose purpose, double x, double y, double heading, const std::string& only_area,
-                          double max_speed) {
-  std::vector<Ring> drivable;
-  std::vector<Ring> obstacles;
-  HardEdges hard;
-  Reason why = planner_.TransitAreas(&drivable, &obstacles, only_area, &hard);
-  if (!why.empty()) return why;
-  if (!transit_client_->service_is_ready()) return PlannerMissing();
-  const RobotStateData state = core_.View().RobotState();
-  auto plan = std::make_shared<PlanTransit::Request>();
-  plan->start = PoseAt(state.pose_x, state.pose_y, state.pose_heading);
-  plan->goal = PoseAt(x, y, heading);
-  plan->use_goal_heading = true;
-  for (const auto& ring : drivable) plan->drivable_areas.push_back(ToPolygon(ring));
-  for (const auto& ring : obstacles) plan->obstacles.push_back(ToPolygon(ring));
-  // The way home alone may first go on along the lane the mower stands on, where the core allows it.
-  if (purpose == Purpose::kDock) {
-    for (const JobPose& pose : core_.View().DriveOnPoses()) {
-      plan->drive_on.push_back(PoseAt(pose.x, pose.y, pose.heading));
-    }
-  }
-  plan->max_outside = transit_max_outside_;
-  drive_ = Drive();
-  drive_.purpose = purpose;
-  drive_.start = plan->start;
-  drive_.drive_on = !plan->drive_on.empty();
-  drive_.max_speed = static_cast<float>(max_speed);
-  drive_.seq = ++drive_seq_;
-  drive_.active = true;
-  drive_.planning = true;
-  drive_.sent = MonotonicSeconds();
-  drive_.areas = ToFollowAreas(drivable, obstacles, hard);
-  AddKeepOuts(plan.get(), state.pose_heading);
-  const uint64_t seq = drive_.seq;
-  drive_.request_id =
-      transit_client_
-          ->async_send_request(plan,
-                               [this, seq](rclcpp::Client<PlanTransit>::SharedFuture f) { OnTransit(seq, *f.get()); })
-          .request_id;
-  return {};
 }
 
 // Hands a path of the plan to the follower from start_index on. Poses on the one before are left out, the follower
@@ -1937,7 +1894,7 @@ void LogicNode::SendUndock(const UndockPath& path) {
   std::vector<Ring> drivable;
   std::vector<Ring> obstacles;
   HardEdges hard;
-  planner_.TransitAreas(&drivable, &obstacles, "", &hard);
+  planner_.TransitAreas(&drivable, &obstacles, "", &hard, OutOfStation());
   FollowPath::Goal goal;
   for (const auto& p : path.poses) goal.poses.push_back(PoseAt(p.x, p.y, p.heading));
   goal.start_index = 0;

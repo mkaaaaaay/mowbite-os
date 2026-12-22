@@ -45,6 +45,8 @@ class MowingPart {
   // The planner's cut of the plan by the circles (JobStep kCut); the pieces carry the numbers of the plan's paths.
   void OnCutAnswer(CoreAccess core, const CutAnswer& answer);
   void OnStuckWays(CoreAccess core, const StuckWaysAnswer& answer);
+  // The mower stands waiting for the way of the leg for too long (G22): the blade off until the next path.
+  void OnWayLate(CoreAccess core);
   // The follower drives a leg of the job.
   bool LegDrives() const;
   // SetState into MOWING: the job id once, a new session.
@@ -104,6 +106,10 @@ class MowingPart {
   // pause, another plan or an approach that leaves the area.
   bool blade_carry() const {
     return blade_carry_;
+  }
+  // Around an object, the blade on.
+  bool DetourMows() const {
+    return leg_ == Leg::kDetour && !detour_blade_off_;
   }
   // A path got stuck and the mower backs out of the place: the leg backwards is due or on its way.
   bool Backing() const {
@@ -209,6 +215,9 @@ class MowingPart {
   bool blade_carry_ = false;
   // An approach within the area found no way there: the next one goes over the drivable areas, the blade off.
   bool carry_refused_ = false;
+  // The way of the approach or detour was asked for within the area; it stays so when the blade went off meanwhile
+  // (OnWayLate).
+  bool way_in_area_ = false;
   // Questions of the job in a row the planner gave no answer for.
   int planner_silent_ = 0;
   bool skip_path_ = false;
@@ -228,12 +237,15 @@ class MowingPart {
   // obstacle_mode avoid: the pieces of the plan left to mow while the mower keeps out of the circles, in order (none:
   // the plan as it is); the circles the cut on its way adds and the area and plan it is for; the circles changed or a
   // plan came while there are some (the plan is cut anew before the next leg); poses were left out (the next leg drives
-  // to the piece within the area, the blade on); answers of SEARCH_LIMIT in a row.
+  // to the piece within the area, the blade on, or without a way there over the drivable areas, the blade off);
+  // answers of SEARCH_LIMIT in a row.
   std::optional<std::vector<JobPiece>> cut_;
   std::vector<AvoidCircle> cutting_added_;
   JobProgress cutting_at_;
   bool recut_ = false;
   bool detour_ = false;
+  // The detour goes with the blade off: no way within the area with it on, or the way took long to plan.
+  bool detour_blade_off_ = false;
   int cut_retries_ = 0;
   // The hold for obstacles began on a lane or a detour (within the area): only there the mower drives around. A detour
   // without a way leaves the objects to the hold until it ends.
