@@ -51,7 +51,7 @@ index dc4b73c..bfff36a 100644
  obj-$(CONFIG_VIDEO_SC035GS) += sc035gs.o
  obj-$(CONFIG_VIDEO_SC132GS) += sc132gs.o
 +obj-$(CONFIG_VIDEO_METOAK_STEREO) += metoak_stereo.o
-+metoak_stereo-objs := metoak-module.o metoak-power.o mosimor.o xc9080.o
++metoak_stereo-objs := metoak-common.o metoak-power.o mosimor.o xc9080.o
  obj-$(CONFIG_VIDEO_SC1346) += sc1346.o
  obj-$(CONFIG_VIDEO_SC200AI) += sc200ai.o
  obj-$(CONFIG_VIDEO_SC210IOT) += sc210iot.o

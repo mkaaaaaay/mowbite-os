@@ -69,12 +69,12 @@ cd linux-qemu
 
 # Static checks of the own sources as they are now: checkpatch (style and common mistakes) and sparse.
 cp -r /kernel/src/. .
-OWN="drivers/media/i2c/metoak-stereo.h drivers/media/i2c/metoak-module.c drivers/media/i2c/metoak-power.c
+OWN="drivers/media/i2c/metoak-stereo.h drivers/media/i2c/metoak-common.c drivers/media/i2c/metoak-power.c
      drivers/media/i2c/mosimor.c drivers/media/i2c/xc9080.c drivers/media/i2c/mosimor-test.c drivers/media/i2c/xc9080-test.c"
 scripts/checkpatch.pl --strict --no-tree --terse --max-line-length=120 -f $OWN > /out/checkpatch.txt 2>&1 || true
 scripts/checkpatch.pl --no-tree --no-signoff --terse /kernel/patches/*.patch >> /out/checkpatch.txt 2>&1 || true
 touch drivers/media/i2c/metoak-*.c drivers/media/i2c/mosimor.c drivers/media/i2c/xc9080.c
-make -s C=1 drivers/media/i2c/metoak-module.o drivers/media/i2c/metoak-power.o drivers/media/i2c/mosimor.o \
+make -s C=1 drivers/media/i2c/metoak-common.o drivers/media/i2c/metoak-power.o drivers/media/i2c/mosimor.o \
     drivers/media/i2c/xc9080.o > /out/sparse.txt 2>&1 || true
 cd /out
 
@@ -87,6 +87,22 @@ cp virt.dtb virt-bt.dtb
 fdtput -c virt-bt.dtb /wireless-bluetooth
 fdtput -t s virt-bt.dtb /wireless-bluetooth compatible bluetooth-platdata
 fdtput -t s virt-bt.dtb /wireless-bluetooth status okay
+# The power node of the stereo module, its two lines on the GPIO controller of virt, and a regulator fed by the supply
+# of the module: always on, it binds only once that is there.
+cp virt.dtb virt-camera.dtb
+gpio=$(fdtget -t x virt.dtb /pl061@9030000 phandle)
+supply=0xcafe
+fdtput -cp virt-camera.dtb /xc_power/camera-supply /camera-chip
+fdtput -t s virt-camera.dtb /xc_power compatible xc_power
+fdtput -t x virt-camera.dtb /xc_power fpga-gpios "$gpio" 0 0
+fdtput -t x virt-camera.dtb /xc_power test-gpios "$gpio" 1 0
+fdtput -t s virt-camera.dtb /xc_power/camera-supply compatible regulator-fixed
+fdtput -t s virt-camera.dtb /xc_power/camera-supply regulator-name camera-module
+fdtput -t x virt-camera.dtb /xc_power/camera-supply phandle $supply
+fdtput -t s virt-camera.dtb /camera-chip compatible regulator-fixed
+fdtput -t s virt-camera.dtb /camera-chip regulator-name camera-chip
+fdtput virt-camera.dtb /camera-chip regulator-always-on
+fdtput -t x virt-camera.dtb /camera-chip vin-supply $supply
 
 # A small web server for the network tests (the guest reaches it as 10.0.2.2:8000).
 mkdir -p www && echo tron-ok > www/ok
@@ -154,6 +170,7 @@ judge_reset() {
 }
 
 run boot Image 300 && judge boot
+run camera Image 300 -dtb virt-camera.dtb && judge camera
 run kunit Image 300 && judge kunit
 run rfkill Image 300 -dtb virt-bt.dtb && judge rfkill
 run rfkill-unfixed Image-rfkill-unfixed 300 -dtb virt-bt.dtb && judge_unfixed

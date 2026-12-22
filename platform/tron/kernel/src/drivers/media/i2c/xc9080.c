@@ -329,9 +329,6 @@ static int xc9080_probe(struct i2c_client *client)
 	u8 hi, lo;
 	int ret;
 
-	if (!smp_load_acquire(&metoak_simor_ready)) /* pairs with mosimor_probe() */
-		return -EPROBE_DEFER;
-
 	xc = devm_kzalloc(dev, sizeof(*xc), GFP_KERNEL);
 	if (!xc)
 		return -ENOMEM;

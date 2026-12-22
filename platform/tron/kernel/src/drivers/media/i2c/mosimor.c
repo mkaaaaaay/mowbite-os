@@ -28,8 +28,6 @@
 #define MOSIMOR_FPS		30
 #define MOSIMOR_LINK_FREQ	480000000
 #define MOSIMOR_PIXEL_RATE	720000000
-/* After the reset the Simor needs its time before the bridge behind it is touched (vendor: 4 s plus 2 s). */
-#define MOSIMOR_SETTLE_MS	6000
 
 static const s64 mosimor_link_freqs[] = { MOSIMOR_LINK_FREQ };
 
@@ -213,9 +211,6 @@ static int mosimor_probe(struct i2c_client *client)
 	struct mosimor *ms;
 	int ret;
 
-	if (!smp_load_acquire(&metoak_powered)) /* pairs with metoak_power_probe() */
-		return -EPROBE_DEFER;
-
 	ms = devm_kzalloc(dev, sizeof(*ms), GFP_KERNEL);
 	if (!ms)
 		return -ENOMEM;
@@ -251,8 +246,6 @@ static int mosimor_probe(struct i2c_client *client)
 	if (ret)
 		goto err_pm;
 
-	msleep(MOSIMOR_SETTLE_MS);
-	smp_store_release(&metoak_simor_ready, true); /* pairs with xc9080_probe() */
 	dev_info(dev, "Simor out of reset\n");
 	return 0;
 

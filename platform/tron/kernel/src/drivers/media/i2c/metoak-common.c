@@ -1,19 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0
-/*
- * Registers the three drivers of the Metoak stereo camera module (see metoak-stereo.h) in their order, plus what
- * the two camera drivers share.
- */
+/* What the two camera drivers of the Metoak stereo camera module share (see metoak-stereo.h). */
 
-#include <linux/module.h>
 #include <linux/of.h>
 #include <linux/property.h>
 #include <linux/rk-camera-module.h>
 #include <media/v4l2-fwnode.h>
 
 #include "metoak-stereo.h"
-
-bool metoak_powered;
-bool metoak_simor_ready;
 
 int metoak_subdev_name(struct v4l2_subdev *sd, struct device *dev, const char *driver)
 {
@@ -57,37 +50,3 @@ int metoak_get_mbus_config(const struct v4l2_mbus_config_mipi_csi2 *bus, unsigne
 	config->bus.mipi_csi2 = *bus;
 	return 0;
 }
-
-static int __init metoak_stereo_init(void)
-{
-	int ret;
-
-	ret = platform_driver_register(&metoak_power_driver);
-	if (ret)
-		return ret;
-	ret = i2c_add_driver(&mosimor_driver);
-	if (ret)
-		goto err_power;
-	ret = i2c_add_driver(&xc9080_driver);
-	if (ret)
-		goto err_simor;
-	return 0;
-
-err_simor:
-	i2c_del_driver(&mosimor_driver);
-err_power:
-	platform_driver_unregister(&metoak_power_driver);
-	return ret;
-}
-module_init(metoak_stereo_init);
-
-static void __exit metoak_stereo_exit(void)
-{
-	i2c_del_driver(&xc9080_driver);
-	i2c_del_driver(&mosimor_driver);
-	platform_driver_unregister(&metoak_power_driver);
-}
-module_exit(metoak_stereo_exit);
-
-MODULE_DESCRIPTION("Metoak stereo camera module of the Airseekers Tron");
-MODULE_LICENSE("GPL v2");

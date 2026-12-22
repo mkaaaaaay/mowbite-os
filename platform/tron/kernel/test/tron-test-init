@@ -89,6 +89,20 @@ kunit)
     check "all tests ok" sh -c '! dmesg | grep -q "not ok"'
     dmesg | grep -E '# |ok [0-9]' | grep -E 'metoak|ok [0-9]+ ' > /dev/console
     ;;
+camera)
+    # The stereo module starts beside the boot, up 9 s after its power; no chip of it answers here, and a device that
+    # waits for its supply binds all the same.
+    at() { dmesg | sed -n "s/^\[ *\([0-9.]*\)\] .*$1.*/\1/p" | head -1; }
+    holds() { awk "BEGIN { exit !($1) }"; }
+    sleep 12
+    powered=$(at 'camera module powered') init=$(at 'as init process') up=$(at 'camera module up')
+    say "powered $powered, init $init, up $up s"
+    check "up 9 s after the power" holds "$up - $powered >= 9 && $up - $powered < 11"
+    check "the boot does not wait for it" holds "$init < $up"
+    check "camera drivers registered" test -d /sys/bus/i2c/drivers/mosimor -a -d /sys/bus/i2c/drivers/xc9080
+    check "a device behind it got its supply" test -e /sys/bus/platform/drivers/reg-fixed-voltage/camera-chip
+    check "no kernel warnings" kernel_clean
+    ;;
 rfkill | rfkill-unfixed)
     for f in lpm btwrite powerupkey; do
         check "read $f as nobody" setpriv --reuid=65534 --regid=65534 --clear-groups cat /proc/bluetooth/sleep/$f

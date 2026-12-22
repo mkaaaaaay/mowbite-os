@@ -649,7 +649,10 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
    overrides in `vendor.config` and your own changes in `tron.config` with rationale. Preserve dependencies selected by
    removed options and compare against the vendor's `/proc/config.gz`.
 3. Maintain the device tree as source on the new branch; verify property names against updated drivers and check for pin
-   conflicts (`pinclash.py`).
+   conflicts (`pinclash.py`). A device that needs seconds to come up starts beside the boot, never by a wait in a
+   probe: the root mount waits for every probe (Tron: `metoak-power.c`). A bound driver still means a device that is
+   up, other chips behind it wait for a supply that appears last (a `regulator-fixed` child node), and media drivers
+   that drop missing cameras at the end of the boot have to keep its place.
 4. Use a kernel release suffix ending in `-mowbite` (which `mowbite-host` recognizes as a MowBite kernel) so vendor
    modules never load. Test in QEMU (`-M virt,virtualization=on`), then boot once on the mower from a spare partition as
    a diagnostic build (panic on fault, watchdog active from probe, logs in `ramoops`). Break crash loops by powering off

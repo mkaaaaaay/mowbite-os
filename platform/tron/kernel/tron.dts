@@ -1287,25 +1287,47 @@
 	status = "disabled";
 };
 
+// The stereo module comes up beside the boot, seconds after its power (metoak-power.c): its two receivers keep their
+// place for it, and the other chips on its bus wait for this supply, whose device that driver creates then.
+&xc_power {
+	camera_supply: camera-supply {
+		compatible = "regulator-fixed";
+		regulator-name = "camera-module";
+		regulator-always-on;
+	};
+};
+
+&rkcif_mipi_lvds2 {
+	mowbite,late-camera;
+};
+
+&rkcif_mipi_lvds3 {
+	mowbite,late-camera;
+};
+
 // EEPROMs read only: calibration of the stereo module, board data. Nothing of MowBite OS writes them. The
 // calibration EEPROM gets the compatible the at24 module is loaded by.
 &stereo_eeprom {
 	compatible = "atmel,24c128";
 	read-only;
+	vcc-supply = <&camera_supply>;
 };
 
 &board_eeprom {
 	read-only;
 };
 
-&stereo_temp {
-	compatible = "ti,tmp102";
-};
-
 &imu {
 	compatible = "invensense,icm40608";
+	vdd-supply = <&camera_supply>;
+	vddio-supply = <&camera_supply>;
+};
+
+// No chip answers at these two addresses of the stereo module.
+&stereo_temp {
+	status = "disabled";
 };
 
 &magnetometer {
-	compatible = "st,lis2mdl";
+	status = "disabled";
 };

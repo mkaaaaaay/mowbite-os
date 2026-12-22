@@ -109,7 +109,7 @@ echo "tron-hwinit: stereo: $(cat "$STATUS")"
 # (factory_calibration_path): the EEPROM is root only. Read once here, after the setup of the bridge on the same bus.
 FACTORY=/run/mowbite/stereo-factory-calibration
 rm -f "$FACTORY" "$FACTORY.new"
-# With the MowBite kernel the EEPROM driver is a module that udev loads once the camera module has power.
+# With the MowBite kernel the EEPROM driver binds once the camera module is up.
 if [ -n "$OWN_KERNEL" ]; then
     i=0
     while [ ! -e /sys/bus/i2c/devices/8-0050/eeprom ] && [ $i -lt 60 ]; do
