@@ -2427,7 +2427,9 @@ const std::vector<EventEntry>& Events() {
                           Text("sub_state", "What IDLE does: a drive, a calibration drive, a step of the setup "
                                             "program that moves the wheels, or the alignment straight ahead for "
                                             "the heading before a command",
-                               false, {"DRIVING", "CALIBRATING", "SETUP", "ALIGNING"})}),
+                               false, {"DRIVING", "CALIBRATING", "SETUP", "ALIGNING"}),
+                          Text("cause", "Of a pause for APPROACH_FAILED: why the planner gave no way, one of its "
+                                        "reasons in x-reasons, for the first place asked for", false)}),
             {R("MANUAL", "info", "user"), R("NO_POSITION", "warning", "auto"), R("POSE_LOST", "warning", "auto"),
              R("POSITION_ACCURACY", "warning", "auto"), R("HEADING", "warning", "auto"),
              R("NO_HEADING", "warning", "auto"), R("EMERGENCY", "error", "user"),

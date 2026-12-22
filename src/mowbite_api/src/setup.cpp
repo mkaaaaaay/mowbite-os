@@ -552,7 +552,7 @@ const std::vector<SetupName>& SetupBladeParts() {
             {"Off without renewal", "The blade runs without being asked for any more.", ""})},
       {"silent", "On, then hw/silence with the blade: the board stops it without its host within silent_max s",
        Both({"Abschalten ohne Steuerung", "Das Messer läuft, dann schweigt die Steuerung.", ""},
-            {"Off without control", "The blade runs, then the control stays silent.", ""})},
+            {"Off without controller", "The blade runs, then the controller goes silent.", ""})},
       {"stop", "On until the user presses STOP: it stands within stop_max s of the input",
        Both({"STOP drücken", "Das Messer läuft. Drücke jetzt die STOP-Taste.", ""},
             {"Press STOP", "The blade runs. Press the STOP button now.", ""})},
@@ -833,10 +833,13 @@ const std::vector<SetupCheck>& SetupChecks() {
        DriveReasons({"LIMIT", "STARTED_AGAIN", "NO_RESTART"}),
        Both({"Stopp ohne Fahrbefehl",
              "Die Räder drehen langsam, dann kommen keine Fahrbefehle mehr. Die Räder müssen von selbst stehen "
-             "bleiben.",
+             "bleiben. Kurz danach laufen sie von selbst wieder an. Das gehört zum Test und kann sich mehrmals "
+             "wiederholen. Fass die Räder erst an, wenn der Schritt beendet ist.",
              "Drehen die Räder weiter, lass den Mäher nicht fahren und prüfe die Wächter der Plattform."},
             {"Stop without commands",
-             "The wheels turn slowly, then no commands come any more. The wheels have to stand by themselves.",
+             "The wheels turn slowly, then the drive commands stop. The wheels must stop on their own. Shortly after, "
+             "they start turning again on their own. This is part of the test and may repeat several times. Don't "
+             "touch the wheels until the step is finished.",
              "If the wheels keep turning, don't let the mower drive; check the watchdogs of the platform."})},
       {"silence", "drive", true, false,
        "Round by round, while the wheels turn: hw/silence for silence_max_s of the driver, commands go on. The board "
@@ -856,11 +859,13 @@ const std::vector<SetupCheck>& SetupChecks() {
        DriveReasons({"DRIVER_REFUSED", "LIMIT", "STARTED_AGAIN", "NO_EMERGENCY", "NOT_RELEASED", "NO_RESTART"}),
        Both({"Stopp ohne Steuerung",
              "Die Räder drehen langsam, dann schweigt die Steuerung einige Sekunden, mehrmals hintereinander. Die "
-             "Platine muss die Räder jedes Mal von selbst anhalten.",
+             "Platine muss die Räder jedes Mal von selbst anhalten. Dazwischen laufen sie von selbst wieder an. Das "
+             "gehört zum Test. Fass die Räder erst an, wenn der Schritt beendet ist.",
              "Hält die Platine nicht an, lass den Mäher nicht fahren und prüfe die Einstellungen der Platine."},
-            {"Stop without control",
-             "The wheels turn slowly, then the control stays silent for some seconds, several times. The board has to "
-             "stop the wheels by itself each time.",
+            {"Stop without controller",
+             "The wheels turn slowly, then the controller goes silent for a few seconds, several times in a row. The "
+             "board must stop the wheels on its own each time. In between, they start turning again on their own. "
+             "This is part of the test. Don't touch the wheels until the step is finished.",
              "If the board does not stop, don't let the mower drive; check the settings of the board."})},
       {"driver_end", "drive", true, false,
        "While the wheels turn: hw/end, commands go on. The driver is back within return_max (hw/status fresh after a "
@@ -874,12 +879,14 @@ const std::vector<SetupCheck>& SetupChecks() {
        DriveReasons({"DRIVER_REFUSED", "NO_RETURN", "STARTED_AGAIN", "NO_EMERGENCY", "NOT_RELEASED", "NO_RESTART"}),
        Both({"Stopp bei Treiberende",
              "Die Räder drehen langsam, dann beendet sich der Treiber der Platine und startet neu. Die Räder müssen "
-             "stehen und gesperrt bleiben, bis das Programm sie freigibt.",
+             "anhalten und gesperrt bleiben, bis das Programm sie freigibt. Danach laufen sie von selbst wieder an. "
+             "Das gehört zum Test und kann sich wiederholen. Fass die Räder erst an, wenn der Schritt beendet ist.",
              "Bleiben die Räder nicht stehen oder kommt der Treiber nicht zurück, lass den Mäher nicht fahren und "
              "starte MowBite OS neu."},
             {"Stop when the driver ends",
-             "The wheels turn slowly, then the driver of the board ends and starts again. The wheels have to stand and "
-             "stay locked until the program releases them.",
+             "The wheels turn slowly, then the board's driver shuts down and restarts. The wheels must stop and stay "
+             "locked until the program releases them. After that, they start turning again on their own. This is part "
+             "of the test and may repeat. Don't touch the wheels until the step is finished.",
              "If the wheels do not stand or the driver does not come back, don't let the mower drive and restart "
              "MowBite OS."})},
       {"ground", "drive", true, false,
@@ -970,16 +977,21 @@ const std::vector<SetupCheck>& SetupChecks() {
        {"NO_START", "LIMIT", "STARTED_AGAIN", "NO_EMERGENCY", "NOT_RELEASED", "DRIVER_REFUSED", "NOT_SEEN",
         "NOT_DONE", "LOGIC_REFUSED", "RELEASED", "EMERGENCY", "NO_DATA", "STOPPED", "INTERRUPTED"},
        Both({"Messer",
-             "Die Messerscheibe ist ab. Der Motor läuft an und wird auf verschiedene Weise gestoppt: abschalten, ohne "
-             "Verlängerung, ohne Steuerung, dann mit STOP-Taste, Anheben und Stoßfänger. Er muss jedes Mal "
-             "rechtzeitig stehen und darf nicht wieder anlaufen.",
-             "Steht der Motor nicht rechtzeitig oder läuft er wieder an, lass den Mäher nicht mähen und prüfe Platine "
-             "und Motor."},
+             "Die Messerscheibe ist ab. Der Motor läuft mehrmals an und wird auf verschiedene Weise gestoppt: durch "
+             "Abschalten, ohne Verlängerung, ohne Steuerung, dann mit STOP-Taste, Anheben und Stoßfänger. Er muss "
+             "jedes Mal rechtzeitig stehen. Nach den automatischen Stopps läuft er von selbst wieder an. Das gehört "
+             "zum Test. Nur wenn du ihn selbst gestoppt hast, wartet er, bis du auf „Weiter“ tippst. Fass den Motor "
+             "erst an, wenn der Schritt beendet ist.",
+             "Steht der Motor nicht rechtzeitig oder läuft er unerwartet wieder an, lass den Mäher nicht mähen und "
+             "prüfe Platine und Motor."},
             {"Blade",
-             "The blade disc is off. The motor starts and is stopped in several ways: switched off, without renewal, "
-             "without control, then with the STOP button, lifting and the bumper. It has to stand in time each time "
-             "and must not start again.",
-             "If the motor does not stand in time or starts again, don't let the mower mow; check board and motor."})},
+             "The blade disc is off. The motor starts several times and is stopped in different ways: by switching it "
+             "off, when the timer expires, when the controller goes silent, then with the STOP button, by lifting the "
+             "mower, and with the bumper. It must stop in time each time. After the automatic stops, it starts again "
+             "on its own. This is part of the test. If you stopped it yourself, it waits until you tap \"Go on\". "
+             "Don't touch the motor until the step is finished.",
+             "If the motor doesn't stop in time or starts again unexpectedly, don't let it mow. Check the board and "
+             "motor."})},
       {"link", "measure", true, true,
        "Only with firmware: the link to the board at rest for time, nothing to be touched: frames per second of each "
        "module of fast within fast_min and fast_max, of medium at least medium_min, of slow at least slow_min (from "
@@ -1084,7 +1096,7 @@ const std::vector<SetupCheck>& SetupChecks() {
         Seconds("restart_time", 20, 600, 120, "The OS is back within this time after the restart")},
        {{"date", "", "The date written, YYYY-MM-DD", Named("Datum", "Date")},
         {"failsafe", "s", "The stand time written: the longest of the step silence",
-         Named("Stopp ohne Steuerung", "Stop without control")}},
+         Named("Stopp ohne Steuerung", "Stop without controller")}},
        {"NOT_APPLIED", "RESTART_FAILED", "NO_DATA", "STOPPED", "INTERRUPTED"},
        Both({"Sicherheit freigeben",
              "Sind alle Sicherheitsprüfungen bestanden, gibt der Mäher mit einem Tipp das selbstständige Fahren und "

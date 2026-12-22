@@ -9882,6 +9882,10 @@
           "description": "How often the mower got free at that place before it paused",
           "type": "integer"
         },
+        "cause": {
+          "description": "Of a pause for APPROACH_FAILED: why the planner gave no way, one of its reasons in x-reasons, for the first place asked for",
+          "type": "string"
+        },
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
           "pattern": "^[a-z][a-z0-9_-]{0,15}$",
@@ -39177,8 +39181,8 @@
           },
           "en": {
             "fix": "",
-            "help": "The blade runs, then the control stays silent.",
-            "name": "Off without control"
+            "help": "The blade runs, then the controller goes silent.",
+            "name": "Off without controller"
           }
         }
       },
@@ -39379,13 +39383,13 @@
         "start": true,
         "texts": {
           "de": {
-            "fix": "Steht der Motor nicht rechtzeitig oder läuft er wieder an, lass den Mäher nicht mähen und prüfe Platine und Motor.",
-            "help": "Die Messerscheibe ist ab. Der Motor läuft an und wird auf verschiedene Weise gestoppt: abschalten, ohne Verlängerung, ohne Steuerung, dann mit STOP-Taste, Anheben und Stoßfänger. Er muss jedes Mal rechtzeitig stehen und darf nicht wieder anlaufen.",
+            "fix": "Steht der Motor nicht rechtzeitig oder läuft er unerwartet wieder an, lass den Mäher nicht mähen und prüfe Platine und Motor.",
+            "help": "Die Messerscheibe ist ab. Der Motor läuft mehrmals an und wird auf verschiedene Weise gestoppt: durch Abschalten, ohne Verlängerung, ohne Steuerung, dann mit STOP-Taste, Anheben und Stoßfänger. Er muss jedes Mal rechtzeitig stehen. Nach den automatischen Stopps läuft er von selbst wieder an. Das gehört zum Test. Nur wenn du ihn selbst gestoppt hast, wartet er, bis du auf „Weiter“ tippst. Fass den Motor erst an, wenn der Schritt beendet ist.",
             "name": "Messer"
           },
           "en": {
-            "fix": "If the motor does not stand in time or starts again, don't let the mower mow; check board and motor.",
-            "help": "The blade disc is off. The motor starts and is stopped in several ways: switched off, without renewal, without control, then with the STOP button, lifting and the bumper. It has to stand in time each time and must not start again.",
+            "fix": "If the motor doesn't stop in time or starts again unexpectedly, don't let it mow. Check the board and motor.",
+            "help": "The blade disc is off. The motor starts several times and is stopped in different ways: by switching it off, when the timer expires, when the controller goes silent, then with the STOP button, by lifting the mower, and with the bumper. It must stop in time each time. After the automatic stops, it starts again on its own. This is part of the test. If you stopped it yourself, it waits until you tap \"Go on\". Don't touch the motor until the step is finished.",
             "name": "Blade"
           }
         },
@@ -39760,12 +39764,12 @@
         "texts": {
           "de": {
             "fix": "Bleiben die Räder nicht stehen oder kommt der Treiber nicht zurück, lass den Mäher nicht fahren und starte MowBite OS neu.",
-            "help": "Die Räder drehen langsam, dann beendet sich der Treiber der Platine und startet neu. Die Räder müssen stehen und gesperrt bleiben, bis das Programm sie freigibt.",
+            "help": "Die Räder drehen langsam, dann beendet sich der Treiber der Platine und startet neu. Die Räder müssen anhalten und gesperrt bleiben, bis das Programm sie freigibt. Danach laufen sie von selbst wieder an. Das gehört zum Test und kann sich wiederholen. Fass die Räder erst an, wenn der Schritt beendet ist.",
             "name": "Stopp bei Treiberende"
           },
           "en": {
             "fix": "If the wheels do not stand or the driver does not come back, don't let the mower drive and restart MowBite OS.",
-            "help": "The wheels turn slowly, then the driver of the board ends and starts again. The wheels have to stand and stay locked until the program releases them.",
+            "help": "The wheels turn slowly, then the board's driver shuts down and restarts. The wheels must stop and stay locked until the program releases them. After that, they start turning again on their own. This is part of the test and may repeat. Don't touch the wheels until the step is finished.",
             "name": "Stop when the driver ends"
           }
         },
@@ -40791,12 +40795,12 @@
         "texts": {
           "de": {
             "fix": "Drehen die Räder weiter, lass den Mäher nicht fahren und prüfe die Wächter der Plattform.",
-            "help": "Die Räder drehen langsam, dann kommen keine Fahrbefehle mehr. Die Räder müssen von selbst stehen bleiben.",
+            "help": "Die Räder drehen langsam, dann kommen keine Fahrbefehle mehr. Die Räder müssen von selbst stehen bleiben. Kurz danach laufen sie von selbst wieder an. Das gehört zum Test und kann sich mehrmals wiederholen. Fass die Räder erst an, wenn der Schritt beendet ist.",
             "name": "Stopp ohne Fahrbefehl"
           },
           "en": {
             "fix": "If the wheels keep turning, don't let the mower drive; check the watchdogs of the platform.",
-            "help": "The wheels turn slowly, then no commands come any more. The wheels have to stand by themselves.",
+            "help": "The wheels turn slowly, then the drive commands stop. The wheels must stop on their own. Shortly after, they start turning again on their own. This is part of the test and may repeat several times. Don't touch the wheels until the step is finished.",
             "name": "Stop without commands"
           }
         },
@@ -41118,13 +41122,13 @@
         "texts": {
           "de": {
             "fix": "Hält die Platine nicht an, lass den Mäher nicht fahren und prüfe die Einstellungen der Platine.",
-            "help": "Die Räder drehen langsam, dann schweigt die Steuerung einige Sekunden, mehrmals hintereinander. Die Platine muss die Räder jedes Mal von selbst anhalten.",
+            "help": "Die Räder drehen langsam, dann schweigt die Steuerung einige Sekunden, mehrmals hintereinander. Die Platine muss die Räder jedes Mal von selbst anhalten. Dazwischen laufen sie von selbst wieder an. Das gehört zum Test. Fass die Räder erst an, wenn der Schritt beendet ist.",
             "name": "Stopp ohne Steuerung"
           },
           "en": {
             "fix": "If the board does not stop, don't let the mower drive; check the settings of the board.",
-            "help": "The wheels turn slowly, then the control stays silent for some seconds, several times. The board has to stop the wheels by itself each time.",
-            "name": "Stop without control"
+            "help": "The wheels turn slowly, then the controller goes silent for a few seconds, several times in a row. The board must stop the wheels on its own each time. In between, they start turning again on their own. This is part of the test. Don't touch the wheels until the step is finished.",
+            "name": "Stop without controller"
           }
         },
         "values": {
@@ -41332,7 +41336,7 @@
               "en": {
                 "fix": "",
                 "help": "",
-                "name": "Stop without control"
+                "name": "Stop without controller"
               }
             },
             "unit": "s"
