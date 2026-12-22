@@ -124,8 +124,8 @@ class TestXcoreContract(unittest.TestCase):
         self.assertEqual(b["restarts"], 0)
         self.assertEqual(b["gps_restarts"], 0)
         self.assertEqual(b["rejected_configs"], 0)
-        # Only the services the driver needs; file, sound and high level stay unclaimed.
-        self.assertEqual(sorted(int(k) for k in b["claims"]), [1, 2, 3, 4, 5, 6, 7, 11])
+        # Only the services the driver needs, with file (12) and sound (13) of the board; high level stays unclaimed.
+        self.assertEqual(sorted(int(k) for k in b["claims"]), [1, 2, 3, 4, 5, 6, 7, 11, 12, 13])
 
     def test_b_capabilities_latched_with_firmware(self):
         caps = self.probe.wait_for(

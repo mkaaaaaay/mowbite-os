@@ -100,7 +100,7 @@
   "/mower_logic/rain_check_seconds": 20,
   "/mower_logic/rain_delay_minutes": 30,
   "/mower_logic/rain_mode": 1,
-  "/mower_logic/undock_distance": 0.8,
+  "/mower_logic/undock_distance": 1.2,
   "/tron_gnss/datum_lat": 52,
   "/tron_gnss/datum_long": 9,
   "/xbot_positioning/antenna_offset_x": 0.098,
