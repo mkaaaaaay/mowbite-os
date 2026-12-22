@@ -79,6 +79,8 @@ class Paths:
         self.kernel_fallback = p + "/userdata/mowbite-kernel/fallback.json"
         # Written by the starter while the selected kernel runs unconfirmed: {release}.
         self.kernel_trial_mark = p + "/run/mowbite/kernel-trial"
+        # The same while the kernel of the installer runs in its trial start.
+        self.kernel_probe_mark = p + "/run/mowbite/kernel-probe"
         self.kernel_update = os.path.join(PACKAGE, "kernel", "update.json")
         self.kernel_pending = p + mowbite_boot.VAR + "/kernel.json"
         self.kernel_unhealthy = p + mowbite_boot.VAR + "/kernel-unhealthy.json"

@@ -646,9 +646,10 @@ class Updater(KernelUpdates):
         return why
 
     # An OS that runs ends its hold itself and keeps it in memory: it is asked until hold.json is gone, the file is
-    # not taken from under it. A hold it never gave back ends in the OS when its time runs out.
+    # not taken from under it. A hold it never gave back ends in the OS when its time runs out. In the trial start of
+    # the installer's kernel nobody gives the hold back.
     def _release_hold(self):
-        if not self._holding:
+        if not self._holding or self._kernel_probe():
             return
         self._holding = False
         for _ in range(RELEASE_TRIES):

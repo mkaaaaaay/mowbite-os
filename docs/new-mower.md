@@ -695,7 +695,9 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
    too, and the host goes by that mark (`{"release"}`) where the helper's `status` fails at boot. Mark every kernel
    that is neither the fixed one nor confirmed, also when the selection is damaged. The trial boot of the installer has
    a mark of its own (`/run/mowbite/kernel-probe`), whatever a selection says: its note names the running kernel and
-   the fixed kernel is another; once it is the fixed one the starter removes the note. Confirming takes the mark away.
+   the fixed kernel is another; once it is the fixed one the starter removes the note. The host neither judges nor ends
+   that boot, it only keeps the OS held until the mower restarts, whether the installer is still there or not.
+   Confirming takes the mark away.
    The host keeps the OS held as long as that kernel runs unconfirmed, selected or not, or the helper does not tell, so
    a restart by the deadline of the platform never meets a running job; it gives the result of the update once and from
    then on only tries to restart to the fixed kernel. That takes an OS of api 117 or newer, which renews a hold at any

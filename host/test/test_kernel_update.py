@@ -1627,6 +1627,108 @@ class CheckTest(KernelBase):
         self.assertEqual(self.shown()["crashes_since_install"], 1)
 
 
+class ProbeTest(KernelBase):
+    """The trial start of the installer's kernel: held as long as it runs, judged by nobody here."""
+
+    def probe(self, marked=K12):
+        """The mower restarted into K12, nothing selected, the mark of the starter naming marked; the new host."""
+        self.tron.running = K12
+        self.write(self.paths.osrelease, K12 + "\n")
+        if marked:
+            self.write(self.paths.kernel_probe_mark, json.dumps({"release": marked}))
+        self.fake.stop()
+        self.fake.boot += "+"
+        self.write(self.paths.boot_id, self.fake.boot + "\n")
+        self.updater = self.host()
+        self.updater.kernel_at_boot()
+        self.fake.start()
+        return self.updater
+
+    def left(self):
+        return files.read_json(self.paths.hold)["until"] - time.time()
+
+    def running_out(self, **owner):
+        """hold.json ends in 30 s, and the host may ask for it again."""
+        now = int(time.time())
+        self.write(self.paths.hold, json.dumps({"until": now + 30, "set_at": now, **owner}))
+        self.updater._kernel_hold_asked = 0.0
+
+    def test_the_os_starts_held_and_stays_so(self):
+        self.probe()
+        self.assertTrue(self.held())
+        self.assertGreater(self.left(), 1700)
+        self.assertTrue(self.updater.status()["kernel_trial_hold"])
+        # Long after what the installer asked for: renewed before it runs out, by a host that started again as well.
+        for host in (self.updater, self.host()):
+            self.updater = host
+            self.running_out(owner=compat.HOLD_OWNER)
+            self.updater.kernel_due()
+            self.assertGreater(self.left(), 1700)
+        self.write(self.paths.uptime, "9000 1\n")
+        for _ in range(3):
+            self.updater.kernel_due()
+        self.assertTrue(self.held())
+
+    def test_the_host_neither_confirms_nor_ends_it(self):
+        self.probe()
+        os.remove(self.paths.prefix + "/sys/mcu")
+        self.write(self.paths.uptime, "9000 1\n")
+        self.settle()
+        self.assertFalse(self.updater.busy())
+        self.assertFalse(os.path.exists(self.paths.kernel_pending))
+        self.assertEqual((self.tron.reboots, self.tron.selection), (0, None))
+        self.assertIsNone(self.updater.state["last"])
+        self.assertTrue(self.held())
+
+    # A selection of the app left behind names the same kernel: the note of the installer counts.
+    def test_a_selection_of_the_same_kernel_changes_nothing(self):
+        self.tron.selection = {"release": K12, "left": 2, "confirmed": False}
+        self.probe()
+        self.assertFalse(os.path.exists(self.paths.kernel_pending))
+        self.settle()
+        time.sleep(0.3)
+        self.assertFalse(os.path.exists(self.paths.kernel_pending))
+        self.assertEqual((self.tron.reboots, self.tron.selection["confirmed"]), (0, False))
+        self.assertTrue(self.held())
+
+    def test_what_took_the_hold_does_not_give_it_back(self):
+        self.probe()
+        self.updater.hold_for_reboot()
+        self.updater.release_hold()
+        self.assertTrue(self.held())
+
+    def test_the_hold_stands_while_a_component_is_updated(self):
+        self.probe()
+        os.remove(self.paths.hold)
+        self.updater._working = True
+        self.updater.kernel_due()
+        self.updater._working = False
+        self.assertTrue(self.held())
+
+    def test_the_first_os_of_a_mower_is_held_as_well(self):
+        self.probe()
+        # Installed in this start: the installer of the OS holds it without an owner, and only for its own time.
+        self.running_out()
+        self.updater.kernel_due()
+        self.assertGreater(self.left(), 1700)
+
+    def test_only_the_kernel_that_runs_counts_and_only_with_the_mark(self):
+        for marked in (None, K13):
+            with self.subTest(marked):
+                self.probe(marked)
+                self.assertFalse(os.path.exists(self.paths.hold))
+                self.assertFalse(self.updater.status()["kernel_trial_hold"])
+                self.tearDown()
+                self.setUp()
+
+    def test_back_on_the_fixed_kernel_the_hold_goes(self):
+        self.probe()
+        files.remove(self.paths.kernel_probe_mark)
+        self.restart()
+        self.assertFalse(self.updater.status()["kernel_trial_hold"])
+        self.rounds(lambda: not os.path.exists(self.paths.hold))
+
+
 class HoldTest(KernelBase):
     def test_the_os_starts_held_only_while_an_update_waits(self):
         self.updater.kernel_hold_at_boot()
