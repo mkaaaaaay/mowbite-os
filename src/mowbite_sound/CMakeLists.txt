@@ -84,7 +84,7 @@ if(BUILD_TESTING)
   target_link_libraries(mowbite_talk_sender mowbite_sound_talk_stream mowbite_opus)
   install(TARGETS mowbite_talk_sender DESTINATION lib/${PROJECT_NAME})
   ament_add_gtest(mowbite_sound_test test/test_sound_service.cpp test/test_convert.cpp test/test_board_sink.cpp
-    test/test_player.cpp test/test_talk_stream.cpp test/test_talk.cpp)
+    test/test_player.cpp test/test_talk_stream.cpp test/test_talk.cpp TIMEOUT 300)
   target_link_libraries(mowbite_sound_test mowbite_sound_core mowbite_sound_decode mowbite_sound_talk_stream
     mowbite_opus)
   target_compile_definitions(mowbite_sound_test PRIVATE

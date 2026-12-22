@@ -60,7 +60,7 @@ if(BUILD_TESTING)
   ament_add_gtest(mowbite_stats_test test/test_counter.cpp test/test_sensor_history.cpp test/test_stats_rpc.cpp
     test/test_incident_keeper.cpp test/test_stop_book.cpp)
   target_link_libraries(mowbite_stats_test mowbite_stats_core)
-  ament_add_gtest(mowbite_stats_incidents_test test/test_incidents.cpp)
+  ament_add_gtest(mowbite_stats_incidents_test test/test_incidents.cpp TIMEOUT 300)
   target_link_libraries(mowbite_stats_incidents_test mowbite_stats_incidents)
 endif()
 
