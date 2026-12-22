@@ -670,7 +670,8 @@ Field UpdateStatus() {
        UpdateKernel(),
        Bool("kernel_trial_hold",
             "Whether the host holds MowBite OS for a kernel of a Tron that is not confirmed: over the restarts of its "
-            "update to the result, and also for one selected by hand or whose update has ended. "
+            "update to the result, also for one selected by hand or whose update has ended, and as long as the kernel "
+            "of the installer runs in its trial start. "
             "phase may be idle and kernel null meanwhile. Always false on every other mower",
             false),
        Object("auto", "The automatic update", Auto(true)), UpdateOrigin(),
