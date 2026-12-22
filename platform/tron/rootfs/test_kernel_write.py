@@ -324,13 +324,60 @@ class KernelWrite(unittest.TestCase):
         self.run_kernel(NEW)
         self.start()
         self.assertEqual(load(mark), {"release": NEW})
+        self.refused("ORDER", "cleanup")
+        self.assertTrue(os.path.exists(mark))
         self.ok("confirm")
+        self.assertFalse(os.path.exists(mark))
         self.start()
         self.assertFalse(os.path.exists(mark))
+        # Deselected after it passed, also with the starter run again: it stays a kernel that passed.
         self.ok("deselect")
+        self.assertFalse(os.path.exists(mark))
+        self.start()
+        self.assertFalse(os.path.exists(mark))
         self.run_kernel(OLD)
         self.start()
         self.assertFalse(os.path.exists(mark))
+
+    def test_every_kernel_but_boots_is_marked_unless_a_selection_confirms_it(self):
+        def no_boot():
+            put(self.dev("mmcblk0p3"), bytes(64))
+
+        def damaged():
+            with open(self.path("userdata/mowbite/kernel-write/select.json"), "w") as f:
+                f.write("[")
+
+        for name, runs, change, marked in (
+                ("confirmed", NEW, lambda: None, False),
+                ("not confirmed", NEW, lambda: self.select(confirmed=False), True),
+                ("damaged selection", NEW, damaged, True),
+                ("fields of a selection missing", NEW, lambda: self.select(left="1"), True),
+                ("another kernel selected", NEWER, lambda: None, True),
+                ("no selection: a trial of the installer", NEW, lambda: self.ok("deselect"), False),
+                ("boot's kernel, damaged selection", OLD, damaged, False),
+                ("boot's kernel, another selected", OLD, lambda: self.select(left=0), False),
+                ("boot's kernel, selected itself", OLD, lambda: self.select(release=OLD, confirmed=False), False),
+                ("boot not to be read, not confirmed", NEW, lambda: (self.select(confirmed=False), no_boot()), True),
+                ("boot not to be read, damaged selection", NEW, lambda: (damaged(), no_boot()), True),
+                ("boot not to be read, another selected", OLD, no_boot, False),
+                ("boot not to be read, confirmed", NEW, no_boot, False)):
+            with self.subTest(name):
+                self.setUp()
+                self.installed()
+                change()
+                self.run_kernel(runs)
+                self.start()
+                mark = self.path("run/mowbite/kernel-trial")
+                self.assertEqual(load(mark) if os.path.exists(mark) else None, {"release": runs} if marked else None)
+
+    def test_a_selection_that_cannot_be_read_counts_as_damaged(self):
+        self.installed()
+        with mock.patch.object(kw, "load_select", side_effect=OSError(5, "Input/output error")):
+            self.assertEqual(self.start(), ("boot", "IO", False))
+            self.assertEqual(load(self.path("run/mowbite/kernel-trial")), {"release": NEW})
+            self.run_kernel(OLD)
+            self.assertEqual(self.start(), ("boot", "IO", False))
+        self.assertFalse(os.path.exists(self.path("run/mowbite/kernel-trial")))
 
     def test_a_new_kernel_has_one_start(self):
         self.ok("stage", self.package)
@@ -478,6 +525,20 @@ class KernelWrite(unittest.TestCase):
         put(self.dev("mmcblk0p4"), b"someone else", 2048)
         self.refused("CHANGED", "confirm")
         self.assertEqual(self.selection()["left"], 0)
+
+    def test_a_kernel_that_may_not_be_confirmed_keeps_its_mark(self):
+        mark = self.path("run/mowbite/kernel-trial")
+        self.ok("stage", self.package)
+        self.ok("recovery")
+        self.start()
+        self.run_kernel(NEW)
+        self.start()
+        put(self.dev("mmcblk0p4"), b"someone else", 2048)
+        self.refused("CHANGED", "confirm")
+        self.assertEqual(load(mark), {"release": NEW})
+        self.ok("deselect")
+        self.refused("NOT_SELECTED", "confirm")
+        self.assertEqual(load(mark), {"release": NEW})
 
     # --- the crash record -----------------------------------------------------------------------------------------
 
