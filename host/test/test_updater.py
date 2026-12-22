@@ -21,19 +21,21 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "boot"))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import support  # noqa: E402
-from mowbite_host import Refused, bundle, carrier, files, gate, installer, net, origin, paths, updater  # noqa: E402
+from mowbite_host import Refused, bundle, carrier, compat, files, gate, installer, net, origin, paths, updater  # noqa: E402
 
 A, B, C, D = "aaaaaaa", "bbbbbbb", "ccccccc", "ddddddd"
 
 
 class FakeOs:
     """The carrier and the broker side of the OS: a start writes os-session.json of this boot, IDLE on the contacts;
-    a hold asked for is granted into hold.json unless grant is False; answer: whether the OS answers system.hold,
-    next_start its planned start."""
+    a hold asked for is granted into hold.json unless grant is False or next_start, its planned start, is within 1800 s;
+    answer: whether the OS answers system.hold. From api 117 on it renews a hold that stands also then, leaves it where
+    it grants nothing and lets only its owner change it; an older one drops it."""
 
     def __init__(self, where):
         self.paths = where
         self.running = False
+        self.api = compat.KERNEL_API
         self.grant = True
         self.answer = False
         self.next_start = None
@@ -81,26 +83,36 @@ class FakeOs:
             self.stops += 1
         self.running = False
 
+    # system.hold of a client that names owner.
+    def hold(self, seconds, owner=None):
+        now = int(time.time())
+        stands = files.read_json(self.paths.hold) or {}
+        if stands.get("until", 0) <= now:
+            stands = {}
+        new = self.api >= compat.KERNEL_API
+        soon = self.next_start is not None and self.next_start - now <= 1800 and not (new and stands)
+        if not (new and stands.get("owner") not in (None, owner)):
+            if seconds > 0 and self.grant and not soon:
+                stands = {"until": now + seconds, "set_at": now, **({"owner": owner} if new and owner else {})}
+                files.write_json(self.paths.hold, stands)
+            elif seconds == 0 or not new:
+                stands = {}
+                files.remove(self.paths.hold)
+        return {"state": "IDLE", "sub_state": "", "is_charging": True, "emergency_reason": 0,
+                "hold_until": stands.get("until", 0), "idle": self.grant and not soon, "next_start": self.next_start,
+                "scheduled_start": soon}
+
     def request_hold(self, seconds):
         self.holds.append(seconds)
-        now = int(time.time())
-        if self.grant:
-            with open(self.paths.hold, "w") as f:
-                json.dump({"until": now + seconds, "set_at": now}, f)
-        if self.answer:
-            return {"state": "IDLE", "sub_state": "", "is_charging": True, "emergency_reason": 0,
-                    "hold_until": now + seconds if self.grant else 0, "idle": self.grant,
-                    "next_start": self.next_start,
-                    "scheduled_start": self.next_start is not None and self.next_start - now <= 1800}
-        return None
+        answer = self.hold(seconds, compat.HOLD_OWNER)
+        return answer if self.answer else None
 
     def release_hold(self):
         self.holds.append(0)
         if self.lost_releases > 0:
             self.lost_releases -= 1
             return
-        if os.path.exists(self.paths.hold):
-            os.remove(self.paths.hold)
+        self.hold(0, compat.HOLD_OWNER)
 
 
 class Base(unittest.TestCase):

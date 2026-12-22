@@ -17,13 +17,17 @@ namespace mowbite_hold {
 // holds the mower at most this long, whatever the wall clock says after a power loss.
 constexpr int64_t kMaxHoldSeconds = 1800;
 
-// hold.json: {"until": <unix s>, "set_at": <unix s>}.
+// hold.json: {"until": <unix s>, "set_at": <unix s>, "owner": <who holds>}, owner only where one was named.
 struct HoldRecord {
   int64_t until = 0;
   int64_t set_at = 0;
+  std::string owner = {};
 };
 
-// Both fields as integers and nothing else of another type; empty for anything else.
+// Longest name of an owner.
+constexpr size_t kMaxHoldOwner = 32;
+
+// Both times as integers, else empty; an owner that is no name counts as none.
 std::optional<HoldRecord> ParseHold(const std::string& text);
 std::string HoldText(const HoldRecord& record);
 
@@ -50,6 +54,8 @@ class HoldTimer {
   void Start(const HoldRecord& record, double now_mono, int64_t now_wall);
   void Clear();
   bool Active(double now_mono) const;
+  // Whether it runs for a named owner other than owner: only that one may change or end it.
+  bool OfAnother(const std::string& owner, double now_mono) const;
   // The record it started from, empty when cleared.
   const std::optional<HoldRecord>& record() const {
     return record_;

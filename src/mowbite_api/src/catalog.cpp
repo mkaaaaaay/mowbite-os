@@ -669,8 +669,8 @@ Field UpdateStatus() {
                               Text("reason", "Why: a reason of UPDATE in x-reasons")}, false))}),
        UpdateKernel(),
        Bool("kernel_trial_hold",
-            "Whether the host holds MowBite OS for a kernel of a Tron that is selected and not confirmed: over the "
-            "restarts of its update to the result, and also for one selected by hand or whose update has ended. "
+            "Whether the host holds MowBite OS for a kernel of a Tron that is not confirmed: over the restarts of its "
+            "update to the result, and also for one selected by hand or whose update has ended. "
             "phase may be idle and kernel null meanwhile. Always false on every other mower",
             false),
        Object("auto", "The automatic update", Auto(true)), UpdateOrigin(),
@@ -1248,17 +1248,26 @@ const std::vector<Method>& Methods() {
                     Type::kString, false)}),
        GeometryAnswer(), ""},
       {"system.hold", "mowbite_logic",
-       "Holds the mower for an update: granted only in IDLE with nothing on its way and no start of the schedule within "
-       "1800 s, 0 lets go",
-       Object("params", "The hold", {Integer("seconds", "0 to 1800")}),
+       "Holds the mower for an update: granted only in IDLE with nothing on its way and no start of the schedule "
+       "within 1800 s, 0 lets go. A hold that stands is renewed also shortly before a start, and a call that is not granted "
+       "leaves it as it is. Without seconds nothing changes, the answer tells what stands",
+       Object("params", "The hold, optional",
+              {Integer("seconds", "0 to 1800", false),
+               Text("owner",
+                    "Who holds, 1 to 32 bytes: a hold with an owner is changed and let go only by calls with the same "
+                    "one, else it ends with its time. It keeps from mistakes, not from a client that names another's",
+                    false)}),
        Object("result", "What the gate of the updater looks at",
               {Text("state", "current_state of robot_state"), Text("sub_state", "current_sub_state of robot_state"),
                Bool("is_charging", "On the charging contacts"),
                Integer("hold_until", "End of the hold in unix s, 0 without one"),
-               Bool("idle", "Whether a hold can be granted now: also false within 1800 s before next_start"),
+               Nullable(Text("owner", "The owner of the hold that stands, null without one")),
+               Bool("idle",
+                    "Whether a hold can be granted now: also false within 1800 s before next_start, unless one stands"),
                Integer("emergency_reason", "The bits of the emergency, 0 without one"),
                Time("next_start", "The next start of the schedule, null without one"),
-               Bool("scheduled_start", "Whether next_start refuses a hold now: within 1800 s or past it")}),
+               Bool("scheduled_start",
+                    "Whether next_start refuses a hold now: within 1800 s or past it, and none stands")}),
        ""},
       {"alarm.get", "mowbite_logic",
        "The alarm of a mower moved or carried off while it stood idle, as the event ALARM tells it", NoParams(),
@@ -2124,7 +2133,8 @@ const std::vector<Method>& Methods() {
       {"host.confirm_start", "mowbite_host",
        "Ends the trial period of a newly written system (trial in mowbite/host/status) once its start is good: the "
        "pack of the installer unpacked, a WLAN connection, MowBite OS running, the first installation done; else "
-       "START_NOT_OK with what fails, or BUSY while the first installation runs. A call counts as reaching the "
+       "START_NOT_OK with what fails, or BUSY while the first installation runs or, in the first minute, the kernel "
+       "still brings up its drivers. A call counts as reaching the "
        "mower only while the first installation runs or once the start is good, so a bad start still goes back into "
        "the USB mode on its own. Without a trial period nothing to do",
        Open(Object("params", "Optional",

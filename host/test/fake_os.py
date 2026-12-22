@@ -53,6 +53,29 @@ def session(clean):
         "since": int(time.time()), "clean": clean, "emergency": False, "charging": True})
 
 
+# The hold as MowBite OS gives it, without a schedule; its end in unix s. Before api 117 a call that is not granted drops
+# the hold that stands, from it on that hold stays and only its owner changes it.
+def hold(seconds, owner):
+    new = isinstance(API, int) and API >= 117
+    now = int(time.time())
+    try:
+        stands = json.loads(read(DATA + "/hold.json", "{}"))
+    except ValueError:
+        stands = {}
+    if stands.get("until", 0) <= now:
+        stands = {}
+    if new and (seconds is None or stands.get("owner") not in (None, owner)):
+        return stands.get("until", 0)
+    if seconds and read(STATE + "/os-state", "IDLE") == "IDLE":
+        stands = {"until": now + seconds, "set_at": now, **({"owner": owner} if new and owner else {})}
+        write_json(DATA + "/hold.json", stands)
+    elif not seconds or not new:
+        stands = {}
+        if os.path.exists(DATA + "/hold.json"):
+            os.remove(DATA + "/hold.json")
+    return stands.get("until", 0)
+
+
 def answer(client, userdata, message):
     try:
         request = json.loads(message.payload)
@@ -64,13 +87,7 @@ def answer(client, userdata, message):
     elif method == "system.info":
         result = {"name": "mowbite-os", "api": API, "revision": REVISION}
     elif method == "system.hold":
-        seconds = int(params.get("seconds", 0))
-        now = int(time.time())
-        if seconds > 0 and read(STATE + "/os-state", "IDLE") == "IDLE":
-            write_json(DATA + "/hold.json", {"until": now + seconds, "set_at": now})
-        elif seconds == 0 and os.path.exists(DATA + "/hold.json"):
-            os.remove(DATA + "/hold.json")
-        result = {"until": now + seconds if seconds > 0 else 0}
+        result = {"hold_until": hold(params.get("seconds"), params.get("owner"))}
     elif method == "planner.settings" and not PLANNER_SILENT:
         result = {"settings": {}}
     else:

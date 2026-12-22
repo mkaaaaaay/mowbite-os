@@ -39,11 +39,15 @@ std::optional<HoldRecord> ParseHold(const std::string& text) {
   if (!u || !s || *u == 0) return std::nullopt;
   record.until = *u;
   record.set_at = *s;
+  const auto owner = value.find("owner");
+  if (owner != value.end() && owner->is_string()) record.owner = owner->get<std::string>();
   return record;
 }
 
 std::string HoldText(const HoldRecord& record) {
-  return nlohmann::json{{"until", record.until}, {"set_at", record.set_at}}.dump() + "\n";
+  nlohmann::json value{{"until", record.until}, {"set_at", record.set_at}};
+  if (!record.owner.empty()) value["owner"] = record.owner;
+  return value.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
 }
 
 int64_t HoldSeconds(const HoldRecord& record, int64_t now_wall) {
@@ -87,6 +91,10 @@ void HoldTimer::Clear() {
 
 bool HoldTimer::Active(double now_mono) const {
   return record_.has_value() && now_mono < end_mono_;
+}
+
+bool HoldTimer::OfAnother(const std::string& owner, double now_mono) const {
+  return Active(now_mono) && !record_->owner.empty() && record_->owner != owner;
 }
 
 int64_t HoldTimer::Until(double now_mono) const {

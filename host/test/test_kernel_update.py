@@ -18,7 +18,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "boot"))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from mowbite_host import Refused, bundle, cli, files, installer, kernel, kernel_update, origin, updater  # noqa: E402
+from mowbite_host import Refused, bundle, cli, compat, files, installer, kernel, kernel_update, origin, updater  # noqa: E402
 from test_updater import A, B, Base, FakeOs  # noqa: E402
 
 PLATFORM = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "platform", "tron", "rootfs")
@@ -123,19 +123,9 @@ class FakeTron:
 
 
 class BootedOs(FakeOs):
-    """Its session names the boot the mower is in. With a plan within 1800 s it grants no new hold and renews one that
-    stands; renews False: an older OS, which drops the hold that stands instead."""
+    """Its session names the boot the mower is in."""
 
     boot = "b1"
-    renews = True
-
-    def request_hold(self, seconds):
-        soon = self.next_start is not None and self.next_start - time.time() <= 1800
-        if soon and not (self.renews and os.path.exists(self.paths.hold)):
-            self.holds.append(seconds)
-            files.remove(self.paths.hold)
-            return None
-        return super().request_hold(seconds)
 
     def session(self, **fields):
         super().session(**{"boot_id": self.boot, **fields})
@@ -162,6 +152,7 @@ class KernelBase(Base):
         os.makedirs(self.paths.data, exist_ok=True)
         os.makedirs(self.paths.os.of(A))
         os.symlink(A, self.paths.os.current)
+        self.os_api(compat.KERNEL_API)
         self.power = (80.0, True)
         self.events = []
         self.told = []
@@ -169,6 +160,11 @@ class KernelBase(Base):
         kernel_update.RESTART_AFTER, kernel_update.START_WAIT, kernel_update.START_EVERY = 0.0, 0.3, 0.05
         self.fake.start()
         self.updater = self.host()
+
+    # The OS that runs speaks api, None: its bundle names none.
+    def os_api(self, api):
+        self.fake.api = api or 0
+        self.write(os.path.join(self.paths.os.of(A), "bundle.json"), json.dumps({} if api is None else {"api": api}))
 
     def tearDown(self):
         kernel_update.RESTART_AFTER, kernel_update.START_WAIT, kernel_update.START_EVERY = self.waits[3:]
@@ -221,6 +217,12 @@ class KernelBase(Base):
     def restart(self, os_runs=True):
         self.tron.restart()
         self.write(self.paths.osrelease, self.tron.running + "\n")
+        # /run is empty after a restart; the starter marks a selected kernel that is not confirmed.
+        files.remove(self.paths.kernel_trial_mark)
+        selection = self.tron.selection
+        if isinstance(self.tron, FakeTron) and selection and self.tron.running == selection["release"]:
+            if not selection["confirmed"]:
+                self.write(self.paths.kernel_trial_mark, json.dumps({"release": self.tron.running}))
         self.fake.stop()
         self.fake.boot += "+"
         self.write(self.paths.boot_id, self.fake.boot + "\n")
@@ -390,6 +392,29 @@ class GateTest(KernelBase):
     def test_off_the_contacts(self):
         self.fake.session(charging=False)
         self.refused("NO_DOCK_CONTACT")
+
+    def test_no_kernel_under_an_os_whose_hold_does_not_last(self):
+        self.package(K12)
+        for api in (compat.KERNEL_API - 1, None):
+            with self.subTest(api=api):
+                self.os_api(api)
+                self.updater.check(fetch=True)
+                self.assertEqual(self.shown()["available"]["blocked"], {"reason": "OS_TOO_OLD", "t": None})
+                self.refused("OS_TOO_OLD")
+
+    def test_the_os_is_asked_once_more_right_before_recovery_is_written(self):
+        # Its files name the new api, the one that runs holds without an owner.
+        self.fake.api = compat.KERNEL_API - 1
+        self.refused("OS_TOO_OLD", asked=2)
+        self.assertNotIn("recovery", self.tron.calls)
+
+    def test_no_kernel_while_a_switch_of_the_os_is_open(self):
+        self.package(K12)
+        self.updater.check(fetch=True)
+        self.write(self.paths.os.pending, json.dumps({"from": A, "to": B}))
+        with self.assertRaises(Refused) as refused:
+            self.updater.start_kernel(confirm=True)
+        self.assertEqual(refused.exception.reason, "BUSY")
 
     def test_not_charging(self):
         self.power = (80.0, False)
@@ -709,17 +734,45 @@ class CheckTest(KernelBase):
         self.assertFalse(os.path.exists(self.paths.kernel_fallback))
 
     def test_a_plan_soon_keeps_no_unhealthy_kernel_from_going_back(self):
-        for renews in (True, False):
-            with self.subTest(renews=renews):
-                self.fake.renews = renews
-                self.unhealthy()
-                self.fake.next_start = int(time.time()) + 1500
-                self.updater.kernel_due()
-                self.updater.join()
-                self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
-                self.assertTrue(self.held())
-                self.tearDown()
-                self.setUp()
+        self.unhealthy()
+        self.fake.next_start = int(time.time()) + 1500
+        self.updater.kernel_due()
+        self.updater.join()
+        self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
+        self.assertTrue(self.held())
+
+    def test_another_client_takes_no_hold_from_a_kernel_on_trial(self):
+        self.install()
+        self.restart()
+        os.remove(self.paths.prefix + "/sys/mcu")
+        self.fake.next_start = int(time.time()) + 1500
+        self.updater._keep_hold(force=True)
+        until = files.read_json(self.paths.hold)["until"]
+        for seconds in (0, 10):
+            self.fake.hold(seconds)
+            self.fake.hold(seconds, "other")
+            self.assertEqual(files.read_json(self.paths.hold)["until"], until)
+        # A host that starts again on trial renews its own hold.
+        self.updater = self.host()
+        self.updater._keep_hold(force=True)
+        self.assertGreaterEqual(files.read_json(self.paths.hold)["until"], until)
+        self.write(self.paths.uptime, "601 1\n")
+        self.updater.kernel_due()
+        self.updater.join()
+        self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
+        self.assertTrue(self.held())
+
+    def test_an_os_too_old_to_hold_a_trial_goes_back_with_its_first_hold(self):
+        self.install()
+        self.restart()
+        self.os_api(compat.KERNEL_API - 1)
+        self.fake.next_start = int(time.time()) + 1500
+        self.write(self.paths.uptime, "601 1\n")
+        self.updater.kernel_due()
+        self.updater.join()
+        self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
+        self.assertTrue(self.held())
+        self.assertIn("too old", files.read_json(self.paths.kernel_fallback)["message"])
 
     def test_a_note_that_cannot_be_written_keeps_nothing_from_going_back(self):
         self.unhealthy()
@@ -735,6 +788,42 @@ class CheckTest(KernelBase):
             self.updater.join()
         self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
         self.assertTrue(self.held())
+
+    def test_a_full_disk_at_boot_leaves_the_os_held(self):
+        self.by_hand()
+        write_json = files.write_json
+
+        def full(path, value, *args, **kwargs):
+            if path == self.paths.kernel_pending:
+                raise OSError(28, "No space left on device")
+            return write_json(path, value, *args, **kwargs)
+
+        with mock.patch.object(files, "write_json", full):
+            self.updater.kernel_at_boot()
+        self.assertTrue(self.held())
+
+    def test_a_confirmed_kernel_is_on_trial_no_more_when_a_later_switch_fails(self):
+        self.install()
+        self.restart()
+        self.assertTrue(os.path.exists(self.paths.kernel_trial_mark))
+        self.assertEqual(self.settle()["result"], "installed")
+        # A later switch fails and leaves nothing selected; the host starts again in the same boot.
+        self.tron.selection = None
+        self.updater = self.host()
+        self.updater.kernel_at_boot()
+        self.updater.kernel_due()
+        time.sleep(0.2)
+        self.assertIsNone(self.updater._kernel_waits)
+        self.assertEqual(self.tron.reboots, 1)
+        self.assertFalse(os.path.exists(self.paths.hold))
+
+    def test_a_hold_after_the_clock_went_back_is_asked_for_again(self):
+        self.install()
+        self.restart()
+        files.write_json(self.paths.hold, {"until": int(time.time()) + 7200, "set_at": int(time.time()) + 5400})
+        self.assertFalse(self.updater._held())
+        self.updater._keep_hold()
+        self.assertTrue(self.updater._held())
 
     def test_a_damaged_selection_on_trial_goes_back_held(self):
         self.install()

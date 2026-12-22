@@ -14,31 +14,54 @@ constexpr double kHoldMirrorS = 30.0;
 
 }  // namespace
 
-// system.hold {"seconds": 0..1800} of the updater: granted only in IDLE with nothing on its way; 0 lets go and a new
-// call replaces the old one. A hold that stands is renewed also shortly before a start of the schedule, and a call that
-// is not granted leaves it as it is. The answer holds what the gate of the updater looks at.
+// system.hold {"seconds": 0..1800, "owner"} of the updater: granted only in IDLE with nothing on its way; 0 lets go and
+// a new call replaces the old one, a hold of a named owner only for that owner. A hold that stands is renewed also
+// shortly before a start of the schedule, and a call that is not granted leaves it as it is. Without seconds nothing
+// changes. The answer holds what the gate of the updater looks at.
 void LogicNode::OnSystemHold(const mowbite_msgs::msg::RpcRequest& request) {
   using mowbite_msgs::msg::RpcError;
   const json params = request.params.empty() ? json() : json::parse(request.params, nullptr, false);
-  const auto seconds = params.is_object() && params.contains("seconds") ? params["seconds"] : json();
+  if (params.is_null() || (params.is_object() && !params.contains("seconds"))) {
+    mowbite_msgs::msg::RpcResponse msg;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      msg.result = HoldAnswerLocked().dump();
+    }
+    msg.id = request.id;
+    rpc_response_pub_->publish(msg);
+    return;
+  }
+  const auto seconds = params.is_object() ? params["seconds"] : json();
   if (!seconds.is_number_integer() || seconds.get<int64_t>() < 0 ||
       seconds.get<int64_t>() > mowbite_hold::kMaxHoldSeconds) {
     PublishRpcError(request.id, RpcError::ERROR_INVALID_PARAMS,
                     "seconds: a whole number from 0 to " + std::to_string(mowbite_hold::kMaxHoldSeconds));
     return;
   }
+  const json named = params.contains("owner") ? params["owner"] : json();
+  if (!named.is_null() && (!named.is_string() || named.get<std::string>().empty() ||
+                           named.get<std::string>().size() > mowbite_hold::kMaxHoldOwner)) {
+    PublishRpcError(request.id, RpcError::ERROR_INVALID_PARAMS,
+                    "owner: a name of 1 to " + std::to_string(mowbite_hold::kMaxHoldOwner) + " bytes");
+    return;
+  }
+  const std::string owner = named.is_string() ? named.get<std::string>() : "";
   const int64_t wanted = seconds.get<int64_t>();
   std::string error;
   json answer;
   bool schedule_blocks = false;
   bool granted = false;
+  bool of_another = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     const double t = MonotonicSeconds();
     const int64_t wall = WallSeconds();
     schedule_blocks = ScheduleBlocksHoldLocked(wall);
-    if (wanted > 0 && core_.View().HoldAllowed() && !schedule_blocks) {
-      const mowbite_hold::HoldRecord record{wall + wanted, wall};
+    of_another = hold_.OfAnother(owner, t);
+    if (of_another) {
+      // Stays as it is.
+    } else if (wanted > 0 && core_.View().HoldAllowed() && !schedule_blocks) {
+      const mowbite_hold::HoldRecord record{wall + wanted, wall, owner};
       if (hold_path_.empty() || mowbite_hold::WriteHoldFile(hold_path_, record, &error)) {
         hold_.Start(record, t, wall);
         core_.Call<&LogicCore::SetHold>(record.until);
@@ -58,6 +81,9 @@ void LogicNode::OnSystemHold(const mowbite_msgs::msg::RpcRequest& request) {
     if (granted) {
       RCLCPP_INFO(get_logger(), "system.hold: held for %lld s until %lld (unix s), nothing starts",
                   static_cast<long long>(wanted), static_cast<long long>(until));
+    } else if (of_another) {
+      RCLCPP_WARN(get_logger(), "system.hold %lld: not granted, %s holds until %lld (unix s)",
+                  static_cast<long long>(wanted), answer["owner"].dump().c_str(), static_cast<long long>(until));
     } else if (wanted > 0 && schedule_blocks) {
       RCLCPP_WARN(get_logger(), "system.hold %lld: not granted, the schedule starts at %s (unix s)",
                   static_cast<long long>(wanted), answer["next_start"].dump().c_str());
@@ -87,9 +113,12 @@ void LogicNode::OnSystemHold(const mowbite_msgs::msg::RpcRequest& request) {
 json LogicNode::HoldAnswerLocked() const {
   const RobotStateData state = core_.View().RobotState();
   const bool scheduled = ScheduleBlocksHoldLocked(WallSeconds());
+  const int64_t until = HoldUntilLocked();
+  const bool owned = until > 0 && hold_.record() && !hold_.record()->owner.empty();
   return json{{"state", state.state},
               {"is_charging", state.is_charging},
-              {"hold_until", HoldUntilLocked()},
+              {"hold_until", until},
+              {"owner", owned ? json(hold_.record()->owner) : json()},
               {"sub_state", state.sub_state},
               {"idle", core_.View().HoldAllowed() && !scheduled},
               {"emergency_reason", state.emergency_reason},

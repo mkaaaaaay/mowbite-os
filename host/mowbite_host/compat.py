@@ -1,10 +1,17 @@
-"""Whether an installation of the planner or the app goes with an OS: pure functions over their bundle.json.
+"""Whether an installation of the planner, the app or a kernel goes with an OS: pure functions over their bundle.json.
 
 The OS names api, api_break, min_app, planner_interface, planner_files_version and what it brings along (bundled
 {app, planner: {revision, version, serial}}); the app names version and api {min, max, break}, the planner interface
 and files_version. The reasons are those of UPDATE in the catalog. A value that is missing or no whole number never
 fits.
 """
+
+
+# From this api on a hold of the OS is renewed at any time and only its owner lets it go. Nothing less keeps the mower
+# still for as long as a kernel is on trial.
+KERNEL_API = 117
+# The owner of the holds the host asks for.
+HOLD_OWNER = "host"
 
 
 def version_tuple(text):
@@ -80,11 +87,16 @@ def planner_with_os(planner, os_meta):
     return None if same("files_version", "planner_files_version") else "PLANNER_DATA"
 
 
-CHECKS = {"app": app_with_os, "planner": planner_with_os}
+def kernel_with_os(_, os_meta):
+    api = os_meta.get("api")
+    return None if whole(api) and api >= KERNEL_API else "OS_TOO_OLD"
+
+
+CHECKS = {"app": app_with_os, "planner": planner_with_os, "kernel": kernel_with_os}
 # English text for the log, by reason.
 EXPLAIN = {"APP_TOO_OLD": "the app is too old for the OS that is installed",
            "APP_API_BREAK": "the app was built for another break of the api than the OS that is installed",
-           "OS_TOO_OLD": "the OS that is installed is too old for the app",
+           "OS_TOO_OLD": "the OS that is installed is too old for it",
            "PLANNER_INTERFACE": "the planner speaks another interface than the OS that is installed",
            "PLANNER_DATA": "the planner keeps its files in another version than the OS that is installed"}
 

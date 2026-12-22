@@ -7,6 +7,8 @@ import secrets
 import threading
 import time
 
+from mowbite_host import compat
+
 # Bits of emergency_reason that fail an update when they were off before it and still stand STABLE s after the first
 # healthy answer (rule M5): TIMEOUT_INPUTS, SERVICE_NOT_READY, FIRMWARE_INCOMPATIBLE.
 FAIL_BITS = (1 << 1) | (1 << 8) | (1 << 12)
@@ -71,12 +73,14 @@ class OsRpc:
             waiting[1]["answer"] = answer
             waiting[0].set()
 
-    # The answer of the OS, None without one in time; the gate reads hold.json, the answer only tells why not.
+    # The answer of the OS, None without one in time; the gate reads hold.json, the answer only tells why not. The
+    # owner is the same over every start of the host, so it renews and gives back its own hold; an OS before api 117
+    # takes no notice of it.
     def request_hold(self, seconds):
-        return self.call("system.hold", {"seconds": int(seconds)})
+        return self.call("system.hold", {"seconds": int(seconds), "owner": compat.HOLD_OWNER})
 
     def release_hold(self):
-        self._send("system.hold", {"seconds": 0})
+        self._send("system.hold", {"seconds": 0, "owner": compat.HOLD_OWNER})
 
 
 class Probe:

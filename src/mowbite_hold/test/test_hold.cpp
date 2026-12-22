@@ -63,6 +63,32 @@ TEST(ParseHold, ReadsItsOwnText) {
   ASSERT_TRUE(back);
   EXPECT_EQ(back->until, record.until);
   EXPECT_EQ(back->set_at, record.set_at);
+  EXPECT_EQ(back->owner, "");
+  EXPECT_EQ(HoldText(record).find("owner"), std::string::npos);
+  EXPECT_EQ(ParseHold(HoldText({1800000600, 1800000000, "host"}))->owner, "host");
+}
+
+TEST(ParseHold, AnOwnerThatIsNoNameCountsAsNone) {
+  for (const char* owner : {"5", "null", "{}", "[\"host\"]"}) {
+    const auto record = ParseHold(std::string(R"({"until": 5, "set_at": 1, "owner": )") + owner + "}");
+    ASSERT_TRUE(record) << owner;
+    EXPECT_EQ(record->owner, "") << owner;
+  }
+}
+
+TEST(HoldTimer, OnlyItsOwnerMayChangeAHoldThatRuns) {
+  HoldTimer timer;
+  EXPECT_FALSE(timer.OfAnother("", 0));
+  timer.Start({kNow + 100, kNow, "host"}, 0, kNow);
+  EXPECT_TRUE(timer.OfAnother("", 99));
+  EXPECT_TRUE(timer.OfAnother("other", 99));
+  EXPECT_FALSE(timer.OfAnother("host", 99));
+  // Run out it is nobody's any more.
+  EXPECT_FALSE(timer.OfAnother("", 100));
+  // Without an owner everybody may.
+  timer.Start({kNow + 100, kNow}, 0, kNow);
+  EXPECT_FALSE(timer.OfAnother("", 0));
+  EXPECT_FALSE(timer.OfAnother("host", 0));
 }
 
 TEST(HoldSeconds, IsTheRestWithinTheLimit) {

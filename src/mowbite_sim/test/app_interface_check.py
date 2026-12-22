@@ -386,7 +386,8 @@ if args.target == "mowbite-os":
     offers("docking.start")
 if args.target == "mowbite-os" and offers("system.hold"):
     # Only the updater holds; a call out of range changes nothing, so it is checked here as well.
-    for bad in ({"seconds": 1801}, {"seconds": -1}, {"seconds": 1.5}, {"seconds": "60"}, {}, [60]):
+    for bad in ({"seconds": 1801}, {"seconds": -1}, {"seconds": 1.5}, {"seconds": "60"}, {"seconds": None}, [60],
+                {"seconds": 60, "owner": ""}, {"seconds": 60, "owner": 5}, {"seconds": 60, "owner": "x" * 33}):
         r = rpc("system.hold", bad, "hold_bad")
         check("system.hold refuses " + json.dumps(bad) + " -32602",
               bool(r) and r.get("error", {}).get("code") == -32602, json.dumps(r and r.get("error")))
@@ -916,7 +917,7 @@ if ntrip_write:
 
 
 HOLD_ANSWER = {"state", "is_charging", "hold_until", "sub_state", "idle", "emergency_reason", "next_start",
-               "scheduled_start"}
+               "scheduled_start", "owner"}
 
 
 def hold_refused(r):
@@ -993,8 +994,24 @@ if methods is not None and "system.hold" in methods:
     r = rpc("system.hold", {"seconds": 300}, "hold_again")
     again = ((r or {}).get("result") or {}).get("hold_until")
     check("system.hold again replaces the hold", isinstance(again, int) and again >= hold_until + 170, json.dumps(r))
+    for params in (None, {}, {"owner": "check"}):
+        r = rpc("system.hold", params, "hold_ask")
+        result = (r or {}).get("result") or {}
+        check("system.hold " + json.dumps(params) + " tells the hold and changes nothing",
+              set(result) == HOLD_ANSWER and result.get("hold_until") == again and result.get("owner") is None,
+              json.dumps(r))
+    # A hold with an owner is changed and let go only by its owner.
+    r = rpc("system.hold", {"seconds": 300, "owner": "check"}, "hold_owned")
+    owned = (r or {}).get("result") or {}
+    check("system.hold with an owner tells it", owned.get("owner") == "check" and owned.get("hold_until", 0) >= again,
+          json.dumps(r))
+    for params in ({"seconds": 0}, {"seconds": 10}, {"seconds": 1800}, {"seconds": 0, "owner": "other"}):
+        r = rpc("system.hold", params, "hold_other")
+        result = (r or {}).get("result") or {}
+        check("system.hold " + json.dumps(params) + " leaves the hold of another owner",
+              result.get("owner") == "check" and result.get("hold_until") == owned.get("hold_until"), json.dumps(r))
     mark = len(msgs)
-    r = rpc("system.hold", {"seconds": 0}, "hold_off")
+    r = rpc("system.hold", {"seconds": 0, "owner": "check"}, "hold_off")
     check("system.hold 0 lets go", ((r or {}).get("result") or {}).get("hold_until") == 0, json.dumps(r))
     cleared = wait_for(lambda: any(top == "mowbite/hold" and p == b"" for _, top, p, _ in msgs[mark:]), 5)
     check("mowbite/hold empty after the hold", bool(cleared), str(latest("mowbite/hold")), point="3.5 mowbite/hold")

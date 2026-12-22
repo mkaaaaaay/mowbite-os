@@ -670,9 +670,10 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
    from the second partition with no update waiting for it (selected by hand, or left by a switch that failed) is
    taken up the same way: the starter marks that start (`/run/mowbite/kernel-trial`), so `mowbite-update-recover`
    runs before the OS then too, and the host goes by that mark (`{"release"}`) where the helper's `status` fails at
-   boot. The host keeps the OS held as long as that kernel stays selected and unconfirmed, or the helper does not
+   boot. The host keeps the OS held as long as that kernel runs unconfirmed, selected or not, or the helper does not
    tell, so a restart by the deadline of the platform never meets a running job; it gives the result of the update
-   once and from then on only tries to take the kernel back. `kernel_trial_hold` of `update.status` tells that
+   once and from then on only tries to restart to the fixed kernel. That takes an OS of api 117 or newer, which
+   renews a hold at any time and lets only its `owner` give it back; under an older one no kernel is offered. `kernel_trial_hold` of `update.status` tells that
    hold, also while `phase` is `idle` or `kernel` is null. The helper's `status` has to answer within 30 s. The
    host knows the Tron only (`kernel.is_tron`): name another platform there. Publish the kernel package of the
    installer with `publish.py` (component `kernel`, its build number is the serial).
