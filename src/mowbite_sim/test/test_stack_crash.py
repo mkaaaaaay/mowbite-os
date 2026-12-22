@@ -376,20 +376,25 @@ class TestStackCrash(unittest.TestCase):
     def test_07_after_three_restarts_the_container_stays_down(self, proc_info):
         p = self.probe
         pid = container_pid(proc_info)
+        held = False
         for restart in range(2, RESTARTS + 1):
             since = len(p.events)
             logs = len(p.logs)
             os.kill(pid, signal.SIGKILL)
+            # An end in an emergency holds, as the one of the IMU that was away after the last end.
+            time.sleep(0.5)
+            with open(SESSION) as f:
+                held = held or json.load(f)["emergency"]
             pid = restarted(proc_info, pid, RESTART_DELAY + 10)
             self.assertTrue(pid, f"no restart {restart}")
             # Loaded once the bridge says so; only then the next crash.
             self.assertTrue(p.logged(f"exit code -9 (restart {restart} of {RESTARTS})", 15))
-            # In IDLE an unexpected end only tells.
+            # In IDLE without an emergency an unexpected end only tells.
             event = p.event(since, "UNEXPECTED_RESTART", 15)
             self.assertTrue(event, [e for e in p.events if e["type"] == "UNEXPECTED_RESTART"])
             self.assertEqual((event["cause"], event["state_before"], event["hold"], event["severity"], event["resume"]),
-                             ("OS_CRASH", "IDLE", False, "warning", "auto"), event)
-            self.assertFalse(os.path.exists(RESTART_HOLD))
+                             ("OS_CRASH", "IDLE", held, *(("error", "user") if held else ("warning", "auto"))), event)
+            self.assertEqual(os.path.exists(RESTART_HOLD), held)
             # The lock of the drive-on stands over the restart with its place.
             self.assertTrue(p.logged("No drive-on until 1.0 m from", 10, logs),
                             [line for line in p.logs[logs:] if "drive-on" in line])

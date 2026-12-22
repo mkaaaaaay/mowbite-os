@@ -191,8 +191,7 @@ class TestStopRelease(unittest.TestCase):
         p.hold(3.5)
         self.assertNoRelease(since, presses)
         self.assertEqual([m.press for m in p.presses[presses:]], [ButtonEvent.PRESS_HELD, ButtonEvent.PRESS_CANCELED])
-        # Too quick after the last press.
-        time.sleep(0.8)
+        # Too quick after the last press: well below the 2 s STOP has to be free.
         presses = len(p.presses)
         p.hold(HOLD)
         self.assertNoRelease(since, presses)

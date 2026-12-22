@@ -123,9 +123,9 @@ class TestButtons(unittest.TestCase):
 
         since = len(p.events)
         p.press(ButtonEvent.BUTTON_HOME, ButtonEvent.PRESS_SHORT)
+        self.assertTrue(p.wait(lambda: any(e.get("client") == "button" for e in p.events[since:]), 30),
+                        [(e["type"], e.get("state")) for e in p.events[since:]])
         self.assertTrue(p.wait(lambda: p.robot.current_state != "MOWING", 30), "mowing did not end")
-        ended = [e for e in p.events[since:] if e.get("client") == "button"]
-        self.assertTrue(ended, [(e["type"], e.get("state")) for e in p.events[since:]])
 
 
 if __name__ == "__main__":

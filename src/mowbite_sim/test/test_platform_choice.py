@@ -82,6 +82,14 @@ class Probe(SimProbe):
         """The answer of a method setup.* with the version of the state now."""
         return self.rpc(method, {**params, "version": self.state().get("version")}, 10) or {}
 
+    def platforms(self):
+        """The answer of setup.platforms, asked again until the setup node listens."""
+        for _ in range(10):
+            answer = self.rpc("setup.platforms", {}, 3)
+            if answer:
+                return answer["result"]
+        raise AssertionError("no answer to setup.platforms")
+
     def step(self, step):
         return next((entry for entry in self.state().get("steps", []) if entry["id"] == step), None)
 
@@ -118,7 +126,7 @@ class TestPlatformChoice(unittest.TestCase):
         self.assertTrue(p.wait(lambda: p.robot and (p.robot.current_state, p.robot.current_sub_state)
                                == ("SETUP", "PLATFORM"), 60), p.robot)
         self.assertFalse(p.robot.hardware)
-        mowers = p.rpc("setup.platforms", {}, 10)["result"]
+        mowers = p.platforms()
         self.assertEqual((mowers["current"], mowers["fixed"]), ("", False), mowers)
         names = [entry["name"] for entry in mowers["platforms"]]
         self.assertIn("nx60i", names)
@@ -156,7 +164,7 @@ class TestPlatformChoice(unittest.TestCase):
             self.assertFalse(p.status.emergency_latched)
             self.assertTrue(p.wait(lambda: p.robot and p.robot.current_state == "IDLE", 60), p.robot)
             self.assertFalse(p.robot.hardware)
-            mowers = p.rpc("setup.platforms", {}, 10)["result"]
+            mowers = p.platforms()
             self.assertEqual((mowers["current"], mowers["fixed"]), ("nx60i", False), mowers)
             self.drawings_are_served(mowers)
             self.assertEqual(p.step("platform")["state"], "ok")
