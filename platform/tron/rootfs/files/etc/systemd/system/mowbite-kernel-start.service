@@ -6,7 +6,7 @@ RequiresMountsFor=/userdata
 After=local-fs.target mowbite-crash.service
 Before=sysinit.target shutdown.target
 Conflicts=shutdown.target
-ConditionPathExists=/userdata/mowbite/kernel-write/select.json
+ConditionPathExists=/userdata/mowbite-kernel/select.json
 
 [Service]
 Type=oneshot

@@ -71,15 +71,17 @@ class Paths:
         self.recovery = p + "/dev/disk/by-partlabel/recovery"
         self.kernel_checks = os.path.join(PACKAGE, "kernel", "checks.json")
         self.kernel_features = os.path.join(PACKAGE, "kernel", "features.json")
-        # Kernel updates over the app (kernel.py, updater.py): the tool of the rootfs that alone writes recovery, the
-        # note of a fall back it shares with the host, the limits of the platform that come with the host, and the
-        # update that waits for its result over the restarts (root only, there only meanwhile).
+        # Kernel updates over the app (kernel.py, updater.py): the tool of the rootfs that alone writes recovery, its
+        # note of a kernel its deadline sent back, the limits of the platform that come with the host, and the update
+        # that waits for its result over the restarts (root only, there only meanwhile) beside the host's own note of
+        # a kernel it sent back.
         self.kernel_write = p + "/usr/lib/mowbite/kernel-write"
-        self.kernel_fallback = p + "/userdata/mowbite/kernel-write/fallback.json"
+        self.kernel_fallback = p + "/userdata/mowbite-kernel/fallback.json"
         # Written by the starter while the selected kernel runs unconfirmed: {release}.
         self.kernel_trial_mark = p + "/run/mowbite/kernel-trial"
         self.kernel_update = os.path.join(PACKAGE, "kernel", "update.json")
         self.kernel_pending = p + mowbite_boot.VAR + "/kernel.json"
+        self.kernel_unhealthy = p + mowbite_boot.VAR + "/kernel-unhealthy.json"
         self.uptime = p + "/proc/uptime"
         # Profiles of NetworkManager; the host writes its WLAN profiles there as mowbite-wifi-*.nmconnection.
         self.nm_connections = p + "/etc/NetworkManager/system-connections"

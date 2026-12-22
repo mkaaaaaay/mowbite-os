@@ -4,6 +4,7 @@ files that stand in for the flash.
   python3 -I platform/tron/rootfs/test_kernel_write.py
 """
 import contextlib
+import errno
 import fcntl
 import hashlib
 import importlib.machinery
@@ -108,6 +109,37 @@ def modules_tar(release, extra=(), dep=True):
     return buf.getvalue()
 
 
+def package_tar(members):
+    """A kernel package of {name: data}, data None for a link to /etc/passwd."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.USTAR_FORMAT) as t:
+        for name, data in members:
+            info = tarfile.TarInfo(name)
+            if data is None:
+                info.type, info.linkname = tarfile.SYMTYPE, "/etc/passwd"
+            else:
+                info.size = len(data)
+            t.addfile(info, io.BytesIO(data or b""))
+    return buf.getvalue()
+
+
+class Key:
+    """An ed25519 key that signs as the release key does."""
+
+    def __init__(self, folder, name):
+        self.path = os.path.join(folder, name)
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", self.path], check=True)
+
+    def signs_for(self, namespaces):
+        return f'mowbite namespaces="{namespaces}" {read(self.path + ".pub").decode()}'
+
+    def sign(self, path, namespace="mowbite-kernel"):
+        if os.path.lexists(path + ".sig"):
+            os.unlink(path + ".sig")
+        subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", self.path, "-n", namespace, path], check=True,
+                       capture_output=True)
+
+
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -129,13 +161,23 @@ def read(path, length=None):
 
 
 class KernelWrite(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        keys = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(keys.cleanup)
+        cls.key, cls.stranger = Key(keys.name, "key"), Key(keys.name, "stranger")
+
     def setUp(self):
+        # As root has it on the mower: what a test makes is writable by its owner only.
+        self.addCleanup(os.umask, os.umask(0o022))
         self.tmp = tempfile.TemporaryDirectory()
         r = self.root = self.tmp.name
         self.addCleanup(self.tmp.cleanup)
         kw.ROOT, kw.LAYOUT = r, LAYOUT
-        for d in ("dev/disk/by-partlabel", f"usr/lib/modules/{OLD}/kernel", "userdata/mowbite", "proc/sys/kernel"):
+        for d in ("dev/disk/by-partlabel", f"usr/lib/modules/{OLD}/kernel", "userdata/mowbite", "proc/sys/kernel",
+                  "etc/mowbite"):
             os.makedirs(os.path.join(r, d))
+        self.signers(self.key.signs_for("mowbite-os,mowbite-kernel"))
         with open(self.dev("mmcblk0"), "wb") as f:
             f.write(bytes(range(256)) * (kw.BOOT_AREA * 2))
         self.uboot = b"U-Boot of this Tron".ljust(64 * 512, b"\xaa")
@@ -153,7 +195,7 @@ class KernelWrite(unittest.TestCase):
             f.write("kernel/old.ko:\n")
         self.run_kernel(OLD)
         self.itb = fit(NEW, b"own tree", external=True, filler=500)
-        self.package = os.path.join(r, "package")
+        self.package = os.path.join(r, "mowbite-kernel.tar.gz")
         self.write_package()
 
     def dev(self, name):
@@ -166,10 +208,13 @@ class KernelWrite(unittest.TestCase):
         with open(self.path("proc/sys/kernel/osrelease"), "w") as f:
             f.write(release + "\n")
 
-    def write_package(self, itb=None, modules=None, change=None, folder=None, release=NEW):
-        folder = folder or self.package
-        shutil.rmtree(folder, ignore_errors=True)
-        os.makedirs(folder)
+    def signers(self, text):
+        with open(self.path("etc/mowbite/allowed_signers"), "w") as f:
+            f.write(text)
+
+    def write_package(self, itb=None, modules=None, change=None, to=None, release=NEW, members=None):
+        """A signed package; members: a function that changes the list of (name, data) in it."""
+        to = to or self.package
         itb = self.itb if itb is None else itb
         modules = modules_tar(release) if modules is None else modules
         meta = {"schema": 1, "platform": "tron", "release": release, "inputs": "1" * 64,
@@ -178,9 +223,10 @@ class KernelWrite(unittest.TestCase):
                 "approved": {"uboot": [sha(self.uboot)], "fdt": [sha(VENDOR_DTB)]}}
         if change:
             change(meta)
-        for name, data in (("kernel.json", json.dumps(meta).encode()), ("boot.itb", itb), ("modules.tar", modules)):
-            with open(os.path.join(folder, name), "wb") as f:
-                f.write(data)
+        files = [("boot.itb", itb), ("kernel.json", json.dumps(meta).encode()), ("modules.tar", modules)]
+        with open(to, "wb") as f:
+            f.write(package_tar(members(files) if members else files))
+        self.key.sign(to)
 
     def call(self, *argv):
         out = io.StringIO()
@@ -206,17 +252,20 @@ class KernelWrite(unittest.TestCase):
         return itb.ljust(-(-len(itb) // 512) * 512, b"\0")
 
     def selection(self):
-        path = self.path("userdata/mowbite/kernel-write/select.json")
+        path = self.path("userdata/mowbite-kernel/select.json")
         return load(path) if os.path.exists(path) else None
 
     def select(self, **change):
         sel = self.selection()
         sel.update(change)
-        with open(self.path("userdata/mowbite/kernel-write/select.json"), "w") as f:
+        with open(self.path("userdata/mowbite-kernel/select.json"), "w") as f:
             json.dump(sel, f)
 
+    def damage_selection(self):
+        put(self.path("userdata/mowbite-kernel/select.json"), b"[")
+
     def state(self, **change):
-        path = self.path("userdata/mowbite/kernel-write/state.json")
+        path = self.path("userdata/mowbite-kernel/state.json")
         st = load(path)
         st.update(change)
         with open(path, "w") as f:
@@ -240,7 +289,7 @@ class KernelWrite(unittest.TestCase):
         return out["restart"], out["reason"], asked
 
     def fallback(self):
-        path = self.path("userdata/mowbite/kernel-write/fallback.json")
+        path = self.path("userdata/mowbite-kernel/fallback.json")
         return load(path) if os.path.exists(path) else None
 
     def modules(self):
@@ -266,7 +315,7 @@ class KernelWrite(unittest.TestCase):
         return read(path).decode().split(" ", 1)[-1].strip() if os.path.exists(path) else None
 
     def kept_crash(self, text=None):
-        path = self.path("userdata/mowbite/kernel-write/crash")
+        path = self.path("userdata/mowbite-kernel/crash")
         if text is not None:
             with open(path, "w") as f:
                 f.write(text)
@@ -274,7 +323,8 @@ class KernelWrite(unittest.TestCase):
 
     def assert_untouched(self, before):
         self.assertEqual(self.flash(), before)
-        self.assertFalse(os.path.exists(self.path("userdata/mowbite/kernel-write/state.json")))
+        for name in ("state.json", "stage"):
+            self.assertFalse(os.path.lexists(self.path("userdata/mowbite-kernel", name)), name)
         self.assertIsNone(self.selection())
         self.assertEqual(self.modules(), [OLD])
 
@@ -293,11 +343,13 @@ class KernelWrite(unittest.TestCase):
         out = self.ok("stage", self.package)
         self.assertEqual(out["state"]["recovery"], "old")
         self.assertEqual(self.modules(), [OLD, NEW])
+        self.assertEqual(sorted(os.listdir(self.path("userdata/mowbite-kernel/stage"))),
+                         ["image", "package.tar.gz", "package.tar.gz.sig"])
         self.ok("recovery")
         self.assertEqual(read(self.dev("mmcblk0p4"), len(self.image())), self.image())
         self.assertEqual(self.selection(), {"release": NEW, "length": len(self.image()), "sha256": sha(self.image()),
                                             "left": 1, "confirmed": False})
-        self.assertEqual(load(self.path("userdata/mowbite/kernel-write/identity.json")),
+        self.assertEqual(load(self.path("userdata/mowbite-kernel/identity.json")),
                          {"fdt_sha256": sha(VENDOR_DTB)})
         self.assertEqual(self.start(), ("recovery", None, True))
         self.assertEqual(self.selection()["left"], 0)
@@ -307,7 +359,7 @@ class KernelWrite(unittest.TestCase):
         self.assertEqual(out["selection"], {"release": NEW, "left": kw.TRIES, "confirmed": True})
         self.ok("cleanup")
         self.assertEqual(self.modules(), [OLD, NEW])
-        self.assertEqual(sorted(os.listdir(self.path("userdata/mowbite/kernel-write"))),
+        self.assertEqual(sorted(os.listdir(self.path("userdata/mowbite-kernel"))),
                          ["identity.json", "select.json"])
         after = self.flash()
         self.assertEqual({k: v for k, v in after.items() if k != "mmcblk0p4"},
@@ -343,22 +395,18 @@ class KernelWrite(unittest.TestCase):
         def no_boot():
             put(self.dev("mmcblk0p3"), bytes(64))
 
-        def damaged():
-            with open(self.path("userdata/mowbite/kernel-write/select.json"), "w") as f:
-                f.write("[")
-
         for name, runs, change, marked in (
                 ("confirmed", NEW, lambda: None, False),
                 ("not confirmed", NEW, lambda: self.select(confirmed=False), True),
-                ("damaged selection", NEW, damaged, True),
+                ("damaged selection", NEW, self.damage_selection, True),
                 ("fields of a selection missing", NEW, lambda: self.select(left="1"), True),
                 ("another kernel selected", NEWER, lambda: None, True),
                 ("no selection: a trial of the installer", NEW, lambda: self.ok("deselect"), False),
-                ("boot's kernel, damaged selection", OLD, damaged, False),
+                ("boot's kernel, damaged selection", OLD, self.damage_selection, False),
                 ("boot's kernel, another selected", OLD, lambda: self.select(left=0), False),
                 ("boot's kernel, selected itself", OLD, lambda: self.select(release=OLD, confirmed=False), False),
                 ("boot not to be read, not confirmed", NEW, lambda: (self.select(confirmed=False), no_boot()), True),
-                ("boot not to be read, damaged selection", NEW, lambda: (damaged(), no_boot()), True),
+                ("boot not to be read, damaged selection", NEW, lambda: (self.damage_selection(), no_boot()), True),
                 ("boot not to be read, another selected", OLD, no_boot, False),
                 ("boot not to be read, confirmed", NEW, no_boot, False)):
             with self.subTest(name):
@@ -488,8 +536,8 @@ class KernelWrite(unittest.TestCase):
         cases = {
             "SHA_MISMATCH": lambda: put(self.dev("mmcblk0p4"), b"cut off", 1024),
             "NO_MODULES": lambda: shutil.rmtree(self.path(f"usr/lib/modules/{NEW}")),
-            "SELECTION_DAMAGED": lambda: put(self.path("userdata/mowbite/kernel-write/select.json"), b"["),
-            "NOT_BOOT_KERNEL": lambda: self.run_kernel("5.10.209"),
+            "SELECTION_DAMAGED": self.damage_selection,
+            "NOT_BOOT_KERNEL": lambda: self.run_kernel(NEWER),
             "DEVICE": lambda: os.truncate(self.path("sys/class/block/mmcblk0p4/start"), 1),
             "SELECTION_DAMAGED ": lambda: self.select(left=kw.TRIES + 1),
             "SELECTION_DAMAGED  ": lambda: self.select(confirmed="yes"),
@@ -596,7 +644,7 @@ class KernelWrite(unittest.TestCase):
         real = kw.os.replace
 
         def full(src, dst):
-            if dst == self.path("userdata/mowbite/kernel-write/crash"):
+            if dst == self.path("userdata/mowbite-kernel/crash"):
                 raise OSError(28, "No space left on device")
             real(src, dst)
 
@@ -618,7 +666,7 @@ class KernelWrite(unittest.TestCase):
         real = kw.read_record
 
         def broken(path):
-            if path.endswith("/kernel-write/crash"):
+            if path.endswith("/mowbite-kernel/crash"):
                 raise OSError(5, "Input/output error")
             return real(path)
 
@@ -626,9 +674,13 @@ class KernelWrite(unittest.TestCase):
             self.assertEqual(self.boots(NEW), ("selected", None, False))
         self.assertEqual(self.crash(), "")
         self.assertIsNone(self.kept_crash())
+        self.kept_crash("1 one\n")
+        with mock.patch.object(kw, "check_state", side_effect=OSError(5, "Input/output error")):
+            self.assertEqual(self.boots(NEW), ("boot", "IO", False))
+        self.assertEqual(self.crash(), "one")
         # Damaged text comes back as it is.
         self.kept_crash("")
-        put(self.path("userdata/mowbite/kernel-write/crash"), b"1 \xff\x00\xfe")
+        put(self.path("userdata/mowbite-kernel/crash"), b"1 \xff\x00\xfe")
         self.boots(NEW)
         self.assertEqual(read(self.path("run/mowbite/crash")), b"1 \xff\x00\xfe")
 
@@ -659,6 +711,17 @@ class KernelWrite(unittest.TestCase):
         fb = self.fallback()
         self.assertEqual((fb["reason"], fb["release"]), ("DEADLINE", NEW))
         self.assertGreaterEqual(fb["t"], before)
+        self.run_kernel(OLD)
+        self.assertEqual(self.start(), ("boot", "COUNT_EXHAUSTED", False))
+
+    def test_a_full_disk_does_not_keep_the_mower_from_going_back_at_the_deadline(self):
+        self.ok("stage", self.package)
+        self.ok("recovery")
+        self.start()
+        self.run_kernel(NEW)
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch.object(kw, "write_file", side_effect=full):
+            self.assertEqual(self.deadline(), ("boot", "DEADLINE", "boot"))
         self.run_kernel(OLD)
         self.assertEqual(self.start(), ("boot", "COUNT_EXHAUSTED", False))
 
@@ -716,6 +779,18 @@ class KernelWrite(unittest.TestCase):
         self.assertIn("OnBootSec=15min", unit("mowbite-kernel-deadline.timer"))
         # The OS starts held while the kernel runs on trial, also without a kernel update from the host.
         self.assertIn("ConditionPathExists=|" + kw.TRIAL_MARK, unit("mowbite-update-recover.service"))
+        conditions = {name: [line for line in unit(name) if line.startswith("Condition")] for name in (
+            "mowbite-kernel-start.service", "mowbite-kernel-deadline.service", "mowbite-kernel-deadline.timer")}
+        select = kw.STATE_DIR + "/select.json"
+        self.assertEqual(conditions, {
+            "mowbite-kernel-start.service": ["ConditionPathExists=" + select],
+            "mowbite-kernel-deadline.service": ["ConditionPathExists=" + select],
+            "mowbite-kernel-deadline.timer": ["ConditionPathExists=" + select]})
+        # Beside the data of the OS, never in a folder of its user.
+        with open(os.path.join(HERE, "files/usr/lib/tmpfiles.d/mowbite-os.conf")) as f:
+            lines = [line.split() for line in f if line.strip() and not line.startswith("#")]
+        self.assertIn(["d", kw.STATE_DIR, "0700", "root", "root", "-"], lines)
+        self.assertEqual(os.path.dirname(kw.STATE_DIR), "/userdata")
         self.assertEqual(os.readlink(os.path.join(UNITS, "timers.target.wants/mowbite-kernel-deadline.timer")),
                          "../mowbite-kernel-deadline.timer")
 
@@ -774,9 +849,10 @@ class KernelWrite(unittest.TestCase):
 
     def test_a_second_package_waits_for_the_first(self):
         self.ok("stage", self.package)
-        other = self.path("other")
-        self.write_package(folder=other, itb=fit(NEW, b"own tree", external=True, filler=900))
+        other = self.path("other.tar.gz")
+        self.write_package(to=other, itb=fit(NEW, b"own tree", external=True, filler=900))
         self.refused("BUSY", "stage", other)
+        self.ok("stage", self.package)
 
     def test_removed_state_stays_removed_after_a_power_cut(self):
         self.installed()
@@ -787,7 +863,7 @@ class KernelWrite(unittest.TestCase):
                 mock.patch.object(kw, "sync_dir", lambda path: (order.append(("sync", path)), real_sync(path))):
             self.ok("cleanup")
         at = order.index(("unlink", "state.json"))
-        self.assertIn(("sync", self.path("userdata/mowbite/kernel-write")), order[at + 1:])
+        self.assertIn(("sync", self.path("userdata/mowbite-kernel")), order[at + 1:])
 
     def test_a_second_writer_is_refused(self):
         os.makedirs(self.path("run/mowbite"), exist_ok=True)
@@ -824,36 +900,299 @@ class KernelWrite(unittest.TestCase):
                 self.refused("PACKAGE", "stage", self.package)
                 self.assert_untouched(before)
 
-    def test_package_files_only_as_plain_files(self):
+    def test_a_package_holds_its_three_files_and_nothing_else(self):
         before = self.flash()
-        shutil.copy(os.path.join(self.package, "boot.itb"), self.path("elsewhere.itb"))
-        os.unlink(os.path.join(self.package, "boot.itb"))
-        os.symlink(self.path("elsewhere.itb"), os.path.join(self.package, "boot.itb"))
-        self.refused("PACKAGE", "stage", self.package)
-        self.assert_untouched(before)
-        os.unlink(os.path.join(self.package, "boot.itb"))
-        os.mkfifo(os.path.join(self.package, "boot.itb"))
-        self.refused("PACKAGE", "stage", self.package)
-        self.assert_untouched(before)
-        os.unlink(os.path.join(self.package, "boot.itb"))
-        os.mkdir(os.path.join(self.package, "boot.itb"))
-        self.refused("PACKAGE", "stage", self.package)
-        self.assert_untouched(before)
-        self.refused("PACKAGE", "stage", self.path("missing"))
 
-    def test_it_writes_its_own_copy_and_refuses_when_that_changed(self):
-        self.ok("stage", self.package)
-        self.write_package(itb=fit(NEW, b"other tree", external=True))
-        with open(self.path("userdata/mowbite/kernel-write/stage/image"), "r+b") as f:
-            f.write(b"X")
+        def linked(which):
+            return lambda files: [(n, None if n == which else d) for n, d in files]
+
+        cases = {
+            **{f"{name} is a link": linked(name) for name in kw.PACKAGE_FILES},
+            "one missing": lambda files: files[:2],
+            "one more": lambda files: [*files, ("z", b"x")],
+            "one twice": lambda files: [*files, files[0]],
+            "in a folder": lambda files: [("x/" + n, d) for n, d in files],
+            "kernel.json no JSON": lambda files: [(n, b"[" if n == "kernel.json" else d) for n, d in files],
+            "kernel.json too large": lambda files: [(n, d + b" " * kw.MAX_JSON if n == "kernel.json" else d)
+                                                    for n, d in files],
+        }
+        for name, members in cases.items():
+            with self.subTest(name):
+                self.write_package(members=members)
+                self.refused("PACKAGE", "stage", self.package)
+                self.assert_untouched(before)
+        for name, data in (("no archive", b"no archive" * 300), ("cut off", package_tar([("boot.itb", b"x")])[:-9])):
+            with self.subTest(name):
+                with open(self.package, "wb") as f:
+                    f.write(data)
+                self.key.sign(self.package)
+                self.refused("PACKAGE", "stage", self.package)
+                self.assert_untouched(before)
+
+    def test_package_and_signature_only_as_plain_files(self):
         before = self.flash()
-        self.refused("PACKAGE", "recovery")
-        self.assertEqual(self.flash(), before)
-        self.setUp()
+        for name in (self.package, self.package + ".sig"):
+            kept = self.path("elsewhere")
+            os.rename(name, kept)
+            for kind, make in (("missing", lambda: None), ("link", lambda: os.symlink(kept, name)),
+                               ("pipe", lambda: os.mkfifo(name)), ("folder", lambda: os.mkdir(name))):
+                with self.subTest(os.path.basename(name) + " " + kind):
+                    make()
+                    self.refused("PACKAGE", "stage", self.package)
+                    self.assert_untouched(before)
+                    if kind == "folder":
+                        os.rmdir(name)
+                    elif kind != "missing":
+                        os.unlink(name)
+            os.rename(kept, name)
+        with mock.patch.object(kw, "MAX_PACKAGE", 100):
+            self.refused("PACKAGE", "stage", self.package)
+        self.assert_untouched(before)
+        self.ok("stage", self.package)
+
+    def test_only_a_package_signed_for_kernels_is_read(self):
+        before = self.flash()
+        kernels = self.key.signs_for("mowbite-kernel")
+        cases = {
+            "by another key": lambda: self.stranger.sign(self.package),
+            "for another component": lambda: self.key.sign(self.package, "mowbite-os"),
+            "another package": lambda: put(self.package, b"other", os.path.getsize(self.package) // 2),
+            "a key that signs no kernels": lambda: self.signers(self.key.signs_for("mowbite-os,mowbite-app")),
+            "no signers": lambda: os.unlink(self.path("etc/mowbite/allowed_signers")),
+        }
+        for name, broken in cases.items():
+            with self.subTest(name):
+                self.signers(kernels)
+                self.write_package()
+                broken()
+                with mock.patch.object(kw.tarfile, "open", side_effect=AssertionError("read before the signature")):
+                    self.refused("SIGNATURE", "stage", self.package)
+                self.assert_untouched(before)
+
+    def test_no_room_leaves_nothing_staged(self):
+        before = self.flash()
+        asked = []
+        with mock.patch.object(kw, "need_space", lambda *room: asked.append(room)):
+            self.ok("stage", self.package)
+        self.ok("cleanup")
+        state, modules = self.path("userdata/mowbite-kernel"), modules_tar(NEW)
+        with tarfile.open(fileobj=io.BytesIO(modules)) as t:
+            unpacked = sum(m.size for m in t.getmembers())
+        self.assertEqual(asked, [(state + "/stage", os.path.getsize(self.package + ".sig")),
+                                 (state + "/stage", os.path.getsize(self.package)),
+                                 (state, len(self.image()) + len(modules)), (self.path("usr/lib/modules"), unpacked)])
+        real = kw.os.statvfs
+        for full in range(len(asked)):
+            with self.subTest(full):
+                left = [full]
+
+                def statvfs(path):
+                    left[0] -= 1
+                    return os.statvfs_result([4096, 4096, 0, 0, 0, 0, 0, 0, 0, 255]) if left[0] < 0 else real(path)
+
+                with mock.patch.object(kw.os, "statvfs", statvfs):
+                    self.refused("SPACE", "stage", self.package)
+                self.assert_untouched(before)
+        # Taken by others after it was looked at.
+        for code, said in ((errno.ENOSPC, "SPACE"), (errno.EDQUOT, "SPACE"), (errno.EIO, "IO")):
+            with mock.patch.object(kw, "take_out", side_effect=OSError(code, os.strerror(code))):
+                self.refused(said, "stage", self.package)
+            self.assert_untouched(before)
+
+    def test_it_writes_from_its_own_copy(self):
         self.ok("stage", self.package)
         self.write_package(itb=fit(NEW, b"other tree", external=True))
         self.ok("recovery")
         self.assertEqual(read(self.dev("mmcblk0p4"), len(self.image())), self.image())
+
+    def test_recovery_takes_only_the_image_of_the_signed_package(self):
+        stage = "userdata/mowbite-kernel/stage/"
+        foreign = fit(NEW, b"someone else", external=True, filler=500)
+        older = "6.12.69-10-mowbite"
+
+        def own():
+            return self.path(stage, "package.tar.gz")
+
+        def image(itb):
+            with open(self.path(stage, "image"), "wb") as f:
+                f.write(self.image(itb))
+
+        # Whatever state.json says of it: the sums a version of this tool kept there are given too.
+        def sums(itb):
+            meta = {"size": len(itb), "sha256": sha(itb)}
+            self.state(length=len(self.image(itb)), image_sha256=sha(self.image(itb)), boot_itb=meta)
+
+        def signed_older():
+            itb = fit(older, b"own tree", external=True, filler=700)
+            image(itb)
+            self.write_package(to=own(), itb=itb, release=older)
+
+        def signed_other(key, namespace="mowbite-kernel"):
+            image(foreign)
+            sums(foreign)
+            self.write_package(to=own(), itb=foreign)
+            key.sign(own(), namespace)
+
+        cases = {
+            "another image": ("PACKAGE", lambda: image(foreign)),
+            "another image and its sums": ("PACKAGE", lambda: (image(foreign), sums(foreign))),
+            "one byte": ("PACKAGE", lambda: put(self.path(stage, "image"), b"X")),
+            "more at its end": ("PACKAGE", lambda: put(self.path(stage, "image"), b"\0" * 512, len(self.image()))),
+            "no zeros up to the sector": ("PACKAGE", lambda: put(self.path(stage, "image"), b"X",
+                                                                 len(self.image()) - 1)),
+            "cut off": ("PACKAGE", lambda: os.truncate(self.path(stage, "image"), 1024)),
+            "a package by another key": ("SIGNATURE", lambda: signed_other(self.stranger)),
+            "a package of another component": ("SIGNATURE", lambda: signed_other(self.key, "mowbite-os")),
+            "a signed package of another release": ("PACKAGE", signed_older),
+            "the key was taken back": ("SIGNATURE", lambda: self.signers(self.stranger.signs_for("mowbite-kernel"))),
+        }
+        self.assertTrue(len(self.itb) % 512)
+        for name, (code, change) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                self.ok("stage", self.package)
+                change()
+                before = self.flash()
+                self.refused(code, "recovery")
+                self.assertEqual(self.flash(), before)
+                self.assertIsNone(self.selection())
+                self.assertEqual(self.start(), ("boot", "NO_SELECTION", False))
+
+    def test_a_selection_comes_only_from_the_signed_package(self):
+        # Recovery holds another image and state.json names it as the one of the update.
+        self.ok("stage", self.package)
+        foreign = self.image(fit(NEW, b"someone else", external=True, filler=500))
+        put(self.dev("mmcblk0p4"), foreign)
+        self.state(recovery="new", length=len(foreign), image_sha256=sha(foreign))
+        self.ok("recovery")
+        self.assertEqual(read(self.dev("mmcblk0p4"), len(self.image())), self.image())
+        self.assertEqual(self.selection()["sha256"], sha(self.image()))
+
+    def test_a_stage_cut_off_leaves_nothing_behind(self):
+        before = self.flash()
+        steps = ("check_signature", "fit_info", "install_modules", "save")
+        for step in steps:
+            with self.subTest(step):
+                # The power goes: nothing runs after it, also no clean up.
+                with mock.patch.object(kw, step, side_effect=KeyboardInterrupt), \
+                        mock.patch.object(kw, "drop_staging", lambda: None), self.assertRaises(KeyboardInterrupt):
+                    kw.main(["stage", self.package])
+                self.ok("cleanup")
+                self.assert_untouched(before)
+        self.ok("stage", self.package)
+
+    def test_a_damaged_state_counts_as_a_stage_cut_off(self):
+        before = self.flash()
+        for text in ("", "{", "\0" * 64, "[]", "5", "{}", '{"step": "staged"}', '{"step": []}',
+                     '{"step": "staging", "release": 5, "replaced": null}',
+                     json.dumps({"step": "staged", "release": NEW, "replaced": None})):
+            for step in ("stage", "cleanup"):
+                with self.subTest(text, step=step):
+                    self.ok("stage", self.package)
+                    with open(self.path("userdata/mowbite-kernel/state.json"), "w") as f:
+                        f.write(text)
+                    self.assertEqual(self.ok("status")["state"]["step"], "staging")
+                    self.refused("NO_STAGE", "recovery")
+                    if step == "stage":
+                        self.assertEqual(self.ok("stage", self.package)["state"]["step"], "staged")
+                    self.ok("cleanup")
+                    self.assert_untouched(before)
+
+    def test_the_same_package_is_staged_anew_once_its_modules_are_gone(self):
+        self.ok("stage", self.package)
+        # Installed again in between: a new rootfs without them, /userdata as before.
+        shutil.rmtree(self.path("usr/lib/modules", NEW))
+        self.assertEqual(self.ok("stage", self.package)["state"]["step"], "staged")
+        self.assertEqual(self.modules(), [OLD, NEW])
+        self.ok("recovery")
+        self.assertEqual(self.start(), ("recovery", None, True))
+
+    # --- the folder of the state ----------------------------------------------------------------------------------
+
+    def test_no_step_goes_on_with_a_state_others_may_change(self):
+        def state(*parts):
+            return self.path("userdata/mowbite-kernel", *parts)
+
+        def link(name, up="../.."):
+            if os.path.lexists(state(name)):
+                os.unlink(state(name))
+            os.symlink(up + "/etc/fstab", state(name))
+
+        cases = {
+            "the folder is a link": lambda: (os.rename(state(), self.path("userdata/mowbite/mine")),
+                                             os.symlink("mowbite/mine", state())),
+            "the folder is open to a group": lambda: os.chmod(state(), 0o770),
+            "the folder is open to all": lambda: os.chmod(state(), 0o707),
+            "its parent is open to all": lambda: os.chmod(self.path("userdata"), 0o777),
+            "of another user": lambda: mock.patch.object(kw.os, "geteuid", lambda: os.getuid() + 1).start(),
+            "a file is open to a group": lambda: os.chmod(state("state.json"), 0o664),
+            "a file is a link": lambda: link("select.json"),
+            "a link waits for a file": lambda: link("select.json.tmp"),
+            "a pipe": lambda: os.mkfifo(state("fallback.json")),
+            "a folder for a file": lambda: os.mkdir(state("crash")),
+            "the staged image is a link": lambda: link("stage/image", "../../.."),
+            "the staged files are open to all": lambda: os.chmod(state("stage"), 0o777),
+        }
+        self.addCleanup(mock.patch.stopall)
+        for name, broken in cases.items():
+            with self.subTest(name):
+                mock.patch.stopall()
+                self.setUp()
+                self.installed()
+                with open(self.path("etc/fstab"), "w") as f:
+                    f.write("the start needs this\n")
+                broken()
+                before, seen = self.flash(), sorted(os.listdir(state()))
+                for argv in (("stage", self.package), ("recovery",), ("confirm",), ("deadline",), ("deselect",),
+                             ("cleanup",), ("status",)):
+                    self.refused("STATE_UNSAFE", *argv)
+                self.assertEqual(self.start(), ("boot", "STATE_UNSAFE", False))
+                self.assertEqual(load(self.path("run/mowbite/kernel-trial")), {"release": NEW})
+                self.run_kernel(OLD)
+                self.assertEqual(self.start(), ("boot", "STATE_UNSAFE", False))
+                self.assertFalse(os.path.exists(self.path("run/mowbite/kernel-trial")))
+                self.assertEqual((self.flash(), sorted(os.listdir(state()))), (before, seen))
+                self.assertEqual(read(self.path("etc/fstab")), b"the start needs this\n")
+
+    def test_no_crash_record_comes_from_a_state_others_may_change(self):
+        self.installed()
+        with open(self.path("etc/shadow"), "w") as f:
+            f.write("root:secret\n")
+        os.symlink("../../etc/shadow", self.path("userdata/mowbite-kernel/crash"))
+        self.start()
+        self.assertFalse(os.path.exists(self.path("run/mowbite/crash")))
+
+    def test_a_file_is_never_written_through_a_link(self):
+        victim, path = self.path("etc/fstab"), self.path("etc/note")
+        with open(victim, "w") as f:
+            f.write("the start needs this\n")
+        os.symlink("fstab", path + ".tmp")
+        kw.write_file(path, b"new")
+        self.assertEqual((read(victim), read(path)), (b"the start needs this\n", b"new"))
+        self.assertFalse(os.path.islink(path))
+
+    def test_the_state_needs_no_folder_before_the_first_update(self):
+        self.assertFalse(os.path.exists(self.path("userdata/mowbite-kernel")))
+        self.assertEqual(self.start(), ("boot", "NO_SELECTION", False))
+        for argv in (("status",), ("deselect",), ("cleanup",)):
+            self.ok(*argv)
+        self.refused("NO_STAGE", "recovery")
+        self.ok("stage", self.package)
+        self.assertEqual(os.stat(self.path("userdata/mowbite-kernel")).st_mode & 0o777, 0o700)
+
+    def test_the_umask_of_the_caller_opens_nothing(self):
+        for mask in (0, 0o077):
+            with self.subTest(mask):
+                self.setUp()
+                os.umask(mask)
+                self.installed()
+                self.ok("cleanup")
+                folder = self.path(f"usr/lib/modules/{NEW}")
+                modes = {os.stat(os.path.join(at, name)).st_mode & 0o777 for at, folders, files in os.walk(folder)
+                         for name in (*folders, *files)}
+                self.assertEqual((os.stat(folder).st_mode & 0o777, modes), (0o755, {0o755, 0o644}))
+
+    # --- the trial start of the installer -------------------------------------------------------------------------
 
     # --- the Tron -------------------------------------------------------------------------------------------------
 
@@ -872,7 +1211,7 @@ class KernelWrite(unittest.TestCase):
         newer = fit(NEWER, b"own tree", external=True, filler=800)
         self.write_package(itb=newer, release=NEWER, change=lambda m: m["approved"].update(fdt=["1" * 64]))
         self.refused("NOT_APPROVED", "stage", self.package)
-        os.unlink(self.path("userdata/mowbite/kernel-write/identity.json"))
+        os.unlink(self.path("userdata/mowbite-kernel/identity.json"))
         self.write_package(itb=newer, release=NEWER)
         out = self.refused("NOT_APPROVED", "stage", self.package)
         self.assertIn("no update kept the board", out["message"])

@@ -1,7 +1,7 @@
 [Unit]
 Description=MowBite kernel deadline: an unconfirmed kernel from the app goes back to the fixed kernel
 RequiresMountsFor=/userdata
-ConditionPathExists=/userdata/mowbite/kernel-write/select.json
+ConditionPathExists=/userdata/mowbite-kernel/select.json
 
 [Service]
 Type=oneshot

@@ -1,6 +1,6 @@
 [Unit]
 Description=MowBite kernel deadline: 15 minutes for the host to confirm a kernel from the app
-ConditionPathExists=/userdata/mowbite/kernel-write/select.json
+ConditionPathExists=/userdata/mowbite-kernel/select.json
 
 [Timer]
 OnBootSec=15min

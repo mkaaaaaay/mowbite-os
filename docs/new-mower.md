@@ -669,14 +669,17 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
 6. Kernel updates from the app (optional; Tron: `/usr/lib/mowbite/kernel-write`): measure first what the bootloader
    does with a broken kernel (the Tron's U-Boot hangs on a FIT with a wrong hash and never tries another partition).
    Keep a fixed kernel that only the installer writes (Tron: boot) and put the app's kernel on a second partition
-   (Tron: recovery). One root helper is the only writer of it: it copies and checks the package itself, checks the
-   board, and selects the kernel with one start only after the read back. Early in each start the starter
-   (`mowbite-kernel-start`) counts one start down and restarts into it; any doubt stays on the fixed kernel. That
-   restart empties `/run`: order the starter after the crash record of step 4 and let it take the record along, or
-   nobody notices a crash of the kernel from the app. The record counts once, in the start that goes on. The host
-   confirms a healthy kernel (three starts). A timer (`mowbite-kernel-deadline`, 15 min) sends an unconfirmed kernel
-   back when the host never confirms, never while the fixed kernel runs. Print each decision before asking for the
-   restart, and let both units take SIGTERM as success: the restart ends them.
+   (Tron: recovery). One root helper is the only writer of it: it copies the signed package itself, reads nothing of it
+   before the signature holds, checks that signature again before the write and writes only the image of that package;
+   it checks the board and selects the kernel with one start only after the read back. Keep its state in a folder of
+   root beside the data of the OS (Tron: `/userdata/mowbite-kernel`), never inside it, where the user of the OS could
+   swap the folder, and let every step refuse a state that anyone but root may change; the starter then stays on the
+   fixed kernel. Early in each start the starter (`mowbite-kernel-start`) counts one start down and restarts into it;
+   any doubt stays on the fixed kernel. That restart empties `/run`: order the starter after the crash record of step 4
+   and let it take the record along, or nobody notices a crash of the kernel from the app. The record counts once, in
+   the start that goes on. The host confirms a healthy kernel (three starts). A timer (`mowbite-kernel-deadline`, 15
+   min) sends an unconfirmed kernel back when the host never confirms, never while the fixed kernel runs. Print each
+   decision before asking for the restart, and let both units take SIGTERM as success: the restart ends them.
    `update.json` beside `checks.json` gives the host the battery minimum for a kernel update and the times the app
    shows around the restarts (`expected_s`, `guide_after_s`, `battery_after_s`, `check_s`), measured on the mower.
 7. The host offers kernels as `kernel` of `update.status` (`host/mowbite_host/kernel_update.py`) once the mower runs

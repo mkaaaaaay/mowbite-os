@@ -66,11 +66,11 @@ class FakeTron:
     def _status(self):
         return None
 
-    def _stage(self, folder):
-        with open(os.path.join(folder, "kernel.json")) as f:
-            release = json.load(f)["release"]
-        if sorted(os.listdir(folder)) != ["boot.itb", "kernel.json", "modules.tar"]:
+    def _stage(self, package):
+        if not os.path.isfile(package + ".sig"):
             return "PACKAGE"
+        with tarfile.open(package) as tar:
+            release = json.load(tar.extractfile("kernel.json"))["release"]
         if release in (self.running, self.boot):
             return "SAME_KERNEL"
         self.state = {"release": release, "replaced": self.selection and self.selection["release"],
@@ -133,6 +133,7 @@ class BootedOs(FakeOs):
 
 class KernelBase(Base):
     def setUp(self):
+        self.addCleanup(os.umask, os.umask(0o022))
         super().setUp()
         self.fake = BootedOs(self.paths)
         self.tron = FakeTron()
@@ -258,9 +259,6 @@ class PackageTest(KernelBase):
                               os.path.join(self.root, "stage"), self.paths.signers)
         self.assertEqual((staged.revision, staged.serial, staged.meta["platforms"]), (K12, 12, ["tron"]))
         self.assertIsNone(staged.meta["date"])
-        folder = bundle.unpack_kernel(staged, os.path.join(self.root, "unpacked"))
-        self.assertEqual(sorted(os.listdir(folder)), ["boot.itb", "kernel.json", "modules.tar"])
-        self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
 
     def test_a_package_with_other_files_a_wrong_size_or_release_is_no_bundle(self):
         bad = ({"files_in": {"extra": b"x"}}, {"said": {"boot_itb": {"size": 1, "sha256": "0" * 64}}},
@@ -610,18 +608,12 @@ class SwitchTest(KernelBase):
 
     def test_what_kernel_write_refuses_of_a_package_ends_refused(self):
         for code, reason in (("PACKAGE", "BAD_BUNDLE"), ("SPACE", "UPDATE_NO_SPACE"),
-                             ("NOT_APPROVED", "PLATFORM_MISMATCH"), ("BUSY", "BUSY"),
-                             ("SAME_KERNEL", "KERNEL_WRITE_FAILED"), ("DEVICE", "KERNEL_WRITE_FAILED")):
+                             ("NOT_APPROVED", "PLATFORM_MISMATCH"), ("BUSY", "BUSY"), ("SIGNATURE", "BAD_SIGNATURE"),
+                             ("SAME_KERNEL", "KERNEL_WRITE_FAILED"), ("DEVICE", "KERNEL_WRITE_FAILED"),
+                             ("STATE_UNSAFE", "KERNEL_WRITE_FAILED")):
             self.tron.refuse = {"stage": code}
             last = self.install()
             self.assertEqual((last["result"], last["reason"], self.tron.reboots), ("refused", reason, 0), code)
-
-    def test_no_room_to_unpack_the_package(self):
-        margin, bundle.SPACE_MARGIN = bundle.SPACE_MARGIN, 1 << 60
-        self.addCleanup(setattr, bundle, "SPACE_MARGIN", margin)
-        last = self.install()
-        self.assertEqual((last["result"], last["reason"]), ("refused", "UPDATE_NO_SPACE"))
-        self.assertNotIn("stage", self.tron.calls)
 
     def test_a_restart_that_fails_takes_the_selection_back(self):
         self.tron.reboot_code = 1
@@ -671,9 +663,11 @@ class CheckTest(KernelBase):
         os.remove(self.paths.prefix + "/sys/mcu")
         self.write(self.paths.uptime, "600.01 1.00\n")
         self.settle()
-        note = files.read_json(self.paths.kernel_fallback)
-        self.assertEqual((note["reason"], note["release"]), ("UNHEALTHY", K12))
+        note = files.read_json(self.paths.kernel_unhealthy)
+        self.assertEqual(note["release"], K12)
         self.assertIn("mcu", note["message"])
+        # The folder of kernel-write is written by kernel-write only.
+        self.assertFalse(os.path.exists(os.path.dirname(self.paths.kernel_fallback)))
         self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
         status = self.updater.status()
         self.assertEqual((status["phase"], status["kernel"]["restart"]["slot"]), ("checking", "boot"))
@@ -692,7 +686,7 @@ class CheckTest(KernelBase):
         self.assertEqual(self.events, [{"type": "KERNEL_FELL_BACK", "reason": "UNHEALTHY", "release": K12,
                                         "severity": "warning", "resume": "auto"}])
         self.assertEqual(self.tron.reboots, 2)
-        self.assertFalse(os.path.exists(self.paths.kernel_fallback))
+        self.assertFalse(os.path.exists(self.paths.kernel_unhealthy))
         self.assertFalse(os.path.exists(self.paths.hold))
         self.assertFalse(self.updater.busy())
         # Not offered by itself again, and told once.
@@ -731,7 +725,7 @@ class CheckTest(KernelBase):
         self.assertEqual(self.shown()["fallback"]["reason"], "UNHEALTHY")
         self.assertFalse(self.updater.busy())
         self.assertFalse(os.path.exists(self.paths.hold))
-        self.assertFalse(os.path.exists(self.paths.kernel_fallback))
+        self.assertFalse(os.path.exists(self.paths.kernel_unhealthy))
 
     def test_a_plan_soon_keeps_no_unhealthy_kernel_from_going_back(self):
         self.unhealthy()
@@ -772,22 +766,25 @@ class CheckTest(KernelBase):
         self.updater.join()
         self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
         self.assertTrue(self.held())
-        self.assertIn("too old", files.read_json(self.paths.kernel_fallback)["message"])
+        self.assertIn("too old", files.read_json(self.paths.kernel_unhealthy)["message"])
 
     def test_a_note_that_cannot_be_written_keeps_nothing_from_going_back(self):
         self.unhealthy()
-        write_json = files.write_json
 
-        def full(path, value, *args, **kwargs):
-            if path in (self.paths.kernel_pending, self.paths.kernel_fallback):
-                raise OSError(28, "No space left on device")
-            return write_json(path, value, *args, **kwargs)
+        def full(write):
+            def written(path, *args, **kwargs):
+                if path in (self.paths.kernel_pending, self.paths.kernel_unhealthy):
+                    raise OSError(28, "No space left on device")
+                return write(path, *args, **kwargs)
+            return written
 
-        with mock.patch.object(files, "write_json", full):
+        with mock.patch.object(files, "write_json", full(files.write_json)), \
+                mock.patch.object(files, "write_new", full(files.write_new)):
             self.updater.kernel_due()
             self.updater.join()
         self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
         self.assertTrue(self.held())
+        self.assertFalse(os.path.exists(self.paths.kernel_unhealthy))
 
     def test_a_full_disk_at_boot_leaves_the_os_held(self):
         self.by_hand()
@@ -866,7 +863,7 @@ class CheckTest(KernelBase):
         # Not taken back either: the selection stays for the deadline of the platform.
         self.assertTrue(self.updater.busy())
         self.assertEqual((self.tron.reboots, self.tron.selection["release"]), (1, K12))
-        self.assertFalse(os.path.exists(self.paths.kernel_fallback))
+        self.assertFalse(os.path.exists(self.paths.kernel_unhealthy))
         self.write(self.paths.uptime, "5000 1\n")
         time.sleep(0.3)
         self.assertTrue(self.updater._working)
@@ -1286,13 +1283,16 @@ class CheckTest(KernelBase):
         self.assertFalse(os.path.exists(self.paths.kernel_pending))
 
     def test_a_note_of_another_fall_back_does_not_speak_for_this_one(self):
-        os.makedirs(os.path.dirname(self.paths.kernel_fallback), exist_ok=True)
+        notes = self.paths.kernel_fallback, self.paths.kernel_unhealthy
         # Left by an earlier update of the same release: gone with the switch.
-        files.write_json(self.paths.kernel_fallback, {"reason": "DEADLINE", "release": K12, "t": 5})
+        for note in notes:
+            os.makedirs(os.path.dirname(note), exist_ok=True)
+            files.write_json(note, {"release": K12, "t": 5})
         self.install()
-        self.assertFalse(os.path.exists(self.paths.kernel_fallback))
+        self.assertEqual([os.path.exists(note) for note in notes], [False, False])
         # One of another release tells nothing of this.
-        files.write_json(self.paths.kernel_fallback, {"reason": "DEADLINE", "release": K13, "t": 5})
+        for note in notes:
+            files.write_json(note, {"release": K13, "t": 5})
         self.tron.restart()
         self.restart()
         self.settle()
@@ -1333,7 +1333,7 @@ class CheckTest(KernelBase):
         self.restart()
         self.write(self.paths.uptime, "700 1\n")
         self.settle()
-        self.assertEqual((self.tron.reboots, files.read_json(self.paths.kernel_fallback)["reason"]), (2, "UNHEALTHY"))
+        self.assertEqual((self.tron.reboots, files.read_json(self.paths.kernel_unhealthy)["release"]), (2, K12))
 
     def test_never_a_restart_on_the_fixed_kernel(self):
         # The update waits, the fixed kernel runs and nothing on it is healthy: a result, no restart.
@@ -1363,7 +1363,7 @@ class CheckTest(KernelBase):
                 {**good, **change}[key] for key in ("running", "boot", "selection"))
             self.assertFalse(tool._restart_unhealthy(K12, "not healthy"), change)
             self.assertEqual(self.tron.reboots, 1, change)
-            self.assertFalse(os.path.exists(self.paths.kernel_fallback), change)
+            self.assertFalse(os.path.exists(self.paths.kernel_unhealthy), change)
         self.tron.running, self.tron.boot, self.tron.selection = good["running"], good["boot"], good["selection"]
         self.assertTrue(tool._restart_unhealthy(K12, "not healthy"))
         self.assertEqual(self.tron.reboots, 2)
@@ -1420,6 +1420,7 @@ class CheckTest(KernelBase):
         for code, reason in (("SHA_MISMATCH", "SHA_MISMATCH"), ("NO_MODULES", "NO_MODULES"),
                              ("SELECTION_DAMAGED", "SELECTION_DAMAGED"), ("NOT_BOOT_KERNEL", "NOT_BOOT_KERNEL"),
                              ("DEVICE", "STARTER_DEVICE"), ("IO", "STARTER_IO"), ("ERROR", "STARTER_ERROR"),
+                             ("STATE_UNSAFE", "STARTER_ERROR"),
                              ("SOMETHING_NEW", "STARTER_ERROR")):
             self.setUp()
             self.install()
@@ -1935,6 +1936,53 @@ class RealWriterTest(KernelBase):
         last = self.settle()
         self.assertEqual((last["result"], self.shown()["fallback"]["reason"]), ("rolled_back", "COUNT_EXHAUSTED"))
         self.assertEqual((self.tron.selection(), self.tron.reboots), (None, 1))
+
+    def test_the_writer_takes_nothing_but_the_signed_package_whatever_happens_before_it_writes(self):
+        folder = os.path.join(self.paths.prefix, "userdata/mowbite-kernel")
+        foreign = self.tron.members(K13)["boot.itb"]
+
+        def swapped(name, data):
+            with open(os.path.join(folder, "stage", name), "wb") as f:
+                f.write(data)
+
+        for name, step, change, reason in (
+                ("the image", "recovery", lambda: swapped("image", foreign), "KERNEL_WRITE_FAILED"),
+                ("the package", "recovery", lambda: swapped("package.tar.gz", b"x"), "KERNEL_WRITE_FAILED"),
+                ("the folder", "recovery", lambda: os.chmod(folder, 0o770), "KERNEL_WRITE_FAILED"),
+                ("what the host checked", "stage", lambda: self.write(
+                    os.path.join(self.paths.stage, "install", "bundle.tar.gz"), "x"), "BAD_SIGNATURE")):
+            with self.subTest(name):
+                self.setUp()
+                vendor = self.recovery()
+
+                def run(argv, tron=self.tron, step=step, change=change, **kwargs):
+                    if argv[1:2] == [step]:
+                        change()
+                    return tron(argv, **kwargs)
+
+                self.updater.run = run
+                last = self.install()
+                self.assertEqual((last["result"], last["reason"]),
+                                 ("refused" if step == "stage" else "failed", reason))
+                self.assertEqual((self.tron.reboots, self.recovery()), (0, vendor))
+                self.assertFalse(os.path.exists(os.path.join(folder, "select.json")))
+                self.tearDown()
+        self.setUp()
+
+    def test_what_a_power_cut_at_the_gate_left_staged_goes(self):
+        code, out, _ = self.tron(["kernel-write", "stage", self.package(K12)])
+        self.assertEqual((code, json.loads(out)["state"]["step"]), (0, "staged"))
+        self.restart()
+        # Not from under an update the owner has started meanwhile.
+        with mock.patch.object(self.updater, "busy", lambda: True):
+            self.updater._kernel_at_start()
+        self.assertEqual(json.loads(self.tron(["kernel-write", "status"])[1])["state"]["step"], "staged")
+        self.settle()
+        self.assertFalse(self.updater.busy())
+        self.assertIsNone(json.loads(self.tron(["kernel-write", "status"])[1])["state"])
+        self.assertEqual(os.listdir(os.path.join(self.paths.prefix, "usr/lib/modules")), [K11])
+        self.assertFalse(os.path.exists(os.path.join(self.paths.prefix, "userdata/mowbite-kernel/stage")))
+        self.assertEqual((self.tron.reboots, self.updater.state["last"], self.shown()["fallback"]), (0, None, None))
 
     def test_a_package_the_writer_refuses_restarts_nothing(self):
         members = self.tron.members(K12)

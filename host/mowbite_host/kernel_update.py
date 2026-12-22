@@ -270,9 +270,7 @@ class KernelUpdates:
         bundle.check_platform(staged, self.platform())
         self._check_abort()
         self._set_phase("unpacking")
-        bundle.check_space(staged, self.inbox.install_stage())
-        folder = bundle.unpack_kernel(staged, os.path.join(self.inbox.install_stage(), "kernel"), self._progress())
-        self._kernel_call("stage", folder)
+        self._kernel_call("stage", staged.path)
         self._set_phase("waiting_gate")
 
     # prepare, the gate, switch; every end but the restart gives the hold back and leaves nothing staged.
@@ -318,7 +316,7 @@ class KernelUpdates:
             self._phase_to("switching", component=KERNEL, revision=release)
         self._changed()
         # A note of an earlier fall back would speak for this update.
-        files.remove(self.paths.kernel_fallback)
+        kernel.forget_fallback(self.paths)
         try:
             try:
                 self._kernel_call("recovery" if op == "install" else "deselect")
@@ -538,6 +536,8 @@ class KernelUpdates:
             return
         self._count_kernel_crash()
         selection, start = seen.get("selection"), seen.get("start")
+        if selection is None and seen.get("state") is not None:
+            self._drop_staged()
         if kernel.slot(seen) == "boot":
             decided = isinstance(start, dict) and start.get("decision") != "recovery"
             # A note of this start about another selection, or one told in this boot already, tells nothing new.
@@ -551,6 +551,17 @@ class KernelUpdates:
                 self._changed()
         elif seen.get("running") == kernel.selected(seen):
             threading.Thread(target=self._confirm_again, name="kernel-confirm", daemon=True).start()
+
+    # What an update had staged when the power went at its gate: nothing goes on with it.
+    def _drop_staged(self):
+        with self._lock:
+            if self.busy():
+                return
+            self._working = True
+        try:
+            self._kernel_try("cleanup")
+        finally:
+            self._working = False
 
     # A healthy start of the selected kernel gives it all its starts again; what an update left staged goes then.
     def _confirm_again(self):
@@ -598,7 +609,7 @@ class KernelUpdates:
         self._kernel_try("deselect")
         self._hold_on()
         self._kernel_try("cleanup")
-        files.remove(self.paths.kernel_fallback)
+        kernel.forget_fallback(self.paths)
         with self._lock:
             entry = self.state["kernel"]
             entry["fallback"] = {"reason": reason, "release": release, "t": int(time.time()), "told": False,
@@ -817,14 +828,13 @@ class KernelUpdates:
             return None
         print(f"kernel: {release} is not healthy, back to the fixed kernel {fixed}: {line}", flush=True)
         try:
-            os.makedirs(os.path.dirname(self.paths.kernel_fallback), mode=0o700, exist_ok=True)
-            files.write_json(self.paths.kernel_fallback,
-                             {"reason": "UNHEALTHY", "release": release, "t": int(time.time()), "message": line[:500]})
+            files.write_json(self.paths.kernel_unhealthy,
+                             {"release": release, "t": int(time.time()), "message": line[:500]})
         except OSError as error:
-            print(f"kernel: {self.paths.kernel_fallback}: {error}", flush=True)
+            print(f"kernel: {self.paths.kernel_unhealthy}: {error}", flush=True)
         gone = seen if seen.get("selection") is None else self._kernel_try("deselect")
         if gone is None or gone.get("selection") is not None:
-            files.remove(self.paths.kernel_fallback)
+            files.remove(self.paths.kernel_unhealthy)
             return None
         # Deselected the fixed kernel starts next, whoever restarts the mower: the note stays for it.
         return self._kernel_restart_now("boot")

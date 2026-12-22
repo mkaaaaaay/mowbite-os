@@ -26,8 +26,8 @@ STARTER_REASONS = {"SHA_MISMATCH": "SHA_MISMATCH", "COUNT_EXHAUSTED": "COUNT_EXH
                    "SELECTION_DAMAGED": "SELECTION_DAMAGED", "NOT_BOOT_KERNEL": "NOT_BOOT_KERNEL",
                    "DEVICE": "STARTER_DEVICE", "IO": "STARTER_IO"}
 # A refusal of kernel-write as a reason of UPDATE; any other is KERNEL_WRITE_FAILED.
-WRITER_REASONS = {"PACKAGE": "BAD_BUNDLE", "SPACE": "UPDATE_NO_SPACE", "NOT_APPROVED": bundle.PLATFORM_MISMATCH,
-                  "BUSY": "BUSY"}
+WRITER_REASONS = {"PACKAGE": "BAD_BUNDLE", "SIGNATURE": "BAD_SIGNATURE", "SPACE": "UPDATE_NO_SPACE",
+                  "NOT_APPROVED": bundle.PLATFORM_MISMATCH, "BUSY": "BUSY"}
 # kernel-write reads recovery back and unpacks modules: its longest step by far stays below this (s).
 WRITER_TIMEOUT = 600
 # status only reads; it is asked for before MowBite OS starts and from the main loop of the host.
@@ -222,12 +222,20 @@ def unconfirmed(seen, release):
 # Why the fixed kernel runs although release was selected: UNHEALTHY when the note of the host or of the platform's
 # deadline says so for it, else the reason of the starter.
 def fallback_reason(paths, seen, release):
-    note = files.read_json(paths.kernel_fallback)
-    if note is not None and note.get("release") == release:
+    if any((files.read_json(note) or {}).get("release") == release for note in _fallback_notes(paths)):
         return "UNHEALTHY"
     start = seen.get("start")
     code = start.get("reason") if isinstance(start, dict) else None
     return STARTER_REASONS.get(code, "STARTER_ERROR")
+
+
+def forget_fallback(paths):
+    for note in _fallback_notes(paths):
+        files.remove(note)
+
+
+def _fallback_notes(paths):
+    return paths.kernel_unhealthy, paths.kernel_fallback
 
 
 # Whether a kernel on trial of the installer waits in recovery (kernel-trial.json names what recovery holds) that is

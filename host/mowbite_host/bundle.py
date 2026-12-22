@@ -10,8 +10,8 @@ run as root, but the host itself, and a bundle of the planner, the app or the ho
 
 The kernel of a Tron comes as the package of platform/tron/kernel/package.sh, the same file the installer takes: a
 tar.gz of kernel.json, boot.itb and modules.tar without a folder, signed for mowbite-kernel. Its revision is the
-release of the kernel, its serial the build number in it. The host only unpacks it; kernel-write of the rootfs checks
-and writes it.
+release of the kernel, its serial the build number in it. The host hands it on as it is; kernel-write of the rootfs
+checks its signature again, unpacks and writes it.
 """
 import json
 import os
@@ -232,19 +232,6 @@ def read_kernel_meta(path):
     meta = {"format": FORMAT, "component": KERNEL, "revision": said["release"], "serial": build, "date": None,
             "platforms": [said["platform"]], "kernel": said}
     return meta, sum(sizes.values())
-
-
-# The three files of a staged kernel package in folder, new and for root only; the folder.
-def unpack_kernel(staged, folder, progress=None):
-    shutil.rmtree(folder, ignore_errors=True)
-    os.makedirs(folder, mode=0o700)
-    try:
-        with tarfile.open(staged.path) as tar:
-            tar.extractall(folder, members=_counted(tar, staged.size, progress) if progress else None, filter="data")
-    except (tarfile.TarError, OSError) as error:
-        shutil.rmtree(folder, ignore_errors=True)
-        raise Refused("BAD_BUNDLE", f"the kernel package cannot be unpacked: {error}")
-    return folder
 
 
 # What bundle.json of the planner and the app has to name, and the file the component is used through.
