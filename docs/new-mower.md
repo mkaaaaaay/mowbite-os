@@ -643,9 +643,11 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
 
 1. Identify the vendor's kernel source and config diffs (Tron: Rockchip rkr8 via `/proc/kallsyms` and
    `test/compare-syms.py`).
-2. Build on the newest branch maintained by the SoC vendor. Keep vendor overrides in `vendor.config` and your own
-   changes in `tron.config` with rationale. Preserve dependencies selected by removed options and compare against the
-   vendor's `/proc/config.gz`.
+2. Build on the newest branch maintained by the SoC vendor. Where it lags behind the stable releases of kernel.org,
+   merge them at build time (Tron: `stable.py`, one rule per conflict, the result pinned by its tree id), and check the
+   files both sides changed: a merge without a conflict can still put a change into the wrong function. Keep vendor
+   overrides in `vendor.config` and your own changes in `tron.config` with rationale. Preserve dependencies selected by
+   removed options and compare against the vendor's `/proc/config.gz`.
 3. Maintain the device tree as source on the new branch; verify property names against updated drivers and check for pin
    conflicts (`pinclash.py`).
 4. Use a kernel release suffix ending in `-mowbite` (which `mowbite-host` recognizes as a MowBite kernel) so vendor

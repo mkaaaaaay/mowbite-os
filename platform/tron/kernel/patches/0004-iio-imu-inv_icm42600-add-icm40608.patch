@@ -92,7 +92,7 @@ index 8da15cd..14d6d75 100644
 +	}
  
  	/*
- 	 * clock period is 32kHz (31250ns)
+ 	 * clock period is 8kHz (125000ns)
 diff --git a/drivers/iio/imu/inv_icm42600/inv_icm42600_i2c.c b/drivers/iio/imu/inv_icm42600/inv_icm42600_i2c.c
 index ebb31b3..58a1116 100644
 --- a/drivers/iio/imu/inv_icm42600/inv_icm42600_i2c.c

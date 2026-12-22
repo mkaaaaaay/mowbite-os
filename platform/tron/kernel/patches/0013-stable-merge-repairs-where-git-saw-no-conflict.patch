@@ -1,0 +1,224 @@
+stable merge: repairs where git saw no conflict
+
+What the merge of the stable releases (stable.py) gets wrong without a
+conflict, or with Rockchip's own lines in code that stable changed:
+
+- irq-gic-v3-its: variables only Rockchip's allocation used stay behind.
+- Rockchip's camera and CAN drivers: a reset is asked for by its kind, no
+  longer by two switches.
+- motorcomm: Rockchip's clock setup still reads the device tree itself.
+- bcmdhd: the length of a MAC address as text has a name in the kernel now,
+  without the closing zero.
+- rockchip-otp: the unlock of the read function landed in the write
+  function, which only Rockchip has.
+- 8250_core: Rockchip keeps the line number the port asked for.
+- tcpm: Rockchip registers the alternate modes of a partner only as host.
+
+diff --git a/drivers/irqchip/irq-gic-v3-its.c b/drivers/irqchip/irq-gic-v3-its.c
+--- a/drivers/irqchip/irq-gic-v3-its.c
++++ b/drivers/irqchip/irq-gic-v3-its.c
+@@ -2395,7 +2395,6 @@
+ 	u32 alloc_pages, psz;
+ 	struct page *page;
+ 	void *base;
+-	gfp_t gfp_flags;
+ 
+ 	psz = baser->psz;
+ 	alloc_pages = (PAGE_ORDER_TO_SIZE(order) / psz);
+@@ -3494,7 +3493,6 @@
+ 	int nr_ites;
+ 	int id_bits;
+ 	int sz;
+-	gfp_t gfp_flags;
+ 
+ 	if (!its_alloc_device_table(its, dev_id))
+ 		return NULL;
+@@ -5249,7 +5247,6 @@
+ 	struct page *page;
+ 	u32 ctlr;
+ 	int err;
+-	gfp_t gfp_flags;
+ 
+ 	its_enable_quirks(its);
+ 
+diff --git a/drivers/media/platform/rockchip/aiisp/hw.c b/drivers/media/platform/rockchip/aiisp/hw.c
+--- a/drivers/media/platform/rockchip/aiisp/hw.c
++++ b/drivers/media/platform/rockchip/aiisp/hw.c
+@@ -332,7 +332,7 @@
+ 	hw_dev->clk_rate_tbl = match_data->clk_rate_tbl;
+ 	hw_dev->num_clk_rate_tbl = match_data->num_clk_rate_tbl;
+ 
+-	hw_dev->reset = devm_reset_control_array_get(dev, false, false);
++	hw_dev->reset = devm_reset_control_array_get_exclusive(dev);
+ 	if (IS_ERR(hw_dev->reset)) {
+ 		dev_dbg(dev, "failed to get reset\n");
+ 		hw_dev->reset = NULL;
+diff --git a/drivers/media/platform/rockchip/avsp/avsp.c b/drivers/media/platform/rockchip/avsp/avsp.c
+--- a/drivers/media/platform/rockchip/avsp/avsp.c
++++ b/drivers/media/platform/rockchip/avsp/avsp.c
+@@ -675,7 +675,7 @@
+ 	avsp->clk_rate_tbl = match_data->clk_rate_tbl;
+ 	avsp->clk_rate_tbl_num = match_data->clk_rate_tbl_num;
+ 
+-	avsp->reset = devm_reset_control_array_get(dev, false, false);
++	avsp->reset = devm_reset_control_array_get_exclusive(dev);
+ 	if (IS_ERR(avsp->reset)) {
+ 		RKAVSP_INFO("failed to get cru reset\n");
+ 		avsp->reset = NULL;
+diff --git a/drivers/media/platform/rockchip/fec/hw.c b/drivers/media/platform/rockchip/fec/hw.c
+--- a/drivers/media/platform/rockchip/fec/hw.c
++++ b/drivers/media/platform/rockchip/fec/hw.c
+@@ -263,7 +263,7 @@
+ 	hw_dev->clk_rate_tbl_num = match_data->clk_rate_tbl_num;
+ 	hw_dev->curr_clk_rate = 0;
+ 
+-	hw_dev->reset = devm_reset_control_array_get(dev, false, false);
++	hw_dev->reset = devm_reset_control_array_get_exclusive(dev);
+ 	if (IS_ERR(hw_dev->reset)) {
+ 		dev_info(dev, "failed to get cru reset, error = %ld\n", PTR_ERR(hw_dev->reset));
+ 		hw_dev->reset = NULL;
+diff --git a/drivers/media/platform/rockchip/isp/hw.c b/drivers/media/platform/rockchip/isp/hw.c
+--- a/drivers/media/platform/rockchip/isp/hw.c
++++ b/drivers/media/platform/rockchip/isp/hw.c
+@@ -1488,7 +1488,7 @@
+ 	if (!ret && clk_rate)
+ 		hw_dev->is_assigned_clk = true;
+ 
+-	hw_dev->reset = devm_reset_control_array_get(dev, false, false);
++	hw_dev->reset = devm_reset_control_array_get_exclusive(dev);
+ 	if (IS_ERR(hw_dev->reset)) {
+ 		dev_dbg(dev, "failed to get reset\n");
+ 		hw_dev->reset = NULL;
+diff --git a/drivers/media/platform/rockchip/ispp/hw.c b/drivers/media/platform/rockchip/ispp/hw.c
+--- a/drivers/media/platform/rockchip/ispp/hw.c
++++ b/drivers/media/platform/rockchip/ispp/hw.c
+@@ -375,7 +375,7 @@
+ 	hw_dev->clk_rate_tbl = match_data->clk_rate_tbl;
+ 	hw_dev->clk_rate_tbl_num = match_data->clk_rate_tbl_num;
+ 
+-	hw_dev->reset = devm_reset_control_array_get(dev, false, false);
++	hw_dev->reset = devm_reset_control_array_get_exclusive(dev);
+ 	if (IS_ERR(hw_dev->reset)) {
+ 		dev_info(dev, "failed to get cru reset\n");
+ 		hw_dev->reset = NULL;
+diff --git a/drivers/media/platform/rockchip/vpss/hw.c b/drivers/media/platform/rockchip/vpss/hw.c
+--- a/drivers/media/platform/rockchip/vpss/hw.c
++++ b/drivers/media/platform/rockchip/vpss/hw.c
+@@ -933,7 +933,7 @@
+ 	}
+ 	hw_dev->clks_num = match_data->clks_num;
+ 
+-	hw_dev->reset = devm_reset_control_array_get(dev, false, false);
++	hw_dev->reset = devm_reset_control_array_get_exclusive(dev);
+ 	if (IS_ERR(hw_dev->reset)) {
+ 		dev_info(dev, "failed to get cru reset\n");
+ 		hw_dev->reset = NULL;
+diff --git a/drivers/net/can/rockchip/rk3576_can.c b/drivers/net/can/rockchip/rk3576_can.c
+--- a/drivers/net/can/rockchip/rk3576_can.c
++++ b/drivers/net/can/rockchip/rk3576_can.c
+@@ -1187,7 +1187,7 @@
+ 	}
+ 	rcan = netdev_priv(ndev);
+ 
+-	rcan->reset = devm_reset_control_array_get(&pdev->dev, false, false);
++	rcan->reset = devm_reset_control_array_get_exclusive(&pdev->dev);
+ 	if (IS_ERR(rcan->reset)) {
+ 		if (PTR_ERR(rcan->reset) != -EPROBE_DEFER)
+ 			dev_err(&pdev->dev, "failed to get can reset lines\n");
+diff --git a/drivers/net/can/rockchip/rockchip_can.c b/drivers/net/can/rockchip/rockchip_can.c
+--- a/drivers/net/can/rockchip/rockchip_can.c
++++ b/drivers/net/can/rockchip/rockchip_can.c
+@@ -724,7 +724,7 @@
+ 		return err;
+ 	}
+ 
+-	rcan->reset = devm_reset_control_array_get(&pdev->dev, false, false);
++	rcan->reset = devm_reset_control_array_get_exclusive(&pdev->dev);
+ 	if (IS_ERR(rcan->reset)) {
+ 		if (PTR_ERR(rcan->reset) != -EPROBE_DEFER)
+ 			dev_err(&pdev->dev, "failed to get rcan reset lines\n");
+diff --git a/drivers/net/can/rockchip/rockchip_canfd.c b/drivers/net/can/rockchip/rockchip_canfd.c
+--- a/drivers/net/can/rockchip/rockchip_canfd.c
++++ b/drivers/net/can/rockchip/rockchip_canfd.c
+@@ -1076,7 +1076,7 @@
+ 		return err;
+ 	}
+ 
+-	rcan->reset = devm_reset_control_array_get(&pdev->dev, false, false);
++	rcan->reset = devm_reset_control_array_get_exclusive(&pdev->dev);
+ 	if (IS_ERR(rcan->reset)) {
+ 		if (PTR_ERR(rcan->reset) != -EPROBE_DEFER)
+ 			dev_err(&pdev->dev, "failed to get canfd reset lines\n");
+diff --git a/drivers/net/phy/motorcomm.c b/drivers/net/phy/motorcomm.c
+--- a/drivers/net/phy/motorcomm.c
++++ b/drivers/net/phy/motorcomm.c
+@@ -10,6 +10,7 @@
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/netdevice.h>
++#include <linux/of.h>
+ #include <linux/of_device.h>
+ #include <linux/phy.h>
+ #include <linux/property.h>
+diff --git a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_android.c b/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_android.c
+--- a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_android.c
++++ b/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_android.c
+@@ -1958,8 +1958,7 @@
+ 	int ret;
+ 	struct ether_addr p2pdev_addr;
+ 
+-#define MAC_ADDR_STR_LEN 18
+-	if (total_len < MAC_ADDR_STR_LEN) {
++	if (total_len < MAC_ADDR_STR_LEN + 1) {
+ 		DHD_ERROR(("wl_android_get_p2p_dev_addr: buflen %d is less than p2p dev addr\n",
+ 			total_len));
+ 		return -1;
+diff --git a/drivers/nvmem/rockchip-otp.c b/drivers/nvmem/rockchip-otp.c
+--- a/drivers/nvmem/rockchip-otp.c
++++ b/drivers/nvmem/rockchip-otp.c
+@@ -880,6 +880,9 @@
+ 
+ 	clk_bulk_disable_unprepare(otp->data->num_clks, otp->clks);
+ 
++unlock:
++	mutex_unlock(&otp->mutex);
++
+ 	return ret;
+ }
+ 
+@@ -909,9 +912,6 @@
+ 	}
+ 
+ 	clk_bulk_disable_unprepare(otp->data->num_clks, otp->clks);
+-
+-unlock:
+-	mutex_unlock(&otp->mutex);
+ 
+ 	return ret;
+ }
+diff --git a/drivers/tty/serial/8250/8250_core.c b/drivers/tty/serial/8250/8250_core.c
+--- a/drivers/tty/serial/8250/8250_core.c
++++ b/drivers/tty/serial/8250/8250_core.c
+@@ -751,6 +751,9 @@
+ 	uart->rs485_stop_tx	= up->rs485_stop_tx;
+ 	uart->lsr_save_mask	= up->lsr_save_mask;
+ 	uart->dma		= up->dma;
++#ifdef CONFIG_ARCH_ROCKCHIP
++	uart->port.line		= up->port.line;
++#endif
+ 
+ 	/* Take tx_loadsz from fifosize if it wasn't set separately */
+ 	if (uart->port.fifosize && !uart->tx_loadsz)
+diff --git a/drivers/usb/typec/tcpm/tcpm.c b/drivers/usb/typec/tcpm/tcpm.c
+--- a/drivers/usb/typec/tcpm/tcpm.c
++++ b/drivers/usb/typec/tcpm/tcpm.c
+@@ -1969,7 +1969,8 @@
+ 			return 1;
+ 		}
+ 
+-		tcpm_register_partner_altmodes(port);
++		if (port->data_role == TYPEC_HOST)
++			tcpm_register_partner_altmodes(port);
+ 	} else if (rx_sop_type == TCPC_TX_SOP_PRIME) {
+ 		modep = &port->mode_data_prime;
+ 		modep->svid_index++;
