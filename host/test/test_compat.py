@@ -125,7 +125,8 @@ class CompatTest(unittest.TestCase):
         self.assertEqual(set(updater.COMPONENTS), {*paths.PLACES, "host"})
         self.assertEqual({*updater.COMPONENTS, updater.KERNEL}, set(bundle.MAX_BUNDLE))
         self.assertEqual(sorted(updater.AUTO_ORDER), sorted(updater.COMPONENTS))
-        self.assertEqual({c for c, (_, overlay) in paths.PLACES.items() if overlay}, set(compat.CHECKS))
+        overlays = {c for c, (_, overlay) in paths.PLACES.items() if overlay}
+        self.assertEqual({*overlays, updater.KERNEL}, set(compat.CHECKS))
 
     # The app learns the components and the reasons of the host from the catalog of the OS.
     def test_the_catalog_names_them(self):
