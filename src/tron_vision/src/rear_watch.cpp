@@ -267,9 +267,6 @@ bool RearWatch::Poll(double now, ObstacleReport& report) {
     return false;
   }
   asked_ = true;
-  if (worker_ && busy_ && now - job_->submitted > config_.hang_s) {
-    Stop("inference has not ended after " + Fixed(config_.hang_s, "%.1f") + " s", now, false);
-  }
   InferenceWorker::Result result;
   if (worker_ && busy_ && worker_->Take(result)) {
     busy_ = false;
@@ -305,6 +302,9 @@ bool RearWatch::Poll(double now, ObstacleReport& report) {
         }
       }
     }
+  } else if (worker_ && busy_ && now - job_->submitted > config_.hang_s) {
+    // Only without a result: one that came after the last request ended waits here for the next.
+    Stop("inference has not ended after " + Fixed(config_.hang_s, "%.1f") + " s", now, false);
   }
   SightReason reason = SightReason::kNone;
   std::string detail;

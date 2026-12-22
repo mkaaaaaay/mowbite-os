@@ -530,6 +530,23 @@ TEST(RearWatch, AResultAfterTheRequestEndedIsDropped) {
   EXPECT_EQ(rig.Watch().Status().analyses, 0U);
 }
 
+// The request ends while the model runs and the next one comes long after: the run has ended since, it does not hang.
+TEST(RearWatch, ARunThatOutlastsItsRequestDoesNotHang) {
+  WatchRig rig("run_ms 100\n");
+  ASSERT_TRUE(rig.Watch().Load());
+  const std::vector<uint8_t>& jpeg = Bright().jpegs[0];
+  CapturedFrame f{0, jpeg.data(), jpeg.size(), 0, 1, 50000000, -1};
+  rig.Watch().OnFrame(f, 50.0);
+  ObstacleReport report;
+  rig.request_at = -1.0;
+  EXPECT_FALSE(rig.Watch().Poll(50.01, report));
+  std::this_thread::sleep_for(1s);
+  rig.clock = rig.request_at = 50.0 + rig.config.hang_s + 1.0;
+  rig.Watch().Poll(rig.clock, report);
+  EXPECT_TRUE(rig.Watch().Ready()) << report.detail;
+  EXPECT_TRUE(rig.Analyse(report)) << report.detail;
+}
+
 TEST(RearWatch, AHangingModelStopsTheWatchNotTheProcess) {
   WatchRig rig("run_ms 1200\n");
   rig.config.hang_s = 0.5;
