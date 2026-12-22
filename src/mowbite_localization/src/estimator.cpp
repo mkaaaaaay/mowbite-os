@@ -102,6 +102,26 @@ void Estimator::SetWheelDistance(double wheel_distance) {
   wheel_distance_ = std::isfinite(wheel_distance) && wheel_distance > 0 ? wheel_distance : 0.0;
 }
 
+void Estimator::Disagree(const Eigen::Vector2d& antenna, const Moment& then) {
+  if (++disagreeing_ < kDisagreeing) return;
+  doubt_ = (antenna - AntennaPosition(then.state, Lever(then.tilt))).norm();
+}
+
+bool Estimator::Slips(const Eigen::Vector2d& antenna, const Moment& then, double t,
+                      const std::optional<ShortFix>& before) {
+  // Fixes that jumped once stay a jump, also where the way of a mower that stops for them meets them.
+  if (!before && (disagreeing_ > 0 || !last_fix_ || !last_fix_->fixed)) return false;
+  if (t - (before ? before->time : last_fix_->time) > kSlipFixAge) return false;
+  const Eigen::Vector2d expected = AntennaPosition(then.state, Lever(then.tilt));
+  const Eigen::Vector2d claimed = expected - (before ? before->expected : last_fix_->antenna);
+  const Eigen::Vector2d made = antenna - (before ? before->antenna : last_fix_->antenna);
+  const double way = claimed.norm();
+  if (!(way > 0.0) || made.norm() > kSlipShare * way) return false;
+  if (std::abs(made(0) * claimed(1) - made(1) * claimed(0)) > config_.gate.max_accuracy * way) return false;
+  short_fix_ = ShortFix{antenna, expected, t};
+  return before || Slipping(t);
+}
+
 FixResult Estimator::AddFix(const GnssFix& fix, double t) {
   if (!bias_.calibrated()) return FixResult::kNotReady;
   if (!gps_enabled_) return FixResult::kDisabled;
@@ -130,6 +150,7 @@ FixResult Estimator::AddFix(const GnssFix& fix, double t) {
   // An RTK fixed far from an estimate that rests on RTK float speaks against that float.
   if (result == FixResult::kOutlier && OnFloat()) gate_.SpendFloat();
   if (result != FixResult::kFused) contradictions_ = 0;
+  const std::optional<ShortFix> short_before = std::exchange(short_fix_, std::nullopt);
   // What the course of this fix changes the heading by.
   const double heading_before = filter_.state()(2);
   const auto turn = [&] { return WrapAngle(filter_.state()(2) - heading_before); };
@@ -144,9 +165,18 @@ FixResult Estimator::AddFix(const GnssFix& fix, double t) {
                  gate_.reason() == WarmupReason::kFirst ? std::nullopt : std::optional(gate_.reason()));
       break;
     case FixResult::kFused: {
+      // Of a mower whose wheels slip the position goes with the fix, and the course says nothing about the heading.
+      if (heading_valid_ && Contradicts(antenna, fix.accuracy, then) && Slips(antenna, then, t, short_before)) {
+        contradictions_ = 0;
+        course_.Clear();
+        SetOntoFix(antenna, fix.accuracy, then, t, 0.0, std::nullopt);
+        short_fix_ = ShortFix{antenna, antenna, t};
+        slip_time_ = t;
+        break;
+      }
       // Without a heading, and when the course just set it, the dead reckoning since the last fix went the wrong
       // way: the fix sets the position.
-      const bool turned = Course(fix, course_then(), t);
+      const bool turned = !Slipping(t) && Course(fix, course_then(), t);
       // The filter took the error of RTK float for noise: for the first RTK fixed after it the position is no
       // surer than the last float fix was. One that still contradicts is not taken, like any other.
       const double widen = OnFloat() ? last_fix_->accuracy * last_fix_->accuracy : 0.0;
@@ -173,6 +203,12 @@ FixResult Estimator::AddFix(const GnssFix& fix, double t) {
       course_.Clear();
       break;
   }
+  if (result == FixResult::kContradicting || result == FixResult::kOutlier) {
+    Disagree(antenna, MomentAt(then_time));
+  } else {
+    disagreeing_ = 0;
+    doubt_ = 0.0;
+  }
   return result;
 }
 
@@ -187,6 +223,7 @@ void Estimator::SetOntoFix(const Eigen::Vector2d& antenna, double accuracy, cons
   ShiftHistory(before);
   accuracy_.OnFix(accuracy, t);
   last_fix_ = LastFix{antenna, t, true, accuracy};
+  short_fix_.reset();
   gate_.FixedCounted();
   if (jump_reason) TellJump(before, *jump_reason);
 }
@@ -351,6 +388,10 @@ void Estimator::SetPose(const Pose2& pose) {
   speed_ = turn_rate_ = 0.0;
   gate_.Forget();
   accuracy_.Forget();
+  disagreeing_ = 0;
+  doubt_ = 0.0;
+  short_fix_.reset();
+  slip_time_.reset();
   course_.Clear();
   history_.Clear();
   last_fix_.reset();
@@ -397,8 +438,12 @@ Pose2 Estimator::pose() const {
   return Pose2{state(0), state(1), state(2)};
 }
 
+bool Estimator::Finite() const {
+  return filter_.state().allFinite() && filter_.covariance().allFinite();
+}
+
 double Estimator::HeadingAccuracy() const {
-  return heading_valid_ ? std::sqrt(std::max(0.0, filter_.covariance()(2, 2))) : kNoAccuracy;
+  return heading_valid_ && Finite() ? std::sqrt(std::max(0.0, filter_.covariance()(2, 2))) : kNoAccuracy;
 }
 
 bool Estimator::RecentGps(double t) const {
@@ -407,20 +452,20 @@ bool Estimator::RecentGps(double t) const {
 }
 
 double Estimator::PositionAccuracy(double t) const {
-  if (!gate_.initialized()) return kNoAccuracy;
+  if (!gate_.initialized() || !Finite()) return kNoAccuracy;
   // Never better than the spread of the estimate itself, with that of a valid heading over the lever of the antenna
   // (at most twice the lever). Without a valid heading that part is left out: heading_valid says it instead, and the
   // mower stands on its station or drives the straight undock line, which needs none.
   const Covariance& p = filter_.covariance();
   const double lever = lever_.norm();
   const double turn = heading_valid_ ? std::min(std::sqrt(std::max(0.0, p(2, 2))) * lever, 2.0 * lever) : 0.0;
-  return std::max(accuracy_.Value(t), std::sqrt(std::max(p(0, 0), p(1, 1))) + turn);
+  return std::max({accuracy_.Value(t), doubt_, std::sqrt(std::max(p(0, 0), p(1, 1))) + turn});
 }
 
 double Estimator::PositionAccuracyAtHeading(double t) const {
-  if (!gate_.initialized()) return kNoAccuracy;
+  if (!gate_.initialized() || !Finite()) return kNoAccuracy;
   const Covariance& p = filter_.covariance();
-  return std::max(accuracy_.Value(t), std::sqrt(std::max(p(0, 0), p(1, 1))));
+  return std::max({accuracy_.Value(t), doubt_, std::sqrt(std::max(p(0, 0), p(1, 1)))});
 }
 
 double Estimator::FixAge(double t) const {

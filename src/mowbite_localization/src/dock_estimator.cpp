@@ -316,15 +316,19 @@ bool DockEstimator::Good(double t) const {
 }
 
 double DockEstimator::PositionAccuracy(double t) const {
-  if (!Good(t)) return kNoAccuracy;
+  if (!Good(t) || !Finite()) return kNoAccuracy;
   const Covariance& p = filter_.covariance();
   const double mean = 0.5 * (p(0, 0) + p(1, 1));
   const double half = 0.5 * (p(0, 0) - p(1, 1));
   return std::sqrt(std::max(0.0, mean + std::sqrt(half * half + p(0, 1) * p(0, 1))));
 }
 
+bool DockEstimator::Finite() const {
+  return filter_.state().allFinite() && filter_.covariance().allFinite();
+}
+
 double DockEstimator::HeadingAccuracy() const {
-  return estimate_ ? std::sqrt(std::max(0.0, filter_.covariance()(2, 2))) : kNoAccuracy;
+  return estimate_ && Finite() ? std::sqrt(std::max(0.0, filter_.covariance()(2, 2))) : kNoAccuracy;
 }
 
 }  // namespace mowbite_localization

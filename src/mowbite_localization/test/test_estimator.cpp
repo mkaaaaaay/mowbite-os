@@ -706,6 +706,126 @@ TEST(L5Outliers, ContradictingFixesSetThePositionAfterFiveInARow) {
   EXPECT_EQ(w.last(), FixResult::kFused);
 }
 
+// G7: the second RTK fixed in a row that the estimate does not take puts its position in doubt until one is taken.
+TEST(L5Outliers, FixesInARowThatDisagreePutThePositionInDoubt) {
+  for (const double off : {0.3, 4.5, 8.0}) {
+    World w;
+    w.Aligned();
+    w.Run(20.0, 0.3, 0.0);
+    ASSERT_LT(w.est.PositionAccuracy(w.t), 0.1) << off;
+    w.fix_offset = Eigen::Vector2d(-off, 0.0);
+    // A single one that is dropped says nothing.
+    w.Run(0.2, 0.3, 0.0);
+    EXPECT_LT(w.est.PositionAccuracy(w.t), 0.1) << off;
+    w.Run(0.2, 0.3, 0.0);
+    EXPECT_NEAR(w.est.PositionAccuracy(w.t), off, 0.1) << off;
+    EXPECT_NEAR(w.est.PositionAccuracyAtHeading(w.t), off, 0.1) << off;
+    // Agreeing again, it is as good as before.
+    w.fix_offset = Eigen::Vector2d::Zero();
+    w.Run(0.2, 0.3, 0.0);
+    EXPECT_EQ(w.last(), FixResult::kFused) << off;
+    EXPECT_LT(w.est.PositionAccuracy(w.t), 0.1) << off;
+  }
+}
+
+// Wheels that turn while the base stands, falls behind them or slides back: the position goes with RTK fixed, without
+// doubt or jump, so that the follower sees a mower that is stuck. Only the first fix that shows it is dropped.
+TEST(L5Outliers, WheelsThatSlipAreNoDoubtInTheFixes) {
+  for (const double share : {-0.5, 0.0, 0.5}) {
+    for (const double speed : {-0.3, 0.3, 0.55}) {
+      World w;
+      w.Aligned();
+      w.Run(20.0, speed, 0.0);
+      int dropped = 0;
+      double worst = 0.0;
+      for (int i = 0; i < 500; i++) {
+        w.Move(kStep, share * speed, 0.0, speed, 0.0);
+        dropped += i % 10 == 9 && w.last() != FixResult::kFused;
+        EXPECT_LT(w.est.PositionAccuracy(w.t), 0.1) << speed << " " << share << " " << i;
+        worst = std::max(worst, w.PositionError());
+      }
+      EXPECT_LE(dropped, 1) << speed << " " << share;
+      // At most what a fix may be off to be fused, and what the wheels claim too much until the second one after it.
+      EXPECT_LT(worst, 0.1 + 0.4 * (1.0 - share) * std::abs(speed)) << speed << " " << share;
+      EXPECT_FALSE(w.est.TakeJump()) << speed << " " << share;
+      EXPECT_LT(std::abs(w.HeadingError()), 1.0 * kDeg) << speed << " " << share;
+    }
+  }
+}
+
+// Slip with up to three fixes missing meanwhile is none either.
+TEST(L5Outliers, WheelsThatSlipWhileFixesAreMissingAreNoDoubt) {
+  for (const double speed : {0.3, 0.55}) {
+    for (const double gap : {0.2, 0.4, 0.6}) {
+      World w;
+      w.Aligned();
+      w.Run(20.0, speed, 0.0);
+      w.gnss = false;
+      w.Move(gap, 0.0, 0.0, speed, 0.0);
+      w.gnss = true;
+      for (int i = 0; i < 100; i++) {
+        w.Move(kStep, 0.0, 0.0, speed, 0.0);
+        EXPECT_LT(w.est.PositionAccuracy(w.t), 0.1) << speed << " " << gap << " " << i;
+      }
+      EXPECT_FALSE(w.est.TakeJump()) << speed << " " << gap;
+    }
+  }
+}
+
+// G7: fixes set back along the way that keep up with the mower from there are a jump, not slip, however short: the
+// second one puts the position in doubt, also after a pause of the fixes, and where the way of the mower meets them.
+TEST(L5Outliers, FixesSetBackAreNoSlip) {
+  for (const double speed : {0.3, 0.55}) {
+    for (const double back : {0.13, 0.15, 0.2, 0.25, 0.4}) {
+      for (const double pause : {0.0, 0.2, 0.6, 1.0}) {
+        // After a longer pause the estimate is no surer than that itself.
+        if (pause > 0.2 && back < 0.2) continue;
+        World w;
+        w.Aligned();
+        w.Run(20.0, speed, 0.0);
+        w.gnss = false;
+        w.Run(pause, speed, 0.0);
+        w.gnss = true;
+        w.fix_offset = Eigen::Vector2d(-back, 0.0);
+        w.Run(0.4, speed, 0.0);
+        EXPECT_EQ(w.last(), FixResult::kContradicting) << speed << " " << back << " " << pause;
+        EXPECT_NEAR(w.est.PositionAccuracy(w.t), back, 0.03) << speed << " " << back << " " << pause;
+        w.Run(0.4, speed, 0.0);
+        EXPECT_EQ(w.last(), FixResult::kContradicting) << speed << " " << back << " " << pause;
+        w.Run(0.2, speed, 0.0);
+        EXPECT_EQ(w.last(), FixResult::kContradictionReset) << speed << " " << back << " " << pause;
+        EXPECT_TRUE(w.est.TakeJump()) << speed << " " << back << " " << pause;
+      }
+    }
+  }
+}
+
+// A single fix that lies back on the way of the mower, wrong or late, is dropped like any other wrong one.
+TEST(L5Outliers, OneFixBackOnTheWayIsNoSlip) {
+  for (const double speed : {0.3, 0.55}) {
+    for (const bool late : {false, true}) {
+      World w;
+      w.Aligned();
+      w.Run(20.0, speed, 0.0);
+      if (late) {
+        w.gnss_delay = 0.12 / speed;
+      } else {
+        w.fix_offset = Eigen::Vector2d(-0.15, 0.0);
+      }
+      w.Run(0.2, speed, 0.0);
+      EXPECT_EQ(w.last(), FixResult::kContradicting) << speed << " " << late;
+      w.gnss_delay = 0.0;
+      w.fix_offset.setZero();
+      for (int i = 0; i < 100; i++) {
+        w.Run(kStep, speed, 0.0);
+        EXPECT_LT(w.est.PositionAccuracy(w.t), 0.1) << speed << " " << late << " " << i;
+        EXPECT_LT(w.PositionError(), 0.03) << speed << " " << late << " " << i;
+      }
+      EXPECT_FALSE(w.est.TakeJump()) << speed << " " << late;
+    }
+  }
+}
+
 // L5: a single fix 0.5 m off is dropped, and fixes within max_position_accuracy are fused whatever the covariance.
 TEST(L5Outliers, SingleContradictionsAndSmallOnesAreNoJump) {
   World w;

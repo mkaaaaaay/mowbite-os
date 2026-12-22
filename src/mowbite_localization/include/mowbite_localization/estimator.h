@@ -17,6 +17,16 @@
 
 namespace mowbite_localization {
 
+// One RTK fixed far off is dropped and nothing more; from the second in a row on the position is in doubt.
+constexpr int kDisagreeing = 2;
+// Wheels that slip claim more way than the mower makes. Two RTK fixed in a row that contradict the estimate show it:
+// each at most kSlipFixAge s after the one before, moved from there at most kSlipShare of the way the estimate made,
+// and at most max_position_accuracy beside it. The first alone may be a single wrong fix, and a second that keeps up
+// with the estimate says that the position jumped. For kSlipLasts s from then on one is enough.
+constexpr double kSlipFixAge = 1.0;
+constexpr double kSlipShare = 0.9;
+constexpr double kSlipLasts = 2.0;
+
 struct EstimatorConfig {
   GyroBiasConfig gyro;
   FilterNoise noise;
@@ -40,7 +50,8 @@ struct EstimatorConfig {
   double heading_reset_angle = 5.0 * M_PI / 180.0;
   // A fix further from the expected antenna position than its covariance allows (chi-square of two axes above
   // contradiction_chi2, 99.9 %) and by more than max_position_accuracy is not fused; contradiction_reset of them in a
-  // row set the position onto GNSS, e.g. after the mower was carried less than an outlier's distance.
+  // row set the position onto GNSS, e.g. after the mower was carried less than an outlier's distance. Where the wheels
+  // slip the second one does, and is no jump.
   double contradiction_chi2 = 13.8;
   int contradiction_reset = 5;
   // While the gyro turns faster than this (rad/s), GNSS corrects the heading neither by a fix nor by a single course: a
@@ -155,6 +166,7 @@ class Estimator {
   bool gps_valid() const { return gate_.initialized(); }
   // A fix counted (warmup included) within gps_timeout before t.
   bool RecentGps(double t) const;
+  // From kDisagreeing RTK fixed in a row on that the estimate did not take, no better than the last of them was off.
   double PositionAccuracy(double t) const;
   // PositionAccuracy without the part of the heading: what a check needs that sets the heading itself (on the station).
   double PositionAccuracyAtHeading(double t) const;
@@ -175,6 +187,12 @@ class Estimator {
     // The accuracy it was taken with.
     double accuracy;
   };
+  // An RTK fixed that fell short of the way of the estimate, and where that had the antenna then.
+  struct ShortFix {
+    Eigen::Vector2d antenna;
+    Eigen::Vector2d expected;
+    double time;
+  };
   // The estimate, the heading of the gyro alone, the tilt, the speed and the turn rate at a moment.
   struct Moment {
     double time;
@@ -184,6 +202,16 @@ class Estimator {
     double speed;
     double turn_rate;
   };
+
+  // An RTK fixed the estimate at then did not take.
+  void Disagree(const Eigen::Vector2d& antenna, const Moment& then);
+  // The wheels slip, as an RTK fixed that contradicts the estimate at then shows after the one before, given if that
+  // fell short too (kSlipShare).
+  bool Slips(const Eigen::Vector2d& antenna, const Moment& then, double t, const std::optional<ShortFix>& before);
+  // The wheels slipped at most kSlipLasts s ago.
+  bool Slipping(double t) const { return slip_time_ && t - *slip_time_ <= kSlipLasts; }
+  // The state and its covariance are numbers.
+  bool Finite() const;
 
   Moment MomentNow(double t) const;
   Moment MomentAt(double t) const;
@@ -241,6 +269,12 @@ class Estimator {
   double gyro_heading_ = 0.0;
   std::optional<LastFix> last_fix_;
   int contradictions_ = 0;
+  // RTK fixed in a row that the estimate did not take (contradicting or outliers), and how far off the last one was.
+  int disagreeing_ = 0;
+  double doubt_ = 0.0;
+  // The last RTK fixed if it fell short of the way of the estimate, and when one last showed that the wheels slip.
+  std::optional<ShortFix> short_fix_;
+  std::optional<double> slip_time_;
   std::optional<Jump> jump_;
   std::optional<Eigen::Vector2d> last_innovation_;
   // The last moments, to compare late GNSS data with.

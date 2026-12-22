@@ -115,6 +115,8 @@ class DockEstimator {
   double HeadingAccuracy() const;
 
  private:
+  // The state and its covariance are numbers.
+  bool Finite() const;
   // The motion that led to a moment and the estimate after it; the way driven and the gyro heading then, and since
   // when the mower stood, none while it moved.
   struct Moment {

@@ -160,8 +160,9 @@ class TestStuck(unittest.TestCase):
         since = len(p.events)
         p.act("mowing.continue")
         self.assertIsNotNone(p.event(since, "STATE", 10, state="MOWING"), [e["type"] for e in p.events[since:]])
+        # Further than 1 m (kStuckPlace) the next tries count from the start, as test_06 needs it.
         self.assertTrue(p.wait(lambda: math.hypot(p.truth()["x"] - paused_at["x"],
-                                                  p.truth()["y"] - paused_at["y"]) > 1.3, 60),
+                                                  p.truth()["y"] - paused_at["y"]) > 1.1, 60),
                         "mowing did not go on")
         self.assertIsNone(p.event(since, "STUCK", 0.1))
 

@@ -13,7 +13,7 @@ std::optional<FixResult> FixGate::Reject(const GnssFix& fix, double t) {
   const bool fixed = fix.solution == kSolutionRtkFixed;
   if (!fixed && !(config_.float_counts && fix.solution == kSolutionRtkFloat)) return FixResult::kNotFixed;
   const double limit = fixed ? config_.max_accuracy : std::min(config_.max_accuracy, kFloatMaxAccuracy);
-  if (!(fix.accuracy <= limit) || !std::isfinite(fix.x) || !std::isfinite(fix.y)) {
+  if (!(fix.accuracy > 0.0 && fix.accuracy <= limit) || !std::isfinite(fix.x) || !std::isfinite(fix.y)) {
     return FixResult::kInaccurate;
   }
   if (fixed) return std::nullopt;

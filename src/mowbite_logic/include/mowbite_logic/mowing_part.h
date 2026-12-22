@@ -133,6 +133,8 @@ class MowingPart {
   bool TurningBack() const {
     return turn_back_.has_value();
   }
+  // G7: the job waits for a good position for gps_wait_time s, counted from the last jump, the blade off.
+  void OnPositionJump(CoreAccess core, double distance_m);
   // It may go back now: the blade stands, the watch sensors see or obstacle_watch_wait s went by.
   bool TurnBackGo(CoreFacts core) const;
   // It may go on: not back, the blade up to speed again.

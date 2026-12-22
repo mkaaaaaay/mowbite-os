@@ -183,6 +183,12 @@ void MowingPart::Pause(CoreAccess core, int why, const Reason& reason) {
   }
 }
 
+void MowingPart::OnPositionJump(CoreAccess core, double distance_m) {
+  if ((pause_ & kPauseWaitsForUser) && !(pause_ & kPauseGps)) return;
+  Reason why = core.AccuracyReason(static_cast<float>(distance_m), core.config().max_position_accuracy);
+  Pause(core, kPauseGps, why.WithMessage("The position jumped (" + why.message + ")"));
+}
+
 void MowingPart::LosePosition(CoreAccess core, const Reason& reason, bool on_path) {
   // Lost while the mower stands in another pause, or again in this one: no new loss.
   if (pause_ != 0) {

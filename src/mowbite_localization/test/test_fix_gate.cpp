@@ -42,6 +42,15 @@ TEST(L3FixesThatCount, OnlyRtkFixedWithinTheAccuracy) {
   EXPECT_EQ(gate.Reject(Fixed(1, 1, 0.02), 0.0), FixResult::kInaccurate);
 }
 
+TEST(FixGate, AnAccuracyOfZeroOrBelowIsNone) {
+  FixGate gate{GateConfig{}};
+  for (const double accuracy : {0.0, -1.0, -std::numeric_limits<double>::infinity(),
+                                std::numeric_limits<double>::quiet_NaN()}) {
+    EXPECT_EQ(gate.Reject(Fixed(0, 0, accuracy), 1.0), FixResult::kInaccurate) << accuracy;
+  }
+  EXPECT_FALSE(gate.Reject(Fixed(0, 0, 0.001), 1.0));
+}
+
 // With float_counts RTK float counts within the same accuracy; single, DGPS and dead reckoning never.
 TEST(L3FixesThatCount, RtkFloatWithinTheAccuracyWhereThePlatformLetsIt) {
   GateConfig config;

@@ -3218,6 +3218,66 @@ TEST(LogicMowing, BackingOutWaitsForTheWatchThenGoesWithAWarning) {
   EXPECT_FALSE(core.WatchWanted());
 }
 
+// G7: wheels and blade stop for a jump, then the mower goes on by itself.
+TEST(LogicMowing, AJumpOfThePositionHoldsTheMowerUntilItAgreesForAWhile) {
+  LogicConfig config;
+  config.mow_with_blade = true;
+  config.gps_wait_time = 10;
+  TestCore core = Following(config);
+  core.OnJobProgress(2);
+  EXPECT_TRUE(core.BladeWanted());
+  core.TakeStopRequest();
+  core.OnPositionJump(1.0, 2.0, 1.0, true);
+  EXPECT_TRUE(core.TakeStopRequest());
+  EXPECT_TRUE(core.TakeDriveCancel());
+  EXPECT_FALSE(core.BladeWanted());
+  EXPECT_EQ(core.RobotState().pause_reason, "POSITION_ACCURACY");
+  core.OnLegEnded(LegEnd::kCanceled, 2, Reason("CANCELED", ""));
+  core.OnPose(PoseAt(1, 2));
+  core.OnTick(1);
+  core.OnTick(9);
+  // Another jump: the wait begins anew.
+  core.OnPositionJump(1.5, 2.0, 0.5, true);
+  core.OnPose(PoseAt(1.5, 2));
+  core.OnTick(10);
+  core.OnTick(19);
+  EXPECT_NE(core.RobotState().pause_reason, "");
+  EXPECT_EQ(core.NextJobStep(19).kind, JobStep::Kind::kNone);
+  core.OnTick(20.1);
+  EXPECT_EQ(core.RobotState().pause_reason, "");
+  EXPECT_EQ(core.NextJobStep(20.2).kind, JobStep::Kind::kFollow);
+}
+
+// Held by an object as well: once it is gone the mower waits until the position agrees for a while.
+TEST(LogicMowing, AJumpWhileAnObjectHoldsTheMowerCountsToo) {
+  const auto on_at = [](bool jump) {
+    TestCore core = Avoiding();
+    core.SetGpsSettings(LogicConfig().max_position_accuracy, 20, LogicConfig().gps_timeout);
+    StandBefore(core, 100, ObjectAt(2.0, 2.0, 7, "PERSON"));
+    EXPECT_EQ(core.RobotState().state, "PAUSED");
+    if (jump) core.OnPositionJump(1.0, 2.0, 1.0, true);
+    for (double t = 101; t < 200; t += 0.5) {
+      core.OnPose(PoseAt(1, 2));
+      core.OnObstacleStatus({true, {}}, t);
+      core.OnTick(t);
+      if (core.RobotState().state == "MOWING") return t;
+    }
+    return 0.0;
+  };
+  const double without = on_at(false);
+  EXPECT_GT(without, 100);
+  EXPECT_GE(on_at(true), 121);
+  EXPECT_LT(without, 121);
+}
+
+TEST(LogicMowing, AJumpInAPauseOfTheUserAddsNoOther) {
+  TestCore core = Following();
+  ASSERT_EQ(core.OnAction("mowing.pause"), ActionResult::kDone);
+  const std::string reason = core.RobotState().pause_reason;
+  core.OnPositionJump(1.0, 2.0, 1.0, true);
+  EXPECT_EQ(core.RobotState().pause_reason, reason);
+}
+
 namespace {
 
 auto Blade(int rpm) {

@@ -208,6 +208,7 @@ void LogicCore::OnPositionJump(double to_x, double to_y, double distance_m, bool
                    after_outliers ? "Back on GPS after outliers" : "Back on GPS after a gap")
                 .With("distance", distance_m));
   AddEvent("POSITION_JUMP", std::move(details));
+  if (state_ == State::kMowing) mowing_.OnPositionJump(CoreAccess(*this), distance_m);
   // The pose at hand is the estimate before the jump: the place is the next good one.
   drive_on_lock_.place.reset();
   pose_before_jump_ = true;

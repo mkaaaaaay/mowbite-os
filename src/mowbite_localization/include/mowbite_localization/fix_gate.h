@@ -68,7 +68,7 @@ class FixGate {
  public:
   explicit FixGate(const GateConfig& config);
 
-  // Why the fix at time t cannot count at all, nothing if it can.
+  // Why the fix at time t cannot count at all, nothing if it can. An accuracy of 0 or below is none.
   std::optional<FixResult> Reject(const GnssFix& fix, double t);
   // Whether an RTK float at time t may bridge: GNSS set the estimate, the last fix that counted is younger than
   // restart_gap and the float is no outlier against expected.
