@@ -90,13 +90,13 @@ void LogicNode::UpdateBladeLocked() {
     height = BladeHeightMm(setting, blade_height_control_, blade_height_min_mm_, blade_height_max_mm_);
   }
   const bool new_height = blade_on_requested_ && height != blade_height_mm_;
-  // A setup step: its lease, renewed at the latest after half of it, or once and never again (BLADE_ONCE).
+  // A setup step: its lease, renewed (BladeRenew), or once and never again (BLADE_ONCE).
   const double lease = setup && setup_blade_lease_s_ > 0 ? setup_blade_lease_s_ : blade_lease_s_;
   if (once) {
     if (blade_once_sent_) return;
   } else {
     blade_once_sent_ = false;
-    const double renew = setup ? std::min(blade_renew_s_, lease / 2) : blade_renew_s_;
+    const double renew = BladeRenew(blade_reported_on_, blade_renew_s_, setup ? lease : 0.0);
     if (blade_on_requested_ && !new_height && t - blade_sent_s_ < renew) return;
   }
   if (!blade_client_->service_is_ready()) {

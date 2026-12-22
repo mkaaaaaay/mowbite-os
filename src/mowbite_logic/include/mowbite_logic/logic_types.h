@@ -485,7 +485,7 @@ constexpr double kBackLook = 2.0;
 constexpr double kBackSettle = 2.0;
 // s the blade may take to stand before the follower goes back to the place of a turn; then the job pauses.
 constexpr double kTurnBackWait = 30.0;
-// m/s getting unstuck goes at most (the master 21.12.).
+// m/s getting unstuck goes at most.
 constexpr double kStuckMaxSpeed = 0.2;
 
 // m of the path a skip left that the mower drives on at a time, the blade off, while the planner finds no way from

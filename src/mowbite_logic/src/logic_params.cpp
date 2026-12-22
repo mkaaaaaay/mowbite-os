@@ -172,6 +172,11 @@ ParamsResult LogicParams::Set(const json& request) {
   return result;
 }
 
+double BladeRenew(bool reported_on, double renew_s, double setup_lease_s) {
+  if (!reported_on) return 0.0;
+  return setup_lease_s > 0 ? std::min(renew_s, setup_lease_s / 2) : renew_s;
+}
+
 uint16_t BladeHeightMm(double setting, bool control, uint16_t min_mm, uint16_t max_mm) {
   if (!control || !(setting >= 1) || min_mm == 0 || min_mm > max_mm) return 0;
   return static_cast<uint16_t>(std::clamp(std::round(setting), static_cast<double>(min_mm), static_cast<double>(max_mm)));

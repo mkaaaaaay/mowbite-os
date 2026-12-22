@@ -71,6 +71,11 @@ class LogicParams {
 // or for bounds that make no range, else the setting within min_mm..max_mm.
 uint16_t BladeHeightMm(double setting, bool control, uint16_t min_mm, uint16_t max_mm);
 
+// s after which an order of the blade is renewed: renew_s, at the latest half of setup_lease_s (0 without a setup step).
+// At every look while the driver does not report the blade on: one that lets the blade run down after an off starts it
+// only with an order later than that.
+double BladeRenew(bool reported_on, double renew_s, double setup_lease_s);
+
 }  // namespace mowbite_logic
 
 #endif  // MOWBITE_LOGIC_LOGIC_PARAMS_H

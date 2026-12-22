@@ -429,6 +429,7 @@ void LogicNode::OnHardwareStatus(const mowbite_msgs::msg::HardwareStatus& msg) {
     core_.Call<&LogicCore::OnHardwareStatus>(hw);
     last_hw_ = hw.time_s;
     hw_late_ = false;
+    blade_reported_on_ = msg.blade_on;
   }
   Step();
 }

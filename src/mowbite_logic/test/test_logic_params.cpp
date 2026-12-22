@@ -162,6 +162,14 @@ TEST(LogicParams, BadFileChangesNothing) {
   EXPECT_EQ(params.Values(), before);
 }
 
+TEST(BladeRenewal, AtEveryLookUntilTheDriverReportsTheBladeOn) {
+  EXPECT_EQ(BladeRenew(false, 0.5, 0), 0.0);
+  EXPECT_EQ(BladeRenew(false, 0.5, 0.6), 0.0);
+  EXPECT_EQ(BladeRenew(true, 0.5, 0), 0.5);
+  EXPECT_EQ(BladeRenew(true, 0.5, 0.6), 0.3);
+  EXPECT_EQ(BladeRenew(true, 0.5, 3.0), 0.5);
+}
+
 TEST(BladeHeight, ZeroLeavesTheHeightToTheDriver) {
   EXPECT_EQ(BladeHeightMm(0, true, 30, 90), 0);
   EXPECT_EQ(BladeHeightMm(0.4, true, 30, 90), 0);

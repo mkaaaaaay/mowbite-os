@@ -542,6 +542,8 @@ class LogicNode : public rclcpp::Node {
   bool rain_told_ = false;
   bool blade_on_requested_ = false;
   double blade_sent_s_ = 0;
+  // blade_on of the last hw/status.
+  bool blade_reported_on_ = false;
   // The blade a setup step asks for in its setup/motion: speed, height, lease (0: the defaults); and whether its one
   // lease without renewal went out.
   uint8_t setup_blade_percent_ = 0;
