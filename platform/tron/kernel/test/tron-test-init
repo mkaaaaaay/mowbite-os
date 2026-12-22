@@ -78,7 +78,7 @@ boot)
     check "cgroup controllers memory pids io cpu" sh -c 'c=$(cat /sys/fs/cgroup/cgroup.controllers); for x in memory pids io cpu cpuset; do echo " $c " | grep -q " $x " || exit 1; done'
     check "overlay and mqueue file systems" sh -c 'grep -qw overlay /proc/filesystems && grep -qw mqueue /proc/filesystems'
     # The hard lockup detector runs with the soft one; lkdtm-hardlockup shows it works.
-    check "hang detectors on, panics left to the rootfs" sh -c 'cd /proc/sys/kernel && v=$(for f in watchdog hung_task_timeout_secs softlockup_panic hardlockup_panic hung_task_panic panic_on_oops panic; do printf "%s=%s " $f "$(cat $f)"; done) && echo "$v" && test "$v" = "watchdog=1 hung_task_timeout_secs=120 softlockup_panic=0 hardlockup_panic=0 hung_task_panic=0 panic_on_oops=0 panic=0 "'
+    check "hang detectors on, panics on them left to the rootfs" sh -c 'cd /proc/sys/kernel && v=$(for f in watchdog hung_task_timeout_secs softlockup_panic hardlockup_panic hung_task_panic panic_on_oops panic; do printf "%s=%s " $f "$(cat $f)"; done) && echo "$v" && test "$v" = "watchdog=1 hung_task_timeout_secs=120 softlockup_panic=0 hardlockup_panic=0 hung_task_panic=0 panic_on_oops=0 panic=10 "'
     check "unprivileged BPF off" sh -c 'test "$(cat /proc/sys/kernel/unprivileged_bpf_disabled)" = 2'
     ;;
 kunit)
