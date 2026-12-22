@@ -17,8 +17,8 @@ string watch_source
 bool stop
 uint32 stop_id
 string stop_kind
-# A confirmed person or animal lies in the zone to go slow, or a sensor saw one without a place within the last
-# second; with obstacle_mode stop the logic then lets the mower go slow.
+# A confirmed person or animal lies in the zone to go slow, or within the last second a sensor saw one without a place
+# or one with a low score in a zone; with obstacle_mode stop the logic then lets the mower go slow.
 bool slow
 
 ObstacleTrack[] tracks

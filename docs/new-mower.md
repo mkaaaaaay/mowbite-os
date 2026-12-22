@@ -865,7 +865,8 @@ An obstacle sensor must:
   ground.
 - Report each obstacle on the ground in `base_link` (center, radius, height or `NaN`, covariance) with `kind` set to
   `PERSON`, `ANIMAL`, `OBJECT`, or `UNKNOWN` (any unrecognized value is treated as a person) and `score` from 0 to 1 (1
-  for `UNKNOWN`; the OS drops detections below `min_score_<kind>`, default 0.5). Map detector classes in
+  for `UNKNOWN`). Below `min_score_<kind>` (default 0.5) the OS drops objects; persons and animals still slow the
+  mower and keep a stop that already holds, so publish them down to the lowest score you trust. Map detector classes in
   `platform.yaml`, default unknown classes to `OBJECT`, and filter out the charging station, drain covers, and leaves.
   Place any person or animal without a reliable ground position into `unplaced`, never with a fabricated position.
 - **Validity checks:** The OS treats a frame as having no sight if the sector, position, score, radius, or covariance is

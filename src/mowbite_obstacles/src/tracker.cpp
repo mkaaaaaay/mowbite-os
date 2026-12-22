@@ -31,6 +31,13 @@ bool Toward(const ViewSector& view, const Bearing& bearing, double x, double y, 
   return std::abs(off) <= half + std::asin(radius / distance);
 }
 
+// Whether the bearing of (x, y) lies in the sector, no farther than it reaches.
+bool Facing(const ViewSector& view, double x, double y) {
+  const double dx = x - view.x, dy = y - view.y;
+  return std::hypot(dx, dy) <= view.range_max &&
+         Turn(std::atan2(dy, dx) - view.angle_right) <= Turn(view.angle_left - view.angle_right);
+}
+
 // 1 sigma along the larger axis of a covariance.
 double LargerSigma(double xx, double xy, double yy) {
   const double mean = 0.5 * (xx + yy);
@@ -38,8 +45,8 @@ double LargerSigma(double xx, double xy, double yy) {
   return std::sqrt(std::max(0.0, mean + half));
 }
 
-// A find of any kind at the place of a person or animal keeps that track: a model that sees only legs from close by
-// must not end it.
+// A find of any kind at the place of a person or animal the sensor looks at keeps that track: a model that sees only
+// legs from close by must not end it.
 bool Compatible(Kind track, Kind find) {
   return track == find || track == Kind::kUnknown || find == Kind::kUnknown || Living(track);
 }
@@ -220,6 +227,7 @@ void Tracker::Update(Track& track, const Find& find, const Frame& frame, double 
   track.cov_xx = fused.spot.cov_xx;
   track.cov_xy = fused.spot.cov_xy;
   track.cov_yy = fused.spot.cov_yy;
+  track.find_sigma = LargerSigma(find.cov_xx, find.cov_xy, find.cov_yy);
   const bool moving = Living(track.kind) || Living(find.kind);
   // A cut find never makes a thing smaller.
   track.radius = moving ? find.radius
@@ -228,11 +236,13 @@ void Tracker::Update(Track& track, const Find& find, const Frame& frame, double 
   if (std::isfinite(find.height)) {
     track.height = moving || !std::isfinite(track.height) ? find.height : 0.5 * (track.height + find.height);
   }
-  if (Rank(find.kind) > Rank(track.kind)) {
+  // A weak find says only that it is still there, not what it is.
+  const bool sure = find.score >= MinScore(find.kind);
+  if (sure && Rank(find.kind) > Rank(track.kind)) {
     track.kind = find.kind;
     track.class_name = find.class_name;
     track.score = find.score;
-  } else if (find.kind == track.kind && find.score > track.score) {
+  } else if (sure && find.kind == track.kind && find.score > track.score) {
     track.class_name = find.class_name;
     track.score = find.score;
   }
@@ -291,16 +301,23 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
   sensor->second.sight = true;
   sensor->second.reason.clear();
   if (std::any_of(frame.unplaced.begin(), frame.unplaced.end(), [](const Bearing& b) { return Living(b.kind); })) {
-    sensor->second.unplaced_at = now;
+    sensor->second.doubt_at = now;
   }
   result.used = true;
   const double c = std::cos(pose.heading), s = std::sin(pose.heading);
-  const double accuracy2 = pose.accuracy * pose.accuracy;
+  // An error of the position moves the mower and what it saw alike: beyond pose_spread_max a track would never lie
+  // surely within the view and never be seen free.
+  const double accuracy = std::min(pose.accuracy, config_.pose_spread_max);
+  const double accuracy2 = accuracy * accuracy;
 
   // The finds that count, best first, in the map.
   struct Mapped {
     const Find* find;
     double x, y, cxx, cxy, cyy;
+    // A person or animal below the score that stops: it only slows the mower and keeps the tracks there.
+    bool weak;
+    // Weak, and no weak find that moved no track lay there lately: it may be a person who walked there.
+    bool fresh;
   };
   std::vector<Find> reaching;
   reaching.reserve(frame.finds.size());
@@ -308,26 +325,71 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
     find.radius = std::max(0.0, find.radius);
     reaching.push_back(Reaching(find, frame.view));
   }
+  while (!loose_.empty() && now - loose_.front().at > config_.weak_memory) loose_.pop_front();
   std::vector<Mapped> finds;
   for (const Find& find : reaching) {
-    if (find.score < MinScore(find.kind)) continue;
+    const bool weak = find.score < MinScore(find.kind);
+    if (weak && !Living(find.kind)) continue;
     // The error of the heading moves a find by its distance from base_link times that angle.
     const double turned = pose.heading_accuracy * std::hypot(find.x, find.y);
     const double spread2 = accuracy2 + turned * turned;
     finds.push_back({&find, pose.x + c * find.x - s * find.y, pose.y + s * find.x + c * find.y,
                      c * c * find.cov_xx - 2.0 * c * s * find.cov_xy + s * s * find.cov_yy + spread2,
                      c * s * (find.cov_xx - find.cov_yy) + (c * c - s * s) * find.cov_xy,
-                     s * s * find.cov_xx + 2.0 * c * s * find.cov_xy + c * c * find.cov_yy + spread2});
+                     s * s * find.cov_xx + 2.0 * c * s * find.cov_xy + c * c * find.cov_yy + spread2, weak,
+                     false});
+    if (!weak) continue;
+    finds.back().fresh = std::none_of(loose_.begin(), loose_.end(), [&](const LooseFind& loose) {
+      return std::hypot(loose.x - finds.back().x, loose.y - finds.back().y) <= config_.weak_place;
+    });
+    Track seen;
+    seen.kind = find.kind;
+    seen.confirmed = true;
+    seen.x = finds.back().x;
+    seen.y = finds.back().y;
+    seen.cov_xx = finds.back().cxx;
+    seen.cov_xy = finds.back().cxy;
+    seen.cov_yy = finds.back().cyy;
+    seen.radius = find.radius;
+    const TrackView view = ViewFrom(seen, pose);
+    if (view.zone != Zone::kNone || view.zone_behind != Zone::kNone) sensor->second.doubt_at = now;
   }
-  // Persons first, then animals, each by score: a surer find of a thing must not take the track of a person.
+  // Persons first, then animals, each by score: a surer find of a thing must not take the track of a person. The weak
+  // ones last: they hold what the others left.
   std::stable_sort(finds.begin(), finds.end(), [](const Mapped& a, const Mapped& b) {
+    if (a.weak != b.weak) return b.weak;
     const int ra = Rank(a.find->kind);
     const int rb = Rank(b.find->kind);
     return ra != rb ? ra > rb : a.find->score > b.find->score;
   });
 
+  // The distance of a find to a track, infinite beyond its gate.
+  const auto apart = [&](const Track& track, const Mapped& mapped) {
+    const double speed = Living(track.kind) || Living(mapped.find->kind) ? config_.living_speed : config_.object_speed;
+    const double moved = speed * std::max(0.0, now - track.seen_at);
+    const double spread = LargerSigma(track.cov_xx, track.cov_xy, track.cov_yy) + moved +
+                          LargerSigma(mapped.cxx, mapped.cxy, mapped.cyy);
+    const double gate = std::min(config_.match_max, config_.match_distance + 2.0 * spread);
+    const double distance = std::hypot(track.x - mapped.x, track.y - mapped.y);
+    return distance <= gate ? distance : std::numeric_limits<double>::infinity();
+  };
+
+  // Whether a weak find holds the track: at its place, however long nothing found it. Farther off it may be anything.
+  const auto holds = [&](const Track& track, const Mapped& mapped) {
+    return mapped.weak && std::hypot(track.x - mapped.x, track.y - mapped.y) <= config_.match_distance;
+  };
+  // A person or animal seen as a weak find at its place: a sure find farther off is another one.
+  const auto stays = [&](const Track& track, const Mapped& sure) {
+    if (!track.confirmed || !Living(track.kind)) return false;
+    if (std::hypot(track.x - sure.x, track.y - sure.y) <= config_.match_distance) return false;
+    return std::any_of(finds.begin(), finds.end(), [&](const Mapped& mapped) {
+      return mapped.fresh && holds(track, mapped) && Compatible(track.kind, mapped.find->kind);
+    });
+  };
+
   std::vector<uint32_t> matched;
   for (const Mapped& mapped : finds) {
+    if (mapped.weak) break;
     // The nearest track of the find's own kind within its gate, else the nearest other compatible one: a thing next
     // to a person must not take the person's track and leave the person to start a second one.
     Track* best = nullptr;
@@ -336,14 +398,13 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
     for (auto& [id, track] : tracks_) {
       if (!Compatible(track.kind, mapped.find->kind)) continue;
       if (std::find(matched.begin(), matched.end(), id) != matched.end()) continue;
-      const double speed = Living(track.kind) || Living(mapped.find->kind) ? config_.living_speed : config_.object_speed;
-      const double moved = speed * std::max(0.0, now - track.seen_at);
-      const double spread = LargerSigma(track.cov_xx, track.cov_xy, track.cov_yy) + moved +
-                            LargerSigma(mapped.cxx, mapped.cxy, mapped.cyy);
-      const double gate = std::min(config_.match_max, config_.match_distance + 2.0 * spread);
-      const double distance = std::hypot(track.x - mapped.x, track.y - mapped.y);
       const bool same = track.kind == mapped.find->kind;
-      if (distance <= gate && ((same && !best_same) || (same == best_same && distance < best_distance))) {
+      // A person or animal beside the view is still there, whatever else the sensor finds near it.
+      const double tx = track.x - pose.x, ty = track.y - pose.y;
+      if (!same && Living(track.kind) && !Facing(frame.view, c * tx + s * ty, -s * tx + c * ty)) continue;
+      if (stays(track, mapped)) continue;
+      const double distance = apart(track, mapped);
+      if (std::isfinite(distance) && ((same && !best_same) || (same == best_same && distance < best_distance))) {
         best = &track;
         best_same = same;
         best_distance = distance;
@@ -361,6 +422,7 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
       track.cov_xx = mapped.cxx;
       track.cov_xy = mapped.cxy;
       track.cov_yy = mapped.cyy;
+      track.find_sigma = LargerSigma(mapped.find->cov_xx, mapped.find->cov_xy, mapped.find->cov_yy);
       track.radius = mapped.find->radius;
       track.height = mapped.find->height;
       track.class_name = mapped.find->class_name;
@@ -386,6 +448,45 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
     }
   }
 
+  // Each person or animal left moves with the weak find nearest to it at its place. Then those in view that found none
+  // there take one as far off as they may have walked, if it is fresh and no other track follows it. A weak find starts
+  // and confirms nothing.
+  std::vector<const Mapped*> followed;
+  for (const bool walked : {false, true}) {
+    for (auto& [id, track] : tracks_) {
+      if (!track.confirmed || !Living(track.kind)) continue;
+      if (std::find(matched.begin(), matched.end(), id) != matched.end()) continue;
+      const double tx = track.x - pose.x, ty = track.y - pose.y;
+      const bool facing = Facing(frame.view, c * tx + s * ty, -s * tx + c * ty);
+      const double walk = config_.living_speed * std::clamp(now - track.seen_at, 0.0, config_.weak_walk);
+      const Mapped* nearest = nullptr;
+      double least = std::numeric_limits<double>::infinity();
+      for (const Mapped& mapped : finds) {
+        if (!mapped.weak || !Compatible(track.kind, mapped.find->kind)) continue;
+        if (!facing && (walked || track.kind != mapped.find->kind)) continue;
+        const bool taken = std::find(followed.begin(), followed.end(), &mapped) != followed.end();
+        if (walked && (taken || !mapped.fresh)) continue;
+        const double distance = std::hypot(track.x - mapped.x, track.y - mapped.y);
+        if (distance > config_.match_distance + (walked ? walk : 0.0) || distance >= least) continue;
+        nearest = &mapped;
+        least = distance;
+      }
+      if (!nearest) continue;
+      Update(track, *nearest->find, frame, now, nearest->x, nearest->y, nearest->cxx, nearest->cxy, nearest->cyy);
+      matched.push_back(id);
+      followed.push_back(nearest);
+    }
+  }
+  // A second box on a person found with this frame is no thing beside them.
+  for (const Mapped& mapped : finds) {
+    if (!mapped.weak || std::find(followed.begin(), followed.end(), &mapped) != followed.end()) continue;
+    const bool on_track = std::any_of(matched.begin(), matched.end(), [&](uint32_t id) {
+      const Track& track = tracks_.at(id);
+      return Living(track.kind) && holds(track, mapped);
+    });
+    if (!on_track) loose_.push_back({now, mapped.x, mapped.y});
+  }
+
   // The tracks this frame did not find: a miss where their place was in view.
   for (auto it = tracks_.begin(); it != tracks_.end();) {
     Track& track = it->second;
@@ -394,7 +495,10 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
       continue;
     }
     const double dx = track.x - pose.x, dy = track.y - pose.y;
-    const double spare = config_.view_margin + 2.0 * LargerSigma(track.cov_xx, track.cov_xy, track.cov_yy);
+    // What the pose added beyond pose_spread_free would keep a track near the mower from ever being seen free.
+    const double sigma = std::min(LargerSigma(track.cov_xx, track.cov_xy, track.cov_yy),
+                                  std::hypot(track.find_sigma, config_.pose_spread_free));
+    const double spare = config_.view_margin + 2.0 * sigma;
     if (!Inside(frame.view, c * dx + s * dy, -s * dx + c * dy, track.radius + spare)) {
       if (track.viewed_by.empty() || track.viewed_by == frame.source) {
         track.in_view = false;
@@ -406,11 +510,13 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
     }
     track.in_view = true;
     track.viewed_by = frame.source;
-    // Seen there without a place, as far as the sensor can tell: no find and no miss.
+    // Seen there without a place or as a weak find, as far as the sensor can tell: no find and no miss.
     const double bx = c * dx + s * dy, by = -s * dx + c * dy;
     if (std::any_of(frame.unplaced.begin(), frame.unplaced.end(), [&](const Bearing& bearing) {
           return Compatible(track.kind, bearing.kind) && Toward(frame.view, bearing, bx, by, track.radius + spare);
-        })) {
+        }) ||
+        std::any_of(finds.begin(), finds.end(),
+                    [&](const Mapped& mapped) { return holds(track, mapped); })) {
       track.free_since = -1.0;
       ++it;
       continue;
@@ -532,9 +638,10 @@ Status Tracker::StatusAt(double now) const {
   };
   zones(sources_, &status.sight, &status.reason);
   zones(watch_, &status.watch_sight, &status.watch_reason);
-  // Where a person or animal without a place is, nobody knows: slow wherever the mower goes.
+  // Where a person or animal without a place is, nobody knows: slow wherever the mower goes. A weak one slows it as
+  // long, once it lay in a zone.
   for (const auto& [name, sensor] : sensors_) {
-    if (sensor.unplaced_at >= 0.0 && now - sensor.unplaced_at <= config_.stale) status.slow = true;
+    if (sensor.doubt_at >= 0.0 && now - sensor.doubt_at <= config_.stale) status.slow = true;
   }
   if (poses_.empty()) return status;
   double stop_ahead = std::numeric_limits<double>::infinity();

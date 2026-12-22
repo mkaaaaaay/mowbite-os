@@ -96,7 +96,8 @@ struct Body {
 };
 
 struct TrackerConfig {
-  // A find counts from this score on.
+  // A find counts from this score on. Persons and animals below it, as low as the sensor sends them, are weak: in a
+  // zone they slow the mower, and a track within match_distance of one is not seen free; they stop nothing.
   double min_score_person = 0.5;
   double min_score_animal = 0.5;
   double min_score_object = 0.5;
@@ -106,9 +107,17 @@ struct TrackerConfig {
   // A find belongs to a track within match_distance plus twice their spread, at most match_max (m).
   double match_distance = 0.4;
   double match_max = 1.5;
+  // m the position of the mower adds at most to the spread of a find, and the whole pose where a track is seen free.
+  double pose_spread_max = 0.3;
+  double pose_spread_free = 0.1;
   // How fast a thing of this kind may move (m/s); its track widens by that between finds.
   double living_speed = 1.5;
   double object_speed = 0.05;
+  // A weak find reaches a person or animal match_distance away, and as far as it walked since its last find, at most
+  // weak_walk s, unless a weak find that moved no track lay within weak_place (m) of it in the last weak_memory s.
+  double weak_walk = 0.4;
+  double weak_place = 0.2;
+  double weak_memory = 2.0;
   // A confirmed track ends once its place is in view this long without a find (s), or once nothing found it this long
   // while it lies in no stop zone: a place out of view is never free.
   double free_seen = 1.0;
@@ -168,6 +177,8 @@ struct Track {
   double cov_xx = 0.0;
   double cov_xy = 0.0;
   double cov_yy = 0.0;
+  // The spread of its last find without that of the pose: 1 sigma along the larger axis.
+  double find_sigma = 0.0;
   bool confirmed = false;
   bool in_view = false;
   // The sensor whose last frame had its place in view; a frame of another one that does not see it changes nothing.
@@ -231,7 +242,8 @@ struct Status {
   bool stop = false;
   uint32_t stop_id = 0;
   Kind stop_kind = Kind::kUnknown;
-  // A confirmed person or animal in the zone to go slow, or one without a place in a frame of the last stale s.
+  // A confirmed person or animal in the zone to go slow, or in a frame of the last stale s one without a place or a
+  // weak one in a zone.
   bool slow = false;
   std::vector<TrackView> tracks;
 };
@@ -261,7 +273,10 @@ class Tracker {
   Status StatusAt(double now) const;
   const std::map<uint32_t, Track>& tracks() const { return tracks_; }
   const Track* TrackOf(uint32_t id) const;
-  void Clear() { tracks_.clear(); }
+  void Clear() {
+    tracks_.clear();
+    loose_.clear();
+  }
 
  private:
   struct Sensor {
@@ -269,8 +284,8 @@ class Tracker {
     double last = 0.0;
     bool sight = false;
     std::string reason;
-    // When its last frame with a person or animal without a place arrived.
-    double unplaced_at = -1.0;
+    // When its last frame arrived with a person or animal without a place, or with a weak one in a zone.
+    double doubt_at = -1.0;
   };
 
   bool PoseAt(double stamp, Pose* pose) const;
@@ -300,6 +315,11 @@ class Tracker {
   double pose_at_ = 0.0;
   std::map<uint32_t, Track> tracks_;
   uint32_t next_id_ = 1;
+  // The weak finds of the last weak_memory s that moved no track.
+  struct LooseFind {
+    double at, x, y;
+  };
+  std::deque<LooseFind> loose_;
 };
 
 }  // namespace mowbite_obstacles

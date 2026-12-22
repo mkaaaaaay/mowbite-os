@@ -49,6 +49,12 @@ class TrackerTest : public ::testing::Test {
     tracker.SetBody({0.605, 0.12, 0.235});
   }
 
+  void SetUpAgain() {
+    tracker = Tracker();
+    tracker.SetSources({"stereo"});
+    tracker.SetBody({0.605, 0.12, 0.235});
+  }
+
   // The mower stands here from now on.
   void Stand(double x, double y, double heading) { pose = {0.0, x, y, heading, 0.0}; }
 
@@ -173,9 +179,216 @@ TEST_F(TrackerTest, OneFindInThreeFramesIsDropped) {
   EXPECT_TRUE(tracker.tracks().empty());
 }
 
-TEST_F(TrackerTest, AFindBelowItsScoreDoesNotCount) {
-  Feed(1.0, {Thing(Kind::kPerson, 2.0, 0.0, 0.3)});
+TEST_F(TrackerTest, AnObjectBelowItsScoreDoesNotCount) {
+  Feed(1.0, {Thing(Kind::kObject, 1.2, 0.0, 0.3)});
   EXPECT_TRUE(tracker.tracks().empty());
+  EXPECT_FALSE(tracker.StatusAt(1.1).slow);
+}
+
+TEST_F(TrackerTest, APersonOrAnimalBelowItsScoreSlowsButDoesNotStop) {
+  for (const Kind kind : {Kind::kPerson, Kind::kAnimal}) {
+    SetUpAgain();
+    for (double t = 1.0; t < 2.1; t += 0.2) Feed(t, {Thing(kind, 1.2, 0.0, 0.3)});
+    EXPECT_TRUE(tracker.tracks().empty());
+    EXPECT_TRUE(tracker.StatusAt(2.1).slow);
+    EXPECT_FALSE(tracker.StatusAt(2.1).stop);
+    // Gone: as fast as before after a second.
+    EXPECT_FALSE(tracker.StatusAt(3.2).slow);
+    // Far beside the way it slows nothing, like a sure one.
+    Feed(4.0, {Thing(kind, 3.0, 2.3, 0.3)});
+    EXPECT_FALSE(tracker.StatusAt(4.1).slow);
+  }
+}
+
+TEST_F(TrackerTest, APersonThatStopsIsKeptByWeakFindsAndFollowed) {
+  Feed(1.0, {Thing(Kind::kPerson, 1.4, 0.0)});
+  Feed(1.2, {Thing(Kind::kPerson, 1.4, 0.0)});
+  ASSERT_TRUE(tracker.StatusAt(1.3).stop);
+  const uint32_t id = tracker.tracks().begin()->first;
+  for (double t = 1.4; t < 6.0; t += 0.2) {
+    EXPECT_TRUE(Feed(t, {Thing(Kind::kPerson, 1.4, 0.0, 0.4)}).ended.empty()) << t;
+  }
+  EXPECT_TRUE(tracker.StatusAt(6.0).stop);
+  // It walks on within the zones, weak all the way: the same track, at the new place.
+  double y = 0.0;
+  for (double t = 6.0; t < 8.0; t += 0.2, y += 0.03) Feed(t, {Thing(Kind::kPerson, 1.4, y, 0.3)});
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  EXPECT_EQ(tracker.tracks().begin()->first, id);
+  EXPECT_NEAR(tracker.tracks().begin()->second.y, y - 0.03, 0.1);
+  EXPECT_TRUE(tracker.StatusAt(8.0).stop);
+  // Gone from the image it is seen free.
+  for (double t = 8.0; t < 9.5; t += 0.2) Feed(t);
+  EXPECT_TRUE(tracker.tracks().empty());
+}
+
+// A bush taken for a person now and then: the person leaves, the track does not go over to it.
+TEST_F(TrackerTest, AWeakFindBesideAPersonThatLeftHoldsNothing) {
+  for (const Kind kind : {Kind::kPerson, Kind::kObject}) {
+    SetUpAgain();
+    const Find bush = Thing(Kind::kPerson, 1.9, 0.4, 0.3);
+    Feed(1.0, {Thing(kind, 1.4, 0.0), bush});
+    Feed(1.2, {Thing(kind, 1.4, 0.0), bush});
+    ASSERT_TRUE(tracker.StatusAt(1.3).stop);
+    for (double t = 1.4; t < 4.0; t += 0.2) Feed(t, {bush});
+    EXPECT_FALSE(tracker.StatusAt(4.0).stop);
+    EXPECT_TRUE(tracker.StatusAt(4.0).slow);
+  }
+}
+
+// The surer weak find lies beside the person: hers is the nearest one.
+TEST_F(TrackerTest, APersonIsHeldByTheNearestWeakFind) {
+  Feed(1.0, {Thing(Kind::kPerson, 1.4, 0.0)});
+  Feed(1.2, {Thing(Kind::kPerson, 1.4, 0.0)});
+  for (double t = 1.4; t < 4.0; t += 0.2) {
+    Feed(t, {Thing(Kind::kPerson, 1.4, 0.0, 0.3), Thing(Kind::kPerson, 1.7, 0.25, 0.45),
+             Thing(Kind::kPerson, 2.0, 1.4, 0.4)});
+    ASSERT_TRUE(tracker.StatusAt(t + 0.1).stop) << t;
+  }
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  EXPECT_NEAR(tracker.tracks().begin()->second.x, 1.4, 0.05);
+}
+
+// Across at 1.5 m/s with a frame that missed the person, then standing: the track went along.
+TEST_F(TrackerTest, AWalkingPersonIsFollowedByWeakFindsOverAMissedFrame) {
+  Feed(1.0, {Thing(Kind::kPerson, 1.6, -0.6)});
+  Feed(1.2, {Thing(Kind::kPerson, 1.6, -0.6)});
+  Feed(1.4, {Thing(Kind::kPerson, 1.6, -0.3, 0.35)});
+  Feed(1.6);
+  Feed(1.8, {Thing(Kind::kPerson, 1.6, 0.3, 0.35)});
+  for (double t = 2.0; t < 5.0; t += 0.2) Feed(t, {Thing(Kind::kPerson, 1.6, 0.3, 0.35)});
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  EXPECT_NEAR(tracker.tracks().begin()->second.y, 0.3, 0.05);
+  EXPECT_TRUE(tracker.StatusAt(5.0).stop);
+}
+
+// The person's score fell; what comes up beside, sure, starts a track of its own.
+TEST_F(TrackerTest, ASureFindBesideAWeaklySeenPersonDoesNotTakeTheTrack) {
+  for (const Kind kind : {Kind::kObject, Kind::kPerson}) {
+    SetUpAgain();
+    Feed(1.0, {Thing(Kind::kPerson, 1.5, 0.3)});
+    Feed(1.2, {Thing(Kind::kPerson, 1.5, 0.3)});
+    const uint32_t id = tracker.tracks().begin()->first;
+    for (double t = 1.4; t < 4.0; t += 0.2) {
+      Feed(t, {Thing(Kind::kPerson, 1.5, 0.3, 0.35), Thing(kind, 2.0, 1.0)});
+      ASSERT_TRUE(tracker.StatusAt(t + 0.1).stop) << t;
+    }
+    ASSERT_EQ(tracker.tracks().size(), 2u);
+    EXPECT_NEAR(tracker.tracks().at(id).y, 0.3, 0.05);
+  }
+}
+
+// Two persons seen weakly, the nearer one missed for two frames: its track does not go over to the other's find.
+TEST_F(TrackerTest, TwoTracksDoNotFollowOneWeakFind) {
+  const Find near = Thing(Kind::kPerson, 1.5, 0.3), far = Thing(Kind::kPerson, 2.0, 1.0);
+  Feed(1.0, {near, far});
+  Feed(1.2, {near, far});
+  const auto weak = [](Find find) {
+    find.score = 0.35;
+    return find;
+  };
+  Feed(1.4, {weak(far)});
+  Feed(1.6, {weak(far)});
+  for (double t = 1.8; t < 4.0; t += 0.2) Feed(t, {weak(near), weak(far)});
+  ASSERT_EQ(tracker.tracks().size(), 2u);
+  EXPECT_NEAR(tracker.tracks().begin()->second.y, 0.3, 0.05);
+  EXPECT_TRUE(tracker.StatusAt(4.0).stop);
+}
+
+// A person beside the view is still there: a weak find in view farther off is not that person.
+TEST_F(TrackerTest, AWeakFindInViewDoesNotTakeThePersonBesideTheMower) {
+  Feed(1.0, {Thing(Kind::kPerson, 1.2, 0.5)});
+  Feed(1.2, {Thing(Kind::kPerson, 1.2, 0.5)});
+  Stand(0.0, 0.0, -45.0 * kDeg);
+  const Track before = tracker.tracks().begin()->second;
+  Feed(2.0, {Thing(Kind::kPerson, 1.2, 0.5, 0.35)});
+  for (double t = 2.2; t < 5.0; t += 0.2) Feed(t);
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  EXPECT_NEAR(tracker.tracks().begin()->second.x, before.x, 1e-9);
+  EXPECT_NEAR(tracker.tracks().begin()->second.y, before.y, 1e-9);
+}
+
+// A second box on the person does not make the person's own weak find an old one.
+TEST_F(TrackerTest, ASecondBoxOnAPersonLeavesTheTrackToThem) {
+  for (const double t : {1.0, 1.2, 1.4}) {
+    Feed(t, {Thing(Kind::kPerson, 1.5, 0.3), Thing(Kind::kAnimal, 1.5, 0.3, 0.3)});
+  }
+  for (double t = 1.6; t < 4.0; t += 0.2) {
+    Feed(t, {Thing(Kind::kPerson, 1.5, 0.3, 0.35), Thing(Kind::kObject, 2.0, 1.0)});
+    ASSERT_TRUE(tracker.StatusAt(t + 0.1).stop) << t;
+  }
+}
+
+TEST_F(TrackerTest, AWeakFindChangesNoKind) {
+  Feed(1.0, {Thing(Kind::kAnimal, 1.4, 0.0)});
+  Feed(1.2, {Thing(Kind::kAnimal, 1.4, 0.0)});
+  Feed(1.4, {Thing(Kind::kPerson, 1.4, 0.0, 0.3)});
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  EXPECT_EQ(tracker.tracks().begin()->second.kind, Kind::kAnimal);
+  EXPECT_DOUBLE_EQ(tracker.tracks().begin()->second.score, 0.8);
+}
+
+// Found while the position was in doubt, gone when it is good again: seen free like any other.
+TEST_F(TrackerTest, AThingFoundWithThePositionInDoubtIsSeenFree) {
+  for (const double accuracy : {1.0, 999.0}) {
+    SetUpAgain();
+    pose.accuracy = accuracy;
+    Feed(1.0, {Thing(Kind::kPerson, 1.9, 0.0)});
+    Feed(1.2, {Thing(Kind::kPerson, 1.9, 0.0)});
+    EXPECT_TRUE(tracker.StatusAt(1.3).stop);
+    pose.accuracy = 0.02;
+    for (double t = 1.4; t < 4.0; t += 0.2) Feed(t);
+    EXPECT_FALSE(tracker.StatusAt(4.0).stop) << accuracy;
+  }
+}
+
+// After a jump the heading is in doubt until the mower drives: near it too the place is seen free.
+TEST_F(TrackerTest, AThingFoundNearTheMowerWithTheHeadingInDoubtIsSeenFree) {
+  pose.accuracy = 1.0;
+  pose.heading_accuracy = 20.0 * kDeg;
+  Feed(1.0, {Thing(Kind::kPerson, 1.6, 0.0)});
+  Feed(1.2, {Thing(Kind::kPerson, 1.6, 0.0)});
+  EXPECT_TRUE(tracker.StatusAt(1.3).stop);
+  for (double t = 1.4; t < 4.0; t += 0.2) Feed(t);
+  EXPECT_FALSE(tracker.StatusAt(4.0).stop);
+}
+
+TEST_F(TrackerTest, WeakFindsConfirmNothingAndKeepAThingThatStops) {
+  // One sure find and weak ones: never confirmed.
+  Feed(1.0, {Thing(Kind::kPerson, 1.4, 0.0)});
+  for (double t = 1.2; t < 2.5; t += 0.2) EXPECT_TRUE(Feed(t, {Thing(Kind::kPerson, 1.4, 0.0, 0.4)}).confirmed.empty());
+  SetUpAgain();
+  Feed(1.0, {Thing(Kind::kObject, 1.2, 0.0)});
+  Feed(1.2, {Thing(Kind::kObject, 1.2, 0.0)});
+  for (double t = 1.4; t < 4.0; t += 0.2) Feed(t, {Thing(Kind::kPerson, 1.2, 0.0, 0.3)});
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  EXPECT_EQ(tracker.tracks().begin()->second.kind, Kind::kObject);
+  EXPECT_TRUE(tracker.StatusAt(4.0).stop);
+}
+
+// A person beside the mower, out of the view: a single find of a thing in view does not take its track.
+TEST_F(TrackerTest, AThingInViewDoesNotTakeThePersonBesideTheMower) {
+  for (const Find& thing : {Thing(Kind::kObject, 1.4, 0.3), Thing(Kind::kObject, 1.7, 0.5),
+                            Thing(Kind::kAnimal, 1.5, 0.4), Thing(Kind::kUnknown, 1.4, 0.3)}) {
+    SetUpAgain();
+    Feed(1.0, {Thing(Kind::kPerson, 1.2, 0.5)});
+    Feed(1.2, {Thing(Kind::kPerson, 1.2, 0.5)});
+    ASSERT_EQ(tracker.tracks().size(), 1u);
+    const uint32_t id = tracker.tracks().begin()->first;
+    // The mower turns away: the person lies 1 m to its left now.
+    Stand(0.0, 0.0, -45.0 * kDeg);
+    const double c = std::cos(pose.heading), s = std::sin(pose.heading);
+    const auto place = [&](const Track& track) {
+      return std::pair(c * track.x + s * track.y, -s * track.x + c * track.y);
+    };
+    ASSERT_GT(place(tracker.tracks().begin()->second).second, 1.0);
+    Feed(1.4);
+    Feed(1.6, {thing});
+    for (double t = 1.8; t < 6.0; t += 0.2) Feed(t);
+    ASSERT_NE(tracker.TrackOf(id), nullptr);
+    EXPECT_GT(place(*tracker.TrackOf(id)).second, 1.0);
+    EXPECT_TRUE(tracker.StatusAt(6.0).stop);
+    Stand(0.0, 0.0, 0.0);
+  }
 }
 
 TEST_F(TrackerTest, ThingsOfOtherKindsStaySeparate) {
