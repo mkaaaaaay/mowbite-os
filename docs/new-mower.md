@@ -693,17 +693,17 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
    partition with no update waiting for it (selected by hand, or left by a switch that failed) is taken up the same
    way: the starter marks that start (`/run/mowbite/kernel-trial`), so `mowbite-update-recover` runs before the OS then
    too, and the host goes by that mark (`{"release"}`) where the helper's `status` fails at boot. Mark every kernel
-   that is neither the fixed one nor confirmed, also when the selection is damaged. The trial boot of the installer has
-   a mark of its own (`/run/mowbite/kernel-probe`), whatever a selection says: its note names the running kernel and
-   the fixed kernel is another; once it is the fixed one the starter removes the note. The host neither judges nor ends
-   that boot, it only keeps the OS held until the mower restarts, whether the installer is still there or not.
-   Confirming takes the mark away.
-   The host keeps the OS held as long as that kernel runs unconfirmed, selected or not, or the helper does not tell, so
-   a restart by the deadline of the platform never meets a running job; it gives the result of the update once and from
-   then on only tries to restart to the fixed kernel. That takes an OS of api 117 or newer, which renews a hold at any
-   time and lets only its `owner` give it back; under an older one no kernel is offered. `kernel_trial_hold` of
-   `update.status` tells that hold, also while `phase` is `idle` or `kernel` is null. The helper's `status` has to
-   answer within 30 s. The host knows the Tron only (`kernel.is_tron`): name another platform there. Publish the kernel
+   that is neither the fixed one nor confirmed, also when the selection is damaged; confirming takes the mark away. The
+   host keeps the OS held as long as that kernel runs unconfirmed, selected or not, or the helper does not tell, so a
+   restart by the deadline of the platform never meets a running job; it gives the result of the update once and from
+   then on only tries to restart to the fixed kernel. The trial boot of the installer has a mark of its own
+   (`/run/mowbite/kernel-probe`), whatever a selection says: its note names the running kernel and the fixed kernel is
+   another; once it is the fixed one the starter removes the note. The host neither judges nor ends that boot, it only
+   keeps the OS held until the mower restarts, whether the installer is still there or not, and writes `hold.json`
+   itself where the OS gives no hold. That takes an OS of api 117 or newer, which renews a hold at any time and lets
+   only its `owner` give it back; under an older one no kernel is offered. `kernel_trial_hold` of `update.status` tells
+   that hold, also while `phase` is `idle` or `kernel` is null. The helper's `status` has to answer within 30 s. The
+   host knows the Tron only (`kernel.is_tron`): name another platform there. Publish the kernel
    package of the installer with `publish.py` (component `kernel`, its build number is the serial).
    `host/test/test_kernel_update.py` runs the host against the platform's helper on files; add your helper there.
 

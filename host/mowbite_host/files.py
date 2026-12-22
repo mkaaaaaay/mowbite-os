@@ -2,9 +2,12 @@
 import json
 import os
 import stat
+import threading
 
 # What a file read for its text may hold: they are small, and some lie in folders of another user.
 MAX_TEXT = 64 * 1024
+# The threads of the host may write one file at the same time (hold.json): one <path>.tmp after the other.
+WRITING = threading.Lock()
 
 
 def sync_dir(path):
@@ -96,14 +99,15 @@ def read_json(path, limit=MAX_TEXT):
 # through a link that waits there.
 def write_new(path, text, mode=0o644):
     tmp = path + ".tmp"
-    remove(tmp)
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
-    with os.fdopen(fd, "wb" if isinstance(text, bytes) else "w") as f:
-        f.write(text)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
-    sync_dir(os.path.dirname(path))
+    with WRITING:
+        remove(tmp)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+        with os.fdopen(fd, "wb" if isinstance(text, bytes) else "w") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        sync_dir(os.path.dirname(path))
 
 
 # Whether path is a regular file itself, not a link to one.

@@ -1712,6 +1712,66 @@ class ProbeTest(KernelBase):
         self.updater.kernel_due()
         self.assertGreater(self.left(), 1700)
 
+    # MowBite OS gives no new hold shortly before a start of the schedule; the driver goes by the file.
+    def test_a_lost_hold_comes_back_before_a_start_of_the_schedule(self):
+        for lose in (lambda: files.remove(self.paths.hold), self.expired):
+            self.probe()
+            self.fake.next_start = int(time.time()) + 1200
+            lose()
+            self.updater.kernel_due()
+            self.assertGreater(self.left(), 1700)
+            self.assertTrue(self.updater.status()["kernel_trial_hold"])
+
+    def expired(self):
+        now = int(time.time())
+        self.write(self.paths.hold, json.dumps({"until": now - 5, "set_at": now - 1805, "owner": compat.HOLD_OWNER}))
+
+    def test_an_older_os_that_drops_the_hold_does_not_end_it(self):
+        self.os_api(116)
+        self.probe()
+        self.fake.next_start = int(time.time()) + 1200
+        self.running_out(owner=compat.HOLD_OWNER)
+        self.updater.kernel_due()
+        self.assertGreater(self.left(), 1700)
+
+    def test_an_os_that_does_not_answer_is_held_as_well(self):
+        self.probe()
+        self.fake.request_hold = lambda seconds: None
+        self.expired()
+        self.updater.kernel_due()
+        self.assertGreater(self.left(), 1700)
+
+    def test_an_update_of_the_app_waits_until_the_installer_is_done(self):
+        self.install()
+        self.tron.selection = {"release": K12, "left": 2, "confirmed": False}
+        self.probe()
+        self.write(self.paths.uptime, "9000 1\n")
+        self.settle()
+        self.assertEqual((self.tron.reboots, self.tron.selection["confirmed"]), (1, False))
+        self.assertTrue(os.path.exists(self.paths.kernel_pending))
+        self.assertTrue(self.held())
+        for change in (self.updater.start_kernel, self.updater.rollback_kernel):
+            with self.assertRaises(Refused) as refused:
+                change(confirm=True)
+            self.assertEqual(refused.exception.reason, "BUSY")
+
+    def test_with_the_kernel_of_the_maker_in_boot_it_is_the_same(self):
+        self.tron.boot = VENDOR
+        self.probe()
+        self.assertGreater(self.left(), 1700)
+        self.updater.release_hold()
+        self.assertTrue(self.held())
+        self.tron.running = VENDOR
+        files.remove(self.paths.kernel_probe_mark)
+        self.write(self.paths.osrelease, VENDOR + "\n")
+        self.updater = self.host()
+        self.assertFalse(self.updater.status()["kernel_trial_hold"])
+
+    def test_the_mark_counts_on_a_tron_only(self):
+        self.write(self.paths.device_tree, "raspberrypi,4-model-b")
+        self.probe()
+        self.assertFalse(os.path.exists(self.paths.hold))
+
     def test_only_the_kernel_that_runs_counts_and_only_with_the_mark(self):
         for marked in (None, K13):
             with self.subTest(marked):

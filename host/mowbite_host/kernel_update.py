@@ -212,6 +212,8 @@ class KernelUpdates:
         seen = self._kernel_there()
         if seen is None:
             raise Refused("UNSUPPORTED", "this mower takes no kernel over the app")
+        if self._kernel_probe():
+            raise Refused("BUSY", "the kernel of the installer is on trial")
         if confirm is not True:
             raise Refused("KERNEL_CONFIRM_NEEDED", "a change of the kernel restarts the mower: only with confirm")
         return seen
@@ -407,13 +409,27 @@ class KernelUpdates:
     # hold.json for the OS that starts next, while a kernel update waits or the kernel of the installer is on trial.
     def kernel_hold_at_boot(self):
         waits = self._kernel_waits
-        if waits is None and not self._kernel_probe() or not os.path.isdir(os.path.dirname(self.paths.hold)):
+        if waits is None and not self._kernel_probe() or not self._write_hold():
             return
+        why = f"the update to {waits.get('release')} waits" if waits else "the kernel of the installer is on trial"
+        print(f"kernel: MowBite OS starts held, {why}", flush=True)
+
+    # Whether hold.json could be written: the driver goes by the file at once, MowBite OS from its next start on.
+    def _write_hold(self):
+        if not os.path.isdir(os.path.dirname(self.paths.hold)):
+            return False
         now = int(time.time())
         hold = {"until": now + HOLD_SECONDS, "set_at": now, "owner": compat.HOLD_OWNER}
         files.write_new(self.paths.hold, json.dumps(hold) + "\n")
-        why = f"the update to {waits.get('release')} waits" if waits else "the kernel of the installer is on trial"
-        print(f"kernel: MowBite OS starts held, {why}", flush=True)
+        return True
+
+    # Under the kernel of the installer nothing may start, also where MowBite OS gives no new hold (a start of the
+    # schedule is near), takes the one that stands away or does not answer: then the host writes it for the driver.
+    def _hold_probe(self):
+        self._keep_hold()
+        if self._hold_left() < HOLD_LEFT:
+            print("hold: none from MowBite OS under the kernel of the installer, written for the driver", flush=True)
+            self._write_hold()
 
     # The hold stands as long as the update waits or the kernel of the installer is on trial: asked for again before
     # it runs out, written while no OS runs.
@@ -511,10 +527,12 @@ class KernelUpdates:
     # From the main loop: takes up the update that waits; else, once per start of the host, a fall back outside an
     # update is told and a kernel confirmed before is confirmed again; then the event that still waits goes out.
     def kernel_due(self):
-        if self._kernel_probe():
+        probe = self._kernel_probe()
+        if probe:
             # Also while a component is updated: that may take longer than a hold lasts.
-            self._keep_hold()
-        if self._working:
+            self._hold_probe()
+        # An update of the app that waits is judged under the fixed kernel, once the installer is done.
+        if self._working or probe and self._kernel_waits is not None:
             return
         if self._kernel_leaving:
             # The hold stands until the mower goes down; a restart that does not come is taken up by _check_kernel.
