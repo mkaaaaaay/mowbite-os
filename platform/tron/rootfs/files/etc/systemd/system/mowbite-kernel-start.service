@@ -2,7 +2,8 @@
 Description=MowBite kernel start: restart into the kernel selected in recovery, or stay
 DefaultDependencies=no
 RequiresMountsFor=/userdata
-After=local-fs.target
+# After the crash record, which start takes over its restart; a crash loop that switches the mower off ends here.
+After=local-fs.target mowbite-crash.service
 Before=sysinit.target shutdown.target
 Conflicts=shutdown.target
 ConditionPathExists=/userdata/mowbite/kernel-write/select.json

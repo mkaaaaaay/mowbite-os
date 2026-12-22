@@ -5,7 +5,8 @@ written here; recovery takes the kernel from the app. A selection on /userdata n
 and the starts it has left. Under the boot kernel, `start` counts one start down and then restarts into recovery,
 only while starts are left and recovery reads back to that sha256; otherwise the boot kernel stays. A new kernel has
 one start; `confirm` under it, once the host found it healthy, gives it TRIES. U-Boot does not fall back from a
-broken kernel, so boot, the kernel that always starts, is never part of an update.
+broken kernel, so boot, the kernel that always starts, is never part of an update. A crash record of mowbite-crash
+goes over the restart into recovery in the state folder, for the first start that goes on.
 It trusts no caller: stage takes only the folder of an unpacked kernel package (kernel.json, boot.itb, modules.tar of
 platform/tron/kernel/package.sh), copies it to its own place and checks the copies against kernel.json (size,
 sha256). The identity of the Tron it reads itself, as the installer does: sha256 of the whole uboot partition and of
@@ -59,6 +60,7 @@ if ROOT and os.environ.get("KERNEL_WRITE_LAYOUT"):
 MAX_ITB = 256 << 20
 MAX_MODULES = 64 << 20
 MAX_JSON = 64 << 10
+MAX_RECORD = 4096
 CHUNK = 1 << 20
 TRIES = 3
 LOCK_WAIT_S = 60
@@ -66,6 +68,8 @@ STATE_DIR = "/userdata/mowbite/kernel-write"
 START_NOTE = "/run/mowbite/kernel-start.json"
 # Present while the selected kernel runs unconfirmed: mowbite-update-recover holds the OS before it starts.
 TRIAL_MARK = "/run/mowbite/kernel-trial"
+# The crash of the start before (mowbite-crash): MowBite OS holds for it.
+CRASH_RECORD = "/run/mowbite/crash"
 MODULES = "/usr/lib/modules"
 RELEASE = re.compile(r"[0-9][0-9.]*-[0-9]+-mowbite")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -124,15 +128,18 @@ def sync_dir(path):
         os.close(fd)
 
 
-def write_json(path, value):
+def write_file(path, data):
     tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(value, f, indent=1, sort_keys=True)
-        f.write("\n")
+    with open(tmp, "wb") as f:
+        f.write(data)
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
     sync_dir(os.path.dirname(path))
+
+
+def write_json(path, value):
+    write_file(path, (json.dumps(value, indent=1, sort_keys=True) + "\n").encode())
 
 
 # --- the flash ----------------------------------------------------------------------------------------------------
@@ -562,6 +569,37 @@ def remove(name):
 
 def drop_select():
     remove("select.json")
+    remove("crash")  # without a selection no start would hand it on
+
+
+def read_record(path):
+    """The crash record at path, None without one."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(MAX_RECORD)
+    except FileNotFoundError:
+        return None
+
+
+def save_crash():
+    """The crash record of this start kept over the restart, which empties /run. Without one, a record kept before
+    stays: the power went between the two starts."""
+    record = read_record(p(CRASH_RECORD))
+    if record is not None:
+        write_file(state_dir("crash"), record)
+
+
+def return_crash():
+    """The kept crash record back in /run and gone from the state folder: it counts for this start only."""
+    try:
+        record = read_record(state_dir("crash"))
+    except OSError:
+        record = b""  # its text is lost, the crash is not
+    if record is None:
+        return
+    if not os.path.exists(p(CRASH_RECORD)):
+        write_file(p(CRASH_RECORD), record)
+    remove("crash")
 
 
 def lock(wait_s=0):
@@ -768,8 +806,8 @@ def restart(into):
 
 
 def start():
-    """Early in each start, before the host: under the boot kernel, one start of the selected kernel is counted down
-    and the mower restarts into recovery; any doubt keeps the boot kernel."""
+    """Early in each start, after mowbite-crash and before the host: under the boot kernel, one start of the selected
+    kernel is counted down and the mower restarts into recovery; any doubt keeps the boot kernel."""
     now, sel, decision, reason = running(), None, "boot", None
     try:
         sel = load_select()
@@ -786,6 +824,7 @@ def start():
         elif read_back(device("recovery"), sel["length"]) != sel["sha256"]:
             reason = "SHA_MISMATCH"
         else:
+            save_crash()
             sel["left"] -= 1
             write_select(sel)
             decision = "recovery"
@@ -803,6 +842,8 @@ def start():
     elif os.path.exists(p(TRIAL_MARK)):
         os.unlink(p(TRIAL_MARK))
     write_json(p(START_NOTE), note)
+    if decision != "recovery":
+        return_crash()
     return note
 
 

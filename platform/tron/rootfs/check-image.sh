@@ -195,6 +195,8 @@ result "probezeit parses, systemd-run for hold and again there" $?
 for u in mowbite-crash mowbite-probezeit; do
     grep -qx 'RemainAfterExit=yes' "$TREE/etc/systemd/system/$u.service"; result "$u stays active after its run" $?
 done
+grep -q '^After=.*\bmowbite-crash\.service\b' "$TREE/etc/systemd/system/mowbite-kernel-start.service"
+result "the kernel starter takes the crash record along" $?
 sh -n "$TREE/usr/lib/mowbite/crash"; result "crash script parses" $?
 grep -qFe "-name 'console-*'" "$TREE/usr/lib/mowbite/crash"; result "crash script reads console records" $?
 bash -n "$TREE/usr/lib/mowbite/run-os" && bash -n "$TREE/usr/lib/mowbite/os-setup"; result "run-os parses" $?

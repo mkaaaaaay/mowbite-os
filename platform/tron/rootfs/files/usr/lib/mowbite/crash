@@ -5,6 +5,7 @@
 # /run/mowbite/crash ("<unix time> <reason>") keeps MowBite OS from resuming on its own and the crash goes into
 # /var/lib/mowbite/crashes. After three crashes within an hour the mower switches itself off, so a crash loop ends;
 # switched on again by hand it starts as usual. Not during the trial period, whose fallback needs the reboots.
+# When the boot kernel restarts into the kernel from the app, kernel-write takes the flag along.
 # The reason ends in " at <function>" when the record shows where the last oops happened (tron_vision reads it).
 set -eu
 # CRASH_ROOT only for the test.

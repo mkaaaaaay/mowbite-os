@@ -24,6 +24,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "files/usr/lib/mowbite/kernel-write")
+CRASH = os.path.join(HERE, "files/usr/lib/mowbite/crash")
 UNITS = os.path.join(HERE, "files/etc/systemd/system")
 _loader = importlib.machinery.SourceFileLoader("kernel_write", TOOL)
 _spec = importlib.util.spec_from_loader("kernel_write", _loader)
@@ -245,6 +246,32 @@ class KernelWrite(unittest.TestCase):
     def modules(self):
         return sorted(os.listdir(self.path("usr/lib/modules")))
 
+    def panic(self, reason):
+        """The console record systemd-pstore brings into the start after a panic."""
+        os.makedirs(self.path("var/lib/systemd/pstore"), exist_ok=True)
+        with open(self.path("var/lib/systemd/pstore/console-ramoops-0"), "w") as f:
+            f.write(f"[   10.00] Kernel panic - not syncing: {reason}\n")
+
+    def boots(self, release):
+        """A start of this kernel up to the starter: an empty /run, mowbite-crash, then kernel-write start."""
+        shutil.rmtree(self.path("run"), ignore_errors=True)
+        self.run_kernel(release)
+        subprocess.run(["sh", CRASH], env=dict(os.environ, CRASH_ROOT=self.root), check=True, capture_output=True,
+                       timeout=20)
+        return self.start()
+
+    def crash(self):
+        """The crash record MowBite OS finds in this start, without its time."""
+        path = self.path("run/mowbite/crash")
+        return read(path).decode().split(" ", 1)[-1].strip() if os.path.exists(path) else None
+
+    def kept_crash(self, text=None):
+        path = self.path("userdata/mowbite/kernel-write/crash")
+        if text is not None:
+            with open(path, "w") as f:
+                f.write(text)
+        return read(path).decode() if os.path.exists(path) else None
+
     def assert_untouched(self, before):
         self.assertEqual(self.flash(), before)
         self.assertFalse(os.path.exists(self.path("userdata/mowbite/kernel-write/state.json")))
@@ -452,6 +479,111 @@ class KernelWrite(unittest.TestCase):
         self.refused("CHANGED", "confirm")
         self.assertEqual(self.selection()["left"], 0)
 
+    # --- the crash record -----------------------------------------------------------------------------------------
+
+    def test_a_crash_of_the_selected_kernel_is_known_in_its_next_start_only(self):
+        self.installed()
+        self.panic("one")
+        self.assertEqual(self.boots(OLD), ("recovery", None, True))
+        self.assertEqual(self.boots(NEW), ("selected", None, False))
+        self.assertEqual(self.crash(), "Kernel panic - not syncing: one")
+        self.assertGreater(int(read(self.path("run/mowbite/crash")).split()[0]), 0)
+        self.assertTrue(os.stat(self.path("run/mowbite/crash")).st_mode & 0o004)  # the OS is not root
+        self.assertIsNone(self.kept_crash())
+        self.ok("confirm")
+        self.boots(OLD)
+        self.boots(NEW)
+        self.assertIsNone(self.crash())
+
+    def test_a_power_cut_between_the_two_starts_keeps_the_crash(self):
+        self.installed()
+        self.panic("one")
+        for left in range(kw.TRIES - 1, -1, -1):
+            self.assertEqual(self.boots(OLD), ("recovery", None, True))
+            self.assertEqual(self.selection()["left"], left)
+        self.assertEqual(self.boots(NEW), ("selected", None, False))
+        self.assertEqual(self.crash(), "Kernel panic - not syncing: one")
+        # Cut off as often as it has starts, the boot kernel goes on with it.
+        self.select(left=1)
+        self.panic("two")
+        self.assertEqual(self.boots(OLD), ("recovery", None, True))
+        self.assertEqual(self.boots(OLD), ("boot", "COUNT_EXHAUSTED", False))
+        self.assertEqual(self.crash(), "Kernel panic - not syncing: two")
+        self.assertIsNone(self.kept_crash())
+        self.boots(OLD)
+        self.assertIsNone(self.crash())
+
+    def test_a_crash_in_between_replaces_the_kept_one(self):
+        self.installed()
+        self.panic("one")
+        self.boots(OLD)
+        self.panic("and another")
+        self.assertEqual(self.boots(OLD), ("recovery", None, True))
+        self.assertIn("and another", self.kept_crash())
+        self.boots(NEW)
+        self.assertEqual(self.crash(), "Kernel panic - not syncing: and another")
+        # Also in the start that goes on: its own record is the newer one.
+        self.kept_crash("1 older\n")
+        self.panic("newest of all")
+        self.boots(NEW)
+        self.assertEqual(self.crash(), "Kernel panic - not syncing: newest of all")
+        self.assertIsNone(self.kept_crash())
+
+    def test_a_crash_that_cannot_be_kept_keeps_the_boot_kernel(self):
+        self.installed()
+        before = self.selection()
+        real = kw.os.replace
+
+        def full(src, dst):
+            if dst == self.path("userdata/mowbite/kernel-write/crash"):
+                raise OSError(28, "No space left on device")
+            real(src, dst)
+
+        self.panic("one")
+        with mock.patch.object(kw.os, "replace", full):
+            self.assertEqual(self.boots(OLD), ("boot", "IO", False))
+        self.assertEqual(self.selection(), before)
+        self.assertEqual(self.crash(), "Kernel panic - not syncing: one")
+        # Kept, but the start could not be counted: no copy waits for a later start.
+        self.panic("two in a row")
+        with mock.patch.object(kw, "write_select", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(self.boots(OLD), ("boot", "IO", False))
+        self.assertEqual(self.crash(), "Kernel panic - not syncing: two in a row")
+        self.assertIsNone(self.kept_crash())
+
+    def test_a_kept_crash_that_cannot_be_read_still_holds(self):
+        self.installed()
+        self.kept_crash("1 one\n")
+        real = kw.read_record
+
+        def broken(path):
+            if path.endswith("/kernel-write/crash"):
+                raise OSError(5, "Input/output error")
+            return real(path)
+
+        with mock.patch.object(kw, "read_record", broken):
+            self.assertEqual(self.boots(NEW), ("selected", None, False))
+        self.assertEqual(self.crash(), "")
+        self.assertIsNone(self.kept_crash())
+        # Damaged text comes back as it is.
+        self.kept_crash("")
+        put(self.path("userdata/mowbite/kernel-write/crash"), b"1 \xff\x00\xfe")
+        self.boots(NEW)
+        self.assertEqual(read(self.path("run/mowbite/crash")), b"1 \xff\x00\xfe")
+
+    def test_no_kept_crash_outlives_the_selection(self):
+        for argv in (("deselect",), ("recovery",)):
+            with self.subTest(argv[0]):
+                self.setUp()
+                self.installed()
+                if argv[0] == "recovery":
+                    self.ok("cleanup")
+                    self.write_package(itb=fit(NEWER, b"own tree", external=True, filler=800), release=NEWER)
+                    self.ok("stage", self.package)
+                self.kept_crash("1 one\n")
+                self.ok(*argv)
+                self.assertIsNone(self.kept_crash())
+
     # --- the deadline ---------------------------------------------------------------------------------------------
 
     def test_an_unconfirmed_kernel_goes_back_to_boot_at_the_deadline(self):
@@ -511,6 +643,14 @@ class KernelWrite(unittest.TestCase):
         # A restart asked for ends the unit by TERM: that is no failure.
         for name in ("mowbite-kernel-start.service", "mowbite-kernel-deadline.service"):
             self.assertIn("SuccessExitStatus=SIGTERM", unit(name), name)
+        # The crash record is there before the restart, and a crash loop that switches off cancels the starter.
+        starter = {}
+        for line in unit("mowbite-kernel-start.service"):
+            key, _, value = line.partition("=")
+            starter.setdefault(key, []).extend(value.split())
+        self.assertIn("mowbite-crash.service", starter["After"])
+        self.assertIn("shutdown.target", starter["Conflicts"])
+        self.assertIn("shutdown.target", starter["Before"])
         self.assertIn("ExecStart=/usr/lib/mowbite/kernel-write deadline", unit("mowbite-kernel-deadline.service"))
         self.assertIn("OnBootSec=15min", unit("mowbite-kernel-deadline.timer"))
         # The OS starts held while the kernel runs on trial, also without a kernel update from the host.
