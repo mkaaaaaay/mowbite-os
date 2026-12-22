@@ -128,7 +128,9 @@ void LogicNode::SendBlade(bool on, uint16_t height_mm, uint8_t speed_percent, do
     if (!on) return;
     {
       std::lock_guard<std::mutex> lock(mutex_);
+      // The driver may have taken an order before or after this one: its lease ends now.
       blade_on_requested_ = false;
+      SendBlade(false, 0, 0, blade_lease_s_);
       core_.Call<&LogicCore::OnBladeRefused>(response->message, static_cast<int>(response->emergency_reason));
     }
     Step();
