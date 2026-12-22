@@ -658,10 +658,14 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
    a diagnostic build (panic on fault, logs in `ramoops`). Run the hardware watchdog from the probe of its driver on,
    fed by the kernel until user space opens it, and limit `rootwait`. Break crash loops by powering off
    (Tron: `mowbite-crash`). Verify both clean power-off and reboot.
-5. Define `checks.json` for the installer's trial boot: include only paths present when a driver is bound and subsystems
-   powered at boot across all hardware variants, naming devices at their driver paths. Currently `pack.sh` reads
-   `checks.json`, `features.json` and `update.json` only from `platform/tron/kernel/`; another platform needs its own
-   path wired up there first.
+5. Define `checks.json` for the installer's trial boot: include only paths present when a driver is bound and
+   subsystems powered at boot across all hardware variants, naming devices at their driver paths. Currently `pack.sh`
+   reads `checks.json`, `features.json` and `update.json` only from `platform/tron/kernel/`; another platform needs its
+   own path wired up there first. The installer puts the modules of that kernel and a note naming it
+   (`/etc/mowbite/kernel-trial.json`) into the pack of the base image, which takes those two and no other kernel
+   (`unpack`). The line `kernel` after the empty mark of the reserved pack file says that a base image does so; without
+   it the installer offers no kernel. Both sides test against the same sample, `platform/tron/rootfs/pack-with-kernel`:
+   write it anew with the installer (`PACK_SAMPLE=<file> cargo test the_pack_with_a_kernel`) when the pack changes.
 6. Kernel updates from the app (optional; Tron: `/usr/lib/mowbite/kernel-write`): measure first what the bootloader
    does with a broken kernel (the Tron's U-Boot hangs on a FIT with a wrong hash and never tries another partition).
    Keep a fixed kernel that only the installer writes (Tron: boot) and put the app's kernel on a second partition

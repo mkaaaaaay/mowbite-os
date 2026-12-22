@@ -121,12 +121,12 @@ with open(img, "rb") as f:
     while chunk := f.read(8 << 20):
         h.update(chunk)
     assert h.hexdigest() == j["sha256"]
-    # The pieces in order hold the file as make-image wrote it: the empty mark over and over.
+    # The pieces in order hold the file as make-image wrote it: the mark over and over.
     got = b""
     for o, n in j["pack"]:
         f.seek(o)
         got += f.read(n)
-    assert got == (unpack.EMPTY * (len(got) // len(unpack.EMPTY) + 1))[:len(got)] and len(got) == 268435456
+    assert got == (unpack.MARK * (len(got) // len(unpack.MARK) + 1))[:len(got)] and len(got) == 268435456
 PY
     result "base .json: size, sha256, base number and the empty pack in its ranges" $?
     test "$(zstd -dc "$IMG.zst" | sha256sum | cut -d' ' -f1)" = "$(sha256sum "$IMG" | cut -d' ' -f1)"

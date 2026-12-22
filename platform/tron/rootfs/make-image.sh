@@ -162,17 +162,17 @@ if [ -n "$INSTALLER" ]; then
     # SSH is off until the owner switches it on (host.ssh): the socket is not enabled, as after systemctl disable.
     tar -f "$work/all.tar" --delete ./etc/systemd/system/sockets.target.wants/ssh.socket \
         ./etc/systemd/system/ssh.service.requires/ssh.socket
-    # Filled with the empty mark instead of zeros: mke2fs leaves zero blocks out, the pack needs them all.
+    # Filled with the mark instead of zeros: mke2fs leaves zero blocks out, the pack needs them all.
     mkdir -p "$work/k/var/lib/mowbite"
     python3 -I -B - "$HERE/files/usr/lib/mowbite/unpack" "$work/k/$PACK" "$PACK_LEN" <<'PY'
 import importlib.machinery, importlib.util, sys
 loader = importlib.machinery.SourceFileLoader("unpack", sys.argv[1])
 unpack = importlib.util.module_from_spec(importlib.util.spec_from_loader("unpack", loader))
 loader.exec_module(unpack)
-empty = unpack.EMPTY
+mark = unpack.MARK
 n = int(sys.argv[3])
 with open(sys.argv[2], "wb") as f:
-    f.write((empty * (n // len(empty) + 1))[:n])
+    f.write((mark * (n // len(mark) + 1))[:n])
 PY
     chmod 755 "$work/k/var" "$work/k/var/lib" "$work/k/var/lib/mowbite"
     chmod 600 "$work/k/$PACK"

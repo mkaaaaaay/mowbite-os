@@ -10,12 +10,16 @@ What the archive may hold, nothing else (no entries for the folders above these)
 - the vendor parts of /usr/lib/mowbite/vendor-files and everything below them; links only relative and pointing into
   a vendor part,
 - the files etc/hostname and etc/mowbite/install-id,
+- of the MowBite kernel the installer wrote into recovery for a trial start: etc/mowbite/kernel-trial.json and the
+  modules of the one release it names (usr/lib/modules/<release>), plain files and folders of root,
 - plain files directly in etc/NetworkManager/system-connections/ (*.nmconnection) and userdata/mowbite-update/inbox/.
 """
 import hashlib
 import io
+import json
 import os
 import posixpath
+import re
 import subprocess
 import sys
 import tarfile
@@ -23,10 +27,16 @@ import tarfile
 BLOCK = 512
 MAGIC = b"MOWBITE-PACK 1\n"
 EMPTY = b"MOWBITE-PACK-EMPTY 1\n"
+# What fills the pack file of a new image. The second line tells the installer that a pack with a MowBite kernel is
+# unpacked here; without it the installer offers none.
+MARK = EMPTY + b"kernel\n"
 VENDOR_FILES = os.path.join(os.path.dirname(os.path.realpath(__file__)), "vendor-files")
 FILES = ("etc/hostname", "etc/mowbite/install-id")
 CONNECTIONS = "etc/NetworkManager/system-connections"
 INBOX = "userdata/mowbite-update/inbox"
+TRIAL = "etc/mowbite/kernel-trial.json"
+MAX_TRIAL = 4096
+RELEASE = re.compile(r"[0-9][0-9.]*-[0-9]+-mowbite")
 
 
 def vendor_parts(path=VENDOR_FILES):
@@ -46,8 +56,22 @@ def in_part(path, parts):
     return any(path == p or path.startswith(p + "/") for p in parts)
 
 
-def refusal(m, parts):
-    """Why the entry m may not be unpacked, or None."""
+def trial_kernel(t):
+    """The release of the MowBite kernel that the archive t brings by TRIAL, None without one."""
+    named = [m for m in t.getmembers() if m.name == TRIAL]
+    if not named:
+        return None
+    if len(named) > 1 or not named[0].isfile() or named[0].size > MAX_TRIAL:
+        raise ValueError(f"{TRIAL} is not one small file")
+    said = json.load(t.extractfile(named[0]))
+    release = said.get("release") if isinstance(said, dict) else None
+    if not isinstance(release, str) or not RELEASE.fullmatch(release):
+        raise ValueError(f"{TRIAL} names no MowBite kernel")
+    return release
+
+
+def refusal(m, parts, kernel):
+    """Why the entry m may not be unpacked, or None; kernel is the release whose modules may come, or None."""
     name = m.name
     if name.startswith("/") or name != posixpath.normpath(name) or ".." in name.split("/"):
         return "not a plain relative path"
@@ -62,6 +86,10 @@ def refusal(m, parts):
         return "neither file, folder nor link"
     if name in FILES:
         return None if m.isfile() else "not a plain file"
+    if kernel and (name == TRIAL or in_part(name, [f"usr/lib/modules/{kernel}"])):
+        if not (m.isfile() or m.isdir()):
+            return "neither file nor folder"
+        return None if m.uid == m.gid == 0 else "not of root"
     folder, base = posixpath.split(name)
     if folder == CONNECTIONS and base.endswith(".nmconnection") or folder == INBOX:
         return None if m.isfile() else "not a plain file"
@@ -72,8 +100,9 @@ def check(archive, root, parts):
     """Entries that may not be unpacked (refused by the list above or by the data filter), or None."""
     bad = []
     with tarfile.open(fileobj=io.BytesIO(archive)) as t:
+        kernel = trial_kernel(t)
         for m in t.getmembers():
-            why = refusal(m, parts)
+            why = refusal(m, parts, kernel)
             if why is None:
                 try:
                     tarfile.data_filter(m, root)
@@ -141,7 +170,7 @@ def main(stage, path="/var/lib/mowbite/pack", root="/", parts_file=VENDOR_FILES)
             return 0
         try:
             bad = check(archive, root, vendor_parts(parts_file))
-        except (OSError, tarfile.TarError) as e:
+        except (OSError, ValueError, tarfile.TarError) as e:
             bad = [str(e)]
         if bad:
             print(f"{path}: pack has entries that may not be unpacked: {bad[:5]}, left as it is")

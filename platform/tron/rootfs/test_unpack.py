@@ -6,6 +6,7 @@ import hashlib
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 import sys
 import tarfile
@@ -20,15 +21,18 @@ up = importlib.util.module_from_spec(_spec)
 _loader.exec_module(up)
 
 SIZE = 1 << 20
+TRIAL = "etc/mowbite/kernel-trial.json"
+KERNEL = "6.12.69-10-mowbite"
 
 
-def archive(entries):
+def archive(entries, owner=0):
     """entries: (name, data, mode), (name, None, link target) for a symlink, (name, None, mode) for a folder,
-    (name, "hard", target) for a hard link."""
+    (name, "hard", target) for a hard link; all of them of owner."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as t:
         for name, data, extra in entries:
             info = tarfile.TarInfo(name)
+            info.uid = info.gid = owner
             if data is None and isinstance(extra, int):
                 info.type, info.mode = tarfile.DIRTYPE, extra
                 t.addfile(info)
@@ -109,9 +113,65 @@ class TestUnpack(unittest.TestCase):
         self.assertEqual(os.listdir(self.root), [])
 
     def test_the_empty_mark_does_nothing(self):
-        content = up.EMPTY.ljust(SIZE, b"\0")
-        self.assertEqual(self.run_on(content), content)
-        self.assertEqual(os.listdir(self.root), [])
+        # The mark of a new image, over and over, and the one that clear leaves for a moment.
+        for content in ((up.MARK * SIZE)[:SIZE], up.EMPTY.ljust(SIZE, b"\0")):
+            self.assertEqual(self.run_on(content), content)
+            self.assertEqual(os.listdir(self.root), [])
+
+    def test_the_mark_of_a_new_image_tells_that_a_kernel_may_come(self):
+        # Read by the installer: the first line by every version, the second by those that offer the kernel.
+        self.assertEqual(up.MARK, b"MOWBITE-PACK-EMPTY 1\nkernel\n")
+
+    def test_a_pack_of_the_installer_with_a_kernel(self):
+        # Made by the installer with its own code, which compares its packs with this file.
+        with open(os.path.join(HERE, "pack-with-kernel"), "rb") as f:
+            content = f.read()
+        self.assertEqual(self.run_on(content, "system"), content)
+        modules = os.path.join(self.root, "usr/lib/modules", KERNEL)
+        self.assertEqual(sorted(os.listdir(modules)), ["kernel", "modules.dep"])
+        with open(os.path.join(modules, "kernel/a.ko"), "rb") as f:
+            self.assertEqual(f.read(), b"module")
+        with open(os.path.join(self.root, TRIAL)) as f:
+            self.assertEqual(json.load(f)["release"], KERNEL)
+        self.assertTrue(os.path.exists(os.path.join(self.root, "usr/lib/modules/5.10.209/bcmdhd.ko")))
+        self.assertTrue(os.path.exists(os.path.join(self.root, "etc/hostname")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "userdata")))
+        self.assertIsNone(self.run_on(content), "the pack file stays")
+        self.assertTrue(os.path.exists(os.path.join(self.root, "userdata/mowbite-update/inbox/os-1.bundle")))
+
+    def test_only_the_kernel_on_trial_and_its_modules_come_along(self):
+        def trial(release=KERNEL, **more):
+            return (TRIAL, json.dumps({"release": release, "boot_itb": {"size": 3, "sha256": "0" * 64}, **more})
+                    .encode(), 0o644)
+        ko = (f"usr/lib/modules/{KERNEL}/a.ko", b"ko", 0o644)
+        for name, entries, owner in (
+            ("no kernel named", [ko], 0),
+            ("no kernel named, a folder of that name", [("usr/lib/modules/None/a.ko", b"ko", 0o644)], 0),
+            ("another kernel", [trial(), ko, ("usr/lib/modules/6.12.69-11-mowbite/a.ko", b"ko", 0o644)], 0),
+            ("a longer name", [trial(), ko, (f"usr/lib/modules/{KERNEL}x/a.ko", b"ko", 0o644)], 0),
+            ("the folder above", [trial(), ("usr/lib/modules", None, 0o755), ko], 0),
+            ("a link", [trial(), ko, (f"usr/lib/modules/{KERNEL}/b.ko", None, "a.ko")], 0),
+            ("the modules as a link", [trial(), (f"usr/lib/modules/{KERNEL}", None, "5.10.209")], 0),
+            ("a hard link", [trial(), ko, (f"usr/lib/modules/{KERNEL}/b.ko", "hard", ko[0])], 0),
+            ("not of root", [trial(), ko], 1000),
+            ("named twice", [trial(), trial("6.12.69-11-mowbite"), ko], 0),
+            ("a link for the name", [(TRIAL, None, "install-id")], 0),
+            ("a folder for the name", [(TRIAL, None, 0o755)], 0),
+            ("the vendor kernel", [trial("5.10.209"), ("usr/lib/modules/5.10.209/a.ko", b"ko", 0o644)], 0),
+            ("a way out", [trial("../../../etc"), ("etc/shadow", b"root::0:0\n", 0o600)], 0),
+            ("no text", [trial(7), ko], 0),
+            ("no object", [(TRIAL, b"[]", 0o644), ko], 0),
+            ("no JSON", [(TRIAL, b"{", 0o644), ko], 0),
+            ("too long", [trial(note="x" * 5000), ko], 0),
+            ("something beside it", [trial(), ko, ("etc/mowbite/os.conf", b"A=1\n", 0o644)], 0),
+        ):
+            with self.subTest(name):
+                content = pack(archive(entries, owner))
+                for stage in ("system", "all"):
+                    self.assertEqual(self.run_on(content, stage), content)
+                    self.assertEqual(os.listdir(self.root), [])
+        self.assertIsNone(self.run_on(pack(archive([trial(), ko]))))
+        self.assertEqual(os.listdir(os.path.join(self.root, "usr/lib/modules")), [KERNEL])
 
     def test_bad_packs_stay_and_unpack_nothing(self):
         tar = archive([("etc/hostname", b"mowbite-ab12\n", 0o644)])
