@@ -533,8 +533,9 @@ constexpr double kAnnounceS = 10.0;
 // s before the next start of the schedule within which no update hold is granted.
 constexpr int64_t kHoldBeforeStartS = 1800;
 // Whether the next start of the schedule (unix s, 0 for none) keeps a hold from being granted at now (unix s): within
-// kHoldBeforeStartS of it, or once it is due.
-bool StartBlocksHold(int64_t next_start, int64_t now);
+// kHoldBeforeStartS of it, or once it is due. Never while held already: the start waits for that hold anyway, and an
+// update that needs longer must not lose it.
+bool StartBlocksHold(int64_t next_start, int64_t now, bool held);
 
 // The app repeats teleop every 100 ms while the joystick is held and sends one zero when it is let go.
 constexpr double kTeleopQuietS = 1.0;

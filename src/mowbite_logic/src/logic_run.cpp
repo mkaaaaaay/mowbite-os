@@ -31,8 +31,8 @@ Reason SchedulePause() {
 
 }  // namespace
 
-bool StartBlocksHold(int64_t next_start, int64_t now) {
-  return next_start != 0 && next_start - now <= kHoldBeforeStartS;
+bool StartBlocksHold(int64_t next_start, int64_t now, bool held) {
+  return !held && next_start != 0 && next_start - now <= kHoldBeforeStartS;
 }
 
 std::string LogicCore::InvalidRun(const ScheduleRun& run) const {

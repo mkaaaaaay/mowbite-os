@@ -95,10 +95,10 @@ void LogicNode::PublishRuns(const std::vector<Effect>& effects) {
   }
 }
 
-// L8: no hold within kHoldBeforeStartS before the next start of the schedule, nor while it waits or is announced.
-// Called with the mutex held.
+// L8: no new hold within kHoldBeforeStartS before the next start of the schedule, nor while it waits or is announced; a
+// hold that stands may be renewed. Called with the mutex held.
 bool LogicNode::ScheduleBlocksHoldLocked(int64_t wall) const {
-  return StartBlocksHold(next_start_, wall);
+  return StartBlocksHold(next_start_, wall, HoldUntilLocked() > 0 && hold_.Active(MonotonicSeconds()));
 }
 
 }  // namespace mowbite_logic

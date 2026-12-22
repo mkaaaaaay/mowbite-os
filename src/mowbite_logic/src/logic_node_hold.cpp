@@ -14,8 +14,9 @@ constexpr double kHoldMirrorS = 30.0;
 
 }  // namespace
 
-// system.hold {"seconds": 0..1800} of the updater: granted only in IDLE with nothing on its way, else none; 0 lets go
-// and a new call replaces the old one. The answer holds what the gate of the updater looks at.
+// system.hold {"seconds": 0..1800} of the updater: granted only in IDLE with nothing on its way; 0 lets go and a new
+// call replaces the old one. A hold that stands is renewed also shortly before a start of the schedule, and a call that
+// is not granted leaves it as it is. The answer holds what the gate of the updater looks at.
 void LogicNode::OnSystemHold(const mowbite_msgs::msg::RpcRequest& request) {
   using mowbite_msgs::msg::RpcError;
   const json params = request.params.empty() ? json() : json::parse(request.params, nullptr, false);
@@ -30,6 +31,7 @@ void LogicNode::OnSystemHold(const mowbite_msgs::msg::RpcRequest& request) {
   std::string error;
   json answer;
   bool schedule_blocks = false;
+  bool granted = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     const double t = MonotonicSeconds();
@@ -40,8 +42,9 @@ void LogicNode::OnSystemHold(const mowbite_msgs::msg::RpcRequest& request) {
       if (hold_path_.empty() || mowbite_hold::WriteHoldFile(hold_path_, record, &error)) {
         hold_.Start(record, t, wall);
         core_.Call<&LogicCore::SetHold>(record.until);
+        granted = true;
       }
-    } else if (hold_path_.empty() || mowbite_hold::RemoveHoldFile(hold_path_, &error)) {
+    } else if (wanted == 0 && (hold_path_.empty() || mowbite_hold::RemoveHoldFile(hold_path_, &error))) {
       hold_.Clear();
       core_.Call<&LogicCore::SetHold>(0);
     }
@@ -52,12 +55,15 @@ void LogicNode::OnSystemHold(const mowbite_msgs::msg::RpcRequest& request) {
     PublishRpcError(request.id, RpcError::ERROR_INTERNAL, "Cannot change the hold: " + error);
   } else {
     const int64_t until = answer["hold_until"].get<int64_t>();
-    if (until > 0) {
+    if (granted) {
       RCLCPP_INFO(get_logger(), "system.hold: held for %lld s until %lld (unix s), nothing starts",
                   static_cast<long long>(wanted), static_cast<long long>(until));
     } else if (wanted > 0 && schedule_blocks) {
       RCLCPP_WARN(get_logger(), "system.hold %lld: not granted, the schedule starts at %s (unix s)",
                   static_cast<long long>(wanted), answer["next_start"].dump().c_str());
+    } else if (wanted > 0 && until > 0) {
+      RCLCPP_WARN(get_logger(), "system.hold %lld: not renewed, held until %lld (unix s) as before",
+                  static_cast<long long>(wanted), static_cast<long long>(until));
     } else if (wanted > 0) {
       RCLCPP_WARN(get_logger(), "system.hold %lld: not granted, the mower is %s %s", static_cast<long long>(wanted),
                   answer["state"].get<std::string>().c_str(), answer["sub_state"].get<std::string>().c_str());

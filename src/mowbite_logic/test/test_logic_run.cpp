@@ -783,11 +783,15 @@ TEST(ScheduleDrop, FromAPauseThatWaitsForTheUserItEndsWhereItIs) {
 }
 
 TEST(ScheduleHold, NotWithinHalfAnHourOfTheNextStartNorOnceItIsDue) {
-  EXPECT_FALSE(StartBlocksHold(0, 1000));
-  EXPECT_TRUE(StartBlocksHold(1000 + kHoldBeforeStartS, 1000));
-  EXPECT_FALSE(StartBlocksHold(1001 + kHoldBeforeStartS, 1000));
-  EXPECT_TRUE(StartBlocksHold(1000, 1000));
-  EXPECT_TRUE(StartBlocksHold(900, 1000));
+  EXPECT_FALSE(StartBlocksHold(0, 1000, false));
+  EXPECT_TRUE(StartBlocksHold(1000 + kHoldBeforeStartS, 1000, false));
+  EXPECT_FALSE(StartBlocksHold(1001 + kHoldBeforeStartS, 1000, false));
+  EXPECT_TRUE(StartBlocksHold(1000, 1000, false));
+  EXPECT_TRUE(StartBlocksHold(900, 1000, false));
+}
+
+TEST(ScheduleHold, AStartNeverKeepsAHoldThatStandsFromBeingRenewed) {
+  for (const int64_t start : {0, 900, 1000, 1300}) EXPECT_FALSE(StartBlocksHold(start, 1000, true)) << start;
 }
 
 TEST(ScheduleAngle, AJobTakesTheAngleOfThePlanThatBeginsIt) {

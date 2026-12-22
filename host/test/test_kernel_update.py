@@ -12,6 +12,7 @@ import tarfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
@@ -122,9 +123,19 @@ class FakeTron:
 
 
 class BootedOs(FakeOs):
-    """Its session names the boot the mower is in."""
+    """Its session names the boot the mower is in. With a plan within 1800 s it grants no new hold and renews one that
+    stands; renews False: an older OS, which drops the hold that stands instead."""
 
     boot = "b1"
+    renews = True
+
+    def request_hold(self, seconds):
+        soon = self.next_start is not None and self.next_start - time.time() <= 1800
+        if soon and not (self.renews and os.path.exists(self.paths.hold)):
+            self.holds.append(seconds)
+            files.remove(self.paths.hold)
+            return None
+        return super().request_hold(seconds)
 
     def session(self, **fields):
         super().session(**{"boot_id": self.boot, **fields})
@@ -666,20 +677,93 @@ class CheckTest(KernelBase):
         self.updater.kernel_due()
         self.assertEqual(len(self.events), 1)
 
-    def test_a_restart_back_that_fails_ends_the_trial_where_it_is(self):
+    # K12 on trial without its MCU, past its time.
+    def unhealthy(self):
         self.install()
         self.restart()
         os.remove(self.paths.prefix + "/sys/mcu")
         self.write(self.paths.uptime, "601 1\n")
+
+    def test_a_restart_back_that_fails_is_tried_again_held(self):
+        self.unhealthy()
         self.tron.reboot_code = 1
         last = self.settle()
         self.assertEqual((last["result"], last["reason"]), ("failed", "UNHEALTHY"))
-        # Deselected, so the fixed kernel starts next; no note that would speak for a later update.
+        # Deselected, so the fixed kernel starts next; until then its hold stands.
         self.assertIsNone(self.tron.selection)
-        self.assertFalse(os.path.exists(self.paths.kernel_fallback))
+        self.assertTrue(self.updater.busy())
+        self.assertTrue(self.held())
+        self.assertTrue(self.updater.status()["kernel_trial_hold"])
+        self.assertEqual(self.shown()["slot"], "recovery")
+        self.rounds(lambda: self.tron.reboots >= 4)
+        self.assertTrue(self.held())
+        # The fixed kernel, by a restart that works or by hand: the fall back is the result and the hold goes.
+        self.tron.reboot_code = 0
+        self.updater.join()
+        self.restart()
+        last = self.settle()
+        self.assertEqual((last["result"], last["reason"]), ("rolled_back", "KERNEL_FELL_BACK"))
+        self.assertEqual(self.shown()["fallback"]["reason"], "UNHEALTHY")
         self.assertFalse(self.updater.busy())
         self.assertFalse(os.path.exists(self.paths.hold))
-        self.assertEqual(self.shown()["slot"], "recovery")
+        self.assertFalse(os.path.exists(self.paths.kernel_fallback))
+
+    def test_a_plan_soon_keeps_no_unhealthy_kernel_from_going_back(self):
+        for renews in (True, False):
+            with self.subTest(renews=renews):
+                self.fake.renews = renews
+                self.unhealthy()
+                self.fake.next_start = int(time.time()) + 1500
+                self.updater.kernel_due()
+                self.updater.join()
+                self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
+                self.assertTrue(self.held())
+                self.tearDown()
+                self.setUp()
+
+    def test_a_note_that_cannot_be_written_keeps_nothing_from_going_back(self):
+        self.unhealthy()
+        write_json = files.write_json
+
+        def full(path, value, *args, **kwargs):
+            if path in (self.paths.kernel_pending, self.paths.kernel_fallback):
+                raise OSError(28, "No space left on device")
+            return write_json(path, value, *args, **kwargs)
+
+        with mock.patch.object(files, "write_json", full):
+            self.updater.kernel_due()
+            self.updater.join()
+        self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
+        self.assertTrue(self.held())
+
+    def test_a_damaged_selection_on_trial_goes_back_held(self):
+        self.install()
+        self.restart()
+        self.tron.selection = {"error": "SELECTION_DAMAGED"}
+        self.fake.next_start = int(time.time()) + 1500
+        self.updater.kernel_due()
+        self.updater.join()
+        self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
+        self.assertTrue(self.held())
+        self.restart()
+        last = self.settle()
+        self.assertEqual((last["result"], last["reason"]), ("rolled_back", "KERNEL_FELL_BACK"))
+        self.assertFalse(os.path.exists(self.paths.hold))
+
+    def test_the_mark_takes_up_a_trial_kernel_write_tells_no_selection_of(self):
+        for selection in (None, {"error": "SELECTION_DAMAGED"}):
+            with self.subTest(selection):
+                self.by_hand()
+                self.tron.selection = selection
+                self.write(self.paths.kernel_trial_mark, json.dumps({"release": K12}))
+                self.updater.kernel_at_boot()
+                self.assertTrue(self.held())
+                self.fake.start()
+                self.updater.kernel_due()
+                self.updater.join()
+                self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
+                self.tearDown()
+                self.setUp()
 
     def test_no_restart_while_an_os_that_runs_does_not_hold_the_mower(self):
         self.install()
@@ -738,13 +822,11 @@ class CheckTest(KernelBase):
         self.assertTrue(self.updater.busy())
         self.assertTrue(self.held())
         self.assertIsNone(self.updater.state["last"])
-        # Once the selection is gone by another hand the update ends and the hold goes.
+        # Once the selection is gone by another hand the mower restarts to the fixed kernel, held.
         self.tron.selection = None
-        last = self.updater.join()
-        self.assertEqual((last["result"], last["reason"]), ("failed", "UNHEALTHY"))
-        self.assertEqual(self.tron.reboots, 1)
-        self.assertFalse(os.path.exists(self.paths.hold))
-        self.assertFalse(os.path.exists(self.paths.kernel_fallback))
+        self.updater.join()
+        self.assertEqual(self.tron.reboots, 2)
+        self.assertTrue(self.held())
 
     def test_a_selection_that_can_neither_be_read_nor_taken_back_keeps_the_hold(self):
         self.install()
@@ -814,7 +896,7 @@ class CheckTest(KernelBase):
         written, told, calls = os.stat(self.paths.state).st_mtime_ns, len(self.told), len(self.tron.calls)
         self.rounds(lambda: len(self.tron.calls) >= calls + 3)
         self.assertEqual((os.stat(self.paths.state).st_mtime_ns, len(self.told)), (written, told))
-        self.assertEqual(set(self.tron.calls[calls:]), {"status"})
+        self.assertEqual(set(self.tron.calls[calls:]), {"status", "deselect"})
         self.assertTrue(self.held())
         # A host that starts again in this boot gives no second result either.
         self.updater.join()
@@ -1058,14 +1140,17 @@ class CheckTest(KernelBase):
     def test_what_kernel_write_tells_clearly_ends_the_trial(self):
         self.tron.running = K12
         self.write(self.paths.osrelease, K12 + "\n")
-        for selection, stands in ((None, False), ({"release": K12, "left": 3, "confirmed": True}, False),
-                                  ({"release": K13, "left": 1, "confirmed": False}, False),
+        for selection, stands in ((None, True), ({"release": K12, "left": 3, "confirmed": True}, False),
+                                  ({"release": K13, "left": 3, "confirmed": True}, True),
                                   ({"release": K12, "left": 1, "confirmed": False}, True)):
             with self.subTest(selection):
                 self.tron.selection = selection
                 self.assertIs(self.updater._trial_stands({"op": "install", "release": K12}), stands)
-        # Silent now, what it told last counts; an answer without anything in it is an answer.
-        self.tron.selection = None
+        # The fixed kernel is never on trial.
+        self.tron.boot, self.tron.selection = K12, None
+        self.assertFalse(self.updater._trial_stands({"op": "install", "release": K12}))
+        # Silent now, what it told last counts.
+        self.tron.boot, self.tron.selection = K11, {"release": K12, "left": 3, "confirmed": True}
         self.updater._kernel_look(fresh=True)
         self.tron.refuse["status"] = "IO"
         self.assertFalse(self.updater._trial_stands({"op": "install", "release": K12}))
@@ -1178,15 +1263,13 @@ class CheckTest(KernelBase):
             self.settle()
         self.assertEqual(self.tron.reboots, 1)
 
-    def test_the_restart_needs_the_selected_kernel_running_unconfirmed(self):
+    def test_the_restart_needs_the_kernel_running_unconfirmed(self):
         self.install()
         self.restart()
         tool = self.updater
         good = dict(running=K12, boot=K11, selection={"release": K12, "left": 0, "confirmed": False})
-        for change in ({"running": K11}, {"boot": K12}, {"boot": None}, {"boot": VENDOR}, {"selection": None},
-                       {"selection": {"release": K13, "left": 0, "confirmed": False}},
-                       {"selection": {"release": K12, "left": 3, "confirmed": True}},
-                       {"selection": {"error": "SELECTION_DAMAGED"}}):
+        for change in ({"running": K11}, {"boot": K12}, {"boot": None}, {"boot": VENDOR},
+                       {"selection": {"release": K12, "left": 3, "confirmed": True}}):
             self.tron.running, self.tron.boot, self.tron.selection = (
                 {**good, **change}[key] for key in ("running", "boot", "selection"))
             self.assertFalse(tool._restart_unhealthy(K12, "not healthy"), change)
@@ -1195,6 +1278,12 @@ class CheckTest(KernelBase):
         self.tron.running, self.tron.boot, self.tron.selection = good["running"], good["boot"], good["selection"]
         self.assertTrue(tool._restart_unhealthy(K12, "not healthy"))
         self.assertEqual(self.tron.reboots, 2)
+        # Not selected any more, or not readable, it is on trial all the same.
+        for reboots, selection in ((3, None), (4, {"error": "SELECTION_DAMAGED"}),
+                                   (5, {"release": K13, "left": 0, "confirmed": False})):
+            self.tron.selection = selection
+            self.assertTrue(tool._restart_unhealthy(K12, "not healthy"), selection)
+            self.assertEqual((self.tron.reboots, self.tron.selection), (reboots, None))
 
     def test_a_confirmed_kernel_is_never_restarted_for_its_health(self):
         self.install()

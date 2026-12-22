@@ -1,9 +1,9 @@
 """The schedule in the simulation (FP22 (g) B3): the whole stack of sim.launch.py on a private mosquitto, the schedule
-allowed and its plans set over MQTT for the next whole minute, no hand on the clock. In this order: before a start
-mowbite/schedule/ready is ok and system.hold grants nothing; an announcement canceled by a command and by STOP; a start
-from the station that goes home at the end of its plan; a pause during a run; a plan while the mower is off the
-contacts; a plan that waits for the battery when the container restarts (S5: not taken up again). Plans carry dark 1,
-so the time of day does not matter.
+allowed and its plans set over MQTT for the next whole minute, no hand on the clock. In this order: a hold that stands
+is renewed shortly before a start; before one mowbite/schedule/ready is ok and system.hold grants nothing new; an
+announcement canceled by a command and by STOP; a start from the station that goes home at the end of its plan; a pause
+during a run; a plan while the mower is off the contacts; a plan that waits for the battery when the container restarts
+(S5: not taken up again). Plans carry dark 1, so the time of day does not matter.
 
 Run in a sourced workspace with mosquitto installed: launch_test /ws/src/mowbite_sim/test/test_schedule.py
 """
@@ -210,6 +210,27 @@ class TestSchedule(unittest.TestCase):
         self.assertEqual((answer["result"]["available"], answer["result"]["reason"]), (True, None), answer)
         self.assertIn(self.broker.ready(), (None, {}))
 
+    def hold(self, seconds):
+        answer = self.broker.rpc("system.hold", {"seconds": seconds})
+        self.assertIn("result", answer, answer)
+        return answer["result"]
+
+    def test_01b_a_hold_that_stands_is_renewed_shortly_before_a_start(self):
+        # Granted a few seconds before the last half hour begins, then asked for again within it.
+        at = next_minute(lead=1810.0)
+        self.set_schedule(enabled=1, tz="UTC0", min_battery=50, plans=[plan(at)])
+        self.assertTrue(wait_until(lambda: self.hold(1200)["hold_until"] > 0, 5), "no hold before the last half hour")
+        try:
+            time.sleep(max(0.0, at - 1800 - time.time()) + 2.0)
+            result = self.hold(1700)
+            self.assertAlmostEqual(result["hold_until"], time.time() + 1700, delta=5)
+            self.assertEqual((result["idle"], result["next_start"], result["scheduled_start"]), (True, at, False))
+        finally:
+            self.assertEqual(self.hold(0)["hold_until"], 0)
+        # Once let go no new one.
+        result = self.hold(600)
+        self.assertEqual((result["hold_until"], result["scheduled_start"]), (0, True))
+
     def test_02_ready_and_no_hold_before_a_start(self):
         at = next_minute(lead=40.0)
         result = self.set_schedule(enabled=1, tz="UTC0", min_battery=50, plans=[plan(at)])
@@ -226,11 +247,9 @@ class TestSchedule(unittest.TestCase):
             client.loop_stop()
             client.disconnect()
         # Within 30 min of a start no hold: idle false, when the start is and that it is the reason.
-        answer = self.broker.rpc("system.hold", {"seconds": 600})
-        self.assertIn("result", answer, answer)
-        result = answer["result"]
+        result = self.hold(600)
         self.assertEqual((result["idle"], result["hold_until"], result["next_start"], result["scheduled_start"]),
-                         (False, 0, at, True), answer)
+                         (False, 0, at, True))
         self.__class__.at = at
 
     def test_03_a_command_cancels_the_announcement(self):

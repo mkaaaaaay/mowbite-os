@@ -210,6 +210,15 @@ def slot(seen):
     return "boot" if seen.get("running") == seen.get("boot") else "recovery"
 
 
+# Whether release, the kernel that runs, is on trial as far as kernel-write tells (seen, None without an answer): no
+# only for the fixed kernel and for a selection that names it as confirmed.
+def unconfirmed(seen, release):
+    seen = seen or {}
+    selection = seen.get("selection")
+    return seen.get("boot") != release and not (isinstance(selection, dict) and selection.get("release") == release
+                                                and selection.get("confirmed") is True)
+
+
 # Why the fixed kernel runs although release was selected: UNHEALTHY when the note of the host or of the platform's
 # deadline says so for it, else the reason of the starter.
 def fallback_reason(paths, seen, release):
