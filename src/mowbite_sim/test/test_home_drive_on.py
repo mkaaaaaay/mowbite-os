@@ -1,9 +1,10 @@
 """The way home from the outermost loop in the simulation: the whole stack of sim.launch.py on a lawn with the loop on
-the recorded line and two drawn beds with hard edges (drawn_edge hard) 0.4 m inside it. Beside a bed no way leaves
-the place the mower stands at, and it cannot turn away on the spot. After an emergency stop there the way home fails where the mower stands: nothing is
-driven on along the lane. Mowing goes on from there; sent home beside the next bed, more than a metre on, the way
-first goes on along the loop past the bed, then to the station, and the mower docks. Checked on the true pose of
-fake_tron: the body stays off the beds and base_link in the areas, and the first stretch runs along the loop.
+the recorded line and two drawn beds with hard edges (drawn_edge hard) 0.4 m inside it. Beside a bed the mower cannot
+turn away on the spot, and no way leaves there but along the loop. After an emergency stop there the logic hands no
+poses to drive on along: the planner eases off the loop past the bed by itself, and the mower docks. Sent home beside
+the next bed without a stop before, the way first goes on along the loop past the bed, then to the station, and the
+mower docks. Checked on the true pose of fake_tron: the body stays off the beds and base_link in the areas, and the
+first stretch runs along the loop.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_home_drive_on.py
 """
@@ -42,8 +43,8 @@ NORTH = LAWN[2][1] - LOOP_MARGIN
 # Drawn, so their lines are hard: 0.4 m from the edge the body on the loop passes 0.135 m beside them.
 BED_SOUTH = [(4.3, -1.1), (4.8, -1.1), (4.8, -0.6), (4.3, -0.6)]
 BED_NORTH = [(4.8, 0.6), (5.3, 0.6), (5.3, 1.1), (4.8, 1.1)]
-# base_link from 0.5 m before a bed to 0.45 m past its near end: no way leaves there (planned without ROS for this
-# lawn and body). The emergency stop holds within centimetres, mowing.abort within about 0.3 m.
+# base_link from 0.5 m before a bed to 0.45 m past its near end: no way leaves there but along the loop (planned without
+# ROS for this lawn and body). The emergency stop holds within centimetres, mowing.abort within about 0.3 m.
 STOP_BEFORE = 0.30
 ABORT_BEFORE = 0.25
 NO_WAY_FROM, NO_WAY_TO = 0.45, 0.40
@@ -146,6 +147,17 @@ class TestHomeDriveOn(unittest.TestCase):
             time.sleep(0.05)
         self.fail(f"never there: {p.truth()}, {p.robot.current_state}")
 
+    def way_home(self, track):
+        """What the true poses of a way home keep to; m the body reaches out of the areas at most."""
+        nearest = min(off_the_bed(t, bed) for t in track for bed in (BED_SOUTH, BED_NORTH))
+        out = max(outside(AREAS, t["x"], t["y"]) for t in track)
+        over = max(reach(AREAS, OUTLINE, t) for t in track)
+        print(f"way home: the body {nearest:.3f} m from a bed at the nearest and {over:.3f} m outside at most, "
+              f"base_link {out:.3f} m outside at most")
+        self.assertGreater(nearest, 0.10 - STRAY)
+        self.assertLess(out, 0.05)
+        return over
+
     def test_01_on_the_station(self):
         p = self.probe
         self.assertTrue(p.wait(lambda: p.status is not None and p.status.datum_state != MapStatus.DATUM_UNKNOWN, 30),
@@ -165,7 +177,7 @@ class TestHomeDriveOn(unittest.TestCase):
         p.flags()
         self.assertIsNotNone(p.event(since, "DOCKED", 30), p.events[since:])
 
-    def test_02_after_an_emergency_stop_beside_a_bed_nothing_is_driven_on(self):
+    def test_02_after_an_emergency_stop_beside_a_bed_the_planner_eases_off_the_loop(self):
         p = self.probe
         since, _ = p.started(lambda: p.act("mowing.start"))
         self.assertIsNotNone(p.event(since, "STATE", 60, state="MOWING"), [e["type"] for e in p.events[since:]])
@@ -184,17 +196,24 @@ class TestHomeDriveOn(unittest.TestCase):
         stood = p.truth()
         self.assertTrue(near - NO_WAY_FROM <= stood["x"] <= near + NO_WAY_TO, stood)
         since, lines = len(p.events), len(p.logs)
+        with p.lock:
+            index = len(p.track)
         p.act("mowing.abort")
         docking = p.event(since, "DOCKING", 5)
         self.assertIsNotNone(docking, p.events[since:])
         self.assertEqual(docking["reason"], "MANUAL", docking)
-        failed = p.event(since, "DOCKING_FAILED", 180)
-        self.assertIsNotNone(failed, p.events[since:])
-        self.assertEqual(p.driven_on(lines), [], failed)
-        self.assertNotIn("DOCKED", [e["type"] for e in p.events[since:]])
-        truth = p.truth()
-        self.assertLess(math.hypot(truth["x"] - stood["x"], truth["y"] - stood["y"]), 0.05, (stood, truth, failed))
-        print(f"no drive-on after the emergency stop: {failed['reason']}, {failed.get('message')}")
+        self.assertIsNotNone(p.event(since, "DOCKED", 300), p.events[since:])
+        self.assertEqual(p.driven_on(lines), [])
+        types = [e["type"] for e in p.events[since:]]
+        for absent in ("EMERGENCY", "OBSTACLE_BUMPED", "DOCKING_RETRY", "DOCKING_FAILED", "DOCKING_DIRECT"):
+            self.assertNotIn(absent, types, p.events[since:])
+        with p.lock:
+            track = list(p.track[index:])
+        # Past the bed along the loop.
+        past = [t for t in track if stood["x"] <= t["x"] <= BED_SOUTH[1][0] and t["y"] < BED_SOUTH[0][1]]
+        self.assertTrue(past and max(t["x"] for t in past) > BED_SOUTH[1][0] - 0.1, stood)
+        self.assertLess(max(abs(wrap(t["yaw"])) for t in past), 0.35, past)
+        self.way_home(track)
 
     def test_03_more_than_a_metre_on_the_way_home_first_drives_on_along_the_loop(self):
         p = self.probe
@@ -233,15 +252,11 @@ class TestHomeDriveOn(unittest.TestCase):
         self.assertTrue(on, (stood, length))
         off = max(abs(t["y"] - NORTH) for t in on)
         turned = max(abs(wrap(t["yaw"] - math.pi)) for t in on)
-        nearest = min(off_the_bed(t, bed) for t in track for bed in (BED_SOUTH, BED_NORTH))
-        out = max(outside(AREAS, t["x"], t["y"]) for t in track)
-        over, over_home = max(reach(AREAS, OUTLINE, t) for t in on), max(reach(AREAS, OUTLINE, t) for t in track)
+        over = max(reach(AREAS, OUTLINE, t) for t in on)
         print(f"drive-on: {length:.2f} m from x {stood['x']:.2f}, {off:.3f} m and {turned:.2f} rad off the loop at "
-              f"most, the body {nearest:.3f} m from a bed at the nearest, base_link {out:.3f} m outside at most, "
-              f"the body {over:.3f} m outside on the drive-on and {over_home:.3f} m on the whole way home")
+              f"most, the body {over:.3f} m outside")
         self.assertLess(off, STRAY, on)
         self.assertLess(turned, 0.2, on)
-        self.assertGreater(nearest, 0.10 - STRAY)
-        self.assertLess(out, 0.05)
+        self.way_home(track)
         # On the loop half the body is over the line, less the margin.
         self.assertLess(over, 0.235 - LOOP_MARGIN + STRAY)
