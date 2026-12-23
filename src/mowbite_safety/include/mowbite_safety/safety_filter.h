@@ -101,6 +101,7 @@ struct SafetyConfig {
   // A drive of the follower that begins on an inactive area, deeper than kInactiveDepth, may leave it with the blade at
   // rest, and so may one under way when the map changes: that area counts as allowed until base_link is off it and on
   // an allowed one. The blade commanded on ends that; while it only runs down the drive waits.
+  // The planner leads ways up to 0.05 m into an obstacle: a smaller obstacle_margin needs a planner that fits first.
   double fence_margin = 0.6;
   double obstacle_margin = 0.1;
   // The zone of the docking station: the longest approach and undocking of params.set (2 m) and the corridor of the
