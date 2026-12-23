@@ -35,9 +35,11 @@ STATE, FLAGS, RX, DATA = sim_files(WORK)
 CONFIG = os.path.join(WORK, "dock_test.yaml")
 # No fix at all: the map pose is never good, only the marker guides.
 NO_GNSS = {"gnss_quality": 0}
-# Carried onto the line 0.5 m in front of the station, or 0.3 m beside it, facing east: the contacts towards it.
+# Carried onto the line 0.5 m in front of the station, 0.3 m beside it, or 0.15 m beside its start 0.8 m in front of the
+# station, facing east: the contacts towards it.
 ON_THE_LINE = [-0.5, 0.0, 0.0]
 BESIDE_THE_LINE = [-0.5, 0.3, 0.0]
+BESIDE_THE_START = [-0.2, 0.15, 0.0]
 
 with open(CONFIG, "w") as f:
     f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n"
@@ -161,6 +163,19 @@ class TestDockTest(unittest.TestCase):
         self.assertEqual(p.sources_since(began), set())
         standing, states = p.standing()
         self.assertTrue(standing, states)
+
+    def test_03a_beside_the_start_it_steers_onto_the_line(self):
+        p = self.probe
+        p.carry(BESIDE_THE_START)
+        since, began = len(p.events), time.time()
+        p.test()
+        docked = p.event(since, "DOCKED", 150)
+        self.assertIsNotNone(docked, p.events[since:])
+        self.assertIsNone(next((e for e in p.events[since:] if e["type"] == "DOCKING_RETRY"), None))
+        truth = p.truth()
+        self.assertTrue(truth["dock_ok"], truth)
+        self.assertLess(abs(truth["y"]), 0.02, truth)
+        self.assertEqual(p.sources_since(began), {DriveCommand.SOURCE_DOCK})
 
     def test_04_wrong_marker_size_caught_at_the_gate(self):
         p = self.probe

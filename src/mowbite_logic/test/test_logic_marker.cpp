@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "mowbite_logic/logic_core.h"
@@ -386,6 +387,55 @@ TEST(LogicMarker, BesideTheLineRefused) {
   EXPECT_EQ(core.RobotState().state, "IDLE");
 }
 
+// Put down a little beside the start of the line it steers onto it like docking.start, once per try.
+TEST(LogicMarker, BesideTheStartItSteersOntoTheLine) {
+  for (const double beside : {0.11, 0.25}) {
+    TestCore core = Started();
+    See(core, -0.8, beside);
+    const DockingLeg realign = core.TakeDockingLeg().value_or(DockingLeg());
+    ASSERT_EQ(realign.kind, DockingLeg::Kind::kRealign);
+    EXPECT_EQ(realign.frame, LegFrame::kDock);
+    // The contacts are at the back: away from the station is forwards.
+    EXPECT_FALSE(realign.reverse);
+    EXPECT_NEAR(realign.poses.back().x, -1.1, 1e-9);
+    EXPECT_NEAR(realign.poses.back().y, 0.0, 1e-9);
+    core.OnDockPose(Pose(102.0, -1.1));
+    core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+    EXPECT_NEAR(Take(core, DockingLeg::Kind::kLine).poses.front().x, -1.1, 1e-9);
+    EXPECT_FALSE(Find(core.TakeEvents(), "DOCKING_FAILED"));
+  }
+  // The marker was lost on the way and is back with the mower still beside the line: no second time, and no start
+  // either.
+  TestCore core = Started();
+  See(core, -0.8, 0.11);
+  EXPECT_TRUE(core.TakeDockingLeg());
+  core.OnDockPose(Pose(102.0, -0.85, 0.11));
+  core.OnDockingLegEnded(LegEnd::kGps, Reason("POSITION_ACCURACY", "the pose is not good"));
+  for (int i = 0; i < 12; i++) {
+    core.OnDockPose(Pose(103.0 + i, -0.85, 0.11));
+    core.OnTick(103.0 + i);
+  }
+  EXPECT_FALSE(core.TakeDockingLeg());
+  const Event& failed = Failed(core);
+  EXPECT_FALSE(failed.details.contains("cause"));
+  EXPECT_NE(failed.details["message"].get<std::string>().find("neither on the line"), std::string::npos);
+}
+
+TEST(LogicMarker, TooFarBesideOrAskewItIsRefused) {
+  for (const auto& [y, heading] : {std::pair{0.35, M_PI}, std::pair{0.11, M_PI - 0.4}}) {
+    TestCore core = Started();
+    See(core, -0.8, y, heading);
+    EXPECT_FALSE(core.TakeDockingLeg());
+    EXPECT_EQ(Failed(core).details["cause"], "TEST_START");
+    EXPECT_EQ(core.RobotState().state, "IDLE");
+  }
+  // No room behind the start of the line within marker_range.
+  TestCore core = Started(Tron(0.9));
+  See(core, -0.8, 0.11);
+  EXPECT_FALSE(core.TakeDockingLeg());
+  EXPECT_EQ(Failed(core).details["cause"], "TEST_START");
+}
+
 // Lost on the line: the mower stands and waits; back for gps_wait_time it goes on from there, else MARKER_LOST.
 TEST(LogicMarker, LostOnTheLineGoesOnWhenBack) {
   TestCore core = OnTheLine();
@@ -555,8 +605,8 @@ void DockFrom(TestCore& core, double t, double y = 0.0, float accuracy = 0.01f) 
   }
 }
 
-// Charging off, out forwards to the approach point, and the sight of the next run there at t: on the line again.
-void OutAndSee(TestCore& core, double t) {
+// Charging off, out forwards to the approach point, and the sight of the next run there at t, y beside the line.
+void OutAndSeeBeside(TestCore& core, double t, double y) {
   EXPECT_TRUE(core.TakeChargeOff());
   EXPECT_FALSE(core.TakeDockingLeg());
   core.OnChargeOff(true, "");
@@ -571,7 +621,12 @@ void OutAndSee(TestCore& core, double t) {
   EXPECT_FALSE(core.TakeDockingLeg());
   core.OnTick(t);
   core.OnDockMarker(Message(t + 0.4, kMeasuring, true, true));
-  core.OnDockPose(Pose(t + 0.5, -0.8));
+  core.OnDockPose(Pose(t + 0.5, -0.8, y));
+}
+
+// The same on the line again.
+void OutAndSee(TestCore& core, double t) {
+  OutAndSeeBeside(core, t, 0.0);
   Take(core, DockingLeg::Kind::kLine);
 }
 
@@ -610,6 +665,25 @@ TEST(LogicMarkerSeries, ThreeRunsOneAfterTheOther) {
   EXPECT_FALSE(core.TakeChargeOff());
   EXPECT_FALSE(core.TakeDockingLeg());
   EXPECT_FALSE(core.MarkerWanted());
+}
+
+TEST(LogicMarkerSeries, EveryRunMaySteerOntoTheLine) {
+  TestCore core = Ready();
+  EXPECT_TRUE(Series(core, 2).accepted);
+  core.OnTick(100.0);
+  See(core, -0.8, 0.11);
+  const auto steered = [&core](double t) {
+    const auto leg = core.TakeDockingLeg();
+    ASSERT_TRUE(leg);
+    ASSERT_EQ(leg->kind, DockingLeg::Kind::kRealign);
+    core.OnDockPose(Pose(t, -1.1));
+    core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+    Take(core, DockingLeg::Kind::kLine);
+  };
+  steered(101.0);
+  DockFrom(core, 102.0);
+  OutAndSeeBeside(core, 130.0, 0.11);
+  steered(131.0);
 }
 
 TEST(LogicMarkerSeries, TheFirstFailureEndsItWithoutAnotherTry) {

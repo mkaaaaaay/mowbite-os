@@ -182,6 +182,9 @@ class DockingPart {
   // Why the station by the marker does not fit the one of the map (gate: also the heading), empty if it does or there
   // is no good position to compare; in docking.test only told.
   std::string MarkerMapCheck(CoreAccess core, bool gate);
+  // From beside the start of the line by the marker away from the station along it and onto it, once per try. False
+  // where the marker or the place leaves no room for it.
+  bool RealignByMarker(CoreAccess core, const DockPoseSample& p);
   void WaitForMarker(CoreAccess core, bool sight);
   void MarkerTryFailed(CoreAccess core, const Reason& why);
   void TickMarkerDocking(CoreAccess core, double now_s);

@@ -1127,7 +1127,8 @@ const std::vector<Command>& Commands() {
             Answer({Announced()}, {"DOCKING", "IDLE"}), "DRIVE_REFUSED", {}, "only where the OS docks by itself"),
       Logic("docking.test",
             "Docks by the dock camera alone from where the mower stands in front of the station, without map or "
-            "position (the reason TEST at DOCKING)",
+            "position (the reason TEST at DOCKING). Beside the start of the line, up to 0.3 m, it first drives up to "
+            "0.3 m away from the station to steer onto it, once per try",
             {Integer("runs",
                      "1 to 10 (default 1): above 1 a series, after each DOCKED the mower drives out forwards to the "
                      "start of the line by the marker and docks again; DOCKING_TEST_RUN ends every run, the first "
