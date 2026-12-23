@@ -133,12 +133,13 @@ class ObstacleProbe(SimProbe):
         self.spawn(self._record)
 
     def speed(self, span=1.0):
-        """m/s of the true pose over the last span s (five poses a second)."""
+        """m/s of the true pose over the last span s (about five poses a second, each with its time)."""
         with self.lock:
             track = list(self.track[-int(span * 5) - 1:])
         if len(track) < 2:
             return 0.0
-        return math.hypot(track[-1]["x"] - track[0]["x"], track[-1]["y"] - track[0]["y"]) / (0.2 * (len(track) - 1))
+        took = track[-1]["t"] - track[0]["t"]
+        return math.hypot(track[-1]["x"] - track[0]["x"], track[-1]["y"] - track[0]["y"]) / took if took > 0 else 0.0
 
     def straight_run(self, room, timeout=120.0, ahead_inner=0.0):
         """The true pose once the mower mows straight ahead with that much lawn before it, and the point room/2 ahead

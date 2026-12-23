@@ -5,10 +5,13 @@ Run in a sourced workspace: python3 -m unittest /ws/src/mowbite_sim/test/test_si
 import math
 import os
 import sys
+import threading
 import time
 import unittest
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from obstacle_scene import ObstacleProbe  # noqa: E402
 from sim_common import SimProbe  # noqa: E402
 
 SPEED = 0.5
@@ -38,6 +41,15 @@ class Board:
     def standing(self):
         time.sleep(max(0.0, self.start + CALL - time.monotonic()))
         return SimProbe.standing(self)
+
+
+class SpeedTest(unittest.TestCase):
+    # The recorder reads five times a second what the board writes five times a second: it misses a pose or reads one
+    # twice now and then.
+    def test_a_missed_pose_does_not_make_the_mower_faster(self):
+        for times in ((0.0, 0.2, 0.4, 0.6, 0.8, 1.2), (0.0, 0.2, 0.2, 0.4, 0.6, 0.8)):
+            probe = SimpleNamespace(lock=threading.Lock(), track=[{"t": t, "x": 0.3 * t, "y": 0.0} for t in times])
+            self.assertAlmostEqual(ObstacleProbe.speed(probe), 0.3)
 
 
 class StandingTest(unittest.TestCase):
