@@ -23,6 +23,9 @@ STAGE = Stage("align_sight", mode_max=2)
 LAWN = Lawn((-3.0, -3.0), (3.0, 3.0))
 # Where the person stands from base_link: in the stop zone.
 NEAR = 1.4
+# s after which one who went is forgotten at the latest: so near, the place can lie out of the view of the camera, and
+# what was last seen there counts for track_timeout (30 s).
+GONE = 35.0
 
 
 def generate_test_description():
@@ -75,7 +78,7 @@ class TestAlignSight(ObstacleSim, unittest.TestCase):
         time.sleep(1.0)
         self.assertLess(self.driven(start), 0.01)
         STAGE.place()
-        self.assertTrue(p.wait(lambda: not p.local.stop, 5), "the person never went")
+        self.assertTrue(p.wait(lambda: not p.local.stop, GONE), "the person never went")
 
     def test_03_one_who_comes_ahead_under_way_ends_the_drive(self):
         p = self.probe
@@ -93,7 +96,7 @@ class TestAlignSight(ObstacleSim, unittest.TestCase):
         self.assertLess(self.driven(stood), 0.01)
         self.assertFalse(p.pose.heading_valid)
         STAGE.place()
-        self.assertTrue(p.wait(lambda: not p.local.stop, 5), "the person never went")
+        self.assertTrue(p.wait(lambda: not p.local.stop, GONE), "the person never went")
 
     def test_04_with_a_free_way_the_job_begins_and_the_map_takes_over(self):
         p = self.probe

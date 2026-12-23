@@ -183,7 +183,10 @@ class TestNx60iSound(unittest.TestCase):
     def test_1_before_the_yes_nothing_reaches_the_board(self):
         listed = self.ok("sound.list")
         self.assertEqual(listed["speaker"], "unset")
-        self.assertEqual(self.reason("sound.play", {"situation": "MOWING_START"}), "NO_SPEAKER")
+        # The sound can hear of the end of the emergency of the start after its methods are there.
+        play = functools.partial(self.reason, "sound.play", {"situation": "MOWING_START"})
+        self.until(lambda: play() != "EMERGENCY", 10)
+        self.assertEqual(play(), "NO_SPEAKER")
         uploaded = self.upload("RAIN_DETECTED", tone())
         self.assertEqual(uploaded["source"], "upload")
         before = self.played_count()

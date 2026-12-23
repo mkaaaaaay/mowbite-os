@@ -164,17 +164,14 @@ class TestDriverCrash(unittest.TestCase):
         TestDriverCrash.since = len(p.events)
         kill = time.monotonic() - offset
         os.kill(driver, signal.SIGKILL)
+        self.assertTrue(wait_until(lambda: not alive(driver), 2, poll=0.01), "the old driver still runs")
+        # Frames the old driver wrote before its end can reach fake_tron after it, within the delay of the restart:
+        # what comes later is the successor's.
+        quiet = TestDriverCrash.quiet = time.monotonic() - offset + stack.DRIVER_RESTART_DELAY
         # No host any more: the MCU drops the setpoint and the blade by itself.
         stood = p.wait(lambda: (p.truth() or {}).get("linear") == 0.0 and p.truth()["clock"] - offset, 5)
         self.assertTrue(stood, p.truth())
         self.assertLess(stood - kill, STOP_WITHIN, f"wheels stopped {stood - kill:.2f} s after the kill")
-        # Frames the old driver wrote before its end can reach fake_tron after the kill; once the wheels stand,
-        # fake_tron has read them all, so frames after its newest entry are the successor's.
-        self.assertTrue(wait_until(lambda: not alive(driver), 2), "the old driver still runs")
-        time.sleep(0.2)
-        quiet = p.recent(4096)[-1]["t"]
-        self.assertEqual(running(proc_info, DRIVER), [], "the successor started before the old frames were read")
-        TestDriverCrash.quiet = quiet
         new = successor(proc_info, driver, stack.RESTART_DELAY + 10)
         self.assertTrue(new, "no new driver")
         TestDriverCrash.driver = new

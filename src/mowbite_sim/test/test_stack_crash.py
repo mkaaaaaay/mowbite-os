@@ -113,6 +113,11 @@ class Probe(SimProbe):
         speeds = [e for e in entries if "speed" in e and e["t"] > entries[-1]["t"] - 0.2]
         return entries[-1]["t"] if speeds and speeds[-1]["hex"] != ZERO else None
 
+    def cutting_now(self):
+        """Whether the newest blade frame fake_tron got turns the blade."""
+        frames = [e for e in self.recent() if "cutter" in e]
+        return bool(frames) and frames[-1]["cutter"] != 0
+
 
 def history(type_):
     """The events of that type the bridge kept in its history, which hears them also before the probe does."""
@@ -227,6 +232,8 @@ class TestStackCrash(unittest.TestCase):
         self.assertIsInstance(proc_info["tron_mcu_node"], ProcessStarted)
         container = container_pid(proc_info)
         offset = p.clock_offset()
+        # After a pause the driver turns the blade on again only once blade_restart is over.
+        self.assertTrue(p.wait(p.cutting_now, 10), "the blade does not turn")
         # Not in a stop at a corner: fake_tron holds a setpoint that moves the mower.
         t0 = p.wait(p.driving_now, 30)
         self.assertTrue(t0, "the mower does not drive")

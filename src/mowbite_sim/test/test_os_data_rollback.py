@@ -52,8 +52,9 @@ class TestOsDataRollback(unittest.TestCase):
         cls.broker.stop()
 
     def schedule(self):
-        answer = self.broker.rpc("schedule.get", rid="schedule")
-        return answer["result"]["available"], answer["result"]["reason"]
+        # An error as long as mowbite_schedule has not registered the method.
+        result = (self.broker.rpc("schedule.get", rid="schedule") or {}).get("result") or {}
+        return result.get("available"), result.get("reason")
 
     def test_1_the_note_from_the_start(self):
         info = self.broker.rpc("system.info", rid="info")["result"]["data_rollback"]
