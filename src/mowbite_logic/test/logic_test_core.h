@@ -1,9 +1,11 @@
 #ifndef MOWBITE_LOGIC_TEST_LOGIC_TEST_CORE_H
 #define MOWBITE_LOGIC_TEST_LOGIC_TEST_CORE_H
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "mowbite_logic/logic_core.h"
@@ -89,6 +91,9 @@ class TestCore : public LogicCore {
   std::vector<T> Take() {
     Collect();
     std::vector<T> out;
+    // Over hours of a run the others pile up: moving them for nothing takes longer than the run.
+    const auto wanted = [](const Effect& effect) { return std::holds_alternative<T>(effect); };
+    if (std::none_of(waiting_.begin(), waiting_.end(), wanted)) return out;
     std::vector<Effect> kept;
     for (auto& effect : waiting_) {
       if (auto* value = std::get_if<T>(&effect)) {
