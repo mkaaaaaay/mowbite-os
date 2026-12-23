@@ -1178,8 +1178,9 @@ const std::vector<Command>& Commands() {
       Logic("recording.discard", "Drops what was recorded and not saved", {}, Answer(), "RECORDING_REFUSED",
             {{kRecord + "finish_discard"}}),
       Logic("recording.dock",
-            "Records a point of the docking station: first in front of it, then on the contacts, where base_link of the "
-            "docked mower becomes the position of the station; DOCK_RECORDED follows",
+            "Records the docking station with one press on its contacts after at least 0.5 m straight onto them with an "
+            "accurate position all the way (else DOCK_WAY_IN), where base_link of the docked mower becomes the position "
+            "of the station; DOCK_RECORDED follows. Or with two: a point in front of it first, then on the contacts",
             {}, Answer(), "RECORDING_REFUSED", {{kRecord + "record_dock"}}),
       Logic("recording.auto_points", "Switches the automatic points of the ring on or off",
             {Bool("enabled", "True: a point every few centimetres by itself; false: only recording.point")}, Answer(),

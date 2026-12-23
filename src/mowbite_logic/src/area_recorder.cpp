@@ -258,6 +258,8 @@ void AreaRecorder::Reset() {
   obstacles_driven_reason_.clear();
   collect_requested_ = false;
   dock_first_.reset();
+  way_in_.clear();
+  contact_at_.reset();
   accuracy_blocked_ = false;
   full_reported_ = false;
   actions_changed_ = true;
@@ -415,8 +417,65 @@ AreaRecorder::Result AreaRecorder::Finish(const std::string& action, const std::
   return Result::kDone;
 }
 
+bool AreaRecorder::DockPose() const {
+  return pose_ && !pose_->rtk_float && pose_->heading_valid && pose_->accuracy <= config_.dock_position_accuracy;
+}
+
+void AreaRecorder::KeepWayIn() {
+  if (!DockPose()) {
+    way_in_.clear();
+    return;
+  }
+  MarkContact();
+  const Point2 here{pose_->x, pose_->y};
+  // Standing on the contacts adds nothing but the noise of the position.
+  if (AtContact(here)) return;
+  if (!way_in_.empty() && Distance(way_in_.back(), here) < RecorderConfig::kWayInStep) return;
+  way_in_.push_back(here);
+  while (way_in_.size() > RecorderConfig::kWayInPoints || Distance(way_in_.front(), here) > RecorderConfig::kWayIn) {
+    way_in_.pop_front();
+  }
+}
+
+void AreaRecorder::SetDockContact(bool contact) {
+  dock_contact_ = contact;
+  if (!contact) contact_at_.reset();
+  MarkContact();
+}
+
+void AreaRecorder::MarkContact() {
+  if (dock_contact_ && !contact_at_ && DockPose()) contact_at_ = Point2{pose_->x, pose_->y};
+}
+
+bool AreaRecorder::AtContact(const Point2& here) const {
+  return contact_at_ && Distance(*contact_at_, here) <= config_.min_dock_distance / 2;
+}
+
+std::optional<Point2> AreaRecorder::StraightFrom(const Point2& here, double heading) const {
+  const double onto = config_.dock_backwards ? heading + M_PI : heading;
+  std::optional<Point2> from;
+  double reached = 0;
+  for (size_t k = way_in_.size(); k-- > 0;) {
+    const Point2& point = way_in_[k];
+    const double distance = Distance(point, here);
+    // Nearer again: the mower came back from there.
+    if (distance < reached - RecorderConfig::kWayInStep) break;
+    if (distance <= reached) continue;
+    reached = distance;
+    if (std::fabs(Wrap(Direction(point, here) - onto)) > RecorderConfig::kWayInTurn) continue;
+    const bool straight = std::all_of(way_in_.begin() + static_cast<std::ptrdiff_t>(k), way_in_.end(),
+                                      [&](const Point2& p) {
+      const double aside = ((here.x - point.x) * (p.y - point.y) - (here.y - point.y) * (p.x - point.x)) / distance;
+      return std::fabs(aside) <= RecorderConfig::kWayInAside;
+    });
+    if (straight) from = point;
+  }
+  return from;
+}
+
 // Like OpenMower: a point in front of the station, then one on the contacts; the way between them is the heading.
 // Both are base_link, which is only where the mower is with a valid heading; the second one only with the contact.
+// Pressed on the contacts without a first point, the way in stands for it; one pressed on the way out is the first.
 AreaRecorder::Result AreaRecorder::RecordDock() {
   const std::string action = "record_dock";
   if (!map_writable_) return Refuse(action, map_reason_);
@@ -437,7 +496,21 @@ AreaRecorder::Result AreaRecorder::RecordDock() {
   }
   const std::string onto = config_.dock_backwards ? "backwards onto the contacts" : "onto the contacts";
   const Point2 here{pose_->x, pose_->y};
-  if (!dock_first_) {
+  std::optional<Point2> first = dock_first_;
+  if (!first && AtContact(here)) {
+    first = StraightFrom(here, pose_->heading);
+    const double straight = first ? Distance(here, *first) : 0;
+    if (straight < config_.min_dock_distance) {
+      return Refuse(action, Reason("DOCK_WAY_IN", "The mower came straight onto the contacts for only " +
+                                                      Metres(straight) + " m, at least " +
+                                                      Metres(config_.min_dock_distance) +
+                                                      " m needed for the heading, with an accurate position all the "
+                                                      "way: drive out and straight " + onto + " again")
+                                .With("distance", straight)
+                                .With("limit", config_.min_dock_distance));
+    }
+  }
+  if (!first) {
     dock_first_ = here;
     notices_.push_back("Recorded the point in front of the docking station, now drive " + onto);
     return Result::kDone;
@@ -447,7 +520,7 @@ AreaRecorder::Result AreaRecorder::RecordDock() {
     return Refuse(action, Reason("NO_DOCK_CONTACT", "No contact with the docking station: drive " + onto +
                                                         " until the mower reports it"));
   }
-  const double distance = Distance(here, *dock_first_);
+  const double distance = Distance(here, *first);
   if (distance < config_.min_dock_distance) {
     // The first point stays, driving on is enough.
     return Refuse(action, Reason("DOCK_TOO_CLOSE", "Only " + Metres(distance) + " m from the first point, at least " +
@@ -459,7 +532,7 @@ AreaRecorder::Result AreaRecorder::RecordDock() {
   edit.kind = MapEdit::Kind::kDock;
   edit.x = here.x;
   edit.y = here.y;
-  edit.heading = Direction(*dock_first_, here);
+  edit.heading = Direction(*first, here);
   pending_ = edit;
   edit_untaken_ = true;
   return Result::kDone;
@@ -607,7 +680,8 @@ bool AreaRecorder::TakeBackReversing(double x, double y, double heading) {
 
 void AreaRecorder::OnPose(double x, double y, double heading, float position_accuracy, bool heading_valid,
                           bool rtk_float) {
-  pose_ = Pose{x, y, position_accuracy, heading_valid, rtk_float};
+  pose_ = Pose{x, y, heading, position_accuracy, heading_valid, rtk_float};
+  KeepWayIn();
   if (!recording_) return;
   if (rtk_float || !(position_accuracy <= config_.max_position_accuracy)) {
     const Reason reason = Reason("POSITION_ACCURACY", "Position accuracy " + Metres(position_accuracy) +
@@ -659,6 +733,7 @@ void AreaRecorder::OnPose(double x, double y, double heading, float position_acc
 
 void AreaRecorder::OnPoseLost() {
   pose_.reset();
+  way_in_.clear();
   Interrupt();
   if (collect_requested_) {
     collect_requested_ = false;
@@ -667,6 +742,8 @@ void AreaRecorder::OnPoseLost() {
 }
 
 void AreaRecorder::OnPositionJump() {
+  way_in_.clear();
+  contact_at_.reset();
   Interrupt();
 }
 

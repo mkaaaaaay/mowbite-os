@@ -827,6 +827,186 @@ TEST(RecorderDock, ThePointOnTheContactsNeedsTheContact) {
   EXPECT_NEAR(std::fabs(edit->heading), M_PI, 1e-9);
 }
 
+// Drives in 1 cm steps from one point to the other.
+void DriveTo(AreaRecorder& recorder, Point2 from, Point2 to, float accuracy = 0.02f) {
+  const double length = Distance(from, to);
+  const double heading = std::atan2(to.y - from.y, to.x - from.x);
+  for (int i = 0; i <= static_cast<int>(length * 100 + 0.5); i++) {
+    const double part = std::min(1.0, i / (length * 100));
+    recorder.OnPose(from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part, heading, accuracy, true);
+  }
+}
+
+TEST(RecorderDock, OnePressOnTheContactsIsEnoughAfterAStraightWayIn) {
+  AreaRecorder recorder = Writable();
+  // Turned towards the station first, then straight in.
+  DriveTo(recorder, {0, 0}, {2, 0});
+  DriveTo(recorder, {2, 0}, {2, 1.2});
+  recorder.SetDockContact(true);
+  ASSERT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kDone);
+  const auto edit = recorder.TakeMapEdit();
+  ASSERT_TRUE(edit);
+  EXPECT_DOUBLE_EQ(edit->x, 2);
+  EXPECT_DOUBLE_EQ(edit->y, 1.2);
+  EXPECT_NEAR(edit->heading, M_PI / 2, 0.03);
+  recorder.OnMapEditResult(true, "d1", "", "");
+  EXPECT_EQ(recorder.TakeEvents().back().type, "DOCK_RECORDED");
+}
+
+TEST(RecorderDock, OnePressNeedsAStraightWayInWithGoodPositions) {
+  const auto press = [](AreaRecorder& recorder) {
+    recorder.SetDockContact(true);
+    EXPECT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kRefused);
+    EXPECT_FALSE(recorder.TakeMapEdit());
+    // No first point on the contacts: the next press after a good way in counts.
+    EXPECT_EQ(recorder.SubState(), "");
+    const auto events = recorder.TakeEvents();
+    return events.empty() ? json::object() : events.back().details;
+  };
+  // Stood on the contacts from the start.
+  AreaRecorder stood = Writable();
+  stood.OnPose(2, 0, 0, 0.02f, true);
+  EXPECT_EQ(press(stood)["reason"], "DOCK_WAY_IN");
+  EXPECT_DOUBLE_EQ(press(stood)["limit"].get<double>(), 0.5);
+  // A corner 0.4 m in front of them.
+  AreaRecorder corner = Writable();
+  DriveTo(corner, {0, 0}, {1, 0});
+  DriveTo(corner, {1, 0}, {1, 0.4});
+  EXPECT_NEAR(press(corner)["distance"].get<double>(), 0.4, 0.05);
+  // Out and in again over a short stretch: the way in is only the last one.
+  AreaRecorder again = Writable();
+  DriveTo(again, {0, 0}, {1, 0});
+  DriveTo(again, {1, 0}, {0.7, 0});
+  DriveTo(again, {0.7, 0}, {1, 0});
+  EXPECT_NEAR(press(again)["distance"].get<double>(), 0.3, 0.05);
+  // Bad positions, a jump and a lost position end what counts.
+  AreaRecorder bad = Writable();
+  DriveTo(bad, {0, 0}, {0.7, 0}, 0.05f);
+  DriveTo(bad, {0.7, 0}, {1, 0});
+  EXPECT_EQ(press(bad)["reason"], "DOCK_WAY_IN");
+  AreaRecorder dropped = Writable();
+  DriveTo(dropped, {0, 0}, {0.7, 0});
+  dropped.OnPose(0.7, 0, 0, 0.05f, true);
+  DriveTo(dropped, {0.7, 0}, {1, 0});
+  EXPECT_EQ(press(dropped)["reason"], "DOCK_WAY_IN");
+  AreaRecorder jumped = Writable();
+  DriveTo(jumped, {0, 0}, {0.7, 0});
+  jumped.OnPositionJump();
+  DriveTo(jumped, {0.7, 0}, {1, 0});
+  EXPECT_EQ(press(jumped)["reason"], "DOCK_WAY_IN");
+  AreaRecorder lost = Writable();
+  DriveTo(lost, {0, 0}, {0.7, 0});
+  lost.OnPoseLost();
+  DriveTo(lost, {0.7, 0}, {1, 0});
+  EXPECT_EQ(press(lost)["reason"], "DOCK_WAY_IN");
+  // Straight in after all.
+  lost.SetDockContact(false);
+  DriveTo(lost, {1, 0}, {0.2, 0});
+  DriveTo(lost, {0.2, 0}, {1, 0});
+  lost.SetDockContact(true);
+  EXPECT_EQ(lost.OnAction("recording.dock"), AreaRecorder::Result::kDone);
+  EXPECT_NEAR(lost.TakeMapEdit()->heading, 0, 1e-6);
+}
+
+// Onto the contacts in steps of 1 cm on an arc of this radius (m), over length m; its last heading and its position.
+Point2 Arc(AreaRecorder& recorder, double radius, double length, bool backwards = false) {
+  Point2 at{0, 0};
+  for (int i = 0; i <= static_cast<int>(length * 100 + 0.5); i++) {
+    const double turned = i * 0.01 / radius;
+    at = {radius * std::sin(turned), radius * (1 - std::cos(turned))};
+    recorder.OnPose(at.x, at.y, backwards ? turned + M_PI : turned, 0.02f, true);
+  }
+  return at;
+}
+
+TEST(RecorderDock, OnePressAfterAnArcGivesNoHeading) {
+  // Within 2 cm of its chord over more than 0.5 m, but 5 to 9 degrees off it at the end.
+  for (const double radius : {1.6, 2.0, 3.0}) {
+    AreaRecorder recorder = Writable();
+    Arc(recorder, radius, 1.2);
+    recorder.SetDockContact(true);
+    EXPECT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kRefused) << radius;
+    EXPECT_FALSE(recorder.TakeMapEdit()) << radius;
+    const auto events = recorder.TakeEvents();
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0].details["reason"], "DOCK_WAY_IN");
+    EXPECT_LT(events[0].details["distance"].get<double>(), 0.5);
+  }
+  // Hardly bent: the heading is within the 4 degrees of the one it stands in.
+  AreaRecorder recorder = Writable();
+  Arc(recorder, 12, 1.0);
+  recorder.SetDockContact(true);
+  ASSERT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kDone);
+  EXPECT_NEAR(recorder.TakeMapEdit()->heading, 1.0 / 12, 0.07);
+}
+
+// The Tron tells the contact for about 6 s after it drove off.
+TEST(RecorderDock, APressOnTheWayOutIsTheFirstPointWhileTheContactIsStillTold) {
+  for (const bool drove_in : {true, false}) {
+    AreaRecorder recorder = Writable();
+    if (drove_in) DriveTo(recorder, {0, 0}, {1.2, 0});
+    else recorder.OnPose(1.2, 0, 0, 0.02f, true);
+    recorder.SetDockContact(true);
+    // Straight back out, the front to the station.
+    for (int i = 0; i <= 80; i++) {
+      recorder.OnPose(1.2 - i * 0.01, 0, 0, 0.02f, true);
+      recorder.SetDockContact(true);
+    }
+    ASSERT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kDone);
+    EXPECT_FALSE(recorder.TakeMapEdit());
+    EXPECT_EQ(recorder.SubState(), "RECORD_DOCKING_POSITION");
+    recorder.SetDockContact(false);
+    recorder.OnPose(1.2, 0, 0, 0.02f, true);
+    recorder.SetDockContact(true);
+    ASSERT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kDone);
+    const auto edit = recorder.TakeMapEdit();
+    ASSERT_TRUE(edit);
+    EXPECT_DOUBLE_EQ(edit->x, 1.2);
+    EXPECT_NEAR(edit->heading, 0, 1e-6);
+  }
+}
+
+TEST(RecorderDock, AJumpOnTheContactsMovesTheirPlaceWithIt) {
+  AreaRecorder recorder = Writable();
+  DriveTo(recorder, {0, 0}, {1.2, 0});
+  recorder.SetDockContact(true);
+  recorder.OnPositionJump();
+  recorder.OnPose(1.2, 0.5, 0, 0.02f, true);
+  // Still on the contacts, so no first point; the way in lies elsewhere now.
+  ASSERT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kRefused);
+  EXPECT_EQ(recorder.TakeEvents().back().details["reason"], "DOCK_WAY_IN");
+  EXPECT_EQ(recorder.SubState(), "");
+}
+
+TEST(RecorderDock, StandingOnTheContactsDoesNotWearTheWayInOff) {
+  AreaRecorder recorder = Writable();
+  DriveTo(recorder, {0, 0}, {1.2, 0});
+  recorder.SetDockContact(true);
+  // A minute of noise, up to 3 cm to each side and back.
+  for (int i = 0; i < 600; i++) {
+    recorder.OnPose(1.2 + 0.03 * std::sin(i * 0.7), 0.03 * std::cos(i * 1.1), 0, 0.02f, true);
+  }
+  recorder.OnPose(1.2, 0, 0, 0.02f, true);
+  ASSERT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kDone);
+  EXPECT_NEAR(recorder.TakeMapEdit()->heading, 0, 0.01);
+}
+
+TEST(RecorderDock, OnePressOnAStationTheMowerBacksOnto) {
+  RecorderConfig config;
+  config.dock_backwards = true;
+  AreaRecorder backwards = Writable(config);
+  Arc(backwards, 1000, 1.0, true);
+  backwards.SetDockContact(true);
+  ASSERT_EQ(backwards.OnAction("recording.dock"), AreaRecorder::Result::kDone);
+  // The way onto the contacts, not the front of the mower.
+  EXPECT_NEAR(backwards.TakeMapEdit()->heading, 0, 0.01);
+  // Forwards onto such a station is not its way in.
+  AreaRecorder forwards = Writable(config);
+  Arc(forwards, 1000, 1.0);
+  forwards.SetDockContact(true);
+  EXPECT_EQ(forwards.OnAction("recording.dock"), AreaRecorder::Result::kRefused);
+}
+
 TEST(RecorderDock, BothPointsNeedAValidHeading) {
   AreaRecorder recorder = Writable();
   recorder.OnPose(0, 0, 0, 0.02f, false);

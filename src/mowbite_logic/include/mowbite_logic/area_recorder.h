@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <deque>
 #include <optional>
 #include <string>
 #include <vector>
@@ -122,6 +123,15 @@ struct RecorderConfig {
   static constexpr double kWheelLeak = 0.005;
   // Wheel measurements further apart than this (s), or none, are a break of the driven track.
   static constexpr double kWheelGap = 0.5;
+  // The way onto the contacts, for a docking station recorded with one press on them: positions this far (m) apart, so
+  // many (m) back from the contacts at most, none of them further (m) beside the line it is taken for. That line points
+  // as the mower stands on the contacts, but for this (rad): an arc of 1.6 m radius stays within 0.02 m of its chord
+  // over 0.5 m and ends 9 degrees off it.
+  static constexpr double kWayInStep = 0.02;
+  static constexpr size_t kWayInPoints = 300;
+  static constexpr double kWayIn = 1.5;
+  static constexpr double kWayInAside = 0.02;
+  static constexpr double kWayInTurn = 4 * M_PI / 180;
   // An edge of a driven ring is at most this long (m).
   static constexpr double kMaxDrivenEdge = 0.3;
   // An edge of a driven ring points between the headings at its ends, widened by this (rad) on each side.
@@ -187,9 +197,7 @@ class AreaRecorder {
   // Whether mowbite_map takes changes now, and why not.
   void SetMapWritable(bool writable, const Reason& reason);
   // The debounced contact with the docking station, which the point on the contacts needs.
-  void SetDockContact(bool contact) {
-    dock_contact_ = contact;
-  }
+  void SetDockContact(bool contact);
 
   // The edit to send, once.
   std::optional<MapEdit> TakeMapEdit();
@@ -249,6 +257,14 @@ class AreaRecorder {
   Result Finish(const std::string& action, const std::string& type);
   void Undo(double meters);
   Result RecordDock();
+  // Whether the position serves the docking station, which asks as much of it as docking.
+  bool DockPose() const;
+  void KeepWayIn();
+  // The contact is told for some seconds after the mower drove off: it stands on the contacts only near where it came.
+  void MarkContact();
+  bool AtContact(const Point2& here) const;
+  // The point furthest back on way_in_ from which it came straight here, the way it now stands (rad).
+  std::optional<Point2> StraightFrom(const Point2& here, double heading) const;
   void AddPoint(double x, double y, const PointMark& mark);
   void DropLastPoint();
   // Backwards takes back the last points in front of base_link; true while the mower reverses.
@@ -286,9 +302,14 @@ class AreaRecorder {
   bool collect_requested_ = false;
   // The point in front of the docking station, the first of two.
   std::optional<Point2> dock_first_;
+  // The last way of base_link in positions good enough for the docking station, the newest last.
+  std::deque<Point2> way_in_;
+  // Where the contact came, none without contact.
+  std::optional<Point2> contact_at_;
   struct Pose {
     double x;
     double y;
+    double heading;
     float accuracy;
     bool heading_valid;
     bool rtk_float;

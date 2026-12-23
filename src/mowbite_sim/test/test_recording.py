@@ -242,6 +242,18 @@ class TestRecording(unittest.TestCase):
         self.assertEqual(recorded[-1]["dock_id"], dock["id"])
         self.assertTrue(self.enabled("recording.ring_start"))
         self.probe.contact = False
+        # Once more with one press on the contacts: the way in stands for the point in front of them.
+        self.probe.drive([(-1, 1.0), (-1, 2.0), (-1, 0.8)])
+        self.probe.contact = True
+        time.sleep(0.5)
+        self.probe.act("recording.dock")
+        self.assertTrue(self.probe.wait(lambda: len(self.probe.events_of("DOCK_RECORDED")) == len(recorded) + 1),
+                        self.probe.events_of("RECORDING_REFUSED"))
+        dock = self.probe.wait(lambda: next((d for d in self.probe.map["docking_stations"]
+                                             if abs(d["position"]["y"] - 0.8) < 0.01), None))
+        self.assertIsNotNone(dock, self.probe.map["docking_stations"])
+        self.assertAlmostEqual(dock["heading"], -math.pi / 2, delta=0.02)
+        self.probe.contact = False
 
     def test_04_another_datum_keeps_the_area_open(self):
         self.probe.act("recording.ring_start")

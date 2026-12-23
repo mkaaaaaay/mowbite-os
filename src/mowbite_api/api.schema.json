@@ -9425,6 +9425,7 @@
             "NO_HEADING",
             "NO_DOCK_CONTACT",
             "DOCK_TOO_CLOSE",
+            "DOCK_WAY_IN",
             "NO_OUTLINE",
             "RING_FEW_POINTS",
             "RING_CROSSES_ITSELF",
@@ -30594,7 +30595,7 @@
           "params": {}
         }
       ],
-      "description": "Records a point of the docking station: first in front of it, then on the contacts, where base_link of the docked mower becomes the position of the station; DOCK_RECORDED follows",
+      "description": "Records the docking station with one press on its contacts after at least 0.5 m straight onto them with an accurate position all the way (else DOCK_WAY_IN), where base_link of the docked mower becomes the position of the station; DOCK_RECORDED follows. Or with two: a point in front of it first, then on the contacts",
       "params": "#/$defs/recording.dock.params",
       "refused": "RECORDING_REFUSED",
       "result": "#/$defs/recording.dock.result"
@@ -31912,7 +31913,7 @@
       "result": "#/$defs/recording.discard.result"
     },
     "recording.dock": {
-      "description": "Records a point of the docking station: first in front of it, then on the contacts, where base_link of the docked mower becomes the position of the station; DOCK_RECORDED follows",
+      "description": "Records the docking station with one press on its contacts after at least 0.5 m straight onto them with an accurate position all the way (else DOCK_WAY_IN), where base_link of the docked mower becomes the position of the station; DOCK_RECORDED follows. Or with two: a point in front of it first, then on the contacts",
       "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
@@ -37143,6 +37144,28 @@
         },
         "resume": "user",
         "severity": "warning"
+      },
+      "DOCK_WAY_IN": {
+        "class": "cause",
+        "description": "The way onto the contacts was not straight, too short or without an accurate position all along, so it gives no heading of the docking station",
+        "fields": {
+          "distance": "m",
+          "limit": "m"
+        },
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Fahre etwa einen Meter heraus, dann gerade zurück auf die Kontakte, und nimm das Dock noch einmal auf.",
+            "help": "Der Mäher ist zuletzt nicht weit genug gerade und mit genauer Position auf die Kontakte gefahren.",
+            "name": "Kein gerader Weg ins Dock"
+          },
+          "en": {
+            "fix": "Drive out about one meter, then straight back onto the contacts, and record the dock again.",
+            "help": "The mower did not come far enough straight onto the contacts with an accurate position.",
+            "name": "No straight way into the dock"
+          }
+        }
       },
       "EMERGENCY": {
         "class": "symptom",
