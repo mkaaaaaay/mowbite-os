@@ -5,7 +5,8 @@ and obstacle_sensitivity careful, which the logic tells the sensors. Checked on 
 stops the mower with the blade off before it and it goes on once the place is seen free; a person slows it, stops it
 farther off and lets it go on after it walked away; an animal beside the mower out of view holds it until the user
 continues; after a person right at the nose it waits 30 s; without sight nothing stops it, and after 10 s without
-it drives no faster than speed_slow until the camera sees again for 3 s.
+it drives no faster than speed_slow until the camera sees again for 3 s; a drive to a point ends after 2 min before a
+thing that stays.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_obstacle_stop.py
 """
@@ -14,6 +15,8 @@ import os
 import sys
 import time
 import unittest
+
+from mowbite_msgs.srv import DriveTo
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from obstacle_scene import (BALL_GAP, BALL_RADIUS, Lawn, ObstacleSim, Stage, ball, dog, person,  # noqa: E402
@@ -33,6 +36,8 @@ FREE_WAIT = 10.0
 NEAR_WAIT = 30.0
 NEAR_AHEAD = 0.5
 SEEN_FREE = 1.0
+# A drive to a point held this long ends (s).
+HELD_WAY = 120.0
 
 
 def generate_test_description():
@@ -207,3 +212,38 @@ class TestObstacleStop(ObstacleSim, unittest.TestCase):
         p.flags()
         self.assertTrue(p.wait(lambda: not p.gate.slow, 8), "still slow with sight")
         self.assertTrue(p.wait(lambda: p.speed() > SPEED_SLOW + 0.1, 60), "never faster than speed_slow again")
+
+    def test_08_a_drive_to_a_point_ends_before_a_thing_that_stays(self):
+        p = self.probe
+        since = len(p.events)
+        p.act("mowing.abort")
+        self.assertIsNotNone(p.event(since, "STATE", 15, state="IDLE"), "the job did not end")
+        self.assertTrue(p.standing()[0])
+        # To the corner farthest away, so that the way has room for the ball.
+        t = p.track[-1]
+        goal = max(((x, y) for x in (1.5, 7.5) for y in (1.5, 7.5)),
+                   key=lambda one: math.hypot(one[0] - t["x"], one[1] - t["y"]))
+        drive_to = p.node.create_client(DriveTo, "logic/drive_to")
+        request = DriveTo.Request()
+        request.x, request.y = goal
+        answer = p.call(drive_to, request)
+        self.assertTrue(answer.success, answer.message)
+        since = len(p.events)
+
+        def on_the_way():
+            with p.lock:
+                now = p.track[-1]
+            off = math.atan2(goal[1] - now["y"], goal[0] - now["x"]) - now["yaw"]
+            return p.speed() > 0.2 and abs(math.remainder(off, math.tau)) < 0.1
+        self.assertTrue(p.wait(on_the_way, 40), "it never drove straight at the goal")
+        x, y = point(p.track[-1], FRONT + BALL_RADIUS + BALL_GAP)
+        STAGE.place(ball(x, y))
+        self.assertTrue(p.wait(lambda: not p.gate.go, 10), "nothing held the drive")
+        held = time.time()
+        self.assertIsNone(p.event(since, "DRIVE", HELD_WAY - 10.0, phase="end"), "it ended early")
+        self.assertGreater(gap(p.track[-1], x, y, BALL_RADIUS), 0.25)
+        ended = p.event(since, "DRIVE", 25, phase="end")
+        self.assertIsNotNone(ended, "it stands before the ball for ever")
+        self.assertEqual((ended["arrived"], ended["reason"]), (False, "OBSTACLE"), ended)
+        self.assertTrue(p.wait(lambda: p.robot.current_state == "IDLE", 5), p.robot.current_state)
+        print(f"drive: ended after {time.time() - held:.0f} s before the ball")

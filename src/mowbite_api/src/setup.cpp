@@ -1622,8 +1622,9 @@ EventEntry SetupStepEvent() {
                         "Starte MowBite OS neu und wiederhole dann den Schritt."},
                        {"Driver not back", "The driver of the board didn't start again in time after its end.",
                         "Restart MowBite OS, then repeat."})),
-           failed("DRIVER_REFUSED", "The driver refused hw/silence or hw/end",
-                  {Text("code", "Its code: READ_ONLY, OUT_OF_RANGE, CHARGING, BLADE or BUSY", false), Part()},
+           failed("DRIVER_REFUSED", "The driver refused hw/silence or hw/end, or ended the silence too early",
+                  {Text("code", "Its code: READ_ONLY, OUT_OF_RANGE, CHARGING, BLADE, BUSY or NO_ANSWER; ENDED_EARLY for "
+                                "a silence that ended before its time", false), Part()},
                   Both({"Platine lehnt ab",
                         "Der Treiber der Platine hat die Prüfung abgelehnt, etwa weil der Mäher lädt oder das "
                         "Messer läuft.",

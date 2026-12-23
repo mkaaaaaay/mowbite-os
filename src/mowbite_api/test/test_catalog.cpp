@@ -111,7 +111,9 @@ TEST(Catalog, RateReasonAsTheTableBefore) {
                                                                {"CALIBRATION_FAILED OBSTACLE", {"warning", "user"}},
                                                                // New in api 104.
                                                                {"AREA_SKIPPED BACKWARDS_REFUSED",
-                                                                {"warning", "auto"}}};
+                                                                {"warning", "auto"}},
+                                                               // New in api 123.
+                                                               {"DRIVE OBSTACLE", {"warning", "user"}}};
   for (const char* event : {"MOWING_REFUSED", "DRIVE_REFUSED", "RECORDING_REFUSED", "CALIBRATION_REFUSED",
                             "CALIBRATION_FAILED", "STATE", "DRIVE", "POSITION_JUMP", "AREA_SKIPPED", "UNDOCKING_FAILED",
                             "DOCKING_RETRY", "DOCKING_FAILED", "EMERGENCY_RESET_REFUSED", "NOT_AN_EVENT"}) {

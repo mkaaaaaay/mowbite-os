@@ -6592,6 +6592,16 @@
           "description": "The job of mowing it belongs to",
           "type": "string"
         },
+        "kind": {
+          "description": "What held it: a person or animal before an object",
+          "enum": [
+            "PERSON",
+            "ANIMAL",
+            "OBJECT",
+            "UNKNOWN"
+          ],
+          "type": "string"
+        },
         "limit": {
           "description": "The limit the value went past, in the unit of the value",
           "type": "number"
@@ -6637,6 +6647,7 @@
             "TIMEOUT",
             "TURN_SLIDE",
             "WHEELS_SLIPPING",
+            "OBSTACLE",
             "MAP_UNKNOWN",
             "NO_MOWING_AREA",
             "MAP_FRAME_OPEN",
@@ -10360,7 +10371,7 @@
           "type": "integer"
         },
         "code": {
-          "description": "Its code: READ_ONLY, OUT_OF_RANGE, CHARGING, BLADE or BUSY",
+          "description": "Its code: READ_ONLY, OUT_OF_RANGE, CHARGING, BLADE, BUSY or NO_ANSWER; ENDED_EARLY for a silence that ended before its time",
           "type": "string"
         },
         "emergency": {
@@ -32385,7 +32396,7 @@
       "result": "#/$defs/update.news.result"
     },
     "update.rollback": {
-      "description": "Goes back to the previous installation through the same gate, planner and app without an own one before to the bundled one, the host to its seed in the rootfs; the revision left and every newer one skipped on the way are then not installed by themselves. The app sends revision whenever the component has before_previous in update.status, null included: without it a second call goes forward again. NO_PREVIOUS on the bundled one or the seed. kernel: only with confirm, through the gate of its update back to the fixed kernel with one restart (kernel.restart), nothing is written; NO_PREVIOUS while the fixed kernel runs",
+      "description": "Goes back to the previous installation through the same gate, planner and app without an own one before to the bundled one, the host to its seed in the rootfs; the revision left and every newer one skipped on the way are then not installed by themselves. The app sends revision whenever the component has before_previous in update.status, null included: without it a second call goes forward again. NO_PREVIOUS with no installation kept to go to, the seed of the host among them. kernel: only with confirm, through the gate of its update back to the fixed kernel with one restart (kernel.restart), nothing is written; NO_PREVIOUS while the fixed kernel runs",
       "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
@@ -34413,6 +34424,27 @@
         "fields": {},
         "resume": "user",
         "severity": "error"
+      },
+      "OBSTACLE": {
+        "class": "cause",
+        "description": "An obstacle is in the way: the mower stands with the blade off until the way is seen free",
+        "fields": {
+          "kind": ""
+        },
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Räum das Hindernis weg und starte dann erneut.",
+            "help": "Die Kamera erkennt ein Hindernis im Weg – solange startet der Mäher nicht.",
+            "name": "Hindernis im Weg"
+          },
+          "en": {
+            "fix": "Clear the obstacle away, then start again.",
+            "help": "The camera detects an obstacle in the way – the mower does not start while it does.",
+            "name": "Obstacle in the way"
+          }
+        }
       },
       "OUTSIDE": {
         "class": "cause",
@@ -38657,7 +38689,7 @@
       "DRIVER_REFUSED": {
         "class": "symptom",
         "closes": false,
-        "description": "The driver refused hw/silence or hw/end",
+        "description": "The driver refused hw/silence or hw/end, or ended the silence too early",
         "fields": {
           "code": "",
           "part": ""

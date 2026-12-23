@@ -2771,6 +2771,7 @@ const std::vector<EventEntry>& Events() {
                   {"TIMEOUT", "error"},
                   {"TURN_SLIDE", "error"},
                   {"WHEELS_SLIPPING", "error"},
+                  {"OBSTACLE", "warning"},
                   {"MAP_UNKNOWN", "error"},
                   {"NO_MOWING_AREA", "error"},
                   {"MAP_FRAME_OPEN", "warning"},

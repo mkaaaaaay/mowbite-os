@@ -2276,9 +2276,9 @@ const std::vector<Method>& Methods() {
        "the bundled one, the host to its seed in the rootfs; the revision left and every newer one skipped on the way "
        "are then not installed by themselves. The app sends revision whenever the component has before_previous in "
        "update.status, null included: without it a second call goes forward again. "
-       "NO_PREVIOUS on the bundled one or the seed. kernel: only with confirm, through the gate of its update back to "
-       "the fixed kernel with one restart (kernel.restart), nothing is written; NO_PREVIOUS while the fixed kernel "
-       "runs",
+       "NO_PREVIOUS with no installation kept to go to, the seed of the host among them. kernel: only with confirm, "
+       "through the gate of its update back to the fixed kernel with one restart (kernel.restart), nothing is written; "
+       "NO_PREVIOUS while the fixed kernel runs",
        UpdateParams({UpdateTarget(),
                      Text("revision",
                           "The revision of previous or before_previous of update.status, another is refused with "

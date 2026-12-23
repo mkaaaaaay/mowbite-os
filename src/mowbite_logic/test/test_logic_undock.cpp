@@ -350,6 +350,41 @@ TEST(Undock, WithTheContactsInFrontTheEndOfTheWayBackCounts) {
   EXPECT_TRUE(core.StartProblem().empty()) << core.StartProblem().code;
 }
 
+// A person in front of the station: the way off it waits, but not for ever. A thing there may be the station itself.
+TEST(Undock, APersonWhoStaysEndsUndocking) {
+  TestCore core = Docked();
+  core.SetObstacleMode(2, 2);
+  StartUndocking(core);
+  ChargedOff(core);
+  Out(core);
+  core.TakeEvents();
+  double t = 100;
+  core.OnObstacleStatus({true, {{6, "OBJECT", true, true, 0.7, 2, 0.0, 0.0, 0.0, 0.0}}}, t);
+  EXPECT_TRUE(core.GateGo());
+  const ObstacleSample person{true, {{7, "PERSON", true, true, 0.7, 2, 0.0, 0.0, 0.0, 0.0}}};
+  for (; t < 219; t += 0.5) {
+    core.OnObstacleStatus(person, t);
+    core.OnTick(t);
+  }
+  EXPECT_FALSE(core.GateGo());
+  EXPECT_FALSE(core.TakeDriveCancel());
+  for (; t < 222; t += 0.5) {
+    core.OnObstacleStatus(person, t);
+    core.OnTick(t);
+  }
+  const auto cancel = core.TakeDriveCancel();
+  ASSERT_TRUE(cancel);
+  EXPECT_EQ(cancel->code, "OBSTACLE");
+  core.OnUndockEnded(LegEnd::kCanceled, *cancel);
+  EXPECT_FALSE(core.Mowing());
+  const auto events = core.TakeEvents();
+  const auto failed = std::find_if(events.begin(), events.end(),
+                                   [](const Event& e) { return e.type == "UNDOCKING_FAILED"; });
+  ASSERT_NE(failed, events.end());
+  EXPECT_EQ(failed->details["reason"], "path_failed");
+  EXPECT_NE(failed->details["message"].get<std::string>().find("obstacle"), std::string::npos);
+}
+
 TEST(Undock, UndockedThenMowing) {
   TestCore core = Docked();
   StartUndocking(core);

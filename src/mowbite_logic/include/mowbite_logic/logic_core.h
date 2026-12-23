@@ -733,6 +733,9 @@ class LogicCore {
   void Pause(int why, const Reason& reason);
   // The hold of ObstaclePart on MOWING (kPauseObstacle) and DOCKING; notes for obstacles/action.
   void ApplyObstacleHold();
+  // An obstacle holds a drive to a point or the way off the station for two minutes: it ends, told with the obstacle.
+  // Mowing pauses and docking waits instead.
+  void WatchHeldWay(double now_s);
   // Every hw/status: the speed of the blade while it is to run.
   void WatchBladeLoad();
   // Tells when the obstacle part made the mower slow for blind sensors ahead or ended it; before: BlindSlow before.
@@ -807,6 +810,7 @@ class LogicCore {
   bool telemetry_seen_ = false;
   DriveOnLock drive_on_lock_;
   BladeLoad blade_load_;
+  std::optional<double> way_held_since_;
   // pose_ is from before a jump of the position.
   bool pose_before_jump_ = false;
   // Until the driver says otherwise, undocking waits for charging to be off.

@@ -816,6 +816,23 @@ void LogicCore::ApplyObstacleHold() {
   }
 }
 
+void LogicCore::WatchHeldWay(double now_s) {
+  constexpr double kHeldWay = 120;
+  if (!obstacle_part_.Holding() || (state_ != State::kDriving && state_ != State::kUndocking)) {
+    way_held_since_.reset();
+    return;
+  }
+  if (!way_held_since_) way_held_since_ = now_s;
+  if (now_s - *way_held_since_ < kHeldWay) return;
+  way_held_since_.reset();
+  const Reason why = obstacle_part_.Why();
+  if (state_ == State::kDriving) {
+    CancelDrive(why);
+  } else {
+    StopUndocking(Reason("path_failed", "Undocking stopped: " + why.message), why);
+  }
+}
+
 bool LogicCore::TickAlign(double now_s) {
   return align_.Tick(CoreAccess(*this), now_s);
 }

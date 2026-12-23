@@ -935,6 +935,7 @@ void LogicCore::OnTick(double now_s) {
   WatchObstacleStatus(now_s);
   SettleBump(now_s);
   ApplyObstacleHold();
+  WatchHeldWay(now_s);
   alarm_.Watch(CoreAccess(*this), now_s);
   if (active && active->phase == RunPhase::kAnnouncing &&
       now_s >= active->announce_until) {

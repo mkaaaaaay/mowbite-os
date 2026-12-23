@@ -688,6 +688,36 @@ TEST(LogicDrive, AThingInTheWayHoldsADriveAtTheGate) {
   EXPECT_TRUE(core.Driving());
 }
 
+TEST(LogicDrive, AThingThatStaysEndsTheDrive) {
+  TestCore core = ReadyToDrive();
+  core.SetObstacleMode(2, 2);
+  ASSERT_TRUE(core.StartDrive(5, 2).empty());
+  const ObstacleSample thing{true, {{7, "OBJECT", true, true, 0.7, 2, 0.0, 0.0, 0.0, 0.0}}};
+  double t = 100;
+  // Each time the way is free the wait begins anew.
+  for (const double wait : {100.0, 119.0, 121.0}) {
+    for (const double end = t + wait; t < end; t += 0.5) {
+      core.OnObstacleStatus(thing, t);
+      core.OnTick(t);
+    }
+    EXPECT_FALSE(core.GateGo());
+    const auto cancel = core.TakeDriveCancel();
+    ASSERT_EQ(cancel.has_value(), wait > 120) << wait;
+    if (cancel) {
+      EXPECT_EQ(cancel->code, "OBSTACLE");
+      break;
+    }
+    for (const double end = t + 15; t < end; t += 0.5) {
+      core.OnObstacleStatus({true, {}}, t);
+      core.OnTick(t);
+    }
+    ASSERT_TRUE(core.GateGo());
+  }
+  core.TakeEvents();
+  core.OnDriveEnded(false, Reason("OBSTACLE", "An obstacle is in the way (OBJECT)"));
+  EXPECT_EQ(core.TakeEvents()[0].details["severity"], "warning");
+}
+
 TEST(LogicDrive, StartsFromIdleAndShowsDriving) {
   TestCore core = ReadyToDrive();
   EXPECT_FALSE(core.FollowerActive());
