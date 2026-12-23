@@ -70,8 +70,8 @@ inline V3 CameraToBase(const mowbite_obstacles::Mount& m, const V3& v) {
   return Turn(m, {v.z, -v.x, -v.y});
 }
 
-// An upright box standing on the ground: x from near to far, y from right to left, from bottom up to height; a plain
-// one is of one dark luma.
+// An upright box standing on the ground: x from near to far, y from right to left, from bottom up to height, both
+// higher by rise per meter to the left; a plain one is of one dark luma.
 struct Block {
   double near = 0.0;
   double far = 0.0;
@@ -80,6 +80,7 @@ struct Block {
   double height = 0.0;
   double bottom = 0.0;
   bool plain = false;
+  double rise = 0.0;
 };
 
 // Rows of blades across the view, 5 cm apart and 1 cm wide, each of a height between low and high.
@@ -156,7 +157,7 @@ struct Scene {
       if (std::abs(dir.x) < 1e-9) continue;
       const double t = (b.near - origin.x) / dir.x;
       const double y = origin.y + t * dir.y;
-      const double z = origin.z + t * dir.z - GroundAt(b.near);
+      const double z = origin.z + t * dir.z - GroundAt(b.near) - b.rise * (y - b.right);
       if (t > 0.0 && t < best && y >= b.right && y <= b.left && z >= b.bottom && z <= b.height) {
         best = t;
         value = b.plain ? 45 : Texture(y + 7.0, z);

@@ -337,6 +337,7 @@ void ShapeFinder::Match() {
       const double cost = least_cost[x];
       if (next_cost[x] == kNoCost || !(cost < params_.uniqueness * next_cost[x])) continue;
       if (!(cost * (high - low + 1) < params_.chance * all_costs[x])) continue;
+      if (Slips(x, y, d)) continue;
       const uint16_t* here = &costs_[static_cast<size_t>(d) * kWidth + x];
       const double before = here[-kWidth];
       const double after = here[kWidth];
@@ -345,6 +346,23 @@ void ShapeFinder::Match() {
       out[x / kStep] = static_cast<float>(d + off);
     }
   }
+}
+
+// Whether what the patch around a pixel of the left eye shows leans too far from upright for a match at this disparity.
+bool ShapeFinder::Slips(int x, int y, int disparity) const {
+  int along = 0;
+  int down = 0;
+  for (int v = y - kPatch; v <= y + kPatch; v++) {
+    const uint8_t* at = &left_[static_cast<size_t>(v) * kWidth + x];
+    for (int u = -kPatch; u <= kPatch; u++) {
+      const int step = at[u + 1] - at[u - 1];
+      const int drop = at[u + kWidth] - at[u - kWidth];
+      along += step * step;
+      down += drop * drop;
+    }
+  }
+  const double lean = params_.max_slip * disparity;
+  return down > lean * lean * along;
 }
 
 // Takes off the points that agree with too few of those around them.

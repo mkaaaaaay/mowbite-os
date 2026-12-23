@@ -324,6 +324,52 @@ TEST(ShapeFinder, AFlyInFrontOfTheLensIsNoThing) {
   EXPECT_EQ(Look(s, any).finds.size(), 1U);
 }
 
+TEST(ShapeFinder, AWireOrTheTopOfAWallFarAwayIsNothingNearby) {
+  for (const double bottom : {0.3, -1.0}) {
+    Scene s = OnTheTron();
+    Block far = Ahead(s, 3.5, 0.0, 3.0, 0.315, bottom);
+    far.plain = true;
+    far.rise = 0.1;
+    s.blocks = {far};
+    const HalfPair half = Eyes(s);
+    // The calibration has the right eye an eighth of a row of the level images too high.
+    std::get<FisheyeLens>(s.calibration.right).cy -= 0.25;
+    const ShapeResult result = LookAt(s, half, {}, s.mount);
+    EXPECT_TRUE(result.finds.empty()) << bottom << ": " << Told(result);
+    ShapeParams any;
+    any.max_slip = 1000.0;
+    EXPECT_FALSE(LookAt(s, half, any, s.mount).finds.empty()) << bottom;
+  }
+}
+
+TEST(ShapeFinder, FindsABeamThatLeans) {
+  Scene s = OnTheTron();
+  Block beam = Ahead(s, 1.2, 0.0, 0.8, 0.05);
+  beam.plain = true;
+  beam.rise = 0.45;
+  s.blocks = {beam};
+  // Along all of it, not only at its upright ends.
+  ShapeParams many;
+  many.min_points = 300;
+  const ShapeResult result = Look(s, many);
+  ASSERT_FALSE(result.finds.empty());
+  EXPECT_NEAR(result.finds[0].range, 1.2, 0.08) << Told(result);
+}
+
+TEST(ShapeFinder, FindsALevelStickRightAhead) {
+  Scene s = OnTheTron();
+  Block stick = Ahead(s, 0.45, 0.0, 0.35, 0.26, 0.24);
+  stick.plain = true;
+  stick.rise = 0.05;
+  s.blocks = {stick};
+  // Along all of it: its ends alone are too small to count.
+  ShapeParams many;
+  many.min_points = 150;
+  const ShapeResult result = Look(s, many);
+  ASSERT_EQ(result.finds.size(), 1U) << Told(result);
+  EXPECT_NEAR(result.finds[0].range, 0.45, 0.04) << Told(result);
+}
+
 TEST(ShapeFinder, AFewPointsFarAwayAreNoThing) {
   Scene s = OnTheTron();
   s.blocks = {Ahead(s, 2.0, 0.0, 0.08, 0.19)};

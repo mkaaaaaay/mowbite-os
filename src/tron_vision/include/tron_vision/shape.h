@@ -46,6 +46,9 @@ struct ShapeParams {
   double min_contrast = 0.7;
   double uniqueness = 0.85;
   double chance = 0.6;
+  // The rows of the eyes fit to about a tenth. What leans so far that a whole row between them would move its match by
+  // more than this share of it, as a wire or the top of a wall far away, has no depth; nearby it may lean farther.
+  double max_slip = 0.5;
   // The ground counts as seen up to where in each third of the way of the mower more than min_seen of the points lie on
   // it, and min_ground of all there with a depth. Farther on something hides it, it has no texture or the matches are
   // wrong.
@@ -117,6 +120,7 @@ class ShapeFinder {
   void MapEye(const EyeLens& lens, const double (&turn)[9], std::vector<Tap>& taps, std::vector<Span>& spans) const;
   void Level(const std::vector<uint16_t>& half, const std::vector<Tap>& taps, std::vector<uint8_t>& level);
   void Match();
+  bool Slips(int x, int y, int disparity) const;
   void DropLonely();
   void Place();
   void FollowGround();
