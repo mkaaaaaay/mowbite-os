@@ -3,6 +3,7 @@
   python3 -I host/test/test_updater.py
 """
 import hashlib
+import importlib.util
 import io
 import itertools
 import json
@@ -757,6 +758,25 @@ class FlowTest(Base):
             self.updater._switch("os", B)
         self.assertEqual(self.updater.phase(), "idle")
 
+    def test_no_space_for_the_bundle_leaves_the_os_alone(self):
+        self.install(A)
+        usage, size = shutil.disk_usage, []
+        room = [0]
+        shutil.disk_usage = lambda folder: usage(folder)._replace(free=room[0])
+        check = bundle.check_space
+        bundle.check_space = lambda staged, folder: (size.append(staged.size), check(staged, folder))
+        try:
+            last = self.install(B)
+            self.assertEqual((last["result"], last["reason"]), ("refused", "UPDATE_NO_SPACE"))
+            self.assertEqual(os.readlink(self.paths.os.current), A)
+            self.assertEqual(self.fake.stops, 0)
+            room[0] = size[0] + bundle.SPACE_MARGIN - 1
+            self.assertEqual(self.run_update("os", B)["reason"], "UPDATE_NO_SPACE")
+            room[0] += 1
+            self.assertEqual(self.run_update("os", B)["result"], "installed")
+        finally:
+            shutil.disk_usage, bundle.check_space = usage, check
+
     # An error after the stop (no memory for a fork, a full disk): back to the one before, no unfinished update.
     def test_error_in_the_switch_goes_back(self):
         self.install(A)
@@ -1065,6 +1085,108 @@ class FlowTest(Base):
         self.updater.recover()
         self.assertEqual(sorted(os.listdir(opt)), sorted([A, B, "current", "previous"]))
 
+    # The OS stand-in deals with its data like the real one (data_store.py), under the full commit as on the mower.
+    def with_data(self):
+        spec = importlib.util.spec_from_file_location("data_store", os.path.join(
+            os.path.dirname(os.path.realpath(__file__)), "../../src/mowbite_bringup/launch/data_store.py"))
+        store = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(store)
+        self.assertEqual(os.path.basename(self.paths.data_switch), store.SWITCH_FILE)
+        self.settings = os.path.join(self.paths.data, "settings.json")
+        self.told, start = [], self.fake.start
+
+        def started():
+            revision = os.readlink(self.paths.os.current)
+            version = (revision + "0" * 40)[:40]
+            os.close(store.prepare(self.paths.data, 1, version=version)[0])
+            switch = store.read_switch(self.paths.data, version) or {}
+            self.told.append((switch.get("way"), switch.get("from"), revision))
+            if revision in self.fake.broken:
+                self.write(self.settings, "broken")
+            return start()
+        self.fake.start = started
+        return store
+
+    def test_data_from_before_an_update_that_never_came_up(self):
+        self.with_data()
+        self.write(self.settings, "mine")
+        self.install(A)
+        self.assertEqual(self.install(B)["result"], "installed")
+        self.fake.broken.add(C)
+        self.assertEqual(self.install(C)["result"], "rolled_back")
+        self.assertEqual(self.told, [("update", "", A), ("update", A, B), ("update", B, C), ("failed", C, B)])
+        self.assertEqual(files.read_text(self.settings), "mine")
+        self.assertEqual(files.read_text(os.path.join(self.paths.data, f"backup-of-{C}", "settings.json")), "broken")
+
+    # By hand back to the one before: its data is the one of now; the newer one again is an update again.
+    def test_data_of_now_by_hand(self):
+        self.with_data()
+        self.install(A)
+        self.install(B)
+        self.write(self.settings, "since")
+        self.updater.rollback("os")
+        self.assertEqual(self.updater.join()["result"], "installed")
+        self.assertEqual(self.run_update("os", B)["result"], "installed")
+        self.assertEqual(self.told[2:], [("back", B, A), ("update", A, B)])
+        self.assertEqual(files.read_text(self.settings), "since")
+
+    def test_a_planner_says_nothing_about_the_data(self):
+        self.bundle(A, planner_interface=1, planner_files_version=1)
+        self.updater.check()
+        self.run_update("os", A)
+        told = files.read_text(self.paths.data_switch)
+        self.fake.broken.add(D)
+        for revision, result in ((C, "installed"), (D, "rolled_back")):
+            self.bundle(revision, component="planner", extra={"planner/local_setup.bash": b""}, version="2.0.0",
+                        interface=1, files_version=1)
+            self.updater.check()
+            self.assertEqual(self.run_update("planner", revision)["result"], result)
+        self.assertEqual(files.read_text(self.paths.data_switch), told)
+
+    def test_going_back_does_not_need_its_word(self):
+        self.install(A)
+        self.fake.broken.add(B)
+        write_new = files.write_new
+
+        def full(path, text, *args, **kwargs):
+            if path == self.paths.data_switch and '"failed"' in text:
+                raise OSError(28, "No space left on device")
+            return write_new(path, text, *args, **kwargs)
+        files.write_new = full
+        try:
+            self.assertEqual(self.install(B)["result"], "rolled_back")
+        finally:
+            files.write_new = write_new
+        self.assertEqual(os.readlink(self.paths.os.current), A)
+        self.assertTrue(self.fake.running)
+
+    # The power goes during the health check of B, after that the host goes back at the next boot.
+    def cut_off(self, store, settled):
+        self.write(self.settings, "mine")
+        self.install(A)
+        pending = []
+        clear = self.updater.installer._clear_pending
+        self.updater.installer._clear_pending = lambda: (pending.append(files.read_json(self.paths.os.pending)), clear())
+        self.install(B)
+        self.updater.installer._clear_pending = clear
+        self.write(self.paths.os.pending, json.dumps(pending[-1]))
+        self.write(self.settings, "of B")
+        if settled:
+            store.settle(self.paths.data)
+
+    def test_data_back_after_a_cut_in_the_update(self):
+        for settled, stopped, way, kept in ((False, True, "failed", "mine"), (True, True, "failed", "of B"),
+                                            (False, False, "back", "of B")):
+            with self.subTest(settled=settled, stopped=stopped):
+                self.tearDown()
+                self.setUp()
+                self.cut_off(self.with_data(), settled)
+                if stopped:
+                    self.fake.stop()
+                self.updater.recover(start_stopped=True)
+                self.assertEqual(self.told[-1], (way, B, A))
+                self.assertEqual(files.read_text(self.settings), kept)
+
     # A running OS that mows is not stopped to undo an unfinished switch: that waits for the gate of a switch.
     def test_recover_waits_for_the_gate_of_a_running_os(self):
         self.install(A)
@@ -1282,6 +1404,19 @@ class AutoTest(Base):
         self.write(self.paths.prefix + "/run/systemd/timesync/synchronized", "")
         self.updater.set_auto(True, "00:00", "23:59")
         self.updater.remember_app("1.5.0")
+
+    def test_tick_keeps_to_its_window(self):
+        self.bundle(A)
+        self.updater.check()
+        self.run_update("os", A)
+        self.bundle(B)
+        self.updater.set_auto(True, "02:00", "05:00")
+        for clock, busy in (("01:59", False), ("12:00", False), ("05:00", False), ("02:00", True)):
+            with self.subTest(clock=clock):
+                self.updater.tick(time.mktime(time.strptime(f"2026-07-01 {clock}", "%Y-%m-%d %H:%M")))
+                self.assertEqual(self.updater.busy(), busy)
+        self.updater.join()
+        self.assertEqual(os.readlink(self.paths.os.current), B)
 
     def test_tick_installs(self):
         self.bundle(A)

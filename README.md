@@ -181,6 +181,9 @@ something is taken away or changes its meaning.
 - Installing is your tap in the app, or automatic at night if you switch that on (off by default, 02:00 to 05:00).
 - The OS and the planner switch only while the mower idles on its charging contacts without an emergency. After the
   switch the new OS has to come up healthy, else the one before comes back. You can also go back by hand.
+- Before a new OS writes anything it copies the map and the settings; the last two copies stay on the mower. Without
+  room for the copy the update stops and the old OS goes on. When the new OS never comes up healthy, the old one gets
+  that copy back.
 
 This is how the Tron is updated. A mower on Docker Compose has no updater for the OS yet.
 

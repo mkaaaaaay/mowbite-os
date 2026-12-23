@@ -101,7 +101,7 @@ def prepare_data_dir(data_dir, logger, besides=()):
             return None
         schema, _ = data_store.image_schema()
         # The lock stays open until this process ends, after its nodes have stopped writing.
-        _, note = data_store.prepare(data_dir, schema, migrate.image(), besides=besides)
+        _, note = data_store.prepare(data_dir, schema, migrate.image(), besides=besides, say=logger.warning)
     except data_store.Halt as halt:
         line = halt.line(schema)
     except (OSError, ValueError, KeyError, LookupError) as error:
@@ -110,10 +110,23 @@ def prepare_data_dir(data_dir, logger, besides=()):
         if note:
             made = time.strftime("%Y-%m-%d", time.gmtime(note["backup_of"]))
             logger.warning(f"data_dir went back from schema {note['from']} to {note['to']} with the backup of {made} "
-                           f"(UTC), map included; the changes since the update are in "
+                           f"(UTC), map included; the changes since that backup are in "
                            f"{os.path.join(data_dir, note['backup'])}")
         return None
     return halt_actions(line, logger)
+
+
+# After SETTLED_AFTER the data of this version stays, also when the host goes back to the one before (data_store.py).
+def settling(data_dir, logger):
+    def settle(context):
+        try:
+            data_store.settle(data_dir)
+        except (OSError, data_store.Halt) as error:
+            logger.warning(f"The data is not settled yet: {error}")
+            return settling(data_dir, logger)
+        return []
+    later = TimerAction(period=data_store.SETTLED_AFTER, actions=[OpaqueFunction(function=settle)])
+    return [later] if data_dir else []
 
 
 # The parameter files before any node starts (layers.py): None when they can be read and the platform set every value
@@ -626,7 +639,7 @@ def launch_setup(context, platform, module, fixed):
         note = os.path.join(data_dir, DRIVER_EXIT_NOTE) if data_dir else None
         driver = restarting(parts.driver, note, module.DRIVER, logger, module.DRIVER_RESTARTS,
                             delay=DRIVER_RESTART_DELAY)
-    return [*driver, *parts.processes,
+    return [*driver, *parts.processes, *settling(data_dir, logger),
             *container_and_planner([*parts.before, *nodes, *parts.after], data_dir, files, logger,
                                    arg("oom_score_adj"))]
 
@@ -675,7 +688,7 @@ def choice_setup(context):
     files = [arg("config"), arg("extra_config")]
     journal = journal_dir(arg("journal_dir"), data_dir, logger)
     nodes = components(files, "", data_dir, arg("mqtt_host"), arg("mqtt_port"), journal, choice=True)
-    return container(nodes, data_dir, logger, arg("oom_score_adj"))
+    return [*container(nodes, data_dir, logger, arg("oom_score_adj")), *settling(data_dir, logger)]
 
 
 # The start on this platform: its arguments, then the nodes. A name no package of the image entered halts with

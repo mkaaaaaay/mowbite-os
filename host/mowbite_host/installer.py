@@ -12,6 +12,7 @@ web server) follow active and else take what the OS brings along; without a curr
 """
 import json
 import os
+import secrets
 import shutil
 import stat
 import time
@@ -269,8 +270,11 @@ class Installer:
         return {self.current(), self.previous(), *(self.pending() or {}).values()}
 
     # ran: whether the OS ran before the switch, so that a host started again after a cut starts it again.
+    # Its id names the switch to the OS.
     def _write_pending(self, to, before, ran):
-        files.write_json(self.place.pending, {"to": to or "", "from": before or "", "ran": ran})
+        switch = secrets.token_hex(8)
+        files.write_json(self.place.pending, {"to": to or "", "from": before or "", "ran": ran, "id": switch})
+        return switch
 
     def _clear_pending(self):
         files.remove(self.place.pending)
@@ -304,6 +308,23 @@ class Installer:
         now = int(time.time())
         files.write_new(self.paths.hold, json.dumps({"until": now + HOLD_SECONDS, "set_at": now}) + "\n")
 
+    # Tells the OS that starts next which switch brings it up (SWITCH_FILE in data_store.py of the OS): an update
+    # keeps a copy of the data first, after a failed one the OS before it takes that copy back.
+    def _tell_data(self, switch, before, to, way, **more):
+        if self.place.component == "os" and to and os.path.isdir(self.paths.data):
+            told = {"id": switch, "from": before or "", "to": to, "way": way, **more}
+            files.write_new(self.paths.data_switch, json.dumps(told) + "\n")
+
+    # The same for the way back out of the switch pending names; going back never fails over it.
+    def _tell_data_back(self, before, pending, way):
+        try:
+            self._tell_data(secrets.token_hex(8), pending.get("to"), before, way, undoes=str(pending.get("id", "")))
+        except OSError as error:
+            log(f"the data stays as {pending.get('to')} left it: {error}")
+
+    def _serial(self, revision):
+        return compat.serial(self.meta_of(revision) or {})
+
     # current -> revision, previous -> the one before. (True, line) when the OS came up healthy; else it goes back to
     # the one before and gives (False, why). An error on the way goes back as well and is raised after that.
     def switch(self, revision, on_started=lambda: None):
@@ -313,7 +334,7 @@ class Installer:
         self.health.begin()
         ran = self.carrier.active()
         # Written before the stop: a cut while the OS stops is recovered as well.
-        self._write_pending(revision, before, ran)
+        switch = self._write_pending(revision, before, ran)
         try:
             self.carrier.stop()
         except Refused:
@@ -325,6 +346,8 @@ class Installer:
             raise
         try:
             self._hold()
+            older = self._serial(revision) < self._serial(before)
+            self._tell_data(switch, before, revision, "back" if older else "update")
             self._set_current(revision)
             log(f"{self.place.component}: current -> {revision or 'none'}, starting")
             since = time.time()
@@ -363,6 +386,7 @@ class Installer:
             # A full disk: the OS stays off with pending, recover goes back at the next start of the host.
             log(f"current cannot be set back to {before or 'none'}: {error}")
             return f"current cannot be set back: {error}"
+        self._tell_data_back(before, self.pending() or {}, "failed")
         if before or self.place.overlay:
             log(f"back to {before or 'the one of the OS'}")
             try:
@@ -397,6 +421,8 @@ class Installer:
         if not before or not os.path.isdir(self.place.of(before)):
             before = None
         self._set_current(before)
+        # An OS that runs may have mowed since, and its map may have changed: that stays.
+        self._tell_data_back(before, pending, "back" if was_active else "failed")
         what = f"{self.place.component}: unfinished update to {pending.get('to') or 'the one of the OS'}"
         if before:
             log(f"{what}: back to {before}")

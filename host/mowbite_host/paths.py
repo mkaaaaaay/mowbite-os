@@ -122,6 +122,7 @@ class Paths:
         self.session = data + "/os-session.json"
         self.restart_hold = data + "/restart-hold.json"
         self.hold = data + "/hold.json"
+        self.data_switch = data + "/backup-switch.json"
         self.exit_note = data + "/container_exit.json"
         self.checkpoint = data + "/checkpoint.json"
         # The platform the setup program chose (stack.py, PLATFORM_NOTE), where the device does not fix one.

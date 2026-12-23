@@ -15,7 +15,7 @@ import time
 import pytest
 import yaml
 from launch import LaunchContext, LaunchDescription, LaunchService
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, RegisterEventHandler
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, RegisterEventHandler, Shutdown
 from launch.utilities import perform_substitutions
 from launch_ros.actions import ComposableNodeContainer
 
@@ -43,6 +43,25 @@ def test_limits_go_into_the_prefix(tmp_path):
     assert isinstance(actions[-1], ExecuteProcess)
     # Exit handler and oom_score_adj on start.
     assert sum(isinstance(a, RegisterEventHandler) for a in actions) == 2
+
+
+def test_the_data_settles_later_and_tries_again_when_that_fails(tmp_path, monkeypatch):
+    assert stack.settling("", LOGGER) == []
+    monkeypatch.setattr(stack.data_store, "SETTLED_AFTER", 0.2)
+    calls = []
+
+    def settle(data_dir):
+        calls.append((data_dir, time.monotonic()))
+        if len(calls) == 1:
+            raise OSError(28, "No space left on device")
+    monkeypatch.setattr(stack.data_store, "settle", settle)
+    started = time.monotonic()
+    service = LaunchService()
+    service.include_launch_description(LaunchDescription(
+        [*stack.settling(str(tmp_path), LOGGER), ExecuteProcess(cmd=["sleep", "1.5"], on_exit=Shutdown())]))
+    assert service.run() == 0
+    assert [data_dir for data_dir, _ in calls] == [str(tmp_path)] * 2
+    assert calls[0][1] - started > 0.15
 
 
 def test_without_limits_nothing_is_added(tmp_path):

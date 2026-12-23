@@ -5,6 +5,7 @@ Run: python3 -m pytest /ws/src/mowbite_bringup/test/test_data_store.py
 import fcntl
 import json
 import os
+import shutil
 import stat
 import sys
 import time
@@ -502,6 +503,398 @@ def test_a_way_back_cut_off_ends_like_one_in_one_go(data_dir, monkeypatch):
     start(other, 3)
     assert schema_of(other)["schema"] == 3
     assert tree(other) == newer
+
+
+def folder_of(version):
+    """The name of its folder on the mower: the first digits of the commit that the version names itself with."""
+    return version * 12
+
+
+def run(data_dir, version, schema=1):
+    """A start of that version of the OS; the lines it says and its note."""
+    said = []
+    fd, note = prepare(data_dir, schema, version=version * 40, steps=STEPS, say=said.append)
+    os.close(fd)
+    return said, note
+
+
+def tell(data_dir, before, to, way, undoes=""):
+    """What mowbite-host writes before it starts the OS of a switch; its id."""
+    tell.count += 1
+    write(os.path.join(data_dir, data_store.SWITCH_FILE), json.dumps(
+        {"id": f"s{tell.count}", "from": folder_of(before), "to": folder_of(to), "way": way, "undoes": undoes}))
+    return f"s{tell.count}"
+
+
+tell.count = 0
+
+
+def update(data_dir, before, to, **kwargs):
+    switch = tell(data_dir, before, to, "update")
+    run(data_dir, to, **kwargs)
+    return switch
+
+
+def left(data_dir):
+    """The versions of the backups, by the first digit."""
+    return sorted(name[len("backup-of-")] for name in os.listdir(data_dir) if name.startswith("backup-of-"))
+
+
+def copy_of(data_dir, version):
+    return os.path.join(data_dir, f"backup-of-{folder_of(version)}")
+
+
+@pytest.fixture
+def mower(data_dir):
+    """A mower with a garden that runs version v."""
+    garden(data_dir)
+    run(data_dir, "v")
+    return data_dir
+
+
+def test_an_update_keeps_the_data_as_the_last_version_left_it(mower):
+    before = tree(mower)
+    tell(mower, "v", "w", "update")
+    assert run(mower, "w") == ([], None)
+    assert tree(copy_of(mower, "v")) == before
+    assert stat.S_IMODE(os.stat(copy_of(mower, "v")).st_mode) == 0o700
+    assert tree(mower) == before
+    # Further starts of the same version change nothing.
+    write(os.path.join(mower, "map.json"), '{"map": "later"}')
+    everything = tree(mower, skip_kept_out=False)
+    run(mower, "w")
+    assert tree(mower, skip_kept_out=False) == everything
+
+
+def test_an_update_that_never_came_up_gives_the_data_back(mower):
+    before = tree(mower)
+    switch = update(mower, "v", "w")
+    write(os.path.join(mower, "params", "mower_logic.json"), "broken")
+    write(os.path.join(mower, "new"), "of w")
+    write(os.path.join(mower, "hold.json"), "stays")
+    thrown = tree(mower)
+    tell(mower, "w", "v", "failed", switch)
+    said, note = run(mower, "v")
+    assert "is back" in said[0] and note is None
+    assert tree(mower) == before
+    assert tree(copy_of(mower, "w")) == thrown
+    assert read(os.path.join(mower, "hold.json")) == "stays"
+    assert not os.path.exists(os.path.join(mower, "data_rollback.json"))
+    # Once only: what v writes from here on stays.
+    write(os.path.join(mower, "map.json"), '{"map": "later"}')
+    run(mower, "v")
+    assert read(os.path.join(mower, "map.json")) == '{"map": "later"}'
+
+
+@pytest.mark.parametrize("damage", ["changed", "folder", "missing"])
+def test_a_map_changed_in_an_update_that_never_came_up_waits_for_the_user(mower, damage):
+    before = tree(mower)
+    switch = update(mower, "v", "w")
+    path = os.path.join(mower, "map.json")
+    os.remove(path)
+    if damage == "changed":
+        write(path, '{"map": "drawn meanwhile"}')
+    elif damage == "folder":
+        os.mkdir(path)
+    thrown = tree(mower)
+    tell(mower, "w", "v", "failed", switch)
+    _, note = run(mower, "v")
+    assert (note["confirm"], note["from"], note["to"]) == (True, 1, 1)
+    assert note["backup"] == f"backup-of-{folder_of('w')}-map"
+    assert json.loads(read(os.path.join(mower, "data_rollback.json"))) == note
+    assert tree(mower) == before
+    assert tree(os.path.join(mower, note["backup"])) == thrown
+
+
+def test_the_map_of_an_open_note_outlives_every_update(mower):
+    def drawn(label, before, to):
+        switch = update(mower, before, to)
+        write(os.path.join(mower, "map.json"), json.dumps({"map": label}))
+        tell(mower, to, before, "failed", switch)
+        return run(mower, before)[1]
+    note = drawn("first", "v", "w")
+    # The same version fails again, another one as well, then two updates come up.
+    assert drawn("second", "v", "w") is None and drawn("third", "v", "x") is None
+    update(mower, "v", "y")
+    update(mower, "y", "z")
+    assert json.loads(read(os.path.join(mower, "data_rollback.json"))) == note
+    assert json.loads(read(os.path.join(mower, note["backup"], "map.json"))) == {"map": "first"}
+    assert len(left(mower)) == 3
+    # Confirmed: the next update clears it away.
+    os.remove(os.path.join(mower, "data_rollback.json"))
+    update(mower, "z", "a")
+    assert left(mower) == ["y", "z"]
+
+
+def weeks_later(data_dir, label="weeks later"):
+    write(os.path.join(data_dir, "map.json"), json.dumps({"map": label}))
+    write(os.path.join(data_dir, "params", "mower_logic.json"), label)
+    return tree(data_dir)
+
+
+def test_a_way_back_by_hand_keeps_the_data_of_now(mower):
+    update(mower, "v", "w")
+    now = weeks_later(mower)
+    tell(mower, "w", "v", "back")
+    assert run(mower, "v") == ([], None)
+    assert tree(mower) == now
+
+
+def test_an_update_that_ran_for_long_keeps_its_data(mower):
+    switch = update(mower, "v", "w")
+    data_store.settle(mower)
+    now = weeks_later(mower)
+    tell(mower, "w", "v", "failed", switch)
+    said, note = run(mower, "v")
+    assert "ran on" in said[0] and note is None
+    assert tree(mower) == now
+    # Nothing to settle for a version without an update.
+    everything = tree(mower, skip_kept_out=False)
+    data_store.settle(mower)
+    assert tree(mower, skip_kept_out=False) == everything
+
+
+def test_only_the_switch_that_failed_is_undone(mower):
+    first = update(mower, "v", "w")
+    tell(mower, "w", "v", "back")
+    run(mower, "v")
+    now = weeks_later(mower)
+    # w again, cut off before it dealt with the data: the backup of v is the one of weeks ago.
+    second = tell(mower, "v", "w", "update")
+    # The power went after its backup, before it was written down.
+    shutil.copytree(copy_of(mower, "v"), copy_of(mower, "q"), symlinks=True)
+    tell(mower, "w", "v", "failed", second)
+    assert run(mower, "v") == ([], None)
+    assert tree(mower) == now
+    assert left(mower) == ["v"]
+    tell(mower, "w", "v", "failed", first)
+    run(mower, "v")
+    assert tree(mower) == now
+    # w stays, and the update after it halts before it dealt with the data: w keeps its own, not the one of v.
+    update(mower, "v", "w")
+    now = weeks_later(mower, "of w")
+    third = tell(mower, "w", "x", "update")
+    tell(mower, "x", "w", "failed", third)
+    run(mower, "w")
+    assert tree(mower) == now
+
+
+def test_an_older_image_between_that_knows_nothing_of_this(mower):
+    switch = update(mower, "v", "w")
+    # v halts before it dealt with the way back, then the user goes to a, which reads and writes nothing of it.
+    tell(mower, "w", "v", "failed", switch)
+    tell(mower, "v", "a", "back")
+    now = weeks_later(mower)
+    update(mower, "a", "v")
+    assert tree(mower) == now
+    assert tree(copy_of(mower, "a")) == now
+    # The same version again after a: a copy of what a left all the same.
+    tell(mower, "v", "a", "back")
+    write(os.path.join(mower, "map.json"), '{"map": "of a"}')
+    update(mower, "a", "v")
+    assert read(os.path.join(copy_of(mower, "a"), "map.json")) == '{"map": "of a"}'
+
+
+def test_without_a_word_of_the_host_the_backup_is_made_but_nothing_comes_back(mower, monkeypatch):
+    before = tree(mower)
+    assert run(mower, "w") == ([], None)
+    assert tree(copy_of(mower, "v")) == before
+    now = weeks_later(mower)
+    assert run(mower, "v") == ([], None)
+    assert tree(mower) == now
+    # Nobody would go back from a halt.
+    monkeypatch.setattr(data_store, "free_space", lambda path: 0)
+    said, _ = run(mower, "x")
+    assert "without a backup" in said[0]
+    assert tree(mower) == now
+
+
+def test_the_first_os_of_the_host_never_halts_for_the_backup(mower, monkeypatch):
+    monkeypatch.setattr(data_store, "free_space", lambda path: 0)
+    write(os.path.join(mower, data_store.SWITCH_FILE),
+          json.dumps({"id": "first", "from": "", "to": folder_of("w"), "way": "update"}))
+    now = tree(mower)
+    run(mower, "w")
+    assert tree(mower) == now
+
+
+def test_a_version_without_a_name_keeps_nothing(mower):
+    fd, _ = prepare(mower, 1)
+    os.close(fd)
+    assert left(mower) == []
+
+
+def full(monkeypatch):
+    """A disk without a free byte: files can be removed, nothing can be written."""
+    real = open
+
+    def no_space(path, mode="r", *args, **kwargs):
+        if "w" in mode:
+            raise OSError(28, "No space left on device", path)
+        return real(path, mode, *args, **kwargs)
+    monkeypatch.setattr(data_store, "open", no_space, raising=False)
+    monkeypatch.setattr(data_store, "free_space", lambda path: 0)
+
+
+def test_without_room_an_update_halts_and_no_way_back_does(mower, monkeypatch):
+    everything = tree(mower, skip_kept_out=False)
+    switch = tell(mower, "v", "w", "update")
+    with monkeypatch.context() as patch:
+        full(patch)
+        with pytest.raises(Halt) as halt:
+            run(mower, "w")
+        assert halt.value.reason == "DATA_NO_SPACE"
+        tell(mower, "w", "v", "failed", switch)
+        run(mower, "v")
+        assert tree(mower) == {k: v for k, v in everything.items() if not data_store.kept_out(k.split("/")[0])}
+    for way in ("back", "failed"):
+        switch = update(mower, "v", "w")
+        now = weeks_later(mower, way)
+        with monkeypatch.context() as patch:
+            full(patch)
+            tell(mower, "w", "v", way, switch)
+            said, note = run(mower, "v")
+            assert "stays" in said[0] and note is None
+            assert tree(mower) == now
+        # Room again weeks later: nothing is taken up again.
+        for _ in range(2):
+            run(mower, "v")
+            assert tree(mower) == now
+
+
+def test_the_larger_of_both_has_to_fit_before_anything_goes(mower, monkeypatch):
+    write(os.path.join(mower, "learned"), "x" * 100000)
+    switch = update(mower, "v", "w")
+    os.remove(os.path.join(mower, "learned"))
+    now = tree(mower)
+    room = data_store.data_size(copy_of(mower, "v")) + data_store.ROOM_MARGIN
+    for free, back in ((room - 1, False), (room, True)):
+        monkeypatch.setattr(data_store, "free_space", lambda path: free)
+        folder = f"{mower}-{free}"
+        shutil.copytree(mower, folder, symlinks=True)
+        tell(folder, "w", "v", "failed", switch)
+        run(folder, "v")
+        assert (tree(folder) == now) != back
+
+
+def test_an_update_on_a_file_that_cannot_be_copied_halts_and_no_way_back_does(mower, monkeypatch):
+    real = data_store.copy_entry
+
+    def copy_entry(source, target):
+        if os.path.basename(source) == "ntrip.yaml":
+            raise PermissionError(13, "Permission denied", source)
+        real(source, target)
+    switch = update(mower, "v", "w")
+    now = weeks_later(mower)
+    monkeypatch.setattr(data_store, "copy_entry", copy_entry)
+    tell(mower, "w", "v", "failed", switch)
+    said, _ = run(mower, "v")
+    assert "Permission denied" in said[0]
+    assert tree(mower) == now
+    tell(mower, "v", "w", "update")
+    with pytest.raises(Halt) as halt:
+        run(mower, "w")
+    assert halt.value.reason == "DATA_ERROR" and "ntrip.yaml" in halt.value.text
+
+
+def test_the_last_two_backups_of_updates_stay_whatever_the_clock_says(mower):
+    for n, (before, to) in enumerate(("vw", "wx", "xy", "yz")):
+        update(mower, before, to)
+        os.utime(copy_of(mower, before), (1 << 33 - n, 1 << 33 - n))
+    assert left(mower) == ["x", "y"]
+    switch = update(mower, "z", "a")
+    write(os.path.join(mower, "map.json"), '{"map": "drawn meanwhile"}')
+    tell(mower, "a", "z", "failed", switch)
+    _, note = run(mower, "z")
+    assert left(mower) == ["a", "z"]
+    # Confirmed by the user.
+    os.remove(os.path.join(mower, "data_rollback.json"))
+    assert read(os.path.join(mower, note["backup"], "map.json")) == '{"map": "drawn meanwhile"}'
+    # An update to a new schema keeps them as well and is not taken for a second one at its next start.
+    update(mower, "z", "b", schema=2)
+    everything = tree(mower, skip_kept_out=False)
+    run(mower, "b", schema=2)
+    assert tree(mower, skip_kept_out=False) == everything
+    assert left(mower) == ["a", "z"]
+    update(mower, "b", "c", schema=2)
+    assert left(mower) == ["a", "b"]
+
+
+def test_a_broken_word_of_the_host_is_none(mower):
+    update(mower, "v", "w")
+    now = weeks_later(mower)
+    for text in ("", "[]", '{"id": "x"}', "null", "7", '{"id": 1, "from": "v", "to": "w", "way": "failed"}',
+                 json.dumps({"id": "", "from": "", "to": folder_of("w"), "way": "failed"}),
+                 json.dumps({"id": "x", "from": "", "to": "", "way": "failed"}),
+                 json.dumps({"id": "x", "from": folder_of("v"), "to": folder_of("w"), "way": "failed"})):
+        write(os.path.join(mower, data_store.SWITCH_FILE), text)
+        run(mower, "w")
+        assert tree(mower) == now
+
+
+def cut_after(monkeypatch, steps):
+    """The power goes after that many changes of data_dir."""
+    done = [0]
+
+    def counted(real):
+        def call(*args, **kwargs):
+            if done[0] == steps:
+                raise Cut()
+            done[0] += 1
+            return real(*args, **kwargs)
+        return call
+    for name in ("copy_entry", "write_json", "remove"):
+        monkeypatch.setattr(data_store, name, counted(getattr(data_store, name)))
+    monkeypatch.setattr(data_store.os, "rename", counted(os.rename))
+
+
+@pytest.mark.parametrize("map_changed", [False, True])
+def test_the_power_goes_at_any_step(tmp_path, monkeypatch, map_changed):
+    cuts = 0
+    for steps in range(200):
+        folder = str(tmp_path / f"{steps}")
+        garden(folder)
+        run(folder, "u")
+        update(folder, "u", "v")
+        before = tree(folder)
+        switch = tell(folder, "v", "w", "update")
+        cut = False
+        with monkeypatch.context() as patch:
+            cut_after(patch, steps)
+            try:
+                run(folder, "w")
+            except Cut:
+                cut = True
+        if cut:
+            # The update starts over.
+            run(folder, "w")
+        assert tree(folder) == before
+        assert tree(copy_of(folder, "v")) == before
+        write(os.path.join(folder, "new"), "of w")
+        if map_changed:
+            write(os.path.join(folder, "map.json"), '{"map": "drawn meanwhile"}')
+        thrown = tree(folder)
+        tell(folder, "w", "v", "failed", switch)
+        back = False
+        with monkeypatch.context() as patch:
+            cut_after(patch, steps)
+            try:
+                run(folder, "v")
+            except Cut:
+                back = True
+        if back:
+            run(folder, "v")
+        assert tree(folder) == before, steps
+        assert tree(copy_of(folder, "w") + ("-map" if map_changed else "")) == thrown, steps
+        note = os.path.join(folder, "data_rollback.json")
+        assert os.path.exists(note) == map_changed, steps
+        assert len(left(folder)) <= 3
+        update(folder, "v", "x")
+        assert left(folder) == ["v", "w"], steps
+        cuts += cut or back
+        if not cut and not back:
+            break
+    assert 10 < cuts < 199
 
 
 def test_a_schema_file_with_only_the_number_will_do(data_dir):
