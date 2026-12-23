@@ -420,6 +420,29 @@ TEST(Align, AThingTheSensorsSeeWithoutAHeadingRefusesTheAlignment) {
   EXPECT_TRUE(shown.Command("mowing.start", kParams).accepted);
 }
 
+// Seen, then dark: once the tracker counts it as in view no more the command goes, until a sensor sees it again.
+TEST(Align, WhatWasSeenBeforeTheDarkBarsTheStartOnlyWhileItCountsAsInView) {
+  TestCore core = Ready();
+  core.SetObstacleMode(2, 2);
+  core.OnLocalObstacles(InTheWay("PERSON", true), 0);
+  ObstacleSample dark = InTheWay("PERSON", true);
+  dark.sight = false;
+  core.OnLocalObstacles(dark, 0.5);
+  EXPECT_EQ(core.Command("mowing.start", kParams).why.code, "OBSTACLE");
+  dark.tracks[0].in_view = false;
+  core.OnLocalObstacles(dark, 1.0);
+  ASSERT_TRUE(core.Command("mowing.start", kParams).accepted);
+  double t = 1.1;
+  for (; t < 1.2 + kAlignSightWait; t += 0.1) {
+    core.OnLocalObstacles(dark, t);
+    ASSERT_FALSE(core.TickAlign(t)) << t;
+  }
+  EXPECT_TRUE(core.AlignDriving());
+  core.OnLocalObstacles(InTheWay("PERSON", true), t);
+  EXPECT_TRUE(core.TickAlign(t));
+  EXPECT_FALSE(core.AlignDriving());
+}
+
 TEST(Align, AThingThatComesAheadWithoutAHeadingEndsTheDrive) {
   TestCore core = Ready();
   core.SetObstacleMode(2, 2);

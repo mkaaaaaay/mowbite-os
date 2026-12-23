@@ -504,7 +504,7 @@ class ObstaclesNode : public rclcpp::Node {
       out.radius = static_cast<float>(track.radius);
       out.sigma = static_cast<float>(view.sigma);
       out.confirmed = track.confirmed;
-      out.in_view = track.in_view;
+      out.in_view = view.in_view;
       out.age = static_cast<float>(now - track.seen_at);
       out.ahead = static_cast<float>(view.ahead);
       out.aside = static_cast<float>(view.aside);

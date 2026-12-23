@@ -168,6 +168,10 @@ struct Shot {
   double box_h = 0.0;
 };
 
+// s a thing counts as in view after the last frame that had its place: what a sensor saw before it got dark, or before
+// its frames ended, bars no start for ever.
+constexpr double kViewKept = 60.0;
+
 struct Track {
   uint32_t id = 0;
   Kind kind = Kind::kUnknown;
@@ -186,6 +190,8 @@ struct Track {
   bool in_view = false;
   // The sensor whose last frame had its place in view; a frame of another one that does not see it changes nothing.
   std::string viewed_by;
+  // When the last frame that had its place in view arrived.
+  double viewed_at = 0.0;
   // The stamps of its first and last find.
   double first_seen = 0.0;
   double last_seen = 0.0;
@@ -232,6 +238,8 @@ struct TrackView {
   // The zone for driving backwards, and the edge from the back against the heading (m, negative ahead of the back).
   Zone zone_behind = Zone::kNone;
   double behind = 0.0;
+  // Its place is in view, or was within the last kViewKept s.
+  bool in_view = false;
   // A confirmed UNKNOWN that stops nothing lies where an object ahead stops the mower.
   bool in_way = false;
 };

@@ -108,6 +108,34 @@ TEST_F(LocalTrackerTest, AThingThatLeftTheViewStaysWhereItWasAsTheMowerTurns) {
   EXPECT_NEAR(status->tracks[0].aside, -1.4, 0.1);
 }
 
+// It got dark with a person ahead, or the camera ended: they stop the mower as before, and bar a start for a minute.
+TEST_F(LocalTrackerTest, WhatWasSeenBeforeTheDarkIsInViewAMinuteLonger) {
+  for (const bool frames : {true, false}) {
+    Run(1.0, 0.0, 0.0, {Person(1.5, 0.0)});
+    const double last = t;
+    const auto dark = [&](double until) {
+      for (; t < last + until; t += 0.2) {
+        local.OnMotion(t, 0.0, 0.0, t);
+        Frame frame = At(t, {});
+        frame.sight = false;
+        frame.reason = "TOO_DARK";
+        if (frames) local.OnFrame(frame, t);
+      }
+      const auto status = local.StatusAt(t);
+      EXPECT_TRUE(status && !status->sight && status->stop);
+      return status && status->tracks.size() == 1 && status->tracks[0].in_view;
+    };
+    EXPECT_TRUE(dark(59.0)) << frames;
+    EXPECT_FALSE(dark(61.0)) << frames;
+    // Seen again they are in view at once.
+    step = static_cast<int>(std::lround(t * 50));
+    Run(1.0, 0.0, 0.0, {Person(1.5, 0.0)});
+    const auto status = local.StatusAt(t);
+    ASSERT_TRUE(status && status->tracks.size() == 1);
+    EXPECT_TRUE(status->tracks[0].in_view);
+  }
+}
+
 TEST_F(LocalTrackerTest, WithTheHeadingItTellsNothingAndForgetsWhatStoodThere) {
   Run(1.0, 0.0, 0.0, {Person(1.5, 0.0)});
   ASSERT_TRUE(local.StatusAt(t)->stop);

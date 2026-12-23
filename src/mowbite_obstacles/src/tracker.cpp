@@ -255,6 +255,7 @@ void Tracker::Update(Track& track, const Find& find, const Frame& frame, double 
   track.free_since = -1.0;
   track.in_view = true;
   track.viewed_by = frame.source;
+  track.viewed_at = now;
   track.window.push_back(true);
   while (static_cast<int>(track.window.size()) > config_.confirm_frames) track.window.pop_front();
   Shoot(track, find, frame);
@@ -433,6 +434,7 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
       track.score = mapped.find->score;
       track.in_view = true;
       track.viewed_by = frame.source;
+      track.viewed_at = now;
       track.window.push_back(true);
       Shoot(track, *mapped.find, frame);
       if (config_.confirm_hits <= 1) {
@@ -517,6 +519,7 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
     }
     track.in_view = true;
     track.viewed_by = frame.source;
+    track.viewed_at = now;
     // Seen there without a place or as a weak find, as far as the sensor can tell: no find and no miss.
     const double bx = c * dx + s * dy, by = -s * dx + c * dy;
     if (std::any_of(frame.unplaced.begin(), frame.unplaced.end(), [&](const Bearing& bearing) {
@@ -654,7 +657,8 @@ Status Tracker::StatusAt(double now) const {
   if (poses_.empty()) return status;
   double stop_ahead = std::numeric_limits<double>::infinity();
   for (const auto& [id, track] : tracks_) {
-    const TrackView view = ViewFrom(track, poses_.back());
+    TrackView view = ViewFrom(track, poses_.back());
+    view.in_view = track.in_view && now - track.viewed_at <= kViewKept;
     status.tracks.push_back(view);
     if (view.zone == Zone::kSlow) status.slow = true;
     if (view.zone == Zone::kStop && view.ahead < stop_ahead) {

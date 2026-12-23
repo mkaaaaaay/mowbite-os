@@ -11,7 +11,7 @@ float32 radius
 float32 sigma
 # Found in enough frames to count.
 bool confirmed
-# Its place lies in the view of a sensor with sight now.
+# Its place lies in the view of a sensor with sight now, or lay there within the last minute when it lost its sight.
 bool in_view
 # s since a sensor last found it.
 float32 age
