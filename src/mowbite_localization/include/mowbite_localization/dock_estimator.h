@@ -48,6 +48,15 @@ struct DockConfig {
   // through the garden and corrected by an image on the move its heading would be worse than it says. The next one
   // starts at rest.
   double lost_way = 0.5;
+  // StartAtContacts: the contacts hold the mower contact_sigma m and contact_yaw_sigma rad on the docked pose; from
+  // there the wheels err wheel_noise m per square root of m driven, 0 without a measurement of it: no such start. The
+  // estimate is good for wheel_way m, 1 m out and back again with 0.3 m to spare, and wheel_time s: after a longer
+  // way the spread is above what mowbite_safety lets the mower drive back onto the station with.
+  double wheel_noise = 0.0;
+  double contact_sigma = 0.01;
+  double contact_yaw_sigma = 2.0 * M_PI / 180.0;
+  double wheel_way = 2.3;
+  double wheel_time = 300.0;
   // The direction of the marker errs by degrees that stay put at one place of the mower (measured 13./14.11.), so the
   // images of one place are one heading measurement: a direction counts only yaw_move_way m or yaw_move_turn rad after
   // the last one that counted, and never pulls the spread of the heading below that of its image.
@@ -71,6 +80,7 @@ enum class StartHeading {
   kMarker,   // the directions of the marker
   kHint,     // the heading hint of the logic
   kBearing,  // the bearing of the marker from the position hint of the logic
+  kContacts,  // the contacts of the docked mower
 };
 
 enum class MarkerResult {
@@ -105,8 +115,16 @@ class DockEstimator {
   // The charging contacts touch at t (hw/status dock_contact). While the estimate is good at the station they confirm
   // it, and leaving them it stays good for blind_distance + good_way m, until the marker is in the image again.
   void AtContacts(double t);
+  // A new estimate from the contacts, which touch at t, for the way off a station without RTK fixed: the wheels and the
+  // gyro alone carry it. False, and nothing changes, without wheel_noise, before the docked heading is known or while
+  // the mower moves.
+  bool StartAtContacts(double t);
+  // The marker is measured from now on: an estimate of the wheels ends, since it stays good without the marker and a
+  // loss of it would not show.
+  void MarkerMeasures();
 
   bool has_estimate() const { return estimate_; }
+  bool by_wheels() const { return by_wheels_; }
   StartHeading start_heading() const { return start_heading_; }
   // Directions of the marker that corrected the heading since the start.
   int yaw_fixes() const { return yaw_fixes_; }
@@ -177,6 +195,8 @@ class DockEstimator {
   // The last confirmation by the contacts: when, and the way then.
   std::optional<double> contact_time_;
   double contact_way_ = 0.0;
+  // The estimate comes from StartAtContacts.
+  bool by_wheels_ = false;
   StateHistory<Moment> history_;
 };
 

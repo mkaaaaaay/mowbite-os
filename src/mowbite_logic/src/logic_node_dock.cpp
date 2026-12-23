@@ -24,11 +24,16 @@ void LogicNode::SetUpDocking() {
         std::lock_guard<std::mutex> lock(mutex_);
         core_.Call<&LogicCore::OnDockingTone>(msg->data);
       });
+  const bool by_wheels = core_.View().UndocksByWheels();
+  if (by_wheels) {
+    dock_pose_start_client_ = create_client<std_srvs::srv::Trigger>("localization/start_at_contacts");
+  }
+  if (core_.View().MarkerSource() || by_wheels) SetUpStationFrame();
   if (!core_.View().MarkerSource()) return;
   const auto volatile_qos = rclcpp::QoS(rclcpp::KeepLast(10)).reliable().durability_volatile();
   marker_request_pub_ = create_publisher<std_msgs::msg::Empty>("hw/dock_marker_request", volatile_qos);
   hint_pub_ = create_publisher<mowbite_msgs::msg::DockHint>("logic/dock_hint", volatile_qos);
-  // Measurements and the pose in the station frame reach the core only while it wants them, so the journal stays small.
+  // Measurements reach the core only while it wants them, so the journal stays small.
   marker_sub_ = create_subscription<DockMarkerMsg>(
       "hw/dock_marker", volatile_qos, [this](const DockMarkerMsg::ConstSharedPtr& msg) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -41,11 +46,16 @@ void LogicNode::SetUpDocking() {
         sample.reason = msg->reason;
         core_.Call<&LogicCore::OnDockMarker>(sample);
       });
+  marker_request_timer_ = create_wall_timer(std::chrono::milliseconds(100), [this] { RequestMarker(); });
+}
+
+// The pose in the station frame for the core, only while it wants it, and the follower there.
+void LogicNode::SetUpStationFrame() {
   dock_pose_sub_ = create_subscription<mowbite_msgs::msg::RobotPose>(
       "localization/dock_pose", 10, [this](const mowbite_msgs::msg::RobotPose::ConstSharedPtr& msg) {
         {
           std::lock_guard<std::mutex> lock(mutex_);
-          if (!core_.View().MarkerWanted()) return;
+          if (!core_.View().DockPoseWanted()) return;
           DockPoseSample pose;
           pose.time = MonotonicSeconds();
           pose.x = msg->x;
@@ -69,7 +79,40 @@ void LogicNode::SetUpDocking() {
         }
         if (active) SendDrive(mowbite_msgs::msg::DriveCommand::SOURCE_DOCK, *msg);
       });
-  marker_request_timer_ = create_wall_timer(std::chrono::milliseconds(100), [this] { RequestMarker(); });
+}
+
+// Asks the localization for the pose in the station frame from the contacts. Called with the mutex held.
+void LogicNode::SendStartDockPose() {
+  const uint64_t seq = ++dock_pose_start_seq_;
+  if (!dock_pose_start_client_ || !dock_pose_start_client_->service_is_ready()) {
+    core_.Call<&LogicCore::OnDockPoseStarted>(false, "The localization does not offer localization/start_at_contacts");
+    return;
+  }
+  dock_pose_start_sent_ = MonotonicSeconds();
+  dock_pose_start_id_ = dock_pose_start_client_
+                            ->async_send_request(
+                                std::make_shared<std_srvs::srv::Trigger::Request>(),
+                                [this, seq](rclcpp::Client<std_srvs::srv::Trigger>::SharedFuture f) {
+                                  {
+                                    std::lock_guard<std::mutex> lock(mutex_);
+                                    // A late answer after the timeout is not the current one any more.
+                                    if (seq != dock_pose_start_seq_ || !dock_pose_start_sent_) return;
+                                    dock_pose_start_sent_.reset();
+                                    const auto& r = f.get();
+                                    core_.Call<&LogicCore::OnDockPoseStarted>(r->success, r->message);
+                                  }
+                                  Step();
+                                })
+                            .request_id;
+}
+
+// Called with the mutex held.
+void LogicNode::ExpireStartDockPose(double now) {
+  if (!dock_pose_start_sent_ || now - *dock_pose_start_sent_ <= dock_check_timeout_s_) return;
+  dock_pose_start_client_->remove_pending_request(dock_pose_start_id_);
+  dock_pose_start_sent_.reset();
+  core_.Call<&LogicCore::OnDockPoseStarted>(false,
+                                            "No answer from the localization (localization/start_at_contacts)");
 }
 
 // Asks for measurements every REQUEST_PERIOD_S while the core wants them, the first at once, each with the hint for

@@ -67,8 +67,9 @@ void DockEstimator::AddMotion(const Motion& motion) {
   } else if (!still_since_) {
     still_since_ = motion.time;
   }
+  const double from_contacts = by_wheels_ ? config_.wheel_way : config_.lost_way;
   if (estimate_ && way_ - fix_way_ > config_.lost_way &&
-      !(contact_time_ && way_ - contact_way_ <= config_.lost_way)) {
+      !(contact_time_ && way_ - contact_way_ <= from_contacts)) {
     Drop();
   }
   if (!estimate_) return;
@@ -125,6 +126,7 @@ MarkerResult DockEstimator::AddMarker(const MarkerImage& image, double t) {
   if (!docked_heading_) return MarkerResult::kNoFrame;
   if (!Usable(image)) return MarkerResult::kInvalid;
   if (t - image.time > config_.max_age || image.time > t + kFutureSlack) return MarkerResult::kTooOld;
+  MarkerMeasures();
   if (!estimate_) {
     if (!still_since_ || image.time < *still_since_) {
       start_.clear();
@@ -267,7 +269,9 @@ bool DockEstimator::TryStart(double t) {
   covariance.block<2, 1>(0, 2) = slope * heading_variance;
   covariance.block<1, 2>(2, 0) = (slope * heading_variance).transpose();
   covariance(2, 2) = heading_variance;
+  filter_ = PoseFilter(config_.noise);
   filter_.Reset(State(position(0), position(1), heading), covariance);
+  by_wheels_ = false;
   estimate_ = true;
   yaw_used_ = all_yaw;
   fused_rest_ = still_since_;
@@ -291,9 +295,38 @@ void DockEstimator::AtContacts(double t) {
   contact_way_ = way_;
 }
 
+bool DockEstimator::StartAtContacts(double t) {
+  if (!(config_.wheel_noise > 0.0) || !docked_heading_ || !still_since_ || !std::isfinite(t)) return false;
+  Drop();
+  FilterNoise noise = config_.noise;
+  noise.odometry = config_.wheel_noise;
+  filter_ = PoseFilter(noise);
+  Covariance covariance = Covariance::Zero();
+  covariance(0, 0) = covariance(1, 1) = config_.contact_sigma * config_.contact_sigma;
+  covariance(2, 2) = config_.contact_yaw_sigma * config_.contact_yaw_sigma;
+  filter_.Reset(State(0.0, 0.0, *docked_heading_), covariance);
+  estimate_ = by_wheels_ = true;
+  start_heading_ = StartHeading::kContacts;
+  yaw_used_ = false;
+  yaw_fixes_ = 0;
+  fused_rest_.reset();
+  fix_time_ = t;
+  fix_way_ = way_;
+  fix_x_ = 0.0;
+  contact_time_ = t;
+  contact_way_ = way_;
+  history_.Add(Moment{t, Motion{}, filter_.state(), filter_.covariance(), way_, gyro_heading_, still_since_}, t);
+  return true;
+}
+
+void DockEstimator::MarkerMeasures() {
+  if (by_wheels_) Drop();
+}
+
 void DockEstimator::Drop() {
   contact_time_.reset();
   estimate_ = false;
+  by_wheels_ = false;
   start_heading_ = StartHeading::kMarker;
   outliers_ = 0;
   start_.clear();
@@ -310,10 +343,9 @@ bool DockEstimator::Good(double t) const {
   const double way = way_ - fix_way_;
   const double age = t - fix_time_;
   if (way <= config_.good_way && age <= config_.good_time) return true;
-  if (contact_time_ && way_ - contact_way_ <= config_.blind_distance + config_.good_way &&
-      t - *contact_time_ <= config_.final_time) {
-    return true;
-  }
+  const double from_contacts = by_wheels_ ? config_.wheel_way : config_.blind_distance + config_.good_way;
+  const double contact_time = by_wheels_ ? config_.wheel_time : config_.final_time;
+  if (contact_time_ && way_ - contact_way_ <= from_contacts && t - *contact_time_ <= contact_time) return true;
   const bool closing = filter_.state()(0) >= -config_.blind_distance &&
                      fix_x_ >= -config_.blind_distance - config_.good_way;
   return closing && way <= config_.final_way && age <= config_.final_time;

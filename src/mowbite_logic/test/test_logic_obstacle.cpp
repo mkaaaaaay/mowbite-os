@@ -60,6 +60,33 @@ void Feed(ObstaclePart& part, const ObstacleSample& sample, double from, double 
 
 }  // namespace
 
+TEST(ObstaclePart, TurningToTheOtherWayTakesWhatLiesThere) {
+  ObstacleTrackSample behind = Track(2, "PERSON", kNone);
+  behind.zone_behind = kStop;
+  for (const bool there : {false, true}) {
+    ObstaclePart part = Armed();
+    part.SetMotion(false, true);
+    ObstacleSample seen = Seen({Track(1, "PERSON", kStop)});
+    if (there) seen.tracks.push_back(behind);
+    Feed(part, seen, 0, 1);
+    EXPECT_TRUE(part.Holding());
+    // On the same way nothing changes.
+    part.TurnTo(false);
+    EXPECT_TRUE(part.Holding());
+    part.TurnTo(true);
+    EXPECT_EQ(part.Holding(), there);
+    EXPECT_TRUE(part.Fresh());
+  }
+  // A stale status counts for it too, and stays stale.
+  ObstaclePart stale = Armed();
+  Feed(stale, Seen({behind}), 0, 1);
+  stale.Tick(10);
+  EXPECT_FALSE(stale.Holding());
+  stale.TurnTo(true);
+  EXPECT_TRUE(stale.Holding());
+  EXPECT_FALSE(stale.Fresh());
+}
+
 TEST(ObstaclePart, OnlyStopOnAPlatformProvenForItArmsTheHold) {
   ObstaclePart part;
   part.SetMode(2, 1);

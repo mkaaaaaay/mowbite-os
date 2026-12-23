@@ -171,6 +171,11 @@ class ObstaclePart {
   }
   std::string WatchReason() const;
   std::string WatchSource() const;
+  // The watch sensors belong to the mower, are armed and do not see yet: a way backwards waits for them. One that is
+  // not set up is no sensor of this mower.
+  bool WatchAwaited() const {
+    return !watch().empty() && Armed() && WatchReason() != "NOT_SET_UP" && !WatchSees();
+  }
   // The sensors ahead have seen for s, in statuses without a gap.
   bool SeesFor(double s, double now_s) const {
     return fresh_ && seeing_since_ && now_s - *seeing_since_ >= s;
@@ -182,6 +187,13 @@ class ObstaclePart {
   void SetMotion(bool reverse, bool living_only) {
     reverse_ = reverse;
     living_only_ = living_only;
+  }
+  // The mower goes the other way from here on, off the station or back onto it: what the last status told of that way
+  // holds it, what held it on the way so far does not. Nothing changes where it goes on the same way.
+  void TurnTo(bool reverse);
+  // The last status came within stale.
+  bool Fresh() const {
+    return fresh_;
   }
   // The mower is to stand for an obstacle.
   bool Holding() const {

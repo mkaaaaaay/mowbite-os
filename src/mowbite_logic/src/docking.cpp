@@ -11,8 +11,6 @@ namespace {
 constexpr double kPoseSpacing = 0.1;
 // m before its end where the line to the gate and the way out are done.
 constexpr double kLineEndTolerance = 0.02;
-// m before its end, 0.05 m past the station, where the contact leg is done without contact.
-constexpr double kContactEndTolerance = 0.005;
 // m back along the line before the contacts are tried once more.
 constexpr double kNudgeBack = 0.05;
 // A try begins by driving out when base_link stands at most kOnLineAcross m beside the line, more than kOutMin m past

@@ -7,7 +7,7 @@ namespace mowbite_logic {
 Reason LogicCore::DockProblem() const {
   if (!DockContact()) return {};
   if (!dock_) return Reason("NO_DOCK", "The mower is on a docking station, but the map has none: record it first");
-  return UndockEndProblem(dock_->x, dock_->y);
+  return UndockEndProblem(dock_->x, dock_->y, kAnyWay);
 }
 
 void LogicCore::OnDrivableAreas(std::vector<Ring> drivable, std::vector<Ring> obstacles, const Reason& problem) {

@@ -81,10 +81,14 @@ void LogicNode::OnObstacleStatus(const mowbite_msgs::msg::ObstacleStatus& msg) {
   Step();
 }
 
-// The next tick of the alignment counts with it.
+// The next tick of the alignment counts with it; off a station by the wheels it moves the gate.
 void LogicNode::OnLocalObstacles(const mowbite_msgs::msg::ObstacleStatus& msg) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  core_.Call<&LogicCore::OnLocalObstacles>(ToSample(msg), MonotonicSeconds());
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    core_.Call<&LogicCore::OnLocalObstacles>(ToSample(msg), MonotonicSeconds());
+    PublishGateLocked();
+  }
+  Step();
 }
 
 // Called with the mutex held.

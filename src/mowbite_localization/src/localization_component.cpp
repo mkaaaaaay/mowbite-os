@@ -25,6 +25,7 @@
 #include <sensor_msgs/msg/imu.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/set_bool.hpp>
+#include <std_srvs/srv/trigger.hpp>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -54,6 +55,7 @@ const char* StartHeadingName(StartHeading heading) {
   switch (heading) {
     case StartHeading::kHint: return "hint of the logic";
     case StartHeading::kBearing: return "bearing of the marker from the position of the map";
+    case StartHeading::kContacts: return "contacts";
     case StartHeading::kMarker:
     default: return "marker";
   }
@@ -68,6 +70,11 @@ double MonotonicSeconds() {
 constexpr double kMaxFixAge = 0.5;
 // ms between two lines of the log on what the filter learned.
 constexpr int kLearnedLogMs = 600000;
+// s a report of the contacts counts for a start of the dock pose at them.
+constexpr double kContactFresh = 1.0;
+// m per square root of m the wheels may err at most on the way off a station without RTK fixed: with more the way back
+// ends above the limits of the accuracy in the station frame.
+constexpr double kMaxWheelNoise = 0.015;
 
 rclcpp::QoS LatchedQos(size_t depth) {
   return rclcpp::QoS(rclcpp::KeepLast(depth)).reliable().transient_local();
@@ -93,7 +100,8 @@ double YawOf(const geometry_msgs::msg::Quaternion& q) {
 // from the platform file (antenna_height), the tilt that turns this lever from imu/data, the GNSS limits from
 // logic/gps_limits. On a platform with a dock marker (marker_range above 0) also the pose in the station frame
 // (DockEstimator) from hw/dock_marker on localization/dock_pose, on the same motions, with every gyro sample while
-// there is an estimate; logic/dock_hint gives its start heading where the marker has no direction yet.
+// there is an estimate; logic/dock_hint gives its start heading where the marker has no direction yet. With
+// undock_wheel_noise localization/start_at_contacts starts it on the contacts, for the way out without RTK fixed.
 class LocalizationNode : public rclcpp::Node {
  public:
   explicit LocalizationNode(const rclcpp::NodeOptions& options)
@@ -147,6 +155,7 @@ class LocalizationNode : public rclcpp::Node {
           lifted_ = msg->lift;
           // Once a second while on the contacts, so that hours of charging do not fill the journal.
           const double now = MonotonicSeconds();
+          contact_s_ = msg->dock_contact && msg->telemetry_ok ? std::optional<double>(now) : std::nullopt;
           if (dock_ && msg->dock_contact && now - contact_call_s_ >= 1.0) {
             dock_->Call<&DockEstimator::AtContacts>(now);
             contact_call_s_ = now;
@@ -188,10 +197,16 @@ class LocalizationNode : public rclcpp::Node {
       RCLCPP_INFO(get_logger(), "Gyro calibration: keep the mower still for %.0f s",
                   get_parameter("gyro_calibration_time").as_double());
     }
-    if (declare_parameter("marker_range", 0.0) > 0.0) {
-      StartDock();
+    const bool marker = declare_parameter("marker_range", 0.0) > 0.0;
+    const double wheel_noise = declare_parameter("undock_wheel_noise", 0.0);
+    if (!(wheel_noise >= 0.0 && wheel_noise <= kMaxWheelNoise)) {
+      throw std::invalid_argument("undock_wheel_noise must be 0 to 0.015");
+    }
+    if (marker || wheel_noise > 0.0) {
+      StartDock(marker, wheel_noise);
     } else {
-      RCLCPP_INFO(get_logger(), "No dock marker on this platform (marker_range 0): no localization/dock_pose");
+      RCLCPP_INFO(get_logger(), "No dock marker on this platform (marker_range 0) and no undocking by the wheels "
+                                "(undock_wheel_noise 0): no localization/dock_pose");
     }
     watch_ = mowbite_watch::Attach(*this);
   }
@@ -243,10 +258,12 @@ class LocalizationNode : public rclcpp::Node {
 
   // The platform values of the marker stand in the platform file for all nodes, the final stretch of the docking with
   // them: dock_overshoot and contact_timeout of the logic.
-  DockConfig ReadDockConfig() {
+  DockConfig ReadDockConfig(bool marker_source, double wheel_noise) {
     DockConfig config;
     config.noise.odometry = get_parameter("odometry_noise").as_double();
     config.noise.gyro = get_parameter("gyro_noise").as_double();
+    config.wheel_noise = wheel_noise;
+    if (!marker_source) return config;
     const std::vector<double> marker = declare_parameter<std::vector<double>>("dock_marker");
     config.max_age = declare_parameter<double>("marker_max_age");
     config.blind_distance = declare_parameter<double>("marker_blind_distance");
@@ -267,9 +284,19 @@ class LocalizationNode : public rclcpp::Node {
     return config;
   }
 
-  void StartDock() {
-    dock_ = std::make_unique<mowbite_journal::Journaled<DockEstimator>>(journal_, ReadDockConfig());
+  void StartDock(bool marker_source, double wheel_noise) {
+    dock_ = std::make_unique<mowbite_journal::Journaled<DockEstimator>>(journal_,
+                                                                       ReadDockConfig(marker_source, wheel_noise));
     dock_pub_ = create_publisher<PoseMsg>("localization/dock_pose", 10);
+    if (wheel_noise > 0.0) {
+      contacts_srv_ = create_service<std_srvs::srv::Trigger>(
+          "localization/start_at_contacts", [this](const std_srvs::srv::Trigger::Request::SharedPtr,
+                                                   std_srvs::srv::Trigger::Response::SharedPtr res) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            OnStartAtContacts(*res);
+          });
+    }
+    if (!marker_source) return;
     marker_sub_ = create_subscription<DockMarkerMsg>(
         "hw/dock_marker", rclcpp::QoS(rclcpp::KeepLast(10)).reliable().durability_volatile(),
         [this](const DockMarkerMsg::ConstSharedPtr& msg) { OnMarker(*msg); });
@@ -285,10 +312,32 @@ class LocalizationNode : public rclcpp::Node {
         });
   }
 
+  // Called with the mutex held.
+  void OnStartAtContacts(std_srvs::srv::Trigger::Response& res) {
+    const double now = MonotonicSeconds();
+    if (!contact_s_ || now - *contact_s_ > kContactFresh) {
+      res.message = "no contact with the docking station (hw/status)";
+      return;
+    }
+    res.success = dock_->Call<&DockEstimator::StartAtContacts>(now);
+    if (!res.success) {
+      res.message = "the mower moves, or the platform has no charging contacts in the geometry";
+      return;
+    }
+    RCLCPP_INFO(get_logger(), "Dock pose set from the contacts: the wheels and the gyro carry it off the station");
+    PublishDock(now);
+  }
+
   void OnMarker(const DockMarkerMsg& msg) {
-    if (msg.state != DockMarkerMsg::STATE_MEASURING || !msg.valid) return;
+    if (msg.state != DockMarkerMsg::STATE_MEASURING) return;
     std::lock_guard<std::mutex> lock(mutex_);
     const double now = MonotonicSeconds();
+    if (dock_->View().by_wheels()) {
+      dock_->Call<&DockEstimator::MarkerMeasures>();
+      dock_dropped_ = true;
+      PublishDock(now);
+    }
+    if (!msg.valid) return;
     // The time of the image on the clock of the motions: its age on the ROS clock taken from now.
     const double age = (this->now() - rclcpp::Time(msg.header.stamp, get_clock()->get_clock_type())).seconds();
     MarkerImage image;
@@ -644,6 +693,9 @@ class LocalizationNode : public rclcpp::Node {
   double contact_call_s_ = -1e9;
   bool dock_dropped_ = false;
   rclcpp::Publisher<PoseMsg>::SharedPtr dock_pub_;
+  rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr contacts_srv_;
+  // The last report of contacts that touch, none while they do not.
+  std::optional<double> contact_s_;
   rclcpp::Subscription<DockMarkerMsg>::SharedPtr marker_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::DockHint>::SharedPtr hint_sub_;
   std::unique_ptr<mowbite_watch::Attached> watch_;

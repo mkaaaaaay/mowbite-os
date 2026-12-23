@@ -91,8 +91,11 @@ class DockLearner {
   std::optional<double> OdometryOffset() const;
   // Forgets what was learned, the losses and the last hint stay.
   void Reset();
-  // The station of the map (x, y m, heading rad) the samples belong to: another one forgets them.
+  // The station of the map (x, y m, heading rad) the samples belong to: another one forgets them and docked_last.
   void SetStation(double x, double y, double heading);
+  // Whether the last try to dock at this station ended on it.
+  void SetDockedLast(bool docked);
+  bool docked_last() const { return docked_last_; }
 
   // A loss of the contact in IDLE without the mower moving, at unix s.
   void AddLoss(int64_t unix_s);
@@ -101,10 +104,10 @@ class DockLearner {
   bool ContactsCheckDue(const ContactQuality& quality, double expected_confirm, int64_t unix_s);
 
   // {for: [x, y, heading] or null, station: [...], contact: [...], odometry: [...], moved_in_row, moved_told,
-  // losses: [...], contacts_told}.
+  // docked_last, losses: [...], contacts_told}.
   json ToJson() const;
-  // From the file; what does not fit is left out, the samples also where they belong to another station than the one
-  // set already.
+  // From the file; what does not fit is left out, the samples and docked_last also where they belong to another station
+  // than the one set already.
   void Restore(const json& file);
   // Counts each change, for the file.
   uint64_t version() const { return version_; }
@@ -117,6 +120,7 @@ class DockLearner {
   std::deque<double> odometry_;
   size_t moved_in_row_ = 0;
   bool moved_told_ = false;
+  bool docked_last_ = false;
   std::deque<int64_t> losses_;
   std::optional<int64_t> contacts_told_;
   uint64_t version_ = 0;

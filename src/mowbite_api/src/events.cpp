@@ -3227,10 +3227,11 @@ const std::vector<EventEntry>& Events() {
              Text("resume", "Always auto", true, {"auto"})},
             {}, "warning", "auto"),
       Event("REVERSING_WITHOUT_SIGHT", "logic",
-            "Docking, or mowing that backs out of where a path got stuck (STUCK), drives backwards although a sensor "
-            "that watches behind the mower (obstacle_watch_sources) does not see: it waited for it up to "
-            "obstacle_watch_wait s. Once per docking or backing out, only while obstacle_mode is stop or more, never "
-            "for a sensor that is not set up. A reminder only: the sight of OBSTACLE_SIGHT stays as it was",
+            "Docking, mowing that backs out of where a path got stuck (STUCK), or undocking without RTK fixed that goes "
+            "back onto the station drives backwards although a sensor that watches behind the mower "
+            "(obstacle_watch_sources) does not see: it waited for it up to obstacle_watch_wait s. Once each time, only "
+            "while obstacle_mode is stop or more, never for a sensor that is not set up. A reminder only: the sight of "
+            "OBSTACLE_SIGHT stays as it was",
             {Text("reason", "Why it does not see (x-reasons)"), Text("source", "The sensor, e.g. rear"),
              Text("severity", "Always warning", true, {"warning"}), Text("resume", "Always auto", true, {"auto"})},
             WatchReasons(), "warning", "auto"),

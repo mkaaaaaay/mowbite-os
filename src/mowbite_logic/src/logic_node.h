@@ -205,6 +205,7 @@ class LogicNode : public rclcpp::Node {
   void SendDockingLeg(const DockingLeg& leg);
   // Docking by the dock marker (logic_node_dock.cpp).
   void SetUpDocking();
+  void SetUpStationFrame();
   void RequestMarker();
   bool Offered(const std::string& command) const;
   Reason DockTestProblemLocked() const;
@@ -315,6 +316,9 @@ class LogicNode : public rclcpp::Node {
   void SendDockCheck(double heading);
   void FinishDockCheck(bool ok, double x, double y, float accuracy, const std::string& message);
   void SendCharge(bool on);
+  // localization/start_at_contacts for a way out by the wheels, and a call of it without an answer.
+  void SendStartDockPose();
+  void ExpireStartDockPose(double now);
   void SendUndock(const UndockPath& path);
   void OnUndockOutcome(const UndockOutcome& outcome);
   static geometry_msgs::msg::Point ToPoint(const Point2& p);
@@ -620,6 +624,11 @@ class LogicNode : public rclcpp::Node {
   int64_t dock_check_request_id_ = 0;
   uint64_t dock_check_seq_ = 0;
   double dock_check_timeout_s_ = 2.0;
+  // The same for localization/start_at_contacts.
+  std::optional<double> dock_pose_start_sent_;
+  int64_t dock_pose_start_id_ = 0;
+  uint64_t dock_pose_start_seq_ = 0;
+  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr dock_pose_start_client_;
   struct DockDrive {
     std::shared_ptr<rmw_request_id_t> header;
     mowbite_msgs::srv::DriveTo::Request request;

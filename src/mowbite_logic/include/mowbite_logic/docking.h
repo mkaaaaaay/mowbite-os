@@ -13,6 +13,9 @@
 
 namespace mowbite_logic {
 
+// m before its end past the station where a way onto the contacts is done without contact.
+constexpr double kContactEndTolerance = 0.005;
+
 // Docking onto the station of the map, contacts first: over the drivable areas to the point approach_distance m in
 // front of it, facing the way the mower faces on it, then along its line to the gate (backwards with the contacts at
 // the back, forwards with them in front), where the mower stops and is checked, and on at contact_speed until the
@@ -58,9 +61,6 @@ enum class GateMiss : uint8_t { kNone, kAcross, kHeading, kAccuracy };
 StationOffset OffsetOnStation(const DockPose& station, bool contacts_back, double x, double y, double heading);
 // The station moved by a learned offset of base_link on it.
 DockPose ShiftedStation(const DockPose& station, const StationOffset& offset);
-
-// The frame of a leg: the map (localization/pose) or the station frame (localization/dock_pose, SOURCE_DOCK).
-enum class LegFrame : uint8_t { kMap = 0, kDock = 1 };
 
 // What the follower drives for docking.
 struct DockingLeg {

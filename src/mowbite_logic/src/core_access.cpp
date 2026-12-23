@@ -140,12 +140,12 @@ double CoreFacts::DockAccuracyLimit() const {
   return read_->DockAccuracyLimit();
 }
 
-Reason CoreFacts::UndockEndProblem(double x, double y) const {
-  return read_->UndockEndProblem(x, y);
+Reason CoreFacts::UndockEndProblem(double x, double y, double at_most) const {
+  return read_->UndockEndProblem(x, y, at_most);
 }
 
-std::optional<double> CoreFacts::UndockDistance(double x, double y) const {
-  return read_->UndockDistance(x, y);
+std::optional<double> CoreFacts::UndockDistance(double x, double y, double at_most) const {
+  return read_->UndockDistance(x, y, at_most);
 }
 
 bool CoreFacts::CanDock() const {
@@ -162,6 +162,18 @@ bool CoreFacts::PoseFixed() const {
 
 Reason CoreFacts::PositionProblem() const {
   return read_->PositionProblem();
+}
+
+Reason CoreFacts::DockPositionProblem() const {
+  return read_->DockPositionProblem();
+}
+
+bool CoreFacts::DocksWithoutFix() const {
+  return read_->DocksWithoutFix();
+}
+
+bool CoreFacts::DockedLast() const {
+  return read_->DockedLast();
 }
 
 const std::vector<Ring>& CoreFacts::drivable() const {
@@ -220,6 +232,16 @@ std::string CoreAccess::AddEvent(const std::string& type, json details) {
 
 void CoreAccess::Notify(std::string line) {
   core_->Notify(std::move(line));
+}
+
+void CoreAccess::TellBackwardsBlind(const std::string& what) {
+  const ObstaclePart& obstacles = obstacle_part();
+  AddEvent("REVERSING_WITHOUT_SIGHT", {{"reason", obstacles.WatchReason()},
+                                       {"source", obstacles.WatchSource()},
+                                       {"severity", "warning"},
+                                       {"resume", "auto"}});
+  Notify(what + ": backwards without sight behind the mower (" + obstacles.WatchSource() + ": " +
+         obstacles.WatchReason() + ")");
 }
 
 void CoreAccess::LockDriveOn() {

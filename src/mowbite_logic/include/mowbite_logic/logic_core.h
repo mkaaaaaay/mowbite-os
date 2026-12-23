@@ -307,7 +307,17 @@ class LogicCore {
   std::optional<DockStartHint> StartHint() const;
   // The follower drives a leg in the station frame now: its commands go out as SOURCE_DOCK.
   bool DockFollowerActive() const;
-  // hw/dock_marker and localization/dock_pose, which the node passes only while MarkerWanted.
+  // The platform may leave the station by the wheels (undock_wheel_noise).
+  bool UndocksByWheels() const {
+    return config_.undock.by_wheels;
+  }
+  // localization/dock_pose goes to OnDockPose: for docking by the marker, or undocking by the wheels.
+  bool DockPoseWanted() const;
+  // The reference check on its way is the one outside of the station; its answer goes to OnDockCheck as well.
+  bool ChecksOutside() const;
+  // The answer to StartDockPose.
+  void OnDockPoseStarted(bool ok, const std::string& message);
+  // hw/dock_marker, which the node passes only while MarkerWanted, and localization/dock_pose while DockPoseWanted.
   void OnDockMarker(const DockMarkerSample& sample);
   void OnDockPose(const DockPoseSample& pose);
   // docking_approach_distance and docking_retry_count of params.set, for the next docking.
@@ -522,7 +532,8 @@ class LogicCore {
   // OBSTACLE and a leg of DOCKING towards the station waits while a thing lies in the stop zone; both go on by
   // themselves once the zone is seen free, and no leg of either starts meanwhile. now_s is a monotonic clock.
   void OnObstacleStatus(const ObstacleSample& sample, double now_s);
-  // obstacles/local_status: what lies around the mower while the heading is not known. Only the alignment asks for it.
+  // obstacles/local_status: what lies around the mower while the heading is not known, for the alignment and for the
+  // way off a station by the wheels.
   void OnLocalObstacles(const ObstacleSample& sample, double now_s);
   // obstacle_mode, and obstacle_mode_max of hw/capabilities.
   void SetObstacleMode(int setting, int mode_max);
@@ -546,7 +557,8 @@ class LogicCore {
   const std::string& ObstacleWatch() const {
     return obstacle_part_.watch();
   }
-  // hw/rear_watch_request is due: DockingPart::WatchWanted, or backing out of where a path got stuck.
+  // hw/rear_watch_request is due: DockingPart::WatchWanted, backing out of where a path got stuck, or outside of a
+  // station the mower may have to go back onto by the wheels.
   bool WatchWanted() const;
   // The circles the mower keeps out of (obstacle_mode avoid while mowing, the ones of the bumper on every way in the
   // map): temporary obstacles of the planner and obstacles of the follower's geofence. m/s at most on a detour around
@@ -630,15 +642,22 @@ class LogicCore {
   Reason Unsafe() const;
   Reason AccuracyReason(float accuracy, double limit) const;
   Reason PositionProblem(bool need_heading = true) const;
+  // The same without a way out by the wheels.
+  Reason PositionLacks(bool need_heading) const;
+  Reason DockPositionProblem() const;
+  // Docking goes by the dock marker (dock_guide), without RTK fixed.
+  bool DocksWithoutFix() const;
+  // The last try to dock ended on the station, as the map still has it.
+  bool DockedLast() const;
   Reason DockProblem() const;
   // Of these areas, none for all.
   Reason MowProblem(const std::vector<std::string>& tasks, bool need_heading = true) const;
   Reason MoveProblem() const;
   // DOCK_UNREACHABLE when the way out from base_link at (x, y) on the station ends outside of the drivable areas.
-  Reason UndockEndProblem(double x, double y) const;
+  Reason UndockEndProblem(double x, double y, double at_most) const;
   // The way out from (x, y): undock_distance, shortened in steps of kUndockStep where its end would lie outside of the
-  // drivable areas, down to kUndockShortest (or undock_distance below it); none where no end fits.
-  std::optional<double> UndockDistance(double x, double y) const;
+  // drivable areas, down to kUndockShortest (or undock_distance below it), and at_most m; none where no end fits.
+  std::optional<double> UndockDistance(double x, double y, double at_most) const;
   // DOCK_UNREACHABLE when the line onto the station begins outside of the drivable areas.
   Reason ApproachProblem() const;
   double DockAccuracyLimit() const {
@@ -731,6 +750,11 @@ class LogicCore {
   // Continues the open job, or begins the one mowing.start asked for.
   void StartMowing();
   void Pause(int why, const Reason& reason);
+  // By the wheels without a heading in the map: obstacles/local_status holds the mower instead of obstacles/status,
+  // which then knows no place of anything, as long as it comes.
+  bool LocalObstaclesCount() const;
+  // A status that holds the mower; note: its tracks go into the list of obstacles.
+  void TakeObstacles(const ObstacleSample& sample, double now_s, bool note);
   // The hold of ObstaclePart on MOWING (kPauseObstacle) and DOCKING; notes for obstacles/action.
   void ApplyObstacleHold();
   // An obstacle holds a drive to a point or the way off the station for two minutes: it ends, told with the obstacle.

@@ -44,6 +44,9 @@ class TestCore : public LogicCore {
   bool TakeCalibrationCancel() {
     return !Take<CalibrationCancel>().empty();
   }
+  bool TakeStartDockPose() {
+    return !Take<StartDockPose>().empty();
+  }
   bool TakeChargeOff() {
     return !Take<ChargeOff>().empty();
   }

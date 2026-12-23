@@ -1391,6 +1391,7 @@ void LogicNode::OnStateTimer() {
       set_heading_client_->remove_pending_request(dock_check_request_id_);
       FinishDockCheck(false, 0, 0, 999.0f, "No answer from the localization (localization/set_heading)");
     }
+    ExpireStartDockPose(t);
     if (release_sent_ && t - *release_sent_ > kReleaseTimeoutS) {
       emergency_client_->remove_pending_request(release_request_id_);
       release_sent_.reset();
@@ -1889,6 +1890,10 @@ void LogicNode::SendDockCheck(double heading) {
 // Called with the mutex held.
 void LogicNode::FinishDockCheck(bool ok, double x, double y, float accuracy, const std::string& message) {
   dock_check_sent_.reset();
+  if (core_.View().ChecksOutside()) {
+    core_.Call<&LogicCore::OnDockCheck>(ok, x, y, accuracy, message);
+    return;
+  }
   // Planner and follower are asked again before the mower leaves the station for mowing.
   const Reason node = core_.View().MowingDockCheck() ? NodeProblemLocked("mowing.start") : Reason();
   const Reason why = node.empty() ? core_.Call<&LogicCore::OnDockCheck>(ok, x, y, accuracy, message)
@@ -1945,21 +1950,26 @@ void LogicNode::SendCharge(bool on) {
   RCLCPP_INFO(get_logger(), "Charging %s", on ? "allowed again" : "off before leaving the docking station");
 }
 
-// Hands the way out of the station to the follower: straight, without steering, at the speed of undocking. Besides
-// the drivable areas base_link may be in the corridor along it. Called with the mutex held.
+// Hands the way out of the station, or back, to the follower: at the speed of undocking, out without steering. Besides
+// the drivable areas base_link may be in the corridor along it, in the station frame only there. Called with the mutex
+// held.
 void LogicNode::SendUndock(const UndockPath& path) {
   std::vector<Ring> drivable;
   std::vector<Ring> obstacles;
   HardEdges hard;
-  planner_.TransitAreas(&drivable, &obstacles, "", &hard, OutOfStation());
+  const bool station = path.frame == LegFrame::kDock;
+  if (!station) planner_.TransitAreas(&drivable, &obstacles, "", &hard, OutOfStation());
   FollowPath::Goal goal;
+  goal.frame = station ? FollowPath::Goal::FRAME_DOCK : FollowPath::Goal::FRAME_MAP;
+  goal.max_cross_track = static_cast<float>(path.max_cross_track);
   for (const auto& p : path.poses) goal.poses.push_back(PoseAt(p.x, p.y, p.heading));
   goal.start_index = 0;
   ToFollowAreas(drivable, obstacles, hard).PutInto(&goal);
   goal.allowed_areas.push_back(ToPolygon(path.corridor));
   goal.max_speed = static_cast<float>(path.speed);
   goal.stall_time = static_cast<float>(path.stall_time);
-  goal.straight = true;
+  goal.straight = path.straight;
+  goal.end_tolerance = static_cast<float>(path.end_tolerance);
   goal.reverse = path.reverse;
   drive_ = Drive();
   drive_.purpose = Purpose::kUndock;
@@ -2085,6 +2095,8 @@ void LogicNode::Act(const Effect& effect) {
     SendCharge(true);
   } else if (const auto* check = std::get_if<ReferenceCheck>(&effect)) {
     SendDockCheck(check->heading);
+  } else if (std::holds_alternative<StartDockPose>(effect)) {
+    SendStartDockPose();
   } else if (const auto* path = std::get_if<UndockPath>(&effect)) {
     SendUndock(*path);
   } else if (const auto* outcome = std::get_if<UndockOutcome>(&effect)) {

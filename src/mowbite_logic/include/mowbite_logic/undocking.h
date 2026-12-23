@@ -2,6 +2,7 @@
 #define MOWBITE_LOGIC_UNDOCKING_H
 
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -29,7 +30,13 @@ struct UndockConfig {
   // s the contact with the station may still be reported after the way out (a contact sensor of the board that drops
   // late), then undocking fails.
   double contact_end_time = 5.0;
+  // Without RTK fixed on the station the wheels and the gyro lead out (undock_wheel_noise above 0):
+  // logic_undock_wheels.cpp.
+  bool by_wheels = false;
 };
+
+// The frame of a leg: the map (localization/pose) or the station frame (localization/dock_pose, SOURCE_DOCK).
+enum class LegFrame : uint8_t { kMap = 0, kDock = 1 };
 
 // The way out, as the follower drives it.
 struct UndockPath {
@@ -42,6 +49,12 @@ struct UndockPath {
   double stall_time = 0;
   // The way out lies behind the mower.
   bool reverse = false;
+  // Without steering. The way back steers onto its line as docking does and is done end_tolerance m before its end.
+  bool straight = true;
+  LegFrame frame = LegFrame::kMap;
+  // m base_link may get off the path in the station frame; 0: the limit of the follower.
+  double max_cross_track = 0;
+  double end_tolerance = 0;
 };
 
 // The way out from base_link at (x, y) facing heading: straight ahead, or straight back with reverse.

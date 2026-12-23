@@ -1,6 +1,7 @@
 #ifndef MOWBITE_LOGIC_CORE_ACCESS_H
 #define MOWBITE_LOGIC_CORE_ACCESS_H
 
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -12,6 +13,9 @@ namespace mowbite_logic {
 
 class LogicCore;
 class MowingJob;
+
+// m, no limit of a way out.
+constexpr double kAnyWay = std::numeric_limits<double>::infinity();
 
 // What a part of the logic reads of the core it belongs to. The core hands it in with each call and the parts keep no
 // pointer to the core, so a copy of the core stays whole.
@@ -53,12 +57,15 @@ class CoreFacts {
   Reason DriveProblem() const;
   Reason MoveProblem() const;
   double DockAccuracyLimit() const;
-  Reason UndockEndProblem(double x, double y) const;
-  std::optional<double> UndockDistance(double x, double y) const;
+  Reason UndockEndProblem(double x, double y, double at_most = kAnyWay) const;
+  std::optional<double> UndockDistance(double x, double y, double at_most = kAnyWay) const;
   bool CanDock() const;
   bool PoseGood() const;
   bool PoseFixed() const;
   Reason PositionProblem() const;
+  Reason DockPositionProblem() const;
+  bool DocksWithoutFix() const;
+  bool DockedLast() const;
   const std::vector<Ring>& drivable() const;
   // The obstacles and the inactive areas.
   std::vector<Ring> KeepOuts() const;
@@ -101,6 +108,8 @@ class CoreAccess : public CoreFacts {
   HomeWatch& home();
   std::string AddEvent(const std::string& type, json details);
   void Notify(std::string line);
+  // REVERSING_WITHOUT_SIGHT with the watch sensor that does not see; what: who drives backwards, for the line.
+  void TellBackwardsBlind(const std::string& what);
   void LockDriveOn();
   void SetState(State state);
   void CommandCancels();

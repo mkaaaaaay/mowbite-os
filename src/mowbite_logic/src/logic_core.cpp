@@ -71,7 +71,7 @@ const char* EffectName(const Effect& effect) {
                                            "ChargeOn",        "ReferenceCheck", "UndockPath",        "UndockOutcome",
                                            "CalibrationGoal", "MapEdit",        "Event",             "ReasonChange",
                                            "ActionsChanged",  "Notice",         "Checkpoint",        "RunChanged",
-                                           "ObstacleNote",    "AlignDone"};
+                                           "ObstacleNote",    "AlignDone",      "StartDockPose"};
   static_assert(std::size(kNames) == std::variant_size_v<Effect>, "a name for every effect");
   return kNames[effect.index()];
 }
@@ -87,7 +87,7 @@ EffectPhase PhaseOf(const Effect& effect) {
           return EffectPhase::kRecord;
         } else {
           static_assert(kOneOf<T, ChargeOff, ChargeOn, ReferenceCheck, UndockPath, UndockOutcome, CalibrationGoal,
-                               MapEdit, AlignDone>,
+                               MapEdit, AlignDone, StartDockPose>,
                         "every effect has its phase");
           return EffectPhase::kAct;
         }
@@ -161,7 +161,7 @@ void LogicCore::OnPoseTimeout() {
   obstacle_part_.TrailLost();
   if (state_ == State::kDriving) CancelDrive(Reason("POSE_LOST", "No position from the localization"));
   if (state_ == State::kMowing) Pause(kPauseGps, Reason("NO_POSITION", "No position from the localization"));
-  if (state_ == State::kUndocking && !undocking_.WaitsForPosition()) {
+  if (state_ == State::kUndocking && !undocking_.WaitsForPosition() && !undocking_.ByWheels(CoreFacts(*this))) {
     StopUndocking(Reason("no_gps", "Undocking stopped: no position from the localization"),
                   Reason("POSE_LOST", "No position from the localization"));
   }
@@ -534,7 +534,7 @@ bool LogicCore::Driving() const {
 bool LogicCore::FollowerActive() const {
   if (emergency_) return false;
   if (state_ == State::kDriving) return true;
-  if (state_ == State::kUndocking) return undocking_.Leaving();
+  if (state_ == State::kUndocking) return undocking_.Leaving() && !undocking_.ByWheels(CoreFacts(*this));
   if (state_ == State::kDocking) return docking_part_.MapLegActive();
   return state_ == State::kMowing && mowing_.pause() == 0 && !mowing_.stopping() && LegDrives();
 }

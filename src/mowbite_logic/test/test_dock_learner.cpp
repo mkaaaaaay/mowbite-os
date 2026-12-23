@@ -209,6 +209,35 @@ TEST(DockLearner, AnotherStationForgetsTheSamples) {
   EXPECT_FALSE(first.Station());
 }
 
+TEST(DockLearner, TheLastDockingBelongsToItsStation) {
+  DockLearner learner;
+  learner.SetStation(1.0, 2.0, 0.5);
+  EXPECT_FALSE(learner.docked_last());
+  learner.SetDockedLast(true);
+  const uint64_t version = learner.version();
+  learner.SetDockedLast(true);
+  EXPECT_EQ(learner.version(), version);
+  // What was learned goes with the user's reset, the docking stays one.
+  learner.Reset();
+  EXPECT_TRUE(learner.docked_last());
+  const json saved = learner.ToJson();
+  learner.SetStation(1.1, 2.0, 0.5);
+  EXPECT_FALSE(learner.docked_last());
+  // Across a restart the file and the map come in any order.
+  for (const double x : {1.0, 1.1}) {
+    DockLearner file_first;
+    file_first.Restore(saved);
+    file_first.SetStation(x, 2.0, 0.5);
+    EXPECT_EQ(file_first.docked_last(), x == 1.0);
+    DockLearner map_first;
+    map_first.SetStation(x, 2.0, 0.5);
+    map_first.Restore(saved);
+    EXPECT_EQ(map_first.docked_last(), x == 1.0);
+  }
+  learner.Restore(json{{"docked_last", "yes"}});
+  EXPECT_FALSE(learner.docked_last());
+}
+
 TEST(DockLearner, TheRowOutsideComesBackFromAnyWholeNumber) {
   DockLearner learner;
   learner.Restore(json{{"station", {{0.0, 0.05, 0.0}, {0.0, 0.05, 0.0}}}, {"moved_in_row", 2}});

@@ -1199,19 +1199,10 @@ JobStep MowingPart::BackStep(CoreAccess core, double now_s) {
   }
   const ObstaclePart& obstacles = core.obstacle_part();
   // As on a leg backwards of docking: the watch sensors first, up to obstacle_watch_wait.
-  const bool watched = !obstacles.watch().empty() && obstacles.Armed();
-  const bool set_up = obstacles.WatchReason() != "NOT_SET_UP";
-  if (watched && set_up && !obstacles.WatchSees()) {
+  if (obstacles.WatchAwaited()) {
     if (!back.watch_since) back.watch_since = now_s;
     if (now_s - *back.watch_since < core.config().obstacle.watch_wait || !back.to) return step;
-    if (!std::exchange(back.told, true)) {
-      core.AddEvent("REVERSING_WITHOUT_SIGHT", {{"reason", obstacles.WatchReason()},
-                                                {"source", obstacles.WatchSource()},
-                                                {"severity", "warning"},
-                                                {"resume", "auto"}});
-      core.Notify("Mowing: backwards without sight behind the mower (" + obstacles.WatchSource() + ": " +
-                  obstacles.WatchReason() + ")");
-    }
+    if (!std::exchange(back.told, true)) core.TellBackwardsBlind("Mowing");
   }
   if (!back.to) return step;
   const int count = static_cast<int>(std::ceil(left / kBackSpacing));

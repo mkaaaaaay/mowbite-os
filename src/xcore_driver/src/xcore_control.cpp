@@ -20,8 +20,11 @@ constexpr double kDegreesPerRadian = 180.0 / M_PI;
 constexpr double kBladeFollows = 1.0;
 // s after its off without any speed from which on the blade counts as standing for a release.
 constexpr double kBladeSilent = 30.0;
-// s the bumper is to be free before the mower drives on forwards.
+// s the bumper is to be free before the mower drives on.
 constexpr double kBumperFree = 0.3;
+// The touches within kBumpsWithin s that latch COLLISION.
+constexpr size_t kBumpsLatch = 3;
+constexpr double kBumpsWithin = 5.0;
 
 double Clamp(double value, double limit) {
   if (!std::isfinite(value)) return 0;
@@ -246,6 +249,7 @@ std::optional<ReleaseRefusal> XcoreControl::ReleaseEmergency(double now, uint32_
   tilt_latched_ = false;
   tilted_since_s_.reset();
   fault_bits_ = 0;
+  bumps_.clear();
   uncommanded_since_s_.reset();
   overspeed_since_s_.reset();
   host_latch_ = 0;
@@ -504,7 +508,7 @@ std::optional<WheelTwist> XcoreControl::OnOutput(uint16_t service_id, uint16_t c
       break;
     case kInputService:
       if (channel_id == input::kOutActive && value.size() == 8) active_inputs_ = Reader(value).U64();
-      if (BumperActive()) last_bump_s_ = now;
+      WatchBumper(now);
       break;
     default:
       break;
@@ -683,7 +687,7 @@ std::vector<InputValue> XcoreControl::Tick(double now) {
   }
 
   // Drive: setpoints while commanded, a few stops after, then silence.
-  if (BumperActive()) last_bump_s_ = now;
+  WatchBumper(now);
   if (command_ && (blocked || BumperHolds(now) || now - last_cmd_s_ > config_.cmd_vel_timeout_s + kTimeEpsilon)) {
     command_.reset();
     regulator_.Reset();
@@ -847,8 +851,23 @@ bool XcoreControl::BumperActive() const {
   return InputActive(inputs_.bumper_left) || InputActive(inputs_.bumper_right);
 }
 
+void XcoreControl::WatchBumper(double now) {
+  if (!BumperActive()) return;
+  const bool begins = !last_bump_s_ || now - *last_bump_s_ >= kBumperFree - kTimeEpsilon;
+  last_bump_s_ = now;
+  if (!begins) return;
+  bump_back_ = command_ && command_->linear < 0;
+  while (!bumps_.empty() && now - bumps_.front() > kBumpsWithin) bumps_.pop_front();
+  // Pushed by hand at rest it latches nothing.
+  if (command_) bumps_.push_back(now);
+  if (bumps_.size() < kBumpsLatch) return;
+  bumps_.clear();
+  Fault(kReasonCollision, "bumper touched " + std::to_string(kBumpsLatch) + " times within a few seconds", now);
+}
+
 bool XcoreControl::BumperHolds(double now) const {
-  return command_ && command_->linear >= 0 && last_bump_s_ && now - *last_bump_s_ < kBumperFree - kTimeEpsilon;
+  if (!command_ || !last_bump_s_ || now - *last_bump_s_ >= kBumperFree - kTimeEpsilon) return false;
+  return bump_back_ ? command_->linear <= 0 : command_->linear >= 0;
 }
 
 bool XcoreControl::BladeLongSilent(double now) const {

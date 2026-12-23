@@ -37,7 +37,8 @@ add_library(mowbite_logic_core STATIC src/reasons.cpp src/logic_core.cpp src/are
   src/logic_align.cpp src/marker_dock.cpp src/logic_marker.cpp src/logic_emergency.cpp src/logic_release.cpp src/core_access.cpp src/logic_parts.cpp
   src/logic_schedule.cpp src/logic_continue.cpp src/logic_unattended.cpp src/logic_remote.cpp
   src/logic_going_home.cpp src/blade_load.cpp
-  src/logic_undocking.cpp src/logic_docking.cpp src/logic_mowing.cpp src/logic_obstacle.cpp src/logic_sensors.cpp
+  src/logic_undocking.cpp src/logic_undock_wheels.cpp src/logic_docking.cpp src/logic_mowing.cpp
+  src/logic_obstacle.cpp src/logic_sensors.cpp
   src/station_keep_out.cpp src/logic_manual.cpp src/docking_history.cpp src/logic_alarm.cpp
   src/dock_learner.cpp src/inactive_area.cpp src/new_defaults.cpp)
 target_include_directories(mowbite_logic_core PUBLIC
@@ -68,7 +69,8 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(mowbite_logic_test test/test_logic_core.cpp test/test_area_recorder.cpp test/test_mowing_plan.cpp
     test/test_mowing_job.cpp test/test_logic_mowing.cpp test/test_reasons.cpp test/test_logic_params.cpp
-    test/test_logic_dock.cpp test/test_logic_undock.cpp test/test_logic_docking.cpp test/test_geometry.cpp
+    test/test_logic_dock.cpp test/test_logic_undock.cpp test/test_logic_undock_wheels.cpp
+    test/test_logic_docking.cpp test/test_geometry.cpp
     test/test_logic_hold.cpp test/test_logic_calibration.cpp test/test_logic_setup.cpp test/test_event_catalog.cpp
     test/test_logic_align.cpp test/test_logic_commands.cpp test/test_home_watch.cpp test/test_logic_home.cpp
     test/test_logic_restart.cpp test/test_logic_effects.cpp test/test_direct_route.cpp test/test_logic_run.cpp

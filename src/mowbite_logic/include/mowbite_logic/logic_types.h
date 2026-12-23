@@ -376,6 +376,8 @@ struct ChargeOn {};
 struct ReferenceCheck {
   double heading = 0;
 };
+// localization/start_at_contacts before a way out by the wheels, whose answer goes to OnDockPoseStarted.
+struct StartDockPose {};
 // The enabled flags of the actions changed.
 struct ActionsChanged {};
 // A line for the log.
@@ -404,7 +406,7 @@ struct AlignDone {
 // The index of a type is its number in the journal: new ones only at the end.
 using Effect = std::variant<DriveCancel, StopRequest, CalibrationCancel, ChargeOff, ChargeOn, ReferenceCheck,
                             UndockPath, UndockOutcome, CalibrationGoal, MapEdit, Event, ReasonChange, ActionsChanged,
-                            Notice, Checkpoint, RunChanged, ObstacleNote, AlignDone>;
+                            Notice, Checkpoint, RunChanged, ObstacleNote, AlignDone, StartDockPose>;
 
 // When the node carries an effect out in its step: what halts first, then (after os-session.json) what acts, among
 // it what starts a motion, and last what is written or published.

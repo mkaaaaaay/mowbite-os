@@ -34,9 +34,9 @@
     incidents_max_days: <platform>
     incidents_max_days_safety: <platform>
     # A dock marker seen by a camera of the platform (hw/dock_marker): found up to marker_range m, 0 without one (no
-    # localization/dock_pose). dock_marker is x, y (m) and yaw (rad) of the marker in base_link of the docked mower; it
-    # leaves the image marker_blind_distance m before the docked pose; an image older than marker_max_age s on arrival
-    # is dropped.
+    # localization/dock_pose but for undock_wheel_noise). dock_marker is x, y (m) and yaw (rad) of the marker in
+    # base_link of the docked mower; it leaves the image marker_blind_distance m before the docked pose; an image older
+    # than marker_max_age s on arrival is dropped.
     marker_range: 0.0
     dock_marker: [0.0, 0.0, 0.0]
     marker_blind_distance: 0.0
@@ -61,6 +61,12 @@
     # From the marker the limit grows by this per m from the docked place: an error of its direction moves the pose
     # sideways by that angle times the distance.
     dock_accuracy_per_m: 0.0
+    # Leaving a station where RTK fixed never comes, as under a roof: out by the wheels and the gyro from the contacts
+    # (localization/start_at_contacts), 0.8 to 1 m of undock_distance, then the reference check outside, and the same
+    # way back onto the contacts where RTK fixed does not come or does not agree. m per square root of m driven the
+    # wheels err there, at most 0.015; 0: off, until it is measured on the platform. Needs dock_accuracy_per_m, and
+    # docking by the marker or a docking at this station that worked last.
+    undock_wheel_noise: 0.0
 
 mowbite_ntrip:
   ros__parameters:

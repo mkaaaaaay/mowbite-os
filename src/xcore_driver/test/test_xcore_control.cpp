@@ -263,7 +263,7 @@ TEST(XcoreControl, ATouchOfTheBumperStopsTheWheelsAtOnce) {
       return sent;
     };
     const auto still = [](const std::vector<std::vector<double>>& sent) {
-      return std::all_of(sent.begin(), sent.end(), [](const auto& one) { return one[0] == 0 && one[1] == 0; });
+      return std::all_of(sent.begin(), sent.end(), [](const auto& one) { return one[0] == 0 && one[5] == 0; });
     };
     EXPECT_FALSE(still(drive(0.5, 0.2, 0, 0)));
     const auto stops = drive(0.4, 0.2, 0, side);
@@ -281,6 +281,76 @@ TEST(XcoreControl, ATouchOfTheBumperStopsTheWheelsAtOnce) {
     ASSERT_FALSE(back.empty());
     EXPECT_LT(back.back()[0], 0);
   }
+}
+
+// A touch going backwards holds that way, forwards leads away from it.
+TEST(XcoreControl, ATouchGoingBackwardsHoldsThatWay) {
+  Fixture f;
+  double t = 0;
+  const auto drive = [&](double dt, double linear, double angular, uint64_t inputs) {
+    double last = 0;
+    f.control.OnOutput(kInputService, input::kOutActive, U64(inputs), 0, t);
+    for (const double end = t + dt; t < end - 1e-9; t += 0.02) {
+      f.Board(0, t);
+      f.control.OnCmdVel(linear, angular, t);
+      for (const auto& v : Of(f.control.Tick(t), kDiffDriveService)) last = TwistOf(v)[0] + TwistOf(v)[5];
+    }
+    return last;
+  };
+  EXPECT_LT(drive(0.5, -0.1, 0, 0), 0);
+  EXPECT_EQ(drive(0.4, -0.1, 0, 1u << 4), 0);
+  EXPECT_EQ(drive(0.2, 0, 0.3, 1u << 4), 0);
+  EXPECT_GT(drive(0.4, 0.1, 0, 1u << 4), 0);
+  EXPECT_EQ(f.control.Status(t).emergency_reason, 0u);
+}
+
+// Against something firm the bumper springs back as the wheels stand: the delay of the board never comes up.
+TEST(XcoreControl, TheThirdShortTouchLatches) {
+  for (const double pause : {0.4, 3.0}) {
+    Fixture f;
+    double t = 0;
+    const auto drive = [&](double dt, uint64_t inputs) {
+      f.control.OnOutput(kInputService, input::kOutActive, U64(inputs), 0, t);
+      for (const double end = t + dt; t < end - 1e-9; t += 0.02) {
+        f.Board(0, t);
+        f.control.OnCmdVel(0.2, 0, t);
+        f.control.Tick(t);
+      }
+    };
+    drive(0.5, 0);
+    for (int i = 0; i < 2; i++) {
+      drive(0.2, 1u << 4);
+      drive(pause, 0);
+      EXPECT_EQ(f.control.Status(t).emergency_reason, 0u);
+    }
+    drive(0.2, 1u << 4);
+    // Three times over a longer way they are three things in the grass.
+    EXPECT_EQ(f.control.Status(t).emergency_reason, pause < 1 ? kReasonCollision | kReasonLatch : 0u);
+    if (pause > 1) continue;
+    drive(1.0, 0);
+    EXPECT_TRUE(f.control.Status(t).latched);
+    f.control.ReleaseEmergency(t);
+    drive(0.1, 0);
+    EXPECT_EQ(f.control.Status(t).emergency_reason, 0u);
+    // It counts anew.
+    drive(0.2, 1u << 4);
+    drive(0.4, 0);
+    EXPECT_EQ(f.control.Status(t).emergency_reason, 0u);
+  }
+}
+
+// Pushed by hand while it stands the bumper latches nothing.
+TEST(XcoreControl, TouchesAtRestDoNotCount) {
+  Fixture f;
+  double t = 0;
+  for (int i = 0; i < 6; i++) {
+    f.Board(0, t);
+    f.control.OnOutput(kInputService, input::kOutActive, U64(i % 2 ? 0 : 1u << 5), 0, t);
+    f.control.Tick(t);
+    t += 0.4;
+  }
+  f.Board(0, t);
+  EXPECT_EQ(f.control.Status(t).emergency_reason, 0u);
 }
 
 TEST(XcoreControl, BladeOffIsSentRegularly) {

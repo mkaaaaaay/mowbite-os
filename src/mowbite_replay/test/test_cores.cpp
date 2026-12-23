@@ -277,7 +277,7 @@ TEST_F(CoreReplay, LogicCore) {
 TEST(LogicJournal, TheTableIsOnlyAppendedTo) {
   using L = mowbite_logic::LogicCore;
   constexpr size_t kTableLength = 72;
-  constexpr char kTableChecksum[] = "c70c883be8c88631";
+  constexpr char kTableChecksum[] = "54360ed418726cbd";
   const auto definition = mowbite_journal::CoreDefinition<L>(mowbite_logic::LogicConfig(), nlohmann::json::object());
   const auto& methods = definition.at("methods");
   ASSERT_GE(methods.size(), kTableLength);
@@ -288,6 +288,24 @@ TEST(LogicJournal, TheTableIsOnlyAppendedTo) {
   }
   EXPECT_EQ(mowbite_journal::detail::TableChecksum(names, signatures), kTableChecksum)
       << "a method of the journal table changed: new methods only at its end";
+}
+
+// The way back onto the station steers, in the frame of the station; the usual way out keeps the text it had.
+TEST(LogicJournal, KeepsHowAWayOffTheStationDrives) {
+  mowbite_logic::UndockPath path;
+  const nlohmann::json out = path;
+  EXPECT_EQ(out.size(), 4u) << out;
+  EXPECT_TRUE(out.get<mowbite_logic::UndockPath>().straight);
+  EXPECT_EQ(out.get<mowbite_logic::UndockPath>().frame, mowbite_logic::LegFrame::kMap);
+  path.straight = false;
+  path.end_tolerance = 0.005;
+  path.frame = mowbite_logic::LegFrame::kDock;
+  path.max_cross_track = 0.1;
+  const auto back = nlohmann::json(path).get<mowbite_logic::UndockPath>();
+  EXPECT_FALSE(back.straight);
+  EXPECT_EQ(back.end_tolerance, path.end_tolerance);
+  EXPECT_EQ(back.frame, path.frame);
+  EXPECT_EQ(back.max_cross_track, path.max_cross_track);
 }
 
 // slow of a status and missing_after of the config are part of what a journal replays; one from before them reads

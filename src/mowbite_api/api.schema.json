@@ -9855,7 +9855,7 @@
     },
     "event.REVERSING_WITHOUT_SIGHT": {
       "additionalProperties": false,
-      "description": "Docking, or mowing that backs out of where a path got stuck (STUCK), drives backwards although a sensor that watches behind the mower (obstacle_watch_sources) does not see: it waited for it up to obstacle_watch_wait s. Once per docking or backing out, only while obstacle_mode is stop or more, never for a sensor that is not set up. A reminder only: the sight of OBSTACLE_SIGHT stays as it was",
+      "description": "Docking, mowing that backs out of where a path got stuck (STUCK), or undocking without RTK fixed that goes back onto the station drives backwards although a sensor that watches behind the mower (obstacle_watch_sources) does not see: it waited for it up to obstacle_watch_wait s. Once each time, only while obstacle_mode is stop or more, never for a sensor that is not set up. A reminder only: the sight of OBSTACLE_SIGHT stays as it was",
       "properties": {
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
@@ -30403,7 +30403,7 @@
     "docking.test": {
       "action": null,
       "actions": [],
-      "description": "Docks by the dock camera alone from where the mower stands in front of the station, without map or position (the reason TEST at DOCKING). Beside the start of the line, up to 0.3 m, it first drives up to 0.3 m away from the station to steer onto it, once per try",
+      "description": "Docks by the dock camera alone from where the mower stands in front of the station, without map or position (the reason TEST at DOCKING). Beside the start of the line, up to 0.3 m, it first drives away from the station, at most 0.3 m past that start, to steer onto the line, once per try",
       "params": "#/$defs/docking.test.params",
       "refused": "DRIVE_REFUSED",
       "result": "#/$defs/docking.test.result"
@@ -31268,7 +31268,7 @@
       "result": "#/$defs/docking.start.result"
     },
     "docking.test": {
-      "description": "Docks by the dock camera alone from where the mower stands in front of the station, without map or position (the reason TEST at DOCKING). Beside the start of the line, up to 0.3 m, it first drives up to 0.3 m away from the station to steer onto it, once per try",
+      "description": "Docks by the dock camera alone from where the mower stands in front of the station, without map or position (the reason TEST at DOCKING). Beside the start of the line, up to 0.3 m, it first drives away from the station, at most 0.3 m past that start, to steer onto the line, once per try",
       "home_only": true,
       "node": "mowbite_logic",
       "offered": "only where the platform has a dock marker",

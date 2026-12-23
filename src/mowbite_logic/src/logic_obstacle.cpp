@@ -310,6 +310,17 @@ void ObstaclePart::Forget() {
   EndHold();
 }
 
+void ObstaclePart::TurnTo(bool reverse) {
+  if (reverse == reverse_) return;
+  SetMotion(reverse, true);
+  EndHold();
+  if (!last_at_) return;
+  // The same status once more, for the other way; it gets no fresher by that.
+  const bool fresh = fresh_;
+  OnStatus(ObstacleSample(last_), *last_at_, false);
+  fresh_ = fresh;
+}
+
 void ObstaclePart::EndHold() {
   hold_ = false;
   free_since_.reset();

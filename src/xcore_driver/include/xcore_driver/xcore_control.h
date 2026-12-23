@@ -2,6 +2,7 @@
 #define XCORE_DRIVER_XCORE_CONTROL_H
 
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <optional>
 #include <string>
@@ -334,8 +335,11 @@ class XcoreControl {
   uint32_t Reason(double now) const;
   bool InputActive(const std::vector<int>& indices) const;
   bool BumperActive() const;
-  // A touch of the bumper holds a setpoint that does not go backwards; the board latches only after its delay for that
-  // line, and a touch shorter than that ends without an emergency.
+  // The bumper as told at now: a new touch notes which way the mower went, and one too many within a while latches
+  // COLLISION, as pushing on and springing back again would never reach the delay of the board.
+  void WatchBumper(double now);
+  // A touch of the bumper holds every setpoint but the ones the other way; the board latches only after its delay for
+  // that line, and a touch shorter than that ends without an emergency.
   bool BumperHolds(double now) const;
   // No speed of the blade since kBladeSilent, long after its off.
   bool BladeLongSilent(double now) const;
@@ -370,6 +374,10 @@ class XcoreControl {
 
   std::optional<uint64_t> active_inputs_;
   std::optional<double> last_bump_s_;
+  // The touch began going backwards.
+  bool bump_back_ = false;
+  // When the last touches began, s.
+  std::deque<double> bumps_;
   bool rain_ = false;
 
   struct Command {

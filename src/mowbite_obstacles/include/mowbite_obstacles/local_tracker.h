@@ -1,6 +1,7 @@
 // The obstacles around the mower while the localization does not know its heading, without ROS: tracks as Tracker keeps
 // them, in a frame of their own that follows the speed and the turn rate of the mower. Good for the metre of the
-// alignment; the frame has nothing to do with the map, and the tracks go once the heading is known.
+// alignment or of the way off a station; the frame has nothing to do with the map, and the tracks go once the heading
+// is known.
 #ifndef MOWBITE_OBSTACLES_LOCAL_TRACKER_H
 #define MOWBITE_OBSTACLES_LOCAL_TRACKER_H
 

@@ -100,7 +100,8 @@ corrections from the expected source, otherwise `RTK_FLOAT`.
   `cmd_vel_timeout` (0.5 s at most), send three zero-velocity frames 100 ms apart, then stop sending. Never rely on
   heartbeats or a board timeout to stop the mower (the Tron keeps a setpoint for about 3.6 s without the host).
 - **Bumper:** Where the board reports a touched bumper only after a delay of its own, the driver holds the wheels itself
-  at the first contact and for 0.3 s after it, without an emergency; setpoints that go backwards pass (`xcore_driver`).
+  at the first contact and for 0.3 s after it, without an emergency; setpoints that lead away from it pass, and the
+  third touch within 5 s latches `COLLISION`, as short ones never reach the delay of the board (`xcore_driver`).
 - **Initial speed limits:** Cap `max_linear_speed` at 0.3 m/s and `max_angular_speed` at 0.3 rad/s until driving tests
   on the mower confirm higher values.
 - **Blade control:** Enable the blade only with an active lease (`lease_s` greater than 0 and at most
@@ -423,6 +424,17 @@ Values to measure before trusting or raising them:
   `dock_wheel_current` (well above peak wheel current on the ramp; keep at 0 until measured). Keep `dock_learn_along`,
   `dock_learn_across`, and `dock_learn_heading` (how far docking learning may shift the dock line) within the platform's
   docking gate.
+- **Station under a roof (optional):** Where RTK fixed never comes at the station, `undock_wheel_noise` (under `/**`, 0:
+  off) lets the mower leave by its wheels and gyro. Measure it outdoors with RTK fixed: ten straight ways of
+  `undock_distance` off the contacts and back, compared with RTK. Take the sideways spread at the end divided by the
+  square root of the way (0.015 m after 1.2 m: 0.014), at least 0.0125. Values above 0.015 stop the localization from
+  starting: such a mower is not fit for it. It needs `dock_max_position_accuracy` of 0.03, `dock_accuracy_per_m` of
+  0.09, and room for a way out of 0.8 m; it takes up to 1 m of `undock_distance`. The last docking at that station must
+  have worked, so there must be a way back in without RTK fixed at the station: by the marker, or with RTK fixed up to
+  the gate. Outside it waits 120 s for RTK fixed, compares it with the station, and otherwise drives back along the
+  line of the station onto the contacts; more than half of `marker_cross_track` beside that line or 10 degrees askew
+  (within `dock_gate_distance` of the station the limits of the gate) it stays outside and tells. Test both ends with
+  the blade off.
 - **Full battery:** After going home for the battery, rain or heat the mower goes on with its job by itself
   (`auto_continue`) once the battery is full: `charge_expected_below` percent reached and the charge current below
   `charge_confirm_current` for `charge_lost_time`, or 95 percent for 10 min. Compare both with a whole charge: neither

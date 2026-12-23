@@ -65,6 +65,8 @@ LogicConfig LoadLogicConfig(rclcpp::Node& node) {
   config.undock.stall_time = param("undock_stall_time", config.undock.stall_time);
   config.undock.course_limit = param("undock_course_limit", config.undock.course_limit * 180.0 / M_PI) * M_PI / 180.0;
   config.undock.contact_end_time = param("undock_contact_end_time", config.undock.contact_end_time);
+  // The value itself is for the localization.
+  config.undock.by_wheels = param("undock_wheel_noise", 0.0) > 0;
   // docking_approach_distance and docking_retry_count are settings of params.set (LoadLogicParams).
   config.dock.approach_distance = param("docking_approach_distance", config.dock.approach_distance);
   config.dock.retry_count = static_cast<int>(

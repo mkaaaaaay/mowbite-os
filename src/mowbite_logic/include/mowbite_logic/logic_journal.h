@@ -39,12 +39,15 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(MapEdit, kind, type, outline, ob
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(JobArea, id, name, mowable, shape)
 // contact_end_time only from journals since it came.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(UndockConfig, distance, speed, stall_time, course_limit,
-                                                course_distance, corridor, contact_end_time)
-// reverse only where set, so that journals of mowers leaving forwards stay as they were.
+                                                course_distance, corridor, contact_end_time, by_wheels)
+// reverse, the steering and the station frame only where set, so that journals of mowers leaving forwards in the map
+// stay as they were.
 inline void to_json(nlohmann::json& j, const UndockPath& path) {
   j = nlohmann::json{
       {"poses", path.poses}, {"corridor", path.corridor}, {"speed", path.speed}, {"stall_time", path.stall_time}};
   if (path.reverse) j["reverse"] = true;
+  if (!path.straight) j["end_tolerance"] = path.end_tolerance;
+  if (path.frame == LegFrame::kDock) j["max_cross_track"] = path.max_cross_track;
 }
 inline void from_json(const nlohmann::json& j, UndockPath& path) {
   j.at("poses").get_to(path.poses);
@@ -52,6 +55,10 @@ inline void from_json(const nlohmann::json& j, UndockPath& path) {
   j.at("speed").get_to(path.speed);
   j.at("stall_time").get_to(path.stall_time);
   path.reverse = j.value("reverse", false);
+  path.straight = !j.contains("end_tolerance");
+  path.end_tolerance = j.value("end_tolerance", 0.0);
+  path.frame = j.contains("max_cross_track") ? LegFrame::kDock : LegFrame::kMap;
+  path.max_cross_track = j.value("max_cross_track", 0.0);
 }
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(DockLearnLimits, along, across, heading, contact_margin, odometry)
 // fix_wait, learn, redock_distance and wheel_current only from journals since they came.
@@ -183,8 +190,8 @@ static_assert(sizeof(Event) == 80);
 static_assert(sizeof(RecorderConfig) == 64);
 static_assert(sizeof(MapEdit) == 168);
 static_assert(sizeof(JobArea) == 80);
-static_assert(sizeof(UndockConfig) == 56);
-static_assert(sizeof(UndockPath) == 72);
+static_assert(sizeof(UndockConfig) == 64);
+static_assert(sizeof(UndockPath) == 88);
 static_assert(sizeof(DockConfig) == 144);
 static_assert(sizeof(DockLearnLimits) == 40);
 static_assert(sizeof(DockingLeg) == 120);
@@ -196,7 +203,7 @@ static_assert(sizeof(JobProgress) == 200);
 static_assert(sizeof(HardwareSnapshot) == 72);
 static_assert(sizeof(PoseSnapshot) == 40);
 static_assert(sizeof(CalibrationConfig) == 32);
-static_assert(sizeof(LogicConfig) == 784);
+static_assert(sizeof(LogicConfig) == 792);
 static_assert(sizeof(StuckConfig) == 24);
 static_assert(sizeof(MarkerConfig) == 64);
 static_assert(sizeof(DockMarkerSample) == 48);
@@ -263,7 +270,7 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::OnAppAction, &L::OnDockingTone, &L::SetDockingLearning, &L::OnStuckWays, &L::OnInactiveAreas, &L::OnWayLate,
       &L::OnTurnBack, &L::TellSetting, &L::SetContinueSettings, &L::SetScheduleReleased, &L::ContinueRun, &L::OnTouched,
       &L::UnattendedHome, &L::SetAlignBeyond, &L::OnLocalObstacles, &L::OnRestStop,
-      &L::RemoteCommand, &L::RestoreHomeOnly);
+      &L::RemoteCommand, &L::RestoreHomeOnly, &L::OnDockPoseStarted);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};

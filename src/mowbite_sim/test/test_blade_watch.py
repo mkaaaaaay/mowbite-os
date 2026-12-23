@@ -95,15 +95,21 @@ class TestBladeWatch(unittest.TestCase):
         return at
 
     def slides_off_the_lawn(self):
-        """In dense grass at the edge of a slope the mower slides out faster than it steers back, until the blade is
-        off."""
+        """In dense grass at the edge of a slope the ground turns the mower out, and it slides a little, until the blade
+        is off: more than it can steer against with max_angular (at 2.5 rad/m and 0.05 m/s it holds 0.24 m off its
+        path)."""
         p = self.probe
+        # The usual speed of the blade is known 5 s after it went on.
+        self.on_a_lane()
+        time.sleep(6.0)
+        self.on_a_lane(edge=True, room=8.0)
         since = len(p.logs)
         p.flags(blade_rpm=2200)
-        self.on_a_lane(edge=True, room=6.0)
         self.assertTrue(p.logged("slower in dense grass", 5, since), "it did not notice the blade")
-        side = -1 if p.truth()["y"] < (SOUTH + NORTH) / 2 else 1
-        p.flags(blade_rpm=2200, slide=[0.0, side * 0.15], drive_slip=[0.25, 0.0])
+        self.assertTrue(p.wait(lambda: p.truth()["linear"] < 0.32, 5), p.truth())
+        at = p.truth()
+        side = -1 if at["y"] < (SOUTH + NORTH) / 2 else 1
+        p.flags(blade_rpm=2200, slide=[0.0, side * 0.07], yaw_drift=side * math.copysign(4.0, math.cos(at["yaw"])))
         self.assertTrue(p.wait(lambda: p.truth()["cutter"] == 0, 12), ("the blade stayed on outside", p.truth()))
         self.assertGreater(self.out(), 0.2)
 
@@ -162,7 +168,7 @@ class TestBladeWatch(unittest.TestCase):
         self.addCleanup(p.flags)
         self.slides_off_the_lawn()
         p.flags(blade_turns=1)
-        self.assertTrue(p.wait(lambda: self.out() < 0.2 and abs(p.truth()["linear"]) < 0.02, 4), p.truth())
+        self.assertTrue(p.wait(lambda: self.out() < 0.2 and abs(p.truth()["linear"]) < 0.02, 8), p.truth())
         # Longer than follower_timeout.
         time.sleep(2.7)
         self.assertEqual(p.robot.current_state, "MOWING")

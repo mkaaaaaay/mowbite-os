@@ -207,19 +207,9 @@ std::optional<DockingLeg> DockingPart::TakeDockingLeg(CoreAccess core) {
     TurnFailed(core, why);
     return std::nullopt;
   }
-  const bool watched = docking_leg_due_->reverse && !obstacles.watch().empty() && obstacles.Armed();
-  // A watch sensor that is not set up is no sensor of this mower: nothing to wait for or tell.
-  const bool set_up = obstacles.WatchReason() != "NOT_SET_UP";
-  if (watched && set_up && !obstacles.WatchSees()) {
+  if (docking_leg_due_->reverse && obstacles.WatchAwaited()) {
     if (!watch_waited_) return std::nullopt;
-    if (!std::exchange(watch_told_, true)) {
-      core.AddEvent("REVERSING_WITHOUT_SIGHT", {{"reason", obstacles.WatchReason()},
-                                                {"source", obstacles.WatchSource()},
-                                                {"severity", "warning"},
-                                                {"resume", "auto"}});
-      core.Notify("Docking: backwards without sight behind the mower (" + obstacles.WatchSource() + ": " +
-                  obstacles.WatchReason() + ")");
-    }
+    if (!std::exchange(watch_told_, true)) core.TellBackwardsBlind("Docking");
   }
   std::optional<DockingLeg> leg;
   leg.swap(docking_leg_due_);
@@ -831,6 +821,7 @@ void DockingPart::CloseTry(const std::string& result, const std::string& reason)
   if (!record) return;
   (*record)["guide"] = Guide();
   history_.End(result, reason);
+  learner_.SetDockedLast(result == "docked");
 }
 
 void DockingPart::NoteRtk(CoreFacts core, const char* where) {

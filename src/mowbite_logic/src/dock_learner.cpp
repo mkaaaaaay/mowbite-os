@@ -111,8 +111,17 @@ void DockLearner::Reset() {
 void DockLearner::SetStation(double x, double y, double heading) {
   const StationOffset now{x, y, heading};
   if (for_ && SameStation(*for_, now)) return;
-  if (for_) Reset();
+  if (for_) {
+    Reset();
+    docked_last_ = false;
+  }
   for_ = now;
+  ++version_;
+}
+
+void DockLearner::SetDockedLast(bool docked) {
+  if (docked == docked_last_) return;
+  docked_last_ = docked;
   ++version_;
 }
 
@@ -144,6 +153,7 @@ json DockLearner::ToJson() const {
               {"odometry", json(odometry_)},
               {"moved_in_row", moved_in_row_},
               {"moved_told", moved_told_},
+              {"docked_last", docked_last_},
               {"losses", json(losses_)},
               {"contacts_told", contacts_told_ ? json(*contacts_told_) : json()}};
 }
@@ -154,7 +164,7 @@ void DockLearner::Restore(const json& file) {
   odometry_.clear();
   losses_.clear();
   moved_in_row_ = 0;
-  moved_told_ = false;
+  moved_told_ = docked_last_ = false;
   contacts_told_.reset();
   ++version_;
   if (!file.is_object()) return;
@@ -180,6 +190,9 @@ void DockLearner::Restore(const json& file) {
       moved_in_row_ = std::min<size_t>(file["moved_in_row"].get<size_t>(), kSamples);
     }
     if (file.contains("moved_told") && file["moved_told"].is_boolean()) moved_told_ = file["moved_told"].get<bool>();
+    if (file.contains("docked_last") && file["docked_last"].is_boolean()) {
+      docked_last_ = file["docked_last"].get<bool>();
+    }
   }
   if (file.contains("losses") && file["losses"].is_array()) {
     for (const auto& v : file["losses"]) {

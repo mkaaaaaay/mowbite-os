@@ -80,6 +80,7 @@ Reason LogicCore::ScheduleProblem(const StartRequest& request, const ScheduleRun
     return Reason("CLOCK_UNSAFE", text).With("clock_reason", clock_reason_);
   }
   why = RequestMowProblem(request);
+  if (why.empty()) why = undocking_.WheelsAgainProblem(CoreFacts(*this));
   if (!why.empty() || run.dark_allowed) return why;
   if (!datum_) return Reason("NO_POSITION", "No datum for the sun: this plan does not mow in the dark");
   const double elevation = mowbite_time::SunElevation(datum_->first, datum_->second, now_s + clock_offset_);

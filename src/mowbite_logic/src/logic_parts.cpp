@@ -510,7 +510,19 @@ std::optional<DockStartHint> LogicCore::StartHint() const {
 }
 
 bool LogicCore::DockFollowerActive() const {
-  return docking_part_.DockFollowerActive(CoreFacts(*this));
+  return docking_part_.DockFollowerActive(CoreFacts(*this)) || undocking_.DockFollowerActive(CoreFacts(*this));
+}
+
+bool LogicCore::DockPoseWanted() const {
+  return MarkerWanted() || undocking_.ByWheels(CoreFacts(*this));
+}
+
+bool LogicCore::ChecksOutside() const {
+  return undocking_.ChecksOutside(CoreFacts(*this));
+}
+
+void LogicCore::OnDockPoseStarted(bool ok, const std::string& message) {
+  undocking_.OnDockPoseStarted(CoreAccess(*this), ok, message);
 }
 
 void LogicCore::OnDockMarker(const DockMarkerSample& sample) {
@@ -519,6 +531,7 @@ void LogicCore::OnDockMarker(const DockMarkerSample& sample) {
 
 void LogicCore::OnDockPose(const DockPoseSample& pose) {
   docking_part_.OnDockPose(CoreAccess(*this), pose);
+  undocking_.OnDockPose(CoreFacts(*this), pose);
 }
 
 void LogicCore::SetTurningRadius(double radius) {
@@ -634,22 +647,33 @@ bool LogicCore::LegDrives() const {
   return mowing_.LegDrives();
 }
 
+bool LogicCore::LocalObstaclesCount() const {
+  return undocking_.ByWheels(CoreFacts(*this)) && !(pose_ && pose_->orientation_valid) && local_obstacles_.Fresh();
+}
+
 void LogicCore::OnObstacleStatus(const ObstacleSample& sample, double now_s) {
+  if (!LocalObstaclesCount()) TakeObstacles(sample, now_s, ObstacleDriving());
+}
+
+void LogicCore::TakeObstacles(const ObstacleSample& sample, double now_s, bool note) {
   const auto leg = state_ == State::kDocking ? docking_part_.ObstacleLegNow() : std::nullopt;
   // Backing out of where a path got stuck, objects behind hold the mower too.
   const bool backing = state_ == State::kMowing && mowing_.Reversing();
-  // Undocking, the station is in view: only persons and animals hold it.
-  const bool leaving = state_ == State::kUndocking && undocking_.Leaving();
-  obstacle_part_.SetMotion((leg && leg->reverse) || backing || (leaving && !ContactsBack()),
+  // Undocking, the station is in view: only persons and animals hold it. Outside, the way back is the one to look at.
+  const bool back = undocking_.MayReturn();
+  const bool leaving = state_ == State::kUndocking && (undocking_.Leaving() || back);
+  obstacle_part_.SetMotion((leg && leg->reverse) || backing || (leaving && ContactsBack() == back),
                            (leg && leg->living_only) || leaving);
   const bool blind = obstacle_part_.BlindSlow();
-  obstacle_part_.OnStatus(sample, now_s, ObstacleDriving());
+  obstacle_part_.OnStatus(sample, now_s, note);
   TellBlindSlow(blind);
   ApplyObstacleHold();
 }
 
 void LogicCore::OnLocalObstacles(const ObstacleSample& sample, double now_s) {
   local_obstacles_.OnStatus(sample, now_s, false);
+  // Their tracks have ids of their own: nothing of them goes into the list.
+  if (LocalObstaclesCount()) TakeObstacles(sample, now_s, false);
 }
 
 void LogicCore::TellBlindSlow(bool before) {
@@ -709,7 +733,9 @@ void LogicCore::SetObstacleWatch(const std::string& source) {
 }
 
 bool LogicCore::WatchWanted() const {
-  if (state_ == State::kMowing && mowing_.Reversing()) {
+  // Undocking by the wheels, already outside: the way back may come at any time.
+  const bool outside = state_ == State::kUndocking && undocking_.MayReturn();
+  if ((state_ == State::kMowing && mowing_.Reversing()) || outside) {
     return !obstacle_part_.watch().empty() && obstacle_part_.mode() >= 1;
   }
   return docking_part_.WatchWanted(CoreFacts(*this));
@@ -818,7 +844,8 @@ void LogicCore::ApplyObstacleHold() {
 
 void LogicCore::WatchHeldWay(double now_s) {
   constexpr double kHeldWay = 120;
-  if (!obstacle_part_.Holding() || (state_ != State::kDriving && state_ != State::kUndocking)) {
+  const bool drives = state_ == State::kDriving || (state_ == State::kUndocking && undocking_.Leaving());
+  if (!obstacle_part_.Holding() || !drives) {
     way_held_since_.reset();
     return;
   }

@@ -122,7 +122,8 @@ uint8_t ZoneOf(Zone zone) {
 // The obstacles the sensors of the platform report on hw/obstacles: tracks in the map with the sight of each sensor
 // and the zones ahead on obstacles/status, and the list with photos for the app (vision.obstacles.*) where the
 // platform has such a sensor. While the localization does not know the heading, what lies around the mower goes out on
-// obstacles/local_status instead, for the alignment. The logic holds the mower by the two; nothing here drives it.
+// obstacles/local_status instead, for the alignment and the way off a station by the wheels. The logic holds the mower
+// by the two; nothing here drives it.
 class ObstaclesNode : public rclcpp::Node {
  public:
   explicit ObstaclesNode(const rclcpp::NodeOptions& options)

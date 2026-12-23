@@ -2231,6 +2231,7 @@ TEST(DockingHistory, ATryThatDocksKeepsTheGateTheContactAndTheCharge) {
   ASSERT_EQ(tries.size(), 1u);
   const json& record = tries.back();
   EXPECT_EQ(record["result"], "docked") << record;
+  EXPECT_TRUE(core.DockLearnerNow().docked_last());
   EXPECT_TRUE(record["reason"].is_null());
   EXPECT_EQ(record["guide"], "position");
   EXPECT_EQ(record["try"], 1);
@@ -2278,6 +2279,8 @@ TEST(DockingHistory, RtkFixedAtTheApproachPointAndTheClock) {
 
 TEST(DockingHistory, ARetryEndsOneTryAndOpensTheNext) {
   TestCore core = OntoTheContacts();
+  core.RestoreDockLearner({{"for", {kDock.x, kDock.y, kDock.heading}}, {"docked_last", true}});
+  EXPECT_TRUE(core.DockLearnerNow().docked_last());
   core.OnPose(PoseAt(-1.04, 0.0, 0.0));
   core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
   Take(core, DockingLeg::Kind::kNudge);
@@ -2300,6 +2303,7 @@ TEST(DockingHistory, ARetryEndsOneTryAndOpensTheNext) {
   ASSERT_EQ(core.DockingHistoryNow().tries().size(), 2u);
   EXPECT_EQ(core.DockingHistoryNow().tries().back()["try"], 2);
   EXPECT_EQ(core.DockingHistoryNow().tries().back()["result"], "aborted");
+  EXPECT_FALSE(core.DockLearnerNow().docked_last());
 }
 
 TEST(DockingHistory, TheTriesOfTheFileComeFirst) {

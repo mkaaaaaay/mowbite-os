@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <deque>
 #include <random>
@@ -666,4 +667,112 @@ TEST(DockEstimator, NoRestWhileTheGyroTurnsOnStandingWheels) {
   ASSERT_TRUE(w.est.has_estimate());
   EXPECT_LT(std::abs(w.HeadingError()), 0.1 * kDeg);
   EXPECT_LT(w.PositionError(), 0.002);
+}
+
+// Off a station without RTK fixed: out, waiting there and back, on the wheels and the gyro alone, with the most
+// wheel noise the localization takes (undock_wheel_noise).
+TEST(DockEstimator, TheContactsStartIsGoodOutAndBackAgain) {
+  for (const double noise : {0.0125, 0.015}) {
+    SCOPED_TRACE(noise);
+    DockConfig config;
+    config.wheel_noise = noise;
+    DockWorld world(config);
+    world.x = 0.0;
+    world.Run(2.0, 0.0, 0.0);
+    ASSERT_TRUE(world.est.StartAtContacts(world.t));
+    EXPECT_EQ(world.est.start_heading(), StartHeading::kContacts);
+    // The limit of mowbite_safety and the follower on the Tron: 0.03 m on the station, 0.09 more per m away from it.
+    const auto within = [&] {
+      const Pose2 at = world.est.pose();
+      return world.est.PositionAccuracy(world.t) <= 0.03 + 0.09 * std::hypot(at.x, at.y);
+    };
+    for (int i = 0; i < 10; i++) {
+      world.Run(1.0, 0.1, 0.0);
+      ASSERT_TRUE(within()) << i;
+    }
+    EXPECT_NEAR(world.est.pose().x, -1.0, 0.01);
+    EXPECT_NEAR(world.est.pose().y, 0.0, 0.01);
+    world.Run(150.0, 0.0, 0.0);
+    ASSERT_TRUE(within());
+    // Back as slow as onto the contacts, and past the station as the way back may lead.
+    for (int i = 0; i < 26; i++) {
+      world.Run(1.0, -0.04, 0.0);
+      ASSERT_TRUE(within()) << i;
+    }
+    EXPECT_NEAR(world.est.pose().x, 0.04, 0.01);
+  }
+}
+
+TEST(DockEstimator, TheContactsStartEndsAfterItsWayAndItsTime) {
+  DockConfig config;
+  config.wheel_noise = 0.0125;
+  DockWorld far(config);
+  far.x = 0.0;
+  far.Run(2.0, 0.0, 0.0);
+  ASSERT_TRUE(far.est.StartAtContacts(far.t));
+  far.Run(22.0, 0.1, 0.0);
+  EXPECT_TRUE(far.est.Good(far.t));
+  far.Run(2.0, 0.1, 0.0);
+  EXPECT_FALSE(far.est.has_estimate());
+  DockWorld late(config);
+  late.Run(2.0, 0.0, 0.0);
+  ASSERT_TRUE(late.est.StartAtContacts(late.t));
+  late.Run(299.0, 0.0, 0.0);
+  EXPECT_TRUE(late.est.Good(late.t));
+  late.Run(2.0, 0.0, 0.0);
+  EXPECT_FALSE(late.est.Good(late.t));
+}
+
+TEST(DockEstimator, NoContactsStartUnmeasuredMovingOrWithoutTheDockedHeading) {
+  DockWorld unmeasured;
+  unmeasured.Run(2.0, 0.0, 0.0);
+  EXPECT_FALSE(unmeasured.est.StartAtContacts(unmeasured.t));
+  DockConfig config;
+  config.wheel_noise = 0.0125;
+  DockWorld moving(config);
+  moving.Run(2.0, 0.1, 0.0);
+  EXPECT_FALSE(moving.est.StartAtContacts(moving.t));
+  DockEstimator unknown(config);
+  unknown.AddMotion(Motion{1.0, 0.0, 0.0, 0.0, true});
+  EXPECT_FALSE(unknown.StartAtContacts(1.0));
+  EXPECT_FALSE(unknown.has_estimate());
+}
+
+// A docking by the marker right after a way out by the wheels: the marker starts anew, and its loss ends the estimate
+// as always.
+TEST(DockEstimator, TheMarkerStartsAnEstimateOfItsOwn) {
+  DockConfig config = TronConfig();
+  config.wheel_noise = 0.0125;
+  DockWorld world(config);
+  world.x = 0.0;
+  world.Run(2.0, 0.0, 0.0);
+  ASSERT_TRUE(world.est.StartAtContacts(world.t));
+  world.Run(10.0, 0.1, 0.0);
+  ASSERT_TRUE(world.est.Good(world.t));
+  world.Run(0.2, 0.0, 0.0, true);
+  EXPECT_FALSE(world.est.has_estimate());
+  world.Run(3.0, 0.0, 0.0, true);
+  ASSERT_TRUE(world.est.has_estimate());
+  EXPECT_EQ(world.est.start_heading(), StartHeading::kMarker);
+  world.Run(4.0, -0.1, 0.0, true);
+  EXPECT_TRUE(world.est.Good(world.t));
+  world.Run(2.0, -0.1, 0.0);
+  EXPECT_FALSE(world.est.Good(world.t));
+}
+
+// The camera measures and sees nothing it can use yet: the wheels do not stand in for the marker meanwhile.
+TEST(DockEstimator, TheMarkerMeasuresAndTheWheelsEnd) {
+  DockConfig config = TronConfig();
+  config.wheel_noise = 0.0125;
+  DockWorld world(config);
+  world.x = 0.0;
+  world.Run(2.0, 0.0, 0.0);
+  ASSERT_TRUE(world.est.StartAtContacts(world.t));
+  EXPECT_TRUE(world.est.by_wheels());
+  world.est.MarkerMeasures();
+  EXPECT_FALSE(world.est.has_estimate());
+  world.Run(3.0, 0.0, 0.0, true);
+  ASSERT_TRUE(world.est.has_estimate());
+  world.est.MarkerMeasures();
+  EXPECT_TRUE(world.est.has_estimate());
 }

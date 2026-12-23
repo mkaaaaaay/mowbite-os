@@ -25,10 +25,10 @@ constexpr double kUndockShortest = 0.8;
 constexpr double kUndockStep = 0.1;
 }  // namespace
 
-std::optional<double> LogicCore::UndockDistance(double x, double y) const {
+std::optional<double> LogicCore::UndockDistance(double x, double y, double at_most) const {
   // The way off the station runs against the way in, whichever way the mower faces.
   const double way_in = dock_ ? dock_->heading : 0.0;
-  const double longest = config_.undock.distance;
+  const double longest = std::min(config_.undock.distance, at_most);
   const double shortest = std::min(longest, kUndockShortest);
   // The end in an area, and the whole way there clear of the obstacles and the inactive areas; out of one the station
   // stands in it may lead.
@@ -48,8 +48,8 @@ std::optional<double> LogicCore::UndockDistance(double x, double y) const {
   return std::nullopt;
 }
 
-Reason LogicCore::UndockEndProblem(double x, double y) const {
-  if (UndockDistance(x, y)) return {};
+Reason LogicCore::UndockEndProblem(double x, double y, double at_most) const {
+  if (UndockDistance(x, y, at_most)) return {};
   const double distance = std::min(config_.undock.distance, kUndockShortest);
   return Reason("DOCK_UNREACHABLE", "Leaving the docking station " + Metres(distance) + " m " + LeaveWords() +
                                         " ends outside of the mowing and navigation areas or on an inactive one: let "
@@ -80,7 +80,28 @@ Reason LogicCore::AccuracyReason(float accuracy, double limit) const {
   return Reason("POSITION_ACCURACY", text).With("accuracy", accuracy).With("limit", limit);
 }
 
+Reason LogicCore::DockPositionProblem() const {
+  return PositionLacks(false);
+}
+
+bool LogicCore::DocksWithoutFix() const {
+  return docking_part_.Guided(CoreFacts(*this));
+}
+
+bool LogicCore::DockedLast() const {
+  return docking_part_.learner().docked_last();
+}
+
 Reason LogicCore::PositionProblem(bool need_heading) const {
+  Reason why = PositionLacks(need_heading);
+  if (why.empty() || !DockContact() || !config_.undock.by_wheels) return why;
+  const Reason wheels = undocking_.WheelsProblem(CoreFacts(*this));
+  if (wheels.empty()) return {};
+  why.message += "; " + wheels.message;
+  return why;
+}
+
+Reason LogicCore::PositionLacks(bool need_heading) const {
   if (!pose_) return Reason("NO_POSITION", "No position from the localization");
   // On the docking station the reference check sets the heading, and it wants a better position; until then the
   // spread of the heading counts not.
