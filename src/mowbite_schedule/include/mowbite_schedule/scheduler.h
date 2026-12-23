@@ -158,6 +158,8 @@ class Scheduler {
   // The start did not reach the logic (detail: storage, service).
   void StartFailed(const std::string& run_id, const std::string& detail);
   void OnRunStatus(const RunStatus& status);
+  // A stop that found the mower at rest: a plan that waits for its start is over for its day.
+  void OnRestStop();
   // The answer of the logic to the areas left out of a run (DropTasks); one refused or not sent goes again with the
   // next phase of the run.
   void OnDropAnswer(const std::string& run_id, bool accepted);

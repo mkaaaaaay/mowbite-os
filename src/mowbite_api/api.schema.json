@@ -21321,7 +21321,7 @@
       "type": "object"
     },
     "stop": {
-      "description": "mowbite/stop, writable without a login: stops the mower like STOP at the mower, unless it is proven at rest (standing, blade still, no job; then nothing is latched, and a mower that waits to go on with its job by itself no longer does). Any text stops; one with a valid client gets the answer on mowbite/stop/response/<client>. Only emergency.reset or STOP held at the mower end the stop. Not a replacement for STOP at the mower: without broker, bridge or answer nothing is known to have stopped",
+      "description": "mowbite/stop, writable without a login: stops the mower like STOP at the mower, unless it is proven at rest (standing, blade still, no job; then nothing is latched, a mower that waits to go on with its job or for the start of a plan no longer does, and its drive home from the lawn is put off). Any text stops; one with a valid client gets the answer on mowbite/stop/response/<client>. Only emergency.reset or STOP held at the mower end the stop. Not a replacement for STOP at the mower: without broker, bridge or answer nothing is known to have stopped",
       "properties": {
         "client": {
           "pattern": "^[A-Za-z0-9._-]{1,64}$",
@@ -39140,7 +39140,7 @@
       "push": false
     },
     "start_canceled": {
-      "description": "The announcement was canceled",
+      "description": "The announcement was canceled, or a stop at rest ended the wait of the plan (rpc)",
       "detail": "Its source: emergency, rpc, undocked or hold",
       "more": null,
       "push": false

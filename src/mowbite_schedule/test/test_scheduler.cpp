@@ -413,6 +413,21 @@ TEST_F(SchedulerTest, T12_WaitsForTheBattery) {
   EXPECT_TRUE(scheduler_->StateJson()["waiting"].is_null());
 }
 
+TEST_F(SchedulerTest, AStopAtRestEndsTheWaitForTheBattery) {
+  Make(File());
+  Facts facts = Good(At(kMonday, "10:00"));
+  facts.battery = 60;
+  scheduler_->OnRestStop();
+  EXPECT_FALSE(Tick(facts).start);
+  EXPECT_EQ(Words(), (Lines{"waiting_battery 60"}));
+  scheduler_->OnRestStop();
+  EXPECT_TRUE(scheduler_->StateJson()["waiting"].is_null());
+  facts.wall = At(kMonday, "11:00");
+  facts.battery = 90;
+  EXPECT_FALSE(Tick(facts).start);
+  EXPECT_EQ(Words(), (Lines{"waiting_battery 60", "start_canceled rpc"}));
+}
+
 TEST_F(SchedulerTest, T12_BatteryStillLowAfterTwoHours) {
   Make(File());
   Facts facts = Good(At(kMonday, "10:00"));
@@ -496,6 +511,22 @@ TEST_F(SchedulerTest, WaitEndsSilentlyWhenSwitchedOff) {
   EXPECT_TRUE(out.state_changed);
   EXPECT_TRUE(scheduler_->StateJson()["waiting"].is_null());
   EXPECT_EQ(Words(), (Lines{"waiting_battery 60"}));
+}
+
+TEST_F(SchedulerTest, AStopAtRestEndsTheWaitForTheWeather) {
+  Make(File({{"skip_forecast", 1}, {"forecast_hours", 2}}));
+  const Output out = TickAt(kMonday, "10:00");
+  ASSERT_TRUE(out.weather);
+  scheduler_->OnRestStop();
+  Weather weather;
+  weather.id = out.weather->id;
+  weather.ok = true;
+  weather.has_rain = true;
+  weather.rain_hour_mm = {0.0, 0.0};
+  scheduler_->OnWeather(weather);
+  EXPECT_FALSE(TickAt(kMonday, "10:00", 1).start);
+  EXPECT_FALSE(TickAt(kMonday, "10:01").start);
+  EXPECT_EQ(Words(), (Lines{"start_canceled rpc"}));
 }
 
 TEST_F(SchedulerTest, T14_ForecastAsksTheWeather) {

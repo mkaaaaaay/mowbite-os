@@ -214,6 +214,14 @@ void Scheduler::EndWait(const char* battery_word, const char* hold_word) {
   else Log(hold_word, nullptr, nullptr, wait.key);
 }
 
+void Scheduler::OnRestStop() {
+  if (!waiting_ && !pending_) return;
+  Log("start_canceled", "rpc", nullptr, waiting_ ? waiting_->key : pending_->key);
+  waiting_.reset();
+  pending_.reset();
+  out_.state_changed = true;
+}
+
 void Scheduler::Decide(const PlanKey& key, const std::string& what, json detail) {
   Log(what, std::move(detail), nullptr, key);
   if (waiting_ && waiting_->key == key) {

@@ -58,7 +58,7 @@ struct mowbite_journal::CoreTraits<mowbite_schedule::Scheduler> {
   static constexpr const char* kName = "schedule";
   using Config = mowbite_schedule::SchedulerStart;
   MOWBITE_JOURNAL_METHODS(&S::Tick, &S::OnWeather, &S::OnStartAnswer, &S::StartFailed, &S::OnRunStatus, &S::SetSchedule,
-                          &S::SetLeftovers, &S::TakeOutput, &S::OnDropAnswer);
+                          &S::SetLeftovers, &S::TakeOutput, &S::OnDropAnswer, &S::OnRestStop);
 
   // Every call with a place or the wall clock, for a copy of a journal without its place (mowbite_replay anonymize).
   template <typename A>

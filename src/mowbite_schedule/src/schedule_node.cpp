@@ -16,6 +16,7 @@
 #include <mowbite_msgs/msg/rpc_request.hpp>
 #include <mowbite_msgs/msg/rpc_response.hpp>
 #include <mowbite_msgs/msg/run_status.hpp>
+#include <mowbite_msgs/msg/safety_status.hpp>
 #include <mowbite_msgs/msg/schedule_notice.hpp>
 #include <mowbite_msgs/msg/weather.hpp>
 #include <mowbite_msgs/msg/weather_request.hpp>
@@ -33,6 +34,7 @@
 #include "mowbite_hold/file_writer.h"
 #include "mowbite_logic/logic_params.h"
 #include "mowbite_logic/mowing_plan.h"
+#include "mowbite_logic/rest_stops.h"
 #include "mowbite_schedule/schedule_journal.h"
 #include "mowbite_schedule/schedule_rpc.h"
 #include "mowbite_time/clock_guard.h"
@@ -163,6 +165,12 @@ class ScheduleNode : public rclcpp::Node {
     run_sub_ = create_subscription<mowbite_msgs::msg::RunStatus>(
         "logic/run", LatchedQos(1), [this](const mowbite_msgs::msg::RunStatus::ConstSharedPtr& msg) {
           core_.Call<&Scheduler::OnRunStatus>(RunStatus{msg->run_id, PhaseOf(msg->phase), msg->end_code, msg->detail});
+          Carry();
+        });
+    safety_sub_ = create_subscription<mowbite_msgs::msg::SafetyStatus>(
+        "safety/status", 10, [this](const mowbite_msgs::msg::SafetyStatus::ConstSharedPtr& msg) {
+          if (!rest_stops_.Another(msg->rest_stops)) return;
+          core_.Call<&Scheduler::OnRestStop>();
           Carry();
         });
     weather_sub_ = create_subscription<mowbite_msgs::msg::Weather>(
@@ -576,6 +584,8 @@ class ScheduleNode : public rclcpp::Node {
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr map_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr params_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::RunStatus>::SharedPtr run_sub_;
+  rclcpp::Subscription<mowbite_msgs::msg::SafetyStatus>::SharedPtr safety_sub_;
+  mowbite_logic::RestStops rest_stops_;
   rclcpp::Subscription<mowbite_msgs::msg::Weather>::SharedPtr weather_sub_;
   rclcpp::TimerBase::SharedPtr timer_;
   std::unique_ptr<mowbite_watch::Attached> watch_;
