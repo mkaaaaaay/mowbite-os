@@ -309,7 +309,7 @@ class TestSetupMotion(unittest.TestCase):
         p = self.probe
         self.start("driver_end")
         entry = self.passed("driver_end", 60)
-        self.assertGreater(entry["values"][0]["value"], 1.0)
+        self.assertGreater(entry["values"][0]["value"], 0.0)
         with open(os.path.join(DATA, "driver_exit.json")) as f:
             note = json.load(f)
         self.assertEqual((note["exit_code"], note["restart"]), (3, 1), note)

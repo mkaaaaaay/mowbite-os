@@ -153,6 +153,7 @@ struct Mower {
                                     (fw ? Bit("FIRMWARE_INCOMPATIBLE") : 0u);
         hardware.latch_count = 1;
         hardware.telemetry_ok = false;
+        if (new_source) hardware.source += "'";
         hearing_at = now + 0.8;
         odom_from = now + odom_delay;
       } else {
@@ -235,7 +236,7 @@ struct Mower {
     if (silent_until < 0) silence_last = false;
     if (program.TakeEnd()) {
       program.OnEndAnswer(true, "", now, kWall + now);
-      gone_until = now + 3.0;
+      gone_until = now + gone_s;
     }
     for (const Event& event : program.TakeEvents()) {
       json details = event.details;
@@ -558,6 +559,9 @@ struct Mower {
   bool go_on = true;
   int go_ons = 0;
   bool comes_back = true;
+  // How long hw/status is away between the driver that ended and the new one, and whether that is a new one.
+  double gone_s = 3.0;
+  bool new_source = true;
   double hold_without_host = 0.2;
   double watchdog_s = 0.5;
   bool on_ground = false;
@@ -1006,6 +1010,21 @@ TEST(Motion, DriverEndComesBackLatchedAndIsReleased) {
   ASSERT_EQ(late.Start("driver_end"), "");
   end = late.RunToEnd(30);
   EXPECT_EQ(end["state"], "ok") << end.dump();
+
+  // It is back sooner than one hw/status takes to miss.
+  Mower quick;
+  quick.gone_s = 0.05;
+  ASSERT_EQ(quick.Start("driver_end"), "");
+  end = quick.RunToEnd(30);
+  EXPECT_EQ(end["state"], "ok") << end.dump();
+  EXPECT_NEAR(ValueOf(quick.StepState("driver_end"), "return")["value"].get<double>(), 0.85, 0.1);
+
+  // The driver that was to end is silent for a while and goes on.
+  Mower same;
+  same.new_source = false;
+  ASSERT_EQ(same.Start("driver_end"), "");
+  end = same.RunToEnd(30);
+  EXPECT_EQ(end["reason"], "NO_RETURN") << end.dump();
 
   Mower gone;
   gone.comes_back = false;

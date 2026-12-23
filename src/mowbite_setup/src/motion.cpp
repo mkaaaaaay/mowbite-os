@@ -31,10 +31,6 @@ constexpr double kStartedSpeed = 0.02;
 // Time constant of the filtered speeds (s); a gap in hw/wheel_odom this long starts the filter anew (s).
 constexpr double kWheelFilter = 0.2;
 constexpr double kWheelGap = 0.2;
-// hw/status away this long after hw/end: the driver ended, the next one is the new driver (s). It is back once it hears
-// its board and shows no emergency but those of the step: what a driver reports while it starts (a missing input, a
-// service not ready yet) ends within return_max, else the step fails with NO_RETURN.
-constexpr double kDriverGap = 0.5;
 // The wheels turn once both reach this share of the speed asked for (a part of wheels measures speed_min to speed_max
 // times it), and a wheel that is to stand turns at most at kStillShare of it.
 constexpr double kTurnShare = 0.5;
@@ -138,13 +134,14 @@ void Program::OnWheels(double left, double right, double now, double stamp) {
   }
 }
 
-// A step driver_end waits for the new driver: hw/status after a gap, from a driver that hears its board and shows no
-// emergency but those of the step.
+// A step driver_end waits for the new driver: hw/status from another publisher than before hw/end, however soon it
+// comes. It is back once it hears its board and shows no emergency but those of the step: what a driver reports while
+// it starts (a missing input, a service not ready yet) ends within return_max, else the step fails with NO_RETURN.
 void Program::NoteDriverBack(const Hardware& hardware, double now) {
   if (!run_ || StepOf(*run_).check != "driver_end" || run_->drive != Drive::kReturn || run_->returned >= 0) return;
-  if (hardware_at_ >= 0 && now - hardware_at_ > kDriverGap) run_->gap = true;
+  if (hardware.source != run_->source) run_->renewed = true;
   const bool settled = (hardware.emergency_reason & ~(run_->expected | LatchBit() | ReturnBits())) == 0;
-  if (run_->gap && hardware.telemetry_ok && settled) run_->returned = now;
+  if (run_->renewed && hardware.telemetry_ok && settled) run_->returned = now;
 }
 
 void Program::SetTrack(double track) {
@@ -343,7 +340,7 @@ void Program::NextPass(double now, double wall) {
     return;
   }
   run.trigger = run.stood = run.silence_end = run.returned = -1;
-  run.gap = false;
+  run.renewed = false;
   run.expected = 0;
   run.armed = false;
   run.asked = false;
@@ -481,6 +478,7 @@ void Program::TickDrive(double now, double wall) {
           run.asked_at = now;
         } else if (step.check == "driver_end") {
           end_due_ = true;
+          run.source = hardware_.source;
           run.asked = true;
           run.asked_at = now;
         }
@@ -533,8 +531,8 @@ void Program::TickDrive(double now, double wall) {
         run.stood = run.returned;
         EnterDrive(Drive::kQuiet, now, wall);
       } else if (now - run.trigger > step.Number("return_max")) {
-        const std::string shown =
-            run.gap ? ", it shows " + mowbite_api::EmergencyNames(static_cast<int>(hardware_.emergency_reason)) : "";
+        const int reason = static_cast<int>(hardware_.emergency_reason);
+        const std::string shown = run.renewed ? ", it shows " + mowbite_api::EmergencyNames(reason) : "";
         DriveFail("NO_RETURN",
                   "The driver was not back within " + std::to_string(step.Number("return_max")) + " s" + shown,
                   {{"limit", step.Number("return_max")}}, now, wall);

@@ -44,6 +44,8 @@ struct Hardware {
   double blade_rpm = 0;
   // The stamp of hw/status on the clock of the driver, below 0 for none.
   double stamp = -1;
+  // The publisher hw/status came from: every start of a driver is another one.
+  std::string source;
 };
 
 // One input of hw/inputs.
@@ -460,8 +462,10 @@ class Program {
     double stood = -1;
     double silence_end = -1;
     double returned = -1;
-    // driver_end: hw/status was away after hw/end; the new driver counts once it hears its board.
-    bool gap = false;
+    // driver_end: the driver hw/end went to, and whether hw/status came from another one since; that one counts once it
+    // hears its board.
+    std::string source;
+    bool renewed = false;
     double keep = 0;
     std::optional<Command> command;
     double move_began = -1;

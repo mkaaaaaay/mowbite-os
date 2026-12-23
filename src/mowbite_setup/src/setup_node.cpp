@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <geometry_msgs/msg/twist.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mowbite_component/node_options.h>
@@ -218,7 +219,8 @@ class SetupNode : public rclcpp::Node {
           if (!done.ok) RCLCPP_ERROR(get_logger(), "Cannot write %s: %s", done.path.c_str(), done.error.c_str());
         });
 
-    hw_sub_ = create_subscription<HardwareStatus>("hw/status", 10, [this](HardwareStatus::ConstSharedPtr msg) {
+    hw_sub_ = create_subscription<HardwareStatus>("hw/status", 10, [this](HardwareStatus::ConstSharedPtr msg,
+                                                                          const rclcpp::MessageInfo& info) {
       Hardware hardware;
       hardware.emergency_reason = msg->emergency_reason;
       hardware.latch_count = msg->latch_count;
@@ -240,6 +242,8 @@ class SetupNode : public rclcpp::Node {
       hardware.link_errors = msg->link_errors;
       const double stamp = rclcpp::Time(msg->stamp).seconds();
       hardware.stamp = stamp > 0 ? stamp : -1;
+      const auto& gid = info.get_rmw_message_info().publisher_gid.data;
+      hardware.source.assign(std::begin(gid), std::end(gid));
       std::lock_guard<std::mutex> lock(mutex_);
       program_->OnHardware(hardware, MonotonicSeconds());
     });
