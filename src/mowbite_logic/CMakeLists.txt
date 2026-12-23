@@ -34,7 +34,7 @@ add_library(mowbite_logic_core STATIC src/reasons.cpp src/logic_core.cpp src/are
   src/logic_params.cpp src/undocking.cpp src/docking.cpp src/geometry.cpp src/home_watch.cpp
   src/storage.cpp src/logic_dock.cpp src/logic_undock.cpp src/logic_home.cpp src/logic_job.cpp src/direct_route.cpp
   src/logic_recording.cpp src/logic_run.cpp src/logic_calibration.cpp src/logic_setup.cpp src/logic_charge.cpp
-  src/logic_align.cpp src/marker_dock.cpp src/logic_marker.cpp src/logic_release.cpp src/core_access.cpp src/logic_parts.cpp
+  src/logic_align.cpp src/marker_dock.cpp src/logic_marker.cpp src/logic_emergency.cpp src/logic_release.cpp src/core_access.cpp src/logic_parts.cpp
   src/logic_schedule.cpp src/logic_continue.cpp src/logic_unattended.cpp src/logic_remote.cpp
   src/logic_going_home.cpp src/blade_load.cpp
   src/logic_undocking.cpp src/logic_docking.cpp src/logic_mowing.cpp src/logic_obstacle.cpp src/logic_sensors.cpp
