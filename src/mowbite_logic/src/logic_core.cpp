@@ -760,7 +760,7 @@ Reason LogicCore::MowProblem(const std::vector<std::string>& tasks, bool need_he
     return Reason("BLADE_NOT_RELEASED", "The driver does not let the blade turn (hw/capabilities blade_allowed): "
                                         "mowing with the blade does not start");
   }
-  if (hw_.rain) return Reason("RAIN", "Rain detected");
+  if (hw_.rain && config_.rain_mode != 0) return Reason("RAIN", "Rain detected");
   if (!hw_.battery_ok) return Reason("BATTERY_LOW", "No battery level from the driver");
   char text[160];
   // Below empty mowing would go home at once.

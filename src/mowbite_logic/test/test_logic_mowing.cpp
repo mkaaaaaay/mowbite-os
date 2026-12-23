@@ -125,8 +125,10 @@ TEST(LogicMowing, StartRefusedWithAReasonAndAnEvent) {
       {"NO_MOWING_AREA", [](TestCore& c) { c.OnMowMap({{"bed", "", false}}, Reason()); }},
       {"BUSY", [](TestCore& c) { c.OnAction("recording.start"); }},
   };
+  LogicConfig config;
+  config.rain_mode = 1;
   for (const auto& test : cases) {
-    TestCore core = Ready();
+    TestCore core = Ready(config);
     EXPECT_TRUE(Enabled(core, "mowing.start"));
     test.spoil(core);
     core.TakeEvents();
@@ -142,6 +144,17 @@ TEST(LogicMowing, StartRefusedWithAReasonAndAnEvent) {
     EXPECT_TRUE(refused->details.contains("severity")) << test.why;
     EXPECT_FALSE(refused->details["message"].get<std::string>().empty()) << test.why;
   }
+}
+
+// rain_mode 0: the mower takes no notice of rain, at the start as well.
+TEST(LogicMowing, WithRainModeOffItStartsInRain) {
+  TestCore core = Ready();
+  HardwareSnapshot rain = Healthy();
+  rain.rain = true;
+  core.OnHardwareStatus(rain);
+  EXPECT_TRUE(Enabled(core, "mowing.start"));
+  EXPECT_EQ(core.OnAction(kStart), ActionResult::kDone);
+  EXPECT_TRUE(core.Mowing());
 }
 
 // mow_with_blade on a mower whose driver does not let the blade turn, or has not said so yet: nothing starts.

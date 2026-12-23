@@ -409,7 +409,9 @@ TEST(Undock, TheStateNamesTheJobFromUndockingOn) {
 }
 
 TEST(Undock, WhatChangedMeanwhileKeepsMowingFromStarting) {
-  TestCore core = Docked();
+  LogicConfig config = Tron();
+  config.rain_mode = 1;
+  TestCore core = Docked(kLawn, config);
   StartUndocking(core);
   ChargedOff(core);
   Out(core);

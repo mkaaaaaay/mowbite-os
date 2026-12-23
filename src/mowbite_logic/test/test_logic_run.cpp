@@ -408,7 +408,9 @@ TEST(ScheduleAnnouncement, AStartByHandFromBeforeTheCancelCarriesNoSource) {
 }
 
 TEST(ScheduleAnnouncement, TheCheckAfterItRefuses) {
-  TestCore core = Docked();
+  LogicConfig config = Tron();
+  config.rain_mode = 1;
+  TestCore core = Docked(kNoon, config);
   ASSERT_TRUE(core.StartRun(Plan(), Reason(), 0).empty());
   core.TakeEvents();
   core.TakeRuns();
@@ -894,7 +896,9 @@ TEST(ScheduleRunEnd, TheEndKeepsTheActionsChangeOfItsStep) {
 
 // What changed while the run left the station refuses mowing after UNDOCKED, and the run ends REFUSED with it.
 TEST(ScheduleRunEnd, ARefusalAfterUndockingEndsItRefused) {
-  TestCore core = Docked();
+  LogicConfig config = Tron();
+  config.rain_mode = 1;
+  TestCore core = Docked(kNoon, config);
   ASSERT_TRUE(core.StartRun(Plan(), Reason(), 0).empty());
   core.OnTick(kAnnounceS);
   ASSERT_TRUE(core.OnDockCheck(true, kStartX, kDock.y, 0.02f, "").empty());
