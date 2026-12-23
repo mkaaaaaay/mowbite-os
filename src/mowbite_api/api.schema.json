@@ -35593,7 +35593,7 @@
       },
       "UNHEALTHY": {
         "class": "symptom",
-        "description": "After the update the mower did not come up healthy and goes back",
+        "description": "After the update the mower did not come up healthy: a component goes back, a kernel that ran confirmed before keeps running",
         "fields": {},
         "resume": "auto",
         "severity": "warning",
@@ -35766,7 +35766,7 @@
       },
       "UNHEALTHY": {
         "class": "symptom",
-        "description": "After the update the mower did not come up healthy and goes back",
+        "description": "After the update the mower did not come up healthy: a component goes back, a kernel that ran confirmed before keeps running",
         "fields": {},
         "resume": "auto",
         "severity": "warning",
@@ -40945,7 +40945,7 @@
       },
       "UNHEALTHY": {
         "class": "symptom",
-        "description": "After the update the mower did not come up healthy and goes back",
+        "description": "After the update the mower did not come up healthy: a component goes back, a kernel that ran confirmed before keeps running",
         "fields": {},
         "resume": "user",
         "severity": "error",

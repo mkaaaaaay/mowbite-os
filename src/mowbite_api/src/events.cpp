@@ -1921,7 +1921,8 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "An earlier update did not finish.",
            "Wait a moment, the mower goes back to the version before automatically."}}}}},
       {"UNHEALTHY",
-       {"After the update the mower did not come up healthy and goes back",
+       {"After the update the mower did not come up healthy: a component goes back, a kernel that ran confirmed before "
+        "keeps running",
         {},
         {{"de",
           {"Problem nach dem Update",
