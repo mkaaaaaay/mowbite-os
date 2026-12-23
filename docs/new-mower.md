@@ -405,13 +405,14 @@ Values to measure before trusting or raising them:
   jumping accuracy values cause the mower to skip lawn segments. Keep it no better than what you measured while
   driving, and count an RTK fixed solution the receiver itself doubts as float (Tron: GST above 0.10 m, the accuracy
   mowing needs anyway). Set `rtk_float_counts` true only if the driver gives float the receiver's error estimate of
-  that very epoch and a figure above 0.10 m without one: float of 0.10 m or better then counts for the position, never
-  for the heading. It only bridges an estimate that RTK fixed set and that it agrees with: for a minute at most
-  until RTK fixed counts again, moving it by 0.20 m at most (what the wheels slip counts too, so measure it on your
-  steepest lawn first), not after an RTK fixed that contradicts it, at `speed_slow`, not closer than `float_edge_distance` to a hard edge of the map,
-  and never for a recording, the docking station or a start after a wait for the position. The first RTK fixed
-  after it is checked against that estimate, taken as no surer than the last float fix said of itself; a docking
-  try waits once for RTK fixed at the gate, a second float there counts as a miss.
+  that very epoch and a figure above 0.10 m without one, or on corrections it would not count RTK fixed on (old, of
+  unknown age, not from the expected source): float of 0.10 m or better then counts for the position, never for the
+  heading. It only bridges an estimate that RTK fixed set and that it agrees with: for a minute at most until RTK
+  fixed counts again, moving it by 0.20 m at most (what the wheels slip counts too, so measure it on your steepest
+  lawn first), not after an RTK fixed that contradicts it, at `speed_slow`, not closer than `float_edge_distance` to a
+  hard edge of the map, and never for a recording, the docking station or a start after a wait for the position. The
+  first RTK fixed after it is checked against that estimate, taken as no surer than the last float fix said of itself;
+  a docking try waits once for RTK fixed at the gate, a second float there counts as a miss.
 - **Docking contacts:** Measure `contact_speed`, `dock_overshoot` (in meters, based on how late the board reports
   contact), `undock_contact_end_time` (above the measured drop time of the contact after leaving; Tron: 8 s), and
   `dock_wheel_current` (well above peak wheel current on the ramp; keep at 0 until measured). Keep `dock_learn_along`,

@@ -135,6 +135,15 @@ std::optional<GnssPose> GnssTracker::Update(const NmeaMessage& message, double n
   // The receiver's estimate where there is one, never better than least; the nominal figure without.
   auto accuracy = [&sigma](double nominal, double least) { return sigma ? std::max(*sigma, least) : nominal; };
   const double least = config_.min_accuracy_not_fixed_m;
+  // The age and the source of the corrections, which RTK fixed and float rest on.
+  std::optional<double> age = gga.correction_age_s;
+  // The host counts only while NTRIP is set up: corrections it passed before stay out of a fix over LoRa.
+  if (age && host_required_ && host_correction_age_s_) age = std::max(*age, *host_correction_age_s_);
+  const bool before_host = host_required_ && !host_correction_age_s_;
+  const bool fresh = !before_host && age && *age <= config_.max_correction_age_s;
+  // Without fresh corrections from the expected source a solution may rest on old or other data, and a fixed one the
+  // receiver itself doubts may be a wrong one: worth no more than float, however sure the receiver is.
+  const double doubtful_m = std::max(sigma.value_or(0.0), config_.accuracy_rtk_float_m);
   GnssPose pose;
   switch (gga.quality) {
     case static_cast<int>(FixQuality::kSingle):
@@ -146,19 +155,12 @@ std::optional<GnssPose> GnssTracker::Update(const NmeaMessage& message, double n
       pose.accuracy_m = accuracy(config_.accuracy_dgps_m, least);
       break;
     case static_cast<int>(FixQuality::kRtkFixed): {
-      std::optional<double> age = gga.correction_age_s;
-      // The host counts only while NTRIP is set up: corrections it passed before stay out of a fix over LoRa.
-      if (age && host_required_ && host_correction_age_s_) age = std::max(*age, *host_correction_age_s_);
-      const bool before_host = host_required_ && !host_correction_age_s_;
-      const bool fresh = !before_host && age && *age <= config_.max_correction_age_s;
       const bool uncertain = config_.gst_fixed_max_m > 0 && sigma && *sigma > config_.gst_fixed_max_m;
       if (fresh && !uncertain) {
         pose.solution = Solution::kRtkFixed;
         pose.accuracy_m = accuracy(config_.accuracy_rtk_fixed_m, config_.accuracy_rtk_fixed_m);
         break;
       }
-      // Without fresh corrections from the expected source the fix may rest on old or other data, and one the receiver
-      // itself doubts may be a wrong one: worth no more than float, however sure the receiver is.
       if (before_host) {
         fixed_before_host_++;
       } else if (!fresh) {
@@ -169,12 +171,12 @@ std::optional<GnssPose> GnssTracker::Update(const NmeaMessage& message, double n
         last_uncertain_sigma_m_ = *sigma;
       }
       pose.solution = Solution::kRtkFloat;
-      pose.accuracy_m = std::max(sigma.value_or(0.0), config_.accuracy_rtk_float_m);
+      pose.accuracy_m = doubtful_m;
       break;
     }
     case static_cast<int>(FixQuality::kRtkFloat):
       pose.solution = Solution::kRtkFloat;
-      pose.accuracy_m = accuracy(config_.accuracy_rtk_float_m, least);
+      pose.accuracy_m = fresh ? accuracy(config_.accuracy_rtk_float_m, least) : doubtful_m;
       break;
     case static_cast<int>(FixQuality::kDeadReckoning):
       pose.solution = Solution::kDeadReckoning;

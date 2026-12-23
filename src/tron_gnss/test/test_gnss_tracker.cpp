@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -282,6 +283,43 @@ TEST_F(TrackerTest, CorrectionAgeLeavesOtherFixTypesAlone) {
   ASSERT_TRUE(single);
   EXPECT_DOUBLE_EQ(single->accuracy_m, 3.0);
   EXPECT_EQ(tracker.old_corrections(), 0u);
+}
+
+// Float counts for the position from 0.10 m on (rtk_float_counts): only on corrections an RTK fixed could count on.
+TEST_F(TrackerTest, FloatOnOldOrOtherCorrectionsIsWorthTheNominalFigure) {
+  struct Case {
+    const char* name;
+    bool ntrip;
+    std::optional<double> host_age, age;
+    double accuracy;
+  } cases[] = {
+      {"fresh from NTRIP", true, 1.0, 1.0, 0.05},
+      {"at the limit", true, 1.0, 30.0, 0.05},
+      {"old at the receiver", true, 1.0, 120.0, 0.3},
+      {"old at the host", true, 120.0, 1.0, 0.3},
+      {"without its age", true, 1.0, std::nullopt, 0.3},
+      {"over LoRa with NTRIP set up", true, std::nullopt, 1.0, 0.3},
+      {"over LoRa without NTRIP", false, std::nullopt, 1.0, 0.05},
+      {"old over LoRa", false, std::nullopt, 120.0, 0.3},
+      {"over LoRa after ntrip.delete", false, 120.0, 1.0, 0.05},
+  };
+  double utc = 50000.0;
+  for (const Case& c : cases) {
+    tracker.SetHostCorrectionsRequired(c.ntrip);
+    tracker.SetHostCorrectionAge(c.host_age);
+    // The receiver is as sure as it gets, then less sure than the nominal figure.
+    for (double sigma : {0.05, 0.6}) {
+      utc += 1.0;
+      tracker.Update(Gst(utc, sigma), 0);
+      auto pose = tracker.Update(Gga(5, 52.0, 9.0, 60.0, utc, c.age), 0);
+      ASSERT_TRUE(pose) << c.name;
+      EXPECT_EQ(pose->solution, Solution::kRtkFloat) << c.name;
+      EXPECT_DOUBLE_EQ(pose->accuracy_m, std::max(sigma, c.accuracy)) << c.name;
+    }
+  }
+  // Only fixed solutions are counted down.
+  EXPECT_EQ(tracker.old_corrections(), 0u);
+  EXPECT_EQ(tracker.fixed_before_host(), 0u);
 }
 
 TEST(Tracker, CorrectionAgeLimitIsAParameter) {

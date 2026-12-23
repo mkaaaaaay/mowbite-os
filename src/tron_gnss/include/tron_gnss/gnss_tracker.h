@@ -19,8 +19,8 @@ using mowbite_gnss::Solution;
 struct GnssConfig {
   // Accuracy per fix type while the receiver gives no error estimate (GST) for the epoch. With one, the estimate
   // counts, never better than accuracy_rtk_fixed_m for RTK fixed (driving on Tron 1: p90 1.5 cm, 2026-11-15) and never
-  // better than min_accuracy_not_fixed_m for the rest. A fixed solution counted as float is worth no more than
-  // accuracy_rtk_float_m, whatever the receiver estimates.
+  // better than min_accuracy_not_fixed_m for the rest. A fixed solution counted as float, and float on corrections a
+  // fixed one would not count on, is worth no more than accuracy_rtk_float_m, whatever the receiver estimates.
   double accuracy_rtk_fixed_m = 0.02;
   double accuracy_rtk_float_m = 0.3;
   double accuracy_dgps_m = 1.0;
@@ -40,8 +40,8 @@ struct GnssConfig {
   double motion_min_way_m = 0.10;
   double motion_max_window_s = 1.5;
   double motion_straight_deg = 5.0;
-  // A receiver can hold RTK fixed for a while after its corrections stop. Fixed counts as float when the corrections are
-  // older than this or of unknown age.
+  // A receiver can hold RTK for a while after its corrections stop. Fixed counts as float when the corrections are
+  // older than this or of unknown age, float is then worth accuracy_rtk_float_m at best.
   double max_correction_age_s = 30.0;
   // RTK fixed counts as float while the receiver's own error estimate (GST, worst axis, 1 sigma) is above this, the
   // accuracy mowing needs anyway (max_position_accuracy), so that it stops no more often; 0 turns it off. The estimate
@@ -111,8 +111,9 @@ class GnssTracker {
   void SetHostCorrectionAge(const std::optional<double>& age_s) {
     host_correction_age_s_ = age_s;
   }
-  // While set, RTK fixed counts as float while no corrections of the host count: with NTRIP set up such a fix may
-  // rest on a LoRa base, which has a reference of its own (G24).
+  // While set, RTK fixed counts as float while no corrections of the host count, and float is worth
+  // accuracy_rtk_float_m at best: with NTRIP set up such a fix may rest on a LoRa base, which has a reference of its
+  // own (G24).
   void SetHostCorrectionsRequired(bool required) {
     host_required_ = required;
   }
