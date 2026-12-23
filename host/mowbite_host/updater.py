@@ -634,14 +634,15 @@ class Updater(KernelUpdates):
         until = time.monotonic() + HOLD_WAIT
         self._holding = True
         why = _why_no_hold(self.os_rpc.request_hold(HOLD_SECONDS))
-        while time.monotonic() < until:
+        # At least one look, also when the answer took all the time.
+        while True:
             if gate.hold_granted(self.paths, asked, time.time(), HOLD_SECONDS - 60):
                 # Granted only in IDLE; the files must still say so after it.
                 why = self._closed(jobs, self.carrier.active(), recovering=recovering, contacts=contacts)
                 if why is None:
                     return None
                 break
-            if self._abort.wait(0.5):
+            if time.monotonic() >= until or self._abort.wait(0.5):
                 break
         # No switch now: the mower is not held for nothing.
         self._release_hold()

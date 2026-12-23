@@ -544,6 +544,22 @@ class GateTest(Base):
         self.assertEqual(self.run_update("os")["reason"], "NO_HOLD")
         self.assertEqual(self.fake.holds[-1], 0)
 
+    # The answer took all the time there is for the hold: it was granted all the same.
+    def test_a_late_answer_still_counts(self):
+        self.bundle(A)
+        self.updater.check()
+        self.run_update("os")
+        self.bundle(B)
+        self.updater.check()
+        request_hold = self.fake.request_hold
+
+        def late(seconds):
+            answer = request_hold(seconds)
+            time.sleep(updater.HOLD_WAIT + 0.1)
+            return answer
+        self.fake.request_hold = late
+        self.assertEqual(self.run_update("os")["result"], "installed")
+
     # The OS holds no mower within 1800 s of a planned start: the gate waits with that reason and the time.
     def test_a_planned_start_soon_is_the_reason_of_the_gate(self):
         self.bundle(A)
