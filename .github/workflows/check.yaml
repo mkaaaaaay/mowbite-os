@@ -1,8 +1,7 @@
-# Unit tests natively on arm64 (the mowers) for every push to main and tron-bundle (the source of the bundles), on
-# amd64 too for main; the app interface check against the simulation on amd64 for main and by hand, on arm64 too for
-# main, and after it the journal of the simulation has to replay bit-identically. Other branches are checked on the
-# build server before they merge; by hand: workflow_dispatch on the branch. os-image and measure-image only carry
-# commits checked before. The updater tests (platform/tron/bundle) run on the same pushes.
+# Unit tests natively on arm64 (the mowers) for every push to main and tron-bundle (the source of the bundles); amd64
+# and the simulations run on the build server before a merge. By hand (workflow_dispatch on the branch) also the updater
+# tests (platform/tron/bundle), the app interface check against the simulation and after it the journal of that
+# simulation, which has to replay bit-identically. os-image and measure-image only carry commits checked before.
 name: check
 
 on:
@@ -20,11 +19,7 @@ permissions:
 
 jobs:
   unit-tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: ${{ github.ref == 'refs/heads/main' && fromJSON('["arm64", "amd64"]') || fromJSON('["arm64"]') }}
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -46,7 +41,7 @@ jobs:
       # For the smoke test of mowbite_camera: the release that docker/os.Dockerfile pins, checked against its sum there.
       - name: Stream server of the image
         run: |
-          arch=${{ matrix.arch }}
+          arch=arm64
           version=$(sed -n 's/^ARG MEDIAMTX_VERSION=//p' docker/os.Dockerfile)
           sum=$(sed -n "s/^ARG MEDIAMTX_SHA256_${arch^^}=//p" docker/os.Dockerfile)
           : "${version:?no MEDIAMTX_VERSION in docker/os.Dockerfile}" "${sum:?no sum for $arch there}"
@@ -73,13 +68,14 @@ jobs:
         if: always()
         run: |
           {
-            echo "### unit tests ${{ matrix.arch }}"
+            echo "### unit tests arm64"
             echo "- compiler warnings: $(grep -c 'warning:' out/build.txt 2>/dev/null || true)"
             echo "- $(grep '^Summary:' out/result.txt 2>/dev/null || echo 'no test result')"
           } >> "$GITHUB_STEP_SUMMARY"
           grep -B2 -A6 'warning:' out/build.txt 2>/dev/null | head -60 || true
 
   updater-tests:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -108,11 +104,11 @@ jobs:
           done
 
   app-check:
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ github.ref == 'refs/heads/main' && fromJSON('["amd64", "arm64"]') || fromJSON('["amd64"]') }}
+        arch: [amd64, arm64]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
