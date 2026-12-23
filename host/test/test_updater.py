@@ -882,6 +882,18 @@ class FlowTest(Base):
         self.assertEqual((last["result"], last["reason"]), ("refused", "BUSY"))
         self.assertEqual(os.readlink(self.paths.os.current), A)
 
+    # A mower that goes on with its job by itself is left to it by the automatic; by hand the update goes.
+    def test_the_automatic_waits_for_a_job_that_goes_on(self):
+        self.install(A)
+        self.bundle(B)
+        self.updater.check()
+        self.fake.session(waiting=True)
+        holds = len(self.fake.holds)
+        last = self.run_update("os", B, by_hand=False, gate_until=time.monotonic() + 0.3)
+        self.assertEqual((last["result"], last["reason"]), ("refused", "BUSY"))
+        self.assertEqual(len(self.fake.holds), holds)
+        self.assertEqual(self.run_update("os", B)["result"], "installed")
+
     # An OS that halts for want of room in data_dir goes back without blocking its revision.
     def test_no_room_does_not_block(self):
         self.install(A)

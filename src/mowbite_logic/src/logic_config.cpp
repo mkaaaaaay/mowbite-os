@@ -57,6 +57,8 @@ LogicConfig LoadLogicConfig(rclcpp::Node& node) {
   config.dock_max_position_accuracy = param("dock_max_position_accuracy", config.dock_max_position_accuracy);
   config.dock_accuracy_per_m = param("dock_accuracy_per_m", config.dock_accuracy_per_m);
   config.dock_reference_limit = param("dock_reference_limit", config.dock_reference_limit);
+  config.unattended_wait = param("unattended_wait", config.unattended_wait);
+  config.unattended_last = param("unattended_last", config.unattended_last);
   // undock_distance is a setting of params.set (LoadLogicParams), the rest is the platform's.
   config.undock.distance = param("undock_distance", config.undock.distance);
   config.undock.speed = param("undock_speed", config.undock.speed);

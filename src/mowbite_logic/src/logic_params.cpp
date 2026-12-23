@@ -39,6 +39,10 @@ std::string ConfigRangeProblem(const LogicConfig& config) {
     return "undock_speed, undock_stall_time, docking_speed, contact_speed and contact_timeout need to be above 0, "
            "gps_wait_time 0 or more";
   }
+  if (!finite({config.unattended_wait, config.unattended_last}) || !(config.unattended_wait >= 0) ||
+      !(config.unattended_last >= config.unattended_wait)) {
+    return "unattended_wait needs to be 0 or more, unattended_last at least unattended_wait";
+  }
   // G41: backwards straight and at most at the docking speed.
   const StuckConfig& s = config.stuck;
   if (!(s.back_distance > 0 && s.back_distance <= 0.5) ||

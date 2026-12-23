@@ -49,6 +49,8 @@ struct SessionRecord {
   // after a record not ended clean with an emergency holds as well (JudgeStart), without waiting for the write.
   bool emergency = false;
   bool charging = false;
+  // It goes on with its job by itself later: an update of the automatic waits for that.
+  bool waiting = false;
 };
 
 std::optional<SessionRecord> ParseSession(const std::string& text);

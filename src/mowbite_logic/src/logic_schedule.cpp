@@ -29,16 +29,25 @@ Reason SchedulePart::StartRun(CoreAccess core, const ScheduleRun& run, const Rea
     core.AddEvent("MOWING_REFUSED", std::move(details));
     return why;
   }
-  run_ = Run{run, RunPhase::kNone, now_s + kAnnounceS, std::nullopt, false, "", ""};
-  if (run.end_in_s > 0) run_->end_due = now_s + static_cast<double>(run.end_in_s);
-  SetRunPhase(core, RunPhase::kAnnouncing);
+  Announce(core, run, now_s, false);
   core.AddEvent("SCHEDULE_START", {{"seconds", static_cast<int>(kAnnounceS)},
                               {"until", static_cast<int64_t>(std::llround(now_s + core.clock_offset() + kAnnounceS))},
                               {"severity", "info"},
                               {"resume", "auto"}});
   core.Notify("Schedule: " + run.run_id + " starts in " + std::to_string(static_cast<int>(kAnnounceS)) + " s");
-  core.effects().SetDue<ActionsChanged>(true);
   return {};
+}
+
+void SchedulePart::Announce(CoreAccess core, const ScheduleRun& run, double now_s, bool continued) {
+  run_ = Run{run, RunPhase::kNone, now_s + kAnnounceS, std::nullopt, false, "", "", continued};
+  if (run.end_in_s > 0) run_->end_due = now_s + static_cast<double>(run.end_in_s);
+  SetRunPhase(core, RunPhase::kAnnouncing);
+  core.effects().SetDue<ActionsChanged>(true);
+}
+
+void SchedulePart::Withdraw(CoreAccess core, const std::string& source) {
+  RunEnds("CANCELED", source);
+  FinishRun(core);
 }
 
 void SchedulePart::WatchAnnouncement(CoreAccess core) {
@@ -60,8 +69,7 @@ void SchedulePart::CancelAnnouncement(CoreAccess core, const std::string& source
   if (!run_) return;
   core.AddEvent("SCHEDULE_START_CANCELED", {{"source", source}, {"severity", "info"}, {"resume", "auto"}});
   core.Notify("Schedule: the start of " + run_->request.run_id + " was canceled (" + source + ")");
-  RunEnds("CANCELED", source);
-  FinishRun(core);
+  Withdraw(core, source);
 }
 
 void SchedulePart::SetRunPhase(CoreAccess core, RunPhase phase) {

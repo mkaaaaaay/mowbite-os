@@ -53,7 +53,7 @@ std::optional<SessionRecord> ParseSession(const std::string& text) {
     return it != value.end() && it->is_boolean() && it->get<bool>();
   };
   return SessionRecord{state->get<std::string>(), job_id->get<std::string>(), boot_id->get<std::string>(),
-                       since->get<int64_t>(), clean->get<bool>(), flag("emergency"), flag("charging")};
+                       since->get<int64_t>(), clean->get<bool>(), flag("emergency"), flag("charging"), flag("waiting")};
 }
 
 std::string SessionText(const SessionRecord& record) {
@@ -63,7 +63,8 @@ std::string SessionText(const SessionRecord& record) {
                         {"since", record.since},
                         {"clean", record.clean},
                         {"emergency", record.emergency},
-                        {"charging", record.charging}}
+                        {"charging", record.charging},
+                        {"waiting", record.waiting}}
              .dump() +
          "\n";
 }

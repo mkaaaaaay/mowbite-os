@@ -12,6 +12,15 @@ namespace {
 // mowbite/hold goes out again this often while nothing changes.
 constexpr double kHoldMirrorS = 30.0;
 
+// waiting of robot_state in an answer: null without, from null while it is not known.
+json WaitingJson(const std::optional<WaitingData>& waiting) {
+  if (!waiting) return nullptr;
+  return {{"for", waiting->what},
+          {"since", waiting->since},
+          {"from", waiting->from ? json(*waiting->from) : json()},
+          {"until", waiting->until}};
+}
+
 }  // namespace
 
 // system.hold {"seconds": 0..1800, "owner"} of the updater: granted only in IDLE with nothing on its way; 0 lets go and
@@ -123,7 +132,8 @@ json LogicNode::HoldAnswerLocked() const {
               {"idle", core_.View().HoldAllowed() && !scheduled},
               {"emergency_reason", state.emergency_reason},
               {"next_start", next_start_ > 0 ? json(next_start_) : json()},
-              {"scheduled_start", scheduled}};
+              {"scheduled_start", scheduled},
+              {"waiting", WaitingJson(state.waiting)}};
 }
 
 // unix s while the logic holds, else 0. Called with the mutex held.

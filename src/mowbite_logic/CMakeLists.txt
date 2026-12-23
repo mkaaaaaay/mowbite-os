@@ -35,7 +35,7 @@ add_library(mowbite_logic_core STATIC src/reasons.cpp src/logic_core.cpp src/are
   src/storage.cpp src/logic_dock.cpp src/logic_undock.cpp src/logic_home.cpp src/logic_job.cpp src/direct_route.cpp
   src/logic_recording.cpp src/logic_run.cpp src/logic_calibration.cpp src/logic_setup.cpp src/logic_charge.cpp
   src/logic_align.cpp src/marker_dock.cpp src/logic_marker.cpp src/logic_release.cpp src/core_access.cpp src/logic_parts.cpp
-  src/logic_schedule.cpp src/logic_going_home.cpp
+  src/logic_schedule.cpp src/logic_continue.cpp src/logic_unattended.cpp src/logic_going_home.cpp
   src/logic_undocking.cpp src/logic_docking.cpp src/logic_mowing.cpp src/logic_obstacle.cpp src/logic_sensors.cpp
   src/station_keep_out.cpp src/logic_manual.cpp src/docking_history.cpp src/logic_alarm.cpp
   src/dock_learner.cpp src/inactive_area.cpp src/new_defaults.cpp)
@@ -74,7 +74,8 @@ if(BUILD_TESTING)
     test/test_marker_dock.cpp test/test_logic_marker.cpp test/test_logic_marker_guide.cpp test/test_logic_obstacle.cpp
     test/test_logic_drive_on.cpp test/test_station_keep_out.cpp test/test_logic_manual.cpp
     test/test_docking_history.cpp test/test_alarm.cpp test/test_dock_learner.cpp test/test_inactive_area.cpp
-    test/test_new_defaults.cpp)
+    test/test_new_defaults.cpp test/test_logic_continue.cpp
+    test/test_logic_unattended.cpp)
   target_link_libraries(mowbite_logic_test mowbite_logic_core)
 endif()
 

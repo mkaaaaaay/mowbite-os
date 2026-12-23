@@ -356,6 +356,11 @@ const Reason& MowingPart::PauseReason() const {
   return kNone;
 }
 
+const Reason& MowingPart::FaultReason() const {
+  static const Reason kNone;
+  return pause_ & kPauseFault ? pause_reasons_[3] : kNone;
+}
+
 void MowingPart::FillState(RobotStateData* s) const {
   const JobProgress& progress = job_.progress();
   s->current_area = progress.area;

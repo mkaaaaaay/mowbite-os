@@ -260,6 +260,7 @@ void Scheduler::Tick(const Facts& facts) {
       for (auto it = keys->begin(); it != keys->end();) it = stale(*it) ? keys->erase(it) : std::next(it);
     }
   }
+  DropWaitingRun();
   // T0: not released for the platform, the map waits for its confirmation, or switched off.
   if (!available() || !file_.schedule.enabled) {
     if (waiting_) {
@@ -286,6 +287,11 @@ void Scheduler::Tick(const Facts& facts) {
   }
   if (!due || pending_) return;
   const Plan* plan = PlanAt(file_.schedule, due->date, due->time);
+  // The announcement of a run that goes on makes room for the plan in the logic; the run is watched again if it goes on.
+  if (run_ && run_->continued && run_->phase == Phase::kAnnouncing) {
+    run_.reset();
+    out_.state_changed = true;
+  }
   if (run_) {
     Mark(*due);
     Log("skip_busy", PhaseName(run_->phase), nullptr, due);
@@ -523,7 +529,50 @@ void Scheduler::StartFailed(const std::string& run_id, const std::string& detail
   Log("start_failed", detail, nullptr, key);
 }
 
+std::optional<Scheduler::PlanKey> Scheduler::KeyOf(const std::string& run_id) {
+  const size_t split = run_id.find('T');
+  if (split == std::string::npos) return std::nullopt;
+  const std::optional<Date> date = ParseDate(run_id.substr(0, split));
+  const std::optional<int> minutes = ParseClockTime(run_id.substr(split + 1));
+  if (!date || !minutes) return std::nullopt;
+  return PlanKey{*date, *minutes};
+}
+
+void Scheduler::DropWaitingRun() {
+  const bool waits = !facts_.waiting_run.empty();
+  // Refused while the mower left the station: asked again until it takes it or stands idle without that run.
+  if (!waits && facts_.state == kIdle) wait_drop_.open = false;
+  const std::string run_id = waits ? facts_.waiting_run : wait_drop_.open ? wait_drop_.run_id : "";
+  const std::optional<PlanKey> key = KeyOf(run_id);
+  const Schedule& schedule = file_.schedule;
+  const Date today = schedule.zone.ToLocal(facts_.wall).date;
+  if (!key || (schedule.enabled && PlanAt(schedule, key->date, key->time) && !PausedAll(schedule, today))) {
+    wait_drop_ = WaitDrop();
+    return;
+  }
+  if (wait_drop_.run_id == run_id && facts_.mono - wait_drop_.at < kDropRetry) return;
+  wait_drop_ = WaitDrop{run_id, facts_.mono, true};
+  out_.drop = DropRequest{run_id, {}};
+}
+
+void Scheduler::TakeUp(const RunStatus& status) {
+  if (run_ || status.phase == Phase::kNone || status.phase == Phase::kEnded) return;
+  const std::optional<PlanKey> key = KeyOf(status.run_id);
+  if (!key) return;
+  Run run;
+  run.key = *key;
+  run.run_id = status.run_id;
+  if (const Plan* plan = PlanAt(file_.schedule, key->date, key->time)) run.area_ids = plan->areas;
+  // Its start is in the log already.
+  run.mowing = true;
+  run.continued = true;
+  run.drop_open = true;
+  run_ = std::move(run);
+  out_.state_changed = true;
+}
+
 void Scheduler::OnRunStatus(const RunStatus& status) {
+  TakeUp(status);
   if (!run_ || status.run_id != run_->run_id) return;
   run_->asked = false;
   run_->last_word = facts_.mono;
@@ -557,7 +606,8 @@ void Scheduler::DropPaused() {
   const Schedule& schedule = file_.schedule;
   const Date today = schedule.zone.ToLocal(facts_.wall).date;
   run_->drop_at = facts_.mono;
-  if (PausedAll(schedule, today)) {
+  // An end of all still open goes before the areas paused.
+  if (PausedAll(schedule, today) || (wait_drop_.open && wait_drop_.run_id == run_->run_id)) {
     out_.drop = DropRequest{run_->run_id, {}};
     run_->drop_open = true;
     return;
@@ -576,12 +626,15 @@ void Scheduler::DropPaused() {
 
 void Scheduler::OnDropAnswer(const std::string& run_id, bool accepted) {
   if (run_ && run_->run_id == run_id) run_->drop_open = !accepted;
+  if (accepted && wait_drop_.run_id == run_id) wait_drop_.open = false;
 }
 
 std::optional<Invalid> Scheduler::SetSchedule(const json& change, int64_t now) {
   std::optional<Invalid> bad = ApplySchedule(change, Released(), now, &file_);
   if (bad) return bad;
   out_.file_changed = true;
+  // At once, not with the next tick: the mower may leave the station before it.
+  if (ticked_) DropWaitingRun();
   DropPaused();
   return std::nullopt;
 }

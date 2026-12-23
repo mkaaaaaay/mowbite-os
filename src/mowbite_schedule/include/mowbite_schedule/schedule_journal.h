@@ -26,10 +26,10 @@ inline void from_json(const json& j, ScheduleFile& file) {
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(SchedulerStart, file, available, state, log, now)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Area, id, mowable)
-// data_rollback only from journals since it came; before it false.
+// Only from journals since they came; before that data_rollback is false, waiting_run empty.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Facts, wall, mono, clock_ok, clock_reason, logic_fresh, state, docked,
                                                 emergency, battery, rain_sensor, rain_wet, rain_mode, hold, data_rollback,
-                                                setup_ready, latitude, longitude, areas)
+                                                setup_ready, waiting_run, latitude, longitude, areas)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(WeatherRequest, id, latitude, longitude, hours)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Weather, id, ok, age_s, has_rain, rain_now_mm, rain_hour_mm, has_temp, temp_c)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(RunRequest, run_id, area_ids, pass_over, restart, angle_offset_deg, dark_allowed,
@@ -41,7 +41,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Invalid, field, reason, message)
 
 static_assert(sizeof(SchedulerStart) == 288);
 static_assert(sizeof(Area) == 40);
-static_assert(sizeof(Facts) == 176);
+static_assert(sizeof(Facts) == 208);
 static_assert(sizeof(WeatherRequest) == 32);
 static_assert(sizeof(Weather) == 80);
 static_assert(sizeof(RunRequest) == 120);

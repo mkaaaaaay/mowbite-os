@@ -242,8 +242,10 @@ bool LogicCore::OnStopRelease() {
 
 std::string LogicCore::ButtonCommand(Button button, Press press) const {
   if (state_ == State::kSetup || emergency_) return "";
-  // Charging only START held counts: the mower starts from the station.
+  // Charging only START held counts: the mower starts from the station. A short press ends the wait to go on there.
   const bool start = button == Button::kStart && press == Press::kHeld;
+  const bool waits = button == Button::kStart && press == Press::kShort && EndsWait("mowing.pause");
+  if (waits) return "mowing.pause";
   if (hw_.battery_ok && hw_.dock_contact && !start) return "";
   const bool mowing = state_ == State::kMowing;
   const int pause = mowing_.pause();
@@ -303,11 +305,17 @@ bool LogicCore::SetupActive() const {
 }
 
 Reason LogicCore::StartRun(const ScheduleRun& run, const Reason& node_problem, double now_s) {
-  return schedule_.StartRun(CoreAccess(*this), run, node_problem, now_s);
+  continue_.MakeRoom(CoreAccess(*this));
+  const Reason why = schedule_.StartRun(CoreAccess(*this), run, node_problem, now_s);
+  // The plan takes the job over, a refused one leaves the wait as it is.
+  if (why.empty()) continue_.Stop(CoreAccess(*this), "schedule", true);
+  return why;
 }
 
 void LogicCore::WatchAnnouncement() {
-  schedule_.WatchAnnouncement(CoreAccess(*this));
+  const auto& run = schedule_.run();
+  if (run && run->continued) continue_.WatchAnnouncement(CoreAccess(*this));
+  else schedule_.WatchAnnouncement(CoreAccess(*this));
 }
 
 void LogicCore::OnBladeRefused(const std::string& message, int emergency_reason) {
@@ -329,7 +337,10 @@ void LogicCore::OnBladeRefused(const std::string& message, int emergency_reason)
 }
 
 void LogicCore::CommandCancels() {
-  schedule_.CommandCancels(CoreAccess(*this));
+  const auto& run = schedule_.run();
+  if (!run || run->phase != RunPhase::kAnnouncing) return;
+  if (run->continued) continue_.Stop(CoreAccess(*this), "rpc");
+  else schedule_.CommandCancels(CoreAccess(*this));
 }
 
 void LogicCore::SetRunPhase(RunPhase phase) {
@@ -789,6 +800,77 @@ void LogicCore::RefuseCommand(const std::string& command, const Reason& why) {
   } else {
     RefuseDrive(why);
   }
+}
+
+bool LogicCore::EndsWait(const std::string& name) const {
+  if (!continue_.waiting()) return false;
+  if (state_ == State::kDocking) return name == "mowing.abort";
+  return state_ == State::kIdle && (name == "mowing.pause" || name == "mowing.abort" || name == "docking.start");
+}
+
+json LogicCore::CommandAnswer(const json& fields) const {
+  const RobotStateData state = RobotState();
+  json answer = {{"state", state.state}, {"sub_state", state.sub_state}};
+  for (const auto& [key, value] : fields.items()) answer[key] = value;
+  return answer;
+}
+
+Reason LogicCore::WrongState() const {
+  const RobotStateData state = RobotState();
+  const std::string now = state.state + (state.sub_state.empty() ? "" : " " + state.sub_state);
+  return Reason("WRONG_STATE", "Not now: the mower is " + now)
+      .With("state", state.state)
+      .With("sub_state", state.sub_state);
+}
+
+void LogicCore::OnAppAction() {
+  docking_part_.OnAppAction();
+  OnTouched();
+}
+
+ScheduleRun LogicCore::ContinuedRun() const {
+  const auto& active = schedule_.run();
+  const JobProgress& job = mowing_.job().progress();
+  ScheduleRun run;
+  if (active) run = active->request;
+  else run.run_id = kContinueRun;
+  // The open job goes on, as far as this run was to mow it; it keeps its angle.
+  run.restart = false;
+  run.end_in_s = 0;
+  run.area_ids = job.tasks;
+  run.pass_over.clear();
+  for (const std::string& id : mowing_.job().TaskIds(job.tasks)) {
+    if (mowing_.job().PassedOver(id)) run.pass_over.push_back(id);
+  }
+  return run;
+}
+
+void LogicCore::SetContinueSettings(bool on, double rain_delay_s) {
+  continue_.SetSettings(CoreAccess(*this), on, rain_delay_s);
+}
+
+void LogicCore::SetScheduleReleased(bool released) {
+  continue_.SetReleased(CoreAccess(*this), released);
+}
+
+bool LogicCore::ContinueDue(double now_s) const {
+  return continue_.Due(CoreFacts(*this), now_s);
+}
+
+void LogicCore::ContinueRun(const Reason& node_problem, double now_s) {
+  continue_.Start(CoreAccess(*this), node_problem, now_s);
+}
+
+void LogicCore::OnTouched() {
+  unattended_.Touched(CoreAccess(*this), "rpc");
+}
+
+bool LogicCore::UnattendedDue(double now_s) const {
+  return unattended_.Due(now_s);
+}
+
+void LogicCore::UnattendedHome(const Reason& node_problem, double now_s) {
+  unattended_.Go(CoreAccess(*this), node_problem, now_s);
 }
 
 Reason LogicCore::AlignProblem() {

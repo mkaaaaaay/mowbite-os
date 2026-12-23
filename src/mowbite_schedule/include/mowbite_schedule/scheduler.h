@@ -56,6 +56,7 @@ struct Facts {
   bool hold = false;  // system.hold or a driver holds
   bool data_rollback = false;  // the data went back to an older backup, the map waits for data.rollback.confirm
   bool setup_ready = false;    // the setup releases the schedule: its lock is open and dock_test passed
+  std::string waiting_run;     // the run the logic waits to go on with, empty without
   std::optional<double> latitude;
   std::optional<double> longitude;
   std::vector<Area> areas;  // of the map, in its order
@@ -211,6 +212,7 @@ class Scheduler {
     bool asked = false;  // StartRun sent, no answer yet
     bool mowing = false;
     bool drop_open = false;  // DropTasks sent, not accepted yet
+    bool continued = false;  // the logic goes on with it by itself, after charging, rain or heat
     double drop_at = 0;      // mono of the last DropTasks
     Phase phase = Phase::kNone;
     double last_word = 0;  // mono
@@ -224,6 +226,18 @@ class Scheduler {
     WaitKind wait = WaitKind::kBattery;
   };
 
+  // The end asked of the logic for a run it waits to go on with; open until it took it.
+  struct WaitDrop {
+    std::string run_id;
+    double at = 0;
+    bool open = false;
+  };
+  // The key of the run_id of a plan, none for another run.
+  static std::optional<PlanKey> KeyOf(const std::string& run_id);
+  // The run the logic waits to go on with ends with its plan: deleted, paused for the day or the schedule switched off.
+  void DropWaitingRun();
+  // A run of a plan the logic goes on with by itself is watched again: a pause of the schedule still reaches it.
+  void TakeUp(const RunStatus& status);
   void Log(const std::string& what, json detail, json more, const std::optional<PlanKey>& key);
   // Logs the word that decides the plan and ends its wait.
   void Decide(const PlanKey& key, const std::string& what, json detail);
@@ -251,6 +265,7 @@ class Scheduler {
 
   ScheduleFile file_;
   const bool available_;
+  WaitDrop wait_drop_;
   Facts facts_;
   bool ticked_ = false;
   std::map<Date, std::set<int>> handled_;

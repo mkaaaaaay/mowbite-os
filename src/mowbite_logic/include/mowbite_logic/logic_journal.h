@@ -140,7 +140,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(LogicConfig, battery_empty_volta
                                                 approach_distance, checkpoint_period, dock_contact_x,
                                                 dock_max_position_accuracy, dock_accuracy_per_m, dock_reference_limit,
                                                 undock, dock, marker, charge, calibration, obstacle, stuck,
-                                                id_seed)
+                                                id_seed, unattended_wait, unattended_last)
 // With defaults: rounds and expected_s came later.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationStatus, problems, heading, lane_length, strip_length,
                                                 strip_width, rounds, expected_s, running)
@@ -196,7 +196,7 @@ static_assert(sizeof(JobProgress) == 200);
 static_assert(sizeof(HardwareSnapshot) == 72);
 static_assert(sizeof(PoseSnapshot) == 40);
 static_assert(sizeof(CalibrationConfig) == 32);
-static_assert(sizeof(LogicConfig) == 768);
+static_assert(sizeof(LogicConfig) == 784);
 static_assert(sizeof(StuckConfig) == 24);
 static_assert(sizeof(MarkerConfig) == 64);
 static_assert(sizeof(DockMarkerSample) == 48);
@@ -261,7 +261,8 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::OnBladeAllowed, &L::SetBodyWidth, &L::RestoreDriveOnLock, &L::SetObstacleWatch, &L::TickManual,
       &L::RestoreDockingHistory, &L::RestoreAlarm, &L::ClearAlarm, &L::RestoreDockLearner, &L::ResetDockLearner,
       &L::OnAppAction, &L::OnDockingTone, &L::SetDockingLearning, &L::OnStuckWays, &L::OnInactiveAreas, &L::OnWayLate,
-      &L::OnTurnBack, &L::TellSetting);
+      &L::OnTurnBack, &L::TellSetting, &L::SetContinueSettings, &L::SetScheduleReleased, &L::ContinueRun, &L::OnTouched,
+      &L::UnattendedHome);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};
@@ -325,6 +326,10 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
     });
     a.template Result<&L::StartRun>(
         [](const auto& o, Reason& why, mowbite_logic::ScheduleRun&, Reason&, double&) { AnonymizeReason(o, why); });
+    a.template Args<&L::ContinueRun>(
+        [](const auto& o, Reason& node_problem, double&) { AnonymizeReason(o, node_problem); });
+    a.template Args<&L::UnattendedHome>(
+        [](const auto& o, Reason& node_problem, double&) { AnonymizeReason(o, node_problem); });
     a.template Args<&L::DropTasks>(
         [](const auto& o, std::string& run_id, std::vector<std::string>&) { run_id = o.ShiftDates(run_id); });
     a.template Result<&L::DropTasks>(

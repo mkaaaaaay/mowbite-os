@@ -694,6 +694,7 @@ class LogicNode : public rclcpp::Node {
   rclcpp::Service<mowbite_msgs::srv::StartRun>::SharedPtr start_run_srv_;
   rclcpp::Service<mowbite_msgs::srv::DropTasks>::SharedPtr drop_tasks_srv_;
   rclcpp::Subscription<std_msgs::msg::Int64>::SharedPtr next_start_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr released_sub_;
   // obstacle_mode_max of hw/capabilities, 0 until they came; the topics of the hold for obstacles.
   int obstacle_mode_max_ = 0;
   // obstacle_sensitivities of hw/capabilities and the level told last.

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "mowbite_logic/logic_core.h"
+#include "mowbite_time/sun.h"
 
 namespace mowbite_logic {
 
@@ -293,6 +294,14 @@ void CoreAccess::EndJob(bool finished, bool home, const Reason& why) {
   core_->EndJob(finished, home, why);
 }
 
+void CoreAccess::OnRefusedOutside(const Reason& why) {
+  core_->unattended_.OnRefusedOutside(why);
+}
+
+void CoreAccess::GoHome(const Reason& why) {
+  core_->GoHome(why);
+}
+
 const ObstaclePart& CoreFacts::obstacle_part() const {
   return read_->obstacle_part_;
 }
@@ -419,6 +428,66 @@ std::vector<DockPose> RestOfWay(const std::vector<DockPose>& way, double x, doub
     rest.push_back(way[i]);
   }
   return rest;
+}
+
+const MowingJob& CoreFacts::job() const {
+  return read_->mowing_.job();
+}
+
+int CoreFacts::MowingPause() const {
+  return read_->mowing_.pause();
+}
+
+bool CoreFacts::LegMows() const {
+  return read_->mowing_.LegMows();
+}
+
+const Reason& CoreFacts::MowingFault() const {
+  return read_->mowing_.FaultReason();
+}
+
+bool CoreFacts::ScheduleRuns() const {
+  return read_->schedule_.run().has_value();
+}
+
+std::optional<RunPhase> CoreFacts::ContinuePhase() const {
+  const auto& run = read_->schedule_.run();
+  return run && run->continued ? std::optional(run->phase) : std::nullopt;
+}
+
+Reason CoreFacts::RunProblem(const ScheduleRun& run, double now_s) const {
+  return ScheduleProblem(SchedulePart::RunRequest(run), run, now_s);
+}
+
+void CoreAccess::AnnounceContinued(const ScheduleRun& run, double now_s) {
+  core_->schedule_.Announce(*this, run, now_s, true);
+}
+
+void CoreAccess::WithdrawRun(const std::string& source) {
+  core_->schedule_.Withdraw(*this, source);
+}
+
+void CoreAccess::PassOver(const std::vector<std::string>& area_ids) {
+  if (auto& run = core_->schedule_.run()) run->request.pass_over = area_ids;
+}
+
+void CoreAccess::RefuseMowing(const Reason& why) {
+  core_->RefuseMowing(why);
+}
+
+void CoreAccess::RefuseDockCheck(const Reason& why) {
+  core_->RefuseDockCheck(why);
+}
+
+std::optional<double> NextSunset(CoreFacts core, double now_s) {
+  const auto& datum = core.datum();
+  if (!datum) return std::nullopt;
+  const double unix_s = now_s + core.clock_offset();
+  for (const double day : {unix_s, unix_s + 86400.0}) {
+    const mowbite_time::SunDay sun = mowbite_time::SunTimes(datum->first, datum->second, day);
+    if (sun.set && *sun.set > unix_s) return *sun.set - core.clock_offset();
+  }
+  return std::nullopt;
 }
 
 void TellFreed(CoreAccess core, Reason why) {

@@ -22,10 +22,16 @@ class SchedulePart {
     bool end_passed = false;
     std::string end_code;
     std::string detail;
+    // Goes on with the open job after a wait on the station (ContinuePart).
+    bool continued = false;
   };
 
   static StartRequest RunRequest(const ScheduleRun& run);
   Reason StartRun(CoreAccess core, const ScheduleRun& run, const Reason& node_problem, double now_s);
+  // The announcement of run begins, its checks passed.
+  void Announce(CoreAccess core, const ScheduleRun& run, double now_s, bool continued);
+  // The announced run ends without a word to the user (ContinuePart tells it).
+  void Withdraw(CoreAccess core, const std::string& source);
   // An emergency, a hold or leaving the contacts cancels the announcement; a command cancels it with source rpc.
   void WatchAnnouncement(CoreAccess core);
   void CommandCancels(CoreAccess core);

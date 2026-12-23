@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <tuple>
@@ -965,6 +966,159 @@ TEST_F(SchedulerTest, TheRunIsKeptOverARestartAndAPauseReachesIt) {
   EXPECT_EQ(out.drop->run_id, run.run_id);
   // Once the run ended the state holds none.
   Status(run.run_id, Phase::kEnded, "DONE");
+  EXPECT_TRUE(scheduler_->StateJson()["run"].is_null());
+}
+
+// The logic goes on with the run of a plan by itself, after charging, rain or heat: a pause set meanwhile reaches it,
+// the log tells its end and no second start.
+TEST_F(SchedulerTest, ARunThatGoesOnIsWatchedAgain) {
+  Make(File({{"plans", {{{"days", {1}}, {"time", "10:00"}, {"areas", {"a", "b"}}}}}}));
+  const RunRequest run = StartAndAccept();
+  Status(run.run_id, Phase::kMowing);
+  Status(run.run_id, Phase::kEnded, "BATTERY_LOW");
+  ASSERT_FALSE(scheduler_->SetSchedule({{"pause", {{"until", "2026-06-15"}, {"areas", {"b"}}}}},
+                                       At(kMonday, "11:30")));
+  TickAt(kMonday, "12:00");
+  EXPECT_FALSE(scheduler_->TakeOutput().drop);
+  Status(run.run_id, Phase::kAnnouncing);
+  const Output out = scheduler_->TakeOutput();
+  ASSERT_TRUE(out.drop);
+  EXPECT_EQ(out.drop->run_id, run.run_id);
+  EXPECT_EQ(out.drop->area_ids, (std::vector<std::string>{"b"}));
+  EXPECT_EQ(scheduler_->StateJson()["run"]["run_id"], run.run_id);
+  scheduler_->OnDropAnswer(run.run_id, true);
+  Status(run.run_id, Phase::kMowing);
+  Status(run.run_id, Phase::kEnded, "RAIN");
+  const Lines words = Words();
+  EXPECT_EQ(std::count(words.begin(), words.end(), "stopped_rain"), 1);
+  EXPECT_EQ(std::count_if(words.begin(), words.end(), [](const auto& w) { return w.rfind("started", 0) == 0; }), 1);
+  EXPECT_TRUE(scheduler_->StateJson()["run"].is_null());
+}
+
+// While the logic waits to go on with the run of a plan: the schedule switched off, the plan deleted or a pause of all
+// ends that wait, asked for again as long as it lasts. A run by hand is not the schedule's.
+TEST_F(SchedulerTest, AWaitToGoOnEndsWithItsPlan) {
+  const ScheduleFile file = File({{"plans", {{{"days", {1}}, {"time", "10:00"}}}}});
+  const std::string run = "2026-06-15T10:00";
+  for (const json& change : {json{{"enabled", 0}}, json{{"plans", json::array()}},
+                             json{{"pause", {{"until", "2026-06-15"}}}}}) {
+    Make(file);
+    Facts facts = Good(At(kMonday, "12:00"));
+    facts.waiting_run = run;
+    EXPECT_FALSE(Tick(facts).drop);
+    ASSERT_FALSE(scheduler_->SetSchedule(change, At(kMonday, "12:00"))) << change;
+    // At once: the mower may leave the station before the next tick.
+    const auto now = scheduler_->TakeOutput().drop;
+    ASSERT_TRUE(now) << change;
+    EXPECT_EQ(now->run_id, run);
+    const auto at = [&](double s, const std::string& waiting) {
+      facts.mono += s;
+      facts.waiting_run = waiting;
+      return Tick(facts).drop;
+    };
+    EXPECT_FALSE(at(1, "")) << change;
+    EXPECT_FALSE(at(1, "continue")) << change;
+    const auto drop = at(1, run);
+    ASSERT_TRUE(drop) << change;
+    EXPECT_EQ(drop->run_id, run);
+    EXPECT_TRUE(drop->area_ids.empty());
+    EXPECT_FALSE(at(1, run)) << change;
+    EXPECT_TRUE(at(kDropRetry, run)) << change;
+  }
+}
+
+// Refused by a logic whose mower just leaves the station, that end is asked for again until it is taken, the mower
+// stands idle or the schedule lets the run go on after all.
+TEST_F(SchedulerTest, TheEndOfAWaitRefusedIsAskedForAgain) {
+  const std::string run = "2026-06-15T10:00";
+  for (const std::string how : {"taken", "idle", "on again"}) {
+    Make(File({{"plans", {{{"days", {1}}, {"time", "10:00"}}}}}));
+    Facts facts = Good(At(kMonday, "12:00"));
+    facts.waiting_run = run;
+    Tick(facts);
+    ASSERT_FALSE(scheduler_->SetSchedule({{"enabled", 0}}, At(kMonday, "12:00")));
+    const auto after = [&](double s) {
+      facts.mono += s;
+      return Tick(facts).drop;
+    };
+    ASSERT_TRUE(scheduler_->TakeOutput().drop) << how;
+    scheduler_->OnDropAnswer(run, false);
+    facts.waiting_run = "";
+    facts.state = "UNDOCKING";
+    EXPECT_FALSE(after(1)) << how;
+    const auto again = after(kDropRetry);
+    ASSERT_TRUE(again) << how;
+    EXPECT_EQ(again->run_id, run);
+    scheduler_->OnDropAnswer(run, how == "taken");
+    if (how == "idle") {
+      facts.state = "IDLE";
+      EXPECT_FALSE(after(1));
+      facts.state = "MOWING";
+    }
+    if (how == "on again") {
+      ASSERT_FALSE(scheduler_->SetSchedule({{"enabled", 1}}, At(kMonday, "12:00")));
+      EXPECT_FALSE(after(1));
+      ASSERT_FALSE(scheduler_->SetSchedule({{"enabled", 0}}, At(kMonday, "12:00")));
+    }
+    EXPECT_FALSE(after(2 * kDropRetry)) << how;
+  }
+}
+
+// An area paused before does not take the place of that end once the mower mows.
+TEST_F(SchedulerTest, TheEndOfAWaitRefusedGoesBeforeAPausedArea) {
+  const std::string run = "2026-06-15T10:00";
+  Make(File({{"plans", {{{"days", {1}}, {"time", "10:00"}}}},
+             {"pause", {{"until", "2026-06-15"}, {"areas", {"a"}}}}}));
+  Facts facts = Good(At(kMonday, "12:00"));
+  facts.areas = {{"a", true}, {"b", true}};
+  facts.waiting_run = run;
+  Tick(facts);
+  scheduler_->OnRunStatus(RunStatus{run, Phase::kChecking, "", ""});
+  scheduler_->OnDropAnswer(run, false);
+  scheduler_->TakeOutput();
+  ASSERT_FALSE(scheduler_->SetSchedule({{"enabled", 0}}, At(kMonday, "12:00")));
+  const auto off = scheduler_->TakeOutput().drop;
+  ASSERT_TRUE(off);
+  EXPECT_TRUE(off->area_ids.empty());
+  scheduler_->OnDropAnswer(run, false);
+  facts.waiting_run = "";
+  facts.state = "MOWING";
+  facts.mono += 1;
+  Tick(facts);
+  scheduler_->OnRunStatus(RunStatus{run, Phase::kMowing, "", ""});
+  const auto mowing = scheduler_->TakeOutput().drop;
+  ASSERT_TRUE(mowing);
+  EXPECT_EQ(mowing->run_id, run);
+  EXPECT_TRUE(mowing->area_ids.empty());
+}
+
+// Its announcement makes room for a plan that is due, a run already on its way does not.
+TEST_F(SchedulerTest, APlanGoesBeforeTheAnnouncementOfARunThatGoesOn) {
+  const ScheduleFile file = File({{"plans", {{{"days", {1}}, {"time", "10:00"}}, {{"days", {1}}, {"time", "14:00"}}}}});
+  for (const Phase phase : {Phase::kAnnouncing, Phase::kMowing}) {
+    Make(file);
+    TickAt(kMonday, "13:59", 50);
+    Status("2026-06-15T10:00", phase);
+    Status("continue", phase);
+    const Output out = TickAt(kMonday, "14:00");
+    ASSERT_EQ(out.start.has_value(), phase == Phase::kAnnouncing);
+    if (phase == Phase::kAnnouncing) {
+      EXPECT_EQ(out.start->run_id, "2026-06-15T14:00");
+    }
+    // The end of the run that made room is not the end of the plan.
+    Status("2026-06-15T10:00", Phase::kEnded, "CANCELED", "schedule");
+    EXPECT_EQ(scheduler_->StateJson()["handled"]["2026-06-15"].back(), "14:00");
+  }
+}
+
+// A run by hand that goes on is not one of the schedule, nor is one that ended.
+TEST_F(SchedulerTest, OtherRunsAreNotTakenUp) {
+  Make(File());
+  TickAt(kMonday, "09:00");
+  Status("continue", Phase::kAnnouncing);
+  Status("2026-06-15T", Phase::kMowing);
+  Status("T10:00", Phase::kMowing);
+  Status("2026-06-15T10:00", Phase::kEnded, "DONE");
   EXPECT_TRUE(scheduler_->StateJson()["run"].is_null());
 }
 

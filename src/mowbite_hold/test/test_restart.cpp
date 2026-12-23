@@ -184,17 +184,19 @@ TEST(ParseSession, ReadsItsOwnText) {
   EXPECT_FALSE(parsed->charging);
 }
 
-TEST(ParseSession, EmergencyAndCharging) {
-  const auto parsed = ParseSession(SessionText({"IDLE", "", kBoot, 5, false, true, true}));
+TEST(ParseSession, EmergencyChargingAndWaiting) {
+  const auto parsed = ParseSession(SessionText({"IDLE", "", kBoot, 5, false, true, true, true}));
   ASSERT_TRUE(parsed);
   EXPECT_TRUE(parsed->emergency);
   EXPECT_TRUE(parsed->charging);
-  // A file of an older OS has neither; anything but true counts as false.
+  EXPECT_TRUE(parsed->waiting);
+  // A file of an older OS has none of them; anything but true counts as false.
   const auto older = ParseSession(R"({"state": "IDLE", "job_id": "", "boot_id": "b", "since": 1, "clean": false,
                                       "emergency": 1})");
   ASSERT_TRUE(older);
   EXPECT_FALSE(older->emergency);
   EXPECT_FALSE(older->charging);
+  EXPECT_FALSE(older->waiting);
 }
 
 TEST(ParseSession, RefusesWhatIsNoSession) {

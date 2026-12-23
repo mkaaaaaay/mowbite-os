@@ -17,6 +17,7 @@
 #include "mowbite_logic/area_recorder.h"
 #include "mowbite_logic/align_part.h"
 #include "mowbite_logic/calibration_part.h"
+#include "mowbite_logic/continue_part.h"
 #include "mowbite_logic/core_access.h"
 #include "mowbite_logic/docking.h"
 #include "mowbite_logic/docking_part.h"
@@ -33,6 +34,7 @@
 #include "mowbite_logic/release_part.h"
 #include "mowbite_logic/schedule_part.h"
 #include "mowbite_logic/setup_part.h"
+#include "mowbite_logic/unattended_part.h"
 #include "mowbite_logic/undocking_part.h"
 #include "mowbite_logic/undocking.h"
 
@@ -337,6 +339,22 @@ class LogicCore {
   Reason DropTasks(const std::string& run_id, const std::vector<std::string>& area_ids);
   // The angle of the lanes the open job asks of the planner (the one of the plan that began it), none without.
   std::optional<double> PlanAngle() const;
+  // auto_continue and rain_delay_minutes of params.set (ContinuePart, G99).
+  void SetContinueSettings(bool on, double rain_delay_s);
+  void SetScheduleReleased(bool released);
+  bool ScheduleReleased() const {
+    return continue_.released();
+  }
+  // The open job goes on by itself now: the node calls ContinueRun with node_problem as for StartRun, which begins
+  // the announcement (CONTINUE_START) or tries again later. Then as for a start of the schedule.
+  bool ContinueDue(double now_s) const;
+  void ContinueRun(const Reason& node_problem, double now_s);
+  // A button of the mower was pressed or an app changes something: someone is there (UnattendedPart, G100).
+  void OnTouched();
+  // The mower goes home by itself now: the node calls UnattendedHome with node_problem as for docking.start, which
+  // begins the announcement (HOME_START), after it the drive, or tries again later.
+  bool UnattendedDue(double now_s) const;
+  void UnattendedHome(const Reason& node_problem, double now_s);
   // Why mowing of these areas (none for all) cannot start now, empty if it can; without need_heading as if aligned.
   Reason StartProblem(const std::vector<std::string>& tasks = {}, bool need_heading = true) const;
   // A start refused by the node (planner or follower missing): event MOWING_REFUSED.
@@ -549,6 +567,9 @@ class LogicCore {
   }
 
  private:
+  // Whether the command ends the wait to go on with the job: at rest a pause, an abort or going home, on the way home
+  // an abort, which leaves the way home as it is.
+  bool EndsWait(const std::string& name) const;
   // A refused command: why, and the data of RefusalData with the group of the refusal event since events_before
   // (EventCount before the command), else COMMAND_REFUSED for its reasons, else command_group.
   void Refuse(CommandOutcome* out, const Reason& why, std::ptrdiff_t events_before,
@@ -658,6 +679,10 @@ class LogicCore {
   std::string InvalidRun(const ScheduleRun& run) const;
   // The announcement ran out: checked again, then the reference check, or the refusal ends the run.
   void EndAnnouncement(double now_s);
+  // A start refused after its announcement or its reference check: MOWING_REFUSED, or the wait to go on tries later.
+  void RefuseMowing(const Reason& why);
+  // The run that goes on with the open job after a way home from it.
+  ScheduleRun ContinuedRun() const;
   void WatchAnnouncement();
   // OBSTACLE_STATUS_MISSING once per loss of obstacles/status in a job, ok again once it comes; the sensor
   // os_obstacle_sight STATUS_MISSING meanwhile, also outside a job.
@@ -777,6 +802,8 @@ class LogicCore {
   json shape_outside_ = json::array();
   GoingHomePart home_;
   SchedulePart schedule_;
+  ContinuePart continue_;
+  UnattendedPart unattended_;
   ObstaclePart obstacle_part_;
   // The clock and the datum the sunset needs.
   bool clock_safe_ = false;

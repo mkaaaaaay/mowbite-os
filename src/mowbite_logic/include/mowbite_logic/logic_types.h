@@ -154,6 +154,10 @@ struct LogicConfig {
   // The pose from the dock marker may be worse by this per m from the docked place (mowbite_safety, same value).
   double dock_accuracy_per_m = 0.09;
   double dock_reference_limit = 0.10;
+  // s a mower stands for a fault without anyone at it until it goes home by itself once (UnattendedPart, G100), 0
+  // never; the last time it still begins.
+  double unattended_wait = 900.0;
+  double unattended_last = 3600.0;
   // After the reference check the mower leaves the station before mowing or a drive starts, straight against the way
   // in: forwards with the contacts behind base_link, else backwards (PlanLeave).
   UndockConfig undock;
@@ -234,6 +238,17 @@ struct Action {
   std::string reason = "";
 };
 
+// The mower waits to go on or to go home by itself, in unix s: what for, since when, the earliest time it drives off
+// (none while that is open) and the latest.
+struct WaitingData {
+  std::string what;
+  // With charge, rain and heat the run it waits to go on with.
+  std::string run_id;
+  int64_t since = 0;
+  std::optional<int64_t> from;
+  int64_t until = 0;
+};
+
 struct RobotStateData {
   std::string state;
   std::string sub_state;
@@ -273,6 +288,7 @@ struct RobotStateData {
   // In PAUSED: the code of the reason that holds the mower (PauseReason) and its kind with OBSTACLE; else empty.
   std::string pause_reason;
   std::string pause_kind;
+  std::optional<WaitingData> waiting;
 };
 
 // What a sensor value means, numbered as in mowbite_msgs/SensorSpec.

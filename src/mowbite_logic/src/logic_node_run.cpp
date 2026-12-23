@@ -1,4 +1,5 @@
-// The runs of the schedule at the node: logic/start_run, logic/drop_tasks, logic/run and schedule/next_start.
+// The runs of the schedule at the node: logic/start_run, logic/drop_tasks, logic/run,
+// schedule/next_start and schedule/released.
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -14,6 +15,11 @@ void LogicNode::SetUpRuns() {
                                                                 std::lock_guard<std::mutex> lock(mutex_);
                                                                 next_start_ = msg->data;
                                                               });
+  released_sub_ = create_subscription<std_msgs::msg::Bool>(
+      "schedule/released", LatchedQos(1), [this](const std_msgs::msg::Bool::ConstSharedPtr& msg) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        core_.Call<&LogicCore::SetScheduleReleased>(msg->data);
+      });
   start_run_srv_ = create_service<mowbite_msgs::srv::StartRun>(
       "logic/start_run",
       [this](const std::shared_ptr<mowbite_msgs::srv::StartRun::Request>& request,

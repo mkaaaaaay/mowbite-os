@@ -118,6 +118,13 @@ def before_hold(paths, active, still=False, recovering=False, contacts=True, no_
     return None
 
 
+# Whether the mower waits on the station to go on with its job by itself: an update of the automatic waits for the end
+# of it, one by hand ends it with its hold.
+def goes_on_later(paths):
+    session = session_of_this_boot(paths)
+    return session is not None and session.get("clean") is False and session.get("waiting") is True
+
+
 # Whether the OS granted a hold asked for at wall time since that lasts at least until now + seconds.
 def hold_granted(paths, since, now, seconds):
     hold = files.read_json(paths.hold)

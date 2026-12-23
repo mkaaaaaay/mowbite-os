@@ -589,6 +589,9 @@ class Updater(KernelUpdates):
                 # Given up by systemd after its crashes it is down as well: nobody could release a restart hold.
                 still = state == "failed" or (active and gate.off(self.paths, started) is not None)
                 why = self._closed(jobs, active, still, contacts=contacts)
+                # until: a switch of the automatic.
+                if why is None and active and not still and until is not None and gate.goes_on_later(self.paths):
+                    why = "BUSY", "the mower goes on with its mowing job by itself later"
                 if why is None and active and not still:
                     why = self._ask_hold(jobs, contacts=contacts)
                 if why is None:

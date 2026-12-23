@@ -55,6 +55,8 @@ void LogicNode::ApplyLogicParams() {
       static_cast<int>(logic_params_.Get("rain_mode")), logic_params_.Get("rain_check_seconds"),
       logic_params_.Get("motor_hot_temperature"), logic_params_.Get("motor_cold_temperature"));
   core_.Call<&LogicCore::SetSunsetSettings>(logic_params_.Get("dock_at_sunset") != 0);
+  core_.Call<&LogicCore::SetContinueSettings>(logic_params_.Get("auto_continue") != 0,
+                                              logic_params_.Get("rain_delay_minutes") * 60);
   ApplyObstacleModeLocked();
   TellObstacleSensitivityLocked();
   TellRainWithoutSensor();
@@ -127,6 +129,10 @@ void LogicNode::TakeNewDefaults() {
     if (new_defaults_path_.empty() || !map_areas_ || !core_.View().Idle() || core_.View().Held()) return;
     // Only where the driver of this mower can avoid.
     if (obstacle_mode_max_ >= kObstacleModeDefault.now) changed = TakeNewDefaultLocked(kObstacleModeDefault);
+    // Told once it has an effect; without an area there is nobody to tell.
+    if (core_.View().ScheduleReleased() || *map_areas_ == 0) {
+      changed = TakeNewDefaultLocked(kAutoContinueDefault) || changed;
+    }
   }
   if (changed) PublishLogicParams();
 }

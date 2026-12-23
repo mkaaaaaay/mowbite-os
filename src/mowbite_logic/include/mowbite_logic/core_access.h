@@ -11,6 +11,7 @@
 namespace mowbite_logic {
 
 class LogicCore;
+class MowingJob;
 
 // What a part of the logic reads of the core it belongs to. The core hands it in with each call and the parts keep no
 // pointer to the core, so a copy of the core stays whole.
@@ -69,6 +70,17 @@ class CoreFacts {
   const std::string& JobId() const;
   bool HomeReachable() const;
   const ObstaclePart& obstacle_part() const;
+  const MowingJob& job() const;
+  // In MOWING: what pauses it, whether this leg mows, and the fault it stands for.
+  int MowingPause() const;
+  bool LegMows() const;
+  const Reason& MowingFault() const;
+  // A run of the schedule goes on or is announced; the phase of one that goes on with the open job after a wait
+  // (ContinuePart), none without it.
+  bool ScheduleRuns() const;
+  std::optional<RunPhase> ContinuePhase() const;
+  // Why this run may not start now, as if it came from the schedule.
+  Reason RunProblem(const ScheduleRun& run, double now_s) const;
 
  private:
   const LogicCore* read_;
@@ -89,6 +101,8 @@ class CoreAccess : public CoreFacts {
   void SetState(State state);
   void CommandCancels();
   void RefuseStart(const Reason& why);
+  void RefuseMowing(const Reason& why);
+  void RefuseDockCheck(const Reason& why);
   void RefuseDrive(const Reason& why);
   void RefuseCommand(const std::string& command, const Reason& why);
   void RunEnds(const std::string& code, const std::string& detail = "");
@@ -103,7 +117,14 @@ class CoreAccess : public CoreFacts {
   void AreasPassedOver(const std::vector<JobArea>& areas);
   void AreaSkipped(const JobArea& area, const Reason& why);
   void EndJob(bool finished, bool home, const Reason& why = Reason());
+  void GoHome(const Reason& why);
+  void OnRefusedOutside(const Reason& why);
   ObstaclePart& obstacle_part();
+  // The run that goes on with the open job: its announcement begins, it ends without a word to the user, and the areas
+  // it leaves out.
+  void AnnounceContinued(const ScheduleRun& run, double now_s);
+  void WithdrawRun(const std::string& source);
+  void PassOver(const std::vector<std::string>& area_ids);
 
  private:
   LogicCore* core_;
@@ -140,6 +161,8 @@ std::string WayOutText(const EscapeWay& way);
 // What is left of a way out from the point on it nearest to (x, y): that point and the poses after it, its length in
 // left.
 std::vector<DockPose> RestOfWay(const std::vector<DockPose>& way, double x, double y, double* left);
+// The first sunset (monotonic s) after now_s, none within two days; needs the datum.
+std::optional<double> NextSunset(CoreFacts core, double now_s);
 // Got free for the turn of why: STUCK with reason OUTSIDE, escape_result freed.
 void TellFreed(CoreAccess core, Reason why);
 

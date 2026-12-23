@@ -67,9 +67,7 @@ DockCheck UndockingPart::TakeDockCheck(CoreAccess core) {
 
 void UndockingPart::RefuseFor(CoreAccess core, DockCheck purpose, const Reason& why) {
   if (purpose == DockCheck::kMowing) {
-    core.RefuseStart(why);
-    core.RunEnds("REFUSED", why.code);
-    core.FinishRun();
+    core.RefuseMowing(why);
   } else {
     core.RefuseDrive(why);
   }
@@ -316,6 +314,7 @@ void UndockingPart::Undocked(CoreAccess core) {
       core.RunEnds("REFUSED", outcome.why.code);
     }
     core.SetState(State::kIdle);
+    if (!outcome.for_drive) core.OnRefusedOutside(outcome.why);
   } else if (outcome.for_drive) {
     core.BeginDrive(drive_x_, drive_y_);
   } else {

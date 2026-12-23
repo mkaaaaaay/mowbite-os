@@ -97,14 +97,23 @@ void LogicCore::EndAnnouncement(double now_s) {
   StartRequest request = SchedulePart::RunRequest(active->request);
   const Reason why = ScheduleProblem(request, active->request, now_s);
   if (!why.empty()) {
-    RefuseStart(why);
-    RunEnds("REFUSED", why.code);
-    FinishRun();
+    RefuseMowing(why);
     return;
   }
   mowing_.start_request() = std::move(request);
   SetRunPhase(RunPhase::kChecking);
   BeginDockCheck(DockCheck::kMowing);
+}
+
+void LogicCore::RefuseMowing(const Reason& why) {
+  const auto& active = schedule_.run();
+  if (active && active->continued) {
+    continue_.Refused(CoreAccess(*this), why);
+  } else {
+    RefuseStart(why);
+  }
+  RunEnds("REFUSED", why.code);
+  FinishRun();
 }
 
 std::optional<double> LogicCore::PlanAngle() const {
@@ -128,6 +137,11 @@ Reason LogicCore::DeadlineDue(double now_s) {
 
 Reason LogicCore::DropTasks(const std::string& run_id, const std::vector<std::string>& area_ids) {
   auto& active = schedule_.run();
+  // In the short check before it leaves only the end of the whole run counts, areas are dropped once it mows.
+  if (continue_.WaitsFor(run_id) && (!active || active->phase == RunPhase::kAnnouncing ||
+                                     (active->phase == RunPhase::kChecking && area_ids.empty()))) {
+    return continue_.Drop(CoreAccess(*this), area_ids);
+  }
   if (!active || active->request.run_id != run_id) {
     return Reason("NOT_ALLOWED", "No run " + run_id + " of the schedule: a run by hand is not the schedule's");
   }

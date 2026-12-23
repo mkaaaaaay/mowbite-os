@@ -148,6 +148,12 @@ mowbite_logic:
     # (G24): position accuracy at least dock_max_position_accuracy m (under /**), then with the heading of the station
     # set, base_link within dock_reference_limit m of the recorded station.
     dock_reference_limit: <platform>
+    # A mower that stands on the lawn for a fault that leaves the drive alone (stuck, no way, the blade refused, no way
+    # home before), or whose start was refused right after it left the station, goes home once by itself after
+    # unattended_wait s without anyone at it (G100): announced for 30 s, the blade off, only with RTK fixed and a free
+    # way. Without those it looks again until unattended_last s. 0: it waits for the user.
+    unattended_wait: 900.0
+    unattended_last: 3600.0
     # After the check charging goes off (hw/charge), then the mower leaves the station undock_distance m straight
     # without steering, at most undock_speed m/s. Standing undock_stall_time s while driven, or the way the GNSS
     # antenna moves (RTK fixed, from 0.3 m on) turning more than undock_course_limit degrees off the line of the
@@ -219,7 +225,8 @@ mowbite_logic:
     # below charge_expected_below, is gone for charge_lost_time s. A current of at least charge_slow_current A but below
     # charge_confirm_current for charge_confirm_time s in an unconfirmed stay is a slow charge (a battery charged
     # gently, deep discharged or cold): CHARGING_SLOW instead of CHARGING_LOST, which comes once it is gone for
-    # charge_lost_time s; 0 off.
+    # charge_lost_time s; 0 off. From charge_expected_below on the end of the current means full as well: a job goes on
+    # by itself then (auto_continue).
     charge_confirm_current: <platform>
     charge_confirm_time: 5.0
     charge_confirm_timeout: <platform>

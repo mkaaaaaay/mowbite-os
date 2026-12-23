@@ -91,6 +91,8 @@ class MowingPart {
   // The reason of the pause that holds the mower now for robot_state: an emergency, a fault, the user, an obstacle,
   // then GPS; empty without a pause.
   const Reason& PauseReason() const;
+  // The one of the fault among them, also while another holds the mower as well; empty without a fault.
+  const Reason& FaultReason() const;
   // The place in the job, its pieces left out and the reason of a pause, for robot_state while mowing.
   void FillState(RobotStateData* s) const;
   Leg leg() const {

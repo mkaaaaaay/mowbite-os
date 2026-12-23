@@ -163,6 +163,13 @@ mowbite_msgs::msg::RobotState ToMessage(const RobotStateData& state) {
   msg.pos_accuracy = state.pos_accuracy;
   msg.heading_accuracy = state.heading_accuracy;
   msg.heading_valid = state.heading_valid;
+  if (state.waiting) {
+    msg.waiting_for = state.waiting->what;
+    msg.waiting_since = state.waiting->since;
+    msg.waiting_from = state.waiting->from.value_or(0);
+    msg.waiting_until = state.waiting->until;
+    msg.waiting_run = state.waiting->run_id;
+  }
   return msg;
 }
 

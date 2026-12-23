@@ -20,7 +20,9 @@ struct NewDefault {
 };
 // Avoid instead of off.
 constexpr NewDefault kObstacleModeDefault{"obstacle_mode", 0, 3, "OBSTACLE_MODE_AVOID"};
-constexpr std::array<NewDefault, 1> kNewDefaults{kObstacleModeDefault};
+// New: the mower goes on by itself where it waited for the user before.
+constexpr NewDefault kAutoContinueDefault{"auto_continue", 0, 1, "AUTO_CONTINUE_ON"};
+constexpr std::array<NewDefault, 2> kNewDefaults{kObstacleModeDefault, kAutoContinueDefault};
 
 // A saved value that is the old default becomes the new one once, any other stays; what the user saves after that
 // holds. The user is told by a notice that stays until confirmed (setting_notices of system.info). Both are kept beside

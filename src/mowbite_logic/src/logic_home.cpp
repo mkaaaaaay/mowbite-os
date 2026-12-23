@@ -69,6 +69,8 @@ void LogicCore::ActOnHome(const Reason& dark) {
   if (!keeps_place && HomeReachable()) {
     Reason why = first;
     why.message = "Going home: " + why.message;
+    const auto& active = schedule_.run();
+    if (dark.empty()) continue_.Begin(CoreAccess(*this), due, ContinuedRun(), active ? active->end_due : std::nullopt);
     EndJob(false, true, why);
     return;
   }
@@ -150,7 +152,9 @@ void LogicCore::GoHome(const Reason& home_why) {
   }
   if (!home_why.empty()) {
     json details = json::object();
-    PutReason(&details, "DOCKING", home_why);
+    Reason why_home = home_why;
+    if (continue_.waiting()) why_home.With("resume", "auto");
+    PutReason(&details, "DOCKING", why_home);
     AddEvent("DOCKING", std::move(details));
     Notify(home_why.message);
   }

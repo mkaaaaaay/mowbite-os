@@ -84,8 +84,9 @@ json FirstValue(const std::string& data) {
 }  // namespace
 
 // The schedule (FP22): once a second the plans against the state of the mower, starts only through logic/start_run from
-// the station, pauses of a running plan through logic/drop_tasks, schedule/next_start for the update hold, and
-// schedule.get, .set, .log and .leftovers through the bridge, mowbite/schedule/ready for App and HA. Files in data_dir:
+// the station, pauses of a running plan through logic/drop_tasks, schedule/next_start for the update hold,
+// schedule/released for the job the logic goes on with, and schedule.get, .set, .log and .leftovers through the bridge,
+// mowbite/schedule/ready for App and HA. Files in data_dir:
 // schedule.json, schedule-state.json (the mark of each start, written before the start goes out) and schedule-log.json.
 // Nothing under hw/ or safety/, no cmd_vel, no follow_path.
 class ScheduleNode : public rclcpp::Node {
@@ -99,6 +100,7 @@ class ScheduleNode : public rclcpp::Node {
           if (!done.ok) RCLCPP_ERROR(get_logger(), "Cannot write %s: %s", done.path.c_str(), done.error.c_str());
         }) {
     next_start_pub_ = create_publisher<std_msgs::msg::Int64>("schedule/next_start", LatchedQos(1));
+    released_pub_ = create_publisher<std_msgs::msg::Bool>("schedule/released", LatchedQos(1));
     tz_pub_ = create_publisher<std_msgs::msg::String>("schedule/tz", LatchedQos(1));
     weather_pub_ = create_publisher<mowbite_msgs::msg::WeatherRequest>("net/weather/request", 10);
     notice_pub_ = create_publisher<mowbite_msgs::msg::ScheduleNotice>("schedule/notice", 20);
@@ -258,7 +260,8 @@ class ScheduleNode : public rclcpp::Node {
     facts.rain_mode = rain_mode_;
     facts.hold = hold_until_ > facts.wall || (hw && hw->hold);
     facts.data_rollback = data_rollback_;
-    facts.setup_ready = setup_ready_;
+    facts.setup_ready = setup_ready_.value_or(false);
+    if (facts.logic_fresh) facts.waiting_run = robot_state_.waiting_run;
     facts.latitude = latitude_;
     facts.longitude = longitude_;
     for (const auto& area : map_.MowAreas()) facts.areas.push_back(Area{area.id, area.mowable});
@@ -267,6 +270,7 @@ class ScheduleNode : public rclcpp::Node {
 
   void Tick() {
     core_.Call<&Scheduler::Tick>(Gather());
+    setup_told_ = setup_ready_.has_value();
     Carry();
   }
 
@@ -293,6 +297,7 @@ class ScheduleNode : public rclcpp::Node {
       if (!out.start) break;
     }
     PublishNextStart();
+    PublishReleased();
     PublishTz();
     MirrorReady();
   }
@@ -395,6 +400,17 @@ class ScheduleNode : public rclcpp::Node {
     std_msgs::msg::String msg;
     msg.data = tz;
     tz_pub_->publish(msg);
+  }
+
+  // Whether the mower may start without anyone there, for the open job it goes on with by itself. Not told as long as
+  // only the setup, which has not said it yet, stands against it.
+  void PublishReleased() {
+    const bool released = core_.View().available();
+    if (published_released_ == released || (!released && !published_released_ && !setup_told_)) return;
+    published_released_ = released;
+    std_msgs::msg::Bool msg;
+    msg.data = released;
+    released_pub_->publish(msg);
   }
 
   void PublishNextStart() {
@@ -521,12 +537,15 @@ class ScheduleNode : public rclcpp::Node {
   int rain_mode_ = 0;
   int64_t hold_until_ = 0;
   bool data_rollback_ = false;
-  bool setup_ready_ = false;
+  std::optional<bool> setup_ready_;
+  // The scheduler knows what the setup said.
+  bool setup_told_ = false;
   ClockState clock_{false, "never_synced"};
   std::optional<double> latitude_;
   std::optional<double> longitude_;
   mowbite_logic::MowingPlanner map_;
   std::optional<int64_t> published_next_;
+  std::optional<bool> published_released_;
   std::optional<std::string> published_tz_;
   // The last log entry told on schedule/notice, at the start the newest one of the stored log; null for none.
   json noticed_;
@@ -535,6 +554,7 @@ class ScheduleNode : public rclcpp::Node {
   double ready_mirrored_mono_ = 0;
 
   rclcpp::Publisher<std_msgs::msg::Int64>::SharedPtr next_start_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr released_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr tz_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::WeatherRequest>::SharedPtr weather_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::ScheduleNotice>::SharedPtr notice_pub_;

@@ -412,6 +412,14 @@ Values to measure before trusting or raising them:
   `dock_wheel_current` (well above peak wheel current on the ramp; keep at 0 until measured). Keep `dock_learn_along`,
   `dock_learn_across`, and `dock_learn_heading` (how far docking learning may shift the dock line) within the platform's
   docking gate.
+- **Full battery:** After going home for the battery, rain or heat the mower goes on with its job by itself
+  (`auto_continue`) once the battery is full: `charge_expected_below` percent reached and the charge current below
+  `charge_confirm_current` for `charge_lost_time`, or 95 percent for 10 min. Compare both with a whole charge: neither
+  may come true long before the charger is done. It never does before the schedule is released: `allowed` below, or the
+  setup with its dock test.
+- **Going home unattended:** A mower that stands on the lawn for a fault that leaves the drive alone goes home once by
+  itself after `unattended_wait` seconds without anyone at it (15 min). Set it to 0 until docking works reliably on this
+  mower and the announcement (light, and the tone every 10 s) can be noticed from a few meters away.
 - **Slow initial charging:** Set `charge_slow_current` to roughly half the slow charging current seen on a deeply
   discharged battery (Tron: 0.20 A measured, 0.1 set).
 - **Calibration drive:** Set `spin_rate` and `line_min_speed` in `mowbite_calibration` above the wheels' dead band.

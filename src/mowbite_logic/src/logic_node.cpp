@@ -624,6 +624,7 @@ void LogicNode::OnMowerButton(Button button, Press press) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     name = core_.View().ButtonCommand(button, press);
+    core_.Call<&LogicCore::OnTouched>();
     if (name.empty()) return;
     outcome = core_.Call<&LogicCore::Command>(name, json{{"client", kButtonClient}}, NodeProblemLocked(name));
   }
@@ -1169,8 +1170,8 @@ void LogicNode::JudgeRestart(const std::string& crash_record) {
   WriteSession(false);
 }
 
-// os-session.json with state, job, emergency and charging now, when they changed, clean is new or the last write
-// failed. Without the writer (start and stop) here; else through it, waited for only when this record begins a
+// os-session.json with state, job, emergency, charging and waiting now, when they changed, clean is new or the last
+// write failed. Without the writer (start and stop) here; else through it, waited for only when this record begins a
 // restart hold, so it is on disk before what it guards acts (G35). False when that wait failed or took longer than
 // kWriterStuckMs. Without the mutex.
 bool LogicNode::WriteSession(bool clean) {
@@ -1185,11 +1186,13 @@ bool LogicNode::WriteSession(bool clean) {
               WallSeconds(),
               clean,
               state.emergency,
-              state.is_charging};
+              state.is_charging,
+              state.waiting.has_value()};
   }
   if (session_failed_) session_.reset();
   if (session_ && session_->state == record.state && session_->job_id == record.job_id && session_->clean == clean &&
-      session_->emergency == record.emergency && session_->charging == record.charging) {
+      session_->emergency == record.emergency && session_->charging == record.charging &&
+      session_->waiting == record.waiting) {
     return true;
   }
   const std::string text = mowbite_hold::SessionText(record);
@@ -1337,6 +1340,8 @@ void LogicNode::OnStateTimer() {
     if (hw_late_) core_.Call<&LogicCore::OnHardwareTimeout>();
     if (pose_late_) core_.Call<&LogicCore::OnPoseTimeout>();
     core_.Call<&LogicCore::OnTick>(t);
+    if (core_.View().ContinueDue(t)) core_.Call<&LogicCore::ContinueRun>(NodeProblemLocked("mowing.start"), t);
+    if (core_.View().UnattendedDue(t)) core_.Call<&LogicCore::UnattendedHome>(NodeProblemLocked("docking.start"), t);
     if (edit_sent_ && t - *edit_sent_ > map_edit_timeout_s_) {
       edit_sent_.reset();
       if (edit_request_id_) {

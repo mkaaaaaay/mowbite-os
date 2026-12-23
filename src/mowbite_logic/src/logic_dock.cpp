@@ -69,10 +69,6 @@ void LogicCore::ResetDockLearner() {
   docking_part_.ResetLearned();
 }
 
-void LogicCore::OnAppAction() {
-  docking_part_.OnAppAction();
-}
-
 void LogicCore::OnDockingTone(bool plays) {
   if (plays) {
     docking_tone_s_ = hw_.time_s;

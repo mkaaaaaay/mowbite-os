@@ -4,7 +4,6 @@
 #include <utility>
 
 #include "mowbite_logic/going_home_part.h"
-#include "mowbite_time/sun.h"
 
 namespace mowbite_logic {
 
@@ -72,16 +71,8 @@ void GoingHomePart::TrySunset(CoreAccess core, double now_s) {
     return;
   }
   // The first sunset after now; before it lies daylight, whenever the run started.
-  const double unix_s = now_s + core.clock_offset();
-  for (const double day : {unix_s, unix_s + 86400.0}) {
-    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): missing is set above when datum_ is empty
-    const mowbite_time::SunDay sun = mowbite_time::SunTimes(core.datum()->first, core.datum()->second, day);
-    if (sun.set && *sun.set > unix_s) {
-      sunset_due_ = *sun.set - core.clock_offset();
-      if (std::exchange(sunset_told_, false)) core.Notify("Going home at sunset after all");
-      return;
-    }
-  }
+  sunset_due_ = NextSunset(core, now_s);
+  if (sunset_due_ && std::exchange(sunset_told_, false)) core.Notify("Going home at sunset after all");
   // No sunset within two days (polar day or night): the next clock tries again; until then the run saw no light to
   // lose, like a start in the dark.
 }

@@ -229,7 +229,8 @@ std::string LogicCore::AddEvent(const std::string& type, json details) {
   if (!mowing_.session_id().empty()) details["session_id"] = mowing_.session_id();
   if (!client_.empty() && !details.contains("client")) details["client"] = client_;
   // Who released or asked names the source there.
-  if (schedule_.run() && !details.contains("source") && type != "EMERGENCY" && type != "EMERGENCY_RESET_REFUSED") {
+  const bool scheduled = schedule_.run() && schedule_.run()->request.run_id != kContinueRun;
+  if (scheduled && !details.contains("source") && type != "EMERGENCY" && type != "EMERGENCY_RESET_REFUSED") {
     details["source"] = "schedule";
   }
   if (event_observer) event_observer(type, details);
@@ -282,6 +283,7 @@ void LogicCore::UpdateEmergency(bool report) {
   if (emergency != emergency_) {
     emergency_ = emergency;
     if (emergency) recording_.DisarmTeleop();
+    if (emergency) continue_.Stop(CoreAccess(*this), "emergency");
     const Reason why = EmergencyWhy(reason_);
     if (emergency && state_ == State::kDriving) CancelDrive(why);
     if (emergency && state_ == State::kMowing) Pause(kPauseEmergency, why);
@@ -316,8 +318,10 @@ ActionResult LogicCore::OnAction(const std::string& action_id) {
 }
 
 CommandOutcome LogicCore::Command(const std::string& name, const json& params, const Reason& node_problem) {
-  // Switching the blade off and keeping it alive cancel nothing else.
-  if (name != "manual_mowing.blade_off" && name != "manual_mowing.alive") CommandCancels();
+  OnTouched();
+  // Switching the blade off and keeping it alive cancel nothing else; what ends the wait to go on stops its
+  // announcement as well.
+  if (name != "manual_mowing.blade_off" && name != "manual_mowing.alive" && !EndsWait(name)) CommandCancels();
   CommandOutcome out;
   const mowbite_api::Command* command = mowbite_api::FindCommand(name);
   if (!command) {
@@ -336,7 +340,11 @@ CommandOutcome LogicCore::Command(const std::string& name, const json& params, c
       out.invalid_field = "runs";
     }
   }
-  if (!out.invalid.empty()) return out;
+  if (!out.invalid.empty()) {
+    // Not carried out it ends no wait, but like any command it stops the announcement.
+    if (EndsWait(name)) CommandCancels();
+    return out;
+  }
   client_ = params.is_object() ? params.value("client", "") : "";
   const std::ptrdiff_t events_before = EventCount();
   if (AlignInstead(name, params, start, node_problem, events_before, &out)) return out;
@@ -353,13 +361,6 @@ CommandOutcome LogicCore::Command(const std::string& name, const json& params, c
   return out;
 }
 
-json LogicCore::CommandAnswer(const json& fields) const {
-  const RobotStateData state = RobotState();
-  json answer = {{"state", state.state}, {"sub_state", state.sub_state}};
-  for (const auto& [key, value] : fields.items()) answer[key] = value;
-  return answer;
-}
-
 json LogicCore::RefusalData(const std::string& group, const Reason& why, const std::string& event_id) const {
   json data = {{"event", group}};
   PutReason(&data, group, why);
@@ -369,14 +370,6 @@ json LogicCore::RefusalData(const std::string& group, const Reason& why, const s
   if (!data.contains("sub_state")) data["sub_state"] = state.sub_state;
   if (!event_id.empty()) data["event_id"] = event_id;
   return data;
-}
-
-Reason LogicCore::WrongState() const {
-  const RobotStateData state = RobotState();
-  const std::string now = state.state + (state.sub_state.empty() ? "" : " " + state.sub_state);
-  return Reason("WRONG_STATE", "Not now: the mower is " + now)
-      .With("state", state.state)
-      .With("sub_state", state.sub_state);
 }
 
 Reason LogicCore::RunCommand(const mowbite_api::Command& command, const json& params, const Reason& node_problem,
@@ -398,7 +391,13 @@ Reason LogicCore::RunCommand(const mowbite_api::Command& command, const json& pa
     mowing_.job().Reset();
     CheckpointNow();
     SetDue<ActionsChanged>(true);
+    continue_.Stop(CoreAccess(*this), "job");
     return {};
+  }
+  if (EndsWait(name)) {
+    continue_.Stop(CoreAccess(*this), "rpc");
+    // Sent home on the station: it stays there.
+    if (name != "docking.start" || DockContact()) return {};
   }
   if (name.rfind("mowing.", 0) == 0) {
     if (state_ != State::kMowing) return WrongState();
@@ -461,6 +460,7 @@ Reason LogicCore::RunCommand(const mowbite_api::Command& command, const json& pa
   }
   if (name == "docking.abort") {
     if (state_ != State::kDocking) return WrongState();
+    continue_.Stop(CoreAccess(*this), "rpc");
     Notify("Docking stopped: aborted by the app");
     EndDocking(Reason("STOPPED", "Aborted by the app"));
     return {};
@@ -618,6 +618,8 @@ void LogicCore::SetState(State state) {
   SetDue<ActionsChanged>(true);
   // The run of the schedule ends once the mower is idle again after it left the station.
   if (state == State::kIdle && schedule_.run() && schedule_.run()->phase >= RunPhase::kUndocking) FinishRun();
+  continue_.OnState(CoreAccess(*this), state);
+  unattended_.OnState(CoreAccess(*this), state);
 }
 
 std::string LogicCore::CurrentStateName() const {
@@ -652,6 +654,8 @@ RobotStateData LogicCore::RobotState() const {
   if (state_ == State::kCalibrating) s.sub_state = "CALIBRATING";
   if (state_ == State::kSetup) s.sub_state = "SETUP";
   if (state_ == State::kAligning) s.sub_state = "ALIGNING";
+  s.waiting = continue_.Data(CoreFacts(*this));
+  if (!s.waiting) s.waiting = unattended_.Data(CoreFacts(*this));
   s.emergency = emergency_;
   s.emergency_reason = reason_;
   s.is_charging = hw_.battery_ok && hw_.dock_contact;
@@ -695,9 +699,10 @@ std::vector<Action> LogicCore::Actions() const {
       {"recording.start", "Record an area", idle && !emergency_ && recording_.map_writable() && HoldProblem().empty()},
       {"mowing.reset_job", "Discard unfinished job", idle && mowing_.job().Unfinished()},
       // In MANUAL_MOWING pause takes the blade back.
-      {"mowing.pause", "Pause", (mowing && !waits) || (state_ == State::kManualMowing && manual_.Held())},
+      {"mowing.pause", "Pause", (mowing && !waits) || (state_ == State::kManualMowing && manual_.Held()) ||
+                                    (idle && continue_.waiting())},
       {"mowing.continue", "Resume", mowing && (waits || obstacle) && !emergency_ && !Held()},
-      {"mowing.abort", "End mowing", mowing},
+      {"mowing.abort", "End mowing", mowing || continue_.waiting()},
       {"mowing.skip_area", "Next area", mowing},
       {"mowing.skip_path", "Next path", mowing},
       {"undocking.abort", "Cancel undocking", state_ == State::kUndocking},
@@ -879,6 +884,8 @@ void LogicCore::OnTick(double now_s) {
                     .With("bits", mowbite_api::EmergencyNameList(reason_)));
   }
   WatchAnnouncement();
+  continue_.Watch(CoreAccess(*this), now_s);
+  unattended_.Watch(CoreAccess(*this), now_s);
   TickObstacles(now_s);
   WatchObstacleStatus(now_s);
   SettleBump(now_s);
