@@ -1,8 +1,8 @@
 # hw/silence: from its answer on, the driver sends nothing to the board for seconds (no heartbeat, no setpoint, no
 # blade frame), drops what it is asked meanwhile and keeps publishing what it reads. Then it latches the emergency
 # (HIGH_LEVEL), sends the blade off and three stops, and goes on as before. A latch asked on hw/emergency, or lift,
-# stop or a bumper that latches shown by the board, ends the silence at once in the same way; a blade off asked
-# meanwhile does not. Offered where hw/capabilities has silence_max_s > 0, and only while a step of the setup program
+# stop or a bumper that latches shown by the board, ends the silence at once in the same way, and on the NX60i the end
+# of the step does too (setup/motion inactive or older than 1 s); a blade off asked meanwhile does not. Offered where hw/capabilities has silence_max_s > 0, and only while a step of the setup program
 # runs; the setup program measures with it how the board stops without its host.
 float32 seconds
 # The blade may be on or turning: the driver goes silent all the same, and the board has to stop the blade without

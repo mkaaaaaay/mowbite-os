@@ -1748,6 +1748,20 @@ TEST(XcoreControl, TimesOfTheBladeAtTheirLimits) {
   }
 }
 
+TEST(XcoreControl, ASpeedThatIsNoNumberIsNoStandingBlade) {
+  Fixture f;
+  f.control.SetBlade({true, 0, 0, 1}, 0);
+  f.control.Tick(0);
+  f.control.SetBlade({false, 0, 0, 0}, 0.1);
+  f.control.Tick(0.1);
+  f.Board(0, 2.0);
+  f.control.OnOutput(kMowerService, mower::kOutRpm, F32(std::nanf("")), 0, 2.0);
+  EXPECT_FALSE(f.control.Status(2.0).blocked);
+  f.Board(0, 5.1);
+  f.control.OnOutput(kMowerService, mower::kOutRpm, F32(std::nanf("")), 0, 5.2);
+  EXPECT_TRUE(f.control.Status(5.2).emergency_reason & kReasonMowerNotStopped);
+}
+
 TEST(XcoreControl, ABladeTurningFromTheStartLatches) {
   Fixture f;
   for (int i = 0; i <= 500; i++) {
@@ -1970,6 +1984,42 @@ TEST(XcoreControl, ALiftLatchedByTheBoardEndsTheSilence) {
   EXPECT_FALSE(f.control.Silent(0.2));
 }
 
+// Both sensors at once: the board shows the MULTIPLE reason alone.
+TEST(XcoreControl, BothSensorsOfLiftOrBumperEndTheSilenceToo) {
+  for (const uint32_t bit : {uint32_t{reason::kLiftMultiple}, uint32_t{reason::kCollisionMultiple}}) {
+    Fixture f(SilenceConfig());
+    f.control.OnSetupMotion(true, 0);
+    f.Board(0, 0);
+    ASSERT_EQ(f.control.Silence(3.0, 0.05), "");
+    f.Board(bit | kReasonLatch, 0.2);
+    EXPECT_FALSE(Of(f.control.Tick(0.2), kEmergencyService).empty()) << bit;
+    EXPECT_FALSE(f.control.Silent(0.2)) << bit;
+  }
+}
+
+// Let go or stopped in the app, or the setup program ended: the stop goes out at once, not after the silence.
+TEST(XcoreControl, TheSilenceEndsWithItsSetupStep) {
+  Fixture f(SilenceConfig());
+  f.control.OnSetupMotion(true, 0);
+  f.Board(0, 0);
+  ASSERT_EQ(f.control.Silence(3.0, 0.05), "");
+  f.Board(0, 0.2);
+  EXPECT_TRUE(f.control.Tick(0.2).empty());
+  f.control.OnSetupMotion(false, 0.25);
+  const auto out = f.control.Tick(0.3);
+  EXPECT_FALSE(Of(out, kEmergencyService).empty());
+  EXPECT_FALSE(Of(out, kDiffDriveService).empty());
+  EXPECT_TRUE(f.control.Status(0.3).emergency_reason & kReasonHighLevel);
+  Fixture lost(SilenceConfig());
+  lost.control.OnSetupMotion(true, 0);
+  lost.Board(0, 0);
+  ASSERT_EQ(lost.control.Silence(3.0, 0.05), "");
+  lost.Board(0, kSetupMotionFreshS - 0.01);
+  EXPECT_TRUE(lost.control.Tick(kSetupMotionFreshS - 0.01).empty());
+  lost.Board(0, kSetupMotionFreshS + 0.01);
+  EXPECT_FALSE(Of(lost.control.Tick(kSetupMotionFreshS + 0.01), kEmergencyService).empty());
+}
+
 // hw/end only from a running setup step, like hw/silence.
 TEST(XcoreControl, EndNeedsARunningSetupStep) {
   Fixture f(SilenceConfig());
@@ -2007,6 +2057,7 @@ TEST(XcoreControl, SilenceWithTheBladeLeavesItToTheBoardThenSwitchesItOff) {
   ASSERT_EQ(f.control.SetBlade({false, 0, 0, 0}, 0.4), BladeResult::kOk);
   for (double t = 0.06; t < 1.04; t += 0.01) {
     f.Board(0, t);
+    f.control.OnSetupMotion(true, t);
     EXPECT_TRUE(f.control.Tick(t).empty()) << t;
   }
   // At the end: offs of the blade and HIGH_LEVEL; no lease runs on.
@@ -2032,6 +2083,7 @@ TEST(XcoreControl, SilenceSendsNothingThenLatchesAndStops) {
   // Nothing goes out, a command is dropped, blade and release are refused.
   for (double t = 0.06; t < 1.04; t += 0.01) {
     f.Board(0, t);
+    f.control.OnSetupMotion(true, t);
     f.control.OnCmdVel(0.1, 0, t);
     EXPECT_TRUE(f.control.Tick(t).empty()) << t;
   }

@@ -440,7 +440,8 @@ std::optional<WheelTwist> XcoreControl::OnOutput(uint16_t service_id, uint16_t c
           if (auto v = F32(value)) {
             blade_motor_.rpm = *v;
             bool settled = blade_off_since_s_ && now - *blade_off_since_s_ >= config_.blade_stop_time_s - kTimeEpsilon;
-            if (!blade_ && settled && std::fabs(*v) >= config_.blade_still_rpm) {
+            // A speed that is no number does not show a standing blade.
+            if (!blade_ && settled && !(std::fabs(*v) < config_.blade_still_rpm)) {
               blade_turning_ = true;
               if (!mower_not_stopped_) blade_off_repeat_ = Repeat{config_.repeat_count, now};
               mower_not_stopped_ = true;
@@ -581,7 +582,7 @@ std::string XcoreControl::Silence(double seconds, double now, bool blade) {
     return "OUT_OF_RANGE";
   }
   // Only a running setup step may silence the driver: in normal operation the cmd_vel timeout has to stay in force.
-  if (!setup_motion_s_ || now - *setup_motion_s_ > kSetupMotionFreshS + kTimeEpsilon) return "NO_SETUP";
+  if (!InSetupMotion(now)) return "NO_SETUP";
   std::string refused = EndRefusal();
   if (blade && refused == "BLADE") refused.clear();
   if (!refused.empty()) return refused;
@@ -598,8 +599,12 @@ std::string XcoreControl::Silence(double seconds, double now, bool blade) {
 }
 
 std::string XcoreControl::EndProblem(double now) const {
-  if (!setup_motion_s_ || now - *setup_motion_s_ > kSetupMotionFreshS + kTimeEpsilon) return "NO_SETUP";
+  if (!InSetupMotion(now)) return "NO_SETUP";
   return EndRefusal();
+}
+
+bool XcoreControl::InSetupMotion(double now) const {
+  return setup_motion_s_ && now - *setup_motion_s_ <= kSetupMotionFreshS + kTimeEpsilon;
 }
 
 std::string XcoreControl::EndRefusal() const {
@@ -620,6 +625,10 @@ std::vector<InputValue> XcoreControl::Tick(double now) {
   if (Silent(now) && ((host_latch_ & ~silence_latch_) != 0 || (SilenceEndingBoardBits() & ~silence_board_) != 0 ||
                       (held_ && !silence_held_))) {
     errors_.push_back("hw/silence ended early by an emergency or a hold");
+    silent_until_s_ = now;
+  }
+  if (Silent(now) && !InSetupMotion(now)) {
+    errors_.push_back("hw/silence ended early with its setup step");
     silent_until_s_ = now;
   }
   if (Silent(now)) return out;
@@ -774,7 +783,9 @@ void XcoreControl::CountLatches() {
 
 uint32_t XcoreControl::SilenceEndingBoardBits() const {
   if (!board_reason_ || !(*board_reason_ & kReasonLatch)) return 0;
-  return *board_reason_ & (kReasonStop | kReasonLift | kReasonCollision);
+  // The board shows both sensors of a kind with their MULTIPLE reason alone.
+  return *board_reason_ & (kReasonStop | kReasonLift | reason::kLiftMultiple | kReasonCollision |
+                           reason::kCollisionMultiple);
 }
 
 uint32_t XcoreControl::Reason(double now) const {

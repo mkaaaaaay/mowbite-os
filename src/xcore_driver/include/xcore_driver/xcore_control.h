@@ -423,6 +423,8 @@ class XcoreControl {
 
   std::optional<double> last_alive_s_;
   std::optional<double> silent_until_s_;
+  // An active setup/motion within kSetupMotionFreshS.
+  bool InSetupMotion(double now) const;
   // Stop, lift and bumper bits of a latch the board shows.
   uint32_t SilenceEndingBoardBits() const;
   // The host's latch, the board's stop, lift and bumper and the hold when the silence began: a new one ends it.

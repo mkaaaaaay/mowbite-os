@@ -909,7 +909,7 @@ class XcoreNode : public rclcpp::Node {
 
   static mowbite_msgs::msg::MotorState MotorMessage(const xcore::MotorReport& motor) {
     mowbite_msgs::msg::MotorState msg;
-    msg.ok = motor.known && motor.status != xcore::kEscDisconnected;
+    msg.ok = motor.known && motor.status != xcore::kEscDisconnected && std::isfinite(motor.rpm);
     if (!motor.known) return msg;
     const double rpm = std::isfinite(motor.rpm) ? motor.rpm : 0.0;
     msg.rpm = static_cast<int16_t>(std::clamp<double>(rpm, std::numeric_limits<int16_t>::min(),
