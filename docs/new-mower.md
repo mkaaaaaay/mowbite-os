@@ -765,8 +765,16 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
     port of its own stays closed there; a method that must not run without someone at the mower belongs in `HomeOnly()`
     of the catalog.
   - **Test:** `host/test/test_remote.py`.
+- **Login from the start:** An open mower turns its login on once by itself (`host/mowbite_host/login_default.py`): at
+  rest, without an open job, once the first start and every update are confirmed. The owner then presses a key at the
+  mower and sets the password; turned off later it stays off.
+  - **Key:** Needs the key of `/usr/lib/mowbite/wifi-gesture` (one short press). A mower without one stays open.
+  - **Installer:** Calls to `rpc/request` go without a login only until a minute after its last `host.confirm_start` or
+    `update.set_channel`.
+  - **Test:** `host/test/test_login_default.py`.
 - **Owner SSH access:** Controlled via `host.ssh`, active only when `/etc/ssh/sshd_config.d/mowbite.conf` and
-  `ssh.socket` are present.
+  `ssh.socket` are present. It needs a login with a password; when the login comes on or is turned off, SSH goes off and
+  `passwd -l root` locks the password.
 
 ---
 

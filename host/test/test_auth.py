@@ -135,6 +135,13 @@ class Files(Base):
         with open(os.path.join(self.paths.broker_files, name)) as f:
             return f.read().splitlines()
 
+    # An older OS put in while the login comes on would find the broker shut.
+    def test_no_os_from_before_the_login_while_it_comes_on(self):
+        folder = os.path.join(self.root, "old")
+        self.assertIsNone(self.auth.target_refusal("os", folder))
+        self.auth.mode, self.auth.login.busy = "login", "arming"
+        self.assertIn("cannot run behind the login", self.auth.target_refusal("os", folder))
+
     # Another OS may name other topics: the broker takes them at the next look, without a restart.
     def test_topics_follow_the_installed_os(self):
         named = [["robot_state/json"]]

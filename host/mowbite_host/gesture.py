@@ -207,6 +207,10 @@ class Gesture:
             return
 
     # The gesture as host/status and system.info give it to the app, None without one.
+    def key_there(self):
+        """Whether the input device of the key is there now."""
+        return self.config is not None and find_device(self.paths, self.config["device"]) is not None
+
     def describe(self):
         if not self.config:
             return None

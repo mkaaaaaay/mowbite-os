@@ -198,6 +198,8 @@ class Login:
         # How the last window ended, shown for WINDOW_S: {"reason": "key" | "moved" | "expired" | "used", "t": unix s}.
         self.closed = None
         self.failure = None
+        # Why the login has no password yet when the mower armed it by itself: update, setup, else None.
+        self.why = None
         # Times of the requests of the last hour.
         self._asked = []
         # After two devices asked at once no request is taken until then, so a press cannot open the other's.
@@ -319,6 +321,7 @@ class Login:
         closed = self.closed if self.closed and self.closed["t"] + WINDOW_S > now else None
         return {"schema": SCHEMA, "mower_id": self.mower_id, "name": info.get("name"),
                 "platform": info.get("platform"), "state": self.state, "busy": self.busy,
+                "why": self.why if self.state == "unset" else None,
                 "request": dict(self.request) if self.request else None,
                 "window": dict(self.window) if self.window else None,
                 "closed": dict(closed) if closed else None,
@@ -443,8 +446,12 @@ class Login:
         why = self.armable()
         if why is not None:
             raise AuthRefused("LOGIN_NEEDS_NEWER", why)
-        self.busy, self.failure = "arming", None
+        self.arm()
         return {"state": self.state, "busy": self.busy}
+
+    def arm(self):
+        """Begins the switch from open to unset; whoever calls it has checked that the mower may."""
+        self.busy, self.failure = "arming", None
 
     def _set_password(self, params):
         if not self._window_open():

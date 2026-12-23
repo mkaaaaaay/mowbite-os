@@ -13293,6 +13293,17 @@
         "password": {
           "description": "root has a password",
           "type": "boolean"
+        },
+        "turned_off": {
+          "description": "update: SSH was on and went off as the login came on; null otherwise and once host.ssh was called",
+          "enum": [
+            "update",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -30823,7 +30834,7 @@
       "result": "#/$defs/host.restart_os.result"
     },
     "host.ssh": {
-      "description": "SSH of the owner, off from the start: on with a password of root, or off. A new password needs no old one; on without one keeps the last (NO_PASSWORD when root has none). The password is never sent back, logged or shown. root logs in with it from private networks only. ssh in mowbite/host/status shows the state, null where the host does not handle SSH (UNSUPPORTED); INVALID for a password out of range, FAILED when the system did not take it",
+      "description": "SSH of the owner, off from the start: on with a password of root, or off. A new password needs no old one; on without one keeps the last (NO_PASSWORD when root has none). The password is never sent back, logged or shown. root logs in with it from private networks only. Only with a login that has a password (LOGIN_OPEN without one, off goes always): the login turns SSH off when it comes on by itself or is turned off, and the password of root no longer holds then. ssh in mowbite/host/status shows the state, null where the host does not handle SSH (UNSUPPORTED); INVALID for a password out of range, FAILED when the system did not take it",
       "home_only": true,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",

@@ -74,6 +74,8 @@ UNREACHED_MAX_S = 900.0
 SCHEMA_PATH = "install/mowbite_api/share/mowbite_api/api.schema.json"
 # The schema is far bigger than the small files of files.MAX_TEXT.
 SCHEMA_MAX = 16 * 1024 * 1024
+# The first api with mowbite/stop.
+STOP_API = 77
 KEY_BYTES = 32
 ROUNDS = 101
 
@@ -93,6 +95,13 @@ def topics_of_os(paths, folder=None):
     if not isinstance(topics, list) or not all(isinstance(t, str) and t for t in topics):
         return []
     return topics
+
+
+def stops(paths):
+    """Whether the installed OS stops on mowbite/stop, which needs no login."""
+    schema = files.read_json(os.path.join(paths.os.current, SCHEMA_PATH), SCHEMA_MAX)
+    api = (schema or {}).get("x-api")
+    return isinstance(api, int) and api >= STOP_API
 
 
 def home_only(paths, method):
@@ -296,8 +305,9 @@ class Auth:
         self._events = []
         # The folder of the OS whose topics the files of the broker carry.
         self._os_folder = None
+        self._stops_of = (None, False)
         self.login = login.Login(paths.login, at_rest=at_rest, note=self._events.append,
-                                 apply_accounts=self._apply, info=info, clock=clock, armable=self._armable)
+                                 apply_accounts=self._apply, info=info, clock=clock, armable=self.armable)
 
     # Start ---------------------------------------------------------------------------------------------------------
 
@@ -500,6 +510,11 @@ class Auth:
         self.files.restart()
         return True
 
+    def arm(self):
+        """The mower arms its login by itself (login_default.py)."""
+        self.login.arm()
+        self._after()
+
     def press(self, proof="button"):
         what = self.login.press(proof)
         self.play({"opened": Tones.OPENED, "refused": Tones.REFUSED, "closed": Tones.CLOSED}.get(what, Tones.REQUEST))
@@ -531,12 +546,19 @@ class Auth:
         # The bridge refuses these outside the box once a password is set; retained, so it holds without the host.
         # app_rpc: the rights file has the branch of each account of the app (login.app_rights).
         status = {**self.login.status(), "tone": self.tone(), "confirm": [*CONFIRM_HOST, *CONFIRM_OS],
-                  "app_rpc": True}
+                  "app_rpc": True, "stop": self._stops()}
         if status["state"] == "open":
             status["clients"] = self.clients()
         shown = json.dumps({k: v for k, v in status.items() if k != "t"}, sort_keys=True)
         if shown != self._shown and self.publish(STATUS, json.dumps(status), True):
             self._shown = shown
+
+    # stops() of the installed OS, read once.
+    def _stops(self):
+        folder = os.path.realpath(self.paths.os.current)
+        if self._stops_of[0] != folder:
+            self._stops_of = (folder, stops(self.paths))
+        return self._stops_of[1]
 
     def connected_again(self):
         """After every connect: the status again, the broker may have lost it."""
@@ -575,7 +597,7 @@ class Auth:
     def target_refusal(self, component, folder):
         """For the updater: why the OS or host in folder cannot run behind this login, None when it can or the
         login is open."""
-        if self.mode == "none" or self.login.state == "open":
+        if self.mode == "none" or (self.login.state == "open" and self.login.busy != "arming"):
             return None
         if component == "os" and not topics_of_os(self.paths, folder):
             return "this OS cannot run behind the login: turn the login off first or take a newer one"
@@ -583,7 +605,8 @@ class Auth:
             return "this host knows no login: turn the login off first or take a newer one"
         return None
 
-    def _armable(self):
+    def armable(self):
+        """Why the login cannot be armed on this mower now, None when it can."""
         if self.mode != "login":
             return "the broker does not run the configuration of the login yet"
         if not self.read_topics():

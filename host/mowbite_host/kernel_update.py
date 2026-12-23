@@ -166,6 +166,13 @@ class KernelUpdates:
         running = kernel.kernel(self.paths)["release"]
         return bool(running) and isinstance(mark, dict) and mark.get("release") == running and self._tron()
 
+    def kernel_on_trial(self):
+        return self._kernel_trial_hold()
+
+    # A kernel the installer wrote waits for its trial start.
+    def installer_kernel_waits(self):
+        return kernel.trial_open(self.paths, self._kernel_there() or {})
+
     # kernel_trial_hold of update.status: the hold stands for a kernel that is not confirmed. Not while
     # recovery is still written, nor on the way back to the fixed kernel, which is never on trial.
     def _kernel_trial_hold(self):

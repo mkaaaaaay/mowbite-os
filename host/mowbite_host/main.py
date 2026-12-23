@@ -170,7 +170,7 @@ def run():
         away = remote.Remote(where, table, ready=lambda: login.mode == "login", event=tool.on_event)
     host = service.Host(where, tool, os_state.OsWatch(where, service_os, tool), service_os, client.publish,
                         auth=login if login.mode != "none" else None, cellular=mobile, hotspot=repeater,
-                        remote=away)
+                        remote=away, login_failed=login.mode == "none" and login.files.available())
     host.restart_self = lambda: stopping.append(True)
     client.start()
     if mobile:

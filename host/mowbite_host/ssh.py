@@ -1,7 +1,8 @@
 """SSH for the owner, off from the start: host.ssh turns it on with a password of root the owner gives, or off. The
 password goes to chpasswd over stdin and is never kept, logged or sent back; a new one needs no old one, the app that
-may call the host is the owner's. Only on a rootfs of MowBite (its sshd_config.d/mowbite.conf lets root in with a
-password from private networks only), where sshd starts by its socket unit.
+may call the host is the owner's. It needs a login with a password (login_default.py). Only on a rootfs of MowBite (its
+sshd_config.d/mowbite.conf lets root in with a password from private networks only), where sshd starts by its socket
+unit.
 """
 import os
 
@@ -27,17 +28,38 @@ class Ssh:
     def __init__(self, paths, run):
         self.paths, self.run = paths, run
         self._enabled = None
+        # "update" while the owner was not told that the login turned SSH off (login_default.py).
+        self.turned_off = None
 
     def supported(self):
         return os.path.lexists(self.paths.sshd_mowbite)
 
-    # {enabled, password} as host/status shows it, None where the host does not handle SSH.
+    # {enabled, password, turned_off} as host/status shows it, None where the host does not handle SSH.
     def status(self):
         if not self.supported():
             return None
         if self._enabled is None:
             self._enabled = self._is_enabled()
-        return {"enabled": self._enabled, "password": self._has_password()}
+        return {"enabled": self._enabled, "password": self._has_password(),
+                "turned_off": None if self._enabled else self.turned_off}
+
+    def turn_off(self, sure=False):
+        """Off, and the password of root no longer holds, each also when the other fails; nothing where both are so
+        already, unless sure."""
+        now = self.status()
+        if now is None:
+            return
+        failed = None
+        if now["enabled"] or sure:
+            try:
+                self._systemctl("disable", "--now", *UNITS)
+            except Refused as why:
+                failed = why
+            self._enabled = self._is_enabled()
+        if now["password"]:
+            self._change(["passwd", "-l", "root"])
+        if failed is not None:
+            raise failed
 
     def set(self, params):
         if not self.supported():
@@ -74,12 +96,15 @@ class Ssh:
         return False
 
     def _set_password(self, password):
+        self._change(["chpasswd"], input=f"root:{password}\n")
+
+    def _change(self, argv, **how):
         try:
-            code, _, err = self.run(["chpasswd"], input=f"root:{password}\n")
+            code, _, err = self.run(argv, **how)
         except FileNotFoundError:
-            code, err = 1, "no chpasswd"
+            code, err = 1, f"no {argv[0]}"
         if code != 0:
-            raise Refused("FAILED", f"chpasswd: {err or code}")
+            raise Refused("FAILED", f"{argv[0]}: {err or code}")
 
     def _systemctl(self, *args):
         try:

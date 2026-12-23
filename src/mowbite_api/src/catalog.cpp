@@ -2358,14 +2358,17 @@ const std::vector<Method>& Methods() {
       {"host.ssh", "mowbite_host",
        "SSH of the owner, off from the start: on with a password of root, or off. A new password needs no old one; "
        "on without one keeps the last (NO_PASSWORD when root has none). The password is never sent back, logged or "
-       "shown. root logs in with it from private networks only. ssh in mowbite/host/status shows the state, null "
-       "where the host does not handle SSH (UNSUPPORTED); INVALID for a password out of range, FAILED when the system "
-       "did not take it",
+       "shown. root logs in with it from private networks only. Only with a login that has a password (LOGIN_OPEN "
+       "without one, off goes always): the login turns SSH off when it comes on by itself or is turned off, and the "
+       "password of root no longer holds then. ssh in mowbite/host/status shows the state, null where the host does "
+       "not handle SSH (UNSUPPORTED); INVALID for a password out of range, FAILED when the system did not take it",
        Object("params", "On or off",
               {Bool("enabled", "true: on, false: off", true),
                Text("password", "8 to 128 characters without control characters; only with enabled true", false)}),
        Object("result", "ssh of mowbite/host/status",
-              {Bool("enabled", "SSH is on"), Bool("password", "root has a password")}),
+              {Bool("enabled", "SSH is on"), Bool("password", "root has a password"),
+               Nullable(Text("turned_off", "update: SSH was on and went off as the login came on; null otherwise and "
+                                           "once host.ssh was called", false, {"update"}))}),
        kHostOffered},
       {"host.hotspot_get", "mowbite_host",
        "The repeater of the home WLAN: the mower sends the home WLAN on under its name and key on its second WLAN "

@@ -171,6 +171,10 @@ class Wifi:
             self._worker = threading.Thread(target=self._back, args=(pending,), daemon=True)
             self._worker.start()
 
+    def changing(self):
+        """A change runs or was not confirmed over the new network yet."""
+        return self._pending is not None or (self._worker is not None and self._worker.is_alive())
+
     # Starts the change and answers at once: the caller may be on the network the mower leaves.
     def set(self, ssid, key, hidden=False):
         ssid, key = check_ssid(ssid), check_key(key)
@@ -179,13 +183,15 @@ class Wifi:
         if not os.path.isdir(self.paths.nm_connections):
             raise Refused("UNSUPPORTED", "NetworkManager keeps no profiles on this mower")
         self.look()
-        if (self._worker is not None and self._worker.is_alive()) or self._pending is not None:
+        if self.changing():
             raise Refused("BUSY", "a change of the WLAN runs")
         device = self._device()
         self._set("trying", ssid)
         self._worker = threading.Thread(target=self._change, args=(device, ssid, key, hidden), daemon=True)
+        # Before the change begins, which may be through before the answer.
+        answer = self.status()
         self._worker.start()
-        return self.status()
+        return answer
 
     def join(self):
         if self._worker is not None:

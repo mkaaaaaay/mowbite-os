@@ -14,7 +14,8 @@ import re
 import threading
 import time
 
-from mowbite_host import Refused, alerts, cellular, command, files, gate, gesture, kernel, ssh, trial, wifi
+from mowbite_host import (Refused, alerts, cellular, command, files, gate, gesture, kernel, login_default, ssh, trial,
+                          wifi)
 from mowbite_host.auth import APP_BOX_HOST
 from mowbite_host.updater import COMPONENTS, KERNEL
 
@@ -114,7 +115,7 @@ class Host:
     of the mower."""
 
     def __init__(self, paths, updater, watch, carrier, publish, run=command.run, auth=None, cellular=None,
-                 hotspot=None, remote=None):
+                 hotspot=None, remote=None, login_failed=False):
         self.paths, self.updater, self.watch, self.carrier, self.publish = paths, updater, watch, carrier, publish
         # The login on the broker (auth.Auth), None where the host has no broker of its own.
         self.auth = auth
@@ -124,6 +125,13 @@ class Host:
         self.wifi = wifi.Wifi(paths, run)
         self.gesture = gesture.Gesture(paths, run)
         self.ssh = ssh.Ssh(paths, run)
+        # The login that comes on by itself, None where the host has no broker of its own.
+        self.login_default = login_default.LoginDefault(
+            paths, auth, self.ssh, updater, key=lambda: self.gesture.config is not None,
+            key_there=self.gesture.key_there, os_state=lambda: (self._os or {}).get("state"), rest=self.login_rest,
+            wifi_changes=self.wifi.changing, next_start=self._next_start) if auth else None
+        # The mower has a broker of its own, but its login did not start: SSH does not come on then.
+        self.login_failed = login_failed
         self.cellular = cellular
         self.sms_gate = alerts.SmsGate(cellular.sms_send) if cellular else None
         self.hotspot = hotspot
@@ -150,7 +158,7 @@ class Host:
             "update.check": lambda p: self.updater.check(fetch=True),
             "update.news": lambda p: self.updater.news(_text(p, "component")),
             "update.set_auto": self._set_auto,
-            "update.set_channel": lambda p: self.updater.set_channel(_text(p, "channel")),
+            "update.set_channel": self._set_channel,
             "host.restart_os": self._restart_os,
             "host.hardware": self._hardware,
             "host.confirm_start": self._confirm_start,
@@ -215,6 +223,7 @@ class Host:
             if self.auth.migrate_due(self.login_rest() is None):
                 print("login: the broker runs its configuration now, the host starts again", flush=True)
                 self.restart_self()
+            self._step("login default", self.login_default.look)
         self._setup_until = self.gesture.until()
         shown = (self._os, trial.active(self.paths), self.wifi.status(), self._setup_until,
                  tuple(self.reboot_failed.values()), self.ssh.status(), self._drivers_on(),
@@ -496,12 +505,36 @@ class Host:
             signed = kernel.proof(self.paths, challenge, shown)
             if signed is not None:
                 result["kernel_proof"] = signed
+        self._installer_called()
         self.look()
         return result
 
+    def _set_channel(self, params):
+        self._installer_called()
+        return self.updater.set_channel(_text(params, "channel"))
+
+    def _installer_called(self):
+        if self.login_default:
+            self.login_default.installer_called()
+
+    # The next start of the schedule: (whether the OS answered, unix s or None).
+    def _next_start(self):
+        answer = self.auth.rpc.answer("schedule.get") if self.auth.rpc else None
+        result = (answer or {}).get("result")
+        if not isinstance(result, dict) or "next_start" not in result:
+            return False, None
+        start = result["next_start"]
+        return True, start if isinstance(start, (int, float)) else None
+
     # SSH of the owner on or off (ssh.py); host/status shows it at once.
     def _ssh(self, params):
-        result = self.ssh.set(params)
+        allowed = self.login_default.ssh_allowed() if self.login_default else not self.login_failed
+        if params.get("enabled") is True and not allowed:
+            raise Refused("LOGIN_OPEN", "SSH needs the login with a password")
+        self.ssh.set(params)
+        if self.login_default:
+            self.login_default.ssh_set()
+        result = self.ssh.status()
         self.look()
         return result
 

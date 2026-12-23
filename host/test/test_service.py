@@ -1081,7 +1081,9 @@ class WifiTest(CallsBase):
         self.assertNotIn(os.path.basename(self.old), self.own())
 
     def test_one_change_until_reached(self):
+        self.assertFalse(self.host.wifi.changing())
         self.set({"ssid": "Gast"})
+        self.assertTrue(self.host.wifi.changing())
         self.host.wifi.reached()
         self.assertEqual(self.set({"ssid": "Heim", "password": KEY})["result"]["state"], "trying")
 
@@ -1263,6 +1265,48 @@ class LoginServiceTest(CallsBase):
         self.assertEqual(answers[0][1]["error"]["code"], -32001)
         self.auth.login.state = "unset"
         self.assertNotIn("AUTH_CONFIRM_NEEDED", json.dumps(self.ask("host.ssh", {"on": True})))
+
+    # Without a password of the login SSH only goes off; a mower without a key for the press keeps its SSH as it is.
+    def test_ssh_needs_a_login_with_a_password(self):
+        self.write(self.paths.sshd_mowbite, "")
+        self.write(self.paths.shadow, "root:$6$x$y:20000::::::\n")
+        self.assertIn("result", self.answer("host.ssh", {"enabled": True}))
+        self.host.gesture.config = {"button": "home"}
+        for state in ("open", "unset"):
+            self.auth.login.state = state
+            self.assertEqual(self.answer("host.ssh", {"enabled": True})["error"]["data"]["reason"], "LOGIN_OPEN")
+            self.assertIn("result", self.answer("host.ssh", {"enabled": False}))
+        self.auth.login.state = "set"
+        self.assertIn("enabled", self.host.host_call("host.ssh", {"enabled": True}))
+
+    # The broker of the mower is there but its login did not start.
+    def test_no_ssh_while_the_login_did_not_start(self):
+        self.write(self.paths.sshd_mowbite, "")
+        self.write(self.paths.shadow, "root:$6$x$y:20000::::::\n")
+        self.host = service.Host(self.paths, self.updater, self.watch, self.fake, self.published, self.commands,
+                                 login_failed=True)
+        self.assertEqual(self.answer("host.ssh", {"enabled": True})["error"]["data"]["reason"], "LOGIN_OPEN")
+        self.assertIn("result", self.answer("host.ssh", {"enabled": False}))
+
+    def test_the_login_waits_for_the_installer_and_the_schedule(self):
+        calls = []
+        self.host.login_default.installer_called = lambda: calls.append(True)
+        self.answer("update.set_channel", {"channel": "preview"})
+        self.answer("host.confirm_start", {})
+        self.assertEqual(len(calls), 2)
+
+        class Rpc:
+            reply = None
+
+            def answer(self, method):
+                return self.reply if method == "schedule.get" else None
+        self.assertEqual(self.host._next_start(), (False, None))
+        self.auth.rpc = Rpc()
+        for reply, wanted in ((None, (False, None)), ({"error": {}}, (False, None)), ({"result": {}}, (False, None)),
+                              ({"result": {"next_start": None}}, (True, None)),
+                              ({"result": {"next_start": 1800000000}}, (True, 1800000000))):
+            Rpc.reply = reply
+            self.assertEqual(self.host._next_start(), wanted)
 
     def test_status_tells_the_branches(self):
         self.host.connected()
@@ -1748,6 +1792,11 @@ class GestureTest(CallsBase):
     def test_the_device_is_found_by_its_name(self):
         self.assertEqual(gesture.find_device(self.paths, "key input"), os.path.join(self.paths.dev_input, "event5"))
         self.assertIsNone(gesture.find_device(self.paths, "key"))
+        spot = gesture.Gesture(self.paths, self.commands)
+        self.assertFalse(spot.key_there())
+        for device, there in (("key input", True), ("key", False)):
+            spot.config = {"device": device}
+            self.assertIs(spot.key_there(), there)
         self.assertEqual(gesture.read_config(self.paths.wifi_gesture),
                          {"device": "key input", "code": 25, "tone_device": "plughw:CARD=x", "unit": "ap.service",
                           "profile": self.profile, "button": "on_ok"})
@@ -1770,22 +1819,22 @@ class SshTest(CallsBase):
                                                      (0, "", ""))[1])
 
     def test_off_from_the_start_and_on_with_a_password(self):
-        self.assertEqual(self.host.host_status()["ssh"], {"enabled": False, "password": False})
+        self.assertEqual(self.host.host_status()["ssh"], {"enabled": False, "password": False, "turned_off": None})
         answer = self.answer("host.ssh", {"enabled": True, "password": "garden-mower"})
-        self.assertEqual(answer["result"], {"enabled": True, "password": True})
+        self.assertEqual(answer["result"], {"enabled": True, "password": True, "turned_off": None})
         self.assertEqual(self.commands.ran("systemctl", "enable"), [["systemctl", "enable", "--now", "ssh.socket"]])
         # The password only over stdin, never in argv.
         self.assertIn("root:garden-mower\n", self.commands.inputs)
         self.assertFalse(any("garden-mower" in " ".join(call) for call in self.commands.calls))
-        self.assertEqual(self.published.last(service.HOST_STATUS)[1]["ssh"], {"enabled": True, "password": True})
+        self.assertEqual(self.published.last(service.HOST_STATUS)[1]["ssh"], answer["result"])
 
     def test_off_and_on_again_keeps_the_password_and_a_new_one_needs_no_old(self):
         self.answer("host.ssh", {"enabled": True, "password": "garden-mower"})
         off = self.answer("host.ssh", {"enabled": False})["result"]
-        self.assertEqual(off, {"enabled": False, "password": True})
+        self.assertEqual(off, {"enabled": False, "password": True, "turned_off": None})
         self.assertEqual(self.commands.ran("systemctl", "disable"),
                          [["systemctl", "disable", "--now", "ssh.socket", "ssh.service"]])
-        self.assertEqual(self.answer("host.ssh", {"enabled": True})["result"], {"enabled": True, "password": True})
+        self.assertEqual(self.answer("host.ssh", {"enabled": True})["result"], {**off, "enabled": True})
         self.assertIn("result", self.answer("host.ssh", {"enabled": True, "password": "another-one"}))
         self.assertEqual(len(self.commands.ran("chpasswd")), 2)
 
@@ -1806,7 +1855,7 @@ class SshTest(CallsBase):
         self.commands.on(["systemctl", "enable"], (1, "", "Unit ssh.socket not found."))
         error = self.answer("host.ssh", {"enabled": True, "password": "garden-mower"})["error"]
         self.assertEqual(error["data"]["reason"], "FAILED")
-        self.assertEqual(self.host.host_status()["ssh"], {"enabled": False, "password": True})
+        self.assertEqual(self.host.host_status()["ssh"], {"enabled": False, "password": True, "turned_off": None})
 
     def test_not_on_a_mower_without_the_sshd_config_of_mowbite(self):
         os.remove(self.paths.sshd_mowbite)
