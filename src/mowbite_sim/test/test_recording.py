@@ -243,7 +243,8 @@ class TestRecording(unittest.TestCase):
         self.assertTrue(self.enabled("recording.ring_start"))
         self.probe.contact = False
         # Once more with one press on the contacts: the way in stands for the point in front of them.
-        self.probe.drive([(-1, 1.0), (-1, 2.0), (-1, 0.8)])
+        self.probe.drive([(-1, 1.0), (-1, 2.0)])
+        self.probe.back(-1, 0.8)
         self.probe.contact = True
         time.sleep(0.5)
         self.probe.act("recording.dock")

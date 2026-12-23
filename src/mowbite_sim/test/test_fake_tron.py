@@ -58,6 +58,19 @@ class PoseTest(unittest.TestCase):
         self.assertEqual((pose.x, pose.y), (3.0, 4.0))
         self.assertAlmostEqual(pose.yaw, 0.6, places=9)
 
+    def test_slide_moves_it_over_the_ground_whatever_it_drives(self):
+        pose = ft.Pose()
+        for _ in range(100):
+            pose.step(0.01, 0.3, 0.0, slide=(0.0, -0.15))
+        self.assertAlmostEqual(pose.x, 0.3, places=9)
+        self.assertAlmostEqual(pose.y, -0.15, places=9)
+        self.assertEqual((pose.yaw, pose.linear), (0.0, 0.3))
+        self.assertEqual(pose.antenna_velocity(0.098, 0.0), (0.3, -0.15))
+        pose.step(0.01, 0.0, 0.0, slide=(0.0, -0.15))
+        self.assertTrue(pose.moving())
+        pose.step(0.01, 0.0, 0.0)
+        self.assertFalse(pose.moving())
+
     def test_yaw_stays_in_range(self):
         pose = ft.Pose()
         for _ in range(2000):

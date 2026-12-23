@@ -14,7 +14,7 @@ antenna position (every 0.2 s, flag gnss_period), the IMU pty WIT standard frame
 upright sensor.
 Optional: a JSON file with flags (lift, stop, bumper, bumper_left, bumper_right, rain, dock, host_timeout, fast_speed_hold, gnss_quality, gnss_noise, gnss_age, gnss_delay,
 gnss_drift, gnss_noise_tau, gnss_period, gnss_course_error, gnss_offset, gnss_share, yaw_drift, wheel_deadband,
-odom_scale, track, spot_slip, drive_slip, imu_off, cutter_ignores_off,
+odom_scale, track, spot_slip, drive_slip, slide, imu_off, cutter_ignores_off,
 cutter_holds, gnss_rtcm, dock_shift_x,
 dock_shift_y, dock_hollow_speed, place, tilt_roll, tilt_pitch, lift_tilt, lift_front_only, gyro_bias_dps,
 charge_current, battery_percentage, battery_voltage, battery_temperature, blade_temperature, standstill_noise,
@@ -37,7 +37,8 @@ per metre driven, as omni wheels slip, wheel_deadband the speed (m/s) below whic
 between the reported and the real wheel speed, track the real track (m), spot_slip the shares [left, right] of
 their speed the wheels lose on the ground while they run against each other (wet lawn), drive_slip the shares
 [forwards, backwards] of its motion the base loses while it drives that way (a hollow, wet grass on a slope); the MCU
-reports the wheels as they turn in both. With stop_latches stop stays
+reports the wheels as they turn in both. slide [east, north] (m/s) moves the base over the ground on top of its drive
+(wet grass on a slope): GNSS sees it, the wheels and the gyro do not. With stop_latches stop stays
 set after
 the stop flag, as on the Tron, until a clear frame (sensor, eight zero bytes) comes with the flag down. imu_off stops
 the IMU frames, cutter_ignores_off keeps the blade turning on off frames, cutter_holds also without any frame from the
@@ -277,21 +278,23 @@ class Pose:
     def __init__(self, x=0.0, y=0.0, yaw=0.0):
         self.x, self.y, self.yaw = x, y, yaw
         self.linear = self.angular = self.slip = 0.0
+        self.slide = (0.0, 0.0)
 
-    def step(self, dt, linear, angular, drift=0.0):
-        """Advances by dt; drift (rad per m driven) turns the base on top of the commanded rate."""
-        self.linear, self.angular = linear, angular
+    def step(self, dt, linear, angular, drift=0.0, slide=(0.0, 0.0)):
+        """Advances by dt; drift (rad per m driven) turns the base on top of the commanded rate, slide (east and north,
+        m/s) moves it whatever it drives."""
+        self.linear, self.angular, self.slide = linear, angular, slide
         self.slip = drift * linear
         turn = angular + self.slip
         # Midpoint heading keeps circles closed.
         mid = self.yaw + 0.5 * turn * dt
-        self.x += linear * math.cos(mid) * dt
-        self.y += linear * math.sin(mid) * dt
+        self.x += (linear * math.cos(mid) + slide[0]) * dt
+        self.y += (linear * math.sin(mid) + slide[1]) * dt
         self.yaw = math.atan2(math.sin(self.yaw + turn * dt), math.cos(self.yaw + turn * dt))
 
     def moving(self):
         """Whether the last step drove or turned. Not told by yaw: a step that stands may round it anew."""
-        return bool(self.linear or self.angular or self.slip)
+        return bool(self.linear or self.angular or self.slip or any(self.slide))
 
     def antenna(self, ax, ay):
         c, s = math.cos(self.yaw), math.sin(self.yaw)
@@ -300,7 +303,8 @@ class Pose:
     def antenna_velocity(self, ax, ay):
         """East and north velocity of the antenna."""
         c, s = math.cos(self.yaw), math.sin(self.yaw)
-        return (self.linear * c - self.angular * (s * ax + c * ay), self.linear * s + self.angular * (c * ax - s * ay))
+        return (self.linear * c - self.angular * (s * ax + c * ay) + self.slide[0],
+                self.linear * s + self.angular * (c * ax - s * ay) + self.slide[1])
 
 
 # The blade turns at about 3000 rpm whatever percentage it was given (measured on the Tron, 2954 to 3060).
@@ -873,7 +877,7 @@ def main():
                         "host_timeout, gnss_quality, gnss_noise, gnss_drift, "
                         "gnss_noise_tau, gnss_period, gnss_course_error, gnss_offset, gnss_share, gnss_age, "
                         "gnss_delay, yaw_drift, wheel_deadband, odom_scale, "
-                        "track, spot_slip, drive_slip, imu_off, cutter_ignores_off, cutter_ignores_stop, "
+                        "track, spot_slip, drive_slip, slide, imu_off, cutter_ignores_off, cutter_ignores_stop, "
                         "cutter_holds, "
                         "gnss_rtcm, dock_shift_x, dock_shift_y, dock_hollow_speed, place, tilt_roll, tilt_pitch, "
                         "lift_tilt, lift_front_only, gyro_bias_dps, charge_current, battery_percentage, "
@@ -1005,7 +1009,8 @@ def main():
             share = slip[0] if linear > 0.0 else slip[1] if linear < 0.0 else 0.0
             linear, angular = linear * (1.0 - share), angular * (1.0 - share)
             before = Pose(pose.x, pose.y, pose.yaw)
-            pose.step(now - last, linear, angular, float(flags.get("yaw_drift", args.yaw_drift)))
+            pose.step(now - last, linear, angular, float(flags.get("yaw_drift", args.yaw_drift)),
+                      tuple(map(float, flags.get("slide", (0.0, 0.0)))))
             last = now
             pushing = False
             if dock:

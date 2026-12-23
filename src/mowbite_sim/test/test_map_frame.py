@@ -49,6 +49,10 @@ BED = [(54.0, 31.0), (54.6, 31.0), (54.6, 31.6), (54.0, 31.6)]
 PHOTO = [(54.0, 28.4), (54.6, 28.4), (54.6, 29.0), (54.0, 29.0)]
 
 
+# The dimensions the mower had when it drove an outline, as set_recorded_body leaves them.
+BODY = {"body_width": 0.45}
+
+
 def before(point):
     """The place of a point of the grid in the frame before: the plane at the datum, y to true north."""
     lat, lon = GRID.to_geodetic(*point)
@@ -75,8 +79,8 @@ def area(name, kind, corners, **properties):
 def old_map():
     turned = [before(p) for p in (DOCKED, (DOCKED[0] - 1.0, DOCKED[1]))]
     heading = math.atan2(turned[1][1] - turned[0][1], turned[1][0] - turned[0][0])
-    return {"areas": [area("yard", "nav", [before(p) for p in driven(YARD)], recorded_body="edge"),
-                      area("patch", "mow", [before(p) for p in driven(PATCH)], recorded_body="edge", outline_count=1),
+    return {"areas": [area("yard", "nav", [before(p) for p in driven(YARD)], recorded_body=BODY),
+                      area("patch", "mow", [before(p) for p in driven(PATCH)], recorded_body=BODY, outline_count=1),
                       area("bed", "obstacle", [before(p) for p in BED]),
                       # Drawn on the aerial view, which was in the grid all along.
                       area("photo", "obstacle", PHOTO, drawn=True)],

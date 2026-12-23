@@ -1397,8 +1397,9 @@ class Board:
         if service and 0 in service.values:
             input_json = heatshrink_decode(service.values[0]).decode("ascii", "replace")
         return {
-            "t": self.now(), "port": self.port, "restarts": self.restarts, "carrier_up": self.carrier_up,
-            "reason": self.reason, "host_bits": self.host_bits, "duty": self.duty, "applied_duty": self.applied_duty,
+            "t": self.now(), "clock": time.monotonic(), "port": self.port, "restarts": self.restarts,
+            "carrier_up": self.carrier_up, "reason": self.reason, "host_bits": self.host_bits,
+            "duty": self.duty, "applied_duty": self.applied_duty,
             "targets": {str(sid): list(s.target) for sid, s in self.services.items() if s.target},
             "mower_speed": self.mower_speed, "mower_rpm": self.mower_rpm, "x": self.x, "y": self.y, "yaw": self.yaw,
             "ticks": [int(t) & 0xFFFFFFFF for t in self.ticks],

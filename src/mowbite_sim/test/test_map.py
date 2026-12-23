@@ -354,10 +354,15 @@ class TestMap(unittest.TestCase):
         response = self.probe.call(self.probe.add_area, area_request("mow", "Extra", [(0, 0), (2, 0), (2, 2)]))
         self.assertTrue(response.success, response.message)
         self.map_json(2)
+        # The map before it is the backup made by hand: no second one of the same.
+        self.assertEqual([b["id"] for b in backups()][:1], [made])
+        response = self.probe.call(self.probe.add_area, area_request("mow", "More", [(3, 0), (5, 0), (5, 2)]))
+        self.assertTrue(response.success, response.message)
+        self.map_json(3)
         self.assertEqual((backups()[0]["kind"], backups()[0]["before"]), ("auto", "recording"))
         self.stop_map()
         self.start_map()
-        changed = self.map_json(2)
+        changed = self.map_json(3)
         self.assertIn(made, [b["id"] for b in backups()])
 
         # Only while the logic says that the mower rests.
@@ -367,11 +372,15 @@ class TestMap(unittest.TestCase):
         rest.current_state = "IDLE"
         timer = self.probe.node.create_timer(0.5, lambda: self.probe.state_pub.publish(rest))
         try:
-            answer = self.probe.wait(lambda: next((a for a in [self.probe.rpc("map.backup.restore", params)]
-                                                   if a and "result" in a), None))
+            # Not in probe.wait: its lock keeps the answer out.
+            end = time.time() + 10.0
+            answer = self.probe.rpc("map.backup.restore", params)
+            while "result" not in (answer or {}) and time.time() < end:
+                time.sleep(0.2)
+                answer = self.probe.rpc("map.backup.restore", params)
         finally:
             self.probe.node.destroy_timer(timer)
-        self.assertIsNotNone(answer, "no way back while the mower rests")
+        self.assertIn("result", answer or {}, "no way back while the mower rests")
         self.assertEqual(self.map_json(1), json.loads(now))
         self.assertEqual(backups()[0]["before"], "restore")
         self.assertEqual(backups()[0]["areas"], len(changed["areas"]))

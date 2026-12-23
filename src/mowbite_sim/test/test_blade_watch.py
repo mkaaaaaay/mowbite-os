@@ -26,8 +26,9 @@ WORK = tempfile.mkdtemp(prefix="mowbite_blade_watch_")
 STATE, FLAGS, RX, _ = sim_files(WORK)
 CONFIG = os.path.join(WORK, "blade_watch.yaml")
 
-LEFT, RIGHT = -0.41, 7.59
-LAWN = [(LEFT, -0.11), (RIGHT, -0.11), (RIGHT, 1.49), (LEFT, 1.49)]
+LEFT, RIGHT = -0.41, 13.59
+SOUTH, NORTH = -0.11, 1.49
+LAWN = [(LEFT, SOUTH), (RIGHT, SOUTH), (RIGHT, NORTH), (LEFT, NORTH)]
 GARDEN = {
     "frame": "utm",
     "areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn", "outline_count": 1},
@@ -37,6 +38,8 @@ GARDEN = {
 
 with open(CONFIG, "w") as f:
     f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n    allow_blade: true\n"
+            # The blade of test_04 runs down for longer than follower_timeout.
+            "    blade_stop_time: 8.0\n"
             "mowbite_logic:\n  ros__parameters:\n    mow_with_blade: true\n    gps_wait_time: 2.0\n"
             # The antenna of fake_tron, as in sim.yaml, which this file replaces.
             "    geometry:\n      antenna_x: 0.098\n      antenna_y: 0.0\n")
@@ -77,17 +80,36 @@ class TestBladeWatch(unittest.TestCase):
         rclpy.shutdown()
         shutil.rmtree(WORK, ignore_errors=True)
 
-    def on_a_lane(self):
-        """Where the mower mows along a lane at speed, with at least 3 m of it left."""
+    def on_a_lane(self, edge=False, room=3.0):
+        """Where the mower mows along a lane at speed, with at least room m of it left; edge: next to a long edge."""
         def lane():
             t = self.probe.truth()
             if not t or t["cutter"] == 0 or t["linear"] < 0.2 or abs(math.sin(t["yaw"])) > 0.05:
                 return None
+            if edge and min(t["y"] - SOUTH, NORTH - t["y"]) > 0.25:
+                return None
             left = RIGHT - t["x"] if math.cos(t["yaw"]) > 0 else t["x"] - LEFT
-            return t if left > 3.0 else None
-        at = self.probe.wait(lane, 120)
+            return t if left > room else None
+        at = self.probe.wait(lane, 180)
         self.assertIsNotNone(at, self.probe.truth())
         return at
+
+    def slides_off_the_lawn(self):
+        """In dense grass at the edge of a slope the mower slides out faster than it steers back, until the blade is
+        off."""
+        p = self.probe
+        since = len(p.logs)
+        p.flags(blade_rpm=2200)
+        self.on_a_lane(edge=True, room=6.0)
+        self.assertTrue(p.logged("slower in dense grass", 5, since), "it did not notice the blade")
+        side = -1 if p.truth()["y"] < (SOUTH + NORTH) / 2 else 1
+        p.flags(blade_rpm=2200, slide=[0.0, side * 0.15], drive_slip=[0.25, 0.0])
+        self.assertTrue(p.wait(lambda: p.truth()["cutter"] == 0, 12), ("the blade stayed on outside", p.truth()))
+        self.assertGreater(self.out(), 0.2)
+
+    def out(self):
+        t = self.probe.truth()
+        return outside([LAWN], t["x"], t["y"])
 
     def test_01_lawn_and_an_aligned_heading(self):
         p = self.probe
@@ -136,16 +158,13 @@ class TestBladeWatch(unittest.TestCase):
 
     def test_04_soon_back_inside_it_waits_for_the_blade_to_stop_and_mows_on(self):
         p = self.probe
-        at = self.on_a_lane()
         since = len(p.events)
         self.addCleanup(p.flags)
-        south, yaw = LAWN[0][1], math.degrees(at["yaw"])
-        # The blade runs down for longer than follower_timeout, and shorter than blade_stop_time.
-        p.flags(place=[at["x"], south - 0.4, yaw], blade_turns=1)
-        self.assertTrue(p.wait(lambda: p.truth()["cutter"] == 0, 3), "the blade stayed on outside")
-        p.flags(place=[at["x"], south + 0.3, yaw], blade_turns=1)
-        self.assertTrue(p.wait(lambda: p.truth()["y"] > south + 0.2, 3), p.truth())
-        time.sleep(3.2)
+        self.slides_off_the_lawn()
+        p.flags(blade_turns=1)
+        self.assertTrue(p.wait(lambda: self.out() < 0.2 and abs(p.truth()["linear"]) < 0.02, 4), p.truth())
+        # Longer than follower_timeout.
+        time.sleep(2.7)
         self.assertEqual(p.robot.current_state, "MOWING")
         self.assertLess(abs(p.truth()["linear"]), 0.02, "it drove on before the blade stood")
         p.flags()
@@ -155,12 +174,10 @@ class TestBladeWatch(unittest.TestCase):
 
     def test_05_outside_of_the_lawn_it_drives_back_without_the_blade(self):
         p = self.probe
-        at = self.on_a_lane()
         since = len(p.events)
         self.addCleanup(p.flags)
-        south = LAWN[0][1]
-        p.flags(place=[at["x"], south - 0.4, math.degrees(at["yaw"])])
-        self.assertTrue(p.wait(lambda: p.truth()["y"] < south - 0.3, 3), p.truth())
+        self.slides_off_the_lawn()
+        p.flags()
         track = []
 
         def mows_again():
