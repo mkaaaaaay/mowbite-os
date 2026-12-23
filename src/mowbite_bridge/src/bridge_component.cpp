@@ -149,6 +149,7 @@ RobotStateView View(const msg::RobotState& m) {
   v.task_count = m.task_count;
   v.pause_reason = m.pause_reason;
   v.pause_kind = m.pause_kind;
+  if (!m.waiting_for.empty()) v.waiting = WaitingView{m.waiting_for, m.waiting_since, m.waiting_from, m.waiting_until};
   v.emergency = m.emergency;
   v.emergency_reason = m.emergency_reason;
   v.is_charging = m.is_charging;

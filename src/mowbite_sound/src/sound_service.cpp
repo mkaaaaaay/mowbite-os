@@ -23,6 +23,8 @@ namespace {
 constexpr int kStoreSchema = 1;
 constexpr size_t kStoreMaxBytes = 64 * 1024;
 constexpr char kStoreFile[] = "sounds.json";
+// s between two tones of the announced drive home (HOME_START), at least min_gap.
+constexpr double kHomeToneEvery = 10.0;
 // The group of x-reasons whose reasons the refusals of sound.* carry.
 constexpr char kRefused[] = "SOUND_REFUSED";
 constexpr char kUploadFolder[] = "upload";
@@ -458,8 +460,15 @@ void SoundService::OnEvent(const Json& event, double now) {
     Announce("RAIN_DETECTED", now);
   } else if (type == "DOCKING_FAILED") {
     Announce("DOCKING_FAILED", now);
-  } else if (type == "SCHEDULE_START") {
+  } else if (type == "SCHEDULE_START" || type == "CONTINUE_START") {
     Announce("SCHEDULE_START", now);
+  } else if (type == "HOME_START") {
+    Announce("SCHEDULE_START", now);
+    const Json seconds = event.value("seconds", Json());
+    home_tone_at_ = now + kHomeToneEvery;
+    home_until_ = now + (seconds.is_number() ? seconds.get<double>() : 0.0);
+  } else if (type == "HOME_CANCELED") {
+    home_until_.reset();
   } else if (type == "BACKWARDS_START") {
     Announce("BACKWARDS_START", now);
   }
@@ -471,6 +480,7 @@ void SoundService::OnState(const std::string& state, const std::string& sub_stat
   sub_state_ = sub_state;
   state_from_events_ = true;
   if (state == before) return;
+  home_until_.reset();
   if (state == "MOWING" && before != "PAUSED") Announce("MOWING_START", now);
   if (state == "MANUAL_MOWING") Announce("MANUAL_MOWING_START", now);
   if (state == "PAUSED") Announce("MOWING_PAUSED", now);
@@ -496,6 +506,10 @@ void SoundService::OnRobotState(const std::string& state, bool emergency, uint32
   }
   charging_ = charging;
   battery_ = battery;
+  if (home_until_ && (now >= *home_until_ || InEmergency())) home_until_.reset();
+  if (!home_until_ || now < home_tone_at_) return;
+  Announce("SCHEDULE_START", now);
+  home_tone_at_ += kHomeToneEvery;
 }
 
 void SoundService::UpdateEmergency(Emergency* source, bool emergency, uint32_t bits, double now) {

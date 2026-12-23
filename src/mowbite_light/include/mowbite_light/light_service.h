@@ -73,8 +73,8 @@ class LightService {
   void SetHold(int64_t until) { hold_until_ = until; }
   // What the quiet time needs and the wall clock (unix s); the node sets it once a second.
   void SetQuietFacts(const mowbite_time::QuietFacts& facts, int64_t wall);
-  // SCHEDULE_START shows SCHEDULE_START for its seconds over every state until SCHEDULE_START_CANCELED, a change of
-  // the state or an emergency; other events change nothing.
+  // SCHEDULE_START, CONTINUE_START and HOME_START show SCHEDULE_START for their seconds over every state until their
+  // own CANCELED, a change of the state or an emergency; other events change nothing.
   void OnEvent(const Json& event, double now);
   // In an emergency held shows the ready signal over the emergency, long keeps it while the release runs, canceled
   // ends it; the end of the emergency ends it too.
@@ -113,6 +113,8 @@ class LightService {
   // Until when the announcement of a start shows, and the state it began in.
   std::optional<double> announce_until_;
   std::string announce_state_;
+  // The event that cancels it.
+  std::string announce_end_;
   // Until when the ready signal of STOP shows.
   std::optional<double> stop_ready_until_;
   std::optional<Effect> preview_;

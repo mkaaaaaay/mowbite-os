@@ -71,7 +71,7 @@ TEST(RobotState, FieldsInTheOrderOfTheAppWithSwitchesAsNumbers) {
             R"({"battery_percentage":0.5,"gps_percentage":0.25,"current_action_progress":0.0,"current_state":"IDLE",)"
             R"("current_sub_state":"","current_area":-1,"current_path":-1,"current_path_index":-1,"left_out":[],)"
             R"("retry":null,"task_index":-1,)"
-            R"("task_count":-1,"pause_reason":"","pause_kind":"","emergency":0,)"
+            R"("task_count":-1,"pause_reason":"","pause_kind":"","waiting":null,"emergency":0,)"
             R"("emergency_reason":4,"is_charging":1,"rain_detected":0,"hardware":0,"blade_running":1,)"
             R"("pose":{"x":1.5,"y":0.0,"heading":0.0,)"
             R"("pos_accuracy":0.0,"heading_accuracy":0.0,"heading_valid":1}})");
@@ -87,6 +87,15 @@ TEST(RobotState, PiecesLeftOutAndTheOneMowedAgain) {
   s.retry_index = 33;
   EXPECT_EQ(Json::parse(RobotStateText(s))["retry"],
             Json::parse(R"({"path":1,"first":30,"last":45,"index":33})"));
+}
+
+TEST(RobotState, WhatTheMowerWaitsFor) {
+  RobotStateView s;
+  s.waiting = WaitingView{"rain", 1000, 0, 5000};
+  EXPECT_EQ(Json::parse(RobotStateText(s))["waiting"],
+            Json::parse(R"({"for":"rain","since":1000,"from":null,"until":5000})"));
+  s.waiting->from = 2800;
+  EXPECT_EQ(Json::parse(RobotStateText(s))["waiting"]["from"], 2800);
 }
 
 TEST(RobotState, AFloatOfTheMessageKeepsItsDigits) {

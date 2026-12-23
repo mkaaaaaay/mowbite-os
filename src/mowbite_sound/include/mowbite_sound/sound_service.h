@@ -298,6 +298,9 @@ class SoundService {
   std::string state_;
   std::string sub_state_;
   bool state_from_events_ = false;
+  // The announcement of the drive home from a stand on the lawn (HOME_START): its end and the next tone.
+  std::optional<double> home_until_;
+  double home_tone_at_ = 0;
   std::optional<bool> charging_;
   double battery_ = 0;
   std::map<std::string, double> last_played_;

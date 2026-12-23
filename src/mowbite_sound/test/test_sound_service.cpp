@@ -137,6 +137,30 @@ TEST(SoundService, EventsAndStatesBecomeSituations) {
                                                      "play BACKWARDS_START"}));
 }
 
+TEST(SoundService, AJobThatGoesOnIsAnnouncedLikeAPlan) {
+  Fixture f;
+  f.service->OnEvent(f.Event("CONTINUE_START", {{"after", "charge"}, {"seconds", 10}}), 1);
+  f.service->OnEvent(f.Event("CONTINUE_CANCELED", {{"source", "rpc"}}), 2);
+  EXPECT_EQ(f.sink.calls, (std::vector<std::string>{"play SCHEDULE_START"}));
+}
+
+// Someone may be bent over a mower that stood for minutes: its announcement sounds until it drives.
+TEST(SoundService, TheDriveHomeFromAStandSoundsEveryTenSeconds) {
+  Fixture f;
+  f.service->OnEvent(f.Event("STATE", {{"state", "PAUSED"}}), 1);
+  const auto run = [&f](double from, double to) {
+    const size_t before = f.sink.calls.size();
+    for (double t = from; t < to; t += 0.5) f.service->OnRobotState("PAUSED", false, 0, false, 0.5, t);
+    return std::vector<std::string>(f.sink.calls.begin() + static_cast<std::ptrdiff_t>(before), f.sink.calls.end());
+  };
+  f.service->OnEvent(f.Event("HOME_START", {{"seconds", 30}}), 20);
+  EXPECT_EQ(f.sink.calls.back(), "play SCHEDULE_START");
+  EXPECT_EQ(run(20, 60), (std::vector<std::string>(2, "play SCHEDULE_START")));
+  f.service->OnEvent(f.Event("HOME_START", {{"seconds", 30}}), 100);
+  f.service->OnEvent(f.Event("HOME_CANCELED", {{"source", "rpc"}}), 105);
+  EXPECT_TRUE(run(105, 140).empty());
+}
+
 TEST(SoundService, ASituationPlaysAtMostOnceInMinGap) {
   Fixture f;
   f.service->OnEvent(f.Event("JOB_COMPLETE"), 100);

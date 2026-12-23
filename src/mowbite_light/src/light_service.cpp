@@ -1,6 +1,7 @@
 #include "mowbite_light/light_service.h"
 
 #include <algorithm>
+#include <map>
 
 #include "mowbite_bridge/json_rpc.h"
 #include "mowbite_hold/file_io.h"
@@ -11,6 +12,10 @@ namespace {
 
 constexpr int kProfileSchema = 1;
 constexpr size_t kProfileMaxBytes = size_t{64} * 1024;
+// The announcements of a mower that drives off by itself, each with the event that cancels it.
+const std::map<std::string, std::string> kAnnouncements = {{"SCHEDULE_START", "SCHEDULE_START_CANCELED"},
+                                                           {"CONTINUE_START", "CONTINUE_CANCELED"},
+                                                           {"HOME_START", "HOME_CANCELED"}};
 
 RpcOutcome Invalid(std::string message) {
   return mowbite_bridge::InvalidParams(std::move(message));
@@ -103,13 +108,15 @@ void LightService::SetQuietFacts(const mowbite_time::QuietFacts& facts, int64_t 
 void LightService::OnEvent(const Json& event, double now) {
   if (!event.is_object()) return;
   const std::string type = event.value("type", "");
-  if (type == "SCHEDULE_START") {
+  const auto announced = kAnnouncements.find(type);
+  if (announced != kAnnouncements.end()) {
     const Json seconds = event.value("seconds", Json());
     const double s = seconds.is_number() ? seconds.get<double>() : 0.0;
     if (!(s > 0)) return;
     announce_until_ = now + std::min(s, kMaxAnnouncementS);
     announce_state_ = state_;
-  } else if (type == "SCHEDULE_START_CANCELED") {
+    announce_end_ = announced->second;
+  } else if (announce_until_ && type == announce_end_) {
     announce_until_.reset();
   }
 }

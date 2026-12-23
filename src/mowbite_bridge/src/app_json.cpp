@@ -44,6 +44,13 @@ std::string RobotStateText(const RobotStateView& s) {
       retry = {{"path", piece.path}, {"first", piece.first}, {"last", piece.last}, {"index", s.retry_index}};
     }
   }
+  Json waiting = nullptr;
+  if (s.waiting) {
+    waiting = {{"for", s.waiting->what},
+               {"since", s.waiting->since},
+               {"from", s.waiting->from > 0 ? Json(s.waiting->from) : Json()},
+               {"until", s.waiting->until}};
+  }
   return Dump(Json{{"battery_percentage", s.battery_percentage},
                    {"gps_percentage", s.gps_percentage},
                    {"current_action_progress", 0.0},
@@ -58,6 +65,7 @@ std::string RobotStateText(const RobotStateView& s) {
                    {"task_count", s.task_count},
                    {"pause_reason", s.pause_reason},
                    {"pause_kind", s.pause_kind},
+                   {"waiting", std::move(waiting)},
                    {"emergency", Switch(s.emergency)},
                    {"emergency_reason", s.emergency_reason},
                    {"is_charging", Switch(s.is_charging)},

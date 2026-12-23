@@ -29,6 +29,14 @@ struct LeftOutView {
   bool retry = true;
 };
 
+// What the mower waits for to go on by itself (RobotState.msg); from 0: not known yet.
+struct WaitingView {
+  std::string what;
+  long long since = 0;
+  long long from = 0;
+  long long until = 0;
+};
+
 struct RobotStateView {
   double battery_percentage = 0.0;
   double gps_percentage = 0.0;
@@ -43,6 +51,7 @@ struct RobotStateView {
   long long task_count = -1;
   std::string pause_reason;
   std::string pause_kind;
+  std::optional<WaitingView> waiting;
   bool emergency = false;
   long long emergency_reason = 0;
   bool is_charging = false;

@@ -296,6 +296,31 @@ TEST(LightService, TheAnnouncementOfAStartBlinksOverChargingUntilItEnds) {
   EXPECT_NE(service.Frame(50.0)[0], yellow);
 }
 
+// A job that goes on by itself is announced like a plan of the schedule; each is ended by its own CANCELED only, since
+// a wait to go on may end while a plan is announced.
+TEST(LightService, AJobThatGoesOnIsAnnouncedAsWell) {
+  LightService service(Config());
+  const Rgb yellow{255, 160, 0};
+  const Json goes_on = {{"type", "CONTINUE_START"}, {"after", "charge"}, {"seconds", 10}};
+  const Json plan = {{"type", "SCHEDULE_START"}, {"seconds", 10}};
+  service.SetRobotState("IDLE", false, true, 0.9);
+  service.OnEvent(goes_on, 1.0);
+  EXPECT_EQ(service.Frame(1.0)[0], yellow);
+  service.OnEvent(Json{{"type", "SCHEDULE_START_CANCELED"}}, 1.4);
+  EXPECT_EQ(service.Frame(1.5)[0], yellow);
+  service.OnEvent(Json{{"type", "CONTINUE_CANCELED"}, {"source", "rpc"}}, 1.9);
+  EXPECT_NE(service.Frame(2.0)[0], yellow);
+  service.OnEvent(plan, 20.0);
+  service.OnEvent(Json{{"type", "CONTINUE_CANCELED"}, {"source", "end"}}, 20.4);
+  EXPECT_EQ(service.Frame(20.5)[0], yellow);
+  // The drive home from a stand nobody attends to, for its 30 s.
+  service.SetRobotState("IDLE", false, false, 0.5);
+  service.OnEvent(Json{{"type", "HOME_START"}, {"seconds", 30}}, 40.0);
+  EXPECT_EQ(service.Frame(69.5)[0], yellow);
+  service.OnEvent(Json{{"type", "HOME_CANCELED"}, {"source", "rpc"}}, 69.6);
+  EXPECT_NE(service.Frame(69.7)[0], yellow);
+}
+
 TEST(LightService, ALevelShowsTheBattery) {
   const Rgb green{0, 255, 0};
   LightService service(Config());
