@@ -14,6 +14,7 @@ namespace {
 // A map the way the app sends it: closed rings, a mowing area with settings, an obstacle, one dock.
 json SampleMap() {
   return json::parse(R"({
+    "frame": "utm",
     "areas": [
       {"id": "lawn", "properties": {"name": "Front", "type": "mow", "angle": 0.35, "outline_count": 2,
                                     "outline_overlap_count": 1, "outline_offset": 0.1},
@@ -197,7 +198,7 @@ TEST(MapModel, EmptyMapIsValid) {
   auto result = ParseMap(json::parse(R"({"areas": [], "docking_stations": []})"));
   ASSERT_TRUE(result.map.has_value());
   EXPECT_TRUE(result.map->Empty());
-  EXPECT_EQ(ToJson(*result.map).dump(), R"({"areas":[],"docking_stations":[]})");
+  EXPECT_EQ(ToJson(*result.map).dump(), R"({"frame":"utm","areas":[],"docking_stations":[]})");
 }
 
 TEST(MapModel, RefusesWhatIsNotAMap) {
@@ -357,7 +358,7 @@ TEST(MapModel, NamesTheAreaInTheError) {
 }
 
 TEST(MapModel, TextIsIndentedByTwoLikeOpenMower) {
-  EXPECT_EQ(mowbite_map::ToText(mowbite_map::MapData{}), "{\n  \"areas\": [],\n  \"docking_stations\": []\n}");
+  EXPECT_EQ(mowbite_map::ToText(mowbite_map::MapData{}), "{\n  \"frame\": \"utm\",\n  \"areas\": [],\n  \"docking_stations\": []\n}");
   const std::string text = mowbite_map::ToText(*ParseMap(SampleMap()).map);
   EXPECT_NE(text.find("\n      \"id\": \"lawn\""), std::string::npos);
   EXPECT_EQ(json::parse(text), ToJson(*ParseMap(SampleMap()).map));

@@ -69,6 +69,8 @@ Reason ResetRefusal(const std::string& code, const std::string& message, double 
 
 // Why the map cannot be used in this datum state; message is the text of mowbite_map.
 Reason MapReason(MapDatum datum, const std::string& message);
+// Why nothing drives by itself while these parts of the map wait for map.frame.confirm.
+Reason FrameReason(const std::vector<std::string>& open, const std::string& message);
 
 // How a path of the follower ended; code is the name of its result (DONE, CANCELED, EMERGENCY, ...). A path the logic
 // stopped tells the cause, the follower's message in brackets, also when the follower stopped for the same emergency

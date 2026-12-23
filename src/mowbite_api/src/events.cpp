@@ -472,6 +472,7 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
           {"Not in manual mowing",
            "The mower is not in manual mowing.",
            "Start manual mowing first."}}}}},
+      {"NOT_OPEN", {"The frame of this part of the map is settled already", {}}},
       {"NOT_OFFERED",
        {"This mower does not offer it",
         {},
@@ -1111,6 +1112,23 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "camera."}}}}},
       {"MANUAL", {"By the user", {}}},
       {"MAP_CHANGED", {"The mowing areas changed while mowing; continue plans anew", {}}},
+      {"MAP_FRAME", {"The map is not in the frame of this mower (frame of map/json)", {}}},
+      {"MAP_FRAME_OPEN",
+       {"Parts of the map wait for the answer whether they were driven or drawn (map.frame.confirm): nothing drives by "
+        "itself",
+        {List("open", "Ids of these areas and docking stations", false)},
+        {{"de",
+          {"Karte klären",
+           "Mit dem Update liegt die Karte jetzt genau auf dem Luftbild. Bei einigen Flächen ist nicht sicher, ob sie "
+           "mit MowBite OS abgefahren oder gezeichnet bzw. von OpenMower übernommen wurden. Bis das geklärt ist, fährt "
+           "der Mäher nicht von selbst.",
+           "Öffne die Karte und wähle bei jeder markierten Fläche, welche Lage stimmt."}},
+         {"en",
+          {"Check the map",
+           "With the update the map lies exactly on the aerial view. For some areas it isn't clear whether they were "
+           "driven with MowBite OS, or drawn or taken over from OpenMower. Until that's settled the mower doesn't "
+           "drive by itself.",
+           "Open the map and choose for each marked area which place is right."}}}}},
       {"MAP_MISMATCH",
        {"The map does not fit the datum in use",
         {Text("datum_state", "unbound when the map has no recorded datum", false, {"unbound"})}}},
@@ -1845,6 +1863,7 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "The planner finds no way to the goal on which the whole mower stays in the drivable areas.",
            "Record the mowing area or a navigation area up to the goal, for docking up to and around the dock. Keep "
            "obstacle areas off the way."}}}}},
+      {"UNKNOWN_AREA", {"The map has no such area or docking station", {}}},
       {"UNATTENDED",
        {"The mower stood on the lawn for minutes without anyone at it: it goes home by itself once, the job stays open",
         {Integer("minutes", "min", "How long it stood", true),
@@ -2531,6 +2550,7 @@ const std::vector<EventEntry>& Events() {
              R("NO_HEADING", "warning", "auto"), R("EMERGENCY", "error", "user"),
              R("NO_SAFETY_MEASUREMENT", "error", "user"), R("MAP_UNKNOWN", "error", "user"),
              R("NO_MOWING_AREA", "error", "user"), R("MAP_MISMATCH", "error", "user"),
+             R("MAP_FRAME_OPEN", "warning", "user"),
              R("MAP_UNREADABLE", "error", "user"), R("BLADE_SPINUP_FAILED", "error", "user"),
              R("BLADE_REFUSED", "error", "user"), R("PLANNING_FAILED", "error", "user"), R("INVALID", "error", "user"),
              R("NOT_ALLOWED", "error", "user"), R("CROSS_TRACK", "error", "user"), EscapeFailed(),
@@ -2553,6 +2573,7 @@ const std::vector<EventEntry>& Events() {
                   {"NO_SAFETY_MEASUREMENT", "error"},
                   {"STORAGE_NOT_WRITABLE", "error"},
                   {"MAP_UNKNOWN", "error"},
+                  {"MAP_FRAME_OPEN", "warning"},
                   {"MAP_MISMATCH", "error"},
                   {"MAP_UNREADABLE", "error"},
                   {"PLANNER_MISSING", "error"},
@@ -2584,6 +2605,7 @@ const std::vector<EventEntry>& Events() {
                   {"NO_SAFETY_MEASUREMENT", "error"},
                   {"STORAGE_NOT_WRITABLE", "error"},
                   {"MAP_UNKNOWN", "error"},
+                  {"MAP_FRAME_OPEN", "warning"},
                   {"MAP_MISMATCH", "error"},
                   {"MAP_UNREADABLE", "error"},
                   {"PLANNER_MISSING", "error"},
@@ -2717,6 +2739,7 @@ const std::vector<EventEntry>& Events() {
                   {"WHEELS_SLIPPING", "error"},
                   {"MAP_UNKNOWN", "error"},
                   {"NO_MOWING_AREA", "error"},
+                  {"MAP_FRAME_OPEN", "warning"},
                   {"MAP_MISMATCH", "error"},
                   {"MAP_UNREADABLE", "error"}}),
             "error", "user"),
@@ -3565,6 +3588,33 @@ std::vector<ReasonEntry> UpdateReasons() {
           R("BLOCKED", "info", "user")};
 }
 
+std::vector<ReasonEntry> MapRefusals() {
+  return {WithTexts(R("MAP_FRAME", "warning", "user"),
+                    {{"de",
+                      {"Karte aus älterem Stand",
+                       "Diese Karte stammt aus der Zeit, bevor die Karte auf Gitternord gedreht wurde, oder aus einem "
+                       "anderen Programm. Sie läge jetzt schief auf dem Rasen.",
+                       "Lade die Karte des Mähers neu. Eine alte Sicherung passt nicht mehr."}},
+                     {"en",
+                      {"Map from an older version",
+                       "This map is from before the map was turned to grid north, or from another program. It would "
+                       "lie askew on the lawn now.",
+                       "Load the map of the mower again. An old backup doesn't fit any more."}}}),
+          WithTexts(R("UNKNOWN_AREA", "info", "user"),
+                    {{"de", {"Fläche fehlt", "Die Karte hat diese Fläche nicht mehr.", "Lade die Karte neu."}},
+                     {"en", {"Area missing", "The map no longer has this area.", "Load the map again."}}}),
+          WithTexts(R("NOT_OPEN", "info", "user"),
+                    {{"de", {"Schon geklärt", "Die Lage dieser Fläche ist schon geklärt.", "Nichts zu tun."}},
+                     {"en", {"Settled already", "The place of this area is settled already.", "Nothing to do."}}}),
+          WithTexts(R("BUSY", "info", "user"),
+                    {{"de",
+                      {"Mäher nicht in Ruhe", "Die Lage einer Fläche ändert sich nur, während der Mäher nichts tut.",
+                       "Warte, bis der Mäher fertig ist, und versuche es dann noch einmal."}},
+                     {"en",
+                      {"Mower not at rest", "The place of an area changes only while the mower does nothing.",
+                       "Wait until the mower is done, then try again."}}})};
+}
+
 const std::vector<EventEntry>& Refusals() {
   static const std::vector<EventEntry> groups = Classified({
       Event("COMMAND_REFUSED", "answer",
@@ -3602,6 +3652,9 @@ const std::vector<EventEntry>& Refusals() {
                   {"LOGIN_OPEN", "info"},
                   {"NOT_APP", "info"},
                   {"HOME_ONLY", "info"}})),
+      Event("MAP_REFUSED", "answer",
+            "map.replace or map.frame.confirm was refused: the data of its -32000, never an event",
+            Rated(true, {Text("event", "Always MAP_REFUSED", true)}), MapRefusals(), "info", "user"),
       Event("SOUND_REFUSED", "answer", "A method sound.* was refused: the data of its -32600, never an event",
             Rated(true, {Text("event", "Always SOUND_REFUSED", true)}), SoundRefusals(), "info", "user"),
       Event("TALK_REFUSED", "answer", "talk.start was refused: the data of its -32600, never an event",

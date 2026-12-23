@@ -150,6 +150,11 @@ Area ParseArea(const json& j, size_t index) {
   if (area.outline.size() > 1 && same(area.outline.front(), area.outline.back())) area.outline.pop_back();
   if (area.outline.size() < 3) throw MapError(where + ": outline needs at least 3 points");
   area.outline.push_back(area.outline.front());
+  if (const json* open = Find(j, "frame_open")) {
+    area.frame_open.emplace();
+    const json* hint = open->is_object() ? Find(*open, "hint") : nullptr;
+    if (hint && (*hint == "driven" || *hint == "drawn")) area.frame_open->hint = hint->get<std::string>();
+  }
   return area;
 }
 
@@ -171,11 +176,23 @@ DockingStation ParseDock(const json& j, size_t index) {
   const json* heading = Find(j, "heading");
   if (!heading) throw MapError(where + " needs a heading");
   dock.heading = ToNumber(*heading, where + ": heading");
+  if (Find(j, "frame_open")) dock.frame_open.emplace();
   return dock;
 }
 
 json PointJson(const Point& p) {
   return json{{"x", p.x}, {"y", p.y}};
+}
+
+json PointsJson(const std::vector<Point>& points) {
+  json out = json::array();
+  for (const auto& p : points) out.push_back(PointJson(p));
+  return out;
+}
+
+// To the millimetre, for the user.
+double Moved(double metres) {
+  return std::round(metres * 1000.0) / 1000.0;
 }
 
 json AreaJson(const Area& area) {
@@ -190,12 +207,15 @@ json AreaJson(const Area& area) {
   if (area.outline_offset) properties["outline_offset"] = *area.outline_offset;
   if (area.mow_height_mm) properties["mow_height_mm"] = *area.mow_height_mm;
   properties.update(area.other_properties);
-  json outline = json::array();
-  for (const auto& p : area.outline) outline.push_back(PointJson(p));
   json j = json::object();
   j["id"] = area.id;
   j["properties"] = std::move(properties);
-  j["outline"] = std::move(outline);
+  j["outline"] = PointsJson(area.outline);
+  if (area.frame_open) {
+    j["frame_open"] = {{"moved_m", Moved(area.frame_open->moved_m)},
+                       {"hint", area.frame_open->hint.empty() ? json() : json(area.frame_open->hint)},
+                       {"points", PointsJson(area.frame_open->points)}};
+  }
   return j;
 }
 
@@ -209,6 +229,12 @@ json DockJson(const DockingStation& dock) {
   if (!properties.empty()) j["properties"] = std::move(properties);
   j["position"] = PointJson(dock.position);
   j["heading"] = dock.heading;
+  if (dock.frame_open) {
+    j["frame_open"] = {{"moved_m", Moved(dock.frame_open->moved_m)},
+                       {"hint", json()},
+                       {"position", PointJson(dock.frame_open->position)},
+                       {"heading", dock.frame_open->heading}};
+  }
   return j;
 }
 
@@ -269,6 +295,7 @@ json ToJson(const MapData& map) {
   json docks = json::array();
   for (const auto& dock : map.docking_stations) docks.push_back(DockJson(dock));
   json j = json::object();
+  j["frame"] = kMapFrame;
   j["areas"] = std::move(areas);
   j["docking_stations"] = std::move(docks);
   return j;

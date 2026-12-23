@@ -48,7 +48,7 @@ STATE, FLAGS, LOG, DATA = sim_files(WORK)
 # The incidents need a journal.
 JOURNAL = journal_dir(WORK)
 GROUP_PORT, BIND_IP = loopback_group()
-DATUM = (52.0, 9.0, 80.0)
+DATUM = (52.0, 6.1, 80.0)
 # The bits of the board as the driver sends them.
 BOARD_LATCH, BOARD_HIGH_LEVEL = 1, 128
 DRIVER_RESTARTS = bringup.platform_module("nx60i").DRIVER_RESTARTS

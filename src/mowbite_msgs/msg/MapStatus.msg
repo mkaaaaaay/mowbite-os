@@ -16,3 +16,5 @@ bool mowing_allowed
 string reason
 uint32 areas
 uint32 docking_stations
+# Ids of the areas and docking stations that wait for map.frame.confirm; nothing drives by itself with one.
+string[] frame_open

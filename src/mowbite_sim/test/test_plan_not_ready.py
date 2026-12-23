@@ -26,7 +26,7 @@ _, _, _, DATA = sim_files(WORK)
 OUTLINE = {"outline": [{"x": 0, "y": 0}, {"x": 4, "y": 0}, {"x": 4, "y": 3}, {"x": 0, "y": 3}], "obstacles": [],
            "outline_count": 1, "angle": 0.0}
 # The planner on OS plans only with a map, also an outline: the app stores one right after the start.
-LAWN = {"areas": [{"id": "lawn", "properties": {"type": "mow"},
+LAWN = {"frame": "utm", "areas": [{"id": "lawn", "properties": {"type": "mow"},
                    "outline": [{"x": -1, "y": -1}, {"x": 6, "y": -1}, {"x": 6, "y": 5}, {"x": -1, "y": 5}]}],
         "docking_stations": []}
 # The answer of the logic before the planner offers its service.

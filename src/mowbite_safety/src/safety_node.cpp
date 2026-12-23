@@ -164,7 +164,8 @@ class SafetyNode : public rclcpp::Node {
     map_status_sub_ = create_subscription<mowbite_msgs::msg::MapStatus>(
         "map/status", LatchedQos(), [this](const mowbite_msgs::msg::MapStatus::ConstSharedPtr& msg) {
           std::lock_guard<std::mutex> lock(mutex_);
-          filter_.Call<&SafetyFilter::SetMapFits>(msg->datum_state == mowbite_msgs::msg::MapStatus::DATUM_MATCH);
+          filter_.Call<&SafetyFilter::SetMapFits>(msg->datum_state == mowbite_msgs::msg::MapStatus::DATUM_MATCH &&
+                                                  msg->frame_open.empty());
         });
     // max_position_accuracy of the parameter files holds until the logic tells its own (params.set).
     limits_sub_ = create_subscription<mowbite_msgs::msg::GpsLimits>(

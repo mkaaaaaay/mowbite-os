@@ -322,6 +322,27 @@ def test_the_export_without_a_datum_names_it_lost(tmp_path):
     assert report["datum"] is None and report["lost"] == [{"kind": "data", "key": "datum"}]
 
 
+def test_the_export_waits_until_the_map_is_settled(tmp_path):
+    data_dir = str(tmp_path / "data")
+    os.mkdir(data_dir)
+    area = {"id": "lawn", "properties": {"type": "mow"},
+            "outline": [{"x": 0, "y": 0}, {"x": 1, "y": 0}, {"x": 1, "y": 1}]}
+    dock = {"id": "dock", "position": {"x": 0, "y": 0}, "heading": 0}
+    for waiting in ({"areas": [{**area, "frame_open": {}}], "docking_stations": [dock]},
+                    {"areas": [area], "docking_stations": [{**dock, "frame_open": {}}]}):
+        with open(os.path.join(data_dir, "map.json"), "w") as f:
+            json.dump(waiting, f)
+        code, line, out = export(tmp_path, data_dir)
+        assert code == 1 and line.startswith("1 parts of the map wait"), line
+        assert not os.path.exists(out)
+    with open(os.path.join(data_dir, "map.json"), "w") as f:
+        json.dump({"frame": "utm", "areas": [area], "docking_stations": [dock]}, f)
+    code, line, out = export(tmp_path, data_dir)
+    assert code == 0, line
+    assert "frame" not in read_json(os.path.join(out, "map.json"))
+    assert read_json(os.path.join(out, "report.json"))["frame"] == "utm"
+
+
 def test_the_export_refuses_unless_the_mower_rests(tmp_path):
     data_dir, _ = take(tmp_path, source(tmp_path))
     for state in (("MOWING", ""), ("IDLE", "SETUP"), ("AREA_RECORDING", "")):

@@ -1,8 +1,11 @@
 #include "mowbite_map/map_service.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <random>
 
+#include "mowbite_map/frame_change.h"
 #include "mowbite_map/sha256.h"
 
 namespace mowbite_map {
@@ -70,6 +73,63 @@ std::string Apart(const Datum& a, const Datum& b) {
   return text;
 }
 
+// Two outlines or places closer than this in every point are the same one, m.
+constexpr double kSamePlace = 1e-3;
+
+bool SamePlace(const Point& a, const Point& b) {
+  return std::hypot(a.x - b.x, a.y - b.y) <= kSamePlace;
+}
+
+bool SamePlace(const Area& a, const Area& b) {
+  return std::equal(a.outline.begin(), a.outline.end(), b.outline.begin(), b.outline.end(),
+                    [](const Point& p, const Point& q) { return SamePlace(p, q); });
+}
+
+bool SamePlace(const DockingStation& a, const DockingStation& b) {
+  return SamePlace(a.position, b.position) && std::abs(std::remainder(a.heading - b.heading, 2.0 * M_PI)) <= 1e-3;
+}
+
+template <typename Part>
+const Part* FindPart(const std::vector<Part>& parts, const std::string& id) {
+  const auto part = std::find_if(parts.begin(), parts.end(), [&id](const Part& p) { return p.id == id; });
+  return part == parts.end() ? nullptr : &*part;
+}
+
+// Takes frame_open over from the stored part or drops it, see MapService::KeepOpen.
+template <typename Part>
+void KeepPartOpen(const std::vector<Part>& stored, Part* part) {
+  const Part* before = FindPart(stored, part->id);
+  if (before && before->frame_open) {
+    part->frame_open = before->frame_open;
+  } else if (before && part->frame_open && SamePlace(*before, *part)) {
+    part->frame_open.reset();
+  }
+}
+
+void OpenParts(const FrameChange& change, MapData* map) {
+  for (Area& area : map->areas) {
+    if (area.frame_open) OpenFrame(change, std::string(area.frame_open->hint), &area);
+  }
+  for (DockingStation& dock : map->docking_stations) {
+    if (dock.frame_open) OpenFrame(change, &dock);
+  }
+}
+
+std::vector<std::string> OpenIds(const MapData& map) {
+  std::vector<std::string> ids;
+  for (const auto& area : map.areas) {
+    if (area.frame_open) ids.push_back(area.id);
+  }
+  for (const auto& dock : map.docking_stations) {
+    if (dock.frame_open) ids.push_back(dock.id);
+  }
+  return ids;
+}
+
+RpcOutcome Refused(const char* reason, const std::string& message) {
+  return mowbite_bridge::Error(kRpcRefused, message, mowbite_bridge::RefusalData("MAP_REFUSED", reason, message));
+}
+
 }  // namespace
 
 const char* DatumStateName(DatumState state) {
@@ -85,7 +145,7 @@ const char* DatumStateName(DatumState state) {
 
 bool operator==(const Status& a, const Status& b) {
   return a.datum == b.datum && a.mowing_allowed == b.mowing_allowed && a.reason == b.reason && a.areas == b.areas &&
-         a.docking_stations == b.docking_stations;
+         a.docking_stations == b.docking_stations && a.frame_open == b.frame_open;
 }
 
 MapService::MapService(const Config& config)
@@ -109,9 +169,6 @@ MapService::MapService(const Config& config)
   } else {
     notices_.push_back({Notice::Level::kInfo, "No map file yet, starting with an empty map"});
   }
-  text_ = ToText(map_);
-  changed_ = true;
-
   MapStore::LoadedDatum datum = store_.LoadDatum();
   recorded_ = datum.datum;
   if (!datum.problem.empty()) notices_.push_back({Notice::Level::kWarn, "Datum file problem: " + datum.problem});
@@ -128,18 +185,22 @@ MapService::MapService(const Config& config)
   MapStore::LoadedDatum garden = store_.LoadGardenDatum();
   garden_ = garden.datum;
   garden_changed_ = garden_.has_value();
+  if (const auto from = FrameDatum()) OpenParts(FrameChange(*from), &map_);
+  text_ = ToText(map_);
+  changed_ = true;
   if (!garden.problem.empty()) notices_.push_back({Notice::Level::kError, "Garden datum problem: " + garden.problem});
   Refresh();
 }
 
 const std::vector<std::string>& MapService::Methods() {
-  static const std::vector<std::string> methods = {"map.replace", "map.area_properties"};
+  static const std::vector<std::string> methods = {"map.replace", "map.area_properties", "map.frame.confirm"};
   return methods;
 }
 
 std::optional<RpcOutcome> MapService::Call(const std::string& method, const json& params) {
   if (method == "map.replace") return Replace(params);
   if (method == "map.area_properties") return AreaProperties();
+  if (method == "map.frame.confirm") return ConfirmFrame(params);
   return std::nullopt;
 }
 
@@ -148,7 +209,14 @@ void MapService::SetDatum(const Datum& datum) {
     notices_.push_back({Notice::Level::kError, "Ignoring an invalid datum from the GNSS"});
     return;
   }
+  const bool had = FrameDatum().has_value();
   current_ = datum;
+  // Parts that opened without a datum get their places now.
+  if (!had && !OpenIds(map_).empty()) {
+    OpenParts(FrameChange(datum), &map_);
+    text_ = ToText(map_);
+    changed_ = true;
+  }
   Refresh();
 }
 
@@ -254,12 +322,106 @@ RpcOutcome MapService::ReplaceChecked(const std::string& map, const std::string&
 RpcOutcome MapService::ReplaceMap(const json& map) {
   ParseResult parsed = ParseMap(map);
   if (!parsed.map) return Failure(kRpcInvalidParams, "Invalid map: " + parsed.error);
+  // An empty map names no place.
+  const auto frame = map.find("frame");
+  if (!parsed.map->Empty() && (frame == map.end() || *frame != kMapFrame)) {
+    return Refused("MAP_FRAME", std::string("The map is not in the frame of this mower (frame \"") + kMapFrame +
+                                    "\" of map/json): it is from before the update that turned the map to grid "
+                                    "north, or from another program");
+  }
+  KeepOpen(&*parsed.map);
   const size_t areas = parsed.map->areas.size();
   RpcOutcome outcome = Commit(std::move(*parsed.map), true);
   if (!outcome.ok) return outcome;
   notices_.push_back({Notice::Level::kInfo, "Stored the map of map.replace (" + std::to_string(areas) + " areas)"});
   outcome.result = "Successfully stored map (" + std::to_string(areas) + " areas)";
   return outcome;
+}
+
+std::optional<Datum> MapService::FrameDatum() const {
+  if (recorded_) return recorded_;
+  if (lost_) return lost_;
+  return current_ ? current_ : garden_;
+}
+
+void MapService::KeepOpen(MapData* candidate) const {
+  for (Area& area : candidate->areas) KeepPartOpen(map_.areas, &area);
+  for (DockingStation& dock : candidate->docking_stations) KeepPartOpen(map_.docking_stations, &dock);
+  if (const auto from = FrameDatum()) OpenParts(FrameChange(*from), candidate);
+}
+
+bool MapService::DockFrameOpen() const {
+  return std::any_of(map_.docking_stations.begin(), map_.docking_stations.end(),
+                     [](const DockingStation& dock) { return dock.frame_open.has_value(); });
+}
+
+RpcOutcome MapService::Settle(const std::string& id, bool driven) {
+  const auto from = FrameDatum();
+  if (!from) return Failure(kRpcRefused, "The datum of the map is not known");
+  const FrameChange change(*from);
+  MapData candidate = map_;
+  const auto settle = [&](auto* part) {
+    if (driven) TakeToGrid(change, part);
+    part->frame_open.reset();
+  };
+  for (Area& area : candidate.areas) {
+    if (area.id == id) settle(&area);
+  }
+  for (DockingStation& dock : candidate.docking_stations) {
+    if (dock.id == id) settle(&dock);
+  }
+  RpcOutcome outcome = Commit(std::move(candidate), false);
+  if (outcome.ok) {
+    notices_.push_back({Notice::Level::kInfo, "The frame of " + id + " is settled: " +
+                                                  (driven ? "driven, turned to grid north" : "drawn, left in place")});
+  }
+  return outcome;
+}
+
+// params is {id, as: driven or drawn, expected_sha256: the SHA-256 of map/json as the caller last read it}.
+RpcOutcome MapService::ConfirmFrame(const json& params) {
+  if (auto held = HoldRefusal()) return *held;
+  const auto text = [&params](const char* key) {
+    return params.is_object() && params.contains(key) && params[key].is_string() ? params[key].get<std::string>() : "";
+  };
+  const std::string id = text("id"), as = text("as");
+  if (id.empty() || (as != "driven" && as != "drawn")) {
+    return Failure(kRpcInvalidParams, "The parameters are id, as (driven or drawn) and expected_sha256");
+  }
+  if (auto refused = VersionRefusal(text("expected_sha256"))) return *refused;
+  const Area* area = FindPart(map_.areas, id);
+  const DockingStation* dock = FindPart(map_.docking_stations, id);
+  if (!area && !dock) return Refused("UNKNOWN_AREA", "The map has no area or docking station " + id);
+  if (!(area && area->frame_open) && !(dock && dock->frame_open)) {
+    return Refused("NOT_OPEN", "The frame of " + id + " is settled already");
+  }
+  if (!at_rest_) return Refused("BUSY", "The map turns only while the mower rests");
+  RpcOutcome outcome = Settle(id, as == "driven");
+  if (outcome.ok) outcome.result = json{{"open", OpenIds(map_)}};
+  return outcome;
+}
+
+void MapService::OnDocked(const Point& mower, double accuracy, double beside) {
+  if (!at_rest_ || hold_until_ > 0 || status_.datum != DatumState::kMatch || !std::isfinite(accuracy + beside)) {
+    dock_looks_ = 0;
+    return;
+  }
+  // Twice the expected error, and how far the contacts let the mower stand beside its recorded place.
+  const double limit = 2.0 * accuracy + 0.05 + beside;
+  const auto away = [&mower](const Point& p) { return std::hypot(p.x - mower.x, p.y - mower.y); };
+  for (const DockingStation& dock : map_.docking_stations) {
+    if (!dock.frame_open) continue;
+    const double drawn = away(dock.position), driven = away(dock.frame_open->position);
+    if (!(std::min(drawn, driven) <= limit && std::max(drawn, driven) > 2.0 * limit)) continue;
+    dock_looks_ = dock_looks_ > 0 && dock_driven_ == (driven < drawn) ? dock_looks_ + 1 : 1;
+    dock_driven_ = driven < drawn;
+    if (dock_looks_ < kDockLooks) return;
+    dock_looks_ = 0;
+    const RpcOutcome outcome = Settle(std::string(dock.id), dock_driven_);
+    if (!outcome.ok) notices_.push_back({Notice::Level::kWarn, "The docking station stays open: " + outcome.message});
+    return;
+  }
+  dock_looks_ = 0;
 }
 
 EditResult MapService::AddArea(const std::string& type, const std::string& name, const std::vector<Point>& outline,
@@ -336,6 +498,7 @@ EditResult MapService::Apply(const MapData& candidate, const std::string& id, co
   // The checks of map.replace, which also close the ring of a new area.
   ParseResult parsed = ParseMap(ToJson(candidate));
   if (!parsed.map) return {false, "", "Invalid " + what + ": " + parsed.error, "INVALID"};
+  KeepOpen(&*parsed.map);
   RpcOutcome outcome = Commit(std::move(*parsed.map), false);
   if (!outcome.ok) return {false, "", outcome.message, SaveFailedCode(outcome.code)};
   notices_.push_back({Notice::Level::kInfo, "Stored the " + what + ", id " + id});
@@ -411,6 +574,7 @@ Status MapService::Evaluate() const {
   Status status;
   status.areas = map_.areas.size();
   status.docking_stations = map_.docking_stations.size();
+  status.frame_open = OpenIds(map_);
   if (!current_) {
     status.datum = DatumState::kUnknown;
     status.reason = "The datum of the GNSS is not known yet";
@@ -430,7 +594,11 @@ Status MapService::Evaluate() const {
                     Describe(*current_) + " (" + Apart(*recorded_, *current_) + " m apart)";
   } else {
     status.datum = DatumState::kMatch;
-    status.mowing_allowed = true;
+    status.mowing_allowed = status.frame_open.empty();
+    if (!status.mowing_allowed) {
+      status.reason = std::to_string(status.frame_open.size()) + " parts of the map wait for the answer whether they "
+                      "were driven or drawn";
+    }
   }
   return status;
 }

@@ -236,7 +236,8 @@ class CalibrationNode : public rclcpp::Node {
     map_status_sub_ = create_subscription<mowbite_msgs::msg::MapStatus>(
         "map/status", LatchedQos(1), [this](mowbite_msgs::msg::MapStatus::ConstSharedPtr msg) {
           std::lock_guard<std::mutex> lock(mutex_);
-          map_fits_ = msg->datum_state == mowbite_msgs::msg::MapStatus::DATUM_MATCH;
+          map_fits_ = msg->datum_state == mowbite_msgs::msg::MapStatus::DATUM_MATCH && msg->frame_open.empty();
+          map_status_ = msg->reason;
           lane_s_.reset();
         });
     params_sub_ = create_subscription<std_msgs::msg::String>(
@@ -405,7 +406,7 @@ class CalibrationNode : public rclcpp::Node {
     if (!region_) {
       return {{"NO_ROOM", map_error_.empty() ? "No map yet" : "The map cannot be read: " + map_error_, {}}};
     }
-    if (!map_fits_) return {{"NO_ROOM", "The map does not fit the position of the GNSS", {}}};
+    if (!map_fits_) return {{"NO_ROOM", "The map cannot be used: " + map_status_, {}}};
     if (!pose_) return {{"NO_ROOM", "No position from the localization", {}}};
     if (lane_ && lane_->lane) return {};
     const double free = lane_ ? lane_->free_length : 0.0;
@@ -776,6 +777,7 @@ class CalibrationNode : public rclcpp::Node {
   std::optional<mowbite_safety::Region> region_;
   std::string map_error_;
   bool map_fits_ = false;
+  std::string map_status_ = "no map/status yet";
   std::optional<PoseSample> pose_;
   std::optional<double> pose_s_;
   std::optional<double> pose_recorded_s_;

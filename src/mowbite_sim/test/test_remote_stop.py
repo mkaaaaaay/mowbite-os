@@ -43,7 +43,7 @@ PATCH = [(0.8, -1.5), (3.6, -1.5), (3.6, 1.5), (0.8, 1.5)]
 DOCKED = [-1.0, 0.0, 0.0]
 # A place on the patch, facing the station's way out.
 LAWN = [2.0, 0.0, 0.0]
-GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
+GARDEN = {"frame": "utm", "areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                      "outline": [{"x": x, "y": y} for x, y in YARD]},
                     {"id": "patch", "properties": {"type": "mow", "name": "Patch", "outline_count": 1},
                      "outline": [{"x": x, "y": y} for x, y in PATCH]}],

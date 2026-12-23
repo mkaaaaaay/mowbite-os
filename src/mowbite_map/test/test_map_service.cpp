@@ -17,6 +17,7 @@
 using mowbite_map::json;
 using mowbite_map::MapService;
 using mowbite_map::Notice;
+using mowbite_map::RpcOutcome;
 
 namespace fs = std::filesystem;
 
@@ -71,6 +72,7 @@ MapService Started(const MapService::Config& config) {
 // A map like the app sends it: open rings are fine, the mower closes them.
 json AppMap() {
   return json::parse(R"({
+    "frame": "utm",
     "areas": [
       {"id": "lawn", "properties": {"name": "Front", "type": "mow", "angle": 0.35},
        "outline": [{"x": 0, "y": 0}, {"x": 10, "y": 0}, {"x": 10, "y": 6}, {"x": 0, "y": 6}]},
@@ -100,8 +102,9 @@ bool Mentions(const std::vector<Notice>& notices, Notice::Level level, const std
 
 }  // namespace
 
-TEST(MapService, AnswersTheTwoMethodsOfOpenMower) {
-  EXPECT_EQ(MapService::Methods(), (std::vector<std::string>{"map.replace", "map.area_properties"}));
+TEST(MapService, AnswersItsMethodsOnly) {
+  EXPECT_EQ(MapService::Methods(),
+            (std::vector<std::string>{"map.replace", "map.area_properties", "map.frame.confirm"}));
   TempDir dir;
   MapService service = Started(ConfigFor(dir));
   EXPECT_FALSE(service.Call("map.something", json::array()).has_value());
@@ -141,7 +144,8 @@ TEST(MapService, StartsWithAnEmptyMapWithoutAFile) {
   TempDir dir;
   MapService service(ConfigFor(dir));
   EXPECT_TRUE(service.map().Empty());
-  EXPECT_EQ(json::parse(service.map_text()), json::parse(R"({"areas": [], "docking_stations": []})"));
+  EXPECT_EQ(json::parse(service.map_text()),
+            json::parse(R"({"frame": "utm", "areas": [], "docking_stations": []})"));
   EXPECT_TRUE(service.TakeChanged());
   EXPECT_FALSE(service.TakeChanged());
   EXPECT_TRUE(Mentions(service.TakeNotices(), Notice::Level::kInfo, "No map file yet"));
@@ -1212,4 +1216,232 @@ TEST(GardenDatum, ABrokenFileIsNamedAndCountsAsNone) {
   MapService service(ConfigFor(dir));
   EXPECT_FALSE(service.garden_datum());
   EXPECT_TRUE(Mentions(service.TakeNotices(), Notice::Level::kError, "datum.json holds no valid datum"));
+}
+
+namespace {
+
+// Grid north lies 2.26 degrees off true north there.
+const mowbite_map::Datum kAachen{50.775, 6.084, 230.0};
+
+// The map of a mower after the step to the grid: the lawn and the station wait for the answer, the tree does not.
+class OpenFrame : public ::testing::Test {
+ protected:
+  OpenFrame() {
+    json map = AppMap();
+    for (json& p : map["areas"][0]["outline"]) p["x"] = p["x"].get<double>() + 40.0;
+    map["docking_stations"][0]["position"] = {{"x", 40.0}, {"y", 0.0}};
+    map["areas"][0]["frame_open"] = {{"moved_m", 0}, {"hint", "driven"}, {"points", json::array()}};
+    map["docking_stations"][0]["frame_open"] = {{"moved_m", 0}, {"hint", nullptr}};
+    WriteAll(dir_.path() / "map.json", map.dump());
+    WriteAll(dir_.path() / "map_datum.json",
+             R"({"schema": 1, "datum_lat": 50.775, "datum_long": 6.084, "datum_height": 230.0})");
+    service_ = std::make_unique<MapService>(ConfigFor(dir_));
+    service_->SetDatum(kAachen);
+    service_->SetAtRest(true);
+  }
+  json Stored() {
+    return json::parse(service_->map_text());
+  }
+  RpcOutcome Confirm(const std::string& id, const std::string& as) {
+    return *service_->Call("map.frame.confirm", json{{"id", id},
+                                                     {"as", as},
+                                                     {"expected_sha256", mowbite_map::Sha256Hex(service_->map_text())}});
+  }
+  RpcOutcome Replace(const json& map) {
+    return *service_->Call("map.replace", json::array({map}));
+  }
+  TempDir dir_;
+  std::unique_ptr<MapService> service_;
+};
+
+}  // namespace
+
+TEST(MapService, RefusesAMapOfAnotherFrame) {
+  TempDir dir;
+  MapService service = Started(ConfigFor(dir));
+  for (const json& frame : {json(), json("tangent"), json(1)}) {
+    json map = AppMap();
+    map["frame"] = frame;
+    const auto answer = service.Call("map.replace", json::array({map}));
+    ASSERT_FALSE(answer->ok) << frame;
+    EXPECT_EQ(answer->data["reason"], "MAP_FRAME");
+  }
+  json map = AppMap();
+  map.erase("frame");
+  EXPECT_FALSE(service.Call("map.replace", json::array({map}))->ok);
+  EXPECT_FALSE(service.ReplaceChecked(map.dump(), "").ok);
+  EXPECT_TRUE(service.map().Empty());
+}
+
+TEST_F(OpenFrame, KeepsTheMowerFromDrivingAndShowsBothPlaces) {
+  EXPECT_EQ(service_->status().datum, mowbite_map::DatumState::kMatch);
+  EXPECT_FALSE(service_->status().mowing_allowed);
+  EXPECT_FALSE(service_->status().reason.empty());
+  EXPECT_EQ(service_->status().frame_open, (std::vector<std::string>{"lawn", "dock"}));
+  const json lawn = Stored()["areas"][0], dock = Stored()["docking_stations"][0];
+  EXPECT_EQ(lawn["outline"][0]["y"], 0.0);
+  EXPECT_NEAR(lawn["frame_open"]["points"][0]["y"].get<double>(), -40.0 * std::sin(0.03942), 0.01);
+  EXPECT_NEAR(lawn["frame_open"]["moved_m"].get<double>(), 1.99, 0.03);
+  EXPECT_EQ(lawn["frame_open"]["hint"], "driven");
+  EXPECT_FALSE(lawn["properties"].contains("frame_open"));
+  EXPECT_NEAR(dock["frame_open"]["heading"].get<double>(), 3.14 - 0.03942, 1e-4);
+  EXPECT_TRUE(dock["frame_open"].contains("position"));
+  EXPECT_FALSE(dock["frame_open"].contains("points"));
+}
+
+TEST_F(OpenFrame, DrivenTurnsThePartAndDrawnLeavesIt) {
+  const json open = Stored();
+  const RpcOutcome lawn = Confirm("lawn", "driven");
+  ASSERT_TRUE(lawn.ok) << lawn.message;
+  EXPECT_EQ(lawn.result, json({{"open", {"dock"}}}));
+  EXPECT_EQ(Stored()["areas"][0]["outline"], open["areas"][0]["frame_open"]["points"]);
+  EXPECT_NEAR(Stored()["areas"][0]["properties"]["angle"].get<double>(), 0.35 - 0.03942, 1e-4);
+  EXPECT_FALSE(Stored()["areas"][0].contains("frame_open"));
+  EXPECT_FALSE(service_->status().mowing_allowed);
+  const RpcOutcome dock = Confirm("dock", "drawn");
+  ASSERT_TRUE(dock.ok) << dock.message;
+  EXPECT_EQ(dock.result, json({{"open", json::array()}}));
+  EXPECT_EQ(Stored()["docking_stations"][0]["position"], open["docking_stations"][0]["position"]);
+  EXPECT_FALSE(Stored()["docking_stations"][0].contains("frame_open"));
+  EXPECT_TRUE(service_->status().mowing_allowed);
+  // Stored before the answer.
+  MapService again(ConfigFor(dir_));
+  EXPECT_EQ(again.map_text(), service_->map_text());
+}
+
+TEST_F(OpenFrame, RefusesAnAnswerThatDoesNotFit) {
+  const std::string before = service_->map_text();
+  EXPECT_EQ(Confirm("nobody", "driven").data["reason"], "UNKNOWN_AREA");
+  EXPECT_EQ(Confirm("tree", "driven").data["reason"], "NOT_OPEN");
+  EXPECT_EQ(Confirm("lawn", "maybe").code, mowbite_map::kRpcInvalidParams);
+  EXPECT_EQ(service_->Call("map.frame.confirm", json{{"id", "lawn"}, {"as", "driven"}})->code,
+            mowbite_map::kRpcInvalidParams);
+  EXPECT_EQ(service_->Call("map.frame.confirm",
+                           json{{"id", "lawn"}, {"as", "driven"}, {"expected_sha256", std::string(64, 'a')}})->code,
+            mowbite_map::kRpcMapChanged);
+  service_->SetAtRest(false);
+  EXPECT_EQ(Confirm("lawn", "driven").data["reason"], "BUSY");
+  service_->SetAtRest(true);
+  service_->SetHold(1);
+  EXPECT_EQ(Confirm("lawn", "driven").code, mowbite_map::kRpcHold);
+  EXPECT_EQ(service_->map_text(), before);
+}
+
+TEST_F(OpenFrame, ReplacingTheMapSettlesNothing) {
+  json map = Stored();
+  // The field lost on the way, the outline changed: open all the same, worked out for the new outline.
+  map["areas"][0].erase("frame_open");
+  map["areas"][0]["outline"][0]["x"] = 60.0;
+  map["areas"][0]["outline"].erase(4);
+  ASSERT_TRUE(Replace(map).ok);
+  ASSERT_TRUE(Stored()["areas"][0].contains("frame_open"));
+  EXPECT_EQ(Stored()["areas"][0]["frame_open"]["hint"], "driven");
+  EXPECT_NEAR(Stored()["areas"][0]["frame_open"]["points"][0]["x"].get<double>(), 60.0, 0.1);
+  EXPECT_EQ(service_->status().frame_open.size(), 2u);
+  // Removed is settled.
+  map = Stored();
+  map["areas"].erase(0);
+  ASSERT_TRUE(Replace(map).ok);
+  EXPECT_EQ(service_->status().frame_open, (std::vector<std::string>{"dock"}));
+}
+
+TEST_F(OpenFrame, AnOlderCopyOpensOnlyWhatItMoves) {
+  const json old = Stored();
+  ASSERT_TRUE(Confirm("lawn", "drawn").ok);
+  ASSERT_TRUE(Confirm("dock", "driven").ok);
+  // From a second phone: the lawn lies where the stored one does, the station where it was before the answer.
+  ASSERT_TRUE(Replace(old).ok);
+  EXPECT_FALSE(Stored()["areas"][0].contains("frame_open"));
+  EXPECT_EQ(service_->status().frame_open, (std::vector<std::string>{"dock"}));
+  // An id the map does not have comes with its question.
+  json map = Stored();
+  map["areas"][0] = old["areas"][0];
+  map["areas"][0]["id"] = "from a file";
+  ASSERT_TRUE(Replace(map).ok);
+  EXPECT_EQ(service_->status().frame_open, (std::vector<std::string>{"from a file", "dock"}));
+}
+
+TEST_F(OpenFrame, ARecordingSettlesOnlyItsOwnPart) {
+  ASSERT_TRUE(service_->AddArea("mow", "new", {{0, 0}, {5, 0}, {5, 5}}).ok);
+  EXPECT_EQ(service_->status().frame_open.size(), 2u);
+  EXPECT_GT(Stored()["areas"][0]["frame_open"]["points"].size(), 3u);
+  ASSERT_TRUE(service_->SetDock({1, 1}, 0.0).ok);
+  EXPECT_EQ(service_->status().frame_open, (std::vector<std::string>{"lawn"}));
+}
+
+TEST_F(OpenFrame, TheMowerOnTheStationTellsWhereItIs) {
+  const json place = Stored()["docking_stations"][0]["frame_open"]["position"];
+  const mowbite_map::Point driven{place["x"].get<double>() + 0.03, place["y"].get<double>()};
+  ASSERT_TRUE(service_->DockFrameOpen());
+  // Too rough to tell the places apart, at neither of them, not at rest, or changing its mind.
+  for (int i = 0; i < 30; ++i) service_->OnDocked(driven, 0.4, 0.0);
+  for (int i = 0; i < 30; ++i) service_->OnDocked({40.0, 0.8}, 0.02, 0.0);
+  for (int i = 0; i < 30; ++i) service_->OnDocked(i % 9 ? driven : mowbite_map::Point{40.0, 0.0}, 0.02, 0.0);
+  service_->SetAtRest(false);
+  for (int i = 0; i < 30; ++i) service_->OnDocked(driven, 0.02, 0.0);
+  EXPECT_TRUE(service_->DockFrameOpen());
+  service_->SetAtRest(true);
+  for (int i = 0; i + 1 < mowbite_map::kDockLooks; ++i) service_->OnDocked(driven, 0.02, 0.0);
+  EXPECT_TRUE(service_->DockFrameOpen());
+  service_->OnDocked(driven, 0.02, 0.0);
+  EXPECT_FALSE(service_->DockFrameOpen());
+  EXPECT_EQ(Stored()["docking_stations"][0]["position"], place);
+  EXPECT_EQ(service_->status().frame_open, (std::vector<std::string>{"lawn"}));
+}
+
+// After a start the heading is unknown: base_link comes out anywhere within twice the lever of the antenna.
+TEST_F(OpenFrame, AnUnknownHeadingNeverTakesTheWrongPlace) {
+  const double lever = 0.3;
+  for (const double x : {2.0, 5.0, 9.0, 15.0, 30.0}) {
+    for (int degrees = 0; degrees < 360; degrees += 15) {
+      json map = Stored();
+      map["docking_stations"][0]["position"] = {{"x", x}, {"y", 0.0}};
+      map["docking_stations"][0]["id"] = "dock" + std::to_string(degrees);
+      map["docking_stations"][0]["frame_open"] = {{"hint", nullptr}};
+      ASSERT_TRUE(Replace(map).ok);
+      ASSERT_TRUE(service_->DockFrameOpen());
+      const json driven = Stored()["docking_stations"][0]["frame_open"]["position"];
+      const double heading = degrees * M_PI / 180.0;
+      const mowbite_map::Point seen{driven["x"].get<double>() + lever * (std::cos(heading) - 1.0),
+                                    driven["y"].get<double>() + lever * std::sin(heading)};
+      for (int i = 0; i < mowbite_map::kDockLooks; ++i) service_->OnDocked(seen, 0.01, 2.0 * lever);
+      if (!service_->DockFrameOpen()) {
+        EXPECT_EQ(Stored()["docking_stations"][0]["position"], driven) << x << " m, " << degrees << " degrees";
+      }
+    }
+  }
+}
+
+TEST_F(OpenFrame, ABreakBetweenTheLooksBeginsAnew) {
+  const json place = Stored()["docking_stations"][0]["frame_open"]["position"];
+  const mowbite_map::Point driven{place["x"].get<double>(), place["y"].get<double>()};
+  for (int i = 0; i + 1 < mowbite_map::kDockLooks; ++i) service_->OnDocked(driven, 0.02, 0.0);
+  service_->NotDocked();
+  service_->OnDocked(driven, 0.02, 0.0);
+  EXPECT_TRUE(service_->DockFrameOpen());
+}
+
+TEST(MapService, PartsOpenWithoutADatumGetTheirPlacesOnceItIsKnown) {
+  TempDir dir;
+  json map = AppMap();
+  map["areas"][0]["frame_open"] = {{"hint", nullptr}};
+  WriteAll(dir.path() / "map.json", map.dump());
+  MapService service(ConfigFor(dir));
+  EXPECT_TRUE(json::parse(service.map_text())["areas"][0]["frame_open"]["points"].empty());
+  service.TakeChanged();
+  service.SetDatum({50.775, 6.084, 230.0});
+  EXPECT_TRUE(service.TakeChanged());
+  EXPECT_FALSE(json::parse(service.map_text())["areas"][0]["frame_open"]["points"].empty());
+  EXPECT_FALSE(service.status().mowing_allowed);
+  // Tied to the datum by the app, the question stays.
+  ASSERT_TRUE(service.Call("map.replace", json::array({json::parse(service.map_text())}))->ok);
+  EXPECT_EQ(service.status().frame_open, std::vector<std::string>{"lawn"});
+  EXPECT_FALSE(service.status().mowing_allowed);
+}
+
+TEST_F(OpenFrame, AStationThatWasDrawnRightStays) {
+  const json place = Stored()["docking_stations"][0]["position"];
+  for (int i = 0; i < mowbite_map::kDockLooks; ++i) service_->OnDocked({40.0, 0.02}, 0.02, 0.0);
+  EXPECT_FALSE(service_->DockFrameOpen());
+  EXPECT_EQ(Stored()["docking_stations"][0]["position"], place);
 }

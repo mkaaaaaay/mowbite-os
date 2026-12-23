@@ -34,6 +34,7 @@ CONFIG = os.path.join(WORK, "mowing.yaml")
 # leaves the loop out. The loop starts about 2.6 m from the mower, the way there is a transit.
 LAWN = [(-0.41, -0.11), (3.09, -0.11), (3.09, 1.89), (-0.41, 1.89)]
 GARDEN = {
+    "frame": "utm",
     "areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn", "outline_count": 1},
                "outline": [{"x": x, "y": y} for x, y in LAWN]}],
     "docking_stations": [],

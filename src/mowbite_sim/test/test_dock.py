@@ -67,7 +67,7 @@ def history():
 
 
 def garden(station=True, yard=YARD):
-    return {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
+    return {"frame": "utm", "areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                        "outline": [{"x": x, "y": y} for x, y in yard]},
                       {"id": "patch", "properties": {"type": "mow", "name": "Patch", "outline_count": 1},
                        "outline": [{"x": x, "y": y} for x, y in PATCH]}],

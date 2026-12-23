@@ -10,7 +10,8 @@ No date of the safety measurement and no allow_blade: the lock stays shut.
 
 Export, the way back while the OS runs and rests:
   mowbite-migrate export <folder> [--data-dir <data_dir>]     (default: MOWBITE_DATA_DIR)
-writes <folder>/map.json for OpenMower and <folder>/report.json with what it cannot take in lost.
+writes <folder>/map.json for OpenMower and <folder>/report.json with what it cannot take in lost, the datum and the
+frame (utm: grid north, as OpenMower has it). Refused while a part of the map waits for map.frame.confirm.
 Exit 0 done, 2 refused because the mower is not at rest (IDLE without sub state), 1 error.
 """
 import hashlib
@@ -37,6 +38,8 @@ PARAMS_SOURCE = "params/mower_params.yaml"
 PARAMS_MAX_BYTES = 256 * 1024
 DATUM_SCHEMA = data_store.DATUM_SCHEMA
 STATE_WAIT = 5.0
+# Of the map given to OpenMower, which has the same.
+FRAME = "utm"
 
 GEOMETRY_KEYS = {
     "xbot_positioning/antenna_offset_x": "antenna_x",
@@ -332,6 +335,12 @@ def openmower_map(stored):
     return {"areas": areas, "docking_stations": docks}, lost
 
 
+def open_parts(stored):
+    """Ids of the areas and docking stations that wait for map.frame.confirm."""
+    return [part.get("id", "") for key in ("areas", "docking_stations") for part in stored.get(key, [])
+            if "frame_open" in part]
+
+
 def changed_data(data_dir):
     """[{kind: data, key}] for values only the OS keeps that differ from what the import brought."""
     note = read_note(data_dir) or {}
@@ -386,6 +395,10 @@ def export(folder, data_dir, state=robot_state):
             stored = {}
         if not isinstance(stored, dict):
             raise ValueError(f"{MAP} holds no map")
+        waiting = open_parts(stored)
+        if waiting:
+            return 1, (f"{len(waiting)} parts of the map wait for the answer whether they were driven or drawn: settle "
+                       "them in the app first, nothing written.")
         try:
             datum = read_json(os.path.join(data_dir, DATUM))
             datum = {key: datum[key] for key in DATUM_KEYS.values()}
@@ -399,6 +412,7 @@ def export(folder, data_dir, state=robot_state):
         os.makedirs(folder, exist_ok=True)
         data_store.write_json(folder, MAP, result)
         data_store.write_json(folder, REPORT, {"t": time.time(), "image": image(), "datum": datum,
+                                               "frame": FRAME,
                                                "areas": len(result["areas"]),
                                                "docking_stations": len(result["docking_stations"]), "lost": lost})
     except (OSError, ValueError, KeyError, TypeError) as error:

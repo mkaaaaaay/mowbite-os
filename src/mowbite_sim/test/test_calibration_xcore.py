@@ -127,7 +127,8 @@ class TestCalibrationXcore(unittest.TestCase):
         self.assertTrue(p.wait(lambda: p.map_status is not None
                                and p.map_status.datum_state != MapStatus.DATUM_UNKNOWN, 30), "no datum")
         request = ReplaceMap.Request()
-        request.map = json.dumps({"areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn"},
+        request.map = json.dumps({"frame": "utm",
+                                  "areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn"},
                                              "outline": [{"x": x, "y": y} for x, y in LAWN]}],
                                   "docking_stations": []})
         self.assertTrue(p.service(p.replace_map, request).success)

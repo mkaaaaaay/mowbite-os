@@ -45,7 +45,7 @@ DEEP = 0.20
 TURN_ROOM = 0.05
 NEAR = 0.55
 DOCKED = [-1.0, 0.0, 0.0]
-GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
+GARDEN = {"frame": "utm", "areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                      "outline": [{"x": x, "y": y} for x, y in YARD]},
                     {"id": "lawn", "properties": {"type": "mow", "name": "Lawn", "outline_count": 1},
                      "outline": [{"x": x, "y": y} for x, y in LAWN]},

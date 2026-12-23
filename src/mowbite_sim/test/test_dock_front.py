@@ -38,7 +38,7 @@ CONTACT_SPEED = 0.04
 YARD = [(-1.2, -2.0), (4.0, -2.0), (4.0, 2.0), (-1.2, 2.0)]
 PATCH = [(1.0, -0.5), (2.6, -0.5), (2.6, 0.5), (1.0, 0.5)]
 DOCKED = [-1.0, 0.0, 180.0]
-GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
+GARDEN = {"frame": "utm", "areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                      "outline": [{"x": x, "y": y} for x, y in YARD]},
                     {"id": "patch", "properties": {"type": "mow", "name": "Patch", "outline_count": 1},
                      "outline": [{"x": x, "y": y} for x, y in PATCH]}],

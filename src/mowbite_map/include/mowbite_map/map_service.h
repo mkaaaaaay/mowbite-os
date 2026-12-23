@@ -1,5 +1,6 @@
-// The map of the mower and the RPC methods around it: map.replace and map.area_properties. The map belongs to the
-// datum it was recorded in; with another datum in use it is neither changed nor mowed.
+// The map of the mower and the RPC methods around it: map.replace, map.area_properties and map.frame.confirm. The map
+// belongs to the datum it was recorded in; with another datum in use it is neither changed nor mowed. A part whose
+// frame is open (frame_open) keeps the mower from driving by itself until map.frame.confirm.
 #pragma once
 
 #include <functional>
@@ -25,6 +26,9 @@ constexpr int kRpcMapChanged = -32001;
 constexpr int kRpcHold = mowbite_bridge::kHold;
 
 using mowbite_bridge::RpcOutcome;
+
+// Looks at the docking station in a row, one a second, before one of its two places is taken.
+constexpr int kDockLooks = 10;
 
 // The answer to an edit for the logic: the id of what was added, or why it was refused.
 struct EditResult {
@@ -71,6 +75,8 @@ struct Status {
   std::string reason;
   size_t areas = 0;
   size_t docking_stations = 0;
+  // Ids of the areas and docking stations with frame_open.
+  std::vector<std::string> frame_open;
 };
 
 bool operator==(const Status& a, const Status& b);
@@ -129,6 +135,21 @@ class MapService {
     std::string message;
     std::string code;
   };
+  // Whether the mower rests, as map.frame.confirm needs it.
+  void SetAtRest(bool at_rest) {
+    at_rest_ = at_rest;
+  }
+  // Whether a docking station waits with frame_open.
+  bool DockFrameOpen() const;
+  // The mower stands at rest on the charging contacts with an RTK fix: its base_link and the expected error of it, m.
+  // beside: how far base_link may lie from there on top, m, while its heading is not known. Once kDockLooks calls in a
+  // row fit one place of an open docking station and not the other, that one is taken.
+  void OnDocked(const Point& mower, double accuracy, double beside);
+  // The mower does not stand like that now: the looks begin anew.
+  void NotDocked() {
+    dock_looks_ = 0;
+  }
+
   // map/set_datum: the datum the setup measured becomes the datum of the garden (datum.json) while the map is empty
   // and no stored one lies within datum_keep_m of it; refused while an update holds the mower.
   GardenAnswer TakeGardenDatum(const Datum& measured);
@@ -166,6 +187,14 @@ class MapService {
   // Checks and stores a map of map.replace or map/replace.
   RpcOutcome ReplaceMap(const json& map);
   RpcOutcome AreaProperties() const;
+  RpcOutcome ConfirmFrame(const json& params);
+  // The part with that id as driven (to the grid) or drawn (stays), stored; its frame_open is gone.
+  RpcOutcome Settle(const std::string& id, bool driven);
+  // The datum frame_open is worked out with, the one of the map before the one in use.
+  std::optional<Datum> FrameDatum() const;
+  // frame_open of a map on its way in: only map.frame.confirm, a new recording or its removal ends one, and a part
+  // that comes with one the stored map no longer has is open again unless it lies where the stored one does.
+  void KeepOpen(MapData* candidate) const;
   // kRpcHold while an update holds the mower.
   std::optional<RpcOutcome> HoldRefusal() const;
   // kRpcMapChanged when the map text is not the one of expected_sha256, kRpcInvalidParams for no SHA-256.
@@ -203,6 +232,10 @@ class MapService {
   bool status_changed_ = false;
   bool planner_offered_ = false;
   int64_t hold_until_ = 0;
+  bool at_rest_ = false;
+  // Looks in a row for a place of the open docking station, and which: true for the one as driven.
+  int dock_looks_ = 0;
+  bool dock_driven_ = false;
   std::vector<Notice> notices_;
   std::vector<Event> events_;
 };

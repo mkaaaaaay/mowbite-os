@@ -9,6 +9,7 @@ import shutil
 import stat
 import sys
 import time
+import types
 
 import pytest
 
@@ -98,9 +99,44 @@ def start(data_dir, schema, steps=STEPS, **kwargs):
     return note
 
 
+def fake_tool(tmp_path, monkeypatch, script):
+    """mowbite_map_frame of a package prefix of its own."""
+    folder = tmp_path / "prefix" / "lib" / "mowbite_map"
+    folder.mkdir(parents=True, exist_ok=True)
+    tool = folder / "mowbite_map_frame"
+    tool.write_text("#!/bin/sh\n" + script)
+    tool.chmod(0o755)
+    packages = types.ModuleType("ament_index_python.packages")
+    packages.get_package_prefix = lambda name: str(tmp_path / "prefix")
+    monkeypatch.setitem(sys.modules, "ament_index_python", types.ModuleType("ament_index_python"))
+    monkeypatch.setitem(sys.modules, "ament_index_python.packages", packages)
+
+
 @pytest.fixture
 def data_dir(tmp_path):
     return str(tmp_path / "mowbite")
+
+
+def test_the_step_to_the_grid_runs_on_the_data_once(data_dir, tmp_path, monkeypatch):
+    garden(data_dir)
+    fake_tool(tmp_path, monkeypatch, 'echo turned >> "$1/map.json"\necho 1 areas\n')
+    assert start(data_dir, 2, steps=data_store.STEPS) is None
+    assert start(data_dir, 2, steps=data_store.STEPS) is None
+    assert read(os.path.join(data_dir, "map.json")).count("turned") == 1
+    assert "turned" not in read(os.path.join(data_dir, "backup-1", "map.json"))
+
+
+def test_a_step_to_the_grid_that_fails_halts_and_starts_over(data_dir, tmp_path, monkeypatch):
+    garden(data_dir)
+    before = read(os.path.join(data_dir, "map.json"))
+    fake_tool(tmp_path, monkeypatch, 'echo half > "$1/map.json"\necho map.json: no\nexit 1\n')
+    with pytest.raises(data_store.Halt) as halt:
+        start(data_dir, 2, steps=data_store.STEPS)
+    assert (halt.value.reason, halt.value.data_schema) == ("DATA_ERROR", 1)
+    assert "map.json: no" in halt.value.text
+    fake_tool(tmp_path, monkeypatch, 'cp "$1/map.json" "$1/seen"\n')
+    assert start(data_dir, 2, steps=data_store.STEPS) is None
+    assert read(os.path.join(data_dir, "seen")) == before
 
 
 def test_a_new_data_dir_gets_the_schema_of_the_image(data_dir):

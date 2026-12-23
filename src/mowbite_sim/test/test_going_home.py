@@ -44,7 +44,7 @@ DOCKED = [-1.0, 0.0, 0.0]
 EMPTY, CRITICAL, LOW_WINDOW = 21.0, 19.7, 20.0
 MOTOR_HOT, MOTOR_COLD = 70.0, 40.0
 RAIN_CHECK = 20
-GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
+GARDEN = {"frame": "utm", "areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                      "outline": [{"x": x, "y": y} for x, y in YARD]},
                     {"id": "patch", "properties": {"type": "mow", "name": "Patch", "outline_count": 1},
                      "outline": [{"x": x, "y": y} for x, y in PATCH]}],

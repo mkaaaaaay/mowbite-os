@@ -21,7 +21,7 @@ loader = importlib.machinery.SourceFileLoader("fake_tron", SCRIPT)
 ft = importlib.util.module_from_spec(importlib.util.spec_from_loader("fake_tron", loader))
 loader.exec_module(ft)
 
-DATUM = (52.0, 9.0, 50.0)
+DATUM = (52.0, 6.1, 50.0)
 UTC = datetime.datetime(2026, 10, 28, 12, 0, 1, 250000, tzinfo=datetime.timezone.utc)
 
 
@@ -321,22 +321,29 @@ class DriveReportTest(unittest.TestCase):
         self.assertGreater(fastest, 0.005)
 
 
-class GeodesyTest(unittest.TestCase):
-    def test_origin(self):
-        lat, lon, h = ft.enu_to_geodetic(DATUM, 0.0, 0.0, 0.0)
-        self.assertAlmostEqual(lat, 52.0, places=10)
-        self.assertAlmostEqual(lon, 9.0, places=10)
-        self.assertAlmostEqual(h, 50.0, places=6)
+class GridTest(unittest.TestCase):
+    # Computed with PROJ 9 (+proj=utm +ellps=WGS84): datum, place, east, north, meridian convergence in degrees.
+    REFERENCES = (((50.775, 6.084), (50.7759, 6.0854), 102.632510, 96.160425, -2.25972007),
+                  ((52.0, 9.0), (52.0003, 9.0004), 27.460034, 33.366930, 0.0),
+                  ((51.34, 12.37), (51.3391, 12.3686), -101.086348, -96.568160, -2.05424684),
+                  ((-33.9, 18.4), (-33.901, 18.4012), 113.798591, -108.109218, 1.45083291))
 
-    def test_north_is_one_degree_per_111km(self):
-        lat, lon, _ = ft.enu_to_geodetic(DATUM, 0.0, 111.0, 0.0)
-        self.assertAlmostEqual(lat - 52.0, 111.0 / 111250.0, delta=2e-6)
-        self.assertAlmostEqual(lon, 9.0, delta=1e-7)
+    def test_matches_proj_both_ways(self):
+        for datum, place, east, north, convergence in self.REFERENCES:
+            grid = ft.UtmGrid(*datum)
+            x, y = grid.to_map(*place)
+            self.assertAlmostEqual(x, east, delta=1e-4)
+            self.assertAlmostEqual(y, north, delta=1e-4)
+            self.assertAlmostEqual(math.degrees(grid.convergence), convergence, delta=1e-4)
+            lat, lon = grid.to_geodetic(east, north)
+            self.assertAlmostEqual(lat, place[0], delta=1e-9)
+            self.assertAlmostEqual(lon, place[1], delta=1.5e-9)
 
-    def test_east_shrinks_with_latitude(self):
-        _, lon, _ = ft.enu_to_geodetic(DATUM, 100.0, 0.0, 0.0)
-        meters_per_degree = 100.0 / (lon - 9.0)
-        self.assertAlmostEqual(meters_per_degree, 111320.0 * math.cos(math.radians(52.0)), delta=150.0)
+    def test_true_velocity(self):
+        grid = ft.UtmGrid(50.775, 6.084)
+        # Along grid north there, which lies west of true north.
+        east, north = grid.to_true(0.0, 1.0)
+        self.assertAlmostEqual(math.degrees(math.atan2(east, north)), -2.2597, delta=1e-3)
 
 
 class NmeaTest(unittest.TestCase):
@@ -850,7 +857,7 @@ class ProcessTest(unittest.TestCase):
         lat = int(gga[2][:2]) + float(gga[2][2:]) / 60.0
         lon = int(gga[4][:3]) + float(gga[4][3:]) / 60.0
         # The antenna sits 0.098 m ahead of the base, the base has not moved: it is at (0.098, 0) east/north of start.
-        e, n = (lon - DATUM[1]) * 111320.0 * math.cos(math.radians(52.0)), (lat - DATUM[0]) * 111250.0
+        e, n = ft.UtmGrid(*DATUM[:2]).to_map(lat, lon)
         self.assertAlmostEqual(e, before["x"] + 0.098, delta=0.05)
         self.assertAlmostEqual(n, before["y"], delta=0.05)
         # A bad fix quality is passed on.

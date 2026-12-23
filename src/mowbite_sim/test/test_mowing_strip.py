@@ -48,7 +48,7 @@ def generate_test_description():
 
 
 def garden():
-    return {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
+    return {"frame": "utm", "areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                        "outline": [{"x": x, "y": y} for x, y in YARD]},
                       {"id": "strip", "properties": {"type": "mow", "name": "Strip", "outline_count": 1,
                                                      "planner": {"drive": "strip"}},

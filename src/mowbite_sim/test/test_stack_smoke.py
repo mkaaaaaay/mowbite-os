@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sim_common import EXIT_CODES, LATCHED, SimProbe, fake_tron, mosquitto, mqtt_connect, sim_links  # noqa: E402
 
 MQTT_PORT = 18831
-DATUM = (52.0, 9.0, 50.0)
+DATUM = (52.0, 6.1, 50.0)
 ANTENNA_X = 0.098
 WORK = tempfile.mkdtemp(prefix="mowbite_smoke_")
 LINKS = sim_links(WORK)

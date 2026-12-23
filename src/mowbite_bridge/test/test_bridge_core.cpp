@@ -262,7 +262,8 @@ TEST_F(Core, LocalMethods) {
   EXPECT_EQ(info.dump(), R"({"name":"mowbite-os","version":"1.2.3","platform":"","board":null,"schema":)" +
                              std::to_string(DataSchema()) + R"(,"api":)" + std::to_string(mowbite_api::kApi) +
                              R"(,"api_break":)" + std::to_string(mowbite_api::kApiBreak) +
-                             R"(,"mqtt":5,"stop_release":null,"blade_height":null,"update_path":null,)"
+                             R"(,"mqtt":5,"map_frame":"utm","map_frame_open":0,"stop_release":null,"blade_height":null,)"
+                             R"("update_path":null,)"
                              R"("names":"openmower","data_rollback":null,"setting_notices":[],)"
                              R"("setup_wifi_gesture":null})");
   core_.OnPlatform("airseekers_tron", StopRelease(2.0, 3.0, 10.0), BladeHeight(true, 30, 90, 60));
@@ -396,6 +397,13 @@ TEST_F(Core, MethodsOfTheHostAreNeverAnsweredWhileItIsOnline) {
     core_.OnMqtt("mowbite/host/status", gone, false);
     EXPECT_EQ(Call(core_, "update.status", nullptr, "u")["error"]["code"], kMethodNotFound) << gone;
   }
+}
+
+TEST_F(Core, SystemInfoCountsThePartsOfTheMapThatWait) {
+  core_.OnMap(R"({"frame":"utm","areas":[{"id":"a","frame_open":{"hint":null}}],"docking_stations":[]})");
+  EXPECT_EQ(Call(core_, "system.info")["result"]["map_frame_open"], 1);
+  core_.OnMap(R"({"frame":"utm","areas":[{"id":"a"}],"docking_stations":[]})");
+  EXPECT_EQ(Call(core_, "system.info")["result"]["map_frame_open"], 0);
 }
 
 TEST_F(Core, SystemInfoKeepsTheGestureOfTheLastOnlineHost) {

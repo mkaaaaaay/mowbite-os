@@ -123,7 +123,7 @@ TEST(Catalog, RateReasonAsTheTableBefore) {
         const Rating before = scheduled != schedule_since_api_25.end() ? scheduled->second
                               : code == "STORAGE_NOT_WRITABLE"   ? Rating{"error", "user"}
                               : code == "REVERSING" ? Rating{"info", "auto"}
-                              : code == "LEARNING" ? Rating{"warning", "user"}
+                              : code == "LEARNING" || code == "MAP_FRAME_OPEN" ? Rating{"warning", "user"}
                               : std::string(event) == "STATE" && paused != paused_since_api_5.end() ? paused->second
                               : std::string(event) == "EMERGENCY_RESET_REFUSED" && refused != refused_since_api_10.end()
                                   ? refused->second
@@ -434,7 +434,7 @@ TEST(Catalog, EveryReasonOfTheSources) {
 // MANUAL_MOWING_REFUSED, AUTH_REFUSED, OPENMOWER_REFUSED and the others are groups of answers only: rated like an event,
 // but never one.
 TEST(Catalog, RefusalsAreNoEvents) {
-  ASSERT_EQ(Refusals().size(), 18u);
+  ASSERT_EQ(Refusals().size(), 19u);
   const EventEntry& answers = Refusals().front();
   EXPECT_EQ(answers.type, "COMMAND_REFUSED");
   EXPECT_EQ(FindEvent("COMMAND_REFUSED"), nullptr);
@@ -716,7 +716,7 @@ TEST(Catalog, EveryMethodSaysWhetherItGoesFromAway) {
       "host.remote_login", "host.remote_set", "host.restart_os", "host.usb_mode", "host.wifi_scan",
       "incidents.delete", "incidents.download", "incidents.get", "incidents.list", "incidents.mark", "journal.status",
       "light.get_profile", "light.preview", "light.reset", "light.set_profile", "light.set_quiet", "logs.recent",
-      "manual_mowing.blade_off", "manual_mowing.stop", "map.area_properties", "map.replace", "mowing.abort",
+      "manual_mowing.blade_off", "manual_mowing.stop", "map.area_properties", "map.frame.confirm", "map.replace", "mowing.abort",
       "mowing.continue", "mowing.pause", "mowing.plan", "mowing.reset_job", "mowing.skip_area", "mowing.skip_path",
       "mowing.start", "notify.get", "notify.log", "notify.push_add", "notify.push_remove", "notify.set",
       "notify.sms_add", "notify.sms_remove", "notify.snooze", "notify.test", "ntrip.delete", "ntrip.get", "ntrip.set",

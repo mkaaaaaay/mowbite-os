@@ -50,7 +50,7 @@ ABORT_BEFORE = 0.25
 NO_WAY_FROM, NO_WAY_TO = 0.45, 0.40
 DOCKED = [-1.0, 0.0, 0.0]
 AREAS = (YARD, LAWN)
-GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
+GARDEN = {"frame": "utm", "areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                      "outline": [{"x": x, "y": y} for x, y in YARD]},
                     {"id": "lawn",
                      "properties": {"type": "mow", "name": "Lawn", "outline_count": 1,

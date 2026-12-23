@@ -54,7 +54,7 @@ def generate_test_description():
 
 
 def garden():
-    return {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
+    return {"frame": "utm", "areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                        "outline": [{"x": x, "y": y} for x, y in YARD]}],
             "docking_stations": [{"id": "dock", "position": {"x": -1.0, "y": 0.0}, "heading": math.pi}]}
 

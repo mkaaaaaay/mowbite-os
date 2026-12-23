@@ -6,6 +6,7 @@ find_package(ament_cmake REQUIRED)
 install(PROGRAMS scripts/fake_tron scripts/fake_xcore scripts/fake_dock_marker scripts/fake_obstacles scripts/sim_control
   scripts/mqtt311_gate
   DESTINATION lib/${PROJECT_NAME})
+install(FILES scripts/utm_grid.py DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
@@ -98,6 +99,7 @@ if(BUILD_TESTING)
       ENV MOWBITE_SOUND_SERVICES=${services})
   endforeach()
   add_journaled_launch_test(test/test_map.py TIMEOUT 180)
+  add_journaled_launch_test(test/test_map_frame.py TIMEOUT 400)
   add_journaled_launch_test(test/test_light.py TIMEOUT 120)
   add_journaled_launch_test(test/test_sound.py TIMEOUT 120)
   add_journaled_launch_test(test/test_camera.py TIMEOUT 180)

@@ -85,6 +85,9 @@ import threading
 import time
 import tty
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from utm_grid import UtmGrid  # noqa: E402
+
 FRAME_START = 0xA5
 FRAME_END = 0x5A
 ESCAPE = 0xF5
@@ -259,8 +262,6 @@ class Log:
         self.files.write(self.file, line)
 
 
-WGS84_A = 6378137.0
-WGS84_E2 = 6.69437999014e-3
 KNOTS = 0.514444
 SENSOR_PERIOD = 0.02
 # real_rates: as the Tron sends them (07.11.).
@@ -532,28 +533,6 @@ class History:
                 break
             result = value
         return result
-
-
-def enu_to_geodetic(datum, east, north, up):
-    """(lat deg, lon deg, height m) of an ENU offset to the datum (lat deg, lon deg, height m)."""
-    lat0, lon0 = math.radians(datum[0]), math.radians(datum[1])
-    sl, cl, sp, cp = math.sin(lon0), math.cos(lon0), math.sin(lat0), math.cos(lat0)
-    n0 = WGS84_A / math.sqrt(1.0 - WGS84_E2 * sp * sp)
-    ox = (n0 + datum[2]) * cp * cl
-    oy = (n0 + datum[2]) * cp * sl
-    oz = (n0 * (1.0 - WGS84_E2) + datum[2]) * sp
-    x = ox - sl * east - sp * cl * north + cp * cl * up
-    y = oy + cl * east - sp * sl * north + cp * sl * up
-    z = oz + cp * north + sp * up
-    lon = math.atan2(y, x)
-    p = math.hypot(x, y)
-    lat = math.atan2(z, p * (1.0 - WGS84_E2))
-    height = 0.0
-    for _ in range(8):
-        n = WGS84_A / math.sqrt(1.0 - WGS84_E2 * math.sin(lat) ** 2)
-        height = p / math.cos(lat) - n
-        lat = math.atan2(z, p * (1.0 - WGS84_E2 * n / (n + height)))
-    return math.degrees(lat), math.degrees(lon), height
 
 
 def nmea(body):
@@ -940,6 +919,7 @@ def main():
     parser.add_argument("--dock-release", type=float, default=DOCK_RELEASE,
                         help="s dock_ok stays set after the contacts parted")
     args = parser.parse_args()
+    grid = UtmGrid(*args.datum[:2])
 
     # SIGTERM from launch or docker has to reach the finally block that removes the symlinks.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -1118,14 +1098,14 @@ def main():
                     ax, ay = ax + ex, ay + ey
                 speed = math.hypot(vx, vy)
                 if speed > 0.01:
-                    course = (math.degrees(math.atan2(vx, vy)) + float(flags.get("gnss_course_error", 0.0))) % 360.0
-                lat, lon, height = enu_to_geodetic(args.datum, ax, ay, 0.0)
+                    course = (math.degrees(math.atan2(*grid.to_true(vx, vy))) + float(flags.get("gnss_course_error", 0.0))) % 360.0
+                lat, lon = grid.to_geodetic(ax, ay)
                 age = flags.get("gnss_age", 1.0)
                 quality = int(flags.get("gnss_quality", 4))
                 if flags.get("gnss_rtcm", 0):
                     quality, age = board.fix(now)
                 epoch = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=delay)
-                send(gnss.fd, gnss_sentences(epoch, lat, lon, height, quality, speed, course,
+                send(gnss.fd, gnss_sentences(epoch, lat, lon, args.datum[2], quality, speed, course,
                                           None if age is None else float(age)))
             board.tick(now)
             if board.on != board_on or now >= next_report:

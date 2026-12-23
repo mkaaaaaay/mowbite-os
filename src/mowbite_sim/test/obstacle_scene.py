@@ -53,7 +53,8 @@ class Lawn:
         self.ring = [low, (high[0], low[1]), high, (low[0], high[1])]
 
     def garden(self):
-        return {"areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn", "outline_count": 1},
+        return {"frame": "utm",
+                "areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn", "outline_count": 1},
                            "outline": [{"x": x, "y": y} for x, y in self.ring]}],
                 "docking_stations": []}
 

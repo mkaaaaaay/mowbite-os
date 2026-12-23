@@ -36,6 +36,7 @@ BEDS = {"recorded": [(2.0, 0.4), (3.4, 0.4), (3.4, 1.8), (2.0, 1.8)],
 BODY_IN = 0.22
 BODY_OUT = 0.40
 GARDEN = {
+    "frame": "utm",
     "areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn", "outline_count": 1, "drawn": True},
                "outline": [{"x": x, "y": y} for x, y in LAWN]}] +
              [{"id": name, "properties": {"type": "obstacle", "name": name, "drawn": name == "drawn"},

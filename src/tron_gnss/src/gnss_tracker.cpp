@@ -194,7 +194,7 @@ std::optional<GnssPose> GnssTracker::Update(const NmeaMessage& message, double n
   pose.height_m = gga.altitude_m.value_or(0.0) + gga.geoid_separation_m.value_or(0.0);
   if (!frame_) return pose;
   pose.has_position = true;
-  pose.position = frame_->ToEnu(pose.lat_deg, pose.lon_deg, pose.height_m);
+  pose.position = frame_->ToMap(pose.lat_deg, pose.lon_deg, pose.height_m);
 
   if (config_.motion_from_fixes) {
     if (pose.solution == Solution::kRtkFixed) {
@@ -206,8 +206,9 @@ std::optional<GnssPose> GnssTracker::Update(const NmeaMessage& message, double n
   } else if (motion_ && now_s - motion_->time_s <= config_.motion_max_age_s) {
     double course = motion_->course_deg * kDegToRad;
     pose.motion_valid = true;
-    pose.motion_east_mps = motion_->speed_mps * std::sin(course);
-    pose.motion_north_mps = motion_->speed_mps * std::cos(course);
+    const Enu motion = frame_->TrueToMap(motion_->speed_mps * std::sin(course), motion_->speed_mps * std::cos(course));
+    pose.motion_east_mps = motion.east;
+    pose.motion_north_mps = motion.north;
     pose.motion_heading = std::atan2(pose.motion_north_mps, pose.motion_east_mps);
   }
   return pose;

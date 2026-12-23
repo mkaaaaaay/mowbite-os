@@ -54,7 +54,7 @@ struct GnssPose {
   double lat_deg = 0;
   double lon_deg = 0;
   double height_m = 0;
-  // position only with a frame.
+  // Position and motion only with a frame, both in the map.
   bool has_position = false;
   mowbite_gnss::Enu position;
   bool motion_valid = false;

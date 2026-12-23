@@ -36,6 +36,7 @@ RESET = "emergency.reset"
 # One lawn around the start; the mower starts at (0, 0) facing +x.
 LAWN = [(-2, -2), (8, -2), (8, 5), (-2, 5)]
 GARDEN = {
+    "frame": "utm",
     "areas": [{"id": "lawn", "properties": {"type": "mow"}, "outline": [{"x": x, "y": y} for x, y in LAWN]}],
     "docking_stations": [],
 }

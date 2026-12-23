@@ -58,6 +58,10 @@ Reason MapReason(MapDatum datum, const std::string& message) {
   }
 }
 
+Reason FrameReason(const std::vector<std::string>& open, const std::string& message) {
+  return Reason("MAP_FRAME_OPEN", message).With("open", open);
+}
+
 Reason FollowerEndReason(const std::string& code, const std::string& message, const std::optional<Reason>& cancel) {
   const bool same_emergency = code == "EMERGENCY" && cancel && cancel->code == "EMERGENCY";
   if (cancel && (code == "CANCELED" || same_emergency)) {

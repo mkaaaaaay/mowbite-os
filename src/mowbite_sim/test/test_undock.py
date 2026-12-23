@@ -41,7 +41,7 @@ DOCKED = [-1.0, 0.0, 0.0]
 
 
 def garden(lawn, dock_heading=math.pi):
-    return {"areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn"},
+    return {"frame": "utm", "areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn"},
                        "outline": [{"x": x, "y": y} for x, y in lawn]}],
             "docking_stations": [{"id": "dock", "position": {"x": -1.0, "y": 0.0}, "heading": dock_heading}]}
 

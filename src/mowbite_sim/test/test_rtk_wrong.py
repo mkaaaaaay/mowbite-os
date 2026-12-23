@@ -29,6 +29,7 @@ CONFIG = os.path.join(WORK, "rtk_wrong.yaml")
 LEFT, RIGHT = -0.41, 7.59
 LAWN = [(LEFT, -0.11), (RIGHT, -0.11), (RIGHT, 1.49), (LEFT, 1.49)]
 GARDEN = {
+    "frame": "utm",
     "areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn", "outline_count": 1},
                "outline": [{"x": x, "y": y} for x, y in LAWN]}],
     "docking_stations": [],

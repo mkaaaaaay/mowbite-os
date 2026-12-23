@@ -69,6 +69,9 @@ import threading
 import time
 import zlib
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from utm_grid import UtmGrid  # noqa: E402
+
 HEADER = struct.Struct("<BBBBHBBHHQI")
 MAX_DATAGRAM = 1472
 MAX_PAYLOAD = MAX_DATAGRAM - HEADER.size
@@ -560,6 +563,7 @@ def ground(slope_deg, slope_heading_deg):
 class Board:
     def __init__(self, args, files):
         self.args = args
+        self.grid = UtmGrid(*args.origin)
         self.files = files
         self.descriptions = {int(k): v for k, v in json.load(open(args.services))["services"].items()}
         if args.sound_services == 0:
@@ -1327,9 +1331,7 @@ class Board:
         ox, oy = self.args.antenna_offset
         east = bx + math.cos(byaw) * ox - math.sin(byaw) * oy + self.rng.gauss(0.0, self.args.gnss_noise_m)
         north = by + math.sin(byaw) * ox + math.cos(byaw) * oy + self.rng.gauss(0.0, self.args.gnss_noise_m)
-        lat0, lon0 = self.args.origin
-        lat = lat0 + math.degrees(north / 6378137.0)
-        lon = lon0 + math.degrees(east / (6378137.0 * math.cos(math.radians(lat0))))
+        lat, lon = self.grid.to_geodetic(east, north)
         accuracy = float(flags.get("gps_accuracy", {"fix": 0.012, "float": 0.25}.get(fix, 1.5)))
         values = [(0, doubles(lat, lon, 80.0)), (1, doubles(accuracy)), (2, doubles(2 * accuracy))]
         # Without RTK the board leaves the fix type out.
@@ -1338,7 +1340,7 @@ class Board:
         # The velocity of the antenna: of base_link plus the turn about it.
         ve = v * math.cos(byaw) - w * (math.sin(byaw) * ox + math.cos(byaw) * oy)
         vn = v * math.sin(byaw) + w * (math.cos(byaw) * ox - math.sin(byaw) * oy)
-        values.append((4, doubles(ve, vn, 0.0)))
+        values.append((4, doubles(*self.grid.to_true(ve, vn), 0.0)))
         self.output(GPS, values)
 
     def cycle(self, dt):

@@ -36,6 +36,7 @@ MAP_DIR = os.path.join(WORK, "map")
 
 # The map the app sends: open rings are fine, the mower closes them.
 APP_MAP = {
+    "frame": "utm",
     "areas": [
         {"id": "lawn", "properties": {"name": "Front", "type": "mow", "angle": 0.35, "planner": {"pattern": "stripes"}},
          "outline": [{"x": 0, "y": 0}, {"x": 10, "y": 0}, {"x": 10, "y": 6}, {"x": 0, "y": 6}]},

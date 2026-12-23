@@ -51,8 +51,8 @@ def area(name, kind, ring):
 
 
 STATION_OF_THE_MAP = [{"id": "dock", "position": {"x": -1.0, "y": 0.0}, "heading": math.pi}]
-NARROW = {"areas": [area("yard", "nav", YARD)], "docking_stations": STATION_OF_THE_MAP}
-TIGHT = {"areas": [area("lawn", "mow", LAWN), area("nav", "nav", NAV), area("bed", "obstacle", BED)],
+NARROW = {"frame": "utm", "areas": [area("yard", "nav", YARD)], "docking_stations": STATION_OF_THE_MAP}
+TIGHT = {"frame": "utm", "areas": [area("lawn", "mow", LAWN), area("nav", "nav", NAV), area("bed", "obstacle", BED)],
          "docking_stations": STATION_OF_THE_MAP}
 DOCKED = [-1.0, 0.0, 0.0]
 # The body of the Tron from above (platform_tron/geometry.yaml) and the station it must not touch: from its contacts

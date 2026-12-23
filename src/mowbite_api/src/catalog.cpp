@@ -1008,6 +1008,10 @@ const std::vector<Command>& Commands() {
         Integer("api_break", "Break of this interface, the x-api-break of the schema system.api gives"),
         Integer("mqtt", "MQTT version of the bridge at the broker: 5 sends each answer to the response topic of its "
                         "request, 3 sends all to rpc/response"),
+        Text("map_frame", "The frame of map/json and of every place: utm is the UTM grid less the datum, y to grid "
+                          "north. Missing or tangent before api 121: the plane at the datum, y to true north", false,
+             {"utm"}),
+        Integer("map_frame_open", "Areas and docking stations with frame_open in map/json, 0 for none", false),
         Nullable(Object("stop_release",
                         "Releasing the emergency with STOP at the mower: free for free_s, held for hold_s, let go "
                         "before max_hold_s; null or missing where the platform has no such release",
@@ -2146,7 +2150,11 @@ const std::vector<Method>& Methods() {
       {"map.replace", "mowbite_map",
        "Replaces the map with the one given, in the shape of map/json. With a second parameter {\"expected_sha256\": "
        "sha256 of the map/json text the client last read} another map stored meanwhile is not replaced (-32001 map "
-       "changed meanwhile)",
+       "changed meanwhile). The map carries frame as map/json does: without utm there it is refused (-32000 MAP_FRAME, "
+       "the data as MAP_REFUSED), as a map from before api 121 or of another program lies askew here; an empty map "
+       "needs none. A client hands frame on and never sets it. frame_open of an area or docking station ends only with "
+       "map.frame.confirm, a new recording or its removal: left out here it stays, and brought along for one that is "
+       "settled and lies elsewhere it opens that again",
        List("params", "[map] or [map, {expected_sha256}]", Type::kObject),
        Text("result", "Successfully stored map (n areas)"), ""},
       {"map.area_properties", "mowbite_map",
@@ -2155,6 +2163,19 @@ const std::vector<Method>& Methods() {
        "that setting, rounded and within its range; no effect where system.info.blade_height is null",
        NoParams(),
        List("result", "Property names", Type::kString), ""},
+      {"map.frame.confirm", "mowbite_map",
+       "Says for an area or docking station with frame_open in map/json how it came about: driven, recorded with the mower "
+       "under MowBite OS, moves it to the place in its frame_open; drawn, on the aerial view, from a file or taken over "
+       "from OpenMower, leaves it where it is; then frame_open is gone. frame_open: {moved_m (how far the point that "
+       "moves most would move), hint (driven, drawn or null), points (the outline then) or position and heading of a "
+       "docking station}. Until all are settled nothing drives by itself (MAP_FRAME_OPEN). map/json goes "
+       "out before the answer. -32000 with MAP_REFUSED in data: UNKNOWN_AREA, NOT_OPEN, BUSY while the mower does not "
+       "rest; -32001 map changed meanwhile",
+       Object("params", "The answer for one part",
+              {Text("id", "Id of the area or docking station"),
+               Text("as", "driven: with MowBite OS; drawn: also from OpenMower", true, {"driven", "drawn"}),
+               Text("expected_sha256", "sha256 of the map/json text the client last read")}),
+       Object("result", "What is left", {List("open", "Ids still open", Type::kString)}), ""},
       {"ntrip.get", "mowbite_ntrip", "The access to the caster for corrections, without user and password",
        NoParams(), NtripAccess(), ""},
       {"ntrip.set", "mowbite_ntrip",

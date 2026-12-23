@@ -34,6 +34,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import time
 
@@ -77,12 +78,10 @@ KEEP_BACKUPS = 2
 # Free space a backup leaves at least.
 ROOM_MARGIN = 50 * 1024 * 1024
 LOCK_WAIT = 30.0
+# A step of a program of its own (s).
+STEP_TIMEOUT = 60.0
 # Where the halt line waits for mowbite_health, in the container and not in data_dir; MOWBITE_HALT_FILE for both.
 HALT_FILE = "/tmp/mowbite_os_halt"
-
-# Steps from schema n to n + 1, each a function of data_dir that can run again on a copy cut off half way.
-STEPS = {}
-
 
 class Halt(Exception):
     """No node may start: reason (DATA_DIR_LOCKED, DATA_NO_SPACE, SCHEMA_NEWER, DATA_ERROR, DDS_PROFILE,
@@ -98,6 +97,24 @@ class Halt(Exception):
         data = "-" if self.data_schema is None else self.data_schema
         return (f"MOWBITE_OS_HALT reason={self.reason} data_schema={data} image_schema={image_schema} "
                 f"{self.text}")
+
+
+def turn_to_grid(data_dir):
+    """Schema 1 to 2: the places on the map go from true north to grid north (mowbite_map frame_files.h)."""
+    from ament_index_python.packages import get_package_prefix
+    try:
+        tool = os.path.join(get_package_prefix("mowbite_map"), "lib", "mowbite_map", "mowbite_map_frame")
+        result = subprocess.run([tool, data_dir], capture_output=True, text=True, timeout=STEP_TIMEOUT)
+    except (OSError, LookupError, subprocess.SubprocessError) as error:
+        raise Halt("DATA_ERROR", f"The map cannot be turned to grid north: {error}.", 1)
+    text = (result.stdout or result.stderr).strip()
+    if result.returncode != 0:
+        raise Halt("DATA_ERROR", f"The map cannot be turned to grid north: {text or 'no answer'}.", 1)
+    print(f"The map is turned to grid north: {text}", flush=True)
+
+
+# Steps from schema n to n + 1, each a function of data_dir that can run again on a copy cut off half way.
+STEPS = {1: turn_to_grid}
 
 
 def image_schema():

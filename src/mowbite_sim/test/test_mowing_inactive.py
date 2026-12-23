@@ -45,7 +45,7 @@ def area(area_id, ring, **properties):
 WEST = [(-1.6, -1.5), (1.1, -1.5), (1.1, 1.5), (-1.6, 1.5)]
 EAST = [(1.1, -1.5), (3.8, -1.5), (3.8, 1.5), (1.1, 1.5)]
 
-GARDEN = {"areas": [area("lawn", LAWN, outline_count=1), area("inactive", INACTIVE, active=False),
+GARDEN = {"frame": "utm", "areas": [area("lawn", LAWN, outline_count=1), area("inactive", INACTIVE, active=False),
                     area("unmowed", UNMOWED, mowable=False)],
           "docking_stations": []}
 
@@ -141,7 +141,7 @@ class TestMowingInactive(unittest.TestCase):
         on, other = (WEST, EAST) if here["x"] < 1.1 else (EAST, WEST)
         if depth(on, here) < 0.4:
             self.skipTest("the mower stands too near to the line between the halves")
-        self.replace({"areas": [area("off", on, active=False, drawn=True),
+        self.replace({"frame": "utm", "areas": [area("off", on, active=False, drawn=True),
                                 area("on", other, outline_count=1, drawn=True)],
                       "docking_stations": []})
         with p.lock:

@@ -189,7 +189,7 @@ std::string SafetyFilter::AutonomousProblem(double now) const {
   }
   if (!pose_->heading_valid) return "the heading is not aligned";
   if (!region_) return region_error_;
-  if (!map_fits_) return "the map does not fit the datum (map/status)";
+  if (!map_fits_) return "the map does not fit the datum or waits for map.frame.confirm (map/status)";
   if (allowed_.empty()) return "the map has no active mow or navigation area";
   return "";
 }
@@ -227,7 +227,7 @@ std::string SafetyFilter::AlignProblem(double now) const {
     return Format("position accuracy %.3f m, %.3f m needed for the alignment", pose_->accuracy, limit);
   }
   if (!region_) return region_error_;
-  if (!map_fits_) return "the map does not fit the datum (map/status)";
+  if (!map_fits_) return "the map does not fit the datum or waits for map.frame.confirm (map/status)";
   if (!(body_radius_ > 0)) return "the size of the body is not known (robot.geometry)";
   return "";
 }

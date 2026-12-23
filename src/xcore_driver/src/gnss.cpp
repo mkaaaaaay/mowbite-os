@@ -108,13 +108,14 @@ std::optional<GnssPose> GnssConverter::Convert(const GnssSolution& solution,
   pose.height_m = solution.height_m;
   if (frame_) {
     pose.has_position = true;
-    pose.position = frame_->ToEnu(solution.lat_deg, solution.lon_deg, solution.height_m);
+    pose.position = frame_->ToMap(solution.lat_deg, solution.lon_deg, solution.height_m);
   }
   pose.sensor_stamp_ms = static_cast<uint32_t>(solution.board_time_us / 1000);
-  if (solution.motion_enu) {
+  if (frame_ && solution.motion_enu) {
+    const mowbite_gnss::Enu motion = frame_->TrueToMap((*solution.motion_enu)[0], (*solution.motion_enu)[1]);
     pose.motion_valid = true;
-    pose.motion_east_mps = (*solution.motion_enu)[0];
-    pose.motion_north_mps = (*solution.motion_enu)[1];
+    pose.motion_east_mps = motion.east;
+    pose.motion_north_mps = motion.north;
     pose.motion_heading = std::atan2(pose.motion_north_mps, pose.motion_east_mps);
   }
   return pose;

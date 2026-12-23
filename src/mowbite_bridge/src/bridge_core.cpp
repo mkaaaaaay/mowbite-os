@@ -142,7 +142,7 @@ BridgeCore::BridgeCore(BridgeConfig config)
     return SystemInfo(config_.software_version, platform_, mqtt_version_, stop_release_, blade_height_,
                       config_.update_path, config_.openmower_names,
                       config_.data_rollback ? config_.data_rollback() : Json(), setup_wifi_gesture_, board_,
-                      setting_notices_);
+                      setting_notices_, map_frame_open_);
   };
   local_["sensors.list"] = [this](const Json& params) { return SensorList(sensors_, readings_, params); };
   local_["logs.recent"] = [this](const Json& params) { return warnings_.Recent(params); };
@@ -610,7 +610,10 @@ void BridgeCore::OnPublish(const std::string& topic, const std::string& payload,
 }
 
 void BridgeCore::OnMap(const std::string& text) {
-  Guard("map", [&] { Keep("map/json", text); });
+  Guard("map", [&] {
+    map_frame_open_ = FrameOpenCount(text);
+    Keep("map/json", text);
+  });
 }
 
 void BridgeCore::OnPlatform(const std::string& platform, const Json& stop_release, const Json& blade_height,

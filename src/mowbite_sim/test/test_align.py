@@ -28,6 +28,7 @@ CONFIG = os.path.join(WORK, "align.yaml")
 # The mower starts at (0, 0): the circle of its body, the drive of 1 m and the margin fit around it.
 LAWN = [(-3.0, -3.0), (3.0, -3.0), (3.0, 3.0), (-3.0, 3.0)]
 GARDEN = {
+    "frame": "utm",
     "areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn", "outline_count": 1},
                "outline": [{"x": x, "y": y} for x, y in LAWN]}],
     "docking_stations": [],

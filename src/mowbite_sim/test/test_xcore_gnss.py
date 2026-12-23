@@ -38,9 +38,10 @@ STATE, FLAGS, _, _ = sim_files(WORK)
 ACCESS = os.path.join(WORK, "ntrip.yaml")
 GROUP_PORT, BIND_IP = loopback_group()
 MAX_AGE = 3.0
-DATUM = (52.0, 9.0, 80.0)
+# Far off the middle of its zone, where grid north is 2.3 degrees off true north.
+DATUM = (52.0, 6.1, 80.0)
 # Where fake_xcore puts the mower: about 11 m north and 14 m east of the datum, at the datum's height.
-ORIGIN = (52.0001, 9.0002)
+ORIGIN = (52.0001, 6.1002)
 FIXED = GnssFix.RTK_FIXED
 FLOAT = GnssFix.RTK_FLOAT
 MAX_PIECE = 1448
@@ -56,6 +57,7 @@ def _load(name, path):
     return module
 
 
+UtmGrid = _load("utm_grid", os.path.join(_here, "..", "scripts", "utm_grid.py")).UtmGrid
 tn = _load("test_ntrip_caster", os.path.join(_here, "test_ntrip.py"))
 # Its access file and flags are not used here.
 shutil.rmtree(tn.WORK, ignore_errors=True)
@@ -201,11 +203,9 @@ class TestXcoreGnss(unittest.TestCase):
     def test_3_position_in_the_frame_of_the_datum(self):
         p = self.probe
         pose = p.wait_for(lambda p: p.poses[-1][1] if p.poses else None, 5)
-        north = math.radians(ORIGIN[0] - DATUM[0]) * 6378137.0
-        east = math.radians(ORIGIN[1] - DATUM[1]) * 6378137.0 * math.cos(math.radians(ORIGIN[0]))
-        # fake_xcore uses a sphere, the driver the ellipsoid: a few dm over this distance.
-        self.assertAlmostEqual(pose.y, north, delta=0.15)
-        self.assertAlmostEqual(pose.x, east, delta=0.15)
+        east, north = UtmGrid(*DATUM[:2]).to_map(*ORIGIN)
+        self.assertAlmostEqual(pose.x, east, delta=0.05)
+        self.assertAlmostEqual(pose.y, north, delta=0.05)
         self.assertAlmostEqual(pose.z, 0.0, delta=0.05)
         self.assertEqual(pose.header.frame_id, "map")
         self.assertTrue(pose.velocity_valid)

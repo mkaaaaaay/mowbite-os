@@ -15,6 +15,25 @@ struct Point {
   double y = 0.0;
 };
 
+// system.info map_frame and frame of map/json: x and y as mowbite_gnss::LocalFrame has them.
+constexpr char kMapFrame[] = "utm";
+
+// frame_open: whether the part was driven in the frame before kMapFrame or drawn on the picture waits for
+// map.frame.confirm. The part keeps the place it had; here is the one it had if it was driven.
+struct AreaFrameOpen {
+  // How far the point that moves most would move, m.
+  double moved_m = 0.0;
+  // driven, drawn or empty for no guess
+  std::string hint;
+  std::vector<Point> points;
+};
+
+struct DockFrameOpen {
+  double moved_m = 0.0;
+  Point position;
+  double heading = 0.0;
+};
+
 struct Area {
   std::string id;
   std::string name;
@@ -34,6 +53,7 @@ struct Area {
   std::optional<int> mow_height_mm;
   // Properties this version does not know (planner settings, pin, margin, ...), written back as they are.
   json other_properties = json::object();
+  std::optional<AreaFrameOpen> frame_open;
 };
 
 struct DockingStation {
@@ -44,6 +64,7 @@ struct DockingStation {
   // rad
   double heading = 0.0;
   json other_properties = json::object();
+  std::optional<DockFrameOpen> frame_open;
 };
 
 struct MapData {
@@ -61,10 +82,12 @@ struct ParseResult {
   std::string error;
 };
 
-// Reads the shape of map/json. Outlines may be open or closed, the result has them closed.
+// Reads the shape of map/json. Outlines may be open or closed, the result has them closed. The frame is up to the
+// caller; of a frame_open only the hint counts.
 ParseResult ParseMap(const json& j);
 
-// Writes the shape of map/json like OpenMower: active and mowable only when false, empty name left out.
+// Writes the shape of map/json with frame kMapFrame, else like OpenMower: active and mowable only when false, empty name
+// left out.
 json ToJson(const MapData& map);
 
 // The text of map.json and map/json: indented by 2 like OpenMower writes it.

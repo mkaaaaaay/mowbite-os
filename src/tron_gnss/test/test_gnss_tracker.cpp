@@ -197,6 +197,20 @@ TEST_F(TrackerTest, CourseNorthEastSouthWest) {
   }
 }
 
+// The receiver's course is by true north, the pose in the grid of the map: a drive to true north at 6 E leans east.
+TEST(GnssTracker, CourseOfTheReceiverIsTurnedIntoTheMap) {
+  const LocalFrame frame(50.775, 6.084, 60.0);
+  GnssTracker tracker(ReceiverMotion(), frame);
+  tracker.Update(Vtg(0.5, 0.0), 0);
+  const auto pose = tracker.Update(Gga(4, 50.775, 6.084), 0);
+  ASSERT_TRUE(pose);
+  ASSERT_TRUE(pose->motion_valid);
+  const Enu ahead = frame.ToMap(50.7751, 6.084, 60.0);
+  EXPECT_NEAR(pose->motion_heading, std::atan2(ahead.north, ahead.east), 1e-5);
+  EXPECT_NEAR(pose->motion_heading, M_PI / 2 - 2.2597 * M_PI / 180.0, 1e-5);
+  EXPECT_NEAR(std::hypot(pose->motion_east_mps, pose->motion_north_mps), 0.5, 1e-9);
+}
+
 TEST_F(TrackerTest, RmcWorksLikeVtg) {
   tracker.Update(Rmc(1.0, 90.0), 0);
   auto p = tracker.Update(Gga(4, 52.0, 9.0), 0.1);

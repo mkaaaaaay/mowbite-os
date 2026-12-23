@@ -367,6 +367,7 @@ class BridgeCore {
   // From the last mowbite/host/status of an online host; an offline host leaves it as it was.
   Json setup_wifi_gesture_;
   Json setting_notices_ = Json::array();
+  int map_frame_open_ = 0;
   // current_state and current_sub_state of the last robot_state, for refused requests.
   std::string state_;
   std::string sub_state_;

@@ -37,7 +37,7 @@ LAWN = [(-0.5, -2.0), (4.0, -2.0), (4.0, 2.0), (-0.5, 2.0)]
 
 
 def garden(docks):
-    return {"areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn"},
+    return {"frame": "utm", "areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn"},
                        "outline": [{"x": x, "y": y} for x, y in LAWN]}],
             "docking_stations": docks}
 

@@ -134,6 +134,16 @@ TEST(Reasons, MapReasonFromTheDatumState) {
   EXPECT_EQ(unbound.fields["datum_state"], "unbound");
 }
 
+TEST(Reasons, FrameReasonNamesThePartsThatWait) {
+  const Reason why = FrameReason({"lawn", "dock"}, "two wait");
+  EXPECT_EQ(why.code, "MAP_FRAME_OPEN");
+  EXPECT_EQ(why.message, "two wait");
+  EXPECT_EQ(why.fields["open"], json({"lawn", "dock"}));
+  for (const char* event : {"MOWING_REFUSED", "DRIVE_REFUSED", "DRIVE", "STATE"}) {
+    ExpectRating(event, "MAP_FRAME_OPEN", "warning", "user");
+  }
+}
+
 TEST(Reasons, APathTheLogicStoppedTellsTheCause) {
   const Reason tilt = Reason("EMERGENCY", "Emergency: LATCH, TILT").With("limit", 31.0);
   // Whether the cancel reached the follower first or it stopped for the same emergency itself: the same text.

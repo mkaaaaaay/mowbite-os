@@ -31,6 +31,7 @@ BACK = [(10, -2), (18, -2), (18, 5), (10, 5)]
 PATH = [(5.5, 0.5), (10.5, 0.5), (10.5, 3.5), (5.5, 3.5)]
 BED = [(14, 3), (16, 3), (16, 4.5), (14, 4.5)]
 GARDEN = {
+    "frame": "utm",
     "areas": [
         {"id": "front", "properties": {"type": "mow"}, "outline": [{"x": x, "y": y} for x, y in FRONT]},
         {"id": "back", "properties": {"type": "mow"}, "outline": [{"x": x, "y": y} for x, y in BACK]},

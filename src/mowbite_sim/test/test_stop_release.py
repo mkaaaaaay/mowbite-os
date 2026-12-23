@@ -36,6 +36,7 @@ HOLD = 0.8
 
 LAWN = [(-0.41, -0.11), (2.59, -0.11), (2.59, 1.49), (-0.41, 1.49)]
 GARDEN = {
+    "frame": "utm",
     "areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn", "outline_count": 1},
                "outline": [{"x": x, "y": y} for x, y in LAWN]}],
     "docking_stations": [],

@@ -49,7 +49,7 @@ APPROACH = (-0.2, 0.0)
 PLAN_TIMEOUT = 3.5
 AREA_PLAN_TIMEOUT = 9.5
 MARGIN = 0.15
-GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
+GARDEN = {"frame": "utm", "areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                      "outline": [{"x": x, "y": y} for x, y in YARD]},
                     {"id": "patch", "properties": {"type": "mow", "name": "Patch", "outline_count": 1},
                      "outline": [{"x": x, "y": y} for x, y in PATCH]}],

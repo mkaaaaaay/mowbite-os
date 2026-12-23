@@ -199,7 +199,7 @@ std::string VersionText(const std::string& version) {
 Json SystemInfo(const std::string& version, const std::string& platform, int mqtt_version, const Json& stop_release,
                 const Json& blade_height, const std::string& update_path, bool openmower_names,
                 const Json& data_rollback, const Json& setup_wifi_gesture, const Json& board,
-                const Json& setting_notices) {
+                const Json& setting_notices, int map_frame_open) {
   return Json{{"name", "mowbite-os"},
               {"version", version.empty() ? "UNKNOWN VERSION" : version},
               {"platform", platform},
@@ -208,6 +208,8 @@ Json SystemInfo(const std::string& version, const std::string& platform, int mqt
               {"api", mowbite_api::kApi},
               {"api_break", mowbite_api::kApiBreak},
               {"mqtt", mqtt_version},
+              {"map_frame", "utm"},
+              {"map_frame_open", map_frame_open},
               {"stop_release", stop_release},
               {"blade_height", blade_height},
               {"update_path", update_path.empty() ? Json() : Json(update_path)},
@@ -215,6 +217,16 @@ Json SystemInfo(const std::string& version, const std::string& platform, int mqt
               {"data_rollback", data_rollback},
               {"setting_notices", setting_notices},
               {"setup_wifi_gesture", setup_wifi_gesture}};
+}
+
+int FrameOpenCount(std::string_view map) {
+  const Json parsed = Json::parse(map, nullptr, false);
+  int open = 0;
+  for (const char* key : {"areas", "docking_stations"}) {
+    if (!parsed.is_object() || !parsed.contains(key) || !parsed[key].is_array()) continue;
+    for (const Json& part : parsed[key]) open += part.is_object() && part.contains("frame_open") ? 1 : 0;
+  }
+  return open;
 }
 
 Json SettingNotices(std::string_view text) {

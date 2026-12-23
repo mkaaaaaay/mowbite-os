@@ -154,13 +154,25 @@ TEST(Gnss, BoardAccuracyHasAFloor) {
 TEST(Gnss, PositionInTheLocalFrame) {
   auto c = Converter();
   auto pose = c.Convert(*DecodeGnss(Solution("FIX")), 1.0);
-  const mowbite_gnss::Enu expected = mowbite_gnss::LocalFrame(52.0, 9.0, 60.0).ToEnu(52.0001, 9.0002, 61.5);
+  const mowbite_gnss::Enu expected = mowbite_gnss::LocalFrame(52.0, 9.0, 60.0).ToMap(52.0001, 9.0002, 61.5);
   EXPECT_DOUBLE_EQ(pose->position.east, expected.east);
   EXPECT_DOUBLE_EQ(pose->position.north, expected.north);
   EXPECT_NEAR(pose->position.up, 1.5, 0.01);
   EXPECT_NEAR(pose->position.north, 11.1, 0.1);
   EXPECT_NEAR(pose->position.east, 13.7, 0.1);
   EXPECT_EQ(pose->sensor_stamp_ms, 5000u);
+}
+
+// The board's motion is by true north, the pose in the grid of the map.
+TEST(Gnss, MotionIsTurnedIntoTheMap) {
+  const mowbite_gnss::LocalFrame frame(50.775, 6.084, 60.0);
+  GnssConverter c(GnssConfig{}, frame);
+  auto out = Solution("FIX");
+  out[3] = Gps(gps::kOutMotionEnu, Doubles({0.0, 0.2, 0.0}));
+  const auto pose = c.Convert(*DecodeGnss(out), 1.0);
+  ASSERT_TRUE(pose->motion_valid);
+  EXPECT_NEAR(pose->motion_heading, M_PI / 2 - 2.2597 * M_PI / 180.0, 1e-5);
+  EXPECT_NEAR(std::hypot(pose->motion_east_mps, pose->motion_north_mps), 0.2, 1e-9);
 }
 
 TEST(Gnss, MotionGivesTheCourse) {

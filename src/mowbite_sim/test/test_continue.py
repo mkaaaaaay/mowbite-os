@@ -33,7 +33,7 @@ SESSION = os.path.join(DATA, "os-session.json")
 YARD = [(-0.5, -4.0), (8.0, -4.0), (8.0, 4.0), (-0.5, 4.0)]
 PATCH = [(0.8, -3.5), (7.6, -3.5), (7.6, 3.5), (0.8, 3.5)]
 DOCKED = [-1.0, 0.0, 0.0]
-GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
+GARDEN = {"frame": "utm", "areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                      "outline": [{"x": x, "y": y} for x, y in YARD]},
                     {"id": "patch", "properties": {"type": "mow", "name": "Patch", "outline_count": 1},
                      "outline": [{"x": x, "y": y} for x, y in PATCH]}],

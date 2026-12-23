@@ -26,6 +26,7 @@ STATE, FLAGS, RX, DATA = sim_files(WORK)
 # A lawn around the mower at (0, 0), large enough to mow a while.
 LAWN = [(-0.41, -0.11), (5.59, -0.11), (5.59, 4.89), (-0.41, 4.89)]
 GARDEN = {
+    "frame": "utm",
     "areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn", "outline_count": 1},
                "outline": [{"x": x, "y": y} for x, y in LAWN]}],
     "docking_stations": [],

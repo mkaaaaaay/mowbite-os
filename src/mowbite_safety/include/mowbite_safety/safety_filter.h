@@ -183,7 +183,8 @@ class SafetyFilter {
   void SetRtkFloat(bool rtk_float);
   // localization/dock_pose: base_link in the station frame (origin base_link of the docked mower, x the way in).
   void OnDockPose(double x, double y, double accuracy, bool heading_valid, double now);
-  // map/json, and whether map/status says it fits the datum.
+  // map/json, and whether map/status says it fits the datum
+  // and no part of it waits for map.frame.confirm.
   void SetMap(const std::string& map_json);
   void SetMapFits(bool fits);
   // Above kMaxPositionAccuracyCeiling counts as the ceiling; 0, below or no number is ignored.

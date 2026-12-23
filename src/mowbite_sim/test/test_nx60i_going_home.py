@@ -41,7 +41,7 @@ STATE, FLAGS, _, DATA = sim_files(WORK)
 MOWER = layers.device_file(DATA, "nx60i")
 EXTRA = os.path.join(WORK, "extra.yaml")
 GROUP_PORT, BIND_IP = loopback_group()
-DATUM = (52.0, 9.0, 80.0)
+DATUM = (52.0, 6.1, 80.0)
 START = "mowing.start"
 P = "/logic/"
 LAWN = [(-2.0, -2.5), (6.0, -2.5), (6.0, 2.5), (-2.0, 2.5)]
@@ -131,7 +131,8 @@ class TestNx60iGoingHome(unittest.TestCase):
         self.assertTrue(p.wait(lambda: p.status is not None and p.status.datum_state != MapStatus.DATUM_UNKNOWN, 30),
                         "no datum")
         request = ReplaceMap.Request()
-        request.map = json.dumps({"areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn"},
+        request.map = json.dumps({"frame": "utm",
+                                  "areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn"},
                                              "outline": [{"x": x, "y": y} for x, y in LAWN]}],
                                   "docking_stations": []})
         self.assertTrue(p.call(p.replace_map, request).success)

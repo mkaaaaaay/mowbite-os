@@ -150,8 +150,11 @@ corrections from the expected source, otherwise `RTK_FLOAT`.
 - **GNSS datum:** The GNSS node reads the datum from `datum_lat`, `datum_long`, and `datum_height` (`platform.py`
   appends `start.datum` after the parameter files, as both existing platforms do) and publishes it on `bridge/params`
   for the app. Updated datums arrive latched on `map/datum`: publish poses in the new datum, and republish `gps/datum`
-  and `bridge/params`. Without a datum, publish no poses, but continue publishing `gps/quality` with every solution (fix
-  type, accuracy, and coordinates).
+  and `bridge/params`. Poses, headings, and velocities are in the UTM grid of the datum's zone, less the datum: convert
+  with `mowbite_gnss::LocalFrame` (`ToMap`, `TrueToMap`, `convergence()` for a heading the receiver gives by true
+  north). Grid north is up to about 3° off true north, so test away from the central meridian of the zone (the
+  simulation runs at 6.1° E). Without a datum, publish no poses, but continue publishing `gps/quality` with every
+  solution (fix type, accuracy, and coordinates).
 - **Owner-measured firmware (optional):** The driver hashes a device ID (`device_hash`) and only accepts a
   `measured_firmware` pair matching that hash. While `setup/firmware_measure` is active (at most 0.5 s old, naming the
   exact reported firmware and the driver's own `device_hash`), a `none` firmware version is allowed to drive slowly
@@ -572,7 +575,7 @@ error. Any values copied from another mower belong in a `dimensions` stage step 
   interrupted import), `migrate.py` imports map, datum, antenna offset, track, and wheel ticks (the last three marked
   unconfirmed so setup prompts for them), plus NTRIP credentials. Everything else is left behind (no safety measurement
   date, no `allow_blade`). `migrate.json` records what was imported. Export back while stationary: `docker exec
-  <container> mowbite-migrate export /export`.
+  <container> mowbite-migrate export /export`; it is refused while a part of the map waits for `map.frame.confirm`.
 - **MowBite Updater support:** Add a line to `docker/mower/models/models.txt` (`<key> platform=<name> confirm=owner
   <field>=<value>...`: `<key>` matches `[a-z0-9-]`, max 32 characters; `src/platform_<name>` must exist; fields are keys
   from OpenMower's `.env` or paths in `mower_params.yaml`), localized `texts` in `models.json` (at least `en` with

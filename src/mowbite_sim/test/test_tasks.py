@@ -31,6 +31,7 @@ def strip(x0, x1):
 
 # Three strips side by side; the first is the lawn of test_mowing, its loop starts at the mower (0, 0).
 GARDEN = {
+    "frame": "utm",
     "areas": [{"id": area_id, "properties": {"type": "mow", "name": area_id.title(), "outline_count": 1},
                "outline": strip(x0, x1)}
               for area_id, x0, x1 in [("near", -0.41, 2.59), ("middle", 2.59, 3.59), ("far", 3.59, 4.59)]],

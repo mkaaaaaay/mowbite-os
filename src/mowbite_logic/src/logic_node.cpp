@@ -280,8 +280,12 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
           std::lock_guard<std::mutex> lock(mutex_);
           map_areas_ = msg->areas;
           core_.Call<&LogicCore::OnMapStatus>(ToDatum(msg->datum_state), msg->reason);
-          planner_.SetMapStatus(msg->mowing_allowed,
-                                msg->mowing_allowed ? Reason() : MapReason(ToDatum(msg->datum_state), msg->reason));
+          Reason why;
+          if (!msg->mowing_allowed) {
+            const MapDatum datum = ToDatum(msg->datum_state);
+            why = datum == MapDatum::kMatch ? FrameReason(msg->frame_open, msg->reason) : MapReason(datum, msg->reason);
+          }
+          planner_.SetMapStatus(msg->mowing_allowed, why);
           core_.Call<&LogicCore::OnMowMap>(planner_.MowAreas(), planner_.MapProblem());
           UpdateDrivableAreas();
         }

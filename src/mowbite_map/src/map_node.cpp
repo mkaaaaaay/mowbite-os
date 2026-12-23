@@ -1,9 +1,13 @@
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <map>
 #include <mowbite_component/node_options.h>
+#include <mowbite_msgs/msg/hardware_status.hpp>
 #include <mowbite_msgs/msg/map_status.hpp>
 #include <mowbite_msgs/msg/mqtt_publish.hpp>
+#include <mowbite_msgs/msg/robot_pose.hpp>
+#include <mowbite_msgs/msg/robot_state.hpp>
 #include <mowbite_msgs/msg/rpc_error.hpp>
 #include <mowbite_msgs/msg/rpc_methods.hpp>
 #include <mowbite_msgs/msg/rpc_request.hpp>
@@ -18,6 +22,7 @@
 #include <sensor_msgs/msg/nav_sat_fix.hpp>
 #include <std_msgs/msg/int64.hpp>
 #include <std_msgs/msg/string.hpp>
+#include <utility>
 #include <vector>
 
 #include "mowbite_bridge/event_builder.h"
@@ -44,9 +49,14 @@ uint8_t ToMsg(DatumState state) {
   return mowbite_msgs::msg::MapStatus::DATUM_UNKNOWN;
 }
 
+// robot_state comes once a second: older than this (s) the mower does not count as resting.
+constexpr double kStateMaxAge = 3.0;
+// A position on the station with a GNSS fix older than this (s) says nothing about its place.
+constexpr double kFixMaxAge = 2.0;
+
 }  // namespace
 
-// Keeps the map: map/json for the app and the planner, the RPC methods map.replace and map.area_properties through the
+// Keeps the map: map/json for the app and the planner, the RPC methods of MapService through the
 // bridge, services for the logic and the planner and the status that says whether the map fits the datum.
 class MapNode : public rclcpp::Node {
  public:
@@ -76,6 +86,12 @@ class MapNode : public rclcpp::Node {
     // The hold of an update, from the logic: no change of the map while it lasts.
     hold_sub_ = create_subscription<std_msgs::msg::Int64>(
         "logic/hold", LatchedQos(1), [this](std_msgs::msg::Int64::ConstSharedPtr msg) { service_.SetHold(msg->data); });
+    // IDLE with a sub state drives by hand, calibrates or runs the setup.
+    state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(
+        "bridge/robot_state", 10, [this](mowbite_msgs::msg::RobotState::ConstSharedPtr msg) {
+          rests_ = msg->current_state == "IDLE" && msg->current_sub_state.empty() && !msg->starting;
+          state_at_ = std::chrono::steady_clock::now();
+        });
     datum_sub_ = create_subscription<sensor_msgs::msg::NavSatFix>(
         "gps/datum", LatchedQos(1), [this](sensor_msgs::msg::NavSatFix::ConstSharedPtr msg) {
           service_.SetDatum({msg->latitude, msg->longitude, msg->altitude});
@@ -150,7 +166,10 @@ class MapNode : public rclcpp::Node {
     methods_pub_->publish(methods);
     Flush();
     // Events wait until the bridge listens, and go out once a second at the latest.
-    timer_ = create_wall_timer(std::chrono::seconds(1), [this] { Flush(); });
+    timer_ = create_wall_timer(std::chrono::seconds(1), [this] {
+      LookAtDock();
+      Flush();
+    });
     watch_ = mowbite_watch::Attach(*this);
   }
 
@@ -164,6 +183,54 @@ class MapNode : public rclcpp::Node {
     return config;
   }
 
+  bool AtRest() const {
+    return rests_ && std::chrono::steady_clock::now() - state_at_ < std::chrono::duration<double>(kStateMaxAge);
+  }
+
+  // Once a second while a docking station waits for its answer: the mower on its contacts knows which place is right.
+  void LookAtDock() {
+    if (!service_.DockFrameOpen()) {
+      pose_sub_.reset();
+      hardware_sub_.reset();
+      params_sub_.reset();
+      return;
+    }
+    if (!pose_sub_) {
+      docked_ = false;
+      pose_.reset();
+      pose_sub_ = create_subscription<mowbite_msgs::msg::RobotPose>(
+          "localization/pose", 10, [this](mowbite_msgs::msg::RobotPose::ConstSharedPtr msg) { pose_ = msg; });
+      params_sub_ = create_subscription<std_msgs::msg::String>(
+          "bridge/params", LatchedQos(50), [this](std_msgs::msg::String::ConstSharedPtr msg) { OnParams(msg->data); });
+      hardware_sub_ = create_subscription<mowbite_msgs::msg::HardwareStatus>(
+          "hw/status", 10, [this](mowbite_msgs::msg::HardwareStatus::ConstSharedPtr msg) {
+            docked_ = msg->dock_contact && !msg->moving;
+          });
+      return;
+    }
+    const auto pose = std::exchange(pose_, nullptr);
+    // After a start the heading is unknown: base_link may lie anywhere around the antenna, which position_accuracy
+    // leaves out.
+    const bool turned = pose && pose->heading_valid;
+    if (!pose || !docked_ || pose->rtk_float || !pose->gnss_recent || !(pose->fix_age <= kFixMaxAge) ||
+        (!turned && !antenna_lever_)) {
+      service_.NotDocked();
+      return;
+    }
+    service_.SetAtRest(AtRest());
+    service_.OnDocked({pose->x, pose->y}, pose->position_accuracy, turned ? 0.0 : 2.0 * *antenna_lever_);
+  }
+
+  // The antenna from base_link, as the localization publishes the one it works with.
+  void OnParams(const std::string& text) {
+    const json parsed = json::parse(text, nullptr, false);
+    if (!parsed.is_object() || parsed.value("node", json()) != "/xbot_positioning") return;
+    const json params = parsed.value("params", json());
+    if (!params.is_object()) return;
+    const json x = params.value("antenna_offset_x", json()), y = params.value("antenna_offset_y", json());
+    if (x.is_number() && y.is_number()) antenna_lever_ = std::hypot(x.get<double>(), y.get<double>());
+  }
+
   void OnRequest(const mowbite_msgs::msg::RpcRequest& request) {
     json params;
     if (!request.params.empty()) params = json::parse(request.params, nullptr, false);
@@ -174,12 +241,14 @@ class MapNode : public rclcpp::Node {
         outcome = mowbite_bridge::InvalidParams("The parameters are not valid JSON");
       }
     } else {
+      service_.SetAtRest(AtRest());
       outcome = service_.Call(request.method, params);
     }
     // A method of another node, which answers it.
     if (!outcome) return;
-    mowbite_bridge::PublishOutcome(request.id, *outcome, *response_pub_, *error_pub_);
+    // map/json before the answer: the client needs its text for the next one.
     Flush();
+    mowbite_bridge::PublishOutcome(request.id, *outcome, *response_pub_, *error_pub_);
   }
 
   // Sends what the service collected: log lines, the map, the status and, once the bridge listens, the events.
@@ -229,12 +298,19 @@ class MapNode : public rclcpp::Node {
     msg.reason = status.reason;
     msg.areas = static_cast<uint32_t>(status.areas);
     msg.docking_stations = static_cast<uint32_t>(status.docking_stations);
+    msg.frame_open = status.frame_open;
     status_pub_->publish(msg);
   }
 
   MapService service_;
   std::vector<Event> pending_events_;
   std::map<std::string, bool> offers_planner_;
+  bool rests_ = false;
+  std::chrono::steady_clock::time_point state_at_;
+  // Of the mower on the station, only while its place waits for an answer.
+  bool docked_ = false;
+  mowbite_msgs::msg::RobotPose::ConstSharedPtr pose_;
+  std::optional<double> antenna_lever_;
 
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr map_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::MapStatus>::SharedPtr status_pub_;
@@ -247,6 +323,10 @@ class MapNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::RpcMethods>::SharedPtr methods_sub_;
   rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr datum_sub_;
   rclcpp::Subscription<std_msgs::msg::Int64>::SharedPtr hold_sub_;
+  rclcpp::Subscription<mowbite_msgs::msg::RobotState>::SharedPtr state_sub_;
+  rclcpp::Subscription<mowbite_msgs::msg::RobotPose>::SharedPtr pose_sub_;
+  rclcpp::Subscription<mowbite_msgs::msg::HardwareStatus>::SharedPtr hardware_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr params_sub_;
   rclcpp::Service<mowbite_msgs::srv::AddArea>::SharedPtr add_area_srv_;
   rclcpp::Service<mowbite_msgs::srv::SetRecordedBody>::SharedPtr recorded_body_srv_;
   rclcpp::Service<mowbite_msgs::srv::SetDock>::SharedPtr set_dock_srv_;

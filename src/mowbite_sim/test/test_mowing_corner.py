@@ -34,6 +34,7 @@ LAWN = [(-0.6, -0.6), (4.6, -0.6), (4.6, 2.2), INNER, (2.4, 4.4), (-0.6, 4.4)]
 LOOP_MARGIN = 0.03
 STRAY = 0.07
 GARDEN = {
+    "frame": "utm",
     "areas": [{"id": "lawn",
                "properties": {"type": "mow", "name": "Lawn", "outline_count": 1,
                               "planner": {"recorded_loop": True, "recorded_loop_margin": LOOP_MARGIN}},

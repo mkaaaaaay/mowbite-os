@@ -81,9 +81,9 @@ def generate_launch_description():
         DeclareLaunchArgument("link", default_value="/tmp/mowbite_sim_mcu"),
         DeclareLaunchArgument("gnss_link", default_value="/tmp/mowbite_sim_gnss"),
         DeclareLaunchArgument("imu_link", default_value="/tmp/mowbite_sim_imu"),
-        # Test datum, not a real garden.
+        # Test datum, not a real garden: near the edge of its UTM zone, where grid north is 2.3 degrees off true north.
         DeclareLaunchArgument("datum_lat", default_value="52.0"),
-        DeclareLaunchArgument("datum_long", default_value="9.0"),
+        DeclareLaunchArgument("datum_long", default_value="6.1"),
         DeclareLaunchArgument("datum_height", default_value="50.0"),
         DeclareLaunchArgument("state", default_value="/tmp/mowbite_sim_state.json"),
         DeclareLaunchArgument("flags", default_value="/tmp/mowbite_sim_flags.json"),

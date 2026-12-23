@@ -30,6 +30,7 @@
               "NO_SAFETY_MEASUREMENT",
               "STORAGE_NOT_WRITABLE",
               "MAP_UNKNOWN",
+              "MAP_FRAME_OPEN",
               "MAP_MISMATCH",
               "MAP_UNREADABLE",
               "PLANNER_MISSING",
@@ -6599,6 +6600,10 @@
           "description": "English text for the log and for apps that do not know the reason",
           "type": "string"
         },
+        "open": {
+          "description": "Ids of these areas and docking stations",
+          "type": "array"
+        },
         "phase": {
           "description": "Begin or end of the drive",
           "enum": [
@@ -6634,6 +6639,7 @@
             "WHEELS_SLIPPING",
             "MAP_UNKNOWN",
             "NO_MOWING_AREA",
+            "MAP_FRAME_OPEN",
             "MAP_MISMATCH",
             "MAP_UNREADABLE"
           ],
@@ -6779,6 +6785,10 @@
           "type": "number",
           "x-unit": "m"
         },
+        "open": {
+          "description": "Ids of these areas and docking stations",
+          "type": "array"
+        },
         "reason": {
           "description": "Why: a fixed name in capitals, rated in x-reasons",
           "enum": [
@@ -6791,6 +6801,7 @@
             "NO_SAFETY_MEASUREMENT",
             "STORAGE_NOT_WRITABLE",
             "MAP_UNKNOWN",
+            "MAP_FRAME_OPEN",
             "MAP_MISMATCH",
             "MAP_UNREADABLE",
             "PLANNER_MISSING",
@@ -8157,6 +8168,10 @@
           "type": "number",
           "x-unit": "m"
         },
+        "open": {
+          "description": "Ids of these areas and docking stations",
+          "type": "array"
+        },
         "reason": {
           "description": "Why: a fixed name in capitals, rated in x-reasons",
           "enum": [
@@ -8169,6 +8184,7 @@
             "NO_SAFETY_MEASUREMENT",
             "STORAGE_NOT_WRITABLE",
             "MAP_UNKNOWN",
+            "MAP_FRAME_OPEN",
             "MAP_MISMATCH",
             "MAP_UNREADABLE",
             "PLANNER_MISSING",
@@ -10659,6 +10675,10 @@
           "type": "number",
           "x-unit": "m"
         },
+        "open": {
+          "description": "Ids of these areas and docking stations",
+          "type": "array"
+        },
         "pieces": {
           "description": "With too many pieces of the area left out (PIECE_LEFT_OUT): their number",
           "type": "integer"
@@ -10677,6 +10697,7 @@
             "MAP_UNKNOWN",
             "NO_MOWING_AREA",
             "MAP_MISMATCH",
+            "MAP_FRAME_OPEN",
             "MAP_UNREADABLE",
             "BLADE_SPINUP_FAILED",
             "BLADE_REFUSED",
@@ -14488,6 +14509,52 @@
         "type": "string"
       },
       "type": "array"
+    },
+    "map.frame.confirm.params": {
+      "additionalProperties": false,
+      "description": "The params of map.frame.confirm: The answer for one part",
+      "properties": {
+        "as": {
+          "description": "driven: with MowBite OS; drawn: also from OpenMower",
+          "enum": [
+            "driven",
+            "drawn"
+          ],
+          "type": "string"
+        },
+        "expected_sha256": {
+          "description": "sha256 of the map/json text the client last read",
+          "type": "string"
+        },
+        "id": {
+          "description": "Id of the area or docking station",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "as",
+        "expected_sha256"
+      ],
+      "type": "object"
+    },
+    "map.frame.confirm.result": {
+      "additionalProperties": false,
+      "description": "The result of map.frame.confirm: What is left",
+      "properties": {
+        "open": {
+          "description": "Ids still open",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "open"
+      ],
+      "type": "object"
     },
     "map.replace.params": {
       "description": "The params of map.replace: [map] or [map, {expected_sha256}]",
@@ -22314,6 +22381,17 @@
             "null"
           ]
         },
+        "map_frame": {
+          "description": "The frame of map/json and of every place: utm is the UTM grid less the datum, y to grid north. Missing or tangent before api 121: the plane at the datum, y to true north",
+          "enum": [
+            "utm"
+          ],
+          "type": "string"
+        },
+        "map_frame_open": {
+          "description": "Areas and docking stations with frame_open in map/json, 0 for none",
+          "type": "integer"
+        },
         "mqtt": {
           "description": "MQTT version of the bridge at the broker: 5 sends each answer to the response topic of its request, 3 sends all to rpc/response",
           "type": "integer"
@@ -29737,11 +29815,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:120",
+  "$id": "urn:mowbite-os:api:121",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 120,
+  "x-api": 121,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -31009,8 +31087,16 @@
       "params": "#/$defs/map.area_properties.params",
       "result": "#/$defs/map.area_properties.result"
     },
+    "map.frame.confirm": {
+      "description": "Says for an area or docking station with frame_open in map/json how it came about: driven, recorded with the mower under MowBite OS, moves it to the place in its frame_open; drawn, on the aerial view, from a file or taken over from OpenMower, leaves it where it is; then frame_open is gone. frame_open: {moved_m (how far the point that moves most would move), hint (driven, drawn or null), points (the outline then) or position and heading of a docking station}. Until all are settled nothing drives by itself (MAP_FRAME_OPEN). map/json goes out before the answer. -32000 with MAP_REFUSED in data: UNKNOWN_AREA, NOT_OPEN, BUSY while the mower does not rest; -32001 map changed meanwhile",
+      "home_only": false,
+      "node": "mowbite_map",
+      "offered": "",
+      "params": "#/$defs/map.frame.confirm.params",
+      "result": "#/$defs/map.frame.confirm.result"
+    },
     "map.replace": {
-      "description": "Replaces the map with the one given, in the shape of map/json. With a second parameter {\"expected_sha256\": sha256 of the map/json text the client last read} another map stored meanwhile is not replaced (-32001 map changed meanwhile)",
+      "description": "Replaces the map with the one given, in the shape of map/json. With a second parameter {\"expected_sha256\": sha256 of the map/json text the client last read} another map stored meanwhile is not replaced (-32001 map changed meanwhile). The map carries frame as map/json does: without utm there it is refused (-32000 MAP_FRAME, the data as MAP_REFUSED), as a map from before api 121 or of another program lies askew here; an empty map needs none. A client hands frame on and never sets it. frame_open of an area or docking station ends only with map.frame.confirm, a new recording or its removal: left out here it stays, and brought along for one that is settled and lies elsewhere it opens that again",
       "home_only": false,
       "node": "mowbite_map",
       "offered": "",
@@ -33678,6 +33764,27 @@
         "resume": "user",
         "severity": "error"
       },
+      "MAP_FRAME_OPEN": {
+        "class": "cause",
+        "description": "Parts of the map wait for the answer whether they were driven or drawn (map.frame.confirm): nothing drives by itself",
+        "fields": {
+          "open": ""
+        },
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Öffne die Karte und wähle bei jeder markierten Fläche, welche Lage stimmt.",
+            "help": "Mit dem Update liegt die Karte jetzt genau auf dem Luftbild. Bei einigen Flächen ist nicht sicher, ob sie mit MowBite OS abgefahren oder gezeichnet bzw. von OpenMower übernommen wurden. Bis das geklärt ist, fährt der Mäher nicht von selbst.",
+            "name": "Karte klären"
+          },
+          "en": {
+            "fix": "Open the map and choose for each marked area which place is right.",
+            "help": "With the update the map lies exactly on the aerial view. For some areas it isn't clear whether they were driven with MowBite OS, or drawn or taken over from OpenMower. Until that's settled the mower doesn't drive by itself.",
+            "name": "Check the map"
+          }
+        }
+      },
       "MAP_MISMATCH": {
         "class": "cause",
         "description": "The map does not fit the datum in use",
@@ -33921,6 +34028,27 @@
         },
         "resume": "user",
         "severity": "info"
+      },
+      "MAP_FRAME_OPEN": {
+        "class": "cause",
+        "description": "Parts of the map wait for the answer whether they were driven or drawn (map.frame.confirm): nothing drives by itself",
+        "fields": {
+          "open": ""
+        },
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Öffne die Karte und wähle bei jeder markierten Fläche, welche Lage stimmt.",
+            "help": "Mit dem Update liegt die Karte jetzt genau auf dem Luftbild. Bei einigen Flächen ist nicht sicher, ob sie mit MowBite OS abgefahren oder gezeichnet bzw. von OpenMower übernommen wurden. Bis das geklärt ist, fährt der Mäher nicht von selbst.",
+            "name": "Karte klären"
+          },
+          "en": {
+            "fix": "Open the map and choose for each marked area which place is right.",
+            "help": "With the update the map lies exactly on the aerial view. For some areas it isn't clear whether they were driven with MowBite OS, or drawn or taken over from OpenMower. Until that's settled the mower doesn't drive by itself.",
+            "name": "Check the map"
+          }
+        }
       },
       "MAP_MISMATCH": {
         "class": "cause",
@@ -35442,6 +35570,86 @@
         "severity": "error"
       }
     },
+    "MAP_REFUSED": {
+      "BUSY": {
+        "class": "cause",
+        "description": "The mower is busy with something else",
+        "fields": {
+          "state": ""
+        },
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Warte, bis der Mäher fertig ist, und versuche es dann noch einmal.",
+            "help": "Die Lage einer Fläche ändert sich nur, während der Mäher nichts tut.",
+            "name": "Mäher nicht in Ruhe"
+          },
+          "en": {
+            "fix": "Wait until the mower is done, then try again.",
+            "help": "The place of an area changes only while the mower does nothing.",
+            "name": "Mower not at rest"
+          }
+        }
+      },
+      "MAP_FRAME": {
+        "class": "cause",
+        "description": "The map is not in the frame of this mower (frame of map/json)",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Lade die Karte des Mähers neu. Eine alte Sicherung passt nicht mehr.",
+            "help": "Diese Karte stammt aus der Zeit, bevor die Karte auf Gitternord gedreht wurde, oder aus einem anderen Programm. Sie läge jetzt schief auf dem Rasen.",
+            "name": "Karte aus älterem Stand"
+          },
+          "en": {
+            "fix": "Load the map of the mower again. An old backup doesn't fit any more.",
+            "help": "This map is from before the map was turned to grid north, or from another program. It would lie askew on the lawn now.",
+            "name": "Map from an older version"
+          }
+        }
+      },
+      "NOT_OPEN": {
+        "class": "cause",
+        "description": "The frame of this part of the map is settled already",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun.",
+            "help": "Die Lage dieser Fläche ist schon geklärt.",
+            "name": "Schon geklärt"
+          },
+          "en": {
+            "fix": "Nothing to do.",
+            "help": "The place of this area is settled already.",
+            "name": "Settled already"
+          }
+        }
+      },
+      "UNKNOWN_AREA": {
+        "class": "cause",
+        "description": "The map has no such area or docking station",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Lade die Karte neu.",
+            "help": "Die Karte hat diese Fläche nicht mehr.",
+            "name": "Fläche fehlt"
+          },
+          "en": {
+            "fix": "Load the map again.",
+            "help": "The map no longer has this area.",
+            "name": "Area missing"
+          }
+        }
+      }
+    },
     "MOWING_REFUSED": {
       "BATTERY_HOT": {
         "class": "cause",
@@ -35578,6 +35786,27 @@
         },
         "resume": "user",
         "severity": "info"
+      },
+      "MAP_FRAME_OPEN": {
+        "class": "cause",
+        "description": "Parts of the map wait for the answer whether they were driven or drawn (map.frame.confirm): nothing drives by itself",
+        "fields": {
+          "open": ""
+        },
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Öffne die Karte und wähle bei jeder markierten Fläche, welche Lage stimmt.",
+            "help": "Mit dem Update liegt die Karte jetzt genau auf dem Luftbild. Bei einigen Flächen ist nicht sicher, ob sie mit MowBite OS abgefahren oder gezeichnet bzw. von OpenMower übernommen wurden. Bis das geklärt ist, fährt der Mäher nicht von selbst.",
+            "name": "Karte klären"
+          },
+          "en": {
+            "fix": "Open the map and choose for each marked area which place is right.",
+            "help": "With the update the map lies exactly on the aerial view. For some areas it isn't clear whether they were driven with MowBite OS, or drawn or taken over from OpenMower. Until that's settled the mower doesn't drive by itself.",
+            "name": "Check the map"
+          }
+        }
       },
       "MAP_MISMATCH": {
         "class": "cause",
@@ -38745,6 +38974,27 @@
         "fields": {},
         "resume": "user",
         "severity": "error"
+      },
+      "MAP_FRAME_OPEN": {
+        "class": "cause",
+        "description": "Parts of the map wait for the answer whether they were driven or drawn (map.frame.confirm): nothing drives by itself",
+        "fields": {
+          "open": ""
+        },
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Öffne die Karte und wähle bei jeder markierten Fläche, welche Lage stimmt.",
+            "help": "Mit dem Update liegt die Karte jetzt genau auf dem Luftbild. Bei einigen Flächen ist nicht sicher, ob sie mit MowBite OS abgefahren oder gezeichnet bzw. von OpenMower übernommen wurden. Bis das geklärt ist, fährt der Mäher nicht von selbst.",
+            "name": "Karte klären"
+          },
+          "en": {
+            "fix": "Open the map and choose for each marked area which place is right.",
+            "help": "With the update the map lies exactly on the aerial view. For some areas it isn't clear whether they were driven with MowBite OS, or drawn or taken over from OpenMower. Until that's settled the mower doesn't drive by itself.",
+            "name": "Check the map"
+          }
+        }
       },
       "MAP_MISMATCH": {
         "class": "cause",

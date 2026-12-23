@@ -49,7 +49,7 @@ with open(CONFIG, "w") as f:
 
 
 def garden(lawn):
-    return {"areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn"},
+    return {"frame": "utm", "areas": [{"id": "lawn", "properties": {"type": "mow", "name": "Lawn"},
                        "outline": [{"x": x, "y": y} for x, y in lawn]}],
             "docking_stations": []}
 

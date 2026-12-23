@@ -37,7 +37,7 @@ CONFIG = os.path.join(WORK, "dock_guide.yaml")
 # The yard and the station of test_dock: the docked mower at (-1, 0), backing in going west; the line onto it begins
 # at (-0.2, 0). The yard begins 0.5 m in front of the station.
 YARD = [(-0.5, -2.0), (4.0, -2.0), (4.0, 2.0), (-0.5, 2.0)]
-GARDEN = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
+GARDEN = {"frame": "utm", "areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                      "outline": [{"x": x, "y": y} for x, y in YARD]}],
           "docking_stations": [{"id": "dock", "position": {"x": -1.0, "y": 0.0}, "heading": math.pi}]}
 DOCKED = [-1.0, 0.0, 0.0]

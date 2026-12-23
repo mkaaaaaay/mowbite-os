@@ -121,6 +121,7 @@ TEST(LogicMowing, StartRefusedWithAReasonAndAnEvent) {
       {"NO_POSITION", [](TestCore& c) { c.OnPoseTimeout(); }},
       {"POSITION_ACCURACY", [](TestCore& c) { c.OnPose(PoseAt(1, 2, 0.5f)); }},
       {"NO_HEADING", [](TestCore& c) { auto p = PoseAt(1, 2); p.orientation_valid = false; c.OnPose(p); }},
+      {"MAP_FRAME_OPEN", [](TestCore& c) { c.OnMowMap(Garden(), FrameReason({"lawn"}, "waits")); }},
       {"MAP_MISMATCH", [](TestCore& c) { c.OnMowMap(Garden(), MapReason(MapDatum::kMismatch, "map mismatch")); }},
       {"NO_MOWING_AREA", [](TestCore& c) { c.OnMowMap({{"bed", "", false}}, Reason()); }},
       {"BUSY", [](TestCore& c) { c.OnAction("recording.start"); }},

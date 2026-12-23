@@ -1037,6 +1037,7 @@ else:
 
 # The map the way the app saves it: open rings, settings of its own, a property the mower does not know.
 APP_MAP = {
+    "frame": "utm",
     "areas": [
         {"id": "lawn", "properties": {"name": "Front", "type": "mow", "angle": 0.35, "planner": {"fill_pattern": "lanes"}},
          "outline": [{"x": 0, "y": 0}, {"x": 10, "y": 0}, {"x": 10, "y": 6}, {"x": 0, "y": 6}]},
@@ -1375,7 +1376,7 @@ check_log("heartbeat in local time", skew is not None and skew < 5, f"{b.hex()} 
 # Docking onto the station of the simulation (sim.yaml: the docked mower at (-1, 0), backing in going west), from where
 # the mower stands after the steps above.
 if methods is not None and "docking.start" in methods:
-    r = rpc("map.replace", [{"areas": APP_MAP["areas"], "docking_stations": []}], "dock_none_map")
+    r = rpc("map.replace", [{**APP_MAP, "docking_stations": []}], "dock_none_map")
     wait_for(lambda: b'"docking_stations": []' in (latest("map/json") or b"") or b'"docking_stations":[]' in
              (latest("map/json") or b""), 5)
     time.sleep(0.5)
@@ -1391,7 +1392,7 @@ if methods is not None and "docking.start" in methods:
     check("docking.start refused: DRIVE_REFUSED with the same reason", bool(last) and last["reason"] == "NO_DOCK"
           and fixed_reason(last, "user"), json.dumps(last), point="3.1a DRIVE_REFUSED")
     YARD = [(-0.5, -2.0), (4.0, -2.0), (4.0, 2.0), (-0.5, 2.0)]
-    DOCK_MAP = {"areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
+    DOCK_MAP = {"frame": "utm", "areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                            "outline": [{"x": x, "y": y} for x, y in YARD]}],
                 "docking_stations": [{"id": "dock", "position": {"x": -1.0, "y": 0.0}, "heading": math.pi}]}
     r = rpc("map.replace", [DOCK_MAP], "dock_map")

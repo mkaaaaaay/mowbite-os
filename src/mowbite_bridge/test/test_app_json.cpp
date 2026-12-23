@@ -215,6 +215,15 @@ TEST(Actions, ReasonOnlyWhileOff) {
                              R"("enabled":1}])");
 }
 
+TEST(AppJson, CountsThePartsOfTheMapThatWait) {
+  EXPECT_EQ(FrameOpenCount(R"({"frame":"utm","areas":[{"id":"a","frame_open":{"hint":null}},{"id":"b"}],)"
+                           R"("docking_stations":[{"id":"d","frame_open":{}}]})"),
+            2);
+  for (const char* none : {"", "{", "[]", "{}", R"({"areas":{"frame_open":1}})", R"({"areas":["frame_open"]})"}) {
+    EXPECT_EQ(FrameOpenCount(none), 0) << none;
+  }
+}
+
 // B16, B8
 TEST(Fixed, CapabilitiesVersionAndSystemInfo) {
   EXPECT_EQ(CapabilitiesText(), "{\n  \"rpc\": 1,\n  \"map:json\": 1,\n  \"events\": 1\n}");
@@ -224,7 +233,7 @@ TEST(Fixed, CapabilitiesVersionAndSystemInfo) {
             R"({"name":"mowbite-os","version":"UNKNOWN VERSION","platform":"airseekers_tron","board":null,"schema":)" +
                 std::to_string(DataSchema()) + R"(,"api":)" + std::to_string(mowbite_api::kApi) +
                 R"(,"api_break":)" + std::to_string(mowbite_api::kApiBreak) +
-                R"(,"mqtt":5,"stop_release":null,"blade_height":null,"update_path":null,"names":"openmower",)"
+                R"(,"mqtt":5,"map_frame":"utm","map_frame_open":0,"stop_release":null,"blade_height":null,"update_path":null,"names":"openmower",)"
                 R"("data_rollback":null,"setting_notices":[],"setup_wifi_gesture":null})");
   EXPECT_EQ(SystemInfo("1.2.3", "", 3, Json(), Json(), "", false)["names"], "own");
   EXPECT_TRUE(Board("", "YardForce").is_null());
