@@ -1202,8 +1202,8 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
          {"en",
           {"Goes on mowing by itself now",
            "Since the update the mower goes on with an open job by itself once the battery is full, it has been dry "
-           "long enough or the mower has cooled down. It announces the start for 10 seconds. After sunset it stays on "
-           "the station unless the schedule allows mowing in the dark.",
+           "long enough or the mower has cooled down. It announces the start for 10 seconds. After sunset it stays in "
+           "the dock unless the schedule allows mowing in the dark.",
            "Nothing to do. You can turn this off in the settings of the mower."}}}}},
       {"OBSTACLE_MODE_AVOID",
        {"The mower drives around objects and stops for persons and animals from this version on, unless obstacle_mode "
@@ -1794,12 +1794,12 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
          Text("paused_reason", "Why it stood: the reason of the pause, or of the start refused beside the station",
               true)},
         {{"de",
-          {"Fährt allein zur Station",
-           "Der Mäher stand länger im Garten, ohne dass jemand kam. Er fährt jetzt mit stehendem Messer zur Station.",
+          {"Fährt allein zum Dock",
+           "Der Mäher stand länger im Garten, ohne dass jemand kam. Er fährt jetzt mit stehendem Messer zum Dock.",
            "Sieh nach, warum er stehen blieb, und starte das Mähen danach neu."}},
          {"en",
           {"Going home on its own",
-           "The mower stood in the garden for a while and nobody came. It now drives to the station with the blade off.",
+           "The mower stood in the garden for a while and nobody came. It now drives to the dock with the blade off.",
            "Check why it stopped, then start mowing again."}}}}},
       {"UNFINISHED",
        {"An update did not finish; the mower goes back to the revision before it first",

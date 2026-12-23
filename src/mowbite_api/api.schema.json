@@ -31890,12 +31890,12 @@
         "texts": {
           "de": {
             "fix": "Sieh nach, warum er stehen blieb, und starte das Mähen danach neu.",
-            "help": "Der Mäher stand länger im Garten, ohne dass jemand kam. Er fährt jetzt mit stehendem Messer zur Station.",
-            "name": "Fährt allein zur Station"
+            "help": "Der Mäher stand länger im Garten, ohne dass jemand kam. Er fährt jetzt mit stehendem Messer zum Dock.",
+            "name": "Fährt allein zum Dock"
           },
           "en": {
             "fix": "Check why it stopped, then start mowing again.",
-            "help": "The mower stood in the garden for a while and nobody came. It now drives to the station with the blade off.",
+            "help": "The mower stood in the garden for a while and nobody came. It now drives to the dock with the blade off.",
             "name": "Going home on its own"
           }
         }
@@ -35111,7 +35111,7 @@
           },
           "en": {
             "fix": "Nothing to do. You can turn this off in the settings of the mower.",
-            "help": "Since the update the mower goes on with an open job by itself once the battery is full, it has been dry long enough or the mower has cooled down. It announces the start for 10 seconds. After sunset it stays on the station unless the schedule allows mowing in the dark.",
+            "help": "Since the update the mower goes on with an open job by itself once the battery is full, it has been dry long enough or the mower has cooled down. It announces the start for 10 seconds. After sunset it stays in the dock unless the schedule allows mowing in the dark.",
             "name": "Goes on mowing by itself now"
           }
         }
