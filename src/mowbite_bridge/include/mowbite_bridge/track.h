@@ -22,8 +22,8 @@ class MowTrack {
   void Open(double now);
   // STATE (job_id, session_id) and BLADES (enabled); other events change nothing.
   void OnEvent(const Json& event, double now);
-  // One position; kept only while a session runs.
-  void Add(double x, double y);
+  // One position at now; kept only while a session runs. After a gap or a jump it begins a run of its own.
+  void Add(double x, double y, double now);
   // Appends what is new to the file of the job (every 30 s).
   // False when the file could not be written; what failed is written with the next Save.
   bool Save();
@@ -81,6 +81,8 @@ class MowTrack {
   // Points after the last kept one, not simplified yet.
   std::vector<Point> open_;
   std::size_t kept_ = 0;
+  // The time of the newest position while a session ran.
+  double last_at_ = 0.0;
 };
 
 }  // namespace mowbite_bridge

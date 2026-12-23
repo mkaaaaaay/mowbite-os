@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+#include <utility>
 
 #include "mowbite_bridge/json_rpc.h"
 #include "mowbite_bridge/text.h"
@@ -18,6 +19,13 @@ namespace {
 
 // A point is kept once the line to the newest position misses a point between by more than this.
 constexpr double kTolerance = 0.05;
+// The planner takes two points of a run as one stretch that was driven: they are never further apart (m), and a run
+// ends where no position came for kGap s or the next one is more than kJump m away.
+constexpr double kMaxStep = 2.0;
+constexpr double kGap = 2.0;
+constexpr double kJump = 0.5;
+// Runs of a job at most, beyond them nothing is recorded: an answer thins points, not runs.
+constexpr std::size_t kMaxRuns = 4000;
 constexpr std::size_t kMaxOpen = 80;
 // Kept points of one job in memory; beyond, the job records no more.
 constexpr std::size_t kMaxKept = 200000;
@@ -31,6 +39,11 @@ bool SafeJobId(const std::string& id) {
 std::string TextField(const Json& j, const char* key) {
   const auto it = j.find(key);
   return it != j.end() && it->is_string() ? it->get<std::string>() : "";
+}
+
+template <typename P>
+double Distance(const P& a, const P& b) {
+  return std::hypot(b.x - a.x, b.y - a.y);
 }
 
 template <typename P>
@@ -227,22 +240,31 @@ void MowTrack::Keep(const Point& point) {
   ++kept_;
 }
 
-void MowTrack::Add(double x, double y) {
+void MowTrack::Add(double x, double y, double now) {
   if (!Recording() || runs_.empty() || !std::isfinite(x) || !std::isfinite(y)) return;
   const Point point{x, y};
+  // Also after a change of the clock; a run too many does no harm.
+  const bool gap = std::abs(now - std::exchange(last_at_, now)) > kGap;
+  if (!runs_.back().points.empty()) {
+    const Point& last = open_.empty() ? runs_.back().points.back() : open_.back();
+    if (gap || Distance(last, point) > kJump) {
+      if (runs_.size() >= kMaxRuns) return;
+      EndRun();
+      runs_.push_back(NewRun(now));
+    }
+  }
   if (runs_.back().points.empty()) {
     Keep(point);
     return;
   }
   open_.push_back(point);
   const Point& from = runs_.back().points.back();
-  for (std::size_t i = 0; i + 1 < open_.size(); ++i) {
-    if (Miss(from, point, open_[i]) > kTolerance) {
-      // The point before still had a line that fits; it is kept and the newest begins the next stretch.
-      Keep(open_[open_.size() - 2]);
-      open_.erase(open_.begin(), open_.end() - 1);
-      break;
-    }
+  const bool misses = std::any_of(open_.begin(), open_.end() - 1,
+                                  [&](const Point& between) { return Miss(from, point, between) > kTolerance; });
+  if (open_.size() > 1 && (misses || Distance(from, point) > kMaxStep)) {
+    // The point before still had a line that fits; it is kept and the newest begins the next stretch.
+    Keep(open_[open_.size() - 2]);
+    open_.erase(open_.begin(), open_.end() - 1);
   }
   if (open_.size() >= kMaxOpen) {
     Keep(open_.back());

@@ -235,7 +235,7 @@ TEST(BridgeFuzz, HistoryAndTrackTakeAnyInput) {
         }
         case 3:
           for (std::size_t n = m.Pick(200); n > 0; --n) {
-            track->Add(static_cast<double>(m.Pick(2000)) * 0.01, static_cast<double>(m.Pick(2000)) * 0.01);
+            track->Add(static_cast<double>(m.Pick(2000)) * 0.01, static_cast<double>(m.Pick(2000)) * 0.01, now);
           }
           break;
         case 4:

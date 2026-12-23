@@ -341,7 +341,7 @@ class BridgeNode : public rclcpp::Node {
       Locked("position", [&] {
         const auto pose = window_.Take();
         if (!pose) return;
-        track_.Add(pose->x, pose->y);
+        track_.Add(pose->x, pose->y, WallNow());
         core_.SendPosition(pose->x, pose->y, pose->heading, track_.Attributes());
       });
     });

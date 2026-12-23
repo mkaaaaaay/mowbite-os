@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -42,8 +43,8 @@ class TrackTest : public ::testing::Test {
     track.OnEvent(Json{{"type", "BLADES"}, {"enabled", on}}, now_);
   }
   // count points 3 cm apart along x from x0.
-  static void Line(MowTrack& track, int count, double x0 = 0.0, double y = 0.0) {
-    for (int i = 0; i < count; ++i) track.Add(x0 + 0.03 * i, y);
+  void Line(MowTrack& track, int count, double x0 = 0.0, double y = 0.0) const {
+    for (int i = 0; i < count; ++i) track.Add(x0 + 0.03 * i, y, now_);
   }
   std::vector<std::string> Files() const {
     std::vector<std::string> names;
@@ -111,11 +112,66 @@ TEST_F(TrackTest, AStraightLineShrinksAndTheRestIsTheBuffer) {
   EXPECT_EQ(h["segments"][0]["attributes"].dump(), R"({"job_id":"job1","session_id":"s1","blades":false})");
 }
 
+// The planner takes more than 4 m between two points for a gap in the record: at any speed there is a point every 2 m.
+TEST_F(TrackTest, AFastStraightLaneHasAPointEveryTwoMetres) {
+  for (const double speed : {0.3, 0.55, 1.0}) {
+    fs::remove_all(dir_);
+    MowTrack track = Make();
+    Session(track, "job1", "s1");
+    const double step = speed * 0.15;
+    const int count = static_cast<int>(40.0 / step);
+    for (int i = 0; i <= count; ++i) track.Add(step * i, 0.0, now_ + 0.15 * i);
+    track.Close();
+    const Json segments = track.History(nullptr)["segments"];
+    ASSERT_EQ(segments.size(), 1u) << speed;
+    const Json& points = segments[0]["points"];
+    double longest = 0.0;
+    for (std::size_t i = 1; i < points.size(); ++i) {
+      longest = std::max(longest, points[i][0].get<double>() - points[i - 1][0].get<double>());
+    }
+    EXPECT_LE(longest, 2.0) << speed;
+    EXPECT_LE(points.size(), 40u) << speed;
+    EXPECT_NEAR(points.back()[0].get<double>(), step * count, 1e-9);
+  }
+}
+
+// What nobody recorded is no stretch that was mowed.
+TEST_F(TrackTest, AGapOrAJumpBeginsARunOfItsOwn) {
+  const auto runs = [this](double gap_s, double jump_m) {
+    fs::remove_all(dir_);
+    MowTrack track = Make();
+    Session(track, "job1", "s1");
+    Blades(track, true);
+    for (int i = 0; i < 10; ++i) track.Add(0.05 * i, 0.0, now_ + 0.15 * i);
+    for (int i = 0; i < 10; ++i) track.Add(0.45 + jump_m + 0.05 * i, 0.0, now_ + 1.35 + gap_s + 0.15 * i);
+    track.Close();
+    return track.History(nullptr)["segments"];
+  };
+  EXPECT_EQ(runs(1.9, 0.49).size(), 1u);
+  for (const Json& segments : {runs(2.1, 0.05), runs(0.15, 0.51)}) {
+    ASSERT_EQ(segments.size(), 2u) << segments.dump();
+    EXPECT_EQ(segments[0]["attributes"], segments[1]["attributes"]);
+    // Each ends and begins where a position was.
+    EXPECT_NEAR(segments[0]["points"].back()[0].get<double>(), 0.45, 1e-9);
+    EXPECT_GT(segments[1]["points"][0][0].get<double>(), 0.49);
+  }
+}
+
+TEST_F(TrackTest, RunsWithoutEndLeaveAnAnswerThatGoesOut) {
+  MowTrack track = Make();
+  Session(track, "job1", "s1");
+  for (int i = 0; i < 20000; ++i) track.Add(i % 2, 0.0, now_ + 0.15 * i);
+  track.Close();
+  const Json history = track.History(nullptr);
+  EXPECT_EQ(history["segments"].size(), 4000u);
+  EXPECT_LT(history.dump().size(), mowbite_api::kHistoryMaxAnswerBytes);
+}
+
 TEST_F(TrackTest, TooBigAnAnswerKeepsEveryNthPointWithTheEnds) {
   // A zigzag keeps every point.
   const auto zigzag = [this](MowTrack& track) {
     Session(track, "job1", "s1");
-    for (int i = 0; i < 400; ++i) track.Add(0.1 * i, (i % 2) * 0.5);
+    for (int i = 0; i < 400; ++i) track.Add(0.1 * i, (i % 2) * 0.4, now_);
     track.Close();
   };
   MowTrack whole = Make();
@@ -139,8 +195,8 @@ TEST_F(TrackTest, TooBigAnAnswerKeepsEveryNthPointWithTheEnds) {
 TEST_F(TrackTest, CornersStay) {
   MowTrack track = Make();
   Session(track, "job1", "s1");
-  for (int i = 0; i < 30; ++i) track.Add(0.05 * i, 0);
-  for (int i = 1; i <= 40; ++i) track.Add(1.45, 0.05 * i);
+  for (int i = 0; i < 30; ++i) track.Add(0.05 * i, 0, now_);
+  for (int i = 1; i <= 40; ++i) track.Add(1.45, 0.05 * i, now_);
   track.Close();
   const Json points = track.History(nullptr)["segments"][0]["points"];
   EXPECT_LT(points.size(), 8u);
@@ -161,7 +217,7 @@ TEST_F(TrackTest, NewBladeStateStartsARunFromTheLastPoint) {
   Line(track, 20);
   Blades(track, true);
   Blades(track, true);
-  Line(track, 20, 1.0, 1.0);
+  Line(track, 20, 0.6, 0.1);
   track.Close();
   const Json segments = track.History(nullptr)["segments"];
   ASSERT_EQ(segments.size(), 2u);
@@ -212,7 +268,7 @@ TEST_F(TrackTest, AfterAStartTheNewestJobGoesOnWithoutSession) {
   ASSERT_EQ(h["segments"].size(), 2u);
   EXPECT_FALSE(h["segments"][0]["points"].empty());
   EXPECT_TRUE(h["segments"][1]["points"].empty());
-  again.Add(5, 5);
+  again.Add(5, 5, now_);
   EXPECT_TRUE(again.History(nullptr)["buffer"].empty());
   // The next session of the same job records into the same file, as a run of its own.
   Session(again, "job1", "s2");
@@ -309,7 +365,7 @@ TEST_F(TrackTest, BrokenEventsAndFilesAreSkipped) {
     EXPECT_NO_THROW(track.OnEvent(e, now_)) << e.dump();
   }
   EXPECT_EQ(track.Attributes().job_id, "job");
-  track.Add(std::nan(""), 1.0);
+  track.Add(std::nan(""), 1.0, now_);
   EXPECT_NO_THROW(track.Close());
 }
 
