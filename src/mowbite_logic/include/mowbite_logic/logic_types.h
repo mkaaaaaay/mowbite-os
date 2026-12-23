@@ -406,6 +406,8 @@ constexpr int kEmergencyLatch = 1 << 0;
 constexpr int kEmergencyTimeoutInputs = 1 << 1;
 constexpr int kEmergencyStop = 1 << 2;
 constexpr int kEmergencyLift = 1 << 3;
+// More than one lift sensor: a board can report it without kEmergencyLift.
+constexpr int kEmergencyLiftMultiple = 1 << 4;
 constexpr int kEmergencyCollision = 1 << 5;
 constexpr int kEmergencyHighLevel = 1 << 7;
 constexpr int kEmergencyFirmwareIncompatible = 1 << 12;

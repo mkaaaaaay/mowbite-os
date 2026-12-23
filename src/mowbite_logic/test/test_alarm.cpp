@@ -129,12 +129,14 @@ TEST(Alarm, ContactBackWithinTheWaitIsNothing) {
 }
 
 TEST(Alarm, LiftedOnTheDockIsMovedAtOnce) {
-  TestCore core = Armed();
-  core.OnHardwareStatus(Hw(true, kEmergencyLift));
-  core.OnTick(60.1);
-  const auto alarms = Alarms(core);
-  ASSERT_EQ(alarms.size(), 1u);
-  EXPECT_EQ(alarms[0].details["reason"], "LIFTED");
+  for (const int lift : {kEmergencyLift, kEmergencyLiftMultiple}) {
+    TestCore core = Armed();
+    core.OnHardwareStatus(Hw(true, lift));
+    core.OnTick(60.1);
+    const auto alarms = Alarms(core);
+    ASSERT_EQ(alarms.size(), 1u) << lift;
+    EXPECT_EQ(alarms[0].details["reason"], "LIFTED");
+  }
 }
 
 TEST(Alarm, LessThanAMinuteOnTheDockIsNothing) {
