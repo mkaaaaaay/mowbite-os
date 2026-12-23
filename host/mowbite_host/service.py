@@ -442,11 +442,14 @@ class Host:
             self.updater.start(component, revision, reset_jobs=reset)
 
     def _update_rollback(self, params):
-        component, reset, confirm = _component(params), _reset_jobs(params), _flag(params, "confirm")
+        component, revision = _component(params), _text(params, "revision", required=False)
+        reset, confirm = _reset_jobs(params), _flag(params, "confirm")
         if component == KERNEL:
+            if revision is not None:
+                raise Refused("INVALID", "the kernel goes back to the fixed one alone")
             self.updater.rollback_kernel(confirm)
         else:
-            self.updater.rollback(component, reset_jobs=reset)
+            self.updater.rollback(component, revision, reset_jobs=reset)
 
     def _set_auto(self, params):
         auto = self.updater.state["auto"]

@@ -2,8 +2,9 @@
 the planner and the app in folders of their own.
 
 A power cut leaves current on the old or the new installation, never half; pending says that a switch has not been
-confirmed healthy, and recover goes back to the one before. Two installations are kept. From the stop of the old OS
-until the updater lets go, hold.json holds whichever OS runs.
+confirmed healthy, and recover goes back to the one before. Two installations are kept, and with room on the disk a
+third one, before_previous: the one that was previous before, also when a way back skipped it. From the stop of the
+old OS until the updater lets go, hold.json holds whichever OS runs.
 
 The OS brings a planner and an app along (<os>/planner, <os>/app). An own installation of them is used only while
 the link active names it: settle sets the link after every change of a current and takes it away when the own
@@ -32,6 +33,8 @@ HEALTH_MISSES_IN_ALL = 4
 HOLD_SECONDS = 900
 # File times run on a coarse clock, up to a tick behind time.time().
 CLOCK_SLACK = 0.1
+# before_previous stays only while this much of its disk is free beside it.
+THIRD_ROOM = 1024 * 1024 * 1024
 
 
 def log(text):
@@ -250,6 +253,9 @@ class Installer:
     def previous(self):
         return files.link_target(self.place.previous)
 
+    def before_previous(self):
+        return files.link_target(self.place.before_previous)
+
     def pending(self):
         return files.read_json(self.place.pending)
 
@@ -265,9 +271,9 @@ class Installer:
     def has_base(self):
         return self.place.overlay
 
-    # The revisions current, previous and pending name.
+    # The revisions current, previous, before_previous and pending name.
     def in_use(self):
-        return {self.current(), self.previous(), *(self.pending() or {}).values()}
+        return {self.current(), self.previous(), self.before_previous(), *(self.pending() or {}).values()}
 
     # ran: whether the OS ran before the switch, so that a host started again after a cut starts it again.
     # Its id names the switch to the OS.
@@ -325,6 +331,30 @@ class Installer:
     def _serial(self, revision):
         return compat.serial(self.meta_of(revision) or {})
 
+    # The third installation besides these two: the one that was previous until now, else the third one until now.
+    def _keep_third(self, revision, before):
+        for kept in (self.previous(), self.before_previous()):
+            if kept and kept not in (revision, before) and os.path.isdir(self.place.of(kept)):
+                files.set_link(self.place.before_previous, kept)
+                return
+        files.remove(self.place.before_previous)
+
+    # Bytes on disk that drop_third would free.
+    def third_size(self):
+        third = self.before_previous()
+        if not self._there(third) or third in {self.current(), self.previous(), *(self.pending() or {}).values()}:
+            return 0
+        return sum(os.lstat(os.path.join(folder, name)).st_blocks * 512
+                   for folder, _, names in os.walk(self.place.of(third)) for name in names)
+
+    # Lets the third installation go; whether there was one.
+    def drop_third(self):
+        if not os.path.lexists(self.place.before_previous):
+            return False
+        files.remove(self.place.before_previous)
+        self.prune()
+        return True
+
     # current -> revision, previous -> the one before. (True, line) when the OS came up healthy; else it goes back to
     # the one before and gives (False, why). An error on the way goes back as well and is raised after that.
     def switch(self, revision, on_started=lambda: None):
@@ -357,10 +387,11 @@ class Installer:
                 ok, line = self.health.wait_healthy(since)
             if ok:
                 log(f"healthy: {line}")
+                self._keep_third(revision, before)
                 if before:
                     files.set_link(self.place.previous, before)
-                elif self.previous() == revision:
-                    # Back from the one of the OS to the own one: nothing own lies before it.
+                elif self.place.overlay:
+                    # The one of the OS ran before: nothing own is the previous one.
                     files.remove(self.place.previous)
                 self._clear_pending()
                 return True, line
@@ -435,14 +466,17 @@ class Installer:
             self.carrier.start()
         return pending
 
-    # Keeps current, previous and what pending names, everything while pending is unreadable; removes the rest.
+    # Keeps current, previous, what pending names and with room before_previous, everything while pending is
+    # unreadable; removes the rest.
     def prune(self):
         if not os.path.isdir(self.place.opt) or (os.path.lexists(self.place.pending) and self.pending() is None):
             return
+        if os.path.lexists(self.place.before_previous) and shutil.disk_usage(self.place.opt).free < THIRD_ROOM:
+            files.remove(self.place.before_previous)
         keep = self.in_use()
         for name in os.listdir(self.place.opt):
             path = self.place.of(name)
-            if name in ("current", "previous", "pending") or name in keep or os.path.islink(path):
+            if name in ("current", "previous", "before_previous", "pending") or name in keep or os.path.islink(path):
                 continue
             if os.path.isdir(path):
                 shutil.rmtree(path, ignore_errors=True)
@@ -452,7 +486,8 @@ class Installer:
 
     def status_lines(self):
         name = self.place.component
-        lines = [f"{name} current: {self.current() or '-'}", f"{name} previous: {self.previous() or '-'}"]
+        lines = [f"{name} current: {self.current() or '-'}", f"{name} previous: {self.previous() or '-'}",
+                 f"{name} before_previous: {self.before_previous() or '-'}"]
         if self.place.overlay:
             why = skipped(self.paths, self.place)
             lines.append(f"{name} in use: {'the one of the OS' if why or not self.current() else 'current'}"
@@ -465,15 +500,39 @@ class Installer:
                 lines.append(f"restart hold: {self.paths.restart_hold}")
         return lines + self.unfinished_lines()
 
+    def _there(self, revision):
+        return bool(revision) and revision != self.current() and os.path.isdir(self.place.of(revision))
+
     # Where a rollback goes: the previous installation, or None for the one of the OS when an own one is installed
     # with none before it.
     def back_target(self):
-        previous = self.previous()
-        if previous and previous != self.current() and os.path.isdir(self.place.of(previous)):
-            return previous
+        if self._there(self.previous()):
+            return self.previous()
         if self.has_base() and self.current():
             return None
         raise Refused("NO_PREVIOUS", "no previous installation")
+
+    # Where a rollback may go besides back_target, as there.
+    def third_target(self):
+        third = self.before_previous()
+        if self._there(third) and third != self.previous():
+            return third
+        if self.has_base() and self.current() and self._there(self.previous()):
+            return None
+        raise Refused("NO_PREVIOUS", "no installation before the previous one")
+
+    # back_target, or with revision the one of the two targets it names.
+    def target_of(self, revision=None):
+        if revision is None:
+            return self.back_target()
+        for target in (self.back_target, self.third_target):
+            try:
+                to = target()
+            except Refused:
+                continue
+            if revision == (to or self.bundled().get("revision")):
+                return to
+        raise Refused("UNKNOWN_REVISION", f"no kept installation {revision} of {self.place.component}")
 
 
 class HostInstaller(Installer):
@@ -519,6 +578,10 @@ class HostInstaller(Installer):
 
     def has_base(self):
         return True
+
+    # mowbite_boot knows two installations.
+    def third_target(self):
+        raise Refused("NO_PREVIOUS", "the host keeps no third installation")
 
     # The seed in the rootfs.
     def bundled(self):

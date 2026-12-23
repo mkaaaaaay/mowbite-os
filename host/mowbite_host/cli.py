@@ -2,7 +2,9 @@
 as mowbite-host.
 
   mowbite-update install [--reset-jobs] <bundle.tar.gz> [<signature>]   (signature default <bundle>.sig)
-  mowbite-update rollback [--reset-jobs] [os|planner|app|host]          back to the installation before (default os)
+  mowbite-update rollback [--reset-jobs] [os|planner|app|host [<revision>]]
+                                                          back to the installation before (default os), or to this one
+                                                          of the kept ones (status: previous, before_previous)
   mowbite-update recover                                  after an update that did not finish (at boot); MowBite OS
                                                           starts held while a kernel update waits for its result
   mowbite-update status
@@ -109,8 +111,8 @@ def main(argv):
     command = args[0] if args else None
     if command == "install" and len(args) in (2, 3):
         signature = args[2] if len(args) == 3 else args[1] + ".sig"
-    elif command == "rollback" and len(args) <= 2 and (args[1:] or ["os"])[0] in updater.COMPONENTS:
-        component = (args[1:] or ["os"])[0]
+    elif command == "rollback" and len(args) <= 3 and (args[1:] or ["os"])[0] in updater.COMPONENTS:
+        component, revision = (args[1:2] or ["os"])[0], (args[2:] or [None])[0]
     elif args not in (["recover"], ["status"], ["unfinished"]) or reset_jobs:
         print(__doc__, file=sys.stderr)
         return 2
@@ -142,7 +144,7 @@ def main(argv):
                 installer.settle(tool.paths)
                 return 1 if gate.unfinished(tool.paths) else 0
             if command == "rollback":
-                tool.rollback(component, reset_jobs)
+                tool.rollback(component, revision, reset_jobs)
             else:
                 candidate = candidate_of(tool, args[1], signature)
                 tool.offer(candidate)

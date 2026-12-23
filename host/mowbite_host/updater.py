@@ -295,25 +295,30 @@ class Updater(KernelUpdates):
             available.update(api=best.get("api"), api_break=best.get("api_break"))
         return available
 
-    # running, previous (where a rollback goes) and for the planner and the app source (own while active names their
-    # installation, else bundled) and own_skipped {revision, reason} for an own installation left aside.
+    def _target_info(self, component, target):
+        try:
+            to = target()
+        except Refused:
+            return None
+        return self._revision_info(component, to) if to else self._bundled_info(component)
+
+    # running, previous (where a rollback goes), before_previous (where it may go too) and for the planner and the app
+    # source (own while active names their installation, else bundled) and own_skipped {revision, reason} for an own
+    # installation left aside.
     def _installed(self, component):
         installer = self.installers[component]
         place, own = installer.place, installer.current()
-        try:
-            back = installer.back_target()
-        except Refused:
-            previous = None
-        else:
-            previous = self._revision_info(component, back) if back else self._bundled_info(component)
+        previous = self._target_info(component, installer.back_target)
+        third = self._target_info(component, installer.third_target)
         if component == "host":
             return {"running": self._meta_info(files.read_json(os.path.join(RUNNING_HOST, "bundle.json"))),
-                    "previous": previous}
+                    "previous": previous, "before_previous": third}
         if not place.overlay:
-            return {"running": self._revision_info(component, own), "previous": previous}
+            return {"running": self._revision_info(component, own), "previous": previous,
+                    "before_previous": third}
         used = own is not None and files.link_target(place.active) == own
         return {"running": self._revision_info(component, own) if used else self._bundled_info(component),
-                "previous": previous, "source": "own" if used else "bundled",
+                "previous": previous, "before_previous": third, "source": "own" if used else "bundled",
                 "own_skipped": None if used or own is None else {"revision": own,
                                                                  "reason": skipped(self.paths, place)}}
 
@@ -607,12 +612,13 @@ class Updater(KernelUpdates):
         if self.busy():
             raise Refused("HOLD", "an update runs")
 
-    # Back to the previous installation; the planner and the app without one go back to the one of the OS.
-    def rollback(self, component, reset_jobs=False):
+    # Back to the previous installation, or to revision of the kept ones; the planner and the app without one go back
+    # to the one of the OS.
+    def rollback(self, component, revision=None, reset_jobs=False):
         with self._lock:
             if component not in COMPONENTS:
                 raise Refused("INVALID", f"no component {component}")
-            previous = self.installers[component].back_target()
+            previous = self.installers[component].target_of(revision)
             self._run("rollback", lambda: self._roll_back(component, previous, reset_jobs))
 
     def _check_abort(self):
@@ -854,6 +860,19 @@ class Updater(KernelUpdates):
             self._changed()
         return tell
 
+    # The third installations go before the room for an update runs out, but only where that is enough for it.
+    def _make_room(self, staged, place):
+        try:
+            bundle.check_space(staged, place.opt)
+        except Refused:
+            disk = os.stat(place.opt).st_dev
+            there = [one for one in self.installers.values()
+                     if os.path.isdir(one.place.opt) and os.stat(one.place.opt).st_dev == disk]
+            bundle.check_space(staged, place.opt, sum(one.third_size() for one in there))
+            for one in there:
+                one.drop_third()
+            bundle.check_space(staged, place.opt)
+
     # Unpacks next to the installations and renames when the tree is good; nothing half stays behind.
     def _unpack(self, component, staged, place):
         partial = bundle.unpack(staged, place.opt, self._progress())
@@ -885,7 +904,7 @@ class Updater(KernelUpdates):
                 self._check_abort()
                 self._set_phase("unpacking")
                 installer.prune()
-                bundle.check_space(staged, place.opt)
+                self._make_room(staged, place)
                 self._unpack(component, staged, place)
             self._refuse_without_login(component, target)
             self._set_phase("waiting_gate")
@@ -915,7 +934,11 @@ class Updater(KernelUpdates):
             self._release_hold()
 
     def _roll_back(self, component, previous, reset_jobs=False):
-        current = self.installers[component].current()
+        installer = self.installers[component]
+        current = installer.current()
+        to = compat.serial((installer.meta_of(previous) if previous else installer.bundled()) or {})
+        passed = [one for one in (installer.previous(), installer.before_previous())
+                  if one and one != previous and compat.serial(installer.meta_of(one) or {}) > to]
         try:
             if component in ("os", "host"):
                 place = self.installers[component].place
@@ -924,10 +947,15 @@ class Updater(KernelUpdates):
             self._wait_gate(component, reset_jobs)
             ok, line = self._switch(component, previous, by_hand_from=current)
             if ok:
-                # Taken back by hand: the newer one does not come back by itself.
-                if current:
-                    self._block(component, current, "ROLLED_BACK_BY_HAND", "rolled_back")
-                self._finish("installed", None, line, component, previous)
+                # Taken back by hand: neither the newer one nor one skipped on the way comes back by itself.
+                for left in {current, *passed} - {None}:
+                    self._block(component, left, "ROLLED_BACK_BY_HAND", "rolled_back")
+                runs = previous
+                if installer.place.overlay and previous and files.link_target(installer.place.active) != previous:
+                    # The OS brings a newer one along or does not take this one: that of the OS runs, told as None.
+                    runs = None
+                    line = f"{line}; {previous} is left aside: {skipped(self.paths, installer.place)}"
+                self._finish("installed", None, line, component, runs)
             else:
                 self._finish("failed", "UNHEALTHY", line, component, previous)
         except Aborted:

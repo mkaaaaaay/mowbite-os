@@ -247,6 +247,8 @@ class ComponentsTest(ComponentBase, HostBase):
         self.installed("app", X)
         self.assertEqual(self.answer("update.rollback", {"component": "planner"})["error"]["data"]["reason"],
                          "NO_PREVIOUS")
+        self.assertEqual(self.answer("update.rollback", {"component": "app", "revision": X})["error"]["data"]["reason"],
+                         "UNKNOWN_REVISION")
         self.assertIn("result", self.answer("update.rollback", {"component": "app"}))
         last = self.updater.join()
         self.assertEqual((last["result"], last["component"], last["revision"]), ("installed", "app", None))
@@ -949,6 +951,9 @@ class KernelUpdateTest(CallsBase):
         for method in ("update.start", "update.rollback"):
             for params in ({"component": "kernel"}, {"component": "kernel", "confirm": False}):
                 self.assertEqual(self.refusal(method, params), (-32600, "UPDATE_REFUSED", "KERNEL_CONFIRM_NEEDED"))
+            if method == "update.rollback":
+                self.assertEqual(self.refusal(method, {"component": "kernel", "confirm": True, "revision": "abc1234"}),
+                                 (-32602, "UPDATE_REFUSED", "INVALID"))
             for params in ({"component": "kernel", "confirm": "true"}, {"component": "kernel", "confirm": 1},
                            {"component": "kernel", "confirm": True, "reset_jobs": True}):
                 self.assertEqual(self.refusal(method, params), (-32602, "UPDATE_REFUSED", "INVALID"))

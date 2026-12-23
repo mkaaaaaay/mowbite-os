@@ -630,7 +630,7 @@ its own host integration (not built yet). Required rootfs files:
 - `ca-certificates` for fetching the release index every 6 h (`MOWBITE_UPDATE_NET=off` keeps a mower offline).
 
 Managed components: OS (`/opt/mowbite`), planner, app, and host itself, each with `current`, `previous`, and `pending`
-slots. An OS bundle declares its `platforms` (`make-bundle.sh` reads `PLATFORMS`, defaulting to `tron`; set yours); the
+slots; the first three also keep a third installation, `before_previous`, while 1 GB of the disk is free beside it. An OS bundle declares its `platforms` (`make-bundle.sh` reads `PLATFORMS`, defaulting to `tron`; set yours); the
 host rejects mismatches with `PLATFORM_MISMATCH`, while a bundle omitting `platforms` matches any platform. App and OS
 compatibility is matched via `api_break` and `api` (`compat.py`): increment `kApi` in `mowbite_api/catalog.h` on every
 change, and `kApiBreak` only for breaking changes. Whatever launches the planner or serves the app reads the `active`

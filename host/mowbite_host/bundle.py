@@ -345,8 +345,9 @@ def check_requires(bundle, env):
         raise Refused("BASE_TOO_OLD", "the bundle requires " + ", ".join(result.stdout.splitlines()))
 
 
-def check_space(bundle, folder):
-    free = shutil.disk_usage(folder).free
+# freed: bytes that could be let go there before it.
+def check_space(bundle, folder, freed=0):
+    free = shutil.disk_usage(folder).free + freed
     if bundle.size + SPACE_MARGIN > free:
         raise Refused("UPDATE_NO_SPACE", f"the bundle needs {(bundle.size + SPACE_MARGIN) // 1048576} MB in {folder}, "
                                   f"{free // 1048576} MB are free")

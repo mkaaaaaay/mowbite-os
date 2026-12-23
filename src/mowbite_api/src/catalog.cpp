@@ -699,7 +699,12 @@ Field UpdateStatus() {
        Rows("components", "Each component the updater keeps",
             {Component("id"), Text("name", "Its name to show"),
              Revision("running", "What runs, null without an installation"), Available(),
-             Revision("previous", "Where update.rollback goes, null without one"),
+             Revision("previous", "What ran before it, where update.rollback goes; null without one. After a way back "
+                      "it is the newer one: date tells the direction"),
+             Revision("before_previous",
+                      "What was previous before that, where update.rollback goes with its revision: a third "
+                      "installation, kept while the disk has room and first to go for an update; it may be newer than "
+                      "running as well. null without one, always null for the host"),
              Time("installed_at", "When what runs was installed"),
              Integer("crashes_since_install", "Ends of the container since then"),
              Bool("auto", "Whether updates install by themselves at night"),
@@ -2267,11 +2272,20 @@ const std::vector<Method>& Methods() {
        UpdateParams({}), UpdateStatus(), kHostOffered},
       {"update.rollback", "mowbite_host",
        "Goes back to the previous installation through the same gate, planner and app without an own one before to "
-       "the bundled one, the host to its seed in the rootfs; that revision is then not installed by itself. "
+       "the bundled one, the host to its seed in the rootfs; the revision left and every newer one skipped on the way "
+       "are then not installed by themselves. The app sends revision whenever the component has before_previous in "
+       "update.status, null included: without it a second call goes forward again. "
        "NO_PREVIOUS on the bundled one or the seed. kernel: only with confirm, through the gate of its update back to "
        "the fixed kernel with one restart (kernel.restart), nothing is written; NO_PREVIOUS while the fixed kernel "
        "runs",
-       UpdateParams({UpdateTarget(), ResetJobs(), KernelConfirm()}, true), UpdateStatus(), kHostOffered},
+       UpdateParams({UpdateTarget(),
+                     Text("revision",
+                          "The revision of previous or before_previous of update.status, another is refused with "
+                          "UNKNOWN_REVISION; previous without. INVALID for the kernel",
+                          false),
+                     ResetJobs(), KernelConfirm()},
+                    true),
+       UpdateStatus(), kHostOffered},
       {"update.check", "mowbite_host",
        "Looks for bundles in the inbox now and asks the release index on the net in the background, as it does every "
        "6 h; a bundle newer than what runs is downloaded, never installed by that. Over the modem only with "

@@ -254,10 +254,10 @@ class UpdateTest(Base):
         # The hold of the update is given back.
         self.assertFalse(os.path.exists(os.path.join(self.prefix, "userdata/mowbite/hold.json")))
 
-    def test_only_two_kept(self):
-        for rev in (A, B, C):
+    def test_three_kept(self):
+        for rev in (A, B, C, D):
             self.assertEqual(self.install(self.bundle(rev)), 0)
-        self.assertEqual(self.installed(), [B, C, "current", "previous"])
+        self.assertEqual(self.installed(), [B, "before_previous", C, "current", D, "previous"])
 
     def test_bad_signature(self):
         self.install(self.bundle(A))
@@ -596,6 +596,14 @@ class UpdateTest(Base):
         self.install(self.bundle(B))
         self.assertEqual(self.tool.main(["mowbite-update", "rollback"]), 0)
         self.assertEqual((self.link("current"), self.link("previous")), (A, B))
+
+    def test_rollback_to_a_kept_revision(self):
+        for rev in (A, B, C):
+            self.install(self.bundle(rev))
+        self.assertEqual(self.tool.main(["mowbite-update", "rollback", "os", A]), 0)
+        self.assertEqual([self.link(name) for name in ("current", "previous", "before_previous")], [A, C, B])
+        self.assertEqual(self.tool.main(["mowbite-update", "rollback", "os", D]), 1)
+        self.assertEqual(self.link("current"), A)
 
     def test_rollback_without_previous(self):
         self.install(self.bundle(A))

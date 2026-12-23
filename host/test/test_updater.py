@@ -1010,7 +1010,7 @@ class FlowTest(Base):
         room = [0]
         shutil.disk_usage = lambda folder: usage(folder)._replace(free=room[0])
         check = bundle.check_space
-        bundle.check_space = lambda staged, folder: (size.append(staged.size), check(staged, folder))
+        bundle.check_space = lambda staged, folder, freed=0: (size.append(staged.size), check(staged, folder, freed))
         try:
             last = self.install(B)
             self.assertEqual((last["result"], last["reason"]), ("refused", "UPDATE_NO_SPACE"))
@@ -1262,6 +1262,106 @@ class FlowTest(Base):
         self.assertEqual(self.blocked()[B]["reason"], "ROLLED_BACK_BY_HAND")
         status = self.updater.status()["components"][0]
         self.assertEqual((status["running"]["revision"], status["previous"]["revision"]), (A, B))
+
+    def kept(self):
+        one = self.updater.status()["components"][0]
+        return tuple(one[key] and one[key]["revision"] for key in ("running", "previous", "before_previous"))
+
+    def test_two_versions_back_and_none_of_the_three_is_lost(self):
+        self.install(A)
+        self.assertEqual(self.kept(), (A, None, None))
+        self.install(B)
+        self.install(C)
+        self.assertEqual(self.kept(), (C, B, A))
+        self.updater.rollback("os", A)
+        self.assertEqual(self.updater.join()["revision"], A)
+        self.assertEqual(self.kept(), (A, C, B))
+        self.assertEqual(self.blocked()[C]["reason"], "ROLLED_BACK_BY_HAND")
+        self.updater.rollback("os", B)
+        self.updater.join()
+        self.assertEqual(self.kept(), (B, A, C))
+        self.updater.rollback("os")
+        self.updater.join()
+        self.assertEqual(self.kept(), (A, B, C))
+        # An update lets the oldest go.
+        self.assertEqual(self.install(D)["result"], "installed")
+        self.assertEqual(self.kept(), (D, A, B))
+        self.assertFalse(os.path.exists(self.paths.os.of(C)))
+
+    # Else the night takes the skipped one as soon as the one left is gone from the index.
+    def test_two_versions_back_keep_the_skipped_one_from_coming_by_itself(self):
+        for revision in (A, B, C):
+            self.install(revision)
+        self.updater.rollback("os", A)
+        self.updater.join()
+        self.assertEqual({one: why["reason"] for one, why in self.blocked().items()},
+                         {B: "ROLLED_BACK_BY_HAND", C: "ROLLED_BACK_BY_HAND"})
+
+    def test_back_only_to_a_kept_version(self):
+        self.install(A)
+        self.install(B)
+        for revision in (B, C, "current", "../x", ""):
+            with self.assertRaises(Refused) as caught:
+                self.updater.rollback("os", revision)
+            self.assertEqual(caught.exception.reason, "UNKNOWN_REVISION", revision)
+        self.assertEqual(self.kept(), (B, A, None))
+
+    def test_the_third_version_goes_when_room_is_short(self):
+        for revision in (A, B, C):
+            self.install(revision)
+        usage, room = shutil.disk_usage, [installer.THIRD_ROOM]
+        shutil.disk_usage = lambda folder: usage(folder)._replace(free=room[0])
+        try:
+            self.updater.installer.prune()
+            self.assertEqual(self.kept(), (C, B, A))
+            room[0] -= 1
+            self.updater.installer.prune()
+            self.assertEqual(self.kept(), (C, B, None))
+            self.assertFalse(os.path.exists(self.paths.os.of(A)))
+        finally:
+            shutil.disk_usage = usage
+
+    def test_the_third_version_makes_room_for_an_update(self):
+        for revision in (A, B, C):
+            self.install(revision)
+        self.room(short=1)
+        self.assertEqual(self.install(D)["result"], "installed")
+        self.assertEqual(self.kept(), (D, C, B))
+
+    # Without room even then the update is refused, and nothing is lost for it.
+    def test_the_third_version_stays_where_it_would_not_make_room(self):
+        for revision in (A, B, C):
+            self.install(revision)
+        self.room(short=self.updater.installer.third_size() + 1)
+        last = self.install(D)
+        self.assertEqual((last["result"], last["reason"]), ("refused", "UPDATE_NO_SPACE"), last)
+        self.assertEqual(self.kept(), (C, B, A))
+        self.assertTrue(os.path.isdir(self.paths.os.of(A)))
+
+    # The disk lacks short bytes for any update while A is there, and what A takes less without it.
+    def room(self, short):
+        check, usage = bundle.check_space, shutil.disk_usage
+        taken = self.updater.installer.third_size()
+        self.assertGreater(taken, 0)
+
+        def space(staged, folder, freed=0):
+            gone = 0 if os.path.isdir(self.paths.os.of(A)) else taken
+            free = staged.size + bundle.SPACE_MARGIN - short + gone
+            shutil.disk_usage = lambda _: usage(folder)._replace(free=free)
+            try:
+                check(staged, folder, freed)
+            finally:
+                shutil.disk_usage = usage
+        bundle.check_space = space
+        self.addCleanup(setattr, bundle, "check_space", check)
+
+    def test_a_switch_that_fails_keeps_all_three(self):
+        for revision in (A, B, C):
+            self.install(revision)
+        self.fake.broken.add(A)
+        self.updater.rollback("os", A)
+        self.assertEqual(self.updater.join()["result"], "failed")
+        self.assertEqual(self.kept(), (C, B, A))
 
     # G58: while the login is armed no switch goes to an OS without it, also not back.
     def test_armed_login_refuses_an_os_without_it(self):

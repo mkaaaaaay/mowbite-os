@@ -23332,6 +23332,40 @@
                   "null"
                 ]
               },
+              "before_previous": {
+                "additionalProperties": false,
+                "description": "What was previous before that, where update.rollback goes with its revision: a third installation, kept while the disk has room and first to go for an update; it may be newer than running as well. null without one, always null for the host",
+                "properties": {
+                  "date": {
+                    "description": "When it was built, null when the bundle does not say",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "x-unit": "unix s"
+                  },
+                  "revision": {
+                    "description": "The revision, a commit of the component",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its version, null for os",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "date",
+                  "version"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "crashes_since_install": {
                 "description": "Ends of the container since then",
                 "type": "integer"
@@ -23382,7 +23416,7 @@
               },
               "previous": {
                 "additionalProperties": false,
-                "description": "Where update.rollback goes, null without one",
+                "description": "What ran before it, where update.rollback goes; null without one. After a way back it is the newer one: date tells the direction",
                 "properties": {
                   "date": {
                     "description": "When it was built, null when the bundle does not say",
@@ -23463,6 +23497,7 @@
               "running",
               "available",
               "previous",
+              "before_previous",
               "installed_at",
               "crashes_since_install",
               "auto"
@@ -24213,6 +24248,40 @@
                   "null"
                 ]
               },
+              "before_previous": {
+                "additionalProperties": false,
+                "description": "What was previous before that, where update.rollback goes with its revision: a third installation, kept while the disk has room and first to go for an update; it may be newer than running as well. null without one, always null for the host",
+                "properties": {
+                  "date": {
+                    "description": "When it was built, null when the bundle does not say",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "x-unit": "unix s"
+                  },
+                  "revision": {
+                    "description": "The revision, a commit of the component",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its version, null for os",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "date",
+                  "version"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "crashes_since_install": {
                 "description": "Ends of the container since then",
                 "type": "integer"
@@ -24263,7 +24332,7 @@
               },
               "previous": {
                 "additionalProperties": false,
-                "description": "Where update.rollback goes, null without one",
+                "description": "What ran before it, where update.rollback goes; null without one. After a way back it is the newer one: date tells the direction",
                 "properties": {
                   "date": {
                     "description": "When it was built, null when the bundle does not say",
@@ -24344,6 +24413,7 @@
               "running",
               "available",
               "previous",
+              "before_previous",
               "installed_at",
               "crashes_since_install",
               "auto"
@@ -25049,6 +25119,10 @@
         "reset_jobs": {
           "description": "planner only (else INVALID): switch without waiting for an unfinished mowing job (JOB_OPEN), which then starts its area anew",
           "type": "boolean"
+        },
+        "revision": {
+          "description": "The revision of previous or before_previous of update.status, another is refused with UNKNOWN_REVISION; previous without. INVALID for the kernel",
+          "type": "string"
         }
       },
       "required": [
@@ -25223,6 +25297,40 @@
                   "null"
                 ]
               },
+              "before_previous": {
+                "additionalProperties": false,
+                "description": "What was previous before that, where update.rollback goes with its revision: a third installation, kept while the disk has room and first to go for an update; it may be newer than running as well. null without one, always null for the host",
+                "properties": {
+                  "date": {
+                    "description": "When it was built, null when the bundle does not say",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "x-unit": "unix s"
+                  },
+                  "revision": {
+                    "description": "The revision, a commit of the component",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its version, null for os",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "date",
+                  "version"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "crashes_since_install": {
                 "description": "Ends of the container since then",
                 "type": "integer"
@@ -25273,7 +25381,7 @@
               },
               "previous": {
                 "additionalProperties": false,
-                "description": "Where update.rollback goes, null without one",
+                "description": "What ran before it, where update.rollback goes; null without one. After a way back it is the newer one: date tells the direction",
                 "properties": {
                   "date": {
                     "description": "When it was built, null when the bundle does not say",
@@ -25354,6 +25462,7 @@
               "running",
               "available",
               "previous",
+              "before_previous",
               "installed_at",
               "crashes_since_install",
               "auto"
@@ -26116,6 +26225,40 @@
                   "null"
                 ]
               },
+              "before_previous": {
+                "additionalProperties": false,
+                "description": "What was previous before that, where update.rollback goes with its revision: a third installation, kept while the disk has room and first to go for an update; it may be newer than running as well. null without one, always null for the host",
+                "properties": {
+                  "date": {
+                    "description": "When it was built, null when the bundle does not say",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "x-unit": "unix s"
+                  },
+                  "revision": {
+                    "description": "The revision, a commit of the component",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its version, null for os",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "date",
+                  "version"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "crashes_since_install": {
                 "description": "Ends of the container since then",
                 "type": "integer"
@@ -26166,7 +26309,7 @@
               },
               "previous": {
                 "additionalProperties": false,
-                "description": "Where update.rollback goes, null without one",
+                "description": "What ran before it, where update.rollback goes; null without one. After a way back it is the newer one: date tells the direction",
                 "properties": {
                   "date": {
                     "description": "When it was built, null when the bundle does not say",
@@ -26247,6 +26390,7 @@
               "running",
               "available",
               "previous",
+              "before_previous",
               "installed_at",
               "crashes_since_install",
               "auto"
@@ -27007,6 +27151,40 @@
                   "null"
                 ]
               },
+              "before_previous": {
+                "additionalProperties": false,
+                "description": "What was previous before that, where update.rollback goes with its revision: a third installation, kept while the disk has room and first to go for an update; it may be newer than running as well. null without one, always null for the host",
+                "properties": {
+                  "date": {
+                    "description": "When it was built, null when the bundle does not say",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "x-unit": "unix s"
+                  },
+                  "revision": {
+                    "description": "The revision, a commit of the component",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its version, null for os",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "date",
+                  "version"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "crashes_since_install": {
                 "description": "Ends of the container since then",
                 "type": "integer"
@@ -27057,7 +27235,7 @@
               },
               "previous": {
                 "additionalProperties": false,
-                "description": "Where update.rollback goes, null without one",
+                "description": "What ran before it, where update.rollback goes; null without one. After a way back it is the newer one: date tells the direction",
                 "properties": {
                   "date": {
                     "description": "When it was built, null when the bundle does not say",
@@ -27138,6 +27316,7 @@
               "running",
               "available",
               "previous",
+              "before_previous",
               "installed_at",
               "crashes_since_install",
               "auto"
@@ -27913,6 +28092,40 @@
                   "null"
                 ]
               },
+              "before_previous": {
+                "additionalProperties": false,
+                "description": "What was previous before that, where update.rollback goes with its revision: a third installation, kept while the disk has room and first to go for an update; it may be newer than running as well. null without one, always null for the host",
+                "properties": {
+                  "date": {
+                    "description": "When it was built, null when the bundle does not say",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "x-unit": "unix s"
+                  },
+                  "revision": {
+                    "description": "The revision, a commit of the component",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its version, null for os",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "date",
+                  "version"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "crashes_since_install": {
                 "description": "Ends of the container since then",
                 "type": "integer"
@@ -27963,7 +28176,7 @@
               },
               "previous": {
                 "additionalProperties": false,
-                "description": "Where update.rollback goes, null without one",
+                "description": "What ran before it, where update.rollback goes; null without one. After a way back it is the newer one: date tells the direction",
                 "properties": {
                   "date": {
                     "description": "When it was built, null when the bundle does not say",
@@ -28044,6 +28257,7 @@
               "running",
               "available",
               "previous",
+              "before_previous",
               "installed_at",
               "crashes_since_install",
               "auto"
@@ -28794,6 +29008,40 @@
                   "null"
                 ]
               },
+              "before_previous": {
+                "additionalProperties": false,
+                "description": "What was previous before that, where update.rollback goes with its revision: a third installation, kept while the disk has room and first to go for an update; it may be newer than running as well. null without one, always null for the host",
+                "properties": {
+                  "date": {
+                    "description": "When it was built, null when the bundle does not say",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "x-unit": "unix s"
+                  },
+                  "revision": {
+                    "description": "The revision, a commit of the component",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its version, null for os",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "date",
+                  "version"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "crashes_since_install": {
                 "description": "Ends of the container since then",
                 "type": "integer"
@@ -28844,7 +29092,7 @@
               },
               "previous": {
                 "additionalProperties": false,
-                "description": "Where update.rollback goes, null without one",
+                "description": "What ran before it, where update.rollback goes; null without one. After a way back it is the newer one: date tells the direction",
                 "properties": {
                   "date": {
                     "description": "When it was built, null when the bundle does not say",
@@ -28925,6 +29173,7 @@
               "running",
               "available",
               "previous",
+              "before_previous",
               "installed_at",
               "crashes_since_install",
               "auto"
@@ -32135,7 +32384,7 @@
       "result": "#/$defs/update.news.result"
     },
     "update.rollback": {
-      "description": "Goes back to the previous installation through the same gate, planner and app without an own one before to the bundled one, the host to its seed in the rootfs; that revision is then not installed by itself. NO_PREVIOUS on the bundled one or the seed. kernel: only with confirm, through the gate of its update back to the fixed kernel with one restart (kernel.restart), nothing is written; NO_PREVIOUS while the fixed kernel runs",
+      "description": "Goes back to the previous installation through the same gate, planner and app without an own one before to the bundled one, the host to its seed in the rootfs; the revision left and every newer one skipped on the way are then not installed by themselves. The app sends revision whenever the component has before_previous in update.status, null included: without it a second call goes forward again. NO_PREVIOUS on the bundled one or the seed. kernel: only with confirm, through the gate of its update back to the fixed kernel with one restart (kernel.restart), nothing is written; NO_PREVIOUS while the fixed kernel runs",
       "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",

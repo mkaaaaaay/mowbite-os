@@ -176,12 +176,12 @@ class AppTest(ComponentBase):
         last = self.run_update("app", Z)
         self.assertEqual((last["result"], last["reason"]), ("refused", "OLD_SERIAL"), last)
 
-    def test_two_kept_in_its_own_place(self):
+    def test_three_kept_in_its_own_place(self):
         self.installed("os", B)
         for rev in (X, Y, Z):
             self.installed("app", rev)
-        self.assertEqual(sorted(os.listdir(self.paths.places["app"].opt)), sorted([Y, Z, "active", "current",
-                                                                                 "previous"]))
+        self.assertEqual(sorted(os.listdir(self.paths.places["app"].opt)),
+                         sorted([X, Y, Z, "active", "before_previous", "current", "previous"]))
         self.assertEqual(sorted(os.listdir(self.paths.os.opt)), sorted([A, B, "current", "previous"]))
 
     def test_back_and_forth_between_own_and_bundled(self):
@@ -199,6 +199,42 @@ class AppTest(ComponentBase):
         self.installed("app", Y)
         self.assertEqual(self.rollback("app")["revision"], X)
         self.assertEqual(self.links("app"), (X, Y, X))
+
+    # The bundled one counts as an installation: beside two own ones it is the third.
+    def test_two_back_over_the_bundled_one(self):
+        kept = lambda: tuple(one and one["revision"] for one in map(self.entry("app").get, (
+            "running", "previous", "before_previous")))
+        bundled = "abcdef0"
+        self.installed("os", B, serial=9000, bundled={"app": {"revision": bundled, "version": "1.4.2", "serial": 500}})
+        self.assertEqual(kept(), (bundled, None, None))
+        self.installed("app", X)
+        self.assertEqual(kept(), (X, bundled, None))
+        self.installed("app", Y)
+        self.assertEqual(kept(), (Y, X, bundled))
+        self.updater.rollback("app", bundled)
+        self.assertEqual(self.updater.join()["result"], "installed")
+        self.assertEqual(kept(), (bundled, Y, X))
+        self.assertEqual(set(self.blocked("app")), {X, Y})
+        self.updater.rollback("app", X)
+        self.updater.join()
+        self.assertEqual(kept(), (X, bundled, Y))
+        with self.assertRaises(Refused) as caught:
+            self.updater.rollback("app", X)
+        self.assertEqual(caught.exception.reason, "UNKNOWN_REVISION")
+
+    # One the OS leaves aside is not told as the one that runs.
+    def test_back_to_an_own_one_older_than_the_bundled_one(self):
+        self.installed("app", X)
+        self.installed("app", Y)
+        self.installed("os", B, serial=9000, bundled={"app": {
+            "revision": "abcdef0", "version": "1.4.2", "serial": self.updater.installers["app"].meta_of(X)["serial"]}})
+        self.assertEqual(self.entry("app")["source"], "own")
+        last = self.rollback("app", revision=X)
+        self.assertEqual((last["result"], last["revision"]), ("installed", None), last)
+        self.assertIn("OLD_SERIAL", last["message"])
+        entry = self.entry("app")
+        self.assertEqual((entry["source"], entry["running"]["revision"], entry["own_skipped"]),
+                         ("bundled", "abcdef0", {"revision": X, "reason": "OLD_SERIAL"}))
 
     def test_never_with_an_unfinished_switch(self):
         self.write(self.paths.places["planner"].pending, "{}")

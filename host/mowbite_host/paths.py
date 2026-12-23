@@ -17,13 +17,14 @@ PLACES = {"os": ("/opt/mowbite", False), "planner": ("/opt/mowbite-planner", Tru
 
 
 class Place:
-    """The installations of a component: <opt>/<revision>, current, previous, pending. overlay: the OS brings one
-    along as <os>/<component>, and the link active names the own one while it is the one to use."""
+    """The installations of a component: <opt>/<revision>, current, previous, before_previous, pending. overlay: the
+    OS brings one along as <os>/<component>, and the link active names the own one while it is the one to use."""
 
     def __init__(self, component, opt, overlay):
         self.component, self.opt, self.overlay = component, opt, overlay
         self.current = self.of("current")
         self.previous = self.of("previous")
+        self.before_previous = self.of("before_previous")
         self.pending = self.of("pending")
         self.active = self.of("active")
 
