@@ -291,6 +291,9 @@ class NetNode : public rclcpp::Node {
     }
     Rules();
     count_ = CountFromJson(Read(kCountFile));
+    const char* count_off = std::getenv("MOWBITE_COUNT_OFF");  // NOLINT(concurrency-mt-unsafe): one thread so far
+    // Where this cannot be stored it is off for this start, and again at the next.
+    if (count_off && TakeCountOff(count_off, &count_)) Write(kCountFile, CountToJson(count_));
     RCLCPP_INFO(get_logger(), "Count %s", count_.enabled ? "on" : "off");
     RCLCPP_INFO(get_logger(), "Pushes %s: %s, %zu phone(s), %zu event(s), %zu SMS number(s)",
                 config_.enabled ? "on" : "off", config_.topic.empty() ? "no topic" : "a topic", config_.pushes.size(),

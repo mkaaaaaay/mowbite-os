@@ -16,20 +16,25 @@ namespace mowbite_net {
 // makes a new one at the next report.
 constexpr char kCountUrl[] = "https://count.mowbite.com/v1/report";
 
-// count.json in data_dir; day is the UTC date (YYYY-MM-DD) of the last report, id empty for none.
+// count.json in data_dir; day is the UTC date (YYYY-MM-DD) of the last report, id empty for none; off_from the last
+// value of MOWBITE_COUNT_OFF that switched it off, 0 for none.
 struct CountState {
   bool enabled = true;
   std::string id;
   std::string day;
+  int64_t off_from = 0;
 };
 inline bool operator==(const CountState& a, const CountState& b) {
-  return a.enabled == b.enabled && a.id == b.id && a.day == b.day;
+  return a.enabled == b.enabled && a.id == b.id && a.day == b.day && a.off_from == b.off_from;
 }
 inline bool operator!=(const CountState& a, const CountState& b) {
   return !(a == b);
 }
 CountState CountFromJson(const json& value);
 json CountToJson(const CountState& state);
+// The off the owner chose before the change to MowBite OS: MOWBITE_COUNT_OFF, the unix time of the change, switches the
+// count off once; the same value never does so again, after it count.set decides. True when it did.
+bool TakeCountOff(const std::string& count_off, CountState* state);
 
 // count.set takes {enabled: bool} only. Off, or on after off, starts without an id and a day.
 std::optional<Rejection> ApplyCountSet(const json& params, CountState* state);

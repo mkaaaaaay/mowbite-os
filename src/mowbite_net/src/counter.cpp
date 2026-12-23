@@ -30,14 +30,27 @@ CountState CountFromJson(const json& value) {
   }
   const auto day = value.find("day");
   if (day != value.end() && day->is_string()) state.day = day->get<std::string>();
+  const auto off_from = value.find("off_from");
+  if (off_from != value.end() && off_from->is_number_integer()) state.off_from = off_from->get<int64_t>();
   return state;
 }
 
 json CountToJson(const CountState& state) {
-  return {{"schema", 1},
-          {"enabled", state.enabled},
-          {"id", state.id.empty() ? json() : json(state.id)},
-          {"day", state.day.empty() ? json() : json(state.day)}};
+  json value = {{"schema", 1},
+                {"enabled", state.enabled},
+                {"id", state.id.empty() ? json() : json(state.id)},
+                {"day", state.day.empty() ? json() : json(state.day)}};
+  if (state.off_from != 0) value["off_from"] = state.off_from;
+  return value;
+}
+
+bool TakeCountOff(const std::string& count_off, CountState* state) {
+  static const std::regex kUnixTime("[1-9][0-9]{0,11}");
+  if (!std::regex_match(count_off, kUnixTime)) return false;
+  const int64_t from = std::stoll(count_off);
+  if (from == state->off_from) return false;
+  *state = CountState{false, "", "", from};
+  return true;
 }
 
 std::optional<Rejection> ApplyCountSet(const json& params, CountState* state) {
@@ -45,7 +58,7 @@ std::optional<Rejection> ApplyCountSet(const json& params, CountState* state) {
   if (!params.contains("enabled")) return Bad("enabled", "missing", "true or false");
   if (!params["enabled"].is_boolean()) return Bad("enabled", "type", "true or false");
   const bool enabled = params["enabled"].get<bool>();
-  if (!enabled || !state->enabled) *state = CountState{enabled, "", ""};
+  if (!enabled || !state->enabled) *state = CountState{enabled, "", "", state->off_from};
   return std::nullopt;
 }
 

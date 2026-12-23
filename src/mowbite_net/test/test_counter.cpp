@@ -74,6 +74,23 @@ TEST(Counter, OffDeletesTheIdAndOnMakesANewOne) {
   EXPECT_EQ(state.id, kId);
 }
 
+TEST(Counter, TheOffFromBeforeTheChangeCountsOnce) {
+  CountState state{true, kId, "2026-12-10"};
+  for (const char* none : {"", "0", "off", "-5", "17.5", "1798000000 ", "1234567890123"}) {
+    EXPECT_FALSE(TakeCountOff(none, &state)) << none;
+  }
+  EXPECT_EQ(state, (CountState{true, kId, "2026-12-10"}));
+  EXPECT_TRUE(TakeCountOff("1798000000", &state));
+  EXPECT_EQ(state, (CountState{false, "", "", 1798000000}));
+  EXPECT_FALSE(CountReport(&state, "2026-12-11", FixedId, "nx60i", "v", "stable", ""));
+  // The owner switches it on later: the same value at the next starts leaves it on, another change off counts again.
+  EXPECT_FALSE(ApplyCountSet({{"enabled", true}}, &state));
+  EXPECT_FALSE(TakeCountOff("1798000000", &state));
+  EXPECT_TRUE(state.enabled);
+  EXPECT_TRUE(TakeCountOff("1799000000", &state));
+  EXPECT_FALSE(state.enabled);
+}
+
 TEST(Counter, CountSetTakesEnabledOnly) {
   CountState state;
   EXPECT_EQ(ApplyCountSet(json(), &state)->reason, "type");
@@ -89,6 +106,8 @@ TEST(Counter, TheFileGoesBackAndForth) {
   const CountState state{false, kId, "2026-12-10"};
   EXPECT_EQ(CountFromJson(CountToJson(state)), state);
   EXPECT_EQ(CountFromJson(CountToJson(CountState{})), CountState{});
+  const CountState taken{false, "", "", 1798000000};
+  EXPECT_EQ(CountFromJson(CountToJson(taken)), taken);
   // What does not fit holds the defaults: on, no id.
   EXPECT_EQ(CountFromJson(json{{"enabled", "no"}, {"id", "ABC"}}), CountState{});
   EXPECT_EQ(CountFromJson(json()), CountState{});
