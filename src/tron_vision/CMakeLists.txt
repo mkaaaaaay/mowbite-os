@@ -115,19 +115,19 @@ if(BUILD_TESTING)
                              test/test_stereo_camera.cpp test/test_stereo_loop.cpp test/test_rear_camera.cpp
                              test/test_preview_loop.cpp test/test_dma_frames.cpp test/test_gain_level.cpp
                              test/test_stereo_obstacles.cpp test/test_shot_ring.cpp test/test_shape.cpp)
-  # The loops are tested in real time, about a minute in all and three with the sanitizers; the shapes on drawn images
-  # take two more with them, in a run of their own.
-  ament_add_gtest_test(tron_vision_test TIMEOUT 300 ENV GTEST_FILTER=-Shape*)
+  # The loops are tested in real time, about a minute in all and three to four with the sanitizers; the shapes on drawn
+  # images take two more with them, in a run of their own.
+  ament_add_gtest_test(tron_vision_test TIMEOUT 600 ENV GTEST_FILTER=-Shape*)
   ament_add_gtest_test(tron_vision_test TEST_NAME tron_vision_shape_test TIMEOUT 300 ENV GTEST_FILTER=Shape*)
   target_link_libraries(tron_vision_test tron_vision_core)
   target_compile_definitions(tron_vision_test PRIVATE FAKE_NPU_LIB="$<TARGET_FILE:tron_vision_fake_npu>"
                              FAKE_MPP_LIB="$<TARGET_FILE:tron_vision_fake_mpp>")
   add_dependencies(tron_vision_test tron_vision_fake_npu tron_vision_fake_mpp)
-  # The marker of the docking station on drawn images; a test of its own, it takes a while with the sanitizers.
+  # The marker of the docking station on drawn images; a test of its own, three to four minutes with the sanitizers.
   ament_add_gtest(tron_vision_dock_test test/test_lens_model.cpp test/test_dock_marker.cpp test/test_dock_pose.cpp
                   test/test_dock_exposure.cpp test/test_jpeg_luma.cpp test/test_rear_loop.cpp
                   test/test_frame_recorder.cpp test/test_rear_watch.cpp
-                  TIMEOUT 300)
+                  TIMEOUT 600)
   target_link_libraries(tron_vision_dock_test tron_vision_core)
   target_compile_definitions(tron_vision_dock_test PRIVATE FAKE_NPU_LIB="$<TARGET_FILE:tron_vision_fake_npu>")
   add_dependencies(tron_vision_dock_test tron_vision_fake_npu)
