@@ -78,7 +78,24 @@ void UnattendedPart::Watch(CoreAccess core, double now_s) {
   if (!stand_->announced && now_ > stand_->since + last_) Over(core, "", "no way home came in time");
 }
 
+bool UnattendedPart::OnBatteryLow(CoreFacts core, bool critical) {
+  if (!stand_ || over_) return false;
+  if (!stand_->low) stand_->low = now_;
+  if (critical && !std::exchange(stand_->critical, true)) stand_->next_try = 0;
+  if (stand_->announced) return true;
+  // At the critical voltage it goes now or not at all.
+  if (critical) return now_ >= NextTry() && Problem(core).empty();
+  return now_ - *stand_->low <= last_;
+}
+
+bool UnattendedPart::TellsBattery(bool ends) {
+  if (!stand_) return true;
+  if (!ends && (stand_->announced || !stand_->low || now_ - *stand_->low < kUnattendedLowTold)) return false;
+  return !std::exchange(stand_->low_told, true);
+}
+
 void UnattendedPart::Touched(CoreAccess core, const std::string& source) {
+  touched_ = now_;
   if (!stand_ || over_) return;
   Cancel(core, source);
   stand_->since = now_;
@@ -116,7 +133,17 @@ Reason UnattendedPart::Problem(CoreFacts core) {
 bool UnattendedPart::Due(double now_s) const {
   if (!stand_ || over_) return false;
   if (stand_->announced) return now_s >= *stand_->announced + kUnattendedAnnounceS;
-  return now_s >= std::max(stand_->since + wait_, stand_->next_try);
+  return now_s >= NextTry();
+}
+
+std::string UnattendedPart::Cause(int minutes) const {
+  if (stand_->low) return "the battery is low and nobody came";
+  return "nobody came for " + std::to_string(minutes) + " min";
+}
+
+double UnattendedPart::NextTry() const {
+  if (!stand_->low) return std::max(stand_->since + wait_, stand_->next_try);
+  return std::max(touched_ ? *touched_ + std::min(wait_, kUnattendedLowQuiet) : 0.0, stand_->next_try);
 }
 
 void UnattendedPart::Go(CoreAccess core, const Reason& node_problem, double now_s) {
@@ -144,10 +171,10 @@ void UnattendedPart::Go(CoreAccess core, const Reason& node_problem, double now_
                                  {"severity", "info"},
                                  {"resume", "user"}});
     core.Notify("The mower goes home by itself in " + std::to_string(static_cast<int>(kUnattendedAnnounceS)) +
-                " s: nobody came for " + std::to_string(minutes) + " min");
+                " s: " + Cause(minutes));
     return;
   }
-  const Reason home = Reason("UNATTENDED", "Going home: nobody came for " + std::to_string(minutes) + " min")
+  const Reason home = Reason("UNATTENDED", "Going home: " + Cause(minutes))
                           .With("minutes", minutes)
                           .With("paused_reason", stand_->why);
   // One try, whatever comes of it.
@@ -164,8 +191,7 @@ std::optional<WaitingData> UnattendedPart::Data(CoreFacts core) const {
   data.what = "unattended";
   data.since = wall(stand_->since);
   // The earliest start: after the announcement.
-  data.from = wall(stand_->announced ? *stand_->announced + kUnattendedAnnounceS
-                                     : std::max(stand_->since + wait_, stand_->next_try) + kUnattendedAnnounceS);
+  data.from = wall((stand_->announced ? *stand_->announced : NextTry()) + kUnattendedAnnounceS);
   data.until = wall(stand_->since + last_ + kUnattendedAnnounceS);
   return data;
 }

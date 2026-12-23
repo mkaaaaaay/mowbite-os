@@ -662,6 +662,8 @@ class LogicCore {
   Reason DarkWhy(double now_s) const;
   // The reason of the event DOCKING for a rule of HomeWatch.
   Reason HomeWhy(HomeReason reason) const;
+  // BATTERY_LOW for it, once in a stand the mower may go home from by itself; ends: its run ends with it.
+  void TellBatteryLow(HomeReason reason, bool ends);
   // The battery ends the run where it cannot go home: BATTERY_LOW with the limit it fell below, IDLE.
   void BatteryEndsMowing(HomeReason reason);
   void BeginDocking();

@@ -44,11 +44,16 @@ void LogicCore::SetHomeSettings(int rain_mode, double rain_check_seconds, double
   home_.watch().SetConfig(HomeRules());
 }
 
-void LogicCore::BatteryEndsMowing(HomeReason reason) {
+void LogicCore::TellBatteryLow(HomeReason reason, bool ends) {
+  if (!unattended_.TellsBattery(ends)) return;
   const bool critical = reason == HomeReason::kBatteryCritical;
   const double voltage = critical ? hw_.battery_voltage : home_.watch().WindowVoltage();
   const double limit = critical ? config_.battery_critical_voltage : config_.battery_empty_voltage;
   AddEvent("BATTERY_LOW", {{"battery_voltage", voltage}, {"limit", limit}});
+}
+
+void LogicCore::BatteryEndsMowing(HomeReason reason) {
+  TellBatteryLow(reason, true);
   RunEnds("BATTERY_LOW");
   Notify("Mowing ends: the battery is low and the mower cannot go home");
   EndJob(false, false);
@@ -76,6 +81,10 @@ void LogicCore::ActOnHome(const Reason& dark) {
   }
   for (HomeReason reason : due) {
     if (reason == HomeReason::kBatteryCritical || reason == HomeReason::kBatteryLow) {
+      if (keeps_place && unattended_.OnBatteryLow(CoreFacts(*this), reason == HomeReason::kBatteryCritical)) {
+        TellBatteryLow(reason, false);
+        return;
+      }
       BatteryEndsMowing(reason);
       return;
     }

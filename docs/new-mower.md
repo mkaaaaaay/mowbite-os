@@ -422,8 +422,9 @@ Values to measure before trusting or raising them:
   may come true long before the charger is done. It never does before the schedule is released: `allowed` below, or the
   setup with its dock test.
 - **Going home unattended:** A mower that stands on the lawn for a fault that leaves the drive alone goes home once by
-  itself after `unattended_wait` seconds without anyone at it (15 min). Set it to 0 until docking works reliably on this
-  mower and the announcement (light, and the tone every 10 s) can be noticed from a few meters away.
+  itself after `unattended_wait` seconds without anyone at it (15 min), or as soon as the battery gets low meanwhile (2
+  min after someone was at it). Set it to 0 until docking works reliably on this mower and the announcement (light, and the tone every 10 s) can be noticed
+  from a few meters away.
 - **Slow initial charging:** Set `charge_slow_current` to roughly half the slow charging current seen on a deeply
   discharged battery (Tron: 0.20 A measured, 0.1 set).
 - **Calibration drive:** Set `spin_rate` and `line_min_speed` in `mowbite_calibration` above the wheels' dead band.

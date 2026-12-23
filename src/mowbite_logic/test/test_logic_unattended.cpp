@@ -273,3 +273,158 @@ TEST(Unattended, OffWithAWaitOfZeroOrWithoutAStation) {
   none.Run(1);
   EXPECT_EQ(none.For(), "");
 }
+
+// The battery gets low within the wait: waiting on would leave the mower on the lawn with an empty one.
+TEST(Unattended, ALowBatteryCutsTheWaitShort) {
+  Mower m = Standing();
+  StaysFor(m, 3 * kMinute);
+  m.hw.battery_voltage = 20.5f;
+  StaysFor(m, 15);
+  EXPECT_EQ(m.Count("HOME_START"), 0);
+  StaysFor(m, 10);
+  EXPECT_EQ(m.Count("HOME_START"), 1);
+  EXPECT_EQ(m.Of("HOME_START", "seconds"), 30);
+  EXPECT_EQ(m.Count("BATTERY_LOW"), 0);
+  m.Run(kUnattendedAnnounceS);
+  EXPECT_EQ(m.core.RobotState().state, "DOCKING");
+  EXPECT_EQ(m.Of("DOCKING", "reason"), "UNATTENDED");
+  EXPECT_EQ(m.Of("DOCKING", "message"), "Going home: the battery is low and nobody came");
+  EXPECT_FALSE(m.core.BladeWanted());
+}
+
+TEST(Unattended, ACriticalBatteryGoesHomeAtOnceOrEndsTheRun) {
+  Mower m = Standing();
+  m.hw.battery_voltage = 19.0f;
+  StaysFor(m, 5);
+  EXPECT_EQ(m.Count("HOME_START"), 1);
+  m.Run(kUnattendedAnnounceS);
+  EXPECT_EQ(m.core.RobotState().state, "DOCKING");
+  Mower lost = Standing();
+  lost.fixed = false;
+  lost.Run(10);
+  lost.hw.battery_voltage = 19.0f;
+  lost.Run(5);
+  EXPECT_TRUE(lost.core.Idle());
+  EXPECT_EQ(lost.Count("BATTERY_LOW"), 1);
+  // It ends for good, so no word of a later try.
+  for (const auto& notice : lost.core.TakeNotices()) EXPECT_EQ(notice.find("by itself yet"), std::string::npos);
+  lost.fixed = true;
+  lost.Run(2 * kLast);
+  EXPECT_EQ(lost.Count("DOCKING") + lost.Count("HOME_START"), 0);
+}
+
+// Low, it still looks for the fix until the battery is critical, and tells once that it stands there.
+TEST(Unattended, WithoutAFixALowBatteryTriesOn) {
+  Mower m = Standing();
+  m.fixed = false;
+  m.hw.battery_voltage = 20.5f;
+  StaysFor(m, 5 * kMinute);
+  EXPECT_EQ(m.Count("HOME_START"), 0);
+  EXPECT_EQ(m.Count("BATTERY_LOW"), 1);
+  m.fixed = true;
+  m.Run(kUnattendedRetry + kUnattendedAnnounceS + 2);
+  EXPECT_EQ(m.core.RobotState().state, "DOCKING");
+  EXPECT_EQ(m.Count("BATTERY_LOW"), 1);
+}
+
+TEST(Unattended, SomeoneAtTheMowerWithALowBatteryHasTwoMinutes) {
+  Mower m = Standing();
+  m.core.SetObstacleMode(2, 2);
+  m.hw.battery_voltage = 20.5f;
+  StaysFor(m, 25);
+  ASSERT_EQ(m.Count("HOME_START"), 1);
+  Sees(m, true, 2);
+  EXPECT_EQ(m.Of("HOME_CANCELED", "source"), "obstacle");
+  Sees(m, false, kUnattendedLowQuiet - 5);
+  EXPECT_EQ(m.Count("HOME_START"), 1);
+  // From when the way counts as free, some seconds after the last sight.
+  Sees(m, false, 20);
+  EXPECT_EQ(m.Count("HOME_START"), 2);
+  EXPECT_EQ(m.Count("DOCKING"), 0);
+  // Critical with someone just there: the run ends where it stands.
+  m.core.OnTouched();
+  m.hw.battery_voltage = 19.0f;
+  m.Run(5);
+  EXPECT_TRUE(m.core.Idle());
+  EXPECT_EQ(m.Count("DOCKING"), 0);
+}
+
+TEST(Unattended, SomeoneThereJustBeforeTheBatteryGotLowHasTwoMinutesToo) {
+  Mower m = Standing();
+  StaysFor(m, 5 * kMinute);
+  m.hw.battery_voltage = 20.5f;
+  StaysFor(m, 15);
+  m.core.OnTouched();
+  StaysFor(m, kUnattendedLowQuiet - 2);
+  EXPECT_EQ(m.Count("HOME_START"), 0);
+  StaysFor(m, 5);
+  EXPECT_EQ(m.Count("HOME_START"), 1);
+}
+
+// He freed it, sent it on, and it stands again at once.
+TEST(Unattended, SomeoneThereJustBeforeItStoodHasTwoMinutesToo) {
+  Mower m(Config());
+  m.Mow(5);
+  m.core.OnTouched();
+  m.core.OnBladeRefused("Blade motor fault", 0);
+  m.fixed = true;
+  m.hw.battery_voltage = 20.5f;
+  StaysFor(m, kUnattendedLowQuiet - 5);
+  EXPECT_EQ(m.Count("HOME_START"), 0);
+  StaysFor(m, 10);
+  EXPECT_EQ(m.Count("HOME_START"), 1);
+}
+
+// No level ever gets critical where the driver reports none, and a thing in the way begins the time anew all along.
+TEST(Unattended, ALowBatteryEndsTheRunAfterAnHourAtLast) {
+  Mower m = Standing();
+  m.core.SetObstacleMode(2, 2);
+  m.hw.battery_ok = false;
+  Sees(m, true, kLast - 5);
+  EXPECT_EQ(m.core.RobotState().state, "PAUSED");
+  EXPECT_EQ(m.Count("BATTERY_LOW"), 1);
+  Sees(m, true, 60);
+  EXPECT_TRUE(m.core.Idle());
+  EXPECT_EQ(m.Count("DOCKING") + m.Count("HOME_START"), 0);
+}
+
+TEST(Unattended, ACriticalBatteryWithoutAFollowerEndsTheRunAtOnce) {
+  Mower m = Standing();
+  m.node_problem = Reason("FOLLOWER_MISSING", "no follower");
+  m.hw.battery_voltage = 19.0f;
+  m.Run(6);
+  EXPECT_TRUE(m.core.Idle());
+  EXPECT_EQ(m.Count("BATTERY_LOW"), 1);
+}
+
+// Critical is worth a look of its own, whenever the next one is due.
+TEST(Unattended, ACriticalBatteryLooksOnceMore) {
+  Mower m = Standing();
+  m.fixed = false;
+  m.hw.battery_voltage = 20.5f;
+  StaysFor(m, 22);
+  m.fixed = true;
+  StaysFor(m, 10);
+  EXPECT_EQ(m.Count("HOME_START"), 0);
+  m.hw.battery_voltage = 19.0f;
+  StaysFor(m, 5);
+  EXPECT_EQ(m.Count("HOME_START"), 1);
+}
+
+TEST(Unattended, ALowBatteryNeverMovesItAfterAnEmergencyAPauseByHandAHoldOrAMove) {
+  for (const std::string how : {"emergency", "manual", "hold", "moved"}) {
+    Mower m = Standing();
+    if (how == "emergency") m.hw.emergency = true;
+    if (how == "manual") m.core.Command("mowing.pause", json::object());
+    if (how == "hold") m.core.SetHold(m.Wall(m.t) + 60);
+    if (how == "moved") m.core.OnPose(Mower::PoseAt(1.4));
+    m.Run(2);
+    m.hw.emergency = false;
+    m.core.SetHold(0);
+    m.hw.battery_voltage = 20.5f;
+    m.Run(kLast);
+    EXPECT_EQ(m.Count("DOCKING") + m.Count("HOME_START"), 0) << how;
+    EXPECT_EQ(m.Count("BATTERY_LOW"), 1) << how;
+    EXPECT_TRUE(m.core.Idle()) << how;
+  }
+}
