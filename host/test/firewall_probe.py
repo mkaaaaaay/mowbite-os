@@ -1,7 +1,7 @@
 """What the rules of nftables.py let through, tried with real packets in a kernel. test_cellular.py runs this in a
 network namespace of its own, it refuses to run in one that has interfaces:
 
-  unshare -rn python3 -I host/test/firewall_probe.py [repeater]
+  unshare -rn python3 -I host/test/firewall_probe.py [repeater | tunnel]
 
 Namespaces joined by veth pairs: the mower in the middle, usb0 to "outside" (the mobile network), wlan0 to "home"
 (the home WLAN, with its router and an address of the internet behind it) and wlan1 to "ap", a bridge whose ports to
@@ -10,7 +10,8 @@ the repeater does, the mower has no IPv4 address on wlan1, a route to each devic
 devices in the home WLAN (proxy entries on wlan0) and for the home WLAN at the access point (proxy_arp and
 proxy_arp_pvlan on wlan1). The probes run without the rules ("open") and with the part of the mobile interface
 ("held"); with the argument repeater the probes of the devices run as well, and all of them also with the repeater
-off ("off") and on ("on"). Prints {"forwarding": bool, "loaded": [bool, bool], <state>: {probe: answer}} and with
+off ("off") and on ("on"). With tunnel usb0 is the tunnel: its probes run without the rules ("open") and with them
+("held"). Prints {"forwarding": bool, "loaded": [bool, bool], <state>: {probe: answer}} and with
 repeater "kept": bool; exit code 3 with the reason where the namespaces or libnftables are missing.
 """
 import json
@@ -307,6 +308,34 @@ def device_probes(ns):
     }
 
 
+def tunnel_probes(ns, tcp, udp_ports):
+    out = {f"tcp {port}": tcp_in(ns, "outside", socket.AF_INET, MOWER, port)
+           for port in (*tcp, 22, 53, 1883, 1884, 9001, 9997, 40000)}
+    out.update({f"tcp {port}, ipv6": tcp_in(ns, "outside", socket.AF_INET6, MOWER6, port) for port in tcp})
+    out.update({f"udp {port}": udp(ns, "outside", 40001, "mower", MOWER, port)
+                for port in (*udp_ports, 53, 5353, 40000)})
+    return {**out, "udp dns answer": udp(ns, "outside", 53, "mower", MOWER, 40000), "tcp out": tcp_out(ns),
+            "ping in": ping(ns, "outside", MOWER),
+            "tcp in from home": tcp_in(ns, "home", socket.AF_INET, MOWER_LAN, 1883),
+            "forward from the tunnel": udp(ns, "outside", 40001, "home", HOME, 40000),
+            "forward to the tunnel": udp(ns, "home", 40001, "outside", OUTSIDE, 40000)}
+
+
+def tunnel(ns):
+    from mowbite_host import remote
+    result = {"forwarding": forwarding(), "open": tunnel_probes(ns, remote.TCP, remote.UDP)}
+    # As the service has it: the rules stand as soon as any part sets the table.
+    table = nftables.Table(always={"tunnel": nftables.tunnel("usb0", remote.TCP, remote.UDP)})
+    try:
+        table.hold("repeater", nftables.repeater_off("wlan1"))
+        result["held"] = tunnel_probes(ns, remote.TCP, remote.UDP)
+    except nftables.Unavailable as error:
+        print(error, file=sys.stderr)
+        return 3
+    print(json.dumps(result))
+    return 0
+
+
 def main():
     if [name for _, name in socket.if_nameindex()] != ["lo"]:
         print("not in a network namespace of its own", file=sys.stderr)
@@ -317,6 +346,8 @@ def main():
     except (OSError, subprocess.SubprocessError) as error:
         print(f"no namespaces: {getattr(error, 'stderr', '') or error}".strip(), file=sys.stderr)
         return 3
+    if sys.argv[1:] == ["tunnel"]:
+        return tunnel(ns)
     repeater = sys.argv[1:] == ["repeater"]
     result = {"forwarding": forwarding(), "open": {**probes(ns), **(device_probes(ns) if repeater else {})}}
     table = nftables.Table()

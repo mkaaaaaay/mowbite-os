@@ -752,6 +752,17 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
     with no other client details.
   - **Reference and test:** Tron uses `mowbite-hotspot.service` and `mowbite-repeater.service` (dedicated user with only
     `CAP_NET_RAW` and `CAP_NET_ADMIN`). Test: `host/test/test_hotspot.py`.
+- **Access from away:** A tunnel into the owner's Tailscale network (`host.remote_*`, `host/mowbite_host/remote.py`),
+  off until the owner switches it on and signs the mower in. Offered where `mowbite-host` keeps the broker of the mower.
+  - **Kernel:** `TUN` (`/dev/net/tun`), `NF_TABLES`, and `NF_TABLES_INET`; without them the app shows `NO_TUN` or
+    `NO_FIREWALL`.
+  - **Bundle:** `<os>/tailscale` with `tailscaled` and its link `tailscale`, built by
+    `platform/tron/tailscale/compile.sh`. Do not use the ready-made package: it accepts files from other devices past
+    the firewall and updates itself.
+  - **Ports:** From the tunnel a device reaches only the ports in `TCP` and `UDP` of `remote.py`. A new service with a
+    port of its own stays closed there; a method that must not run without someone at the mower belongs in `HomeOnly()`
+    of the catalog.
+  - **Test:** `host/test/test_remote.py`.
 - **Owner SSH access:** Controlled via `host.ssh`, active only when `/etc/ssh/sshd_config.d/mowbite.conf` and
   `ssh.socket` are present.
 

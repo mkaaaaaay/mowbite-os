@@ -3,6 +3,8 @@ mowbite/host/status and mowbite/update/status retained.
 
 Only the methods of METHODS are answered, each request once: the bridge stays silent on the methods the host lists in
 its status. A request with a response topic the bridge refuses (not rpc/response/<token>) is left to the bridge.
+Requests from away (rpc/remote) come from the bridge, which knows what goes only at home, on
+mowbite/host/remote/request.
 Refusals are -32600 with data {reason, message}, wrong params -32602 with reason INVALID.
 """
 import json
@@ -25,6 +27,10 @@ METHODS = ("host.confirm_start", "host.hardware", "host.kernel_probe", "host.res
 # Only on a mower with a modem (modem.HARDWARE of its platform).
 CELLULAR_METHODS = ("host.cellular_get", "host.cellular_restart", "host.cellular_set", "host.esim_add",
                     "host.esim_delete", "host.esim_disable", "host.esim_enable", "host.esim_list", "host.esim_rename")
+# Only where the host has the broker of the mower, with its listener for away.
+REMOTE_METHODS = ("host.remote_forget", "host.remote_get", "host.remote_login", "host.remote_set")
+# Retained: the answer of host.remote_get, the way to the mower from away.
+HOST_REMOTE = "mowbite/host/remote"
 CELLULAR_KEYS = ("mode", "apn", "limit_mb", "ntrip") + cellular.SWITCHES
 # Retained for the camera: {"route": data over the modem now, "live_cellular": the owner allows the live picture there}.
 HOST_CELLULAR = "mowbite/host/cellular"
@@ -52,6 +58,9 @@ LOADER_REBOOT = ("systemctl", "--no-block", "--reboot-argument=loader", "reboot"
 # start (a panic, the watchdog, power off and on) comes from boot, the vendor's kernel, again.
 RECOVERY_REBOOT = ("systemctl", "--no-block", "--reboot-argument=recovery", "reboot")
 RESPONSE_TOPIC = re.compile(r"rpc/response/[A-Za-z0-9._-]{1,64}")
+# {request, response_topic} of a call from away, from the bridge.
+REMOTE_CALL = "mowbite/host/remote/request"
+REMOTE_RESPONSE = re.compile(r"rpc/remote/[A-Za-z0-9._-]{1,64}/response(?:/[A-Za-z0-9._-]{1,64})?")
 MAX_CORRELATION = 1024
 # Requests beyond this many waiting are dropped.
 MAX_WAITING = 64
@@ -101,10 +110,11 @@ def _reset_jobs(params):
 class Host:
     """updater: updater.Updater; watch: os_state.OsWatch; carrier: what runs the OS; publish(topic, text, retain,
     correlation=None) sends when connected; run: command.run; cellular: cellular.Cellular of a mower with a modem;
-    hotspot: hotspot.Hotspot of a mower that can repeat the home WLAN."""
+    hotspot: hotspot.Hotspot of a mower that can repeat the home WLAN; remote: remote.Remote where the host has the broker
+    of the mower."""
 
     def __init__(self, paths, updater, watch, carrier, publish, run=command.run, auth=None, cellular=None,
-                 hotspot=None):
+                 hotspot=None, remote=None):
         self.paths, self.updater, self.watch, self.carrier, self.publish = paths, updater, watch, carrier, publish
         # The login on the broker (auth.Auth), None where the host has no broker of its own.
         self.auth = auth
@@ -117,7 +127,9 @@ class Host:
         self.cellular = cellular
         self.sms_gate = alerts.SmsGate(cellular.sms_send) if cellular else None
         self.hotspot = hotspot
-        self.methods = METHODS + (CELLULAR_METHODS if cellular else ())
+        self.remote = remote
+        self._remote_text = None
+        self.methods = METHODS + (CELLULAR_METHODS if cellular else ()) + (REMOTE_METHODS if remote else ())
         self._setup_until = None
         self.requests = queue.Queue(maxsize=MAX_WAITING)
         self.rebooting = False
@@ -149,6 +161,13 @@ class Host:
             "host.hotspot_get": lambda p: self._hotspot().status(),
             "host.hotspot_set": lambda p: self._hotspot().set(p),
         }
+        if remote:
+            self._methods.update({
+                "host.remote_get": lambda p: remote.status(),
+                "host.remote_set": lambda p: self._shown_remote(remote.set(p)),
+                "host.remote_login": lambda p: self._shown_remote(remote.login(p)),
+                "host.remote_forget": lambda p: self._shown_remote(remote.forget(p)),
+            })
         if cellular:
             self._methods.update({
                 "host.cellular_get": lambda p: cellular.get(),
@@ -202,6 +221,16 @@ class Host:
         if shown != self._shown:
             self._shown = shown
             self.publish(HOST_STATUS, json.dumps(self.host_status()), True)
+        self._shown_remote()
+
+    # The way from away as it is now to the topic when it changed; the page for signing in never goes there.
+    def _shown_remote(self, answer=None):
+        if self.remote is not None:
+            text = json.dumps(self.remote.status())
+            if text != self._remote_text:
+                self._remote_text = text
+                self.publish(HOST_REMOTE, text, True)
+        return answer
 
     # None when the mower is at rest for the login (the OS off, or idle; an emergency does not count), else why not.
     def login_rest(self):
@@ -233,6 +262,8 @@ class Host:
         self.publish(HOST_STATUS, json.dumps(self.host_status()), True)
         if self.auth is not None:
             self.auth.connected_again()
+        self._remote_text = None
+        self._shown_remote()
         self.publish(UPDATE_STATUS, self._update_text or json.dumps(self.updater.status()), True)
 
     # From the thread of the broker client: requests for the host go to the queue of the main loop.
@@ -242,13 +273,18 @@ class Host:
         if self.auth is not None:
             routed = self.auth.routed(message)
             if routed is not None:
-                # A device with a login reaches the mower over the network it is on now as well.
-                self.wifi.reached()
+                # A device with a login reaches the mower over the network it is on now as well; from away it may come
+                # over the modem and tells nothing about the WLAN.
+                if not routed[2]:
+                    self.wifi.reached()
                 try:
                     self.requests.put_nowait(lambda: self.auth.handle(*routed, self.host_call))
                 except queue.Full:
                     pass
                 return
+        if message.topic == REMOTE_CALL:
+            self._on_remote(message)
+            return
         if message.topic != "rpc/request":
             return
         # Whoever sends a request reaches the mower, over the network it is on now.
@@ -271,6 +307,27 @@ class Host:
             to = None
         try:
             self.requests.put_nowait((request, to, correlation, call_id))
+        except queue.Full:
+            pass
+
+    def _on_remote(self, message):
+        try:
+            data = json.loads(message.payload)
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            return
+        request = data.get("request") if isinstance(data, dict) else None
+        to = data.get("response_topic") if isinstance(data, dict) else None
+        if not isinstance(request, dict) or request.get("method") not in self.methods \
+                or not isinstance(to, str) or not REMOTE_RESPONSE.fullmatch(to):
+            return
+        if message.correlation is not None and len(message.correlation) > MAX_CORRELATION:
+            return
+        call_id = request.get("id")
+        # Without an id only a topic of its own tells the client which call the answer belongs to.
+        if call_id is None and to.endswith("/response"):
+            to = None
+        try:
+            self.requests.put_nowait((request, to, message.correlation, call_id))
         except queue.Full:
             pass
 

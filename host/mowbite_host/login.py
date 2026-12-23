@@ -55,7 +55,15 @@ HA_WRITES = ("rpc/request", "action")
 # No topic a client may read may take in these: requests of others, which carry their client ids, and what only the
 # host and the bridge speak.
 UNREADABLE = ("rpc/request", "mowbite/auth/request", "mowbite/auth/session/x", "mowbite/stop",
-              "mowbite/host/confirmed", "mowbite/host/event", "rpc/app/x/request", "rpc/app/x/response")
+              "mowbite/host/confirmed", "mowbite/host/event", "rpc/app/x/request", "rpc/app/x/response",
+              "rpc/remote/x/request", "rpc/remote/x/response", "mowbite/host/remote/request",
+              "mowbite/remote/auth/request", "mowbite/remote/auth/session/x")
+# The listener for away from home (G103): the login has topics of its own there, so the host knows the way, and every
+# request goes over rpc/remote. No rpc/request, no action, no teleop.
+REMOTE_ANTEROOM = ("topic read mowbite/auth/status", "topic write mowbite/remote/auth/request",
+                   "topic write mowbite/stop")
+REMOTE_PATTERNS = ("pattern read mowbite/auth/response/%c", "pattern read mowbite/stop/response/%c",
+                   "pattern write mowbite/remote/auth/session/%u")
 
 
 class AuthRefused(Refused):
@@ -138,12 +146,34 @@ def password_file(accounts):
     return "".join(f"{user_of(a)}:{a['key_hash']}\n" for a in accounts)
 
 
-def rights_file(accounts, read_topics):
-    """The rights of the outer listeners: anonymous only the anteroom, d-* and ha-* the topics of read_topics. No
-    deny lines: in mosquitto a deny also stops writing."""
+def _check_topics(read_topics):
     for topic in read_topics:
         if any(_matches(topic, closed) for closed in UNREADABLE) or topic.startswith("mowbite/auth/"):
             raise ValueError(f"{topic} would let a client read requests of others")
+
+
+def remote_rights_file(state, accounts, read_topics):
+    """The rights of the listener for away from home: what is read are read_topics and the own answers, also while the
+    login is open. Then anyone sends requests on the branch of its client id, else each account of the app on its own;
+    Home Assistant has the anteroom only."""
+    _check_topics(read_topics)
+    lines = ["# Made by mowbite-host at every start, for away from home; changes here are lost.",
+             *REMOTE_ANTEROOM, *REMOTE_PATTERNS]
+    reads = [f"topic read {t}" for t in read_topics]
+    if state == "open":
+        lines += [*reads, "pattern write rpc/remote/%c/request", "pattern read rpc/remote/%c/response/#"]
+    for account in accounts if state != "open" else ():
+        user = user_of(account)
+        lines += ["", f"user {user}", *REMOTE_ANTEROOM]
+        if account["kind"] != "ha":
+            lines += [*reads, f"topic write rpc/remote/{user}/request", f"topic read rpc/remote/{user}/response/#"]
+    return "\n".join(lines) + "\n"
+
+
+def rights_file(accounts, read_topics):
+    """The rights of the outer listeners: anonymous only the anteroom, d-* and ha-* the topics of read_topics. No
+    deny lines: in mosquitto a deny also stops writing."""
+    _check_topics(read_topics)
     lines = ["# Made by mowbite-host from its list of accounts at every start; changes here are lost.",
              *ANTEROOM_RIGHTS, *PATTERNS]
     for account in accounts:

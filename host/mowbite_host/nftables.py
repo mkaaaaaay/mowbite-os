@@ -11,9 +11,12 @@ Devices at the repeater (hotspot.py) are in the home WLAN through the mower: IPv
 home WLAN, and between two devices of the access point, each only from an address the helper of the unit took for a
 device; nothing over the mobile interface. While the repeater is off nothing is forwarded from or to its interface.
 
+From the tunnel (remote.py) a device reaches over IPv4 the ports for away from home and nothing else of the mower, and
+nothing is forwarded from or to it.
+
 The table belongs to this service and is always set as a whole in one transaction: the kernel holds the old rules or
-the new ones, never a part. Its rules come in parts (mobile, repeater), each held by the thread that needs it; a part
-that changes sets the whole table anew. After setting, and at every later check, it is read back and compared with
+the new ones, never a part. Its rules come in parts (mobile, repeater, tunnel), each held by the thread that needs it; a
+part that changes sets the whole table anew. After setting, and at every later check, it is read back and compared with
 what was asked for; anything else in it is replaced. Tables of others stay as they are: a rule of theirs cannot let
 through what a chain here drops.
 """
@@ -36,10 +39,10 @@ ICMP_TYPES = ("echo-reply", "destination-unreachable", "time-exceeded")
 # Base chains, each a filter at its hook of the same name, priority 0; packets pass unless a rule drops them. A table
 # holds those that have rules.
 BASE = ("input", "forward")
-MOBILE, REPEATER = "mobile", "repeater"
+MOBILE, REPEATER, TUNNEL = "mobile", "repeater", "tunnel"
 # The parts of the table in the order of their rules in a base chain; a part is {chain: [rule]}, each rule the list of
 # its expressions as libnftables prints them.
-PARTS = (MOBILE, REPEATER)
+PARTS = (MOBILE, REPEATER, TUNNEL)
 ACCEPT, DROP = {"accept": None}, {"drop": None}
 
 
@@ -117,6 +120,24 @@ def repeater_on(iface, way):
             "forward": [[from_ap, _jump(REPEATER)], [from_ap, to_way, ACCEPT], [from_ap, to_ap, ACCEPT],
                         [from_ap, DROP], [from_way, to_ap, ipv4, ACCEPT], [to_ap, DROP], [from_way, to_way, DROP]],
             REPEATER: checks}
+
+
+def tunnel(net, tcp, udp):
+    """The part for the interface net of the tunnel. tcp, udp: the ports a device away from home reaches. The mower
+    opens no connection there itself, so no answers come in."""
+    _interface(net)
+    if not tcp or any(isinstance(port, bool) or not isinstance(port, int) or not 0 < port < EPHEMERAL_LOW
+                      for port in (*tcp, *udp)):
+        raise ValueError((tcp, udp))
+    from_net = _match(_meta("iifname"), net)
+    chain = [[_match(_meta("nfproto"), "ipv4", "!="), DROP]]
+    chain += [[_match(_payload("tcp", "dport"), port), ACCEPT] for port in tcp]
+    chain += [[_match(_payload("udp", "dport"), port), ACCEPT] for port in udp]
+    # Without destination-unreachable a path with a smaller MTU swallows what the mower sends.
+    chain += [[_match(_payload("icmp", "type"), kind), ACCEPT] for kind in ("echo-request", "destination-unreachable")]
+    chain.append([DROP])
+    return {"input": [[from_net, _jump(TUNNEL)]],
+            "forward": [[from_net, DROP], [_match(_meta("oifname"), net), DROP]], TUNNEL: chain}
 
 
 def merged(parts):
@@ -212,12 +233,13 @@ class Program:
 
 
 class Table:
-    """The table and the parts it holds now; one for the whole service, its threads share it."""
+    """The table and the parts it holds now; one for the whole service, its threads share it. always: parts that are in
+    it from the first time it is set, whoever sets it."""
 
-    def __init__(self, nft=None):
+    def __init__(self, nft=None, always=None):
         self.nft = nft or Program()
         self._lock = threading.Lock()
-        self._parts = {}
+        self._parts = dict(always or {})
 
     # The table as it is now in the form of expected(); None when it cannot be read (as before the first load).
     def _current(self):

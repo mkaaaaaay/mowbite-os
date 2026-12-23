@@ -44,3 +44,13 @@ def mosquitto(folder, port):
         except OSError:
             time.sleep(0.05)
     return process
+
+
+# Ends a mosquitto: it can miss a signal that comes right before it waits for the next message.
+def end(process):
+    process.terminate()
+    try:
+        process.wait(5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()

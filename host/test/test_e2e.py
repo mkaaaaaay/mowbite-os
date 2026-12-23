@@ -172,8 +172,7 @@ class EndToEnd(unittest.TestCase):
             except ProcessLookupError:
                 pass
         self.app.stop()
-        self.mosquitto.terminate()
-        self.mosquitto.wait()
+        support.end(self.mosquitto)
         if os.environ.get("E2E_KEEP"):
             print(f"kept {self.root}")
         else:

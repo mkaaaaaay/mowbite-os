@@ -98,6 +98,11 @@ class Paths:
         self.hotspot_dir = p + "/userdata/mowbite-hotspot"
         self.hotspot_lease = p + "/run/mowbite/hotspot.lease"
         self.hotspot_state = p + "/run/mowbite/hotspot.state"
+        # The tunnel for away from home (remote.py): its settings and the key of the mower (root only), the folder of its
+        # socket, what the kernel needs for it.
+        self.remote_dir = p + "/userdata/mowbite-remote"
+        self.remote_run = p + "/run/mowbite-remote"
+        self.tun = p + "/dev/net/tun"
         # SSH of the owner (ssh.py): only where MowBite's sshd_config.d is; the password of root in shadow.
         self.sshd_mowbite = p + "/etc/ssh/sshd_config.d/mowbite.conf"
         self.shadow = p + "/etc/shadow"
@@ -114,6 +119,8 @@ class Paths:
         self.mosquitto_conf = p + "/etc/mosquitto/mosquitto.conf"
         self.mosquitto_unit = p + "/usr/lib/systemd/system/mosquitto.service"
         self.broker_files = p + "/etc/mosquitto/mowbite"
+        # There while the broker runs an older configuration than the one written; gone with a boot, as that broker is.
+        self.broker_due = p + "/run/mowbite/broker.due"
         self.bridge_key = p + "/etc/mowbite/broker/bridge.key"
         self.login_press = p + "/run/mowbite-host/login-press"
         # Written by MowBite OS in its data_dir (mowbite_hold, stack.py).

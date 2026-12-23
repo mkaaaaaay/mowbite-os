@@ -3,8 +3,9 @@ and rights files from the login list (login.py), answers auth.* on the anteroom 
 the broker when the login is armed or disarmed.
 
 The configuration never changes with the state: an internal listener on 127.0.0.1:1884 for the bridge and the host,
-each with a key of its own, and the outer listeners 1883 and 9001, which allow everything anonymously while the login
-is open and only the anteroom once it is armed. Accounts change by a reload (SIGHUP), which drops a client whose
+each with a key of its own, the outer listeners 1883 and 9001, which allow everything anonymously while the login is
+open and only the anteroom once it is armed, and 9002 for away from home (login.remote_rights_file), which never allows
+more than rpc/remote and STOP. Accounts change by a reload (SIGHUP), which drops a client whose
 account is gone; arming and disarming restart the broker, which drops every connection.
 
 A mower whose broker still runs another configuration is migrated: the host writes this one and restarts the broker
@@ -25,6 +26,9 @@ STATUS = "mowbite/auth/status"
 REQUEST = "mowbite/auth/request"
 RESPONSE = "mowbite/auth/response/"
 SESSION = "mowbite/auth/session/"
+# The same from away: only the listener 9002 allows them, and it does not allow the ones above.
+REMOTE_REQUEST = "mowbite/remote/auth/request"
+REMOTE_SESSION = "mowbite/remote/auth/session/"
 # What the broker takes at most, so that nobody in the network fills its memory: bytes of a message (the bridge reads
 # requests up to 4 MB and answers with up to 1 MB) and connections of each outer listener. A larger message is dropped.
 MESSAGE_LIMIT = 16000000
@@ -36,6 +40,7 @@ EVENT = "mowbite/host/event"
 CLIENT = re.compile(r"[A-Za-z0-9._-]{1,64}")
 SESSION_USER = re.compile(r"(?:d|ha)-[a-z0-9]{10}")
 INTERNAL_PORT = 1884
+REMOTE_PORT = 9002
 INTERNAL_USERS = ("bridge", "host")
 # How many clients the broker has; with the status of the bridge the count of clients from outside while open.
 CLIENTS = "$SYS/broker/clients/connected"
@@ -43,7 +48,8 @@ BRIDGE_STATUS = "mowbite/bridge/status"
 # Calls only in the box once a password is set: of the host itself and of the OS. notify.get goes both ways, outside
 # without the topic and the phones (the bridge holds them back); so does notify.test, whose address or number is
 # personal.
-CONFIRM_HOST = ("host.esim_add", "host.kernel_probe", "host.ssh", "host.usb_mode", "host.wifi_set")
+CONFIRM_HOST = ("host.esim_add", "host.kernel_probe", "host.remote_forget", "host.remote_login",
+                "host.remote_set", "host.ssh", "host.usb_mode", "host.wifi_set")
 CONFIRM_OS = ("ntrip.set", "notify.set", "notify.push_add", "notify.push_remove", "notify.sms_add",
               "notify.sms_remove")
 # Calls of the host that exist in the box only, and only for a device of the app (not Home Assistant).
@@ -89,6 +95,14 @@ def topics_of_os(paths, folder=None):
     return topics
 
 
+def home_only(paths, method):
+    """Whether the installed OS allows the method only at home (home_only of x-methods); True where it does not say."""
+    schema = files.read_json(os.path.join(paths.os.current, SCHEMA_PATH), SCHEMA_MAX)
+    methods = (schema or {}).get("x-methods")
+    entry = methods.get(method) if isinstance(methods, dict) else None
+    return not (isinstance(entry, dict) and entry.get("home_only") is False)
+
+
 def new_key():
     return box.b64(os.urandom(KEY_BYTES))
 
@@ -99,8 +113,8 @@ class BrokerFiles:
     def __init__(self, paths, run):
         self.paths, self.run = paths, run
         self.folder = paths.broker_files
-        # internal, MQTT, WebSocket
-        self.ports = (INTERNAL_PORT, 1883, 9001)
+        # internal, MQTT, WebSocket, WebSocket for away from home
+        self.ports = (INTERNAL_PORT, 1883, 9001, REMOTE_PORT)
 
     def path(self, name):
         return os.path.join(self.folder, name)
@@ -110,7 +124,7 @@ class BrokerFiles:
 
     def conf(self):
         f = self.folder
-        internal, mqtt, ws = self.ports
+        internal, mqtt, ws, remote = self.ports
         return ("# Broker of MowBite OS, written by mowbite-host at every start; changes here are lost.\n"
                 "# Internal listener for the bridge and the host; the outer ones anonymous only as far as the login\n"
                 "# allows. Nothing is kept over a restart.\n"
@@ -122,7 +136,9 @@ class BrokerFiles:
                 f"listener {mqtt}\nmax_connections {OUTER_CONNECTIONS}\nallow_anonymous true\n"
                 f"password_file {f}/external.passwd\nacl_file {f}/external.acl\n\n"
                 f"listener {ws}\nprotocol websockets\nmax_connections {OUTER_CONNECTIONS}\nallow_anonymous true\n"
-                f"password_file {f}/external.passwd\nacl_file {f}/external.acl\n")
+                f"password_file {f}/external.passwd\nacl_file {f}/external.acl\n\n"
+                f"listener {remote}\nprotocol websockets\nmax_connections {OUTER_CONNECTIONS}\nallow_anonymous true\n"
+                f"password_file {f}/external.passwd\nacl_file {f}/remote.acl\n")
 
     def _write(self, path, text, mode=0o640):
         old = files.read_text(path)
@@ -173,18 +189,27 @@ class BrokerFiles:
             return False
 
     def external(self, state, accounts, read_topics):
-        """Both outer files for the state; True when one changed."""
+        """The files of the outer listeners for the state; True when one changed."""
         if state == "open":
             passwd, acl = "", "# The login is open: anyone may do anything, as without a login.\ntopic readwrite #\n"
         else:
             passwd, acl = login.password_file(accounts), login.rights_file(accounts, read_topics)
-        changed = self._write(self.path("external.passwd"), passwd)
-        return self._write(self.path("external.acl"), acl) or changed
+        try:
+            remote = login.remote_rights_file(state, accounts, read_topics)
+        except ValueError as error:
+            print(f"login: nothing is allowed from away: {error}", flush=True)
+            remote = "# Nothing: the topics of the OS would let a client read requests of others.\n"
+        changed = [self._write(self.path(name), text) for name, text in
+                   (("external.passwd", passwd), ("external.acl", acl), ("remote.acl", remote))]
+        return any(changed)
 
     def write_conf(self):
-        """True when the configuration changed and the broker has to start again to take it."""
+        """True when the broker has to start again to take the configuration: it changed now, or before the host ended
+        while it waited for the mower to rest."""
         if files.read_text(self.paths.mosquitto_conf) == self.conf():
-            return False
+            return os.path.exists(self.paths.broker_due)
+        os.makedirs(os.path.dirname(self.paths.broker_due), exist_ok=True)
+        files.write_new(self.paths.broker_due, "")
         files.write_new(self.paths.mosquitto_conf, self.conf(), mode=0o644)
         return True
 
@@ -199,6 +224,7 @@ class BrokerFiles:
         code, _, err = self.run(["systemctl", "restart", "mosquitto.service"], timeout=60)
         if code != 0:
             raise OSError(f"restart of the broker: {err or code}")
+        files.remove(self.paths.broker_due)
 
 
 class Tones:
@@ -268,6 +294,8 @@ class Auth:
         self._switching = None
         self._done = []
         self._events = []
+        # The folder of the OS whose topics the files of the broker carry.
+        self._os_folder = None
         self.login = login.Login(paths.login, at_rest=at_rest, note=self._events.append,
                                  apply_accounts=self._apply, info=info, clock=clock, armable=self._armable)
 
@@ -281,7 +309,7 @@ class Auth:
             return self.mode
         self.host_key = new_key()
         self.files.internal(self.host_key)
-        self.files.external(self.login.state, self.login.accounts(), self._topics_for(self.login.state))
+        self._external(self.login.state, self.login.accounts())
         if not self.files.write_conf():
             self.files.reload()
             self.mode = "login"
@@ -297,12 +325,19 @@ class Auth:
         return (INTERNAL_PORT, "host", self.host_key) if self.mode == "login" else None
 
     def subscriptions(self):
-        return [(REQUEST, 1), (SESSION + "+", 1), (CLIENTS, 0), (BRIDGE_STATUS, 0)] if self.mode == "login" else []
+        if self.mode != "login":
+            return []
+        return [(REQUEST, 1), (SESSION + "+", 1), (REMOTE_REQUEST, 1), (REMOTE_SESSION + "+", 1), (CLIENTS, 0),
+                (BRIDGE_STATUS, 0)]
+
+    def _external(self, state, accounts):
+        self._os_folder = os.path.realpath(self.paths.os.current)
+        return self.files.external(state, accounts, self.read_topics())
 
     def _apply(self, accounts):
         if self.mode == "none":
             return
-        if self.files.external(self.login.state, accounts, self._topics_for(self.login.state)):
+        if self._external(self.login.state, accounts):
             self.files.reload()
             # The broker takes the files within a moment; the answer waits for it.
             time.sleep(0.2)
@@ -310,16 +345,18 @@ class Auth:
     # Messages ------------------------------------------------------------------------------------------------------
 
     def routed(self, message):
-        """(user or None, request) of a message on an auth topic, None for any other or one to drop. The count of
-        clients is taken on the way."""
+        """(user or None, request, from away) of a message on an auth topic, None for any other or one to drop. The
+        count of clients is taken on the way."""
         if self._counted(message):
             return None
         if self.mode != "login" or message.retained:
             return None
-        if message.topic == REQUEST:
+        remote = message.topic.startswith((REMOTE_REQUEST, REMOTE_SESSION))
+        session = REMOTE_SESSION if remote else SESSION
+        if message.topic == (REMOTE_REQUEST if remote else REQUEST):
             user = None
-        elif message.topic.startswith(SESSION) and SESSION_USER.fullmatch(message.topic[len(SESSION):]):
-            user = message.topic[len(SESSION):]
+        elif message.topic.startswith(session) and SESSION_USER.fullmatch(message.topic[len(session):]):
+            user = message.topic[len(session):]
         else:
             return None
         try:
@@ -329,7 +366,7 @@ class Auth:
         if not isinstance(request, dict) or not isinstance(request.get("client"), str) \
                 or not CLIENT.fullmatch(request["client"]) or not isinstance(request.get("method"), str):
             return None
-        return user, request
+        return user, request, remote
 
     def _counted(self, message):
         try:
@@ -349,8 +386,9 @@ class Auth:
             return None
         return max(0, self._sys_clients - 1 - (1 if self._bridge_online else 0))
 
-    def handle(self, user, request, host_call):
-        """Answers on the client's own topic; host_call(method, params) runs host.* of the service."""
+    def handle(self, user, request, remote, host_call):
+        """Answers on the client's own topic; host_call(method, params) runs host.* of the service. remote: it came
+        from away, where the box takes no call the OS allows only at home."""
         params = request.get("params")
         params = {} if params is None else params
         try:
@@ -363,7 +401,7 @@ class Auth:
                 result = self.login.anteroom(method, params)
             else:
                 result = self.login.session(method, params, user,
-                                            call=lambda m, p, u: self._inside(host_call, m, p, u))
+                                            call=lambda m, p, u: self._inside(host_call, m, p, u, remote))
             reply = {"result": {**result, "now": int(self.clock())}}
         except login.AuthRefused as why:
             reply = {"error": self.login.error_of(why)}
@@ -383,7 +421,9 @@ class Auth:
                                     code=login.INVALID_PARAMS if why.reason == "INVALID" else -32600) from None
         return result if isinstance(result, dict) else {"result": result}
 
-    def _inside(self, host_call, method, params, user):
+    def _inside(self, host_call, method, params, user, remote):
+        if remote and method in (*CONFIRM_HOST, *APP_BOX_HOST, *IN_BOX_OS) and home_only(self.paths, method):
+            raise login.AuthRefused("HOME_ONLY", f"{method} goes only at home, in the network of the mower")
         if method in CONFIRM_HOST:
             return self._host(host_call, method, params)
         if method in APP_BOX_HOST:
@@ -424,6 +464,10 @@ class Auth:
             files.remove(self.paths.login_press)
             self.press("console")
         self.login.tick()
+        # A newer or older OS names other topics; the broker takes them without a restart of the host.
+        if self._switching is None and not self._done \
+                and os.path.realpath(self.paths.os.current) != self._os_folder:
+            self._apply(self.login.accounts())
         while self._done:
             ok, why = self._done.pop(0)
             self._switching = None
@@ -509,7 +553,7 @@ class Auth:
         after = "unset" if doing == "arming" else "open"
         why = ""
         try:
-            self.files.external(after, [] if after == "open" else self.login.accounts(), self._topics_for(after))
+            self._external(after, [] if after == "open" else self.login.accounts())
             since = self.clock()
             self.files.restart()
             deadline = time.monotonic() + SWITCH_S
@@ -522,7 +566,7 @@ class Auth:
         except Exception as error:  # noqa: BLE001
             why = f"{type(error).__name__}: {error}"
         try:
-            self.files.external(before, self.login.accounts(), self._topics_for(before))
+            self._external(before, self.login.accounts())
             self.files.restart()
         except Exception as error:  # noqa: BLE001
             why += f"; going back: {type(error).__name__}: {error}"
@@ -545,6 +589,3 @@ class Auth:
         if not self.read_topics():
             return "the installed OS cannot run behind a login"
         return None
-
-    def _topics_for(self, state):
-        return [] if state == "open" else self.read_topics()

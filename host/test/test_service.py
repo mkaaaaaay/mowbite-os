@@ -80,6 +80,55 @@ class HostBase(Base):
         self.assertEqual(self.run_update("os")["result"], "installed")
 
 
+class RemoteTest(HostBase):
+    """What the bridge hands on of rpc/remote, after it took out what goes only at home."""
+
+    def remote(self, method, to="rpc/remote/phone/response", call_id="1", correlation=None, retained=False, **more):
+        call = {"request": {"jsonrpc": "2.0", "id": call_id, "method": method, **more}, "response_topic": to}
+        return self.raw(json.dumps(call).encode(), correlation, retained)
+
+    def raw(self, payload, correlation=None, retained=False):
+        self.published.sent.clear()
+        self.host.on_message(Message(service.REMOTE_CALL, payload, retained, None, correlation))
+        while not self.host.requests.empty():
+            self.host.handle(*self.host.requests.get())
+        return [s for s in self.published.sent if s[0].startswith("rpc/")]
+
+    def test_the_answer_goes_back_the_same_way(self):
+        for to in ("rpc/remote/phone/response", "rpc/remote/d-abcdefghij/response/call-1"):
+            (topic, answer, retain, correlation), = self.remote("update.status", to, correlation=b"c1")
+            self.assertEqual((topic, retain, correlation), (to, False, b"c1"))
+            self.assertEqual((answer["id"], answer["result"]["phase"]), ("1", "idle"))
+        self.assertEqual(self.remote("update.status", params=[1])[0][1]["error"]["data"]["reason"], "INVALID")
+        self.assertEqual(self.remote("update.status", call_id=None), [])
+        self.assertEqual(len(self.remote("update.status", "rpc/remote/phone/response/x", call_id=None)), 1)
+
+    def test_nothing_else_is_answered(self):
+        self.assertEqual(self.remote("mowing.start"), [])
+        self.assertEqual(self.remote("update.status", retained=True), [])
+        self.assertEqual(self.remote("update.status", correlation=b"x" * 1025), [])
+        for to in (None, 5, "rpc/response", "rpc/response/a", "robot_state/json", "rpc/remote/a/b/response",
+                   "rpc/remote/+/response", "rpc/remote/a/request", "rpc/remote/a/response/", "rpc/app/a/response"):
+            self.assertEqual(self.remote("update.status", to), [], to)
+        for payload in (b"{", b"\xff", b"[]", b"5", b'{"request": 5}', b'{"request": {"method": "update.status"}}',
+                        b"[" * 100000):
+            self.assertEqual(self.raw(payload), [], payload[:40])
+
+    # A new WLAN is kept once someone reached the mower over it; from away it may be the modem.
+    def test_a_call_from_away_tells_nothing_about_the_wlan(self):
+        reached = []
+        self.host.wifi.reached = lambda: reached.append(1)
+        self.assertEqual(len(self.remote("update.status")), 1)
+        self.assertEqual(reached, [])
+        self.host.auth = auth.Auth(self.paths, None, at_rest=lambda: None, quiet=lambda: False, info=lambda: {})
+        self.host.auth.mode = "login"
+        request = json.dumps({"method": "auth.start", "client": "phone"}).encode()
+        self.host.on_message(Message(auth.REMOTE_REQUEST, request, False))
+        self.assertEqual((reached, self.host.requests.qsize()), ([], 1))
+        self.host.on_message(Message(auth.REQUEST, request, False))
+        self.assertEqual((reached, self.host.requests.qsize()), ([1], 2))
+
+
 class RequestTest(HostBase):
     def test_only_its_methods_and_each_once(self):
         self.assertEqual(self.ask("rpc.methods"), [])
@@ -1242,6 +1291,84 @@ class FakeHotspot:
         return self.status()
 
 
+class FakeRemote:
+    """remote.Remote as the service sees it."""
+    PAGE = "https://login.example/a/1"
+
+    def __init__(self):
+        self.enabled, self.state, self.calls = False, "off", []
+
+    def status(self):
+        return {"enabled": self.enabled, "state": self.state}
+
+    def set(self, params):
+        self.calls.append(("set", params))
+        self.enabled = params["enabled"]
+        self.state = "connecting" if self.enabled else "off"
+        return self.status()
+
+    def login(self, params):
+        self.calls.append(("login", params))
+        self.enabled, self.state = True, "needs_login"
+        return {**self.status(), "url": self.PAGE}
+
+    def forget(self, params):
+        self.calls.append(("forget", params))
+        return self.set({"enabled": False})
+
+
+class TunnelTest(HostBase):
+    """The way from away in the service: its methods, its topic, the page for signing in only in the answer."""
+
+    def with_tunnel(self):
+        away = FakeRemote()
+        self.host = service.Host(self.paths, self.updater, self.watch, self.fake, self.published, remote=away)
+        return away
+
+    def shown(self):
+        return [(payload, retain) for topic, payload, retain, *_ in self.published.sent
+                if topic == service.HOST_REMOTE]
+
+    def test_a_host_without_the_broker_offers_nothing(self):
+        for method in service.REMOTE_METHODS:
+            self.assertNotIn(method, self.host.host_status()["methods"])
+            self.assertEqual(self.ask(method, {}), [])
+        self.host.look()
+        self.host.connected()
+        self.assertEqual(self.shown(), [])
+
+    def test_the_topic_follows_the_calls_and_the_tunnel(self):
+        away = self.with_tunnel()
+        self.assertLessEqual(set(service.REMOTE_METHODS), set(self.host.host_status()["methods"]))
+        self.host.connected()
+        self.assertEqual(self.shown(), [({"enabled": False, "state": "off"}, True)])
+        self.host.look()
+        self.assertEqual(len(self.shown()), 1)
+        self.assertEqual(self.host.host_call("host.remote_login", {})["url"], away.PAGE)
+        self.assertEqual(self.shown()[-1], ({"enabled": True, "state": "needs_login"}, True))
+        self.assertNotIn(away.PAGE, json.dumps([str(s) for s in self.published.sent]))
+        away.state = "on"
+        self.host.look()
+        self.assertEqual(self.shown()[-1][0]["state"], "on")
+        self.host.host_call("host.remote_forget", {})
+        self.assertEqual(self.shown()[-1][0], {"enabled": False, "state": "off"})
+        self.assertEqual(self.host.host_call("host.remote_get", {}), away.status())
+        # A broker that started anew gets it again.
+        before = len(self.shown())
+        self.host.connected()
+        self.assertEqual(len(self.shown()), before + 1)
+        self.assertEqual([name for name, _ in away.calls], ["login", "forget", "set"])
+
+    # They go from away too, and what hands over the mower asks for the password once more.
+    def test_what_the_interface_says(self):
+        here = os.path.dirname(os.path.realpath(__file__))
+        with open(os.path.join(here, "..", "..", "src", "mowbite_api", "api.schema.json")) as f:
+            methods = json.load(f)["x-methods"]
+        for name in service.REMOTE_METHODS:
+            self.assertIs(methods[name]["home_only"], False, name)
+        self.assertEqual(set(service.REMOTE_METHODS) - set(auth.CONFIRM_HOST), {"host.remote_get"})
+
+
 class HotspotTest(HostBase):
     """The repeater in the service: its state in the status, its calls only from the box."""
 
@@ -1810,8 +1937,7 @@ class BrokerTest(unittest.TestCase):
         self.mosquitto = support.mosquitto(self.dir, self.port)
 
     def tearDown(self):
-        self.mosquitto.terminate()
-        self.mosquitto.wait()
+        support.end(self.mosquitto)
         shutil.rmtree(self.dir)
 
     def client(self, name, subscriptions, will=None):
@@ -1964,8 +2090,7 @@ class ArmedBrokerTest(CallsBase):
 
         def start_broker():
             if self.process:
-                self.process.terminate()
-                self.process.wait()
+                support.end(self.process)
             self.process = subprocess.Popen(["mosquitto", "-c", self.paths.mosquitto_conf],
                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             deadline = time.time() + 5
@@ -1987,8 +2112,8 @@ class ArmedBrokerTest(CallsBase):
         self.auth = auth.Auth(self.paths, self.commands, at_rest=lambda: None, quiet=lambda: False,
                               info=lambda: {"name": None, "platform": "tron"},
                               read_topics=lambda: [service.HOST_STATUS, service.UPDATE_STATUS])
-        self.auth.files.ports = (support.free_port(), support.free_port(), support.free_port())
-        internal, outer, _ = self.auth.files.ports
+        self.auth.files.ports = tuple(support.free_port() for _ in range(4))
+        internal, outer, *_ = self.auth.files.ports
         self.device_key = "devicekey"
         self.auth.login.state = "unset"
         self.auth.login._accounts.append({**self.DEVICE, "key_hash": auth.key_line(self.device_key)})
@@ -2019,8 +2144,7 @@ class ArmedBrokerTest(CallsBase):
         self.loop.join(5)
         self.client.stop()
         if self.process:
-            self.process.terminate()
-            self.process.wait()
+            support.end(self.process)
         super().tearDown()
 
     # The app as it connects once signed in: its client id, MQTT 5, its own response topic and the retained statuses.

@@ -15,7 +15,7 @@ import time
 
 import mowbite_boot
 from mowbite_host import (auth, broker, carrier, cellular, command, gate, hotspot, installer, modem, net, nftables,
-                          origin, os_state, paths, service, updater, wifi)
+                          origin, os_state, paths, remote, service, updater, wifi)
 
 
 # The socket of systemd for this service (Type=notify, WatchdogSec), none outside one. Taken out of the environment:
@@ -125,7 +125,8 @@ def run():
         login.mode = "none"
     # The topics of the modem also where there is none: the platform is known only after the attach.
     client, rpc, check = broker.attach(where, "mowbite-host",
-                                       [("rpc/request", 1), *((t, 1) for t in service.CELLULAR_TOPICS),
+                                       [("rpc/request", 1), (service.REMOTE_CALL, 1),
+                                        *((t, 1) for t in service.CELLULAR_TOPICS),
                                         *login.subscriptions()],
                                        other=lambda m: host and host.on_message(m),
                                        on_connect=lambda: host and host.connected(),
@@ -153,8 +154,8 @@ def run():
         except Exception as error:  # noqa: BLE001
             print(f"{name}: {type(error).__name__}: {error}", flush=True)
     tool.login_needs = login.target_refusal
-    # One table of rules for the service: the modem and the repeater each hold their part of it.
-    table = nftables.Table()
+    # One table of rules for the service: the modem, the repeater and the tunnel each hold their part of it.
+    table = nftables.Table(always={nftables.TUNNEL: nftables.tunnel(remote.INTERFACE, remote.TCP, remote.UDP)})
     mobile = mobile_of(where, tool.platform(), client.publish, lambda: host.login_rest() is None, table)
     if mobile and tool.net:
         tool.net.may_download = mobile.downloads_allowed
@@ -164,14 +165,20 @@ def run():
                                    login_state=lambda: login.login.state if login.mode == "login" else None,
                                    at_rest=lambda: host.login_rest() is None,
                                    setup_open=lambda: host.gesture.until() is not None)
+    away = None
+    if login.mode != "none":
+        away = remote.Remote(where, table, ready=lambda: login.mode == "login", event=tool.on_event)
     host = service.Host(where, tool, os_state.OsWatch(where, service_os, tool), service_os, client.publish,
-                        auth=login if login.mode != "none" else None, cellular=mobile, hotspot=repeater)
+                        auth=login if login.mode != "none" else None, cellular=mobile, hotspot=repeater,
+                        remote=away)
     host.restart_self = lambda: stopping.append(True)
     client.start()
     if mobile:
         mobile.start()
     if repeater:
         repeater.start()
+    if away:
+        away.start()
     settle = Settle(tool, client)
 
     def alive():
@@ -181,6 +188,8 @@ def run():
         host.run(alive=alive, stop=lambda: bool(stopping))
     finally:
         notify("STOPPING=1")
+        if away:
+            away.stop()
         if repeater:
             repeater.stop()
         if mobile:

@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "..", "boot"))
 sys.path.insert(0, HERE)
-from mowbite_host import Refused, auth, box, files, login, paths, srp  # noqa: E402
+from mowbite_host import Refused, auth, box, files, login, paths, remote, srp  # noqa: E402
 from mowbite_host.broker import Message  # noqa: E402
 import support  # noqa: E402
 from test_login import KDF, PASSWORD, key_line, new_secret  # noqa: E402
@@ -85,8 +85,10 @@ class Base(unittest.TestCase):
     def answers(self, client):
         return [json.loads(text) for topic, text, _ in self.sent if topic == auth.RESPONSE + client]
 
-    def ask(self, method, params=None, user=None, client="c1", host_call=None):
+    def ask(self, method, params=None, user=None, client="c1", host_call=None, remote=False):
         topic = auth.REQUEST if user is None else auth.SESSION + user
+        if remote:
+            topic = auth.REMOTE_REQUEST if user is None else auth.REMOTE_SESSION + user
         request = {"jsonrpc": "2.0", "id": "7", "method": method, "params": params or {}, "client": client}
         routed = self.auth.routed(Message(topic, json.dumps(request).encode(), False))
         self.assertIsNotNone(routed)
@@ -109,15 +111,58 @@ class Files(Base):
     # configuration of the compose carrier names the same bounds.
     def test_conf_bounds_messages_and_outer_connections(self):
         conf = self.auth.files.conf()
-        common, inner, mqtt, ws = conf.split("\nlistener ")
+        common, inner, mqtt, ws, remote = conf.split("\nlistener ")
         self.assertIn(f"message_size_limit {auth.MESSAGE_LIMIT}\n", common)
         self.assertNotIn("max_connections", inner)
-        for outer in (mqtt, ws):
+        for outer in (mqtt, ws, remote):
             self.assertIn(f"max_connections {auth.OUTER_CONNECTIONS}\n", outer)
         with open(os.path.join(HERE, "..", "..", "docker", "mower", "mosquitto.conf")) as f:
             carrier = f.read()
         self.assertIn(f"message_size_limit {auth.MESSAGE_LIMIT}\n", carrier.split("\nlistener ")[0])
         self.assertEqual(carrier.count(f"max_connections {auth.OUTER_CONNECTIONS}\n"), 2)
+
+    # Only the listener for away has the rights for away, and it has no other.
+    def test_the_listener_for_away_has_rights_of_its_own(self):
+        listeners = self.auth.files.conf().split("\nlistener ")[1:]
+        self.assertEqual([part.split()[0] for part in listeners], ["1884", "1883", "9001", "9002"])
+        self.assertIn(auth.REMOTE_PORT, remote.TCP)
+        for part in listeners:
+            self.assertEqual("remote.acl" in part, part.startswith("9002"), part)
+        self.assertIn("protocol websockets", listeners[3])
+        self.assertNotIn("external.acl", listeners[3])
+
+    def rights(self, name="remote.acl"):
+        with open(os.path.join(self.paths.broker_files, name)) as f:
+            return f.read().splitlines()
+
+    # Another OS may name other topics: the broker takes them at the next look, without a restart.
+    def test_topics_follow_the_installed_os(self):
+        named = [["robot_state/json"]]
+        self.auth.read_topics = lambda: named[0]
+        for version in ("a", "b"):
+            os.makedirs(os.path.join(self.root, version))
+        os.makedirs(os.path.dirname(self.paths.os.current), exist_ok=True)
+        os.symlink(os.path.join(self.root, "a"), self.paths.os.current)
+        self.auth.prepare(at_rest=True)
+        self.assertIn("topic read robot_state/json", self.rights())
+        named[0] = ["robot_state/json", "extra/json"]
+        self.auth.look()
+        self.assertNotIn("topic read extra/json", self.rights())
+        os.unlink(self.paths.os.current)
+        os.symlink(os.path.join(self.root, "b"), self.paths.os.current)
+        reloads = self.run.count("kill")
+        self.auth.look()
+        self.auth.look()
+        self.assertIn("topic read extra/json", self.rights())
+        self.assertEqual(self.run.count("kill"), reloads + 1)
+
+    # A topic that takes in requests of others: nothing is allowed from away, at home the open login stays open.
+    def test_a_topic_that_reads_along_closes_the_way_from_away(self):
+        for topic in ("#", "rpc/#", "rpc/remote/+/request", "mowbite/host/remote/#", "mowbite/remote/#"):
+            self.auth.read_topics = lambda t=topic: ["robot_state/json", t]
+            self.auth.prepare(at_rest=True)
+            self.assertFalse([line for line in self.rights() if not line.startswith("#")], topic)
+            self.assertIn("topic readwrite #", self.rights("external.acl"))
 
     def test_open_until_the_owner_arms(self):
         self.assertEqual(self.auth.prepare(at_rest=True), "login")
@@ -132,7 +177,7 @@ class Files(Base):
 
     def test_files_are_not_world_readable(self):
         self.auth.prepare(at_rest=True)
-        for name in ("internal.passwd", "external.passwd", "external.acl"):
+        for name in ("internal.passwd", "external.passwd", "external.acl", "remote.acl"):
             mode = os.stat(os.path.join(self.paths.broker_files, name)).st_mode & 0o777
             self.assertEqual(mode, 0o640, name)
         self.assertEqual(os.stat(self.paths.bridge_key).st_mode & 0o777, 0o640)
@@ -167,6 +212,22 @@ class Files(Base):
         self.assertFalse(self.auth.migrate_due(False))
         self.assertTrue(self.auth.migrate_due(True))
         self.assertEqual(self.run.count("restart"), 1)
+
+    def test_a_host_that_starts_anew_still_owes_the_broker_its_restart(self):
+        with open(self.paths.mosquitto_conf, "w") as f:
+            f.write("allow_anonymous true\nlistener 1883\n")
+        self.assertEqual(self.auth.prepare(at_rest=False), "migrate")
+        again = self.make()
+        self.assertEqual(again.prepare(at_rest=False), "migrate")
+        self.assertEqual((self.run.count("restart"), self.run.count("kill")), (0, 0))
+        # A restart that fails is owed as well.
+        self.run.fail = True
+        self.assertRaises(OSError, again.migrate_due, True)
+        self.run.fail = False
+        self.assertEqual(self.make().prepare(at_rest=True), "login")
+        self.assertEqual(self.run.count("restart"), 2)
+        self.assertEqual(self.make().prepare(at_rest=False), "login")
+        self.assertEqual((self.run.count("restart"), self.run.count("kill")), (2, 1))
 
     def test_armed_list_restarts_at_once(self):
         self.auth.prepare(at_rest=True)
@@ -456,6 +517,16 @@ class Flow(Base):
 class AppBox(Flow):
     """Calls of the host that exist in the box only and only for a device of the app."""
 
+    def sign_in(self):
+        a = srp.secret()
+        start = self.ask("auth.start", {"a": box.b64(srp.PROFILE.pad(srp.PROFILE.public_a(a)))})["result"]
+        x = srp.password_x(PASSWORD, box.unb64(start["salt"]), KDF["n"], 8, 1)
+        client = srp.PROFILE.client_session(x, a, box.unb64(start["b"]))
+        grant = box.b64(json.dumps({"kind": "device", "name": "Phone", "key_hash": key_line(b"k" * 32)}).encode())
+        done = self.ask("auth.finish", {"session": start["session"], "m1": box.b64(client.m1), "grant": grant,
+                                        "mac": box.grant_mac(client.K, start["session"], grant)})["result"]
+        return done["user"], x
+
     def box_of(self, user, x):
         a = srp.secret()
         start = self.ask("auth.confirm_start", {"a": box.b64(srp.PROFILE.pad(srp.PROFILE.public_a(a)))},
@@ -473,13 +544,7 @@ class AppBox(Flow):
 
     def test_hotspot_calls_only_for_a_device_in_the_box(self):
         self.set_password()
-        a = srp.secret()
-        start = self.ask("auth.start", {"a": box.b64(srp.PROFILE.pad(srp.PROFILE.public_a(a)))})["result"]
-        x = srp.password_x(PASSWORD, box.unb64(start["salt"]), KDF["n"], 8, 1)
-        client = srp.PROFILE.client_session(x, a, box.unb64(start["b"]))
-        grant = box.b64(json.dumps({"kind": "device", "name": "Phone", "key_hash": key_line(b"k" * 32)}).encode())
-        device = self.ask("auth.finish", {"session": start["session"], "m1": box.b64(client.m1), "grant": grant,
-                                          "mac": box.grant_mac(client.K, start["session"], grant)})["result"]["user"]
+        device, x = self.sign_in()
         self.assertTrue(device.startswith("d-"))
         seen = []
 
@@ -515,6 +580,68 @@ class AppBox(Flow):
             inner = self.call(granted, self.box_of(granted, x), n, method, {}, host_call)
             self.assertEqual(inner["error"]["data"]["reason"], "NOT_APP")
         self.assertEqual(seen, [])
+
+    # From away (G103) the box is without what goes only at home.
+    def box_with_os(self, schema):
+        self.set_password()
+        user, x = self.sign_in()
+        if schema is not None:
+            place = os.path.join(self.paths.os.current, auth.SCHEMA_PATH)
+            os.makedirs(os.path.dirname(place))
+            with open(place, "w") as f:
+                f.write(schema)
+        return user, self.box_of(user, x)
+
+    def outcome(self, user, held, n, method, remote):
+        session, keys = held
+        sealed = box.seal(keys.call, "call", session, n, {"method": method, "params": {}})
+        seen = []
+
+        class Rpc:
+            def answer(self, method, params=None, wait=0, topic=None):
+                seen.append(method)
+                return {"result": {}}
+        self.auth.rpc = Rpc()
+        answer = self.ask("auth.confirmed", {"session": session, "n": n, "box": sealed}, user=user, remote=remote,
+                          host_call=lambda m, p, inside=False: seen.append(m) or {})["result"]
+        inner = box.open_box(keys.result, "result", session, n, answer["box"])
+        return seen, inner.get("error", {}).get("data", {}).get("reason")
+
+    def test_what_goes_only_at_home(self):
+        with open(SCHEMA) as f:
+            schema = f.read()
+        due = {m for m, entry in json.loads(schema)["x-methods"].items() if entry["home_only"]}
+        user, held = self.box_with_os(schema)
+        methods = (*auth.CONFIRM_HOST, *auth.APP_BOX_HOST, *auth.IN_BOX_OS)
+        self.assertLessEqual({"host.ssh", "host.wifi_set", "host.hotspot_set"}, due & set(methods))
+        self.assertIn("HOME_ONLY", json.loads(schema)["x-reasons"]["AUTH_REFUSED"])
+        n = 0
+        for method in methods:
+            for remote in (False, True):
+                n += 1
+                refused = remote and method in due
+                self.assertEqual(self.outcome(user, held, n, method, remote),
+                                 ([], "HOME_ONLY") if refused else ([method], None), (method, remote))
+
+    # An OS that does not say it, or none that can be read: from away the box takes nothing.
+    def test_an_os_that_does_not_say_it(self):
+        for schema in (None, "no json", "{}", '{"x-methods": []}', '{"x-methods": {"host.ssh": {}}}',
+                       '{"x-methods": {"host.ssh": {"home_only": 0}}}'):
+            self.tearDown()
+            self.setUp()
+            user, held = self.box_with_os(schema)
+            self.assertEqual(self.outcome(user, held, 1, "host.ssh", True), ([], "HOME_ONLY"), schema)
+            self.assertEqual(self.outcome(user, held, 2, "host.ssh", False), (["host.ssh"], None), schema)
+
+    # The anteroom answers from away on the same topic as at home.
+    def test_the_anteroom_answers_from_away(self):
+        answer = self.ask("host.confirm_start", remote=True, client="phone", host_call=lambda m, p: {"done": m})
+        self.assertEqual(answer["result"]["done"], "host.confirm_start")
+        self.assertEqual(self.ask("auth.request_window", {"commit": "x"}, remote=True)["error"]["data"]["reason"],
+                         "INVALID")
+        for topic in (auth.REMOTE_REQUEST + "/x", auth.REMOTE_SESSION, auth.REMOTE_SESSION + "x",
+                      auth.REMOTE_SESSION + "d-abcdefghij/x"):
+            self.assertIsNone(self.auth.routed(Message(topic, b'{"method": "auth.start", "client": "c"}', False)))
 
 
 class Targets(Base):
@@ -566,8 +693,8 @@ class BrokerBase(Base):
         super().setUp()
         import paho.mqtt.client as mqtt
         self.mqtt = mqtt
-        self.auth.files.ports = (support.free_port(), support.free_port(), support.free_port())
-        self.internal, self.outer, _ = self.auth.files.ports
+        self.auth.files.ports = tuple(support.free_port() for _ in range(4))
+        self.internal, self.outer, _, self.remote = self.auth.files.ports
         # mosquitto reads its files as the user mosquitto, after it gave up root.
         os.chmod(self.root, 0o755)
         self.process = None
@@ -579,15 +706,15 @@ class BrokerBase(Base):
         for c in self.clients:
             c.loop_stop()
             c.disconnect()
-        if self.process:
-            self.process.terminate()
-            self.process.wait()
+        self.stop_broker()
         super().tearDown()
 
-    def start_broker(self):
+    def stop_broker(self):
         if self.process:
-            self.process.terminate()
-            self.process.wait()
+            support.end(self.process)
+
+    def start_broker(self):
+        self.stop_broker()
         self.process = subprocess.Popen(["mosquitto", "-c", self.paths.mosquitto_conf], stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL)
         self.run.process = self.process
@@ -603,7 +730,8 @@ class BrokerBase(Base):
     def connect(self, port, user=None, password=None, client_id=None, subscribe=()):
         got = []
         state = {"rc": None, "gone": False}
-        c = self.mqtt.Client(client_id=client_id or "t" + secrets.token_hex(4), protocol=self.mqtt.MQTTv311)
+        c = self.mqtt.Client(client_id=client_id or "t" + secrets.token_hex(4), protocol=self.mqtt.MQTTv311,
+                             transport="websockets" if port == self.remote else "tcp")
         if user:
             c.username_pw_set(user, password)
         c.on_connect = lambda cl, u, f, rc: state.update(rc=rc)
@@ -714,6 +842,73 @@ class RealBroker(BrokerBase):
         self.assertEqual([t for t, p in bridge_got if p.startswith(b"from ha")], ["action"])
         _, _, state = self.connect(self.outer, "d-abcdefghij", "wrong")
         self.assertNotEqual(state["rc"], 0)
+
+    # What a client on the listener for away reads and writes of everything there is.
+    def reach(self, client, got, bridge, bridge_got, own):
+        topics = [*TOPICS[:2], "sensors/imu", "rpc/request", "rpc/response", "action", "teleop", "mowbite/stop",
+                  "mowbite/stop/response/" + own, "mowbite/stop/response/other", auth.STATUS, auth.REQUEST,
+                  auth.SESSION + "d-abcdefghij", auth.RESPONSE + own, auth.RESPONSE + "other", auth.REMOTE_REQUEST,
+                  auth.REMOTE_SESSION + "d-abcdefghij", auth.REMOTE_SESSION + "d-klmnopqrst", auth.CONFIRMED,
+                  auth.EVENT, "mowbite/host/status", "mowbite/host/remote/request"]
+        for who in (own, "other", "d-abcdefghij", "d-klmnopqrst"):
+            topics += [f"rpc/{way}/{who}/{end}" for way in ("remote", "app") for end in ("request", "response/x")]
+            topics += [f"rpc/response/{who}", f"rpc/remote/{who}/response"]
+        topics = sorted(set(topics))
+        for topic in ("#", *topics):
+            client.subscribe(topic, 1)
+        time.sleep(0.5)
+        for topic in topics:
+            bridge.publish(topic, "from bridge", qos=1)
+            client.publish(topic, "from away " + topic, qos=1)
+        time.sleep(1)
+        return (sorted({t for t, p in got if p == b"from bridge"}),
+                sorted({t for t, p in bridge_got if p.startswith(b"from away")}))
+
+    # G103: with the login open anyone who reaches the listener sends requests as from away and stops, and reads what
+    # the OS names; never what others send, and never over the ways of home.
+    def test_away_with_the_login_open(self):
+        bridge, bridge_got, _ = self.bridge()
+        away, got, state = self.connect(self.remote, client_id="phone")
+        self.assertEqual(state["rc"], 0)
+        reads, writes = self.reach(away, got, bridge, bridge_got, "phone")
+        self.assertEqual(reads, sorted([
+            "events/json", "robot_state/json", "sensors/imu", auth.STATUS, auth.RESPONSE + "phone",
+            "mowbite/stop/response/phone", "rpc/remote/phone/response", "rpc/remote/phone/response/x"]))
+        self.assertEqual(writes, sorted(["mowbite/stop", auth.REMOTE_REQUEST, "rpc/remote/phone/request"]))
+
+    def test_away_with_the_login_armed(self):
+        self.arm([{"id": "abcdefghij", "kind": "device", "name": "P", "created": 0,
+                   "key_hash": auth.key_line("devicekey")},
+                  {"id": "klmnopqrst", "kind": "ha", "name": "H", "created": 0, "key_hash": auth.key_line("hakey")}])
+        anteroom = [auth.STATUS, auth.RESPONSE + "phone", "mowbite/stop/response/phone"]
+        cases = (
+            (None, None, anteroom, []),
+            ("ha-klmnopqrst", "hakey", anteroom, []),
+            ("d-abcdefghij", "devicekey",
+             [*anteroom, "events/json", "robot_state/json", "sensors/imu", "rpc/remote/d-abcdefghij/response",
+              "rpc/remote/d-abcdefghij/response/x"],
+             ["rpc/remote/d-abcdefghij/request", auth.REMOTE_SESSION + "d-abcdefghij"]))
+        for user, key, reads_due, writes_due in cases:
+            bridge, bridge_got, _ = self.bridge()
+            away, got, state = self.connect(self.remote, user, key, client_id="phone")
+            self.assertEqual(state["rc"], 0)
+            reads, writes = self.reach(away, got, bridge, bridge_got, "phone")
+            self.assertEqual(reads, sorted(reads_due), user)
+            self.assertEqual(writes, sorted(["mowbite/stop", auth.REMOTE_REQUEST, *writes_due]), user)
+            away.disconnect()
+        _, _, state = self.connect(self.remote, "d-abcdefghij", "wrong")
+        self.assertNotEqual(state["rc"], 0)
+
+    # A client id that is a filter opens the branch of nobody else.
+    def test_away_a_client_id_is_no_filter(self):
+        bridge, bridge_got, _ = self.bridge()
+        for client_id in ("+", "#", "a/b"):
+            away, got, _ = self.connect(self.remote, client_id=client_id, subscribe=["rpc/remote/+/response/#"])
+            bridge.publish("rpc/remote/phone/response", "of phone", qos=1)
+            away.publish("rpc/remote/phone/request", "from " + client_id, qos=1)
+            time.sleep(0.4)
+            self.assertFalse(got, client_id)
+        self.assertFalse([p for _, p in bridge_got if p.startswith(b"from")])
 
     def test_revoke_drops_the_connection(self):
         self.arm([{"id": "abcdefghij", "kind": "device", "name": "P", "created": 0,
