@@ -1,7 +1,7 @@
 """Commands from away (rpc/remote) in the whole stack of sim.launch.py on a private mosquitto: a start, going on and the
-way home from a pause wait out their announcement on the spot, any command ends it, a mower that mows turns home at
-once, an emergency with STOP in it is released only from home, a stop over mowbite/stop from away as well, and what
-needs someone at the mower is refused.
+way home from a pause wait out their announcement on the spot, any command or stop ends it, a mower that mows turns
+home at once, an emergency with STOP in it is released only from home, a stop over mowbite/stop from away as well, and
+what needs someone at the mower is refused.
 
 Run in a sourced workspace with mosquitto installed: launch_test /ws/src/mowbite_sim/test/test_remote.py
 """
@@ -148,6 +148,21 @@ class TestRemote(unittest.TestCase):
         self.assertIsNotNone(p.event(since, "REMOTE_CANCELED", 2, source="rpc"), p.events[since:])
         self.assertIsNone(p.event(since, "STATE", ANNOUNCED + 2, state="UNDOCKING"), p.events[since:])
         self.assertEqual(p.robot.current_state, "IDLE")
+
+        # A stop over mowbite/stop during the announcement latches: the mower is about to drive, so not at rest.
+        since, sent = len(p.events), len(self.broker.msgs)
+        self.assertEqual(self.away("mowing.start")["result"].get("announced_s"), ANNOUNCED)
+        self.assertTrue(p.wait(lambda: p.robot.starting, 2), p.robot)
+        self.broker.client.publish("mowbite/stop", json.dumps({"client": "tablet"}), qos=1)
+        answer = self.broker.wait(lambda: next((json.loads(m) for top, m in self.broker.msgs[sent:]
+                                                if top == "mowbite/stop/response/tablet"), None), 2)
+        self.assertTrue(answer and answer["stopped"], answer)
+        self.assertTrue(p.hw.emergency_reason & HardwareStatus.REASON_REMOTE_STOP, p.hw)
+        self.assertIsNotNone(p.event(since, "REMOTE_CANCELED", 2, source="emergency"), p.events[since:])
+        self.assertIsNone(p.event(since, "STATE", ANNOUNCED + 2, state="UNDOCKING"), p.events[since:])
+        self.assertEqual(p.robot.current_state, "IDLE")
+        self.assertIn("result", self.away("emergency.reset"))
+        self.assertTrue(p.wait(lambda: not p.hw.emergency, 5), p.hw)
 
         since = self.assert_announced("mowing.start", "IDLE")
         self.assertIsNotNone(p.event(since, "STATE", 60, state="MOWING"), p.events[since:])
