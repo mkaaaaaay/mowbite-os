@@ -1,5 +1,5 @@
-// The hold for obstacles at the node: obstacles/status into the core, logic/drive_gate for the follower and
-// obstacles/action for the list of mowbite_obstacles; driving around objects.
+// The hold for obstacles at the node: obstacles/status and obstacles/local_status into the core, logic/drive_gate for
+// the follower and obstacles/action for the list of mowbite_obstacles; driving around objects.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -22,6 +22,22 @@ constexpr auto kGatePeriod = std::chrono::milliseconds(100);
 
 using DockMarkerMsg = mowbite_msgs::msg::DockMarker;
 
+ObstacleSample ToSample(const mowbite_msgs::msg::ObstacleStatus& msg) {
+  ObstacleSample sample;
+  sample.sight = msg.sight;
+  sample.slow = msg.slow;
+  sample.watch_sight = msg.watch_sight;
+  sample.watch_reason = msg.watch_reason;
+  sample.watch_source = msg.watch_source;
+  for (const auto& track : msg.tracks) {
+    sample.tracks.push_back({track.id, track.kind, track.confirmed, track.in_view, static_cast<double>(track.ahead),
+                             track.zone, track.x, track.y, static_cast<double>(track.radius),
+                             static_cast<double>(track.sigma), static_cast<double>(track.behind),
+                             track.zone_behind});
+  }
+  return sample;
+}
+
 }  // namespace
 
 void LogicNode::SetUpObstacles() {
@@ -31,6 +47,8 @@ void LogicNode::SetUpObstacles() {
   TellObstacleSensitivityLocked();
   obstacle_sub_ = create_subscription<mowbite_msgs::msg::ObstacleStatus>(
       "obstacles/status", 10, [this](const mowbite_msgs::msg::ObstacleStatus& msg) { OnObstacleStatus(msg); });
+  local_obstacles_sub_ = create_subscription<mowbite_msgs::msg::ObstacleStatus>(
+      "obstacles/local_status", 10, [this](const mowbite_msgs::msg::ObstacleStatus& msg) { OnLocalObstacles(msg); });
   // From the timer of this node: while the logic hangs, no gate goes out and the follower stands.
   gate_timer_ = create_wall_timer(kGatePeriod, [this] {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -55,24 +73,18 @@ void LogicNode::RequestWatchLocked() {
 }
 
 void LogicNode::OnObstacleStatus(const mowbite_msgs::msg::ObstacleStatus& msg) {
-  ObstacleSample sample;
-  sample.sight = msg.sight;
-  sample.slow = msg.slow;
-  sample.watch_sight = msg.watch_sight;
-  sample.watch_reason = msg.watch_reason;
-  sample.watch_source = msg.watch_source;
-  for (const auto& track : msg.tracks) {
-    sample.tracks.push_back({track.id, track.kind, track.confirmed, track.in_view, static_cast<double>(track.ahead),
-                             track.zone, track.x, track.y, static_cast<double>(track.radius),
-                             static_cast<double>(track.sigma), static_cast<double>(track.behind),
-                             track.zone_behind});
-  }
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    core_.Call<&LogicCore::OnObstacleStatus>(sample, MonotonicSeconds());
+    core_.Call<&LogicCore::OnObstacleStatus>(ToSample(msg), MonotonicSeconds());
     PublishGateLocked();
   }
   Step();
+}
+
+// The next tick of the alignment counts with it.
+void LogicNode::OnLocalObstacles(const mowbite_msgs::msg::ObstacleStatus& msg) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  core_.Call<&LogicCore::OnLocalObstacles>(ToSample(msg), MonotonicSeconds());
 }
 
 // Called with the mutex held.

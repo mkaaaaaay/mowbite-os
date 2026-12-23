@@ -69,6 +69,10 @@ ObstacleSample InTheWay(const char* kind, bool in_view) {
   return {true, {{1, kind, true, in_view, 0.5, 2, 8.6, 3.0, 0.2, 0.05}}};
 }
 
+bool Aligning(const TestCore& core) {
+  return core.RobotState().sub_state == "ALIGNING";
+}
+
 const std::vector<Reason> kNoHeading = {Reason("NO_HEADING", "The heading is not aligned yet"),
                                         Reason("NO_ROOM", "No room for a calibration drive here")};
 
@@ -79,7 +83,7 @@ TEST(Align, DockingWithoutAHeadingDrivesStraightAheadFirstAndThenGoesHome) {
   const CommandOutcome out = core.Command("docking.start", kParams);
   ASSERT_TRUE(out.accepted) << out.why.message;
   EXPECT_EQ(out.result["sub_state"], "ALIGNING");
-  EXPECT_TRUE(core.AlignActive());
+  EXPECT_TRUE(Aligning(core));
   EXPECT_EQ(core.RobotState().sub_state, "ALIGNING");
   auto events = core.TakeEvents();
   ASSERT_TRUE(Find(events, "STATE"));
@@ -90,7 +94,7 @@ TEST(Align, DockingWithoutAHeadingDrivesStraightAheadFirstAndThenGoesHome) {
   EXPECT_FALSE(core.TickAlign(11.5));
   core.OnPose(PoseAt(8.0, 3.0, true));
   EXPECT_TRUE(core.TickAlign(12.5));
-  EXPECT_FALSE(core.AlignActive());
+  EXPECT_FALSE(Aligning(core));
   EXPECT_TRUE(core.TakeStopRequest());
   const auto aligned = core.TakeAligned();
   ASSERT_EQ(aligned.size(), 1u);
@@ -114,7 +118,7 @@ TEST(Align, NoHeadingAfterItsDistanceOrTimeRefusesTheCommandWithFailed) {
       core.OnPose(PoseAt(7.5 + kAlignDistance, 3.0));
       EXPECT_TRUE(core.TickAlign(3.0));
     }
-    EXPECT_FALSE(core.AlignActive());
+    EXPECT_FALSE(Aligning(core));
     EXPECT_TRUE(core.TakeStopRequest());
     EXPECT_TRUE(core.TakeAligned().empty());
     const auto refused_events = core.TakeEvents();
@@ -138,7 +142,7 @@ TEST(Align, UnderWayAFewFixesMayGoMissingButNeverRtkFixed) {
     pose.position_accuracy = rtk_float ? 0.06f : 0.51f;
     core.OnPose(pose);
     EXPECT_TRUE(core.TickAlign(1.1));
-    EXPECT_FALSE(core.AlignActive());
+    EXPECT_FALSE(Aligning(core));
     EXPECT_TRUE(core.TakeStopRequest());
     EXPECT_TRUE(core.TakeAligned().empty());
     const auto refused_events = core.TakeEvents();
@@ -156,7 +160,7 @@ TEST(Align, ANewMapUnderWayEndsItWithFailed) {
   EXPECT_FALSE(core.TickAlign(0.0));
   core.OnDrivableAreas({kLawn}, {});
   EXPECT_TRUE(core.TickAlign(0.1));
-  EXPECT_FALSE(core.AlignActive());
+  EXPECT_FALSE(Aligning(core));
   EXPECT_TRUE(core.TakeStopRequest());
   EXPECT_TRUE(core.TakeAligned().empty());
   const auto events = core.TakeEvents();
@@ -166,7 +170,7 @@ TEST(Align, ANewMapUnderWayEndsItWithFailed) {
   // A map from before the next start does not end that.
   ASSERT_TRUE(core.Command("docking.start", kParams).accepted);
   EXPECT_FALSE(core.TickAlign(1.0));
-  EXPECT_TRUE(core.AlignActive());
+  EXPECT_TRUE(Aligning(core));
 }
 
 TEST(Align, AnAntennaBehindTheAxleNeedsMoreRoom) {
@@ -194,7 +198,7 @@ TEST(Align, RefusedWithWhyAndWhatToDoWhereItCannotAlign) {
     EXPECT_EQ(out.why.code, "NO_HEADING");
     EXPECT_EQ(out.why.fields["align"], c.align);
     EXPECT_NE(out.why.message.find("1 to 2 m straight ahead by hand"), std::string::npos) << out.why.message;
-    EXPECT_FALSE(core.AlignActive());
+    EXPECT_FALSE(Aligning(core));
     const auto refused_events = core.TakeEvents();
     const Event* refused = Find(refused_events, "DRIVE_REFUSED");
     ASSERT_TRUE(refused) << c.align;
@@ -223,7 +227,7 @@ TEST(Align, AlignsOnTheInactiveAreaItStandsOn) {
   EXPECT_EQ(on.Command("mowing.start", kParams).why.fields["align"], "ROOM");
   on.OnInactiveAreas({beside});
   EXPECT_TRUE(on.Command("mowing.start", kParams).accepted);
-  EXPECT_TRUE(on.AlignActive());
+  EXPECT_TRUE(Aligning(on));
 }
 
 TEST(Align, AnotherReasonGoesBeforeTheHeading) {
@@ -232,12 +236,12 @@ TEST(Align, AnotherReasonGoesBeforeTheHeading) {
   const CommandOutcome out = core.Command("mowing.start", kParams);
   EXPECT_FALSE(out.accepted);
   EXPECT_EQ(out.why.code, "NO_MOWING_AREA");
-  EXPECT_FALSE(core.AlignActive());
+  EXPECT_FALSE(Aligning(core));
   TestCore planner = Ready();
   const CommandOutcome missing =
       planner.Command("docking.start", kParams, Reason("PLANNER_MISSING", "The planner is not running"));
   EXPECT_EQ(missing.why.code, "PLANNER_MISSING");
-  EXPECT_FALSE(planner.AlignActive());
+  EXPECT_FALSE(Aligning(planner));
 }
 
 TEST(Align, MowingStartStaysEnabledWithoutAHeading) {
@@ -269,7 +273,7 @@ TEST(Align, AnEmergencyEndsItAndAnAbortStopsItWithoutARefusal) {
   hw.emergency = true;
   hw.emergency_reason = kEmergencyStop;
   core.OnHardwareStatus(hw);
-  EXPECT_FALSE(core.AlignActive());
+  EXPECT_FALSE(Aligning(core));
   const auto refused_events = core.TakeEvents();
   const Event* refused = Find(refused_events, "DRIVE_REFUSED");
   ASSERT_TRUE(refused);
@@ -279,7 +283,7 @@ TEST(Align, AnEmergencyEndsItAndAnAbortStopsItWithoutARefusal) {
   ASSERT_TRUE(stopped.Command("mowing.start", kParams).accepted);
   stopped.TakeEvents();
   EXPECT_TRUE(stopped.Command("mowing.abort", kParams).accepted);
-  EXPECT_FALSE(stopped.AlignActive());
+  EXPECT_FALSE(Aligning(stopped));
   EXPECT_TRUE(stopped.TakeStopRequest());
   const auto events = stopped.TakeEvents();
   EXPECT_FALSE(Find(events, "MOWING_REFUSED"));
@@ -293,7 +297,7 @@ TEST(Align, CalibrationAlignsFirstWhenOnlyTheHeadingAndTheRoomAreMissing) {
                                        Reason("NO_ROOM", "No room for a calibration drive here")};
   CommandOutcome out = core.CalibrationStart(heading, "app", 1.0);
   ASSERT_TRUE(out.accepted) << out.why.message;
-  EXPECT_TRUE(core.AlignActive());
+  EXPECT_TRUE(Aligning(core));
   core.OnPose(PoseAt(7.7, 3.0, true));
   EXPECT_TRUE(core.TickAlign(2.0));
   const auto aligned = core.TakeAligned();
@@ -304,13 +308,13 @@ TEST(Align, CalibrationAlignsFirstWhenOnlyTheHeadingAndTheRoomAreMissing) {
   TestCore aborted = Ready();
   ASSERT_TRUE(aborted.CalibrationStart(heading, "app", 1.0).accepted);
   EXPECT_TRUE(aborted.AbortCalibration(Reason("STOPPED", "Stopped by calibration.abort")));
-  EXPECT_FALSE(aborted.AlignActive());
+  EXPECT_FALSE(Aligning(aborted));
   // Another reason first.
   TestCore low = Ready();
   out = low.CalibrationStart({heading[0], Reason("BATTERY_LOW", "Battery 10 %")}, "app", 1.0);
   EXPECT_FALSE(out.accepted);
   EXPECT_EQ(out.why.code, "BATTERY_LOW");
-  EXPECT_FALSE(low.AlignActive());
+  EXPECT_FALSE(Aligning(low));
 }
 
 TEST(Align, AThingInViewThatHoldsTheMowerRefusesTheAlignment) {
@@ -325,7 +329,7 @@ TEST(Align, AThingInViewThatHoldsTheMowerRefusesTheAlignment) {
       EXPECT_FALSE(out.accepted) << command;
       EXPECT_EQ(out.why.code, "OBSTACLE") << command;
       EXPECT_EQ(out.why.fields.value("kind", ""), kind) << command;
-      EXPECT_FALSE(core.AlignActive()) << command;
+      EXPECT_FALSE(Aligning(core)) << command;
       const auto events = core.TakeEvents();
       const Event* refused =
           Find(events, std::string(command) == "mowing.start" ? "MOWING_REFUSED" : "DRIVE_REFUSED");
@@ -339,7 +343,7 @@ TEST(Align, AThingInViewThatHoldsTheMowerRefusesTheAlignment) {
     const CommandOutcome out = core.CalibrationStart(kNoHeading, "app", 1.0);
     EXPECT_FALSE(out.accepted);
     EXPECT_EQ(out.why.code, "OBSTACLE");
-    EXPECT_FALSE(core.AlignActive());
+    EXPECT_FALSE(Aligning(core));
     const auto events = core.TakeEvents();
     const Event* refused = Find(events, "CALIBRATION_REFUSED");
     ASSERT_TRUE(refused);
@@ -350,7 +354,7 @@ TEST(Align, AThingInViewThatHoldsTheMowerRefusesTheAlignment) {
   shown.SetObstacleMode(1, 2);
   shown.OnObstacleStatus(InTheWay("PERSON", true), 0);
   EXPECT_TRUE(shown.Command("mowing.start", kParams).accepted);
-  EXPECT_TRUE(shown.AlignActive());
+  EXPECT_TRUE(Aligning(shown));
 }
 
 TEST(Align, AStaleStatusWithAThingInTheWayRefusesTheAlignment) {
@@ -361,7 +365,7 @@ TEST(Align, AStaleStatusWithAThingInTheWayRefusesTheAlignment) {
   const CommandOutcome out = core.Command("mowing.start", kParams);
   EXPECT_FALSE(out.accepted);
   EXPECT_EQ(out.why.code, "OBSTACLE");
-  EXPECT_FALSE(core.AlignActive());
+  EXPECT_FALSE(Aligning(core));
 }
 
 TEST(Align, LetsGoWhatLiesOutOfViewAndEndsOnceItIsSeenAgain) {
@@ -373,14 +377,14 @@ TEST(Align, LetsGoWhatLiesOutOfViewAndEndsOnceItIsSeenAgain) {
     const CommandOutcome out =
         calibration ? core.CalibrationStart(kNoHeading, "app", 0.1) : core.Command(command, kParams);
     ASSERT_TRUE(out.accepted) << command << " " << out.why.message;
-    ASSERT_TRUE(core.AlignActive()) << command;
+    ASSERT_TRUE(Aligning(core)) << command;
     core.TakeEvents();
     core.OnObstacleStatus(InTheWay("PERSON", false), 0.2);
     EXPECT_FALSE(core.TickAlign(0.2)) << command;
     // A sensor sees it again: the mower stands.
     core.OnObstacleStatus(InTheWay("PERSON", true), 0.3);
     EXPECT_TRUE(core.TickAlign(0.3)) << command;
-    EXPECT_FALSE(core.AlignActive()) << command;
+    EXPECT_FALSE(Aligning(core)) << command;
     EXPECT_TRUE(core.TakeStopRequest()) << command;
     EXPECT_TRUE(core.TakeAligned().empty()) << command;
     const auto events = core.TakeEvents();
@@ -390,6 +394,111 @@ TEST(Align, LetsGoWhatLiesOutOfViewAndEndsOnceItIsSeenAgain) {
     EXPECT_EQ(refused->details["reason"], "OBSTACLE") << command;
     EXPECT_EQ(refused->details.value("kind", ""), "PERSON") << command;
   }
+}
+
+// obstacles/local_status: what stands ahead while the heading is not known.
+TEST(Align, AThingTheSensorsSeeWithoutAHeadingRefusesTheAlignment) {
+  for (const char* kind : {"PERSON", "OBJECT"}) {
+    TestCore core = Ready();
+    core.SetObstacleMode(2, 2);
+    core.OnLocalObstacles(InTheWay(kind, true), 0);
+    core.TakeEvents();
+    const CommandOutcome out = core.Command("mowing.start", kParams);
+    EXPECT_FALSE(out.accepted);
+    EXPECT_EQ(out.why.code, "OBSTACLE");
+    EXPECT_EQ(out.why.fields.value("kind", ""), kind);
+    EXPECT_FALSE(Aligning(core));
+    // Gone, the next command goes.
+    core.OnLocalObstacles({true, {}}, 0.1);
+    EXPECT_TRUE(core.Command("mowing.start", kParams).accepted);
+    EXPECT_TRUE(Aligning(core));
+  }
+  // obstacle_mode show holds nothing.
+  TestCore shown = Ready();
+  shown.SetObstacleMode(1, 2);
+  shown.OnLocalObstacles(InTheWay("PERSON", true), 0);
+  EXPECT_TRUE(shown.Command("mowing.start", kParams).accepted);
+}
+
+TEST(Align, AThingThatComesAheadWithoutAHeadingEndsTheDrive) {
+  TestCore core = Ready();
+  core.SetObstacleMode(2, 2);
+  double t = 0.0;
+  for (; t < 1.05; t += 0.1) core.OnLocalObstacles({true, {}}, t);
+  ASSERT_TRUE(core.Command("mowing.start", kParams).accepted);
+  EXPECT_FALSE(core.TickAlign(t));
+  EXPECT_TRUE(core.AlignDriving());
+  core.TakeEvents();
+  core.OnLocalObstacles(InTheWay("PERSON", true), t + 0.1);
+  EXPECT_TRUE(core.TickAlign(t + 0.1));
+  EXPECT_FALSE(Aligning(core));
+  EXPECT_FALSE(core.AlignDriving());
+  EXPECT_TRUE(core.TakeStopRequest());
+  EXPECT_TRUE(core.TakeAligned().empty());
+  const auto events = core.TakeEvents();
+  const Event* refused = Find(events, "MOWING_REFUSED");
+  ASSERT_TRUE(refused);
+  EXPECT_EQ(refused->details["reason"], "OBSTACLE");
+  EXPECT_EQ(refused->details.value("kind", ""), "PERSON");
+}
+
+TEST(Align, StandsUntilTheSensorsAheadHaveLookedAndGoesWithoutThemAtLast) {
+  // Sight that comes after the command: the drive begins once it has lasted.
+  TestCore core = Ready();
+  core.SetObstacleMode(2, 2);
+  ASSERT_TRUE(core.Command("mowing.start", kParams).accepted);
+  for (int i = 0; i < 20; ++i) {
+    core.OnLocalObstacles({false, {}}, 0.1 * i);
+    EXPECT_FALSE(core.TickAlign(0.1 * i));
+    ASSERT_FALSE(core.AlignDriving()) << i;
+  }
+  for (int i = 0; i < 10; ++i) {
+    core.OnLocalObstacles({true, {}}, 2.0 + 0.1 * i);
+    EXPECT_FALSE(core.TickAlign(2.0 + 0.1 * i));
+    ASSERT_FALSE(core.AlignDriving()) << i;
+  }
+  core.OnLocalObstacles({true, {}}, 3.01);
+  EXPECT_FALSE(core.TickAlign(3.01));
+  EXPECT_TRUE(core.AlignDriving());
+  // The time of the drive counts from there, as S2 counts it.
+  EXPECT_FALSE(core.TickAlign(3.0 + kAlignMaxMove - kAlignTimeReserve));
+  EXPECT_TRUE(core.TickAlign(3.02 + kAlignMaxMove - kAlignTimeReserve));
+
+  // Dark, or no status at all: it goes as mowing does.
+  for (const bool status : {true, false}) {
+    TestCore dark = Ready();
+    dark.SetObstacleMode(2, 2);
+    ASSERT_TRUE(dark.Command("mowing.start", kParams).accepted);
+    dark.TakeNotices();
+    for (double t = 0.0; t < kAlignSightWait - 0.05; t += 0.1) {
+      if (status) dark.OnLocalObstacles({false, {}}, t);
+      EXPECT_FALSE(dark.TickAlign(t));
+      ASSERT_FALSE(dark.AlignDriving()) << t;
+    }
+    EXPECT_FALSE(dark.TickAlign(kAlignSightWait));
+    EXPECT_TRUE(dark.AlignDriving());
+    EXPECT_EQ(dark.TakeNotices().size(), 1u);
+  }
+
+  // Without obstacle_mode stop nothing is waited for.
+  TestCore off = Ready();
+  off.SetObstacleMode(1, 2);
+  ASSERT_TRUE(off.Command("mowing.start", kParams).accepted);
+  EXPECT_FALSE(off.TickAlign(0.0));
+  EXPECT_TRUE(off.AlignDriving());
+}
+
+TEST(Align, WhatStoodAheadWithoutAHeadingEndsWithIt) {
+  TestCore core = Ready();
+  core.SetObstacleMode(2, 2);
+  core.OnLocalObstacles(InTheWay("PERSON", true), 0);
+  core.OnPose(PoseAt(7.5, 3.0, true));
+  // It holds no mowing, and nothing once the heading is lost again and no status has come yet.
+  EXPECT_TRUE(core.GateGo());
+  core.OnTick(20.0);
+  core.OnPose(PoseAt(7.5, 3.0));
+  EXPECT_TRUE(core.Command("mowing.start", kParams).accepted);
+  EXPECT_TRUE(Aligning(core));
 }
 
 TEST(Align, TheHeadingThatCameGoesBeforeAThingInTheWay) {

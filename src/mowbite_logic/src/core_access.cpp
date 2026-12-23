@@ -306,6 +306,10 @@ const ObstaclePart& CoreFacts::obstacle_part() const {
   return read_->obstacle_part_;
 }
 
+const ObstaclePart& CoreFacts::local_obstacles() const {
+  return read_->local_obstacles_;
+}
+
 ObstaclePart& CoreAccess::obstacle_part() {
   return core_->obstacle_part_;
 }

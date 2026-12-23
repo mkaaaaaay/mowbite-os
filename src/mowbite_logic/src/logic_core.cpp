@@ -47,7 +47,8 @@ LogicCore::LogicCore(const LogicConfig& config)
       recording_(RecorderConfigOf(config)),
       docking_part_(config.charge, config.marker),
       home_(HomeRules()),
-      obstacle_part_(config.obstacle) {
+      obstacle_part_(config.obstacle),
+      local_obstacles_(config.obstacle) {
   docking_part_.learner().SetLimits(config.dock.learn);
   // Without telemetry the mower counts as stopped until the driver reports.
   emergency_ = true;
@@ -143,6 +144,7 @@ void LogicCore::OnPose(const PoseSnapshot& pose) {
   } else {
     obstacle_part_.TrailLost();
   }
+  if (pose.orientation_valid) local_obstacles_.Forget();
   pose_before_jump_ = false;
   WatchDriveOn();
   if (state_ == State::kDocking) WatchMarkerNear();

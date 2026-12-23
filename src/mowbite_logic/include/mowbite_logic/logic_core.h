@@ -186,10 +186,11 @@ class LogicCore {
   bool SetupActive() const;
 
   // ALIGNING (AlignPart): mowing.start, docking.start and calibration.start without a heading drive straight ahead
-  // first, on SOURCE_ALIGN while AlignActive; the node runs the command again on AlignDone. Every 100 ms; true when it
+  // first, on SOURCE_ALIGN while AlignDriving; the node runs the command again on AlignDone. Every 100 ms; true when it
   // ended now.
   bool TickAlign(double now_s);
-  bool AlignActive() const;
+  // The drive has begun: it waits for the sight ahead first.
+  bool AlignDriving() const;
   // The refusal of a command of the user as its own path tells it (MOWING_REFUSED, DRIVE_REFUSED and the like).
   void RefuseCommand(const std::string& command, const Reason& why);
   // The blade the step of setup/motion asks for (SetupMotion BLADE_*): it turns in SETUP without a safety measurement,
@@ -235,7 +236,7 @@ class LogicCore {
   // The age of the obstacles/status between the ticks: called once it goes stale (ObstacleGoesStale).
   void AgeObstacles(double now_s);
   bool ObstacleGoesStale(double now_s) const {
-    return obstacle_part_.GoesStale(now_s);
+    return obstacle_part_.GoesStale(now_s) || local_obstacles_.GoesStale(now_s);
   }
   // UNDOCKING: first charging off where the driver can stop it (ChargeOff, whose answer goes to OnChargeOff), then
   // the UndockPath to the follower, whose end goes to OnUndockEnded. After UNDOCKED mowing or the drive starts like
@@ -509,6 +510,8 @@ class LogicCore {
   // OBSTACLE and a leg of DOCKING towards the station waits while a thing lies in the stop zone; both go on by
   // themselves once the zone is seen free, and no leg of either starts meanwhile. now_s is a monotonic clock.
   void OnObstacleStatus(const ObstacleSample& sample, double now_s);
+  // obstacles/local_status: what lies around the mower while the heading is not known. Only the alignment asks for it.
+  void OnLocalObstacles(const ObstacleSample& sample, double now_s);
   // obstacle_mode, and obstacle_mode_max of hw/capabilities.
   void SetObstacleMode(int setting, int mode_max);
   // logic/drive_gate for paths with gate: go while no obstacle holds the mower, slow for a person or animal ahead or
@@ -807,6 +810,7 @@ class LogicCore {
   ContinuePart continue_;
   UnattendedPart unattended_;
   ObstaclePart obstacle_part_;
+  ObstaclePart local_obstacles_;
   // The clock and the datum the sunset needs.
   bool clock_safe_ = false;
   std::string clock_reason_ = "no_report";

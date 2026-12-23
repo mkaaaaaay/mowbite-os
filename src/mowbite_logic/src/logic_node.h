@@ -335,6 +335,7 @@ class LogicNode : public rclcpp::Node {
   // follower, hw/rear_watch_request for the watch sensors, obstacles/action for the list.
   void SetUpObstacles();
   void OnObstacleStatus(const mowbite_msgs::msg::ObstacleStatus& msg);
+  void OnLocalObstacles(const mowbite_msgs::msg::ObstacleStatus& msg);
   void PublishGateLocked();
   void RequestWatchLocked();
   void PublishObstacleNotes(const std::vector<Effect>& effects);
@@ -704,6 +705,7 @@ class LogicNode : public rclcpp::Node {
   std::string obstacle_sensitivity_told_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr obstacle_sensitivity_pub_;
   rclcpp::Subscription<mowbite_msgs::msg::ObstacleStatus>::SharedPtr obstacle_sub_;
+  rclcpp::Subscription<mowbite_msgs::msg::ObstacleStatus>::SharedPtr local_obstacles_sub_;
   rclcpp::Publisher<mowbite_msgs::msg::DriveGate>::SharedPtr gate_pub_;
   rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr watch_request_pub_;
   std::optional<double> watch_requested_;

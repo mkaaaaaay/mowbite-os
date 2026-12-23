@@ -298,6 +298,18 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
   if (now_s - *free_since_ >= (near_ ? config_.near_wait : config_.free_wait)) EndHold();
 }
 
+void ObstaclePart::Forget() {
+  if (!last_at_) return;
+  last_ = ObstacleSample();
+  last_at_.reset();
+  fresh_ = slow_ = blind_ = false;
+  blind_since_.reset();
+  seeing_since_.reset();
+  waived_.clear();
+  noted_.clear();
+  EndHold();
+}
+
 void ObstaclePart::EndHold() {
   hold_ = false;
   free_since_.reset();

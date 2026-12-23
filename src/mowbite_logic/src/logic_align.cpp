@@ -67,6 +67,7 @@ void AlignPart::Begin(CoreAccess core, const std::string& command, json params) 
   params_ = std::move(params);
   start_x_ = core.pose()->x;
   start_y_ = core.pose()->y;
+  waits_since_.reset();
   since_.reset();
   map_new_ = false;
   core.SetState(State::kAligning);
@@ -75,7 +76,7 @@ void AlignPart::Begin(CoreAccess core, const std::string& command, json params) 
 
 bool AlignPart::Tick(CoreAccess core, double now_s) {
   if (core.state() != State::kAligning) return false;
-  if (!since_) since_ = now_s;
+  if (!waits_since_) waits_since_ = now_s;
   const auto& pose = core.pose();
   Reason why = core.Unsafe();
   if (why.empty()) why = core.HoldProblem();
@@ -87,7 +88,9 @@ bool AlignPart::Tick(CoreAccess core, double now_s) {
     return true;
   }
   // logic/drive_gate does not reach this drive: a thing that holds the mower ends it.
+  const ObstaclePart& ahead = core.local_obstacles();
   if (why.empty() && core.obstacle_part().Holding()) why = core.obstacle_part().Why();
+  if (why.empty() && ahead.Holding()) why = ahead.Why();
   char text[160];
   // Between two fixes the position grows worse with every m into the unknown direction.
   if (why.empty() && !DockAccurate(*pose, kAlignAccuracy)) {
@@ -98,6 +101,12 @@ bool AlignPart::Tick(CoreAccess core, double now_s) {
   const double driven = pose ? std::hypot(pose->x - start_x_, pose->y - start_y_) : 0.0;
   if (why.empty() && map_new_) {
     why = NoHeading("FAILED", "the map changed while aligning; send the command again").With("driven", driven);
+  }
+  if (why.empty() && !since_) {
+    const bool sees = !ahead.Armed() || ahead.SeesFor(kAlignLook, now_s);
+    if (!sees && now_s - *waits_since_ < kAlignSightWait) return false;
+    if (!sees) core.Notify("Aligning without sight ahead: the obstacle sensors do not see");
+    since_ = now_s;
   }
   if (why.empty() && (driven >= kAlignDistance || now_s - *since_ >= kAlignMaxMove - kAlignTimeReserve)) {
     std::snprintf(text, sizeof(text),

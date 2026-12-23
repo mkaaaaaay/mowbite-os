@@ -18,6 +18,10 @@ constexpr double kAlignMaxMove = 5.3;
 constexpr double kAlignAccuracy = 0.5;
 // The logic gives up this much before S2 would stop it (s).
 constexpr double kAlignTimeReserve = 0.3;
+// With obstacle_mode stop the drive begins once the sensors ahead have seen this long (s), at most kAlignSightWait s
+// after the command: then it goes without them, as mowing does.
+constexpr double kAlignLook = 1.0;
+constexpr double kAlignSightWait = 5.0;
 
 // ALIGNING of the logic (IDLE with that sub state): a command of the user that needs the heading (mowing.start,
 // docking.start, docking.test, calibration.start) found none, so the mower drives straight ahead until it comes and the
@@ -26,8 +30,8 @@ constexpr double kAlignTimeReserve = 0.3;
 // command is refused with NO_HEADING and why (field align: ACCURACY, BODY, ROOM; FAILED when no heading came or the map
 // changed). Under way the accuracy has to stay within kAlignAccuracy and RTK fixed; the time keeps the mower in the
 // circle even where the position goes wrong under way. With obstacle_mode stop a thing that holds the mower refuses or
-// ends it with OBSTACLE, as the drive goes forwards (LogicCore::AlignProblem, Tick); without a heading the sensors
-// place nothing new, so only what they placed before.
+// ends it with OBSTACLE, as the drive goes forwards (LogicCore::AlignProblem, Tick): one placed in the map before the
+// heading was lost, or one of obstacles/local_status, which tells what stands ahead without it.
 class AlignPart {
  public:
   // The command waits for an alignment: idle with a pose without a heading, off the station.
@@ -37,6 +41,10 @@ class AlignPart {
   void Begin(CoreAccess core, const std::string& command, json params);
   // Every 100 ms: the heading, the distance, the time and the position; true when ALIGNING ended now.
   bool Tick(CoreAccess core, double now_s);
+  // In ALIGNING: the drive has begun.
+  bool Driving() const {
+    return since_.has_value();
+  }
   // Ends ALIGNING; why goes out as the refusal of the command.
   void Fail(CoreAccess core, const Reason& why);
   // Ends ALIGNING without the command (the user stopped it); false when it was not ALIGNING.
@@ -58,7 +66,8 @@ class AlignPart {
   json params_;
   double start_x_ = 0;
   double start_y_ = 0;
-  // From the first tick on.
+  // The first tick, and the one the drive begins with.
+  std::optional<double> waits_since_;
   std::optional<double> since_;
   double body_radius_ = 0;
   double beyond_ = 0;

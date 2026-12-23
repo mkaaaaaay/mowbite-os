@@ -70,6 +70,8 @@ class CoreFacts {
   const std::string& JobId() const;
   bool HomeReachable() const;
   const ObstaclePart& obstacle_part() const;
+  // The same of obstacles/local_status, while the heading is not known.
+  const ObstaclePart& local_obstacles() const;
   const MowingJob& job() const;
   // In MOWING: what pauses it, whether this leg mows, and the fault it stands for.
   int MowingPause() const;

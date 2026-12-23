@@ -38,7 +38,7 @@ void LogicNode::UpdateBlade() {
       ended = core_.Call<&LogicCore::TickAlign>(t) || ended;
       // The deadlines of the blade of manual mowing.
       ended = core_.Call<&LogicCore::TickManual>(t) || ended;
-      if (core_.View().AlignActive()) {
+      if (core_.View().AlignDriving()) {
         geometry_msgs::msg::Twist ahead;
         ahead.linear.x = kAlignMaxLinear;
         SendDrive(mowbite_msgs::msg::DriveCommand::SOURCE_ALIGN, ahead);

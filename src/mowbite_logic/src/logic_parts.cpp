@@ -433,6 +433,7 @@ void LogicCore::WatchObstacleStatus(double now_s) {
 void LogicCore::TickObstacles(double now_s) {
   const bool blind = obstacle_part_.BlindSlow();
   obstacle_part_.Tick(now_s);
+  local_obstacles_.Tick(now_s);
   TellBlindSlow(blind);
 }
 
@@ -640,6 +641,10 @@ void LogicCore::OnObstacleStatus(const ObstacleSample& sample, double now_s) {
   ApplyObstacleHold();
 }
 
+void LogicCore::OnLocalObstacles(const ObstacleSample& sample, double now_s) {
+  local_obstacles_.OnStatus(sample, now_s, false);
+}
+
 void LogicCore::TellBlindSlow(bool before) {
   if (obstacle_part_.BlindSlow() == before) return;
   Notify(before ? "Obstacles: the sensors ahead see again, the speed is free"
@@ -650,6 +655,7 @@ void LogicCore::TellBlindSlow(bool before) {
 void LogicCore::SetObstacleMode(int setting, int mode_max) {
   const bool blind = obstacle_part_.BlindSlow();
   obstacle_part_.SetMode(setting, mode_max);
+  local_obstacles_.SetMode(setting, mode_max);
   TellBlindSlow(blind);
   ApplyObstacleHold();
 }
@@ -792,8 +798,8 @@ bool LogicCore::TickAlign(double now_s) {
   return align_.Tick(CoreAccess(*this), now_s);
 }
 
-bool LogicCore::AlignActive() const {
-  return state_ == State::kAligning && !emergency_;
+bool LogicCore::AlignDriving() const {
+  return state_ == State::kAligning && align_.Driving() && !emergency_;
 }
 
 void LogicCore::RefuseCommand(const std::string& command, const Reason& why) {
@@ -879,7 +885,8 @@ void LogicCore::UnattendedHome(const Reason& node_problem, double now_s) {
 
 Reason LogicCore::AlignProblem() {
   Reason why = align_.RoomProblem(CoreFacts(*this));
-  return why.empty() ? obstacle_part_.LetGoForStart(true) : why;
+  if (why.empty()) why = obstacle_part_.LetGoForStart(true);
+  return why.empty() ? local_obstacles_.LetGoForStart(true) : why;
 }
 
 bool LogicCore::AlignInstead(const std::string& name, const json& params, const StartRequest& start,

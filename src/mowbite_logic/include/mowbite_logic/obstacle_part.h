@@ -171,6 +171,12 @@ class ObstaclePart {
   }
   std::string WatchReason() const;
   std::string WatchSource() const;
+  // The sensors ahead have seen for s, in statuses without a gap.
+  bool SeesFor(double s, double now_s) const {
+    return fresh_ && seeing_since_ && now_s - *seeing_since_ >= s;
+  }
+  // What the statuses told so far counts no more, as if none had come.
+  void Forget();
   // Which way the mower drives, for the zone that holds it: behind its back while it drives backwards; living_only:
   // only persons and animals hold it. The next status counts with it.
   void SetMotion(bool reverse, bool living_only) {
