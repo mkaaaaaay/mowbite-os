@@ -69,7 +69,7 @@ void RemotePart::Cancel(CoreAccess core, const std::string& source) {
 void RemotePart::OnEmergency(bool emergency, int reason) {
   if (!emergency) {
     home_only_ = false;
-  } else if ((reason & (kEmergencyStop | kEmergencyLift | kEmergencyLiftMultiple)) != 0) {
+  } else if ((reason & (kEmergencyStop | kEmergencyLiftAny)) != 0) {
     home_only_ = true;
   }
 }

@@ -471,6 +471,47 @@ TEST(LogicMowing, ABladeRefusedForAnEmergencyPausesAsTheEmergencyDoes) {
   EXPECT_EQ(Find(events, "STATE")->details.at("message"), "The blade was refused: mower on the dock");
 }
 
+TEST(LogicMowing, ALiftTheBoardDidNotLatchPausesWithoutAnEmergency) {
+  LogicConfig config;
+  config.mow_with_blade = true;
+  for (const int reason : {kEmergencyLift, kEmergencyLiftMultiple}) {
+    TestCore core = Following(config);
+    core.OnJobProgress(1);
+    ASSERT_TRUE(core.BladeWanted());
+    core.OnBladeRefused("mower blocked", reason);
+    EXPECT_EQ(core.RobotState().state, "PAUSED");
+    EXPECT_FALSE(core.BladeWanted());
+    const auto events = core.TakeEvents();
+    const Event* paused = Find(events, "STATE");
+    ASSERT_NE(paused, nullptr);
+    EXPECT_EQ(paused->details.at("reason"), "LIFTED_BRIEFLY");
+    EXPECT_EQ(paused->details.at("resume"), "user");
+    EXPECT_FALSE(core.RobotState().emergency);
+    // Nothing to release: it goes on when the user says so, not by itself.
+    core.OnLegEnded(LegEnd::kEmergency, 1, Reason("EMERGENCY", ""));
+    core.OnHardwareStatus(Healthy());
+    EXPECT_EQ(core.RobotState().state, "PAUSED");
+    EXPECT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
+    EXPECT_EQ(core.RobotState().state, "MOWING");
+  }
+}
+
+TEST(LogicMowing, AnEmergencyRightAfterTheLiftBecomesTheReasonOfThePause) {
+  // The driver refuses the blade as soon as the input switches; the emergency of the board comes a moment later.
+  LogicConfig config;
+  config.mow_with_blade = true;
+  TestCore core = Following(config);
+  core.OnJobProgress(1);
+  core.OnBladeRefused("mower blocked", kEmergencyLift);
+  EXPECT_EQ(core.RobotState().pause_reason, "LIFTED_BRIEFLY");
+  auto hw = Healthy();
+  hw.emergency = true;
+  hw.emergency_reason = kEmergencyLatch | kEmergencyLiftMultiple;
+  core.OnHardwareStatus(hw);
+  EXPECT_EQ(core.RobotState().pause_reason, "EMERGENCY");
+  EXPECT_TRUE(core.RobotState().emergency);
+}
+
 TEST(LogicMowing, ARefusalOfABladeThatIsNotWantedChangesNothing) {
   // Without mow_with_blade the blade is never wanted, so a late answer of hw/blade does not pause.
   TestCore core = Following();
@@ -3232,10 +3273,10 @@ HardwareSnapshot HealthyAt(double t, bool dock_contact = false) {
   return hw;
 }
 
-HardwareSnapshot BumpedAt(double t) {
+HardwareSnapshot BumpedAt(double t, int reason = kEmergencyCollision) {
   HardwareSnapshot hw = HealthyAt(t);
   hw.emergency = true;
-  hw.emergency_reason = kEmergencyLatch | kEmergencyCollision;
+  hw.emergency_reason = kEmergencyLatch | reason;
   return hw;
 }
 
@@ -3306,6 +3347,17 @@ TEST(LogicBump, AHitOnALaneLeavesACircleThePlanIsCutByAfterContinue) {
   const JobStep detour = core.NextJobStep(61.1);
   ASSERT_EQ(detour.kind, JobStep::Kind::kDetour);
   EXPECT_DOUBLE_EQ(detour.goal.x, 1.0);
+  EXPECT_EQ(core.Circles().size(), 1u);
+}
+
+TEST(LogicBump, BothSidesOfTheBumperAreOneHit) {
+  // The board of the NX60i reports a hit straight ahead with COLLISION_MULTIPLE alone.
+  TestCore core = OnTheLane();
+  core.OnHardwareStatus(BumpedAt(50.0, kEmergencyCollisionMultiple));
+  core.OnLegEnded(LegEnd::kEmergency, 2, Reason("EMERGENCY", ""));
+  // The side that stays pressed longer is no second hit, whose circle would come later.
+  core.OnHardwareStatus(BumpedAt(50.3, kEmergencyCollision));
+  core.OnTick(51.0);
   EXPECT_EQ(core.Circles().size(), 1u);
 }
 

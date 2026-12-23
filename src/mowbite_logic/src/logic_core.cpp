@@ -99,8 +99,8 @@ void LogicCore::OnHardwareStatus(const HardwareSnapshot& hw) {
   if (hw.hold != hw_.hold) SetDue<ActionsChanged>(true);
   // Before this report ends the drive. The first report after a start is no hit: it was latched before.
   if (BumpDriving()) bump_drove_at_ = hw.time_s;
-  const bool bumped = hw_seen_ && hw.telemetry_ok && (hw.emergency_reason & kEmergencyCollision) != 0 &&
-                      (hw_.emergency_reason & kEmergencyCollision) == 0;
+  const bool bumped = hw_seen_ && hw.telemetry_ok && (hw.emergency_reason & kEmergencyBumperAny) != 0 &&
+                      (hw_.emergency_reason & kEmergencyBumperAny) == 0;
   hw_ = hw;
   if (hw.telemetry_ok) telemetry_seen_ = true;
   recording_.recorder().SetDockContact(DockContact());
@@ -266,7 +266,7 @@ void LogicCore::UpdateEmergency(bool report) {
   // The driver sends no reason without an emergency; one that does not block is not shown either.
   reason_ = emergency ? EmergencyReason() : 0;
   remote_.OnEmergency(emergency, reason_);
-  constexpr int kBoardInputs = kEmergencyLatch | kEmergencyStop | kEmergencyLift | kEmergencyCollision;
+  constexpr int kBoardInputs = kEmergencyLatch | kEmergencyStop | kEmergencyLiftAny | kEmergencyBumperAny;
   if (!emergency) {
     input_emergency_since_ = -1;
   } else if ((reason_ & ~kBoardInputs) != 0) {

@@ -329,6 +329,11 @@ void LogicCore::OnBladeRefused(const std::string& message, int emergency_reason)
     manual_.BladeOff(CoreAccess(*this), Reason("REFUSED", "Blade off: the driver refused it: " + message));
     return;
   }
+  // Lift sensors switched, but too briefly for the board to latch: there is nothing to release.
+  if (LiftedOnly(emergency_reason)) {
+    Pause(kPauseEmergency, Reason("LIFTED_BRIEFLY", "Lifted briefly while mowing: the blade is off, waits for continue"));
+    return;
+  }
   // The driver blocked before hw/status showed it: the pause of that emergency, its flag and event follow hw/status.
   if (emergency_reason != 0) {
     Pause(kPauseEmergency, EmergencyWhy(emergency_reason));

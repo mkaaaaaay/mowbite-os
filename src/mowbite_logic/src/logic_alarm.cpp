@@ -50,7 +50,7 @@ void AlarmPart::Watch(CoreAccess core, double now_s) {
     return;
   }
   const bool contact = core.DockContact();
-  const bool lifted = (hw.emergency_reason & (kEmergencyLift | kEmergencyLiftMultiple)) != 0;
+  const bool lifted = (hw.emergency_reason & kEmergencyLiftAny) != 0;
   const auto& pose = core.pose();
   const bool good = pose && pose->position_accuracy <= kTakenAccuracy;
   if (contact && !lifted) {

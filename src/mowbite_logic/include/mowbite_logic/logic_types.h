@@ -423,6 +423,10 @@ constexpr int kEmergencyLift = 1 << 3;
 constexpr int kEmergencyLiftMultiple = 1 << 4;
 constexpr int kEmergencyCollision = 1 << 5;
 constexpr int kEmergencyHighLevel = 1 << 7;
+// Both sides of the bumper: a board can report it without kEmergencyCollision.
+constexpr int kEmergencyCollisionMultiple = 1 << 9;
+constexpr int kEmergencyLiftAny = kEmergencyLift | kEmergencyLiftMultiple;
+constexpr int kEmergencyBumperAny = kEmergencyCollision | kEmergencyCollisionMultiple;
 constexpr int kEmergencyFirmwareIncompatible = 1 << 12;
 constexpr int kEmergencyImuTimeout = 1 << 16;
 constexpr int kEmergencyMowerNotStopped = 1 << 17;
@@ -447,6 +451,11 @@ struct RestartReport {
 // "LATCH, LIFT": the names of the bits from the catalog in bit order, one UNKNOWN for all bits without a name.
 inline std::string EmergencyReasonNames(int reason) {
   return mowbite_api::EmergencyNames(reason);
+}
+
+// The driver refused the blade for lift alone, which the board has not latched.
+inline bool LiftedOnly(int reason) {
+  return reason != 0 && (reason & ~kEmergencyLiftAny) == 0;
 }
 
 // Why mowing pauses or a drive ends for an emergency, worded alike whether hw/status or a refused blade told it.

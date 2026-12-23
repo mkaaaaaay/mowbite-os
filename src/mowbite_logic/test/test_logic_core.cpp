@@ -177,6 +177,8 @@ TEST(Logic, ReasonWithoutEmergencyIsNotShown) {
 TEST(Logic, ReasonNamesAsOpenMowerLogsThem) {
   EXPECT_EQ(EmergencyReasonNames(0), "");
   EXPECT_EQ(EmergencyReasonNames(kEmergencyLatch | kEmergencyLift), "LATCH, LIFT");
+  EXPECT_EQ(EmergencyReasonNames(kEmergencyLiftAny), "LIFT, LIFT_MULTIPLE");
+  EXPECT_EQ(EmergencyReasonNames(kEmergencyBumperAny), "COLLISION, COLLISION_MULTIPLE");
   EXPECT_EQ(EmergencyReasonNames(kEmergencyTimeoutInputs | kEmergencyStop | kEmergencyCollision),
             "TIMEOUT_INPUTS, STOP, COLLISION");
   EXPECT_EQ(EmergencyReasonNames(kEmergencyFirmwareIncompatible), "FIRMWARE_INCOMPATIBLE");

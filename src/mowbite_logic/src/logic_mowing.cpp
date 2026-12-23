@@ -317,7 +317,9 @@ void MowingPart::Retried(CoreAccess core, bool mowed, const Reason& why) {
 void MowingPart::Hold(CoreAccess core, int why, const Reason& reason) {
   const bool was_paused = pause_ != 0;
   for (size_t bit = 0; bit < pause_reasons_.size(); ++bit) {
-    if ((why & (1 << bit)) && !(pause_ & (1 << bit))) pause_reasons_[bit] = reason;
+    // The emergency that follows a lift told by the driver first says more.
+    const bool newer = !(pause_ & (1 << bit)) || pause_reasons_[bit].code == "LIFTED_BRIEFLY";
+    if ((why & (1 << bit)) && newer) pause_reasons_[bit] = reason;
   }
   // Along a piece retried objects hold the mower (the cut is one of the plan), and on a strip (no room to drive
   // around) until they are gone.

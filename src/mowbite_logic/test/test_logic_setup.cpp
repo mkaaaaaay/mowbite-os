@@ -213,6 +213,21 @@ TEST(LogicSetup, TheHoldOfTheBladeHasABound) {
   EXPECT_FALSE(core.SetupBladeHeld(20.0 + kSetupBladeHoldMax + 0.01));
 }
 
+TEST(LogicSetup, BothSensorsOfLiftOrBumperKeepTheBladeOrderAsOneDoes) {
+  for (const int reason : {kEmergencyLift, kEmergencyLiftMultiple, kEmergencyCollision, kEmergencyCollisionMultiple}) {
+    HardwareSnapshot hw = Healthy();
+    hw.emergency = true;
+    hw.emergency_reason = kEmergencyLatch | reason;
+    hw.time_s = 20.0;
+    TestCore core = Ready();
+    ASSERT_TRUE(core.OnSetupMotion(true, "fw_blade", 10.0).empty());
+    core.OnSetupBladeWithHold("fw_blade", 1, 1.0);
+    core.OnHardwareStatus(hw);
+    EXPECT_TRUE(core.SetupBladeHeld(20.5)) << reason;
+    EXPECT_FALSE(core.SetupBladeHeld(21.01)) << reason;
+  }
+}
+
 TEST(LogicSetup, AnInputEmergencyKeepsTheBladeOrderForItsHoldOnly) {
   const auto input = [](int reason, double t) {
     HardwareSnapshot hw = Healthy();
