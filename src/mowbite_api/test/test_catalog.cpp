@@ -734,7 +734,7 @@ TEST(Catalog, MethodsSensorsSettingsAndGeometry) {
     EXPECT_LE(setting.min, setting.def) << setting.name;
     EXPECT_LE(setting.def, setting.max) << setting.name;
   }
-  EXPECT_EQ(settings.size(), 22u);
+  EXPECT_EQ(settings.size(), 23u);
   EXPECT_EQ(settings.count("docking_learning"), 1u);
   std::set<std::string> keys;
   for (const auto& key : GeometryKeys()) {

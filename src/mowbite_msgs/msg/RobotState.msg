@@ -31,6 +31,14 @@ string job_id
 # its kind with OBSTACLE; else empty.
 string pause_reason
 string pause_kind
+# What the mower waits for to go on with the open job by itself (charge, rain or heat) or to go home by itself
+# (unattended), empty without; unix s: since when, the earliest start as far as known (else 0) and the latest one.
+string waiting_for
+int64 waiting_since
+int64 waiting_from
+int64 waiting_until
+# The run it waits to go on with, as run_id of logic/run; empty otherwise.
+string waiting_run
 
 # The pose of the mower for the app.
 float64 pose_x

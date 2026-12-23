@@ -1343,6 +1343,18 @@
           "$ref": "#/$defs/event.SCHEDULE_START_CANCELED"
         },
         {
+          "$ref": "#/$defs/event.CONTINUE_START"
+        },
+        {
+          "$ref": "#/$defs/event.CONTINUE_CANCELED"
+        },
+        {
+          "$ref": "#/$defs/event.HOME_START"
+        },
+        {
+          "$ref": "#/$defs/event.HOME_CANCELED"
+        },
+        {
           "$ref": "#/$defs/event.INCIDENT"
         },
         {
@@ -3861,6 +3873,186 @@
       "type": "object",
       "x-emitter": "logic"
     },
+    "event.CONTINUE_CANCELED": {
+      "additionalProperties": false,
+      "description": "The mower no longer waits to go on with the open job by itself, an announced start of it included; the job stays open for the next start",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "resume": {
+          "description": "auto where a plan starts instead, else user",
+          "enum": [
+            "auto",
+            "user"
+          ],
+          "type": "string"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "What ended the wait: an emergency, a hold (an update), undocked (off the contacts for a while), end (too near the end of the plan or the sunset), rain (with rain_mode 3), setting (auto_continue off), rpc (a command or a key), job (nothing open any more) or schedule (a plan starts instead, or the plan of the run was paused, deleted or switched off)",
+          "enum": [
+            "emergency",
+            "hold",
+            "undocked",
+            "end",
+            "rain",
+            "setting",
+            "rpc",
+            "job",
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "CONTINUE_CANCELED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "source",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
+    "event.CONTINUE_START": {
+      "additionalProperties": false,
+      "description": "The mower waited on the station (waiting of robot_state) and goes on with the open job by itself: it announces that for seconds like a plan of the schedule, then checks again and leaves the station",
+      "properties": {
+        "after": {
+          "description": "What sent it home",
+          "enum": [
+            "charge",
+            "rain",
+            "heat"
+          ],
+          "type": "string"
+        },
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "seconds": {
+          "description": "How long the announcement lasts",
+          "type": "integer",
+          "x-unit": "s"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "CONTINUE_START",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "until": {
+          "description": "When it ends",
+          "type": "integer",
+          "x-unit": "unix s"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "after",
+        "seconds",
+        "until",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
     "event.CORRECTIONS": {
       "additionalProperties": false,
       "description": "The RTK corrections from the NTRIP caster changed",
@@ -4169,6 +4361,15 @@
           "description": "English text for the log and for apps that do not know the reason",
           "type": "string"
         },
+        "minutes": {
+          "description": "How long it stood",
+          "type": "integer",
+          "x-unit": "min"
+        },
+        "paused_reason": {
+          "description": "Why it stood: the reason of the pause, or of the start refused beside the station",
+          "type": "string"
+        },
         "reason": {
           "description": "Why: a fixed name in capitals, rated in x-reasons",
           "enum": [
@@ -4183,7 +4384,8 @@
             "PLANNER_MISSING",
             "SCHEDULE",
             "TEST",
-            "CONTACT_LOST"
+            "CONTACT_LOST",
+            "UNATTENDED"
           ],
           "type": "string"
         },
@@ -4253,7 +4455,9 @@
         "y",
         "reason",
         "severity",
-        "resume"
+        "resume",
+        "minutes",
+        "paused_reason"
       ],
       "type": "object",
       "x-emitter": "logic"
@@ -7078,6 +7282,183 @@
       "type": "object",
       "x-emitter": "logic"
     },
+    "event.HOME_CANCELED": {
+      "additionalProperties": false,
+      "description": "The announced drive home did not begin: the mower stays where it stands",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always user",
+          "enum": [
+            "user"
+          ],
+          "type": "string"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "What stopped it: rpc (a command or a key), obstacle (one came into view), refused (no good position or no free way any more), and for good an emergency (a hit or a lift as well), a hold (an update) or moved (someone moved it)",
+          "enum": [
+            "rpc",
+            "obstacle",
+            "refused",
+            "emergency",
+            "hold",
+            "moved"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "HOME_CANCELED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "source",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
+    "event.HOME_START": {
+      "additionalProperties": false,
+      "description": "The mower stood on the lawn for minutes without anyone at it (waiting of robot_state, unattended) and goes home by itself once: it announces that for seconds like a plan of the schedule, then checks again and drives, the blade off (DOCKING for UNATTENDED). Any command or key stops it",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "minutes": {
+          "description": "How long it stands",
+          "type": "integer",
+          "x-unit": "min"
+        },
+        "paused_reason": {
+          "description": "Why it stands: the reason of the pause, or of the start refused beside the station",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always user: the job waits for the user or the next plan",
+          "enum": [
+            "user"
+          ],
+          "type": "string"
+        },
+        "seconds": {
+          "description": "How long the announcement lasts",
+          "type": "integer",
+          "x-unit": "s"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "HOME_START",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "until": {
+          "description": "When it ends",
+          "type": "integer",
+          "x-unit": "unix s"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "paused_reason",
+        "minutes",
+        "seconds",
+        "until",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
     "event.INCIDENT": {
       "additionalProperties": false,
       "description": "An incident is kept: the journal of all processes around a trigger, for incidents.get and incidents.download",
@@ -9414,7 +9795,8 @@
         "reason": {
           "description": "Why: a fixed name in capitals, rated in x-reasons",
           "enum": [
-            "OBSTACLE_MODE_AVOID"
+            "OBSTACLE_MODE_AVOID",
+            "AUTO_CONTINUE_ON"
           ],
           "type": "string"
         },
@@ -10939,6 +11321,10 @@
               "DATA_ROLLBACK",
               "SCHEDULE_START",
               "SCHEDULE_START_CANCELED",
+              "CONTINUE_START",
+              "CONTINUE_CANCELED",
+              "HOME_START",
+              "HOME_CANCELED",
               "INCIDENT",
               "MAP_DATUM",
               "CORRECTIONS",
@@ -16494,6 +16880,50 @@
         "task_index": {
           "description": "While mowing the place of the area in the list of the job from 0, otherwise -1",
           "type": "integer"
+        },
+        "waiting": {
+          "additionalProperties": false,
+          "description": "While the mower waits on the station, or on the way there, to go on with the open job by itself, or stands on the lawn and goes home by itself if nobody comes (unattended); null otherwise. A command that starts or ends mowing ends the first (CONTINUE_CANCELED), any command or key begins the time of the second anew",
+          "properties": {
+            "for": {
+              "description": "What it waits for now",
+              "enum": [
+                "charge",
+                "rain",
+                "heat",
+                "unattended"
+              ],
+              "type": "string"
+            },
+            "from": {
+              "description": "The earliest start as far as it is known, null while that is open",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "since": {
+              "description": "Since when it waits; unattended: since the last time someone was at it",
+              "type": "integer",
+              "x-unit": "unix s"
+            },
+            "until": {
+              "description": "No start after it",
+              "type": "integer",
+              "x-unit": "unix s"
+            }
+          },
+          "required": [
+            "for",
+            "since",
+            "from",
+            "until"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "required": [
@@ -16511,6 +16941,7 @@
         "task_count",
         "pause_reason",
         "pause_kind",
+        "waiting",
         "emergency",
         "emergency_reason",
         "is_charging",
@@ -21018,6 +21449,49 @@
         "sub_state": {
           "description": "current_sub_state of robot_state",
           "type": "string"
+        },
+        "waiting": {
+          "additionalProperties": false,
+          "description": "As in robot_state: a hold ends this wait",
+          "properties": {
+            "for": {
+              "description": "What it waits for now",
+              "enum": [
+                "charge",
+                "rain",
+                "heat"
+              ],
+              "type": "string"
+            },
+            "from": {
+              "description": "The earliest start as far as it is known, null while that is open",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "since": {
+              "description": "Since when it waits",
+              "type": "integer",
+              "x-unit": "unix s"
+            },
+            "until": {
+              "description": "No start after it",
+              "type": "integer",
+              "x-unit": "unix s"
+            }
+          },
+          "required": [
+            "for",
+            "since",
+            "from",
+            "until"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "required": [
@@ -21029,7 +21503,8 @@
         "idle",
         "emergency_reason",
         "next_start",
-        "scheduled_start"
+        "scheduled_start",
+        "waiting"
       ],
       "type": "object"
     },
@@ -28013,11 +28488,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:118",
+  "$id": "urn:mowbite-os:api:119",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 118,
+  "x-api": 119,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -31235,7 +31710,13 @@
           "temperature": "°C"
         },
         "resume": "user",
-        "severity": "warning"
+        "severity": "warning",
+        "when": [
+          {
+            "resume": "auto",
+            "severity": "warning"
+          }
+        ]
       },
       "BATTERY_LOW": {
         "class": "cause",
@@ -31246,7 +31727,13 @@
           "limit": "V"
         },
         "resume": "user",
-        "severity": "info"
+        "severity": "info",
+        "when": [
+          {
+            "resume": "auto",
+            "severity": "info"
+          }
+        ]
       },
       "CONTACT_LOST": {
         "class": "cause",
@@ -31292,7 +31779,13 @@
           "temperature": "°C"
         },
         "resume": "user",
-        "severity": "warning"
+        "severity": "warning",
+        "when": [
+          {
+            "resume": "auto",
+            "severity": "warning"
+          }
+        ]
       },
       "PLANNER_MISSING": {
         "class": "symptom",
@@ -31337,7 +31830,13 @@
         "description": "It rains",
         "fields": {},
         "resume": "user",
-        "severity": "info"
+        "severity": "info",
+        "when": [
+          {
+            "resume": "auto",
+            "severity": "info"
+          }
+        ]
       },
       "SCHEDULE": {
         "class": "cause",
@@ -31376,6 +31875,28 @@
             "fix": "",
             "help": "",
             "name": "Docking test by camera"
+          }
+        }
+      },
+      "UNATTENDED": {
+        "class": "cause",
+        "description": "The mower stood on the lawn for minutes without anyone at it: it goes home by itself once, the job stays open",
+        "fields": {
+          "minutes": "min",
+          "paused_reason": ""
+        },
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Sieh nach, warum er stehen blieb, und starte das Mähen danach neu.",
+            "help": "Der Mäher stand länger im Garten, ohne dass jemand kam. Er fährt jetzt mit stehendem Messer zur Station.",
+            "name": "Fährt allein zur Station"
+          },
+          "en": {
+            "fix": "Check why it stopped, then start mowing again.",
+            "help": "The mower stood in the garden for a while and nobody came. It now drives to the station with the blade off.",
+            "name": "Going home on its own"
           }
         }
       }
@@ -34576,6 +35097,25 @@
       }
     },
     "SETTING_CHANGED": {
+      "AUTO_CONTINUE_ON": {
+        "class": "cause",
+        "description": "From this version on the mower goes on with an open job by itself after charging, rain or heat, unless auto_continue says otherwise",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun. Du kannst das in den Einstellungen des Mähers ausschalten.",
+            "help": "Seit dem Update setzt der Mäher einen angefangenen Auftrag von selbst fort, sobald der Akku voll ist, es lange genug trocken war oder er abgekühlt ist. Vorher kündigt er den Start 10 Sekunden lang an. Nach Sonnenuntergang fährt er nicht los, außer der Zeitplan erlaubt es.",
+            "name": "Mäht jetzt von selbst weiter"
+          },
+          "en": {
+            "fix": "Nothing to do. You can turn this off in the settings of the mower.",
+            "help": "Since the update the mower goes on with an open job by itself once the battery is full, it has been dry long enough or the mower has cooled down. It announces the start for 10 seconds. After sunset it stays on the station unless the schedule allows mowing in the dark.",
+            "name": "Goes on mowing by itself now"
+          }
+        }
+      },
       "OBSTACLE_MODE_AVOID": {
         "class": "cause",
         "description": "The mower drives around objects and stops for persons and animals from this version on, unless obstacle_mode says otherwise",
@@ -38867,6 +39407,14 @@
     }
   },
   "x-settings": {
+    "auto_continue": {
+      "default": 1.0,
+      "description": "Whether the mower goes on with an open job by itself after going home for the battery, rain or heat: until the end of its plan, without one by day only until sunset, never after an emergency, a restart or a command that sent it home (waiting of robot_state). No effect while the schedule is not available: schedule.get says why, platform_off as long as the setup with its dock test is open",
+      "max": 1.0,
+      "min": 0.0,
+      "type": "integer",
+      "unit": ""
+    },
     "automatic_mode": {
       "default": 0.0,
       "description": "No effect on MowBite OS, kept for clients of OpenMower: only the schedule starts the mower by itself",
@@ -38893,7 +39441,7 @@
     },
     "docking_distance": {
       "default": 2.0,
-      "description": "Distance of the drive onto the station, as in OpenMower",
+      "description": "No effect on MowBite OS, kept for clients of OpenMower",
       "max": 100.0,
       "min": 0.0,
       "type": "number",
@@ -39032,7 +39580,7 @@
     },
     "rain_delay_minutes": {
       "default": 30.0,
-      "description": "How long to wait after rain",
+      "description": "How long the rain sensor has to be dry before the mower goes on by itself (auto_continue)",
       "max": 1440.0,
       "min": 30.0,
       "type": "integer",
@@ -39040,7 +39588,7 @@
     },
     "rain_mode": {
       "default": 1.0,
-      "description": "What rain does, as in OpenMower; 1 by default: rain sends the mower home",
+      "description": "What rain does: 0 nothing, the mower starts and mows in the rain; 1 and 2 no start, and from mowing home and on with the job once it was dry for rain_delay_minutes (auto_continue); 3 no start, home and there it stays",
       "max": 3.0,
       "min": 0.0,
       "type": "integer",

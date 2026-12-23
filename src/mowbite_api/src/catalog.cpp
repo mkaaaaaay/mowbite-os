@@ -785,6 +785,15 @@ const std::vector<Field>& RobotState() {
            "(OBSTACLE), then the position; otherwise empty"),
       Text("pause_kind", "With pause_reason OBSTACLE the kind that held it (PERSON, ANIMAL, OBJECT, UNKNOWN), "
                          "otherwise empty"),
+      Nullable(Object("waiting",
+                      "While the mower waits on the station, or on the way there, to go on with the open job by "
+                      "itself, or stands on the lawn and goes home by itself if nobody comes (unattended); null "
+                      "otherwise. A command that starts or ends mowing ends the first (CONTINUE_CANCELED), any "
+                      "command or key begins the time of the second anew",
+                      {Text("for", "What it waits for now", true, {"charge", "rain", "heat", "unattended"}),
+                       UnixTime("since", "Since when it waits; unattended: since the last time someone was at it"),
+                       Time("from", "The earliest start as far as it is known, null while that is open"),
+                       UnixTime("until", "No start after it")})),
       Switch("emergency", "1 while an emergency stops motion and blade"),
       Integer("emergency_reason", "The bits of the emergency (x-emergency-bits), 0 without one"),
       Switch("is_charging", "1 while the mower charges on the docking station"),
@@ -1278,7 +1287,12 @@ const std::vector<Method>& Methods() {
                Integer("emergency_reason", "The bits of the emergency, 0 without one"),
                Time("next_start", "The next start of the schedule, null without one"),
                Bool("scheduled_start",
-                    "Whether next_start refuses a hold now: within 1800 s or past it, and none stands")}),
+                    "Whether next_start refuses a hold now: within 1800 s or past it, and none stands"),
+               Nullable(Object("waiting", "As in robot_state: a hold ends this wait",
+                               {Text("for", "What it waits for now", true, {"charge", "rain", "heat"}),
+                                UnixTime("since", "Since when it waits"),
+                                Time("from", "The earliest start as far as it is known, null while that is open"),
+                                UnixTime("until", "No start after it")}))}),
        ""},
       {"alarm.get", "mowbite_logic",
        "The alarm of a mower moved or carried off while it stood idle, as the event ALARM tells it", NoParams(),
@@ -2365,7 +2379,8 @@ const std::vector<SoundSituation>& SoundSituations() {
       {"CHARGING_DONE", "battery_percentage reaches 0.99 while charging"},
       {"EMERGENCY", "An emergency begins without LIFT or LIFT_MULTIPLE"},
       {"LIFT_TRIGGERED", "An emergency with LIFT or LIFT_MULTIPLE begins, or one of them joins it"},
-      {"SCHEDULE_START", "SCHEDULE_START: a plan of the schedule starts in seconds"},
+      {"SCHEDULE_START", "SCHEDULE_START, CONTINUE_START or HOME_START (then every 10 s): the mower starts by itself in "
+                         "seconds"},
       {"BACKWARDS_START", "BACKWARDS_START: a path backwards of a strip begins in seconds"},
   };
   return situations;
@@ -2497,8 +2512,11 @@ const std::vector<SettingEntry>& LogicSettings() {
   // Bounds of MowBite OS beyond MowerLogic.cfg: max_position_accuracy at most 0.3 m, gps_timeout at least 1 s,
   // docking_approach_distance and undock_distance 0.5 to 2 m, docking_retry_count at most 5.
   static const std::vector<SettingEntry> settings = {
-      {"rain_mode", true, 0, 3, 1, "", "What rain does, as in OpenMower; 1 by default: rain sends the mower home"},
-      {"rain_delay_minutes", true, 30, 1440, 30, "min", "How long to wait after rain"},
+      {"rain_mode", true, 0, 3, 1, "",
+       "What rain does: 0 nothing, the mower starts and mows in the rain; 1 and 2 no start, and from mowing home and "
+       "on with the job once it was dry for rain_delay_minutes (auto_continue); 3 no start, home and there it stays"},
+      {"rain_delay_minutes", true, 30, 1440, 30, "min",
+       "How long the rain sensor has to be dry before the mower goes on by itself (auto_continue)"},
       {"rain_check_seconds", true, 20, 300, 20, "s", "How long rain has to last to count"},
       {"automatic_mode", true, 0, 2, 0, "",
        "No effect on MowBite OS, kept for clients of OpenMower: only the schedule starts the mower by itself"},
@@ -2506,7 +2524,7 @@ const std::vector<SettingEntry>& LogicSettings() {
       {"max_position_accuracy", false, 0.01, 0.3, 0.1, "m", "Worst expected error of the position to mow"},
       {"gps_wait_time", false, 0.0, 60.0, 10.0, "s", "How long the position has to be good again to go on"},
       {"docking_approach_distance", false, 0.5, 2.0, 1.5, "m", "Distance of the point in front of the station"},
-      {"docking_distance", false, 0.0, 100.0, 2.0, "m", "Distance of the drive onto the station, as in OpenMower"},
+      {"docking_distance", false, 0.0, 100.0, 2.0, "m", "No effect on MowBite OS, kept for clients of OpenMower"},
       {"docking_retry_count", true, 0, 5, 4, "", "Tries of docking after the first"},
       {"docking_learning", true, 0, 1, 1, "",
        "Whether docking by the position learns where the station really is and where its contacts begin, within "
@@ -2515,6 +2533,11 @@ const std::vector<SettingEntry>& LogicSettings() {
       {"motor_hot_temperature", false, 20.0, 150.0, 70.0, "deg.C", "The blade motor is too hot from here"},
       {"motor_cold_temperature", false, 20.0, 150.0, 40.0, "deg.C",
        "The blade motor may run again below this; below motor_hot_temperature"},
+      {"auto_continue", true, 0, 1, 1, "",
+       "Whether the mower goes on with an open job by itself after going home for the battery, rain or heat: until the "
+       "end of its plan, without one by day only until sunset, never after an emergency, a restart or a command that "
+       "sent it home (waiting of robot_state). No effect while the schedule is not available: schedule.get says why, "
+       "platform_off as long as the setup with its dock test is open"},
       {"dock_at_sunset", true, 0, 1, 1, "", "Whether a run started by hand goes home at sunset"},
       {"mow_height_mm", true, 0, 150, 0, "mm",
        "Cutting height, a change at once also while the blade runs, within blade_height of system.info; 0 = that of "

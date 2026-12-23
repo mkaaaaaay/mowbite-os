@@ -1189,6 +1189,22 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
           {"Rest of the area left out",
            "Obstacles kept in mind cover the rest of this area. The mower leaves it out and goes on with the job.",
            "Take the obstacles away and mow the area again later."}}}}},
+      {"AUTO_CONTINUE_ON",
+       {"From this version on the mower goes on with an open job by itself after charging, rain or heat, unless "
+        "auto_continue says otherwise",
+        {},
+        {{"de",
+          {"Mäht jetzt von selbst weiter",
+           "Seit dem Update setzt der Mäher einen angefangenen Auftrag von selbst fort, sobald der Akku voll ist, es "
+           "lange genug trocken war oder er abgekühlt ist. Vorher kündigt er den Start 10 Sekunden lang an. Nach "
+           "Sonnenuntergang fährt er nicht los, außer der Zeitplan erlaubt es.",
+           "Nichts zu tun. Du kannst das in den Einstellungen des Mähers ausschalten."}},
+         {"en",
+          {"Goes on mowing by itself now",
+           "Since the update the mower goes on with an open job by itself once the battery is full, it has been dry "
+           "long enough or the mower has cooled down. It announces the start for 10 seconds. After sunset it stays on "
+           "the station unless the schedule allows mowing in the dark.",
+           "Nothing to do. You can turn this off in the settings of the mower."}}}}},
       {"OBSTACLE_MODE_AVOID",
        {"The mower drives around objects and stops for persons and animals from this version on, unless obstacle_mode "
         "says otherwise",
@@ -1772,6 +1788,19 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "The planner finds no way to the goal on which the whole mower stays in the drivable areas.",
            "Record the mowing area or a navigation area up to the goal, for docking up to and around the dock. Keep "
            "obstacle areas off the way."}}}}},
+      {"UNATTENDED",
+       {"The mower stood on the lawn for minutes without anyone at it: it goes home by itself once, the job stays open",
+        {Integer("minutes", "min", "How long it stood", true),
+         Text("paused_reason", "Why it stood: the reason of the pause, or of the start refused beside the station",
+              true)},
+        {{"de",
+          {"Fährt allein zur Station",
+           "Der Mäher stand länger im Garten, ohne dass jemand kam. Er fährt jetzt mit stehendem Messer zur Station.",
+           "Sieh nach, warum er stehen blieb, und starte das Mähen danach neu."}},
+         {"en",
+          {"Going home on its own",
+           "The mower stood in the garden for a while and nobody came. It now drives to the station with the blade off.",
+           "Check why it stopped, then start mowing again."}}}}},
       {"UNFINISHED",
        {"An update did not finish; the mower goes back to the revision before it first",
         {},
@@ -2737,10 +2766,15 @@ const std::vector<EventEntry>& Events() {
             Rated(true), User({{"path_failed", "error"}, {"no_gps", "error"}, {"NO_SAFETY_MEASUREMENT", "error"}}),
             "error", "user"),
       Event("DOCKING", "logic", "The mower goes home to the docking station; the reason tells why", Rated(true),
-            {R("MANUAL", "info", "user"), R("BATTERY_CRITICAL", "warning", "user"), R("BATTERY_HOT", "warning", "user"),
-             R("BATTERY_LOW", "info", "user"), R("MOTOR_HOT", "warning", "user"), R("RAIN", "info", "user"),
-             R("DARK", "info", "user"), PlannerHome("PLANNER_TIMEOUT"), PlannerHome("PLANNER_MISSING"),
-             R("SCHEDULE", "info", "auto"), R("TEST", "info", "user"), R("CONTACT_LOST", "info", "auto")},
+            {R("MANUAL", "info", "user"), R("BATTERY_CRITICAL", "warning", "user"),
+             // auto: waiting of robot_state, the job goes on by itself.
+             R("BATTERY_HOT", "warning", "auto", {{"resume", "auto"}}), R("BATTERY_HOT", "warning", "user"),
+             R("BATTERY_LOW", "info", "auto", {{"resume", "auto"}}), R("BATTERY_LOW", "info", "user"),
+             R("MOTOR_HOT", "warning", "auto", {{"resume", "auto"}}), R("MOTOR_HOT", "warning", "user"),
+             R("RAIN", "info", "auto", {{"resume", "auto"}}), R("RAIN", "info", "user"), R("DARK", "info", "user"),
+             PlannerHome("PLANNER_TIMEOUT"), PlannerHome("PLANNER_MISSING"),
+             R("SCHEDULE", "info", "auto"), R("TEST", "info", "user"), R("CONTACT_LOST", "info", "auto"),
+             R("UNATTENDED", "info", "user")},
             "info", "user"),
       Event("DOCKING_DIRECT", "logic",
             "The planner gave no way to the docking station: this try drives straight to the point in front of it, "
@@ -2884,7 +2918,7 @@ const std::vector<EventEntry>& Events() {
                          Text("setting", "The setting, a name of x-settings", true),
                          Number("value", "", "What the update set it to", true),
                          Number("before", "", "What was saved before; missing when nothing was")}),
-            {R("OBSTACLE_MODE_AVOID", "info", "auto")}, "info", "auto"),
+            {R("OBSTACLE_MODE_AVOID", "info", "auto"), R("AUTO_CONTINUE_ON", "info", "auto")}, "info", "auto"),
       Event("DATA_ROLLBACK", "logic",
             "The data went back to an older backup (restored, at the start while its note is there), or the user "
             "confirmed the map and the note went (confirmed). With confirm nothing mows by itself until then: "
@@ -2905,6 +2939,40 @@ const std::vector<EventEntry>& Events() {
                     Integer("until", "unix s", "When it ends", true)})),
       Event("SCHEDULE_START_CANCELED", "logic", "The announced start of a plan was canceled; the plan does not mow",
             Notice({Text("source", "What canceled it", true, {"emergency", "rpc", "undocked", "hold"})})),
+      Event("CONTINUE_START", "logic",
+            "The mower waited on the station (waiting of robot_state) and goes on with the open job by itself: it "
+            "announces that for seconds like a plan of the schedule, then checks again and leaves the station",
+            Notice({Text("after", "What sent it home", true, {"charge", "rain", "heat"}),
+                    Integer("seconds", "s", "How long the announcement lasts", true),
+                    Integer("until", "unix s", "When it ends", true)})),
+      Event("CONTINUE_CANCELED", "logic",
+            "The mower no longer waits to go on with the open job by itself, an announced start of it included; the "
+            "job stays open for the next start",
+            {Text("source",
+                  "What ended the wait: an emergency, a hold (an update), undocked (off the contacts for a while), end "
+                  "(too near the end of the plan or the sunset), rain (with rain_mode 3), setting (auto_continue off), "
+                  "rpc (a command or a key), job (nothing open any more) or schedule (a plan starts instead, or the "
+                  "plan of the run was paused, deleted or switched off)",
+                  true, {"emergency", "hold", "undocked", "end", "rain", "setting", "rpc", "job", "schedule"}),
+             Text("severity", "Always info", true, {"info"}),
+             Text("resume", "auto where a plan starts instead, else user", true, {"auto", "user"})}),
+      Event("HOME_START", "logic",
+            "The mower stood on the lawn for minutes without anyone at it (waiting of robot_state, unattended) and goes "
+            "home by itself once: it announces that for seconds like a plan of the schedule, then checks again and "
+            "drives, the blade off (DOCKING for UNATTENDED). Any command or key stops it",
+            {Text("paused_reason", "Why it stands: the reason of the pause, or of the start refused beside the station",
+                  true),
+             Integer("minutes", "min", "How long it stands", true),
+             Integer("seconds", "s", "How long the announcement lasts", true),
+             Integer("until", "unix s", "When it ends", true), Text("severity", "Always info", true, {"info"}),
+             Text("resume", "Always user: the job waits for the user or the next plan", true, {"user"})}),
+      Event("HOME_CANCELED", "logic", "The announced drive home did not begin: the mower stays where it stands",
+            {Text("source",
+                  "What stopped it: rpc (a command or a key), obstacle (one came into view), refused (no good position "
+                  "or no free way any more), and for good an emergency (a hit or a lift as well), a hold (an update) "
+                  "or moved (someone moved it)",
+                  true, {"rpc", "obstacle", "refused", "emergency", "hold", "moved"}),
+             Text("severity", "Always info", true, {"info"}), Text("resume", "Always user", true, {"user"})}),
       Event("INCIDENT", "stats",
             "An incident is kept: the journal of all processes around a trigger, for incidents.get and "
             "incidents.download",
