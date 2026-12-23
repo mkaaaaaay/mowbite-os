@@ -60,6 +60,13 @@ ARG TARGETARCH
 COPY platform/tron/lpac /tmp/lpac
 RUN if [ "$TARGETARCH" = arm64 ]; then /tmp/lpac/compile.sh /opt/lpac; else mkdir /opt/lpac; fi
 
+# Tailscale for the mower from away (host/mowbite_host/remote.py): platform/tron/tailscale/compile.sh, cross-built on the
+# build machine. make-bundle.sh puts it into the bundle. Empty on amd64.
+FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm AS tailscale
+ARG TARGETARCH
+COPY platform/tron/tailscale /tmp/tailscale
+RUN if [ "$TARGETARCH" = arm64 ]; then /tmp/tailscale/compile.sh /opt/tailscale; else mkdir /opt/tailscale; fi
+
 # The folder with MowBite-web.zip, replaced by --build-context app=<folder>; empty without one.
 FROM scratch AS app
 
@@ -233,6 +240,7 @@ RUN apt-get update \
 COPY --from=mpp /opt/mpp /ws/install/mpp
 COPY --from=mediamtx /opt/mediamtx /ws/install/mediamtx
 COPY --from=lpac /opt/lpac /opt/lpac
+COPY --from=tailscale /opt/tailscale /opt/tailscale
 COPY --from=build /opt/mowbite_planner /opt/mowbite_planner
 COPY --from=build /ws/install /ws/install
 # The safety measurement runs on the image that drives (the driver's normal caps, no fast runs of M8).
