@@ -175,6 +175,16 @@ TEST(Result, TheSummaryLeavesOutSkippedValuesAndNamesTheOnesNotOk) {
   EXPECT_EQ(Compose(Done(), evaluation)["summary"], "5 of 6 values ok");
 }
 
+TEST(Result, TheLimitsOfTheDimensionsGoToTheEvaluation) {
+  const json limits = {{"imu_pitch", {-0.008, 0.166}}, {"imu_roll", {-0.087, 0.087}}};
+  EXPECT_EQ(EvaluationLimits({{"imu_pitch", 0.079}, {"limits", limits}}), limits);
+  // Neither a key the evaluation does not know nor a pair it would refuse.
+  EXPECT_EQ(EvaluationLimits({{"limits", {{"blade_ahead", {0, 1}}, {"imu_roll", {0.1, 0.1}}, {"imu_pitch", "wide"}}}}),
+            json::object());
+  EXPECT_EQ(EvaluationLimits(json::object()), json::object());
+  EXPECT_EQ(EvaluationLimits(json()), json::object());
+}
+
 TEST(Result, WrittenWhole) {
   char pattern[] = "/tmp/mowbite_result_XXXXXX";
   const std::string folder = mkdtemp(pattern);

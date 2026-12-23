@@ -14,6 +14,9 @@ std::string GeometryKey(const std::string& name);
 // The header's fixed of a recording: the names of the evaluation for the keys of robot.geometry.calibration_fixed,
 // sorted and each once. The evaluation leaves these values as they are and does not ask for them.
 json FixedNames(const std::vector<std::string>& keys);
+// limits of planner.calib.evaluate from the params of the dimensions: {name: [min, max]} of the values whose range the
+// platform moves, empty without any. The planner takes its own range for a value left out.
+json EvaluationLimits(const json& params);
 
 // How a calibration drive ended, for calibration.result.
 struct Ending {

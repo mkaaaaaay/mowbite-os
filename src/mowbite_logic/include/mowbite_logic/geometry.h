@@ -116,7 +116,8 @@ class Geometry {
   json Get() const;
   // The "params" of the bridge/params entry: every key as it counts now (a list [] without one), version, and
   // stored: the keys the user entered, confirmed: those the user confirmed, calibration_applied (null without one),
-  // calibration_fixed. Without robot_shape, which is for the app alone.
+  // calibration_fixed, and "limits": {key: [min, max]} of the keys whose range lies around the value of the platform.
+  // Without robot_shape, which is for the app alone.
   json Params() const;
 
   // robot.geometry.set: {"version": N, "settings": {key: value}, "reset": [key], "confirm": [key],

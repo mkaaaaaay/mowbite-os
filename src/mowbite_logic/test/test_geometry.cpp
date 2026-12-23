@@ -90,7 +90,24 @@ TEST(Geometry, ParamsCarryEveryKeyAndTheVersion) {
   EXPECT_FALSE(params.contains("robot_shape"));
   EXPECT_TRUE(params["calibration_applied"].is_null());
   EXPECT_EQ(params["calibration_fixed"], json::array());
-  EXPECT_EQ(params.size(), 22u);
+  EXPECT_EQ(params.size(), 23u);
+}
+
+TEST(Geometry, ParamsCarryTheLimitsAroundTheValueOfThePlatform) {
+  json values = TronValues();
+  values["imu_pitch"] = 0.079;
+  Geometry geometry("nx60i", values);
+  const auto near = [](const json& limits, double min, double max) {
+    ASSERT_EQ(limits.size(), 2u);
+    EXPECT_NEAR(limits[0].get<double>(), min, 1e-12);
+    EXPECT_NEAR(limits[1].get<double>(), max, 1e-12);
+  };
+  EXPECT_EQ(geometry.Params()["limits"].size(), 2u);
+  near(geometry.Params()["limits"]["imu_roll"], -0.087, 0.087);
+  near(geometry.Params()["limits"]["imu_pitch"], -0.008, 0.166);
+  // A value of the user does not move them.
+  ASSERT_TRUE(geometry.Set({{"version", 0}, {"settings", {{"imu_pitch", 0.15}}}}, 1.0).ok);
+  near(geometry.Params()["limits"]["imu_pitch"], -0.008, 0.166);
 }
 
 TEST(Geometry, ThePlatformsFileHasToBeWholeAndKeepTheRules) {

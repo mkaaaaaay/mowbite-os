@@ -100,10 +100,17 @@ class Probe(SimProbe):
         self.node.create_subscription(Twist, "hw/cmd_vel", lambda m: self._command("hw", m), 50)
         self.node.create_subscription(Twist, "calibration/cmd_vel", lambda m: self._command("calibration", m), 50)
         self.rpc_pub = self.node.create_publisher(RpcRequest, "bridge/rpc/request", 10)
+        # What the evaluation was asked with.
+        self.evaluated = []
+        self.node.create_subscription(RpcRequest, "bridge/rpc/request", self._asked, 10)
         self.action_pub = self.node.create_publisher(String, "bridge/action", 10)
         self.replace_map = self.node.create_client(ReplaceMap, "map/replace")
         self.set_pose = self.node.create_client(SetPose, "localization/set_pose")
         self.start()
+
+    def _asked(self, msg):
+        if msg.method == "planner.calib.evaluate":
+            self.evaluated.append(json.loads(msg.params))
 
     def _command(self, topic, msg):
         with self.lock:
@@ -284,6 +291,9 @@ class TestCalibration(unittest.TestCase):
         # The recording holds no wheel ticks, so the distance between the wheels stays open.
         self.assertFalse(values["track"]["ok"], values["track"])
         self.assertEqual(result["recording"], files[0])
+        # The range of the mounting of the IMU lies around the values of the platform, level on this one.
+        self.assertEqual([request["paths"] for request in p.evaluated], [files])
+        self.assertEqual(p.evaluated[0]["limits"], {"imu_roll": [-0.087, 0.087], "imu_pitch": [-0.087, 0.087]})
         with open(os.path.join(DATA, "calibration", "result.json")) as f:
             self.assertEqual(json.load(f)["id"], result["id"])
         # The start told the rounds and the time the drive takes, the result the geometry it ran with.

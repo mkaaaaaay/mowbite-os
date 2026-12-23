@@ -119,6 +119,8 @@ struct Dimensions {
   json applied;
   // calibration_fixed: the keys the evaluation leaves as they are.
   std::vector<std::string> fixed;
+  // For the evaluation, empty from a logic without them.
+  json limits = json::object();
 };
 
 std::optional<Dimensions> ReadDimensions(const std::string& text) {
@@ -166,6 +168,7 @@ std::optional<Dimensions> ReadDimensions(const std::string& text) {
       if (key.is_string()) d.fixed.push_back(key.get<std::string>());
     }
   }
+  d.limits = EvaluationLimits(p);
   return d;
 }
 
@@ -633,14 +636,16 @@ class CalibrationNode : public rclcpp::Node {
       Finish(json(), "", "");
       return;
     }
-    // planner.calib.evaluate {paths} over the bridge: this drive and the ones before, which the planner adds where
+    // planner.calib.evaluate {paths, limits} over the bridge: this drive and the ones before, which the planner adds where
     // they ran with the same settings. The answer comes on bridge/rpc/response or error.
     std::vector<std::string> paths = Recordings(RecordingsDir(), kEvaluateRecordings);
     if (std::find(paths.begin(), paths.end(), ending_.recording) == paths.end()) paths = {ending_.recording};
     call_id_ = std::string(kCallPrefix) + std::to_string(++calls_);
     mowbite_msgs::msg::RpcRequest request;
     request.method = kEvaluate;
-    request.params = json{{"paths", paths}}.dump();
+    json params = {{"paths", paths}};
+    if (dimensions_ && !dimensions_->limits.empty()) params["limits"] = dimensions_->limits;
+    request.params = params.dump();
     request.id = call_id_;
     request_pub_->publish(request);
     evaluating_ = true;

@@ -68,6 +68,19 @@ json FixedNames(const std::vector<std::string>& keys) {
   return names;
 }
 
+json EvaluationLimits(const json& params) {
+  json out = json::object();
+  if (!params.is_object() || !params.contains("limits") || !params["limits"].is_object()) return out;
+  const json& limits = params["limits"];
+  for (const auto& [name, key] : kValueKeys) {
+    if (!limits.contains(key)) continue;
+    const json& pair = limits[key];
+    if (!pair.is_array() || pair.size() != 2 || !Number(pair[0]) || !Number(pair[1])) continue;
+    if (pair[0].get<double>() < pair[1].get<double>()) out[name] = pair;
+  }
+  return out;
+}
+
 json Compose(const Ending& ending, const json& evaluation, double station_limit) {
   json result = json::object();
   result["id"] = ending.id;

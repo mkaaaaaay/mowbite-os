@@ -598,11 +598,17 @@ json Geometry::Get() const {
 
 json Geometry::Params() const {
   json out = json::object();
+  json limits = json::object();
   for (const auto& key : GeometryKeys()) {
     if (key.type == GeometryType::kShape) continue;
     out[key.name] =
         key.type == GeometryType::kNumber ? json(now_.numbers.at(key.name)) : PointsJson(PointsOf(now_, key.name));
+    if (key.relative) {
+      const auto [min, max] = Range(key);
+      limits[key.name] = {min, max};
+    }
   }
+  out["limits"] = std::move(limits);
   out["version"] = version_;
   json stored = json::array();
   json confirmed = json::array();
