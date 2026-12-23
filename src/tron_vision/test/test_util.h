@@ -15,11 +15,14 @@
 
 namespace tron_vision::test {
 
-// Directory removed with everything in it at the end of the test.
+// Directory removed with everything in it at the end of the test; in memory where it can be: a busy disk holds each
+// fsync for tenths of a second, and some tests measure time.
 class TempDir {
  public:
   TempDir() {
-    std::string pattern = (std::filesystem::temp_directory_path() / "tron_vision_XXXXXX").string();
+    const std::filesystem::path memory = "/dev/shm";
+    const bool usable = access(memory.c_str(), W_OK) == 0;
+    std::string pattern = ((usable ? memory : std::filesystem::temp_directory_path()) / "tron_vision_XXXXXX").string();
     path_ = mkdtemp(pattern.data()) != nullptr ? pattern : "";
   }
   ~TempDir() {

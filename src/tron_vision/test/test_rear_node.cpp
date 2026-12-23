@@ -148,13 +148,16 @@ class Spinner {
       std::this_thread::sleep_for(500ms);
     }
   }
-  // Requests every 0.5 s for this long.
-  void RequestFor(std::chrono::milliseconds time) {
+  // Requests every 0.5 s for this long; returns when the last one went out.
+  Clock::time_point RequestFor(std::chrono::milliseconds time) {
     const auto end = Clock::now() + time;
+    Clock::time_point last{};
     while (Clock::now() < end) {
+      last = Clock::now();
       Request();
       std::this_thread::sleep_for(500ms);
     }
+    return last;
   }
   bool WaitFor(const std::function<bool(const DockMarker&)>& meets, double seconds, DockMarker* got = nullptr) {
     const auto end = Clock::now() + std::chrono::duration<double>(seconds);
@@ -405,14 +408,19 @@ TEST_F(RearNodeTest, MeasuresWhileAsked) {
   spinner.Add(node);
   spinner.Start();
   ASSERT_TRUE(spinner.WaitFor([](const DockMarker& m) { return m.state == DockMarker::STATE_OFF; }, 5.0));
-  spinner.RequestFor(2000ms);
-  const auto last_request = Clock::now() - 500ms;
+  const auto last_request = spinner.RequestFor(2000ms);
   EXPECT_EQ(rig.device.ons, 1);
-  ASSERT_TRUE(spinner.WaitFor([](const DockMarker& m) { return m.state == DockMarker::STATE_OFF; }, 4.0));
-  const double off_after = std::chrono::duration<double>(Clock::now() - last_request).count();
-  std::printf("last request to OFF: %.2f s\n", off_after);
+  const auto since_request = [&] { return std::chrono::duration<double>(Clock::now() - last_request).count(); };
+  while (rig.device.offs == 0 && since_request() < 5.0) std::this_thread::sleep_for(5ms);
+  const double off_after = since_request();
+  DockMarker off;
+  ASSERT_TRUE(spinner.WaitFor([](const DockMarker& m) { return m.state == DockMarker::STATE_OFF; }, 4.0, &off));
+  const double told_after = since_request();
+  // The age tells a message that came late from a lost one that the next has followed.
+  const double off_age = (rclcpp::Clock().now() - rclcpp::Time(off.header.stamp, RCL_SYSTEM_TIME)).seconds();
+  std::printf("last request to camera off: %.2f s, to OFF: %.2f s, %.2f s old\n", off_after, told_after, off_age);
   EXPECT_GT(off_after, 2.9);
-  EXPECT_LT(off_after, 3.5);
+  EXPECT_LT(told_after, 3.5);
   EXPECT_EQ(rig.device.offs, 1);
   EXPECT_FALSE(std::filesystem::exists(rig.dir.Path() + "/markers/stream-rear"));
 
