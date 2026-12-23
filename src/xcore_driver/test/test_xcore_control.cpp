@@ -1789,6 +1789,28 @@ TEST(XcoreControl, NoSpeedAtRestLatchesNothing) {
   }
 }
 
+// The motor controller loses its power soon after the blade came to a stand, before blade_stop_time is over.
+TEST(XcoreControl, ABladeSeenStandingNeedsNoSpeedLater) {
+  // The off at 1.2 s; still from then on until the last number, which counts only once the blade follows it.
+  for (const auto& [last, latches] : std::vector<std::pair<double, bool>>{{1.6, true}, {2.6, false}, {4.0, false}}) {
+    Fixture f;
+    double t = 0;
+    const auto until = [&](double end, float rpm) {
+      for (; t < end; t += 0.05) {
+        f.Board(0, t);
+        f.control.OnOutput(kMowerService, mower::kOutRpm, F32(rpm), 0, t);
+        f.control.Tick(t);
+      }
+    };
+    ASSERT_EQ(f.control.SetBlade({true, 0, 0, 1}, t), BladeResult::kOk);
+    until(1.2, 3000);
+    f.control.SetBlade({false, 0, 0, 0}, t);
+    until(last, 0);
+    until(20, std::nanf(""));
+    EXPECT_EQ((f.control.Status(t).emergency_reason & kReasonMowerNotStopped) != 0, latches) << last;
+  }
+}
+
 TEST(XcoreControl, ABladeTurningFromTheStartLatches) {
   Fixture f;
   for (int i = 0; i <= 500; i++) {

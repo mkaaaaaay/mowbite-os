@@ -16,6 +16,8 @@ constexpr double kTimeEpsilon = 1e-6;
 constexpr double kImuMinG = 3.0;
 constexpr double kImuMaxG = 40.0;
 constexpr double kDegreesPerRadian = 180.0 / M_PI;
+// s after which the blade follows a new setpoint, the 0.5 s of the firmware and some more.
+constexpr double kBladeFollows = 1.0;
 
 double Clamp(double value, double limit) {
   if (!std::isfinite(value)) return 0;
@@ -449,7 +451,8 @@ std::optional<WheelTwist> XcoreControl::OnOutput(uint16_t service_id, uint16_t c
               mower_not_stopped_ = true;
             } else if (still) {
               blade_turning_ = false;
-              if (settled) blade_ran_ = false;
+              // Not in the first moments of the off, when a blade just switched on may not have begun to turn.
+              if (blade_off_since_s_ && now - *blade_off_since_s_ >= kBladeFollows) blade_ran_ = false;
             }
           }
           break;
