@@ -133,8 +133,8 @@ On top of that:
 - **Watchdogs for the software itself.** Every node has to report regularly, and one that hangs ends the stack. If
   the OS ends that way while the mower is working, nothing drives or mows after the restart until you release it.
   After three crashes in a row the stack stays down.
-- **Careful defaults.** A new mower is limited to 0.3 m/s and 0.3 rad/s until driving tests show more. The schedule
-  is off until you allow it.
+- **Careful defaults.** A new model is limited to 0.3 m/s and 0.3 rad/s until driving tests show more; the Tron drives
+  up to 0.55 m/s once it is set up. The schedule is off until you allow it.
 
 What you should know:
 
