@@ -369,6 +369,8 @@ class BridgeCore {
   std::optional<double> stops_logged_;
   // When a stop was answered at rest, until its latch came or another stop latched.
   std::optional<double> at_rest_told_;
+  // The REMOTE_STOP latched now was told before the answer of its stop.
+  bool latch_told_ = false;
   std::map<std::string, std::string> sensor_provider_;
   std::map<std::string, int> missed_;
   std::map<std::string, LocalMethod> local_;

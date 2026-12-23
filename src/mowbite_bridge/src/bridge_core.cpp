@@ -518,9 +518,13 @@ void BridgeCore::OnRobotState(const RobotStateView& state) {
 
 void BridgeCore::OnReasonChange(uint32_t before, uint32_t after, double t) {
   Guard("reason change", [&] {
-    const std::string added = mowbite_api::EmergencyNames(static_cast<int>(after & ~before));
-    if (at_rest_told_ && added.find("REMOTE_STOP") != std::string::npos) {
-      if (Now() - *std::exchange(at_rest_told_, std::nullopt) <= kLateLatchS) SendRemoteStop(t);
+    const auto remote_stop = [](uint32_t bits) {
+      return mowbite_api::EmergencyNames(static_cast<int>(bits)).find("REMOTE_STOP") != std::string::npos;
+    };
+    if (remote_stop(before & ~after)) latch_told_ = false;
+    if (at_rest_told_ && remote_stop(after & ~before)) {
+      latch_told_ = Now() - *std::exchange(at_rest_told_, std::nullopt) <= kLateLatchS;
+      if (latch_told_) SendRemoteStop(t);
     }
     const ReasonLine line = EmergencyReasonLine(before, after, config_.openmower_names);
     Log(line.warn ? kLogWarn : kLogInfo, line.text);
@@ -770,7 +774,7 @@ void BridgeCore::OnStopAnswer(const std::string& client, const std::optional<Sto
     if (answer->at_rest) at_rest_told_ = Now();
     if (answer->stopped && answer->first) {
       at_rest_told_.reset();
-      SendRemoteStop(t);
+      if (!latch_told_) SendRemoteStop(t);
     }
     if (client.empty()) return;
     Json reply = {{"stopped", answer->stopped}};

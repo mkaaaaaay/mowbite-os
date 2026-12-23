@@ -1396,6 +1396,17 @@ TEST_F(Core, ALatchRightAfterAnAnswerAtRestIsOneEvent) {
   EXPECT_EQ(events(), 1);
   core_.OnReasonChange(0, kRemoteStop, 4.0);
   EXPECT_EQ(events(), 0);
+  core_.OnReasonChange(kRemoteStop, 0, 5.0);
+  // The same with its latch here before its answer.
+  core_.OnStopAnswer("app1", StopAnswer{false, true, false, ""}, 5.0);
+  core_.OnReasonChange(0, kRemoteStop, 5.0);
+  core_.OnStopAnswer("app1", StopAnswer{true, false, true, "the wheels are not proven at rest"}, 5.0);
+  EXPECT_EQ(events(), 1);
+  // The next latch has its own.
+  core_.OnReasonChange(kRemoteStop, 0, 6.0);
+  core_.OnReasonChange(0, kRemoteStop, 6.0);
+  core_.OnStopAnswer("app1", StopAnswer{true, false, true, "the follower drives"}, 6.0);
+  EXPECT_EQ(events(), 1);
 }
 
 TEST_F(Core, AStopWithoutConfirmationIsOnlyLogged) {
