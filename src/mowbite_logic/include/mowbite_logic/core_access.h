@@ -123,6 +123,7 @@ class CoreAccess : public CoreFacts {
   void EndJob(bool finished, bool home, const Reason& why = Reason());
   void GoHome(const Reason& why);
   void OnRefusedOutside(const Reason& why);
+  void OnDockingWithoutPosition(const Reason& why);
   // A command from away would set the standing mower going (RemotePart): true when it is announced instead.
   bool AnnounceRemote(CommandOutcome* out);
   ObstaclePart& obstacle_part();

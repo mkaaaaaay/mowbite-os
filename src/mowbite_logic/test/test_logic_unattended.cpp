@@ -235,8 +235,11 @@ TEST(Unattended, OnlyForAFaultThatLeavesTheDriveAlone) {
   StaysFor(m, 2 * kLast);
 }
 
-TEST(Unattended, AStartRefusedBesideTheStationCountsAsWell) {
-  Mower m(Config(1));
+namespace {
+
+// Out of the station, off the contacts, the way out done; before is what changes on it.
+template <typename Before>
+void LeaveInto(Mower& m, Before before) {
   m.fixed = true;
   ASSERT_TRUE(m.core.Command("mowing.start", json::object()).accepted);
   ASSERT_TRUE(m.core.TakeDockCheck());
@@ -244,22 +247,127 @@ TEST(Unattended, AStartRefusedBesideTheStationCountsAsWell) {
   m.core.OnChargeOff(true, "charging off");
   ASSERT_TRUE(m.core.TakeUndockPath());
   m.Contact(false, 3);
-  m.hw.rain = true;
+  before();
   m.Report();
-  m.core.OnPose(Mower::PoseAt(0.5));
   m.core.OnUndockEnded(LegEnd::kDone, Reason("DONE", ""));
+}
+
+PoseSnapshot Loose(double x) {
+  PoseSnapshot pose = Mower::PoseAt(x);
+  pose.position_accuracy = 0.5f;
+  return pose;
+}
+
+}  // namespace
+
+TEST(Unattended, AStartRefusedBesideTheStationGoesBackAfterAMinute) {
+  Mower m(Config(1));
+  LeaveInto(m, [&m] {
+    m.hw.rain = true;
+    m.core.OnPose(Mower::PoseAt(0.5));
+  });
   ASSERT_EQ(m.core.RobotState().state, "IDLE");
   m.Run(1);
   EXPECT_EQ(m.For(), "unattended");
   m.core.SetObstacleMode(2, 2);
-  Sees(m, true, kWait + 5 * kMinute);
+  Sees(m, true, 5 * kMinute);
   EXPECT_EQ(m.Count("HOME_START"), 0);
   EXPECT_FALSE(m.core.RobotState().starting);
-  Sees(m, false, kUnattendedRetry + 15);
+  Sees(m, false, kUnattendedRefused - 5);
+  EXPECT_EQ(m.Count("HOME_START"), 0);
+  Sees(m, false, 20);
   EXPECT_EQ(m.Of("HOME_START", "paused_reason"), "RAIN");
   EXPECT_TRUE(m.core.RobotState().starting);
   m.Run(kUnattendedAnnounceS + 1);
   EXPECT_EQ(m.core.RobotState().state, "DOCKING");
+}
+
+TEST(Unattended, OffTheStationItWaitsForAGoodPositionAndMows) {
+  Mower m(Config());
+  LeaveInto(m, [&m] { m.core.OnPose(Loose(-0.2)); });
+  EXPECT_EQ(m.core.RobotState().state, "UNDOCKING");
+  EXPECT_EQ(m.Count("UNDOCKED"), 0);
+  m.Run(10);
+  EXPECT_EQ(m.Count("UNDOCKED"), 1);
+  m.core.OnPoseTimeout();
+  m.Run(10);
+  EXPECT_EQ(m.core.RobotState().state, "UNDOCKING");
+  EXPECT_FALSE(m.core.BladeWanted());
+  EXPECT_FALSE(m.core.TakeUndockPath());
+  m.core.OnPose(Mower::PoseAt(-0.2));
+  m.Run(2);
+  EXPECT_TRUE(m.core.Mowing());
+  EXPECT_EQ(m.Count("UNDOCKED"), 1);
+  EXPECT_EQ(m.Count("MOWING_REFUSED"), 0);
+  EXPECT_EQ(m.Count("UNDOCKING_FAILED"), 0);
+}
+
+TEST(Unattended, WithoutAGoodPositionInTimeTheStartIsRefused) {
+  Mower m(Config());
+  LeaveInto(m, [&m] { m.core.OnPose(Loose(-0.2)); });
+  m.Run(kUndockPositionWait - 5);
+  EXPECT_EQ(m.core.RobotState().state, "UNDOCKING");
+  m.Run(10);
+  EXPECT_EQ(m.core.RobotState().state, "IDLE");
+  EXPECT_EQ(m.Of("MOWING_REFUSED", "reason"), "POSITION_ACCURACY");
+  // No way home by such a position; it goes once that is good.
+  m.Run(10 * kMinute);
+  EXPECT_EQ(m.Count("HOME_START"), 0);
+  m.core.OnPose(Mower::PoseAt(-0.2));
+  m.Run(kUnattendedRetry + kUnattendedAnnounceS + 2);
+  EXPECT_EQ(m.core.RobotState().state, "DOCKING");
+}
+
+TEST(Unattended, TheWaitForAPositionEndsForAStopAnEmergencyAndTheContact) {
+  const auto waiting = [] {
+    Mower m(Config());
+    LeaveInto(m, [&m] { m.core.OnPose(Loose(-0.2)); });
+    m.Run(5);
+    EXPECT_EQ(m.core.RobotState().state, "UNDOCKING");
+    return m;
+  };
+  Mower stopped = waiting();
+  ASSERT_TRUE(stopped.core.Command("undocking.abort", json::object()).accepted);
+  EXPECT_EQ(stopped.core.RobotState().state, "IDLE");
+  stopped.core.OnPose(Mower::PoseAt(-0.2));
+  stopped.Run(kMinute);
+  EXPECT_FALSE(stopped.core.Mowing());
+  Mower lifted = waiting();
+  lifted.hw.emergency = true;
+  lifted.Run(1);
+  lifted.hw.emergency = false;
+  lifted.core.OnPose(Mower::PoseAt(-0.2));
+  lifted.Run(kMinute);
+  EXPECT_FALSE(lifted.core.Mowing());
+  Mower back = waiting();
+  back.Contact(true, 0);
+  back.Run(1);
+  EXPECT_EQ(back.core.RobotState().state, "IDLE");
+  back.core.OnPose(Mower::PoseAt(kDock.x));
+  back.Run(kMinute);
+  EXPECT_FALSE(back.core.Mowing());
+}
+
+TEST(Unattended, ADockingThatEndedForThePositionIsTriedAgainOnceItIsGood) {
+  Mower m(Config());
+  m.Mow(5);
+  m.fixed = true;
+  ASSERT_TRUE(m.core.Command("mowing.abort", json::object()).accepted);
+  for (int i = 1; i <= kUnattendedDockings + 1; ++i) {
+    ASSERT_EQ(m.core.RobotState().state, "DOCKING") << i;
+    m.core.OnPoseTimeout();
+    m.Run(2 * kMinute);
+    ASSERT_EQ(m.core.RobotState().state, "IDLE") << i;
+    ASSERT_EQ(m.Count("DOCKING_FAILED"), i);
+    m.Run(5 * kMinute);
+    EXPECT_EQ(m.Count("HOME_START"), i - 1);
+    m.core.OnPose(Mower::PoseAt(1.0));
+    m.Run(kUnattendedRetry + kUnattendedAnnounceS + 2);
+  }
+  // Not for ever.
+  EXPECT_EQ(m.core.RobotState().state, "IDLE");
+  m.Run(kLast);
+  EXPECT_EQ(m.Count("HOME_START"), kUnattendedDockings);
 }
 
 TEST(Unattended, OffWithAWaitOfZeroOrWithoutAStation) {

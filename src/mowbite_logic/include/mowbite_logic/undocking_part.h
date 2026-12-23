@@ -8,6 +8,9 @@
 
 namespace mowbite_logic {
 
+// s a mower off the station waits for a good position before its start is refused.
+constexpr double kUndockPositionWait = 120.0;
+
 // The reference check on the docking station and UNDOCKING after it, for mowing or a drive. The calls are those of
 // LogicCore with the same names.
 class UndockingPart {
@@ -27,7 +30,7 @@ class UndockingPart {
   void StopUndocking(CoreAccess core, const std::optional<Reason>& failure, const Reason& why);
   void AbortUndocking(CoreAccess core, const Reason& why);
   void OnUndockEnded(CoreAccess core, LegEnd end, const Reason& reason);
-  // At the end of the way out: undocked once the contact ended.
+  // At the end of the way out: undocked once the contact ended, and mowing once the position is good.
   void OnHardwareStatus(CoreAccess core);
   void EndUndocking(CoreAccess core, const std::optional<Reason>& failure, const Reason& why);
   void Undocked(CoreAccess core);
@@ -41,8 +44,14 @@ class UndockingPart {
   bool Leaving() const {
     return undock_step_ == UndockStep::kDrive && !undock_stopping_;
   }
+  // Off the station, it stands until the position is good enough to mow.
+  bool WaitsForPosition() const {
+    return undock_step_ == UndockStep::kPosition;
+  }
 
  private:
+  // Mowing, the drive or its refusal once the mower is off the station.
+  void GoOn(CoreAccess core, const Reason& why);
   // Ends the check on its way and gives what it was for, kNone without one.
   DockCheck TakeDockCheck(CoreAccess core);
   // MOWING_REFUSED and the end of a run, or DRIVE_REFUSED.
@@ -54,8 +63,8 @@ class UndockingPart {
   double drive_y_ = 0;
   // Undocking: what for, where it started and the way it faces, and once it is stopping, whether that ends in
   // UNDOCKING_FAILED.
-  // kContactEnd: the way out is done, the contact with the station is still reported.
-  enum class UndockStep { kChargeOff, kDrive, kContactEnd };
+  // kContactEnd: the way out is done, the contact with the station is still reported. kPosition: WaitsForPosition().
+  enum class UndockStep { kChargeOff, kDrive, kContactEnd, kPosition };
   DockCheck undock_for_ = DockCheck::kNone;
   UndockStep undock_step_ = UndockStep::kChargeOff;
   double undock_x_ = 0;
@@ -66,6 +75,8 @@ class UndockingPart {
   std::optional<Point2> undock_fix_start_;
   // s of the hardware status when kContactEnd began.
   double contact_wait_since_ = 0;
+  // The same for kPosition.
+  double position_wait_since_ = 0;
   bool undock_stopping_ = false;
   std::optional<Reason> undock_failure_;
   Reason undock_stop_why_;

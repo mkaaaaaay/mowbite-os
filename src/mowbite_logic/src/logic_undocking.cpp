@@ -16,6 +16,11 @@ UndockConfig Out(CoreFacts core, double distance) {
   out.distance = distance;
   return out;
 }
+
+// What gets better by standing under the open sky.
+bool LacksPosition(const Reason& why) {
+  return why.code == "NO_POSITION" || why.code == "POSITION_ACCURACY";
+}
 }  // namespace
 
 void UndockingPart::OnGnssFix(CoreAccess core, double x, double y) {
@@ -231,8 +236,18 @@ void UndockingPart::OnUndockEnded(CoreAccess core, LegEnd end, const Reason& rea
 }
 
 void UndockingPart::OnHardwareStatus(CoreAccess core) {
-  if (core.state() != State::kUndocking || undock_step_ != UndockStep::kContactEnd) return;
+  if (core.state() != State::kUndocking) return;
   const auto& hw = core.hw();
+  if (undock_step_ == UndockStep::kPosition) {
+    if (core.DockContact()) {
+      return EndUndocking(core, std::nullopt, Reason("DOCK_CONTACT", "The mower is back on the docking station"));
+    }
+    const Reason why = core.RequestMowProblem(core.start_request());
+    if (LacksPosition(why) && hw.time_s - position_wait_since_ < kUndockPositionWait) return;
+    if (why.empty()) core.Notify("The position is good again");
+    return GoOn(core, why);
+  }
+  if (undock_step_ != UndockStep::kContactEnd) return;
   if (hw.telemetry_ok && !hw.dock_contact) {
     Undocked(core);
     return;
@@ -300,12 +315,24 @@ void UndockingPart::EndUndocking(CoreAccess core, const std::optional<Reason>& f
 void UndockingPart::Undocked(CoreAccess core) {
   core.AddEvent("UNDOCKED", json::object());
   core.Notify("Undocked");
+  // On like a start away from the station; what changed meanwhile comes first.
+  const bool for_drive = undock_for_ == DockCheck::kDrive;
+  const Reason why = for_drive ? core.MoveProblem() : core.RequestMowProblem(core.start_request());
+  if (!for_drive && LacksPosition(why)) {
+    undock_step_ = UndockStep::kPosition;
+    position_wait_since_ = core.hw().time_s;
+    core.Notify("Mowing waits for a good position: " + why.message);
+    return;
+  }
+  GoOn(core, why);
+}
+
+void UndockingPart::GoOn(CoreAccess core, const Reason& why) {
   UndockOutcome outcome;
   outcome.undocked = true;
   outcome.for_drive = undock_for_ == DockCheck::kDrive;
+  outcome.why = why;
   undock_for_ = DockCheck::kNone;
-  // On like a start away from the station; what changed meanwhile comes first.
-  outcome.why = outcome.for_drive ? core.MoveProblem() : core.RequestMowProblem(core.start_request());
   if (!outcome.why.empty()) {
     if (outcome.for_drive) {
       core.RefuseDrive(outcome.why);

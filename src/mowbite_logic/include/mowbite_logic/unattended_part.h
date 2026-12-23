@@ -11,6 +11,10 @@ namespace mowbite_logic {
 // s: how long the drive home is announced; between two looks whether it is possible now.
 constexpr double kUnattendedAnnounceS = 30.0;
 constexpr double kUnattendedRetry = 60.0;
+// s without anyone at it after which a mower whose start was refused beside the station, or whose docking ended for its
+// position, goes to the station, at most unattended_wait; and how often in a row it does so after such a docking.
+constexpr double kUnattendedRefused = 60.0;
+constexpr int kUnattendedDockings = 2;
 // s without anyone at the mower once its battery is low, when someone was there; until it tells that it is still there.
 constexpr double kUnattendedLowQuiet = 120.0;
 constexpr double kUnattendedLowTold = 5.0;
@@ -28,6 +32,8 @@ class UnattendedPart {
  public:
   // The mower left the station by itself and the start of mowing was refused for why: it stands in IDLE beside it.
   void OnRefusedOutside(const Reason& why);
+  // Docking ended for want of a good position: it stands in IDLE on the lawn.
+  void OnDockingWithoutPosition(const Reason& why);
   void OnState(CoreAccess core, State to);
   // Every tick.
   void Watch(CoreAccess core, double now_s);
@@ -53,6 +59,8 @@ class UnattendedPart {
   struct Stand {
     // The code of the pause or of the refused start.
     std::string why;
+    // It stands in IDLE: OnRefusedOutside, OnDockingWithoutPosition.
+    bool refused = false;
     double begun = 0;
     // The last time someone was at it in this stand.
     double since = 0;
@@ -70,6 +78,8 @@ class UnattendedPart {
   std::string Standing(CoreFacts core) const;
   // Why it goes: the battery or the time nobody came.
   std::string Cause(int minutes) const;
+  // s without anyone at it until it goes.
+  double Wait() const;
   // When it looks for a way home next.
   double NextTry() const;
   // Why it cannot go home now.
@@ -86,6 +96,9 @@ class UnattendedPart {
   double wait_ = 0;
   double last_ = 0;
   std::string refused_;
+  // refused_ is from OnDockingWithoutPosition, dockings_ of them in a row.
+  bool after_docking_ = false;
+  int dockings_ = 0;
   std::optional<Stand> stand_;
   // Not by itself any more, whatever comes, until the mower mows again or the state changes.
   bool over_ = false;

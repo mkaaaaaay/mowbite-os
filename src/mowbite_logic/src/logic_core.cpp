@@ -159,7 +159,7 @@ void LogicCore::OnPoseTimeout() {
   obstacle_part_.TrailLost();
   if (state_ == State::kDriving) CancelDrive(Reason("POSE_LOST", "No position from the localization"));
   if (state_ == State::kMowing) Pause(kPauseGps, Reason("NO_POSITION", "No position from the localization"));
-  if (state_ == State::kUndocking) {
+  if (state_ == State::kUndocking && !undocking_.WaitsForPosition()) {
     StopUndocking(Reason("no_gps", "Undocking stopped: no position from the localization"),
                   Reason("POSE_LOST", "No position from the localization"));
   }

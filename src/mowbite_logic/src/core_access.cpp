@@ -298,6 +298,10 @@ void CoreAccess::OnRefusedOutside(const Reason& why) {
   core_->unattended_.OnRefusedOutside(why);
 }
 
+void CoreAccess::OnDockingWithoutPosition(const Reason& why) {
+  core_->unattended_.OnDockingWithoutPosition(why);
+}
+
 void CoreAccess::GoHome(const Reason& why) {
   core_->GoHome(why);
 }

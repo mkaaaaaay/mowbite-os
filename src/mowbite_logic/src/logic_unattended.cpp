@@ -21,6 +21,14 @@ constexpr std::array<const char*, 11> kLeavesTheDrive = {
 
 void UnattendedPart::OnRefusedOutside(const Reason& why) {
   refused_ = why.code;
+  after_docking_ = false;
+}
+
+void UnattendedPart::OnDockingWithoutPosition(const Reason& why) {
+  if (dockings_ >= kUnattendedDockings) return;
+  ++dockings_;
+  refused_ = why.code;
+  after_docking_ = true;
 }
 
 void UnattendedPart::OnState(CoreAccess core, State to) {
@@ -55,6 +63,7 @@ void UnattendedPart::Watch(CoreAccess core, double now_s) {
   last_ = std::max(core.config().unattended_last, wait_);
   const int pause = core.state() == State::kMowing ? core.MowingPause() : 0;
   if (core.state() == State::kMowing && pause == 0) over_ = false;
+  if (core.DockContact()) dockings_ = 0;
   const std::string why = Standing(core);
   if (why.empty() || !(wait_ > 0) || !core.CanDock() || !core.dock()) {
     if (stand_) Cancel(core, "rpc");
@@ -65,6 +74,7 @@ void UnattendedPart::Watch(CoreAccess core, double now_s) {
     if (stand_) Cancel(core, "rpc");
     stand_ = Stand();
     stand_->why = why;
+    stand_->refused = core.state() == State::kIdle;
     stand_->begun = stand_->since = now_;
   }
   if (over_) return;
@@ -96,6 +106,7 @@ bool UnattendedPart::TellsBattery(bool ends) {
 
 void UnattendedPart::Touched(CoreAccess core, const std::string& source) {
   touched_ = now_;
+  if (source == "rpc") dockings_ = 0;
   if (!stand_ || over_) return;
   Cancel(core, source);
   stand_->since = now_;
@@ -138,12 +149,18 @@ bool UnattendedPart::Due(double now_s) const {
 
 std::string UnattendedPart::Cause(int minutes) const {
   if (stand_->low) return "the battery is low and nobody came";
+  if (stand_->refused && after_docking_) return "the position is good enough for docking now";
+  if (stand_->refused) return "the start beside the docking station was refused";
   return "nobody came for " + std::to_string(minutes) + " min";
 }
 
+double UnattendedPart::Wait() const {
+  return stand_->refused ? std::min(wait_, kUnattendedRefused) : wait_;
+}
+
 double UnattendedPart::NextTry() const {
-  if (!stand_->low) return std::max(stand_->since + wait_, stand_->next_try);
-  return std::max(touched_ ? *touched_ + std::min(wait_, kUnattendedLowQuiet) : 0.0, stand_->next_try);
+  if (!stand_->low) return std::max(stand_->since + Wait(), stand_->next_try);
+  return std::max(touched_ ? *touched_ + std::min(Wait(), kUnattendedLowQuiet) : 0.0, stand_->next_try);
 }
 
 void UnattendedPart::Go(CoreAccess core, const Reason& node_problem, double now_s) {

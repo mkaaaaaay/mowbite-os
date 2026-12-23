@@ -151,9 +151,10 @@ mowbite_logic:
     # set, base_link within dock_reference_limit m of the recorded station.
     dock_reference_limit: <platform>
     # A mower that stands on the lawn for a fault that leaves the drive alone (stuck, no way, the blade refused, no way
-    # home before), or whose start was refused right after it left the station, goes home once by itself after
-    # unattended_wait s without anyone at it (G100): announced for 30 s, the blade off, only with RTK fixed and a free
-    # way. Without those it looks again until unattended_last s. 0: it waits for the user.
+    # home before) goes home once by itself after unattended_wait s without anyone at it (G100): announced for 30 s, the
+    # blade off, only with RTK fixed and a free way. Without those it looks again until unattended_last s. After 60 s
+    # where its start was refused right after it left the station (for the position once that was not good for 120 s), or
+    # docking ended for want of a good position, then at most twice in a row. 0: it waits for the user.
     unattended_wait: 900.0
     unattended_last: 3600.0
     # After the check charging goes off (hw/charge), then the mower leaves the station undock_distance m straight

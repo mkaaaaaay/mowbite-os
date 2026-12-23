@@ -691,7 +691,9 @@ void DockingPart::TickDocking(CoreAccess core, double now_s) {
     why = core.AccuracyReason(mower->position_accuracy, core.config().max_position_accuracy);
     why.message = std::string(text) + ": " + (core.PoseGood() ? "only RTK float" : why.message);
   }
+  const bool test = docking_test_ || Series();
   CountDockingFailure(core, why, true);
+  if (!test && why.code != "NO_HEADING") core.OnDockingWithoutPosition(why);
 }
 
 bool DockingPart::TowardsStation() const {
