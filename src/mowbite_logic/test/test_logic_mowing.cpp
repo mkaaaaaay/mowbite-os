@@ -1796,6 +1796,15 @@ TEST(LogicMowing, StandingOnItsPathTheMowerNeedsNoWayBack) {
   ASSERT_EQ(on.kind, JobStep::Kind::kFollow);
   EXPECT_EQ(on.start_index, 22u);
   EXPECT_NEAR(on.path.poses[22].x, 6.6, 1e-9);
+  // Paused there and pushed back a bit: never on from before the piece left out.
+  TestCore paused = StoppedAt({Outline(2, 81), LongLane(3)}, 20, 6.6, 2.05);
+  Refused(paused);
+  ASSERT_EQ(paused.OnAction("mowing.pause"), ActionResult::kDone);
+  paused.OnPose(PoseAt(6.3, 2));
+  ASSERT_EQ(paused.OnAction("mowing.continue"), ActionResult::kDone);
+  on = paused.NextJobStep(0);
+  ASSERT_EQ(on.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(on.start_index, 22u);
   // 0.7 m before it: on along the path, the blade on.
   TestCore behind = StoppedAt({Outline(2, 81), LongLane(3)}, 20, 5.3, 2);
   EXPECT_DOUBLE_EQ(Refused(behind), 6);
@@ -1950,6 +1959,34 @@ TEST(LogicMowing, WhereItCannotBeginJustBeforeAPoseItSeeksAnotherWay) {
   EXPECT_DOUBLE_EQ(other.goal.x, 4);
 }
 
+// Paused between two pieces to mow, just before the job's place: the blade comes on there and not on the way.
+TEST(LogicMowing, PausedJustBeforeItsPlaceTheBladeStaysOffUntilThere) {
+  TestCore core = StoppedAt({WithTransit(13, 19), LongLane(3)}, 20, 4.3, 2);
+  OnFromBefore(core);
+  core.OnJobProgress(18);
+  core.OnPose(PoseAt(5.55, 2));
+  ASSERT_EQ(core.OnAction("mowing.pause"), ActionResult::kDone);
+  core.OnLegEnded(LegEnd::kCanceled, 18, Reason("CANCELED", "stopped"));
+  ASSERT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
+  const JobStep on = core.NextJobStep(0);
+  ASSERT_EQ(on.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(on.start_index, 18u);
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnJobProgress(20);
+  EXPECT_TRUE(core.BladeWanted());
+  // Pushed aside from there it starts at its place as ever.
+  TestCore moved = StoppedAt({WithTransit(13, 19), LongLane(3)}, 20, 4.3, 2);
+  OnFromBefore(moved);
+  moved.OnJobProgress(14);
+  ASSERT_EQ(moved.OnAction("mowing.pause"), ActionResult::kDone);
+  moved.OnLegEnded(LegEnd::kCanceled, 14, Reason("CANCELED", "stopped"));
+  moved.OnPose(PoseAt(6.1, 2));
+  ASSERT_EQ(moved.OnAction("mowing.continue"), ActionResult::kDone);
+  const JobStep there = moved.NextJobStep(0);
+  ASSERT_EQ(there.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(there.start_index, 20u);
+}
+
 // What the follower still tells while a pause stops it lets no blade on after the pause.
 TEST(LogicMowing, ALateProgressLeavesTheBladeOffAfterThePause) {
   TestCore core = StoppedAt({Outline(2, 81), LongLane(3)}, 20, 6, 2);
@@ -2072,6 +2109,34 @@ TEST(LogicMowing, AfterAPieceLeftOutNoWayLeadsOverIt) {
   core.OnPose(PoseAt(3.25, 2.6));
   EXPECT_DOUBLE_EQ(Refused(core), 5.5);
   EXPECT_DOUBLE_EQ(core.NextJobStep(t).goal.x, 7.5);
+}
+
+// Nor once the job stands behind that piece: back by 2 m at most, but never over its end.
+TEST(LogicMowing, PastAPieceLeftOutNoWayLeadsBackOverItsEnd) {
+  LogicConfig config;
+  config.gps_wait_time = 10;
+  TestCore core = Ready(config);
+  EXPECT_EQ(core.OnAction(kStart), ActionResult::kDone);
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+  core.OnJobPlanned({Outline(2, 81), LongLane(3)}, "fp");
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  double t = 100;
+  LoseAt(core, 8, &t);
+  core.NextJobStep(t);
+  LoseAt(core, 9, &t);
+  ASSERT_EQ(core.RobotState().left_out.size(), 1u);
+  ASSERT_EQ(core.RobotState().left_out[0].last, 18);
+  // On from its end at x = 5.5 to x = 6.5, then off the path.
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kApproach);
+  core.OnPose(PoseAt(5.5, 2));
+  core.OnLegEnded(LegEnd::kDone, 0, Reason());
+  ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kFollow);
+  core.OnJobProgress(22);
+  core.OnLegEnded(LegEnd::kFailed, 22, Reason("INVALID", "The follower refused the path"));
+  core.OnPose(PoseAt(3.25, 2.6));
+  ASSERT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
+  EXPECT_DOUBLE_EQ(Refused(core), 6.5);
+  EXPECT_GE(core.NextJobStep(t).goal.x, 5.5);
 }
 
 TEST(LogicMowing, OnAStripNoOtherWayIsSought) {
@@ -3060,6 +3125,54 @@ TEST(LogicAvoid, ADetourWithoutAWayStopsAtTheObjectUntilItGoes) {
   }
 }
 
+// Held on the first of two lanes joined by a turn, 0.2 m apart, by an object at that turn: the detour leads to the
+// second lane, so near that the pose the mower got to on the first one is within reach as well.
+TestCore AtTheTurn() {
+  LogicConfig config;
+  config.mow_with_blade = true;
+  TestCore core = Ready(config);
+  core.SetObstacleMode(3, 3);
+  JobPath both = LongLane(2, 17);
+  JobPath back = LongLane(2.2, 17);
+  std::reverse(back.poses.begin(), back.poses.end());
+  both.poses.insert(both.poses.end(), back.poses.begin(), back.poses.end());
+  EXPECT_EQ(core.OnAction(kStart), ActionResult::kDone);
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+  core.OnJobPlanned({both}, "fp");
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  core.OnPose(PoseAt(4.0, 2));
+  core.OnJobProgress(12);
+  StandBefore(core, 100, ObjectAt(4.8, 2.1));
+  EXPECT_EQ(core.NextJobStep(103).kind, JobStep::Kind::kCut);
+  core.OnCutAnswer(Pieces({{0, 21, 33}}));
+  const JobStep detour = core.NextJobStep(103.1);
+  EXPECT_EQ(detour.kind, JobStep::Kind::kDetour);
+  EXPECT_NEAR(detour.goal.y, 2.2, 1e-9);
+  return core;
+}
+
+// What a cut leaves out is never driven after all, the blade on, towards what it goes around.
+TEST(LogicAvoid, AfterACutItGoesOnBehindWhatIsLeftOutEvenWithoutTheDetour) {
+  // Paused as the detour ends.
+  TestCore paused = AtTheTurn();
+  paused.OnPose(PoseAt(4.0, 2.2));
+  ASSERT_EQ(paused.OnAction("mowing.pause"), ActionResult::kDone);
+  paused.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", ""));
+  ASSERT_EQ(paused.OnAction("mowing.continue"), ActionResult::kDone);
+  JobStep on = paused.NextJobStep(104);
+  ASSERT_EQ(on.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(on.start_index, 21u);
+  // No way for the detour, neither with the blade nor without.
+  TestCore barred = AtTheTurn();
+  barred.OnLegEnded(LegEnd::kNoWay, 0, Reason("TRANSIT_FAILED", "no way"));
+  ASSERT_EQ(barred.NextJobStep(103.2).kind, JobStep::Kind::kDetour);
+  barred.OnLegEnded(LegEnd::kNoWay, 0, Reason("TRANSIT_FAILED", "no way"));
+  EXPECT_TRUE(barred.Circles().empty());
+  on = barred.NextJobStep(104);
+  ASSERT_EQ(on.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(on.start_index, 21u);
+}
+
 TEST(LogicAvoid, AHoldOnTheWayToALaneIsWaitedFor) {
   TestCore core = Avoiding();
   core.OnLegEnded(LegEnd::kDone, 4, Reason("DONE", ""));
@@ -3309,6 +3422,40 @@ TEST(LogicBump, WithoutACutOrAWayAroundTheCirclesGoAndTheMowerWaitsForTheUser) {
   step = no_way_around(core);
   EXPECT_EQ(step.kind, JobStep::Kind::kApproach);
   EXPECT_DOUBLE_EQ(step.goal.x, 1.0);
+}
+
+// The bumper at the turn between two lanes: after the pause for want of a way around it the mower goes on behind it.
+TEST(LogicBump, WithoutAWayAroundItNeverGoesOnBeforeWhatWasHit) {
+  TestCore core = Ready();
+  core.SetTurningRadius(0.623);
+  core.SetBodyWidth(0.47);
+  ASSERT_EQ(core.OnAction(kStart), ActionResult::kDone);
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+  JobPath both = LongLane(2, 9);
+  JobPath back = LongLane(2.2, 9);
+  std::reverse(back.poses.begin(), back.poses.end());
+  both.poses.insert(both.poses.end(), back.poses.begin(), back.poses.end());
+  core.OnJobPlanned({both}, "fp");
+  ASSERT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  DriveTo(core, 2.0);
+  core.OnJobProgress(4);
+  core.OnHardwareStatus(HealthyAt(49.9));
+  core.OnHardwareStatus(BumpedAt(50.0));
+  core.OnLegEnded(LegEnd::kEmergency, 4, Reason("EMERGENCY", ""));
+  core.OnTick(51.0);
+  ASSERT_EQ(core.Circles().size(), 1u);
+  Continue(core, 60.0);
+  ASSERT_EQ(core.NextJobStep(61).kind, JobStep::Kind::kCut);
+  core.OnCutAnswer(Pieces({{0, 13, 17}}));
+  for (const double t : {61.1, 61.2}) {
+    ASSERT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kDetour);
+    core.OnLegEnded(LegEnd::kNoWay, 0, Reason("NO_WAY", "no way"));
+  }
+  ASSERT_EQ(core.RobotState().pause_reason, "NO_WAY_AROUND");
+  ASSERT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
+  const JobStep on = core.NextJobStep(70);
+  ASSERT_EQ(on.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(on.start_index, 13u);
 }
 
 TEST(LogicBump, AnApproachWithoutAWayForgetsTheCircles) {

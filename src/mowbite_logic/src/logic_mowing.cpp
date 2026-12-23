@@ -275,6 +275,8 @@ void MowingPart::LeaveOutTo(CoreAccess core, int last, const JobPose& here, cons
                   {"left_out", piece.m}, {"path", piece.path},     {"first", piece.first}, {"last", piece.last},
                   {"retry", true}};
   job_.LeaveOut(piece);
+  // The pose the follower got to lies before it now: never on from there.
+  follow_of_.reset();
   // From its end on, or the next piece of a cut, the blade off on the way there (Hold).
   if (cut_) FollowCut();
   approached_ = detour_ = false;
@@ -511,7 +513,11 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
     step.goal = *goal;
     return step;
   }
-  const size_t from = static_cast<size_t>(resume ? resume_->from : at.index);
+  // Paused on its way along the path to that pose: on from where it got to, so the blade goes by the poses between.
+  const JobPose* got = follow_of_ == JobStandsOn() && static_cast<int>(followed_) < at.index ? FollowedPose() : nullptr;
+  const bool before = !resume && !approached_ && got &&
+                      std::hypot(got->x - pose_now->x, got->y - pose_now->y) <= core.config().approach_distance;
+  const size_t from = static_cast<size_t>(resume ? resume_->from : before ? static_cast<int>(followed_) : at.index);
   const bool backwards = job_.CurrentPath()->reverse;
   if (backwards) {
     spinup_since_.reset();
@@ -527,7 +533,7 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
   const JobPiece* piece = PieceOfCut();
   if (piece && piece->last + 1 < step.path.poses.size()) step.path.poses.resize(piece->last + 1);
   step.start_index = from;
-  if (resume) StartAtFoot(&step, pose_now->x, pose_now->y);
+  if (resume || before) StartAtFoot(&step, pose_now->x, pose_now->y);
   follow_start_ = step.start_index;
   resume_.reset();
   return step;
@@ -731,6 +737,8 @@ void MowingPart::FollowCut() {
   if (next.path == at.path && static_cast<int>(next.first) <= at.index) return;
   while (job_.HasPlan() && job_.progress().path < next.path) job_.PathDone();
   job_.OnIndex(next.first);
+  // The pose the follower got to lies before what is left out: never on from there with the blade.
+  follow_of_.reset();
   detour_ = true;
   detour_blade_off_ = false;
   approached_ = false;
@@ -1329,14 +1337,14 @@ bool MowingPart::KeptOut(CoreFacts core, const JobPose& pose) const {
 }
 
 int MowingPart::AlongFrom(CoreFacts core, int path, int index) const {
-  const std::vector<LeftOutPiece>& pieces = job_.progress().left_out;
-  const bool left_out = !job_.Retry() && std::any_of(pieces.begin(), pieces.end(), [&](const LeftOutPiece& piece) {
-    return piece.path == path && piece.last == index;
-  });
   const JobPath* poses = job_.Path(path);
-  if (rejoin_ || left_out || !poses) return index;
+  if (rejoin_ || !poses) return index;
   const JobPiece* piece = PieceOfCut();
-  const int first = piece ? static_cast<int>(piece->first) : 0;
+  int first = piece ? static_cast<int>(piece->first) : 0;
+  // Never over the end of a piece left out.
+  for (const LeftOutPiece& left : job_.progress().left_out) {
+    if (!job_.Retry() && left.path == path && left.last <= index) first = std::max(first, left.last);
+  }
   int from = index;
   while (from > first && !KeptOut(core, poses->poses[static_cast<size_t>(from) - 1])) --from;
   return from;
