@@ -925,6 +925,11 @@ esac
 """
 
 
+# The revision number n of a row that starts with first.
+def rev(first, n):
+    return f"{first}{n:011x}"
+
+
 class PublishTest(Base):
     """publish.py against the gh above, then the net origin of mowbite-host reading what it published."""
 
@@ -995,6 +1000,65 @@ class PublishTest(Base):
         self.assertEqual([e["channel"] for e in self.index()["bundles"]], ["stable"])
         self.assertFalse(os.path.exists(os.path.join(self.store, f"os-{A}", ".prerelease")))
         self.assertEqual(self.taken("stable")[1], [("os", A)])
+
+    # Bundles of component of the revisions rev(first, n): one more than the index keeps of a channel.
+    def previews(self, component, first):
+        return [self.bundle(rev(first, n), component=component) for n in range(11)]
+
+    # An OS that brings an app.
+    def os_with_app(self, os_rev, app_rev):
+        self.serial += 1
+        return self.bundle(os_rev, meta={
+            "format": 2, "component": "os", "revision": os_rev, "commit": os_rev, "serial": self.serial, "base": 1,
+            "runtime_packages": [], "bundled": {"app": {"revision": app_rev, "version": "1.5.0", "serial": 1}}})
+
+    def listed(self, component):
+        return sorted(e["revision"] for e in self.index()["bundles"] if e["component"] == component)
+
+    # The published index with change(entry) applied to each entry, signed again.
+    def change_index(self, change):
+        index = self.index()
+        for entry in index["bundles"]:
+            change(entry)
+        path = os.path.join(self.store, "index", "index.json")
+        self.write(path, json.dumps(index))
+        os.remove(path + ".sig")
+        subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", self.key, "-n", "mowbite-index", path],
+                       check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+
+    def test_newer_previews_drop_no_stable_release_and_no_app_an_os_brings(self):
+        done = self.publish("--stable", self.key, self.os_with_app(A, rev("a", 1)))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        done = self.publish(self.key, *(self.bundle(rev("a", n), component="app") for n in (1, 2, 3)),
+                            self.os_with_app(rev("e", 0), rev("a", 3)), *self.previews("os", "b"),
+                            self.os_with_app(B, rev("a", 2)), *self.previews("app", "c"))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.listed("os"), sorted([A, B, *(rev("b", n) for n in range(2, 11))]))
+        self.assertEqual(self.listed("app"), [rev("a", 1), rev("a", 2), *(rev("c", n) for n in range(1, 11))])
+        self.assertEqual(self.taken("preview")[1], [("app", rev("c", 10)), ("os", B)])
+        self.assertEqual(self.taken("stable")[1], [("os", A)])
+
+    def test_an_os_from_before_names_what_it_brings_once_it_is_stable(self):
+        done = self.publish(self.key, self.bundle(rev("a", 1), component="app"), self.os_with_app(A, rev("a", 1)))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        # The index as it was written before: its entries do not tell.
+        self.change_index(lambda entry: entry.pop("brings", None))
+        release = os.path.join(self.store, f"os-{A}", f"mowbite-os-{A}.tar.gz")
+        os.rename(release, release + ".kept")
+        self.write(release, "other")
+        self.assertIn(f"release os-{A} holds another", self.publish("--promote", self.key, f"os-{A}").stderr)
+        self.assertEqual({e["channel"] for e in self.index()["bundles"]}, {"preview"})
+        os.replace(release + ".kept", release)
+        done = self.publish("--promote", self.key, f"os-{A}")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.publish(self.key, *self.previews("app", "c")).returncode, 0)
+        self.assertIn(rev("a", 1), self.listed("app"))
+
+    def test_an_index_larger_than_its_readers_take_is_refused(self):
+        self.assertEqual(self.publish(self.key, self.bundle(A)).returncode, 0)
+        self.change_index(lambda entry: entry.update(version="1" * 262144))
+        self.assertIn("more than 262144", self.publish(self.key, self.bundle(B)).stderr)
+        self.assertEqual(self.listed("os"), [A])
 
     def test_listed_takes_a_release_that_is_there_with_the_same_file(self):
         a = self.bundle(A, component="app")
