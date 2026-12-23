@@ -260,7 +260,8 @@ class XcoreControl {
   bool LatchEmergency(uint32_t bits);
   // Clears the host's own latches and asks the board to clear its own; the board sets a cause again that is still there.
   // Returns why a release is refused (the mower still tilted, no fresh IMU after a tilt, a latch_count that is not 0
-  // and not the current one, the driver learning its inputs); nothing is cleared then.
+  // and not the current one, the driver learning its inputs); nothing is cleared then. MOWER_NOT_STOPPED stays while
+  // the blade is not told standing, unless nothing told its speed for kBladeSilent.
   std::optional<ReleaseRefusal> ReleaseEmergency(double now, uint32_t latch_count = 0);
   // Latches FOREIGN_HOST for another host the node found at the board; the text goes to TakeErrors.
   void LatchForeignHost(const std::string& why, double now);
@@ -332,6 +333,12 @@ class XcoreControl {
   bool ImuStale(double now) const;
   uint32_t Reason(double now) const;
   bool InputActive(const std::vector<int>& indices) const;
+  bool BumperActive() const;
+  // A touch of the bumper holds a setpoint that does not go backwards; the board latches only after its delay for that
+  // line, and a touch shorter than that ends without an emergency.
+  bool BumperHolds(double now) const;
+  // No speed of the blade since kBladeSilent, long after its off.
+  bool BladeLongSilent(double now) const;
   bool DockContact() const;
   void DropBlade(BladeOffReason reason);
   bool Due(std::optional<double>& next, double period, double now);
@@ -362,6 +369,7 @@ class XcoreControl {
   std::optional<double> next_emergency_s_;
 
   std::optional<uint64_t> active_inputs_;
+  std::optional<double> last_bump_s_;
   bool rain_ = false;
 
   struct Command {
@@ -384,6 +392,8 @@ class XcoreControl {
   bool blade_turning_ = false;
   // The blade was on and has not been reported standing since.
   bool blade_ran_ = false;
+  // The last speed that was a number.
+  std::optional<double> last_blade_rpm_s_;
   bool mower_not_stopped_ = false;
   Repeat blade_off_repeat_;
   std::optional<double> next_blade_s_;

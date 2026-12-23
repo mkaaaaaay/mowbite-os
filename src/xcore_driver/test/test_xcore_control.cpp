@@ -246,6 +246,43 @@ TEST(XcoreControl, OneLiftSensorEndsTheBladeAtOnce) {
   EXPECT_EQ(f.control.SetBlade({true, 50, 0, 1}, 0.3), BladeResult::kOk);
 }
 
+// The board latches a single bumper sensor only after 0.5 s.
+TEST(XcoreControl, ATouchOfTheBumperStopsTheWheelsAtOnce) {
+  for (const uint64_t side : {1u << 4, 1u << 5}) {
+    Fixture f;
+    double t = 0;
+    // The drive setpoints of dt s with that command; the bumper as it is told every tick.
+    const auto drive = [&](double dt, double linear, double angular, uint64_t inputs) {
+      std::vector<std::vector<double>> sent;
+      f.control.OnOutput(kInputService, input::kOutActive, U64(inputs), 0, t);
+      for (const double end = t + dt; t < end - 1e-9; t += 0.02) {
+        f.Board(0, t);
+        f.control.OnCmdVel(linear, angular, t);
+        for (const auto& v : Of(f.control.Tick(t), kDiffDriveService)) sent.push_back(TwistOf(v));
+      }
+      return sent;
+    };
+    const auto still = [](const std::vector<std::vector<double>>& sent) {
+      return std::all_of(sent.begin(), sent.end(), [](const auto& one) { return one[0] == 0 && one[1] == 0; });
+    };
+    EXPECT_FALSE(still(drive(0.5, 0.2, 0, 0)));
+    const auto stops = drive(0.4, 0.2, 0, side);
+    EXPECT_EQ(stops.size(), 3u);
+    EXPECT_TRUE(still(stops));
+    EXPECT_EQ(f.control.Status(t).emergency_reason, 0u);
+    // Free again it waits a moment and goes on by itself.
+    EXPECT_TRUE(still(drive(0.24, 0.2, 0, 0)));
+    const auto on = drive(0.4, 0.2, 0, 0);
+    ASSERT_FALSE(on.empty());
+    EXPECT_GT(on.back()[0], 0);
+    // A turn swings the front, back leads away from what it touches.
+    EXPECT_TRUE(still(drive(0.4, 0, 0.3, side)));
+    const auto back = drive(0.4, -0.1, 0, side);
+    ASSERT_FALSE(back.empty());
+    EXPECT_LT(back.back()[0], 0);
+  }
+}
+
 TEST(XcoreControl, BladeOffIsSentRegularly) {
   Fixture f;
   int offs = 0;
@@ -1808,6 +1845,43 @@ TEST(XcoreControl, ABladeSeenStandingNeedsNoSpeedLater) {
     until(last, 0);
     until(20, std::nanf(""));
     EXPECT_EQ((f.control.Status(t).emergency_reason & kReasonMowerNotStopped) != 0, latches) << last;
+  }
+}
+
+// With its power lost at once the motor controller never tells the blade standing.
+TEST(XcoreControl, ABladeWithoutASpeedIsReleasedAfterHalfAMinute) {
+  for (const bool told : {true, false}) {
+    Fixture f;
+    double t = 0;
+    const auto until = [&](double end, std::optional<float> rpm) {
+      for (; t < end; t += 0.05) {
+        f.Board(0, t);
+        if (rpm) f.control.OnOutput(kMowerService, mower::kOutRpm, F32(*rpm), 0, t);
+        f.control.Tick(t);
+      }
+    };
+    const auto latched = [&] { return (f.control.Status(t).emergency_reason & kReasonMowerNotStopped) != 0; };
+    ASSERT_EQ(f.control.SetBlade({true, 0, 0, 1}, t), BladeResult::kOk);
+    until(1, 3000);
+    f.control.SetBlade({false, 0, 0, 0}, t);
+    until(7, 2000);
+    EXPECT_TRUE(latched());
+    // The last speed came at 7 s: NaN from then on, or nothing at all.
+    const std::optional<float> silent = told ? std::optional<float>(std::nanf("")) : std::nullopt;
+    until(36, silent);
+    EXPECT_FALSE(f.control.ReleaseEmergency(t));
+    EXPECT_TRUE(latched());
+    until(38, silent);
+    // Not by itself.
+    EXPECT_TRUE(latched());
+    EXPECT_FALSE(f.control.ReleaseEmergency(t));
+    until(45, silent);
+    EXPECT_FALSE(latched());
+    // A speed latches again, and no release helps as long as it comes.
+    until(80, 500);
+    EXPECT_TRUE(latched());
+    EXPECT_FALSE(f.control.ReleaseEmergency(t));
+    EXPECT_TRUE(latched());
   }
 }
 

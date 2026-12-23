@@ -18,6 +18,10 @@ constexpr double kImuMaxG = 40.0;
 constexpr double kDegreesPerRadian = 180.0 / M_PI;
 // s after which the blade follows a new setpoint, the 0.5 s of the firmware and some more.
 constexpr double kBladeFollows = 1.0;
+// s after its off without any speed from which on the blade counts as standing for a release.
+constexpr double kBladeSilent = 30.0;
+// s the bumper is to be free before the mower drives on forwards.
+constexpr double kBumperFree = 0.3;
 
 double Clamp(double value, double limit) {
   if (!std::isfinite(value)) return 0;
@@ -247,6 +251,12 @@ std::optional<ReleaseRefusal> XcoreControl::ReleaseEmergency(double now, uint32_
   host_latch_ = 0;
   released_causes_ = latched_causes_ | (board_reason_ ? *board_reason_ & kLatchedCauses : 0u);
   latched_causes_ = 0;
+  // The motor controller may have lost its power with the blade: nothing would ever tell it standing.
+  if (blade_turning_ && BladeLongSilent(now)) {
+    errors_.push_back("blade released without a speed since its off");
+    blade_turning_ = false;
+    blade_ran_ = false;
+  }
   if (!blade_turning_) mower_not_stopped_ = false;
   link_lost_ = false;
   stalled_ = false;
@@ -442,6 +452,7 @@ std::optional<WheelTwist> XcoreControl::OnOutput(uint16_t service_id, uint16_t c
         case mower::kOutRpm:
           if (auto v = F32(value)) {
             blade_motor_.rpm = *v;
+            if (std::isfinite(*v)) last_blade_rpm_s_ = now;
             bool settled = blade_off_since_s_ && now - *blade_off_since_s_ >= config_.blade_stop_time_s - kTimeEpsilon;
             const bool still = std::fabs(*v) < config_.blade_still_rpm;
             // A speed that is no number does not show that the blade came to a stand.
@@ -493,6 +504,7 @@ std::optional<WheelTwist> XcoreControl::OnOutput(uint16_t service_id, uint16_t c
       break;
     case kInputService:
       if (channel_id == input::kOutActive && value.size() == 8) active_inputs_ = Reader(value).U64();
+      if (BumperActive()) last_bump_s_ = now;
       break;
     default:
       break;
@@ -671,7 +683,8 @@ std::vector<InputValue> XcoreControl::Tick(double now) {
   }
 
   // Drive: setpoints while commanded, a few stops after, then silence.
-  if (command_ && (blocked || now - last_cmd_s_ > config_.cmd_vel_timeout_s + kTimeEpsilon)) {
+  if (BumperActive()) last_bump_s_ = now;
+  if (command_ && (blocked || BumperHolds(now) || now - last_cmd_s_ > config_.cmd_vel_timeout_s + kTimeEpsilon)) {
     command_.reset();
     regulator_.Reset();
     if (moving_) stop_repeat_ = Repeat{config_.repeat_count, now};
@@ -828,6 +841,19 @@ bool XcoreControl::InputActive(const std::vector<int>& indices) const {
     if (i >= 0 && i < 64 && (*active_inputs_ >> i) & 1u) return true;
   }
   return false;
+}
+
+bool XcoreControl::BumperActive() const {
+  return InputActive(inputs_.bumper_left) || InputActive(inputs_.bumper_right);
+}
+
+bool XcoreControl::BumperHolds(double now) const {
+  return command_ && command_->linear >= 0 && last_bump_s_ && now - *last_bump_s_ < kBumperFree - kTimeEpsilon;
+}
+
+bool XcoreControl::BladeLongSilent(double now) const {
+  if (blade_ || !blade_off_since_s_) return false;
+  return now - std::max(*blade_off_since_s_, last_blade_rpm_s_.value_or(0)) >= kBladeSilent;
 }
 
 bool XcoreControl::DockContact() const {

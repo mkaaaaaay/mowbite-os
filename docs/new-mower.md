@@ -99,6 +99,8 @@ corrections from the expected source, otherwise `RTK_FLOAT`.
   `max_angular_speed` from `hw/capabilities`, at most one frame every 100 ms. If no `hw/cmd_vel` arrives within
   `cmd_vel_timeout` (0.5 s at most), send three zero-velocity frames 100 ms apart, then stop sending. Never rely on
   heartbeats or a board timeout to stop the mower (the Tron keeps a setpoint for about 3.6 s without the host).
+- **Bumper:** Where the board reports a touched bumper only after a delay of its own, the driver holds the wheels itself
+  at the first contact and for 0.3 s after it, without an emergency; setpoints that go backwards pass (`xcore_driver`).
 - **Initial speed limits:** Cap `max_linear_speed` at 0.3 m/s and `max_angular_speed` at 0.3 rad/s until driving tests
   on the mower confirm higher values.
 - **Blade control:** Enable the blade only with an active lease (`lease_s` greater than 0 and at most
