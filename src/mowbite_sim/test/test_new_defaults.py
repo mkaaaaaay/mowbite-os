@@ -1,7 +1,8 @@
-"""A setting whose default changed (obstacle_mode off to avoid) after an update of the OS: mowbite_logic beside three
-data_dirs, the test plays the driver and the map. "used" has the old default saved and a map with areas: once the driver
-can avoid, the new default is saved and the user is told, over the real bridge. "off" took it before and the user
-switched it off since: that stays. "fresh" has nothing saved and no area: it holds without a notice.
+"""Settings whose default changed (obstacle_mode off to avoid, auto_continue on) after an update of the OS:
+mowbite_logic beside three data_dirs, the test plays the driver and the map. "used" has the old obstacle_mode saved and
+a map with areas: once the driver can avoid, the new default is saved and the user is told, over the real bridge. "off"
+took it before and the user switched it off since: that stays, and auto_continue is told beside it once the schedule is
+released. "fresh" has nothing saved and no area: both hold without a notice.
 
 Run in a sourced workspace with mosquitto installed: launch_test /ws/src/mowbite_sim/test/test_new_defaults.py
 """
@@ -20,15 +21,18 @@ import yaml
 from launch.actions import TimerAction
 from launch_ros.actions import Node
 from mowbite_msgs.msg import HardwareCapabilities, HardwareStatus, MapStatus, MqttPublish, RpcRequest
-from std_msgs.msg import String
+from std_msgs.msg import Bool, String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sim_common import (LATCHED, MqttBroker, SimProbe, TestShutdown, layers, mosquitto, read_json,  # noqa: E402,F401
-                        save_settings, write_json)
+                        write_json)
 
 WORK = tempfile.mkdtemp(prefix="mowbite_new_defaults_")
 MQTT_PORT = 18903
 REASON = "OBSTACLE_MODE_AVOID"
+# Both defaults taken.
+TAKEN = {"obstacle_mode": 3, "auto_continue": 1}
+CONTINUE_NOTICE = {"setting": "auto_continue", "value": 1, "reason": "AUTO_CONTINUE_ON", "t": None}
 OLD_NOTICE = {"setting": "obstacle_mode", "value": 3, "before": 0, "reason": REASON, "t": 1798000000}
 # Areas on the map of each mower.
 AREAS = {"used": 2, "off": 1, "fresh": 0}
@@ -45,7 +49,8 @@ def generate_test_description():
     for name in AREAS:
         os.makedirs(data(name, "params"))
     write_json(data("used", "params", "mower_logic.json"), {"obstacle_mode": 0, "rain_mode": 2})
-    save_settings(data("off"), obstacle_mode=0)
+    write_json(data("used", "params", "new_defaults.json"), {"taken": {"auto_continue": 1}, "notices": []})
+    write_json(data("off", "params", "mower_logic.json"), {"obstacle_mode": 0})
     write_json(data("off", "params", "new_defaults.json"), {"taken": {"obstacle_mode": 3}, "notices": [OLD_NOTICE]})
     nodes = [Node(package="mowbite_logic", executable="mowbite_logic_node", namespace=name, output="screen",
                   parameters=[geometry, {"data_dir": data(name)}]) for name in AREAS]
@@ -64,13 +69,14 @@ class Probe(SimProbe):
         super().__init__("new_defaults_probe")
         self.notices = {}
         self.told = {name: [] for name in AREAS}
-        self.caps, self.hw_pubs, self.bridges = {}, [], []
+        self.caps, self.released, self.hw_pubs, self.bridges = {}, {}, [], []
         for name, areas in AREAS.items():
             self.caps[name] = self.node.create_publisher(HardwareCapabilities, f"/{name}/hw/capabilities", LATCHED)
             self.hw_pubs.append(self.node.create_publisher(HardwareStatus, f"/{name}/hw/status", 10))
             status = self.node.create_publisher(MapStatus, f"/{name}/map/status", LATCHED)
             status.publish(MapStatus(datum_state=MapStatus.DATUM_MATCH, mowing_allowed=areas > 0, areas=areas))
             self.node.create_subscription(String, f"/{name}/logic/setting_notices", self._notices(name), LATCHED)
+            self.released[name] = self.node.create_publisher(Bool, f"/{name}/schedule/released", LATCHED)
             if name != "used":
                 bridge = rclpy.create_node("mowbite_bridge", namespace=name)
                 bridge.create_subscription(MqttPublish, "bridge/publish", self._told(name), 50)
@@ -150,9 +156,12 @@ class TestNewDefaults(unittest.TestCase):
         self.probe.can(1)
         time.sleep(3.0)
         self.assertEqual(mode("used"), 0)
-        self.assertIsNone(record("used"))
-        self.assertIsNone(record("fresh"))
+        self.assertEqual(record("used"), {"taken": {"auto_continue": 1}, "notices": []})
+        self.assertEqual(record("fresh"), {"taken": {"auto_continue": 1}, "notices": []})
         self.assertEqual(self.broker.events("SETTING_CHANGED", 0), [])
+        # Without the release of the schedule the mower goes on with nothing by itself: nothing to tell yet.
+        self.assertEqual(self.probe.notices["off"], [OLD_NOTICE])
+        self.probe.released["off"].publish(Bool(data=True))
 
     def test_2_the_old_default_goes_once_and_the_user_is_told(self):
         self.probe.can(3)
@@ -166,19 +175,21 @@ class TestNewDefaults(unittest.TestCase):
         # Without a safe clock nothing says when.
         notice = {"setting": "obstacle_mode", "value": 3, "before": 0, "reason": REASON, "t": None}
         self.assertTrue(self.broker.wait(lambda: self.notices() == [notice], 5), self.notices())
-        self.assertTrue(self.broker.wait(lambda: record("used") == {"taken": {"obstacle_mode": 3}, "notices": [notice]},
-                                         5), record("used"))
+        self.assertTrue(self.broker.wait(lambda: record("used") == {"taken": TAKEN, "notices": [notice]}, 5),
+                        record("used"))
         time.sleep(2.0)
         self.assertEqual(len(self.broker.events("SETTING_CHANGED", 0)), 1)
 
     def test_3_what_the_user_switched_off_stays(self):
-        self.assertEqual(self.probe.notices["off"], [OLD_NOTICE])
+        both = [OLD_NOTICE, CONTINUE_NOTICE]
+        self.assertTrue(self.probe.wait(lambda: self.probe.notices["off"] == both, 5), self.probe.notices)
         self.assertEqual(mode("off"), 0)
-        self.assertEqual(self.probe.told["off"], [])
+        self.assertEqual([(e["what"], e["setting"], e["value"]) for e in self.probe.told["off"]],
+                         [("changed", "auto_continue", 1)])
 
     def test_4_a_mower_without_an_area_gets_no_notice(self):
-        self.assertTrue(self.probe.wait(lambda: record("fresh"), 5), "not taken")
-        self.assertEqual(record("fresh"), {"taken": {"obstacle_mode": 3}, "notices": []})
+        self.assertTrue(self.probe.wait(lambda: record("fresh") == {"taken": TAKEN, "notices": []}, 5),
+                        record("fresh"))
         self.assertEqual(self.probe.notices["fresh"], [])
         self.assertEqual(self.probe.told["fresh"], [])
 
@@ -197,7 +208,7 @@ class TestNewDefaults(unittest.TestCase):
         self.assertTrue(self.broker.wait(lambda: self.notices() == [], 5), self.notices())
         self.assertEqual(confirm(REASON), {"removed": False})
         self.assertEqual(mode("used"), 3)
-        self.assertTrue(self.broker.wait(lambda: record("used") == {"taken": {"obstacle_mode": 3}, "notices": []}, 5),
+        self.assertTrue(self.broker.wait(lambda: record("used") == {"taken": TAKEN, "notices": []}, 5),
                         record("used"))
 
     def test_6_a_choice_of_the_user_confirms_it_too(self):
@@ -206,9 +217,11 @@ class TestNewDefaults(unittest.TestCase):
         self.assertTrue(self.probe.wait(lambda: (read_json(data("off", "params", "mower_logic.json"), tries=5) or {})
                                         .get("rain_mode") == 0, 5))
         time.sleep(1.0)
-        self.assertEqual(self.probe.notices["off"], [OLD_NOTICE])
+        self.assertEqual(self.probe.notices["off"], [OLD_NOTICE, CONTINUE_NOTICE])
+        told = len(self.probe.told["off"])
         self.probe._send("params.set", {"params": {"/logic/obstacle_mode": 2}}, None, None)
-        self.assertTrue(self.probe.wait(lambda: self.probe.notices["off"] == [], 5), self.probe.notices)
-        self.assertTrue(self.probe.wait(lambda: self.probe.told["off"], 5), "no event")
-        self.assertEqual([e["what"] for e in self.probe.told["off"]], ["confirmed"])
+        self.assertTrue(self.probe.wait(lambda: self.probe.notices["off"] == [CONTINUE_NOTICE], 5), self.probe.notices)
+        self.assertTrue(self.probe.wait(lambda: self.probe.told["off"][told:], 5), "no event")
+        self.assertEqual([(e["what"], e["setting"]) for e in self.probe.told["off"][told:]],
+                         [("confirmed", "obstacle_mode")])
         self.assertEqual(mode("off"), 2)

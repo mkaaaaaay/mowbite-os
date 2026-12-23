@@ -167,11 +167,14 @@ def schedule_allowed(work):
 
 
 def save_settings(data_dir, **settings):
-    """Settings of params.set in data_dir as a user chose them, obstacle_mode off unless given: the simulated Tron
-    reports a camera but has none, and would drive slowly without sight."""
+    """Settings of params.set in data_dir as a user chose them, off unless given: obstacle_mode, since the simulated
+    Tron reports a camera but has none and would drive slowly without sight, and auto_continue, since a mower that goes
+    on by itself would leave the station between the steps of a test."""
     os.makedirs(os.path.join(data_dir, "params"), exist_ok=True)
-    write_json(os.path.join(data_dir, "params", "mower_logic.json"), {"obstacle_mode": 0, **settings})
-    write_json(os.path.join(data_dir, "params", "new_defaults.json"), {"taken": {"obstacle_mode": 3}, "notices": []})
+    write_json(os.path.join(data_dir, "params", "mower_logic.json"),
+               {"obstacle_mode": 0, "auto_continue": 0, **settings})
+    write_json(os.path.join(data_dir, "params", "new_defaults.json"),
+               {"taken": {"obstacle_mode": 3, "auto_continue": 1}, "notices": []})
 
 
 def sim_stack(work, mqtt_port, sunset=False, settings=None, **arguments):
