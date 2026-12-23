@@ -276,7 +276,8 @@ Json BuildSchema(const Json& planner) {
                              {"description", command.text},
                              {"params", "#/$defs/" + command.name + ".params"},
                              {"result", "#/$defs/" + command.name + ".result"},
-                             {"offered", command.offered}};
+                             {"offered", command.offered},
+                             {"home_only", HomeOnly(command.name)}};
   }
   for (const auto& method : Methods()) {
     Json params = Property(method.params);
@@ -289,7 +290,8 @@ Json BuildSchema(const Json& planner) {
                             {"description", method.text},
                             {"params", "#/$defs/" + method.name + ".params"},
                             {"result", "#/$defs/" + method.name + ".result"},
-                            {"offered", method.offered}};
+                            {"offered", method.offered},
+                            {"home_only", HomeOnly(method.name)}};
   }
   // actions/json: start_mowing carries the reason of MOWING_REFUSED it would get, only while it is off.
   Json start_reasons = Json::array();
@@ -421,7 +423,8 @@ Json BuildSchema(const Json& planner) {
                   "that do the same (id: the own id, in actions/json and on action without openmower_names; action: "
                   "the id with openmower_names; action takes both in either mode), x-methods every RPC method of "
                   "the OS with its node (planner.* are the planner's, "
-                  "sim.* only in the simulation), x-sensors the sensors by id and key (an id with "
+                  "sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, "
+                  "x-sensors the sensors by id and key (an id with "
                   "openmower_names has the key of its own id), x-topics the topic filters a signed-in client may "
                   "read once the login is armed, x-settings the settings of params.set "
                   "with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with "

@@ -73,6 +73,16 @@ bool ValidResponseTopic(std::string_view topic) {
   return ValidUnder(topic, kResponseTopic);
 }
 
+std::optional<std::string> RemoteClient(std::string_view topic) {
+  const std::string_view prefix = kRemotePrefix, suffix = "/request";
+  if (topic.size() <= prefix.size() + suffix.size() || topic.substr(0, prefix.size()) != prefix ||
+      topic.substr(topic.size() - suffix.size()) != suffix) {
+    return std::nullopt;
+  }
+  const std::string_view client = topic.substr(prefix.size(), topic.size() - prefix.size() - suffix.size());
+  return ValidToken(client) ? std::optional(std::string(client)) : std::nullopt;
+}
+
 std::optional<std::string> AppAccount(std::string_view topic) {
   const std::string_view prefix = kAppPrefix, suffix = "/request";
   // d- and ten letters of the ids of login.py.
@@ -155,7 +165,8 @@ BridgeCore::BridgeCore(BridgeConfig config)
 const std::vector<std::string>& BridgeCore::CommandTopics() {
   static const std::vector<std::string> topics = {kAuthStatusTopic, "action",         "teleop",        kRequestTopic,
                                                   kHostStatusTopic, kStopTopic,       kConfirmedTopic, kHostEventTopic,
-                                                  kHostRouteTopic,  kHostCellularTopic, kAppRequestFilter};
+                                                  kHostRouteTopic,  kHostCellularTopic, kAppRequestFilter,
+                                                  kRemoteRequestFilter};
   return topics;
 }
 
@@ -261,14 +272,16 @@ void BridgeCore::OnMqtt(const std::string& topic, std::string_view payload, bool
     } else if (topic == "teleop") {
       if (auto teleop = ReadTeleop(payload)) out_.teleop.push_back(*teleop);
     } else if (topic == kRequestTopic) {
-      Request(payload, route);
+      Request(payload, route, {});
     } else if (topic == kConfirmedTopic) {
-      Request(payload, route, true);
+      Request(payload, route, {true, "", ""});
     } else if (topic == kHostEventTopic) {
       OnHostEvent(payload);
     } else if (const auto account = AppAccount(topic)) {
       // Without the rights of the host the branches are no part of the interface.
-      if (app_rpc_) Request(payload, route, false, *account);
+      if (app_rpc_) Request(payload, route, {false, *account, ""});
+    } else if (const auto client = RemoteClient(topic)) {
+      Request(payload, route, {false, "", *client});
     } else if (topic == kStopTopic) {
       // Any text stops; only one with a valid client id gets an answer.
       if (open_stops_ >= kMaxOpenStops) {
@@ -288,14 +301,19 @@ void BridgeCore::OnMqtt(const std::string& topic, std::string_view payload, bool
   });
 }
 
-void BridgeCore::Request(std::string_view payload, const ResponseRoute& route, bool confirmed,
-                         const std::string& account) {
+void BridgeCore::Request(std::string_view payload, const ResponseRoute& route, const Origin& from) {
   const RpcReading reading = ReadRequest(payload);
   // meta.* and ext.* stay unanswered, whatever their properties.
   if (reading.kind == RpcReading::Kind::kSilent) return;
-  // The answer to a request on an account's branch stays on that branch.
-  const std::string base = account.empty() ? kResponseTopic : kAppPrefix + account + "/response";
-  Reply to{base, std::nullopt, confirmed, "", account};
+  const bool remote = !from.remote.empty();
+  const std::string& account = from.account;
+  // The answer to a request on an account's branch or from away stays on that branch.
+  const std::string base = remote            ? kRemotePrefix + from.remote + "/response"
+                           : account.empty() ? kResponseTopic
+                                             : kAppPrefix + account + "/response";
+  Reply to{base, std::nullopt, from.confirmed, "", account, remote};
+  // From away <client> is the account once the login has a password: with the rights of its branch.
+  if (remote && login_set_ && AppAccount(kAppPrefix + from.remote + "/request")) to.account = from.remote;
   if (route.topic) {
     // Checked before anything else: no request puts an answer on map/json or robot_state/json.
     if (!ValidUnder(*route.topic, base)) {
@@ -319,6 +337,9 @@ void BridgeCore::Request(std::string_view payload, const ResponseRoute& route, b
   }
   if (reading.kind == RpcReading::Kind::kError) {
     SendReply(to, reading.reply);
+  } else if (remote && mowbite_api::HomeOnly(reading.call.method)) {
+    SendReply(to, RefuseRequest(reading.call.id, "HOME_ONLY",
+                                reading.call.method + " goes only at home, not over " + kRemotePrefix + from.remote));
   } else if (!account.empty() && !login_set_) {
     // While the login is open anyone may write anywhere: the account in the topic proves nothing.
     SendReply(to, RefuseRequest(reading.call.id, "LOGIN_OPEN",
@@ -326,10 +347,10 @@ void BridgeCore::Request(std::string_view payload, const ResponseRoute& route, b
   } else if (!account.empty() && !methods_.IsApp(reading.call.method)) {
     SendReply(to, ErrorReply(reading.call.id, kMethodNotFound,
                              "Method \"" + reading.call.method + "\" not found on the branch of an account"));
-  } else if (account.empty() && methods_.IsApp(reading.call.method)) {
+  } else if (to.account.empty() && methods_.IsApp(reading.call.method)) {
     SendReply(to, RefuseRequest(reading.call.id, "NOT_APP",
                                 reading.call.method + " goes only over the branch of an account of the app"));
-  } else if (!confirmed && login_set_ && confirm_.count(reading.call.method) &&
+  } else if (!from.confirmed && login_set_ && confirm_.count(reading.call.method) &&
              methods_.Find(reading.call.method) != Route::kHost) {
     // The host refuses its own methods itself.
     const std::string message = "The login has a password: " + reading.call.method + " goes only confirmed";
@@ -493,10 +514,17 @@ void BridgeCore::Answer(const RpcCall& call, const Reply& to) {
       const Json params = OwnParams(call.method, call.params);
       // An empty list is JSON-RPC by position without arguments: no params for the node, as the app sends such calls.
       const bool none = params.is_null() || (params.is_array() && params.empty());
-      out_.requests.push_back({call.method, none ? "" : params.dump(), id, to.client, to.account});
+      out_.requests.push_back({call.method, none ? "" : params.dump(), id, to.client, to.account, to.remote});
       return;
     }
-    case Route::kHost: return;
+    case Route::kHost:
+      // The host hears rpc/request itself, and nothing from away.
+      if (to.remote && connected_) {
+        const Json request = {{"jsonrpc", "2.0"}, {"method", call.method}, {"params", call.params}, {"id", call.id}};
+        const Json call_of = {{"request", request}, {"response_topic", to.topic}};
+        out_.mqtt.push_back({kHostRemoteTopic, call_of.dump(), false, 0, to.correlation});
+      }
+      return;
     case Route::kUnknown:
       SendReply(to, ErrorReply(call.id, kMethodNotFound, "Method \"" + call.method + "\" not found"));
       return;

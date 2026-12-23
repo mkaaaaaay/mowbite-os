@@ -13,7 +13,7 @@ namespace mowbite_api {
 using Json = nlohmann::ordered_json;
 
 // The version of the app interface: one up for every change of the catalog, and only by adding (test_schema.cpp).
-constexpr int kApi = 119;
+constexpr int kApi = 120;
 
 // The break of the app interface: one up for a change that is not only adding (what counts: x-api-break in the
 // schema); an app goes with the OS of the same break whose api is at least the one it needs.
@@ -331,6 +331,9 @@ const EventEntry* FindEvent(const std::string& type);
 const EventEntry* FindReasonGroup(const std::string& type);
 const Command* FindCommand(const std::string& name);
 const Method* FindMethod(const std::string& name);
+// Refused over rpc/remote with HOME_ONLY (home_only of x-methods): what needs someone at the mower or changes the way
+// into it. Everything else goes from away.
+bool HomeOnly(const std::string& method);
 // The node of the settings in params/json and params.set, and the one the app of OpenMower knows them under.
 constexpr char kSettingsNode[] = "/logic";
 constexpr char kOpenMowerSettingsNode[] = "/mower_logic";

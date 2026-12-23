@@ -30,7 +30,8 @@ bool Halts(const Arrival& arrival) {
   std::string name;
   if (arrival.topic == "action") {
     name = OwnAction(arrival.payload, true).value_or("");
-  } else if (arrival.topic == kRequestTopic || arrival.topic == kConfirmedTopic || AppAccount(arrival.topic)) {
+  } else if (arrival.topic == kRequestTopic || arrival.topic == kConfirmedTopic || AppAccount(arrival.topic) ||
+             RemoteClient(arrival.topic)) {
     const Json request = Json::parse(arrival.payload, nullptr, false);
     const auto method = request.is_object() ? request.find("method") : request.end();
     if (method != request.end() && method->is_string()) name = method->get<std::string>();
@@ -62,7 +63,8 @@ bool Inbox::Post(Arrival arrival) {
     stops_.push_back(std::move(arrival));
     return true;
   }
-  const std::size_t limit = arrival.topic == kRequestTopic ? kMaxRequestBytes : kMaxInputBytes;
+  const bool request = arrival.topic == kRequestTopic || RemoteClient(arrival.topic);
+  const std::size_t limit = request ? kMaxRequestBytes : kMaxInputBytes;
   if (bytes > limit || rest_messages_ >= kMaxInbox || rest_bytes_ + bytes > kMaxInboxBytes) {
     ++dropped_;
     return false;

@@ -151,8 +151,10 @@ RobotStateView View(const msg::RobotState& m) {
   v.pause_reason = m.pause_reason;
   v.pause_kind = m.pause_kind;
   if (!m.waiting_for.empty()) v.waiting = WaitingView{m.waiting_for, m.waiting_since, m.waiting_from, m.waiting_until};
+  if (!m.announced_by.empty()) v.announced = AnnouncedView{m.announced_by, m.announced_command, m.announced_left};
   v.emergency = m.emergency;
   v.emergency_reason = m.emergency_reason;
+  v.emergency_home_only = m.emergency_home_only;
   v.is_charging = m.is_charging;
   v.rain_detected = m.rain_detected;
   v.blade_running = m.blade_running;
@@ -565,6 +567,7 @@ class BridgeNode : public rclcpp::Node {
       m.id = std::move(r.id);
       m.client = std::move(r.client);
       m.account = std::move(r.account);
+      m.remote = r.remote;
       request_pub_->publish(m);
     }
     if (out.host_route) {

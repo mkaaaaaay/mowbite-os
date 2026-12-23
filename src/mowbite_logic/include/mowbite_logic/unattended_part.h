@@ -39,6 +39,8 @@ class UnattendedPart {
   bool TellsBattery(bool ends);
   // The drive home is announced.
   bool Announced() const { return stand_ && stand_->announced; }
+  // s from now until it drives home.
+  double Left() const { return Announced() ? *stand_->announced + kUnattendedAnnounceS - now_ : 0; }
   // Someone uses the mower (rpc) or something is in its way (obstacle): the time begins anew, an announcement ends.
   void Touched(CoreAccess core, const std::string& source);
   // The node calls Go with what only it knows against docking.start: the announcement begins, or after it the drive.

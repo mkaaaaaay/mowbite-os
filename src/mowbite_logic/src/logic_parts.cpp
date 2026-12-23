@@ -313,6 +313,7 @@ Reason LogicCore::StartRun(const ScheduleRun& run, const Reason& node_problem, d
 }
 
 void LogicCore::WatchAnnouncement() {
+  remote_.Watch(CoreAccess(*this));
   const auto& run = schedule_.run();
   if (run && run->continued) continue_.WatchAnnouncement(CoreAccess(*this));
   else schedule_.WatchAnnouncement(CoreAccess(*this));
@@ -337,6 +338,7 @@ void LogicCore::OnBladeRefused(const std::string& message, int emergency_reason)
 }
 
 void LogicCore::CommandCancels() {
+  remote_.Cancel(CoreAccess(*this), "rpc");
   const auto& run = schedule_.run();
   if (!run || run->phase != RunPhase::kAnnouncing) return;
   if (run->continued) continue_.Stop(CoreAccess(*this), "rpc");
@@ -835,11 +837,12 @@ Reason LogicCore::WrongState() const {
 
 void LogicCore::OnAppAction() {
   docking_part_.OnAppAction();
-  OnTouched();
+  unattended_.Touched(CoreAccess(*this), "rpc");
 }
 
 void LogicCore::OnRestStop() {
   OnAppAction();
+  remote_.Cancel(CoreAccess(*this), "rpc");
   continue_.Stop(CoreAccess(*this), "rpc");
 }
 
@@ -876,7 +879,19 @@ void LogicCore::ContinueRun(const Reason& node_problem, double now_s) {
   continue_.Start(CoreAccess(*this), node_problem, now_s);
 }
 
+CommandOutcome LogicCore::RemoteCommand(const std::string& name, const json& params, const Reason& node_problem) {
+  remote_.Begin(name, params);
+  CommandOutcome out = Command(name, params, node_problem);
+  remote_.End();
+  return out;
+}
+
+void LogicCore::RestoreHomeOnly(bool home_only) {
+  remote_.RestoreHomeOnly(home_only);
+}
+
 void LogicCore::OnTouched() {
+  remote_.Cancel(CoreAccess(*this), "rpc");
   unattended_.Touched(CoreAccess(*this), "rpc");
 }
 
@@ -890,8 +905,9 @@ void LogicCore::UnattendedHome(const Reason& node_problem, double now_s) {
 
 Reason LogicCore::AlignProblem() {
   Reason why = align_.RoomProblem(CoreFacts(*this));
-  if (why.empty()) why = obstacle_part_.LetGoForStart(true);
-  return why.empty() ? local_obstacles_.LetGoForStart(true) : why;
+  const bool act = !remote_.Runs();
+  if (why.empty()) why = obstacle_part_.LetGoForStart(true, act);
+  return why.empty() ? local_obstacles_.LetGoForStart(true, act) : why;
 }
 
 bool LogicCore::AlignInstead(const std::string& name, const json& params, const StartRequest& start,
@@ -911,10 +927,10 @@ bool LogicCore::AlignInstead(const std::string& name, const json& params, const 
   // Another reason against it goes before the heading.
   if (why.empty()) why = AlignProblem();
   if (why.empty()) {
-    align_.Begin(CoreAccess(*this), name, params);
+    if (!remote_.Announce(CoreAccess(*this), out)) align_.Begin(CoreAccess(*this), name, params);
     client_.clear();
     out->accepted = true;
-    out->result = CommandAnswer({});
+    out->result = CommandAnswer(out->result);
     return true;
   }
   RefuseCommand(name, why);

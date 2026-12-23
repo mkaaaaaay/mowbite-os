@@ -144,6 +144,21 @@ TEST(SoundService, AJobThatGoesOnIsAnnouncedLikeAPlan) {
   EXPECT_EQ(f.sink.calls, (std::vector<std::string>{"play SCHEDULE_START"}));
 }
 
+TEST(SoundService, ACommandFromAwayIsAnnouncedLikeAPlan) {
+  Fixture f;
+  f.service->OnEvent(f.Event("REMOTE_START", {{"command", "mowing.start"}, {"seconds", 10}}), 1);
+  f.service->OnEvent(f.Event("REMOTE_CANCELED", {{"source", "rpc"}}), 2);
+  EXPECT_EQ(f.sink.calls, (std::vector<std::string>{"play SCHEDULE_START"}));
+}
+
+TEST(SoundService, EveryAnnouncementOfADriveIsHeard) {
+  Fixture f;
+  f.service->OnEvent(f.Event("REMOTE_START", {{"command", "mowing.start"}, {"seconds", 10}}), 1);
+  f.service->OnEvent(f.Event("REMOTE_CANCELED", {{"source", "rpc"}}), 2);
+  f.service->OnEvent(f.Event("REMOTE_START", {{"command", "docking.start"}, {"seconds", 10}}), 3);
+  EXPECT_EQ(f.sink.calls, (std::vector<std::string>(2, "play SCHEDULE_START")));
+}
+
 // Someone may be bent over a mower that stood for minutes: its announcement sounds until it drives.
 TEST(SoundService, TheDriveHomeFromAStandSoundsEveryTenSeconds) {
   Fixture f;

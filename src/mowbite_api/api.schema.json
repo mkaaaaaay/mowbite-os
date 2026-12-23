@@ -985,10 +985,16 @@
       "additionalProperties": false,
       "description": "The result of docking.start",
       "properties": {
+        "announced_s": {
+          "description": "Only over rpc/remote: how long the mower announces it (REMOTE_START) before it checks again and drives",
+          "type": "number",
+          "x-unit": "s"
+        },
         "state": {
           "description": "current_state of robot_state right after the command",
           "enum": [
-            "DOCKING"
+            "DOCKING",
+            "IDLE"
           ],
           "type": "string"
         },
@@ -1193,6 +1199,12 @@
           "$ref": "#/$defs/event.CELLULAR_LIMIT"
         },
         {
+          "$ref": "#/$defs/event.REMOTE_ACCESS_ON"
+        },
+        {
+          "$ref": "#/$defs/event.REMOTE_ACCESS_EXPIRES"
+        },
+        {
           "$ref": "#/$defs/event.STATE"
         },
         {
@@ -1353,6 +1365,12 @@
         },
         {
           "$ref": "#/$defs/event.HOME_CANCELED"
+        },
+        {
+          "$ref": "#/$defs/event.REMOTE_START"
+        },
+        {
+          "$ref": "#/$defs/event.REMOTE_CANCELED"
         },
         {
           "$ref": "#/$defs/event.INCIDENT"
@@ -7083,6 +7101,7 @@
           "description": "Why: a fixed name in capitals, rated in x-reasons",
           "enum": [
             "STILL_ACTIVE",
+            "HOME_ONLY",
             "LATCH_CHANGED",
             "LEARNING",
             "SILENT",
@@ -9471,6 +9490,294 @@
       "type": "object",
       "x-emitter": "logic"
     },
+    "event.REMOTE_ACCESS_EXPIRES": {
+      "additionalProperties": false,
+      "description": "The sign-in for the way from away ends soon: 14 and 3 days before, each once. host.remote_login renews it",
+      "properties": {
+        "days": {
+          "description": "Whole days left",
+          "type": "integer",
+          "x-unit": "d"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always user",
+          "enum": [
+            "user"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always warning",
+          "enum": [
+            "warning"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "REMOTE_ACCESS_EXPIRES",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "until": {
+          "description": "The end",
+          "type": "integer",
+          "x-unit": "unix s"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "until",
+        "days",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "host"
+    },
+    "event.REMOTE_ACCESS_ON": {
+      "additionalProperties": false,
+      "description": "The mower was signed in to an account and is reached from away in its network; once for each sign-in of a new device, so an owner who did not do it sees it",
+      "properties": {
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "name": {
+          "description": "The full name of the mower, with that of the network",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "REMOTE_ACCESS_ON",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "name",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "host"
+    },
+    "event.REMOTE_CANCELED": {
+      "additionalProperties": false,
+      "description": "The announced command from away does not run; after mowing.abort the mowing stays ended, the mower stands in PAUSED",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "command": {
+          "description": "The command",
+          "enum": [
+            "mowing.start",
+            "mowing.continue",
+            "mowing.abort",
+            "docking.start"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always user",
+          "enum": [
+            "user"
+          ],
+          "type": "string"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "What stopped it: rpc (a command, a key or a stop), an emergency (a lift as well), a hold (an update), undocked (off the contacts) or state (the mower does something else meanwhile)",
+          "enum": [
+            "rpc",
+            "emergency",
+            "hold",
+            "undocked",
+            "state"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "REMOTE_CANCELED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "command",
+        "source",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
+    "event.REMOTE_START": {
+      "additionalProperties": false,
+      "description": "A command over rpc/remote sets the standing mower going: it announces that for seconds like a plan of the schedule, then checks again and drives, or tells why not as at home",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "command": {
+          "description": "The command",
+          "enum": [
+            "mowing.start",
+            "mowing.continue",
+            "mowing.abort",
+            "docking.start"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "seconds": {
+          "description": "How long the announcement lasts",
+          "type": "integer",
+          "x-unit": "s"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "REMOTE_START",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "until": {
+          "description": "When it ends",
+          "type": "integer",
+          "x-unit": "unix s"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "command",
+        "seconds",
+        "until",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
     "event.REMOTE_STOP": {
       "additionalProperties": false,
       "description": "A stop on mowbite/stop, which needs no login, latched the emergency (bit REMOTE_STOP) while the mower moved, its blade ran or a job went on: once for each latch, further stops of the same latch give none. Look at the mower and around it first; only then emergency.reset or STOP held at the mower ends it",
@@ -11271,6 +11578,8 @@
               "CELLULAR",
               "KERNEL_FELL_BACK",
               "CELLULAR_LIMIT",
+              "REMOTE_ACCESS_ON",
+              "REMOTE_ACCESS_EXPIRES",
               "STATE",
               "MOWING_REFUSED",
               "DRIVE_REFUSED",
@@ -11325,6 +11634,8 @@
               "CONTINUE_CANCELED",
               "HOME_START",
               "HOME_CANCELED",
+              "REMOTE_START",
+              "REMOTE_CANCELED",
               "INCIDENT",
               "MAP_DATUM",
               "CORRECTIONS",
@@ -12548,6 +12859,317 @@
       },
       "required": [
         "rebooting"
+      ],
+      "type": "object"
+    },
+    "host.remote_forget.params": {
+      "description": "The params of host.remote_forget: None",
+      "type": "object"
+    },
+    "host.remote_forget.result": {
+      "additionalProperties": false,
+      "description": "The result of host.remote_forget: As host.remote_get",
+      "properties": {
+        "address": {
+          "description": "Its IPv4 address there, null while it is not signed in",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "available": {
+          "description": "The mower can do it; false with the reason NO_TUN or NOT_IN_OS",
+          "type": "boolean"
+        },
+        "enabled": {
+          "description": "It is wanted, over restarts too",
+          "type": "boolean"
+        },
+        "expires": {
+          "description": "The end of the sign-in (unix s); null while it is not signed in or the account sets none",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The full name of the mower, with the name of the network it is in (mowbite.tail1234.ts.net); null while it is not signed in",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "description": "The MQTT port for away from home (WebSocket) at name and address",
+          "type": "integer"
+        },
+        "reason": {
+          "description": "With held, and with off where it is not available: a reason of REMOTE_ACCESS",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "description": "off; held (wanted, but it does not run, reason says why); connecting (no way out to the account now); needs_login (the owner has to sign in on the page of host.remote_login); needs_approval (the owner has to allow the mower in the account); on",
+          "enum": [
+            "off",
+            "held",
+            "connecting",
+            "needs_login",
+            "needs_approval",
+            "on"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "available",
+        "enabled",
+        "state",
+        "reason",
+        "name",
+        "address",
+        "expires",
+        "port"
+      ],
+      "type": "object"
+    },
+    "host.remote_get.params": {
+      "description": "The params of host.remote_get: None",
+      "type": "object"
+    },
+    "host.remote_get.result": {
+      "additionalProperties": false,
+      "description": "The result of host.remote_get: The way from away",
+      "properties": {
+        "address": {
+          "description": "Its IPv4 address there, null while it is not signed in",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "available": {
+          "description": "The mower can do it; false with the reason NO_TUN or NOT_IN_OS",
+          "type": "boolean"
+        },
+        "enabled": {
+          "description": "It is wanted, over restarts too",
+          "type": "boolean"
+        },
+        "expires": {
+          "description": "The end of the sign-in (unix s); null while it is not signed in or the account sets none",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The full name of the mower, with the name of the network it is in (mowbite.tail1234.ts.net); null while it is not signed in",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "description": "The MQTT port for away from home (WebSocket) at name and address",
+          "type": "integer"
+        },
+        "reason": {
+          "description": "With held, and with off where it is not available: a reason of REMOTE_ACCESS",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "description": "off; held (wanted, but it does not run, reason says why); connecting (no way out to the account now); needs_login (the owner has to sign in on the page of host.remote_login); needs_approval (the owner has to allow the mower in the account); on",
+          "enum": [
+            "off",
+            "held",
+            "connecting",
+            "needs_login",
+            "needs_approval",
+            "on"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "available",
+        "enabled",
+        "state",
+        "reason",
+        "name",
+        "address",
+        "expires",
+        "port"
+      ],
+      "type": "object"
+    },
+    "host.remote_login.params": {
+      "description": "The params of host.remote_login: None",
+      "type": "object"
+    },
+    "host.remote_login.result": {
+      "additionalProperties": false,
+      "description": "The result of host.remote_login: As host.remote_get, and the page",
+      "properties": {
+        "address": {
+          "description": "Its IPv4 address there, null while it is not signed in",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "available": {
+          "description": "The mower can do it; false with the reason NO_TUN or NOT_IN_OS",
+          "type": "boolean"
+        },
+        "enabled": {
+          "description": "It is wanted, over restarts too",
+          "type": "boolean"
+        },
+        "expires": {
+          "description": "The end of the sign-in (unix s); null while it is not signed in or the account sets none",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The full name of the mower, with the name of the network it is in (mowbite.tail1234.ts.net); null while it is not signed in",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "description": "The MQTT port for away from home (WebSocket) at name and address",
+          "type": "integer"
+        },
+        "reason": {
+          "description": "With held, and with off where it is not available: a reason of REMOTE_ACCESS",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "description": "off; held (wanted, but it does not run, reason says why); connecting (no way out to the account now); needs_login (the owner has to sign in on the page of host.remote_login); needs_approval (the owner has to allow the mower in the account); on",
+          "enum": [
+            "off",
+            "held",
+            "connecting",
+            "needs_login",
+            "needs_approval",
+            "on"
+          ],
+          "type": "string"
+        },
+        "url": {
+          "description": "The page; null when there is nothing to do",
+          "pattern": "^https://login\\.tailscale\\.com/",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "available",
+        "enabled",
+        "state",
+        "reason",
+        "name",
+        "address",
+        "expires",
+        "port",
+        "url"
+      ],
+      "type": "object"
+    },
+    "host.remote_set.params": {
+      "additionalProperties": false,
+      "description": "The params of host.remote_set: On or off",
+      "properties": {
+        "enabled": {
+          "description": "true: on, false: off",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "host.remote_set.result": {
+      "additionalProperties": false,
+      "description": "The result of host.remote_set: As host.remote_get",
+      "properties": {
+        "address": {
+          "description": "Its IPv4 address there, null while it is not signed in",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "available": {
+          "description": "The mower can do it; false with the reason NO_TUN or NOT_IN_OS",
+          "type": "boolean"
+        },
+        "enabled": {
+          "description": "It is wanted, over restarts too",
+          "type": "boolean"
+        },
+        "expires": {
+          "description": "The end of the sign-in (unix s); null while it is not signed in or the account sets none",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The full name of the mower, with the name of the network it is in (mowbite.tail1234.ts.net); null while it is not signed in",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "description": "The MQTT port for away from home (WebSocket) at name and address",
+          "type": "integer"
+        },
+        "reason": {
+          "description": "With held, and with off where it is not available: a reason of REMOTE_ACCESS",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "description": "off; held (wanted, but it does not run, reason says why); connecting (no way out to the account now); needs_login (the owner has to sign in on the page of host.remote_login); needs_approval (the owner has to allow the mower in the account); on",
+          "enum": [
+            "off",
+            "held",
+            "connecting",
+            "needs_login",
+            "needs_approval",
+            "on"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "available",
+        "enabled",
+        "state",
+        "reason",
+        "name",
+        "address",
+        "expires",
+        "port"
       ],
       "type": "object"
     },
@@ -13885,6 +14507,11 @@
       "additionalProperties": false,
       "description": "The result of mowing.abort",
       "properties": {
+        "announced_s": {
+          "description": "Only over rpc/remote: how long the mower announces it (REMOTE_START) before it checks again and drives",
+          "type": "number",
+          "x-unit": "s"
+        },
         "state": {
           "description": "current_state of robot_state right after the command",
           "type": "string"
@@ -13917,6 +14544,11 @@
       "additionalProperties": false,
       "description": "The result of mowing.continue",
       "properties": {
+        "announced_s": {
+          "description": "Only over rpc/remote: how long the mower announces it (REMOTE_START) before it checks again and drives",
+          "type": "number",
+          "x-unit": "s"
+        },
         "state": {
           "description": "current_state of robot_state right after the command",
           "type": "string"
@@ -14238,6 +14870,11 @@
       "additionalProperties": false,
       "description": "The result of mowing.start",
       "properties": {
+        "announced_s": {
+          "description": "Only over rpc/remote: how long the mower announces it (REMOTE_START) before it checks again and drives",
+          "type": "number",
+          "x-unit": "s"
+        },
         "check": {
           "description": "True when the reference check on the docking station comes first; its refusal comes as MOWING_REFUSED event",
           "type": "boolean"
@@ -16700,6 +17337,45 @@
       "additionalProperties": false,
       "description": "robot_state/json, live without retain: the state of the mower for the app",
       "properties": {
+        "announced": {
+          "additionalProperties": false,
+          "description": "While the mower stands and announces with light and sound that it drives in seconds_left, from SCHEDULE_START, CONTINUE_START, HOME_START or REMOTE_START on; null otherwise. Any command, key or stop ends it",
+          "properties": {
+            "by": {
+              "description": "Why: a plan, the open job goes on, home from a stand on the lawn or a command from away",
+              "enum": [
+                "schedule",
+                "continue",
+                "home",
+                "remote"
+              ],
+              "type": "string"
+            },
+            "command": {
+              "description": "What it does then",
+              "enum": [
+                "mowing.start",
+                "mowing.continue",
+                "mowing.abort",
+                "docking.start"
+              ],
+              "type": "string"
+            },
+            "seconds_left": {
+              "description": "Seconds until it drives",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "by",
+            "command",
+            "seconds_left"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "battery_percentage": {
           "description": "Charge of the battery from 0 to 1",
           "type": "number"
@@ -16734,6 +17410,10 @@
         },
         "emergency": {
           "description": "1 while an emergency stops motion and blade",
+          "type": "integer"
+        },
+        "emergency_home_only": {
+          "description": "1 once STOP was pressed or the mower was lifted in this emergency: emergency.reset over rpc/remote is refused then",
           "type": "integer"
         },
         "emergency_reason": {
@@ -16942,8 +17622,10 @@
         "pause_reason",
         "pause_kind",
         "waiting",
+        "announced",
         "emergency",
         "emergency_reason",
+        "emergency_home_only",
         "is_charging",
         "rain_detected",
         "hardware",
@@ -28488,11 +29170,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:119",
+  "$id": "urn:mowbite-os:api:120",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation), x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
+  "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 119,
+  "x-api": 120,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -28534,7 +29216,7 @@
           "params": {}
         }
       ],
-      "description": "Asks the safety node to release the emergency; answers once the emergency ended, or with the refusal of the safety node or STILL_ACTIVE with the bits that stay, after at most 5 s",
+      "description": "Asks the safety node to release the emergency; answers once the emergency ended, or with the refusal of the safety node or STILL_ACTIVE with the bits that stay, after at most 5 s. Over rpc/remote refused with HOME_ONLY while emergency_home_only of robot_state is 1",
       "params": "#/$defs/emergency.reset.params",
       "refused": "EMERGENCY_RESET_REFUSED",
       "result": "#/$defs/emergency.reset.result"
@@ -28588,7 +29270,7 @@
           "params": {}
         }
       ],
-      "description": "Ends mowing; the mower goes home where it docks by itself",
+      "description": "Ends mowing; the mower goes home where it docks by itself. Over rpc/remote out of a pause it ends as well at once, only the drive home is announced",
       "params": "#/$defs/mowing.abort.params",
       "refused": "COMMAND_REFUSED",
       "result": "#/$defs/mowing.abort.result"
@@ -29242,6 +29924,7 @@
   "x-methods": {
     "alarm.clear": {
       "description": "Ends the alarm (ALARM with state none and the reason CLEARED); without one nothing happens",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/alarm.clear.params",
@@ -29249,6 +29932,7 @@
     },
     "alarm.get": {
       "description": "The alarm of a mower moved or carried off while it stood idle, as the event ALARM tells it",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/alarm.get.params",
@@ -29256,6 +29940,7 @@
     },
     "calibration.abort": {
       "description": "Stops the calibration drive where the mower is",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "while the calibration program runs",
       "params": "#/$defs/calibration.abort.params",
@@ -29263,6 +29948,7 @@
     },
     "calibration.apply": {
       "description": "Takes values of the last calibration into robot.geometry, all or nothing, as robot.geometry.set would (in IDLE without a sub state and without a hold: -32600 BUSY or HOLD; a range or rule broken: -32602 with its reason and key). -32600 NO_RESULT without a result with status done or partial, OUTDATED when robot.geometry changed since the drive (version not geometry_version of the result, or the one after its last calibration.apply); -32602 NOT_OK with key for a key without a value that is ok. keys [] takes none on purpose. GEOMETRY_CHANGED follows a change; a second call for the same result replaces applied",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "while the calibration program runs",
       "params": "#/$defs/calibration.apply.params",
@@ -29270,6 +29956,7 @@
     },
     "calibration.check": {
       "description": "Whether a calibration drive could start here, without a drive",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "while the calibration program runs",
       "params": "#/$defs/calibration.check.params",
@@ -29277,6 +29964,7 @@
     },
     "calibration.result": {
       "description": "The result of the last calibration, null before one",
+      "home_only": false,
       "node": "mowbite_calibration",
       "offered": "",
       "params": "#/$defs/calibration.result.params",
@@ -29284,6 +29972,7 @@
     },
     "calibration.start": {
       "description": "Starts the calibration drive; a refusal is -32600 with the data of a refused command (event CALIBRATION_REFUSED, its reason and fields, state, sub_state, event_id), -32602 for params that do not fit",
+      "home_only": true,
       "node": "mowbite_logic",
       "offered": "while the calibration program runs",
       "params": "#/$defs/calibration.start.params",
@@ -29291,6 +29980,7 @@
     },
     "camera.list": {
       "description": "The cameras of the mower; CAMERA_CHANGED tells when one of them can stream again or no longer, or streams with other protocols or at another size",
+      "home_only": false,
       "node": "mowbite_camera",
       "offered": "with at least one camera",
       "params": "#/$defs/camera.list.params",
@@ -29298,6 +29988,7 @@
     },
     "camera.stream": {
       "description": "Keeps a place for one viewer and gives the address to watch from: for one connection, which has to begin before expires; the place is free again when that connection ends, and every new connection needs a new call. At most two viewers at once over all cameras (CAMERA_BUSY). mjpeg: a GET of url gives multipart/x-mixed-replace, every part one JPEG with its own Content-Length, and every answer to that GET, also a refusal, carries Access-Control-Allow-Origin: *; webrtc: url is a WHEP endpoint (H.264). Refused (CAMERA_REFUSED) while the camera is not available; -32602 for an id or a protocol it does not have and for detections true at a camera without",
+      "home_only": false,
       "node": "mowbite_camera",
       "offered": "with at least one camera",
       "params": "#/$defs/camera.stream.params",
@@ -29305,6 +29996,7 @@
     },
     "camera.unlock": {
       "description": "Deletes the lock a camera keeps after a kernel crash while it ran (reason LOCKED_AFTER_CRASH in camera.list), so it may stream again. The camera may have caused the crash: unlock it only when it is clear it did not. Only at rest: IDLE without a sub state, docked or not, with the blade still. Refused (CAMERA_UNLOCK_REFUSED) for a camera without that lock, away from rest, without an unlock service at the camera, when the camera could not delete the lock, and after 5 s without an answer (TIMEOUT: camera.list tells whether it worked); -32602 for an id it does not have. CAMERA_CHANGED follows once the camera reports again",
+      "home_only": false,
       "node": "mowbite_camera",
       "offered": "with at least one camera",
       "params": "#/$defs/camera.unlock.params",
@@ -29312,6 +30004,7 @@
     },
     "count.get": {
       "description": "The count of mowers, on from the start: at most once on a UTC day the OS sends a random id (128 bits made on the mower, from nothing of it), mowbite-os, the platform, the version of the OS, its channel and the version of the app the mower serves to the counter of MowBite; nothing else, no retry. Where no OS runs the MowBite Updater counts instead",
+      "home_only": false,
       "node": "mowbite_net",
       "offered": "",
       "params": "#/$defs/count.get.params",
@@ -29319,6 +30012,7 @@
     },
     "count.set": {
       "description": "Turns the count on or off: off sends nothing more and deletes the id, on makes a new one at the next report. -32602 with data {field, reason} for other params",
+      "home_only": false,
       "node": "mowbite_net",
       "offered": "",
       "params": "#/$defs/count.set.params",
@@ -29326,6 +30020,7 @@
     },
     "data.rollback.confirm": {
       "description": "The user checked the map after a way back of the data: the note goes and mowing by itself is free again (DATA_ROLLBACK confirmed); without a note nothing happens",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/data.rollback.confirm.params",
@@ -29333,6 +30028,7 @@
     },
     "docking.abort": {
       "description": "Stops docking",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/docking.abort.params",
@@ -29340,6 +30036,7 @@
     },
     "docking.history": {
       "description": "The last tries of docking, oldest first, kept over a restart (at most 50 and 256 KB): t (unix s, null without a safe clock), job_id or null, try (from 1), guide (position or marker), result (docked, retry, failed, aborted), reason (a code, null when docked), gate {across m, heading deg, accuracy m} or null, rtk {approach, gate} (fixed, not_fixed or null), contact {along m past the recorded station at the first contact, gate_s, charge_s, current A} or null, nudges, realigns (gate or runup each), redock (after a lost contact), learned (what was used: along, across m, heading deg, contact_end m, odometry m) or null",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/docking.history.params",
@@ -29347,6 +30044,7 @@
     },
     "docking.learned": {
       "description": "What docking by the position learned from dockings confirmed with RTK fixed: where base_link stands on the recorded station (the median of the last 5, at least 3; it moves the line only within limits), where the first contact comes and how the odometry differs without a fix",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/docking.learned.params",
@@ -29354,6 +30052,7 @@
     },
     "docking.learned_reset": {
       "description": "Forgets what docking learned at the station (also done by recording the station anew or another map); the history stays",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/docking.learned_reset.params",
@@ -29361,6 +30060,7 @@
     },
     "docking.start": {
       "description": "Drives home from IDLE to the docking station",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "only where the OS docks by itself",
       "params": "#/$defs/docking.start.params",
@@ -29368,6 +30068,7 @@
     },
     "docking.test": {
       "description": "Docks by the dock camera alone from where the mower stands in front of the station, without map or position (the reason TEST at DOCKING)",
+      "home_only": true,
       "node": "mowbite_logic",
       "offered": "only where the platform has a dock marker",
       "params": "#/$defs/docking.test.params",
@@ -29375,13 +30076,15 @@
     },
     "emergency.image": {
       "description": "The photo of EMERGENCY_PHOTO in pieces of at most 65536 bytes, as vision.obstacles.image. Kept on the mower only, the latest ones for a limited time; the OS puts none into a support file, backup or export, only this method gives one out. -32600 EMERGENCY_IMAGE_REFUSED PHOTO_GONE for a name it does not keep (any more), also after emergency_photos was switched off",
+      "home_only": false,
       "node": "mowbite_obstacles",
       "offered": "where the platform gives still images (camera_shots of hw/capabilities)",
       "params": "#/$defs/emergency.image.params",
       "result": "#/$defs/emergency.image.result"
     },
     "emergency.reset": {
-      "description": "Asks the safety node to release the emergency; answers once the emergency ended, or with the refusal of the safety node or STILL_ACTIVE with the bits that stay, after at most 5 s",
+      "description": "Asks the safety node to release the emergency; answers once the emergency ended, or with the refusal of the safety node or STILL_ACTIVE with the bits that stay, after at most 5 s. Over rpc/remote refused with HOME_ONLY while emergency_home_only of robot_state is 1",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/emergency.reset.params",
@@ -29389,6 +30092,7 @@
     },
     "events.history": {
       "description": "The events of one local day as events/json sent them",
+      "home_only": false,
       "node": "mowbite_bridge",
       "offered": "",
       "params": "#/$defs/events.history.params",
@@ -29396,6 +30100,7 @@
     },
     "events.history.delete": {
       "description": "Deletes the events of one day, without a day of all",
+      "home_only": false,
       "node": "mowbite_bridge",
       "offered": "",
       "params": "#/$defs/events.history.delete.params",
@@ -29403,6 +30108,7 @@
     },
     "events.history.list": {
       "description": "The days with events",
+      "home_only": false,
       "node": "mowbite_bridge",
       "offered": "",
       "params": "#/$defs/events.history.list.params",
@@ -29410,6 +30116,7 @@
     },
     "host.cellular_get": {
       "description": "The mobile connection: mode, state, network, signal, eSIM profile in use, data of the month and the job that runs. Event CELLULAR with the same object at each change of state, job, way of NTRIP or limit",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
       "params": "#/$defs/host.cellular_get.params",
@@ -29417,6 +30124,7 @@
     },
     "host.cellular_restart": {
       "description": "Restarts the modem in the background (job restart); only at rest, else NOT_AT_REST; BUSY after too many restarts within an hour",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
       "params": "#/$defs/host.cellular_restart.params",
@@ -29424,6 +30132,7 @@
     },
     "host.cellular_set": {
       "description": "Changes what is given and answers like host.cellular_get. mode off (from the start) | always | no_wifi (on while no WLAN is connected); ntrip wifi | cellular | auto (from the start: over the modem after 10 s without corrections over WLAN, back after 5 min of good WLAN; holds the modem on unless mode is off); limit_mb: over it the data stop for the month, null for none (CELLULAR_LIMIT at 80 and 100 %); updates_cellular, live_cellular and roaming as in the status. Setting the mode clears a fault. INVALID for any other key",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
       "params": "#/$defs/host.cellular_set.params",
@@ -29431,6 +30140,7 @@
     },
     "host.confirm_start": {
       "description": "Ends the trial period of a newly written system (trial in mowbite/host/status) once its start is good: the pack of the installer unpacked, a WLAN connection, MowBite OS running, the first installation done; else START_NOT_OK with what fails, or BUSY while the first installation runs or, in the first minute, the kernel still brings up its drivers. A call counts as reaching the mower only while the first installation runs or once the start is good, so a bad start still goes back into the USB mode on its own. Without a trial period nothing to do",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/host.confirm_start.params",
@@ -29438,6 +30148,7 @@
     },
     "host.esim_add": {
       "description": "Downloads a profile in the background (job add). The activation code is a secret: only in the box of a confirmation once the login has a password, never logged, shown or sent back; it is valid only once",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
       "params": "#/$defs/host.esim_add.params",
@@ -29445,6 +30156,7 @@
     },
     "host.esim_delete": {
       "description": "Deletes a deletable profile in the background (job delete); only at rest. Gone for good: ask first",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
       "params": "#/$defs/host.esim_delete.params",
@@ -29452,6 +30164,7 @@
     },
     "host.esim_disable": {
       "description": "Switches that profile off in the background (job disable); only at rest",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
       "params": "#/$defs/host.esim_disable.params",
@@ -29459,6 +30172,7 @@
     },
     "host.esim_enable": {
       "description": "Switches to that profile in the background (job enable), then the modem restarts; only at rest",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
       "params": "#/$defs/host.esim_enable.params",
@@ -29466,6 +30180,7 @@
     },
     "host.esim_list": {
       "description": "The eSIM profiles as last read; refresh reads them again in the background (job list). The full ICCID names a profile in the calls below",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
       "params": "#/$defs/host.esim_list.params",
@@ -29473,6 +30188,7 @@
     },
     "host.esim_rename": {
       "description": "Gives a profile a nickname in the background (job rename)",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
       "params": "#/$defs/host.esim_rename.params",
@@ -29480,6 +30196,7 @@
     },
     "host.hardware": {
       "description": "Switches the drivers of the platform on or off (MOWBITE_HARDWARE in the settings of the OS) and restarts the OS with the rule of host.restart_os; hardware in mowbite/host/status shows the setting. The setup program asks for it with its step hardware",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/host.hardware.params",
@@ -29487,6 +30204,7 @@
     },
     "host.hotspot_get": {
       "description": "The repeater of the home WLAN: the mower sends the home WLAN on under its name and key on its second WLAN interface, devices there get their address from the router and are in the home WLAN in both directions. repeater in mowbite/host/status shows the same, null on a mower without one",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "never in rpc.methods or on rpc/request: only in the box of a confirmation (auth.confirmed), only for a device of the app (NOT_APP for Home Assistant), where repeater of mowbite/host/status is not null (else UNSUPPORTED)",
       "params": "#/$defs/host.hotspot_get.params",
@@ -29494,6 +30212,7 @@
     },
     "host.hotspot_set": {
       "description": "Switches the repeater and answers like host.hotspot_get. repeater needs the login with a password (LOGIN_OPEN); a login that is opened switches it off until the next call. The access point is up only while the mower is at rest (held with MOWING else). INVALID names the field in data.field",
+      "home_only": true,
       "node": "mowbite_host",
       "offered": "never in rpc.methods or on rpc/request: only in the box of a confirmation (auth.confirmed), only for a device of the app (NOT_APP for Home Assistant), where repeater of mowbite/host/status is not null (else UNSUPPORTED)",
       "params": "#/$defs/host.hotspot_set.params",
@@ -29501,13 +30220,47 @@
     },
     "host.kernel_probe": {
       "description": "Tron only: restarts the mower once into the kernel the installer wrote to recovery, through the gate of host.usb_mode; any later start comes from boot again. Its report comes in host.confirm_start of that start. INVALID while that kernel runs already, NO_TRIAL_KERNEL unless recovery carries it (/etc/mowbite/kernel-trial.json), UNSUPPORTED on other mowers, BUSY while a kernel of the app is selected or its update waits for its result (they share recovery). A restart that fails gives the hold back and shows as kernel_probe_failed {t (unix s), error} in mowbite/host/status until the next try. kernel {release, kind}, kernel_checks and features_off {feature: reason} (what the app leaves out, reason KERNEL_VENDOR) in mowbite/host/status tell the running kernel on a Tron, null, {} and {} elsewhere",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/host.kernel_probe.params",
       "result": "#/$defs/host.kernel_probe.result"
     },
+    "host.remote_forget": {
+      "description": "Signs the mower out, switches it off and deletes its key. Without the internet the account keeps the device until its owner deletes it there",
+      "home_only": false,
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online and lists it: a mower whose broker MowBite set up",
+      "params": "#/$defs/host.remote_forget.params",
+      "result": "#/$defs/host.remote_forget.result"
+    },
+    "host.remote_get": {
+      "description": "The mower from away: a tunnel (Tailscale) into the network of the owner's account, off from the start. A device in that network reaches the app on port 80, the pictures of the cameras and the MQTT port of the answer, nothing else of the mower; there the methods with home_only are refused. mowbite/host/remote shows the same, retained",
+      "home_only": false,
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online and lists it: a mower whose broker MowBite set up",
+      "params": "#/$defs/host.remote_get.params",
+      "result": "#/$defs/host.remote_get.result"
+    },
+    "host.remote_login": {
+      "description": "Switches it on and answers with the page where the owner signs the mower in; takes up to 30 s. Whoever opens the page can take the mower into their network: it is only in this answer. null when it is signed in and its end is more than 30 days away; before that the page renews the sign-in. Until the owner is through with it (needs_login) a connection there is stays, a new one may fail; after 10 min without it the sign-in from before is back. NO_INTERNET when no page came, else as host.remote_set",
+      "home_only": false,
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online and lists it: a mower whose broker MowBite set up",
+      "params": "#/$defs/host.remote_login.params",
+      "result": "#/$defs/host.remote_login.result"
+    },
+    "host.remote_set": {
+      "description": "Switches it on or off; the sign-in stays. NO_TUN, NOT_IN_OS where the mower cannot do it. From away off ends the connection it came over",
+      "home_only": false,
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online and lists it: a mower whose broker MowBite set up",
+      "params": "#/$defs/host.remote_set.params",
+      "result": "#/$defs/host.remote_set.result"
+    },
     "host.restart_os": {
       "description": "Starts MowBite OS again, its restarts from 0: always when it is stopped, down or halted, else only in IDLE without an emergency or the restart hold; never during an update. The restart hold judges at the start as always",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/host.restart_os.params",
@@ -29515,6 +30268,7 @@
     },
     "host.ssh": {
       "description": "SSH of the owner, off from the start: on with a password of root, or off. A new password needs no old one; on without one keeps the last (NO_PASSWORD when root has none). The password is never sent back, logged or shown. root logs in with it from private networks only. ssh in mowbite/host/status shows the state, null where the host does not handle SSH (UNSUPPORTED); INVALID for a password out of range, FAILED when the system did not take it",
+      "home_only": true,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/host.ssh.params",
@@ -29522,6 +30276,7 @@
     },
     "host.usb_mode": {
       "description": "Tron only: restarts the mower into the USB mode of its loader, where the installer on a PC takes over (back to the vendor system, or writing again). Only through the gate of a switch without the charging contacts: a running MowBite OS idles without an emergency and grants its hold, so wheels and blade stay off. An update that has not begun its switch ends for it (result aborted); during a switch HOLD. UNSUPPORTED on other mowers. A restart that fails gives the hold back and shows as usb_mode_failed {t (unix s), error} in mowbite/host/status until the next try",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/host.usb_mode.params",
@@ -29529,6 +30284,7 @@
     },
     "host.wifi_scan": {
       "description": "The WLANs the mower sees now, the one in use first, then by signal; UNSUPPORTED without NetworkManager",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/host.wifi_scan.params",
@@ -29536,6 +30292,7 @@
     },
     "host.wifi_set": {
       "description": "Tries the WLAN in the background and answers at once: the mower keeps it only once it connected and any request reached it over the new WLAN within 5 min, else the connection before comes back (wifi failed, WIFI_FAILED). The outcome is wifi in mowbite/host/status. The password is never sent back, logged or shown in a status; INVALID for a name or password out of range, BUSY while a change runs or waits to be reached",
+      "home_only": true,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/host.wifi_set.params",
@@ -29543,6 +30300,7 @@
     },
     "incidents.delete": {
       "description": "Deletes one incident, without an id all",
+      "home_only": false,
       "node": "mowbite_stats",
       "offered": "",
       "params": "#/$defs/incidents.delete.params",
@@ -29550,6 +30308,7 @@
     },
     "incidents.download": {
       "description": "An incident as a tar archive in pieces of at most 262144 bytes; without location the journal goes without place and with a shifted date; without full only the window of the incident (replay window), a run that crashed with its last segments",
+      "home_only": false,
       "node": "mowbite_stats",
       "offered": "",
       "params": "#/$defs/incidents.download.params",
@@ -29557,6 +30316,7 @@
     },
     "incidents.get": {
       "description": "The manifest of an incident and its timeline of at most 65536 bytes",
+      "home_only": false,
       "node": "mowbite_stats",
       "offered": "",
       "params": "#/$defs/incidents.get.params",
@@ -29564,6 +30324,7 @@
     },
     "incidents.list": {
       "description": "The incidents kept, newest first",
+      "home_only": false,
       "node": "mowbite_stats",
       "offered": "",
       "params": "#/$defs/incidents.list.params",
@@ -29571,6 +30332,7 @@
     },
     "incidents.mark": {
       "description": "Keeps the last 5 min as an incident with a note, as a report of the user",
+      "home_only": false,
       "node": "mowbite_stats",
       "offered": "",
       "params": "#/$defs/incidents.mark.params",
@@ -29578,6 +30340,7 @@
     },
     "journal.status": {
       "description": "What the journal of the OS keeps, and its incidents",
+      "home_only": false,
       "node": "mowbite_stats",
       "offered": "",
       "params": "#/$defs/journal.status.params",
@@ -29585,6 +30348,7 @@
     },
     "light.get_profile": {
       "description": "The lights: the states and effects there are, the profile by state, its defaults, the fixed signal of an emergency and the limits",
+      "home_only": false,
       "node": "mowbite_light",
       "offered": "",
       "params": "#/$defs/light.get_profile.params",
@@ -29592,6 +30356,7 @@
     },
     "light.preview": {
       "description": "Shows an effect for a while, then the state again; an emergency shows over it",
+      "home_only": false,
       "node": "mowbite_light",
       "offered": "",
       "params": "#/$defs/light.preview.params",
@@ -29599,13 +30364,15 @@
     },
     "light.reset": {
       "description": "Back to the default profile; ends a preview; keeps the quiet time",
+      "home_only": false,
       "node": "mowbite_light",
       "offered": "",
       "params": "#/$defs/light.reset.params",
       "result": "#/$defs/light.reset.result"
     },
     "light.set_profile": {
-      "description": "Stores the profile, all or nothing; a state left out gets its default",
+      "description": "Stores the profile, all or nothing; a state left out gets its default. The announcement of a command from away (REMOTE_START) always shows the default of SCHEDULE_START",
+      "home_only": false,
       "node": "mowbite_light",
       "offered": "",
       "params": "#/$defs/light.set_profile.params",
@@ -29613,6 +30380,7 @@
     },
     "light.set_quiet": {
       "description": "Stores the quiet time of the lights. An emergency, the ready signal of STOP, the announcement of a start of the schedule and light.preview show as ever. -32602 with data field and reason (missing, value, time, same); -32004 while an update holds the mower",
+      "home_only": false,
       "node": "mowbite_light",
       "offered": "",
       "params": "#/$defs/light.set_quiet.params",
@@ -29620,6 +30388,7 @@
     },
     "logs.recent": {
       "description": "The last log lines from WARN on, oldest first, logins hidden",
+      "home_only": false,
       "node": "mowbite_bridge",
       "offered": "",
       "params": "#/$defs/logs.recent.params",
@@ -29627,6 +30396,7 @@
     },
     "manual_mowing.alive": {
       "description": "The sign of life of the one who switched the blade on, every 0.5 s",
+      "home_only": true,
       "node": "mowbite_logic",
       "offered": "only where the platform offers manual mowing (manual_mowing)",
       "params": "#/$defs/manual_mowing.alive.params",
@@ -29634,6 +30404,7 @@
     },
     "manual_mowing.blade_off": {
       "description": "Switches the blade of MANUAL_MOWING off, in every state and from every client; cancels nothing else",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "only where the platform offers manual mowing (manual_mowing)",
       "params": "#/$defs/manual_mowing.blade_off.params",
@@ -29641,6 +30412,7 @@
     },
     "manual_mowing.blade_on": {
       "description": "Switches the blade on in MANUAL_MOWING for whoever holds the token: it goes off for good without manual_mowing.alive within lease_s, without teleop other than zero within idle_s, in an emergency, on the docking station, without telemetry and on every way out; only a new blade_on starts it again",
+      "home_only": true,
       "node": "mowbite_logic",
       "offered": "only where the platform offers manual mowing (manual_mowing)",
       "params": "#/$defs/manual_mowing.blade_on.params",
@@ -29648,6 +30420,7 @@
     },
     "manual_mowing.start": {
       "description": "Enters MANUAL_MOWING from IDLE without a sub state, also on the docking station: the mower drives by teleop as in the recording, the blade only on manual_mowing.blade_on",
+      "home_only": true,
       "node": "mowbite_logic",
       "offered": "only where the platform offers manual mowing (manual_mowing)",
       "params": "#/$defs/manual_mowing.start.params",
@@ -29655,6 +30428,7 @@
     },
     "manual_mowing.stop": {
       "description": "Switches the blade off and leaves MANUAL_MOWING for IDLE",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "only where the platform offers manual mowing (manual_mowing)",
       "params": "#/$defs/manual_mowing.stop.params",
@@ -29662,6 +30436,7 @@
     },
     "map.area_properties": {
       "description": "The properties an area of the map may have. mow_height_mm: the cutting height of a mowing area in mm instead of /logic/mow_height_mm while the blade cuts in it, a change at once; map.replace takes it as params.set takes that setting, rounded and within its range; no effect where system.info.blade_height is null",
+      "home_only": false,
       "node": "mowbite_map",
       "offered": "",
       "params": "#/$defs/map.area_properties.params",
@@ -29669,13 +30444,15 @@
     },
     "map.replace": {
       "description": "Replaces the map with the one given, in the shape of map/json. With a second parameter {\"expected_sha256\": sha256 of the map/json text the client last read} another map stored meanwhile is not replaced (-32001 map changed meanwhile)",
+      "home_only": false,
       "node": "mowbite_map",
       "offered": "",
       "params": "#/$defs/map.replace.params",
       "result": "#/$defs/map.replace.result"
     },
     "mowing.abort": {
-      "description": "Ends mowing; the mower goes home where it docks by itself",
+      "description": "Ends mowing; the mower goes home where it docks by itself. Over rpc/remote out of a pause it ends as well at once, only the drive home is announced",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/mowing.abort.params",
@@ -29683,6 +30460,7 @@
     },
     "mowing.continue": {
       "description": "Continues mowing after a pause that waits for the user",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/mowing.continue.params",
@@ -29690,6 +30468,7 @@
     },
     "mowing.pause": {
       "description": "Pauses mowing",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/mowing.pause.params",
@@ -29697,6 +30476,7 @@
     },
     "mowing.plan": {
       "description": "Asks the planner for the paths of an area without mowing it",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/mowing.plan.params",
@@ -29704,6 +30484,7 @@
     },
     "mowing.reset_job": {
       "description": "Drops the unfinished job in IDLE",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/mowing.reset_job.params",
@@ -29711,6 +30492,7 @@
     },
     "mowing.skip_area": {
       "description": "Skips the area being mowed",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/mowing.skip_area.params",
@@ -29718,6 +30500,7 @@
     },
     "mowing.skip_path": {
       "description": "Skips the path being mowed",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/mowing.skip_path.params",
@@ -29725,6 +30508,7 @@
     },
     "mowing.start": {
       "description": "Starts or continues the job of mowing from IDLE",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/mowing.start.params",
@@ -29732,6 +30516,7 @@
     },
     "notify.get": {
       "description": "The settings of the pushes; of the token only whether there is one. Outside the box of a confirmation once the login has a password, topic, pushes and sms are held back: has_topic, push_count and sms_count instead",
+      "home_only": false,
       "node": "mowbite_net",
       "offered": "",
       "params": "#/$defs/notify.get.params",
@@ -29739,6 +30524,7 @@
     },
     "notify.log": {
       "description": "The last pushes, newest first",
+      "home_only": false,
       "node": "mowbite_net",
       "offered": "",
       "params": "#/$defs/notify.log.params",
@@ -29746,6 +30532,7 @@
     },
     "notify.push_add": {
       "description": "A phone's UnifiedPush address; past 10 the oldest goes",
+      "home_only": false,
       "node": "mowbite_net",
       "offered": "",
       "params": "#/$defs/notify.push_add.params",
@@ -29753,6 +30540,7 @@
     },
     "notify.push_remove": {
       "description": "Drops a phone's UnifiedPush address",
+      "home_only": false,
       "node": "mowbite_net",
       "offered": "",
       "params": "#/$defs/notify.push_remove.params",
@@ -29760,6 +30548,7 @@
     },
     "notify.set": {
       "description": "Changes settings, all or nothing: -32602 with data {field, reason}. A push says so to the targets of before",
+      "home_only": false,
       "node": "mowbite_net",
       "offered": "",
       "params": "#/$defs/notify.set.params",
@@ -29767,6 +30556,7 @@
     },
     "notify.sms_add": {
       "description": "A number for SMS, at most 5 (-32602 number range past them); they go out only where the host has a modem (host.cellular_get)",
+      "home_only": false,
       "node": "mowbite_net",
       "offered": "",
       "params": "#/$defs/notify.sms_add.params",
@@ -29774,6 +30564,7 @@
     },
     "notify.sms_remove": {
       "description": "Drops a number of sms",
+      "home_only": false,
       "node": "mowbite_net",
       "offered": "",
       "params": "#/$defs/notify.sms_remove.params",
@@ -29781,6 +30572,7 @@
     },
     "notify.snooze": {
       "description": "No reminders for so long; 0 lifts it",
+      "home_only": false,
       "node": "mowbite_net",
       "offered": "",
       "params": "#/$defs/notify.snooze.params",
@@ -29788,6 +30580,7 @@
     },
     "notify.test": {
       "description": "Sends a test push to the topic and the phones, or to one address; with channel sms a test SMS to the numbers, or to one, in their quiet time too. Goes in the box of a confirmation as well, since an address or number is personal",
+      "home_only": false,
       "node": "mowbite_net",
       "offered": "",
       "params": "#/$defs/notify.test.params",
@@ -29795,6 +30588,7 @@
     },
     "ntrip.delete": {
       "description": "Removes the access in IDLE",
+      "home_only": false,
       "node": "mowbite_ntrip",
       "offered": "only with access_over_rpc",
       "params": "#/$defs/ntrip.delete.params",
@@ -29802,6 +30596,7 @@
     },
     "ntrip.get": {
       "description": "The access to the caster for corrections, without user and password",
+      "home_only": false,
       "node": "mowbite_ntrip",
       "offered": "",
       "params": "#/$defs/ntrip.get.params",
@@ -29809,6 +30604,7 @@
     },
     "ntrip.set": {
       "description": "Stores the access in IDLE, all or nothing; a stored login stays only for the same host and port",
+      "home_only": false,
       "node": "mowbite_ntrip",
       "offered": "only with access_over_rpc",
       "params": "#/$defs/ntrip.set.params",
@@ -29816,6 +30612,7 @@
     },
     "openmower.back": {
       "description": "Hands the switch back to OpenMower to the MowBite Updater: only at rest without an emergency, an alarm or a hold, in the dock and with the blade still, else OPENMOWER_REFUSED; OPENMOWER_SWITCH once it took it. The updater checks rest and dock again when it runs the switch; its outcome is in openmower.status. Afterwards only the settings of OpenMower count, its own automatic mowing too: it knows nothing of the alarm, holds or the schedule of MowBite OS. No login yet: AUTH_CONFIRM_NEEDED comes once mowbite-host with its login runs in the compose stack",
+      "home_only": false,
       "node": "mowbite_net",
       "offered": "while the MowBite Updater on 127.0.0.1:8083 says MowBite OS runs in OpenMower's place (os_switch on)",
       "params": "#/$defs/openmower.back.params",
@@ -29823,6 +30620,7 @@
     },
     "openmower.status": {
       "description": "The way back to OpenMower as the MowBite Updater beside the OS gave it at its last look (every 30 s, every 5 s while a switch is on its way)",
+      "home_only": false,
       "node": "mowbite_net",
       "offered": "while the MowBite Updater on 127.0.0.1:8083 says MowBite OS runs in OpenMower's place (os_switch on)",
       "params": "#/$defs/openmower.status.params",
@@ -29830,6 +30628,7 @@
     },
     "params.set": {
       "description": "Changes settings of x-settings in IDLE, mow_height_mm alone at any time; all or nothing, a value outside its range is set to the bound",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/params.set.params",
@@ -29837,6 +30636,7 @@
     },
     "position.history": {
       "description": "The track of a job of mowing",
+      "home_only": false,
       "node": "mowbite_bridge",
       "offered": "",
       "params": "#/$defs/position.history.params",
@@ -29844,6 +30644,7 @@
     },
     "position.history.delete": {
       "description": "Deletes the track of a job, without a job all but the current one",
+      "home_only": false,
       "node": "mowbite_bridge",
       "offered": "",
       "params": "#/$defs/position.history.delete.params",
@@ -29851,6 +30652,7 @@
     },
     "position.history.list": {
       "description": "The jobs with a track",
+      "home_only": false,
       "node": "mowbite_bridge",
       "offered": "",
       "params": "#/$defs/position.history.list.params",
@@ -29858,6 +30660,7 @@
     },
     "recording.auto_points": {
       "description": "Switches the automatic points of the ring on or off",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/recording.auto_points.params",
@@ -29865,6 +30668,7 @@
     },
     "recording.discard": {
       "description": "Drops what was recorded and not saved",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/recording.discard.params",
@@ -29872,6 +30676,7 @@
     },
     "recording.dock": {
       "description": "Records a point of the docking station: first in front of it, then on the contacts, where base_link of the docked mower becomes the position of the station; DOCK_RECORDED follows",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/recording.dock.params",
@@ -29879,6 +30684,7 @@
     },
     "recording.exit": {
       "description": "Leaves the recording; what was not saved is gone",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/recording.exit.params",
@@ -29886,6 +30692,7 @@
     },
     "recording.point": {
       "description": "Takes the next position as a point of the ring",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/recording.point.params",
@@ -29893,6 +30700,7 @@
     },
     "recording.ring_start": {
       "description": "Starts recording a ring: the outline, after it an obstacle",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/recording.ring_start.params",
@@ -29900,6 +30708,7 @@
     },
     "recording.ring_stop": {
       "description": "Closes the ring being recorded; one without points just ends, one whose end ran past its start is cut at the crossing",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/recording.ring_stop.params",
@@ -29907,6 +30716,7 @@
     },
     "recording.save": {
       "description": "Saves the outline and its obstacles as an area, closing an open ring first; AREA_RECORDED follows",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/recording.save.params",
@@ -29914,6 +30724,7 @@
     },
     "recording.start": {
       "description": "Enters the recording of areas from IDLE",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/recording.start.params",
@@ -29921,6 +30732,7 @@
     },
     "recording.undo": {
       "description": "Takes points back from the end of the open ring and switches the automatic points off; the mower stays",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/recording.undo.params",
@@ -29928,6 +30740,7 @@
     },
     "robot.geometry.get": {
       "description": "The dimensions of the mower, keys of x-geometry",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/robot.geometry.get.params",
@@ -29935,6 +30748,7 @@
     },
     "robot.geometry.set": {
       "description": "Changes dimensions in IDLE, all or nothing; GEOMETRY_CHANGED follows. A body that leaves out the drive wheels (track, wheel_width, wheel_radius) is refused with WHEELS_OUTSIDE, one that leaves out a part of the circle the blade cuts (mower_width around blade_ahead and blade_offset) with OUTSIDE_BODY and key mower_width, max the widest cut that lies on the body there. Dimensions saved with such a blade by an older version stay, and every request that names a key of the blade or the body is refused so until the blade lies on the body. A body that leaves out a part of robot_shape counts, and GEOMETRY_CHANGED warns with SHAPE_OUTSIDE",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/robot.geometry.set.params",
@@ -29942,6 +30756,7 @@
     },
     "rpc.app_methods": {
       "description": "The methods offered right now only to the accounts of the app, over rpc/app/<account>/request and only while the login has a password (LOGIN_OPEN before); none while mowbite-host does not write the rights of these branches (app_rpc of mowbite/auth/status). Never also in rpc.methods; METHODS_CHANGED tells changes of both",
+      "home_only": false,
       "node": "mowbite_bridge",
       "offered": "",
       "params": "#/$defs/rpc.app_methods.params",
@@ -29949,6 +30764,7 @@
     },
     "rpc.methods": {
       "description": "The methods offered right now, of the OS and the planner",
+      "home_only": false,
       "node": "mowbite_bridge",
       "offered": "",
       "params": "#/$defs/rpc.methods.params",
@@ -29956,6 +30772,7 @@
     },
     "rpc.ping": {
       "description": "Answers pong",
+      "home_only": false,
       "node": "mowbite_bridge",
       "offered": "",
       "params": "#/$defs/rpc.ping.params",
@@ -29963,6 +30780,7 @@
     },
     "schedule.get": {
       "description": "The schedule, whether it may start, the clock and the sun",
+      "home_only": false,
       "node": "mowbite_schedule",
       "offered": "",
       "params": "#/$defs/schedule.get.params",
@@ -29970,6 +30788,7 @@
     },
     "schedule.leftovers": {
       "description": "The leftovers after a job: enabled 1 is refused (-32602 unsupported) until the planner prepares them on the OS",
+      "home_only": false,
       "node": "mowbite_schedule",
       "offered": "",
       "params": "#/$defs/schedule.leftovers.params",
@@ -29977,6 +30796,7 @@
     },
     "schedule.log": {
       "description": "The log of the schedule, oldest first; words in x-schedule-log",
+      "home_only": false,
       "node": "mowbite_schedule",
       "offered": "",
       "params": "#/$defs/schedule.log.params",
@@ -29984,6 +30804,7 @@
     },
     "schedule.set": {
       "description": "Changes keys of the schedule, all or nothing: -32602 with data {field, reason}, -32001 when version is not the one of the last schedule.get",
+      "home_only": false,
       "node": "mowbite_schedule",
       "offered": "",
       "params": "#/$defs/schedule.set.params",
@@ -29991,6 +30812,7 @@
     },
     "sensors.history": {
       "description": "Min, mean and max of the number sensors per step over the last 48 h; the answer stays below 900000 bytes: the step grows to 300 or 900, then the oldest points go",
+      "home_only": false,
       "node": "mowbite_stats",
       "offered": "",
       "params": "#/$defs/sensors.history.params",
@@ -29998,6 +30820,7 @@
     },
     "sensors.list": {
       "description": "Every sensor of sensor_infos/json with its last value; ids selects some, unknown ids are left out",
+      "home_only": false,
       "node": "mowbite_bridge",
       "offered": "",
       "params": "#/$defs/sensors.list.params",
@@ -30005,6 +30828,7 @@
     },
     "settings.notice.confirm": {
       "description": "The user knows of a change an update made to a setting: its notice in setting_notices of system.info goes for every client (SETTING_CHANGED confirmed), the setting stays; without that notice nothing happens",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/settings.notice.confirm.params",
@@ -30012,6 +30836,7 @@
     },
     "setup.abort": {
       "description": "Ends the running step with STOPPED; nothing happens without one",
+      "home_only": false,
       "node": "mowbite_setup",
       "offered": "where the platform has a step list (setup/setup.yaml)",
       "params": "#/$defs/setup.abort.params",
@@ -30019,6 +30844,7 @@
     },
     "setup.answer": {
       "description": "Gives the inputs of a step: a choice, a number, the answer to a question, the delays of a step inputs_assign that is ok",
+      "home_only": true,
       "node": "mowbite_setup",
       "offered": "where the platform has a step list (setup/setup.yaml)",
       "params": "#/$defs/setup.answer.params",
@@ -30026,6 +30852,7 @@
     },
     "setup.export": {
       "description": "The whole setup as a file to share, for the owner to pass on: the mower, its board and firmware, the lock and every step with its result, values and tries. Nothing of the map, the place, the network, accounts or a serial number is in it; the mower is named by device_hash only. The OS sends it nowhere",
+      "home_only": false,
       "node": "mowbite_setup",
       "offered": "where the platform has a step list (setup/setup.yaml)",
       "params": "#/$defs/setup.export.params",
@@ -30033,6 +30860,7 @@
     },
     "setup.firmware.export": {
       "description": "The owner measurement of firmware as a file to share: platform, firmware of the boards, device_hash, the counts and every run kept with the values of each step and round, the operator errors and the link counts",
+      "home_only": false,
       "node": "mowbite_setup",
       "offered": "where the platform has a step list (setup/setup.yaml)",
       "params": "#/$defs/setup.firmware.export.params",
@@ -30040,6 +30868,7 @@
     },
     "setup.get": {
       "description": "The state of the setup program: the steps of the platform with their texts",
+      "home_only": false,
       "node": "mowbite_setup",
       "offered": "where the platform has a step list (setup/setup.yaml)",
       "params": "#/$defs/setup.get.params",
@@ -30047,6 +30876,7 @@
     },
     "setup.image": {
       "description": "An image of a step in pieces of at most 65536 bytes",
+      "home_only": false,
       "node": "mowbite_setup",
       "offered": "where the platform has a step list (setup/setup.yaml)",
       "params": "#/$defs/setup.image.params",
@@ -30054,6 +30884,7 @@
     },
     "setup.keep": {
       "description": "Keeps a step that moves the wheels going: at least every 1 s while it runs, else it stops with RELEASED. Not needed for other steps",
+      "home_only": true,
       "node": "mowbite_setup",
       "offered": "where the platform has a step list (setup/setup.yaml)",
       "params": "#/$defs/setup.keep.params",
@@ -30061,6 +30892,7 @@
     },
     "setup.platform.set": {
       "description": "Chooses the mower and restarts the OS as it; refused while a step runs or the mower is not idle. On a mower that runs as another one every result goes back and the lock closes with a reset (SETUP platform); the same one again does nothing",
+      "home_only": true,
       "node": "mowbite_setup",
       "offered": "",
       "params": "#/$defs/setup.platform.set.params",
@@ -30068,6 +30900,7 @@
     },
     "setup.platforms": {
       "description": "The mowers this image runs as, for the step platform: name, texts and image of each, the one chosen and whether the installation fixed it",
+      "home_only": false,
       "node": "mowbite_setup",
       "offered": "",
       "params": "#/$defs/setup.platforms.params",
@@ -30075,6 +30908,7 @@
     },
     "setup.ports": {
       "description": "The serial ports of the mower, read from the system without opening one: for each its USB data, who holds it and whether a driver of the platform uses it",
+      "home_only": false,
       "node": "mowbite_setup",
       "offered": "",
       "params": "#/$defs/setup.ports.params",
@@ -30082,6 +30916,7 @@
     },
     "setup.ports.listen": {
       "description": "Listens on a free port without sending a byte, at the usual rates one after the other, and tells what comes: NMEA of a GNSS receiver, frames of a WIT IMU, RTCM or none of these. Only while the mower rests and no other listen runs; it ends early when the mower leaves rest. Opening a port may switch its DTR line, which restarts some devices: the app says so before. The answer comes when it ends",
+      "home_only": true,
       "node": "mowbite_setup",
       "offered": "",
       "params": "#/$defs/setup.ports.listen.params",
@@ -30089,6 +30924,7 @@
     },
     "setup.reset": {
       "description": "Takes every result back: all steps are open again, the record starts anew. It takes the date, the stand time and allow_blade out of the parameter file of the program; a lock the program opened (safety.source program) closes with a reset until a summary passes again, a date from the file kept by hand stays as it is. The causes of failed safety steps stay. It takes measured_firmware out as well, with every run of the measurement",
+      "home_only": true,
       "node": "mowbite_setup",
       "offered": "where the platform has a step list (setup/setup.yaml)",
       "params": "#/$defs/setup.reset.params",
@@ -30096,6 +30932,7 @@
     },
     "setup.skip": {
       "description": "Skips a step that is skippable; it can be done later all the same. A skipped check never opens the lock of the safety measurement",
+      "home_only": true,
       "node": "mowbite_setup",
       "offered": "where the platform has a step list (setup/setup.yaml)",
       "params": "#/$defs/setup.skip.params",
@@ -30103,6 +30940,7 @@
     },
     "setup.start": {
       "description": "Begins a step whose start is true, or repeats one that ended; a step of the check confirm ends with it. SETUP_STEP follows when it ends",
+      "home_only": true,
       "node": "mowbite_setup",
       "offered": "where the platform has a step list (setup/setup.yaml)",
       "params": "#/$defs/setup.start.params",
@@ -30110,6 +30948,7 @@
     },
     "sound.delete": {
       "description": "Deletes the upload of a situation, so that the vendor's sound plays again, else the one of the OS, or none without either; nothing to delete is no error. -32004 while an update holds the mower",
+      "home_only": false,
       "node": "mowbite_sound",
       "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
       "params": "#/$defs/sound.delete.params",
@@ -30117,6 +30956,7 @@
     },
     "sound.list": {
       "description": "The situations the OS has a sound for, the sound of each and the volume",
+      "home_only": false,
       "node": "mowbite_sound",
       "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
       "params": "#/$defs/sound.list.params",
@@ -30124,6 +30964,7 @@
     },
     "sound.login_tone": {
       "description": "For mowbite-host: plays a tone of its login on the speaker of the OS, at the volume of sound.volume (silent at 0), also in the quiet time; the host leaves out the tones of a waiting request there. Refused (SOUND_REFUSED) in an emergency (EMERGENCY), without a confirmed speaker (NO_SPEAKER) and while the speaker does not answer (NOT_READY)",
+      "home_only": false,
       "node": "mowbite_sound",
       "offered": "where the OS cannot tell whether a speaker is connected: speaker of sound.list is not null",
       "params": "#/$defs/sound.login_tone.params",
@@ -30131,6 +30972,7 @@
     },
     "sound.play": {
       "description": "Plays the sound of a situation once, to listen to it; refused (SOUND_REFUSED) in an emergency (EMERGENCY), without a confirmed speaker (NO_SPEAKER), without a sound (NO_FILE) and while the sound is on its way to the speaker (NOT_READY)",
+      "home_only": false,
       "node": "mowbite_sound",
       "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
       "params": "#/$defs/sound.play.params",
@@ -30138,6 +30980,7 @@
     },
     "sound.set_quiet": {
       "description": "Stores the quiet time of the sounds; sound.play plays as ever, volume 0 stays silent. -32602 with data field and reason (missing, value, time, same); -32004 while an update holds the mower",
+      "home_only": false,
       "node": "mowbite_sound",
       "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
       "params": "#/$defs/sound.set_quiet.params",
@@ -30145,6 +30988,7 @@
     },
     "sound.speaker": {
       "description": "Stores whether a speaker is connected, as the owner says; the OS asks for no test and takes false at any time. With true the OS plays its sounds and turns off those the mower played by itself; false gives them back. The board takes either only while the mower stands with the blade off (board_sounds pending until then). -32004 while an update holds the mower",
+      "home_only": false,
       "node": "mowbite_sound",
       "offered": "where the OS cannot tell whether a speaker is connected: speaker of sound.list is not null",
       "params": "#/$defs/sound.speaker.params",
@@ -30152,6 +30996,7 @@
     },
     "sound.stop": {
       "description": "Ends the sound that plays; refused (SOUND_REFUSED) in an emergency",
+      "home_only": false,
       "node": "mowbite_sound",
       "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
       "params": "#/$defs/sound.stop.params",
@@ -30159,6 +31004,7 @@
     },
     "sound.test": {
       "description": "Plays a short test tone, so that the owner can tell whether a speaker is connected; also before sound.speaker and in the quiet time, at the volume of sound.volume or at 60 while that is 0. It changes nothing at the mower. Refused (SOUND_REFUSED) in an emergency (EMERGENCY) and while the speaker does not answer (NOT_READY)",
+      "home_only": false,
       "node": "mowbite_sound",
       "offered": "where the OS cannot tell whether a speaker is connected: speaker of sound.list is not null",
       "params": "#/$defs/sound.test.params",
@@ -30166,6 +31012,7 @@
     },
     "sound.upload": {
       "description": "Uploads an MP3 of at most 2 MB and 30 s for a situation in parts, one upload at a time, also in an emergency; part 0 starts it, the same file from part 0 starts it again. The OS checks it after the last part and only then plays it instead of the vendor's sound. Refused (SOUND_REFUSED) for a wrong file, order or size and while another upload runs; an unfinished upload is dropped 60 s after its last part; -32004 while an update holds the mower",
+      "home_only": false,
       "node": "mowbite_sound",
       "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
       "params": "#/$defs/sound.upload.params",
@@ -30173,6 +31020,7 @@
     },
     "sound.volume": {
       "description": "Reads the volume of the sounds and that of the talk of the app, or sets either; volume 0 is silent, also in an emergency. The gain of talk.start follows talk alone: talk_max_gain of the platform at 100, never more, whatever the volume and the quiet time; talk 0 refuses it (MUTED). The warnings keep their volume. A change while an update holds the mower is refused with -32004",
+      "home_only": false,
       "node": "mowbite_sound",
       "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
       "params": "#/$defs/sound.volume.params",
@@ -30180,6 +31028,7 @@
     },
     "stats.get": {
       "description": "Mowing statistics per hour and the parts to see to",
+      "home_only": false,
       "node": "mowbite_stats",
       "offered": "",
       "params": "#/$defs/stats.get.params",
@@ -30187,6 +31036,7 @@
     },
     "stats.part_done": {
       "description": "The part was seen to now: its blade hours start from 0; as stats.get from now",
+      "home_only": false,
       "node": "mowbite_stats",
       "offered": "",
       "params": "#/$defs/stats.part_done.params",
@@ -30194,6 +31044,7 @@
     },
     "stats.part_due": {
       "description": "After how many blade hours the part is due again; as stats.get from now",
+      "home_only": false,
       "node": "mowbite_stats",
       "offered": "",
       "params": "#/$defs/stats.part_due.params",
@@ -30201,6 +31052,7 @@
     },
     "stats.stops": {
       "description": "The stop book: stops without a command by reason and ISO week (UTC, the last 8), and the last 200; a stop no event explains opens an incident",
+      "home_only": false,
       "node": "mowbite_stats",
       "offered": "",
       "params": "#/$defs/stats.stops.params",
@@ -30208,6 +31060,7 @@
     },
     "stats.stops.delete": {
       "description": "Empties the stop book (its weeks and last stops); it counts anew from then on. Blade hours, maintenance and incidents stay",
+      "home_only": false,
       "node": "mowbite_stats",
       "offered": "",
       "params": "#/$defs/stats.stops.delete.params",
@@ -30215,6 +31068,7 @@
     },
     "system.api": {
       "description": "This interface as JSON Schema with its version",
+      "home_only": false,
       "node": "mowbite_bridge",
       "offered": "",
       "params": "#/$defs/system.api.params",
@@ -30222,6 +31076,7 @@
     },
     "system.hold": {
       "description": "Holds the mower for an update: granted only in IDLE with nothing on its way and no start of the schedule within 1800 s, 0 lets go. A hold that stands is renewed also shortly before a start, and a call that is not granted leaves it as it is. Without seconds nothing changes, the answer tells what stands",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/system.hold.params",
@@ -30229,6 +31084,7 @@
     },
     "system.info": {
       "description": "Name, version and platform of the OS with the versions of its data and of this interface",
+      "home_only": false,
       "node": "mowbite_bridge",
       "offered": "",
       "params": "#/$defs/system.info.params",
@@ -30236,6 +31092,7 @@
     },
     "system.stats": {
       "description": "Memory, disks, load, temperature, uptime and network of the machine the OS runs on, with the keys and units of system.cgi of the app; a value that cannot be read is left out",
+      "home_only": false,
       "node": "mowbite_bridge",
       "offered": "",
       "params": "#/$defs/system.stats.params",
@@ -30243,6 +31100,7 @@
     },
     "talk.start": {
       "description": "The owner talks over the speaker of the mower: keeps the place of the one sender on the stream server and gives the address the app sends to (WHIP, Opus) with a token for one connection, which has to begin before expires. The talk goes on while that connection does, at most seconds, and ends at talk.stop, after 0.5 s without sound, before any other sound of the mower, in an emergency, when the account is taken back or the login loses its password, and when the bridge goes offline (TALK_ENDED). Only for the accounts of the app; refused (TALK_REFUSED) while the login has no password (LOGIN_OPEN), not over the branch of an account (NOT_APP), in an emergency (EMERGENCY), while someone talks (BUSY), without a confirmed speaker (NO_SPEAKER), at talk 0 of sound.volume (MUTED), without the stream server (NO_MEDIA_SERVER), over the modem with live_cellular off (CELLULAR) and while the speaker does not answer (NOT_READY). The quiet time does not count",
+      "home_only": false,
       "node": "mowbite_sound",
       "offered": "in rpc.app_methods, over the branch of an account of the app: with a sound card (not a board that plays files), talk_max_gain and talk_path on the platform, once mowbite_camera runs; NO_MEDIA_SERVER while its stream server does not",
       "params": "#/$defs/talk.start.params",
@@ -30250,6 +31108,7 @@
     },
     "talk.stop": {
       "description": "Ends the talk of this account (TALK_ENDED with STOPPED); without one it does nothing and still succeeds",
+      "home_only": false,
       "node": "mowbite_sound",
       "offered": "in rpc.app_methods, over the branch of an account of the app: with a sound card (not a board that plays files), talk_max_gain and talk_path on the platform, once mowbite_camera runs; NO_MEDIA_SERVER while its stream server does not",
       "params": "#/$defs/talk.stop.params",
@@ -30257,6 +31116,7 @@
     },
     "undocking.abort": {
       "description": "Stops leaving the docking station",
+      "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
       "params": "#/$defs/undocking.abort.params",
@@ -30264,6 +31124,7 @@
     },
     "update.abort": {
       "description": "Stops the update before its switch; after it the health check decides",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/update.abort.params",
@@ -30271,6 +31132,7 @@
     },
     "update.check": {
       "description": "Looks for bundles in the inbox now and asks the release index on the net in the background, as it does every 6 h; a bundle newer than what runs is downloaded, never installed by that. Over the modem only with updates_cellular of host.cellular_set, else the download waits for WLAN",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/update.check.params",
@@ -30278,6 +31140,7 @@
     },
     "update.rollback": {
       "description": "Goes back to the previous installation through the same gate, planner and app without an own one before to the bundled one, the host to its seed in the rootfs; that revision is then not installed by itself. NO_PREVIOUS on the bundled one or the seed. kernel: only with confirm, through the gate of its update back to the fixed kernel with one restart (kernel.restart), nothing is written; NO_PREVIOUS while the fixed kernel runs",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/update.rollback.params",
@@ -30285,6 +31148,7 @@
     },
     "update.set_auto": {
       "description": "Switches the automatic update on or off and sets its window; it needs an app as new as min_app. It takes the switch also without a sure clock, only the update in the window waits for one",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/update.set_auto.params",
@@ -30292,6 +31156,7 @@
     },
     "update.set_channel": {
       "description": "Chooses which releases of the index count: stable, or preview for previews as well; then asks the index",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/update.set_channel.params",
@@ -30299,6 +31164,7 @@
     },
     "update.start": {
       "description": "Installs the newest available revision of the component or the one given, one update at a time; os and planner wait for the gate (IDLE on the charging contacts, the hold granted) for up to 30 min, the planner also for the end of the mowing job, the app and the host for none. The host starts itself anew and gives the result once the new one confirmed itself after 60 s, else it goes back. Refused (UPDATE_REFUSED) when none is there or one runs. kernel (a Tron with kernel in update.status): only with confirm; its gate asks besides for charging (NOT_CHARGING), the charge of battery_min of the platform (BATTERY_LOW with battery_percentage and limit) and no unfinished mowing job (JOB_OPEN). kernel.restart tells the restart; under the new kernel the host confirms it once the hardware checks of host.confirm_start are ok and MowBite OS is healthy, else the mower restarts into the fixed kernel after kernel.times.check_s and last ends rolled_back with KERNEL_FELL_BACK. A write that fails restarts nothing (KERNEL_WRITE_FAILED). BUSY while a kernel on trial of the installer waits in recovery",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/update.start.params",
@@ -30306,6 +31172,7 @@
     },
     "update.status": {
       "description": "What the updater does and what is there; the same retained on mowbite/update/status",
+      "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/update.status.params",
@@ -30313,6 +31180,7 @@
     },
     "vision.obstacles.clear": {
       "description": "Removes an entry with its photo, or all without id; OBSTACLES_CLEARED tells the other clients. A thing the sensors still see gets no new entry by that: only once it was out of sight for a while (30 s by default) and is seen and confirmed anew. -32602 for an id the list does not have",
+      "home_only": false,
       "node": "mowbite_obstacles",
       "offered": "where the platform has an obstacle sensor (obstacle_sources of hw/capabilities)",
       "params": "#/$defs/vision.obstacles.clear.params",
@@ -30320,6 +31188,7 @@
     },
     "vision.obstacles.image": {
       "description": "The photo of an entry in pieces of at most 65536 bytes; -32602 for a name the list does not have",
+      "home_only": false,
       "node": "mowbite_obstacles",
       "offered": "where the platform has an obstacle sensor (obstacle_sources of hw/capabilities)",
       "params": "#/$defs/vision.obstacles.image.params",
@@ -30327,6 +31196,7 @@
     },
     "vision.obstacles.label": {
       "description": "What the owner says an entry is, for checking the model by hand: right, or wrong with what it really is; none takes the label back. Kept with the entry on the mower only, gone with it; nothing leaves the mower by it. -32602 for an id the list does not have, a class not in the list, wrong without a class, other without a text or a text with another class",
+      "home_only": false,
       "node": "mowbite_obstacles",
       "offered": "where the platform has an obstacle sensor (obstacle_sources of hw/capabilities)",
       "params": "#/$defs/vision.obstacles.label.params",
@@ -30334,6 +31204,7 @@
     },
     "vision.obstacles.list": {
       "description": "The obstacles the sensors of the mower saw, kept on the mower only: at most limit.entries, limit.bytes with the photos and limit.days since last seen, the least recently seen go first. Things of one place (objects within 0.5 m) or of one kind within 30 s are one entry; OBSTACLE_SEEN tells of a new one",
+      "home_only": false,
       "node": "mowbite_obstacles",
       "offered": "where the platform has an obstacle sensor (obstacle_sources of hw/capabilities)",
       "params": "#/$defs/vision.obstacles.list.params",
@@ -30703,6 +31574,25 @@
         "fields": {},
         "resume": "user",
         "severity": "error"
+      },
+      "HOME_ONLY": {
+        "class": "cause",
+        "description": "Only at home: the call came over rpc/remote and needs someone at the mower or changes the way into it; an emergency with STOP or a lift in it is released only there",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Verbinde dich zu Hause mit dem Mäher. Bei einem Notaus sieh vorher nach, warum STOP gedrückt oder der Mäher angehoben wurde.",
+            "help": "Das geht nur zu Hause im WLAN, nicht von unterwegs.",
+            "name": "Nur zu Hause"
+          },
+          "en": {
+            "fix": "Connect to the mower at home. After an emergency look first why STOP was pressed or the mower was lifted.",
+            "help": "This works only at home in the Wi-Fi, not from away.",
+            "name": "Only at home"
+          }
+        }
       },
       "INVALID": {
         "class": "cause",
@@ -32689,6 +33579,25 @@
         "fields": {},
         "resume": "user",
         "severity": "error"
+      },
+      "HOME_ONLY": {
+        "class": "cause",
+        "description": "Only at home: the call came over rpc/remote and needs someone at the mower or changes the way into it; an emergency with STOP or a lift in it is released only there",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Verbinde dich zu Hause mit dem Mäher. Bei einem Notaus sieh vorher nach, warum STOP gedrückt oder der Mäher angehoben wurde.",
+            "help": "Das geht nur zu Hause im WLAN, nicht von unterwegs.",
+            "name": "Nur zu Hause"
+          },
+          "en": {
+            "fix": "Connect to the mower at home. After an emergency look first why STOP was pressed or the mower was lifted.",
+            "help": "This works only at home in the Wi-Fi, not from away.",
+            "name": "Only at home"
+          }
+        }
       },
       "LATCH_CHANGED": {
         "class": "cause",
@@ -34939,6 +35848,105 @@
         "severity": "warning"
       }
     },
+    "REMOTE_ACCESS": {
+      "FAILED": {
+        "class": "cause",
+        "description": "It did not work",
+        "fields": {
+          "detail": ""
+        },
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Bleibt es dabei, erstelle ein Support-Paket.",
+            "help": "Der Dienst für den Fernzugriff läuft nicht. Der Mäher versucht es jede Minute noch einmal.",
+            "name": "Fernzugriff startet nicht"
+          },
+          "en": {
+            "fix": "If it stays, make a support package.",
+            "help": "The remote access service isn't running. The mower tries again every minute.",
+            "name": "Remote access doesn't start"
+          }
+        }
+      },
+      "NOT_IN_OS": {
+        "class": "cause",
+        "description": "The installed MowBite OS does not bring the programs for the tunnel",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Installiere das neueste Update.",
+            "help": "Diese Version von MowBite OS bringt den Fernzugriff nicht mit.",
+            "name": "Fernzugriff nicht dabei"
+          },
+          "en": {
+            "fix": "Install the latest update.",
+            "help": "This version of MowBite OS doesn't include remote access.",
+            "name": "Remote access not included"
+          }
+        }
+      },
+      "NO_BROKER": {
+        "class": "cause",
+        "description": "The broker of the mower has no port for away from home yet: it comes when the mower is at rest",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun.",
+            "help": "Der Mäher richtet den Zugang noch ein. Das macht er, sobald er in Ruhe ist.",
+            "name": "Fernzugriff wartet"
+          },
+          "en": {
+            "fix": "Nothing to do.",
+            "help": "The mower is still setting up access. It does so once it is at rest.",
+            "name": "Remote access waiting"
+          }
+        }
+      },
+      "NO_FIREWALL": {
+        "class": "cause",
+        "description": "The rules of the repeater could not be set or read back: nothing is forwarded",
+        "fields": {},
+        "resume": "auto",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Starte den Mäher neu. Hilft das nicht, erstelle ein Support-Paket.",
+            "help": "Der Mäher konnte den Schutz für den Fernzugriff nicht einrichten, deshalb bleibt er aus.",
+            "name": "Fernzugriff pausiert"
+          },
+          "en": {
+            "fix": "Restart the mower; if that doesn't help, make a support package.",
+            "help": "The mower couldn't set up the protection for remote access, so it stays off.",
+            "name": "Remote access paused"
+          }
+        }
+      },
+      "NO_TUN": {
+        "class": "cause",
+        "description": "The running kernel has no tunnel (/dev/net/tun)",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Installiere das neueste Kernel-Update, falls es eins gibt.",
+            "help": "Das System dieses Mähers kann den Fernzugriff nicht.",
+            "name": "Fernzugriff nicht möglich"
+          },
+          "en": {
+            "fix": "Install the latest kernel update if there is one.",
+            "help": "The system of this mower can't do remote access.",
+            "name": "Remote access not possible"
+          }
+        }
+      }
+    },
     "REQUEST_REFUSED": {
       "AUTH_CONFIRM_NEEDED": {
         "class": "cause",
@@ -34956,6 +35964,25 @@
         "resume": "user",
         "severity": "error"
       },
+      "HOME_ONLY": {
+        "class": "cause",
+        "description": "Only at home: the call came over rpc/remote and needs someone at the mower or changes the way into it; an emergency with STOP or a lift in it is released only there",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Verbinde dich zu Hause mit dem Mäher. Bei einem Notaus sieh vorher nach, warum STOP gedrückt oder der Mäher angehoben wurde.",
+            "help": "Das geht nur zu Hause im WLAN, nicht von unterwegs.",
+            "name": "Nur zu Hause"
+          },
+          "en": {
+            "fix": "Connect to the mower at home. After an emergency look first why STOP was pressed or the mower was lifted.",
+            "help": "This works only at home in the Wi-Fi, not from away.",
+            "name": "Only at home"
+          }
+        }
+      },
       "LOGIN_OPEN": {
         "class": "cause",
         "description": "Only while the login has a password: the repeater takes nothing but switching off without it, the branch of an account of the app takes no call",
@@ -34972,7 +35999,7 @@
       },
       "RESPONSE_TOPIC": {
         "class": "cause",
-        "description": "The response topic of the request is not rpc/response/<token>, on the branch of an account not rpc/app/<account>/response/<token>, with a token of 1 to 64 of A-Z, a-z, 0-9, dot, underscore and hyphen: nothing was done",
+        "description": "The response topic of the request is not rpc/response/<token>, on the branch of an account not rpc/app/<account>/response/<token>, from away not rpc/remote/<client>/response/<token>, with a token of 1 to 64 of A-Z, a-z, 0-9, dot, underscore and hyphen: nothing was done",
         "fields": {},
         "resume": "user",
         "severity": "error"
@@ -38654,6 +39681,25 @@
           }
         }
       },
+      "NOT_IN_OS": {
+        "class": "cause",
+        "description": "The installed MowBite OS does not bring the programs for the tunnel",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Installiere das neueste Update.",
+            "help": "Diese Version von MowBite OS bringt den Fernzugriff nicht mit.",
+            "name": "Fernzugriff nicht dabei"
+          },
+          "en": {
+            "fix": "Install the latest update.",
+            "help": "This version of MowBite OS doesn't include remote access.",
+            "name": "Remote access not included"
+          }
+        }
+      },
       "NOT_UPDATING": {
         "class": "cause",
         "description": "No update runs that could be stopped",
@@ -38680,6 +39726,44 @@
         "resume": "user",
         "severity": "info"
       },
+      "NO_BROKER": {
+        "class": "cause",
+        "description": "The broker of the mower has no port for away from home yet: it comes when the mower is at rest",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun.",
+            "help": "Der Mäher richtet den Zugang noch ein. Das macht er, sobald er in Ruhe ist.",
+            "name": "Fernzugriff wartet"
+          },
+          "en": {
+            "fix": "Nothing to do.",
+            "help": "The mower is still setting up access. It does so once it is at rest.",
+            "name": "Remote access waiting"
+          }
+        }
+      },
+      "NO_FIREWALL": {
+        "class": "cause",
+        "description": "The rules of the repeater could not be set or read back: nothing is forwarded",
+        "fields": {},
+        "resume": "auto",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Starte den Mäher neu. Hilft das nicht, erstelle ein Support-Paket.",
+            "help": "Der Mäher konnte den Schutz für den Fernzugriff nicht einrichten, deshalb bleibt er aus.",
+            "name": "Fernzugriff pausiert"
+          },
+          "en": {
+            "fix": "Restart the mower; if that doesn't help, make a support package.",
+            "help": "The mower couldn't set up the protection for remote access, so it stays off.",
+            "name": "Remote access paused"
+          }
+        }
+      },
       "NO_HOLD": {
         "class": "symptom",
         "description": "MowBite OS did not hold the mower for the update",
@@ -38696,6 +39780,25 @@
             "fix": "Nothing to do, the update keeps trying automatically.",
             "help": "MowBite OS couldn't pause the mower for the update, e.g. because something is starting.",
             "name": "Mower not paused"
+          }
+        }
+      },
+      "NO_INTERNET": {
+        "class": "cause",
+        "description": "No page to sign in came within 20 s",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Prüfe das WLAN des Mähers und versuche es noch einmal.",
+            "help": "Der Mäher hat keine Anmeldeseite bekommen. Wahrscheinlich hat er gerade kein Internet.",
+            "name": "Keine Anmeldeseite"
+          },
+          "en": {
+            "fix": "Check the Wi-Fi of the mower and try again.",
+            "help": "The mower got no sign-in page. It probably has no internet right now.",
+            "name": "No sign-in page"
           }
         }
       },
@@ -38772,6 +39875,25 @@
             "fix": "Write the kernel again with the installer.",
             "help": "There's no kernel on the mower that the installer wrote for a test.",
             "name": "No kernel to test"
+          }
+        }
+      },
+      "NO_TUN": {
+        "class": "cause",
+        "description": "The running kernel has no tunnel (/dev/net/tun)",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Installiere das neueste Kernel-Update, falls es eins gibt.",
+            "help": "Das System dieses Mähers kann den Fernzugriff nicht.",
+            "name": "Fernzugriff nicht möglich"
+          },
+          "en": {
+            "fix": "Install the latest kernel update if there is one.",
+            "help": "The system of this mower can't do remote access.",
+            "name": "Remote access not possible"
           }
         }
       },
@@ -43168,6 +44290,7 @@
     "version/json",
     "mowbite/bridge/status",
     "mowbite/hold",
+    "mowbite/host/remote",
     "mowbite/host/status",
     "mowbite/update/status",
     "mowbite/planner/progress",

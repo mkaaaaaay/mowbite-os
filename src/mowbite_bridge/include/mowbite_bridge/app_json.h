@@ -37,6 +37,13 @@ struct WaitingView {
   long long until = 0;
 };
 
+// The mower drives in left s without anyone at it (RobotState.msg).
+struct AnnouncedView {
+  std::string by;
+  std::string command;
+  long long left = 0;
+};
+
 struct RobotStateView {
   double battery_percentage = 0.0;
   double gps_percentage = 0.0;
@@ -52,8 +59,10 @@ struct RobotStateView {
   std::string pause_reason;
   std::string pause_kind;
   std::optional<WaitingView> waiting;
+  std::optional<AnnouncedView> announced;
   bool emergency = false;
   long long emergency_reason = 0;
+  bool emergency_home_only = false;
   bool is_charging = false;
   bool rain_detected = false;
   bool hardware = false;

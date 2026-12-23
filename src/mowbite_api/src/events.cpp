@@ -495,6 +495,50 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
           {"Wi-Fi extender paused",
            "The mower couldn't set up the protection for its Wi-Fi, so it stays off.",
            "Restart the mower; if that doesn't help, make a support package."}}}}},
+      {"NO_BROKER",
+       {"The broker of the mower has no port for away from home yet: it comes when the mower is at rest",
+        {},
+        {{"de",
+          {"Fernzugriff wartet",
+           "Der Mäher richtet den Zugang noch ein. Das macht er, sobald er in Ruhe ist.",
+           "Nichts zu tun."}},
+         {"en",
+          {"Remote access waiting",
+           "The mower is still setting up access. It does so once it is at rest.",
+           "Nothing to do."}}}}},
+      {"NO_INTERNET",
+       {"No page to sign in came within 20 s",
+        {},
+        {{"de",
+          {"Keine Anmeldeseite",
+           "Der Mäher hat keine Anmeldeseite bekommen. Wahrscheinlich hat er gerade kein Internet.",
+           "Prüfe das WLAN des Mähers und versuche es noch einmal."}},
+         {"en",
+          {"No sign-in page",
+           "The mower got no sign-in page. It probably has no internet right now.",
+           "Check the Wi-Fi of the mower and try again."}}}}},
+      {"NOT_IN_OS",
+       {"The installed MowBite OS does not bring the programs for the tunnel",
+        {},
+        {{"de",
+          {"Fernzugriff nicht dabei",
+           "Diese Version von MowBite OS bringt den Fernzugriff nicht mit.",
+           "Installiere das neueste Update."}},
+         {"en",
+          {"Remote access not included",
+           "This version of MowBite OS doesn't include remote access.",
+           "Install the latest update."}}}}},
+      {"NO_TUN",
+       {"The running kernel has no tunnel (/dev/net/tun)",
+        {},
+        {{"de",
+          {"Fernzugriff nicht möglich",
+           "Das System dieses Mähers kann den Fernzugriff nicht.",
+           "Installiere das neueste Kernel-Update, falls es eins gibt."}},
+         {"en",
+          {"Remote access not possible",
+           "The system of this mower can't do remote access.",
+           "Install the latest kernel update if there is one."}}}}},
       {"NO_MODULES",
        {"The modules of the selected kernel were not on the mower",
         {},
@@ -950,6 +994,18 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
       {"GYRO_OFFSET", {"The gyro does not read zero while the mower stands", {}}},
       {"GYRO_SIGN", {"The gyro turns the other way than the wheels", {}}},
       {"HEADING", {"The heading is not good enough", {}}},
+      {"HOME_ONLY",
+       {"Only at home: the call came over rpc/remote and needs someone at the mower or changes the way into it; an "
+        "emergency with STOP or a lift in it is released only there",
+        {},
+        {{"de",
+          {"Nur zu Hause", "Das geht nur zu Hause im WLAN, nicht von unterwegs.",
+           "Verbinde dich zu Hause mit dem Mäher. Bei einem Notaus sieh vorher nach, warum STOP gedrückt oder der "
+           "Mäher angehoben wurde."}},
+         {"en",
+          {"Only at home", "This works only at home in the Wi-Fi, not from away.",
+           "Connect to the mower at home. After an emergency look first why STOP was pressed or the mower was "
+           "lifted."}}}}},
       {"HOLD",
        {"An update holds the mower: nothing starts until it is done",
         {Integer("until", "unix s", "When the hold of the logic ends; none for the hold of the driver")}}},
@@ -1503,7 +1559,8 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
         {}}},
       {"RESPONSE_TOPIC",
        {"The response topic of the request is not rpc/response/<token>, on the branch of an account not "
-        "rpc/app/<account>/response/<token>, with a token of 1 to 64 of A-Z, a-z, 0-9, dot, underscore and hyphen: "
+        "rpc/app/<account>/response/<token>, from away not rpc/remote/<client>/response/<token>, with a "
+        "token of 1 to 64 of A-Z, a-z, 0-9, dot, underscore and hyphen: "
         "nothing was done",
         {}}},
       {"REVERSING",
@@ -2449,6 +2506,16 @@ const std::vector<EventEntry>& Events() {
              Integer("used_mb", "MB", "Data of the month", true), Integer("limit_mb", "MB", "The limit", true),
              Text("severity", "info at 80, warning at 100", true, {"info", "warning"}),
              Text("resume", "Always auto", true, {"auto"})}),
+      Event("REMOTE_ACCESS_ON", "host",
+            "The mower was signed in to an account and is reached from away in its network; once for each sign-in of a "
+            "new device, so an owner who did not do it sees it",
+            {Text("name", "The full name of the mower, with that of the network", true),
+             Text("severity", "Always info", true, {"info"}), Text("resume", "Always auto", true, {"auto"})}),
+      Event("REMOTE_ACCESS_EXPIRES", "host",
+            "The sign-in for the way from away ends soon: 14 and 3 days before, each once. host.remote_login renews it",
+            {Integer("until", "unix s", "The end", true), Integer("days", "d", "Whole days left", true),
+             Text("severity", "Always warning", true, {"warning"}),
+             Text("resume", "Always user", true, {"user"})}),
       Event("STATE", "logic", "The state changed; a pause carries its reason",
             Rated(false, {Text("state", "The new state", true,
                                {"IDLE", "AREA_RECORDING", "MOWING", "PAUSED", "UNDOCKING", "DOCKING",
@@ -2675,6 +2742,7 @@ const std::vector<EventEntry>& Events() {
                                         "the mower; none when not known",
                               false, {"rpc", "button"})}),
             User({{"STILL_ACTIVE", "warning"},
+                  {"HOME_ONLY", "warning"},
                   {"LATCH_CHANGED", "warning"},
                   {"LEARNING", "warning"},
                   {"SILENT", "warning"},
@@ -2972,6 +3040,22 @@ const std::vector<EventEntry>& Events() {
                   "or no free way any more), and for good an emergency (a hit or a lift as well), a hold (an update) "
                   "or moved (someone moved it)",
                   true, {"rpc", "obstacle", "refused", "emergency", "hold", "moved"}),
+             Text("severity", "Always info", true, {"info"}), Text("resume", "Always user", true, {"user"})}),
+      Event("REMOTE_START", "logic",
+            "A command over rpc/remote sets the standing mower going: it announces that for seconds like a plan of the "
+            "schedule, then checks again and drives, or tells why not as at home",
+            {Text("command", "The command", true, {"mowing.start", "mowing.continue", "mowing.abort", "docking.start"}),
+             Integer("seconds", "s", "How long the announcement lasts", true),
+             Integer("until", "unix s", "When it ends", true), Text("severity", "Always info", true, {"info"}),
+             Text("resume", "Always auto", true, {"auto"})}),
+      Event("REMOTE_CANCELED", "logic",
+            "The announced command from away does not run; after mowing.abort the mowing stays ended, the mower stands "
+            "in PAUSED",
+            {Text("command", "The command", true, {"mowing.start", "mowing.continue", "mowing.abort", "docking.start"}),
+             Text("source",
+                  "What stopped it: rpc (a command, a key or a stop), an emergency (a lift as well), a hold (an "
+                  "update), undocked (off the contacts) or state (the mower does something else meanwhile)",
+                  true, {"rpc", "emergency", "hold", "undocked", "state"}),
              Text("severity", "Always info", true, {"info"}), Text("resume", "Always user", true, {"user"})}),
       Event("INCIDENT", "stats",
             "An incident is kept: the journal of all processes around a trigger, for incidents.get and "
@@ -3324,8 +3408,21 @@ ReasonEntry ForUpdate(ReasonEntry reason, UserText de, UserText en) {
   return WithTexts(std::move(reason), {{"de", std::move(de)}, {"en", std::move(en)}});
 }
 
+// Why the way from away does not run (mowbite/host/remote) or was refused.
+std::vector<ReasonEntry> RemoteHeld() {
+  return {R("NO_TUN", "info", "user"), R("NOT_IN_OS", "info", "user"), R("NO_BROKER", "info", "auto"),
+          ForUpdate(R("NO_FIREWALL", "error", "auto"),
+                    {"Fernzugriff pausiert",
+                     "Der Mäher konnte den Schutz für den Fernzugriff nicht einrichten, deshalb bleibt er aus.",
+                     "Starte den Mäher neu. Hilft das nicht, erstelle ein Support-Paket."},
+                    {"Remote access paused",
+                     "The mower couldn't set up the protection for remote access, so it stays off.",
+                     "Restart the mower; if that doesn't help, make a support package."})};
+}
+
 std::vector<ReasonEntry> UpdateRefusals() {
-  return {ForUpdate(R("NOT_AT_REST", "info", "user"),
+  auto reasons = RemoteHeld();
+  const std::vector<ReasonEntry> own = {ForUpdate(R("NOT_AT_REST", "info", "user"),
                     {"Mäher nicht in Ruhe", "Das geht nur, wenn der Mäher nichts tut.",
                      "Warte, bis der Mäher fertig ist, oder beende den Mähvorgang und versuche es erneut."},
                     {"Mower not at rest", "This only works while the mower does nothing.",
@@ -3398,7 +3495,10 @@ std::vector<ReasonEntry> UpdateRefusals() {
           R("LOGIN_OPEN", "info", "user"),
           R("NOT_YET", "info", "user"),
           R("NOT_APP", "info", "user"),
+          R("NO_INTERNET", "info", "user"),
           R("INTERNAL", "error", "user")};
+  reasons.insert(reasons.end(), own.begin(), own.end());
+  return reasons;
 }
 
 // BATTERY_LOW at the gate of a kernel update: the charge and its limit in %, no voltage.
@@ -3500,7 +3600,8 @@ const std::vector<EventEntry>& Refusals() {
                   {"CORRELATION_DATA", "error"},
                   {"AUTH_CONFIRM_NEEDED", "info"},
                   {"LOGIN_OPEN", "info"},
-                  {"NOT_APP", "info"}})),
+                  {"NOT_APP", "info"},
+                  {"HOME_ONLY", "info"}})),
       Event("SOUND_REFUSED", "answer", "A method sound.* was refused: the data of its -32600, never an event",
             Rated(true, {Text("event", "Always SOUND_REFUSED", true)}), SoundRefusals(), "info", "user"),
       Event("TALK_REFUSED", "answer", "talk.start was refused: the data of its -32600, never an event",
@@ -3523,7 +3624,8 @@ const std::vector<EventEntry>& Refusals() {
             UpdateRefusals(), "info", "user"),
       Event("AUTH_REFUSED", "host",
             "mowbite-host refused a method auth.* on mowbite/auth/request or a session topic: the data of its error "
-            "(-32602 with INVALID, -32601 for a method it does not know), never an event",
+            "(-32602 with INVALID, -32601 for a method it does not know), never an event. HOME_ONLY: from away in the "
+            "box of a confirmation",
             {Text("reason", "Why: a fixed name in capitals", true),
              Integer("now", "s", "The clock of the mower, unix time", true)},
             User({{"AUTH_NOT_SET", "info"},
@@ -3540,6 +3642,7 @@ const std::vector<EventEntry>& Refusals() {
                   {"AUTH_FULL", "info"},
                   {"AUTH_REPLAY", "warning"},
                   {"AUTH_CONFIRM_NEEDED", "info"},
+                  {"HOME_ONLY", "info"},
                   {"ARMING_FAILED", "error"},
                   {"DISARMING_FAILED", "error"},
                   {"LOGIN_NEEDS_NEWER", "warning"},
@@ -3574,6 +3677,23 @@ const std::vector<EventEntry>& Refusals() {
              R("NO_FIREWALL", "error", "auto"), R("SETUP_AP", "info", "auto"), R("NO_UPLINK", "info", "auto"),
              R("RADAR_CHANNEL", "info", "user"), R("AP_FAILED", "warning", "auto"),
              R("HELPER_FAILED", "warning", "auto"), R("KEY_UNSUPPORTED", "info", "user")},
+            "info", "auto"),
+      Event("REMOTE_ACCESS", "host",
+            "The reason in mowbite/host/remote while the way from away is held or not available; never an event",
+            {Text("reason", "Why: a fixed name in capitals", true)},
+            [] {
+              auto reasons = RemoteHeld();
+              reasons.push_back(ForUpdate(R("FAILED", "warning", "auto"),
+                                          {"Fernzugriff startet nicht",
+                                           "Der Dienst für den Fernzugriff läuft nicht. Der Mäher versucht es jede "
+                                           "Minute noch einmal.",
+                                           "Bleibt es dabei, erstelle ein Support-Paket."},
+                                          {"Remote access doesn't start",
+                                           "The remote access service isn't running. The mower tries again every "
+                                           "minute.",
+                                           "If it stays, make a support package."}));
+              return reasons;
+            }(),
             "info", "auto"),
       SetupRefused(),
       SetupBlocked(),

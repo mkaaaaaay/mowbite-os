@@ -65,11 +65,12 @@ Reason MowingPart::RequestStart(CoreAccess core, StartRequest request, const Rea
                                 CommandOutcome* out) {
   Reason why = core.StartProblem(request.tasks);
   if (why.empty()) why = node_problem;
-  if (why.empty()) why = core.obstacle_part().LetGoForStart(core.LeavesForwards());
+  if (why.empty()) why = core.obstacle_part().LetGoForStart(core.LeavesForwards(), !core.FromAway());
   if (!why.empty()) {
     core.RefuseStart(why);
     return why;
   }
+  if (core.AnnounceRemote(out)) return {};
   start_request_ = std::move(request);
   // On the docking station the reference check comes first; its refusal is an event of its own.
   out->result["check"] = core.DockContact();

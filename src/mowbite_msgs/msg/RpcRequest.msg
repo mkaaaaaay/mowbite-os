@@ -9,3 +9,5 @@ string id
 # whose branch it came (rpc/app/<account>/request), empty for every other way. Only account may grant a right.
 string client
 string account
+# It came from away (rpc/remote/<client>/request).
+bool remote

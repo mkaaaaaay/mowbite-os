@@ -28,6 +28,13 @@ inline constexpr char kRequestTopic[] = "rpc/request";
 // account write and read there (ACL of mowbite-host), so the account in the topic is who sent it.
 inline constexpr char kAppPrefix[] = "rpc/app/";
 inline constexpr char kAppRequestFilter[] = "rpc/app/+/request";
+// From away, over the listener of the tunnel: rpc/remote/<client>/request, answers on rpc/remote/<client>/response or
+// …/response/<token>. <client> is the account once the login has a password, else the client id; the broker lets each
+// write and read only its own (mowbite-host). Without what HomeOnly() of the catalog names.
+inline constexpr char kRemotePrefix[] = "rpc/remote/";
+inline constexpr char kRemoteRequestFilter[] = "rpc/remote/+/request";
+// The calls from away for methods of mowbite-host: {request, response_topic}, the correlation data as a property.
+inline constexpr char kHostRemoteTopic[] = "mowbite/host/remote/request";
 
 // A call forwarded to a node waits this long for its answer, at most this many at once; ids of a call longer than this
 // as JSON are refused.
@@ -87,6 +94,8 @@ std::optional<std::string> ReadStop(std::string_view payload);
 bool ValidResponseTopic(std::string_view topic);
 // The account of rpc/app/<account>/request: d- and ten of a-z and 0-9; none for any other topic.
 std::optional<std::string> AppAccount(std::string_view topic);
+// The client of rpc/remote/<client>/request: 1 to 64 of A-Z, a-z, 0-9, '.', '_' and '-'; none for any other topic.
+std::optional<std::string> RemoteClient(std::string_view topic);
 
 // The MQTT version the bridge connects with: 5 until the broker refuses that protocol, then 3 (3.1.1) for as long as
 // the process runs.
@@ -145,6 +154,8 @@ struct RpcForward {
   // The token of the response topic and the account of the app's branch, as in RpcRequest.msg.
   std::string client;
   std::string account;
+  // It came over rpc/remote.
+  bool remote = false;
 };
 
 struct LogLine {
@@ -288,13 +299,21 @@ class BridgeCore {
     std::string client;
     // The account whose branch the request came on, empty for every other way.
     std::string account;
+    bool remote = false;
+  };
+  // Where a request came from: neither for rpc/request.
+  struct Origin {
+    // Of the host on kConfirmedTopic.
+    bool confirmed = false;
+    // The account of the app's branch.
+    std::string account;
+    // The client of rpc/remote.
+    std::string remote;
   };
 
   template <typename F>
   void Guard(const char* where, F&& f);
-  // account: of the app's branch the request came on, empty for any other topic.
-  void Request(std::string_view payload, const ResponseRoute& route, bool confirmed = false,
-               const std::string& account = "");
+  void Request(std::string_view payload, const ResponseRoute& route, const Origin& from);
   void OnHostStatus(std::string_view payload);
   void OnAuthStatus(std::string_view payload);
   void OnHostEvent(std::string_view payload);

@@ -64,6 +64,7 @@ TEST(RobotState, FieldsInTheOrderOfTheAppWithSwitchesAsNumbers) {
   s.gps_percentage = 0.25;
   s.current_state = "IDLE";
   s.emergency_reason = 4;
+  s.emergency_home_only = true;
   s.is_charging = true;
   s.x = 1.5;
   s.heading_valid = true;
@@ -71,10 +72,14 @@ TEST(RobotState, FieldsInTheOrderOfTheAppWithSwitchesAsNumbers) {
             R"({"battery_percentage":0.5,"gps_percentage":0.25,"current_action_progress":0.0,"current_state":"IDLE",)"
             R"("current_sub_state":"","current_area":-1,"current_path":-1,"current_path_index":-1,"left_out":[],)"
             R"("retry":null,"task_index":-1,)"
-            R"("task_count":-1,"pause_reason":"","pause_kind":"","waiting":null,"emergency":0,)"
-            R"("emergency_reason":4,"is_charging":1,"rain_detected":0,"hardware":0,"blade_running":1,)"
+            R"("task_count":-1,"pause_reason":"","pause_kind":"","waiting":null,"announced":null,"emergency":0,)"
+            R"("emergency_reason":4,"emergency_home_only":1,"is_charging":1,"rain_detected":0,"hardware":0,)"
+            R"("blade_running":1,)"
             R"("pose":{"x":1.5,"y":0.0,"heading":0.0,)"
             R"("pos_accuracy":0.0,"heading_accuracy":0.0,"heading_valid":1}})");
+  s.announced = AnnouncedView{"remote", "mowing.start", 7};
+  EXPECT_EQ(Json::parse(RobotStateText(s))["announced"],
+            Json::parse(R"({"by":"remote","command":"mowing.start","seconds_left":7})"));
 }
 
 TEST(RobotState, PiecesLeftOutAndTheOneMowedAgain) {

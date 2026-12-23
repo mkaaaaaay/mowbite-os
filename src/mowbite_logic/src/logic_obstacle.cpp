@@ -356,11 +356,12 @@ Reason ObstaclePart::Why() const {
   return ObstacleWhy(kind_);
 }
 
-bool ObstaclePart::Waive() {
+bool ObstaclePart::Waive(bool act) {
   const auto holders = Holders(last_);
   const bool seen = std::any_of(holders.begin(), holders.end(), [](const auto* t) { return t->in_view; });
   // A stale status tells nothing of where they are now; without one of them there is nothing to ask it.
   if (!holders.empty() && (!fresh_ || seen)) return false;
+  if (!act) return true;
   for (const auto* track : holders) waived_.insert(track->id);
   EndHold();
   return true;
@@ -375,10 +376,11 @@ std::vector<const ObstacleTrackSample*> ObstaclePart::StartHolders(bool objects)
   return counted;
 }
 
-bool ObstaclePart::WaiveForStart(bool objects) {
+bool ObstaclePart::WaiveForStart(bool objects, bool act) {
   const auto counted = StartHolders(objects);
   const bool seen = std::any_of(counted.begin(), counted.end(), [](const auto* t) { return t->in_view; });
   if (!counted.empty() && (!fresh_ || seen)) return false;
+  if (!act) return true;
   for (const auto* track : counted) waived_.insert(track->id);
   if (hold_ && Holders(last_).empty()) EndHold();
   return true;
@@ -392,8 +394,8 @@ Reason ObstaclePart::StartProblem(bool objects) const {
   return kind.empty() ? Reason() : ObstacleWhy(kind);
 }
 
-Reason ObstaclePart::LetGoForStart(bool objects) {
-  if (WaiveForStart(objects)) return {};
+Reason ObstaclePart::LetGoForStart(bool objects, bool act) {
+  if (WaiveForStart(objects, act)) return {};
   return StartProblem(objects).WithMessage("An obstacle in view, or one the sensors report no more, is in the way");
 }
 

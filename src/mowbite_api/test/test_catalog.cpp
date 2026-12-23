@@ -96,6 +96,7 @@ TEST(Catalog, RateReasonAsTheTableBefore) {
                                                                // New in api 53.
                                                                {"CALIBRATION_FAILED POSITION_JUMP", {"warning", "user"}},
                                                                {"EMERGENCY_RESET_REFUSED SILENT", {"warning", "user"}},
+                                                               {"EMERGENCY_RESET_REFUSED HOME_ONLY", {"warning", "user"}},
                                                                // New in api 54: areas the planner cannot plan.
                                                                {"AREA_SKIPPED BODY_OUT", {"warning", "auto"}},
                                                                {"AREA_SKIPPED NO_PLAN", {"warning", "auto"}},
@@ -433,7 +434,7 @@ TEST(Catalog, EveryReasonOfTheSources) {
 // MANUAL_MOWING_REFUSED, AUTH_REFUSED, OPENMOWER_REFUSED and the others are groups of answers only: rated like an event,
 // but never one.
 TEST(Catalog, RefusalsAreNoEvents) {
-  ASSERT_EQ(Refusals().size(), 17u);
+  ASSERT_EQ(Refusals().size(), 18u);
   const EventEntry& answers = Refusals().front();
   EXPECT_EQ(answers.type, "COMMAND_REFUSED");
   EXPECT_EQ(FindEvent("COMMAND_REFUSED"), nullptr);
@@ -538,16 +539,18 @@ TEST(Catalog, RefusalsOfTheCameraUnlock) {
   EXPECT_EQ(NodeOf("camera.unlock"), "mowbite_camera");
 }
 
-// The reasons the repeater is held tell the app in both languages what goes on and what helps.
-TEST(Catalog, ReasonsOfTheRepeater) {
-  const EventEntry* group = FindReasonGroup("HOTSPOT");
-  ASSERT_NE(group, nullptr);
-  ASSERT_EQ(group->reasons.size(), 10u);
-  for (const ReasonEntry& reason : group->reasons) {
-    for (const char* language : {"de", "en"}) {
-      ASSERT_TRUE(reason.texts.count(language)) << reason.code;
-      const UserText& words = reason.texts.at(language);
-      EXPECT_FALSE(words.name.empty() || words.help.empty() || words.fix.empty()) << reason.code;
+// The reasons the repeater or the way from away is held tell the app in both languages what goes on and what helps.
+TEST(Catalog, ReasonsOfWhatIsHeld) {
+  for (const auto& [name, size] : {std::pair<const char*, size_t>{"HOTSPOT", 10}, {"REMOTE_ACCESS", 5}}) {
+    const EventEntry* group = FindReasonGroup(name);
+    ASSERT_NE(group, nullptr) << name;
+    ASSERT_EQ(group->reasons.size(), size) << name;
+    for (const ReasonEntry& reason : group->reasons) {
+      for (const char* language : {"de", "en"}) {
+        ASSERT_TRUE(reason.texts.count(language)) << name << reason.code;
+        const UserText& words = reason.texts.at(language);
+        EXPECT_FALSE(words.name.empty() || words.help.empty() || words.fix.empty()) << name << reason.code;
+      }
     }
   }
 }
@@ -697,6 +700,47 @@ TEST(Catalog, ParamsOfACommand) {
   EXPECT_EQ(CheckParams(undo, Json{{"meters", 0.05}}, &field), "recording.undo.meters: 0.05 is below 0.1");
   EXPECT_EQ(field, "meters");
   EXPECT_EQ(CheckParams(undo, Json{{"meters", 51}}, &field), "recording.undo.meters: 51 is above 50.0");
+}
+
+// From away (rpc/remote): each method is decided on, a new one goes into one of the two lists. Closed is what needs
+// someone at the mower or changes the way into it.
+TEST(Catalog, EveryMethodSaysWhetherItGoesFromAway) {
+  const std::set<std::string> open = {
+      "alarm.clear", "alarm.get", "calibration.abort", "calibration.apply", "calibration.check", "calibration.result",
+      "camera.list", "camera.stream", "camera.unlock", "count.get", "count.set", "data.rollback.confirm",
+      "docking.abort", "docking.history", "docking.learned", "docking.learned_reset", "docking.start",
+      "emergency.image", "emergency.reset", "events.history", "events.history.delete", "events.history.list",
+      "host.cellular_get", "host.cellular_restart", "host.cellular_set", "host.confirm_start", "host.esim_add",
+      "host.esim_delete", "host.esim_disable", "host.esim_enable", "host.esim_list", "host.esim_rename",
+      "host.hardware", "host.hotspot_get", "host.kernel_probe", "host.remote_forget", "host.remote_get",
+      "host.remote_login", "host.remote_set", "host.restart_os", "host.usb_mode", "host.wifi_scan",
+      "incidents.delete", "incidents.download", "incidents.get", "incidents.list", "incidents.mark", "journal.status",
+      "light.get_profile", "light.preview", "light.reset", "light.set_profile", "light.set_quiet", "logs.recent",
+      "manual_mowing.blade_off", "manual_mowing.stop", "map.area_properties", "map.replace", "mowing.abort",
+      "mowing.continue", "mowing.pause", "mowing.plan", "mowing.reset_job", "mowing.skip_area", "mowing.skip_path",
+      "mowing.start", "notify.get", "notify.log", "notify.push_add", "notify.push_remove", "notify.set",
+      "notify.sms_add", "notify.sms_remove", "notify.snooze", "notify.test", "ntrip.delete", "ntrip.get", "ntrip.set",
+      "openmower.back", "openmower.status", "params.set", "position.history", "position.history.delete",
+      "position.history.list", "recording.auto_points", "recording.discard", "recording.dock", "recording.exit",
+      "recording.point", "recording.ring_start", "recording.ring_stop", "recording.save", "recording.start",
+      "recording.undo", "robot.geometry.get", "robot.geometry.set", "rpc.app_methods", "rpc.methods", "rpc.ping",
+      "schedule.get", "schedule.leftovers", "schedule.log", "schedule.set", "sensors.history", "sensors.list",
+      "settings.notice.confirm", "setup.abort", "setup.export", "setup.firmware.export", "setup.get", "setup.image",
+      "setup.platforms", "setup.ports", "sound.delete", "sound.list", "sound.login_tone", "sound.play",
+      "sound.set_quiet", "sound.speaker", "sound.stop", "sound.test", "sound.upload", "sound.volume", "stats.get",
+      "stats.part_done", "stats.part_due", "stats.stops", "stats.stops.delete", "system.api", "system.hold",
+      "system.info", "system.stats", "talk.start", "talk.stop", "undocking.abort", "update.abort", "update.check",
+      "update.rollback", "update.set_auto", "update.set_channel", "update.start", "update.status",
+      "vision.obstacles.clear", "vision.obstacles.image", "vision.obstacles.label", "vision.obstacles.list",
+  };
+  int closed = 0;
+  const Json methods = Schema()["x-methods"];
+  for (const auto& [name, entry] : methods.items()) {
+    EXPECT_NE(open.count(name) != 0, HomeOnly(name)) << name << ": from away or only at home?";
+    EXPECT_EQ(entry["home_only"], HomeOnly(name)) << name;
+    closed += HomeOnly(name) ? 1 : 0;
+  }
+  EXPECT_EQ(open.size() + closed, methods.size());
 }
 
 // Every RPC method once, each with its node; the commands are none of them.

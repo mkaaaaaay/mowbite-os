@@ -15,7 +15,8 @@ constexpr size_t kProfileMaxBytes = size_t{64} * 1024;
 // The announcements of a mower that drives off by itself, each with the event that cancels it.
 const std::map<std::string, std::string> kAnnouncements = {{"SCHEDULE_START", "SCHEDULE_START_CANCELED"},
                                                            {"CONTINUE_START", "CONTINUE_CANCELED"},
-                                                           {"HOME_START", "HOME_CANCELED"}};
+                                                           {"HOME_START", "HOME_CANCELED"},
+                                                           {"REMOTE_START", "REMOTE_CANCELED"}};
 
 RpcOutcome Invalid(std::string message) {
   return mowbite_bridge::InvalidParams(std::move(message));
@@ -116,6 +117,7 @@ void LightService::OnEvent(const Json& event, double now) {
     announce_until_ = now + std::min(s, kMaxAnnouncementS);
     announce_state_ = state_;
     announce_end_ = announced->second;
+    announce_fixed_ = type == "REMOTE_START";
   } else if (announce_until_ && type == announce_end_) {
     announce_until_.reset();
   }
@@ -144,7 +146,7 @@ std::vector<Rgb> LightService::Frame(double now) {
     effect = EmergencyEffect();
   } else if (announce_until_) {
     key = "SCHEDULE_START";
-    effect = profile_.at(key);
+    effect = announce_fixed_ ? DefaultProfile().at(key) : profile_.at(key);
   } else if (preview_) {
     key = "PREVIEW " + std::to_string(previews_);
     effect = *preview_;

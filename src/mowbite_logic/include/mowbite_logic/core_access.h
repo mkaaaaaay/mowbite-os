@@ -80,6 +80,8 @@ class CoreFacts {
   // A run of the schedule goes on or is announced; the phase of one that goes on with the open job after a wait
   // (ContinuePart), none without it.
   bool ScheduleRuns() const;
+  // The command that runs came from away (RemotePart).
+  bool FromAway() const;
   std::optional<RunPhase> ContinuePhase() const;
   // Why this run may not start now, as if it came from the schedule.
   Reason RunProblem(const ScheduleRun& run, double now_s) const;
@@ -121,6 +123,8 @@ class CoreAccess : public CoreFacts {
   void EndJob(bool finished, bool home, const Reason& why = Reason());
   void GoHome(const Reason& why);
   void OnRefusedOutside(const Reason& why);
+  // A command from away would set the standing mower going (RemotePart): true when it is announced instead.
+  bool AnnounceRemote(CommandOutcome* out);
   ObstaclePart& obstacle_part();
   // The run that goes on with the open job: its announcement begins, it ends without a word to the user, and the areas
   // it leaves out.

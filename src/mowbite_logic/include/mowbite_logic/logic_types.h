@@ -249,6 +249,15 @@ struct WaitingData {
   int64_t until = 0;
 };
 
+// The mower stands and drives by itself or for a command from away in seconds_left.
+struct AnnouncedData {
+  // remote, schedule, continue or home.
+  std::string by;
+  // What it does then: the command from away, else mowing.start or docking.start.
+  std::string command;
+  int seconds_left = 0;
+};
+
 struct RobotStateData {
   std::string state;
   std::string sub_state;
@@ -291,6 +300,9 @@ struct RobotStateData {
   std::string pause_reason;
   std::string pause_kind;
   std::optional<WaitingData> waiting;
+  std::optional<AnnouncedData> announced;
+  // STOP or a lift was in this emergency: emergency.reset from away does not release it.
+  bool emergency_home_only = false;
 };
 
 // What a sensor value means, numbered as in mowbite_msgs/SensorSpec.
@@ -383,7 +395,8 @@ struct RunChanged {
   std::string end_code;
   std::string detail;
 };
-// The alignment found the heading: the node runs the command of the user it stood for again, as if it came now.
+// The alignment found the heading, or the announcement of a command from away is over: the node runs the command of the
+// user it stood for again, as if it came now from home.
 struct AlignDone {
   std::string command;
   json params;

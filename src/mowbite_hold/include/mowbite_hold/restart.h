@@ -55,6 +55,8 @@ struct SessionRecord {
   // The drivers of the platform were switched off (MOWBITE_HARDWARE=false) and no restart hold stood: nothing could
   // move, and the emergency is the missing driver alone.
   bool drivers_off = false;
+  // The emergency is one to release only at home: STOP or a lift was in it (RemotePart of the logic, G102).
+  bool home_only = false;
 };
 
 std::optional<SessionRecord> ParseSession(const std::string& text);

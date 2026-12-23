@@ -73,8 +73,9 @@ class LightService {
   void SetHold(int64_t until) { hold_until_ = until; }
   // What the quiet time needs and the wall clock (unix s); the node sets it once a second.
   void SetQuietFacts(const mowbite_time::QuietFacts& facts, int64_t wall);
-  // SCHEDULE_START, CONTINUE_START and HOME_START show SCHEDULE_START for their seconds over every state until their
-  // own CANCELED, a change of the state or an emergency; other events change nothing.
+  // SCHEDULE_START, CONTINUE_START, HOME_START and REMOTE_START show SCHEDULE_START for their seconds over every state
+  // until their own CANCELED, a change of the state or an emergency; other events change nothing. REMOTE_START shows
+  // the default one: the profile can be changed from away, a dark one would hide that the mower starts.
   void OnEvent(const Json& event, double now);
   // In an emergency held shows the ready signal over the emergency, long keeps it while the release runs, canceled
   // ends it; the end of the emergency ends it too.
@@ -115,6 +116,8 @@ class LightService {
   std::string announce_state_;
   // The event that cancels it.
   std::string announce_end_;
+  // From away: the default effect, whatever the profile says.
+  bool announce_fixed_ = false;
   // Until when the ready signal of STOP shows.
   std::optional<double> stop_ready_until_;
   std::optional<Effect> preview_;

@@ -467,6 +467,14 @@ void CoreAccess::AnnounceContinued(const ScheduleRun& run, double now_s) {
   core_->schedule_.Announce(*this, run, now_s, true);
 }
 
+bool CoreFacts::FromAway() const {
+  return read_->remote_.Runs();
+}
+
+bool CoreAccess::AnnounceRemote(CommandOutcome* out) {
+  return core_->remote_.Announce(*this, out);
+}
+
 void CoreAccess::WithdrawRun(const std::string& source) {
   core_->schedule_.Withdraw(*this, source);
 }

@@ -91,7 +91,8 @@ TEST(BridgeCoreConnection, AfterEachConnectTheRetainedTextsInTheirOrder) {
   EXPECT_EQ(BridgeCore::CommandTopics(),
             (std::vector<std::string>{"mowbite/auth/status", "action", "teleop", "rpc/request", "mowbite/host/status",
                                       "mowbite/stop", "mowbite/host/confirmed", "mowbite/host/event",
-                                      "mowbite/host/route", "mowbite/host/cellular", "rpc/app/+/request"}));
+                                      "mowbite/host/route", "mowbite/host/cellular", "rpc/app/+/request",
+                                      "rpc/remote/+/request"}));
   core.Connected();
   Outbox out = core.Take();
   // Without sensors and map: none of them.
@@ -1757,6 +1758,147 @@ TEST_F(Core, TheBranchTakesNothingWithoutAPassword) {
   const Outbox out = core_.Take();
   EXPECT_TRUE(out.requests.empty());
   EXPECT_TRUE(out.mqtt.empty());
+}
+
+TEST(BridgeRemote, TheClientComesOnlyFromATopicOfItsForm) {
+  EXPECT_EQ(RemoteClient("rpc/remote/app-1/request"), "app-1");
+  EXPECT_EQ(RemoteClient("rpc/remote/d-abcdefghij/request"), "d-abcdefghij");
+  for (const std::string& topic : {std::string("rpc/remote//request"), std::string("rpc/remote/request"),
+                                   std::string("rpc/remote/a/b/request"), std::string("rpc/remote/+/request"),
+                                   std::string("rpc/remote/a b/request"), std::string("rpc/remote/app-1/response"),
+                                   std::string("rpc/remote/app-1/request/x"), std::string("rpc/request"),
+                                   "rpc/remote/" + std::string(65, 'a') + "/request"}) {
+    EXPECT_FALSE(RemoteClient(topic)) << topic;
+  }
+}
+
+// From away the answer stays on the branch of its client, and the node learns where the call came from.
+TEST_F(Core, ACallFromAwayGoesToTheNodeAsOne) {
+  core_.OnRpcMethods("mowbite_logic", {"mowing.start"}, "");
+  for (const char* status : {"", R"({"state":"open"})", kLoginSet.c_str(), kLoginWithBranches.c_str()}) {
+    if (*status) core_.OnMqtt("mowbite/auth/status", status, true);
+    core_.Take();
+    core_.OnMqtt("rpc/remote/app-1/request", R"({"jsonrpc":"2.0","method":"mowing.start","id":7})", false,
+                 To("rpc/remote/app-1/response/t1", "c1"));
+    Outbox out = core_.Take();
+    ASSERT_EQ(out.requests.size(), 1u) << status;
+    EXPECT_TRUE(out.requests[0].remote);
+    EXPECT_EQ(out.requests[0].client, "t1");
+    EXPECT_EQ(out.requests[0].account, "");
+    core_.OnRpcResponse(out.requests[0].id, R"({"state":"IDLE"})");
+    out = core_.Take();
+    ASSERT_EQ(out.mqtt.size(), 1u);
+    EXPECT_EQ(out.mqtt[0].topic, "rpc/remote/app-1/response/t1");
+    EXPECT_EQ(out.mqtt[0].correlation, "c1");
+    EXPECT_EQ(Json::parse(out.mqtt[0].payload)["id"], 7);
+  }
+  // Without a response topic to the client's own, never to rpc/response.
+  core_.OnMqtt("rpc/remote/app-1/request", R"({"jsonrpc":"2.0","method":"rpc.ping","id":8})", false);
+  EXPECT_EQ(Sent(core_.Take()).count("rpc/remote/app-1/response"), 1u);
+  // From home nothing is from away.
+  core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"mowing.start","id":9})", false);
+  EXPECT_FALSE(core_.Take().requests.at(0).remote);
+}
+
+TEST_F(Core, FromAwayNoAnswerGoesAnywhereElse) {
+  for (const char* topic : {"rpc/response/app-1", "rpc/remote/app-2/response/t1", "rpc/app/app-1/response/t1",
+                            "rpc/remote/app-1/response/", "rpc/remote/app-1/response/a/b", "map/json"}) {
+    core_.OnMqtt("rpc/remote/app-1/request", R"({"jsonrpc":"2.0","method":"rpc.ping","id":1})", false, To(topic));
+    const auto sent = Sent(core_.Take());
+    ASSERT_EQ(sent.size(), 1u) << topic;
+    EXPECT_EQ(sent.begin()->first, "rpc/remote/app-1/response") << topic;
+    EXPECT_EQ(sent.begin()->second["error"]["data"]["reason"], "RESPONSE_TOPIC") << topic;
+  }
+}
+
+// Each method of the catalog, whoever answers it and however the login stands.
+TEST_F(Core, FromAwayWhatNeedsSomeoneAtTheMowerIsRefused) {
+  std::vector<std::string> nodes, host;
+  for (const auto& command : mowbite_api::Commands()) nodes.push_back(command.name);
+  for (const auto& method : mowbite_api::Methods()) {
+    if (method.node == "mowbite_bridge") continue;
+    (method.node == "mowbite_host" ? host : nodes).push_back(method.name);
+  }
+  core_.OnRpcMethods("nodes", nodes, "");
+  core_.OnMqtt("mowbite/host/status", Json{{"online", true}, {"methods", host}}.dump(), true);
+  int refused = 0;
+  for (const char* status : {R"({"state":"open"})", kLoginWithBranches.c_str()}) {
+    core_.OnMqtt("mowbite/auth/status", status, true);
+    core_.Take();
+    for (const auto* names : {&nodes, &host}) {
+      for (const auto& name : *names) {
+        const Json request = {{"jsonrpc", "2.0"}, {"method", name}, {"id", 1}};
+        core_.OnMqtt("rpc/remote/d-abcdefghij/request", request.dump(), false);
+        const Outbox out = core_.Take();
+        if (!mowbite_api::HomeOnly(name)) {
+          EXPECT_EQ(out.requests.size() + out.mqtt.size(), 1u) << name;
+          for (const auto& [topic, answer] : Sent(out)) EXPECT_FALSE(answer.contains("error")) << name << answer;
+          continue;
+        }
+        ++refused;
+        EXPECT_TRUE(out.requests.empty()) << name;
+        const auto sent = Sent(out);
+        ASSERT_EQ(sent.size(), 1u) << name;
+        const Json& error = sent.at("rpc/remote/d-abcdefghij/response")["error"];
+        EXPECT_EQ(error["code"], kInvalidRequest);
+        EXPECT_EQ(error["data"]["event"], "REQUEST_REFUSED");
+        EXPECT_EQ(error["data"]["reason"], "HOME_ONLY") << name;
+      }
+    }
+  }
+  EXPECT_EQ(refused, 2 * 15);
+  EXPECT_TRUE(mowbite_api::Schema()["x-reasons"]["REQUEST_REFUSED"].contains("HOME_ONLY"));
+}
+
+// The host hears nothing on rpc/remote: the bridge hands it what it lets through, with the way of the answer.
+TEST_F(Core, FromAwayTheHostGetsItsCallsFromTheBridge) {
+  core_.OnMqtt("mowbite/host/status", R"({"online":true,"methods":["update.status","host.ssh"]})", true);
+  core_.Take();
+  core_.OnMqtt("rpc/remote/app-1/request", R"({"jsonrpc":"2.0","method":"update.status","params":{"a":1},"id":"u"})",
+               false, To("rpc/remote/app-1/response/t1", "c1"));
+  Outbox out = core_.Take();
+  ASSERT_EQ(out.mqtt.size(), 1u);
+  EXPECT_EQ(out.mqtt[0].topic, "mowbite/host/remote/request");
+  EXPECT_FALSE(out.mqtt[0].retain);
+  EXPECT_EQ(out.mqtt[0].correlation, "c1");
+  const Json call = Json::parse(out.mqtt[0].payload);
+  EXPECT_EQ(call.size(), 2u);
+  EXPECT_EQ(call["response_topic"], "rpc/remote/app-1/response/t1");
+  EXPECT_EQ(call["request"].dump(), R"({"jsonrpc":"2.0","method":"update.status","params":{"a":1},"id":"u"})");
+  // Over rpc/request it hears them itself.
+  core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"update.status","id":"u"})", false);
+  EXPECT_TRUE(core_.Take().mqtt.empty());
+}
+
+// An account of the app keeps its rights from away; without a password the client in the topic proves nothing.
+TEST_F(Core, FromAwayTheAppMethodsNeedTheAccountOfTheLogin) {
+  core_.OnRpcMethods("mowbite_sound", {}, "", {"talk.start"});
+  const std::string request = R"({"jsonrpc":"2.0","method":"talk.start","id":1})";
+  core_.OnMqtt("mowbite/auth/status", R"({"state":"open","app_rpc":true})", true);
+  core_.Take();
+  core_.OnMqtt("rpc/remote/d-abcdefghij/request", request, false);
+  Outbox out = core_.Take();
+  EXPECT_TRUE(out.requests.empty());
+  EXPECT_EQ(Sent(out).at("rpc/remote/d-abcdefghij/response")["error"]["data"]["reason"], "NOT_APP");
+  core_.OnMqtt("mowbite/auth/status", kLoginWithBranches, true);
+  core_.Take();
+  core_.OnMqtt("rpc/remote/d-abcdefghij/request", request, false);
+  out = core_.Take();
+  ASSERT_EQ(out.requests.size(), 1u);
+  EXPECT_EQ(out.requests[0].account, "d-abcdefghij");
+  EXPECT_TRUE(out.requests[0].remote);
+  core_.OnMqtt("rpc/remote/ha-abcdefghij/request", request, false);
+  EXPECT_TRUE(core_.Take().requests.empty());
+}
+
+TEST_F(Core, FromAwayAConfirmedMethodStillNeedsTheConfirmation) {
+  core_.OnRpcMethods("mowbite_map", {"map.replace"}, "");
+  core_.OnMqtt("mowbite/auth/status", R"({"schema":1,"state":"set","confirm":["map.replace"],"app_rpc":true})", true);
+  core_.Take();
+  core_.OnMqtt("rpc/remote/d-abcdefghij/request", R"({"jsonrpc":"2.0","method":"map.replace","id":1})", false);
+  const Outbox out = core_.Take();
+  EXPECT_TRUE(out.requests.empty());
+  EXPECT_EQ(Sent(out).at("rpc/remote/d-abcdefghij/response")["error"]["data"]["reason"], "AUTH_CONFIRM_NEEDED");
 }
 
 // The app learns of its methods by METHODS_CHANGED too: once the host writes the rights of the branches, they are

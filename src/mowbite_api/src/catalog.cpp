@@ -68,6 +68,14 @@ std::vector<Field> Answer(std::vector<Field> fields = {}, std::vector<std::strin
   return out;
 }
 
+// Of a command that sets the standing mower going.
+Field Announced() {
+  return Number("announced_s", "s",
+                 "Only over rpc/remote: how long the mower announces it (REMOTE_START) before it checks again and "
+                 "drives",
+                 false);
+}
+
 // A command of the logic: client and the params of the command, its answer, the event of its refusal and its actions.
 Command Logic(std::string name, std::string text, std::vector<Field> params, std::vector<Field> result,
               std::string refused, std::vector<CommandAction> actions, std::string offered = "") {
@@ -215,6 +223,29 @@ Field RepeaterStatus() {
                      "Why it is held, a reason of HOTSPOT; null while it starts. LOGIN with state off: the login was "
                      "opened and switched it off")),
        Integer("devices", "Devices at the access point now; nothing else about them is kept")});
+}
+
+// host.remote_*: listed by mowbite-host only where it keeps the broker of the mower.
+const char kRemoteOffered[] =
+    "while mowbite/host/status says online and lists it: a mower whose broker MowBite set up";
+
+// mowbite/host/remote, and the answer of host.remote_*; url only of host.remote_login.
+std::vector<Field> RemoteFields() {
+  return {Bool("available", "The mower can do it; false with the reason NO_TUN or NOT_IN_OS", true),
+          Bool("enabled", "It is wanted, over restarts too", true),
+          Text("state",
+               "off; held (wanted, but it does not run, reason says why); connecting (no way out to the account now); "
+               "needs_login (the owner has to sign in on the page of host.remote_login); needs_approval (the owner "
+               "has to allow the mower in the account); on",
+               true, {"off", "held", "connecting", "needs_login", "needs_approval", "on"}),
+          Nullable(Text("reason", "With held, and with off where it is not available: a reason of REMOTE_ACCESS")),
+          Nullable(Text("name",
+                        "The full name of the mower, with the name of the network it is in "
+                        "(mowbite.tail1234.ts.net); null while it is not signed in")),
+          Nullable(Text("address", "Its IPv4 address there, null while it is not signed in")),
+          Nullable(Integer("expires",
+                           "The end of the sign-in (unix s); null while it is not signed in or the account sets none")),
+          Integer("port", "The MQTT port for away from home (WebSocket) at name and address", true)};
 }
 
 const char kCameraOffered[] = "with at least one camera";
@@ -794,8 +825,21 @@ const std::vector<Field>& RobotState() {
                        UnixTime("since", "Since when it waits; unattended: since the last time someone was at it"),
                        Time("from", "The earliest start as far as it is known, null while that is open"),
                        UnixTime("until", "No start after it")})),
+      Nullable(Object("announced",
+                      "While the mower stands and announces with light and sound that it drives in seconds_left, from "
+                      "SCHEDULE_START, CONTINUE_START, HOME_START or REMOTE_START on; null otherwise. Any command, key "
+                      "or stop ends it",
+                      {Text("by", "Why: a plan, the open job goes on, home from a stand on the lawn or a command from "
+                                  "away",
+                            true, {"schedule", "continue", "home", "remote"}),
+                       Text("command", "What it does then", true,
+                            {"mowing.start", "mowing.continue", "mowing.abort", "docking.start"}),
+                       Integer("seconds_left", "Seconds until it drives")})),
       Switch("emergency", "1 while an emergency stops motion and blade"),
       Integer("emergency_reason", "The bits of the emergency (x-emergency-bits), 0 without one"),
+      Switch("emergency_home_only",
+             "1 once STOP was pressed or the mower was lifted in this emergency: emergency.reset over rpc/remote is "
+             "refused then"),
       Switch("is_charging", "1 while the mower charges on the docking station"),
       Switch("rain_detected", "1 while the rain sensor reports rain"),
       Switch("hardware", "1 while the driver of the platform reports, 0 without a platform or while it is silent"),
@@ -1016,7 +1060,8 @@ const std::vector<Command>& Commands() {
        {}},
       Logic("emergency.reset",
             "Asks the safety node to release the emergency; answers once the emergency ended, or with the refusal of "
-            "the safety node or STILL_ACTIVE with the bits that stay, after at most 5 s",
+            "the safety node or STILL_ACTIVE with the bits that stay, after at most 5 s. Over rpc/remote refused with "
+            "HOME_ONLY while emergency_home_only of robot_state is 1",
             {}, Answer({Bool("released", "Always true: the emergency ended")}),
             "EMERGENCY_RESET_REFUSED", {{"mower_logic/reset_emergency"}}),
       Logic("mowing.start", "Starts or continues the job of mowing from IDLE",
@@ -1031,15 +1076,18 @@ const std::vector<Command>& Commands() {
               "Not taken (open_mower_ros #359): -32602 with data field areas, never all areas instead; see tasks",
               {}, false, {}, ""}},
             Answer({Bool("check", "True when the reference check on the docking station comes first; its refusal "
-                                  "comes as MOWING_REFUSED event")}),
+                                  "comes as MOWING_REFUSED event"),
+                    Announced()}),
             "MOWING_REFUSED", {{kIdle + "start_mowing"}}),
       Logic("mowing.reset_job", "Drops the unfinished job in IDLE", {},
             Answer({Text("job_id", "Id of the dropped job")}), "COMMAND_REFUSED", {{kIdle + "reset_job"}}),
       Logic("mowing.pause", "Pauses mowing", {}, Answer(), "COMMAND_REFUSED", {{kMow + "pause"}}),
-      Logic("mowing.continue", "Continues mowing after a pause that waits for the user", {}, Answer(),
-            "MOWING_REFUSED", {{kMow + "continue"}}),
-      Logic("mowing.abort", "Ends mowing; the mower goes home where it docks by itself", {}, Answer(),
-            "COMMAND_REFUSED", {{kMow + "abort_mowing"}}),
+      Logic("mowing.continue", "Continues mowing after a pause that waits for the user", {},
+            Answer({Announced()}), "MOWING_REFUSED", {{kMow + "continue"}}),
+      Logic("mowing.abort",
+            "Ends mowing; the mower goes home where it docks by itself. Over rpc/remote out of a pause it ends as well "
+            "at once, only the drive home is announced",
+            {}, Answer({Announced()}), "COMMAND_REFUSED", {{kMow + "abort_mowing"}}),
       Logic("mowing.skip_area", "Skips the area being mowed",
             {Integer("area", "current_area of robot_state the client saw; another one now gives CHANGED", false)},
             Answer({Integer("area", "The area skipped, current_area before")}), "COMMAND_REFUSED",
@@ -1054,7 +1102,7 @@ const std::vector<Command>& Commands() {
             {{"mower_logic:docking/abort_docking"}}),
       Logic("docking.start",
             "Drives home from IDLE to the docking station", {},
-            Answer({}, {"DOCKING"}), "DRIVE_REFUSED", {}, "only where the OS docks by itself"),
+            Answer({Announced()}, {"DOCKING", "IDLE"}), "DRIVE_REFUSED", {}, "only where the OS docks by itself"),
       Logic("docking.test",
             "Docks by the dock camera alone from where the mower stands in front of the station, without map or "
             "position (the reason TEST at DOCKING)",
@@ -1818,7 +1866,8 @@ const std::vector<Method>& Methods() {
                Integer("leds", "LEDs on the mower"), LightQuiet(true)})),
        ""},
       {"light.set_profile", "mowbite_light",
-       "Stores the profile, all or nothing; a state left out gets its default",
+       "Stores the profile, all or nothing; a state left out gets its default. The announcement of a command from "
+       "away (REMOTE_START) always shows the default of SCHEDULE_START",
        Object("params", "The profile", {Object("profile", "An effect by state of light.get_profile")}),
        LightProfile(), ""},
       {"light.preview", "mowbite_light",
@@ -2307,6 +2356,36 @@ const std::vector<Method>& Methods() {
        "the mower is at rest (held with MOWING else). INVALID names the field in data.field",
        Object("params", "What changes", {Text("mode", "off or repeater", true, {"off", "repeater"})}),
        RepeaterStatus(), kHotspotOffered},
+      {"host.remote_get", "mowbite_host",
+       "The mower from away: a tunnel (Tailscale) into the network of the owner's account, off from the start. A "
+       "device in that network reaches the app on port 80, the pictures of the cameras and the MQTT port of the "
+       "answer, nothing else of the mower; there the methods with home_only are refused. mowbite/host/remote shows "
+       "the same, retained",
+       NoParams(), Object("result", "The way from away", RemoteFields()), kRemoteOffered},
+      {"host.remote_set", "mowbite_host",
+       "Switches it on or off; the sign-in stays. NO_TUN, NOT_IN_OS where the mower cannot do it. From away off ends "
+       "the connection it came over",
+       Object("params", "On or off", {Bool("enabled", "true: on, false: off", true)}),
+       Object("result", "As host.remote_get", RemoteFields()), kRemoteOffered},
+      {"host.remote_login", "mowbite_host",
+       "Switches it on and answers with the page where the owner signs the mower in; takes up to 30 s. Whoever opens "
+       "the page can take the mower into their network: it is only in this answer. null when it is signed in and its "
+       "end is more than 30 days away; before that the page renews the sign-in. Until the "
+       "owner is through with it (needs_login) a connection there is stays, a new one may fail; after 10 min without "
+       "it the sign-in from before is back. NO_INTERNET when no page came, else as host.remote_set",
+       NoParams(),
+       Object("result", "As host.remote_get, and the page",
+              [] {
+                auto fields = RemoteFields();
+                fields.push_back(Nullable(Text("url", "The page; null when there is nothing to do")));
+                fields.back().pattern = "^https://login\\.tailscale\\.com/";
+                return fields;
+              }()),
+       kRemoteOffered},
+      {"host.remote_forget", "mowbite_host",
+       "Signs the mower out, switches it off and deletes its key. Without the internet the account keeps the device "
+       "until its owner deletes it there",
+       NoParams(), Object("result", "As host.remote_get", RemoteFields()), kRemoteOffered},
   };
   return methods;
 }
@@ -2380,11 +2459,20 @@ const std::vector<SoundSituation>& SoundSituations() {
       {"CHARGING_DONE", "battery_percentage reaches 0.99 while charging"},
       {"EMERGENCY", "An emergency begins without LIFT or LIFT_MULTIPLE"},
       {"LIFT_TRIGGERED", "An emergency with LIFT or LIFT_MULTIPLE begins, or one of them joins it"},
-      {"SCHEDULE_START", "SCHEDULE_START, CONTINUE_START or HOME_START (then every 10 s): the mower starts by itself in "
-                         "seconds"},
+      {"SCHEDULE_START", "SCHEDULE_START, CONTINUE_START, REMOTE_START or HOME_START (then every 10 s): the mower "
+                         "starts without anyone at it in seconds"},
       {"BACKWARDS_START", "BACKWARDS_START: a path backwards of a strip begins in seconds"},
   };
   return situations;
+}
+
+bool HomeOnly(const std::string& method) {
+  static const std::set<std::string> methods = {
+      "calibration.start", "docking.test",        "host.hotspot_set",       "host.ssh",
+      "host.wifi_set",     "manual_mowing.alive", "manual_mowing.blade_on", "manual_mowing.start",
+      "setup.answer",      "setup.keep",          "setup.platform.set",     "setup.ports.listen",
+      "setup.reset",       "setup.skip",          "setup.start"};
+  return methods.count(method) != 0;
 }
 
 const Method* FindMethod(const std::string& name) {
@@ -2405,8 +2493,9 @@ const std::vector<std::string>& ReadableTopics() {
       "actions/json",           "capabilities/json",        "events/json",             "keep_out/json",
       "map/json",               "map_overlay/json",         "params/json",             "position/json",
       "robot_state/json",       "sensor_infos/json",        "sensors/#",               "setup/json",
-      "version/json",           "mowbite/bridge/status",    "mowbite/hold",            "mowbite/host/status",
-      "mowbite/update/status",  "mowbite/planner/progress", "mowbite/schedule/ready", "mowbite/sound/talk"};
+      "version/json",           "mowbite/bridge/status",    "mowbite/hold",            "mowbite/host/remote",
+      "mowbite/host/status",    "mowbite/update/status",    "mowbite/planner/progress", "mowbite/schedule/ready",
+      "mowbite/sound/talk"};
   return topics;
 }
 

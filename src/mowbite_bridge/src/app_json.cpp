@@ -52,6 +52,10 @@ std::string RobotStateText(const RobotStateView& s) {
                {"from", s.waiting->from > 0 ? Json(s.waiting->from) : Json()},
                {"until", s.waiting->until}};
   }
+  Json announced = nullptr;
+  if (s.announced) {
+    announced = {{"by", s.announced->by}, {"command", s.announced->command}, {"seconds_left", s.announced->left}};
+  }
   return Dump(Json{{"battery_percentage", s.battery_percentage},
                    {"gps_percentage", s.gps_percentage},
                    {"current_action_progress", 0.0},
@@ -67,8 +71,10 @@ std::string RobotStateText(const RobotStateView& s) {
                    {"pause_reason", s.pause_reason},
                    {"pause_kind", s.pause_kind},
                    {"waiting", std::move(waiting)},
+                   {"announced", std::move(announced)},
                    {"emergency", Switch(s.emergency)},
                    {"emergency_reason", s.emergency_reason},
+                   {"emergency_home_only", Switch(s.emergency_home_only)},
                    {"is_charging", Switch(s.is_charging)},
                    {"rain_detected", Switch(s.rain_detected)},
                    {"hardware", Switch(s.hardware)},

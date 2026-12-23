@@ -10,6 +10,8 @@ float32 gps_percentage
 bool emergency
 # Bits as in EMERGENCY events, 0 without emergency.
 uint32 emergency_reason
+# STOP was pressed or the mower was lifted in this emergency: released only at home, not from away.
+bool emergency_home_only
 bool is_charging
 bool rain_detected
 # The driver of the platform reports (hw/status is recent).
@@ -41,6 +43,11 @@ int64 waiting_from
 int64 waiting_until
 # The run it waits to go on with, as run_id of logic/run; empty otherwise.
 string waiting_run
+# The mower stands and drives in announced_left s: by itself (schedule, continue or home) or for a command from away
+# (remote), and the command it does then; empty and 0 otherwise.
+string announced_by
+string announced_command
+int32 announced_left
 
 # The pose of the mower for the app.
 float64 pose_x

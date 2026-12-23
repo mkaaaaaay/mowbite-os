@@ -221,8 +221,28 @@ TEST(LightService, AnEmergencyAStartAndAPreviewShowAsEverInTheQuietTime) {
   service.OnEvent(Json{{"type", "SCHEDULE_START"}, {"seconds", 10}}, 11.0);
   EXPECT_EQ(service.Frame(11.0)[0], Render(DefaultProfile().at("SCHEDULE_START"), 10, 0)[0]);
   service.OnEvent(Json{{"type", "SCHEDULE_START_CANCELED"}}, 11.5);
+  // A command from away as well, and only its own end takes it away.
+  service.OnEvent(Json{{"type", "REMOTE_START"}, {"seconds", 10}}, 11.5);
+  service.OnEvent(Json{{"type", "SCHEDULE_START_CANCELED"}}, 11.5);
+  EXPECT_EQ(service.Frame(11.5)[0], Render(DefaultProfile().at("SCHEDULE_START"), 10, 0)[0]);
+  service.OnEvent(Json{{"type", "REMOTE_CANCELED"}}, 11.6);
+  EXPECT_EQ(service.Frame(11.6)[0], Rgb{});
   ASSERT_TRUE(service.Call("light.preview", Json{{"effect", kOrange}}, 12.0)->ok);
   EXPECT_EQ(service.Frame(12.0)[0], (Rgb{255, 136, 0}));
+}
+
+TEST(LightService, NoProfileHidesTheAnnouncementOfACommandFromAway) {
+  LightService service(Config());
+  service.SetRobotState("IDLE", false, false, 0.8);
+  Json dark = kOrange;
+  dark["brightness"] = 0;
+  ASSERT_TRUE(service.Call("light.set_profile", Json{{"profile", {{"SCHEDULE_START", dark}}}}, 0)->ok);
+  service.OnEvent(Json{{"type", "REMOTE_START"}, {"seconds", 10}}, 1.0);
+  EXPECT_EQ(service.Frame(1.0)[0], Render(DefaultProfile().at("SCHEDULE_START"), 10, 0)[0]);
+  EXPECT_NE(service.Frame(1.0)[0], Rgb{});
+  // A start of the schedule keeps to the profile.
+  service.OnEvent(Json{{"type", "SCHEDULE_START"}, {"seconds", 10}}, 20.0);
+  EXPECT_EQ(service.Frame(20.0)[0], Rgb{});
 }
 
 // The driver's emergency and a robot_state that stopped coming show as the emergency, before the logic tells it.

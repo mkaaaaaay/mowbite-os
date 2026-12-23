@@ -209,17 +209,17 @@ class ObstaclePart {
   // mowing.continue in a hold: the things that held it and lie out of view now count no more until a sensor sees them
   // again, and the hold ends. False, and nothing changes, while one of them is in view, or while the status is stale
   // and so tells nothing of where they are. A hold nothing holds any more ends with it also on a stale status: the
-  // sensors failing holds the mower no more than it starts a hold.
-  bool Waive();
+  // sensors failing holds the mower no more than it starts a hold. Without act only whether it would.
+  bool Waive(bool act = true);
   // A start of mowing: of what holds the mower a person or animal counts, an object only if objects is set (the way out
   // of the station leads forwards; objects hold only ahead of the nose, and mowing holds for them as before).
   // mowing.start lets go what of that lies out of view, like Waive; false, and nothing changes, while one is in view
-  // or the status with one of them is stale.
-  bool WaiveForStart(bool objects);
+  // or the status with one of them is stale. Without act only whether it would.
+  bool WaiveForStart(bool objects, bool act = true);
   // OBSTACLE while such a thing holds the mower, else empty: a run of the schedule waives nothing.
   Reason StartProblem(bool objects) const;
   // WaiveForStart for a start the user asked for: empty when it may go, else OBSTACLE.
-  Reason LetGoForStart(bool objects);
+  Reason LetGoForStart(bool objects, bool act = true);
   std::vector<ObstacleNote> TakeNotes();
 
   // In a hold of objects alone that stood avoid_wait s and was not refused: the circles to keep out of around them;

@@ -54,7 +54,7 @@ std::optional<SessionRecord> ParseSession(const std::string& text) {
   };
   return SessionRecord{state->get<std::string>(), job_id->get<std::string>(), boot_id->get<std::string>(),
                        since->get<int64_t>(), clean->get<bool>(), flag("emergency"), flag("charging"), flag("waiting"),
-                       flag("drivers_off")};
+                       flag("drivers_off"), flag("home_only")};
 }
 
 std::string SessionText(const SessionRecord& record) {
@@ -66,7 +66,8 @@ std::string SessionText(const SessionRecord& record) {
                         {"emergency", record.emergency},
                         {"charging", record.charging},
                         {"waiting", record.waiting},
-                        {"drivers_off", record.drivers_off}}
+                        {"drivers_off", record.drivers_off},
+                        {"home_only", record.home_only}}
              .dump() +
          "\n";
 }

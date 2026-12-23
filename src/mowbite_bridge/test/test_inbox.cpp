@@ -50,6 +50,12 @@ TEST(Inbox, AStopGoesInAndFirstWhenTheRestIsFull) {
   }
 }
 
+TEST(Inbox, ARequestFromAwayMayBeAsBigAsOneFromHome) {
+  Inbox inbox;
+  EXPECT_TRUE(inbox.Post(Message("rpc/remote/app-1/request", kMaxRequestBytes)));
+  EXPECT_FALSE(inbox.Post(Message("rpc/remote/app-1/request", kMaxRequestBytes + 1)));
+}
+
 TEST(Inbox, AStopIsNextWhileTheRestIsWorkedOn) {
   Inbox inbox;
   for (int i = 0; i < 3; ++i) EXPECT_TRUE(inbox.Post(Message(kHostStatusTopic)));
@@ -60,7 +66,8 @@ TEST(Inbox, AStopIsNextWhileTheRestIsWorkedOn) {
 
 TEST(Inbox, AStopEndsTheCommandsBeforeItAndNoneAfter) {
   Inbox inbox;
-  const Topics commands = {"action", "teleop", kRequestTopic, kConfirmedTopic, "rpc/app/d-abcdefghij/request"};
+  const Topics commands = {"action", "teleop", kRequestTopic, kConfirmedTopic, "rpc/app/d-abcdefghij/request",
+                           "rpc/remote/app-1/request"};
   const Topics host = {kAuthStatusTopic, kHostStatusTopic, kHostEventTopic, kHostRouteTopic, kHostCellularTopic};
   for (const Topics& topics : {commands, host}) {
     for (const auto& topic : topics) EXPECT_TRUE(inbox.Post(Message(topic)));
@@ -91,6 +98,7 @@ TEST(Inbox, AStopLeavesTheCommandsThatOnlyEndSomething) {
   post(inbox, "action", "mowing.pause");
   post(inbox, "action", "mower_logic:mowing/pause");
   post(inbox, app, request("mowing.reset_job"));
+  post(inbox, "rpc/remote/app-1/request", request("docking.abort"));
   post(inbox, kConfirmedTopic, request("manual_mowing.blade_off"));
   // None of these.
   post(inbox, "action", "mowing.start");
@@ -103,7 +111,8 @@ TEST(Inbox, AStopLeavesTheCommandsThatOnlyEndSomething) {
   post(inbox, "teleop", "mowing.abort");
   EXPECT_TRUE(inbox.Post(Message(kStopTopic)));
   EXPECT_EQ(inbox.TakeDropped(), 8u);
-  EXPECT_EQ(TakeAll(inbox), (Topics{kStopTopic, kRequestTopic, "action", "action", app, kConfirmedTopic}));
+  EXPECT_EQ(TakeAll(inbox), (Topics{kStopTopic, kRequestTopic, "action", "action", app, "rpc/remote/app-1/request",
+                                     kConfirmedTopic}));
 }
 
 // The broker sends it again at every connect, and it stops nothing.

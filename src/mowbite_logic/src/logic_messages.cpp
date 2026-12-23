@@ -152,6 +152,7 @@ mowbite_msgs::msg::RobotState ToMessage(const RobotStateData& state) {
   msg.pause_kind = state.pause_kind;
   msg.battery_percentage = state.battery_percentage;
   msg.emergency = state.emergency;
+  msg.emergency_home_only = state.emergency_home_only;
   msg.emergency_reason = static_cast<uint32_t>(state.emergency_reason);
   msg.is_charging = state.is_charging;
   msg.rain_detected = state.rain_detected;
@@ -164,6 +165,11 @@ mowbite_msgs::msg::RobotState ToMessage(const RobotStateData& state) {
   msg.pos_accuracy = state.pos_accuracy;
   msg.heading_accuracy = state.heading_accuracy;
   msg.heading_valid = state.heading_valid;
+  if (state.announced) {
+    msg.announced_by = state.announced->by;
+    msg.announced_command = state.announced->command;
+    msg.announced_left = state.announced->seconds_left;
+  }
   if (state.waiting) {
     msg.waiting_for = state.waiting->what;
     msg.waiting_since = state.waiting->since;

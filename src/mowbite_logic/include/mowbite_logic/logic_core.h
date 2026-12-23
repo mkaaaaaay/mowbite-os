@@ -32,6 +32,7 @@
 #include "mowbite_logic/reasons.h"
 #include "mowbite_logic/recording_part.h"
 #include "mowbite_logic/release_part.h"
+#include "mowbite_logic/remote_part.h"
 #include "mowbite_logic/schedule_part.h"
 #include "mowbite_logic/setup_part.h"
 #include "mowbite_logic/unattended_part.h"
@@ -355,8 +356,15 @@ class LogicCore {
   // the announcement (CONTINUE_START) or tries again later. Then as for a start of the schedule.
   bool ContinueDue(double now_s) const;
   void ContinueRun(const Reason& node_problem, double now_s);
-  // A button of the mower was pressed or an app changes something: someone is there (UnattendedPart, G100).
+  // A button of the mower was pressed or a command came: someone is there (UnattendedPart, G100); a command from away
+  // that is announced does not begin.
   void OnTouched();
+  // A command over rpc/remote: as Command, but one that sets a standing mower going is announced for kAnnounceS first
+  // (REMOTE_START, announced_s in the result; AlignDone after it), and emergency.reset is refused with HOME_ONLY once
+  // STOP or a lift was in the emergency (RemotePart, G101 and G102).
+  CommandOutcome RemoteCommand(const std::string& name, const json& params, const Reason& node_problem);
+  // Whether the emergency at the end before was one to release only at home; told before the first report.
+  void RestoreHomeOnly(bool home_only);
   // The mower goes home by itself now: the node calls UnattendedHome with node_problem as for docking.start, which
   // begins the announcement (HOME_START), after it the drive, or tries again later.
   bool UnattendedDue(double now_s) const;
@@ -559,6 +567,8 @@ class LogicCore {
   }
 
   RobotStateData RobotState() const;
+  // What the mower announces now and how long still; nothing without.
+  std::optional<AnnouncedData> Announced() const;
   std::vector<Action> Actions() const;
   std::vector<SensorDefinition> Sensors() const;
   std::vector<SensorReading> Readings() const;
@@ -814,6 +824,9 @@ class LogicCore {
   SchedulePart schedule_;
   ContinuePart continue_;
   UnattendedPart unattended_;
+  RemotePart remote_;
+  // The time of the last tick.
+  double tick_s_ = 0;
   ObstaclePart obstacle_part_;
   ObstaclePart local_obstacles_;
   // The clock and the datum the sunset needs.

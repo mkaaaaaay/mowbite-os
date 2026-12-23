@@ -460,7 +460,7 @@ void SoundService::OnEvent(const Json& event, double now) {
     Announce("RAIN_DETECTED", now);
   } else if (type == "DOCKING_FAILED") {
     Announce("DOCKING_FAILED", now);
-  } else if (type == "SCHEDULE_START" || type == "CONTINUE_START") {
+  } else if (type == "SCHEDULE_START" || type == "CONTINUE_START" || type == "REMOTE_START") {
     Announce("SCHEDULE_START", now);
   } else if (type == "HOME_START") {
     Announce("SCHEDULE_START", now);
@@ -552,7 +552,8 @@ bool SoundService::Announce(const std::string& situation, double now) {
     return true;
   }
   if (!Active(situation)) return false;
-  const auto last = last_played_.find(situation);
+  // Every drive that is announced is heard, also one soon after another that was canceled.
+  const auto last = situation == "SCHEDULE_START" ? last_played_.end() : last_played_.find(situation);
   if (last != last_played_.end() && now - last->second < config_.min_gap) return false;
   last_played_[situation] = now;
   sink_->Play(CueOf(situation, gain));

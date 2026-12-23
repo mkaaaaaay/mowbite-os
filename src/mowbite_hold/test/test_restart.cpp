@@ -205,6 +205,8 @@ TEST(ParseSession, EmergencyChargingAndWaiting) {
   EXPECT_TRUE(parsed->charging);
   EXPECT_TRUE(parsed->waiting);
   EXPECT_TRUE(parsed->drivers_off);
+  EXPECT_FALSE(parsed->home_only);
+  EXPECT_TRUE(ParseSession(SessionText({"IDLE", "", kBoot, 5, false, true, false, false, false, true}))->home_only);
   // A file of an older OS has none of them; anything but true counts as false.
   const auto older = ParseSession(R"({"state": "IDLE", "job_id": "", "boot_id": "b", "since": 1, "clean": false,
                                       "emergency": 1})");
@@ -213,6 +215,7 @@ TEST(ParseSession, EmergencyChargingAndWaiting) {
   EXPECT_FALSE(older->charging);
   EXPECT_FALSE(older->waiting);
   EXPECT_FALSE(older->drivers_off);
+  EXPECT_FALSE(older->home_only);
 }
 
 TEST(ParseSession, RefusesWhatIsNoSession) {

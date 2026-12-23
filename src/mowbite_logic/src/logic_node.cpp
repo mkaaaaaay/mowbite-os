@@ -439,6 +439,7 @@ void LogicNode::OnHardwareStatus(const mowbite_msgs::msg::HardwareStatus& msg) {
     last_hw_ = hw.time_s;
     hw_late_ = false;
     blade_reported_on_ = msg.blade_on;
+    latch_count_ = msg.latch_count;
   }
   Step();
 }
@@ -519,9 +520,14 @@ void LogicNode::OnCommandRpc(const mowbite_msgs::msg::RpcRequest& request, const
     return;
   }
   CommandOutcome outcome;
+  // From away STOP pressed meanwhile wins: the driver refuses the release.
+  uint32_t latch_count = 0;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    outcome = core_.Call<&LogicCore::Command>(command.name, params, NodeProblemLocked(command.name));
+    const Reason problem = NodeProblemLocked(command.name);
+    outcome = request.remote ? core_.Call<&LogicCore::RemoteCommand>(command.name, params, problem)
+                             : core_.Call<&LogicCore::Command>(command.name, params, problem);
+    if (request.remote) latch_count = latch_count_;
     AddManualLimits(command.name, &outcome);
   }
   const std::string client = outcome.invalid.empty() && params.is_object() ? params.value("client", "") : "";
@@ -531,7 +537,7 @@ void LogicNode::OnCommandRpc(const mowbite_msgs::msg::RpcRequest& request, const
                     json{{"field", outcome.invalid_field}}.dump());
   } else if (outcome.release) {
     RCLCPP_INFO(get_logger(), "%s%s", command.name.c_str(), ClientSuffix(client).c_str());
-    ReleaseEmergency(request.id);
+    ReleaseEmergency(request.id, latch_count);
   } else {
     PublishOutcome(request.id, command.name, client, outcome);
   }
@@ -1158,6 +1164,9 @@ void LogicNode::JudgeRestart(const std::string& crash_record) {
   }
   held = held || verdict.hold;
   core_.Call<&LogicCore::SetRestartHold>(held);
+  // What cannot be read counts as one with STOP.
+  core_.Call<&LogicCore::RestoreHomeOnly>(session.record ? session.record->emergency && session.record->home_only
+                                                         : session.present);
   if (verdict.cause != mowbite_hold::Cause::kNone) {
     const auto& stall = verdict.stalled;
     restart_report_ = RestartReport{
@@ -1179,10 +1188,10 @@ void LogicNode::JudgeRestart(const std::string& crash_record) {
   WriteSession(false);
 }
 
-// os-session.json with state, job, emergency, charging and waiting now, when they changed, clean is new or the last
-// write failed. Without the writer (start and stop) here; else through it, waited for only when this record begins a
-// restart hold, so it is on disk before what it guards acts (G35). False when that wait failed or took longer than
-// kWriterStuckMs. Without the mutex.
+// os-session.json with state, job, emergency, charging, waiting and home_only now, when they changed, clean is new or
+// the last write failed. Without the writer (start and stop) here; else through it, waited for only when this record
+// begins a restart hold, so it is on disk before what it guards acts (G35). False when that wait failed or took longer
+// than kWriterStuckMs. Without the mutex.
 bool LogicNode::WriteSession(bool clean) {
   if (session_path_.empty()) return true;
   mowbite_hold::SessionRecord record;
@@ -1198,12 +1207,14 @@ bool LogicNode::WriteSession(bool clean) {
               state.is_charging,
               state.waiting.has_value(),
               // A restart hold that stands goes on, also where only this record tells of it.
-              drivers_off_ && !core_.View().RestartHeld()};
+              drivers_off_ && !core_.View().RestartHeld(),
+              state.emergency_home_only};
   }
   if (session_failed_) session_.reset();
   if (session_ && session_->state == record.state && session_->job_id == record.job_id && session_->clean == clean &&
       session_->emergency == record.emergency && session_->charging == record.charging &&
-      session_->waiting == record.waiting && session_->drivers_off == record.drivers_off) {
+      session_->waiting == record.waiting && session_->drivers_off == record.drivers_off &&
+      session_->home_only == record.home_only) {
     return true;
   }
   const std::string text = mowbite_hold::SessionText(record);
@@ -1402,7 +1413,7 @@ void LogicNode::OnStateTimer() {
   // The state after Step: one taken before it could undo what Step just sent.
   std::lock_guard<std::mutex> lock(mutex_);
   const RobotStateData state = core_.View().RobotState();
-  sent_state_.emplace(state.state, state.sub_state, state.starting);
+  sent_state_.emplace(state.state, state.sub_state, state.starting, state.announced.has_value());
   robot_state_pub_->publish(ToMessage(state));
 }
 
@@ -2037,8 +2048,8 @@ void LogicNode::Step() {
 // Called with the mutex held.
 void LogicNode::PublishStateIfChangedLocked() {
   const RobotStateData state = core_.View().RobotState();
-  if (sent_state_ == std::tuple(state.state, state.sub_state, state.starting)) return;
-  sent_state_.emplace(state.state, state.sub_state, state.starting);
+  if (sent_state_ == std::tuple(state.state, state.sub_state, state.starting, state.announced.has_value())) return;
+  sent_state_.emplace(state.state, state.sub_state, state.starting, state.announced.has_value());
   robot_state_pub_->publish(ToMessage(state));
 }
 

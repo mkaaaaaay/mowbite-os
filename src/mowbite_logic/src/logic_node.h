@@ -570,6 +570,8 @@ class LogicNode : public rclcpp::Node {
   double blade_sent_s_ = 0;
   // blade_on of the last hw/status.
   bool blade_reported_on_ = false;
+  // latch_count of the last hw/status.
+  uint32_t latch_count_ = 0;
   // The blade a setup step asks for in its setup/motion: speed, height, lease (0: the defaults); and whether its one
   // lease without renewal went out.
   uint8_t setup_blade_percent_ = 0;
@@ -631,7 +633,7 @@ class LogicNode : public rclcpp::Node {
 
   rclcpp::Publisher<mowbite_msgs::msg::RobotState>::SharedPtr robot_state_pub_;
   // State, sub-state and starting of the last robot_state sent.
-  std::optional<std::tuple<std::string, std::string, bool>> sent_state_;
+  std::optional<std::tuple<std::string, std::string, bool, bool>> sent_state_;
   rclcpp::Publisher<mowbite_msgs::msg::ActionList>::SharedPtr actions_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::SensorSpec>::SharedPtr sensor_info_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::SensorValue>::SharedPtr sensor_value_pub_;
