@@ -50,6 +50,7 @@ if(BUILD_TESTING)
   add_journaled_launch_test(test/test_localization_quality.py TIMEOUT 600)
   add_journaled_launch_test(test/test_course_guard.py TIMEOUT 180)
   add_journaled_launch_test(test/test_align.py TIMEOUT 180)
+  add_journaled_launch_test(test/test_align_sight.py TIMEOUT 180)
   add_journaled_launch_test(test/test_spot_slip.py TIMEOUT 180)
   # The driver contract and the setup program once for each case test/contract_<platform>.py.
   file(GLOB cases CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/test/contract_*.py)
