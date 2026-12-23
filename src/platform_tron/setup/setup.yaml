@@ -170,14 +170,21 @@ steps:
         name: Stopp ohne Sollwert
         help: >-
           Die Räder drehen langsam, dann schweigt die Steuerung nach dem letzten Fahrbefehl, mehrmals hintereinander.
-          Die Platine muss die Räder nach ihrer eigenen Frist von selbst anhalten und darf nicht wieder anfahren.
-        fix: Hält die Platine nicht an, den Mäher nicht fahren lassen und die Einstellungen der Platine prüfen.
+          Die Platine muss die Räder jedes Mal nach Ablauf ihrer Frist von selbst anhalten. Erst in der nächsten Runde
+          laufen sie von selbst wieder an. Das gehört zum Test. Fass die Räder erst an, wenn der Schritt beendet ist.
+        fix: >-
+          Hält die Platine die Räder nicht an oder laufen sie unerwartet wieder an, lass den Mäher nicht fahren und
+          prüfe die Einstellungen der Platine.
       en:
         name: Stop without setpoint
         help: >-
-          The wheels turn slowly, then the control stays silent after the last drive command, several times. The
-          board has to stop the wheels by itself within its own limit and must not start again.
-        fix: If the board does not stop, don't let the mower drive; check the settings of the board.
+          The wheels turn slowly, then the controller goes silent after the last drive command, several times in a
+          row. The board must stop the wheels on its own each time once its time limit expires. They don't start
+          turning again on their own until the next round. This is part of the test. Don't touch the wheels until the
+          step is finished.
+        fix: >-
+          If the board doesn't stop the wheels or they start turning again unexpectedly, don't let the mower drive.
+          Check the board settings.
   # Two rounds: the start gives the driver three restarts in a row.
   - id: fw_driver_end
     stage: firmware
