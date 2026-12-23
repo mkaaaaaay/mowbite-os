@@ -462,6 +462,8 @@ class FirstInstallTest(ComponentBase):
         inbox = next(c for c in self.updater._candidates if c["revision"] == A)
 
         class Net:
+            listed, download = (), None
+
             def candidates(self, channel):
                 return [{**inbox, "revision": B, "serial": inbox["serial"] + 1, "from": "net"}]
 

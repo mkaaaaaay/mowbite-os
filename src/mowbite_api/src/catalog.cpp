@@ -604,7 +604,8 @@ Field Available() {
                         Text("result", "How the attempt ended", false, {"rolled_back", "failed"}),
                         Time("t", "When, null for a reason reckoned from the installed OS (kept nowhere)")})),
        Text("from", "Where it was found: the inbox on the mower or the net (the release index)", false,
-            {"inbox", "net"})}));
+            {"inbox", "net"}),
+       Bool("news", "Whether update.news has something to tell of it", false)}));
 }
 
 // The release index on the net the updater asks every 6 h and on update.check.
@@ -614,6 +615,16 @@ Field UpdateOrigin() {
       {Text("channel", "stable, or preview for previews as well", true, {"stable", "preview"}),
        Nullable(Text("url", "The address of the index, null without one")),
        Bool("downloading", "Whether the index or a bundle is being downloaded"),
+       Nullable(Object(
+           "download",
+           "The bundle being downloaded, told at most once a second; null without one. One that broke off goes on "
+           "where it was after 1, 5 and 15 min (after 1 min as long as more of it comes), then with the next asking; "
+           "between them download is null and result says why",
+           {Component(), Text("revision", "Its revision"), Version(),
+            Integer("bytes", "The bytes of it that are there"), Integer("size", "Its bytes"),
+            Integer("percent", "How far, 0 to 100"),
+            Bool("resumed", "Whether it went on with an earlier part")},
+           false)),
        Text("result",
             "How the last asking ended; absent before the first. wifi_wait: the index came, a bundle waits for WLAN "
             "(updates_cellular of host.cellular_set) and is asked for again once the data leave the modem",
@@ -2189,6 +2200,17 @@ const std::vector<Method>& Methods() {
        "6 h; a bundle newer than what runs is downloaded, never installed by that. Over the modem only with "
        "updates_cellular of host.cellular_set, else the download waits for WLAN",
        UpdateParams({}), UpdateStatus(), kHostOffered},
+      {"update.news", "mowbite_host",
+       "What the releases after the one that runs up to the available one bring, for the screen of the update; of the "
+       "chosen channel and this platform, as their release index tells it",
+       UpdateParams({Component()}, true),
+       Object("result", "The news",
+              {Component(), Nullable(Text("revision", "The available revision, null without one")),
+               Rows("news", "The releases with a text, newest first, at most 10",
+                    {Text("revision", "Its revision"), Version(), Time("date", "When it was built"),
+                     Object("notes", "What it brings, plain text, one thing a line",
+                            {Text("de", "German"), Text("en", "English")})})}),
+       kHostOffered},
       {"update.set_channel", "mowbite_host",
        "Chooses which releases of the index count: stable, or preview for previews as well; then asks the index",
        UpdateParams({Text("channel", "stable or preview", true, {"stable", "preview"})}, true), UpdateStatus(),

@@ -204,6 +204,9 @@ class RequestTest(HostBase):
         self.bundle(A)
         result = self.answer("update.check")["result"]
         self.assertEqual(result["components"][0]["available"]["revision"], A)
+        self.assertEqual(self.answer("update.news", {"component": "os"})["result"],
+                         {"component": "os", "revision": A, "news": []})
+        self.assertEqual(self.answer("update.news")["error"]["code"], -32602)
         result = self.answer("update.set_auto", {"enabled": True, "from": "01:00"})["result"]
         self.assertEqual(result["auto"], {"enabled": True, "from": "01:00", "to": "05:00"})
         self.answer("update.start", {"component": "os", "app_version": "1.4.0"})

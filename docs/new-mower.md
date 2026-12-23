@@ -644,8 +644,10 @@ Any tool that stops the OS directly (such as `mowbite-measure` on the Tron) must
   (`docker/mower/mosquitto.conf`). A Compose stack may use any static server that enforces these rules.
 - Bundles (`platform/tron/bundle/`): built with `make-bundle.sh` (OS), `make-planner-bundle.sh`, `make-app-bundle.sh`,
   and `make-host-bundle.sh`, signed with `sign-bundle.sh`, then dropped into the inbox or published with `publish.py`
-  (`preview` channel by default; promoted to `stable` only explicitly). The index keeps the ten newest versions per
-  component and channel, so newer previews never drop a `stable` version, nor the planner and app its OS brings.
+  (`preview` channel by default; promoted to `stable` only explicitly). An OS needs `--notes`, a JSON file with what it
+  brings for its users in German and English; the app shows it before the update. The index keeps the ten newest
+  versions per component and channel, so newer previews never drop a `stable` version, nor the planner and app its OS
+  brings.
 
 ### 4.5 Rootfs pitfalls
 

@@ -50,6 +50,8 @@ class Inbox:
         # Bundles read without an index: (name, size, mtime_ns, size and mtime_ns of the .sig or None) -> candidate or
         # None when it is no good bundle.
         self._read = {}
+        # The entries of the index at the last candidates(), also those without their file.
+        self.indexed = []
 
     def _stage(self, name):
         return os.path.join(self.paths.stage, "check-" + name.replace("/", "_"))
@@ -114,9 +116,11 @@ class Inbox:
 
     # The candidates in the inbox: [{component, revision, serial, date, size, path, sha256?, fields of FIELDS}].
     def candidates(self):
+        self.indexed = []
         if not os.path.isdir(self.folder):
             return []
         indexed = self._index()
+        self.indexed = indexed or []
         if indexed is not None:
             return [entry for entry in indexed
                     if entry["component"] in bundle.MAX_BUNDLE and files.regular(entry["path"])]

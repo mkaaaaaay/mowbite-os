@@ -22,8 +22,8 @@ SCHEMA = 1
 HOST_STATUS = "mowbite/host/status"
 UPDATE_STATUS = "mowbite/update/status"
 METHODS = ("host.confirm_start", "host.hardware", "host.kernel_probe", "host.restart_os", "host.ssh",
-           "host.usb_mode", "host.wifi_scan", "host.wifi_set", "update.abort", "update.check", "update.rollback",
-           "update.set_auto", "update.set_channel", "update.start", "update.status")
+           "host.usb_mode", "host.wifi_scan", "host.wifi_set", "update.abort", "update.check", "update.news",
+           "update.rollback", "update.set_auto", "update.set_channel", "update.start", "update.status")
 # Only on a mower with a modem (modem.HARDWARE of its platform).
 CELLULAR_METHODS = ("host.cellular_get", "host.cellular_restart", "host.cellular_set", "host.esim_add",
                     "host.esim_delete", "host.esim_disable", "host.esim_enable", "host.esim_list", "host.esim_rename")
@@ -148,6 +148,7 @@ class Host:
             "update.abort": lambda p: self.updater.abort(),
             "update.rollback": self._update_rollback,
             "update.check": lambda p: self.updater.check(fetch=True),
+            "update.news": lambda p: self.updater.news(_text(p, "component")),
             "update.set_auto": self._set_auto,
             "update.set_channel": lambda p: self.updater.set_channel(_text(p, "channel")),
             "host.restart_os": self._restart_os,
@@ -599,6 +600,8 @@ class Host:
                 self._step("first", self.updater.first_install)
                 self._step("trial", self._hold_trial)
                 self._step("wifi", self.wifi.look)
+                if self.updater.part_due():
+                    self._step("check", lambda: self.updater.check(fetch=True))
                 if now >= next_wifi_wait and self._download_waits():
                     next_wifi_wait = now + WIFI_WAIT_RETRY
                     self._step("check", lambda: self.updater.check(fetch=True))

@@ -22920,6 +22920,10 @@
                       "null"
                     ]
                   },
+                  "news": {
+                    "description": "Whether update.news has something to tell of it",
+                    "type": "boolean"
+                  },
                   "revision": {
                     "description": "The revision",
                     "type": "string"
@@ -23165,6 +23169,10 @@
                     "string",
                     "null"
                   ]
+                },
+                "news": {
+                  "description": "Whether update.news has something to tell of it",
+                  "type": "boolean"
                 },
                 "revision": {
                   "description": "The revision",
@@ -23486,6 +23494,62 @@
             "checked_at": {
               "description": "When it was last asked, unix s; absent before the first",
               "type": "integer"
+            },
+            "download": {
+              "additionalProperties": false,
+              "description": "The bundle being downloaded, told at most once a second; null without one. One that broke off goes on where it was after 1, 5 and 15 min (after 1 min as long as more of it comes), then with the next asking; between them download is null and result says why",
+              "properties": {
+                "bytes": {
+                  "description": "The bytes of it that are there",
+                  "type": "integer"
+                },
+                "component": {
+                  "description": "The component",
+                  "enum": [
+                    "os",
+                    "planner",
+                    "app",
+                    "host"
+                  ],
+                  "type": "string"
+                },
+                "percent": {
+                  "description": "How far, 0 to 100",
+                  "type": "integer"
+                },
+                "resumed": {
+                  "description": "Whether it went on with an earlier part",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "Its revision",
+                  "type": "string"
+                },
+                "size": {
+                  "description": "Its bytes",
+                  "type": "integer"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "component",
+                "revision",
+                "version",
+                "bytes",
+                "size",
+                "percent",
+                "resumed"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "downloading": {
               "description": "Whether the index or a bundle is being downloaded",
@@ -23737,6 +23801,10 @@
                       "null"
                     ]
                   },
+                  "news": {
+                    "description": "Whether update.news has something to tell of it",
+                    "type": "boolean"
+                  },
                   "revision": {
                     "description": "The revision",
                     "type": "string"
@@ -23982,6 +24050,10 @@
                     "string",
                     "null"
                   ]
+                },
+                "news": {
+                  "description": "Whether update.news has something to tell of it",
+                  "type": "boolean"
                 },
                 "revision": {
                   "description": "The revision",
@@ -24304,6 +24376,62 @@
               "description": "When it was last asked, unix s; absent before the first",
               "type": "integer"
             },
+            "download": {
+              "additionalProperties": false,
+              "description": "The bundle being downloaded, told at most once a second; null without one. One that broke off goes on where it was after 1, 5 and 15 min (after 1 min as long as more of it comes), then with the next asking; between them download is null and result says why",
+              "properties": {
+                "bytes": {
+                  "description": "The bytes of it that are there",
+                  "type": "integer"
+                },
+                "component": {
+                  "description": "The component",
+                  "enum": [
+                    "os",
+                    "planner",
+                    "app",
+                    "host"
+                  ],
+                  "type": "string"
+                },
+                "percent": {
+                  "description": "How far, 0 to 100",
+                  "type": "integer"
+                },
+                "resumed": {
+                  "description": "Whether it went on with an earlier part",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "Its revision",
+                  "type": "string"
+                },
+                "size": {
+                  "description": "Its bytes",
+                  "type": "integer"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "component",
+                "revision",
+                "version",
+                "bytes",
+                "size",
+                "percent",
+                "resumed"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "downloading": {
               "description": "Whether the index or a bundle is being downloaded",
               "type": "boolean"
@@ -24400,6 +24528,114 @@
         "components",
         "auto",
         "last"
+      ],
+      "type": "object"
+    },
+    "update.news.params": {
+      "additionalProperties": false,
+      "description": "The params of update.news: app_version and the fields of the call",
+      "properties": {
+        "app_version": {
+          "description": "Version of the app that calls, e.g. 1.4.0 or 1.5.0-beta.2",
+          "type": "string"
+        },
+        "component": {
+          "description": "The component",
+          "enum": [
+            "os",
+            "planner",
+            "app",
+            "host"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "component"
+      ],
+      "type": "object"
+    },
+    "update.news.result": {
+      "additionalProperties": false,
+      "description": "The result of update.news: The news",
+      "properties": {
+        "component": {
+          "description": "The component",
+          "enum": [
+            "os",
+            "planner",
+            "app",
+            "host"
+          ],
+          "type": "string"
+        },
+        "news": {
+          "description": "The releases with a text, newest first, at most 10",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "date": {
+                "description": "When it was built",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "x-unit": "unix s"
+              },
+              "notes": {
+                "additionalProperties": false,
+                "description": "What it brings, plain text, one thing a line",
+                "properties": {
+                  "de": {
+                    "description": "German",
+                    "type": "string"
+                  },
+                  "en": {
+                    "description": "English",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "de",
+                  "en"
+                ],
+                "type": "object"
+              },
+              "revision": {
+                "description": "Its revision",
+                "type": "string"
+              },
+              "version": {
+                "description": "Its version, null for os",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "revision",
+              "version",
+              "date",
+              "notes"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "description": "The available revision, null without one",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "component",
+        "revision",
+        "news"
       ],
       "type": "object"
     },
@@ -24575,6 +24811,10 @@
                       "null"
                     ]
                   },
+                  "news": {
+                    "description": "Whether update.news has something to tell of it",
+                    "type": "boolean"
+                  },
                   "revision": {
                     "description": "The revision",
                     "type": "string"
@@ -24820,6 +25060,10 @@
                     "string",
                     "null"
                   ]
+                },
+                "news": {
+                  "description": "Whether update.news has something to tell of it",
+                  "type": "boolean"
                 },
                 "revision": {
                   "description": "The revision",
@@ -25141,6 +25385,62 @@
             "checked_at": {
               "description": "When it was last asked, unix s; absent before the first",
               "type": "integer"
+            },
+            "download": {
+              "additionalProperties": false,
+              "description": "The bundle being downloaded, told at most once a second; null without one. One that broke off goes on where it was after 1, 5 and 15 min (after 1 min as long as more of it comes), then with the next asking; between them download is null and result says why",
+              "properties": {
+                "bytes": {
+                  "description": "The bytes of it that are there",
+                  "type": "integer"
+                },
+                "component": {
+                  "description": "The component",
+                  "enum": [
+                    "os",
+                    "planner",
+                    "app",
+                    "host"
+                  ],
+                  "type": "string"
+                },
+                "percent": {
+                  "description": "How far, 0 to 100",
+                  "type": "integer"
+                },
+                "resumed": {
+                  "description": "Whether it went on with an earlier part",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "Its revision",
+                  "type": "string"
+                },
+                "size": {
+                  "description": "Its bytes",
+                  "type": "integer"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "component",
+                "revision",
+                "version",
+                "bytes",
+                "size",
+                "percent",
+                "resumed"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "downloading": {
               "description": "Whether the index or a bundle is being downloaded",
@@ -25404,6 +25704,10 @@
                       "null"
                     ]
                   },
+                  "news": {
+                    "description": "Whether update.news has something to tell of it",
+                    "type": "boolean"
+                  },
                   "revision": {
                     "description": "The revision",
                     "type": "string"
@@ -25649,6 +25953,10 @@
                     "string",
                     "null"
                   ]
+                },
+                "news": {
+                  "description": "Whether update.news has something to tell of it",
+                  "type": "boolean"
                 },
                 "revision": {
                   "description": "The revision",
@@ -25970,6 +26278,62 @@
             "checked_at": {
               "description": "When it was last asked, unix s; absent before the first",
               "type": "integer"
+            },
+            "download": {
+              "additionalProperties": false,
+              "description": "The bundle being downloaded, told at most once a second; null without one. One that broke off goes on where it was after 1, 5 and 15 min (after 1 min as long as more of it comes), then with the next asking; between them download is null and result says why",
+              "properties": {
+                "bytes": {
+                  "description": "The bytes of it that are there",
+                  "type": "integer"
+                },
+                "component": {
+                  "description": "The component",
+                  "enum": [
+                    "os",
+                    "planner",
+                    "app",
+                    "host"
+                  ],
+                  "type": "string"
+                },
+                "percent": {
+                  "description": "How far, 0 to 100",
+                  "type": "integer"
+                },
+                "resumed": {
+                  "description": "Whether it went on with an earlier part",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "Its revision",
+                  "type": "string"
+                },
+                "size": {
+                  "description": "Its bytes",
+                  "type": "integer"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "component",
+                "revision",
+                "version",
+                "bytes",
+                "size",
+                "percent",
+                "resumed"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "downloading": {
               "description": "Whether the index or a bundle is being downloaded",
@@ -26231,6 +26595,10 @@
                       "null"
                     ]
                   },
+                  "news": {
+                    "description": "Whether update.news has something to tell of it",
+                    "type": "boolean"
+                  },
                   "revision": {
                     "description": "The revision",
                     "type": "string"
@@ -26476,6 +26844,10 @@
                     "string",
                     "null"
                   ]
+                },
+                "news": {
+                  "description": "Whether update.news has something to tell of it",
+                  "type": "boolean"
                 },
                 "revision": {
                   "description": "The revision",
@@ -26797,6 +27169,62 @@
             "checked_at": {
               "description": "When it was last asked, unix s; absent before the first",
               "type": "integer"
+            },
+            "download": {
+              "additionalProperties": false,
+              "description": "The bundle being downloaded, told at most once a second; null without one. One that broke off goes on where it was after 1, 5 and 15 min (after 1 min as long as more of it comes), then with the next asking; between them download is null and result says why",
+              "properties": {
+                "bytes": {
+                  "description": "The bytes of it that are there",
+                  "type": "integer"
+                },
+                "component": {
+                  "description": "The component",
+                  "enum": [
+                    "os",
+                    "planner",
+                    "app",
+                    "host"
+                  ],
+                  "type": "string"
+                },
+                "percent": {
+                  "description": "How far, 0 to 100",
+                  "type": "integer"
+                },
+                "resumed": {
+                  "description": "Whether it went on with an earlier part",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "Its revision",
+                  "type": "string"
+                },
+                "size": {
+                  "description": "Its bytes",
+                  "type": "integer"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "component",
+                "revision",
+                "version",
+                "bytes",
+                "size",
+                "percent",
+                "resumed"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "downloading": {
               "description": "Whether the index or a bundle is being downloaded",
@@ -27073,6 +27501,10 @@
                       "null"
                     ]
                   },
+                  "news": {
+                    "description": "Whether update.news has something to tell of it",
+                    "type": "boolean"
+                  },
                   "revision": {
                     "description": "The revision",
                     "type": "string"
@@ -27318,6 +27750,10 @@
                     "string",
                     "null"
                   ]
+                },
+                "news": {
+                  "description": "Whether update.news has something to tell of it",
+                  "type": "boolean"
                 },
                 "revision": {
                   "description": "The revision",
@@ -27639,6 +28075,62 @@
             "checked_at": {
               "description": "When it was last asked, unix s; absent before the first",
               "type": "integer"
+            },
+            "download": {
+              "additionalProperties": false,
+              "description": "The bundle being downloaded, told at most once a second; null without one. One that broke off goes on where it was after 1, 5 and 15 min (after 1 min as long as more of it comes), then with the next asking; between them download is null and result says why",
+              "properties": {
+                "bytes": {
+                  "description": "The bytes of it that are there",
+                  "type": "integer"
+                },
+                "component": {
+                  "description": "The component",
+                  "enum": [
+                    "os",
+                    "planner",
+                    "app",
+                    "host"
+                  ],
+                  "type": "string"
+                },
+                "percent": {
+                  "description": "How far, 0 to 100",
+                  "type": "integer"
+                },
+                "resumed": {
+                  "description": "Whether it went on with an earlier part",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "Its revision",
+                  "type": "string"
+                },
+                "size": {
+                  "description": "Its bytes",
+                  "type": "integer"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "component",
+                "revision",
+                "version",
+                "bytes",
+                "size",
+                "percent",
+                "resumed"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "downloading": {
               "description": "Whether the index or a bundle is being downloaded",
@@ -27890,6 +28382,10 @@
                       "null"
                     ]
                   },
+                  "news": {
+                    "description": "Whether update.news has something to tell of it",
+                    "type": "boolean"
+                  },
                   "revision": {
                     "description": "The revision",
                     "type": "string"
@@ -28135,6 +28631,10 @@
                     "string",
                     "null"
                   ]
+                },
+                "news": {
+                  "description": "Whether update.news has something to tell of it",
+                  "type": "boolean"
                 },
                 "revision": {
                   "description": "The revision",
@@ -28456,6 +28956,62 @@
             "checked_at": {
               "description": "When it was last asked, unix s; absent before the first",
               "type": "integer"
+            },
+            "download": {
+              "additionalProperties": false,
+              "description": "The bundle being downloaded, told at most once a second; null without one. One that broke off goes on where it was after 1, 5 and 15 min (after 1 min as long as more of it comes), then with the next asking; between them download is null and result says why",
+              "properties": {
+                "bytes": {
+                  "description": "The bytes of it that are there",
+                  "type": "integer"
+                },
+                "component": {
+                  "description": "The component",
+                  "enum": [
+                    "os",
+                    "planner",
+                    "app",
+                    "host"
+                  ],
+                  "type": "string"
+                },
+                "percent": {
+                  "description": "How far, 0 to 100",
+                  "type": "integer"
+                },
+                "resumed": {
+                  "description": "Whether it went on with an earlier part",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "Its revision",
+                  "type": "string"
+                },
+                "size": {
+                  "description": "Its bytes",
+                  "type": "integer"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "component",
+                "revision",
+                "version",
+                "bytes",
+                "size",
+                "percent",
+                "resumed"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "downloading": {
               "description": "Whether the index or a bundle is being downloaded",
@@ -31137,6 +31693,14 @@
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/update.check.params",
       "result": "#/$defs/update.check.result"
+    },
+    "update.news": {
+      "description": "What the releases after the one that runs up to the available one bring, for the screen of the update; of the chosen channel and this platform, as their release index tells it",
+      "home_only": false,
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online",
+      "params": "#/$defs/update.news.params",
+      "result": "#/$defs/update.news.result"
     },
     "update.rollback": {
       "description": "Goes back to the previous installation through the same gate, planner and app without an own one before to the bundled one, the host to its seed in the rootfs; that revision is then not installed by itself. NO_PREVIOUS on the bundled one or the seed. kernel: only with confirm, through the gate of its update back to the fixed kernel with one restart (kernel.restart), nothing is written; NO_PREVIOUS while the fixed kernel runs",

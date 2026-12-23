@@ -66,6 +66,10 @@ BATTERY_FIELDS = ("battery_percentage", "limit")
 IDLE = {"phase": "idle", "component": None, "revision": None, **FRESH}
 # percent and bytes of verifying and unpacking are told at most this often.
 PROGRESS_EVERY = 1.0
+# s after a download that broke off until the next one.
+PART_AGAIN = (60.0, 300.0, 900.0)
+# Releases in one answer of update.news.
+MAX_NEWS = 10
 HHMM = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 MAX_APP_VERSION = 64
 # The line of the health check for an OS that halted since data_dir has no room for its backup.
@@ -132,6 +136,11 @@ class Updater(KernelUpdates):
         self._working = False
         self._phase = dict(IDLE)
         self._candidates = []
+        # Bundles that came only in part: the attempts in a row that brought nothing more, the most bytes of each so
+        # far and when they are asked for again (time.monotonic), None for the next look of every few hours.
+        self._part_fails, self._part_most, self._part_again = 0, {}, None
+        if net is not None:
+            net.on_progress = self._changed
         # Whether a hold of this updater may stand: asked for at the gate or written by the switch.
         self._holding = False
         # Monotonic time before which recover_due does not ask the OS for its hold again; why each component waits.
@@ -242,13 +251,38 @@ class Updater(KernelUpdates):
         meta = meta or {}
         return self._info(meta["revision"], meta) if isinstance(meta.get("revision"), str) else None
 
-    def _available(self, component, platform, inbox_only=False):
+    # The newest candidate that is newer than what runs, None without one.
+    def _newest(self, component, platform, inbox_only=False):
         have = self.serial_of(component)
-        newer = [c for c in self._candidates if c["component"] == component and c["serial"] > have and
-                 bundle.fits_platform(c, platform) and not (inbox_only and c.get("from") == "net")]
-        if not newer:
+        return max((c for c in self._candidates if c["component"] == component and c["serial"] > have and
+                    bundle.fits_platform(c, platform) and not (inbox_only and c.get("from") == "net")),
+                   key=lambda c: c["serial"], default=None)
+
+    # What the releases after the one that runs up to best bring, newest first.
+    def _news(self, component, platform, best):
+        have = self.serial_of(component)
+        found = [(entry, net.notes_of(entry)) for entry in (self.net.listed if self.net else [])
+                 if entry["component"] == component and have < entry["serial"] <= best["serial"]
+                 and bundle.fits_platform(entry, platform)]
+        found.sort(key=lambda pair: pair[0]["serial"], reverse=True)
+        return [{"revision": entry["revision"], "version": entry.get("version"),
+                 "date": entry.get("date", entry["serial"]), "notes": notes}
+                for entry, notes in found if notes][:MAX_NEWS]
+
+    def news(self, component):
+        """update.news: revision, the one available now (None without one), and news, what it brings."""
+        if component not in COMPONENTS:
+            raise Refused("INVALID", f"component is one of {', '.join(COMPONENTS)}")
+        with self._lock:
+            platform = self.platform()
+            best = self._newest(component, platform)
+            return {"component": component, "revision": best["revision"] if best else None,
+                    "news": self._news(component, platform, best) if best else []}
+
+    def _available(self, component, platform, inbox_only=False):
+        best = self._newest(component, platform, inbox_only)
+        if best is None:
             return None
-        best = max(newer, key=lambda c: c["serial"])
         blocked = self._entry(component)["blocked"].get(best["revision"])
         if blocked is None:
             # Not kept: after an update of the OS it may fit.
@@ -256,7 +290,7 @@ class Updater(KernelUpdates):
             blocked = {"reason": why, "t": None} if why else None
         available = {"revision": best["revision"], "date": best.get("date", best["serial"]),
                      "min_app": best.get("min_app"), "version": best.get("version"), "blocked": blocked,
-                     "from": best.get("from", "inbox")}
+                     "from": best.get("from", "inbox"), "news": bool(self._news(component, platform, best))}
         if component == "os":
             available.update(api=best.get("api"), api_break=best.get("api_break"))
         return available
@@ -299,7 +333,8 @@ class Updater(KernelUpdates):
                     "kernel_trial_hold": self._kernel_trial_hold(),
                     "auto": dict(self.state["auto"]), "last": self.state["last"],
                     "origin": {"channel": origin["channel"], "url": net.INDEX_URL if self.net else None,
-                               "downloading": bool(self.net and self.net.busy()), **(origin["last"] or {})}}
+                               "downloading": bool(self.net and self.net.busy()),
+                               "download": self.net.download if self.net else None, **(origin["last"] or {})}}
 
     def _set_phase(self, phase, reason=None, **extra):
         with self._lock:
@@ -427,6 +462,9 @@ class Updater(KernelUpdates):
             return
         self.net.done.clear()
         result = dict(self.net.result)
+        # A wait for WLAN has its own look (service.py).
+        self._plan_part({} if result["result"] == "wifi_wait" else result.pop("parts", {}))
+        result.pop("parts", None)
         with self._lock:
             origin = self.state["origin"]
             if isinstance(result.get("index_serial"), int):
@@ -436,6 +474,25 @@ class Updater(KernelUpdates):
         if result["result"] != "ok":
             print(f"net: {result['result']}: {result.get('message')}", flush=True)
         self.check()
+
+    # Soon again as long as more of the bundle comes, then ever later (PART_AGAIN), then with the next look.
+    def _plan_part(self, parts):
+        most = self._part_most
+        self._part_most = {name: max(size, most.get(name, 0)) for name, size in parts.items()}
+        if not parts:
+            self._part_fails, self._part_again = 0, None
+            return
+        more = any(size > most.get(name, 0) for name, size in parts.items())
+        self._part_fails = 0 if more else self._part_fails + 1
+        waits = PART_AGAIN[self._part_fails] if self._part_fails < len(PART_AGAIN) else None
+        self._part_again = None if waits is None else time.monotonic() + waits
+
+    # Whether the rest of a bundle is to be asked for now; once per plan.
+    def part_due(self):
+        if self._part_again is None or time.monotonic() < self._part_again:
+            return False
+        self._part_again = None
+        return True
 
     def set_channel(self, channel):
         if channel not in net.CHANNELS:

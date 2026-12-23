@@ -730,7 +730,7 @@ TEST(Catalog, EveryMethodSaysWhetherItGoesFromAway) {
       "sound.set_quiet", "sound.speaker", "sound.stop", "sound.test", "sound.upload", "sound.volume", "stats.get",
       "stats.part_done", "stats.part_due", "stats.stops", "stats.stops.delete", "system.api", "system.hold",
       "system.info", "system.stats", "talk.start", "talk.stop", "undocking.abort", "update.abort", "update.check",
-      "update.rollback", "update.set_auto", "update.set_channel", "update.start", "update.status",
+      "update.news", "update.rollback", "update.set_auto", "update.set_channel", "update.start", "update.status",
       "vision.obstacles.clear", "vision.obstacles.image", "vision.obstacles.label", "vision.obstacles.list",
   };
   int closed = 0;

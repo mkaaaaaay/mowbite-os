@@ -3,6 +3,7 @@
   python3 -I host/test/test_updater.py
 """
 import hashlib
+import http.server
 import importlib.util
 import io
 import itertools
@@ -288,13 +289,15 @@ class NetTest(Base):
         self.served = os.path.join(self.root, "served")
         os.makedirs(os.path.join(self.served, "index"))
         self.fetched = []
+        # Bytes after which the next download of a bundle breaks off.
+        self.breaks = []
         self.net = net.Net(self.paths, fetch=self.fetch)
         self.updater = updater.Updater(self.paths, self.fake, self.updater.installers["os"].health,
                                        origin.Inbox(self.paths), self.fake, net=self.net)
         self.updater.gate_wait = 0
         self.index_serial = 100
 
-    def fetch(self, url, path, limit, seconds):
+    def fetch(self, url, path, limit, seconds, progress=None):
         self.assertTrue(url.startswith(net.BASE))
         self.fetched.append(url[len(net.BASE):])
         source = os.path.join(self.served, url[len(net.BASE):])
@@ -302,7 +305,18 @@ class NetTest(Base):
             raise net.Failed("unreachable", f"{url}: 404")
         if os.path.getsize(source) > limit:
             raise net.Failed("too_large", f"{url} has more than {limit} bytes")
-        shutil.copyfile(source, path)
+        if progress is None:
+            shutil.copyfile(source, path)
+            return
+        with open(source, "rb") as f, open(path, "ab") as g:
+            have, size = g.tell(), os.path.getsize(source)
+            progress(have, size)
+            f.seek(have)
+            g.write(f.read(self.breaks[0]) if self.breaks else f.read())
+            progress(g.tell(), size)
+        if self.breaks:
+            self.breaks.pop(0)
+            raise net.Failed("unreachable", f"{url} broke off")
 
     # A signed bundle of rev published as release os-<rev>: its index entry.
     def publish(self, rev, channel="preview", **fields):
@@ -458,6 +472,151 @@ class NetTest(Base):
         self.assertEqual(self.refresh()["origin"]["result"], "unreachable")
         self.assertEqual(self.available()["revision"], A)
 
+    # What a download that broke off left; the net folder also holds the index then.
+    def parts(self):
+        return {name: os.path.getsize(os.path.join(self.paths.net, name)) for name in os.listdir(self.paths.net)
+                if name.endswith(net.PART)}
+
+    def test_a_download_that_broke_off_goes_on(self):
+        entry = self.publish(A, "stable")
+        self.index([entry])
+        told = []
+        self.updater.on_change = lambda status: told.append(status["origin"]["download"])
+        self.breaks = [100, 50]
+        status = self.refresh()
+        self.assertEqual((status["origin"]["result"], status["origin"]["download"]), ("unreachable", None))
+        self.assertNotIn("parts", status["origin"])
+        self.assertIsNone(self.available())
+        self.assertEqual(self.parts(), {entry["file"] + net.PART: 100})
+        self.refresh()
+        self.assertEqual(self.parts(), {entry["file"] + net.PART: 150})
+        self.assertEqual(self.refresh()["origin"]["result"], "ok")
+        self.assertEqual((self.available()["revision"], self.parts()), (A, {}))
+        shown = [d for d in told if d is not None]
+        self.assertEqual([(d["bytes"], d["resumed"]) for d in shown][:3], [(0, False), (100, True), (150, True)])
+        self.assertEqual(shown[-1], {"component": "os", "revision": A, "version": None, "bytes": entry["size"],
+                                     "size": entry["size"], "percent": 100, "resumed": True})
+        self.assertIsNone(told[-1])
+        self.assertEqual(self.run_update("os")["result"], "installed")
+
+    def test_a_part_that_does_not_fit_is_thrown_away(self):
+        entry = self.publish(A, "stable")
+        self.index([entry])
+        os.makedirs(self.paths.net)
+        part = os.path.join(self.paths.net, entry["file"] + net.PART)
+        with open(part, "w") as f:
+            f.write("x" * 100)
+        self.assertEqual(self.refresh()["origin"]["result"], "bad_bundle")
+        self.assertEqual(self.parts(), {})
+        self.assertEqual(self.refresh()["origin"]["result"], "ok")
+
+    def test_parts_do_not_pile_up(self):
+        first = self.publish(A, "stable")
+        self.index([first])
+        self.breaks = [100]
+        self.refresh()
+        # A newer one of the component takes its place.
+        second = self.publish(B, "stable")
+        self.index([first, second])
+        self.breaks = [100]
+        self.refresh()
+        self.assertEqual(self.parts(), {second["file"] + net.PART: 100})
+        # Without the net it stays and is asked for again soon; an old one goes also then.
+        os.remove(os.path.join(self.served, "index", origin.INDEX))
+        self.refresh()
+        self.assertEqual(len(self.parts()), 1)
+        self.assertIsNotNone(self.updater._part_again)
+        old = time.time() - (net.PART_DAYS + 1) * 86400
+        os.utime(os.path.join(self.paths.net, second["file"] + net.PART), (old, old))
+        self.refresh()
+        self.assertEqual(self.parts(), {})
+
+    def test_the_rest_is_asked_for_soon_and_then_ever_later(self):
+        clock = [1000.0]
+        real, updater.time.monotonic = updater.time.monotonic, lambda: clock[0]
+        self.addCleanup(setattr, updater.time, "monotonic", real)
+
+        def wait():
+            for seconds in range(0, 1200, 30):
+                clock[0] += 30
+                if self.updater.part_due():
+                    self.assertFalse(self.updater.part_due())
+                    return seconds + 30
+            return None
+        net_done = self.net.done
+
+        def ended(result, **parts):
+            self.net.result = {"result": result, "message": "x", "parts": parts, "checked_at": 1}
+            net_done.set()
+            self.updater.poll()
+            return wait()
+        self.assertEqual(ended("unreachable", a=10), 60)
+        self.assertEqual(ended("unreachable", a=20), 60)
+        self.assertEqual(ended("unreachable", a=20), 300)
+        # Starting over brings nothing more either.
+        self.assertEqual(ended("unreachable", a=15), 900)
+        self.assertIsNone(ended("unreachable", a=20))
+        self.assertEqual(ended("unreachable", a=30), 60)
+        self.assertEqual(ended("unreachable", a=30, b=1), 60)
+        self.assertIsNone(ended("wifi_wait", a=40))
+        self.assertIsNone(ended("unreachable"))
+        self.assertIsNone(ended("ok"))
+
+    def test_what_the_releases_since_the_one_that_runs_bring(self):
+        def notes(text):
+            return {"de": text + " neu", "en": text + " new"}
+        a = self.publish(A, "stable", notes=notes("a"))
+        self.index([a])
+        self.refresh()
+        self.assertTrue(self.available()["news"])
+        self.run_update("os")
+        self.assertEqual(self.updater.news("os"), {"component": "os", "revision": None, "news": []})
+        b = self.publish(B, "stable", notes=notes("b"), version="0.9.1")
+        silent = self.publish(C, "stable")
+        preview = self.publish("eeeeeee", notes=notes("e"))
+        d = self.publish(D, "stable", notes=notes("d"))
+        other = {**d, "component": "app", "revision": "f"}
+        broken = [{**d, "revision": str(n), "file": str(n), "url": f"os/{n}", "notes": bad} for n, bad in enumerate(
+            ({"de": "x"}, "x", {"de": "x", "en": ""}, {"de": "x", "en": "x" * (net.MAX_NOTE + 1)}, {"de": 1, "en": 2}))]
+        self.index([a, b, silent, d, preview, other, *broken])
+        self.refresh()
+        answer = self.updater.news("os")
+        self.assertEqual((answer["revision"], [entry["revision"] for entry in answer["news"]]), (D, [D, B]))
+        self.assertEqual(answer["news"][1], {"revision": B, "version": "0.9.1", "date": b["date"], "notes": notes("b")})
+        self.assertTrue(self.available()["news"])
+        # Who asks while the next look reads the index still gets them.
+        seen, read = [], self.net.inbox.candidates
+        self.net.inbox.candidates = lambda: (seen.append(self.updater.news("os")["news"]), read())[1]
+        self.updater.check()
+        self.net.inbox.candidates = read
+        self.assertEqual([entry["revision"] for entry in seen[0]], [D, B])
+        # One that did not come yet is not offered, so nothing is told of it.
+        late = self.publish("fffffff", "stable", notes=notes("f"))
+        self.index([a, b, silent, d, late])
+        self.breaks = [100]
+        self.refresh()
+        self.assertEqual([entry["revision"] for entry in self.updater.news("os")["news"]], [D, B])
+        # Of another platform: none of its business.
+        self.write(self.paths.env_files[1], "MOWBITE_PLATFORM=tron\n")
+        self.index([a, {**b, "platforms": ["other"]}, silent, d])
+        self.refresh()
+        self.assertEqual([entry["revision"] for entry in self.updater.news("os")["news"]], [D])
+        # Without the index nothing is known of a bundle, and none of the other components.
+        self.index([a, silent])
+        self.refresh()
+        self.assertEqual((self.available()["revision"], self.available()["news"]), (C, False))
+        self.assertEqual(self.updater.news("app")["news"], [])
+        with self.assertRaises(Refused) as why:
+            self.updater.news("kernel")
+        self.assertEqual(why.exception.reason, "INVALID")
+
+    def test_no_more_news_than_fit(self):
+        entries = [self.publish(f"{n:07d}", "stable", notes={"de": str(n), "en": str(n)}) for n in range(12)]
+        self.index(entries)
+        self.refresh()
+        self.assertEqual([entry["notes"]["en"] for entry in self.updater.news("os")["news"]],
+                         [str(n) for n in range(11, 1, -1)])
+
     def test_the_os_reads_the_channel(self):
         conf = self.paths.env_files[-1]
         self.assertEqual(files.read_env(conf), {"MOWBITE_OS_CHANNEL": "stable"})
@@ -483,6 +642,93 @@ class NetTest(Base):
             net._allowed(url)
         with self.assertRaises(net.Failed):
             net._Redirect().redirect_request(None, None, 302, "Found", {}, "https://example.com/x")
+
+
+class Serving(http.server.BaseHTTPRequestHandler):
+    """GitHub in small: a file with ranges; server.plain ignores them, server.breaks ends an answer after so many bytes,
+    server.wrong answers a range from another byte."""
+
+    def do_GET(self):  # noqa: N802 - of BaseHTTPRequestHandler
+        data, wanted = self.server.data, self.headers.get("Range")
+        self.server.asked.append(wanted)
+        start = int(wanted[len("bytes="):-1]) if wanted and not self.server.plain else 0
+        if start >= len(data):
+            self.send_error(416)
+            return
+        self.send_response(206 if start else 200)
+        if start:
+            shown = start - 1 if self.server.wrong else start
+            self.send_header("Content-Range", f"bytes {shown}-{len(data) - 1}/{len(data)}")
+        self.send_header("Content-Length", str(len(data) - start))
+        self.end_headers()
+        end = start + self.server.breaks if self.server.breaks else len(data)
+        self.wfile.write(data[start:end])
+
+    def log_message(self, *args):
+        pass
+
+
+class DownloadTest(unittest.TestCase):
+    """net.download against a server on this machine."""
+
+    def setUp(self):
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Serving)
+        self.server.data, self.server.asked = os.urandom(300000), []
+        self.server.plain = self.server.wrong = False
+        self.server.breaks = 0
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(setattr, net, "_allowed", net._allowed)
+        net._allowed = lambda url: None
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        self.path = os.path.join(folder, "file")
+        self.told = []
+
+    def load(self, limit=300000):
+        net.download(f"http://127.0.0.1:{self.server.server_port}/f", self.path, limit, 30,
+                     lambda done, total: self.told.append((done, total)))
+
+    def failed(self, limit=300000):
+        with self.assertRaises(net.Failed) as why:
+            self.load(limit)
+        return why.exception.result
+
+    def kept(self):
+        with open(self.path, "rb") as f:
+            return f.read()
+
+    def test_goes_on_after_a_break(self):
+        self.server.breaks = 100000
+        self.assertEqual(self.failed(), "unreachable")
+        self.assertEqual(self.kept(), self.server.data[:100000])
+        self.server.breaks, self.told = 0, []
+        self.load()
+        self.assertEqual(self.kept(), self.server.data)
+        self.assertEqual((self.told[0], self.told[-1]), ((100000, 300000), (300000, 300000)))
+        self.assertEqual(self.server.asked, [None, "bytes=100000-"])
+
+    def test_a_server_without_ranges_starts_over(self):
+        with open(self.path, "wb") as f:
+            f.write(b"x" * 5000)
+        self.server.plain = True
+        self.load()
+        self.assertEqual(self.kept(), self.server.data)
+        self.assertEqual(self.told[0], (0, 300000))
+
+    def test_an_answer_that_does_not_fit_starts_over_next_time(self):
+        for size, wrong in ((300000, False), (5000, True)):
+            self.server.wrong = wrong
+            with open(self.path, "wb") as f:
+                f.write(b"x" * size)
+            self.assertEqual(self.failed(), "unreachable")
+            self.assertFalse(os.path.exists(self.path))
+
+    def test_the_whole_counts_against_the_limit(self):
+        with open(self.path, "wb") as f:
+            f.write(self.server.data[:5000])
+        self.assertEqual(self.failed(limit=299999), "too_large")
 
 
 class StageTest(Base):

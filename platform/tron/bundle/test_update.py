@@ -945,7 +945,18 @@ class PublishTest(Base):
         os.environ.update(GH_STORE=self.store, MOWBITE_SIGNERS=signers,
                           MOWBITE_PUBLISH_LOCK=os.path.join(self.root, "publish.lock"))
 
-    def publish(self, *args):
+    NOTES = {"de": "Fährt leiser.\nHält kürzer.", "en": "Drives quieter.\nStops for less."}
+
+    def notes(self, notes=None, name="notes.json"):
+        path = os.path.join(self.root, name)
+        self.write(path, json.dumps(notes or self.NOTES))
+        return path
+
+    # publish.py with args; an OS among them gets the notes it needs.
+    def publish(self, *args, notes=True):
+        system = any(os.path.basename(arg).startswith(("mowbite-os-", "os-")) for arg in args)
+        if notes and system and not {"--image", "--base", "--notes"} & set(args):
+            args = ("--notes", self.notes(), *args)
         return subprocess.run([sys.executable, "-I", PUBLISH, *args], capture_output=True, text=True)
 
     def index(self):
@@ -960,7 +971,7 @@ class PublishTest(Base):
         os.makedirs(os.path.dirname(where.signers), exist_ok=True)
         shutil.copyfile(os.environ["MOWBITE_SIGNERS"], where.signers)
 
-        def fetch(url, path, limit, seconds):
+        def fetch(url, path, limit, seconds, progress=None):
             shutil.copyfile(os.path.join(self.store, url[len(net.BASE):]), path)
         origin = net.Net(where, fetch=fetch)
         result = origin.refresh(channel, 0, lambda component: 0)
@@ -1001,6 +1012,27 @@ class PublishTest(Base):
         self.assertFalse(os.path.exists(os.path.join(self.store, f"os-{A}", ".prerelease")))
         self.assertEqual(self.taken("stable")[1], [("os", A)])
 
+    def test_an_os_says_what_it_brings(self):
+        a, b = self.bundle(A), self.bundle(B)
+        self.assertIn("an OS needs them", self.publish(self.key, a, notes=False).stderr)
+        self.assertIn("belong to one OS", self.publish(self.key, a, b).stderr)
+        self.assertIn("belong to one OS",
+                      self.publish("--notes", self.notes(), self.key, self.bundle(C, component="app")).stderr)
+        for bad in ({"de": "Neu."}, {"de": "Neu.", "en": " "}, {"de": "Neu.", "en": "x" * 1001},
+                    {"de": "Neu.", "en": "New.", "fr": "Neuf."}, {"de": "Neu.", "en": 5}, {"de": "Neu.", "en": "a\tb"}):
+            done = self.publish("--notes", self.notes(bad), self.key, a)
+            self.assertEqual(done.returncode, 1, bad)
+        self.assertFalse(os.path.exists(os.path.join(self.store, f"os-{A}")))
+        self.assertEqual(self.publish(self.key, a).returncode, 0)
+        self.assertEqual(self.index()["bundles"][0]["notes"], self.NOTES)
+        # Stable users come from an older one: the text is written anew for them.
+        self.assertIn("an OS needs them", self.publish("--promote", self.key, f"os-{A}", notes=False).stderr)
+        self.assertEqual(self.index()["bundles"][0]["channel"], "preview")
+        new = {"de": "Alles seit Mai.", "en": "All since May."}
+        done = self.publish("--promote", "--notes", self.notes(new), self.key, f"os-{A}")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([(e["channel"], e["notes"]) for e in self.index()["bundles"]], [("stable", new)])
+
     # Bundles of component of the revisions rev(first, n): one more than the index keeps of a channel.
     def previews(self, component, first):
         return [self.bundle(rev(first, n), component=component) for n in range(11)]
@@ -1029,10 +1061,11 @@ class PublishTest(Base):
     def test_newer_previews_drop_no_stable_release_and_no_app_an_os_brings(self):
         done = self.publish("--stable", self.key, self.os_with_app(A, rev("a", 1)))
         self.assertEqual(done.returncode, 0, done.stderr)
-        done = self.publish(self.key, *(self.bundle(rev("a", n), component="app") for n in (1, 2, 3)),
-                            self.os_with_app(rev("e", 0), rev("a", 3)), *self.previews("os", "b"),
-                            self.os_with_app(B, rev("a", 2)), *self.previews("app", "c"))
-        self.assertEqual(done.returncode, 0, done.stderr)
+        for bundles in ([self.bundle(rev("a", n), component="app") for n in (1, 2, 3)],
+                        [self.os_with_app(rev("e", 0), rev("a", 3))], *([path] for path in self.previews("os", "b")),
+                        [self.os_with_app(B, rev("a", 2))], self.previews("app", "c")):
+            done = self.publish(self.key, *bundles)
+            self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.listed("os"), sorted([A, B, *(rev("b", n) for n in range(2, 11))]))
         self.assertEqual(self.listed("app"), [rev("a", 1), rev("a", 2), *(rev("c", n) for n in range(1, 11))])
         self.assertEqual(self.taken("preview")[1], [("app", rev("c", 10)), ("os", B)])

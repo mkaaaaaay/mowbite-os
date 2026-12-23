@@ -1,10 +1,10 @@
 """Publishes signed bundles for the updater of mowbite-host (host/mowbite_host/net.py): each bundle as release
 <component>-<revision> of the release repo with its .sig, then index.json with a new serial, signed for mowbite-index.
 
-  python3 -I publish.py [--stable] <private key> <bundle.tar.gz>...
-  python3 -I publish.py --listed [--stable] <private key> <bundle.tar.gz>...
+  python3 -I publish.py [--stable] [--notes <notes.json>] <private key> <bundle.tar.gz>...
+  python3 -I publish.py --listed [--stable] [--notes <notes.json>] <private key> <bundle.tar.gz>...
   python3 -I publish.py --base [--stable] <private key> <platform>-base-<revision>...
-  python3 -I publish.py --promote <private key> <component>-<revision>
+  python3 -I publish.py --promote [--notes <notes.json>] <private key> <component>-<revision>
   python3 -I publish.py --image <private key> os-<revision> <image> <folder of models>
 
 preview by default, --stable and --promote (preview to stable) only on the owner's word. Each bundle of any component
@@ -12,7 +12,10 @@ has to hold for allowed_signers of the rootfs (or MOWBITE_SIGNERS); one with a m
 in it, or a revision the index names already, is refused. Signing (sign-bundle.sh, with the test gate of the
 component) comes before. One publish at a time on this PC (LOCK). The index keeps the newest KEEP entries per
 component and channel, and the planner and the app a kept OS brings (brings of its entry): the installer needs them
-beside it. Releases stay. Needs gh logged in with write access to the repo; GH runs another gh (tests).
+beside it. An OS needs --notes, what it brings for its users as {"de": text, "en": text}, one thing a line, at most
+net.MAX_NOTE characters each: since the release before for a preview, since the last stable one for --promote and
+--stable. The app shows them before the update (update.news). Releases stay. Needs gh logged in with write access to
+the repo; GH runs another gh (tests).
 --listed names bundles whose release is already there with the same file. --base names base systems of the installer
 by their release, from its base.json (<platform>-base, base number); updaters take no such entry, the installer takes
 the newest base an OS bundle fits from it.
@@ -118,6 +121,30 @@ def fetched_bundle(entry, work):
 def brings(meta):
     parts = meta.get("bundled") or {}
     return {"brings": sorted(f"{component}-{part['revision']}" for component, part in parts.items())} if parts else {}
+
+
+# What path says an OS brings for its users.
+def notes_from(path):
+    try:
+        with open(path) as f:
+            notes = json.load(f)
+    except (OSError, ValueError) as why:
+        raise Stop(f"{path}: {why}")
+    if not isinstance(notes, dict) or set(notes) != set(net.LANGUAGES) or net.notes_of({"notes": notes}) is None:
+        raise Stop(f"{path} is no {{{', '.join(net.LANGUAGES)}}} with texts of at most {net.MAX_NOTE} characters")
+    notes = {name: text.strip() for name, text in notes.items()}
+    if any(ord(char) < 32 and char != "\n" for text in notes.values() for char in text):
+        raise Stop(f"{path} holds control characters")
+    return notes
+
+
+# Gives notes to the OS among entries, which has to have some; one OS at a time, as they are of one.
+def put_notes(entries, notes):
+    systems = [entry for entry in entries if entry["component"] == "os"]
+    if len(systems) != (1 if notes else 0):
+        raise Stop("--notes belong to one OS and an OS needs them")
+    for entry in systems:
+        entry["notes"] = notes
 
 
 # The index entry of a signed bundle.
@@ -322,6 +349,7 @@ def main(argv):
     parser.add_argument("--listed", action="store_true")
     parser.add_argument("--base", action="store_true")
     parser.add_argument("--image", action="store_true")
+    parser.add_argument("--notes")
     parser.add_argument("key")
     parser.add_argument("items", nargs="+")
     args = parser.parse_args(argv)
@@ -329,17 +357,22 @@ def main(argv):
         parser.error("one of --promote, --listed, --base and --image")
     if args.image and len(args.items) != 3:
         parser.error("--image takes os-<revision>, the image and the folder of models")
+    if args.notes and (args.image or args.base):
+        parser.error("--image and --base take no --notes")
     os.makedirs(os.path.dirname(LOCK), exist_ok=True)
     try:
         with open(LOCK, "w") as lock, tempfile.TemporaryDirectory(prefix="mowbite-publish-") as work:
             fcntl.flock(lock, fcntl.LOCK_EX)
+            notes = notes_from(args.notes) if args.notes else None
             index = current_index(work)
             fresh = index["serial"] == 0 and not index["bundles"]
             named = {f"{e['component']}-{e['revision']}": e for e in index["bundles"]}
             if args.promote:
+                missing = [tag for tag in args.items if tag not in named]
+                if missing:
+                    raise Stop(f"{missing[0]} is not in the index")
+                put_notes([named[tag] for tag in args.items], notes)
                 for tag in args.items:
-                    if tag not in named:
-                        raise Stop(f"{tag} is not in the index")
                     entry = named[tag]
                     entry["channel"] = "stable"
                     # An OS listed before its entry told what it brings.
@@ -360,8 +393,10 @@ def main(argv):
                 entry["platforms"] += [name for name in platforms if name not in entry["platforms"]]
             elif args.listed or args.base:
                 channel = "stable" if args.stable else "preview"
-                for item in args.items:
-                    entry = listed_entry_of(item, channel, work) if args.listed else base_entry_of(item, channel, work)
+                entries = [listed_entry_of(item, channel, work) if args.listed else base_entry_of(item, channel, work)
+                           for item in args.items]
+                put_notes(entries, notes)
+                for entry in entries:
                     if entry["release"] in named:
                         raise Stop(f"{entry['release']} is in the index already")
                     named[entry["release"]] = entry
@@ -369,6 +404,7 @@ def main(argv):
             else:
                 channel = "stable" if args.stable else "preview"
                 entries = [entry_of(path, channel) for path in args.items]
+                put_notes(entries, notes)
                 for path, entry in zip(args.items, entries):
                     tag = entry["url"].split("/")[0]
                     if tag in named:

@@ -291,7 +291,7 @@ class OfferTest(KernelBase):
         self.assertEqual(status["kernel"], {
             "id": "kernel", "name": "MowBite Kernel", "running": {"revision": K11, "date": None, "version": None},
             "available": {"revision": K12, "date": None, "min_app": None, "version": None, "blocked": None,
-                          "from": "inbox"},
+                          "from": "inbox", "news": False},
             "previous": None, "installed_at": None, "crashes_since_install": 0, "auto": False, "slot": "boot",
             "vendor_exit": True, "fallback": None, "restart": None,
             "times": {key: limits[key] for key in ("expected_s", "guide_after_s", "battery_after_s", "check_s")}})
