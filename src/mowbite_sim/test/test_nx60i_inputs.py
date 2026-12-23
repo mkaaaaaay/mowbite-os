@@ -401,8 +401,9 @@ class TestNx60iInputs(unittest.TestCase):
         self.assertEqual((entry or {}).get("state"), "ok", p.step("lift_stops"))
         lines = {line["name"]: line for line in p.step("bumper")["lines"]}
         self.assertEqual((lines["GPIO12"]["role"], lines["GPIO13"]["role"]), ("bumper_left", "bumper_right"))
-        # A mower released that way stands: nothing began by itself.
-        self.assertEqual((p.robot.current_state, p.status.emergency_reason), ("IDLE", 0))
+        # The step ends with the emergency, its release follows. A mower released that way stands: nothing began by itself.
+        self.assertTrue(p.wait(lambda: p.status.emergency_reason == 0, 5), p.status.emergency_reason)
+        self.assertEqual(p.robot.current_state, "IDLE")
         self.assertEqual(starts(), 3)
 
 

@@ -35,6 +35,8 @@ constexpr double kWheelGap = 0.2;
 // times it), and a wheel that is to stand turns at most at kStillShare of it.
 constexpr double kTurnShare = 0.5;
 constexpr double kStillShare = 0.25;
+// The stop of the driver at the end of hw/silence may show this much before the end counted from its answer (s).
+constexpr double kSilenceEarly = 0.5;
 
 // Signs of the wheels in a part of wheels (left, right); one_wheel turns the right one alone.
 struct WheelPart {
@@ -413,6 +415,12 @@ void Program::TickDrive(double now, double wall) {
       DriveFail("EMERGENCY", "Emergency " + names, {{"emergency", names}}, now, wall);
       return;
     }
+  }
+  // HIGH_LEVEL ends every silence: before its time the driver stopped the mower and not the board.
+  if (run.silence_end >= 0 && now < run.silence_end - kSilenceEarly &&
+      (hardware_.emergency_reason & EmergencyBit("HIGH_LEVEL")) != 0) {
+    DriveFail("DRIVER_REFUSED", "The driver ended its silence early", {{"code", "ENDED_EARLY"}}, now, wall);
+    return;
   }
   if (IsBlade(step)) {
     if (run.drive == Drive::kAsk) {

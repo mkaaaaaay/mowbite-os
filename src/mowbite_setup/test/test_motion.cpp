@@ -1496,6 +1496,24 @@ TEST(Blade, StopsItsBladeInSixWaysAndPasses) {
   EXPECT_FALSE(mower.program.MotionNow());
 }
 
+TEST(Blade, ASilenceTheDriverEndsEarlyMeasuresNothing) {
+  // The driver stops the wheels itself then: no word about the board.
+  for (const char* id : {"silence", "blade"}) {
+    BladeMower mower;
+    mower.capabilities.silence_max_s = 3;
+    mower.program.OnCapabilities(mower.capabilities);
+    ASSERT_EQ(mower.Start(id, std::string(id) == "blade" ? kBladeConfirm : kConfirm), "") << id;
+    for (const double end = mower.now + 30; mower.now < end && mower.silent_until < 0;) mower.Step();
+    ASSERT_GE(mower.silent_until, 0) << id;
+    mower.Run(1);
+    mower.silent_until = mower.now;
+    const json end = mower.RunToEnd(20);
+    EXPECT_EQ(end["state"], "failed") << id;
+    EXPECT_EQ(end.value("reason", ""), "DRIVER_REFUSED") << id << end.dump();
+    EXPECT_EQ(end.value("code", ""), "ENDED_EARLY") << id;
+  }
+}
+
 // After the press of a part the blade stays off until the answer yes.
 TEST(Blade, AfterAPressTheBladeTurnsAgainOnlyOnTheAnswerToGoOn) {
   BladeMower mower;

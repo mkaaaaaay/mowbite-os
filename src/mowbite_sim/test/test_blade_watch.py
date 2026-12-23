@@ -16,10 +16,11 @@ import unittest
 import rclpy
 from mowbite_msgs.msg import MapStatus, MqttPublish, RobotPose, RobotState
 from mowbite_msgs.srv import ReplaceMap, SetPose
+from rcl_interfaces.msg import Log
 from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from sim_common import LATCHED, SimProbe, follower_param, outside, sim_description, sim_files  # noqa: E402
+from sim_common import LATCHED, ROSOUT, SimProbe, follower_param, outside, sim_description, sim_files  # noqa: E402
 
 WORK = tempfile.mkdtemp(prefix="mowbite_blade_watch_")
 STATE, FLAGS, RX, _ = sim_files(WORK)
@@ -55,6 +56,7 @@ class Probe(SimProbe):
         self.node.create_subscription(RobotPose, "localization/pose", self._set("pose"), 10)
         self.node.create_subscription(RobotState, "bridge/robot_state", self._set("robot"), 10)
         self.node.create_subscription(MqttPublish, "bridge/publish", self._publish, 100)
+        self.node.create_subscription(Log, "/rosout", self._log, ROSOUT)
         self.action_pub = self.node.create_publisher(String, "bridge/action", 10)
         self.replace_map = self.node.create_client(ReplaceMap, "map/replace")
         self.set_pose = self.node.create_client(SetPose, "localization/set_pose")
@@ -132,7 +134,26 @@ class TestBladeWatch(unittest.TestCase):
         self.assertTrue(p.logged("at full speed again", 8, since), "it stayed slow")
         self.assertTrue(p.wait(lambda: p.truth()["linear"] > slow + 0.05, 60), (p.truth(), slow))
 
-    def test_04_outside_of_the_lawn_it_drives_back_without_the_blade(self):
+    def test_04_soon_back_inside_it_waits_for_the_blade_to_stop_and_mows_on(self):
+        p = self.probe
+        at = self.on_a_lane()
+        since = len(p.events)
+        self.addCleanup(p.flags)
+        south, yaw = LAWN[0][1], math.degrees(at["yaw"])
+        # The blade runs down for longer than follower_timeout, and shorter than blade_stop_time.
+        p.flags(place=[at["x"], south - 0.4, yaw], blade_turns=1)
+        self.assertTrue(p.wait(lambda: p.truth()["cutter"] == 0, 3), "the blade stayed on outside")
+        p.flags(place=[at["x"], south + 0.3, yaw], blade_turns=1)
+        self.assertTrue(p.wait(lambda: p.truth()["y"] > south + 0.2, 3), p.truth())
+        time.sleep(3.2)
+        self.assertEqual(p.robot.current_state, "MOWING")
+        self.assertLess(abs(p.truth()["linear"]), 0.02, "it drove on before the blade stood")
+        p.flags()
+        self.assertTrue(p.wait(lambda: p.truth()["cutter"] > 0 and p.truth()["linear"] > 0.1, 30),
+                        [e["type"] for e in p.events[since:]])
+        self.assertEqual([e for e in p.events[since:] if e["type"] == "STATE" and e.get("state") == "PAUSED"], [])
+
+    def test_05_outside_of_the_lawn_it_drives_back_without_the_blade(self):
         p = self.probe
         at = self.on_a_lane()
         since = len(p.events)

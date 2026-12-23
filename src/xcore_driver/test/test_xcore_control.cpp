@@ -1762,6 +1762,33 @@ TEST(XcoreControl, ASpeedThatIsNoNumberIsNoStandingBlade) {
   EXPECT_TRUE(f.control.Status(5.2).emergency_reason & kReasonMowerNotStopped);
 }
 
+// A motor controller without power at rest reports no number: only a blade that ran has to be seen standing.
+TEST(XcoreControl, NoSpeedAtRestLatchesNothing) {
+  for (const bool ran : {false, true}) {
+    Fixture f;
+    double t = 0;
+    const auto until = [&](double end, float rpm) {
+      for (; t < end; t += 0.05) {
+        f.Board(0, t);
+        f.control.OnOutput(kMowerService, mower::kOutRpm, F32(rpm), 0, t);
+        f.control.Tick(t);
+      }
+    };
+    until(0.5, std::nanf(""));
+    if (ran) {
+      ASSERT_EQ(f.control.SetBlade({true, 0, 0, 1}, t), BladeResult::kOk);
+      until(1.2, 3000);
+      f.control.SetBlade({false, 0, 0, 0}, t);
+      until(7.5, 0);
+    }
+    until(20, std::nanf(""));
+    EXPECT_FALSE(f.control.Status(t).emergency_reason & kReasonMowerNotStopped) << ran;
+    // One that starts by itself still does.
+    until(20.2, 1500);
+    EXPECT_TRUE(f.control.Status(t).emergency_reason & kReasonMowerNotStopped) << ran;
+  }
+}
+
 TEST(XcoreControl, ABladeTurningFromTheStartLatches) {
   Fixture f;
   for (int i = 0; i <= 500; i++) {

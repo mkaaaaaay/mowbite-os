@@ -196,6 +196,7 @@ BladeResult XcoreControl::SetBlade(const BladeRequest& request, double now, uint
   float speed = static_cast<float>(std::min<uint16_t>(percent, 100)) / 100.0f;
   if (!blade_ || blade_->speed != speed) next_blade_s_.reset();
   blade_ = BladeLease{speed, now + request.lease_s};
+  blade_ran_ = true;
   blade_off_repeat_.remaining = 0;
   blade_off_since_s_.reset();
   return BladeResult::kOk;
@@ -440,13 +441,15 @@ std::optional<WheelTwist> XcoreControl::OnOutput(uint16_t service_id, uint16_t c
           if (auto v = F32(value)) {
             blade_motor_.rpm = *v;
             bool settled = blade_off_since_s_ && now - *blade_off_since_s_ >= config_.blade_stop_time_s - kTimeEpsilon;
-            // A speed that is no number does not show a standing blade.
-            if (!blade_ && settled && !(std::fabs(*v) < config_.blade_still_rpm)) {
+            const bool still = std::fabs(*v) < config_.blade_still_rpm;
+            // A speed that is no number does not show that the blade came to a stand.
+            if (!blade_ && settled && !still && (blade_ran_ || std::isfinite(*v))) {
               blade_turning_ = true;
               if (!mower_not_stopped_) blade_off_repeat_ = Repeat{config_.repeat_count, now};
               mower_not_stopped_ = true;
-            } else if (std::fabs(*v) < config_.blade_still_rpm) {
+            } else if (still) {
               blade_turning_ = false;
+              if (settled) blade_ran_ = false;
             }
           }
           break;

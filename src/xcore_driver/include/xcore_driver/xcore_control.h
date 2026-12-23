@@ -382,6 +382,8 @@ class XcoreControl {
   BladeOffReason blade_off_reason_ = BladeOffReason::kNone;
   std::optional<double> blade_off_since_s_;
   bool blade_turning_ = false;
+  // The blade was on and has not been reported standing since.
+  bool blade_ran_ = false;
   bool mower_not_stopped_ = false;
   Repeat blade_off_repeat_;
   std::optional<double> next_blade_s_;

@@ -564,13 +564,14 @@ class FollowerNode : public rclcpp::Node {
                                                                   ? "the logic holds the mower"
                                                                   : "no gate from the logic");
       gated_ = true;
-      Stand();
+      // The feedback goes on: the logic ends the path of a follower it does not hear (follower_timeout).
+      Halt(pose.pose, now);
       return;
     }
     if (gated_) RCLCPP_INFO(get_logger(), "Going on: the gate of the logic is open");
     gated_ = false;
     if (!BackOpen(gate_age)) {
-      StandForBack(pose.pose, now);
+      Halt(pose.pose, now);
       return;
     }
     // What the wheels turned since the last step, no number while they do not report.
@@ -608,7 +609,7 @@ class FollowerNode : public rclcpp::Node {
       return;
     }
     if (!BackOpen(gate_age)) {
-      StandForBack(pose.pose, now);
+      Halt(pose.pose, now);
       return;
     }
     geometry_msgs::msg::Twist twist;
@@ -646,7 +647,7 @@ class FollowerNode : public rclcpp::Node {
   }
 
   // Called with the mutex held.
-  void StandForBack(const Pose2& pose, double now) {
+  void Halt(const Pose2& pose, double now) {
     Stand();
     TellFeedback(pose, now);
   }
