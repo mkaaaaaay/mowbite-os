@@ -76,23 +76,26 @@ std::optional<GnssPose> GnssConverter::Convert(const GnssSolution& solution,
 
   std::optional<double> board;
   if (solution.horizontal_accuracy_m) board = std::max(*solution.horizontal_accuracy_m, config_.min_accuracy_m);
+  // Corrections the host did not pass on, or old ones: RTK may rest on data nobody checks, worth no more than
+  // accuracy_rtk_float, however sure the board is.
+  const bool fresh = host_correction_age_s && *host_correction_age_s <= config_.max_correction_age_s;
+  const double unchecked_m = std::max(board.value_or(0.0), config_.accuracy_rtk_float_m);
   GnssPose pose;
   switch (solution.fix) {
     case BoardFix::kFixed:
-      if (host_correction_age_s && *host_correction_age_s <= config_.max_correction_age_s) {
+      if (fresh) {
         pose.solution = mowbite_gnss::Solution::kRtkFixed;
         pose.accuracy_m = board.value_or(config_.accuracy_rtk_fixed_m);
         break;
       }
-      // Corrections the host did not pass on, or old ones: the fix may rest on data nobody checks.
       fixed_without_corrections_++;
       last_downgrade_age_ = host_correction_age_s;
       pose.solution = mowbite_gnss::Solution::kRtkFloat;
-      pose.accuracy_m = std::max(board.value_or(0.0), config_.accuracy_rtk_float_m);
+      pose.accuracy_m = unchecked_m;
       break;
     case BoardFix::kFloat:
       pose.solution = mowbite_gnss::Solution::kRtkFloat;
-      pose.accuracy_m = board.value_or(config_.accuracy_rtk_float_m);
+      pose.accuracy_m = fresh ? board.value_or(config_.accuracy_rtk_float_m) : unchecked_m;
       break;
     case BoardFix::kNone:
       // A position without RTK: the board does not tell single from DGPS.

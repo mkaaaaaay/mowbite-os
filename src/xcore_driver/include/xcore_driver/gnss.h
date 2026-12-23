@@ -42,7 +42,7 @@ struct GnssConfig {
   // The board's accuracy counts as no better than this.
   double min_accuracy_m = 0.01;
   // The board does not report the age of its corrections: RTK fixed counts only while the host passed corrections to
-  // it within this many s, otherwise as float.
+  // it within this many s, otherwise as float. Float without them is no better than accuracy_rtk_float.
   double max_correction_age_s = 30.0;
 };
 

@@ -118,6 +118,15 @@ TEST(Gnss, DowngradedFixKeepsAWorseBoardAccuracy) {
   EXPECT_DOUBLE_EQ(pose->accuracy_m, 0.5);
 }
 
+TEST(Gnss, FloatWithoutTheHostsFreshCorrectionsIsNoBetterThanNominal) {
+  auto c = Converter();
+  EXPECT_DOUBLE_EQ(c.Convert(*DecodeGnss(Solution("FLOAT", 0.06, 1000)), 30.0)->accuracy_m, 0.06);
+  EXPECT_DOUBLE_EQ(c.Convert(*DecodeGnss(Solution("FLOAT", 0.06, 2000)), 120.0)->accuracy_m, 0.3);
+  EXPECT_DOUBLE_EQ(c.Convert(*DecodeGnss(Solution("FLOAT", 0.06, 3000)), std::nullopt)->accuracy_m, 0.3);
+  EXPECT_DOUBLE_EQ(c.Convert(*DecodeGnss(Solution("FLOAT", 0.5, 4000)), 120.0)->accuracy_m, 0.5);
+  EXPECT_EQ(c.fixed_without_corrections(), 0u);
+}
+
 TEST(Gnss, FloatAndSingle) {
   auto c = Converter();
   auto pose = c.Convert(*DecodeGnss(Solution("FLOAT", 0.12, 1000)), 1.0);
