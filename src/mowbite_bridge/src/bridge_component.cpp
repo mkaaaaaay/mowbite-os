@@ -2,7 +2,6 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
-#include <deque>
 #include <cmath>
 #include <cctype>
 #include <fstream>
@@ -31,6 +30,7 @@
 #include <std_msgs/msg/string.hpp>
 
 #include "mowbite_bridge/bridge_core.h"
+#include "mowbite_bridge/event_builder.h"
 #include "mowbite_bridge/event_log.h"
 #include "mowbite_bridge/inbox.h"
 #include "mowbite_bridge/pose_window.h"
@@ -60,6 +60,8 @@ namespace msg = mowbite_msgs::msg;
 namespace srv = mowbite_msgs::srv;
 
 constexpr auto kRetryCheck = 1s;
+// The MQTT input gives way to the timers, the sign for mowbite_watch among them, after this long.
+constexpr auto kDrainTurn = 50ms;
 // mowbite_safety answers a stop within 3 s; a stop without answer after this long is given up.
 constexpr auto kStopWait = 5s;
 constexpr auto kRetrySpacing = 5s;
@@ -72,7 +74,6 @@ constexpr char kMethodsTopic[] = "bridge/rpc/methods";
 constexpr char kSensorInfoTopic[] = "bridge/sensor_info";
 constexpr char kActionsTopic[] = "bridge/actions";
 constexpr int kReachableTimeoutMs = 1000;
-constexpr char kClientId[] = "mowbite_bridge";
 // The account of the bridge at the internal listener of the login (FP56); its key is in mqtt_key_file.
 constexpr char kInternalUser[] = "bridge";
 constexpr std::size_t kMaxKeyBytes = 128;
@@ -401,7 +402,7 @@ class BridgeNode : public rclcpp::Node {
   void MakeClient() {
     if (client_) retired_client_ = std::move(client_);
     const int version = version_.version() == 5 ? MQTTVERSION_5 : MQTTVERSION_3_1_1;
-    client_ = std::make_unique<mqtt::async_client>("tcp://" + host_ + ":" + std::to_string(client_port_), kClientId,
+    client_ = std::make_unique<mqtt::async_client>("tcp://" + host_ + ":" + std::to_string(client_port_), client_id_,
                                                    mqtt::create_options(version));
     // The client's thread only queues and wakes the executor; the client is called from the executor alone.
     client_->set_connected_handler(
@@ -427,28 +428,34 @@ class BridgeNode : public rclcpp::Node {
   }
 
   void Drain() {
-    std::size_t dropped = 0;
-    const std::deque<Arrival> arrivals = inbox_.Take(&dropped);
     // Told once a minute at most, with the count since.
-    inbox_dropped_ += dropped;
+    inbox_dropped_ += inbox_.TakeDropped();
     const auto now = std::chrono::steady_clock::now();
     if (inbox_dropped_ > 0 && now - dropped_told_ >= std::chrono::minutes(1)) {
-      RCLCPP_WARN(get_logger(), "MQTT: %zu message(s) over their size or the inbox dropped", inbox_dropped_);
+      RCLCPP_WARN(get_logger(), "MQTT: %zu message(s) dropped: too big, inbox full or ended by a stop", inbox_dropped_);
       inbox_dropped_ = 0;
       dropped_told_ = now;
     }
-    for (const auto& a : arrivals) {
-      switch (a.kind) {
-        case Arrival::kConnected: OnConnected(); break;
-        case Arrival::kLost: OnConnectionLost(); break;
-        case Arrival::kConnectFailed: OnConnectFailed(a.code, a.reachable, a.outer_next); break;
-        case Arrival::kMessage:
-          Locked("MQTT input", [&] {
-            core_.OnMqtt(a.topic, a.payload, a.retained, a.route);
-            if (a.topic == kAuthStatusTopic) armed_at_outer_ = connected_ && !on_internal_ && core_.login_armed();
-          });
-          break;
+    while (const std::optional<Arrival> arrival = inbox_.Next()) {
+      Handle(*arrival);
+      if (std::chrono::steady_clock::now() - now >= kDrainTurn) {
+        wakeup_->Wake();
+        return;
       }
+    }
+  }
+
+  void Handle(const Arrival& a) {
+    switch (a.kind) {
+      case Arrival::kConnected: OnConnected(); break;
+      case Arrival::kLost: OnConnectionLost(); break;
+      case Arrival::kConnectFailed: OnConnectFailed(a.code, a.reachable, a.outer_next); break;
+      case Arrival::kMessage:
+        Locked("MQTT input", [&] {
+          core_.OnMqtt(a.topic, a.payload, a.retained, a.route);
+          if (a.topic == kAuthStatusTopic) armed_at_outer_ = connected_ && !on_internal_ && core_.login_armed();
+        });
+        break;
     }
   }
 
@@ -759,6 +766,7 @@ class BridgeNode : public rclcpp::Node {
 
   const std::string host_;
   const int64_t port_;
+  const std::string client_id_ = RandomClientId();
   const std::string data_dir_;
   const std::string key_file_;
   const int64_t internal_port_;

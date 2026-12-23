@@ -39,14 +39,21 @@ TEST(NestingDepth, CountsBracketsOutsideStrings) {
   EXPECT_EQ(NestingDepth(std::string(500, '[')), 500u);
 }
 
-TEST(WidestObject, CountsTheMembersOfEachObjectOutsideStrings) {
-  EXPECT_EQ(WidestObject(R"({"a":1,"b":{"c":2},"d":[{"e":1,"f":2,"g":":"}]})"), 3u);
-  EXPECT_EQ(WidestObject(R"(["a:b", 1])"), 0u);
+TEST(MemberCost, TheSquaresOfTheMembersOfEachObjectOutsideStrings) {
+  EXPECT_EQ(MemberCost(R"({"a":1,"b":{"c":2},"d":[{"e":1,"f":2,"g":":"},{"h":0,"i":0}]})"), 9u + 1u + 9u + 4u);
+  EXPECT_EQ(MemberCost(R"(["a:b", 1])"), 0u);
   EXPECT_FALSE(TooBigToParse(R"({"a":1})", 8));
   std::string wide = "{";
-  for (std::size_t i = 0; i <= kMaxObjectMembers; ++i) wide += (i ? ",\"k" : "\"k") + std::to_string(i) + "\":0";
+  for (std::size_t i = 0; i <= 4096; ++i) wide += (i ? ",\"k" : "\"k") + std::to_string(i) + "\":0";
   wide += "}";
   EXPECT_TRUE(TooBigToParse(wide, 8));
+}
+
+TEST(WholeWords, CutsBeforeAWordThatWouldBeTorn) {
+  EXPECT_EQ(WholeWords("one two", 7), "one two");
+  EXPECT_EQ(WholeWords("one two", 6), "one");
+  EXPECT_EQ(WholeWords("one two", 3), "one");
+  EXPECT_EQ(WholeWords("one two", 2), "");
 }
 
 TEST(HideSecrets, LoginsInUrlsAndValuesAfterKeyWords) {

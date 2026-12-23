@@ -176,6 +176,10 @@ TEST(Sensors, ListOnlyTheIdsAskedFor) {
   ASSERT_EQ(by_key.size(), 1u);
   EXPECT_EQ(by_key[0]["sensor_id"], "om_v_battery");
   EXPECT_TRUE(SensorList(TwoSensors(), {}, Json{{"ids", Json::array()}}).empty());
+  // Each sensor once, by its id and its key, however often it is asked for.
+  Json ids = Json::array({"battery_voltage"});
+  for (int i = 0; i < 50000; ++i) ids.push_back("om_v_battery");
+  EXPECT_EQ(SensorList(TwoSensors(), {}, Json{{"ids", std::move(ids)}}), by_key);
   for (const Json& bad : {Json{{"ids", "om_v_battery"}}, Json{{"ids", {1, 2}}}, Json{{"ids", nullptr}},
                           Json::array({"om_v_battery"}), Json("om_v_battery")}) {
     EXPECT_THROW(SensorList(TwoSensors(), {}, bad), std::invalid_argument) << bad.dump();

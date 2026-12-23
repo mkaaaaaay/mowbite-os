@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <set>
 
 #include "mowbite_api/catalog.h"
 
@@ -154,13 +155,15 @@ Json SensorList(const std::map<std::string, SensorDescription>& sensors,
   for (const auto& id : *ids) {
     if (!id.is_string()) throw std::invalid_argument("ids must be a list of sensor ids");
   }
+  // Each sensor once, however often it is asked for.
+  std::set<std::string> listed;
   for (const auto& id : *ids) {
     const std::string& wanted = id.get_ref<const std::string&>();
     auto sensor = sensors.find(wanted);
     if (sensor == sensors.end()) {
       sensor = std::find_if(sensors.begin(), sensors.end(), [&](const auto& s) { return s.second.key == wanted; });
     }
-    if (sensor != sensors.end()) out.push_back(entry(sensor->second));
+    if (sensor != sensors.end() && listed.insert(sensor->first).second) out.push_back(entry(sensor->second));
   }
   return out;
 }

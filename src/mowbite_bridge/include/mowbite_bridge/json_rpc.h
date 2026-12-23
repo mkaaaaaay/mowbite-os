@@ -47,6 +47,9 @@ RpcReading ReadRequest(std::string_view payload);
 // An answer with a result, compact; bytes that are not UTF-8 become U+FFFD.
 std::string ResultReply(const Json& id, const Json& result);
 
+// The same with a result this process wrote as JSON text; not parsed again.
+std::string ResultReplyOfJson(const Json& id, std::string_view result);
+
 // An answer with the result a node sent as JSON text; text that does not parse gives -32603 with the parser's words.
 std::string ResultReplyFromText(const Json& id, std::string_view result);
 

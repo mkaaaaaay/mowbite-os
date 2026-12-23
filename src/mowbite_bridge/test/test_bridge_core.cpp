@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <set>
 
 #include "mowbite_api/catalog.h"
@@ -290,6 +291,13 @@ TEST_F(Core, LocalMethods) {
   EXPECT_EQ(api["json_schema"]["x-api"], mowbite_api::kApi);
   EXPECT_EQ(api["api_break"], mowbite_api::kApiBreak);
   EXPECT_EQ(api["json_schema"]["x-api-break"], mowbite_api::kApiBreak);
+  // Written once, not for every request.
+  const auto started = std::chrono::steady_clock::now();
+  for (int i = 0; i < 200; ++i) {
+    core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"system.api","id":"a"})", false);
+    ASSERT_EQ(core_.Take().mqtt.size(), 1u);
+  }
+  EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(1));
 }
 
 TEST_F(Core, AddedLocalMethodsAndTheirErrors) {
@@ -1008,6 +1016,11 @@ TEST(EventBuilder, IdTimeTypeThenTheDetailsInTheirOrder) {
   EXPECT_DOUBLE_EQ(e["t"].get<double>(), 12.5);
   EXPECT_EQ(BuildEvent("A", nullptr, 0).size(), 3u);
   EXPECT_EQ(BuildEvent("A", Json::array({1}), 0).size(), 3u);
+}
+
+TEST(EventBuilder, AClientIdNobodyCanKnow) {
+  EXPECT_NE(RandomClientId(), RandomClientId());
+  EXPECT_EQ(RandomClientId().size(), 23u);
 }
 
 TEST(EventBuilder, RandomIdsOfLettersAndDigits) {

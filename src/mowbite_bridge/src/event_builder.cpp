@@ -1,6 +1,7 @@
 #include "mowbite_bridge/event_builder.h"
 
 #include <cstdint>
+#include <cstdio>
 #include <random>
 
 namespace mowbite_bridge {
@@ -28,6 +29,13 @@ std::string RandomId(std::size_t length) {
     if (word >= kLimit) continue;
     for (int i = 0; i < 10 && id.size() < length; ++i, word /= 62) id.push_back(kDigits[word % 62]);
   }
+  return id;
+}
+
+std::string RandomClientId() {
+  std::random_device source;
+  char id[24];
+  std::snprintf(id, sizeof(id), "mowbite%08x%08x", source(), source());
   return id;
 }
 

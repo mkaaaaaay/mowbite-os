@@ -18,6 +18,21 @@ RpcReading Refuse(const Json& id, int code, const std::string& message) {
   return reading;
 }
 
+// A NUL byte in a name or text, at any depth.
+bool HasNul(const Json& j) {
+  if (j.is_string()) return j.get_ref<const std::string&>().find('\0') != std::string::npos;
+  if (j.is_object()) {
+    for (const auto& [name, value] : j.items()) {
+      if (name.find('\0') != std::string::npos || HasNul(value)) return true;
+    }
+  } else if (j.is_array()) {
+    for (const Json& value : j) {
+      if (HasNul(value)) return true;
+    }
+  }
+  return false;
+}
+
 bool StartsWith(const std::string& text, const char* prefix) {
   return text.rfind(prefix, 0) == 0;
 }
@@ -28,8 +43,8 @@ RpcReading ReadRequest(std::string_view payload) {
   if (NestingDepth(payload) > kMaxRequestDepth) {
     return Refuse(nullptr, kInvalidRequest, "Request is nested too deep");
   }
-  if (WidestObject(payload) > kMaxObjectMembers) {
-    return Refuse(nullptr, kInvalidRequest, "Request has an object with too many members");
+  if (MemberCost(payload) > kMaxMemberCost) {
+    return Refuse(nullptr, kInvalidRequest, "Request has objects with too many members");
   }
   const Json request = Json::parse(payload.begin(), payload.end(), nullptr, false);
   if (request.is_discarded()) return Refuse(nullptr, kParseError, "Could not parse request JSON");
@@ -46,14 +61,23 @@ RpcReading ReadRequest(std::string_view payload) {
   RpcReading reading;
   reading.call.method = method->get<std::string>();
   if (StartsWith(reading.call.method, "meta.") || StartsWith(reading.call.method, "ext.")) return reading;
+  const auto params = request.find("params");
+  // The nodes put names and values of the parameters into ROS strings, which cannot carry one.
+  if (params != request.end() && HasNul(*params)) return Refuse(id, kInvalidParams, "The parameters hold a NUL byte");
   reading.kind = RpcReading::Kind::kCall;
-  reading.call.params = request.value("params", Json());
+  if (params != request.end()) reading.call.params = *params;
   reading.call.id = id;
   return reading;
 }
 
 std::string ResultReply(const Json& id, const Json& result) {
-  return Dump(Json{{"jsonrpc", "2.0"}, {"result", result}, {"id", id}});
+  return ResultReplyOfJson(id, Dump(result));
+}
+
+std::string ResultReplyOfJson(const Json& id, std::string_view result) {
+  std::string reply = R"({"jsonrpc":"2.0","result":)";
+  reply.append(result).append(R"(,"id":)").append(Dump(id)).append("}");
+  return reply;
 }
 
 std::string ResultReplyFromText(const Json& id, std::string_view result) {

@@ -208,6 +208,21 @@ TEST(MapModel, RefusesWhatIsNotAMap) {
   EXPECT_NE(Error(json::parse(R"({"areas": [3]})")).find("areas[0] must be an object"), std::string::npos);
 }
 
+// Names and ids go into ROS strings, which cannot carry one; a stored map that has one stays usable.
+TEST(MapModel, LeavesNulBytesOutOfNamesAndIds) {
+  json map = SampleMap();
+  map["areas"][0]["id"] = std::string("la\0wn", 6);
+  map["areas"][0]["properties"]["name"] = std::string("\0Front\0", 7);
+  map["docking_stations"][0]["id"] = std::string("dock\0", 5);
+  const auto result = ParseMap(map);
+  ASSERT_TRUE(result.map.has_value()) << result.error;
+  EXPECT_EQ(result.map->areas[0].id, "lawn");
+  EXPECT_EQ(result.map->areas[0].name, "Front");
+  EXPECT_EQ(result.map->docking_stations[0].id, "dock");
+  map["areas"][0]["id"] = std::string(1, '\0');
+  EXPECT_NE(Error(map).find("needs an id"), std::string::npos);
+}
+
 TEST(MapModel, RefusesBadIds) {
   json map = SampleMap();
   map["areas"][1]["id"] = "lawn";

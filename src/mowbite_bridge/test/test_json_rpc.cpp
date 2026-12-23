@@ -68,8 +68,43 @@ TEST(ReadRequest, InvalidRequests) {
   for (int i = 0; i < 100000; ++i) wide += (i ? ",\"k" : "\"k") + std::to_string(i) + "\":0";
   wide += "}}";
   const auto started = std::chrono::steady_clock::now();
-  check(wide, "Request has an object with too many members", nullptr);
+  check(wide, "Request has objects with too many members", nullptr);
   EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(1));
+}
+
+// Many objects, each as wide as one alone may be, refuse at once as well.
+TEST(ReadRequest, ManyWideObjectsTogether) {
+  std::string wide = "{";
+  for (int i = 0; i < 4000; ++i) wide += (i ? ",\"k" : "\"k") + std::to_string(i) + "\":0";
+  wide += "}";
+  const auto request = [&](int objects) {
+    std::string params = "[";
+    for (int i = 0; i < objects; ++i) params += (i ? "," : "") + wide;
+    return R"({"jsonrpc":"2.0","method":"x","id":"w1","params":)" + params + "]}";
+  };
+  EXPECT_EQ(ReadRequest(request(1)).kind, RpcReading::Kind::kCall);
+  const std::string many = request(100);
+  const auto started = std::chrono::steady_clock::now();
+  EXPECT_EQ(ErrorOf(many)["error"]["code"], kInvalidRequest);
+  EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(1));
+  // A map of 60 000 points stays a request.
+  std::string points = "[";
+  for (int i = 0; i < 60000; ++i) points += (i ? "," : "") + std::string(R"({"x":1.25,"y":2.5})");
+  EXPECT_EQ(ReadRequest(R"({"jsonrpc":"2.0","method":"map.replace","id":"m","params":)" + points + "]}").kind,
+            RpcReading::Kind::kCall);
+}
+
+// No ROS string can carry one.
+TEST(ReadRequest, ANulByteInTheParametersIsRefused) {
+  for (const std::string params : {R"({"a\u0000b":1})", R"({"a":"\u0000"})", R"([[{"x":{"y\u0000":[]}}]])",
+                                   R"([1,"a\u0000"])", R"("\u0000")"}) {
+    const Json e = ErrorOf(R"({"jsonrpc":"2.0","method":"x","id":"7","params":)" + params + "}");
+    EXPECT_EQ(e["error"]["code"], kInvalidParams) << params;
+    EXPECT_EQ(e["id"], "7");
+  }
+  // Six characters of text are none.
+  EXPECT_EQ(ReadRequest(R"({"jsonrpc":"2.0","method":"x","id":"7","params":{"a\\u0000b":"\\u0000"}})").kind,
+            RpcReading::Kind::kCall);
 }
 
 // Any JSON value is an id, kept as it came for the answer.
@@ -100,6 +135,13 @@ TEST(ReadRequest, DeepButAllowedNesting) {
 TEST(Replies, Result) {
   EXPECT_EQ(ResultReply("p1", "pong"), R"({"jsonrpc":"2.0","result":"pong","id":"p1"})");
   EXPECT_EQ(ResultReply(nullptr, "pong"), R"({"jsonrpc":"2.0","result":"pong","id":null})");
+}
+
+TEST(Replies, ResultOfJsonAsTheSameValueParsed) {
+  const Json value = {{"b", 1}, {"a", {"x", nullptr}}};
+  const Json id = std::string("i\xff\0", 3);
+  EXPECT_EQ(ResultReplyOfJson(id, value.dump()), ResultReply(id, value));
+  EXPECT_EQ(Json::parse(ResultReply(id, value))["result"], value);
 }
 
 TEST(Replies, ResultFromNodeText) {

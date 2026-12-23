@@ -132,10 +132,10 @@ std::size_t NestingDepth(std::string_view text) {
   return deepest;
 }
 
-std::size_t WidestObject(std::string_view text) {
+std::size_t MemberCost(std::string_view text) {
   // One entry per open bracket: the colons of an object, or none for an array.
   std::vector<std::optional<std::size_t>> open;
-  std::size_t widest = 0;
+  std::size_t cost = 0;
   bool in_string = false, escaped = false;
   for (const char c : text) {
     if (in_string) {
@@ -153,16 +153,24 @@ std::size_t WidestObject(std::string_view text) {
     } else if (c == '[') {
       open.emplace_back(std::nullopt);
     } else if (c == ':' && !open.empty() && open.back()) {
-      widest = std::max(widest, ++*open.back());
+      // From n - 1 to n members the square grows by 2n - 1.
+      cost += 2 * ++*open.back() - 1;
     } else if ((c == ']' || c == '}') && !open.empty()) {
       open.pop_back();
     }
   }
-  return widest;
+  return cost;
 }
 
 bool TooBigToParse(std::string_view text, std::size_t max_depth) {
-  return NestingDepth(text) > max_depth || WidestObject(text) > kMaxObjectMembers;
+  return NestingDepth(text) > max_depth || MemberCost(text) > kMaxMemberCost;
+}
+
+std::string_view WholeWords(std::string_view text, std::size_t max_bytes) {
+  if (text.size() <= max_bytes) return text;
+  std::size_t end = max_bytes;
+  while (end > 0 && !TokenEnd(text[end])) --end;
+  return text.substr(0, end);
 }
 
 std::string HideSecrets(std::string_view text) {

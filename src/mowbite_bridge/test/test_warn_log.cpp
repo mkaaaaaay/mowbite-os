@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
+
 #include "mowbite_api/catalog.h"
 #include "mowbite_bridge/warn_log.h"
 
@@ -32,6 +34,29 @@ TEST(WarnLog, OnlyWarnAndAboveOldestFirst) {
   EXPECT_EQ(all[0].dump(), R"({"t":2.0,"level":"WARN","node":"a","msg":"w1"})");
   EXPECT_EQ(all[1]["level"], "ERROR");
   EXPECT_EQ(all[2]["level"], "FATAL");
+}
+
+// Hiding takes time by the square of the length: a line of any length is taken at once, and its cut leaves no half of a
+// secret without the mark that tells it.
+TEST(WarnLog, ALongLineIsTakenAtOnce) {
+  WarnLog log(10);
+  std::string line;
+  while (line.size() < 2000000) line += "pwd=hunter2 ";
+  const auto started = std::chrono::steady_clock::now();
+  log.Add(1.0, kLogWarn, "n", line);
+  EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(1));
+  std::string kept = log.Recent(nullptr)[0]["msg"];
+  EXPECT_EQ(kept.find("hunter"), std::string::npos);
+  EXPECT_LE(kept.size(), 2003u);
+  EXPECT_EQ(kept.substr(kept.size() - 3), "...");
+  // Hiding shortens the line, so what stands at the cut is shown; the '@' of this login is behind it.
+  for (std::size_t before = 15900; before < 16000; ++before) {
+    std::string text = "pwd=" + std::string(before, 'x') + " ntrip://user:hunter2";
+    text += std::string(200, 'y') + "@caster/M";
+    log.Add(2.0, kLogWarn, "n", text);
+    kept = log.Recent(nullptr).back()["msg"];
+    ASSERT_EQ(kept.find("hunter"), std::string::npos) << kept;
+  }
 }
 
 TEST(WarnLog, SinceLevelAndLimit) {

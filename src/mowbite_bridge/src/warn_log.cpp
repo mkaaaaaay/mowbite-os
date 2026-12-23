@@ -11,6 +11,8 @@ namespace mowbite_bridge {
 namespace {
 
 constexpr std::size_t kMaxMessageBytes = 2000;
+// Of a longer line only this much is read: hiding needs time by the square of the length.
+constexpr std::size_t kMaxReadBytes = 8 * kMaxMessageBytes;
 
 const char* LevelName(int level) {
   if (level >= kLogFatal) return "FATAL";
@@ -34,8 +36,9 @@ int LevelByName(const Json& name) {
 void WarnLog::Add(double t, int level, std::string_view node, std::string_view message) {
   if (level < kLogWarn || capacity_ == 0) return;
   // Hidden before the cut: a cut can split a secret from what marks it (the '@' of a login in a URL).
-  std::string text = HideSecrets(message);
-  const bool cut = text.size() > kMaxMessageBytes;
+  const std::string_view read = WholeWords(message, kMaxReadBytes);
+  std::string text = HideSecrets(read);
+  const bool cut = read.size() < message.size() || text.size() > kMaxMessageBytes;
   text = CleanUtf8(std::string_view(text).substr(0, kMaxMessageBytes));
   if (cut) text += "...";
   if (lines_.size() == capacity_) lines_.pop_front();

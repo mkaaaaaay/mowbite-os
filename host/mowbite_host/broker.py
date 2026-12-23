@@ -3,7 +3,6 @@
 The client reconnects by itself; on_connect runs after every connect, on_message in the thread of the client. A
 request names its answer topic and correlation data as MQTT 5 properties, as the app sends them.
 """
-import os
 import secrets
 
 import paho.mqtt.client as mqtt
@@ -42,7 +41,8 @@ class Broker:
         self.subscriptions = [*subscriptions, (self.answers, 1)]
         self._on_message, self._on_connect = on_message, on_connect
         self.connected = False
-        self.client = _client(f"{name}-{os.getpid()}")
+        # An id nobody can know: the broker ends the connection of a client when another one comes with its id.
+        self.client = _client(f"{name}-{secrets.token_hex(8)}")
         # An error in a callback is printed and the loop goes on.
         self.client.suppress_exceptions = True
         self.client.on_log = _print_errors

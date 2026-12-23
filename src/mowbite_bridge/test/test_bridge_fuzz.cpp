@@ -25,6 +25,8 @@ std::vector<std::string> Seeds() {
           R"({"jsonrpc":"2.0","method":"sensors.list","params":{"ids":["a","b"]},"id":"2"})",
           R"({"jsonrpc":"2.0","method":"logs.recent","params":{"since":1,"level":"ERROR","limit":3},"id":"3"})",
           R"({"jsonrpc":"2.0","method":"params.set","params":[{"a":1}],"id":"4"})",
+          R"({"jsonrpc":"2.0","method":"params.set","params":[{"a\u0000b":"c"}],"id":"5"})",
+          R"({"jsonrpc":"2.0","method":"params.set","params":{"a":["\u0000",1]},"id":"6"})",
           R"({"node":"/n","params":{"a":1,"password":"x"}})",
           R"({"id":"a","t":1.0,"type":"STATE","job_id":"j","session_id":"s"})",
           R"({"exit_code":-9,"restart":1,"max_restarts":3})",
@@ -79,6 +81,16 @@ class Mangler {
 int Rounds(int normal) {
   const char* wanted = std::getenv("MOWBITE_FUZZ_ROUNDS");
   return wanted ? std::atoi(wanted) : normal;
+}
+
+// A NUL byte in a name or text, as a node finds it that parses the parameters.
+bool NulInside(const Json& j) {
+  if (j.is_string()) return j.get<std::string>().find('\0') != std::string::npos;
+  if (!j.is_structured()) return false;
+  for (const auto& [name, value] : j.items()) {
+    if (name.find('\0') != std::string::npos || NulInside(value)) return true;
+  }
+  return false;
 }
 
 // Parses the text when it is JSON, otherwise keeps it as a clean string.
@@ -165,7 +177,7 @@ TEST(BridgeFuzz, NoInputThrowsAndEveryAnswerIsJson) {
     // ROS strings never carry a NUL byte.
     for (const auto& text : out.actions) ASSERT_EQ(text.find('\0'), std::string::npos);
     for (const auto& r : out.requests) ASSERT_EQ(r.id.find('\0'), std::string::npos);
-    for (const auto& r : out.requests) ASSERT_EQ(r.params.find('\0'), std::string::npos);
+    for (const auto& r : out.requests) ASSERT_FALSE(NulInside(Json::parse(r.params, nullptr, false))) << r.params;
     for (const auto& msg : out.mqtt) {
       if (msg.topic != "rpc/response") continue;
       ++answers;

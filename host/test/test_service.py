@@ -1830,6 +1830,10 @@ class BrokerTest(unittest.TestCase):
         self.assertTrue(c.connected)
         return c, got, arrived
 
+    def test_a_client_id_nobody_can_know(self):
+        ids = {self.broker.Broker("127.0.0.1", self.port, "host", [], None).client._client_id for _ in range(2)}
+        self.assertEqual(len(ids), 2)
+
     def wait_for(self, got, arrived, test):
         with arrived:
             arrived.wait_for(lambda: any(test(m) for m in got), timeout=5)

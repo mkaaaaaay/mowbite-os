@@ -24,6 +24,7 @@ constexpr int kClientFailure = -1;
 constexpr int kRefusedProtocol311 = 1;
 constexpr int kRefusedProtocol5 = 0x84;
 constexpr char kEventsTopic[] = "events/json";
+constexpr char kCatalogMethod[] = "system.api";
 constexpr std::size_t kMaxDataDepth = 64;
 // The host offers a handful of methods: more, or longer names, would only bloat rpc.methods and METHODS_CHANGED.
 constexpr std::size_t kMaxHostMethods = 32;
@@ -52,6 +53,16 @@ bool ValidToken(std::string_view token) {
 bool ValidUnder(std::string_view topic, std::string_view base) {
   return topic.size() > base.size() && topic.substr(0, base.size()) == base && topic[base.size()] == '/' &&
          ValidToken(topic.substr(base.size() + 1));
+}
+
+// The catalog of the interface as JSON Schema, written once: almost 1 MB. system.info.api tells whether a client knows
+// it already.
+const std::string& CatalogText() {
+  static const std::string text = Json{{"api", mowbite_api::kApi},
+                                       {"api_break", mowbite_api::kApiBreak},
+                                       {"json_schema", mowbite_api::Schema()}}
+                                      .dump();
+  return text;
 }
 
 }  // namespace
@@ -121,13 +132,10 @@ BridgeCore::BridgeCore(BridgeConfig config)
                       config_.data_rollback ? config_.data_rollback() : Json(), setup_wifi_gesture_, board_,
                       setting_notices_);
   };
-  // The catalog of the interface as JSON Schema; system.info.api tells whether a client knows it already.
-  local_["system.api"] = [](const Json&) {
-    return Json{{"api", mowbite_api::kApi}, {"api_break", mowbite_api::kApiBreak}, {"json_schema", mowbite_api::Schema()}};
-  };
   local_["sensors.list"] = [this](const Json& params) { return SensorList(sensors_, readings_, params); };
   local_["logs.recent"] = [this](const Json& params) { return warnings_.Recent(params); };
   for (const auto& [name, method] : local_) methods_.AddLocal(name);
+  methods_.AddLocal(kCatalogMethod);
   told_methods_ = Offered();
   // The app's retained texts come first after a connect, in this order; sensors and map only once there are some.
   kept_order_ = {"capabilities/json", "version/json", "params/json",     "sensor_infos/json",
@@ -455,6 +463,10 @@ void BridgeCore::OnHostStatus(std::string_view payload) {
 void BridgeCore::Answer(const RpcCall& call, const Reply& to) {
   switch (methods_.Find(call.method)) {
     case Route::kLocal:
+      if (call.method == kCatalogMethod) {
+        SendResult(to, call.id, ResultReplyOfJson(call.id, CatalogText()));
+        return;
+      }
       try {
         SendResult(to, call.id, ResultReply(call.id, local_.at(call.method)(call.params)));
       } catch (const RpcFailure& e) {

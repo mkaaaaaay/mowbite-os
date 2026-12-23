@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "mowbite_bridge/bridge_core.h"
@@ -33,15 +34,21 @@ struct Arrival {
 };
 
 // The arrivals between the MQTT client's thread and the executor. Stops have a lane of their own: other messages
-// never push them out, and they are taken first.
+// never push them out, and they are taken first. A stop ends the commands that wait before it, else a start would run
+// after the stop that was meant for it; those that only end something stay.
 class Inbox {
  public:
   // False when the message is over the limit of its topic or its lane is full; connection changes always go in.
   bool Post(Arrival arrival);
-  // All that waits, stops first, the rest in its order; dropped: the messages Post refused since the last Take.
-  std::deque<Arrival> Take(std::size_t* dropped);
+  // The next arrival: a stop, else the oldest of the rest.
+  std::optional<Arrival> Next();
+  // The messages refused or ended by a stop since the last call.
+  std::size_t TakeDropped();
 
  private:
+  // With mutex_ held.
+  void DropCommands();
+
   std::mutex mutex_;
   std::deque<Arrival> stops_;
   std::deque<Arrival> rest_;

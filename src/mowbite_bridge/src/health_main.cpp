@@ -1,8 +1,6 @@
 // HEALTHCHECK of the image, without ROS: healthy while the broker of the OS passes on robot_state/json from the logic.
 // With the key of the bridge it asks at the internal listener of the login first, as the bridge.
 // Exit 0, or 1 with one line why (docker inspect shows it in Health.Log).
-#include <unistd.h>
-
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -13,6 +11,7 @@
 #include <mqtt/client.h>
 #include <nlohmann/json.hpp>
 
+#include "mowbite_bridge/event_builder.h"
 #include "mowbite_bridge/health.h"
 
 namespace {
@@ -54,7 +53,7 @@ int main() {
   for (const HealthWay& way : HealthWays(*broker, ReadFile(key_file && *key_file ? key_file : kHealthKeyFile))) {
     const std::string where = broker->host + ":" + std::to_string(way.port);
     try {
-      mqtt::client client("tcp://" + where, "mowbite_health_" + std::to_string(::getpid()));
+      mqtt::client client("tcp://" + where, RandomClientId());
       mqtt::connect_options options;
       options.set_clean_session(true);
       options.set_connect_timeout(kConnectTimeout);

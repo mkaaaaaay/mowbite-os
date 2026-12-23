@@ -45,9 +45,15 @@ int ToHeight(const json& value, const std::string& what) {
   return static_cast<int>(*height);
 }
 
+// Names and ids go into ROS strings, which cannot carry a NUL byte; a stored map that has one stays usable.
+std::string WithoutNul(std::string text) {
+  text.erase(std::remove(text.begin(), text.end(), '\0'), text.end());
+  return text;
+}
+
 std::string ToText(const json& value, const std::string& what) {
   if (!value.is_string()) throw MapError(what + " must be a string");
-  return value.get<std::string>();
+  return WithoutNul(value.get<std::string>());
 }
 
 bool ToBool(const json& value, const std::string& what) {
@@ -69,8 +75,9 @@ Point ToPoint(const json& value, const std::string& what) {
 
 std::string ReadId(const json& object, const std::string& where) {
   const json* id = Find(object, "id");
-  if (!id || !id->is_string() || id->get<std::string>().empty()) throw MapError(where + " needs an id");
-  std::string text = id->get<std::string>();
+  if (!id || !id->is_string()) throw MapError(where + " needs an id");
+  std::string text = WithoutNul(id->get<std::string>());
+  if (text.empty()) throw MapError(where + " needs an id");
   if (text.size() > kMaxIdLength) throw MapError(where + ": id is longer than " + std::to_string(kMaxIdLength));
   return text;
 }
