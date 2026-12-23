@@ -246,7 +246,8 @@ def components(files, geometry, data_dir, mqtt_host, mqtt_port, journal, setup=N
         parameters=[geometry, *files, journal_dir])
     logic = ComposableNode(
         package="mowbite_logic", plugin="mowbite_logic::LogicNode", name="mowbite_logic",
-        parameters=[geometry, *files, {"data_dir": data_dir}, journal_dir])
+        parameters=[geometry, *files, {"data_dir": data_dir, "hardware": (setup or {}).get("hardware", "true")},
+                    journal_dir])
     bridge = ComposableNode(
         package="mowbite_bridge", plugin="mowbite_bridge::BridgeNode", name="mowbite_bridge",
         parameters=[*files, {"mqtt_host": mqtt_host, "mqtt_port": int(mqtt_port), "data_dir": data_dir,
@@ -601,7 +602,9 @@ def launch_setup(context, platform, module, fixed):
         setup["driver_ports"] = json.dumps(layers.driver_ports(files))
     except (OSError, ValueError) as error:
         return unreadable_parameters(error, logger)
-    setup["hardware"] = context.launch_configurations.get("hardware", "true")
+    # A platform without the argument always starts its driver.
+    if any(isinstance(entry, DeclareLaunchArgument) and entry.name == "hardware" for entry in module.arguments()):
+        setup["hardware"] = arg("hardware")
     nodes = components(files, arg("geometry"), data_dir, arg("mqtt_host"), arg("mqtt_port"), journal, setup)
     halt = check_parameters(files, checked_nodes(nodes, module), logger) or check_setup(setup, logger)
     if halt:

@@ -53,7 +53,8 @@ std::optional<SessionRecord> ParseSession(const std::string& text) {
     return it != value.end() && it->is_boolean() && it->get<bool>();
   };
   return SessionRecord{state->get<std::string>(), job_id->get<std::string>(), boot_id->get<std::string>(),
-                       since->get<int64_t>(), clean->get<bool>(), flag("emergency"), flag("charging"), flag("waiting")};
+                       since->get<int64_t>(), clean->get<bool>(), flag("emergency"), flag("charging"), flag("waiting"),
+                       flag("drivers_off")};
 }
 
 std::string SessionText(const SessionRecord& record) {
@@ -64,7 +65,8 @@ std::string SessionText(const SessionRecord& record) {
                         {"clean", record.clean},
                         {"emergency", record.emergency},
                         {"charging", record.charging},
-                        {"waiting", record.waiting}}
+                        {"waiting", record.waiting},
+                        {"drivers_off", record.drivers_off}}
              .dump() +
          "\n";
 }
@@ -80,6 +82,14 @@ bool MustWaitForSession(bool written_holds, const SessionRecord& next) {
 std::string SessionState(const std::string& state, const std::string& sub_state) {
   return state == kIdle && !sub_state.empty() ? sub_state : state;
 }
+
+namespace {
+
+bool EmergencyHolds(const SessionRecord& record) {
+  return record.emergency && !record.drivers_off;
+}
+
+}  // namespace
 
 const char* CauseName(Cause cause) {
   switch (cause) {
@@ -121,7 +131,7 @@ Verdict JudgeStart(const SessionFile& session, const std::string& boot_id, const
       verdict.detail = Clip("The watch ended MowBite OS: " + stall->node + " gave no sign for " +
                             Tenths(stall->seconds) + " s (limit " + Tenths(stall->limit) + " s)");
     }
-    verdict.hold = HoldsOnRestart(*session.record) || session.record->emergency;
+    verdict.hold = HoldsOnRestart(*session.record) || EmergencyHolds(*session.record);
     return verdict;
   }
   if (kernel) {
@@ -146,7 +156,7 @@ Verdict JudgeStart(const SessionFile& session, const std::string& boot_id, const
     return verdict;
   }
   verdict.detail = "The mower started again while MowBite OS ran: power cut, hard reset, power key held or a hang";
-  verdict.hold = HoldsOnRestart(*session.record) || session.record->emergency;
+  verdict.hold = HoldsOnRestart(*session.record) || EmergencyHolds(*session.record);
   return verdict;
 }
 

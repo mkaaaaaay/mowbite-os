@@ -104,6 +104,8 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
   RestoreDockingHistory();
   RestoreDockLearner();
   RestoreAlarm();
+  // The launch argument of the platform: false, its drivers did not start.
+  drivers_off_ = declare_parameter("hardware", std::string("true")) == "false";
   // The kernel record of the platform ("<unix s> <reason>"), empty where it has none.
   JudgeRestart(declare_parameter("crash_record", std::string()));
   StartWriter();
@@ -1187,12 +1189,14 @@ bool LogicNode::WriteSession(bool clean) {
               clean,
               state.emergency,
               state.is_charging,
-              state.waiting.has_value()};
+              state.waiting.has_value(),
+              // A restart hold that stands goes on, also where only this record tells of it.
+              drivers_off_ && !core_.View().RestartHeld()};
   }
   if (session_failed_) session_.reset();
   if (session_ && session_->state == record.state && session_->job_id == record.job_id && session_->clean == clean &&
       session_->emergency == record.emergency && session_->charging == record.charging &&
-      session_->waiting == record.waiting) {
+      session_->waiting == record.waiting && session_->drivers_off == record.drivers_off) {
     return true;
   }
   const std::string text = mowbite_hold::SessionText(record);

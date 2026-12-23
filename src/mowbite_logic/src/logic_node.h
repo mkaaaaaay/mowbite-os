@@ -474,6 +474,7 @@ class LogicNode : public rclcpp::Node {
   // record that holds is surely on the disk; restart-hold.json (all empty without data_dir) and its text until written;
   // what the core was told cannot be written; the boot of this start and the event that waits for the bridge.
   std::string session_path_;
+  bool drivers_off_ = false;
   std::optional<mowbite_hold::SessionRecord> session_;
   std::atomic<bool> session_failed_{false};
   bool session_holds_ = false;

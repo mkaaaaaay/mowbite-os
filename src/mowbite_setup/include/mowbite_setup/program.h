@@ -154,6 +154,8 @@ struct World {
   // current_state of the logic, with IDLE replaced by its sub state while it drives or calibrates
   // (mowbite_hold::SessionState): IDLE is a mower that stands. Empty before the first.
   std::string state;
+  // Held after an unexpected restart until emergency.reset: mowbite-host restarts nothing then.
+  bool restart_held = false;
   int areas = 0;
   int docking_stations = 0;
   bool mowing_allowed = false;

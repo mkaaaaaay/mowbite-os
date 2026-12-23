@@ -46,11 +46,15 @@ struct SessionRecord {
   int64_t since = 0;
   bool clean = false;
   // Whether an emergency stands and whether it charges, for the gate of mowbite-host; false when missing. A start
-  // after a record not ended clean with an emergency holds as well (JudgeStart), without waiting for the write.
+  // after a record not ended clean with an emergency holds as well (JudgeStart), without waiting for the write, but
+  // for drivers_off.
   bool emergency = false;
   bool charging = false;
   // It goes on with its job by itself later: an update of the automatic waits for that.
   bool waiting = false;
+  // The drivers of the platform were switched off (MOWBITE_HARDWARE=false) and no restart hold stood: nothing could
+  // move, and the emergency is the missing driver alone.
+  bool drivers_off = false;
 };
 
 std::optional<SessionRecord> ParseSession(const std::string& text);

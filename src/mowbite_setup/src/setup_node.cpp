@@ -60,6 +60,7 @@
 #include "mowbite_setup/steps.h"
 #include "mowbite_watch/attach.h"
 #include "mowbite_watch/tick_gap.h"
+#include "program_util.h"
 
 namespace mowbite_setup {
 
@@ -343,9 +344,11 @@ class SetupNode : public rclcpp::Node {
         "bridge/robot_state", 10, [this](mowbite_msgs::msg::RobotState::ConstSharedPtr msg) {
           // Driving by hand and calibrating are IDLE with a sub state: the program takes IDLE as standing.
           std::string state = mowbite_hold::SessionState(msg->current_state, msg->current_sub_state);
+          const bool held = (msg->emergency_reason & util::RestartHoldBit()) != 0;
           std::lock_guard<std::mutex> lock(mutex_);
-          if (world_.state == state) return;
+          if (world_.state == state && world_.restart_held == held) return;
           world_.state = std::move(state);
+          world_.restart_held = held;
           program_->OnWorld(world_);
           state_due_ = true;
         });

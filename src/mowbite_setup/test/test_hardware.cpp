@@ -39,6 +39,7 @@ struct Bench {
     program->SetLayer(Layer(), {});
     World idle;
     idle.state = world;
+    idle.restart_held = held;
     program->OnWorld(idle);
     Run(0.3);
   }
@@ -82,6 +83,7 @@ struct Bench {
   std::string list = kList;
   std::string record_text;
   std::string world = "IDLE";
+  bool held = false;
   bool drivers;
   double now = 0;
   int restarts = 0;
@@ -135,6 +137,25 @@ TEST(Hardware, ARestartThatDoesNotComeFails) {
   ASSERT_FALSE(bench.ends.empty());
   EXPECT_EQ(bench.ends.back()["reason"], "RESTART_FAILED") << bench.ends.back().dump();
   EXPECT_FALSE(bench.hardware_asked && bench.program->HardwareRestart());
+}
+
+// The host refuses the restart then: the step says so at once and goes on by itself after emergency.reset.
+TEST(Hardware, WaitsForTheReleaseOfTheRestartHold) {
+  Bench bench;
+  bench.held = true;
+  bench.Boot();
+  ASSERT_EQ(bench.Start(), "");
+  bench.Run(30);
+  EXPECT_EQ(bench.restarts, 0);
+  EXPECT_TRUE(bench.ends.empty());
+  ASSERT_EQ(bench.Step()["blocked"].size(), 1u);
+  EXPECT_EQ(bench.Step()["blocked"][0]["reason"], "EMERGENCY");
+  World released;
+  released.state = "IDLE";
+  bench.program->OnWorld(released);
+  bench.Run(0.5);
+  EXPECT_EQ(bench.restarts, 1);
+  EXPECT_TRUE(bench.Step()["blocked"].empty());
 }
 
 TEST(Hardware, OnlyInIdleAndOnlyByTheHost) {

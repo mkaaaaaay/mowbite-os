@@ -53,6 +53,11 @@ inline bool StoodBefore(double since, double trigger) {
   return since >= 0 && trigger - since >= kStoodBefore;
 }
 
+inline uint32_t RestartHoldBit() {
+  static const uint32_t bit = EmergencyBit("UNEXPECTED_RESTART");
+  return bit;
+}
+
 inline uint32_t LatchBit() {
   static const uint32_t bit = EmergencyBit("LATCH");
   return bit;

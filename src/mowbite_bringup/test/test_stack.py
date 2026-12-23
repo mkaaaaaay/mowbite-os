@@ -363,6 +363,17 @@ def test_the_file_of_the_setup_program_comes_before_the_one_kept_by_hand(start, 
     assert program["shadowed"].value == "xcore_driver.max_correction_age"
 
 
+# Without drivers the logic keeps the emergency of the missing driver out of the restart hold.
+def test_the_logic_and_the_setup_know_whether_the_drivers_run(start):  # noqa: F811
+    for platform, given, hardware in (("tron", "true", "true"), ("tron", "false", "false"), ("tron", "read", "read"),
+                                      ("nx60i", "false", "true")):
+        built = start(platform, hardware=given)
+        logic = next(k for k in built.components if k["name"] == "mowbite_logic")["parameters"]
+        assert [value["hardware"] for value in logic if isinstance(value, dict) and "hardware" in value] == [hardware]
+        program = next(k for k in built.components if k["name"] == "mowbite_setup")["parameters"][-1]
+        assert program["hardware"].value == hardware
+
+
 # A file kept by hand that is no parameter file halts the start with PLATFORM_CONFIG before any node starts.
 def test_a_file_kept_by_hand_that_cannot_be_read_halts_the_start(start, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(stack, "halt_file", lambda: str(tmp_path / "halt"))

@@ -137,6 +137,20 @@ TEST(JudgeStart, AnEmergencyBeforeTheCrashHolds) {
   EXPECT_FALSE(JudgeStart(file, kOtherBoot, std::nullopt).hold);
 }
 
+// Before the setup switches the drivers on there is an emergency all the time: a power cut then must not hold.
+TEST(JudgeStart, TheEmergencyOfDriversSwitchedOffDoesNotHold) {
+  SessionFile file;
+  file.present = true;
+  file.record = SessionRecord{"IDLE", "", kBoot, 1800000000, false, true, false, false, true};
+  EXPECT_FALSE(JudgeStart(file, kOtherBoot, std::nullopt).hold);
+  EXPECT_EQ(JudgeStart(file, kOtherBoot, std::nullopt).cause, Cause::kPowerLoss);
+  EXPECT_FALSE(JudgeStart(file, kBoot, std::nullopt).hold);
+  // Anything else holds as ever.
+  EXPECT_TRUE(JudgeStart(file, kOtherBoot, "1 panic").hold);
+  file.record->state = "MOWING";
+  EXPECT_TRUE(JudgeStart(file, kOtherBoot, std::nullopt).hold);
+}
+
 // The logic waits exactly when the new record would hold after a crash and the one surely on the disk would not.
 TEST(MustWaitForSession, OnlyWhenTheHoldBegins) {
   const auto record = [](const std::string& state, bool clean) {
@@ -185,11 +199,12 @@ TEST(ParseSession, ReadsItsOwnText) {
 }
 
 TEST(ParseSession, EmergencyChargingAndWaiting) {
-  const auto parsed = ParseSession(SessionText({"IDLE", "", kBoot, 5, false, true, true, true}));
+  const auto parsed = ParseSession(SessionText({"IDLE", "", kBoot, 5, false, true, true, true, true}));
   ASSERT_TRUE(parsed);
   EXPECT_TRUE(parsed->emergency);
   EXPECT_TRUE(parsed->charging);
   EXPECT_TRUE(parsed->waiting);
+  EXPECT_TRUE(parsed->drivers_off);
   // A file of an older OS has none of them; anything but true counts as false.
   const auto older = ParseSession(R"({"state": "IDLE", "job_id": "", "boot_id": "b", "since": 1, "clean": false,
                                       "emergency": 1})");
@@ -197,6 +212,7 @@ TEST(ParseSession, EmergencyChargingAndWaiting) {
   EXPECT_FALSE(older->emergency);
   EXPECT_FALSE(older->charging);
   EXPECT_FALSE(older->waiting);
+  EXPECT_FALSE(older->drivers_off);
 }
 
 TEST(ParseSession, RefusesWhatIsNoSession) {

@@ -642,8 +642,9 @@ void Program::LayerWritten(bool written, double now, double wall) {
 // Only a mower that stands and that no update holds, and never to get rid of an emergency: none may be on but the
 // one of learning itself.
 bool Program::RestartAllowed(double now) const {
-  // Without drivers there is no hw/status and nothing can move: the restart of the step hardware needs IDLE only.
-  if (HardwareRestart() && !drivers_on_) return world_.state == "IDLE";
+  // Without drivers there is no hw/status and nothing can move: the restart of the step hardware needs IDLE and the
+  // restart hold released, as mowbite-host asks for.
+  if (HardwareRestart() && !drivers_on_) return world_.state == "IDLE" && !world_.restart_held;
   const uint32_t reason = hardware_.emergency_reason;
   const bool learning = (reason & LearningBit()) != 0;
   uint32_t allowed = learning ? LearningBit() | LatchBit() : 0;
