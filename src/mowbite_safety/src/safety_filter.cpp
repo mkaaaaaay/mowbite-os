@@ -596,6 +596,11 @@ void SafetyFilter::OnBlade(bool on) {
 void SafetyFilter::OnLogicState(bool idle, double now) {
   logic_s_ = now;
   logic_idle_ = idle;
+  if (idle || !stop_at_rest_s_) return;
+  if (now - *std::exchange(stop_at_rest_s_, std::nullopt) > kStopSettles) return;
+  UpdateEmergency(now);
+  Latch(kReasonRemoteStop, "stop without a login: a start was under way");
+  UpdateEmergency(now);
 }
 
 bool SafetyFilter::BladeMayTurn(double now) const {
@@ -624,7 +629,10 @@ StopDecision SafetyFilter::OnStop(double now) {
   StopDecision decision;
   const bool before = (latched_ & kReasonRemoteStop) || RemoteStopShown(now);
   decision.why = RestProblem(now);
-  if (decision.why.empty() && !before) return decision;
+  if (decision.why.empty() && !before) {
+    stop_at_rest_s_ = now;
+    return decision;
+  }
   decision.latch = true;
   decision.first = !before;
   // Also while hw/status shows it: a release asked for meanwhile must not end this stop.

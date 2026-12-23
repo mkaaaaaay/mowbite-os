@@ -30,6 +30,8 @@ constexpr std::size_t kMaxDataDepth = 64;
 constexpr std::size_t kMaxHostMethods = 32;
 constexpr std::size_t kMaxMethodBytes = 64;
 constexpr double kNulLogPeriodS = 60;
+// s from the answer at rest to the emergency of that stop: one for the start (mowbite_safety), the rest for its way.
+constexpr double kLateLatchS = 3;
 // A stop is {"client": "<id>"} with an id of 64 bytes at most.
 constexpr std::size_t kMaxStopBytes = 256;
 
@@ -514,8 +516,12 @@ void BridgeCore::OnRobotState(const RobotStateView& state) {
   Guard("robot state", [&] { Send("robot_state/json", RobotStateText(state), false); });
 }
 
-void BridgeCore::OnReasonChange(uint32_t before, uint32_t after) {
+void BridgeCore::OnReasonChange(uint32_t before, uint32_t after, double t) {
   Guard("reason change", [&] {
+    const std::string added = mowbite_api::EmergencyNames(static_cast<int>(after & ~before));
+    if (at_rest_told_ && added.find("REMOTE_STOP") != std::string::npos) {
+      if (Now() - *std::exchange(at_rest_told_, std::nullopt) <= kLateLatchS) SendRemoteStop(t);
+    }
     const ReasonLine line = EmergencyReasonLine(before, after, config_.openmower_names);
     Log(line.warn ? kLogWarn : kLogInfo, line.text);
   });
@@ -761,10 +767,10 @@ void BridgeCore::OnStopAnswer(const std::string& client, const std::optional<Sto
                          (answer ? answer->message : std::string("mowbite_safety did not answer")));
       return;
     }
+    if (answer->at_rest) at_rest_told_ = Now();
     if (answer->stopped && answer->first) {
-      const Json event = BuildEvent("REMOTE_STOP", {{"client", ""}, {"severity", "warning"}, {"resume", "user"}}, t);
-      Send(kEventsTopic, event.dump(), false);
-      Event(event);
+      at_rest_told_.reset();
+      SendRemoteStop(t);
     }
     if (client.empty()) return;
     Json reply = {{"stopped", answer->stopped}};
@@ -772,6 +778,12 @@ void BridgeCore::OnStopAnswer(const std::string& client, const std::optional<Sto
     reply["t"] = t;
     Send(std::string(kStopTopic) + "/response/" + client, reply.dump(), false);
   });
+}
+
+void BridgeCore::SendRemoteStop(double t) {
+  const Json event = BuildEvent("REMOTE_STOP", {{"client", ""}, {"severity", "warning"}, {"resume", "user"}}, t);
+  Send(kEventsTopic, event.dump(), false);
+  Event(event);
 }
 
 void BridgeCore::Send(const std::string& topic, const std::string& payload, bool retain) {

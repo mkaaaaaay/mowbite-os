@@ -656,6 +656,7 @@ RobotStateData LogicCore::RobotState() const {
   if (state_ == State::kCalibrating) s.sub_state = "CALIBRATING";
   if (state_ == State::kSetup) s.sub_state = "SETUP";
   if (state_ == State::kAligning) s.sub_state = "ALIGNING";
+  s.starting = state_ == State::kIdle && (schedule_.run() || undocking_.DockCheckPending() || unattended_.Announced());
   s.waiting = continue_.Data(CoreFacts(*this));
   if (!s.waiting) s.waiting = unattended_.Data(CoreFacts(*this));
   s.emergency = emergency_;

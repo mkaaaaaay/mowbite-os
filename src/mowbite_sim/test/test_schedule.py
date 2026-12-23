@@ -284,6 +284,25 @@ class TestSchedule(unittest.TestCase):
         self.assertIsNone(p.event(since, "STATE", 2, state="UNDOCKING"), p.events[since:])
         self.assert_docked_idle()
 
+    def test_04b_a_stop_without_a_login_cancels_the_announcement(self):
+        """The mower stands and the logic is IDLE: the stop latches all the same, else the run began after it."""
+        p = self.probe
+        at = next_minute()
+        self.set_schedule(plans=[plan(at)])
+        since = len(p.events)
+        self.wait_announced(since, at)
+        self.assertTrue(p.robot.starting, p.robot)
+        self.broker.client.publish("mowbite/stop", json.dumps({"client": "app-announced"}), qos=1)
+        answer = wait_until(lambda: self.broker.latest("mowbite/stop/response/app-announced"), 2, poll=0.01)
+        self.assertTrue(answer and json.loads(answer)["stopped"], answer)
+        self.assertIsNotNone(p.event(since, "SCHEDULE_START_CANCELED", 3, source="emergency"), p.events[since:])
+        answer = p.rpc("emergency.reset", {"client": "test"})
+        self.assertEqual((answer or {}).get("result", {}).get("released"), True, answer)
+        self.assertTrue(p.wait(lambda: p.robot and not p.robot.emergency, 5), "the emergency stayed")
+        self.assertIsNone(p.event(since, "STATE", 10, state="UNDOCKING"), p.events[since:])
+        self.assertFalse(p.robot.starting, p.robot)
+        self.assert_docked_idle()
+
     def test_05_start_from_the_station_and_home_at_the_end(self):
         p = self.probe
         at = next_minute()

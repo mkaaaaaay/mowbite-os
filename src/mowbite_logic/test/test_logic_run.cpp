@@ -146,6 +146,8 @@ TEST(ScheduleStart, AcceptedItAnnouncesTenSecondsAndStaysIdle) {
   EXPECT_EQ(Phases(core), std::vector<std::string>{"ANNOUNCING"});
   EXPECT_EQ(core.RobotState().state, "IDLE");
   EXPECT_EQ(core.RobotState().sub_state, "");
+  // For mowbite_safety: a stop now ends the start.
+  EXPECT_TRUE(core.RobotState().starting);
   EXPECT_FALSE(core.HoldAllowed());
   core.OnTick(109.9);
   EXPECT_FALSE(core.TakeDockCheck());
@@ -153,6 +155,26 @@ TEST(ScheduleStart, AcceptedItAnnouncesTenSecondsAndStaysIdle) {
   EXPECT_TRUE(core.TakeDockCheck());
   EXPECT_EQ(Phases(core), std::vector<std::string>{"CHECKING"});
   EXPECT_FALSE(core.HoldAllowed());
+}
+
+// What ends a start in IDLE ends what mowbite_safety is told of it.
+TEST(ScheduleStart, AStartOnItsWayIsToldUntilItEnds) {
+  TestCore core = Docked();
+  EXPECT_FALSE(core.RobotState().starting);
+  ASSERT_TRUE(core.StartRun(Plan(), Reason(), 100).empty());
+  core.Command("mowing.abort", json::object());
+  EXPECT_FALSE(core.RobotState().starting);
+  // By hand it checks the position first, without a run.
+  ASSERT_TRUE(core.Command("mowing.start", json::object()).accepted);
+  EXPECT_EQ(core.RobotState().state, "IDLE");
+  EXPECT_TRUE(core.RobotState().starting);
+  HardwareSnapshot stop = Healthy(true);
+  stop.emergency = true;
+  core.OnHardwareStatus(stop);
+  ASSERT_TRUE(core.TakeDockCheck());
+  core.OnDockCheck(true, kStartX, kDock.y, 0.02f, "");
+  EXPECT_FALSE(core.RobotState().starting);
+  EXPECT_EQ(core.RobotState().state, "IDLE");
 }
 
 TEST(ScheduleStart, ToMowingThroughEveryPhaseWithSourceSchedule) {
@@ -164,6 +186,8 @@ TEST(ScheduleStart, ToMowingThroughEveryPhaseWithSourceSchedule) {
   ASSERT_TRUE(Find(events, "UNDOCKED"));
   for (const auto& event : events) EXPECT_EQ(event.details.value("source", ""), "schedule") << event.type;
   EXPECT_EQ(core.RobotState().task_count, 2);
+  // Under way, no longer on its way.
+  EXPECT_FALSE(core.RobotState().starting);
 }
 
 TEST(ScheduleStart, AListTheLogicDoesNotTakeIsInvalidWithoutAnEvent) {

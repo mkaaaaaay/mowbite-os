@@ -132,6 +132,7 @@ mowbite_msgs::msg::RobotState ToMessage(const RobotStateData& state) {
   mowbite_msgs::msg::RobotState msg;
   msg.current_state = state.state;
   msg.current_sub_state = state.sub_state;
+  msg.starting = state.starting;
   msg.current_area = state.current_area;
   msg.current_path = state.current_path;
   msg.current_path_index = state.current_path_index;

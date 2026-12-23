@@ -1,6 +1,8 @@
 # bridge/robot_state, once a second from the logic; the bridge sends it on as robot_state/json.
 string current_state
 string current_sub_state
+# IDLE, with a start on its way: announced, or the position on the station is checked for it. For mowbite_safety.
+bool starting
 # 0..1
 float32 battery_percentage
 # 0..1, 0 without a recent pose or heading.

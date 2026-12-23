@@ -252,6 +252,8 @@ struct WaitingData {
 struct RobotStateData {
   std::string state;
   std::string sub_state;
+  // IDLE, and the mower moves soon by itself: a start is announced or checks the position on the station.
+  bool starting = false;
   float battery_percentage = 0;
   bool emergency = false;
   bool is_charging = false;

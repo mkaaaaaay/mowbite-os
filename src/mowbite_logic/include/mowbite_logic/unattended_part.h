@@ -37,6 +37,8 @@ class UnattendedPart {
   bool OnBatteryLow(CoreFacts core, bool critical);
   // Whether BATTERY_LOW is to be told now: once, when no drive home follows at once; always without a stand.
   bool TellsBattery(bool ends);
+  // The drive home is announced.
+  bool Announced() const { return stand_ && stand_->announced; }
   // Someone uses the mower (rpc) or something is in its way (obstacle): the time begins anew, an announcement ends.
   void Touched(CoreAccess core, const std::string& source);
   // The node calls Go with what only it knows against docking.start: the announcement begins, or after it the drive.

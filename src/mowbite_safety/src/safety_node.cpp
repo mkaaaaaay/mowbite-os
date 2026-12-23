@@ -123,8 +123,8 @@ class SafetyNode : public rclcpp::Node {
     state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(
         "bridge/robot_state", 10, [this](const mowbite_msgs::msg::RobotState::ConstSharedPtr& msg) {
           std::lock_guard<std::mutex> lock(mutex_);
-          filter_.Call<&SafetyFilter::OnLogicState>(msg->current_state == "IDLE" && msg->current_sub_state.empty(),
-                                                    MonotonicSeconds());
+          const bool idle = msg->current_state == "IDLE" && msg->current_sub_state.empty() && !msg->starting;
+          filter_.Call<&SafetyFilter::OnLogicState>(idle, MonotonicSeconds());
         });
     caps_sub_ = create_subscription<mowbite_msgs::msg::HardwareCapabilities>(
         "hw/capabilities", LatchedQos(), [this](const mowbite_msgs::msg::HardwareCapabilities::ConstSharedPtr& msg) {

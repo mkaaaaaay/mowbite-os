@@ -252,8 +252,10 @@ TEST(Unattended, AStartRefusedBesideTheStationCountsAsWell) {
   m.core.SetObstacleMode(2, 2);
   Sees(m, true, kWait + 5 * kMinute);
   EXPECT_EQ(m.Count("HOME_START"), 0);
+  EXPECT_FALSE(m.core.RobotState().starting);
   Sees(m, false, kUnattendedRetry + 15);
   EXPECT_EQ(m.Of("HOME_START", "paused_reason"), "RAIN");
+  EXPECT_TRUE(m.core.RobotState().starting);
   m.Run(kUnattendedAnnounceS + 1);
   EXPECT_EQ(m.core.RobotState().state, "DOCKING");
 }

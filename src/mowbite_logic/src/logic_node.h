@@ -78,6 +78,7 @@
 #include <std_msgs/msg/int64.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/trigger.hpp>
+#include <tuple>
 #include "mowbite_logic/geometry.h"
 #include "mowbite_logic/inactive_area.h"
 #include "mowbite_logic/logic_config.h"
@@ -315,7 +316,8 @@ class LogicNode : public rclcpp::Node {
   void OnUndockOutcome(const UndockOutcome& outcome);
   static geometry_msgs::msg::Point ToPoint(const Point2& p);
   void Step();
-  // robot_state at once when state or sub-state changed, so that mowbite_safety never sees a started job as idle.
+  // robot_state at once when state, sub-state or starting changed, so that mowbite_safety never sees a started job as
+  // idle.
   void PublishStateIfChangedLocked();
   void Halt(const Effect& effect);
   void Act(const Effect& effect);
@@ -624,8 +626,8 @@ class LogicNode : public rclcpp::Node {
   double charge_timeout_s_ = 2.0;
 
   rclcpp::Publisher<mowbite_msgs::msg::RobotState>::SharedPtr robot_state_pub_;
-  // State and sub-state of the last robot_state sent.
-  std::optional<std::pair<std::string, std::string>> sent_state_;
+  // State, sub-state and starting of the last robot_state sent.
+  std::optional<std::tuple<std::string, std::string, bool>> sent_state_;
   rclcpp::Publisher<mowbite_msgs::msg::ActionList>::SharedPtr actions_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::SensorSpec>::SharedPtr sensor_info_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::SensorValue>::SharedPtr sensor_value_pub_;

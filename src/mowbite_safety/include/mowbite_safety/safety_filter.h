@@ -67,6 +67,8 @@ using mowbite_hold::kReasonUnexpectedRestart;
 
 // robot_state of the logic comes once a second; older, the stop without a login does not know the job and latches.
 constexpr double kLogicStateTimeout = 2.5;
+// s from a stop at rest in which a job that begins was sent before it: the logic may still have had its start to read.
+constexpr double kStopSettles = 1.0;
 
 // Bounds of this filter of its own, beside those of the logic: max_position_accuracy never above this (m), and the
 // mounting of the IMU taken only up to this from level (rad, 15 deg).
@@ -216,7 +218,8 @@ class SafetyFilter {
   void OnRest(bool wheels_at_rest, bool blade_at_rest, bool blade_may_turn, double now);
   // From the same hw/status: the blade is commanded on.
   void OnBlade(bool on);
-  // robot_state of the logic: idle is IDLE without a sub state, no job that may move the mower or the blade.
+  // robot_state of the logic: idle is IDLE without a sub state and without a start on its way, no job that may move
+  // the mower or the blade. A job that begins within kStopSettles after a stop at rest latches: it was under way.
   void OnLogicState(bool idle, double now);
   // The stop without a login (G51, N1): at rest only with a recent hw/status that proves wheels and blade at rest, the
   // blade not commanded, a recent robot_state of an idle logic, no source driving and no step of the setup program;
@@ -295,6 +298,8 @@ class SafetyFilter {
   // The last robot_state and when it came.
   std::optional<double> logic_s_;
   bool logic_idle_ = false;
+  // The last stop that found the mower at rest.
+  std::optional<double> stop_at_rest_s_;
   bool emergency_ = true;
   bool safety_measured_ = false;
   bool capabilities_ = false;

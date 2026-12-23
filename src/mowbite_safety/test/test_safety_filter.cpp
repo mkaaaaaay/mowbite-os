@@ -1893,6 +1893,30 @@ TEST_F(StopTest, AtRestNothingLatches) {
   EXPECT_TRUE(Moves(Cmd(Source::kTeleop, 0.2)));
 }
 
+// The stop overtook the start sent before it: the logic still had it to read.
+TEST_F(StopTest, AJobThatBeginsRightAfterAStopAtRestLatches) {
+  EXPECT_FALSE(filter_.OnStop(now_).latch);
+  Rest(now_ + 0.9);
+  EXPECT_EQ(filter_.Latched(), 0u);
+  filter_.OnLogicState(false, now_);
+  EXPECT_EQ(filter_.Latched(), kReasonRemoteStop);
+  const auto request = filter_.TakeLatchRequest(now_);
+  ASSERT_TRUE(request.has_value());
+  EXPECT_EQ(request->reason, "stop without a login: a start was under way");
+  EXPECT_FALSE(Moves(Cmd(Source::kFollower, 0.2)));
+}
+
+TEST_F(StopTest, AJobThatBeginsLaterIsANewOne) {
+  EXPECT_FALSE(filter_.OnStop(now_).latch);
+  Rest(now_ + 1.1);
+  filter_.OnLogicState(false, now_);
+  EXPECT_EQ(filter_.Latched(), 0u);
+  // Nor does a stop count twice.
+  filter_.OnLogicState(true, now_);
+  filter_.OnLogicState(false, now_);
+  EXPECT_EQ(filter_.Latched(), 0u);
+}
+
 TEST_P(StopMatrix, EachConditionAloneLatches) {
   std::string why;
   switch (GetParam()) {

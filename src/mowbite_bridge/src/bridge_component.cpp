@@ -281,7 +281,7 @@ class BridgeNode : public rclcpp::Node {
       core_.OnRobotState(View(m));
     });
     Subscribe<msg::ReasonChange>("bridge/reason_change", rclcpp::QoS(50), [this](const msg::ReasonChange& m) {
-      core_.OnReasonChange(m.before, m.after);
+      core_.OnReasonChange(m.before, m.after, WallNow());
     });
     SubscribeFrom<msg::SensorSpec>(kSensorInfoTopic, Latched(100),
                                    [this](const msg::SensorSpec& m, const std::string& provider) {

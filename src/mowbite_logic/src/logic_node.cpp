@@ -1391,7 +1391,7 @@ void LogicNode::OnStateTimer() {
   // The state after Step: one taken before it could undo what Step just sent.
   std::lock_guard<std::mutex> lock(mutex_);
   const RobotStateData state = core_.View().RobotState();
-  sent_state_.emplace(state.state, state.sub_state);
+  sent_state_.emplace(state.state, state.sub_state, state.starting);
   robot_state_pub_->publish(ToMessage(state));
 }
 
@@ -1991,6 +1991,8 @@ void LogicNode::Step() {
         RCLCPP_ERROR(get_logger(), "The logic still asked for %zu effects after %d rounds; stopped, the rest dropped",
                      effects.size(), kMaxRounds);
       }
+      // Before the session is written, which may take seconds: a stop meanwhile must find the start.
+      PublishStateIfChangedLocked();
     }
     for (auto& effect : effects) {
       if (PhaseOf(effect) == EffectPhase::kRecord) record.push_back(std::move(effect));
@@ -2004,7 +2006,6 @@ void LogicNode::Step() {
       core_.Call<&LogicCore::AbandonStart>(unwritable_told_);
       continue;
     }
-    PublishStateIfChangedLocked();
     for (const auto& effect : effects) {
       if (PhaseOf(effect) == EffectPhase::kAct) Act(effect);
     }
@@ -2025,8 +2026,8 @@ void LogicNode::Step() {
 // Called with the mutex held.
 void LogicNode::PublishStateIfChangedLocked() {
   const RobotStateData state = core_.View().RobotState();
-  if (sent_state_ && sent_state_->first == state.state && sent_state_->second == state.sub_state) return;
-  sent_state_.emplace(state.state, state.sub_state);
+  if (sent_state_ == std::tuple(state.state, state.sub_state, state.starting)) return;
+  sent_state_.emplace(state.state, state.sub_state, state.starting);
   robot_state_pub_->publish(ToMessage(state));
 }
 

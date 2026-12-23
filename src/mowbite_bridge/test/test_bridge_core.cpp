@@ -887,8 +887,8 @@ TEST(BridgeCoreNames, OwnNamesOnly) {
   EXPECT_EQ(Find(out, "params/json")->payload, R"({"/logic/a":1})");
   EXPECT_EQ(out.actions, (std::vector<std::string>{"mowing.start"}));
 
-  core.OnReasonChange(0, 9);
-  core.OnReasonChange(9, 0);
+  core.OnReasonChange(0, 9, 0);
+  core.OnReasonChange(9, 0, 0);
   out = core.Take();
   ASSERT_EQ(out.logs.size(), 2u);
   EXPECT_EQ(out.logs[0].level, kLogWarn);
@@ -899,9 +899,9 @@ TEST(BridgeCoreNames, OwnNamesOnly) {
 
 // FP26: the line of the reasons the app reads with openmower_names.
 TEST_F(Core, EmergencyReasonLineAsTheAppReadsIt) {
-  core_.OnReasonChange(0, 9);
-  core_.OnReasonChange(9, 1);
-  core_.OnReasonChange(1, 0);
+  core_.OnReasonChange(0, 9, 0);
+  core_.OnReasonChange(9, 1, 0);
+  core_.OnReasonChange(1, 0, 0);
   const Outbox out = core_.Take();
   ASSERT_EQ(out.logs.size(), 3u);
   EXPECT_EQ(out.logs[0].level, kLogWarn);
@@ -1140,6 +1140,16 @@ SensorDescription TextSensor(const std::string& id) {
 
 }  // namespace
 
+TEST_F(Timed, ALatchLongAfterAnAnswerAtRestIsNotOfThatStop) {
+  for (const double wait : {2.9, 3.1}) {
+    core_.OnStopAnswer("app1", StopAnswer{false, true, false, ""}, 1.0);
+    now_ += wait;
+    core_.Take();
+    core_.OnReasonChange(0, 1u << 24, 1.0);
+    EXPECT_EQ(core_.Take().mqtt.size(), wait < 3 ? 1u : 0u) << wait;
+  }
+}
+
 // M5: the changes of one second in one event, as the catalog has it; the bridge's own methods are never news.
 TEST_F(Timed, MethodsChangedTellsTheChangesOfOneSecondTogether) {
   core_.AddLocalMethod("events.history", [](const Json&) { return Json(); });
@@ -1359,6 +1369,33 @@ TEST_F(Core, AStoppedOrAtRestAnswerGoesToTheClientAndTheFirstLatchIsOneEvent) {
   ASSERT_TRUE(reply);
   EXPECT_EQ(Json::parse(reply->payload), (Json{{"stopped", false}, {"at_rest", true}, {"t", 1700000002.0}}));
   EXPECT_FALSE(Find(out, "events/json"));
+}
+
+// A start on its way when the stop found the mower at rest: mowbite_safety latches it after the answer.
+TEST_F(Core, ALatchRightAfterAnAnswerAtRestIsOneEvent) {
+  constexpr std::uint32_t kRemoteStop = 1u << 24;
+  const auto events = [this] {
+    int count = 0;
+    for (const auto& message : core_.Take().mqtt) count += message.topic == "events/json";
+    return count;
+  };
+  core_.OnReasonChange(0, kRemoteStop, 1.0);
+  core_.OnReasonChange(kRemoteStop, 0, 1.0);
+  EXPECT_EQ(events(), 0);
+  core_.OnStopAnswer("app1", StopAnswer{false, true, false, ""}, 1.0);
+  core_.OnReasonChange(0, 1, 2.0);
+  EXPECT_EQ(events(), 0);
+  core_.OnReasonChange(1, 1 | kRemoteStop, 2.0);
+  EXPECT_EQ(events(), 1);
+  core_.OnReasonChange(1 | kRemoteStop, 0, 3.0);
+  core_.OnReasonChange(0, kRemoteStop, 3.0);
+  EXPECT_EQ(events(), 0);
+  // A stop that latched has its event already.
+  core_.OnStopAnswer("app1", StopAnswer{false, true, false, ""}, 4.0);
+  core_.OnStopAnswer("app1", StopAnswer{true, false, true, "the follower drives"}, 4.0);
+  EXPECT_EQ(events(), 1);
+  core_.OnReasonChange(0, kRemoteStop, 4.0);
+  EXPECT_EQ(events(), 0);
 }
 
 TEST_F(Core, AStopWithoutConfirmationIsOnlyLogged) {

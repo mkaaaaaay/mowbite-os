@@ -231,8 +231,9 @@ class BridgeCore {
   void OnMqtt(const std::string& topic, std::string_view payload, bool retained, const ResponseRoute& route = {});
 
   void OnRobotState(const RobotStateView& state);
-  // A change of the reasons of the emergency (bits as in robot_state): its log line.
-  void OnReasonChange(uint32_t before, uint32_t after);
+  // The reasons of the emergency (bits as in robot_state) changed at t: its log line. A REMOTE_STOP latched shortly
+  // after a stop was answered at rest (a start was on its way) is one event as well.
+  void OnReasonChange(uint32_t before, uint32_t after, double t);
   // The sensor under its own id; provider names the publisher it came from (OnProviders); empty: not known, the
   // sensor stays for good.
   void OnSensor(const SensorDescription& sensor, const std::string& provider = "");
@@ -276,6 +277,7 @@ class BridgeCore {
   Outbox Take();
 
  private:
+  void SendRemoteStop(double t);
   // Where the answer to a request goes.
   struct Reply {
     std::string topic;
@@ -365,6 +367,8 @@ class BridgeCore {
   std::size_t open_stops_ = 0;
   std::size_t dropped_stops_ = 0;
   std::optional<double> stops_logged_;
+  // When a stop was answered at rest, until its latch came or another stop latched.
+  std::optional<double> at_rest_told_;
   std::map<std::string, std::string> sensor_provider_;
   std::map<std::string, int> missed_;
   std::map<std::string, LocalMethod> local_;

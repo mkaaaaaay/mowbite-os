@@ -1,8 +1,8 @@
 """The stop without a login (mowbite/stop, FP56 L4) in the whole stack of sim.launch.py on a private mosquitto: a stop
 of a mower proven at rest on the station or on the lawn latches nothing and is answered at_rest; a pushed mower, one
-that mows, one on its way home, one whose blade ran down 0.2 s or 1.0 s ago and one driven by remote control latch
-REMOTE_STOP, the answer stopped comes once hw/status shows it, the mower stands and the blade is off. Each latch gives
-one REMOTE_STOP however many stops follow; only emergency.reset ends it.
+whose start is on its way, one that mows, one on its way home, one whose blade ran down 0.2 s or 1.0 s ago and one
+driven by remote control latch REMOTE_STOP, the answer stopped comes once hw/status shows it, the mower stands and the
+blade is off. Each latch gives one REMOTE_STOP however many stops follow; only emergency.reset ends it.
 
 Run in a sourced workspace with mosquitto installed: launch_test /ws/src/mowbite_sim/test/test_remote_stop.py
 """
@@ -211,6 +211,24 @@ class TestRemoteStop(unittest.TestCase):
         self.assertTrue(p.wait(lambda: p.hw.dock_contact, 60), p.events[since:])
         self.assertTrue(p.wait(p.at_rest, 30), (p.hw, p.robot))
 
+    def test_02c_right_behind_the_start(self):
+        """A stop sent right behind the start, which still checks the position on the station or is not even read."""
+        p = self.probe
+        for wait in (0.0, 0.2):
+            since = len(p.events)
+            p.act("mowing.start")
+            time.sleep(wait)
+            self.stop()
+            self.assertTrue(p.wait(lambda: p.hw.emergency and p.hw.emergency_reason & REMOTE_STOP, 1.5),
+                            (wait, p.hw, p.robot, p.events[since:]))
+            time.sleep(3.0)
+            self.assertTrue(p.reset(), f"{wait}: no release")
+            still, poses = p.standing()
+            self.assertTrue(still and p.hw.dock_contact, (wait, poses))
+            since = len(p.events)
+            self.assertIsNone(p.event(since, "STATE", 3, state="UNDOCKING"), p.events[since:])
+            self.assertTrue(p.wait(p.at_rest, 10), (p.hw, p.robot))
+
     def test_03_mowing_and_ten_stops_one_event(self):
         p = self.probe
         since, _ = p.started(lambda: p.act("mowing.start"))
@@ -267,6 +285,8 @@ class TestRemoteStop(unittest.TestCase):
 
     def test_06_remote_control(self):
         p = self.probe
+        # What begins within a second of a stop at rest is latched (test_02c).
+        time.sleep(1.5)
         since = len(p.events)
         p.act("recording.start")
         self.assertIsNotNone(p.event(since, "STATE", 10, state="AREA_RECORDING"), p.events[since:])
