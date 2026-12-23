@@ -33,8 +33,9 @@ struct ServiceConfig {
   // The folder of the list and the photos; empty: kept in memory only.
   std::string dir;
   ListLimits limits;
-  // OBSTACLE_SEEN waits this long for the photo of a new entry (s).
-  double photo_wait = 2.0;
+  // OBSTACLE_SEEN waits this long for the photo of a new entry (s): images come up to 1 s apart, count once no person
+  // came kPeopleWindow after them, and are written then.
+  double photo_wait = 3.0;
   // Images kept for the tracks they may show.
   size_t images = 4;
   // OBSTACLE_SIGHT once the sight stays this long in a new state (s).

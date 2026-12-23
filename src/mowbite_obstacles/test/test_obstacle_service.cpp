@@ -368,9 +368,9 @@ TEST_F(ServiceTest, WithoutAPhotoTheEventComesLate) {
   service->SetPhotos(true);
   Feed(kT, {Ball()});
   Feed(kT + 0.2, {Ball()});
-  service->Tick(kT + 1.0);
+  service->Tick(kT + 2.9);
   EXPECT_TRUE(Types().empty());
-  service->Tick(kT + 2.3);
+  service->Tick(kT + 3.3);
   auto events = service->TakeEvents();
   ASSERT_EQ(events.size(), 1u);
   EXPECT_EQ(events[0].second["image"], false);
