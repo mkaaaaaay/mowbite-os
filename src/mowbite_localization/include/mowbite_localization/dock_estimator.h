@@ -44,6 +44,10 @@ struct DockConfig {
   double blind_distance = 0.07;
   double final_way = 0.14;
   double final_time = 12.0;
+  // Driven lost_way m since the last image that counted and since the contacts the estimate ends: carried by the gyro
+  // through the garden and corrected by an image on the move its heading would be worse than it says. The next one
+  // starts at rest.
+  double lost_way = 0.5;
   // The direction of the marker errs by degrees that stay put at one place of the mower (measured 13./14.11.), so the
   // images of one place are one heading measurement: a direction counts only yaw_move_way m or yaw_move_turn rad after
   // the last one that counted, and never pulls the spread of the heading below that of its image.

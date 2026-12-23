@@ -334,7 +334,11 @@ class LocalizationNode : public rclcpp::Node {
       RCLCPP_INFO(get_logger(), "Gyro offset: %.5f rad/s", estimator_.View().gyro_offset());
     }
     if (!moved) return;
-    if (dock_) dock_->Call<&DockEstimator::AddMotion>(estimator_.View().motion());
+    if (dock_) {
+      const bool had = dock_->View().has_estimate();
+      dock_->Call<&DockEstimator::AddMotion>(estimator_.View().motion());
+      if (had && !dock_->View().has_estimate()) dock_dropped_ = true;
+    }
     Publish(now);
     PublishDock(now);
   }

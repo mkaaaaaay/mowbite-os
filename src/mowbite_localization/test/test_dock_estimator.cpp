@@ -68,7 +68,7 @@ class DockWorld {
       heading = WrapAngle(heading + turn * kStep);
       const bool standing = speed == 0.0 && turn == 0.0;
       still_for_ = standing ? still_for_ + kStep : 0.0;
-      est.AddMotion(Motion{t, speed * kStep, turn * kStep, still_for_ >= 1.0 ? 0.0 : kStep, still_for_ >= 1.0});
+      est.AddMotion(Motion{t, speed * kStep, turn * kStep + gyro_error * std::abs(speed) * kStep, still_for_ >= 1.0 ? 0.0 : kStep, still_for_ >= 1.0});
       if (images && ++steps_ % std::lround(image_period / kStep) == 0) pending_.push_back(Image(sigma, yaw_sigma));
       while (!pending_.empty() && pending_.front().time <= t - delay + 1e-9) {
         results.push_back(est.AddMarker(pending_.front(), t));
@@ -101,6 +101,8 @@ class DockWorld {
   // The error of the direction that stays at one place, and the spread an image reports (0: that of its noise).
   double yaw_bias = 0.0;
   double yaw_reported = 0.0;
+  // rad per m driven the motions turn too far.
+  double gyro_error = 0.0;
   double image_period = 0.1;
   double delay = 0.0;
   std::vector<MarkerResult> results;
@@ -510,6 +512,35 @@ TEST(DockEstimator, TheFinalStretchEndsAfterItsWay) {
   EXPECT_TRUE(w.est.Good(w.t));
   w.Run(0.4, -0.05, 0.0);
   EXPECT_FALSE(w.est.Good(w.t)) << "more than final_way since the last fix";
+}
+
+// Mowing takes it through the garden for minutes: back at the station it starts anew from the marker.
+TEST(DockEstimator, DrivenAwayFromTheMarkerItEndsAndStartsAnew) {
+  DockWorld w;
+  w.Started();
+  w.Run(4.9, 0.1, 0.0);
+  EXPECT_TRUE(w.est.has_estimate());
+  w.Run(0.2, 0.1, 0.0);
+  EXPECT_FALSE(w.est.has_estimate());
+  w.Run(1.0, -0.1, 0.0, true);
+  EXPECT_FALSE(w.est.has_estimate()) << "no start on the move";
+  w.Run(2.4, 0.0, 0.0, true);
+  EXPECT_TRUE(w.est.has_estimate());
+  EXPECT_LT(w.PositionError(), 0.005);
+}
+
+TEST(DockEstimator, TheDriftOfTheWayDrivenInBetweenNeverAddsUp) {
+  DockWorld w;
+  w.yaw_reported = 5.0 * kDeg;
+  for (int trip = 0; trip < 6; trip++) {
+    w.Run(1.2, 0.0, 0.0);
+    w.Run(1.2, 0.0, 0.0, true, 0.002);
+    ASSERT_TRUE(w.est.Good(w.t)) << trip;
+    EXPECT_LT(std::abs(w.HeadingError()), 0.5 * kDeg) << trip;
+    w.gyro_error = 0.2 * kDeg;
+    w.Run(40.0, 0.25, 0.1 * M_PI);
+    w.gyro_error = 0.0;
+  }
 }
 
 // Docked for longer than final_time with the contacts touching, then out: good through the blind distance and

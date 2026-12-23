@@ -67,6 +67,10 @@ void DockEstimator::AddMotion(const Motion& motion) {
   } else if (!still_since_) {
     still_since_ = motion.time;
   }
+  if (estimate_ && way_ - fix_way_ > config_.lost_way &&
+      !(contact_time_ && way_ - contact_way_ <= config_.lost_way)) {
+    Drop();
+  }
   if (!estimate_) return;
   filter_.Predict(motion.distance, motion.turn, motion.gyro_time);
   history_.Add(Moment{motion.time, motion, filter_.state(), filter_.covariance(), way_, gyro_heading_, still_since_},
