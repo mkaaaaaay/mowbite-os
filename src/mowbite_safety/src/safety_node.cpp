@@ -8,6 +8,7 @@
 #include <mowbite_msgs/msg/drive_command.hpp>
 #include <mowbite_msgs/msg/gps_limits.hpp>
 #include <mowbite_msgs/msg/hardware_capabilities.hpp>
+#include <mowbite_msgs/align.hpp>
 #include <mowbite_msgs/blade.hpp>
 #include <mowbite_msgs/msg/hardware_status.hpp>
 #include <mowbite_msgs/msg/robot_state.hpp>
@@ -26,6 +27,7 @@
 #include <stdexcept>
 #include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/string.hpp>
+#include <utility>
 #include <vector>
 
 #include "mowbite_hold/lock.h"
@@ -141,6 +143,9 @@ class SafetyNode : public rclcpp::Node {
     pose_sub_ = create_subscription<mowbite_msgs::msg::RobotPose>(
         "localization/pose", 10, [this](const mowbite_msgs::msg::RobotPose::ConstSharedPtr& msg) {
           std::lock_guard<std::mutex> lock(mutex_);
+          if (std::exchange(rtk_float_, msg->rtk_float) != msg->rtk_float) {
+            filter_.Call<&SafetyFilter::SetRtkFloat>(msg->rtk_float);
+          }
           filter_.Call<&SafetyFilter::OnPose>(msg->x, msg->y, msg->position_accuracy, msg->heading_valid,
                                               MonotonicSeconds());
         });
@@ -294,7 +299,8 @@ class SafetyNode : public rclcpp::Node {
                 roll * 180.0 / M_PI, pitch * 180.0 / M_PI);
   }
 
-  // The body of robot.geometry for the circle of the alignment; without its numbers kAlign does not pass.
+  // The body and the antenna of robot.geometry for the circle of the alignment; without their numbers kAlign does not
+  // pass.
   void OnBody(const nlohmann::json& params) {
     const auto number = [&params](const char* key) {
       const auto value = params.find(key);
@@ -309,14 +315,15 @@ class SafetyNode : public rclcpp::Node {
         }
       }
     }
-    const double radius = BodyRadius(number("robot_front"), number("robot_rear"), number("robot_width"), outline);
+    const double radius = BodyRadius(number("robot_front"), number("robot_rear"), number("robot_width"), outline) +
+                          mowbite_msgs::AlignBeyond(number("antenna_x"), number("antenna_y"));
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (radius == body_radius_ || (std::isnan(radius) && std::isnan(body_radius_))) return;
       body_radius_ = radius;
       filter_.Call<&SafetyFilter::SetBodyRadius>(std::isfinite(radius) ? radius : 0.0);
     }
-    RCLCPP_INFO(get_logger(), "The alignment keeps the body of %.3f m radius in its circle", radius);
+    RCLCPP_INFO(get_logger(), "The alignment keeps %.3f m for the body and the antenna in its circle", radius);
   }
 
   void OnImu(const sensor_msgs::msg::Imu& msg) {
@@ -559,6 +566,8 @@ class SafetyNode : public rclcpp::Node {
   // Null without journal_dir.
   mowbite_journal::Journal* journal_;
   mowbite_journal::Journaled<SafetyFilter> filter_;
+  // As the filter has it.
+  bool rtk_float_ = false;
   mowbite_journal::JournalWatch journal_watch_;
   rclcpp::TimerBase::SharedPtr journal_timer_;
   // Releases of the logic waiting for the driver's answer.

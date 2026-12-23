@@ -1617,6 +1617,8 @@ TEST_F(FilterTest, TheSummaryClosingWithTheOldCountLatchesNothing) {
 }
 
 // The alignment: without a heading, RTK fixed, at (7.5, 3) the circle of 0.6 + 1.0 + 0.2 m fits on the lawn.
+constexpr const char* kAlignOver = "the alignment drives 5.3 s at most and on one map, it waits for a zero";
+
 class AlignTest : public FilterTest {
  protected:
   AlignTest() {
@@ -1722,12 +1724,12 @@ TEST_F(AlignTest, LeavingItsCircleLatchesFence) {
   EXPECT_EQ(Cmd(Source::kAlign, 0.2).refusal, "emergency");
 }
 
-TEST_F(AlignTest, AMoveLastsEightSecondsAndAZeroBeginsANewStartWhereItIsChecked) {
+TEST_F(AlignTest, AMoveEndsInItsTimeAndAZeroBeginsANewStartWhereItIsChecked) {
   ASSERT_TRUE(Hold(Source::kAlign, 0.2, now_ + kAlignMaxMove - 0.05)) << filter_.LastRefusal();
   Run(now_ + 0.1);
   EXPECT_GE(stops_, 1);
   Decision d = Cmd(Source::kAlign, 0.2);
-  EXPECT_EQ(d.refusal, "the alignment drives 8 s at most, it waits for a zero");
+  EXPECT_EQ(d.refusal, kAlignOver);
   // A zero ends the start, the next move takes a new one.
   EXPECT_TRUE(Stops(Cmd(Source::kAlign, 0)));
   EXPECT_TRUE(Moves(Cmd(Source::kAlign, 0.2))) << filter_.LastRefusal();
@@ -1738,6 +1740,77 @@ TEST_F(AlignTest, AMoveLastsEightSecondsAndAZeroBeginsANewStartWhereItIsChecked)
   d = Cmd(Source::kAlign, 0.2);
   EXPECT_EQ(d.refusal.rfind("too little room for the alignment", 0), 0u) << d.refusal;
   EXPECT_EQ(filter_.Latched(), 0u);
+}
+
+TEST_F(AlignTest, UnderWayAFewFixesMayGoMissingButNeverRtkFixed) {
+  accuracy_ = 0.04;
+  Run(now_ + 0.1);
+  EXPECT_EQ(Cmd(Source::kAlign, 0.2).refusal, "position accuracy 0.040 m, 0.030 m needed for the alignment");
+  accuracy_ = 0.02;
+  Run(now_ + 0.1);
+  ASSERT_TRUE(Moves(Cmd(Source::kAlign, 0.2))) << filter_.LastRefusal();
+  accuracy_ = kAlignAccuracy;
+  EXPECT_TRUE(Hold(Source::kAlign, 0.2, now_ + 0.5)) << filter_.LastRefusal();
+  accuracy_ = kAlignAccuracy + 0.01;
+  EXPECT_FALSE(Hold(Source::kAlign, 0.2, now_ + 0.5));
+  EXPECT_EQ(filter_.LastRefusal(), "alignment: position accuracy 0.510 m, 0.500 m needed for the alignment");
+  EXPECT_EQ(filter_.Latched(), 0u);
+  accuracy_ = 0.06;
+  Run(now_ + 0.1);
+  EXPECT_TRUE(Moves(Cmd(Source::kAlign, 0.2))) << filter_.LastRefusal();
+  filter_.SetRtkFloat(true);
+  EXPECT_FALSE(Hold(Source::kAlign, 0.2, now_ + 0.2));
+  EXPECT_EQ(filter_.LastRefusal(), "alignment: the position is RTK float, RTK fixed needed for the alignment");
+  filter_.SetRtkFloat(false);
+  // The next start needs the accuracy of RTK fixed again.
+  accuracy_ = 0.04;
+  Run(now_ + 0.1);
+  EXPECT_TRUE(Stops(Cmd(Source::kAlign, 0)));
+  EXPECT_EQ(Cmd(Source::kAlign, 0.2).refusal, "position accuracy 0.040 m, 0.030 m needed for the alignment");
+}
+
+// The wheels may count 7 % short and the position stand still at RTK fixed: only the time ends the drive then.
+TEST_F(AlignTest, WithAPositionThatStandsStillItStaysInTheCheckedCircle) {
+  double way = 0;
+  bool all = true;
+  for (int i = 0; i < 500; i++) {
+    const Decision d = Cmd(Source::kAlign, kAlignMaxLinear);
+    all = all && Moves(d);
+    if (all) way += d.out->linear * 0.02;
+    Run(now_ + 0.02);
+  }
+  EXPECT_FALSE(all);
+  EXPECT_GT(way, kAlignDistance);
+  // 0.1 s until the wheels brake, at 0.5 m/s2.
+  const double stop = kAlignMaxLinear * 0.1 + kAlignMaxLinear * kAlignMaxLinear / (2 * 0.5);
+  EXPECT_LE(way * 1.07 + stop, kAlignDistance + kAlignMargin);
+}
+
+// base_link moves by up to twice the lever of the antenna once the heading is known.
+TEST_F(AlignTest, TheHeadingLatchesNoFenceWhereverItPlacesTheMower) {
+  ASSERT_TRUE(Hold(Source::kAlign, 0.2, now_ + 3.0)) << filter_.LastRefusal();
+  heading_valid_ = true;
+  x_ = 8.75;
+  EXPECT_TRUE(Hold(Source::kAlign, 0.2, now_ + 0.3)) << filter_.LastRefusal();
+  EXPECT_EQ(filter_.Latched(), 0u);
+  // Its time counts on.
+  EXPECT_FALSE(Hold(Source::kAlign, 0.2, now_ + 2.2));
+  EXPECT_EQ(Cmd(Source::kAlign, 0.2).refusal, kAlignOver);
+}
+
+TEST_F(AlignTest, ANewMapUnderWayEndsTheDriveUntilAZero) {
+  ASSERT_TRUE(Hold(Source::kAlign, 0.2, now_ + 0.5)) << filter_.LastRefusal();
+  filter_.SetMap(kInactiveEast);
+  const Decision d = Cmd(Source::kAlign, 0.2);
+  EXPECT_FALSE(Moves(d));
+  EXPECT_EQ(d.refusal, kAlignOver);
+  EXPECT_FALSE(Hold(Source::kAlign, 0.2, now_ + 0.3));
+  EXPECT_EQ(filter_.Latched(), 0u);
+  // The next start is checked on the new map.
+  EXPECT_TRUE(Stops(Cmd(Source::kAlign, 0)));
+  x_ = 11;
+  Run(now_ + 0.1);
+  EXPECT_EQ(Cmd(Source::kAlign, 0.2).refusal.rfind("too little room for the alignment", 0), 0u);
 }
 
 TEST_F(AlignTest, StopsWhenThePoseGoesAndIsOneSourceAmongOthers) {

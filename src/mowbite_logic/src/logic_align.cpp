@@ -38,7 +38,7 @@ Reason AlignPart::RoomProblem(CoreFacts core) const {
   if (!(body_radius_ > 0)) {
     return NoHeading("BODY", "the size of the body is not loaded yet; drive the mower 1 to 2 m straight ahead by hand");
   }
-  const double needed = body_radius_ + kAlignDistance + kAlignMargin;
+  const double needed = body_radius_ + beyond_ + kAlignDistance + kAlignMargin;
   const auto in = [&pose](const Ring& ring) { return InsideRing(ring, pose.x, pose.y); };
   const auto away = [&pose](const Ring& ring) { return DistanceToRing(ring, pose.x, pose.y); };
   bool clear = true;
@@ -68,6 +68,7 @@ void AlignPart::Begin(CoreAccess core, const std::string& command, json params) 
   start_x_ = core.pose()->x;
   start_y_ = core.pose()->y;
   since_.reset();
+  map_new_ = false;
   core.SetState(State::kAligning);
   core.Notify("Aligning for " + command + ": straight ahead until the heading is known");
 }
@@ -88,12 +89,16 @@ bool AlignPart::Tick(CoreAccess core, double now_s) {
   // logic/drive_gate does not reach this drive: a thing that holds the mower ends it.
   if (why.empty() && core.obstacle_part().Holding()) why = core.obstacle_part().Why();
   char text[160];
-  if (why.empty() && !DockAccurate(*pose, core.DockAccuracyLimit())) {
-    std::snprintf(text, sizeof(text), "the position became worse than RTK fixed (%.3f m) while aligning",
-                  pose->position_accuracy);
+  // Between two fixes the position grows worse with every m into the unknown direction.
+  if (why.empty() && !DockAccurate(*pose, kAlignAccuracy)) {
+    std::snprintf(text, sizeof(text), "the position became worse than RTK fixed (%.3f m%s) while aligning",
+                  pose->position_accuracy, pose->rtk_float ? ", RTK float" : "");
     why = NoHeading("ACCURACY", text);
   }
   const double driven = pose ? std::hypot(pose->x - start_x_, pose->y - start_y_) : 0.0;
+  if (why.empty() && map_new_) {
+    why = NoHeading("FAILED", "the map changed while aligning; send the command again").With("driven", driven);
+  }
   if (why.empty() && (driven >= kAlignDistance || now_s - *since_ >= kAlignMaxMove - kAlignTimeReserve)) {
     std::snprintf(text, sizeof(text),
                   "%.1f m straight ahead brought none; drive the mower 1 to 2 m straight ahead by hand", driven);

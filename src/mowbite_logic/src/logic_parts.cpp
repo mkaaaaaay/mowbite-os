@@ -519,6 +519,10 @@ void LogicCore::SetTurningRadius(double radius) {
   align_.SetBodyRadius(radius);
 }
 
+void LogicCore::SetAlignBeyond(double beyond) {
+  align_.SetBeyond(beyond);
+}
+
 Reason LogicCore::ApproachProblem() const {
   return docking_part_.ApproachProblem(CoreFacts(*this));
 }

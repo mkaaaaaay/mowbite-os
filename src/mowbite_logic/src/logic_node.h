@@ -292,6 +292,8 @@ class LogicNode : public rclcpp::Node {
   void OnGeometryGet(const mowbite_msgs::msg::RpcRequest& request);
   void OnGeometrySet(const mowbite_msgs::msg::RpcRequest& request);
   bool SaveGeometry(const Geometry& geometry, std::string* error);
+  // The dimensions the core reckons with; with the mutex held or before the node runs.
+  void TellBody();
   bool CommitGeometryLocked(Geometry changed, const GeometryChange& change, std::string* error);
   void PublishGeometryRefusal(const std::string& id, const GeometryChange& change);
   // -32600 BUSY or HOLD while the dimensions may not change; true when it was sent. Called with the mutex held.

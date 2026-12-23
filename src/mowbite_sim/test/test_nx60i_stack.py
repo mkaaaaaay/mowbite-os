@@ -202,6 +202,8 @@ class TestNx60iStack(unittest.TestCase):
         # The gyro calibrates on the wheel reports of the driver: poses come.
         self.assertTrue(p.wait(lambda: p.pose, 30), "no pose: the gyro never calibrated")
         self.assertTrue(p.wait(lambda: any("Gyro offset" in line for line in p.logs), 5))
+        # The circle of the alignment: the body, 0.476 m, and twice the 0.078 m the antenna lies behind the axle.
+        self.assertTrue(p.wait(lambda: any("The alignment keeps 0.632 m" in line for line in p.logs), 5))
         rss = {name: [round(rss_mb(pid), 1) for pid in running(proc_info, name)]
                for name in ("xcore_driver_node", "component_container_isolated", "mowbite_planner_os_node",
                             "mowbite_net")}

@@ -10,6 +10,7 @@
 #include <utility>
 #include <mowbite_component/node_options.h>
 #include <rclcpp_components/register_node_macro.hpp>
+#include <mowbite_msgs/align.hpp>
 #include <mowbite_msgs/blade.hpp>
 #include "mowbite_bridge/event_builder.h"
 
@@ -89,8 +90,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
   } else if (!problem.empty()) {
     RCLCPP_ERROR(get_logger(), "%s: recorded areas follow robot.geometry.set only until a restart", problem.c_str());
   }
-  core_.Call<&LogicCore::SetTurningRadius>(geometry_.TurningRadius());
-  core_.Call<&LogicCore::SetBodyWidth>(geometry_.Value("robot_width"));
+  TellBody();
   // The blade: a lease of blade_lease (s), renewed every blade_renew (s) while the logic wants it to turn.
   blade_lease_s_ = declare_parameter("blade_lease", 1.0);
   blade_renew_s_ = declare_parameter("blade_renew", 0.5);
@@ -1683,14 +1683,20 @@ void LogicNode::PublishGeometryRefusal(const std::string& id, const GeometryChan
   PublishRpcError(id, mowbite_msgs::msg::RpcError::ERROR_INVALID_PARAMS, change.problem.message, data.dump());
 }
 
+void LogicNode::TellBody() {
+  core_.Call<&LogicCore::SetTurningRadius>(geometry_.TurningRadius());
+  core_.Call<&LogicCore::SetBodyWidth>(geometry_.Value("robot_width"));
+  core_.Call<&LogicCore::SetAlignBeyond>(
+      mowbite_msgs::AlignBeyond(geometry_.Value("antenna_x"), geometry_.Value("antenna_y")));
+}
+
 // Saves changed and makes it the geometry, with what follows from it; false with why when it cannot be saved. Called
 // with the mutex held.
 bool LogicNode::CommitGeometryLocked(Geometry changed, const GeometryChange& change, std::string* error) {
   const json body_before = geometry_.RecordedBody();
   if (!SaveGeometry(changed, error)) return false;
   geometry_ = std::move(changed);
-  core_.Call<&LogicCore::SetTurningRadius>(geometry_.TurningRadius());
-  core_.Call<&LogicCore::SetBodyWidth>(geometry_.Value("robot_width"));
+  TellBody();
   if (geometry_.RecordedBody() != body_before) SendRecordedBody();
   // Only a value that is another now is news; a key entered with the platform's own value is not.
   if (!change.changed.empty()) {

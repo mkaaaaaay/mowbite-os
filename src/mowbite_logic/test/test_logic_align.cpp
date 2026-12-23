@@ -125,6 +125,61 @@ TEST(Align, NoHeadingAfterItsDistanceOrTimeRefusesTheCommandWithFailed) {
   }
 }
 
+TEST(Align, UnderWayAFewFixesMayGoMissingButNeverRtkFixed) {
+  for (const bool rtk_float : {false, true}) {
+    TestCore core = Ready();
+    ASSERT_TRUE(core.Command("docking.start", kParams).accepted);
+    core.TakeEvents();
+    EXPECT_FALSE(core.TickAlign(0.0));
+    PoseSnapshot pose = PoseAt(7.7, 3.0, false, 0.49f);
+    core.OnPose(pose);
+    EXPECT_FALSE(core.TickAlign(1.0));
+    pose.rtk_float = rtk_float;
+    pose.position_accuracy = rtk_float ? 0.06f : 0.51f;
+    core.OnPose(pose);
+    EXPECT_TRUE(core.TickAlign(1.1));
+    EXPECT_FALSE(core.AlignActive());
+    EXPECT_TRUE(core.TakeStopRequest());
+    EXPECT_TRUE(core.TakeAligned().empty());
+    const auto refused_events = core.TakeEvents();
+    const Event* refused = Find(refused_events, "DRIVE_REFUSED");
+    ASSERT_TRUE(refused) << rtk_float;
+    EXPECT_EQ(refused->details["align"], "ACCURACY");
+  }
+}
+
+// The circle was checked on the map before.
+TEST(Align, ANewMapUnderWayEndsItWithFailed) {
+  TestCore core = Ready();
+  ASSERT_TRUE(core.Command("docking.start", kParams).accepted);
+  core.TakeEvents();
+  EXPECT_FALSE(core.TickAlign(0.0));
+  core.OnDrivableAreas({kLawn}, {});
+  EXPECT_TRUE(core.TickAlign(0.1));
+  EXPECT_FALSE(core.AlignActive());
+  EXPECT_TRUE(core.TakeStopRequest());
+  EXPECT_TRUE(core.TakeAligned().empty());
+  const auto events = core.TakeEvents();
+  const Event* refused = Find(events, "DRIVE_REFUSED");
+  ASSERT_TRUE(refused);
+  EXPECT_EQ(refused->details["align"], "FAILED");
+  // A map from before the next start does not end that.
+  ASSERT_TRUE(core.Command("docking.start", kParams).accepted);
+  EXPECT_FALSE(core.TickAlign(1.0));
+  EXPECT_TRUE(core.AlignActive());
+}
+
+TEST(Align, AnAntennaBehindTheAxleNeedsMoreRoom) {
+  TestCore core = Ready(PoseAt(8.15, 3.0));
+  EXPECT_TRUE(core.Command("docking.start", kParams).accepted);
+  core = Ready(PoseAt(8.15, 3.0));
+  core.SetAlignBeyond(0.156);
+  const auto refused = core.Command("docking.start", kParams);
+  ASSERT_FALSE(refused.accepted);
+  EXPECT_EQ(refused.data["align"], "ROOM");
+  EXPECT_NEAR(refused.data["needed"].get<double>(), 1.956, 1e-9);
+}
+
 TEST(Align, RefusedWithWhyAndWhatToDoWhereItCannotAlign) {
   struct Case {
     PoseSnapshot pose;

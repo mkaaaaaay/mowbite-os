@@ -16,8 +16,10 @@ uint8 SOURCE_SETUP=5
 uint8 SOURCE_ALIGN=6
 float64 ALIGN_MAX_LINEAR=0.2
 float64 ALIGN_DISTANCE=1.0
-float64 ALIGN_MAX_MOVE=8.0
-# m around that the circle of the alignment keeps from the edges and obstacles beyond the body and ALIGN_DISTANCE.
+float64 ALIGN_MAX_MOVE=5.3
+# m around that the circle of the alignment keeps from the edges and obstacles beyond the body and ALIGN_DISTANCE; at
+# ALIGN_MAX_LINEAR the mower does not leave it within ALIGN_MAX_MOVE, even where the position stands still or jumps
+# under way.
 float64 ALIGN_MARGIN=0.2
 uint8 source
 geometry_msgs/Twist twist

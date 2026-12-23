@@ -121,6 +121,10 @@ void SafetyFilter::OnPose(double x, double y, double accuracy, bool heading_vali
   pose_ = Pose{x, y, accuracy, heading_valid, now};
 }
 
+void SafetyFilter::SetRtkFloat(bool rtk_float) {
+  rtk_float_ = rtk_float;
+}
+
 void SafetyFilter::OnDockPose(double x, double y, double accuracy, bool heading_valid, double now) {
   dock_pose_ = Pose{x, y, accuracy, heading_valid, now};
 }
@@ -130,6 +134,7 @@ void SafetyFilter::SetMap(const std::string& map_json) {
   allowed_.clear();
   leaving_.clear();
   map_new_ = true;
+  align_spent_ = align_start_.has_value();
   if (!region_) return;
   allowed_ = region_->allowed;
   if (region_->station) {
@@ -216,9 +221,10 @@ std::string SafetyFilter::AlignProblem(double now) const {
   if (!capabilities_ || !safety_measured_) return "no safety measurement of this platform (hw/capabilities)";
   if (lock_closed_) return kLockClosed;
   if (!pose_ || now - pose_->s > config_.pose_timeout + kTimeEpsilon) return "no recent pose from the localization";
-  if (!(pose_->accuracy <= config_.dock_max_position_accuracy)) {
-    return Format("position accuracy %.3f m, %.3f m needed for the alignment", pose_->accuracy,
-                  config_.dock_max_position_accuracy);
+  if (rtk_float_) return "the position is RTK float, RTK fixed needed for the alignment";
+  const double limit = align_start_ ? kAlignAccuracy : config_.dock_max_position_accuracy;
+  if (!(pose_->accuracy <= limit)) {
+    return Format("position accuracy %.3f m, %.3f m needed for the alignment", pose_->accuracy, limit);
   }
   if (!region_) return region_error_;
   if (!map_fits_) return "the map does not fit the datum (map/status)";
@@ -245,7 +251,8 @@ std::string SafetyFilter::AlignMoveProblem(double now) {
     align_spent_ = false;
   }
   const double away = std::hypot(pose.x - align_start_->x, pose.y - align_start_->y);
-  if (away > kAlignDistance + kAlignMargin) {
+  // The heading, once known, places base_link anew, up to twice the lever of the antenna away: no way driven.
+  if (!pose.heading_valid && away > kAlignDistance + kAlignMargin) {
     const std::string fence =
         Format("the alignment is %.2f m from its start, %.2f m at most", away, kAlignDistance + kAlignMargin);
     Latch(kReasonFence, "autonomous drive with " + fence);
@@ -253,7 +260,9 @@ std::string SafetyFilter::AlignMoveProblem(double now) {
     return fence;
   }
   if (now - align_start_s_ > kAlignMaxMove + kTimeEpsilon) align_spent_ = true;
-  if (align_spent_) return Format("the alignment drives %.0f s at most, it waits for a zero", kAlignMaxMove);
+  if (align_spent_) {
+    return Format("the alignment drives %.1f s at most and on one map, it waits for a zero", kAlignMaxMove);
+  }
   return "";
 }
 

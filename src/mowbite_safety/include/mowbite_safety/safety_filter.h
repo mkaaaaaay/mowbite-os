@@ -40,16 +40,20 @@ constexpr double kSetupMaxMove = 10.0;
 constexpr double kSetupMotionTimeout = 0.6;
 
 // The alignment drive (G9: nothing watches behind the mower, and without a heading S2 cannot tell where ahead is):
-// straight forwards only, at most kAlignMaxLinear m/s, with a pose of dock_max_position_accuracy (RTK fixed) and the
-// body known. Its first move takes the pose as its start, and only if the circle of the body radius + kAlignDistance +
-// kAlignMargin around it lies inside one allowed area, or with the blade at rest one inactive area, and clear of every
-// obstacle. base_link farther than kAlignDistance + kAlignMargin from the start latches FENCE. A move lasts
-// kAlignMaxMove s at most, then it waits for a zero; a zero of its own, a stop or another source that drives ends the
-// start.
+// straight forwards only, at most kAlignMaxLinear m/s, with the body known and a pose of dock_max_position_accuracy
+// (RTK fixed) at its start. Its first move takes the pose as its start, and only if the circle of the body radius +
+// kAlignDistance + kAlignMargin around it lies inside one allowed area, or with the blade at rest one inactive area,
+// and clear of every obstacle. A move lasts kAlignMaxMove s at most, too short to leave that circle with wheels that
+// count 7 % short and the way to a stop, even where the position stands still or jumps under way; then it waits for a
+// zero, and so it does after a new map. base_link farther than kAlignDistance + kAlignMargin from the start latches
+// FENCE while the heading is not known. Under way every m between two fixes goes into an unknown direction and the
+// accuracy grows by about 3 m per m: kAlignAccuracy lets a few fixes go missing. RTK float ends the drive. A zero of
+// its own, a stop or another source that drives ends the start.
 constexpr double kAlignMaxLinear = 0.2;
 constexpr double kAlignDistance = 1.0;
 constexpr double kAlignMargin = 0.2;
-constexpr double kAlignMaxMove = 8.0;
+constexpr double kAlignMaxMove = 5.3;
+constexpr double kAlignAccuracy = 0.5;
 
 // m into an inactive area from which on the logic takes the mower for standing on it.
 constexpr double kInactiveDepth = 0.1;
@@ -172,6 +176,8 @@ class SafetyFilter {
   // The angle of the body to the vertical (degrees) of an IMU sample.
   void OnTilt(double tilt_deg, double now);
   void OnPose(double x, double y, double accuracy, bool heading_valid, double now);
+  // Whether the poses of OnPose rest on RTK float.
+  void SetRtkFloat(bool rtk_float);
   // localization/dock_pose: base_link in the station frame (origin base_link of the docked mower, x the way in).
   void OnDockPose(double x, double y, double accuracy, bool heading_valid, double now);
   // map/json, and whether map/status says it fits the datum.
@@ -297,6 +303,7 @@ class SafetyFilter {
   double tilt_deg_ = 0;
   std::optional<double> tilt_since_;
   std::optional<Pose> pose_;
+  bool rtk_float_ = false;
   std::optional<Pose> dock_pose_;
   // The last active setup/motion, none after one that ended.
   std::optional<SetupMotion> setup_;

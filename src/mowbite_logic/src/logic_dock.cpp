@@ -14,6 +14,7 @@ void LogicCore::OnDrivableAreas(std::vector<Ring> drivable, std::vector<Ring> ob
   drivable_ = std::move(drivable);
   obstacles_ = std::move(obstacles);
   drivable_problem_ = problem;
+  align_.OnMap();
   docking_part_.CheckDockInAreas(CoreAccess(*this));
 }
 

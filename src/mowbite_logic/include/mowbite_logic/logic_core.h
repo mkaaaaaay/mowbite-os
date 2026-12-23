@@ -313,6 +313,8 @@ class LogicCore {
   void SetTurningRadius(double radius);
   // robot_width (m), with SetTurningRadius: the body for the circles of the bumper.
   void SetBodyWidth(double width);
+  // m the antenna adds to the circle of the alignment (mowbite_msgs::AlignBeyond), with SetTurningRadius.
+  void SetAlignBeyond(double beyond);
   // rain_mode, rain_check_seconds and the temperatures of the blade motor of params.set, for the next run.
   void SetHomeSettings(int rain_mode, double rain_check_seconds, double motor_hot_temperature,
                        double motor_cold_temperature);
