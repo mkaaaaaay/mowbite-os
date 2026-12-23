@@ -23,9 +23,6 @@ STAGE = Stage("align_sight", mode_max=2)
 LAWN = Lawn((-3.0, -3.0), (3.0, 3.0))
 # Where the person stands from base_link: in the stop zone.
 NEAR = 1.4
-# s after which one who went is forgotten at the latest: so near, the place can lie out of the view of the camera, and
-# what was last seen there counts for track_timeout (30 s).
-GONE = 35.0
 
 
 def generate_test_description():
@@ -46,6 +43,17 @@ class TestAlignSight(ObstacleSim, unittest.TestCase):
     def driven(self, start):
         truth = self.probe.truth()
         return math.hypot(truth["x"] - start["x"], truth["y"] - start["y"])
+
+    def person_goes(self):
+        """The person goes: their place is seen free, or it lies at the edge of the view, where it holds the mower until
+        a start of the user, who sees the lawn."""
+        p = self.probe
+        STAGE.place()
+        # The images already on their way still show them.
+        time.sleep(0.5)
+        p.local = None
+        self.assertTrue(p.wait(lambda: p.local is not None and not (
+            p.local.stop and any(track.in_view for track in p.local.tracks)), 10), "the person never went")
 
     def refused_for_a_person(self, since, timeout):
         refused = self.probe.event(since, "MOWING_REFUSED", timeout)
@@ -77,8 +85,7 @@ class TestAlignSight(ObstacleSim, unittest.TestCase):
         self.refused_for_a_person(since, 5)
         time.sleep(1.0)
         self.assertLess(self.driven(start), 0.01)
-        STAGE.place()
-        self.assertTrue(p.wait(lambda: not p.local.stop, GONE), "the person never went")
+        self.person_goes()
 
     def test_03_one_who_comes_ahead_under_way_ends_the_drive(self):
         p = self.probe
@@ -95,8 +102,7 @@ class TestAlignSight(ObstacleSim, unittest.TestCase):
         time.sleep(1.0)
         self.assertLess(self.driven(stood), 0.01)
         self.assertFalse(p.pose.heading_valid)
-        STAGE.place()
-        self.assertTrue(p.wait(lambda: not p.local.stop, GONE), "the person never went")
+        self.person_goes()
 
     def test_04_with_a_free_way_the_job_begins_and_the_map_takes_over(self):
         p = self.probe
