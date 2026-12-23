@@ -8,6 +8,7 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 add_compile_options(-ffp-contract=off)
 
 find_package(ament_cmake REQUIRED)
+find_package(nav_msgs REQUIRED)
 find_package(nlohmann_json REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_components REQUIRED)
@@ -29,7 +30,7 @@ target_include_directories(mowbite_obstacles_ground PUBLIC
 set_target_properties(mowbite_obstacles_ground PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Tracks, sight and zones, and the list of the app, without files, clock or ROS.
-add_library(mowbite_obstacles_core STATIC src/tracker.cpp src/obstacle_list.cpp)
+add_library(mowbite_obstacles_core STATIC src/tracker.cpp src/local_tracker.cpp src/obstacle_list.cpp)
 target_link_libraries(mowbite_obstacles_core PUBLIC mowbite_obstacles_ground nlohmann_json::nlohmann_json)
 set_target_properties(mowbite_obstacles_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -42,7 +43,7 @@ set_target_properties(mowbite_obstacles_service PROPERTIES POSITION_INDEPENDENT_
 
 add_library(mowbite_obstacles_component SHARED src/obstacles_node.cpp)
 target_link_libraries(mowbite_obstacles_component mowbite_obstacles_service mowbite_watch::mowbite_watch)
-ament_target_dependencies(mowbite_obstacles_component rclcpp rclcpp_components mowbite_msgs std_msgs)
+ament_target_dependencies(mowbite_obstacles_component rclcpp rclcpp_components mowbite_msgs nav_msgs std_msgs)
 mowbite_component_register(mowbite_obstacles_component
   PLUGIN "mowbite_obstacles::ObstaclesNode"
   EXECUTABLE mowbite_obstacles_node)
@@ -56,8 +57,8 @@ install(TARGETS mowbite_obstacles_ground mowbite_obstacles_core mowbite_obstacle
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  ament_add_gtest(mowbite_obstacles_test test/test_ground.cpp test/test_tracker.cpp test/test_obstacle_list.cpp
-    test/test_obstacle_service.cpp test/test_emergency_photos.cpp)
+  ament_add_gtest(mowbite_obstacles_test test/test_ground.cpp test/test_tracker.cpp test/test_local_tracker.cpp
+    test/test_obstacle_list.cpp test/test_obstacle_service.cpp test/test_emergency_photos.cpp)
   target_link_libraries(mowbite_obstacles_test mowbite_obstacles_service)
 endif()
 

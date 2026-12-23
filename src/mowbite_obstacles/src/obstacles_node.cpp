@@ -20,6 +20,7 @@
 #include <mowbite_msgs/srv/camera_shot.hpp>
 #include <limits>
 #include <mutex>
+#include <nav_msgs/msg/odometry.hpp>
 #include <optional>
 #include <stdexcept>
 #include <rclcpp/rclcpp.hpp>
@@ -34,6 +35,7 @@
 #include "mowbite_bridge/rpc_reply.h"
 #include "mowbite_hold/file_writer.h"
 #include "mowbite_obstacles/emergency_photos.h"
+#include "mowbite_obstacles/local_tracker.h"
 #include "mowbite_obstacles/obstacle_service.h"
 #include "mowbite_obstacles/tracker.h"
 #include "mowbite_watch/attach.h"
@@ -119,11 +121,15 @@ uint8_t ZoneOf(Zone zone) {
 
 // The obstacles the sensors of the platform report on hw/obstacles: tracks in the map with the sight of each sensor
 // and the zones ahead on obstacles/status, and the list with photos for the app (vision.obstacles.*) where the
-// platform has such a sensor. The logic holds the mower by obstacles/status; nothing here drives it.
+// platform has such a sensor. While the localization does not know the heading, what lies around the mower goes out on
+// obstacles/local_status instead, for the alignment. The logic holds the mower by the two; nothing here drives it.
 class ObstaclesNode : public rclcpp::Node {
  public:
   explicit ObstaclesNode(const rclcpp::NodeOptions& options)
-      : rclcpp::Node("mowbite_obstacles", mowbite_component::StartupOnly(options)), tracker_(ReadConfig()) {
+      : rclcpp::Node("mowbite_obstacles", mowbite_component::StartupOnly(options)),
+        config_(ReadConfig()),
+        tracker_(config_),
+        local_(config_) {
     const std::string data_dir = declare_parameter("data_dir", std::string());
     ServiceConfig service;
     if (!data_dir.empty()) service.dir = (std::filesystem::path(data_dir) / "obstacles").string();
@@ -157,6 +163,7 @@ class ObstaclesNode : public rclcpp::Node {
     emergency_->Load(Now());
 
     status_pub_ = create_publisher<mowbite_msgs::msg::ObstacleStatus>("obstacles/status", 10);
+    local_pub_ = create_publisher<mowbite_msgs::msg::ObstacleStatus>("obstacles/local_status", 10);
     photos_pub_ = create_publisher<std_msgs::msg::Bool>("obstacles/photos_wanted", LatchedQos(1));
     people_pub_ = create_publisher<std_msgs::msg::Bool>("obstacles/photos_people", LatchedQos(1));
     publish_pub_ = create_publisher<mowbite_msgs::msg::MqttPublish>("bridge/publish", 100);
@@ -176,12 +183,16 @@ class ObstaclesNode : public rclcpp::Node {
     pose_sub_ = create_subscription<mowbite_msgs::msg::RobotPose>(
         "localization/pose", 10, [this](const mowbite_msgs::msg::RobotPose& msg) {
           emergency_->OnSpeed(Seconds(msg.header.stamp), msg.speed);
+          local_.OnHeading(msg.heading_valid);
           // Without its heading a pose would put the finds anywhere: frames then have no pose.
           if (!msg.heading_valid) return;
           tracker_.OnPose(
               {Seconds(msg.header.stamp), msg.x, msg.y, msg.heading, msg.position_accuracy, msg.heading_accuracy},
               Steady());
         });
+    odometry_sub_ = create_subscription<nav_msgs::msg::Odometry>("odom", 10, [this](const nav_msgs::msg::Odometry& m) {
+      local_.OnMotion(Seconds(m.header.stamp), m.twist.twist.linear.x, m.twist.twist.angular.z, Steady());
+    });
     params_sub_ = create_subscription<std_msgs::msg::String>(
         "bridge/params", LatchedQos(50), [this](const std_msgs::msg::String& msg) { OnParams(msg.data); });
     state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(
@@ -243,6 +254,7 @@ class ObstaclesNode : public rclcpp::Node {
   void OnCapabilities(const std::vector<std::string>& sources, const std::vector<std::string>& watch) {
     if (sources == tracker_.sources() && watch == tracker_.watch_sources()) return;
     tracker_.SetSources(sources, watch);
+    local_.SetSources(sources, watch);
     if ((!sources.empty() || !watch.empty()) && !obstacles_sub_) {
       RCLCPP_INFO(get_logger(), "Obstacle sensors: %zu", sources.size());
       obstacles_sub_ = create_subscription<mowbite_msgs::msg::Obstacles>(
@@ -372,7 +384,11 @@ class ObstaclesNode : public rclcpp::Node {
       FollowImages();
     } else if (node == "/mowbite_geometry") {
       const auto front = number("robot_front"), rear = number("robot_rear"), width = number("robot_width");
-      if (front && rear && width) tracker_.SetBody({*front, *rear, 0.5 * *width});
+      if (front && rear && width) {
+        const Body body{*front, *rear, 0.5 * *width};
+        tracker_.SetBody(body);
+        local_.SetBody(body);
+      }
     }
   }
 
@@ -412,7 +428,9 @@ class ObstaclesNode : public rclcpp::Node {
     const Frame frame = ToFrame(msg);
     service_->OnSensorFrame(frame);
     emergency_->TryHeld(Now());
-    const FrameResult result = tracker_.OnFrame(frame, Steady());
+    const double now = Steady();
+    local_.OnFrame(frame, now);
+    const FrameResult result = tracker_.OnFrame(frame, now);
     if (result.no_pose) {
       no_pose_++;
       RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, 60000, "Frames of %s without a pose (%llu left out so far)",
@@ -453,9 +471,17 @@ class ObstaclesNode : public rclcpp::Node {
     service_->OnEnded(tracker_.Tick(now));
     const Status status = tracker_.StatusAt(now);
     service_->SetSight(status.sight, status.reason, status.source, Now());
+    for (const TrackView& view : status.tracks) {
+      if (view.in_way) service_->OnInWay(view.track->id);
+    }
+    status_pub_->publish(ToMessage(status, "map", now));
+    if (const auto local = local_.StatusAt(now)) local_pub_->publish(ToMessage(*local, "local", now));
+  }
+
+  mowbite_msgs::msg::ObstacleStatus ToMessage(const Status& status, const char* frame_id, double now) {
     mowbite_msgs::msg::ObstacleStatus msg;
     msg.header.stamp = this->now();
-    msg.header.frame_id = "map";
+    msg.header.frame_id = frame_id;
     msg.sight = status.sight;
     msg.reason = status.reason;
     msg.source = status.source;
@@ -468,7 +494,6 @@ class ObstaclesNode : public rclcpp::Node {
     msg.slow = status.slow;
     for (const TrackView& view : status.tracks) {
       const Track& track = *view.track;
-      if (view.in_way) service_->OnInWay(track.id);
       mowbite_msgs::msg::ObstacleTrack out;
       out.id = track.id;
       out.kind = KindName(track.kind);
@@ -488,7 +513,7 @@ class ObstaclesNode : public rclcpp::Node {
       out.zone_behind = ZoneOf(view.zone_behind);
       msg.tracks.push_back(out);
     }
-    status_pub_->publish(msg);
+    return msg;
   }
 
   void OnSlow() {
@@ -539,7 +564,9 @@ class ObstaclesNode : public rclcpp::Node {
   }
 
   rclcpp::Clock steady_clock_{RCL_STEADY_TIME};
+  const TrackerConfig config_;
   Tracker tracker_;
+  LocalTracker local_;
   // Frames left out since the start, for the log.
   uint64_t no_pose_ = 0;
   uint64_t unreadable_ = 0;
@@ -555,6 +582,7 @@ class ObstaclesNode : public rclcpp::Node {
   std::vector<Json> pending_events_;
 
   rclcpp::Publisher<mowbite_msgs::msg::ObstacleStatus>::SharedPtr status_pub_;
+  rclcpp::Publisher<mowbite_msgs::msg::ObstacleStatus>::SharedPtr local_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr photos_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr people_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::MqttPublish>::SharedPtr publish_pub_;
@@ -566,6 +594,7 @@ class ObstaclesNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::RpcRequest>::SharedPtr request_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::HardwareCapabilities>::SharedPtr capabilities_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::RobotPose>::SharedPtr pose_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odometry_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::ObstacleAction>::SharedPtr action_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr params_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::RobotState>::SharedPtr state_sub_;

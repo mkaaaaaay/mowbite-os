@@ -1,5 +1,9 @@
 # obstacles/status at 10 Hz: what the sensors of the platform see around the mower. Older than 1 s counts as without
 # sight. With obstacle_mode stop the logic holds the mower for tracks in the stop zone.
+#
+# obstacles/local_status is the same while the localization does not know the heading, with obstacle sources only: its
+# tracks (with ids of their own) and zones count from the mower as well, in the frame "local", which follows its motion
+# and has nothing to do with the map. For the alignment alone; nothing of it reaches the list of obstacles.
 std_msgs/Header header
 
 # Every sensor of obstacle_sources sees; else reason (of Obstacles.msg, NO_SIGNAL for a sensor without messages,
