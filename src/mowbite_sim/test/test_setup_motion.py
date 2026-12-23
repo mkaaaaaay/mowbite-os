@@ -72,10 +72,11 @@ with open(layers.setup_file(DATA, PLATFORM), "w") as f:
             f"{BLADE_NODE}:\n  ros__parameters:\n    allow_blade: true\n")
 # The steps of the inputs passed: the rule of the program lets no wheel turn before; imu and the dimensions as well,
 # for summary.
+LIFT = {"nx60i": "lift_stops", "tron": "lift"}[PLATFORM]
 DIMENSIONS = tuple(step for step, entry in STEPS.items() if entry["stage"] == "dimensions")
 write_json(os.path.join(DATA, "setup.json"),
            {"schema": 1, "platform": SETUP["platform"],
-            "steps": {step: {"state": "ok"} for step in ("stop", "lift", "bumper", "imu") + DIMENSIONS}})
+            "steps": {step: {"state": "ok"} for step in ("stop", LIFT, "bumper", "imu") + DIMENSIONS}})
 write_json(FLAGS, {"gps_fix": "fix"})
 
 
@@ -279,7 +280,9 @@ class TestSetupMotion(unittest.TestCase):
                     p.step("stop_moving")), 15)
             self.assertEqual((ready or {}).get("state"), "running", p.step("stop_moving"))
             time.sleep(0.5)
-            set_flags(**{part["role"]: 1})
+            # On the NX60i a push on one side switches both sensors.
+            both = PLATFORM == "nx60i" and part["role"] != "stop"
+            set_flags(**({"bumper_left": 1, "bumper_right": 1} if both else {part["role"]: 1}))
             self.assertTrue(p.wait(lambda: p.status.emergency_reason != 0, 2), part)
             time.sleep(0.5)
             set_flags()

@@ -518,7 +518,7 @@ Step fields:
 | `from` | set to `profiles` to offer profiles from `profiles/` first |
 | `confirm` | items the user must tick first (`x-setup.points` or custom entries with texts), valid only on steps started via `setup.start`; wheel steps confirm `raised` and `hand_at_stop`, `ground` confirms `area_clear`, and `blade` confirms `blade_removed` and `hand_at_stop` |
 | `needs`, `skippable`, `skip_reasons` | prerequisite steps; `skippable: false` for mandatory steps; `skip_reasons` allowed only when `skippable` is true |
-| `texts`, `note` | `de`/`en` strings (`name`, `help`, `fix`) where the check has no built-in text; `note` is a `de`/`en` text appended to `help` |
+| `texts`, `note` | `de`/`en` strings (`name`, `help`, `fix`) where the check has no built-in text; `note` is a `de`/`en` text appended to `help`, e.g. on `dock_test` of a mower without `hw/obstacles`: it stops for people only once the bumper hits |
 | `image`, `accent`, `symbol`, `mark` | `image`: single-color SVG (max 64 KiB; no text, scripts, `on...` attributes, styles, `href`, `<image>`, `<use>`, or `url(`); `accent` only alongside `image`; `symbol` from `x-setup.symbols`; `mark`: part IDs from `robot_shape` |
 | `open` | target app screen to open |
 
@@ -526,7 +526,10 @@ Step categories:
 
 - **Stationary steps:** `platform` (valid only as the first step), `hardware` (by convention right after `platform` when
   launch accepts `hardware`), `link`, `latch`, `choice`, `number`, `confirm`, `board`, `input` (manual test of STOP,
-  lift, and bumper within `within`, sized from board behavior, e.g. NX60i stops 2.5 s after lift so `within` is 3.5 s),
+  lift, and bumper within `within`, sized from board behavior, e.g. NX60i stops 2.5 s after one lift sensor so `within`
+  is 3.5 s; a part with `mode: short` must not stop when switched for less than `short_max`, one with
+  `mode: short_stops` must: measure on the mower which holds, on the NX60i a lifted front switches both sensors at
+  once),
   `imu`, `position`, `geometry`, `done_when`, and `summary` (section 5). Setup automatically releases an emergency it
   triggered itself only if nothing else latched in between.
 - **`inputs_assign`:** For drivers whose input table is configurable (`inputs.learn`, `inputs.gpio_*`; names in

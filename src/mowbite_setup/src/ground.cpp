@@ -216,9 +216,9 @@ void Program::TickGround(double now, double wall) {
     return;
   }
   const Command command = GroundCommand();
-  const double wheel = part.id == "turn"     ? step.Number("turn_rate") * track_ / 2
-                       : part.id == "bumper" ? step.Number("bumper_speed")
-                                             : Speed(step);
+  const double wheel = Reachable(part.id == "turn"     ? step.Number("turn_rate") * track_ / 2
+                                 : part.id == "bumper" ? step.Number("bumper_speed")
+                                                       : Speed(step));
   switch (run.drive) {
     case Drive::kEnter:
       if (world_.state == "SETUP") {

@@ -199,7 +199,7 @@ class TestSetupFirmware(unittest.TestCase):
         p = self.probe
         for _ in range(STEPS[step]["params"]["rounds"]):
             asked = wait_until(lambda: (lambda e: e if e["state"] != "running" or any(
-                i["name"] == "wheel" and i["ask"] for i in e["inputs"]) else None)(p.step(step)), 40)
+                i["name"] == "wheel" and i["ask"] for i in e["inputs"]) else None)(p.step(step)), 60)
             if asked is None or asked["state"] != "running":
                 return
             time.sleep(0.5)

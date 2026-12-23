@@ -1598,6 +1598,13 @@ void Program::TickInput(double now, double wall) {
       return;
     }
   }
+  // Held too long to count as short: once more, after the release of the emergency it brought.
+  if (part.mode == "short_stops" && signal && (run.phase == Phase::kSwitched || run.phase == Phase::kWatch) &&
+      now - run.edge >= step.Number("short_max")) {
+    run.measured[run.part].reset();
+    run.phase = Phase::kRest;
+    return;
+  }
   switch (run.phase) {
     case Phase::kRest:
       if (!signal && !latched) {
@@ -1611,7 +1618,7 @@ void Program::TickInput(double now, double wall) {
         run.edge = now;
         run.phase = Phase::kSwitched;
         NoteLines();
-        if (part.mode == "press" && bit != 0) {
+        if (Brings(part) && bit != 0) {
           const auto lines = LinesOf(part.role);
           OwnLatch own;
           own.role = part.role;
@@ -1644,7 +1651,7 @@ void Program::TickInput(double now, double wall) {
       }
       break;
     case Phase::kSwitched:
-      if (part.mode == "press") {
+      if (Brings(part)) {
         if (bit == 0) {
           run.phase = Phase::kWatch;
         } else if (latched) {
@@ -1667,7 +1674,7 @@ void Program::TickInput(double now, double wall) {
       }
       break;
     case Phase::kWatch:
-      if (part.mode == "press") {
+      if (Brings(part)) {
         if (signal) break;
         // With hw/inputs a part has to bring a line no part before had, as long as its role has one left.
         const auto lines = LinesOf(part.role);
@@ -2038,7 +2045,7 @@ json Program::Values(const Step& step, double now, bool final) const {
     const bool input = step.check == "input";
     for (size_t i = 0; i < step.parts.size(); ++i) {
       const Part& part = step.parts[i];
-      if (input && (part.mode != "press" || step.Word("emergency") == "NONE")) continue;
+      if (input && (!Brings(part) || step.Word("emergency") == "NONE")) continue;
       std::optional<double> measured = run.measured[i];
       if (!input && !measured && i == run.part && part.move != "tilt_stop") measured = ImuValue(run, part.move);
       const std::string& state = run.part_states[i];
@@ -2145,7 +2152,7 @@ json Program::Blocked(const Step& step, double now) const {
     const bool rest = run.phase == Phase::kRest;
     if (step.check == "input") {
       const uint32_t bit = StepEmergencyBits(step.Word("emergency"));
-      const bool pressed = run.phase == Phase::kWatch && part.mode == "press";
+      const bool pressed = run.phase == Phase::kWatch && Brings(part);
       // The program releases the emergency of a press itself: while the input is held only the input shows. At rest
       // the part waits for that release too, a press before it is not seen.
       const bool own = own_ && own_->confirmed;

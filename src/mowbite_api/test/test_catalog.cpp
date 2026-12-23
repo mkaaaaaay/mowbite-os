@@ -90,6 +90,7 @@ TEST(Catalog, RateReasonAsTheTableBefore) {
                                                                {"MOWING_REFUSED CLOCK_UNSAFE", {"info", "user"}},
                                                                {"MOWING_REFUSED DARK", {"info", "user"}},
                                                                {"STATE SCHEDULE", {"info", "user"}},
+                                                               {"STATE LIFTED_BRIEFLY", {"warning", "user"}},
                                                                {"AREA_SKIPPED SCHEDULE", {"info", "auto"}},
                                                                // The hold for obstacles of api 51 goes on by itself.
                                                                {"STATE OBSTACLE", {"warning", "auto"}},

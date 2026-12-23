@@ -166,7 +166,6 @@ void ReadParts(const json& entry, const std::string& where, Step* step) {
   if (given && !entry["parts"].is_array()) throw Wrong(where + ": parts is no list");
   if (step->check == "input") {
     const std::string& role = step->Word("role");
-    const SetupName* short_mode = FindSetupName(mowbite_api::SetupModes(), "short");
     json parts = given ? entry["parts"] : json::array({json{{"id", role}}});
     for (const auto& item : parts) {
       if (!item.is_object()) throw Wrong(where + ": a part is no object");
@@ -175,10 +174,11 @@ void ReadParts(const json& entry, const std::string& where, Step* step) {
       part.id = TextOf(item, "id", where + ".parts", true);
       part.mode = item.contains("mode") ? TextOf(item, "mode", where) : "press";
       part.role = item.contains("role") ? TextOf(item, "role", where) : role;
-      if (part.mode != "press" && part.mode != "short") throw Wrong(where + ": " + part.mode + " is no mode of input");
+      const bool brief = part.mode == "short" || part.mode == "short_stops";
+      if (part.mode != "press" && !brief) throw Wrong(where + ": " + part.mode + " is no mode of input");
       const SetupName* part_role = FindSetupName(mowbite_api::SetupRoles(), part.role);
       if (!part_role) throw Wrong(where + ": " + part.role + " is no role");
-      json base = part.mode == "short" ? Texts(short_mode->texts) : Texts(part_role->texts);
+      json base = Texts(brief ? FindSetupName(mowbite_api::SetupModes(), part.mode)->texts : part_role->texts);
       part.texts = Overlaid(std::move(base), TextsOrNull(item), where + ".parts." + part.id);
       step->parts.push_back(std::move(part));
     }

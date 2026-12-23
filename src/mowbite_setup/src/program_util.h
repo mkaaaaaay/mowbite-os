@@ -68,6 +68,11 @@ inline uint32_t FirmwareBit() {
   return bit;
 }
 
+// A part of input or latch whose input has to bring the emergency.
+inline bool Brings(const Part& part) {
+  return part.mode == "press" || part.mode == "short_stops";
+}
+
 // The emergencies an input group brings; without a group those of all three.
 inline uint32_t InputBits(const std::string& group = "") {
   static const uint32_t stop = EmergencyBit("STOP");

@@ -1075,7 +1075,9 @@ const std::vector<Command>& Commands() {
        {}},
       Logic("emergency.reset",
             "Asks the safety node to release the emergency; answers once the emergency ended, or with the refusal of "
-            "the safety node or STILL_ACTIVE with the bits that stay, after at most 5 s. Over rpc/remote refused with "
+            "the safety node or STILL_ACTIVE with the bits that stay, after at most 5 s. Without a driver it is "
+            "refused with DRIVER_MISSING: the lock after an unexpected restart is released, the emergency stays; if it "
+            "still stands once the driver is there, it has to be released again. Over rpc/remote refused with "
             "HOME_ONLY while emergency_home_only of robot_state is 1",
             {}, Answer({Bool("released", "Always true: the emergency ended")}),
             "EMERGENCY_RESET_REFUSED", {{"mower_logic/reset_emergency"}}),

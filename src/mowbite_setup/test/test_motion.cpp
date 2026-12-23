@@ -138,6 +138,8 @@ struct Mower {
       right = setpoint.linear + setpoint.angular * kTrack / 2;
       if (swapped) std::swap(left, right);
     }
+    left = std::clamp(left, -driver_max, driver_max);
+    right = std::clamp(right, -driver_max, driver_max);
     wheel_left = left;
     wheel_right = right;
     if (silent_until >= 0 && now >= silent_until) {
@@ -344,6 +346,9 @@ struct Mower {
   // Runs until the wheels turn in this part of stop_moving (from 1), then triggers the input with its emergency and
   // lets go after hold s.
   void PressWhileTurning(int part, bool Hardware::*input, const char* bit, double hold = 0.5) {
+    PressWhileTurning(part, input, Bit(bit), hold);
+  }
+  void PressWhileTurning(int part, bool Hardware::*input, uint32_t bits, double hold = 0.5) {
     const auto turning = [this, part] {
       const json progress = StepState("stop_moving")["progress"];
       return progress.is_object() && progress["n"] == part && std::abs(setpoint.linear) > 0.01 &&
@@ -352,7 +357,7 @@ struct Mower {
     for (const double end = now + 10; now < end && !turning();) Step();
     Run(0.5);
     hardware.*input = true;
-    Latch(Bit(bit));
+    Latch(bits);
     Run(hold);
     hardware.*input = false;
   }
@@ -606,6 +611,8 @@ struct Mower {
   std::vector<json> setup_events;
   // The odometry shows the wheels this many times as fast as they turn.
   double wheel_scale = 1;
+  // The fastest the driver lets a wheel turn (m/s).
+  double driver_max = 1;
   // The driver stamps hw/wheel_odom and the start of a silence on the clock of the test; the answer of hw/silence
   // arrives silence_late s after the silence began.
   bool stamps = true;
@@ -821,6 +828,26 @@ TEST(Motion, StopMovingStopsReleasesAndTurnsAgain) {
   const json stand = ValueOf(mower.StepState("stop_moving"), "stop");
   EXPECT_LE(stand["value"].get<double>(), 0.1);
   EXPECT_EQ(stand["ok"], true);
+}
+
+// The bumper of the NX60i brings both sides at once: its board reports COLLISION_MULTIPLE, alone or with COLLISION.
+TEST(Motion, StopMovingTakesBothSidesOfTheBumperForOne) {
+  for (const uint32_t bits : {Bit("COLLISION_MULTIPLE"), Bit("COLLISION") | Bit("COLLISION_MULTIPLE")}) {
+    Mower mower;
+    ASSERT_EQ(mower.Start("stop_moving"), "");
+    mower.PressWhileTurning(1, &Hardware::stop, "STOP");
+    mower.PressWhileTurning(2, &Hardware::bumper_left, bits, 0.1);
+    const json end = mower.RunToEnd(20);
+    ASSERT_FALSE(end.is_null());
+    EXPECT_EQ(end["state"], "ok") << end.dump();
+    EXPECT_EQ(mower.hardware.emergency_reason, 0u);
+  }
+  // Another emergency than that of the part still ends the step.
+  Mower mower;
+  ASSERT_EQ(mower.Start("stop_moving"), "");
+  mower.PressWhileTurning(1, &Hardware::bumper_left, Bit("COLLISION_MULTIPLE"));
+  ASSERT_EQ(mower.ends.size(), 1u);
+  EXPECT_EQ(mower.ends[0]["reason"], "EMERGENCY") << mower.ends[0].dump();
 }
 
 // The wheels turn again after the release only once the user said go on, after each press.
@@ -1185,6 +1212,31 @@ TEST(Ground, DrivesItsPartsInOneRunAndPasses) {
   EXPECT_EQ(mower.go_ons, 1);
   mower.Run(0.1);
   EXPECT_EQ(mower.motion_ends, std::vector<std::string>{"ground"});
+}
+
+// The driver of the NX60i lets a wheel turn at 0.163 m/s at most, on grass or with an emptier battery 10 % slower: that
+// is its start, though it is less than half the speed of the step.
+TEST(Ground, AMowerWhoseDriverIsSlowerThanTheStepPasses) {
+  Mower mower(true, GroundList().c_str());
+  mower.capabilities.max_linear_speed = 0.163;
+  mower.driver_max = 0.9 * 0.163;
+  mower.PutOnGround();
+  ASSERT_EQ(mower.Start("ground", json::array({"area_clear"})), "");
+  // The bounds of the safety node stay those of the step.
+  ASSERT_TRUE(mower.program.MotionNow());
+  EXPECT_DOUBLE_EQ(mower.program.MotionNow()->max_linear, 0.3);
+  mower.PressOnGround(3, &Hardware::stop, Bit("STOP"));
+  mower.PressOnGround(4, &Hardware::bumper_left, Bit("COLLISION"));
+  const json end = mower.RunToEnd(20);
+  EXPECT_EQ(end["state"], "ok") << end.dump();
+
+  // Wheels that hardly move are no start.
+  Mower stuck(true, GroundList().c_str());
+  stuck.capabilities.max_linear_speed = 0.163;
+  stuck.driver_max = 0.05;
+  stuck.PutOnGround();
+  ASSERT_EQ(stuck.Start("ground", json::array({"area_clear"})), "");
+  EXPECT_EQ(stuck.RunToEnd(20)["reason"], "NO_START");
 }
 
 // After the press of a part the mower stands until the answer yes: the stop may have been pressed in earnest.
@@ -1815,10 +1867,12 @@ struct FwMower : Mower {
     return EndSince(before, 15);
   }
 
+  int wheel_answers = 0;
   json PassWheels() {
     if (const auto code = Start("fw_wheels"); code != "") return {{"start", code}, {"step", "fw_wheels"}};
     for (int round = 0; round < 2; ++round) {
-      if (!AnswerWheel("right")) return ends.empty() ? json() : ends.back();
+      if (!AnswerWheel("right", 60)) return ends.empty() ? json() : ends.back();
+      ++wheel_answers;
     }
     return RunToEnd(30);
   }
@@ -1838,7 +1892,10 @@ struct FwMower : Mower {
     if (!ok(end)) return end;
     end = PassWheels();
     if (!ok(end)) return end;
-    end = Start("fw_setpoint") == "" ? RunToEnd(60) : json{{"start", "fw_setpoint"}};
+    // The state of the logic follows the end of the step.
+    Run(1.0);
+    const auto refused = Start("fw_setpoint");
+    end = refused == "" ? RunToEnd(60) : json{{"start", "fw_setpoint"}, {"refused", refused}};
     if (!ok(end)) return end;
     return nullptr;
   }
@@ -1972,6 +2029,13 @@ TEST(Firmware, ShownOnlyForFirmwareTheDriverDoesNotLet) {
   none.capabilities.device_hash = "";
   none.program.OnCapabilities(none.capabilities);
   EXPECT_EQ(none.Start("fw_link", kLinkConfirm), "NO_DEVICE_ID");
+}
+
+TEST(Firmware, EachRoundOfTheWheelsAsksWhichOneTurns) {
+  FwMower mower;
+  const json end = mower.PassRun();
+  ASSERT_TRUE(end.is_null()) << end.dump();
+  EXPECT_EQ(mower.wheel_answers, 2);
 }
 
 TEST(Firmware, ARunThatPassesWritesTheEntryAndRestarts) {

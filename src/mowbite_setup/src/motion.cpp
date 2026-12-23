@@ -52,13 +52,9 @@ const WheelPart& WheelPartOf(const std::string& id) {
   return kWheelParts[0];
 }
 
-// The emergency a press of the role brings; the whole bumper pressed in its middle, or the mower lifted at the front,
-// may bring both sides at once.
+// The emergency a press of the role brings: a push on one side of the bumper may switch both sides too.
 uint32_t RoleBit(const std::string& role) {
-  const uint32_t bit = EmergencyBit(mowbite_api::FindSetupName(mowbite_api::SetupRoles(), role)->emergency);
-  if (role == "bumper") return bit | EmergencyBit("COLLISION_MULTIPLE");
-  if (role == "lift") return bit | EmergencyBit("LIFT_MULTIPLE");
-  return bit;
+  return StepEmergencyBits(mowbite_api::FindSetupName(mowbite_api::SetupRoles(), role)->emergency);
 }
 
 uint32_t BitsOf(const std::vector<std::string>& names) {
@@ -161,7 +157,12 @@ bool Program::Started() const {
   return above(left_, right_) && above(left_filtered_, right_filtered_);
 }
 
+double Program::Reachable(double speed) const {
+  return capabilities_.max_linear_speed > 0 ? std::min(speed, capabilities_.max_linear_speed) : speed;
+}
+
 bool Program::Turning(double speed) const {
+  speed = Reachable(speed);
   if (run_ && IsGround(StepOf(*run_))) {
     // Along the command of the part: forwards, backwards or on the spot.
     const Command command = GroundCommand();
@@ -344,6 +345,7 @@ void Program::NextPass(double now, double wall) {
   run.expected = 0;
   run.armed = false;
   run.asked = false;
+  run.answer.clear();
   run.sum_left = run.sum_right = 0;
   run.samples = 0;
   if (!step.parts.empty()) {

@@ -328,6 +328,13 @@ const std::vector<SetupName>& SetupModes() {
        "stop",
        Both({"Kurz auslösen", "Löse nur kurz aus und lass sofort los: Der Mäher darf dabei nicht stoppen.", ""},
             {"Trigger briefly", "Trigger only briefly and let go at once: the mower must not stop.", ""})},
+      {"short_stops",
+       "The input switches for less than short_max, and the emergency of the step still follows within its limit from "
+       "the switching on: what has to stop at once however short. Held longer the part begins again",
+       Both({"Kurz auslösen", "Löse nur kurz aus und lass sofort los: Der Notaus muss dabei auslösen.",
+             "Löst der Notaus nicht aus, prüfe die Sensoren und ihre Kabel und versuche es dann erneut."},
+            {"Trigger briefly", "Trigger only briefly and let go at once: the emergency stop has to trigger.",
+             "If the emergency stop does not trigger, check the sensors and their cables, then try again."})},
       {"release",
        "A part of a step latch: the input held by the part before is let go (the mower put down), then one clear has "
        "to end its latch",
@@ -690,16 +697,18 @@ const std::vector<SetupCheck>& SetupChecks() {
              "report. Nothing moves.",
              "Switch the mower on, let it stand free, press no button, then try again."})},
       {"input", "measure", true, true,
-       "One input of hw/status by hand, part by part: each part of mode press or short, see modes. With hw/inputs line "
-       "by line: parts of one role need different lines, and every line of the role has to switch in the step. The "
-       "program releases the emergency a part of mode press brought by itself once the input is free, where the "
-       "driver counts its latches and no other reason came up. Texts of the step by its role",
+       "One input of hw/status by hand, part by part: each part of mode press, short or short_stops, see modes. With "
+       "hw/inputs line by line: parts of one role need different lines, and every line of the role has to switch in "
+       "the step. The program releases the emergency a part of mode press or short_stops brought by itself once the input "
+       "is free, where the driver counts its latches and no other reason came up. Texts of the step by its role",
        {Word("role", "The input", Ids(SetupRoles()), true),
         Word("emergency", "The emergency a press brings; without, the one of the role", SetupEmergencies()),
         Seconds("within", 0.05, 10, 1, "The emergency follows the input within this time"),
         Seconds("time", 5, 300, 60, "Each part is done within this time"),
-        Seconds("short_max", 0.1, 5, 0.5, "A part of mode short switches for less than this"), Rounds(5)},
-       {{"delay", "s", "From the input to the emergency, one value by part of mode press with the id of the part"}},
+        Seconds("short_max", 0.1, 5, 0.5, "A part of mode short or short_stops switches for less than this"),
+        Rounds(5)},
+       {{"delay", "s",
+         "From the input to the emergency, one value by part of mode press or short_stops with the id of the part"}},
        {"NOT_SEEN", "WRONG_INPUT", "NO_EMERGENCY", "STOPPED_EARLY", "LINE_SILENT", "NO_DATA", "STOPPED",
         "INTERRUPTED", "NOT_DONE", "NOT_OPENED"}},
       {"inputs_assign", "input", true, false,
@@ -1120,11 +1129,12 @@ const std::vector<SetupCheck>& SetupChecks() {
        Both({"Hardware einschalten",
              "Nach der Installation spricht MowBite OS die Platine noch nicht an. Mit einem Tipp startet es neu und "
              "schaltet die Treiber ein. Dabei bewegt sich nichts.",
-             "Kommt der Haken nach dem Neustart nicht, starte den Mäher neu und wiederhole den Schritt."},
+             "Kommt der Haken nach dem Neustart nicht, schalte den Mäher aus und wieder ein und wiederhole den "
+             "Schritt."},
             {"Switch the hardware on",
              "After the installation MowBite OS does not talk to the board yet. One tap restarts it with the drivers "
              "on. Nothing moves.",
-             "If the tick does not come after the restart: restart the mower and repeat the step."})},
+             "If the tick does not come after the restart: switch the mower off and on again and repeat the step."})},
       {"platform", "platform", false, true,
        "Which mower this is: ok while the OS runs as one, the only step while none is chosen (robot_state SETUP with "
        "sub_state PLATFORM, no driver, no port open). setup.platforms lists the mowers of the image, "

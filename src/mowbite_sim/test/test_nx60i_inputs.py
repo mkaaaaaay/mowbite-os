@@ -67,6 +67,10 @@ exec ros2 launch mowbite_bringup mowbite.launch.py platform:=nx60i interface:=lo
   datum_long:={DATUM[1]} datum_height:={DATUM[2]} mqtt_port:={random.randint(18000, 18999)}
 """)
 write_json(FLAGS, {"gps_fix": "fix"})
+# A record from when a brief lift had to stop nothing.
+os.makedirs(DATA, exist_ok=True)
+write_json(os.path.join(DATA, "setup.json"),
+           {"schema": 1, "platform": layers.setup("nx60i")["platform"], "steps": {"lift": {"state": "ok"}}})
 
 
 def generate_test_description():
@@ -378,21 +382,23 @@ class TestNx60iInputs(unittest.TestCase):
             for value in entry["values"]:
                 self.assertAlmostEqual(value["value"], delay, delta=0.3, msg=f"{step} {value['id']}")
         # Lift: each side alone, then both at once (the board reports LIFT_MULTIPLE, bit 16, with LIFT or without),
-        # then a short bump that must not stop.
-        self.assertIn("result", p.change("setup.start", step="lift"))
+        # then briefly: both sensors switch at once, as on the mower, and that has to stop as well. The step has another
+        # id than the one that asked for the opposite, whose ok counts no more.
+        self.assertEqual(p.step("lift_stops")["state"], "open")
+        self.assertIn("result", p.change("setup.start", step="lift_stops"))
         lift = HardwareStatus.REASON_LIFT
         for index, flag in enumerate(("lift_left", "lift_right")):
-            self.press("lift", index, flag, lift, 2.5)
-        self.press("lift", 2, ("lift_left", "lift_right"), 16, 2.5, also=lift)
-        self.assertEqual([part["id"] for part in p.step("lift")["parts"]], ["left", "right", "both", "short"])
+            self.press("lift_stops", index, flag, lift, 2.5)
+        self.press("lift_stops", 2, ("lift_left", "lift_right"), 16, 2.5, also=lift)
+        self.assertEqual([part["id"] for part in p.step("lift_stops")["parts"]], ["left", "right", "both", "short"])
         self.assertIsNotNone(p.step_when(lambda e: e["parts"][3]["state"] == "waiting" and not e["blocked"], 10.0,
-                                         "lift"), p.step("lift"))
+                                         "lift_stops"), p.step("lift_stops"))
         time.sleep(0.3)
-        set_flags("lift_left")
+        set_flags("lift_left", "lift_right")
         time.sleep(0.5)
         set_flags()
-        entry = p.step_when(lambda e: e["state"] != "running", 10.0, "lift")
-        self.assertEqual((entry or {}).get("state"), "ok", p.step("lift"))
+        entry = p.step_when(lambda e: e["state"] != "running", 10.0, "lift_stops")
+        self.assertEqual((entry or {}).get("state"), "ok", p.step("lift_stops"))
         lines = {line["name"]: line for line in p.step("bumper")["lines"]}
         self.assertEqual((lines["GPIO12"]["role"], lines["GPIO13"]["role"]), ("bumper_left", "bumper_right"))
         # A mower released that way stands: nothing began by itself.

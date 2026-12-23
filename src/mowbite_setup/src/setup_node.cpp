@@ -273,6 +273,7 @@ class SetupNode : public rclcpp::Node {
           Capabilities capabilities;
           for (const auto& entry : msg->firmware) capabilities.firmware.emplace_back(entry.key, entry.value);
           capabilities.safety_measurement_date = msg->safety_measurement_date;
+          capabilities.max_linear_speed = msg->max_linear_speed;
           capabilities.silence_max_s = msg->silence_max_s;
           capabilities.driver_end = msg->driver_end;
           capabilities.blade_allowed = msg->blade_allowed;

@@ -44,8 +44,8 @@ DRIVER = STEPS[STEP]["params"]["node"]
 LAYER = layers.setup_file(DATA, "nx60i")
 DEVICE = layers.device_file(DATA, "nx60i")
 LOCK = os.path.join(DATA, "safety_lock.json")
-SAFETY = ("stop", "lift", "bumper", "imu", "wheels", "stop_moving", "no_command", "silence", "driver_end", "ground",
-          "blade")
+SAFETY = ("stop", "lift_stops", "bumper", "imu", "wheels", "stop_moving", "no_command", "silence", "driver_end",
+          "ground", "blade")
 ROUNDS = [0.42, 0.37]
 CRASH_NOTES = ("container_exit.json", "driver_exit.json", "watch_exit.json", "restart-hold.json")
 

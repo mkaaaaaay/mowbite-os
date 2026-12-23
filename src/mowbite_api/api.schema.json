@@ -4386,7 +4386,7 @@
           "x-unit": "min"
         },
         "paused_reason": {
-          "description": "Why it stood: the reason of the pause, or of the start refused beside the station",
+          "description": "Why it stood: the reason of the pause, of the start refused beside the station, or of the docking that ended for want of a good position",
           "type": "string"
         },
         "reason": {
@@ -7394,7 +7394,7 @@
     },
     "event.HOME_START": {
       "additionalProperties": false,
-      "description": "The mower stood on the lawn for minutes without anyone at it (waiting of robot_state, unattended) and goes home by itself once: it announces that for seconds like a plan of the schedule, then checks again and drives, the blade off (DOCKING for UNATTENDED). Any command or key stops it",
+      "description": "The mower stood on the lawn for minutes without anyone at it (waiting of robot_state, unattended) and goes home by itself, as often as the reason UNATTENDED tells: it announces that for seconds like a plan of the schedule, then checks again and drives, the blade off (DOCKING for UNATTENDED). Any command or key stops it",
       "properties": {
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
@@ -7415,7 +7415,7 @@
           "x-unit": "min"
         },
         "paused_reason": {
-          "description": "Why it stands: the reason of the pause, or of the start refused beside the station",
+          "description": "Why it stands: the reason of the pause, of the start refused beside the station, or of the docking that ended for want of a good position",
           "type": "string"
         },
         "resume": {
@@ -10701,6 +10701,7 @@
             "MAP_UNREADABLE",
             "BLADE_SPINUP_FAILED",
             "BLADE_REFUSED",
+            "LIFTED_BRIEFLY",
             "PLANNING_FAILED",
             "INVALID",
             "NOT_ALLOWED",
@@ -30109,11 +30110,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:122",
+  "$id": "urn:mowbite-os:api:123",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 122,
+  "x-api": 123,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -30155,7 +30156,7 @@
           "params": {}
         }
       ],
-      "description": "Asks the safety node to release the emergency; answers once the emergency ended, or with the refusal of the safety node or STILL_ACTIVE with the bits that stay, after at most 5 s. Over rpc/remote refused with HOME_ONLY while emergency_home_only of robot_state is 1",
+      "description": "Asks the safety node to release the emergency; answers once the emergency ended, or with the refusal of the safety node or STILL_ACTIVE with the bits that stay, after at most 5 s. Without a driver it is refused with DRIVER_MISSING: the lock after an unexpected restart is released, the emergency stays; if it still stands once the driver is there, it has to be released again. Over rpc/remote refused with HOME_ONLY while emergency_home_only of robot_state is 1",
       "params": "#/$defs/emergency.reset.params",
       "refused": "EMERGENCY_RESET_REFUSED",
       "result": "#/$defs/emergency.reset.result"
@@ -31022,7 +31023,7 @@
       "result": "#/$defs/emergency.image.result"
     },
     "emergency.reset": {
-      "description": "Asks the safety node to release the emergency; answers once the emergency ended, or with the refusal of the safety node or STILL_ACTIVE with the bits that stay, after at most 5 s. Over rpc/remote refused with HOME_ONLY while emergency_home_only of robot_state is 1",
+      "description": "Asks the safety node to release the emergency; answers once the emergency ended, or with the refusal of the safety node or STILL_ACTIVE with the bits that stay, after at most 5 s. Without a driver it is refused with DRIVER_MISSING: the lock after an unexpected restart is released, the emergency stays; if it still stands once the driver is there, it has to be released again. Over rpc/remote refused with HOME_ONLY while emergency_home_only of robot_state is 1",
       "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
@@ -33765,7 +33766,7 @@
       },
       "UNATTENDED": {
         "class": "cause",
-        "description": "The mower stood on the lawn for minutes without anyone at it: it goes home by itself once, the job stays open",
+        "description": "The mower stood on the lawn for minutes without anyone at it: it goes home by itself, the job stays open. Once for a pause; beside the station after a refused start already after 1 min, and at most twice in a row after docking that ended for want of a good position",
         "fields": {
           "minutes": "min",
           "paused_reason": ""
@@ -33775,12 +33776,12 @@
         "texts": {
           "de": {
             "fix": "Sieh nach, warum er stehen blieb, und starte das Mähen danach neu.",
-            "help": "Der Mäher stand länger im Garten, ohne dass jemand kam. Er fährt jetzt mit stehendem Messer zum Dock.",
+            "help": "Der Mäher stand im Garten, ohne dass jemand kam. Er fährt jetzt mit stehendem Messer zum Dock.",
             "name": "Fährt allein zum Dock"
           },
           "en": {
             "fix": "Check why it stopped, then start mowing again.",
-            "help": "The mower stood in the garden for a while and nobody came. It now drives to the dock with the blade off.",
+            "help": "The mower stood in the garden and nobody came. It now drives to the dock with the blade off.",
             "name": "Going home on its own"
           }
         }
@@ -39390,6 +39391,25 @@
         "resume": "user",
         "severity": "error"
       },
+      "LIFTED_BRIEFLY": {
+        "class": "cause",
+        "description": "A lift sensor switched while mowing, too briefly for an emergency",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Sieh nach, warum er angehoben wurde. Ist alles in Ordnung, tippe auf „Weiter“.",
+            "help": "Der Mäher wurde beim Mähen kurz angehoben. Das Messer ist aus, und er wartet.",
+            "name": "Kurz angehoben"
+          },
+          "en": {
+            "fix": "Check why it was lifted. If all is well, tap “Continue”.",
+            "help": "The mower was lifted briefly while mowing. The blade is off, and it waits.",
+            "name": "Lifted briefly"
+          }
+        }
+      },
       "MANUAL": {
         "class": "cause",
         "description": "By the user",
@@ -43126,12 +43146,12 @@
         "start": true,
         "texts": {
           "de": {
-            "fix": "Kommt der Haken nach dem Neustart nicht, starte den Mäher neu und wiederhole den Schritt.",
+            "fix": "Kommt der Haken nach dem Neustart nicht, schalte den Mäher aus und wieder ein und wiederhole den Schritt.",
             "help": "Nach der Installation spricht MowBite OS die Platine noch nicht an. Mit einem Tipp startet es neu und schaltet die Treiber ein. Dabei bewegt sich nichts.",
             "name": "Hardware einschalten"
           },
           "en": {
-            "fix": "If the tick does not come after the restart: restart the mower and repeat the step.",
+            "fix": "If the tick does not come after the restart: switch the mower off and on again and repeat the step.",
             "help": "After the installation MowBite OS does not talk to the board yet. One tap restarts it with the drivers on. Nothing moves.",
             "name": "Switch the hardware on"
           }
@@ -43203,7 +43223,7 @@
       },
       "input": {
         "auto": true,
-        "description": "One input of hw/status by hand, part by part: each part of mode press or short, see modes. With hw/inputs line by line: parts of one role need different lines, and every line of the role has to switch in the step. The program releases the emergency a part of mode press brought by itself once the input is free, where the driver counts its latches and no other reason came up. Texts of the step by its role",
+        "description": "One input of hw/status by hand, part by part: each part of mode press, short or short_stops, see modes. With hw/inputs line by line: parts of one role need different lines, and every line of the role has to switch in the step. The program releases the emergency a part of mode press or short_stops brought by itself once the input is free, where the driver counts its latches and no other reason came up. Texts of the step by its role",
         "kind": "measure",
         "params": {
           "emergency": {
@@ -43240,7 +43260,7 @@
           },
           "short_max": {
             "default": 0.5,
-            "description": "A part of mode short switches for less than this",
+            "description": "A part of mode short or short_stops switches for less than this",
             "max": 5.0,
             "min": 0.1,
             "required": false,
@@ -43282,7 +43302,7 @@
         "start": true,
         "values": {
           "delay": {
-            "description": "From the input to the emergency, one value by part of mode press with the id of the part",
+            "description": "From the input to the emergency, one value by part of mode press or short_stops with the id of the part",
             "unit": "s"
           }
         }
@@ -44633,7 +44653,7 @@
     "modes": {
       "assign": {
         "description": "A part of a step inputs_assign: one line alone changes, and the step asks whether it is the one of the role of the part. Help and fix of such a part; its name is the one of its role",
-        "order": 3,
+        "order": 4,
         "texts": {
           "de": {
             "fix": "Kommt kein Vorschlag, prüfe Stecker und Kabel des Sensors und versuche es dann erneut.",
@@ -44653,7 +44673,7 @@
       },
       "release": {
         "description": "A part of a step latch: the input held by the part before is let go (the mower put down), then one clear has to end its latch",
-        "order": 2,
+        "order": 3,
         "texts": {
           "de": {
             "fix": "",
@@ -44679,6 +44699,22 @@
           "en": {
             "fix": "",
             "help": "Trigger only briefly and let go at once: the mower must not stop.",
+            "name": "Trigger briefly"
+          }
+        }
+      },
+      "short_stops": {
+        "description": "The input switches for less than short_max, and the emergency of the step still follows within its limit from the switching on: what has to stop at once however short. Held longer the part begins again",
+        "order": 2,
+        "texts": {
+          "de": {
+            "fix": "Löst der Notaus nicht aus, prüfe die Sensoren und ihre Kabel und versuche es dann erneut.",
+            "help": "Löse nur kurz aus und lass sofort los: Der Notaus muss dabei auslösen.",
+            "name": "Kurz auslösen"
+          },
+          "en": {
+            "fix": "If the emergency stop does not trigger, check the sensors and their cables, then try again.",
+            "help": "Trigger only briefly and let go at once: the emergency stop has to trigger.",
             "name": "Trigger briefly"
           }
         }

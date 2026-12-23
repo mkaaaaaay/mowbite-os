@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <map>
 #include <string>
 
@@ -188,7 +189,7 @@ Line MakeLine(const std::string& name, const std::string& role, const std::strin
 
 // What the program's own release of an emergency needs: the mower in IDLE and a driver that counts its latches.
 struct ReleaseBench : Bench {
-  ReleaseBench() {
+  explicit ReleaseBench(const char* list = kList) : Bench(list) {
     World world;
     world.state = "IDLE";
     program.OnWorld(world);
@@ -910,6 +911,82 @@ TEST(Program, AShortLiftThatStopsFails) {
   bench.Run(0.2);
   EXPECT_EQ(bench.StepState("lift")["result"]["reason"], "STOPPED_EARLY");
   EXPECT_EQ(bench.StepState("lift")["result"]["part"], "bump");
+}
+
+namespace {
+// The step lift of kList with its brief part the other way round: it has to stop.
+ReleaseBench BriefLift() {
+  json list = json::parse(kList);
+  json lift = {{"id", "brief"},
+               {"stage", "inputs"},
+               {"check", "input"},
+               {"params", {{"role", "lift"}, {"within", 3}, {"short_max", 1}, {"time", 20}}},
+               {"parts", json::array({{{"id", "bump"}, {"mode", "short_stops"}}})}};
+  json& steps = list["steps"];
+  const auto left = std::find_if(steps.begin(), steps.end(), [](const json& step) { return step["id"] == "left"; });
+  steps.insert(left, std::move(lift));
+  return ReleaseBench(list.dump().c_str());
+}
+}  // namespace
+
+// The front of the NX60i lifted briefly switches both sensors, its board stops at once: that is what the part wants.
+TEST(Program, ABriefLiftHasToStop) {
+  ReleaseBench bench = BriefLift();
+  ASSERT_EQ(bench.Refused(bench.Start("brief")), "");
+  EXPECT_EQ(bench.StepState("brief")["parts"][0]["texts"]["en"]["name"], "Trigger briefly");
+  bench.Run(0.2);
+  bench.hardware.lift = true;
+  bench.Run(0.1);
+  bench.Latch(EmergencyBit("LIFT_MULTIPLE"));
+  bench.Run(0.4);
+  EXPECT_EQ(bench.StepState("brief")["state"], "running");
+  bench.hardware.lift = false;
+  bench.Run(0.2);
+  const json step = bench.StepState("brief");
+  EXPECT_EQ(step["state"], "ok") << step.dump();
+  ASSERT_EQ(step["values"].size(), 1u);
+  EXPECT_NEAR(step["values"][0]["value"].get<double>(), 0.1, 0.11);
+  // The program releases the emergency it asked for.
+  bench.Run(2);
+  EXPECT_FALSE(bench.releases.empty());
+}
+
+TEST(Program, ABriefLiftWithoutTheEmergencyFails) {
+  ReleaseBench bench = BriefLift();
+  ASSERT_EQ(bench.Refused(bench.Start("brief")), "");
+  bench.Run(0.2);
+  bench.hardware.lift = true;
+  bench.Run(0.4);
+  bench.hardware.lift = false;
+  bench.Run(2);
+  EXPECT_EQ(bench.StepState("brief")["state"], "running");
+  bench.Run(1);
+  EXPECT_EQ(bench.StepState("brief")["result"]["reason"], "NO_EMERGENCY");
+}
+
+// Held longer than short_max it proves nothing: the part begins again once the mower is down and released.
+TEST(Program, ALongLiftIsNoBriefOne) {
+  for (const double after : {0.1, 1.5}) {
+    ReleaseBench bench = BriefLift();
+    ASSERT_EQ(bench.Refused(bench.Start("brief")), "");
+    bench.Run(0.2);
+    bench.hardware.lift = true;
+    bench.Run(after);
+    bench.Latch(EmergencyBit("LIFT"));
+    bench.Run(2);
+    bench.hardware.lift = false;
+    bench.Run(0.5);
+    ASSERT_EQ(bench.StepState("brief")["state"], "running") << after;
+    bench.hardware.emergency_reason = 0;
+    bench.Run(0.5);
+    bench.hardware.lift = true;
+    bench.Run(0.1);
+    bench.Latch(EmergencyBit("LIFT_MULTIPLE"));
+    bench.Run(0.2);
+    bench.hardware.lift = false;
+    bench.Run(0.2);
+    EXPECT_EQ(bench.StepState("brief")["state"], "ok") << after;
+  }
 }
 
 TEST(Program, AnInputThatStaysOnEndsOpenWithoutTheQuestion) {

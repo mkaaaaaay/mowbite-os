@@ -79,6 +79,8 @@ struct Capabilities {
   // Board and version, as the driver names them.
   std::vector<std::pair<std::string, std::string>> firmware;
   std::string safety_measurement_date;
+  // The fastest the driver lets a wheel turn (m/s), 0 unknown.
+  double max_linear_speed = 0;
   // What the driver offers the steps that move the wheels: the longest hw/silence (s, 0 for none) and hw/end.
   double silence_max_s = 0;
   bool driver_end = false;
@@ -794,6 +796,8 @@ class Program {
   uint32_t AllowedNow() const;
   bool Standing(double now) const;
   bool Started() const;
+  // speed (m/s) of a step, at most what the driver lets a wheel turn at.
+  double Reachable(double speed) const;
   bool Turning(double speed) const;
   double Speed(const Step& step) const;
   double TurnRate(const Step& step) const;
