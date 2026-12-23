@@ -18,7 +18,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(DockConfig, noise, marker_x, marker_y, marker
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Motion, time, distance, turn, gyro_time, still)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(MarkerImage, time, x, y, yaw, yaw_valid, covariance)
 
-static_assert(sizeof(DockConfig) == 176);
+static_assert(sizeof(DockConfig) == 184);
 static_assert(sizeof(Motion) == 40);
 static_assert(sizeof(MarkerImage) == 112);
 

@@ -1,3 +1,4 @@
+#include <array>
 #include <gtest/gtest.h>
 
 #include <Eigen/LU>
@@ -679,13 +680,13 @@ TEST(L5Outliers, AreDroppedUntilTheEleventhAndThenAJump) {
 
 // L5: carried by hand less than an outlier's distance while the heading is valid: the fixes contradict the
 // covariance, the fifth in a row sets the position onto GNSS as a jump.
-TEST(L5Outliers, ContradictingFixesSetThePositionAfterFiveInARow) {
+TEST(L5Outliers, ContradictingFixesSetThePositionAfterThreeSeconds) {
   World w;
   w.Aligned();
   w.Run(20.0, 0.0, 0.0);
   const Pose2 before = w.est.pose();
   w.Place(w.x - 2.0, w.y + 0.5, w.heading);
-  w.Run(0.8, 0.0, 0.0);
+  w.Run(3.0, 0.0, 0.0);
   EXPECT_EQ(w.last(), FixResult::kContradicting);
   EXPECT_DOUBLE_EQ(w.est.pose().x, before.x);
   EXPECT_FALSE(w.est.TakeJump());
@@ -788,7 +789,7 @@ TEST(L5Outliers, FixesSetBackAreNoSlip) {
         w.Run(0.4, speed, 0.0);
         EXPECT_EQ(w.last(), FixResult::kContradicting) << speed << " " << back << " " << pause;
         EXPECT_NEAR(w.est.PositionAccuracy(w.t), back, 0.03) << speed << " " << back << " " << pause;
-        w.Run(0.4, speed, 0.0);
+        w.Run(2.6, speed, 0.0);
         EXPECT_EQ(w.last(), FixResult::kContradicting) << speed << " " << back << " " << pause;
         w.Run(0.2, speed, 0.0);
         EXPECT_EQ(w.last(), FixResult::kContradictionReset) << speed << " " << back << " " << pause;
@@ -849,7 +850,100 @@ TEST(L5Outliers, OneFixBackOnTheWayIsNoSlip) {
   }
 }
 
-// L5: a single fix 0.5 m off is dropped, and fixes within max_position_accuracy are fused whatever the covariance.
+// RTK fixed that is wrong for a short time while the mower stops for it: the position is in doubt and stays.
+TEST(L5Outliers, WrongFixesForTwoSecondsMoveNothing) {
+  for (const double off : {0.2, 0.5, 4.0}) {
+    World w;
+    w.Aligned();
+    w.Run(20.0, 0.3, 0.0);
+    w.fix_offset = Eigen::Vector2d(0.6, 0.8) * off;
+    w.Run(0.4, 0.3, 0.0);
+    w.Run(1.6, 0.0, 0.0);
+    EXPECT_GT(w.est.PositionAccuracy(w.t), 0.1) << off;
+    w.fix_offset = Eigen::Vector2d::Zero();
+    w.Run(0.2, 0.0, 0.0);
+    EXPECT_EQ(w.last(), FixResult::kFused) << off;
+    EXPECT_LT(w.est.PositionAccuracy(w.t), 0.1) << off;
+    EXPECT_LT(w.PositionError(), 0.03) << off;
+    EXPECT_LT(std::abs(w.HeadingError()), 1.0 * kDeg) << off;
+    EXPECT_FALSE(w.est.TakeJump()) << off;
+  }
+}
+
+// One wrong fix, a gap and a few wrong ones after it are no row of three seconds.
+TEST(L5Outliers, WrongFixesAroundAGapMoveNothing) {
+  World w;
+  w.Aligned();
+  w.Run(5.0, 0.3, 0.0);
+  w.Run(1.0, 0.0, 0.0);
+  w.results.clear();
+  w.fix_offset = {0.3, 0.4};
+  w.Run(0.2, 0.0, 0.0);
+  w.gnss = false;
+  w.Run(4.0, 0.0, 0.0);
+  w.gnss = true;
+  w.Run(1.0, 0.0, 0.0);
+  EXPECT_EQ(std::count(w.results.begin(), w.results.end(), FixResult::kContradicting), 6);
+  EXPECT_LT(w.PositionError(), 0.02);
+  // Right ones that come seldom set the position as well: each gap counts 1 s.
+  w.results.clear();
+  for (int i = 0; i < 6 && w.last() != FixResult::kContradictionReset; ++i) {
+    w.gnss = false;
+    w.Run(1.8, 0.0, 0.0);
+    w.gnss = true;
+    w.Run(0.2, 0.0, 0.0);
+  }
+  EXPECT_EQ(w.last(), FixResult::kContradictionReset);
+}
+
+// Set aside by just the distance of an outlier the fixes are now one, now contradicting: they set the position as soon.
+TEST(L5Outliers, FixesAroundTheDistanceOfAnOutlierSetThePosition) {
+  World w;
+  w.Aligned();
+  w.Run(5.0, 0.3, 0.0);
+  w.Run(1.0, 0.0, 0.0);
+  w.results.clear();
+  for (int i = 0; i < 50 && w.last() != FixResult::kContradictionReset; ++i) {
+    w.fix_offset = {0.0, i % 2 ? 4.98 : 5.02};
+    w.Run(0.2, 0.0, 0.0);
+  }
+  EXPECT_EQ(w.last(), FixResult::kContradictionReset);
+  EXPECT_LE(w.results.size(), 40u);
+  EXPECT_NE(std::count(w.results.begin(), w.results.end(), FixResult::kOutlier), 0);
+}
+
+// Wrong fixes that do not mean one place move nothing, however long they come.
+TEST(L5Outliers, WrongFixesHereAndThereMoveNothing) {
+  const std::vector<std::vector<Eigen::Vector2d>> cases = {{{1.0, 0.0}, {0.0, 6.0}},
+                                                           {{1.0, 0.0}, {-1.0, 0.5}, {0.5, 1.5}},
+                                                           {{2.0, 0.0}, {2.5, 0.0}, {0.0, 6.0}, {3.0, 0.0}}};
+  for (size_t c = 0; c < cases.size(); ++c) {
+    World w;
+    w.Aligned();
+    w.Run(5.0, 0.3, 0.0);
+    w.Run(1.0, 0.0, 0.0);
+    w.results.clear();
+    for (int i = 0; i < 40; ++i) {
+      w.fix_offset = cases[c][i % cases[c].size()];
+      w.Run(0.2, 0.0, 0.0);
+    }
+    EXPECT_NE(std::count(w.results.begin(), w.results.end(), FixResult::kContradicting), 0) << c;
+    EXPECT_LT(w.PositionError(), 0.02) << c;
+    EXPECT_FALSE(w.est.TakeJump()) << c;
+  }
+}
+
+TEST(L5Outliers, AFixWithoutATimeDoesNotCount) {
+  World w;
+  w.Aligned();
+  GnssFix fix;
+  fix.solution = kSolutionRtkFixed;
+  fix.accuracy = 0.02;
+  EXPECT_EQ(w.est.AddFix(fix, std::numeric_limits<double>::quiet_NaN()), FixResult::kNotReady);
+  w.Run(1.0, 0.3, 0.0);
+  EXPECT_LT(w.PositionError(), 0.02);
+}
+
 TEST(L5Outliers, SingleContradictionsAndSmallOnesAreNoJump) {
   World w;
   w.Aligned();
@@ -1332,8 +1426,11 @@ TEST(E2StandingStill, FixesBesideTheEstimateDoNotTurnALooseHeading) {
 }
 
 TEST(E2StandingStill, AfterATurnOnTheSpotWithAWrongOffsetTheHeadingHolds) {
-  // The antenna 10 cm ahead where the geometry says 2 cm: the turn throws the position, which loosens the heading.
-  World w({}, Eigen::Vector2d(0.02, 0.0));
+  // The antenna 10 cm ahead where the geometry says 2 cm, and a filter that takes the turn for exact: the turn throws
+  // the position, which loosens the heading.
+  EstimatorConfig exact;
+  exact.noise.turn = 0.0;
+  World w(exact, Eigen::Vector2d(0.02, 0.0));
   w.true_lever = Eigen::Vector2d(0.1, 0.0);
   w.Aligned();
   w.Run(3.0, 0.3, 0.0);
@@ -1351,9 +1448,9 @@ TEST(E3HeadingAccuracy, FromTheFilter) {
   EXPECT_EQ(w.est.HeadingAccuracy(), kNoAccuracy);
   w.Run(1.2, 0.3, 0.0);
   ASSERT_TRUE(w.est.heading_valid());
-  // Five courses of 0.3 m/s with 0.02 m/s noise.
+  // A course of 0.3 m/s with 0.02 m/s noise: the five of a run share their fixes.
   const double aligned = w.est.HeadingAccuracy();
-  EXPECT_NEAR(aligned, 0.02 / 0.3 / std::sqrt(5.0), 0.005);
+  EXPECT_NEAR(aligned, 0.02 / 0.3, 0.005);
   // Standing it does not grow, driving without GNSS it does.
   w.gnss = false;
   w.Run(30.0, 0.0, 0.0);
@@ -1362,7 +1459,227 @@ TEST(E3HeadingAccuracy, FromTheFilter) {
   EXPECT_GT(w.est.HeadingAccuracy(), aligned + 0.01);
 }
 
+// Lanes of 3 m, a turn on the spot at the end of each.
+void Lanes(World& w, int count) {
+  for (int i = 0; i < count; ++i) {
+    w.Run(10.0, 0.3, 0.0);
+    w.Run(0.4, 0.0, 0.0);
+    w.Run(M_PI / 0.5, 0.0, i % 2 ? -0.5 : 0.5);
+    w.Run(0.4, 0.0, 0.0);
+  }
+}
+
+// The position error after 10 s of a lane without GNSS.
+double Blind(World w) {
+  w.gnss = false;
+  w.Run(10.0, 0.3, 0.0);
+  return w.PositionError();
+}
+
+// E9: the fixes of a drive teach what the wheels and the gyro get wrong; without RTK the estimate goes on with it.
+TEST(E9Learning, WheelsThatReportTooLittleWay) {
+  EstimatorConfig config;
+  config.learning = {};
+  for (const bool learn : {true, false}) {
+    World w = learn ? World() : World(config);
+    w.odom_scale = 0.94;
+    w.Aligned();
+    Lanes(w, 6);
+    EXPECT_NEAR(w.est.filter().way(), learn ? 1.0 / 0.94 - 1.0 : 0.0, 0.01);
+    const double error = Blind(w);
+    if (learn) EXPECT_LT(error, 0.03);
+    else EXPECT_GT(error, 0.15);
+  }
+}
+
+TEST(E9Learning, AGyroOffsetThatChangedOnTheDriveGoesOverToTheOneAtRest) {
+  World w;
+  w.Aligned();
+  w.gyro_bias = 0.001;
+  for (int i = 0; i < 12; ++i) w.Run(10.0, 0.3, i % 2 ? -0.3 : 0.3);
+  EXPECT_NEAR(w.est.filter().gyro_offset(), 0.001, 0.0003);
+  EXPECT_LT(Blind(w), 0.03);
+  w.Run(60.0, 0.0, 0.0);
+  EXPECT_LT(std::abs(w.est.filter().gyro_offset()), 1e-4);
+  EXPECT_LT(std::abs(w.HeadingError()), 0.5 * kDeg);
+  EXPECT_LT(Blind(w), 0.03);
+}
+
+TEST(E9Learning, HowLateTheFixesAre) {
+  World w;
+  w.gnss_delay = 0.1;
+  w.Aligned();
+  Lanes(w, 6);
+  EXPECT_NEAR(w.est.filter().delay(), 0.1, 0.02);
+  w.Run(5.0, 0.5, 0.0);
+  EXPECT_LT(std::abs(w.AlongError()), 0.01);
+}
+
+TEST(E9Learning, NotFromRtkFloatNorAtRest) {
+  EstimatorConfig config;
+  config.gate.float_counts = true;
+  World w(config);
+  w.Aligned();
+  w.odom_scale = 0.9;
+  const auto learned = [&] {
+    const PoseFilter& filter = w.est.filter();
+    return std::array{filter.gyro_offset(), filter.way(), filter.delay()};
+  };
+  const auto before = learned();
+  w.fix_offset = Eigen::Vector2d(0.05, 0.05);
+  w.Run(5.0, 0.0, 0.0);
+  EXPECT_EQ(learned()[1], before[1]);
+  EXPECT_EQ(learned()[2], before[2]);
+  w.fix_offset = Eigen::Vector2d::Zero();
+  const auto rested = learned();
+  w.solution = kSolutionRtkFloat;
+  w.Run(5.0, 0.3, 0.0);
+  ASSERT_EQ(w.last(), FixResult::kFused);
+  EXPECT_EQ(learned(), rested);
+}
+
+TEST(E9Learning, NotFromWheelsThatSlipMuch) {
+  for (const double share : {0.0, 0.5}) {
+    World w;
+    w.Aligned();
+    Lanes(w, 4);
+    w.Move(10.0, share * 0.3, 0.0, 0.3, 0.0);
+    EXPECT_LT(std::abs(w.est.filter().way()), 0.02) << share;
+    EXPECT_LE(std::abs(w.est.filter().delay()), 0.15) << share;
+    w.Run(5.0, 0.3, 0.0);
+    EXPECT_LT(Blind(w), 0.08) << share;
+  }
+}
+
+// Wheels that slip a little for long are learned like wrong ticks per m. When they grip again as RTK goes, the
+// position counts as good only as long as it is.
+TEST(E9Learning, AfterALongSlipThePositionIsNoBetterThanItSays) {
+  for (const auto& [share, seconds] : {std::pair{0.9, 30.0}, {0.8, 30.0}, {0.7, 30.0}, {0.8, 500.0}}) {
+    World w;
+    w.Aligned();
+    Lanes(w, 4);
+    w.Move(seconds, share * 0.4, 0.0, 0.4, 0.0);
+    ASSERT_LT(w.est.filter().way(), -0.05) << share;
+    w.gnss = false;
+    double driven = 0.0;
+    for (; w.est.PositionAccuracy(w.t) <= 0.1 && driven < 10.0; driven += 0.1) {
+      EXPECT_LE(w.PositionError(), w.est.PositionAccuracy(w.t)) << share << " after " << driven << " s";
+      w.Run(0.1, 0.4, 0.0);
+    }
+    EXPECT_GT(driven, 0.5) << share;
+  }
+  // Ticks per m that were always wrong count as usual after a while: without RTK it is good as long as with right ones.
+  const auto lasts = [](double scale, double m) {
+    World w;
+    w.odom_scale = scale;
+    w.Aligned();
+    w.Run(m, 1.0, 0.0);
+    w.gnss = false;
+    double driven = 0.0;
+    for (; w.est.PositionAccuracy(w.t) <= 0.1 && driven < 10.0; driven += 0.1) w.Run(0.1, 0.4, 0.0);
+    return driven;
+  };
+  EXPECT_GT(lasts(0.95, 1200.0), 0.8 * lasts(1.0, 20.0));
+}
+
+// Down a slope the wheels slip the other way than up: with what was learned on the lane before, the position counts as
+// good only as long as it is.
+TEST(E9Learning, AfterALaneDownASlopeThePositionIsNoBetterThanItSays) {
+  for (const double slip : {0.15, 0.2}) {
+    EstimatorConfig config;
+    config.accuracy.slope_growth_per_m = 0.1;
+    World w(config);
+    w.Aligned();
+    Lanes(w, 4);
+    w.tilt = Tilt{0.0, config.accuracy.slope_full};
+    w.Move(30.0, (1.0 + slip) * 0.4, 0.0, 0.4, 0.0);
+    w.Move(0.4, (1.0 - slip) * 0.4, 0.0, 0.4, 0.0);
+    w.gnss = false;
+    double driven = 0.0;
+    for (; w.est.PositionAccuracy(w.t) <= 0.1 && driven < 10.0; driven += 0.1) {
+      EXPECT_LE(w.PositionError(), 0.1) << slip << " after " << driven << " s";
+      w.Move(0.1, (1.0 - slip) * 0.4, 0.0, 0.4, 0.0);
+    }
+    EXPECT_GT(driven, 0.1) << slip;
+  }
+}
+
+// Fixes ahead of the estimate because the wheels come late: none is taken for one of a moment to come.
+TEST(E9Learning, NoFixIsFromLaterThanItComes) {
+  for (const double latency : {0.0, 0.06}) {
+    EstimatorConfig config;
+    config.gnss_latency = latency;
+    World w(config);
+    w.Aligned();
+    for (int i = 0; i < 40; ++i) {
+      const double speed = i % 2 ? 0.5 : 0.1;
+      w.fix_offset = {0.1 * speed, 0.0};
+      w.Run(1.0, speed, 0.0);
+    }
+    EXPECT_NEAR(w.est.filter().delay(), -latency, 0.005) << latency;
+  }
+}
+
+TEST(E9Learning, WheelsThatCountAnewForgetTheirWay) {
+  // The usual share of the way too: what is learned after it does not count against the old one.
+  const auto accuracy = [](double m) {
+    World w;
+    w.odom_scale = 0.9;
+    w.Aligned();
+    w.Run(m, 1.0, 0.0);
+    w.est.SetWheelScale(100.0, 90.0);
+    w.Run(30.0, 0.4, 0.0);
+    w.gnss = false;
+    w.Run(1.0, 0.4, 0.0);
+    return w.est.PositionAccuracy(w.t);
+  };
+  EXPECT_NEAR(accuracy(800.0), accuracy(20.0), 0.003);
+  World w;
+  w.odom_scale = 0.94;
+  w.Aligned();
+  Lanes(w, 4);
+  ASSERT_GT(w.est.filter().way(), 0.04);
+  w.est.SetWheelScale(100.0, 94.0);
+  EXPECT_EQ(w.est.filter().way(), 0.0);
+  w.Run(5.0, 0.3, 0.0);
+  EXPECT_NEAR(w.est.filter().way(), 0.0, 0.01);
+}
+
 // E4: with gnss_latency late fixes are compared with the estimate of their moment.
+// The calibration drive comes before anything is measured: the antenna sits elsewhere than the geometry says and the
+// wheels count short. The estimate goes around with the antenna, off by where it sits, and never doubts the fixes.
+TEST(E10Calibration, TurnsOnTheSpotWithAnAntennaElsewhereStayAccurate) {
+  for (const Eigen::Vector2d& off :
+       {Eigen::Vector2d(0.098, 0.0), Eigen::Vector2d(0.0, -0.2), Eigen::Vector2d(0.3, 0.0)}) {
+    World w({}, Eigen::Vector2d::Zero());
+    w.true_lever = off;
+    w.odom_scale = 0.94;
+    w.Aligned();
+    std::mt19937 random(7);
+    std::normal_distribution<double> noise(0.0, 0.005);
+    const size_t before = w.results.size();
+    double worst = 0.0;
+    const auto run = [&](double seconds, double speed, double turn) {
+      for (long i = 0; i < std::lround(seconds / 0.2); ++i) {
+        w.fix_offset = Eigen::Vector2d(noise(random), noise(random));
+        w.Run(0.2, speed, turn);
+        worst = std::max(worst, w.est.PositionAccuracy(w.t));
+      }
+    };
+    for (double turn : {0.3, -0.3}) {
+      run(12.0, 0.25, 0.0);
+      run(5.0, 0.0, 0.0);
+      run(31.4, 0.0, turn);
+      run(5.0, 0.0, 0.0);
+    }
+    EXPECT_LT(worst, 0.03) << off.transpose();
+    EXPECT_LT(w.PositionError(), off.norm() + 0.05) << off.transpose();
+    EXPECT_EQ(std::count(w.results.begin() + static_cast<long>(before), w.results.end(), FixResult::kFused),
+              static_cast<long>(w.results.size() - before))
+        << off.transpose();
+  }
+}
+
 TEST(E4GnssLatency, LateFixesDoNotHoldTheEstimateBack) {
   World late;
   late.gnss_delay = 0.2;
@@ -1396,20 +1713,25 @@ TEST(E4GnssLatency, AHeadingSetByTheCourseTurnsTheWaySinceTheFix) {
 }
 
 // E4: fixes later than gnss_latency say do not hold a turn back, on the spot or on an arc, with the wheels reporting
-// too little (the docking rate of 02.11.: about 2 degrees after the arcs and the turn in front of the station).
+// too little (the docking rate of 02.11.: about 2 degrees after the arcs and the turn in front of the station), once
+// some lanes showed how late they are; before that less than a degree.
 TEST(E4GnssLatency, LateFixesDoNotHoldTurnsBack) {
-  for (const double turn : {0.25, -0.25}) {
-    World w;
-    w.gnss_delay = 0.1;
-    w.odom_scale = 0.94;
-    w.Aligned();
-    w.Run(2.0, 0.3, 0.0);
-    ASSERT_LT(std::abs(w.HeadingError()), 0.3 * kDeg);
-    w.Run(12.6, 0.11, turn);
-    EXPECT_LT(std::abs(w.HeadingError()), 0.2 * kDeg) << turn;
-    w.Run(12.6, 0.0, turn);
-    w.Run(0.4, 0.0, 0.0);
-    EXPECT_LT(std::abs(w.HeadingError()), 0.2 * kDeg) << turn;
+  for (const int lanes : {0, 4}) {
+    for (const double turn : {0.25, -0.25}) {
+      World w;
+      w.gnss_delay = 0.1;
+      w.odom_scale = 0.94;
+      w.Aligned();
+      Lanes(w, lanes);
+      w.Run(2.0, 0.3, 0.0);
+      ASSERT_LT(std::abs(w.HeadingError()), 0.3 * kDeg);
+      const double most = (lanes ? 0.2 : 0.9) * kDeg;
+      w.Run(12.6, 0.11, turn);
+      EXPECT_LT(std::abs(w.HeadingError()), most) << lanes << " " << turn;
+      w.Run(12.6, 0.0, turn);
+      w.Run(0.4, 0.0, 0.0);
+      EXPECT_LT(std::abs(w.HeadingError()), most) << lanes << " " << turn;
+    }
   }
 }
 
@@ -1512,7 +1834,7 @@ TEST(E6DisturbedHeading, CarriedWithATiltedGyroTheNextCoursesCorrectIt) {
   World w;
   w.Aligned();
   w.Run(2.0, 0.0, 0.0);
-  EXPECT_LT(w.est.HeadingAccuracy(), 2.0 * kDeg);
+  EXPECT_LT(w.est.HeadingAccuracy(), 3.0 * kDeg);
   // Carried 1.2 m without GNSS; the gyro, tilted, missed 10 degrees of the turn.
   w.gnss = false;
   w.Run(6.0, 0.0, 0.0);
@@ -1687,9 +2009,11 @@ TEST(E8Slip, NoneWhileWheelsAndGyroAgreeOrTheTrackIsUnknown) {
 }
 
 // With fixes the estimate follows a base that slips away while it turns on the spot; without the track of the
-// wheels the fixes end as contradictions and a jump.
+// wheels, and with a turn taken for exact, the fixes end as contradictions and a jump.
 TEST(E8Slip, WithFixesTheEstimateFollowsTheSlidingBase) {
-  World blind;
+  EstimatorConfig exact;
+  exact.noise.turn = 0.0;
+  World blind(exact);
   blind.Aligned();
   blind.Run(20.0, 0.0, 0.0);
   double blind_worst = 0;

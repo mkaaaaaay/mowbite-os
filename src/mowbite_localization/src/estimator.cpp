@@ -13,6 +13,12 @@ namespace {
 constexpr double kPlaceStill = 0.01;
 // s of moments kept behind gnss_latency: half the longest window of a course (1.5 s in tron_gnss) and a margin.
 constexpr double kCourseWindowKeep = 1.5;
+// s after a gyro sample at most by which a moment moves on: more than between two samples.
+constexpr double kSampleGap = 0.05;
+// m driven over which the share of the way that is learned becomes the usual one.
+constexpr double kUsualWay = 1000.0;
+// s at most that the time between two contradicting fixes adds to their row: few of them around a gap are none.
+constexpr double kContradictionStep = 1.0;
 
 // The lever turned by a heading: where the antenna is from base_link in the map frame.
 Eigen::Vector2d Turned(const Eigen::Vector2d& lever, double heading) {
@@ -32,7 +38,7 @@ double Jump::distance() const {
 Estimator::Estimator(const EstimatorConfig& config)
     : config_(config),
       bias_(config.gyro),
-      filter_(config.noise),
+      filter_(config.noise, config.learning, config.gnss_latency),
       gate_(config.gate),
       course_(config.course),
       track_(config.course),
@@ -71,16 +77,28 @@ bool Estimator::AddImu(double t, double rate) {
   bias_.Add(rate, dt, still);
   // The sample that ends the calibration only starts the integration.
   if (!was_calibrated) return false;
-  speed_ = speed;
-  turn_rate_ = bias_.Corrected(rate);
-  gyro_heading_ = WrapAngle(gyro_heading_ + turn_rate_ * dt);
-  motion_ = Motion{t, speed * dt, turn_rate_ * dt, bias_.holding() ? 0.0 : dt, bias_.holding()};
-  const double slip = fresh ? 0.5 * wheel_distance_ * std::abs(wheel_turn - turn_rate_) * dt : 0.0;
-  filter_.Predict(motion_.distance, motion_.turn, motion_.gyro_time, slip);
+  const bool holding = bias_.holding();
+  if (holding) filter_.HandOverGyroOffset(std::max(0.0, 1.0 - dt / config_.gyro.tracking_time));
+  const double turn = bias_.Corrected(rate) * dt;
+  const double gyro_time = holding ? 0.0 : dt;
+  const PoseFilter::Step step = filter_.Corrected(speed * dt, turn, gyro_time);
+  speed_ = step.distance / dt;
+  turn_rate_ = step.turn / dt;
+  gyro_heading_ = WrapAngle(gyro_heading_ + step.turn);
+  motion_ = Motion{t, step.distance, step.turn, gyro_time, holding};
+  const double slip =
+      fresh ? 0.5 * wheel_distance_ * std::abs(wheel_turn * (1.0 + filter_.way()) - turn_rate_) * dt : 0.0;
+  filter_.Predict(speed * dt, turn, gyro_time, slip);
   accuracy_.OnDistance(motion_.distance);
   // On a slope the base slides as well: only the accuracy takes it, the filter judges returning fixes as on level.
   const double slope = config_.accuracy.SlopeGrowth(TiltAngle(TiltAt(t))) * std::abs(motion_.distance);
-  accuracy_.OnSlip(fresh ? slip + slope : config_.stale_wheel_speed * dt);
+  // Slip is learned like wrong ticks per m, but it ends at once: what is learned beyond the usual share of the way
+  // makes the position less accurate. On a slope it adds to the growth there: it may come from the lane before, down
+  // where this one goes up.
+  const double driven = std::abs(motion_.distance);
+  usual_way_ += (filter_.way() - usual_way_) * std::min(1.0, driven / kUsualWay);
+  const double learned = std::abs(filter_.way() - usual_way_) * driven;
+  accuracy_.OnSlip(fresh ? slip + slope + learned : config_.stale_wheel_speed * dt);
   Remember(t);
   return true;
 }
@@ -95,7 +113,10 @@ void Estimator::AddWheels(double t, double speed, double turn_rate) {
 void Estimator::SetWheelScale(double driver_ticks_per_m, double ticks_per_m) {
   const bool known = std::isfinite(driver_ticks_per_m) && std::isfinite(ticks_per_m) && driver_ticks_per_m > 0 &&
                      ticks_per_m > 0;
-  wheel_scale_ = known ? driver_ticks_per_m / ticks_per_m : 1.0;
+  const double before = std::exchange(wheel_scale_, known ? driver_ticks_per_m / ticks_per_m : 1.0);
+  if (wheel_scale_ == before) return;
+  filter_.ForgetWay();
+  usual_way_ = 0.0;
 }
 
 void Estimator::SetWheelDistance(double wheel_distance) {
@@ -123,12 +144,12 @@ bool Estimator::Slips(const Eigen::Vector2d& antenna, const Moment& then, double
 }
 
 FixResult Estimator::AddFix(const GnssFix& fix, double t) {
-  if (!bias_.calibrated()) return FixResult::kNotReady;
+  if (!bias_.calibrated() || !std::isfinite(t)) return FixResult::kNotReady;
   if (!gps_enabled_) return FixResult::kDisabled;
   if (!geometry_known_) return FixResult::kNoGeometry;
   if (auto rejected = gate_.Reject(fix, t)) return *rejected;
   const Eigen::Vector2d antenna(fix.x, fix.y);
-  const double then_time = t - config_.gnss_latency;
+  const double then_time = t - config_.gnss_latency - filter_.delay();
   const Moment then = MomentAt(then_time);
   if (fix.solution != kSolutionRtkFixed) {
     // RTK float only bridges: it counts where it agrees with an estimate that RTK fixed set, as no better than
@@ -140,16 +161,19 @@ FixResult Estimator::AddFix(const GnssFix& fix, double t) {
     Fuse(antenna, accuracy, then, t, false);
     return FixResult::kFused;
   }
-  const auto course_then = [&] {
-    return fix.motion_window > 0.0 ? CourseMomentAt(then_time - 0.5 * fix.motion_window) : MomentAt(then_time);
-  };
+  const auto course_then = [&] { return MomentAt(then_time - 0.5 * fix.motion_window); };
   FixResult result = gate_.Classify(t, antenna, AntennaPosition(then.state, Lever(then.tilt)));
   // A new warmup starts the track again; an outlier is no part of it.
   if (result == FixResult::kRestarted || result == FixResult::kOutlierReset) track_.Clear();
   if (result != FixResult::kOutlier) track_.Add(antenna, t);
   // An RTK fixed far from an estimate that rests on RTK float speaks against that float.
   if (result == FixResult::kOutlier && OnFloat()) gate_.SpendFloat();
-  if (result != FixResult::kFused) contradictions_ = 0;
+  // Contradicting fixes count together only where they mean one place, as far as the way since the last one tells.
+  const Eigen::Vector2d off = antenna - AntennaPosition(then.state, Lever(then.tilt));
+  const bool same_place = (off - contradicted_by_).norm() <=
+                          2.0 * (config_.gate.max_accuracy + std::max(0.0, accuracy_.distance() - contradicted_way_));
+  // Fixes around the distance of an outlier are now one, now contradicting: they count on.
+  if (result != FixResult::kFused && !(result == FixResult::kOutlier && same_place)) contradictions_ = 0;
   const std::optional<ShortFix> short_before = std::exchange(short_fix_, std::nullopt);
   // What the course of this fix changes the heading by.
   const double heading_before = filter_.state()(2);
@@ -183,19 +207,29 @@ FixResult Estimator::AddFix(const GnssFix& fix, double t) {
       if (turned || !heading_valid_) {
         contradictions_ = 0;
         SetOntoFix(antenna, fix.accuracy, MomentAt(then_time), t, turn(), std::nullopt);
-      } else if (!Contradicts(antenna, fix.accuracy, MomentAt(then_time), widen)) {
+      } else if (contradictions_ > 0 ? !Far(antenna, MomentAt(then_time))
+                                     : !Contradicts(antenna, fix.accuracy, MomentAt(then_time), widen)) {
+        // A row of contradicting fixes ends with one near the estimate, not because that grew unsure without them.
         contradictions_ = 0;
         const State before = filter_.state();
         filter_.WidenPosition(widen);
         Fuse(antenna, fix.accuracy, MomentAt(then_time), t, true);
         // What RTK fixed moved the position by after float is told like the jump after a gap.
         if (widen > 0.0) TellJump(before, WarmupReason::kGap);
-      } else if (++contradictions_ < config_.contradiction_reset) {
-        result = FixResult::kContradicting;
       } else {
-        contradictions_ = 0;
-        SetOntoFix(antenna, fix.accuracy, MomentAt(then_time), t, turn(), WarmupReason::kOutliers);
-        result = FixResult::kContradictionReset;
+        if (!same_place) contradictions_ = 0;
+        contradicted_by_ = off;
+        contradicted_way_ = accuracy_.distance();
+        contradicting_for_ =
+            contradictions_ > 0 ? contradicting_for_ + std::min(t - contradicted_at_, kContradictionStep) : 0.0;
+        contradicted_at_ = t;
+        if (++contradictions_ < config_.contradiction_reset || contradicting_for_ < config_.contradiction_time) {
+          result = FixResult::kContradicting;
+        } else {
+          contradictions_ = 0;
+          SetOntoFix(antenna, fix.accuracy, MomentAt(then_time), t, turn(), WarmupReason::kOutliers);
+          result = FixResult::kContradictionReset;
+        }
       }
       break;
     }
@@ -248,15 +282,18 @@ void Estimator::LoosenHeading() {
   filter_.SetHeading(filter_.state()(2), variance);
 }
 
+bool Estimator::Far(const Eigen::Vector2d& antenna, const Moment& then) const {
+  return (antenna - AntennaPosition(then.state, Lever(then.tilt))).norm() > config_.gate.max_accuracy;
+}
+
 bool Estimator::Contradicts(const Eigen::Vector2d& antenna, double accuracy, const Moment& then,
                             double widen) const {
+  if (!Far(antenna, then)) return false;
   const Eigen::Vector2d lever = Lever(then.tilt);
   const Eigen::Vector2d innovation = antenna - AntennaPosition(then.state, lever);
-  if (innovation.norm() <= config_.gate.max_accuracy) return false;
-  const AntennaJacobian h = AntennaPositionJacobian(then.state, lever);
   const double sigma = std::max(accuracy, 0.005);
-  const Eigen::Matrix2d s =
-      h * filter_.covariance() * h.transpose() + (sigma * sigma + widen) * Eigen::Matrix2d::Identity();
+  const Eigen::Matrix2d s = filter_.Spread(AntennaPositionJacobian(then.state, lever), AntennaVelocity(then)) +
+                            (sigma * sigma + widen) * Eigen::Matrix2d::Identity();
   return innovation.dot(s.ldlt().solve(innovation)) > config_.contradiction_chi2;
 }
 
@@ -265,10 +302,11 @@ void Estimator::Fuse(const Eigen::Vector2d& antenna, double accuracy, const Mome
   const Eigen::Vector2d lever = Lever(then.tilt);
   const Eigen::Vector2d innovation = antenna - AntennaPosition(then.state, lever);
   const double sigma = std::max(accuracy, 0.005);
-  // An antenna at rest says nothing about the heading: only the fixes of a drive correct it, and RTK float never.
-  const bool heading =
-      fixed && std::abs(speed_) >= config_.min_speed && std::abs(turn_rate_) <= config_.steady_turn_rate;
-  filter_.UpdatePosition(innovation, AntennaPositionJacobian(then.state, lever), sigma * sigma, heading);
+  // An antenna at rest says nothing about the heading: only the fixes of a drive correct it and what the filter learns,
+  // and RTK float never.
+  const bool heading = fixed && std::abs(speed_) >= config_.min_speed;
+  filter_.UpdatePosition(innovation, AntennaPositionJacobian(then.state, lever), sigma * sigma, heading,
+                         AntennaVelocity(then));
   ShiftHistory(before);
   accuracy_.OnFix(accuracy, t);
   last_fix_ = LastFix{antenna, t, fixed, sigma};
@@ -306,12 +344,12 @@ bool Estimator::Course(const GnssFix& fix, const Moment& then, double t) {
     // The heading the run says for now, against the estimate.
     const double from_run = WrapAngle(gyro_heading_ + *run);
     const double off = WrapAngle(from_run - filter_.state()(2));
-    const double limit =
-        std::max(config_.heading_reset_angle, 3.0 * std::sqrt(heading_variance + variance / config_.course.run));
-    // A run of agreeing courses sets an unknown heading, and a known one that they contradict.
+    const double limit = std::max(config_.heading_reset_angle, 3.0 * std::sqrt(heading_variance + variance));
+    // A run of agreeing courses sets an unknown heading, and a known one that they contradict. It is no surer than one
+    // course: courses in a row share the errors of their fixes.
     if (!heading_valid_ || std::abs(off) > limit) {
       const State before = filter_.state();
-      filter_.SetHeading(from_run, variance / config_.course.run);
+      filter_.SetHeading(from_run, variance);
       ShiftHistory(before);
       heading_valid_ = true;
       aligned_ = true;
@@ -438,12 +476,8 @@ Pose2 Estimator::pose() const {
   return Pose2{state(0), state(1), state(2)};
 }
 
-bool Estimator::Finite() const {
-  return filter_.state().allFinite() && filter_.covariance().allFinite();
-}
-
 double Estimator::HeadingAccuracy() const {
-  return heading_valid_ && Finite() ? std::sqrt(std::max(0.0, filter_.covariance()(2, 2))) : kNoAccuracy;
+  return heading_valid_ && filter_.Finite() ? std::sqrt(std::max(0.0, filter_.covariance()(2, 2))) : kNoAccuracy;
 }
 
 bool Estimator::RecentGps(double t) const {
@@ -452,7 +486,7 @@ bool Estimator::RecentGps(double t) const {
 }
 
 double Estimator::PositionAccuracy(double t) const {
-  if (!gate_.initialized() || !Finite()) return kNoAccuracy;
+  if (!gate_.initialized() || !filter_.Finite()) return kNoAccuracy;
   // Never better than the spread of the estimate itself, with that of a valid heading over the lever of the antenna
   // (at most twice the lever). Without a valid heading that part is left out: heading_valid says it instead, and the
   // mower stands on its station or drives the straight undock line, which needs none.
@@ -463,7 +497,7 @@ double Estimator::PositionAccuracy(double t) const {
 }
 
 double Estimator::PositionAccuracyAtHeading(double t) const {
-  if (!gate_.initialized() || !Finite()) return kNoAccuracy;
+  if (!gate_.initialized() || !filter_.Finite()) return kNoAccuracy;
   const Covariance& p = filter_.covariance();
   return std::max({accuracy_.Value(t), doubt_, std::sqrt(std::max(p(0, 0), p(1, 1)))});
 }
@@ -484,17 +518,23 @@ Estimator::Moment Estimator::MomentNow(double t) const {
 }
 
 Estimator::Moment Estimator::MomentAt(double t) const {
-  if (config_.gnss_latency <= 0.0 || history_.empty()) return MomentNow(t);
-  return *history_.At(t);
+  if (history_.empty()) return MomentNow(t);
+  Moment moment = *history_.At(t);
+  const double dt = std::clamp(t - moment.time, 0.0, kSampleGap);
+  const double turn = moment.turn_rate * dt;
+  moment.state.head<2>() += Turned(Eigen::Vector2d(moment.speed * dt, 0.0), moment.state(2) + 0.5 * turn);
+  moment.state(2) = WrapAngle(moment.state(2) + turn);
+  moment.gyro_heading = WrapAngle(moment.gyro_heading + turn);
+  return moment;
 }
 
-Estimator::Moment Estimator::CourseMomentAt(double t) const {
-  if (history_.empty()) return MomentNow(t);
-  return *history_.At(t);
+Eigen::Vector2d Estimator::AntennaVelocity(const Moment& then) const {
+  const Eigen::Vector2d lever = Lever(then.tilt);
+  return Turned({then.speed - then.turn_rate * lever(1), then.turn_rate * lever(0)}, then.state(2));
 }
 
 void Estimator::Remember(double t) {
-  history_.Add(MomentNow(t), t - config_.gnss_latency - kCourseWindowKeep);
+  history_.Add(MomentNow(t), t - config_.gnss_latency - config_.learning.delay.limit - kCourseWindowKeep);
 }
 
 void Estimator::ShiftHistory(const State& before) {

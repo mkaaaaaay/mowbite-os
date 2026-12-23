@@ -114,7 +114,8 @@ mowbite_localization:
     # gyro integrates.
     odometry_noise: <platform>
     gyro_noise: <platform>
-    # How old (s) a GNSS position is when it arrives, 0 until the receiver of the platform is measured.
+    # How old (s) a GNSS position is when it arrives, 0 until the receiver of the platform is measured; up to 0.15 s
+    # more, or less down to 0, are learned on the drive.
     gnss_latency: 0.0
     # RTK float bridges a position that RTK fixed set while its accuracy is 0.10 m and max_position_accuracy or
     # better and it agrees with the estimate, for 60 s at most until RTK fixed counts again, and never sets the

@@ -142,6 +142,83 @@ TEST(Set, PositionAndHeadingDropTheirCorrelation) {
   EXPECT_DOUBLE_EQ(filter.covariance()(2, 2), 0.001);
 }
 
+const FilterLearning kLearning{{0.002, 1e-5, 0.01}, {0.1, 0.003, 0.2}, {0.1, 5e-4, 0.15}};
+
+// The errors to learn spread the predicted pose as the numeric derivative of the motion says.
+TEST(Learning, PredictSpreadsThePoseByWhatIsNotKnownYet) {
+  const double distance = 0.8, turn = 0.6, time = 2.0;
+  const auto pose = [&](double offset, double way) {
+    const double turned = turn - offset * time;
+    const double mid = 0.4 + 0.5 * turned;
+    return State(distance * (1.0 + way) * std::cos(mid), distance * (1.0 + way) * std::sin(mid), 0.4 + turned);
+  };
+  const FilterNoise none{0.0, 0.0};
+  PoseFilter filter(none, kLearning);
+  filter.Reset(State(0.0, 0.0, 0.4), Covariance::Zero());
+  filter.Predict(distance, turn, time);
+  EXPECT_LT((filter.state() - pose(0.0, 0.0)).norm(), 1e-12);
+  const double h = 1e-6;
+  const State by_offset = (pose(h, 0.0) - pose(-h, 0.0)) / (2 * h) * kLearning.gyro_offset.sigma;
+  const State by_way = (pose(0.0, h) - pose(0.0, -h)) / (2 * h) * kLearning.way.sigma;
+  const Covariance expected = by_offset * by_offset.transpose() + by_way * by_way.transpose();
+  EXPECT_LT((filter.covariance() - expected).norm(), 1e-9);
+}
+
+TEST(Learning, APositionShortOfTheWayTeachesTheWayAndADistantOneNothing) {
+  for (const double off : {-0.05, -1.0}) {
+    PoseFilter filter(FilterNoise(), kLearning);
+    filter.Reset(State::Zero(), Covariance::Identity() * 1e-4);
+    filter.Predict(1.0, 0.0, 2.0);
+    const AntennaJacobian jacobian = AntennaPositionJacobian(filter.state(), Eigen::Vector2d(0.1, 0.0));
+    filter.UpdatePosition({off, 0.0}, jacobian, 4e-4, true, {0.5, 0.0});
+    EXPECT_LT(filter.state()(0), 1.0 + 0.5 * off);
+    if (off > -0.5) {
+      EXPECT_LT(filter.way(), -0.03);
+      EXPECT_GT(filter.delay(), 0.001);
+    } else {
+      EXPECT_EQ(filter.way(), 0.0);
+      EXPECT_EQ(filter.delay(), 0.0);
+    }
+  }
+}
+
+TEST(Learning, NothingWithoutCorrectHeadingOrAnErrorToLearn) {
+  for (const bool learn : {true, false}) {
+    PoseFilter filter(FilterNoise(), learn ? kLearning : FilterLearning());
+    filter.Reset(State::Zero(), Covariance::Identity() * 1e-4);
+    filter.Predict(1.0, 0.2, 2.0);
+    const AntennaJacobian jacobian = AntennaPositionJacobian(filter.state(), Eigen::Vector2d(0.1, 0.0));
+    filter.UpdatePosition({-0.03, 0.02}, jacobian, 4e-4, !learn, {0.5, 0.0});
+    EXPECT_EQ(filter.gyro_offset(), 0.0);
+    EXPECT_EQ(filter.way(), 0.0);
+    EXPECT_EQ(filter.delay(), 0.0);
+  }
+}
+
+TEST(Learning, StaysWithinItsLimitAndIsHandedOver) {
+  PoseFilter filter(FilterNoise(), kLearning);
+  filter.Reset(State::Zero(), Covariance::Identity() * 1e-4);
+  // 0.4 m of each m missing.
+  for (int i = 0; i < 400; ++i) {
+    filter.Predict(0.06, 0.0, 0.2);
+    const AntennaJacobian jacobian = AntennaPositionJacobian(filter.state(), Eigen::Vector2d(0.1, 0.0));
+    filter.UpdatePosition({0.036 * (i + 1) - filter.state()(0), 0.0}, jacobian, 4e-4, true, {0.3, 0.0});
+  }
+  EXPECT_DOUBLE_EQ(filter.way(), -0.2);
+  EXPECT_LE(std::abs(filter.delay()), 0.15);
+  filter.ForgetWay();
+  EXPECT_EQ(filter.way(), 0.0);
+  // 0.005 rad/s that the gyro shows too much, on a drive.
+  for (int i = 0; i < 400; ++i) {
+    filter.Predict(0.06, 0.001, 0.2);
+    filter.UpdateHeading(-filter.state()(2), 1e-4);
+  }
+  const double learned = filter.gyro_offset();
+  EXPECT_GT(learned, 0.002);
+  filter.HandOverGyroOffset(0.25);
+  EXPECT_NEAR(filter.gyro_offset(), 0.25 * learned, 1e-12);
+}
+
 }  // namespace
 
 // Slip adds its m to the standard deviation of both axes and leaves the heading alone.

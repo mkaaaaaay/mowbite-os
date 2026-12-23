@@ -111,7 +111,7 @@ class DockEstimator {
   // Directions of the marker that corrected the heading since the start.
   int yaw_fixes() const { return yaw_fixes_; }
   Pose2 pose() const;
-  const Covariance& covariance() const { return filter_.covariance(); }
+  Covariance covariance() const { return filter_.covariance(); }
   bool Good(double t) const;
   // Standard deviation (m) of the position along its worst axis while good, else kNoAccuracy.
   double PositionAccuracy(double t) const;

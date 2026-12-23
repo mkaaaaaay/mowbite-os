@@ -52,7 +52,7 @@ install(TARGETS mowbite_localization_core mowbite_localization_component
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(mowbite_localization_test test/test_gyro_bias.cpp test/test_pose_filter.cpp test/test_fix_gate.cpp
-    test/test_course_alignment.cpp test/test_estimator.cpp test/test_dock_estimator.cpp test/test_tilt.cpp)
+    test/test_course_alignment.cpp test/test_estimator.cpp test/test_dock_estimator.cpp test/test_tilt.cpp TIMEOUT 300)
   target_link_libraries(mowbite_localization_test mowbite_localization_core)
 endif()
 

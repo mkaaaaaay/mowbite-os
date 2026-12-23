@@ -392,6 +392,10 @@ Values to measure before trusting or raising them:
   edge of the map (`drawn_edge`) before the follower stops. If the outline is too small, the body touches the edge
   first; if it is too large, the mower stops where nothing is wrong. Measure the outline first.
 - **Wheel distance:** Report the real `wheel_distance` in `hw/capabilities`; localization relies on it.
+- **What localization learns:** While driving, RTK fixed teaches it what the sensors get wrong: up to 20 % of the way of
+  the wheels, 0.005 rad/s of gyro offset, and fixes up to 0.15 s later than `gnss_latency` says (or that much earlier,
+  but never less than 0 s old). Larger errors need the ticks per meter from the calibration and a measured
+  `gnss_latency`. The log names what it learned every 10 min.
 - **Wheel odometry:** Report actual measured wheel speeds on `hw/wheel_odom` even while stationary, signed (negative in
   reverse), at least every 0.5 s. Stuck detection, getting free, and area recording rely on it. Never report unmeasured
   speeds. A stuck path gets free `stuck_back_distance` straight back or on an arc ahead (radius 0.5 m) at

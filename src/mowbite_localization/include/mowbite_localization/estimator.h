@@ -31,7 +31,12 @@ constexpr double kSlipLasts = 2.0;
 
 struct EstimatorConfig {
   GyroBiasConfig gyro;
-  FilterNoise noise;
+  // The turn: enough to follow an antenna 0.3 m beside where the geometry says, on the turns of the calibration drive
+  // that measures it.
+  FilterNoise noise{0.03, 0.005, 0.02};
+  // What RTK fixed teaches on a drive; the gyro offset is that beside the one measured at rest, which it goes over into
+  // there.
+  FilterLearning learning{{0.001, 2e-5, 0.005}, {0.1, 0.003, 0.2}, {0.1, 5e-4, 0.15}};
   GateConfig gate;
   CourseConfig course;
   AccuracyConfig accuracy;
@@ -49,18 +54,17 @@ struct EstimatorConfig {
   double gnss_latency = 0.0;
   // A valid heading that run courses in a row contradict by more than this (rad) and by more than three standard
   // deviations is set from them; a single course that far off is not fused.
-  double heading_reset_angle = 5.0 * M_PI / 180.0;
+  double heading_reset_angle = 10.0 * M_PI / 180.0;
   // A fix further from the expected antenna position than its covariance allows (chi-square of two axes above
   // contradiction_chi2, 99.9 %) and by more than max_position_accuracy is not fused; contradiction_reset of them in a
-  // row set the position onto GNSS, e.g. after the mower was carried less than an outlier's distance. Where the wheels
-  // slip the second one does, and is no jump.
+  // row over contradiction_time s that mean one place set the position onto GNSS, e.g. after the mower was carried less
+  // than an outlier's distance. An RTK fixed that is wrong for a shorter time moves nothing. Where the wheels slip the
+  // second one sets the position, and is no jump.
   double contradiction_chi2 = 13.8;
   int contradiction_reset = 5;
-  // While the gyro turns faster than this (rad/s), GNSS corrects the heading neither by a fix nor by a single course: a
-  // fix later than gnss_latency lies behind the turn and would hold the heading back. A single course does not either
-  // when the gyro turned faster anywhere since the start of its window. Runs of courses still align an
-  // unknown or contradicted heading. Fixes do not correct the heading of a standing mower either (wheels below
-  // min_speed): the errors of a position at rest would turn it over the lever of the antenna.
+  double contradiction_time = 3.0;
+  // A single course corrects the heading only when the gyro turned no faster than this (rad/s) since the start of its
+  // window; runs of courses align an unknown or contradicted heading in turns as well.
   double steady_turn_rate = 0.05;
   // Variances after set_pose (m², rad²) and of a heading given by set_heading (rad²).
   double pose_variance = 1.0;
@@ -150,7 +154,9 @@ class Estimator {
   int TakeCourseRejections();
 
   Pose2 pose() const;
-  const Covariance& covariance() const { return filter_.covariance(); }
+  Covariance covariance() const { return filter_.covariance(); }
+  // With what it learned about the sensors.
+  const PoseFilter& filter() const { return filter_; }
   // m/s and rad/s of the last step.
   double speed() const { return speed_; }
   double turn_rate() const { return turn_rate_; }
@@ -212,14 +218,14 @@ class Estimator {
   bool Slips(const Eigen::Vector2d& antenna, const Moment& then, double t, const std::optional<ShortFix>& before);
   // The wheels slipped at most kSlipLasts s ago.
   bool Slipping(double t) const { return slip_time_ && t - *slip_time_ <= kSlipLasts; }
-  // The state and its covariance are numbers.
-  bool Finite() const;
-
   Moment MomentNow(double t) const;
+  // From the history, moved on from the sample before t.
   Moment MomentAt(double t) const;
   Tilt TiltAt(double t) const;
   // The horizontal lever of the antenna (m, frame of base_link turned by the heading) at that tilt.
   Eigen::Vector2d Lever(const Tilt& tilt) const;
+  // How the antenna moved at that moment (m/s, map frame).
+  Eigen::Vector2d AntennaVelocity(const Moment& then) const;
   // With a recent fix base_link moves behind its antenna for the lever and the heading now.
   void PlaceBehindLastFix(double t);
   // Not driven since the last fix: placing behind it loses no way.
@@ -230,7 +236,9 @@ class Estimator {
   // heading by; with a reason it may be a jump.
   void SetOntoFix(const Eigen::Vector2d& antenna, double accuracy, const Moment& then, double t, double turn,
                   std::optional<WarmupReason> jump_reason);
-  // The fix lies further from the estimate than its covariance allows and than max_position_accuracy.
+  // The fix lies further from the estimate than max_position_accuracy.
+  bool Far(const Eigen::Vector2d& antenna, const Moment& then) const;
+  // The fix is Far, and further from the estimate than its covariance allows.
   // widen: variance by which the position of the estimate counts as less sure for this test.
   bool Contradicts(const Eigen::Vector2d& antenna, double accuracy, const Moment& then, double widen = 0.0) const;
   // Corrects the estimate by the fix; the heading too while driving, only by RTK fixed.
@@ -239,8 +247,6 @@ class Estimator {
   bool Course(const GnssFix& fix, const Moment& then, double t);
   // The gyro turned no faster than steady_turn_rate from t until now.
   bool SteadySince(double t);
-  // The moment of a course over a window: its middle, from the history whatever gnss_latency is.
-  Moment CourseMomentAt(double t) const;
 
   EstimatorConfig config_;
   GyroBias bias_;
@@ -271,6 +277,13 @@ class Estimator {
   double gyro_heading_ = 0.0;
   std::optional<LastFix> last_fix_;
   int contradictions_ = 0;
+  double contradicting_for_ = 0.0;
+  double contradicted_at_ = 0.0;
+  // How far off the estimate the last one was, and the way driven since the last fused fix by then.
+  Eigen::Vector2d contradicted_by_ = Eigen::Vector2d::Zero();
+  double contradicted_way_ = 0.0;
+  // The slow mean of the share of the way that is learned.
+  double usual_way_ = 0.0;
   // RTK fixed in a row that the estimate did not take (contradicting or outliers), and how far off the last one was.
   int disagreeing_ = 0;
   double doubt_ = 0.0;

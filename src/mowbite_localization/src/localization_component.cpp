@@ -66,6 +66,8 @@ double MonotonicSeconds() {
 
 // A fix that waited longer than this in the queue (s, by its stamp) is dropped: it is no position of now.
 constexpr double kMaxFixAge = 0.5;
+// ms between two lines of the log on what the filter learned.
+constexpr int kLearnedLogMs = 600000;
 
 rclcpp::QoS LatchedQos(size_t depth) {
   return rclcpp::QoS(rclcpp::KeepLast(depth)).reliable().transient_local();
@@ -389,12 +391,18 @@ class LocalizationNode : public rclcpp::Node {
       RCLCPP_WARN(get_logger(), "GPS disagreed with the estimate %d times in a row, waiting for %d fixes that agree",
                   gate.outlier_reset, gate.warmup_fixes);
     } else if (result == FixResult::kContradictionReset) {
-      RCLCPP_WARN(get_logger(), "GPS contradicted the estimate %d times in a row: position set onto GPS",
-                  EstimatorConfig().contradiction_reset);
+      RCLCPP_WARN(get_logger(), "GPS contradicted the estimate for %.0f s: position set onto GPS",
+                  EstimatorConfig().contradiction_time);
     } else if (result == FixResult::kInitialized) {
       had_gps_ = true;
       const Pose2 pose = estimator_.View().pose();
       RCLCPP_INFO(get_logger(), "Position set onto GPS: %.3f, %.3f", pose.x, pose.y);
+    }
+    if (result == FixResult::kFused && fix.solution == kSolutionRtkFixed) {
+      const PoseFilter& learned = estimator_.View().filter();
+      RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), kLearnedLogMs,
+                           "Learned: way %+.1f %%, gyro offset %+.5f rad/s, delay of GPS %+.0f ms",
+                           100.0 * learned.way(), learned.gyro_offset(), 1000.0 * learned.delay());
     }
     if (estimator_.Call<&Estimator::TakeAligned>()) RCLCPP_INFO(get_logger(), "Heading aligned with the GPS course");
     WarnCourseRejections();
