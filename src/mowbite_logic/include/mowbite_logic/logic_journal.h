@@ -321,6 +321,16 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       AnonymizeReason(o, outcome.why);
       o.ShiftWallIn(&outcome.data, kUnixKeys);
     });
+    a.template Args<&L::RemoteCommand>([](const auto& o, std::string&, mowbite_logic::json& params,
+                                          Reason& node_problem) {
+      o.ShiftWallIn(&params, kUnixKeys);
+      AnonymizeReason(o, node_problem);
+    });
+    a.template Result<&L::RemoteCommand>([](const auto& o, mowbite_logic::CommandOutcome& outcome, std::string&,
+                                            mowbite_logic::json&, Reason&) {
+      AnonymizeReason(o, outcome.why);
+      o.ShiftWallIn(&outcome.data, kUnixKeys);
+    });
     a.template Args<&L::StartRun>([](const auto& o, mowbite_logic::ScheduleRun& run, Reason& node_problem, double&) {
       run.run_id = o.ShiftDates(run.run_id);
       AnonymizeReason(o, node_problem);

@@ -577,7 +577,7 @@ TEST_F(FilterTest, AutonomousDrivesNeedPoseAccuracyHeadingMapAndMeasurement) {
   refused("no recent pose from the localization");
   pose_ = true;
   filter_.SetMapFits(false);
-  refused("the map does not fit the datum (map/status)");
+  refused("the map does not fit the datum or waits for map.frame.confirm (map/status)");
   filter_.SetMapFits(true);
   filter_.SetMap("{}");
   refused("map/json is not a map");
@@ -683,7 +683,7 @@ TEST_F(FilterTest, CalibrationNeedsWhatAutonomousDrivesNeed) {
   refused("the heading is not aligned");
   heading_valid_ = true;
   filter_.SetMapFits(false);
-  refused("the map does not fit the datum (map/status)");
+  refused("the map does not fit the datum or waits for map.frame.confirm (map/status)");
   filter_.SetMapFits(true);
   filter_.OnCapabilities(false, 0.3, 0.3);
   refused("no safety measurement of this platform (hw/capabilities)");
@@ -1666,7 +1666,7 @@ TEST_F(AlignTest, NeedsRtkFixedTheBodyTheMapAndTheMeasurement) {
   refused("the size of the body is not known (robot.geometry)");
   filter_.SetBodyRadius(0.6);
   filter_.SetMapFits(false);
-  refused("the map does not fit the datum (map/status)");
+  refused("the map does not fit the datum or waits for map.frame.confirm (map/status)");
   filter_.SetMapFits(true);
   filter_.OnCapabilities(false, 0.3, 0.3);
   refused("no safety measurement of this platform (hw/capabilities)");

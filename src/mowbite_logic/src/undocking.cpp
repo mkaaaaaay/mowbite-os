@@ -63,6 +63,19 @@ double DistanceToRing(const Ring& ring, double x, double y) {
   return best;
 }
 
+std::optional<double> OutsideBy(const std::vector<Ring>& rings, double x, double y) {
+  std::optional<double> nearest;
+  for (const Ring& ring : rings) {
+    if (ring.size() >= 3 && InsideRing(ring, x, y)) return 0.0;
+  }
+  for (const Ring& ring : rings) {
+    if (ring.size() < 3) continue;
+    const double d = DistanceToRing(ring, x, y);
+    if (!nearest || d < *nearest) nearest = d;
+  }
+  return nearest;
+}
+
 bool Reachable(const std::vector<Ring>& drivable, const std::vector<Ring>& obstacles, double x, double y) {
   for (const auto& ring : obstacles) {
     if (InsideRing(ring, x, y)) return false;

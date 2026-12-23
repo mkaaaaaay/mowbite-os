@@ -72,9 +72,6 @@ class AlarmPart {
   json why_;
 };
 
-// m that (x, y) lies outside of the nearest of the rings, 0 inside one; none without rings.
-std::optional<double> OutsideBy(const std::vector<Ring>& rings, double x, double y);
-
 }  // namespace mowbite_logic
 
 #endif  // MOWBITE_LOGIC_ALARM_PART_H

@@ -6,7 +6,6 @@
 #include <utility>
 #include <vector>
 
-#include "mowbite_logic/alarm_part.h"
 #include "mowbite_logic/mowing_part.h"
 
 namespace mowbite_logic {

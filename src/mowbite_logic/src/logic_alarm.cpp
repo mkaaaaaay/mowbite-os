@@ -20,19 +20,6 @@ const char* AlarmStateName(AlarmState state) {
   return "none";
 }
 
-std::optional<double> OutsideBy(const std::vector<Ring>& rings, double x, double y) {
-  std::optional<double> nearest;
-  for (const Ring& ring : rings) {
-    if (ring.size() >= 3 && InsideRing(ring, x, y)) return 0.0;
-  }
-  for (const Ring& ring : rings) {
-    if (ring.size() < 3) continue;
-    const double d = DistanceToRing(ring, x, y);
-    if (!nearest || d < *nearest) nearest = d;
-  }
-  return nearest;
-}
-
 void AlarmPart::Watch(CoreAccess core, double now_s) {
   const bool watching = core.state() == State::kIdle && core.Busy().empty();
   if (!watching) {

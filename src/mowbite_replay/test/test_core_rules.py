@@ -22,7 +22,7 @@ CORES = {
 NOT_CORE = {"tron_mcu/src/stop_clear_mark.cpp", "tron_mcu/include/tron_mcu/stop_clear_mark.h"}
 # The parts of the logic core (FP25), in the order of their names.
 LOGIC_PARTS = ["alarm", "align", "calibration", "continue", "docking", "going_home", "manual", "mowing", "obstacle",
-               "recording", "release", "schedule", "setup", "unattended", "undocking"]
+               "recording", "release", "remote", "schedule", "setup", "unattended", "undocking"]
 RULES = [
     ("clock", r"\b(steady_clock|system_clock|high_resolution_clock|clock_gettime|gettimeofday)\b|\btime\s*\("),
     ("randomness", r"\b(random_device|rand|srand|drand48)\b\s*[({]"),
