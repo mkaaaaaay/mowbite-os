@@ -1,4 +1,5 @@
-// The map of the mower and the RPC methods around it: map.replace, map.area_properties and map.frame.confirm. The map
+// The map of the mower and the RPC methods around it: map.replace, map.area_properties, map.frame.confirm and
+// map.backup.*. The map
 // belongs to the datum it was recorded in; with another datum in use it is neither changed nor mowed. A part whose
 // frame is open (frame_open) keeps the mower from driving by itself until map.frame.confirm.
 #pragma once
@@ -10,6 +11,7 @@
 
 #include "mowbite_bridge/rpc_outcome.h"
 #include "mowbite_map/datum.h"
+#include "mowbite_map/map_backups.h"
 #include "mowbite_map/map_model.h"
 #include "mowbite_map/map_store.h"
 
@@ -94,6 +96,10 @@ class MapService {
     double datum_keep_m = 1000.0;
     // Makes the ids of new areas and docking stations; random 32 characters like OpenMower if empty.
     std::function<std::string()> new_id;
+    // Earlier maps in <data_dir>/map_backups.
+    MapBackups::Limits backups;
+    // Unix s, the clock of the system if empty.
+    std::function<int64_t()> now;
   };
 
   // Loads map.json, or its previous version, and the datum it was recorded in from the data directory.
@@ -185,11 +191,19 @@ class MapService {
  private:
   RpcOutcome Replace(const json& params);
   // Checks and stores a map of map.replace or map/replace.
-  RpcOutcome ReplaceMap(const json& map);
+  RpcOutcome ReplaceMap(const json& map, const char* change);
   RpcOutcome AreaProperties() const;
   RpcOutcome ConfirmFrame(const json& params);
   // The part with that id as driven (to the grid) or drawn (stays), stored; its frame_open is gone.
   RpcOutcome Settle(const std::string& id, bool driven);
+  RpcOutcome ListBackups() const;
+  RpcOutcome CreateBackup(const json& params);
+  RpcOutcome GetBackup(const json& params) const;
+  RpcOutcome RestoreBackup(const json& params);
+  RpcOutcome DeleteBackup(const json& params);
+  // The map as it is among the backups, before a change (of kMapChanges), unless the newest one is the same. false
+  // when it could not be stored.
+  bool KeepBefore(const char* change);
   // The datum frame_open is worked out with, the one of the map before the one in use.
   std::optional<Datum> FrameDatum() const;
   // frame_open of a map on its way in: only map.frame.confirm, a new recording or its removal ends one, and a part
@@ -200,9 +214,9 @@ class MapService {
   // kRpcMapChanged when the map text is not the one of expected_sha256, kRpcInvalidParams for no SHA-256.
   std::optional<RpcOutcome> VersionRefusal(const std::string& expected_sha256) const;
   // Stores the map and makes it the current one. replaces: the whole map is sent again (map.replace).
-  RpcOutcome Commit(MapData candidate, bool replaces);
+  RpcOutcome Commit(MapData candidate, bool replaces, const char* change);
   // Checks a map made by an edit the way a replaced map is checked, then stores it.
-  EditResult Apply(const MapData& candidate, const std::string& id, const std::string& what);
+  EditResult Apply(const MapData& candidate, const std::string& id, const std::string& what, const char* change);
   // Why this map may not be stored now, empty if it may.
   std::string Refusal(const MapData& candidate, bool replaces) const;
   Status Evaluate() const;
@@ -215,6 +229,12 @@ class MapService {
   double tolerance_m_;
   double keep_m_;
   std::function<std::string()> new_id_;
+  std::function<int64_t()> now_;
+  MapBackups::Limits backup_limits_;
+  MapBackups backups_;
+  // Why the last automatic backup failed and when; empty since one was stored.
+  std::string backup_failure_;
+  int64_t backup_failed_at_ = 0;
   MapData map_;
   std::string text_;
   // The datum the map was recorded in, and the one in use.

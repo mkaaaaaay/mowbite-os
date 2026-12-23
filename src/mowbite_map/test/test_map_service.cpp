@@ -104,7 +104,9 @@ bool Mentions(const std::vector<Notice>& notices, Notice::Level level, const std
 
 TEST(MapService, AnswersItsMethodsOnly) {
   EXPECT_EQ(MapService::Methods(),
-            (std::vector<std::string>{"map.replace", "map.area_properties", "map.frame.confirm"}));
+            (std::vector<std::string>{"map.replace", "map.area_properties", "map.frame.confirm", "map.backup.list",
+                                      "map.backup.create", "map.backup.get", "map.backup.restore",
+                                      "map.backup.delete"}));
   TempDir dir;
   MapService service = Started(ConfigFor(dir));
   EXPECT_FALSE(service.Call("map.something", json::array()).has_value());

@@ -3,6 +3,7 @@ the app (MQTT), the logic (the services) and tron_gnss (the datum).
 
 Run in a sourced workspace with mosquitto installed: launch_test /ws/src/mowbite_sim/test/test_map.py
 """
+import base64
 import hashlib
 import json
 import os
@@ -18,7 +19,7 @@ import launch_testing.actions
 import rclpy
 from geometry_msgs.msg import Point
 from launch.actions import TimerAction
-from mowbite_msgs.msg import MapStatus, RpcMethods
+from mowbite_msgs.msg import MapStatus, RobotState, RpcMethods
 from mowbite_msgs.srv import AddArea, ReplaceMap, SetDock
 from sensor_msgs.msg import NavSatFix
 from std_msgs.msg import String
@@ -84,6 +85,7 @@ class Probe(SimProbe):
         self.ros = {}
         self.mqtt = {}
         self.datum_pub = self.node.create_publisher(NavSatFix, "gps/datum", LATCHED)
+        self.state_pub = self.node.create_publisher(RobotState, "bridge/robot_state", 10)
         self.methods_pub = self.node.create_publisher(RpcMethods, "bridge/rpc/methods", HISTORY)
         self.node.create_subscription(String, "map/json", lambda m: self._ros("map", m), LATCHED)
         self.node.create_subscription(MapStatus, "map/status", lambda m: self._ros("status", m), LATCHED)
@@ -335,3 +337,43 @@ class TestMap(unittest.TestCase):
         self.assertEqual((response.code, response.message), (-32602, "Invalid map: not valid JSON"))
         response = self.probe.call(self.probe.replace_map, replace_request(late, "abc"))
         self.assertEqual(response.code, -32602)
+
+    def test_09_an_earlier_map_comes_back_from_its_backup(self):
+        def backups():
+            return self.probe.rpc("map.backup.list")["result"]["backups"]
+
+        now = self.probe.ros["map"].data
+        made = self.probe.rpc("map.backup.create", {"name": "Before"})["result"]["id"]
+        newest = backups()[0]
+        self.assertEqual((newest["id"], newest["kind"], newest["name"], newest["before"], newest["fits"]),
+                         (made, "manual", "Before", None, True))
+        self.assertEqual(newest["sha256"], hashlib.sha256(now.encode()).hexdigest())
+        piece = self.probe.rpc("map.backup.get", {"id": made})["result"]
+        self.assertEqual(base64.b64decode(piece["data"]).decode(), now)
+
+        response = self.probe.call(self.probe.add_area, area_request("mow", "Extra", [(0, 0), (2, 0), (2, 2)]))
+        self.assertTrue(response.success, response.message)
+        self.map_json(2)
+        self.assertEqual((backups()[0]["kind"], backups()[0]["before"]), ("auto", "recording"))
+        self.stop_map()
+        self.start_map()
+        changed = self.map_json(2)
+        self.assertIn(made, [b["id"] for b in backups()])
+
+        # Only while the logic says that the mower rests.
+        params = {"id": made, "expected_sha256": hashlib.sha256(self.probe.ros["map"].data.encode()).hexdigest()}
+        self.assertEqual(self.probe.rpc("map.backup.restore", params)["error"]["data"]["reason"], "BUSY")
+        rest = RobotState()
+        rest.current_state = "IDLE"
+        timer = self.probe.node.create_timer(0.5, lambda: self.probe.state_pub.publish(rest))
+        try:
+            answer = self.probe.wait(lambda: next((a for a in [self.probe.rpc("map.backup.restore", params)]
+                                                   if a and "result" in a), None))
+        finally:
+            self.probe.node.destroy_timer(timer)
+        self.assertIsNotNone(answer, "no way back while the mower rests")
+        self.assertEqual(self.map_json(1), json.loads(now))
+        self.assertEqual(backups()[0]["before"], "restore")
+        self.assertEqual(backups()[0]["areas"], len(changed["areas"]))
+        self.assertEqual(self.probe.rpc("map.backup.delete", {"id": made})["result"], {})
+        self.assertNotIn(made, [b["id"] for b in backups()])

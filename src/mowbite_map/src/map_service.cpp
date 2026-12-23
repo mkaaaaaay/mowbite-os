@@ -3,14 +3,21 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <random>
 
+#include <openssl/evp.h>
+
+#include "mowbite_api/catalog.h"
 #include "mowbite_map/frame_change.h"
 #include "mowbite_map/sha256.h"
 
 namespace mowbite_map {
 
 namespace {
+
+using mowbite_api::kMapBackupChunkBytes;
+using mowbite_api::kMapBackupMaxName;
 
 std::string RandomId() {
   static const char alphabet[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -126,6 +133,21 @@ std::vector<std::string> OpenIds(const MapData& map) {
   return ids;
 }
 
+// A member of the params that is a text, empty for none.
+std::string TextOf(const json& params, const char* key) {
+  if (!params.is_object()) return "";
+  const auto value = params.find(key);
+  return value != params.end() && value->is_string() ? value->get<std::string>() : "";
+}
+
+std::string Base64(const std::string& bytes) {
+  std::string out(4 * ((bytes.size() + 2) / 3) + 1, '\0');
+  const int size = EVP_EncodeBlock(reinterpret_cast<unsigned char*>(out.data()),
+                                   reinterpret_cast<const unsigned char*>(bytes.data()), static_cast<int>(bytes.size()));
+  out.resize(static_cast<size_t>(size));
+  return out;
+}
+
 RpcOutcome Refused(const char* reason, const std::string& message) {
   return mowbite_bridge::Error(kRpcRefused, message, mowbite_bridge::RefusalData("MAP_REFUSED", reason, message));
 }
@@ -152,7 +174,13 @@ MapService::MapService(const Config& config)
     : store_(config.data_dir, config.max_bytes),
       tolerance_m_(config.datum_tolerance_m),
       keep_m_(config.datum_keep_m),
-      new_id_(config.new_id ? config.new_id : RandomId) {
+      new_id_(config.new_id ? config.new_id : RandomId),
+      now_(config.now ? config.now : [] { return static_cast<int64_t>(std::time(nullptr)); }),
+      backup_limits_(config.backups),
+      backups_(config.data_dir + "/map_backups", config.backups, config.max_bytes) {
+  for (std::string& problem : backups_.TakeProblems()) {
+    notices_.push_back({Notice::Level::kWarn, std::move(problem)});
+  }
   MapStore::Loaded loaded = store_.Load();
   if (loaded.map) {
     map_ = std::move(*loaded.map);
@@ -193,7 +221,9 @@ MapService::MapService(const Config& config)
 }
 
 const std::vector<std::string>& MapService::Methods() {
-  static const std::vector<std::string> methods = {"map.replace", "map.area_properties", "map.frame.confirm"};
+  static const std::vector<std::string> methods = {
+      "map.replace",     "map.area_properties", "map.frame.confirm",  "map.backup.list",
+      "map.backup.create", "map.backup.get",    "map.backup.restore", "map.backup.delete"};
   return methods;
 }
 
@@ -201,6 +231,11 @@ std::optional<RpcOutcome> MapService::Call(const std::string& method, const json
   if (method == "map.replace") return Replace(params);
   if (method == "map.area_properties") return AreaProperties();
   if (method == "map.frame.confirm") return ConfirmFrame(params);
+  if (method == "map.backup.list") return ListBackups();
+  if (method == "map.backup.create") return CreateBackup(params);
+  if (method == "map.backup.get") return GetBackup(params);
+  if (method == "map.backup.restore") return RestoreBackup(params);
+  if (method == "map.backup.delete") return DeleteBackup(params);
   return std::nullopt;
 }
 
@@ -306,7 +341,7 @@ RpcOutcome MapService::Replace(const json& params) {
     }
     if (auto refused = VersionRefusal(check["expected_sha256"].get<std::string>())) return *refused;
   }
-  return ReplaceMap(params[0]);
+  return ReplaceMap(params[0], "app");
 }
 
 RpcOutcome MapService::ReplaceChecked(const std::string& map, const std::string& expected_sha256) {
@@ -316,10 +351,10 @@ RpcOutcome MapService::ReplaceChecked(const std::string& map, const std::string&
   }
   const json parsed = json::parse(map, nullptr, false);
   if (parsed.is_discarded()) return Failure(kRpcInvalidParams, "Invalid map: not valid JSON");
-  return ReplaceMap(parsed);
+  return ReplaceMap(parsed, "planner");
 }
 
-RpcOutcome MapService::ReplaceMap(const json& map) {
+RpcOutcome MapService::ReplaceMap(const json& map, const char* change) {
   ParseResult parsed = ParseMap(map);
   if (!parsed.map) return Failure(kRpcInvalidParams, "Invalid map: " + parsed.error);
   // An empty map names no place.
@@ -331,7 +366,7 @@ RpcOutcome MapService::ReplaceMap(const json& map) {
   }
   KeepOpen(&*parsed.map);
   const size_t areas = parsed.map->areas.size();
-  RpcOutcome outcome = Commit(std::move(*parsed.map), true);
+  RpcOutcome outcome = Commit(std::move(*parsed.map), true, change);
   if (!outcome.ok) return outcome;
   notices_.push_back({Notice::Level::kInfo, "Stored the map of map.replace (" + std::to_string(areas) + " areas)"});
   outcome.result = "Successfully stored map (" + std::to_string(areas) + " areas)";
@@ -370,7 +405,7 @@ RpcOutcome MapService::Settle(const std::string& id, bool driven) {
   for (DockingStation& dock : candidate.docking_stations) {
     if (dock.id == id) settle(&dock);
   }
-  RpcOutcome outcome = Commit(std::move(candidate), false);
+  RpcOutcome outcome = Commit(std::move(candidate), false, "frame");
   if (outcome.ok) {
     notices_.push_back({Notice::Level::kInfo, "The frame of " + id + " is settled: " +
                                                   (driven ? "driven, turned to grid north" : "drawn, left in place")});
@@ -381,14 +416,11 @@ RpcOutcome MapService::Settle(const std::string& id, bool driven) {
 // params is {id, as: driven or drawn, expected_sha256: the SHA-256 of map/json as the caller last read it}.
 RpcOutcome MapService::ConfirmFrame(const json& params) {
   if (auto held = HoldRefusal()) return *held;
-  const auto text = [&params](const char* key) {
-    return params.is_object() && params.contains(key) && params[key].is_string() ? params[key].get<std::string>() : "";
-  };
-  const std::string id = text("id"), as = text("as");
+  const std::string id = TextOf(params, "id"), as = TextOf(params, "as");
   if (id.empty() || (as != "driven" && as != "drawn")) {
     return Failure(kRpcInvalidParams, "The parameters are id, as (driven or drawn) and expected_sha256");
   }
-  if (auto refused = VersionRefusal(text("expected_sha256"))) return *refused;
+  if (auto refused = VersionRefusal(TextOf(params, "expected_sha256"))) return *refused;
   const Area* area = FindPart(map_.areas, id);
   const DockingStation* dock = FindPart(map_.docking_stations, id);
   if (!area && !dock) return Refused("UNKNOWN_AREA", "The map has no area or docking station " + id);
@@ -398,6 +430,133 @@ RpcOutcome MapService::ConfirmFrame(const json& params) {
   if (!at_rest_) return Refused("BUSY", "The map turns only while the mower rests");
   RpcOutcome outcome = Settle(id, as == "driven");
   if (outcome.ok) outcome.result = json{{"open", OpenIds(map_)}};
+  return outcome;
+}
+
+bool MapService::KeepBefore(const char* change) {
+  const std::optional<Datum> datum = recorded_ ? recorded_ : lost_;
+  backup_failure_.clear();
+  if (map_.Empty() || backups_.Newest(Sha256Hex(text_), datum)) return true;
+  std::string error;
+  if (backups_.AddAutomatic(text_, map_, datum, change, now_(), &error) != MapBackups::Result::kStored) {
+    backup_failure_ = error;
+    backup_failed_at_ = now_();
+    notices_.push_back({Notice::Level::kWarn, "The map before this change is not among the backups: " + error});
+  }
+  for (std::string& problem : backups_.TakeProblems()) {
+    notices_.push_back({Notice::Level::kWarn, std::move(problem)});
+  }
+  return backup_failure_.empty();
+}
+
+RpcOutcome MapService::ListBackups() const {
+  json list = json::array();
+  const auto& entries = backups_.entries();
+  for (auto entry = entries.rbegin(); entry != entries.rend(); ++entry) {
+    list.push_back({{"id", entry->id},
+                    {"t", entry->t},
+                    {"kind", entry->manual ? "manual" : "auto"},
+                    {"name", entry->manual ? json(entry->name) : json()},
+                    {"before", entry->manual ? json() : json(entry->before)},
+                    {"size", entry->size},
+                    {"areas", entry->areas},
+                    {"docking_stations", entry->docking_stations},
+                    {"sha256", entry->sha256},
+                    {"datum", entry->datum ? json{{"lat", entry->datum->lat}, {"lon", entry->datum->lon}} : json()},
+                    {"fits", entry->datum && current_ && DistanceM(*entry->datum, *current_) <= tolerance_m_}});
+  }
+  return mowbite_bridge::Ok(json{{"backups", std::move(list)},
+                                     {"failed", backup_failure_.empty() ? json()
+                                                                        : json{{"t", backup_failed_at_},
+                                                                               {"message", backup_failure_}}},
+                                     {"max_auto", backup_limits_.automatic},
+                                     {"max_manual", backup_limits_.manual},
+                                     {"max_bytes", backup_limits_.bytes},
+                                     {"max_manual_bytes", backup_limits_.manual_bytes}});
+}
+
+RpcOutcome MapService::CreateBackup(const json& params) {
+  if (auto held = HoldRefusal()) return *held;
+  const std::string name = TextOf(params, "name");
+  const auto characters = static_cast<size_t>(
+      std::count_if(name.begin(), name.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; }));
+  if (name.empty() || characters > static_cast<size_t>(kMapBackupMaxName) || !ValidUtf8(name)) {
+    return Failure(kRpcInvalidParams, "name has 1 to " + std::to_string(kMapBackupMaxName) + " characters");
+  }
+  if (map_.Empty()) return Refused("NO_MAP", "There is no map to keep");
+  std::string id, error;
+  switch (backups_.AddManual(text_, map_, recorded_ ? recorded_ : lost_, name, now_(), &id, &error)) {
+    case MapBackups::Result::kStored:
+      return mowbite_bridge::Ok(json{{"id", id}});
+    case MapBackups::Result::kFull:
+      return Refused("BACKUPS_FULL", "The backups made by hand take all the room: delete one first");
+    case MapBackups::Result::kFailed:
+      break;
+  }
+  return Failure(kRpcInternal, "Cannot store the backup: " + error);
+}
+
+RpcOutcome MapService::GetBackup(const json& params) const {
+  const std::string id = TextOf(params, "id");
+  const MapBackup* entry = backups_.Find(id);
+  if (!entry) return Refused("UNKNOWN_BACKUP", "There is no backup " + id);
+  int64_t offset = 0, size = kMapBackupChunkBytes;
+  for (const auto& [key, value] : {std::pair<const char*, int64_t*>{"offset", &offset}, {"size", &size}}) {
+    if (!params.contains(key)) continue;
+    if (!params[key].is_number_integer()) return Failure(kRpcInvalidParams, std::string(key) + " is a whole number");
+    *value = params[key].get<int64_t>();
+  }
+  if (offset < 0 || offset > static_cast<int64_t>(entry->size) || size < 1 ||
+      size > kMapBackupChunkBytes) {
+    return Failure(kRpcInvalidParams, "offset lies in the text, size is 1 to " + std::to_string(kMapBackupChunkBytes));
+  }
+  std::string error;
+  const auto text = backups_.Read(id, &error);
+  if (!text) return Failure(kRpcInternal, "Cannot read the backup: " + error);
+  const std::string piece = text->substr(static_cast<size_t>(offset), static_cast<size_t>(size));
+  return mowbite_bridge::Ok(json{{"size", entry->size},
+                                 {"offset", offset},
+                                 {"data", Base64(piece)},
+                                 {"sha256", Sha256Hex(piece)},
+                                 {"map_sha256", entry->sha256}});
+}
+
+RpcOutcome MapService::RestoreBackup(const json& params) {
+  if (auto held = HoldRefusal()) return *held;
+  if (auto refused = VersionRefusal(TextOf(params, "expected_sha256"))) return *refused;
+  const std::string id = TextOf(params, "id");
+  const MapBackup* entry = backups_.Find(id);
+  if (!entry) return Refused("UNKNOWN_BACKUP", "There is no backup " + id);
+  if (!at_rest_) return Refused("BUSY", "The map changes back only while the mower rests");
+  if (!current_) return Failure(kRpcRefused, "The datum of the GNSS is not known yet");
+  if (!entry->datum || DistanceM(*entry->datum, *current_) > tolerance_m_) {
+    return Refused("BACKUP_DATUM", entry->datum ? "The backup was recorded for the datum " + Describe(*entry->datum) +
+                                                      ", the datum in use is " + Describe(*current_)
+                                                : "The backup has no recorded datum");
+  }
+  std::string error;
+  const auto text = backups_.Read(id, &error);
+  if (!text) return Failure(kRpcInternal, "Cannot read the backup: " + error);
+  // After the read: the oldest automatic one goes when the map of now joins.
+  if (!KeepBefore("restore")) {
+    return Refused("BACKUP_FAILED", "The map of now cannot be kept, so the backup does not replace it: " +
+                                        backup_failure_);
+  }
+  RpcOutcome outcome = ReplaceMap(json::parse(*text, nullptr, false), "restore");
+  if (!outcome.ok) return outcome;
+  notices_.push_back({Notice::Level::kInfo, "The map is the one of the backup " + id});
+  outcome.result = json::object();
+  return outcome;
+}
+
+RpcOutcome MapService::DeleteBackup(const json& params) {
+  if (auto held = HoldRefusal()) return *held;
+  const std::string id = TextOf(params, "id");
+  if (!backups_.Find(id)) return Refused("UNKNOWN_BACKUP", "There is no backup " + id);
+  std::string error;
+  if (!backups_.Remove(id, &error)) return Failure(kRpcInternal, "Cannot delete the backup: " + error);
+  RpcOutcome outcome;
+  outcome.result = json::object();
   return outcome;
 }
 
@@ -462,7 +621,7 @@ EditResult MapService::AddArea(const std::string& type, const std::string& name,
   }
   std::string what = "area '" + name + "' (" + type + ")";
   if (!obstacles.empty()) what += " with " + std::to_string(obstacles.size()) + " obstacles";
-  return Apply(candidate, id, what);
+  return Apply(candidate, id, what, "recording");
 }
 
 EditResult MapService::SetRecordedBody(const std::string& by, const std::string& body, int* areas) {
@@ -480,7 +639,7 @@ EditResult MapService::SetRecordedBody(const std::string& by, const std::string&
     ++*areas;
   }
   if (*areas == 0) return {true, "", "", ""};
-  return Apply(candidate, by, "recorded_body of " + std::to_string(*areas) + " areas, by");
+  return Apply(candidate, by, "recorded_body of " + std::to_string(*areas) + " areas, by", "recording");
 }
 
 EditResult MapService::SetDock(const Point& position, double heading) {
@@ -491,15 +650,16 @@ EditResult MapService::SetDock(const Point& position, double heading) {
   dock.heading = heading;
   MapData candidate = map_;
   candidate.docking_stations = {dock};
-  return Apply(candidate, dock.id, "docking station");
+  return Apply(candidate, dock.id, "docking station", "dock");
 }
 
-EditResult MapService::Apply(const MapData& candidate, const std::string& id, const std::string& what) {
+EditResult MapService::Apply(const MapData& candidate, const std::string& id, const std::string& what,
+                             const char* change) {
   // The checks of map.replace, which also close the ring of a new area.
   ParseResult parsed = ParseMap(ToJson(candidate));
   if (!parsed.map) return {false, "", "Invalid " + what + ": " + parsed.error, "INVALID"};
   KeepOpen(&*parsed.map);
-  RpcOutcome outcome = Commit(std::move(*parsed.map), false);
+  RpcOutcome outcome = Commit(std::move(*parsed.map), false, change);
   if (!outcome.ok) return {false, "", outcome.message, SaveFailedCode(outcome.code)};
   notices_.push_back({Notice::Level::kInfo, "Stored the " + what + ", id " + id});
   return {true, id, "", ""};
@@ -534,7 +694,7 @@ std::string MapService::Refusal(const MapData& candidate, bool replaces) const {
   return "";
 }
 
-RpcOutcome MapService::Commit(MapData candidate, bool replaces) {
+RpcOutcome MapService::Commit(MapData candidate, bool replaces, const char* change) {
   const std::string refusal = Refusal(candidate, replaces);
   if (!refusal.empty()) return Failure(kRpcRefused, refusal);
   std::string text = ToText(candidate);
@@ -546,6 +706,8 @@ RpcOutcome MapService::Commit(MapData candidate, bool replaces) {
   const bool bind = !candidate.Empty() && current_ && (!recorded_ || DistanceM(*recorded_, *current_) > tolerance_m_);
   // The same map again changes nothing, and does not push the previous version out of map.json.bak.
   if (text == text_ && on_disk_ && !bind) return {};
+  // The change goes on without a backup; map.backup.restore has seen to one before.
+  if (text != text_) KeepBefore(change);
   const std::string error = store_.Save(text);
   if (!error.empty()) return Failure(kRpcInternal, "Cannot store the map: " + error);
   map_ = std::move(candidate);

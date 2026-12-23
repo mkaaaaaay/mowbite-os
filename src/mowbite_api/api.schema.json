@@ -14510,6 +14510,300 @@
       },
       "type": "array"
     },
+    "map.backup.create.params": {
+      "additionalProperties": false,
+      "description": "The params of map.backup.create: The name",
+      "properties": {
+        "name": {
+          "description": "1 to 60 characters",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "map.backup.create.result": {
+      "additionalProperties": false,
+      "description": "The result of map.backup.create: The backup",
+      "properties": {
+        "id": {
+          "description": "Its id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "map.backup.delete.params": {
+      "additionalProperties": false,
+      "description": "The params of map.backup.delete: Which",
+      "properties": {
+        "id": {
+          "description": "The backup",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "map.backup.delete.result": {
+      "description": "The result of map.backup.delete: Empty",
+      "type": "object"
+    },
+    "map.backup.get.params": {
+      "additionalProperties": false,
+      "description": "The params of map.backup.get: The piece",
+      "properties": {
+        "id": {
+          "description": "The backup",
+          "type": "string"
+        },
+        "offset": {
+          "description": "Where the piece begins in the text (B), 0 without",
+          "type": "integer"
+        },
+        "size": {
+          "description": "Its size at most",
+          "maximum": 262144.0,
+          "minimum": 1.0,
+          "type": "integer",
+          "x-unit": "B"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "map.backup.get.result": {
+      "additionalProperties": false,
+      "description": "The result of map.backup.get: The piece",
+      "properties": {
+        "data": {
+          "description": "The piece in base64, empty at the end",
+          "type": "string"
+        },
+        "map_sha256": {
+          "description": "sha256 of the whole text",
+          "type": "string"
+        },
+        "offset": {
+          "description": "Where the piece begins",
+          "type": "integer",
+          "x-unit": "B"
+        },
+        "sha256": {
+          "description": "sha256 of the piece",
+          "type": "string"
+        },
+        "size": {
+          "description": "Size of the whole text",
+          "type": "integer",
+          "x-unit": "B"
+        }
+      },
+      "required": [
+        "data",
+        "sha256",
+        "map_sha256"
+      ],
+      "type": "object"
+    },
+    "map.backup.list.params": {
+      "description": "The params of map.backup.list: None",
+      "type": "object"
+    },
+    "map.backup.list.result": {
+      "additionalProperties": false,
+      "description": "The result of map.backup.list: The backups",
+      "properties": {
+        "backups": {
+          "description": "The newest first",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "areas": {
+                "description": "How many areas it has",
+                "type": "integer"
+              },
+              "before": {
+                "description": "What changed the map then, null for manual: a client (map.replace), the planner, a recording, the docking station, map.frame.confirm, map.backup.restore",
+                "enum": [
+                  "app",
+                  "planner",
+                  "recording",
+                  "dock",
+                  "frame",
+                  "restore",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "datum": {
+                "additionalProperties": false,
+                "description": "The datum it was recorded in, null for unknown",
+                "properties": {
+                  "lat": {
+                    "description": "Latitude",
+                    "type": "number",
+                    "x-unit": "deg"
+                  },
+                  "lon": {
+                    "description": "Longitude",
+                    "type": "number",
+                    "x-unit": "deg"
+                  }
+                },
+                "required": [
+                  "lat",
+                  "lon"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "docking_stations": {
+                "description": "How many docking stations it has",
+                "type": "integer"
+              },
+              "fits": {
+                "description": "Whether its datum is the one in use, as map.backup.restore needs it",
+                "type": "boolean"
+              },
+              "id": {
+                "description": "Its id, never given twice",
+                "type": "string"
+              },
+              "kind": {
+                "description": "Made before a change or by hand",
+                "enum": [
+                  "auto",
+                  "manual"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "description": "The name given by hand, null for auto",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sha256": {
+                "description": "sha256 of its map/json text: the one of now is that map",
+                "type": "string"
+              },
+              "size": {
+                "description": "Size of its map/json text",
+                "type": "integer",
+                "x-unit": "B"
+              },
+              "t": {
+                "description": "When it was made, by the clock of the mower",
+                "type": "integer",
+                "x-unit": "unix s"
+              }
+            },
+            "required": [
+              "id",
+              "t",
+              "kind",
+              "name",
+              "before",
+              "areas",
+              "docking_stations",
+              "sha256",
+              "datum",
+              "fits"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "failed": {
+          "additionalProperties": false,
+          "description": "The last backup before a change, when it could not be stored; the change went on",
+          "properties": {
+            "message": {
+              "description": "Why, in English",
+              "type": "string"
+            },
+            "t": {
+              "description": "When",
+              "type": "integer",
+              "x-unit": "unix s"
+            }
+          },
+          "required": [
+            "t",
+            "message"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "max_auto": {
+          "description": "Most backups by itself",
+          "type": "integer"
+        },
+        "max_bytes": {
+          "description": "Most of all together",
+          "type": "integer",
+          "x-unit": "B"
+        },
+        "max_manual": {
+          "description": "Most backups by hand",
+          "type": "integer"
+        },
+        "max_manual_bytes": {
+          "description": "Most of those by hand together, so that room stays for the others",
+          "type": "integer",
+          "x-unit": "B"
+        }
+      },
+      "required": [
+        "backups",
+        "failed",
+        "max_auto",
+        "max_manual"
+      ],
+      "type": "object"
+    },
+    "map.backup.restore.params": {
+      "additionalProperties": false,
+      "description": "The params of map.backup.restore: Which",
+      "properties": {
+        "expected_sha256": {
+          "description": "sha256 of the map/json text the client last read",
+          "type": "string"
+        },
+        "id": {
+          "description": "The backup",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "expected_sha256"
+      ],
+      "type": "object"
+    },
+    "map.backup.restore.result": {
+      "description": "The result of map.backup.restore: Empty",
+      "type": "object"
+    },
     "map.frame.confirm.params": {
       "additionalProperties": false,
       "description": "The params of map.frame.confirm: The answer for one part",
@@ -29815,11 +30109,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:121",
+  "$id": "urn:mowbite-os:api:122",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 121,
+  "x-api": 122,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -31086,6 +31380,46 @@
       "offered": "",
       "params": "#/$defs/map.area_properties.params",
       "result": "#/$defs/map.area_properties.result"
+    },
+    "map.backup.create": {
+      "description": "Keeps the map of now under a name. -32000 with MAP_REFUSED in data: NO_MAP, BACKUPS_FULL; -32004 while an update holds the mower",
+      "home_only": false,
+      "node": "mowbite_map",
+      "offered": "",
+      "params": "#/$defs/map.backup.create.params",
+      "result": "#/$defs/map.backup.create.result"
+    },
+    "map.backup.delete": {
+      "description": "Deletes one backup. -32000 with MAP_REFUSED in data: UNKNOWN_BACKUP; -32004 while an update holds the mower",
+      "home_only": false,
+      "node": "mowbite_map",
+      "offered": "",
+      "params": "#/$defs/map.backup.delete.params",
+      "result": "#/$defs/map.backup.delete.result"
+    },
+    "map.backup.get": {
+      "description": "The map/json text of a backup in pieces of at most 262144 bytes, to look at or to save. -32000 with MAP_REFUSED in data: UNKNOWN_BACKUP",
+      "home_only": false,
+      "node": "mowbite_map",
+      "offered": "",
+      "params": "#/$defs/map.backup.get.params",
+      "result": "#/$defs/map.backup.get.result"
+    },
+    "map.backup.list": {
+      "description": "The earlier maps the mower keeps: one before every change by itself, the oldest of these go first, and those of map.backup.create, which stay until map.backup.delete. The order is that of making them, also when the clock was wrong",
+      "home_only": false,
+      "node": "mowbite_map",
+      "offered": "",
+      "params": "#/$defs/map.backup.list.params",
+      "result": "#/$defs/map.backup.list.result"
+    },
+    "map.backup.restore": {
+      "description": "The map becomes the one of the backup, as map.replace would store it, frame_open included. The map of now is kept first (before restore); when that fails nothing changes. -32000 with MAP_REFUSED in data: UNKNOWN_BACKUP, BUSY while the mower does not rest, BACKUP_DATUM, BACKUP_FAILED, MAP_FRAME; -32001 map changed meanwhile; -32004 while an update holds the mower",
+      "home_only": false,
+      "node": "mowbite_map",
+      "offered": "",
+      "params": "#/$defs/map.backup.restore.params",
+      "result": "#/$defs/map.backup.restore.result"
     },
     "map.frame.confirm": {
       "description": "Says for an area or docking station with frame_open in map/json how it came about: driven, recorded with the mower under MowBite OS, moves it to the place in its frame_open; drawn, on the aerial view, from a file or taken over from OpenMower, leaves it where it is; then frame_open is gone. frame_open: {moved_m (how far the point that moves most would move), hint (driven, drawn or null), points (the outline then) or position and heading of a docking station}. Until all are settled nothing drives by itself (MAP_FRAME_OPEN). map/json goes out before the answer. -32000 with MAP_REFUSED in data: UNKNOWN_AREA, NOT_OPEN, BUSY while the mower does not rest; -32001 map changed meanwhile",
@@ -35571,6 +35905,63 @@
       }
     },
     "MAP_REFUSED": {
+      "BACKUPS_FULL": {
+        "class": "cause",
+        "description": "The backups of the map made by hand take all their room",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Lösche eine alte Sicherung.",
+            "help": "Die Sicherungen von Hand belegen den ganzen Platz.",
+            "name": "Kein Platz"
+          },
+          "en": {
+            "fix": "Delete an old backup.",
+            "help": "The backups made by hand take all the room.",
+            "name": "No room"
+          }
+        }
+      },
+      "BACKUP_DATUM": {
+        "class": "cause",
+        "description": "The backup of the map was recorded in another datum",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Nimm eine Sicherung, die passt.",
+            "help": "Die Sicherung gehört zu einem anderen Bezugspunkt und läge an der falschen Stelle.",
+            "name": "Anderer Bezugspunkt"
+          },
+          "en": {
+            "fix": "Choose a backup that fits.",
+            "help": "The backup belongs to another reference point and would lie in the wrong place.",
+            "name": "Other reference point"
+          }
+        }
+      },
+      "BACKUP_FAILED": {
+        "class": "cause",
+        "description": "The map of now could not be kept before another replaces it",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Prüfe den freien Speicher des Mähers und versuche es noch einmal.",
+            "help": "Die aktuelle Karte ließ sich nicht sichern. Darum bleibt sie, wie sie ist.",
+            "name": "Sicherung nicht möglich"
+          },
+          "en": {
+            "fix": "Check the free storage of the mower, then try again.",
+            "help": "The current map couldn't be backed up, so it stays as it is.",
+            "name": "Backup not possible"
+          }
+        }
+      },
       "BUSY": {
         "class": "cause",
         "description": "The mower is busy with something else",
@@ -35582,12 +35973,12 @@
         "texts": {
           "de": {
             "fix": "Warte, bis der Mäher fertig ist, und versuche es dann noch einmal.",
-            "help": "Die Lage einer Fläche ändert sich nur, während der Mäher nichts tut.",
+            "help": "Die Karte ändert sich so nur, während der Mäher nichts tut.",
             "name": "Mäher nicht in Ruhe"
           },
           "en": {
             "fix": "Wait until the mower is done, then try again.",
-            "help": "The place of an area changes only while the mower does nothing.",
+            "help": "The map changes this way only while the mower does nothing.",
             "name": "Mower not at rest"
           }
         }
@@ -35630,6 +36021,25 @@
           }
         }
       },
+      "NO_MAP": {
+        "class": "cause",
+        "description": "There is no map yet",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nimm zuerst eine Fläche auf oder zeichne eine.",
+            "help": "Es gibt noch keine Karte zum Sichern.",
+            "name": "Keine Karte"
+          },
+          "en": {
+            "fix": "Record or draw an area first.",
+            "help": "There is no map to back up yet.",
+            "name": "No map"
+          }
+        }
+      },
       "UNKNOWN_AREA": {
         "class": "cause",
         "description": "The map has no such area or docking station",
@@ -35646,6 +36056,25 @@
             "fix": "Load the map again.",
             "help": "The map no longer has this area.",
             "name": "Area missing"
+          }
+        }
+      },
+      "UNKNOWN_BACKUP": {
+        "class": "cause",
+        "description": "There is no such backup of the map",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Lade die Liste neu.",
+            "help": "Diese Sicherung gibt es nicht mehr.",
+            "name": "Sicherung fehlt"
+          },
+          "en": {
+            "fix": "Load the list again.",
+            "help": "This backup no longer exists.",
+            "name": "Backup missing"
           }
         }
       }
