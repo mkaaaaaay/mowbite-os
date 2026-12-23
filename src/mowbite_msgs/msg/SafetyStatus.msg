@@ -21,3 +21,5 @@ string last_refusal
 # The setup program closed the lock of autonomous driving and mowing (<data_dir>/safety_lock.json): a safety check
 # failed. autonomous_ok and dock_ok are false while it is.
 bool lock_closed
+# Stops on safety/stop since the start of mowbite_safety that found the mower at rest and latched nothing.
+uint32 rest_stops

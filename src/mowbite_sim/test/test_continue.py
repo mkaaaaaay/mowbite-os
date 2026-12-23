@@ -2,9 +2,9 @@
 schedule with dark 1 and an end, so the time of day does not matter. Home for a low battery the mower tells that it
 goes on (DOCKING resume auto, waiting of robot_state, system.hold and os-session.json), and once the battery is full it
 does after an announcement, with the same job and watched by the schedule again. Mowed only briefly twice in a row it
-stays home. After a new plan and rain a pause ends the wait, and so do the schedule switched off and the hold of an
-update. A start refused for rain right beside the station ends at home: it waits there for someone, announces the drive
-and docks by itself (G100).
+stays home. After a new plan and rain a pause ends the wait, and so do a stop at rest, the schedule switched off and the
+hold of an update. A start refused for rain right beside the station ends at home: it waits there for someone, announces
+the drive and docks by itself (G100).
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_continue.py
 """
@@ -20,7 +20,7 @@ import unittest
 import rclpy
 from mowbite_msgs.msg import ClockStatus, HardwareStatus, MapStatus, MqttPublish, RobotPose, RobotState
 from mowbite_msgs.msg import RpcError, RpcRequest, RpcResponse
-from mowbite_msgs.srv import ReplaceMap
+from mowbite_msgs.srv import RemoteStop, ReplaceMap
 from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -82,6 +82,7 @@ class Probe(SimProbe):
         self.node.create_subscription(RpcResponse, "bridge/rpc/response", self._response, 10)
         self.node.create_subscription(RpcError, "bridge/rpc/error", self._error, 10)
         self.replace_map = self.node.create_client(ReplaceMap, "map/replace")
+        self.stop_client = self.node.create_client(RemoteStop, "safety/stop")
         self.start()
 
     def state(self):
@@ -224,6 +225,24 @@ class TestContinue(unittest.TestCase):
         self.assertIsNotNone(canceled, p.events[since:])
         self.assertEqual((canceled["source"], canceled["resume"]), ("rpc", "user"), canceled)
         self.assertTrue(p.wait(lambda: p.waits_for() == "", 3), p.waits_for())
+
+    def test_04b_a_stop_at_rest_ends_it(self):
+        p = self.probe
+        since = self.plan()
+        p.flags(**EMPTY)
+        self.home(since, "BATTERY_LOW", "auto")
+        self.assertTrue(p.wait(lambda: p.waits_for() == "charge", 5), p.waits_for())
+        self.assertTrue(p.wait(lambda: p.hw.wheels_at_rest and p.hw.blade_at_rest, 10), p.hw)
+        time.sleep(1.5)
+        since = len(p.events)
+        answer = p.call(p.stop_client, RemoteStop.Request(client="test"))
+        self.assertTrue(answer and answer.at_rest, answer)
+        canceled = p.event(since, "CONTINUE_CANCELED", 3)
+        self.assertIsNotNone(canceled, p.events[since:])
+        self.assertEqual((canceled["source"], canceled["resume"]), ("rpc", "user"), canceled)
+        self.assertFalse(p.hw.emergency, p.hw)
+        p.flags(**FULL)
+        self.stays(25.0)
 
     def test_05_the_schedule_switched_off_ends_it(self):
         p = self.probe

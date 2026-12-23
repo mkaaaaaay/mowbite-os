@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "logic_test_mower.h"
+#include "mowbite_logic/rest_stops.h"
 #include "mowbite_time/sun.h"
 
 using namespace mowbite_logic;
@@ -269,6 +270,24 @@ TEST(Continue, WhatEndsTheWaitOnTheStation) {
   off.Run(25);
   off.Contact(true);
   EXPECT_EQ(source(off), "undocked");
+}
+
+TEST(Continue, AStopAtRestEndsTheWaitAndKeepsTheJob) {
+  Mower m = Waiting();
+  m.core.OnRestStop();
+  m.Run(2);
+  EXPECT_EQ(m.Of("CONTINUE_CANCELED", "source"), "rpc");
+  EXPECT_EQ(m.Of("CONTINUE_CANCELED", "resume"), "user");
+  EXPECT_FALSE(m.core.RobotState().waiting);
+  EXPECT_FALSE(m.core.RobotState().emergency);
+  m.Charge();
+  m.Run(60 * kMinute);
+  EXPECT_FALSE(m.Has("CONTINUE_START"));
+  // Only while it waits.
+  m.core.OnRestStop();
+  m.Run(1);
+  EXPECT_EQ(m.Count("CONTINUE_CANCELED"), 1);
+  EXPECT_TRUE(m.core.Command("mowing.start", json::object()).accepted);
 }
 
 TEST(Continue, AShortLossOfTheContactKeepsIt) {
@@ -573,6 +592,17 @@ TEST(Continue, OnTheWayHomeAStartOfAnotherKindOrDockingAbortEndsIt) {
   drive.Run(1);
   EXPECT_EQ(drive.Of("CONTINUE_CANCELED", "source"), "rpc");
   EXPECT_TRUE(drive.core.Mowing());
+}
+
+TEST(RestStops, CountsOverAStartOfEitherNode) {
+  RestStops stops;
+  EXPECT_FALSE(stops.Another(3));
+  EXPECT_FALSE(stops.Another(3));
+  EXPECT_TRUE(stops.Another(4));
+  // mowbite_safety started anew, with and without a stop before its first status here.
+  EXPECT_FALSE(stops.Another(0));
+  EXPECT_TRUE(stops.Another(2));
+  EXPECT_TRUE(stops.Another(1));
 }
 
 TEST(Continue, TheActionsAndTheButtonFollowTheWait) {

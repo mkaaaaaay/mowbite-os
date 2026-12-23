@@ -226,6 +226,8 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
 
   hw_sub_ = create_subscription<mowbite_msgs::msg::HardwareStatus>(
       "hw/status", 10, [this](const mowbite_msgs::msg::HardwareStatus& msg) { OnHardwareStatus(msg); });
+  safety_sub_ = create_subscription<mowbite_msgs::msg::SafetyStatus>(
+      "safety/status", 10, [this](const mowbite_msgs::msg::SafetyStatus& msg) { OnSafetyStatus(msg); });
   pose_sub_ = create_subscription<mowbite_msgs::msg::RobotPose>(
       "localization/pose", 10, [this](const mowbite_msgs::msg::RobotPose::ConstSharedPtr& msg) { OnPose(*msg); });
   // RTK fixed positions of the antenna for the course probe of undocking.
@@ -439,6 +441,11 @@ void LogicNode::OnHardwareStatus(const mowbite_msgs::msg::HardwareStatus& msg) {
     blade_reported_on_ = msg.blade_on;
   }
   Step();
+}
+
+void LogicNode::OnSafetyStatus(const mowbite_msgs::msg::SafetyStatus& msg) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (rest_stops_.Another(msg.rest_stops)) core_.Call<&LogicCore::OnRestStop>();
 }
 
 void LogicNode::OnPose(const mowbite_msgs::msg::RobotPose& msg) {

@@ -359,8 +359,8 @@ Json BuildSchema(const Json& planner) {
       {"type", "object"},
       {"description",
        "mowbite/stop, writable without a login: stops the mower like STOP at the mower, unless it is proven at rest "
-       "(standing, blade still, no job; then nothing is latched). Any text stops; one with a valid client gets the "
-       "answer on mowbite/stop/response/<client>. Only emergency.reset or STOP held at the mower end the stop. Not a "
+       "(standing, blade still, no job; then nothing is latched, and a mower that waits to go on with its job by itself "
+       "no longer does). Any text stops; one with a valid client gets the answer on mowbite/stop/response/<client>. Only emergency.reset or STOP held at the mower end the stop. Not a "
        "replacement for STOP at the mower: without broker, bridge or answer nothing is known to have stopped"},
       {"required", {"client"}},
       {"properties",

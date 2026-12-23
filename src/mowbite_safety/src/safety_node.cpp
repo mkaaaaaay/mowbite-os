@@ -400,6 +400,7 @@ class SafetyNode : public rclcpp::Node {
       res.at_rest = !decision.latch;
       res.first = decision.first;
       res.message = decision.why;
+      if (res.at_rest) ++rest_stops_;
       if (decision.latch && filter_.View().RemoteStopShown(now)) {
         res.stopped = true;
       } else if (decision.latch) {
@@ -494,6 +495,7 @@ class SafetyNode : public rclcpp::Node {
       status.refused = filter_.View().Refused();
       status.last_refusal = filter_.View().LastRefusal();
       status.lock_closed = filter_.View().LockClosed();
+      status.rest_stops = rest_stops_;
     }
     if (stop) Publish(*stop);
     if (latch) SendLatch(*latch);
@@ -574,6 +576,7 @@ class SafetyNode : public rclcpp::Node {
   std::vector<PendingRelease> pending_;
   // Stops without a login waiting for hw/status to show their latch, oldest first.
   std::vector<PendingStop> pending_stops_;
+  uint32_t rest_stops_ = 0;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::SafetyStatus>::SharedPtr status_pub_;
   rclcpp::Client<SetEmergency>::SharedPtr emergency_client_;

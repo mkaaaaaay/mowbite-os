@@ -838,6 +838,11 @@ void LogicCore::OnAppAction() {
   OnTouched();
 }
 
+void LogicCore::OnRestStop() {
+  OnAppAction();
+  continue_.Stop(CoreAccess(*this), "rpc");
+}
+
 ScheduleRun LogicCore::ContinuedRun() const {
   const auto& active = schedule_.run();
   const JobProgress& job = mowing_.job().progress();

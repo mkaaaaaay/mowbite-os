@@ -118,6 +118,9 @@ class LogicCore {
   // A call of the app that changes something (any but reading): docking again after a lost contact waits for the
   // next stay on the station.
   void OnAppAction();
+  // A stop on mowbite/stop found the mower at rest and latched nothing: like OnAppAction, and the mower no longer waits
+  // to go on with the open job by itself.
+  void OnRestStop();
   // sound/docking_tone: the tone of DOCKING plays now (a speaker the owner confirmed or one of the platform, a sound
   // for it, a volume, no quiet time); true counts for kDockingToneFor s of the hardware status.
   void OnDockingTone(bool plays);

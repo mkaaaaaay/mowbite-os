@@ -3910,7 +3910,7 @@
           "type": "string"
         },
         "source": {
-          "description": "What ended the wait: an emergency, a hold (an update), undocked (off the contacts for a while), end (too near the end of the plan or the sunset), rain (with rain_mode 3), setting (auto_continue off), rpc (a command or a key), job (nothing open any more) or schedule (a plan starts instead, or the plan of the run was paused, deleted or switched off)",
+          "description": "What ended the wait: an emergency, a hold (an update), undocked (off the contacts for a while), end (too near the end of the plan or the sunset), rain (with rain_mode 3), setting (auto_continue off), rpc (a command, a key or a stop), job (nothing open any more) or schedule (a plan starts instead, or the plan of the run was paused, deleted or switched off)",
           "enum": [
             "emergency",
             "hold",
@@ -21321,7 +21321,7 @@
       "type": "object"
     },
     "stop": {
-      "description": "mowbite/stop, writable without a login: stops the mower like STOP at the mower, unless it is proven at rest (standing, blade still, no job; then nothing is latched). Any text stops; one with a valid client gets the answer on mowbite/stop/response/<client>. Only emergency.reset or STOP held at the mower end the stop. Not a replacement for STOP at the mower: without broker, bridge or answer nothing is known to have stopped",
+      "description": "mowbite/stop, writable without a login: stops the mower like STOP at the mower, unless it is proven at rest (standing, blade still, no job; then nothing is latched, and a mower that waits to go on with its job by itself no longer does). Any text stops; one with a valid client gets the answer on mowbite/stop/response/<client>. Only emergency.reset or STOP held at the mower end the stop. Not a replacement for STOP at the mower: without broker, bridge or answer nothing is known to have stopped",
       "properties": {
         "client": {
           "pattern": "^[A-Za-z0-9._-]{1,64}$",

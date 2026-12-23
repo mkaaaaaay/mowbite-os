@@ -2951,7 +2951,7 @@ const std::vector<EventEntry>& Events() {
             {Text("source",
                   "What ended the wait: an emergency, a hold (an update), undocked (off the contacts for a while), end "
                   "(too near the end of the plan or the sunset), rain (with rain_mode 3), setting (auto_continue off), "
-                  "rpc (a command or a key), job (nothing open any more) or schedule (a plan starts instead, or the "
+                  "rpc (a command, a key or a stop), job (nothing open any more) or schedule (a plan starts instead, or the "
                   "plan of the run was paused, deleted or switched off)",
                   true, {"emergency", "hold", "undocked", "end", "rain", "setting", "rpc", "job", "schedule"}),
              Text("severity", "Always info", true, {"info"}),

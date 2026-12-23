@@ -114,6 +114,8 @@ TEST(Unattended, AnyCommandBeginsTheTimeAnewAndStopsTheAnnouncement) {
   EXPECT_EQ(m.Count("HOME_CANCELED"), 2);
   m.core.OnAppAction();
   StaysFor(m, kWait - 5);
+  m.core.OnRestStop();
+  StaysFor(m, kWait - 5);
 }
 
 TEST(Unattended, NeverAfterAnEmergency) {

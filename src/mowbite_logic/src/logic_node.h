@@ -42,6 +42,7 @@
 #include <mowbite_msgs/msg/rpc_methods.hpp>
 #include <mowbite_msgs/msg/rpc_request.hpp>
 #include <mowbite_msgs/msg/rpc_response.hpp>
+#include <mowbite_msgs/msg/safety_status.hpp>
 #include <mowbite_msgs/msg/sensor_spec.hpp>
 #include <mowbite_msgs/msg/sensor_value.hpp>
 #include <mowbite_msgs/srv/add_area.hpp>
@@ -88,6 +89,7 @@
 #include "mowbite_logic/logic_params.h"
 #include "mowbite_logic/mowing_plan.h"
 #include "mowbite_logic/new_defaults.h"
+#include "mowbite_logic/rest_stops.h"
 #include "mowbite_logic/station_keep_out.h"
 #include "mowbite_watch/attach.h"
 #include "mowbite_watch/tick_gap.h"
@@ -132,6 +134,7 @@ class LogicNode : public rclcpp::Node {
   }
 
   void OnHardwareStatus(const mowbite_msgs::msg::HardwareStatus& msg);
+  void OnSafetyStatus(const mowbite_msgs::msg::SafetyStatus& msg);
   void OnPose(const mowbite_msgs::msg::RobotPose& msg);
   Reason NodeProblemLocked(const std::string& command) const;
   void OnAction(const std::string& action_id);
@@ -657,6 +660,8 @@ class LogicNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::RpcRequest>::SharedPtr rpc_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr map_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::HardwareStatus>::SharedPtr hw_sub_;
+  rclcpp::Subscription<mowbite_msgs::msg::SafetyStatus>::SharedPtr safety_sub_;
+  RestStops rest_stops_;
   rclcpp::Subscription<mowbite_msgs::msg::RobotPose>::SharedPtr pose_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::GnssFix>::SharedPtr gnss_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::PositionJump>::SharedPtr jump_sub_;

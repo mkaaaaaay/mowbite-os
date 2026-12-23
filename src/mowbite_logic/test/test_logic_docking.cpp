@@ -2581,6 +2581,10 @@ TEST(Redock, NotWithoutTheToneAfterACallOfTheAppOrMoved) {
   touched.OnAppAction();
   LoseTheContact(touched, 110.0);
   EXPECT_EQ(Types(touched.TakeEvents()), (std::vector<std::string>{"CHARGING_LOST"}));
+  TestCore stopped = DockedAt();
+  stopped.OnRestStop();
+  LoseTheContact(stopped, 110.0);
+  EXPECT_EQ(Types(stopped.TakeEvents()), (std::vector<std::string>{"CHARGING_LOST"}));
   TestCore moved = DockedAt();
   moved.OnPose(PoseAt(-0.95, 0.0, 0.0));
   LoseTheContact(moved, 110.0);
