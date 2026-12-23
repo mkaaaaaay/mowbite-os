@@ -14,8 +14,9 @@
 
 #include "mowbite_api/catalog.h"
 #include "mowbite_logic/alarm_part.h"
-#include "mowbite_logic/area_recorder.h"
 #include "mowbite_logic/align_part.h"
+#include "mowbite_logic/area_recorder.h"
+#include "mowbite_logic/blade_load.h"
 #include "mowbite_logic/calibration_part.h"
 #include "mowbite_logic/continue_part.h"
 #include "mowbite_logic/core_access.h"
@@ -36,8 +37,8 @@
 #include "mowbite_logic/schedule_part.h"
 #include "mowbite_logic/setup_part.h"
 #include "mowbite_logic/unattended_part.h"
-#include "mowbite_logic/undocking_part.h"
 #include "mowbite_logic/undocking.h"
+#include "mowbite_logic/undocking_part.h"
 
 namespace mowbite_logic {
 
@@ -525,8 +526,9 @@ class LogicCore {
   void OnLocalObstacles(const ObstacleSample& sample, double now_s);
   // obstacle_mode, and obstacle_mode_max of hw/capabilities.
   void SetObstacleMode(int setting, int mode_max);
-  // logic/drive_gate for paths with gate: go while no obstacle holds the mower, slow for a person or animal ahead or
-  // sensors ahead without sight (ObstaclePart::BlindSlow).
+  // logic/drive_gate for paths with gate: go while no obstacle holds the mower and it does not wait at the edge
+  // (MowingPart::WaitsAtEdge), slow for a person or animal ahead, sensors ahead without sight
+  // (ObstaclePart::BlindSlow) or a blade that labours in dense grass (BladeLoad).
   bool GateGo() const;
   bool GateSlow() const;
   // back and on of logic/drive_gate: MowingPart::TurnBackGo, TurnOnGo.
@@ -535,8 +537,8 @@ class LogicCore {
   }
   bool GateBack() const;
   bool GateOn() const;
-  // A path given to the follower now has to follow logic/drive_gate: the hold is armed, and it is a leg of MOWING, a
-  // drive to a point, the way out of UNDOCKING (persons and animals only) or a leg of DOCKING
+  // A path given to the follower now has to follow logic/drive_gate: a leg of MOWING (also MowingPart::WaitsAtEdge), or
+  // the hold is armed and it is a drive to a point, the way out of UNDOCKING (persons and animals only) or a leg of DOCKING
   // (DockingPart::ObstacleLegNow). A hold in CALIBRATING ends the drive.
   bool GateWanted() const;
   // The first of obstacle_watch_sources of hw/capabilities, empty without one.
@@ -731,6 +733,8 @@ class LogicCore {
   void Pause(int why, const Reason& reason);
   // The hold of ObstaclePart on MOWING (kPauseObstacle) and DOCKING; notes for obstacles/action.
   void ApplyObstacleHold();
+  // Every hw/status: the speed of the blade while it is to run.
+  void WatchBladeLoad();
   // Tells when the obstacle part made the mower slow for blind sensors ahead or ended it; before: BlindSlow before.
   void TellBlindSlow(bool before);
   // The tick of the obstacle part, telling of it.
@@ -802,6 +806,7 @@ class LogicCore {
   // The driver sent telemetry once since the start.
   bool telemetry_seen_ = false;
   DriveOnLock drive_on_lock_;
+  BladeLoad blade_load_;
   // pose_ is from before a jump of the position.
   bool pose_before_jump_ = false;
   // Until the driver says otherwise, undocking waits for charging to be off.

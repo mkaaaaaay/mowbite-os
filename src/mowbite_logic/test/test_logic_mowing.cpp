@@ -2649,7 +2649,8 @@ TEST(LogicObstacles, AThingInTheWayPausesWithTheBladeOffAndItGoesOnOnceSeenFree)
 TEST(LogicObstacles, ShowOnlyNotesAndNoPlatformProofMeansShow) {
   TestCore core = Following();
   core.SetObstacleMode(1, 2);
-  EXPECT_FALSE(core.GateWanted());
+  // Mowing follows the gate for the blade at the edge too; no obstacle closes it.
+  EXPECT_TRUE(core.GateWanted());
   core.OnObstacleStatus(InTheWay(), 0);
   EXPECT_EQ(core.RobotState().state, "MOWING");
   const auto notes = core.TakeObstacleNotes();
@@ -4769,4 +4770,130 @@ TEST(LogicStrip, APlanThatMayNotGoBackwardsLeavesTheAreaOut) {
   ASSERT_NE(skipped, nullptr);
   EXPECT_EQ(skipped->details.at("reason"), "BACKWARDS_REFUSED");
   EXPECT_EQ(core.RobotState().pause_reason, "");
+}
+
+namespace {
+
+// Along the lane at y 2 with the blade on, 0.3 m inside of the lower edge of the garden.
+TestCore AlongTheEdge() {
+  TestCore core = OnTheLaneWithTheBlade();
+  core.OnDrivableAreas({{{0, 1.7}, {10, 1.7}, {10, 8}, {0, 8}}}, {});
+  return core;
+}
+
+}  // namespace
+
+// The follower ends the path at 0.5 m outside only; the blade goes off before and the mower steers back by itself.
+TEST(LogicEdge, OutsideTheBladeGoesOffAndThePathGoesOn) {
+  TestCore core = AlongTheEdge();
+  core.OnPose(PoseAt(1.5, 1.7 - 0.24));
+  EXPECT_TRUE(core.BladeWanted());
+  core.OnPose(PoseAt(1.5, 1.7 - 0.26));
+  EXPECT_FALSE(core.BladeWanted());
+  EXPECT_TRUE(core.GateGo());
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+  // Not yet far enough back.
+  core.OnHardwareStatus(Blade(0));
+  core.OnPose(PoseAt(1.6, 1.7 - 0.15));
+  EXPECT_FALSE(core.BladeWanted());
+  EXPECT_TRUE(core.GateGo());
+}
+
+TEST(LogicEdge, BackInsideItStandsUntilTheBladeStoppedAndIsAtSpeedAgain) {
+  TestCore core = AlongTheEdge();
+  core.OnPose(PoseAt(1.5, 1.7 - 0.3));
+  core.OnPose(PoseAt(1.6, 1.7 - 0.05));
+  // Running down: no on for the board yet.
+  EXPECT_FALSE(core.BladeWanted());
+  EXPECT_FALSE(core.GateGo());
+  core.OnTick(2.0);
+  EXPECT_FALSE(core.GateGo());
+  core.OnHardwareStatus(Blade(0));
+  core.OnPose(PoseAt(1.6, 1.7 - 0.05));
+  EXPECT_TRUE(core.BladeWanted());
+  EXPECT_FALSE(core.GateGo());
+  core.OnTick(3.0);
+  EXPECT_FALSE(core.GateGo());
+  core.OnHardwareStatus(Blade(2600));
+  core.OnTick(4.0);
+  EXPECT_TRUE(core.GateGo());
+  EXPECT_TRUE(core.BladeWanted());
+  EXPECT_EQ(core.RobotState().pause_reason, "");
+}
+
+TEST(LogicEdge, ABladeThatDoesNotStopPauses) {
+  TestCore core = AlongTheEdge();
+  core.OnPose(PoseAt(1.5, 1.7 - 0.3));
+  core.OnPose(PoseAt(1.6, 1.7));
+  core.OnTick(2.0);
+  core.OnTick(2.0 + kTurnBackWait - 0.1);
+  EXPECT_EQ(core.RobotState().pause_reason, "");
+  core.OnTick(2.1 + kTurnBackWait);
+  EXPECT_EQ(core.RobotState().pause_reason, "BLADE_SPINUP_FAILED");
+  EXPECT_FALSE(core.BladeWanted());
+}
+
+// Paused on the lane at y 2 with the edge above it, so the mower stands 0.3 m outside, and continued.
+TestCore ContinuedOutside() {
+  TestCore core = OnTheLaneWithTheBlade();
+  core.OnDrivableAreas({{{0, 2.3}, {10, 2.3}, {10, 8}, {0, 8}}}, {});
+  core.OnPose(PoseAt(1.1, 2.0));
+  core.OnAction("mowing.pause");
+  core.OnLegEnded(LegEnd::kCanceled, 1, Reason());
+  core.OnAction("mowing.continue");
+  return core;
+}
+
+TEST(LogicEdge, APathFromOutsideStartsWithoutTheBlade) {
+  TestCore core = ContinuedOutside();
+  core.OnHardwareStatus(Blade(0));
+  core.OnPose(PoseAt(1.1, 2.0));
+  // No wait for a blade that may not run here.
+  EXPECT_EQ(core.NextJobStep(5.0).kind, JobStep::Kind::kFollow);
+  EXPECT_FALSE(core.BladeWanted());
+  EXPECT_TRUE(core.GateGo());
+}
+
+TEST(LogicEdge, ABladeThatDoesNotStopPausesWithoutAPathToo) {
+  TestCore core = ContinuedOutside();
+  core.OnPose(PoseAt(1.1, 2.3));
+  core.OnTick(5.0);
+  EXPECT_EQ(core.NextJobStep(5.0).kind, JobStep::Kind::kNone);
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnTick(5.1 + kTurnBackWait);
+  EXPECT_EQ(core.RobotState().pause_reason, "BLADE_SPINUP_FAILED");
+}
+
+TEST(LogicEdge, APauseAtTheEdgeKeepsTheBladeOff) {
+  TestCore core = AlongTheEdge();
+  core.OnPose(PoseAt(1.5, 1.7 - 0.3));
+  core.OnHardwareStatus(Blade(0));
+  core.OnAction("mowing.pause");
+  core.OnPose(PoseAt(1.6, 1.7));
+  EXPECT_FALSE(core.BladeWanted());
+}
+
+// The blade that labours in dense grass slows the mower (BladeLoad), with any obstacle_mode.
+TEST(LogicBladeLoad, DenseGrassSlowsTheMowerWhileTheBladeRuns) {
+  TestCore core = OnTheLaneWithTheBlade();
+  auto run = [&core, t = 1.0](int rpm, double seconds) mutable {
+    for (const double end = t + seconds; t < end;) {
+      auto hw = Blade(rpm);
+      hw.time_s = t += 0.1;
+      core.OnHardwareStatus(hw);
+    }
+  };
+  run(2900, 20);
+  EXPECT_FALSE(core.GateSlow());
+  run(2200, 2);
+  EXPECT_TRUE(core.GateSlow());
+  EXPECT_TRUE(core.BladeWanted());
+  EXPECT_TRUE(core.GateGo());
+  run(2900, 5);
+  EXPECT_FALSE(core.GateSlow());
+  // Off for a pause it slows nothing, and running down is no load.
+  run(2200, 2);
+  core.OnAction("mowing.pause");
+  run(1200, 2);
+  EXPECT_FALSE(core.GateSlow());
 }

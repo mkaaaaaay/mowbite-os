@@ -663,11 +663,25 @@ void LogicCore::SetObstacleMode(int setting, int mode_max) {
 }
 
 bool LogicCore::GateGo() const {
-  return !obstacle_part_.Holding();
+  return !obstacle_part_.Holding() && !(state_ == State::kMowing && mowing_.WaitsAtEdge());
 }
 
 bool LogicCore::GateSlow() const {
-  return obstacle_part_.Slow();
+  return obstacle_part_.Slow() || blade_load_.Labours();
+}
+
+void LogicCore::WatchBladeLoad() {
+  const bool before = blade_load_.Labours();
+  if (state_ == State::kMowing && BladeWanted() && hw_.blade.ok) {
+    blade_load_.OnSpeed(hw_.blade.rpm, hw_.time_s);
+  } else {
+    blade_load_.Off();
+  }
+  if (blade_load_.Labours() == before || !BladeWanted()) return;
+  char text[96];
+  std::snprintf(text, sizeof(text), "Mowing: the blade at %d rpm of its usual %.0f, %s", std::abs(hw_.blade.rpm),
+                blade_load_.Usual(), before ? "at full speed again" : "slower in dense grass");
+  Notify(text);
 }
 
 bool LogicCore::GateBack() const {
@@ -679,7 +693,8 @@ bool LogicCore::GateOn() const {
 }
 
 bool LogicCore::GateWanted() const {
-  return obstacle_part_.Armed() && (state_ == State::kMowing || state_ == State::kDriving ||
+  if (state_ == State::kMowing) return true;
+  return obstacle_part_.Armed() && (state_ == State::kDriving ||
                                     (state_ == State::kUndocking && undocking_.Leaving()) ||
                                     (state_ == State::kDocking && docking_part_.ObstacleLegNow()));
 }

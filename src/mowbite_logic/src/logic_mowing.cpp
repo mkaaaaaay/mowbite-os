@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "mowbite_logic/alarm_part.h"
 #include "mowbite_logic/mowing_part.h"
 
 namespace mowbite_logic {
@@ -102,6 +103,7 @@ void MowingPart::PrepareStart(CoreAccess core) {
   stopping_ = false;
   approached_ = false;
   blade_carry_ = carry_refused_ = false;
+  outside_ = back_inside_ = edge_respin_ = false;
   planner_silent_ = 0;
   announced_area_.clear();
   cut_.reset();
@@ -591,6 +593,11 @@ void MowingPart::TickBackwards(CoreAccess core) {
 }
 
 bool MowingPart::BladeReady(CoreAccess core, double now_s) {
+  // Outside it drives without the blade; back inside it waits for the blade to stop first.
+  if (outside_) {
+    spinup_since_.reset();
+    return !back_inside_;
+  }
   if (!core.config().mow_with_blade || core.config().mower_spinup_rpm <= 0 ||
       std::abs(core.hw().blade.rpm) >= core.config().mower_spinup_rpm) {
     spinup_since_.reset();
@@ -858,7 +865,38 @@ bool MowingPart::TurnBackGo(CoreFacts core) const {
   return turn_back_ && turn_back_->watched && !stopping_ && core.hw().telemetry_ok && !core.hw().blade_may_turn;
 }
 
+void MowingPart::OnMowingPose(CoreAccess core) {
+  const auto& pose = core.pose();
+  if (!pose) return;
+  const std::optional<double> by = OutsideBy(core.drivable(), pose->x, pose->y);
+  if (!by) return;
+  if (!outside_) {
+    if (*by <= kBladeOffOutside) return;
+    outside_ = true;
+    edge_respin_ = false;
+    if (LegMows()) {
+      char text[96];
+      std::snprintf(text, sizeof(text), "Mowing: %.2f m outside of the areas, the blade off until it is back", *by);
+      core.Notify(text);
+    }
+  }
+  back_inside_ = *by <= kBladeOnOutside;
+  // The board faults on an on while the blade still runs down.
+  if (!back_inside_ || core.hw().blade_may_turn) return;
+  outside_ = back_inside_ = false;
+  spinup_since_.reset();
+  edge_respin_ = LegDrives() && LegMows();
+}
+
 void MowingPart::TickTurnBack(CoreAccess core, double now_s) {
+  if (!outside_ || !back_inside_ || pause_ != 0) {
+    edge_since_.reset();
+  } else if (!edge_since_) {
+    edge_since_ = now_s;
+  } else if (now_s - *edge_since_ > kTurnBackWait) {
+    Pause(core, kPauseFault, Reason("BLADE_SPINUP_FAILED", "The blade did not stop at the edge to start anew"));
+  }
+  if (edge_respin_ && pause_ == 0 && !stopping_ && (!LegMows() || BladeReady(core, now_s))) edge_respin_ = false;
   if (turn_respin_ && pause_ == 0 && !stopping_ && (!LegMows() || BladeReady(core, now_s))) turn_respin_ = false;
   if (!turn_back_ || stopping_) return;
   TurnBack& back = *turn_back_;
@@ -920,8 +958,8 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
   const auto& mower = core.pose();
   stopping_ = false;
   turn_back_.reset();
-  if (turn_respin_) spinup_since_.reset();
-  turn_respin_ = false;
+  if (turn_respin_ || edge_respin_) spinup_since_.reset();
+  turn_respin_ = edge_respin_ = false;
   if (core.state() != State::kMowing || !LegDrives()) return;
   const bool follow = leg_ == Leg::kFollow;
   const bool detour = leg_ == Leg::kDetour;

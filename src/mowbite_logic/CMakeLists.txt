@@ -36,7 +36,7 @@ add_library(mowbite_logic_core STATIC src/reasons.cpp src/logic_core.cpp src/are
   src/logic_recording.cpp src/logic_run.cpp src/logic_calibration.cpp src/logic_setup.cpp src/logic_charge.cpp
   src/logic_align.cpp src/marker_dock.cpp src/logic_marker.cpp src/logic_release.cpp src/core_access.cpp src/logic_parts.cpp
   src/logic_schedule.cpp src/logic_continue.cpp src/logic_unattended.cpp src/logic_remote.cpp
-  src/logic_going_home.cpp
+  src/logic_going_home.cpp src/blade_load.cpp
   src/logic_undocking.cpp src/logic_docking.cpp src/logic_mowing.cpp src/logic_obstacle.cpp src/logic_sensors.cpp
   src/station_keep_out.cpp src/logic_manual.cpp src/docking_history.cpp src/logic_alarm.cpp
   src/dock_learner.cpp src/inactive_area.cpp src/new_defaults.cpp)
@@ -77,7 +77,7 @@ if(BUILD_TESTING)
     test/test_docking_history.cpp test/test_alarm.cpp test/test_dock_learner.cpp test/test_inactive_area.cpp
     test/test_new_defaults.cpp test/test_logic_continue.cpp
     test/test_logic_unattended.cpp
-    test/test_logic_remote.cpp)
+    test/test_logic_remote.cpp test/test_blade_load.cpp)
   target_link_libraries(mowbite_logic_test mowbite_logic_core)
 endif()
 

@@ -11,6 +11,11 @@
 
 namespace mowbite_logic {
 
+// m outside of the drivable areas the blade goes off at and may run again at. The follower ends the path at its
+// geofence_margin (0.5) only.
+constexpr double kBladeOffOutside = 0.25;
+constexpr double kBladeOnOutside = 0.10;
+
 // MOWING: the job, its session, pauses, the legs of the job and skips (logic_mowing.cpp). The calls are those of
 // LogicCore with the same names.
 class MowingPart {
@@ -143,6 +148,17 @@ class MowingPart {
   // It may go on: not back, the blade up to speed again.
   bool TurnOnGo() const {
     return !turn_back_ && !turn_respin_;
+  }
+  // Every pose while mowing: with base_link more than kBladeOffOutside (m) outside of the drivable areas the blade goes
+  // off and the path goes on, steering back; at kBladeOnOutside it stands until the blade is up to speed again.
+  void OnMowingPose(CoreAccess core);
+  // The blade is off for that.
+  bool Outside() const {
+    return outside_;
+  }
+  // The mower stands at the edge until the blade stopped and is up to speed again.
+  bool WaitsAtEdge() const {
+    return (outside_ && back_inside_ && LegMows()) || edge_respin_;
   }
   bool& skip_path() {
     return skip_path_;
@@ -364,6 +380,11 @@ class MowingPart {
   };
   std::optional<TurnBack> turn_back_;
   bool turn_respin_ = false;
+  // OnMowingPose: too far outside, back inside again but the blade still runs down, and the blade getting up to speed.
+  bool outside_ = false;
+  bool back_inside_ = false;
+  bool edge_respin_ = false;
+  std::optional<double> edge_since_;
   // Getting free of a place where the follower refused the turn at the start of a way (OUTSIDE with its ways), or on
   // an arc ahead of where a path got stuck (stuck): the poses of the way out, whether it goes back, the reason of the
   // way, since when it waits for the watch sensors; the tries at the place so far.

@@ -104,6 +104,7 @@ void LogicCore::OnHardwareStatus(const HardwareSnapshot& hw) {
   hw_ = hw;
   if (hw.telemetry_ok) telemetry_seen_ = true;
   recording_.recorder().SetDockContact(DockContact());
+  WatchBladeLoad();
   if (bumped) OnBumped(hw.time_s);
   // Back on the station the lawn counts as free again.
   if (DockContact()) ForgetBumped("the mower is on the station");
@@ -148,6 +149,7 @@ void LogicCore::OnPose(const PoseSnapshot& pose) {
   pose_before_jump_ = false;
   WatchDriveOn();
   if (state_ == State::kDocking) WatchMarkerNear();
+  if (state_ == State::kMowing) mowing_.OnMowingPose(CoreAccess(*this));
   if (state_ != State::kAreaRecording) return;
   recording_.recorder().OnPose(pose.x, pose.y, pose.heading, pose.position_accuracy, pose.orientation_valid,
                                pose.rtk_float);
@@ -959,7 +961,7 @@ bool LogicCore::BladeWanted() const {
   }
   // Backwards the blade stays off, from the wait for the watch on and on every path backwards of the plan: nothing
   // proves yet what the watch sensors make out behind the mower (G41), and a mower without them goes blind (G89).
-  if (mowing_.Reversing()) return false;
+  if (mowing_.Reversing() || mowing_.Outside()) return false;
   if (mowing_.spinup_since()) return true;
   return mowing_.LegMows();
 }
