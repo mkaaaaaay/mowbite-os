@@ -113,10 +113,10 @@ class Probe(SimProbe):
         speeds = [e for e in entries if "speed" in e and e["t"] > entries[-1]["t"] - 0.2]
         return entries[-1]["t"] if speeds and speeds[-1]["hex"] != ZERO else None
 
-    def cutting_now(self):
-        """Whether the newest blade frame fake_tron got turns the blade."""
-        frames = [e for e in self.recent() if "cutter" in e]
-        return bool(frames) and frames[-1]["cutter"] != 0
+    def cutting_again(self, since):
+        """Whether the blade went off after since (time of fake_tron) and the newest frame turns it again."""
+        frames = [e["cutter"] for e in self.received(since) if "cutter" in e]
+        return 0 in frames and frames[-1] != 0
 
 
 def history(type_):
@@ -212,6 +212,7 @@ class TestStackCrash(unittest.TestCase):
         # Both stay until after the crash: the restart finds neither file writable.
         os.mkdir(SESSION + ".tmp")
         os.mkdir(RESTART_HOLD + ".tmp")
+        TestStackCrash.paused = p.sim_time()
         p.act("mowing.pause")
         storage = p.event(since, "STORAGE", 10)
         self.assertEqual((storage or {}).get("file"), "os-session.json", storage)
@@ -233,7 +234,7 @@ class TestStackCrash(unittest.TestCase):
         container = container_pid(proc_info)
         offset = p.clock_offset()
         # After a pause the driver turns the blade on again only once blade_restart is over.
-        self.assertTrue(p.wait(p.cutting_now, 10), "the blade does not turn")
+        self.assertTrue(p.wait(lambda: p.cutting_again(TestStackCrash.paused), 10), "the blade does not turn")
         # Not in a stop at a corner: fake_tron holds a setpoint that moves the mower.
         t0 = p.wait(p.driving_now, 30)
         self.assertTrue(t0, "the mower does not drive")
