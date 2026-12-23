@@ -211,6 +211,13 @@ class TestDockReference(unittest.TestCase):
         time.sleep(1.0)
         self.assertTrue(p.hw.dock_contact)
         before, sim_since, since = p.truth(), sim_time(), len(p.events)
+        # Until the fixes meant the new place for contradiction_time the position is in doubt.
+        p.act(START)
+        refused = self.refused(since)
+        self.assertEqual(refused["reason"], "POSITION_ACCURACY", refused)
+        self.assertTrue(p.wait(lambda: abs(p.pose.y - 0.2) < 0.02 and p.pose.position_accuracy_at_heading <= 0.03, 10),
+                        (p.pose.y, p.pose.position_accuracy_at_heading))
+        since = len(p.events)
         p.act(START)
         refused = self.refused(since)
         self.assertEqual(refused["reason"], "REFERENCE_MISMATCH", refused)
@@ -229,6 +236,8 @@ class TestDockReference(unittest.TestCase):
         self.assert_still(before, sim_since)
         p.flags()
         self.assertTrue(p.wait(lambda: abs(p.truth()["y"]) < 0.01, 5), p.truth())
+        self.assertTrue(p.wait(lambda: abs(p.pose.y) < 0.02 and p.pose.position_accuracy_at_heading <= 0.03, 10),
+                        (p.pose.y, p.pose.position_accuracy_at_heading))
 
     def test_05_a_poor_position_on_the_station(self):
         p = self.probe
