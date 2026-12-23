@@ -475,7 +475,7 @@ TEST(L3FixesThatCount, AWrongRtkFixedAfterFloatIsNotTakenAtOnce) {
   w.accuracy = 0.06;
   w.Run(55.0, 0.0, 0.0);
   ASSERT_TRUE(w.est.OnFloat());
-  // Half a metre beside an estimate that rests on float: one RTK fixed alone moves nothing, and float goes on.
+  // Half a metre beside an estimate that rests on float: one RTK fixed alone moves nothing, but float counts no more.
   w.solution = kSolutionRtkFixed;
   w.accuracy = 0.02;
   w.fix_offset = Eigen::Vector2d(0.0, 0.5);
@@ -484,6 +484,14 @@ TEST(L3FixesThatCount, AWrongRtkFixedAfterFloatIsNotTakenAtOnce) {
   EXPECT_EQ(w.results, std::vector<FixResult>{FixResult::kContradicting});
   EXPECT_TRUE(w.est.OnFloat());
   EXPECT_LT(w.PositionError(), 0.02);
+  w.solution = kSolutionRtkFloat;
+  w.accuracy = 0.06;
+  w.fix_offset = Eigen::Vector2d::Zero();
+  w.Run(0.2, 0.0, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kNotFixed);
+  w.solution = kSolutionRtkFixed;
+  w.accuracy = 0.02;
+  w.fix_offset = Eigen::Vector2d(0.0, 0.5);
   // Fixes that stay there set the position as after any contradiction, and the jump is told.
   for (int i = 0; i < 200 && w.last() != FixResult::kContradictionReset; ++i) w.Run(0.02, 0.0, 0.0);
   ASSERT_EQ(w.last(), FixResult::kContradictionReset);
@@ -497,6 +505,65 @@ TEST(L3FixesThatCount, AWrongRtkFixedAfterFloatIsNotTakenAtOnce) {
   w.Run(10.0, 0.0, 0.0);
   EXPECT_EQ(w.last(), FixResult::kFused);
   EXPECT_TRUE(w.est.OnFloat());
+}
+
+// Every fix is near the estimate the ones before it moved.
+TEST(L3FixesThatCount, AWanderingRtkFloatEndsBeforeItIsFarOff) {
+  for (const double wander : {0.005, 0.01, 0.02, 0.05}) {
+    SCOPED_TRACE(wander);
+    EstimatorConfig config;
+    config.gate.float_counts = true;
+    World w(config);
+    w.Aligned();
+    w.solution = kSolutionRtkFloat;
+    w.accuracy = 0.05;
+    double worst = 0.0;
+    for (int i = 0; i < 580; ++i) {
+      w.fix_offset.y() += 0.1 * wander;
+      w.Run(0.1, 0.3, 0.0);
+      worst = std::max(worst, w.PositionError());
+    }
+    EXPECT_LT(worst, kFloatMaxPull + 0.02);
+    EXPECT_EQ(w.last(), FixResult::kNotFixed);
+    // From there on the accuracy tells that nothing counts.
+    EXPECT_GT(w.est.PositionAccuracy(w.t), 0.2);
+  }
+}
+
+// One noisy fix is left out, the good ones after it count again.
+TEST(L3FixesThatCount, OneRtkFloatTooFarOffDoesNotEndTheRest) {
+  EstimatorConfig config;
+  config.gate.float_counts = true;
+  World w(config);
+  w.Aligned();
+  w.solution = kSolutionRtkFloat;
+  w.accuracy = 0.09;
+  w.Run(5.0, 0.3, 0.0);
+  ASSERT_EQ(w.last(), FixResult::kFused);
+  w.fix_offset = Eigen::Vector2d(0.0, kFloatMaxPull + 0.02);
+  w.results.clear();
+  while (w.results.empty()) w.Run(0.02, 0.3, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kNotFixed);
+  w.fix_offset = Eigen::Vector2d::Zero();
+  w.Run(1.0, 0.3, 0.0);
+  EXPECT_EQ(w.last(), FixResult::kFused);
+  EXPECT_LT(w.PositionError(), 0.02);
+}
+
+// Noise around the right place adds up to nothing.
+TEST(L3FixesThatCount, ASteadyRtkFloatGoesOnForItsWholeTime) {
+  EstimatorConfig config;
+  config.gate.float_counts = true;
+  World w(config);
+  w.Aligned();
+  w.solution = kSolutionRtkFloat;
+  w.accuracy = 0.06;
+  for (int i = 0; i < 59; ++i) {
+    w.fix_offset.y() = i % 2 == 0 ? 0.08 : -0.08;
+    w.Run(1.0, 0.3, 0.0);
+    ASSERT_EQ(w.last(), FixResult::kFused) << i;
+  }
+  EXPECT_LT(w.PositionError(), 0.1);
 }
 
 TEST(L3FixesThatCount, AnAntennaMovedAtRestIsNotPlacedBehindRtkFloat) {

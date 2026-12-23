@@ -157,8 +157,10 @@ FixResult Estimator::AddFix(const GnssFix& fix, double t) {
     const double accuracy = std::max(fix.accuracy, kFloatMinAccuracy);
     if (!gate_.Bridges(t, antenna, AntennaPosition(then.state, Lever(then.tilt)))) return FixResult::kNotFixed;
     if (Contradicts(antenna, accuracy, then)) return FixResult::kContradicting;
-    gate_.Bridged(t);
+    if (gate_.PullsTooFar(antenna - AntennaPosition(then.state, Lever(then.tilt)))) return FixResult::kNotFixed;
+    const Eigen::Vector2d before = filter_.state().head<2>();
     Fuse(antenna, accuracy, then, t, false);
+    gate_.Bridged(t, filter_.state().head<2>() - before);
     return FixResult::kFused;
   }
   const auto course_then = [&] { return MomentAt(then_time - 0.5 * fix.motion_window); };
@@ -166,8 +168,6 @@ FixResult Estimator::AddFix(const GnssFix& fix, double t) {
   // A new warmup starts the track again; an outlier is no part of it.
   if (result == FixResult::kRestarted || result == FixResult::kOutlierReset) track_.Clear();
   if (result != FixResult::kOutlier) track_.Add(antenna, t);
-  // An RTK fixed far from an estimate that rests on RTK float speaks against that float.
-  if (result == FixResult::kOutlier && OnFloat()) gate_.SpendFloat();
   // Contradicting fixes count together only where they mean one place, as far as the way since the last one tells.
   const Eigen::Vector2d off = antenna - AntennaPosition(then.state, Lever(then.tilt));
   const bool same_place = (off - contradicted_by_).norm() <=
@@ -239,6 +239,8 @@ FixResult Estimator::AddFix(const GnssFix& fix, double t) {
   }
   if (result == FixResult::kContradicting || result == FixResult::kOutlier) {
     Disagree(antenna, MomentAt(then_time));
+    // It speaks against the RTK float the estimate rests on.
+    if (OnFloat()) gate_.SpendFloat();
   } else {
     disagreeing_ = 0;
     doubt_ = 0.0;

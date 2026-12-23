@@ -118,8 +118,9 @@ mowbite_localization:
     # more, or less down to 0, are learned on the drive.
     gnss_latency: 0.0
     # RTK float bridges a position that RTK fixed set while its accuracy is 0.10 m and max_position_accuracy or
-    # better and it agrees with the estimate, for 60 s at most until RTK fixed counts again, and never sets the
-    # heading: only where the driver gives float the receiver's own estimate of its error for that epoch.
+    # better and it agrees with the estimate, for 60 s and 0.20 m at most until RTK fixed counts again. One that
+    # contradicts ends it. It never sets the heading: only where the driver gives float the receiver's own estimate
+    # of its error for that epoch.
     rtk_float_counts: <platform>
 
 mowbite_logic:

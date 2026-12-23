@@ -12,10 +12,12 @@ constexpr uint8_t kSolutionRtkFloat = 3;
 constexpr uint8_t kSolutionRtkFixed = 4;
 // RTK float counts at this accuracy (m) or better, whatever max_accuracy allows, and is taken as
 // no better than kFloatMinAccuracy. It counts for kFloatMaxTime s from its first fix this accurate, then only after
-// an RTK fixed that the estimate took.
+// an RTK fixed that the estimate took. Float can wander slowly without ever contradicting the estimate it moves: it
+// counts no longer than its place is within kFloatMaxPull m of where the way since the last RTK fixed alone leads.
 constexpr double kFloatMaxAccuracy = 0.10;
 constexpr double kFloatMinAccuracy = 0.05;
 constexpr double kFloatMaxTime = 60.0;
+constexpr double kFloatMaxPull = 0.20;
 
 // A GNSS position of the antenna in the map frame, with the velocity of the antenna if the receiver gave one.
 struct GnssFix {
@@ -73,10 +75,18 @@ class FixGate {
   // Whether an RTK float at time t may bridge: GNSS set the estimate, the last fix that counted is younger than
   // restart_gap and the float is no outlier against expected.
   bool Bridges(double t, const Eigen::Vector2d& antenna, const Eigen::Vector2d& expected) const;
-  // The estimate took the RTK float of time t.
-  void Bridged(double t) { last_accepted_ = t; }
+  // Whether an RTK float this far (m) from the estimate wants more than kFloatMaxPull in all.
+  bool PullsTooFar(const Eigen::Vector2d& off) const { return !((pull_ + off).norm() <= kFloatMaxPull); }
+  // The estimate took the RTK float of time t, which moved it by moved (m).
+  void Bridged(double t, const Eigen::Vector2d& moved) {
+    last_accepted_ = t;
+    pull_ += moved;
+  }
   // The estimate took an RTK fixed: RTK float may bridge anew.
-  void FixedCounted() { float_since_.reset(); }
+  void FixedCounted() {
+    float_since_.reset();
+    pull_.setZero();
+  }
   // RTK float counts no more until FixedCounted.
   void SpendFloat();
   // What a fix that can count does at time t; expected is where the estimate puts the antenna.
@@ -106,6 +116,8 @@ class FixGate {
   std::optional<double> last_accepted_;
   // Time of the first RTK float accurate enough since the estimate last took an RTK fixed; minus infinity once spent.
   std::optional<double> float_since_;
+  // m RTK float moved the estimate by since then.
+  Eigen::Vector2d pull_ = Eigen::Vector2d::Zero();
 };
 
 }  // namespace mowbite_localization
