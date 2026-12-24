@@ -181,6 +181,19 @@ class FlashTest(FirmwareBase):
         self.assertTrue(self.held())
         self.assertEqual((shown["last"]["result"], shown["last"]["reason"]), ("failed", "WRITE_FAILED"))
 
+    def test_a_board_that_told_its_version_before_has_to_tell_it_again(self):
+        self.flash()
+        told = {board: version for board, version in self.boards.versions.items() if board != "rtk"}
+        proof = json.dumps({"id": firmware_hold.read(self.paths)["id"], "boards": told, "source": "listed",
+                            "stop": "released", "link": True, "link_fault": None, "positions": True})
+        self.write(self.paths.firmware_proof, proof)
+        self.updater.firmware_due()
+        self.assertTrue(self.held())
+        self.assertEqual(self.updater.firmware()["job"]["phase"], "starting")
+        self.prove()
+        self.updater.firmware_due()
+        self.assertFalse(self.held())
+
     def test_each_part_of_the_proof_is_needed(self):
         self.flash()
         for lack in ({"link": False}, {"stop": "pressed"}, {"source": "none"}, {"source": ""}, {"cutter": None},
@@ -464,6 +477,19 @@ class OsTest(FirmwareBase):
         self.assertEqual(tool.state["last"]["reason"], "INTERRUPTED")
         self.assertIn("it stays", tool.state["last"]["message"])
         self.assertEqual(self.updater.installer.previous(), A)
+
+    def test_after_a_cut_update_between_two_blind_ones_the_os_stays_off(self):
+        self.os_api(API - 1)
+        os.makedirs(self.paths.os.of(B))
+        self.write(os.path.join(self.paths.os.of(B), "bundle.json"), json.dumps({"api": API - 1}))
+        self.lock()
+        files.set_link(self.paths.os.current, B)
+        for runs in (False, True):
+            (self.fake.start if runs else self.fake.stop)()
+            self.write(self.paths.os.pending, json.dumps({"id": "x", "to": B, "from": A, "ran": True}))
+            self.host().recover(start_stopped=True)
+            self.assertFalse(self.fake.running, runs)
+        self.assertTrue(self.held())
 
     # Only a flash by hand leads here: nothing in that OS keeps the mower still.
     def test_a_blind_os_that_runs_is_stopped(self):

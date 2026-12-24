@@ -355,8 +355,6 @@ class Installer:
         self.prune()
         return True
 
-    # current -> revision, previous -> the one before. (True, line) when the OS came up healthy; else it goes back to
-    # the one before and gives (False, why). An error on the way goes back as well and is raised after that.
     # Whether revision is an OS that may not run now: it does not look at the firmware hold that stands.
     def _blind(self, revision):
         return (self.place.component == "os" and bool(revision)
@@ -384,6 +382,8 @@ class Installer:
         log(line)
         return line
 
+    # current -> revision, previous -> the one before. (True, line) when the OS came up healthy; else it goes back to
+    # the one before and gives (False, why). An error on the way goes back as well and is raised after that.
     def switch(self, revision, on_started=lambda: None):
         self.refuse_blind(revision)
         before = self.current()

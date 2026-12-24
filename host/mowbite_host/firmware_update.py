@@ -425,12 +425,13 @@ class FirmwareUpdates:
     @staticmethod
     def _unproven(job, proof):
         boards = proof.get("boards") if isinstance(proof.get("boards"), dict) else {}
-        needed = {*DRIVER_BOARDS, *boards, *(one for one in (job["board"],) if one)}
+        before = job.get("before") or {}
+        needed = {*DRIVER_BOARDS, *boards, *before, *(one for one in (job["board"],) if one)}
         silent = sorted(one for one in needed if not isinstance(boards.get(one), str) or not boards[one])
         if silent:
             return f"{', '.join(silent)} tells no version", "BOARD_SILENT", "starting"
         for board in needed:
-            expected = job["to"] if board == job["board"] else (job.get("before") or {}).get(board)
+            expected = job["to"] if board == job["board"] else before.get(board)
             if expected and boards[board] != expected:
                 return f"{board} tells {boards[board]}, not {expected}", "WRITE_FAILED", None
         if proof.get("source") not in SOURCES:
