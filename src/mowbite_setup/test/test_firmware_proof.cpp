@@ -133,6 +133,12 @@ TEST_F(FirmwareProofTest, AnotherVersionNeedsEverythingAgain) {
   EXPECT_EQ(Body()["boards"], json::parse(R"({"chassis": "0.6.36", "cutter": "0.6.34"})"));
   proof_.OnFirmware({{"chassis", "0.6.37"}});
   EXPECT_EQ(Body()["stop"], "waiting");
+  // Also when the driver started in between.
+  PressAndRelease();
+  proof_.OnFirmware({{"chassis", ""}});
+  EXPECT_EQ(Body()["stop"], "released");
+  proof_.OnFirmware({{"chassis", "0.6.38"}});
+  EXPECT_EQ(Body()["stop"], "waiting");
   EXPECT_EQ(Body()["source"], "listed");
 }
 

@@ -54,10 +54,12 @@ void FirmwareProof::OnSource(const std::string& source) {
 
 void FirmwareProof::OnFirmware(const std::map<std::string, std::string>& boards) {
   for (const auto& [board, version] : boards) {
-    std::string& known = boards_[board];
+    boards_[board] = version;
     // A driver that starts names no version for a while.
-    if (!known.empty() && !version.empty() && known != version) Restart();
-    known = version;
+    if (version.empty()) continue;
+    std::string& told = told_[board];
+    if (!told.empty() && told != version) Restart();
+    told = version;
   }
 }
 

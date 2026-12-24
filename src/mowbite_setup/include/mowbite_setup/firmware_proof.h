@@ -60,6 +60,8 @@ class FirmwareProof {
 
   mowbite_hold::FirmwareHold hold_;
   std::map<std::string, std::string> boards_;
+  // The last version each board told, also while it tells none now.
+  std::map<std::string, std::string> told_;
   std::string firmware_source_;
   Seen stop_ = Seen::kNothing;
   double stop_at_ = -1;
