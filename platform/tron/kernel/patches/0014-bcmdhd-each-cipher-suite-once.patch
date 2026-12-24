@@ -1,0 +1,17 @@
+bcmdhd: each cipher suite once
+
+cfg80211 of 6.12.123 refuses a wiphy that lists a cipher suite twice, and
+the driver then registers no interface at all. BIP-GMAC-128 and -256 come
+with MFP already, which the Makefile always sets.
+
+diff --git a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_cfg80211.c b/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_cfg80211.c
+--- a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_cfg80211.c
++++ b/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_cfg80211.c
+@@ -1441,7 +1441,5 @@
+ #ifdef WL_GCMP
+ 	WLAN_CIPHER_SUITE_GCMP,
+ 	WLAN_CIPHER_SUITE_GCMP_256,
+-	WLAN_CIPHER_SUITE_BIP_GMAC_128,
+-	WLAN_CIPHER_SUITE_BIP_GMAC_256,
+ #endif /* WL_GCMP */
+ };
