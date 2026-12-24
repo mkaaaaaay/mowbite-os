@@ -135,7 +135,9 @@ corrections from the expected source, otherwise `RTK_FLOAT`.
 - **Hold (`hold_file`):** Read the hold file configured via the `hold_file` parameter (`mowbite_hold/hold.h`; an
   unreadable file also counts as held). While held, set `hold` in `hw/status` and refuse drive and blade requests
   without raising an emergency (the refusal text must include `"held"`, with `emergency_reason` 0); charging continues
-  normally.
+  normally. `HoldWatch` also reads the firmware hold, `firmware-hold.json` in the same directory: it means that the
+  firmware of a board is not finished, has no end in time, and holds in the same way for as long as the file exists.
+  STOP and the other inputs must keep reporting meanwhile, because pressing and releasing STOP is part of its proof.
 - **Startup window:** Until the first sample of a required sensor or the first board version report arrives, the driver
   may reject drive and blade requests without triggering an emergency, up to a fixed startup timeout (`tron_mcu`:
   `imu_start_timeout`, 3 s for the version). After that timeout, the driver must either accept requests or report an
@@ -295,7 +297,8 @@ contract test validates strictly through `hw/*`:
 - `h` (stop) and `i` (lift): stay latched until released; `ia`: release with an outdated `latch_count` rejected
 - `ib`: per-input reporting works (when `hw/inputs` is supported)
 - `j`: host latches only its own reason bits
-- `k`: a hold (`hold_file`, 1.3) blocks blade and drive without triggering an emergency
+- `k`: a hold (`hold_file`, 1.3) blocks blade and drive without triggering an emergency; `kb`: so does the firmware
+  hold beside it, also when it is unreadable
 - `l`, `m`, `n`: `wheels_at_rest` and `blade_at_rest` remain false without proof and turn true only after the platform
   stop times
 

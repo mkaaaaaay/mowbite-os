@@ -47,6 +47,7 @@ void LogicNode::UpdateBlade() {
     // A lock the setup program closed ends drives and stops the blade like a missing safety measurement.
     lock_watch_->Poll();
     ended = TellSafetyLocked() || ended;
+    core_.Call<&LogicCore::SetFirmwareHold>(firmware_watch_->Poll().closed);
     UpdateBladeLocked();
   }
   if (!stalled && !ended) return;

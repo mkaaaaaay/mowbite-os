@@ -80,6 +80,9 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
       data_dir_.empty() ? "" : data_dir_ + "/" + mowbite_hold::kSafetyLockFile);
   lock_watch_->Poll();
   RestoreHold();
+  firmware_watch_ = std::make_unique<mowbite_hold::FirmwareHoldWatch>(
+      data_dir_.empty() ? "" : data_dir_ + "/" + mowbite_hold::kFirmwareHoldFile);
+  core_.Call<&LogicCore::SetFirmwareHold>(firmware_watch_->Poll().closed);
   RestoreDataRollback();
   LoadLogicParams();
   LoadGeometryEntries();

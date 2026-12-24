@@ -1,12 +1,12 @@
 #ifndef MOWBITE_HOLD_LOCK_H
 #define MOWBITE_HOLD_LOCK_H
 
-#include <sys/types.h>
-
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
+
+#include "mowbite_hold/file_io.h"
 
 namespace mowbite_hold {
 
@@ -77,22 +77,10 @@ class SafetyLockWatch {
   }
 
  private:
-  struct Identity {
-    dev_t dev = 0;
-    ino_t ino = 0;
-    off_t size = 0;
-    int64_t mtime_s = 0;
-    int64_t mtime_ns = 0;
-    bool operator==(const Identity& other) const {
-      return dev == other.dev && ino == other.ino && size == other.size && mtime_s == other.mtime_s &&
-             mtime_ns == other.mtime_ns;
-    }
-  };
-
   void Merge();
 
   std::string path_;
-  std::optional<Identity> seen_;
+  std::optional<FileIdentity> seen_;
   SafetyLock file_;
   bool unwritten_ = false;
   SafetyLock lock_;

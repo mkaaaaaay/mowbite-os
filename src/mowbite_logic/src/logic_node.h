@@ -59,6 +59,7 @@
 #include <mowbite_gnss/geodesy.h>
 #include <mowbite_hold/file_io.h>
 #include <mowbite_hold/file_writer.h>
+#include <mowbite_hold/firmware.h>
 #include <mowbite_hold/hold.h>
 #include <mowbite_hold/lock.h>
 #include <mowbite_hold/restart.h>
@@ -561,6 +562,7 @@ class LogicNode : public rclcpp::Node {
   std::optional<std::string> safety_date_;
   bool charge_stop_ = false;
   std::unique_ptr<mowbite_hold::SafetyLockWatch> lock_watch_;
+  std::unique_ptr<mowbite_hold::FirmwareHoldWatch> firmware_watch_;
   std::optional<bool> safety_told_;
   // Height range of hw/capabilities, none until they came; the height of the blade's run, taken at its start.
   bool blade_height_control_ = false;

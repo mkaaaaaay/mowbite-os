@@ -1,9 +1,8 @@
 #include "mowbite_hold/hold.h"
 
-#include <sys/stat.h>
-
 #include <algorithm>
 #include <cerrno>
+#include <filesystem>
 #include <nlohmann/json.hpp>
 
 #include "mowbite_hold/file_io.h"
@@ -102,24 +101,34 @@ int64_t HoldTimer::Until(double now_mono) const {
   return record_->until;
 }
 
-HoldWatch::HoldWatch(std::string path) : path_(std::move(path)) {
+HoldWatch::HoldWatch(const std::string& path)
+    : path_(path),
+      firmware_(path.empty() ? "" : (std::filesystem::path(path).parent_path() / kFirmwareHoldFile).string()) {
 }
 
 HoldView HoldWatch::Poll(double now_mono, int64_t now_wall) {
   if (path_.empty()) return {};
-  struct stat st {};
-  if (::stat(path_.c_str(), &st) != 0) {
-    const int e = errno;
+  HoldView view = PollHold(now_mono, now_wall);
+  const FirmwareHold& firmware = firmware_.Poll();
+  if (firmware.closed) {
+    view.held = true;
+    view.firmware = FirmwareHoldText(firmware);
+  }
+  return view;
+}
+
+HoldView HoldWatch::PollHold(double now_mono, int64_t now_wall) {
+  int e = 0;
+  const auto id = IdentityOf(path_, &e);
+  if (!id) {
     seen_.reset();
     timer_.Clear();
     unreadable_ = e != ENOENT;
     if (!unreadable_) return {};
     error_ = "cannot stat " + path_ + ": " + ErrorText(e);
-    return {true, true, 0, error_};
+    return {true, true, 0, error_, {}};
   }
-  const Identity id{st.st_dev, st.st_ino, st.st_size, static_cast<int64_t>(st.st_mtim.tv_sec),
-                    static_cast<int64_t>(st.st_mtim.tv_nsec)};
-  if (!seen_ || !(*seen_ == id)) {
+  if (!seen_ || !(*seen_ == *id)) {
     seen_ = id;
     const HoldFile file = ReadHoldFile(path_);
     timer_.Clear();
@@ -129,7 +138,7 @@ HoldView HoldWatch::Poll(double now_mono, int64_t now_wall) {
     if (file.state == HoldFile::State::kMissing) seen_.reset();
     if (file.state == HoldFile::State::kRecord) timer_.Start(file.record, now_mono, now_wall);
   }
-  if (unreadable_) return {true, true, 0, error_};
+  if (unreadable_) return {true, true, 0, error_, {}};
   HoldView view;
   view.held = timer_.Active(now_mono);
   view.until = timer_.Until(now_mono);

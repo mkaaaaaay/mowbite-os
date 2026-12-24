@@ -76,7 +76,7 @@ struct mowbite_journal::CoreTraits<mowbite_safety::SafetyFilter> {
                           &F::SetMaxPositionAccuracy, &F::OnCommand, &F::Tick, &F::TakeLatchRequest, &F::OnRelease,
                           &F::OnRestartHold, &F::OnDockPose, &F::OnReleaseAnswer, &F::OnSetupMotion,
                           &F::OnSafetyLock, &F::SetBodyRadius, &F::OnRest, &F::OnLogicState,
-                          &F::OnStop, &F::OnBlade, &F::SetRtkFloat);
+                          &F::OnStop, &F::OnBlade, &F::SetRtkFloat, &F::OnFirmwareHold);
   // The map with its names, for a copy of a journal without its place (mowbite_replay anonymize).
   template <typename A>
   static void Anonymize(A& a) {

@@ -1,11 +1,12 @@
 #ifndef MOWBITE_HOLD_HOLD_H
 #define MOWBITE_HOLD_HOLD_H
 
-#include <sys/types.h>
-
 #include <cstdint>
 #include <optional>
 #include <string>
+
+#include "mowbite_hold/file_io.h"
+#include "mowbite_hold/firmware.h"
 
 namespace mowbite_hold {
 
@@ -75,33 +76,32 @@ struct HoldView {
   // unix s, 0 when not held or unreadable.
   int64_t until = 0;
   std::string error;
+  // Why the firmware hold beside the file holds as well (firmware.h), empty while it is open. It has no end in time.
+  std::string firmware;
+
+  // Whether both are told alike in a log.
+  bool SameAs(const HoldView& other) const {
+    return held == other.held && unreadable == other.unreadable && until == other.until && firmware == other.firmware;
+  }
 };
 
-// The drivers' view of the file: one stat per poll, read again only when the file changed.
+// The drivers' view of the file and of the firmware hold in the same folder, so that no driver knows only one of them:
+// one stat each per poll, read again only when the file changed.
 class HoldWatch {
  public:
   // An empty path never holds.
-  explicit HoldWatch(std::string path);
+  explicit HoldWatch(const std::string& path);
   HoldView Poll(double now_mono, int64_t now_wall);
   const std::string& path() const {
     return path_;
   }
 
  private:
-  struct Identity {
-    dev_t dev = 0;
-    ino_t ino = 0;
-    off_t size = 0;
-    int64_t mtime_s = 0;
-    int64_t mtime_ns = 0;
-    bool operator==(const Identity& other) const {
-      return dev == other.dev && ino == other.ino && size == other.size && mtime_s == other.mtime_s &&
-             mtime_ns == other.mtime_ns;
-    }
-  };
+  HoldView PollHold(double now_mono, int64_t now_wall);
 
   std::string path_;
-  std::optional<Identity> seen_;
+  FirmwareHoldWatch firmware_;
+  std::optional<FileIdentity> seen_;
   HoldTimer timer_;
   bool unreadable_ = false;
   std::string error_;

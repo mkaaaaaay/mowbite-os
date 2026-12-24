@@ -181,6 +181,28 @@ TEST_F(HoldDir, WatchWithoutPathNeverHolds) {
   EXPECT_FALSE(watch.Poll(0, kNow).held);
 }
 
+TEST_F(HoldDir, TheFirmwareHoldBesideItHoldsWithoutAnEnd) {
+  HoldWatch watch(path_);
+  EXPECT_FALSE(watch.Poll(0, 1000).held);
+  const std::string firmware = dir_ + "/" + kFirmwareHoldFile;
+  std::ofstream(firmware) << R"({"id": "ab12", "board": "cutter"})";
+  HoldView view = watch.Poll(1, 1001);
+  EXPECT_TRUE(view.held);
+  EXPECT_FALSE(view.unreadable);
+  EXPECT_EQ(view.until, 0);
+  EXPECT_NE(view.firmware.find("cutter"), std::string::npos);
+  // Longer than any hold of an update, and also once that one ended.
+  EXPECT_TRUE(watch.Poll(10.0 * kMaxHoldSeconds, 1001).held);
+  std::ofstream(path_) << HoldText({2000, 1000, ""});
+  EXPECT_EQ(watch.Poll(2, 1002).until, 2000);
+  std::filesystem::remove(path_);
+  EXPECT_TRUE(watch.Poll(3, 1003).held);
+  std::filesystem::remove(firmware);
+  view = watch.Poll(4, 1004);
+  EXPECT_FALSE(view.held);
+  EXPECT_EQ(view.firmware, "");
+}
+
 TEST_F(HoldDir, WatchHoldsWhileTheFileSays) {
   HoldWatch watch(path_);
   EXPECT_FALSE(watch.Poll(0, kNow).held);

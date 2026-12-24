@@ -13,7 +13,9 @@
 #include <vector>
 
 #include "mowbite_hold/lock.h"
+#include "mowbite_setup/firmware_proof.h"
 #include "mowbite_setup/layer.h"
+#include "mowbite_setup/link_sum.h"
 #include "mowbite_setup/steps.h"
 
 namespace mowbite_setup {
@@ -97,19 +99,6 @@ struct Capabilities {
   // board and board_variant of hw/capabilities.
   std::string board;
   std::string board_variant;
-};
-
-// hw/link_stats: counts since the start of the driver, stamp in s of its clock.
-struct LinkCounts {
-  double stamp = 0;
-  uint64_t checksum_errors = 0;
-  uint64_t length_errors = 0;
-  uint64_t unknown_frames = 0;
-  std::map<std::string, uint64_t> frames;
-  std::map<uint16_t, uint64_t> unknown;
-  uint32_t clear_seq = 0;
-  // When clear_seq went to the board, s of the clock of stamp; 0 unknown.
-  double clear_stamp = 0;
 };
 
 // setup/firmware_measure while a step with firmware runs.
@@ -241,6 +230,13 @@ class Program {
   void SetTrack(double track);
   // firmware.cpp. hw/link_stats; now monotonic s.
   void OnLinkStats(const LinkCounts& counts, double now);
+  // The firmware hold: no step moves and nothing restarts the OS. Its proof goes to the file of the text; not written,
+  // it is told again.
+  void SetFirmwareHold(const mowbite_hold::FirmwareHold& hold);
+  // The firmware of a board another driver than the one of hw/capabilities speaks to.
+  void OnBoardFirmware(const std::string& board, const std::string& version);
+  std::optional<std::string> TakeProof();
+  void ProofNotWritten();
   // firmware_measure_force of the program: the measurement is offered for listed firmware too and writes nothing.
   void SetMeasureForce(bool force);
   // setup/firmware_measure to send now (10 Hz), and once the step whose end to send with active false.
@@ -380,17 +376,6 @@ class Program {
     json rounds = json::array();
     // The step firmware: counts and runs of the measurement (firmware.cpp).
     json measure;
-  };
-  // The link counts summed up since a mark: errors over all of it, frames and seconds only between two hw/link_stats
-  // of one driver, for the rates.
-  struct LinkSum {
-    uint64_t checksum_errors = 0;
-    uint64_t length_errors = 0;
-    uint64_t unknown_frames = 0;
-    std::map<std::string, uint64_t> frames;
-    std::map<uint16_t, uint64_t> unknown;
-    double seconds = 0;
-    int messages = 0;
   };
   // Where a part of a step latch is.
   enum class Latch { kRest, kHeld, kClear, kSettle };
@@ -799,6 +784,9 @@ class Program {
   void TickLink(double now, double wall);
   json LinkValues(const LinkSum& sum, const Step& step, bool final) const;
   // The first value of LinkValues outside of its bounds, as fields of LIMIT; nothing when all hold.
+  void JudgeProof();
+  // The refusal while an update or the firmware hold holds the mower.
+  std::optional<Refusal> HoldRefused() const;
   std::optional<json> LinkFault(const LinkSum& sum, const Step& step) const;
   void TickLatch(double now, double wall);
   void LatchPartDone(double now, double wall);
@@ -1000,6 +988,7 @@ class Program {
   // Ids of unknown modules the step link of the run saw; later ones fail the step firmware.
   std::set<uint16_t> link_ids_;
   std::optional<LinkCounts> link_last_;
+  FirmwareProof proof_;
   double link_at_ = -1;
   std::optional<std::string> measure_end_;
 };

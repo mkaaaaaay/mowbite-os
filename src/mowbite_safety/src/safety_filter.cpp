@@ -22,6 +22,7 @@ constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 constexpr double kDockMaxForward = 0.17;
 // s of growth a command may take at most: the follower sends every 0.05 s, the app every 0.1 s.
 constexpr double kRampStep = 0.1;
+constexpr const char* kFirmwareHeld = "the firmware of a board is not finished";
 constexpr const char* kLockClosed = "the setup program closed the lock: a safety check failed";
 
 // Towards target from prev, growing by step at most; less, and the other direction from zero.
@@ -332,6 +333,7 @@ std::string SafetyFilter::DockFenceProblem(double x, double y) const {
 std::string SafetyFilter::MoveProblem(Source source, double linear, double angular, double quiet, double now,
                                       bool* conflict) {
   if (emergency_) return "emergency";
+  if (firmware_held_) return kFirmwareHeld;
   // Backwards it would leave the strip it checked (G9: behind the mower is not watched everywhere).
   if (source == Source::kCalibration && linear < 0) return "the calibration drives forward only";
   if (source == Source::kAlign && (linear < 0 || angular != 0)) return "the alignment drives straight forwards only";
@@ -475,7 +477,8 @@ std::optional<Twist2> SafetyFilter::Tick(double now) {
   // The alignment stops here too when its pose goes, its time runs out or it leaves its circle (FENCE).
   const bool align_stops = moving_ == Source::kAlign && align_start_ &&
                            (!AlignProblem(now).empty() || !AlignMoveProblem(now).empty());
-  if (emergency_ || !ImuFresh(now) || (setup && (setup_spent_ || !SetupProblem(now).empty())) || align_stops) {
+  if (emergency_ || firmware_held_ || !ImuFresh(now) ||
+      (setup && (setup_spent_ || !SetupProblem(now).empty())) || align_stops) {
     moving_.reset();
     return Twist2{};
   }
@@ -524,6 +527,10 @@ void SafetyFilter::OnSafetyLock(bool closed, bool unreadable, uint32_t failures)
     Latch(kReasonHighLevel, kLockClosed);
   }
   lock_failures_ = failures;
+}
+
+void SafetyFilter::OnFirmwareHold(bool closed) {
+  firmware_held_ = closed;
 }
 
 bool SafetyFilter::LockClosed() const {

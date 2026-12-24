@@ -206,6 +206,9 @@ class SafetyFilter {
   // closed lock after the start only takes the count. An open lock or an unreadable file keeps the count, so closing
   // again with the same count (the summary of the setup program) latches nothing. A release does not open the lock.
   void OnSafetyLock(bool closed, bool unreadable, uint32_t failures);
+  // The firmware hold (mowbite_hold/firmware.h): while closed no source moves the mower, the setup and the joystick
+  // included, and one that does stops. No emergency and no latch: STOP and its release go on beside it.
+  void OnFirmwareHold(bool closed);
   // The own latch for hw/emergency: once when it is new, again every second while hw/status does not show it.
   std::optional<LatchRequest> TakeLatchRequest(double now);
   // A release asked for by the logic: refused while tilted or without an IMU sample; else the own latch is gone, every
@@ -351,6 +354,7 @@ class SafetyFilter {
   double out_s_ = 0;
   uint32_t latched_ = 0;
   bool restart_hold_ = false;
+  bool firmware_held_ = false;
   bool lock_closed_ = false;
   // failures of the last closed lock, 0 after an open one at the start, none before the first look.
   std::optional<uint32_t> lock_failures_;

@@ -60,6 +60,9 @@ SESSION_FILE = "os-session.json"
 STOP_CLEAR_MARK_FILE = "stop-clear-mark"
 # Written by the setup program (mowbite_hold/lock.h): a lock closed under a newer image stays closed after a way back.
 SAFETY_LOCK_FILE = "safety_lock.json"
+# The firmware hold of mowbite-host and the proof of the setup program for it (mowbite_hold/firmware.h): what a board
+# holds does not change with the data.
+FIRMWARE_FILES = ("firmware-hold.json", "firmware-proof.json")
 # Photos of emergencies by mowbite_obstacles (EmergencyPhotos): never in a backup, so a way back neither brings old
 # ones back nor takes new ones away.
 EMERGENCY_PHOTOS = "emergency_photos"
@@ -128,7 +131,7 @@ def image_schema():
 def kept_out(name):
     """Not data: never backed up, never replaced by a way back."""
     return (name in (LOCK_FILE, HOLD_FILE, SCHEMA_FILE, ROLLBACK_NOTE, RESTART_HOLD_FILE, SESSION_FILE,
-                     STOP_CLEAR_MARK_FILE, SAFETY_LOCK_FILE, EMERGENCY_PHOTOS)
+                     STOP_CLEAR_MARK_FILE, SAFETY_LOCK_FILE, EMERGENCY_PHOTOS, *FIRMWARE_FILES)
             or name.startswith(BACKUP) or name.endswith(TEMP))
 
 

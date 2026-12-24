@@ -184,7 +184,7 @@ std::vector<Refusal> Program::DriveProblems(const Step& step, double now) const 
     problems.push_back(Refuse("BUSY", "The mower is in " + world_.state, {{"state", world_.state}}));
   }
   if (learning_) problems.push_back(Refuse("BUSY", "The driver learns its inputs"));
-  if (hardware_.hold) problems.push_back(Refuse("BUSY", "An update holds the mower", {{"state", "HOLD"}}));
+  if (auto held = HoldRefused()) problems.push_back(std::move(*held));
   if (auto waits = WaitRefused()) {
     problems.push_back(std::move(*waits));
   } else if (restart_wanted_ || restart_sent_ >= 0) {

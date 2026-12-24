@@ -758,16 +758,16 @@ class XcoreNode : public rclcpp::Node {
     }
   }
 
-  // The hold of an update, from hold.json itself: it stands without the logic and right after a restart.
+  // The hold of an update and the firmware hold, from their files: they stand without the logic and right after a
+  // restart.
   void PollHold() {
     if (!hold_watch_) return;
     const mowbite_hold::HoldView view = hold_watch_->Poll(MonotonicSeconds(), WallSeconds());
     Io().SetHold(view.held);
-    if (view.held == hold_logged_.held && view.unreadable == hold_logged_.unreadable &&
-        view.until == hold_logged_.until) {
-      return;
-    }
-    if (view.unreadable) {
+    if (view.SameAs(hold_logged_)) return;
+    if (!view.firmware.empty()) {
+      RCLCPP_WARN(get_logger(), "Held: %s; motion and blade blocked until it is", view.firmware.c_str());
+    } else if (view.unreadable) {
       RCLCPP_ERROR(get_logger(), "Held: %s; motion and blade stay blocked until it is readable or gone",
                    view.error.c_str());
     } else if (view.held) {

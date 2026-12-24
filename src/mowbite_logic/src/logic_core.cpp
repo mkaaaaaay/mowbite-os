@@ -842,6 +842,10 @@ bool LogicCore::Idle() const {
 }
 
 Reason LogicCore::HoldProblem() const {
+  // First: it also shows as the hold of the driver, but does not end by itself.
+  if (firmware_held_) {
+    return Reason("FIRMWARE_LOCKED", "The firmware of a board is not finished: the mower stays until it is");
+  }
   if (hold_until_ > 0) {
     return Reason("HOLD", "An update holds the mower: nothing starts until it is done").With("until", hold_until_);
   }

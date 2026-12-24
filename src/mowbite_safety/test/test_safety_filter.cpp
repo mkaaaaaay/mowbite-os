@@ -1513,6 +1513,36 @@ TEST_F(FilterTest, SetupIsOneSourceAmongTheOthers) {
   EXPECT_STREQ(SourceName(Source::kSetup), "setup");
 }
 
+TEST_F(FilterTest, TheFirmwareHoldStopsEverySource) {
+  dock_ = true;
+  Run(now_ + 0.2);
+  filter_.OnSetupMotion(true, true, 0.1, 0.4, now_);
+  filter_.OnFirmwareHold(true);
+  for (const Source source : {Source::kFollower, Source::kTeleop, Source::kCalibration, Source::kDock, Source::kSetup,
+                              Source::kAlign}) {
+    EXPECT_TRUE(Stops(Cmd(source, 0.0))) << SourceName(source);
+    const Decision d = Cmd(source, 0.05);
+    EXPECT_FALSE(Moves(d)) << SourceName(source);
+    EXPECT_EQ(d.refusal, "the firmware of a board is not finished") << SourceName(source);
+  }
+  EXPECT_EQ(filter_.Latched(), 0u);
+}
+
+TEST_F(FilterTest, TheFirmwareHoldEndsAMoveAndNoReleaseOpensIt) {
+  EXPECT_TRUE(Stops(Cmd(Source::kTeleop, 0.0)));
+  ASSERT_TRUE(Moves(Cmd(Source::kTeleop, 0.2)));
+  filter_.OnFirmwareHold(true);
+  const auto stop = filter_.Tick(now_);
+  ASSERT_TRUE(stop);
+  EXPECT_EQ(stop->linear, 0);
+  filter_.OnRelease(now_);
+  EXPECT_TRUE(Stops(Cmd(Source::kTeleop, 0.0)));
+  EXPECT_FALSE(Moves(Cmd(Source::kTeleop, 0.2)));
+  filter_.OnFirmwareHold(false);
+  EXPECT_TRUE(Stops(Cmd(Source::kTeleop, 0.0)));
+  EXPECT_TRUE(Moves(Cmd(Source::kTeleop, 0.2)));
+}
+
 TEST_F(FilterTest, AClosedLockStopsAutonomousDrivesWhateverTheDateSays) {
   dock_ = true;
   Run(now_ + 0.2);

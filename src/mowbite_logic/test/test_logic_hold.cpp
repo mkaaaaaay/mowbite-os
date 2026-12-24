@@ -129,6 +129,36 @@ TEST(LogicHold, StartMowingIsRefused) {
   ExpectHold(Find(core.TakeEvents(), "MOWING_REFUSED"), "MOWING_REFUSED");
 }
 
+// Also beside the hold of the driver, which the same file brings, and without an end in time.
+TEST(LogicHold, TheFirmwareHoldRefusesEveryStartWithItsOwnReason) {
+  TestCore core = Ready();
+  ASSERT_TRUE(core.DockingProblem().empty()) << core.DockingProblem().code;
+  core.SetFirmwareHold(true);
+  auto hw = Healthy(false);
+  hw.hold = true;
+  core.OnHardwareStatus(hw);
+  core.SetHold(kUntil);
+  EXPECT_TRUE(core.Held());
+  EXPECT_EQ(core.StartProblem().code, "FIRMWARE_LOCKED");
+  EXPECT_EQ(core.DriveProblem().code, "FIRMWARE_LOCKED");
+  EXPECT_EQ(core.DockingProblem().code, "FIRMWARE_LOCKED");
+  EXPECT_FALSE(Enabled(core, "mowing.start"));
+  EXPECT_FALSE(Enabled(core, "recording.start"));
+  EXPECT_EQ(core.OnAction(kStart), ActionResult::kRejected);
+  EXPECT_EQ(core.OnAction(kRecord), ActionResult::kRejected);
+  const auto events = core.TakeEvents();
+  ASSERT_TRUE(Find(events, "MOWING_REFUSED"));
+  EXPECT_EQ(Find(events, "MOWING_REFUSED")->details["reason"], "FIRMWARE_LOCKED");
+  ASSERT_TRUE(Find(events, "RECORDING_REFUSED"));
+  EXPECT_EQ(Find(events, "RECORDING_REFUSED")->details["reason"], "FIRMWARE_LOCKED");
+  core.SetHold(0);
+  core.OnHardwareStatus(Healthy(false));
+  EXPECT_EQ(core.StartProblem().code, "FIRMWARE_LOCKED");
+  core.SetFirmwareHold(false);
+  EXPECT_FALSE(core.Held());
+  EXPECT_TRUE(core.StartProblem().empty()) << core.StartProblem().code;
+}
+
 TEST(LogicHold, RecordingIsRefused) {
   TestCore core = Ready();
   core.SetHold(kUntil);

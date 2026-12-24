@@ -32,8 +32,6 @@ constexpr double kClearWait = 2.0;
 constexpr double kFallWait = 1.0;
 // press of a step latch: the first clear comes this long after the input switched (s).
 constexpr double kPressLead = 0.5;
-// Two hw/link_stats of one driver this far apart or more count for errors only, not for rates (s).
-constexpr double kLinkGap = 5.0;
 // Operator errors of one part of one step in a run; one more ends the run without counting it as failed.
 constexpr int kOperatorErrors = 2;
 // Runs kept for the export; the oldest passed one goes first.
@@ -424,47 +422,44 @@ void Program::OnLinkStats(const LinkCounts& counts, double now) {
     clear_sent_at_ = now;
     clear_sent_stamp_ = counts.clear_stamp;
   }
-  LinkSum delta;
-  const LinkCounts* last = link_last_ ? &*link_last_ : nullptr;
-  bool same = last && counts.checksum_errors >= last->checksum_errors &&
-              counts.length_errors >= last->length_errors && counts.unknown_frames >= last->unknown_frames;
-  for (const auto& [module, count] : same ? counts.frames : decltype(counts.frames)()) {
-    const auto before = last->frames.find(module);
-    if (before != last->frames.end() && count < before->second) same = false;
-  }
-  // A new driver counts from 0: its errors count, its frames only from its next message on.
-  const LinkCounts zero;
-  const LinkCounts& from = same ? *last : zero;
-  delta.checksum_errors = counts.checksum_errors - from.checksum_errors;
-  delta.length_errors = counts.length_errors - from.length_errors;
-  delta.unknown_frames = counts.unknown_frames - from.unknown_frames;
-  for (const auto& [id, count] : counts.unknown) {
-    const auto before = from.unknown.find(id);
-    const uint64_t was = before == from.unknown.end() ? 0 : before->second;
-    if (count > was) delta.unknown[id] = count - was;
-  }
-  const double dt = same ? counts.stamp - last->stamp : 0;
-  if (same && dt > 0 && dt < kLinkGap) {
-    delta.seconds = dt;
-    for (const auto& [module, count] : counts.frames) {
-      const auto before = last->frames.find(module);
-      delta.frames[module] = count - (before == last->frames.end() ? 0 : before->second);
-    }
-  }
-  delta.messages = 1;
-  const auto add = [&delta](LinkSum& sum) {
-    sum.checksum_errors += delta.checksum_errors;
-    sum.length_errors += delta.length_errors;
-    sum.unknown_frames += delta.unknown_frames;
-    sum.seconds += delta.seconds;
-    sum.messages += delta.messages;
-    for (const auto& [module, count] : delta.frames) sum.frames[module] += count;
-    for (const auto& [id, count] : delta.unknown) sum.unknown[id] += count;
-  };
-  if (CurrentRun()) add(run_link_);
-  if (run_ && !run_->opening && StepOf(*run_).check == "link") add(run_->link);
+  const LinkSum delta = LinkSince(link_last_, counts);
+  if (CurrentRun()) run_link_.Add(delta);
+  if (run_ && !run_->opening && StepOf(*run_).check == "link") run_->link.Add(delta);
+  proof_.OnLink(delta);
   link_last_ = counts;
   link_at_ = now;
+}
+
+void Program::SetFirmwareHold(const mowbite_hold::FirmwareHold& hold) {
+  proof_.OnHold(hold);
+}
+
+void Program::OnBoardFirmware(const std::string& board, const std::string& version) {
+  proof_.OnFirmware({{board, version}});
+}
+
+std::optional<std::string> Program::TakeProof() {
+  return proof_.TakeText();
+}
+
+void Program::ProofNotWritten() {
+  proof_.WriteAgain();
+}
+
+// The link has to pass what the step link asks of it.
+void Program::JudgeProof() {
+  for (const Step& step : list_.steps) {
+    if (step.check != "link") continue;
+    if (const LinkSum* sum = proof_.LinkDue(step.Number("time"))) proof_.LinkJudged(LinkFault(*sum, step));
+    return;
+  }
+}
+
+std::optional<Refusal> Program::HoldRefused() const {
+  // First: the driver shows it as its hold too.
+  if (proof_.held()) return Refuse("FIRMWARE_LOCKED", "The firmware of a board is not finished");
+  if (hardware_.hold) return Refuse("BUSY", "An update holds the mower", {{"state", "HOLD"}});
+  return std::nullopt;
 }
 
 json Program::LinkValues(const LinkSum& sum, const Step& step, bool final) const {

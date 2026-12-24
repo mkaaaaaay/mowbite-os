@@ -373,6 +373,9 @@ void Program::OnHardware(const Hardware& hardware, double now) {
   const bool latch = run_ && !run_->opening && StepOf(*run_).check == "latch";
   const bool before = latch && Signal(StepOf(*run_).parts[run_->part].role);
   hardware_ = hardware;
+  proof_.OnStop({hardware.telemetry_ok, hardware.stop, (hardware.emergency_reason & InputBits("stop")) != 0,
+                 hardware.source},
+                now);
   measure_left_ &= hardware.emergency_reason;
   if (before && !Signal(StepOf(*run_).parts[run_->part].role)) run_->released = now;
   hardware_at_ = now;
@@ -459,6 +462,8 @@ bool Program::AtRest() const {
 void Program::OnCapabilities(const Capabilities& capabilities) {
   capabilities_ = capabilities;
   capabilities_known_ = true;
+  proof_.OnFirmware({capabilities.firmware.begin(), capabilities.firmware.end()});
+  proof_.OnSource(capabilities.firmware_source);
 }
 
 void Program::OnImu(const ImuSample& sample, double now) {
@@ -517,6 +522,7 @@ void Program::OnQuality(int solution, double accuracy, double lat, double lon, d
   quality_solution_ = solution;
   quality_accuracy_ = accuracy;
   qualities_.push_back(now);
+  proof_.OnPosition(now);
   while (!qualities_.empty() && now - qualities_.front() > kFixWindow) qualities_.pop_front();
   if (!run_ || StepOf(*run_).check != "position" || run_->datum_asked >= 0) return;
   Run& run = *run_;
@@ -1243,7 +1249,7 @@ std::optional<Refusal> Program::RestartRefused(double now) const {
   if (!Fresh(hardware_at_, now, kFresh)) {
     return Refuse("DRIVER_MISSING", "The driver of the platform reports no status or no inputs");
   }
-  if (hardware_.hold) return Refuse("BUSY", "An update holds the mower", {{"state", "HOLD"}});
+  if (auto held = HoldRefused()) return held;
   if (world_.state != "IDLE") return Refuse("BUSY", "The mower is not in IDLE", {{"state", world_.state}});
   if (hardware_.emergency_reason != 0) {
     return Refuse("EMERGENCY", "An emergency stands: " + mowbite_api::EmergencyNames(
@@ -1689,6 +1695,7 @@ void Program::PartDone(double now, double wall) {
 
 void Program::Tick(double now, double wall) {
   TrackWorld(now);
+  JudgeProof();
   // The firmware the run measures changed under it: the run does not count.
   // Only once the driver knows its firmware again: a new driver reports none for a while.
   json* measuring = CurrentRun();
@@ -2336,8 +2343,8 @@ json Program::Blocked(const Step& step, double now) const {
   if (IsRun(step) && run_->pressed_at >= 0) return blocked;
   if (IsRun(step) && (IsAssign(step) || IsSummary(step) || IsHardware(step))) {
     if (restart_wanted_ && !RestartAllowed(now)) {
-      if (hardware_.hold) {
-        add("BUSY", "An update holds the mower");
+      if (const auto held = HoldRefused()) {
+        add_problem(*held);
       } else if (world_.state != "IDLE") {
         add("BUSY", "The mower is not in IDLE");
       } else {

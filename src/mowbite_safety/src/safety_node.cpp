@@ -30,6 +30,7 @@
 #include <utility>
 #include <vector>
 
+#include "mowbite_hold/firmware.h"
 #include "mowbite_hold/lock.h"
 #include "mowbite_safety/safety_filter.h"
 #include "mowbite_safety/safety_journal.h"
@@ -186,15 +187,18 @@ class SafetyNode : public rclcpp::Node {
         "safety/stop", [this](const std::shared_ptr<rmw_request_id_t>& header, const RemoteStop::Request::SharedPtr& req) {
           OnStop(header, *req);
         });
-    // The restart hold of the logic and the lock of the setup program, looked at with every tick; empty without
-    // data_dir. The lock is read before the first command.
+    // The restart hold of the logic, the lock of the setup program and the firmware hold, looked at with every tick;
+    // empty without data_dir. The last two are read before the first command.
     const std::string data_dir = declare_parameter("data_dir", std::string());
     if (data_dir.empty()) {
-      RCLCPP_WARN(get_logger(), "No data_dir: neither the restart hold nor the lock of the setup program is looked at");
+      RCLCPP_WARN(get_logger(), "No data_dir: neither the restart hold, the lock of the setup program nor the firmware "
+                                "hold counts");
     }
     restart_hold_path_ = data_dir.empty() ? "" : data_dir + "/" + mowbite_hold::kRestartHoldFile;
     lock_watch_ = std::make_unique<mowbite_hold::SafetyLockWatch>(
         data_dir.empty() ? "" : data_dir + "/" + mowbite_hold::kSafetyLockFile);
+    firmware_watch_ = std::make_unique<mowbite_hold::FirmwareHoldWatch>(
+        data_dir.empty() ? "" : data_dir + "/" + mowbite_hold::kFirmwareHoldFile);
     {
       std::lock_guard<std::mutex> lock(mutex_);
       PollLock();
@@ -504,8 +508,18 @@ class SafetyNode : public rclcpp::Node {
     status_pub_->publish(status);
   }
 
-  // Called with mutex_ held: the lock goes to the filter when it changed.
+  // Called with mutex_ held: the lock and the firmware hold go to the filter when they changed.
   void PollLock() {
+    const bool was_held = firmware_watch_->last().closed;
+    const mowbite_hold::FirmwareHold& firmware = firmware_watch_->Poll();
+    if (firmware.closed != was_held) {
+      if (firmware.closed) {
+        RCLCPP_WARN(get_logger(), "Nothing drives: %s", mowbite_hold::FirmwareHoldText(firmware).c_str());
+      } else {
+        RCLCPP_INFO(get_logger(), "The firmware of the boards is finished, drives are allowed again");
+      }
+      filter_.Call<&SafetyFilter::OnFirmwareHold>(firmware.closed);
+    }
     const mowbite_hold::SafetyLock& lock = lock_watch_->Poll();
     const LockSeen seen{lock.closed, lock.unreadable, lock.failures};
     if (lock_seen_ && *lock_seen_ == seen) return;
@@ -598,6 +612,7 @@ class SafetyNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::RobotState>::SharedPtr state_sub_;
   std::string restart_hold_path_;
   std::unique_ptr<mowbite_hold::SafetyLockWatch> lock_watch_;
+  std::unique_ptr<mowbite_hold::FirmwareHoldWatch> firmware_watch_;
   std::optional<LockSeen> lock_seen_;
   // Level until the geometry is there.
   // The last one of bridge/params, NaN before the first.

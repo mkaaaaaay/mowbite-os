@@ -137,8 +137,15 @@ void LogicCore::SetHold(int64_t until) {
   WatchAnnouncement();
 }
 
+void LogicCore::SetFirmwareHold(bool held) {
+  if (held == firmware_held_) return;
+  firmware_held_ = held;
+  SetDue<ActionsChanged>(true);
+  WatchAnnouncement();
+}
+
 bool LogicCore::Held() const {
-  return hold_until_ > 0 || hw_.hold;
+  return hold_until_ > 0 || hw_.hold || firmware_held_;
 }
 
 void LogicCore::SetRestartHold(bool held) {

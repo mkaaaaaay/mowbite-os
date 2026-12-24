@@ -49,6 +49,7 @@
 #include "mowbite_bridge/rpc_reply.h"
 #include "mowbite_hold/file_io.h"
 #include "mowbite_hold/file_writer.h"
+#include "mowbite_hold/firmware.h"
 #include "mowbite_hold/lock.h"
 #include "mowbite_hold/restart.h"
 #include "mowbite_map/sha256.h"
@@ -80,6 +81,8 @@ constexpr double kRepeat = 30.0;
 // A write that failed is tried again this often (s); the lock of autonomous driving sooner.
 constexpr double kWriteRetry = 5.0;
 constexpr double kLockRetry = 1.0;
+// The firmware hold is looked at this often (s).
+constexpr double kFirmwarePoll = 0.25;
 // Correction data counts as arriving with a frame this young (s).
 constexpr double kFrameAge = 10.0;
 // In data_dir: the setup program asked for a restart of the OS; the launch ends when it sees it (stack.py).
@@ -221,6 +224,11 @@ class SetupNode : public rclcpp::Node {
         [this](const mowbite_hold::FileWriter::Done& done) {
           if (!done.ok) RCLCPP_ERROR(get_logger(), "Cannot write %s: %s", done.path.c_str(), done.error.c_str());
         });
+    if (!data_dir_.empty()) {
+      firmware_watch_ =
+          std::make_unique<mowbite_hold::FirmwareHoldWatch>(data_dir_ + "/" + mowbite_hold::kFirmwareHoldFile);
+      program_->SetFirmwareHold(firmware_watch_->Poll());
+    }
 
     hw_sub_ = create_subscription<HardwareStatus>("hw/status", 10, [this](HardwareStatus::ConstSharedPtr msg,
                                                                           const rclcpp::MessageInfo& info) {
@@ -335,6 +343,11 @@ class SetupNode : public rclcpp::Node {
         "gps/absolute_pose", 10, [this](mowbite_msgs::msg::GnssFix::ConstSharedPtr msg) {
           std::lock_guard<std::mutex> lock(mutex_);
           program_->OnFix(msg->solution, msg->accuracy, msg->x, msg->y, MonotonicSeconds());
+        });
+    gnss_firmware_sub_ = create_subscription<std_msgs::msg::String>(
+        "gps/board_firmware", LatchedQos(1), [this](std_msgs::msg::String::ConstSharedPtr msg) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          program_->OnBoardFirmware("rtk", msg->data);
         });
     quality_sub_ = create_subscription<mowbite_msgs::msg::GnssQuality>(
         "gps/quality", 10, [this](mowbite_msgs::msg::GnssQuality::ConstSharedPtr msg) {
@@ -585,6 +598,29 @@ class SetupNode : public rclcpp::Node {
     write_tried_ = now;
   }
 
+  std::string ProofPath() const { return data_dir_ + "/" + mowbite_hold::kFirmwareProofFile; }
+
+  // The firmware hold and the file of its proof. Called with the mutex held.
+  void PollFirmwareHold(double now) {
+    if (!firmware_watch_ || now - firmware_polled_ < kFirmwarePoll) return;
+    firmware_polled_ = now;
+    program_->SetFirmwareHold(firmware_watch_->Poll());
+    if (proof_pending_) {
+      const auto result = writer_->WaitFor(ProofPath(), std::chrono::steady_clock::duration::zero());
+      if (result == mowbite_hold::FileWriter::Wait::kTimeout) return;
+      proof_pending_ = false;
+      if (result == mowbite_hold::FileWriter::Wait::kFailed) {
+        program_->ProofNotWritten();
+        proof_failed_ = now;
+      }
+    }
+    if (now - proof_failed_ < kWriteRetry) return;
+    if (const auto text = program_->TakeProof()) {
+      writer_->Submit(ProofPath(), *text);
+      proof_pending_ = true;
+    }
+  }
+
   // How the last write of the record went, once the writer is through with it; a failure blocks every change until a
   // write goes through again. Called with the mutex held.
   void TakeSaved() {
@@ -678,6 +714,7 @@ class SetupNode : public rclcpp::Node {
       restarts_read_ = now;
       program_->SetDriverRestarts(RestartsLeft(now));
     }
+    PollFirmwareHold(now);
     program_->Tick(now, WallSeconds());
     const bool ready = program_->ScheduleReady();
     if (!schedule_ready_ || *schedule_ready_ != ready) {
@@ -1072,6 +1109,10 @@ class SetupNode : public rclcpp::Node {
   json geometry_params_;
   double write_tried_ = 0;
   bool save_pending_ = false;
+  std::unique_ptr<mowbite_hold::FirmwareHoldWatch> firmware_watch_;
+  double firmware_polled_ = -kFirmwarePoll;
+  bool proof_pending_ = false;
+  double proof_failed_ = -kWriteRetry;
   // 50 ms ticks; one after a stall of more than 0.2 s does not judge.
   mowbite_watch::TickGap tick_gap_{0.2};
   double lock_tried_ = 0;
@@ -1094,6 +1135,7 @@ class SetupNode : public rclcpp::Node {
   rclcpp::Client<SetEmergency>::SharedPtr release_client_;
   rclcpp::Client<mowbite_msgs::srv::SetDatum>::SharedPtr datum_client_;
   rclcpp::Subscription<mowbite_msgs::msg::GnssQuality>::SharedPtr quality_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr gnss_firmware_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::HardwareCapabilities>::SharedPtr caps_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_in_;
   rclcpp::Subscription<mowbite_msgs::msg::GnssFix>::SharedPtr gnss_sub_;

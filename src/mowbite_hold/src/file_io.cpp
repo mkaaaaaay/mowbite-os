@@ -1,6 +1,7 @@
 #include "mowbite_hold/file_io.h"
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -126,6 +127,16 @@ bool RemoveFileSynced(const std::string& path, std::string* error) {
   }
   SyncFolder(path);
   return true;
+}
+
+std::optional<FileIdentity> IdentityOf(const std::string& path, int* error) {
+  struct stat st {};
+  if (::stat(path.c_str(), &st) != 0) {
+    *error = errno;
+    return std::nullopt;
+  }
+  return FileIdentity{st.st_dev, st.st_ino, st.st_size, static_cast<int64_t>(st.st_mtim.tv_sec),
+                      static_cast<int64_t>(st.st_mtim.tv_nsec)};
 }
 
 }  // namespace mowbite_hold

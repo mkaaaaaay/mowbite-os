@@ -56,7 +56,7 @@ std::optional<Refusal> Program::ChoosePlatform(const json& params, double wall, 
   }
   if (run_) return Refuse("BUSY", StepOf(*run_).id + " is running", {{"step", StepOf(*run_).id}});
   if (!platform_.empty()) {
-    if (hardware_.hold) return Refuse("BUSY", "An update holds the mower", {{"state", "HOLD"}});
+    if (auto held = HoldRefused()) return held;
     if (world_.state != "IDLE") return Refuse("BUSY", "The mower is not in IDLE", {{"state", world_.state}});
     // Another mower: nothing measured on this one counts, the lock stays closed until its summary passes.
     restart_wanted_ = false;

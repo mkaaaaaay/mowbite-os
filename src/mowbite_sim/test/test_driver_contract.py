@@ -433,6 +433,34 @@ class TestDriverContract(unittest.TestCase):
         p.drive(speed, 0.5)
         self.assertTrue(p.wait(lambda: len(moving(CASE.drive(t1))) > 2, CMD_VEL_TIMEOUT + 0.3), CASE.drive(t1))
 
+    def test_kb_firmware_hold_blocks_without_emergency(self):
+        p = self.probe
+        speed = p.capabilities.max_linear_speed / 2
+        path = os.path.join(os.path.dirname(HOLD), "firmware-hold.json")
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        for content in ({"id": "a1", "board": "chassis"}, None):
+            if content is None:
+                with open(path, "w") as f:
+                    f.write("{")
+            else:
+                write_json(path, content)
+            s = p.wait_for(lambda p: p.status.hold and p.status, 2)
+            self.assertTrue(s, f"{path} not seen")
+            self.assertEqual((s.emergency, s.emergency_reason), (False, 0))
+            t0 = CASE.time()
+            p.drive(speed, 1.0)
+            r = p.set_blade(True, lease_s=1.0)
+            self.assertFalse(r.success)
+            self.assertIn("held", r.message)
+            self.assertEqual(r.emergency_reason, 0)
+            time.sleep(0.3)
+            self.nothing_went_out(t0)
+        os.remove(path)
+        self.assertTrue(p.wait_for(lambda p: not p.status.hold, 2), "still held after the file went")
+        t1 = CASE.time()
+        p.drive(speed, 0.5)
+        self.assertTrue(p.wait(lambda: len(moving(CASE.drive(t1))) > 2, CMD_VEL_TIMEOUT + 0.3), CASE.drive(t1))
+
     # hw/status wheels_at_rest and blade_at_rest, the proof the stop without a login trusts (FP56 L4): true only after
     # the stop time of the platform with nothing commanded, false again at once with a command.
     def at_rest(self, p):

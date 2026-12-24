@@ -446,13 +446,16 @@ class LogicCore {
   // hw/status lasts, nothing starts the wheels or the blade: mowing.start, continue, recording.start, drives and
   // docking.start are refused with the reason HOLD.
   void SetHold(int64_t until);
+  // The firmware hold (mowbite_hold/firmware.h): refuses the same with FIRMWARE_LOCKED, which waits for the owner.
+  void SetFirmwareHold(bool held);
   // until of the logic's own hold, 0 without one.
   int64_t HoldUntil() const {
     return hold_until_;
   }
   bool Held() const;
-  // HOLD while held, with until when the logic holds; else STORAGE_NOT_WRITABLE while a file of the restart hold
-  // cannot be written; else empty. mowing.continue checks only the hold: PAUSED holds on the disk already.
+  // FIRMWARE_LOCKED under the firmware hold; HOLD while held, with until when the logic holds; else
+  // STORAGE_NOT_WRITABLE while a file of the restart hold cannot be written; else empty. mowing.continue checks only
+  // the hold: PAUSED holds on the disk already.
   Reason HoldProblem() const;
   // The note of a way back of the data (data_rollback.json, null without one): with confirm true nothing mows by itself,
   // refused with DATA_ROLLBACK, until the user confirmed the map (null again). Event DATA_ROLLBACK restored with the
@@ -885,6 +888,7 @@ class LogicCore {
   bool obstacle_status_told_ = false;
   CalibrationPart calibration_;
   int64_t hold_until_ = 0;
+  bool firmware_held_ = false;
   json data_rollback_;
   // The client of the command being run, for its events.
   std::string client_;

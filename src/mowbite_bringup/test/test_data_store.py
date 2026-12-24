@@ -245,6 +245,8 @@ def test_newer_data_goes_back_to_the_backup_of_the_update(data_dir):
     write(os.path.join(data_dir, "restart-hold.json"), '{"cause": "OS_CRASH"}')
     write(os.path.join(data_dir, "os-session.json"), '{"state": "MOWING"}')
     write(os.path.join(data_dir, "safety_lock.json"), '{"failures": 1}')
+    write(os.path.join(data_dir, "firmware-hold.json"), '{"id": "ab12"}')
+    write(os.path.join(data_dir, "firmware-proof.json"), '{"id": "ab12"}')
     newer = tree(data_dir)
     os.utime(os.path.join(data_dir, "backup-2"), (1767225600, 1767225600))
     note = start(data_dir, 2)
@@ -261,6 +263,9 @@ def test_newer_data_goes_back_to_the_backup_of_the_update(data_dir):
     assert read(os.path.join(data_dir, "os-session.json")) == '{"state": "MOWING"}'
     # A lock the setup program closed under the newer image stays closed.
     assert read(os.path.join(data_dir, "safety_lock.json")) == '{"failures": 1}'
+    # A board that is not finished holds the mower under every image.
+    assert read(os.path.join(data_dir, "firmware-hold.json")) == '{"id": "ab12"}'
+    assert read(os.path.join(data_dir, "firmware-proof.json")) == '{"id": "ab12"}'
     assert stat.S_IMODE(os.stat(os.path.join(data_dir, "ntrip.yaml")).st_mode) == 0o600
     assert data_store.backups(data_dir) == [2, 3]
     # The map changed since the update: mowing waits for the confirmation, the note stays over the next start.

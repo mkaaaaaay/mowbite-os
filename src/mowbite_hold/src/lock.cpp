@@ -1,7 +1,5 @@
 #include "mowbite_hold/lock.h"
 
-#include <sys/stat.h>
-
 #include <cerrno>
 #include <cmath>
 #include <limits>
@@ -131,24 +129,20 @@ SafetyLockWatch::SafetyLockWatch(std::string path) : path_(std::move(path)) {
 
 const SafetyLock& SafetyLockWatch::Poll() {
   if (!path_.empty()) {
-    struct stat st {};
-    if (::stat(path_.c_str(), &st) != 0) {
-      const int e = errno;
+    int e = 0;
+    const auto id = IdentityOf(path_, &e);
+    if (!id) {
       seen_.reset();
       file_ = SafetyLock();
       if (e != ENOENT) {
         file_.closed = file_.unreadable = true;
         file_.text = "cannot stat " + path_ + ": " + ErrorText(e);
       }
-    } else {
-      const Identity id{st.st_dev, st.st_ino, st.st_size, static_cast<int64_t>(st.st_mtim.tv_sec),
-                        static_cast<int64_t>(st.st_mtim.tv_nsec)};
-      if (!seen_ || !(*seen_ == id)) {
-        seen_ = id;
-        file_ = ReadSafetyLock(path_);
-        // Gone between stat and open: looked at again with the next poll.
-        if (!file_.closed) seen_.reset();
-      }
+    } else if (!seen_ || !(*seen_ == *id)) {
+      seen_ = id;
+      file_ = ReadSafetyLock(path_);
+      // Gone between stat and open: looked at again with the next poll.
+      if (!file_.closed) seen_.reset();
     }
   }
   Merge();
