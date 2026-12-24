@@ -30,6 +30,8 @@ constexpr double kReleaseWithin = 10.0;
 // after an emergency of the inputs of the board alone, so that the board has to stop the blade (s, decision of the
 // owner 27.11.; the driver holds no longer either).
 constexpr double kBladeInputHold = 1.0;
+// A file that could not be written is tried again after this time (s).
+constexpr double kLayerRetry = 5.0;
 // Wheels or a blade that stood this long already at the trigger did not stop by it: the pass measured nothing (s).
 constexpr double kStoodBefore = 0.3;
 

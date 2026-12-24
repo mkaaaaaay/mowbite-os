@@ -285,9 +285,12 @@ class Program {
   // setup.platforms; images: name to {sha256, bytes} of the images that are there, as for State.
   json Platforms(const std::map<std::string, std::pair<std::string, int>>& images) const;
   // setup.platform.set; result {restart}. Another mower than the one chosen takes every result back and closes the
-  // lock with a reset; TakePlatform then names it once, for platform.json and the restart.
+  // lock with a reset; TakePlatform then names it once, for platform.json and the one restart, with the parameter
+  // file written.
   std::optional<Refusal> ChoosePlatform(const json& params, double wall, json* result);
-  std::optional<std::string> TakePlatform();
+  std::optional<std::string> TakePlatform(double now);
+  // platform.json could not be written: the choice is named again a little later.
+  void PlatformNotWritten(const std::string& name, double now);
 
   // What a step that moves the wheels asks for now: setup/motion while it runs (nothing else), the command to send
   // (nothing: none), and once at its end the step to send setup/motion with active false for.
@@ -645,6 +648,8 @@ class Program {
   bool ValuesWait() const;
   // Why a step waits for that restart, none without ValuesWait.
   std::optional<Refusal> WaitRefused() const;
+  // Why nothing starts while another mower is chosen and the restart as it is still to come.
+  std::optional<Refusal> ChoiceWaits() const;
   // The dimensions or the driving values changed, with an answer or in the parameter file: the safety steps and the
   // summary count again, and an open lock closes.
   void GeometryChanged(double wall);
@@ -856,6 +861,8 @@ class Program {
   std::string chosen_;
   bool fixed_ = false;
   std::optional<std::string> choice_;
+  // When platform.json could not be written for it (below 0: not tried, or written).
+  double choice_failed_ = -1;
   std::map<std::string, Record> records_;
   int version_ = 1;
   bool writable_ = true;

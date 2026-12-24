@@ -625,8 +625,8 @@ class SetupNode : public rclcpp::Node {
 
   // A mower chosen with setup.platform.set: platform.json once the lock is on the disk, then the restart as it. Called
   // with the mutex held.
-  void TakePlatform() {
-    const auto name = program_->TakePlatform();
+  void TakePlatform(double now) {
+    const auto name = program_->TakePlatform(now);
     if (!name) return;
     const std::string path = data_dir_ + "/" + mowbite_hold::kPlatformFile;
     std::string error = "the lock cannot be written";
@@ -634,6 +634,7 @@ class SetupNode : public rclcpp::Node {
         !mowbite_hold::WriteFileSafely(path, json{{"platform", *name}, {"t", std::floor(WallSeconds())}}.dump() + "\n",
                                        &error)) {
       RCLCPP_ERROR(get_logger(), "%s is not written, the mower stays as it is: %s", path.c_str(), error.c_str());
+      program_->PlatformNotWritten(*name, now);
       return;
     }
     RCLCPP_INFO(get_logger(), "The mower is chosen as %s", name->c_str());
@@ -692,7 +693,7 @@ class SetupNode : public rclcpp::Node {
     Flush(now);
     // A restart waits until the record is on the disk.
     if (!save_pending_ && program_->TakeRestart(now)) Restart();
-    TakePlatform();
+    TakePlatform(now);
     if (!save_pending_ && !program_->writable() && now - write_tried_ >= kWriteRetry) Save(now);
     // What blocks a step changes without a change of the record: the app has to see it as well.
     std::string blocked = program_->BlockedNow(now);

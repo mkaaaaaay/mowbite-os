@@ -35,8 +35,6 @@ constexpr double kReleaseEvery = 1.5;
 constexpr double kReleaseAfter = 10.0;
 // A step inputs_assign waits this long (s) after the first line changed for others that change with it.
 constexpr double kAssignSettle = 0.3;
-// The learning is taken back again this long after the parameter file could not be written (s).
-constexpr double kLayerRetry = 5.0;
 // A restart asked for that no step waits for counts as lost after this time (s).
 constexpr double kRestartLost = 120.0;
 constexpr double kDegrees = 180.0 / M_PI;
@@ -737,8 +735,8 @@ void Program::WantRestart() {
 }
 
 bool Program::TakeRestart(double now) {
-  if (!restart_wanted_ || layer_dirty_ || layer_pending_ || changed_ || !writable_ || lock_due_ || !lock_writable_ ||
-      (run_ && IsDrive(StepOf(*run_))) || !RestartAllowed(now)) {
+  if (!restart_wanted_ || choice_ || layer_dirty_ || layer_pending_ || changed_ || !writable_ || lock_due_ ||
+      !lock_writable_ || (run_ && IsDrive(StepOf(*run_))) || !RestartAllowed(now)) {
     return false;
   }
   restart_wanted_ = false;
@@ -1099,6 +1097,7 @@ std::optional<Refusal> Program::Start(const json& params, double now, double wal
   if (auto refusal = Common(params, &found)) return refusal;
   const Step& step = *found;
   if (settings_due_ && layer_failed_ >= 0) return Refuse("STORAGE_NOT_WRITABLE", kResetNotDone);
+  if (auto refusal = ChoiceWaits()) return refusal;
   for (const auto& item : params.items()) {
     if (item.key() != "step" && item.key() != "version" && item.key() != "confirm") {
       return BadParam(item.key(), item.key() + " is no param of setup.start");
@@ -2256,6 +2255,8 @@ json Program::Blocked(const Step& step, double now) const {
   if (!lock_writable_) add("STORAGE_NOT_WRITABLE", std::string(mowbite_hold::kSafetyLockFile) + " cannot be written");
   if (settings_due_ && layer_failed_ >= 0) {
     add("STORAGE_NOT_WRITABLE", kResetNotDone);
+  } else if (const auto waits = ChoiceWaits()) {
+    add_problem(*waits);
   }
   // A step that asks pressed waits for the answer alone.
   if (IsRun(step) && run_->pressed_at >= 0) return blocked;

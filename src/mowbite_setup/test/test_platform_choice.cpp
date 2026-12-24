@@ -74,12 +74,12 @@ TEST(PlatformChoice, TheStageOfTheChoiceOffersTheMowers) {
   for (json& mower : shown) mower["image"] = nullptr;
   EXPECT_EQ(bench.program.Platforms({}), json({{"platforms", shown}, {"current", ""}, {"fixed", false}}));
   EXPECT_EQ(bench.Choose("yf500"), "UNKNOWN_PLATFORM");
-  EXPECT_FALSE(bench.program.TakePlatform());
+  EXPECT_FALSE(bench.program.TakePlatform(0));
   json result;
   EXPECT_EQ(bench.Choose("tron", &result), "");
   EXPECT_EQ(result, json({{"restart", true}}));
-  EXPECT_EQ(bench.program.TakePlatform(), "tron");
-  EXPECT_FALSE(bench.program.TakePlatform());
+  EXPECT_EQ(bench.program.TakePlatform(0), "tron");
+  EXPECT_FALSE(bench.program.TakePlatform(0));
   const auto events = bench.Setup();
   ASSERT_EQ(events.size(), 1u);
   EXPECT_EQ(events[0], json({{"what", "platform"}, {"platform", "tron"}, {"from", ""}}));
@@ -101,14 +101,14 @@ TEST(PlatformChoice, OnAMowerTheStepIsOkAndTheSameChoiceDoesNothing) {
   json result;
   EXPECT_EQ(bench.Choose("tron", &result), "");
   EXPECT_EQ(result, json({{"restart", false}}));
-  EXPECT_FALSE(bench.program.TakePlatform());
+  EXPECT_FALSE(bench.program.TakePlatform(0));
   EXPECT_TRUE(bench.Setup().empty());
 }
 
 TEST(PlatformChoice, AFixedPlatformTakesNoOther) {
   Bench bench(kTron, "tron", true);
   EXPECT_EQ(bench.Choose("nx60i"), "PLATFORM_FIXED");
-  EXPECT_FALSE(bench.program.TakePlatform());
+  EXPECT_FALSE(bench.program.TakePlatform(0));
 }
 
 TEST(PlatformChoice, OnlyAMowerAtRestChoosesAnother) {
@@ -117,7 +117,7 @@ TEST(PlatformChoice, OnlyAMowerAtRestChoosesAnother) {
   world.state = "MOWING";
   bench.program.OnWorld(world);
   EXPECT_EQ(bench.Choose("nx60i"), "BUSY");
-  EXPECT_FALSE(bench.program.TakePlatform());
+  EXPECT_FALSE(bench.program.TakePlatform(0));
 }
 
 TEST(PlatformChoice, AnotherMowerTakesEveryResultBackAndClosesTheLock) {
@@ -132,7 +132,7 @@ TEST(PlatformChoice, AnotherMowerTakesEveryResultBackAndClosesTheLock) {
   bench.program.TakeLock();
   bench.Setup();
   EXPECT_EQ(bench.Choose("nx60i"), "");
-  EXPECT_EQ(bench.program.TakePlatform(), "nx60i");
+  EXPECT_EQ(bench.program.TakePlatform(0), "nx60i");
   EXPECT_EQ(bench.StepState("variant"), "open");
   EXPECT_EQ(bench.StepState("platform"), "ok");
   const auto text = bench.program.TakeLock();
@@ -141,6 +141,61 @@ TEST(PlatformChoice, AnotherMowerTakesEveryResultBackAndClosesTheLock) {
   const auto events = bench.Setup();
   ASSERT_FALSE(events.empty());
   EXPECT_EQ(events.back(), json({{"what", "platform"}, {"platform", "nx60i"}, {"from", "tron"}}));
+}
+
+TEST(PlatformChoice, AChoiceThatWaitsIsTakenBack) {
+  Bench bench(kTron, "tron");
+  World world;
+  world.state = "AREA_RECORDING";
+  EXPECT_EQ(bench.Choose("nx60i"), "");
+  bench.program.OnWorld(world);
+  EXPECT_FALSE(bench.program.TakePlatform(0));
+  bench.Setup();
+  json result;
+  EXPECT_EQ(bench.Choose("tron", &result), "");
+  EXPECT_EQ(result, json({{"restart", false}}));
+  EXPECT_EQ(bench.Setup().back(), json({{"what", "platform"}, {"platform", "tron"}, {"from", "nx60i"}}));
+  world.state = "IDLE";
+  bench.program.OnWorld(world);
+  EXPECT_FALSE(bench.program.TakePlatform(0));
+}
+
+TEST(PlatformChoice, TheRestartWaitsForAMowerAtRest) {
+  Bench bench(kTron, "tron");
+  EXPECT_EQ(bench.Choose("nx60i"), "");
+  World world;
+  world.state = "AREA_RECORDING";
+  bench.program.OnWorld(world);
+  EXPECT_FALSE(bench.program.TakePlatform(0));
+  world.state = "IDLE";
+  bench.program.OnWorld(world);
+  Hardware held;
+  held.hold = true;
+  bench.program.OnHardware(held, 1);
+  EXPECT_FALSE(bench.program.TakePlatform(1));
+  // Nothing starts before it.
+  const auto refusal = bench.program.Start({{"step", "variant"}, {"version", bench.program.version()}}, 1, kWall);
+  ASSERT_TRUE(refusal);
+  EXPECT_EQ(refusal->reason, "BUSY");
+  bench.program.OnHardware(Hardware(), 2);
+  EXPECT_EQ(bench.program.TakePlatform(2), "nx60i");
+}
+
+TEST(PlatformChoice, AChoiceThatIsNotWrittenIsTriedAgain) {
+  for (const char* list : {kTron, kChoice}) {
+    Bench bench(list, list == kTron ? "tron" : "");
+    EXPECT_EQ(bench.Choose("nx60i"), "");
+    ASSERT_EQ(bench.program.TakePlatform(10), "nx60i");
+    bench.program.PlatformNotWritten("nx60i", 10);
+    const auto refusal = bench.program.Start({{"step", "platform"}, {"version", bench.program.version()}}, 10, kWall);
+    ASSERT_TRUE(refusal);
+    EXPECT_EQ(refusal->reason, "STORAGE_NOT_WRITABLE");
+    EXPECT_EQ(refusal->data["file"], "platform.json");
+    EXPECT_NE(bench.program.BlockedNow(10).find("STORAGE_NOT_WRITABLE"), std::string::npos);
+    EXPECT_FALSE(bench.program.TakePlatform(12));
+    EXPECT_EQ(bench.program.TakePlatform(16), "nx60i");
+    EXPECT_FALSE(bench.program.TakePlatform(30));
+  }
 }
 
 TEST(PlatformChoice, LoadAndResetKeepTheStepOk) {

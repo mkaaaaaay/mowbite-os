@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "mowbite_hold/lock.h"
 #include "mowbite_setup/program.h"
 #include "program_util.h"
 
@@ -44,6 +45,12 @@ std::optional<Refusal> Program::ChoosePlatform(const json& params, double wall, 
                                  [&name](const json& entry) { return entry.value("name", "") == name; });
   if (!known) return Refuse("UNKNOWN_PLATFORM", "The image has no platform " + name, {{"platform", name}});
   if (name == chosen_) {
+    // Another one that still waits for the disk or for the mower is taken back; the results are gone all the same.
+    if (choice_) {
+      events_.push_back({"SETUP", {{"what", "platform"}, {"platform", name}, {"from", *choice_}}});
+      choice_.reset();
+      Changed();
+    }
     *result = {{"restart", false}};
     return std::nullopt;
   }
@@ -64,15 +71,34 @@ std::optional<Refusal> Program::ChoosePlatform(const json& params, double wall, 
   }
   events_.push_back({"SETUP", {{"what", "platform"}, {"platform", name}, {"from", chosen_}}});
   choice_ = name;
+  choice_failed_ = -1;
   Changed();
   *result = {{"restart", true}};
   return std::nullopt;
 }
 
-std::optional<std::string> Program::TakePlatform() {
-  auto choice = std::move(choice_);
-  choice_.reset();
-  return choice;
+std::optional<std::string> Program::TakePlatform(double now) {
+  // The parameter file of the mower before goes first; its restart is that of the choice.
+  if (!choice_ || layer_dirty_ || layer_pending_ || settings_due_) return std::nullopt;
+  if (choice_failed_ >= 0 && now - choice_failed_ < kLayerRetry) return std::nullopt;
+  // The mower may have moved on since the choice: the restart asks for the same as the choice did.
+  if (!platform_.empty() && (hardware_.hold || world_.state != "IDLE")) return std::nullopt;
+  restart_wanted_ = false;
+  restart_sent_ = now;
+  return std::exchange(choice_, std::nullopt);
+}
+
+void Program::PlatformNotWritten(const std::string& name, double now) {
+  choice_ = name;
+  choice_failed_ = now;
+  restart_sent_ = -1;
+}
+
+std::optional<Refusal> Program::ChoiceWaits() const {
+  if (!choice_) return std::nullopt;
+  if (choice_failed_ < 0) return Refuse("BUSY", "The OS restarts as " + *choice_, {{"state", "RESTART"}});
+  return Refuse("STORAGE_NOT_WRITABLE", std::string(mowbite_hold::kPlatformFile) + " cannot be written",
+                {{"file", mowbite_hold::kPlatformFile}});
 }
 
 }  // namespace mowbite_setup

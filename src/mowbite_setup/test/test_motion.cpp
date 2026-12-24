@@ -2327,6 +2327,26 @@ TEST(Firmware, AResetThatCannotBeWrittenAtOnceStillRestarts) {
   EXPECT_EQ(mower.restarts, 1);
 }
 
+TEST(Firmware, AnotherMowerRestartsOnceWithTheFileOfThisOneWritten) {
+  FwMower mower("measured");
+  mower.layer.Set("tron_mcu", "measured_firmware", json::array({kEntry}));
+  mower.program.SetLayer(mower.layer, {});
+  mower.program.SetPlatforms(json::array({{{"name", "tron"}}, {{"name", "nx60i"}}}), "tron", false);
+  mower.layer_ok = false;
+  json result;
+  ASSERT_FALSE(mower.program.ChoosePlatform({{"platform", "nx60i"}, {"version", mower.program.version()}},
+                                            kWall + mower.now, &result));
+  mower.Run(1);
+  EXPECT_FALSE(mower.program.TakePlatform(mower.now));
+  mower.layer_ok = true;
+  mower.layer_text = "not written";
+  mower.Run(6);
+  EXPECT_EQ(mower.layer_text, "");
+  EXPECT_EQ(mower.program.TakePlatform(mower.now), "nx60i");
+  mower.Run(3);
+  EXPECT_EQ(mower.restarts, 0);
+}
+
 TEST(Firmware, AResetTakesTheEntryAndEveryCount) {
   FwMower mower("measured");
   mower.layer.Set("tron_mcu", "measured_firmware", json::array({kEntry}));
