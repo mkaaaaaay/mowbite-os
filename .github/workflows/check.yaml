@@ -157,19 +157,7 @@ jobs:
       - name: Updater and web tests
         run: |
           export MOWBITE_DOOR="$RUNNER_TEMP/door/built/mowbite-door"
-          for t in platform/tron/bundle/test_update.py platform/tron/rootfs/test_stereo_ae.py \
-                   platform/tron/rootfs/test_base_packages.py platform/tron/rootfs/test_unpack.py \
-                   platform/tron/rootfs/test_setup_ap.py platform/tron/rootfs/test_hotspot.py \
-                   platform/tron/rootfs/test_bluesleep_lock.py platform/tron/rootfs/test_kernel_write.py \
-                   platform/tron/rootfs/test_crash.py platform/tron/rootfs/test_measure_tool.py \
-                   host/test/test_compat.py host/test/test_updater.py host/test/test_kernel_update.py \
-                   host/test/test_srp.py host/test/test_base_write.py host/test/test_base_update.py \
-                   host/test/test_mcu_flash.py host/test/test_box.py host/test/test_login.py host/test/test_auth.py \
-                   host/test/test_login_default.py host/test/test_door.py \
-                   host/test/test_components.py host/test/test_host_update.py host/test/test_service.py \
-                   host/test/test_cellular.py host/test/test_hotspot.py host/test/test_repeater.py \
-                   host/test/test_router.py host/test/test_remote.py host/test/test_command.py host/test/test_e2e.py \
-                   web/test/test_web.py; do
+          for t in $(git ls-files 'host/test/test_*.py' 'web/test/test_*.py' 'platform/tron/*/test_*.py'); do
             /usr/bin/python3 -I "$t"
           done
 
