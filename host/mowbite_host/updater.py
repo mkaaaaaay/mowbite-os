@@ -15,6 +15,7 @@ does not go with the installed OS is not installed; one already installed is lef
 The kernel and the base system of a Tron are no components of the list: kernel and base of the status, each with a way
 of its own (kernel_update.py, base_update.py).
 """
+import json
 import os
 import re
 import shutil
@@ -672,6 +673,8 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
 
     # gate.before_hold; with jobs an unfinished mowing job closes the gate as well.
     def _closed(self, jobs, active, still=False, recovering=False, contacts=True):
+        if active and still and gate.crash_open(self.paths, still):
+            self._hold_for_crash()
         if firmware_hold.closed(self.paths):
             return gate.under_firmware_hold(self.paths, active, still, recovering, contacts, self.boards_heard())
         no_os = not active and self.installer.current() is None
@@ -679,6 +682,18 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         if why is None and jobs and gate.job_open(self.paths):
             why = "JOB_OPEN", "a mowing job is unfinished: finish or reset it, or update with reset_jobs"
         return why
+
+    # A crash of the kernel that an OS which is halted or down will not judge: restart-hold.json as MowBite OS writes it
+    # (RestartHoldText), so the one that starts next is held until someone releases it.
+    def _hold_for_crash(self):
+        crashed_at, _, detail = (files.read_text(self.paths.crash) or "").strip().partition(" ")
+        hold = {"cause": "KERNEL_CRASH", "detail": detail or "The kernel crashed",
+                "crashed_at": int(crashed_at) if crashed_at.isdecimal() else None, "state_before": "",
+                "job_id_before": "", "since": int(time.time())}
+        try:
+            files.write_new(self.paths.restart_hold, json.dumps(hold) + "\n")
+        except OSError as error:
+            print(f"{self.paths.restart_hold}: {error}", flush=True)
 
     # Waits until the gate opens: an OS that moves the mower granted its hold, any other needs none. The planner
     # waits for the end of the mowing job as well unless reset_jobs. The app needs no gate, only no unfinished switch.
@@ -770,7 +785,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             return
         self._holding = False
         for _ in range(RELEASE_TRIES):
-            if not self.carrier.active():
+            if not self._os_answers():
                 files.remove(self.paths.hold)
                 return
             self.os_rpc.release_hold()
@@ -1013,6 +1028,8 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         passed = [one for one in (installer.previous(), installer.before_previous())
                   if one and one != previous and compat.serial(installer.meta_of(one) or {}) > to]
         try:
+            if component == "os":
+                self._refuse_halting(previous)
             if component in ("os", "host"):
                 place = self.installers[component].place
                 self._refuse_without_login(component, place.of(previous) if previous else self.paths.host_seed)
@@ -1041,6 +1058,13 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             self._finish("failed", "INTERNAL", f"{type(error).__name__}: {error}", component, previous)
         finally:
             self._release_hold()
+
+    # An OS that needs a newer base system than the one that runs would only halt. Not for the host: its bundle names
+    # the base system of its commit and runs in older ones as well, and it is what brings the newer one in.
+    def _refuse_halting(self, revision):
+        need, have = (self.installer.meta_of(revision) or {}).get("base"), bundle.base_version(self.paths.base)
+        if compat.whole(need) and need > have:
+            raise Refused("BASE_TOO_OLD", f"{revision} needs base {need}, this mower has {have}")
 
     # While the login is armed no switch goes to an OS or host that cannot run behind it (G58).
     def _refuse_without_login(self, component, folder):
@@ -1121,6 +1145,11 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             return None
         state, _, started = self.carrier.show()
         return self._broken(started) if self._runs_gated(state, started) else None
+
+    # Whether an OS runs that can grant a hold or give it back: not one that halted or stays down.
+    def _os_answers(self):
+        state, _, started = self.carrier.show()
+        return self._runs_gated(state, started)
 
     # Whether the OS runs with its gate, so that stopping it needs the gate or a verdict of _broken.
     def _runs_gated(self, state, started):

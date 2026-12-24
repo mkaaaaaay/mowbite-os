@@ -301,12 +301,13 @@ class KernelUpdates:
         self._kernel_call("stage", staged.path)
         self._set_phase("waiting_gate")
 
-    # prepare, the gate, switch; every end but the restart gives the hold back and leaves nothing staged (undo).
-    def _restart_steps(self, component, revision, prepare, switch, undo):
+    # prepare, the gate (closed as for _wait_restart_gate), switch; every end but the restart gives the hold back and
+    # leaves nothing staged (undo).
+    def _restart_steps(self, component, revision, prepare, switch, undo, closed=None):
         leaving = False
         try:
             prepare()
-            self._wait_restart_gate()
+            self._wait_restart_gate(closed)
             switch()
             leaving = True
         except Aborted:
@@ -461,7 +462,7 @@ class KernelUpdates:
         if not force and self._hold_left() >= HOLD_LEFT:
             return
         self._kernel_hold_asked = now
-        if self.carrier.active():
+        if self._os_answers():
             self.os_rpc.request_hold(HOLD_SECONDS)
         else:
             self.kernel_hold_at_boot()
@@ -482,6 +483,10 @@ class KernelUpdates:
         if self._base_on_trial():
             return
         self._hold_back_at = now + HOLD_ASK_EVERY
+        if not self._os_answers():
+            print("hold: left over from the host, removed: MowBite OS does not run its nodes", flush=True)
+            files.remove(self.paths.hold)
+            return
         print("hold: left over from the host, given back to MowBite OS", flush=True)
         self.os_rpc.release_hold()
 

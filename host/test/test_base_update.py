@@ -24,7 +24,7 @@ import support  # noqa: E402
 import test_base_write as real  # noqa: E402
 from mowbite_host import Refused, base, base_update, bundle, command, compat, files, kernel_update, ssh  # noqa: E402
 from test_kernel_update import K11, K12, VENDOR, FakeTron, KernelBase  # noqa: E402
-from test_updater import A  # noqa: E402
+from test_updater import A, B  # noqa: E402
 
 B1, B2, B3 = "b1" * 6, "b2" * 6, "b3" * 6
 TRIES = 5
@@ -546,6 +546,136 @@ class OneAtATimeTest(BaseBase):
         self.assertEqual(self.settle_base()["result"], "installed")
         # Confirmed it goes back to the system of the partition alone.
         self.assertEqual(self.base_shown()["previous"]["revision"], "installer")
+
+
+# The mower fell back to a base system the installed OS does not run in: the way out goes over the app.
+class HaltedTest(BaseBase):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(mock.patch.stopall)
+        self.write(self.paths.base, "12\n")
+        self.halt()
+
+    def halt(self, reason="BASE_TOO_OLD"):
+        self.fake.stop()
+        self.fake.session(clean=False, boot_id="before")
+        self.fake.running, self.power = True, None
+        # Nobody hears what the host asks for.
+        for name in ("request_hold", "release_hold"):
+            mock.patch.object(self.fake, name, lambda *_: None).start()
+        self.write(self.paths.halt, f"MOWBITE_OS_HALT reason={reason} data_schema=- image_schema=- It halted.\n")
+
+    # The mower comes up in the new base system, where the OS runs.
+    def comes_up(self):
+        os.remove(self.paths.halt)
+        mock.patch.stopall()
+        self.power = (80.0, True)
+        self.restart()
+
+    def test_the_newer_base_system_is_installed_and_the_mower_held_over_it(self):
+        self.install_base(base=13)
+        self.assertEqual(self.tron.reboots, 1)
+        self.assertTrue(self.held())
+        self.assertEqual(files.read_json(self.paths.hold)["owner"], compat.HOLD_OWNER)
+        self.assertFalse(os.path.lexists(self.paths.restart_hold))
+        self.comes_up()
+        self.assertTrue(self.held())
+        self.assertEqual(self.settle_base()["result"], "installed")
+        self.assertFalse(self.held())
+
+    # What fell back before is blocked for the automatic only.
+    def test_the_one_that_fell_back_can_be_tried_again(self):
+        self.updater._block(base_update.BASE, B1, "BASE_FELL_BACK", "rolled_back")
+        self.install_base(base=13)
+        self.assertEqual(self.tron.reboots, 1)
+
+    def test_another_halt_or_no_broker_keeps_the_gate_closed(self):
+        self.halt("SCHEMA_NEWER")
+        self.assertEqual((self.install_base(base=13)["reason"], self.tron.reboots), ("NO_HOLD", 0))
+        self.halt()
+        self.updater.connected = lambda: False
+        self.assertEqual((self.install_base(base=13)["reason"], self.tron.reboots), ("BUSY", 0))
+        self.assertFalse(self.held())
+
+    # Nobody judged the crash the mower fell back from: the OS that starts next is held for it.
+    def test_a_crash_not_judged_yet_holds_the_next_os(self):
+        self.write(self.paths.crash, "1766600000 Kernel panic - not syncing: Oops at foo\n")
+        self.install_base(base=13)
+        self.assertEqual(self.tron.reboots, 1)
+        hold = files.read_json(self.paths.restart_hold)
+        self.assertEqual((hold["cause"], hold["crashed_at"], hold["detail"]),
+                         ("KERNEL_CRASH", 1766600000, "Kernel panic - not syncing: Oops at foo"))
+
+    def test_a_hold_of_an_earlier_restart_stays_as_it_is(self):
+        self.write(self.paths.crash, "1766600000 Oops\n")
+        self.write(self.paths.restart_hold, '{"cause": "POWER_LOSS"}\n')
+        self.install_base(base=13)
+        self.assertEqual((self.tron.reboots, files.read_json(self.paths.restart_hold)), (1, {"cause": "POWER_LOSS"}))
+
+    # The restart asks for the hold once more: written anew, not only what is left of it.
+    def test_the_hold_is_new_at_the_restart(self):
+        def last(tool, system):
+            old = files.read_json(self.paths.hold)
+            files.write_json(self.paths.hold, {**old, "until": int(time.time()) + 5})
+            tool._keep_hold(force=True)
+        with mock.patch.object(base_update.BaseUpdates, "_carry_last", last):
+            self.install_base(base=13)
+        self.assertEqual(self.tron.reboots, 1)
+
+    # A switch that fails leaves no hold behind that nobody could give back.
+    def test_a_switch_that_fails_takes_its_hold_along(self):
+        self.tron.refuse["base_choose"] = "WRITE"
+        self.assertEqual(self.install_base(base=13)["reason"], "BASE_WRITE_FAILED")
+        self.assertEqual((self.tron.reboots, self.held()), (0, False))
+
+    def test_no_kernel_that_way(self):
+        self.assertEqual((self.install()["reason"], self.tron.reboots), ("NO_HOLD", 0))
+
+    # Back to an installation that needs the newer base system too would only halt again.
+    def test_no_way_back_to_one_that_halts_as_well(self):
+        os.makedirs(self.paths.os.of(B), exist_ok=True)
+        os.symlink(B, self.paths.os.previous)
+        self.write(os.path.join(self.paths.os.of(B), "bundle.json"),
+                   json.dumps({"api": compat.KERNEL_API, "base": 13}))
+        self.updater.rollback("os")
+        last = self.updater.join()
+        self.assertEqual((last["result"], last["reason"]), ("refused", "BASE_TOO_OLD"))
+        self.assertEqual(os.readlink(self.paths.os.current), A)
+
+    # The bundle of a host names the base system of its commit and runs in an older one too, also when the OS of the same
+    # commit is installed and does not.
+    def test_the_host_goes_back_whatever_base_system_it_names(self):
+        seen = []
+        os.makedirs(self.paths.os.of(B), exist_ok=True)
+        self.write(os.path.join(self.paths.os.of(B), "bundle.json"),
+                   json.dumps({"api": compat.KERNEL_API, "base": 13}))
+        place = self.paths.host
+        for revision, link in ((A, place.current), (B, place.previous)):
+            os.makedirs(place.of(revision))
+            self.write(os.path.join(place.of(revision), "bundle.json"), json.dumps({"base": 13}))
+            os.symlink(revision, link)
+        switch = mock.patch.object(self.updater, "_switch", lambda _, to, **__: seen.append(to) or (True, ""))
+        with switch:
+            self.updater.rollback("host")
+            self.updater.join()
+        self.assertEqual(seen, [B])
+
+    # An OS that halted judges no crash: the way back to another one is open, and that one starts held.
+    def test_a_crash_keeps_no_halted_os_from_going_back(self):
+        self.write(self.paths.crash, "1766600000 Oops\n")
+        self.assertIsNone(self.updater._closed(False, True, still=True))
+        self.assertEqual(files.read_json(self.paths.restart_hold)["cause"], "KERNEL_CRASH")
+        os.remove(self.paths.restart_hold)
+        # One that is only off can be started and judges it itself.
+        self.assertEqual(self.updater._closed(False, False)[0], "KERNEL_CRASH")
+        self.assertFalse(os.path.lexists(self.paths.restart_hold))
+
+    # The host was cut off between the hold it wrote and the note of the update.
+    def test_a_hold_left_over_goes_while_the_os_is_halted(self):
+        self.updater._write_hold()
+        self.updater = self.host()
+        self.settle_base()
+        self.rounds(lambda: not os.path.lexists(self.paths.hold))
 
 
 class RollbackTest(BaseBase):

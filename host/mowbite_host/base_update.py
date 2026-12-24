@@ -20,7 +20,7 @@ import os
 import threading
 import time
 
-from mowbite_host import Refused, base, bundle, compat, files, kernel, kernel_update
+from mowbite_host import Refused, base, bundle, compat, files, gate, kernel, kernel_update
 from mowbite_host.kernel_update import CONFIRM_UNTIL, RESTART_GRACE, Failed
 
 BASE = bundle.BASE
@@ -183,7 +183,21 @@ class BaseUpdates:
     def _install_base(self, candidate, before):
         revision = candidate["revision"]
         self._restart_steps(BASE, revision, lambda: self._prepare_base(candidate),
-                            lambda: self._switch_base("install", revision, before), self._undo_base)
+                            lambda: self._switch_base("install", revision, before), self._undo_base,
+                            closed=self._base_closed)
+
+    # The gate of a new base system. An OS that halted for want of it drives nothing, but tells no charge and grants no
+    # hold either: the host writes the hold for the OS that starts next. Otherwise only a cable would help.
+    def _base_closed(self):
+        if self._os_answers() or gate.halt_reason(self.paths) != gate.NEEDS_BASE:
+            return self._restart_closed() or self._ask_hold(True)
+        why = self._closed(False, True, still=True)
+        if why is not None:
+            return why
+        if not self.connected():
+            return "BUSY", "the broker of the OS is not connected: the health after the restart cannot be judged"
+        self._holding = True
+        return None if self._write_hold() else ("NO_HOLD", f"{self.paths.hold} cannot be written")
 
     def _roll_back_base(self, revision, current):
         self._restart_steps(BASE, revision, lambda: self._set_phase("waiting_gate", component=BASE, revision=revision),

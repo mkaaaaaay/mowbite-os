@@ -17,6 +17,8 @@ from mowbite_host import files
 
 
 HALT_REASON = re.compile(r"reason=([A-Z_]+)")
+# The halt of an OS that needs a newer base system than the one that runs.
+NEEDS_BASE = "BASE_TOO_OLD"
 
 
 # The reason of the halt line; None without a halt file, DATA_ERROR when it names none.
@@ -62,6 +64,14 @@ def unfinished(paths):
     return any(os.path.lexists(place.pending) for place in paths.places.values())
 
 
+# Whether the kernel crashed before this boot and no OS has judged it yet. An OS that is halted or down (still) never
+# will: there the restart hold counts as the verdict, which holds the OS that starts next.
+def crash_open(paths, still=False):
+    if not os.path.exists(paths.crash) or session_of_this_boot(paths) is not None:
+        return False
+    return not (still and os.path.lexists(paths.restart_hold))
+
+
 # The version of checkpoint.json this host reads (kCheckpointVersion of the logic).
 CHECKPOINT_VERSION = 1
 
@@ -105,7 +115,7 @@ def before_hold(paths, active, still=False, recovering=False, contacts=True, no_
     # Halted, down or not installed nobody answers a release; the file stays and holds the OS that starts next.
     if os.path.lexists(paths.restart_hold) and not still and not no_os:
         return "EMERGENCY", "the mower is held after an unexpected restart: release it first"
-    if not no_os and os.path.exists(paths.crash) and session_of_this_boot(paths) is None:
+    if not no_os and crash_open(paths, still):
         return "KERNEL_CRASH", "a kernel crash in this boot that MowBite OS has not judged yet: start it first"
     if not active or still:
         return None
@@ -124,11 +134,11 @@ def before_hold(paths, active, still=False, recovering=False, contacts=True, no_
 def under_firmware_hold(paths, active, still=False, recovering=False, contacts=True, boards_heard=False):
     if not recovering and unfinished(paths):
         return "UNFINISHED", "an update did not finish: recover first"
-    session = session_of_this_boot(paths)
-    if os.path.exists(paths.crash) and session is None:
+    if crash_open(paths, still):
         return "KERNEL_CRASH", "a kernel crash in this boot that MowBite OS has not judged yet: start it first"
     if not active or still:
         return None
+    session = session_of_this_boot(paths)
     why = unrest(session)
     if why is not None and why.code != "EMERGENCY":
         return why.code, why.why
