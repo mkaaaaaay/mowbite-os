@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -341,6 +342,138 @@ func TestWhoSaysNothingGoes(t *testing.T) {
 				t.Error("still there")
 			}
 		})
+	}
+}
+
+// What the app would leave of a body is the next request of its connection, and that serves other clients too.
+func TestOnlyWebRTCTakesABody(t *testing.T) {
+	address := open(t, 100, 100)
+	for _, head := range []string{"GET / HTTP/1.1", "HEAD / HTTP/1.1", "GET /mqtt HTTP/1.1",
+		"GET /mqtt HTTP/1.1\r\nConnection: Upgrade\r\nUpgrade: websocket", "GET /camera/mjpeg/x HTTP/1.1",
+		"POST /camera/webrtc/x HTTP/1.1\r\nConnection: Upgrade\r\nUpgrade: x"} {
+		if answer, _ := ask(t, address, head, "GET /b HTTP/1.1\r\nX: "); answer.StatusCode != 400 || !answer.Close {
+			t.Errorf("%q: %d, closes %v", head, answer.StatusCode, answer.Close)
+		}
+	}
+	c := dial(t, address)
+	fmt.Fprint(c, "GET / HTTP/1.1\r\nHost: mower\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
+	if answer, err := http.ReadResponse(bufio.NewReader(c), nil); err != nil || answer.StatusCode != 400 {
+		t.Errorf("chunked: %v %v", answer, err)
+	}
+}
+
+// A body that never comes holds no place, wherever it is refused.
+func TestABodyThatDoesNotCome(t *testing.T) {
+	body := bodyTime
+	bodyTime = time.Second
+	address := open(t, 100, 100)
+	t.Cleanup(func() { bodyTime = body })
+	for _, head := range []string{"GET /mqtt HTTP/1.1", "GET / HTTP/1.1\r\nUpgrade: x", "GET / HTTP/1.1",
+		"POST / HTTP/1.1"} {
+		c := dial(t, address)
+		c.SetDeadline(time.Time{})
+		fmt.Fprintf(c, "%s\r\nHost: mower\r\nContent-Length: 10\r\n\r\n", head)
+		if !closed(c, bodyTime+5*time.Second) {
+			t.Errorf("%q is still there", head)
+		}
+	}
+}
+
+// The time of the body is not the time of the answer: a camera takes its time to start.
+func TestTheAnswerToABodyMayTakeLonger(t *testing.T) {
+	body := bodyTime
+	bodyTime = time.Second
+	t.Cleanup(func() { bodyTime = body })
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.ReadAll(r.Body)
+		select {
+		case <-time.After(2 * bodyTime):
+		case <-r.Context().Done():
+		}
+		fmt.Fprint(w, "there")
+	}))
+	t.Cleanup(slow.Close)
+	at := slow.Listener.Addr().String()
+	address := serve(t, backends{at, at, at, at}, 100, 100)
+	if answer, text := ask(t, address, "POST /camera/webrtc/x/whep HTTP/1.1", "offer"); answer.StatusCode != 200 ||
+		text != "there" {
+		t.Errorf("%d %q", answer.StatusCode, text)
+	}
+}
+
+// A client that is gone does not end its side: the broker did, and the place is free.
+func TestTheBrokerEndsAWebSocket(t *testing.T) {
+	end := endTime
+	endTime = time.Second
+	t.Cleanup(func() { endTime = end })
+	broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, rw, _ := w.(http.Hijacker).Hijack()
+		fmt.Fprint(rw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\nbye")
+		rw.Flush()
+		c.Close()
+	}))
+	t.Cleanup(broker.Close)
+	at := broker.Listener.Addr().String()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	places := limit(l, 100, 100)
+	s := server(backends{at, at, at, at}, selfSigned(t))
+	go s.ServeTLS(places, "", "")
+	t.Cleanup(func() { s.Close() })
+	c := dial(t, l.Addr().String())
+	fmt.Fprint(c, "GET /mqtt HTTP/1.1\r\nHost: mower\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+	in := bufio.NewReader(c)
+	if _, err := http.ReadResponse(in, nil); err != nil {
+		t.Fatal(err)
+	}
+	if last, err := io.ReadAll(in); err != nil || string(last) != "bye" {
+		t.Errorf("%q %v", last, err)
+	}
+	until := time.Now().Add(endTime + 5*time.Second)
+	for {
+		places.mu.Lock()
+		left := places.open
+		places.mu.Unlock()
+		if left == 0 {
+			return
+		}
+		if time.Now().After(until) {
+			t.Fatalf("%d places are still taken", left)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// Many ask for much and read nothing: what waits for them in the kernel stays small.
+func TestAClientThatReadsNothingHoldsLittle(t *testing.T) {
+	var sent atomic.Int64
+	much := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		block := make([]byte, 32<<10)
+		for range 2048 {
+			n, err := w.Write(block)
+			sent.Add(int64(n))
+			if err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(much.Close)
+	at := much.Listener.Addr().String()
+	address := serve(t, backends{at, at, at, at}, 100, 100)
+	raw, err := net.Dial("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	raw.(*net.TCPConn).SetReadBuffer(16 << 10)
+	c := tls.Client(raw, &tls.Config{InsecureSkipVerify: true})
+	fmt.Fprint(c, "GET / HTTP/1.1\r\nHost: mower\r\n\r\n")
+	time.Sleep(time.Second)
+	// The service has its own buffer for the sending side, up to 4 MB by default.
+	if got := sent.Load(); got == 0 || got > 5<<20 {
+		t.Errorf("%d bytes left the service", got)
 	}
 }
 

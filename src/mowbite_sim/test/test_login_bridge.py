@@ -36,7 +36,7 @@ from mowbite_host import auth, login, paths  # noqa: E402
 WORK = tempfile.mkdtemp(prefix="mowbite_login_")
 # mosquitto reads its files as the user mosquitto when it started as root.
 os.chmod(WORK, 0o755)
-INTERNAL, OUTER, WS, AWAY = 18871, 18872, 18873, 18876
+INTERNAL, OUTER, WS, AWAY, TLS = 18871, 18872, 18873, 18876, 18878
 # The ports of the bridge: doors in front of the two listeners.
 INSIDE, OUTSIDE = 18874, 18875
 DEVICE = {"id": "abcdefghij", "kind": "device", "name": "Phone", "created": 0, "key_hash": auth.key_line("devicekey")}
@@ -58,7 +58,7 @@ def files():
     open(where.mosquitto_unit, "w").close()
     os.makedirs(os.path.dirname(where.mosquitto_conf))
     broker = auth.BrokerFiles(where, Runs())
-    broker.ports = (INTERNAL, OUTER, WS, AWAY)
+    broker.ports = (INTERNAL, OUTER, WS, AWAY, TLS)
     host_key = auth.new_key()
     broker.internal(host_key)
     broker.external("unset", [dict(DEVICE, user=login.user_of(DEVICE))], TOPICS)

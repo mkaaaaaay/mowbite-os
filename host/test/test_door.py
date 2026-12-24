@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "boot"))
 sys.path.insert(0, HERE)
 from cryptography import x509  # noqa: E402
 from cryptography.hazmat.primitives import serialization  # noqa: E402
-from mowbite_host import auth, box, door, login, paths, remote  # noqa: E402
+from mowbite_host import auth, box, door, files, login, paths, remote  # noqa: E402
 import support  # noqa: E402
 import test_auth  # noqa: E402
 
@@ -176,11 +176,34 @@ class Key(Base):
                     raise OSError(5, "Input/output error")
                 return real(path, *args, **kwargs)
             with mock.patch("os.lstat" if what == "lstat" else "builtins.open", fails):
+                self.units.calls.clear()
                 self.door = self.make_door()
                 self.tick()
-                self.assertIsNone(self.door.offer())
+                # The mower is known by its pin all the while: "no door" would undo what the owner locked.
+                self.assertEqual(self.door.offer(), offer)
+                self.assertEqual(self.units.starts(), [])
             self.tick()
             self.assertEqual(self.door.offer(), offer)
+            self.assertEqual(len(self.units.starts()), 1)
+
+    def test_a_full_disk_takes_no_door_away(self):
+        offer = self.door.offer()
+        real = files.write_new
+
+        def full(path, *args, **kwargs):
+            if path == self.paths.tls_cert:
+                raise OSError(28, "No space left on device")
+            return real(path, *args, **kwargs)
+        os.unlink(self.paths.tls_cert)
+        with mock.patch.object(files, "write_new", full):
+            self.units.calls.clear()
+            self.door = self.make_door()
+            self.tick()
+            self.assertEqual(self.door.offer(), offer)
+            self.assertEqual(self.units.starts(), [])
+        self.tick()
+        self.assertEqual(self.pin_of_certificate(), offer["pin"])
+        self.assertEqual(len(self.units.starts()), 1)
 
     # Python and browsers check more than the pin before they show it.
     def test_the_certificate_holds_whatever_the_clock_says(self):

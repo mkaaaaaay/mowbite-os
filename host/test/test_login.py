@@ -1085,6 +1085,15 @@ class Tls(Base):
         self.assertTrue(self.login.tls_only())
         self.assertFalse(self.boxed(user, "auth.tls_only", {"on": False})["result"]["tls_only"])
 
+    def test_only_encrypted_that_cannot_be_kept_changes_nothing(self):
+        user = self.pinned()
+        save, self.login._save = self.login._save, lambda: (_ for _ in ()).throw(OSError("full"))
+        with self.assertRaises(OSError):
+            self.boxed(user, "auth.tls_only", {"on": True})
+        self.login._save = save
+        self.assertFalse(self.login.tls_only())
+        self.assertEqual(self.boxed(user, "auth.tls_only", {"on": True})["result"], {"tls_only": True})
+
     def test_only_encrypted_needs_a_device_that_checks_the_key(self):
         self.set()
         user = self.sign_in()["user"]

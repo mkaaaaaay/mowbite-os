@@ -319,6 +319,7 @@ class Auth:
         self._started = self.monotonic()
         self._unreached_wait = UNREACHED_S
         self._switching = None
+        self._reload_due = False
         self._done = []
         self._events = []
         # The folder of the OS whose topics the files of the broker carry.
@@ -367,8 +368,11 @@ class Auth:
     def _apply(self, accounts):
         if self.mode == "none":
             return
-        if self._external(self.login.state, accounts):
+        # Until the broker took them: the files are the same at the next try.
+        self._reload_due = self._external(self.login.state, accounts) or self._reload_due
+        if self._reload_due:
             self.files.reload()
+            self._reload_due = False
             # The broker takes the files within a moment; the answer waits for it.
             time.sleep(0.2)
 

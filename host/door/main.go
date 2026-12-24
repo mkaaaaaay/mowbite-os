@@ -5,6 +5,8 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"crypto/tls"
 	"flag"
 	"log"
@@ -28,12 +30,18 @@ const (
 	writeTime = 30 * time.Second
 	// Connections at once over all paths, and of one address, so that no single device takes all; the broker counts its
 	// own.
-	connections = 200
-	perAddress  = 40
+	connections = 160
+	perAddress  = 32
+	// What the kernel holds of a connection in each direction. It counts for the memory of the unit, and by itself it
+	// grows to megabytes for a client that asks much and reads nothing.
+	buffer = 64 << 10
+	// How long a service of this host may take for a connection.
+	dialTime = 5 * time.Second
 )
 
-// How long the handshake and the fields of a request may take, and its body.
-var headerTime, bodyTime = 10 * time.Second, 10 * time.Second
+// How long the handshake and the fields of a request may take, and its body; how long a client has to end its side of a
+// WebSocket the broker ended.
+var headerTime, bodyTime, endTime = 10 * time.Second, 10 * time.Second, 5 * time.Second
 
 // backends: host:port of each service.
 type backends struct{ mqtt, webrtc, mjpeg, web string }
@@ -66,6 +74,7 @@ func (l *limited) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
+		small(c)
 		host, _, _ := net.SplitHostPort(c.RemoteAddr().String())
 		if l.free != nil && l.free(host) {
 			return &placed{Conn: c, leave: func() {}}, nil
@@ -118,6 +127,44 @@ func (p *placed) Write(b []byte) (int, error) {
 	return p.Conn.Write(b)
 }
 
+func small(c net.Conn) {
+	if t, ok := c.(*net.TCPConn); ok {
+		t.SetReadBuffer(buffer)
+		t.SetWriteBuffer(buffer)
+	}
+}
+
+func dialService(ctx context.Context, network, address string) (net.Conn, error) {
+	c, err := (&net.Dialer{Timeout: dialTime}).DialContext(ctx, network, address)
+	if err == nil {
+		small(c)
+	}
+	return c, err
+}
+
+// ending is the answer to a WebSocket: once the broker ended it, its place is free soon, also when the client is gone.
+type ending struct{ http.ResponseWriter }
+
+func (e ending) Unwrap() http.ResponseWriter { return e.ResponseWriter }
+
+func (e ending) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	c, both, err := http.NewResponseController(e.ResponseWriter).Hijack()
+	if err != nil {
+		return nil, nil, err
+	}
+	return ended{c}, both, nil
+}
+
+type ended struct{ net.Conn }
+
+func (e ended) CloseWrite() error {
+	e.SetReadDeadline(time.Now().Add(endTime))
+	if c, ok := e.Conn.(interface{ CloseWrite() error }); ok {
+		return c.CloseWrite()
+	}
+	return nil
+}
+
 func websocket(r *http.Request) bool {
 	return r.Method == http.MethodGet && strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
 }
@@ -127,6 +174,7 @@ func websocket(r *http.Request) bool {
 func proxy(backend, prefix string) http.Handler {
 	target := &url.URL{Scheme: "http", Host: backend}
 	return &httputil.ReverseProxy{
+		Transport: &http.Transport{DialContext: dialService, MaxIdleConnsPerHost: 4, IdleConnTimeout: idleTime},
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(target)
 			p.Out.Host = p.In.Host
@@ -162,22 +210,30 @@ func door(b backends) http.Handler {
 	web := proxy(b.web, "")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
+		if r.ContentLength != 0 {
+			// For the body alone: the server lifts it once that is there.
+			http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyTime))
+			r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
+			// Only WebRTC sends one. The app reads none: what it leaves would be the next request on a connection that
+			// another client gets.
+			if !strings.HasPrefix(path, "/camera/webrtc/") || r.Header.Get("Upgrade") != "" {
+				w.Header().Set("Connection", "close")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+		}
 		if path == "/mqtt" {
 			if !websocket(r) {
 				w.WriteHeader(http.StatusUpgradeRequired)
 				return
 			}
 			r.URL.Path, r.URL.RawPath = "/", ""
-			mqtt.ServeHTTP(w, r)
+			mqtt.ServeHTTP(ending{w}, r)
 			return
 		}
 		if r.Header.Get("Upgrade") != "" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
-		}
-		if r.ContentLength != 0 {
-			http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyTime))
-			r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
 		}
 		switch {
 		case strings.HasPrefix(path, "/camera/webrtc/"):

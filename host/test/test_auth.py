@@ -252,6 +252,22 @@ class Files(Base):
         self.assertEqual(self.run.ran, [])
 
 
+class Reload(Base):
+    # The files are the same at the next try: that the broker has not taken them is kept apart.
+    def test_files_the_broker_did_not_take_are_tried_again(self):
+        self.auth.prepare(at_rest=True)
+        self.auth.login.state = "set"
+        self.run.stopped, self.run.fail = True, True
+        with self.assertRaises(OSError):
+            self.auth._apply([])
+        self.run.stopped, self.run.fail = False, False
+        reloads = self.run.count("kill")
+        self.auth._apply([])
+        self.assertEqual(self.run.count("kill"), reloads + 1)
+        self.auth._apply([])
+        self.assertEqual(self.run.count("kill"), reloads + 1)
+
+
 class Flow(Base):
     def setUp(self):
         super().setUp()

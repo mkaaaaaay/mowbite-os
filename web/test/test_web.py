@@ -156,6 +156,21 @@ class WebTest(unittest.TestCase):
         self.assertEqual((status, body), (200, b""))
         self.assertEqual(headers["Content-Length"], str(len(b"<p>bundled home</p>")))
 
+    # What is left of it would be taken for the next request, which may be that of someone else behind a proxy.
+    def test_a_body_ends_the_connection(self):
+        self.export("/opt/mowbite", "os1", "bundled")
+        for field in ("Content-Length: 27", "Transfer-Encoding: chunked"):
+            with socket.create_connection(("127.0.0.1", self.port), 5) as c:
+                c.sendall(f"GET /version.json HTTP/1.1\r\nHost: m\r\n{field}\r\n\r\n".encode() +
+                          b"GET /map HTTP/1.1\r\nHost: m\r\n\r\n")
+                answer = b""
+                try:
+                    while part := c.recv(65536):
+                        answer += part
+                except ConnectionResetError:
+                    pass
+            self.assertEqual(answer.count(b"HTTP/1.1 "), 1, answer)
+
     def test_no_way_out_of_the_root(self):
         self.export("/opt/mowbite", "os1", "bundled")
         self.write("/opt/secret.txt", "secret")

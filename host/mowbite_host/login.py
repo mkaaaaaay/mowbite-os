@@ -674,10 +674,14 @@ class Login:
             raise invalid("on has to be true or false")
         if way != TLS or account.get("link") != "pinned" or self.tls() is None:
             raise AuthRefused("TLS_NEEDED", "only a device that checks the key of the mower over TLS may do this")
-        self._tls_only = on
-        self._save()
+        before, self._tls_only = self._tls_only, on
+        try:
+            self._save()
+        except OSError:
+            self._tls_only = before
+            raise
         self._apply()
-        return self.status()
+        return {"tls_only": self.tls_only()}
 
     def _confirmed(self, params, user, call, way):
         session = params.get("session")

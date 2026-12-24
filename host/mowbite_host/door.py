@@ -43,8 +43,8 @@ LOOK_S = 5.0
 FOLDER = "door"
 PROGRAM_MAX = 32 * 1024 * 1024
 KEY_MAX = 16 * 1024
-# What the unit takes at most; measured 11 MB with 20 clients and two pictures.
-MEMORY = "96M"
+# What the unit takes at most.
+MEMORY = "128M"
 TICK_S = 10.0
 # While a new program shows what it can.
 SOON_S = 2.0
@@ -118,6 +118,8 @@ class Door:
         self.program = os.path.join(paths.door_dir, PROGRAM)
         self.new, self.before = self.program + ".new", self.program + ".before"
         self._pin = None
+        # Whether key and certificate lie there as the unit needs them.
+        self._keyed = False
         # Whether the unit runs the program that lies there now, and when it was last seen open.
         self._runs = False
         self._seen_open = None
@@ -142,13 +144,19 @@ class Door:
         self._ready()
 
     def _ready(self):
-        """Whether there is a program and the key of the mower; a key that could not be read is tried again."""
-        if self._pin is None and (self._there(self.program) or self._there(self.new)):
+        """Whether there is a program and the key of the mower with its certificate. What the disk does not give or take
+        is tried again; until then the mower keeps the pin it is known by, or its devices would take it for one that has
+        no door any more."""
+        if not self._keyed and (self._there(self.program) or self._there(self.new)):
             try:
-                self._pin = self._key()
+                key = self._key()
+                self._pin = pin_of(key.public_key())
+                self._certify(key)
+                self._keyed = True
             except Exception as error:  # noqa: BLE001 - without a door the mower is reached as before
                 self._say(f"no key: {type(error).__name__}: {error}")
-        return self._pin is not None
+                self._pin = self._pin or self._certified()
+        return self._keyed
 
     @staticmethod
     def _there(program):
@@ -186,21 +194,22 @@ class Door:
         return data
 
     def _key(self):
-        """The pin of the key on the disk. A new one is made only where there is none or the file holds none: every
-        device has to sign in again after it. A disk that does not give it raises OSError."""
+        """The key on the disk. A new one is made only where there is none or the file holds none: every device has to
+        sign in again after it. A disk that does not give it raises OSError."""
         key = self._read_key()
         if key is None:
             key = ec.generate_private_key(ec.SECP256R1())
             folder = os.path.dirname(self.paths.tls_key)
             os.makedirs(folder, mode=0o700, exist_ok=True)
             os.chmod(folder, 0o700)
-            files.remove(self.paths.tls_cert)
             files.write_new(self.paths.tls_key, key.private_bytes(
                 serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                 serialization.NoEncryption()).decode(), mode=0o600)
-        if not self._fits(key):
+        return key
+
+    def _certify(self, key):
+        if self._certified() != pin_of(key.public_key()):
             files.write_new(self.paths.tls_cert, certificate(key), mode=0o600)
-        return pin_of(key.public_key())
 
     def _read_key(self):
         path = self.paths.tls_key
@@ -222,12 +231,13 @@ class Door:
         self._say("the file of the key holds none, a new one is made: every device has to sign in again")
         return None
 
-    def _fits(self, key):
+    def _certified(self):
+        """The pin of the certificate on the disk, None without a good one."""
         try:
             there = x509.load_pem_x509_certificate((files.read_text(self.paths.tls_cert) or "").encode())
-            return pin_of(there.public_key()) == pin_of(key.public_key())
-        except ValueError:
-            return False
+            return pin_of(there.public_key())
+        except (OSError, ValueError):
+            return None
 
     def tick(self):
         """From the main loop while the broker has the listener: the unit runs with the program and key of now, and a

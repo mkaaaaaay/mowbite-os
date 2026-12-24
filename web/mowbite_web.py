@@ -96,6 +96,9 @@ class Handler(BaseHTTPRequestHandler):
         super().handle_one_request()
 
     def do_GET(self):
+        # A body is never read, as in not_allowed.
+        if "Transfer-Encoding" in self.headers or self.headers.get("Content-Length", "0") != "0":
+            self.close_connection = True
         self.serve()
 
     do_HEAD = do_GET
