@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       sims:
-        description: "Simulations instead of the choice: names (regex), or all for every one, spread over six runners"
+        description: "Simulations instead of the choice: names (regex) on three runners, or all for every one on six"
         type: string
         default: ''
 
@@ -79,11 +79,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(inputs.sims == 'all' && '[0, 1, 2, 3, 4, 5]' || '["choice"]') }}
+        part: ${{ fromJSON(inputs.sims == 'all' && '[0, 1, 2, 3, 4, 5]' || inputs.sims && '[0, 1, 2]' || '["choice"]') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     env:
       PART: ${{ matrix.part }}
+      PARTS: ${{ strategy.job-total }}
       WANTED: ${{ inputs.sims }}
       SIMS: test_config_consistency|test_sim_common|test_fake_tron|test_drive|test_undock|test_manual_mowing|test_safety_filter|test_driver_silence|test_watch_stall|test_stop_release|test_localization_quality|test_mowing|test_full_run_ideal|test_obstacle_stop|test_dock_marker|test_going_home|test_ntrip|test_nx60i_stack|test_setup_tron
     steps:
@@ -99,14 +100,16 @@ jobs:
         run: |
           mkdir -p out
           SIMS=${WANTED:-$SIMS}
-          docker run --rm -e SIMS -e PART -v "$PWD/src:/ws/src:ro" -v "$PWD/host:/ws/host:ro" \
+          [ "$SIMS" != all ] || SIMS="test_.*"
+          docker run --rm -e SIMS -e PART -e PARTS -v "$PWD/src:/ws/src:ro" -v "$PWD/host:/ws/host:ro" \
             -v "$PWD/out:/out" mowbite-os-dev:jazzy bash -c '
             . /opt/ros/jazzy/setup.sh && . /opt/mowbite_planner/setup.sh && cd /ws
             colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release > /out/build.txt 2>&1 || { tail -80 /out/build.txt; exit 1; }
             . install/setup.bash
             if [ "$PART" != choice ]; then
               SIMS=$(ctest --test-dir build/mowbite_sim -N | sed -n "s/^ *Test *#[0-9]*: \(test_[a-z0-9_]*\)$/\1/p" |
-                grep -v "_replay$\|_journal_clear$" | awk -v part="$PART" "NR % 6 == part" | paste -sd "|")
+                grep -v "_replay$\|_journal_clear$" | grep -Ex "$SIMS" |
+                awk -v part="$PART" -v parts="$PARTS" "NR % parts == part" | paste -sd "|")
             fi
             echo "$SIMS" | tr "|" "\n" > /out/sims.txt
             test -s /out/sims.txt || exit 1
