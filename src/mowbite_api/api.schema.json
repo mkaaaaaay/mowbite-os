@@ -4474,9 +4474,7 @@
         "y",
         "reason",
         "severity",
-        "resume",
-        "minutes",
-        "paused_reason"
+        "resume"
       ],
       "type": "object",
       "x-emitter": "logic"
@@ -7887,8 +7885,7 @@
         "y",
         "reason",
         "severity",
-        "resume",
-        "cause"
+        "resume"
       ],
       "type": "object",
       "x-emitter": "logic"
@@ -11136,8 +11133,7 @@
         "reason",
         "seconds",
         "severity",
-        "resume",
-        "detail"
+        "resume"
       ],
       "type": "object",
       "x-emitter": "sound"

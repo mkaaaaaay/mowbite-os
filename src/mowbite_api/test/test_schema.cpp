@@ -90,6 +90,33 @@ TEST(Schema, EventsOneOfByType) {
   EXPECT_FALSE(defs["event.other"].contains("additionalProperties"));
 }
 
+// Every event with a reason as it is sent has to pass: a field only some reasons bring is no promise of the event.
+TEST(Schema, AFieldOfOneReasonIsNotAlwaysThere) {
+  int checked = 0;
+  for (const auto& event : Events()) {
+    const Json required = Schema()["$defs"]["event." + event.type]["required"];
+    for (const auto& reason : event.reasons) {
+      if (!reason.when.empty()) continue;
+      for (const auto& other : event.reasons) {
+        for (const auto& field : other.fields) {
+          const auto has = [&field](const Field& f) { return f.name == field.name && f.required; };
+          if (std::any_of(reason.fields.begin(), reason.fields.end(), has) ||
+              std::any_of(event.fields.begin(), event.fields.end(), has)) {
+            continue;
+          }
+          ++checked;
+          EXPECT_EQ(std::count(required.begin(), required.end(), field.name), 0)
+              << event.type << "/" << reason.code << " has no " << field.name;
+        }
+      }
+    }
+  }
+  EXPECT_GT(checked, 0);
+  const Json home = Schema()["$defs"]["event.DOCKING"];
+  EXPECT_TRUE(home["properties"].contains("minutes"));
+  EXPECT_EQ(std::count(home["required"].begin(), home["required"].end(), "reason"), 1);
+}
+
 TEST(Schema, CommandsAndBits) {
   const Json& schema = Schema();
   for (const auto& command : Commands()) {

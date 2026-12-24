@@ -124,9 +124,22 @@ Json EventSchema(const EventEntry& event) {
     }
   }
   for (const auto& field : event.fields) fields.push_back(&field);
+  // A field of a reason comes only with that reason: it is always there where every reason brings it.
+  const auto always = [&event](const std::string& name) {
+    return std::all_of(event.reasons.begin(), event.reasons.end(), [&name](const ReasonEntry& reason) {
+      return !reason.when.empty() || std::any_of(reason.fields.begin(), reason.fields.end(), [&name](const Field& f) {
+        return f.name == name && f.required;
+      });
+    });
+  };
+  std::vector<Field> of_reasons;
   for (const auto& reason : event.reasons) {
-    for (const auto& field : reason.fields) fields.push_back(&field);
+    for (Field field : reason.fields) {
+      field.required = field.required && always(field.name);
+      of_reasons.push_back(std::move(field));
+    }
   }
+  for (const auto& field : of_reasons) fields.push_back(&field);
   Json schema = Object(event.text, fields, true);
   schema["properties"]["type"] = {{"const", event.type}, {"description", Envelope()[2].text}};
   if (!event.reasons.empty() && schema["properties"].contains("reason")) {
@@ -565,6 +578,7 @@ struct Correction {
 constexpr char kGuestWlanGone[] =
     "the repeater replaced the guest WLAN of api 104 to 112, which was in no release (last published OS os-cc779cea, "
     "api 100); the app shows the box from 113 on";
+constexpr char kOneReason[] = "only some of its reasons bring it";
 constexpr Correction kCorrections[] = {
     {"refusal.state: no longer always there", 54, "SOUND_, CAMERA_ and UPDATE_REFUSED never sent it"},
     {"refusal.sub_state: no longer always there", 54, "SOUND_, CAMERA_ and UPDATE_REFUSED never sent it"},
@@ -592,6 +606,10 @@ constexpr Correction kCorrections[] = {
     {"host.hotspot_set.params.", 113, kGuestWlanGone, true},
     {"host.hotspot_set.result.", 113, kGuestWlanGone, true},
     {"x-reasons.HOTSPOT.ADDRESS_CLASH: gone", 113, kGuestWlanGone},
+    {"event.DOCKING.minutes: no longer always there", 123, kOneReason},
+    {"event.DOCKING.paused_reason: no longer always there", 123, kOneReason},
+    {"event.MANUAL_BLADE_OFF.cause: no longer always there", 123, kOneReason},
+    {"event.TALK_ENDED.detail: no longer always there", 123, kOneReason},
 };
 
 bool Corrected(const std::string& problem, int older_api) {

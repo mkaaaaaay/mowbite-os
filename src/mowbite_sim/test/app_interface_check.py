@@ -917,7 +917,7 @@ if ntrip_write:
 
 
 HOLD_ANSWER = {"state", "is_charging", "hold_until", "sub_state", "idle", "emergency_reason", "next_start",
-               "scheduled_start", "owner"}
+               "scheduled_start", "owner", "waiting"}
 
 
 def hold_refused(r):
