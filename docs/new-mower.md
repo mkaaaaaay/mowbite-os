@@ -885,11 +885,15 @@ host does it for the Tron:
 - **One program per port:** the OS is stopped for a flash, and the program refuses a port that another one has open.
 - **Half written:** the state on the disk names the board before the first byte. Until the same flash went through and the
   board told the new version, `intact` of `status` is false, no other board is written and the mower must not drive.
+- **Doubt:** a state that cannot be read may hide a half written board, so `intact` is false and `unsure` true. `settle`
+  ends that without a flash once every board tells its version, else it names a silent one. Raise `FORMAT` when `half`
+  changes its meaning; other keys may come and go.
 - **Not to be ended:** it runs in a unit of its own, ignores signals from the first byte on and ends by itself in less
   than 300 s. `status` is the only word about it, also after a loss of power.
 - **Test:** `host/test/test_mcu_flash.py`, a loss of power at each write among it. Measure on the mower: what the wheels,
   the blade motor and STOP do while each board is in its bootloader, a loss of power in between, and first of all the way
-  back for a board that no longer starts.
+  back for a board that no longer starts. Also whether another board goes on telling the version of one that is in its
+  bootloader: `settle` and the end of a flash rely on its falling silent.
 
 ## 5. Safety measurement
 

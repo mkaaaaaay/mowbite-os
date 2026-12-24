@@ -6,12 +6,15 @@ nobody ends while it writes: a board cut off in between has no program until the
   mcu_flash.py flash <board> <version>   another one of IMAGES, to measure it
   mcu_flash.py status           the last flash, also while it runs; the only word for the host, which sees no exit code
                                 of the unit
+  mcu_flash.py settle           ends the doubt after a state that could not be read, without a flash: writes no board,
+                                only listens whether each tells its version. MowBite OS is stopped before
 The bootloaders take any file: the board does not check that it is meant for it. So a caller names the board and never a
 file, port or address; what goes where stands in IMAGES alone, and only bytes with that sha256 are sent.
 half in the state names the board that got the first byte and no end yet. It is on the disk before that byte and goes
 only with a flash of that board that ends with the board telling the new version; until then no other board is written
 and status says intact false: the mower must not drive. intact alone decides that, not how the last flash ended.
-A state that cannot be read may hide any board: half stays unsure until the others tell their versions after a flash.
+A state that cannot be read may hide any board: half stays unsure until settle, or a flash and then the other boards,
+heard every version. unsure in status says that no board is named and settle may help.
 Answer: the last line on stdout, JSON; exit 0 done, 1 refused or failed ({"error": CODE, "message": ...}), 2 usage.
 """
 import contextlib
@@ -43,9 +46,10 @@ class Board(NamedTuple):
     folder: str
 
 
+# The cutter board tells the version of the chassis board too: of two silent ones it is named.
 BOARDS = {"rtk": Board("/dev/ttyS4", 21, "rtk_rover"),
-          "chassis": Board("/dev/ttyS9", 1, "chassis"),
-          "cutter": Board("/dev/ttyS9", 0, "cutter")}
+          "cutter": Board("/dev/ttyS9", 0, "cutter"),
+          "chassis": Board("/dev/ttyS9", 1, "chassis")}
 
 
 class Image(NamedTuple):
@@ -105,8 +109,10 @@ ROUNDS, LAST_ROUND_S = 3, 100.0
 LOCK_WAIT_S = 2.0
 PROGRESS_S = 1.0
 
-NOTHING = {"run": 0, "state": "idle", "board": None, "from": None, "to": None, "error": None, "message": None,
-           "seconds": None, "half": None}
+# Raised when half means something else than before: a state of another format counts as one that cannot be read.
+FORMAT = 1
+NOTHING = {"format": FORMAT, "run": 0, "state": "idle", "board": None, "from": None, "to": None, "error": None,
+           "message": None, "seconds": None, "half": None}
 UNKNOWN = {"board": None, "address": None, "unsure": True}
 
 
@@ -148,20 +154,31 @@ def write_file(path, data, sync):
         sync_dir(os.path.dirname(path))
 
 
+def half_in(st):
+    """half of a state as it was read, UNKNOWN unless it is clear."""
+    if st["half"] is None:
+        return None
+    half = {k: st["half"][k] for k in UNKNOWN}
+    clear = half["board"] in tuple(BOARDS) and type(half["address"]) is int and type(half["unsure"]) is bool
+    return half if clear else UNKNOWN
+
+
 def load():
-    """The state on the disk. One that cannot be read counts as a flash cut off, of a board nobody knows."""
+    """The state on the disk, with keys missing or more as another version leaves it. One whose half cannot be read
+    counts as a flash cut off, of a board nobody knows."""
     try:
         with open(p(HOME + "/state.json")) as f:
-            st = json.load(f)
-        if not isinstance(st, dict) or set(st) != set(NOTHING) or type(st["run"]) is not int:
+            found = json.load(f)
+        if not isinstance(found, dict) or found.get("format", FORMAT) != FORMAT:
             raise ValueError
-        if st["half"] is not None and (not isinstance(st["half"], dict) or set(st["half"]) != set(UNKNOWN)):
-            raise ValueError
-        return st
+        st = {**NOTHING, **{k: v for k, v in found.items() if k in NOTHING}, "half": half_in(found)}
     except FileNotFoundError:
         return dict(NOTHING)
-    except ValueError:
+    except (KeyError, TypeError, ValueError):
         return {**NOTHING, "state": "running", "half": UNKNOWN}
+    if type(st["run"]) is not int:
+        st["run"] = 0
+    return st
 
 
 def save(st):
@@ -218,6 +235,12 @@ class Progress:
             write_file(p(RUN + "/progress.json"), json.dumps(self.now).encode(), False)
 
 
+def forget_progress():
+    """Of the flash before."""
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(p(RUN + "/progress.json"))
+
+
 def progress_now():
     with contextlib.suppress(OSError, ValueError), open(p(RUN + "/progress.json")) as f:
         return json.load(f)
@@ -232,8 +255,8 @@ def status():
         if before == after and (not after or st["state"] == "running"):
             break
         time.sleep(0.05)
-    out = {k: st[k] for k in NOTHING if k != "half"}
-    out.update(phase=None, done=None, total=None, round=None, intact=st["half"] is None)
+    out = {k: st[k] for k in NOTHING if k not in ("format", "half")}
+    out.update(phase=None, done=None, total=None, round=None, intact=st["half"] is None, unsure=st["half"] == UNKNOWN)
     if after:
         out.update(progress, state="running")
     elif st["state"] == "running":
@@ -468,6 +491,11 @@ def users(port):
     return found - {os.getpid()}
 
 
+def free(path):
+    if found := users(path):
+        raise Refused("PORT_BUSY", f"{path} is open in process {', '.join(map(str, sorted(found)))}")
+
+
 def connect(link, image):
     """Whether the bootloader answers; the program of the board gives way to it."""
     clock, sleep = link.port.clock, link.port.sleep
@@ -577,19 +605,23 @@ def start(link, image, progress):
     raise Refused("NO_VERSION", f"{image.board} tells no version after its start")
 
 
-def silent(link, board, open_port):
-    """A board other than board that does not tell its version, None when all do."""
-    for other, where in BOARDS.items():
-        if other == board:
-            continue
-        tells = None
-        if where.port == BOARDS[board].port:
-            tells = heard(link, other, VERSION_WAIT_S)
-        elif not users(p(where.port)):
-            with contextlib.suppress(OSError), contextlib.closing(open_port(p(where.port))) as port:
-                tells = heard(Link(port), other, VERSION_WAIT_S)
-        if not tells:
-            return other
+def silent(open_port, link=None, board=None):
+    """A board that does not tell its version, None when all do. board has told it already, on the open link."""
+    def first(link, boards):
+        return next((b for b in boards if not heard(link, b, VERSION_WAIT_S)), None)
+
+    for path in dict.fromkeys(where.port for where in BOARDS.values()):
+        boards = [b for b, where in BOARDS.items() if where.port == path and b != board]
+        if board and path == BOARDS[board].port:
+            missing = first(link, boards)
+        else:
+            # Until the port says otherwise.
+            missing = boards[0]
+            if not users(p(path)):
+                with contextlib.suppress(OSError), contextlib.closing(open_port(p(path))) as port:
+                    missing = first(Link(port), boards)
+        if missing:
+            return missing
     return None
 
 
@@ -601,8 +633,7 @@ def flash_board(st, board, version, open_port):
     if before and before["board"] not in (None, board):
         raise Refused("HALF_WRITTEN", f"{before['board']} is half written and comes first")
     path = p(BOARDS[board].port)
-    if found := users(path):
-        raise Refused("PORT_BUSY", f"{path} is open in process {', '.join(map(str, sorted(found)))}")
+    free(path)
     port = open_port(path)
     try:
         link = Link(port)
@@ -625,7 +656,7 @@ def flash_board(st, board, version, open_port):
                 st["half"] = before
             raise
         start(link, image, progress)
-        if unsure and (other := silent(link, board, open_port)):
+        if unsure and (other := silent(open_port, link, board)):
             st["half"], st["message"] = UNKNOWN, f"{other} does not tell its version and may be half written"
         else:
             st["half"] = None
@@ -640,9 +671,7 @@ def flash(board, version=None, open_port=Serial):
     with locked():
         st = {**NOTHING, **{k: v for k, v in load().items() if k in ("run", "half")}}
         st.update(run=st["run"] + 1, state="running", board=board)
-        # Of the flash before.
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(p(RUN + "/progress.json"))
+        forget_progress()
         save(st)
         began, failed = time.monotonic(), None
         try:
@@ -660,8 +689,26 @@ def flash(board, version=None, open_port=Serial):
         return {k: st[k] for k in ("board", "from", "to", "seconds")}
 
 
+def settle(open_port=Serial):
+    """Whether the boards are whole after a state that could not be read: a half written one has no program and tells no
+    version. A board named in the state needs its flash all the same."""
+    with locked():
+        st = load()
+        if st["half"] is None:
+            return {"intact": True, "silent": None}
+        if st["half"] != UNKNOWN:
+            raise Refused("HALF_WRITTEN", f"{st['half']['board']} is half written, only its flash helps")
+        forget_progress()
+        for path in sorted({p(where.port) for where in BOARDS.values()}):
+            free(path)
+        missing = silent(open_port)
+        if missing is None:
+            save({**NOTHING, "run": st["run"]})
+        return {"intact": missing is None, "silent": missing}
+
+
 def main(args):
-    calls = {("scan", 1): scan, ("flash", 2): flash, ("flash", 3): flash, ("status", 1): status}
+    calls = {("scan", 1): scan, ("flash", 2): flash, ("flash", 3): flash, ("status", 1): status, ("settle", 1): settle}
     call = calls.get((args[0] if args else "", len(args)))
     if call is None:
         print(__doc__, file=sys.stderr)

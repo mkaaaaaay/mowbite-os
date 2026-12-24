@@ -585,6 +585,102 @@ class Tests(unittest.TestCase):
             self.flash(self.ttyS9(), "cutter")
         self.assertFalse(mf.status()["intact"])
 
+    def state(self, **more):
+        """A state on the disk that says nothing but more."""
+        self.put("userdata/mowbite-mcu/state.json", json.dumps({**mf.NOTHING, **more}).encode())
+
+    def test_a_state_with_other_keys_is_read(self):
+        # As another version of the program may leave it.
+        self.state(run=7, state="done", board="rtk", later={"a": 1})
+        said = mf.status()
+        self.assertEqual((said["run"], said["state"], said["intact"], said["unsure"]), (7, "done", True, False))
+        self.assertNotIn("later", said)
+        self.put("userdata/mowbite-mcu/state.json", b'{"half": null}')
+        said = mf.status()
+        self.assertEqual((said["run"], said["state"], said["intact"]), (0, "idle", True))
+        self.state(run="x", half={"board": "cutter", "address": 0, "unsure": False, "later": 1})
+        said = mf.status()
+        self.assertEqual((said["run"], said["intact"], said["unsure"]), (0, False, False))
+        self.refused("HALF_WRITTEN", self.ttyS9(), "chassis")
+        self.flash(self.ttyS9(None), "cutter")
+        self.assertTrue(mf.status()["intact"])
+
+    def test_a_half_that_is_not_clear_is_a_doubt(self):
+        whole = {"board": "cutter", "address": 0, "unsure": False}
+        for half in ({}, [], "", 0, False, "cutter", {"board": "cutter"}, {**whole, "board": "battery"},
+                     {**whole, "board": ["cutter"]}, {**whole, "address": "0"}, {**whole, "unsure": None},
+                     {**whole, "board": None}):
+            with self.subTest(half=half):
+                self.state(half=half)
+                self.assertEqual(mf.load()["half"], mf.UNKNOWN)
+                self.assertEqual((mf.status()["intact"], mf.status()["unsure"]), (False, True))
+        for number in (0, 2, None, "1"):
+            with self.subTest(format=number):
+                self.state(format=number)
+                self.assertEqual(mf.load()["half"], mf.UNKNOWN)
+
+    # --- settle ---
+
+    def settle(self, ttyS4, ttyS9):
+        wires = {f"{self.root}/dev/ttyS4": ttyS4, f"{self.root}/dev/ttyS9": ttyS9}
+
+        def port(path):
+            if isinstance(wires[path], OSError):
+                raise wires[path]
+            return wires[path]
+        try:
+            return mf.settle(open_port=port)
+        finally:
+            for wire in wires.values():
+                if isinstance(wire, Wire):
+                    self.assertEqual(wire.requests, [])
+
+    def test_settle(self):
+        self.put("userdata/mowbite-mcu/state.json", b"{")
+        self.put("run/mowbite-mcu/progress.json", b'{"phase": "write", "done": 5}')
+        self.assertEqual((mf.status()["intact"], mf.status()["unsure"]), (False, True))
+        ttyS9 = self.ttyS9()
+        self.assertEqual(self.settle(self.ttyS4(), ttyS9), {"intact": True, "silent": None})
+        self.assertEqual(ttyS9.writes, 0)
+        self.assertFalse(os.path.exists(f"{self.root}{mf.RUN}/progress.json"))
+        said = mf.status()
+        self.assertEqual((said["state"], said["intact"], said["unsure"], said["error"]), ("idle", True, False, None))
+        # The next flash asks no other board.
+        self.flash(self.ttyS9(), "cutter")
+        self.assertTrue(mf.status()["intact"])
+
+    def test_settle_with_a_silent_board(self):
+        for silent, ttyS4, ttyS9 in (
+                ("rtk", self.ttyS4(None), self.ttyS9()), ("rtk", OSError(5, "gone"), self.ttyS9()),
+                ("chassis", self.ttyS4(), self.ttyS9(chassis=None)),
+                # Without the cutter board nobody tells of the chassis board either.
+                ("cutter", self.ttyS4(), self.ttyS9(None)), ("cutter", self.ttyS4(), OSError(5, "gone"))):
+            with self.subTest(silent):
+                self.put("userdata/mowbite-mcu/state.json", b"{")
+                self.assertEqual(self.settle(ttyS4, ttyS9), {"intact": False, "silent": silent})
+                self.assertEqual((mf.status()["intact"], mf.status()["unsure"]), (False, True))
+        self.assertEqual(self.settle(self.ttyS4(), self.ttyS9()), {"intact": True, "silent": None})
+
+    def test_settle_refused(self):
+        def refused(code, *wires):
+            with self.assertRaises(mf.Refused) as caught:
+                self.settle(*wires)
+            self.assertEqual(caught.exception.code, code)
+        nothing = AssertionError("no port to open")
+        self.assertEqual(mf.settle(open_port=mock.Mock(side_effect=nothing)), {"intact": True, "silent": None})
+        # A board that is known to be half written needs its flash, whatever it tells.
+        for unsure in (False, True):
+            self.state(half={"board": "cutter", "address": 0, "unsure": unsure})
+            refused("HALF_WRITTEN", self.ttyS4(), self.ttyS9())
+            self.assertEqual((mf.status()["intact"], mf.status()["unsure"]), (False, False))
+        self.put("userdata/mowbite-mcu/state.json", b"{")
+        for busy in ("ttyS4", "ttyS9"):
+            with mock.patch.object(mf, "users", lambda path, busy=busy: {7} if path.endswith(busy) else set()):
+                refused("PORT_BUSY", self.ttyS4(), self.ttyS9())
+        with mf.locked(), mock.patch.object(mf, "LOCK_WAIT_S", 0.0):
+            refused("BUSY", self.ttyS4(), self.ttyS9())
+        self.assertEqual((mf.status()["intact"], mf.status()["unsure"]), (False, True))
+
     def test_a_cut_after_a_state_that_cannot_be_read_forgets_no_board(self):
         os.makedirs(f"{self.root}{mf.HOME}")
         for ends in ("cut", "failed"):
@@ -662,10 +758,58 @@ class Tests(unittest.TestCase):
             out = done.communicate(timeout=60)[0]
         return done.returncode, json.loads(out.splitlines()[-1])
 
-    def test_the_program_on_a_terminal(self):
+    def terminal(self, name):
+        """(ours, theirs) of a terminal that stands for the port name."""
         ours, theirs = pty.openpty()
         tty.setraw(theirs)
-        os.symlink(os.ttyname(theirs), f"{self.root}/dev/ttyS9")
+        os.symlink(os.ttyname(theirs), f"{self.root}/dev/{name}")
+        return ours, theirs
+
+    @contextlib.contextmanager
+    def boards_at(self, *ends):
+        """The boards of each (ours, wire) answer in the time of the clock; closes ours."""
+        over = threading.Event()
+
+        def boards(ours, wire):
+            os.set_blocking(ours, False)
+            said = bytearray()
+            while not over.is_set():
+                with contextlib.suppress(OSError):
+                    for b in os.read(ours, 4096):
+                        said.append(b)
+                        if b == (0x5A if said[0] == 0xA5 else 0x0A):
+                            wire.write(bytes(said))
+                            said.clear()
+                with contextlib.suppress(OSError):
+                    os.write(ours, wire.read(0))
+                time.sleep(0.002)
+        threads = [threading.Thread(target=boards, args=end) for end in ends]
+        for thread in threads:
+            thread.start()
+        try:
+            yield
+        finally:
+            over.set()
+            for thread in threads:
+                thread.join()
+            for ours, _ in ends:
+                os.close(ours)
+
+    def test_settle_on_terminals(self):
+        ends = []
+        for name, *units in (("ttyS4", Unit("rtk", "0.9.42", 2)),
+                             ("ttyS9", Unit("cutter", "0.6.35"), Unit("chassis", "0.6.31"))):
+            ours, theirs = self.terminal(name)
+            os.close(theirs)
+            ends.append((ours, Wire(*units, real=True)))
+        self.put("userdata/mowbite-mcu/state.json", b"")
+        with self.boards_at(*ends):
+            self.assertEqual(self.said("settle"), (0, {"intact": True, "silent": None}))
+        self.assertEqual([wire.requests for _, wire in ends], [[], []])
+        self.assertTrue(self.said("status")[1]["intact"])
+
+    def test_the_program_on_a_terminal(self):
+        ours, theirs = self.terminal("ttyS9")
         # The other program at the port.
         code, answer = self.said("flash", "cutter")
         self.assertEqual((code, answer["error"]), (1, "PORT_BUSY"))
@@ -673,37 +817,15 @@ class Tests(unittest.TestCase):
         os.close(theirs)
 
         wire = Wire(Unit("cutter", "0.6.35"), Unit("chassis", "0.6.31"), real=True)
-        over = threading.Event()
-
-        def board():
-            os.set_blocking(ours, False)
-            frame = bytearray()
-            while not over.is_set():
-                with contextlib.suppress(OSError):
-                    for b in os.read(ours, 4096):
-                        frame.append(b)
-                        if b == 0x5A:
-                            wire.write(bytes(frame))
-                            frame.clear()
-                with contextlib.suppress(OSError):
-                    os.write(ours, wire.read(0))
-                time.sleep(0.002)
-        thread = threading.Thread(target=board)
-        thread.start()
-        try:
-            with self.run_program("flash", "cutter") as flash:
-                while not (seen := self.said("status")[1])["phase"]:
-                    self.assertIsNone(flash.poll())
-                self.assertEqual((seen["state"], seen["board"], seen["to"]), ("running", "cutter", "0.6.36"))
-                self.assertEqual(self.said("flash", "chassis")[1]["error"], "BUSY")
-                flash.send_signal(signal.SIGTERM)
-                out = flash.communicate(timeout=60)[0]
-            self.assertEqual(flash.returncode, 0, out)
-            self.assertEqual(json.loads(out.splitlines()[-1])["to"], "0.6.36")
-        finally:
-            over.set()
-            thread.join()
-            os.close(ours)
+        with self.boards_at((ours, wire)), self.run_program("flash", "cutter") as flash:
+            while not (seen := self.said("status")[1])["phase"]:
+                self.assertIsNone(flash.poll())
+            self.assertEqual((seen["state"], seen["board"], seen["to"]), ("running", "cutter", "0.6.36"))
+            self.assertEqual(self.said("flash", "chassis")[1]["error"], "BUSY")
+            flash.send_signal(signal.SIGTERM)
+            out = flash.communicate(timeout=60)[0]
+        self.assertEqual(flash.returncode, 0, out)
+        self.assertEqual(json.loads(out.splitlines()[-1])["to"], "0.6.36")
         self.assertEqual(wire.units[0].version, "0.6.36")
         code, status = self.said("status")
         self.assertEqual((code, status["state"], status["intact"], status["run"]), (0, "done", True, 2))
@@ -711,7 +833,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(os.stat(f"{self.root}{mf.RUN}").st_mode & 0o777, 0o700)
 
     def test_usage(self):
-        for args in ([], ["flash"], ["flash", "a", "b", "c"], ["scan", "x"], ["erase"]):
+        for args in ([], ["flash"], ["flash", "a", "b", "c"], ["scan", "x"], ["settle", "rtk"], ["erase"]):
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(mf.main(args), 2)
 
