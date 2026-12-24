@@ -1,0 +1,17 @@
+{
+ "private_d_hex": "a0c8221a8d5b893e6b78c723ad32e68d125f6e699b1b043398ed75b65eb7f643",
+ "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEzNNj3_plOELgH3yThsdTg7OWrSP1ppQGgcKHBAp075hK3WPdbm3YR8g7VWC4QDXil-Up0X4oRacmY5MCq0sTuA",
+ "pin": "tx6tpyuhW8p70hobTkHIqp2_FLUeRqvkkmh5odjt-1o",
+ "K_hex": "46a4c9b8c09a2f3a86f528e39903d5576090a9f84a17df978a02144b75856a9b",
+ "session": "AAECAwQFBgcICQoLDA0ODw",
+ "tls_mac": "-NiYG56uloB_oWDBVe_atlxbHAWJr1PAXLjx2J4xG6U",
+ "tls_mac_none": "lNKfny1xl3-nQt_Za0qjkjRrN6HeAgLAHK8dm0Oiry8",
+ "device_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+ "salt": "AAECAwQFBgcICQoL",
+ "rounds": 1,
+ "mower_id": "m-abcdefghij",
+ "user": "d-abcdefghij",
+ "nonce": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+ "tls_proof": "Bijen4Ydj9NP6btkXQefYlwmo112IeNHySpMIZN7sew",
+ "tls_proof_none": "m5m1G1yefKGA8LTMDu0p3L3yavNlpmt6-XzknEUsQi8"
+}

@@ -17,6 +17,7 @@ import time
 from mowbite_host import (Refused, alerts, cellular, command, files, gate, gesture, kernel, login_default, ssh, trial,
                           wifi)
 from mowbite_host.auth import APP_BOX_HOST
+from mowbite_host.login import AWAY
 from mowbite_host.updater import BASE, KERNEL, NAMES
 
 SCHEMA = 1
@@ -285,7 +286,7 @@ class Host:
             if routed is not None:
                 # A device with a login reaches the mower over the network it is on now as well; from away it may come
                 # over the modem and tells nothing about the WLAN.
-                if not routed[2]:
+                if routed[2] != AWAY:
                     self.wifi.reached()
                 try:
                     self.requests.put_nowait(lambda: self.auth.handle(*routed, self.host_call))

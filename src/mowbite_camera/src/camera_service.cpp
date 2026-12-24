@@ -103,7 +103,13 @@ void CameraService::SetStreamUp(bool up) {
   stream_up_ = up;
 }
 
-TalkSeat CameraService::OpenTalk() {
+std::string CameraService::Origin(const std::string& host, const std::string& protocol, bool tls) const {
+  const bool mjpeg = protocol == kMjpeg;
+  if (tls) return "https://" + host + ":" + std::to_string(kDoorPort) + (mjpeg ? kDoorMjpeg : kDoorWebrtc);
+  return "http://" + host + ":" + std::to_string(mjpeg ? config_.mjpeg_port : config_.webrtc_port);
+}
+
+TalkSeat CameraService::OpenTalk(bool tls) {
   const std::lock_guard<std::mutex> lock(mutex_);
   EndTalkLocked();
   TalkSeat seat;
@@ -130,7 +136,7 @@ TalkSeat CameraService::OpenTalk() {
   }
   talk_key_ = key;
   seat.number = ++talk_number_;
-  seat.url = "http://" + host + ":" + std::to_string(config_.webrtc_port) + "/" + config_.talk_path + "/whip?t=" + token;
+  seat.url = Origin(host, kWebrtc, tls) + "/" + config_.talk_path + "/whip?t=" + token;
   seat.expires = static_cast<int64_t>(std::floor(clocks_.wall() + kTokenSeconds));
   seat.source = "rtsp://127.0.0.1:" + std::to_string(config_.talk_rtsp_port) + "/" + config_.talk_path;
   seat.key = key;
@@ -222,6 +228,8 @@ RpcOutcome CameraService::Stream(const Json& params) {
     if (!params["replaces"].is_string()) return Invalid("replaces is the url of an earlier camera.stream");
     replaced = TokenOf(params["replaces"].get<std::string>());
   }
+  if (params.contains("tls") && !params["tls"].is_boolean()) return Invalid("tls is true or false");
+  const bool tls = params.value("tls", false);
   const std::string view = ViewOf(id, camera->detections && !detections);
   if (protocol.empty()) protocol = camera->protocols.front();
   if (protocol == kWebrtc && !list_.webrtc_reason().empty()) {
@@ -241,11 +249,8 @@ RpcOutcome CameraService::Stream(const Json& params) {
     case Seats::Granted::kNoRandom:
       return {false, Json(), mowbite_bridge::kInternalError, "No random numbers for a token", Json()};
   }
-  const std::string url =
-      protocol == kMjpeg
-          ? "http://" + host + ":" + std::to_string(config_.mjpeg_port) + kPathPrefix + view + kPathSuffix +
-                "?t=" + token
-          : "http://" + host + ":" + std::to_string(config_.webrtc_port) + "/" + view + "/whep?t=" + token;
+  const std::string path = protocol == kMjpeg ? kPathPrefix + view + kPathSuffix : "/" + view + "/whep";
+  const std::string url = Origin(host, protocol, tls) + path + "?t=" + token;
   // Rounded down, so the client never counts on more time than the token has.
   const auto expires = static_cast<int64_t>(std::floor(clocks_.wall() + kTokenSeconds));
   return Ok({{"url", url}, {"protocol", protocol}, {"expires", expires}, {"detections", detections}});

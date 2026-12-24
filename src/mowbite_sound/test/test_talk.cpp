@@ -34,6 +34,8 @@ struct Port {
   };
   std::vector<Begun> begun;
   bool begin_works = true;
+  // Whether the last seat was asked for through the encrypted door.
+  bool seat_tls = false;
   int ended = 0;
   std::optional<bool> exited;
   std::map<std::string, RpcOutcome> answers;
@@ -42,8 +44,9 @@ struct Port {
 
   TalkPort Make() {
     TalkPort port;
-    port.seat = [this](bool open) {
+    port.seat = [this](bool open, bool tls) {
       seats.push_back(open);
+      seat_tls = tls;
       return seat_there;
     };
     port.begin = [this](const std::string& source, const std::string& key, double gain, double max_s, uint64_t id,
@@ -104,7 +107,7 @@ class TalkTest : public ::testing::Test {
 
   // talk.start up to the sender on the path.
   void Talking() {
-    ASSERT_TRUE(talk_->Call("talk.start", "1", kAccount, now_));
+    ASSERT_TRUE(talk_->Call("talk.start", "1", kAccount, "", now_));
     talk_->OnSeat(Seat(), now_, wall_);
     talk_->OnCameraTalk(1, "sending", now_);
     ASSERT_EQ(port_.begun.size(), 1u);
@@ -125,10 +128,33 @@ class TalkTest : public ::testing::Test {
   double wall_ = 1700000000.5;
 };
 
+TEST_F(TalkTest, APlaceThroughTheEncryptedDoorOnlyWhenAsked) {
+  int id = 0;
+  for (const auto& [params, tls] : std::map<std::string, bool>{{"", false},
+                                                               {"{}", false},
+                                                               {"null", false},
+                                                               {"[]", false},
+                                                               {R"({"tls":false})", false},
+                                                               {R"({"tls":true})", true}}) {
+    const std::string call = std::to_string(++id);
+    talk_->Call("talk.start", call, kAccount, params, now_);
+    EXPECT_EQ(port_.seats.back(), true) << params;
+    EXPECT_EQ(port_.seat_tls, tls) << params;
+    talk_->Call("talk.stop", call + "s", kAccount, "", now_);
+  }
+  port_.seats.clear();
+  for (const char* params : {R"({"tls":"yes"})", R"({"tls":1})", R"({"tls":null})"}) {
+    talk_->Call("talk.start", "bad", kAccount, params, now_);
+    EXPECT_EQ(port_.answers["bad"].code, mowbite_bridge::kInvalidParams) << params;
+  }
+  EXPECT_TRUE(port_.seats.empty());
+  EXPECT_FALSE(talk_->Busy());
+}
+
 TEST_F(TalkTest, AStartGivesTheAppWhereToSendOnceThePlaceIsThere) {
   EXPECT_EQ(TalkControl::Methods(), (std::vector<std::string>{"talk.start", "talk.stop"}));
-  EXPECT_FALSE(talk_->Call("sound.play", "0", kAccount, now_));
-  ASSERT_TRUE(talk_->Call("talk.start", "1", kAccount, now_));
+  EXPECT_FALSE(talk_->Call("sound.play", "0", kAccount, "", now_));
+  ASSERT_TRUE(talk_->Call("talk.start", "1", kAccount, "", now_));
   EXPECT_EQ(port_.seats, std::vector<bool>{true});
   EXPECT_TRUE(port_.answers.empty());
   talk_->OnSeat(Seat(), now_ + 0.1, wall_);
@@ -155,19 +181,19 @@ TEST_F(TalkTest, TheGainFollowsTalkUpToTheMostOfThePlatformAndNeverAbove) {
   Talking();
   // talk 80 of 0.1; volume 50 of max_volume 0.8 does not count.
   EXPECT_DOUBLE_EQ(port_.begun[0].gain, 0.1 * 0.8 * 0.8);
-  talk_->Call("talk.stop", "2", kAccount, now_);
+  talk_->Call("talk.stop", "2", kAccount, "", now_);
   // talk 100 reaches the most, also at volume 0.
   ASSERT_TRUE(sound_->Call("sound.volume", {{"volume", 0}, {"talk", 100}}, now_)->ok);
-  talk_->Call("talk.start", "3", kAccount, now_);
+  talk_->Call("talk.start", "3", kAccount, "", now_);
   talk_->OnSeat(Seat(2), now_, wall_);
   talk_->OnCameraTalk(2, "sending", now_);
   EXPECT_DOUBLE_EQ(port_.begun.back().gain, 0.1);
-  talk_->Call("talk.stop", "4", kAccount, now_);
+  talk_->Call("talk.stop", "4", kAccount, "", now_);
   // No call goes above it.
   EXPECT_FALSE(sound_->Call("sound.volume", {{"talk", 101}}, now_)->ok);
   EXPECT_EQ(sound_->talk(), 100);
   // The talk volume when the place comes counts.
-  talk_->Call("talk.start", "5", kAccount, now_);
+  talk_->Call("talk.start", "5", kAccount, "", now_);
   sound_->Call("sound.volume", {{"talk", 50}}, now_);
   talk_->OnSeat(Seat(3), now_, wall_);
   talk_->OnCameraTalk(3, "sending", now_);
@@ -176,55 +202,55 @@ TEST_F(TalkTest, TheGainFollowsTalkUpToTheMostOfThePlatformAndNeverAbove) {
 }
 
 TEST_F(TalkTest, RefusedWithoutLoginAppAccountSpeakerOrVolume) {
-  talk_->Call("talk.start", "1", "", now_);
+  talk_->Call("talk.start", "1", "", "", now_);
   ExpectRefused("1", "NOT_APP");
   talk_->OnAccess({true, false, {}}, now_);
-  talk_->Call("talk.start", "2", kAccount, now_);
+  talk_->Call("talk.start", "2", kAccount, "", now_);
   ExpectRefused("2", "LOGIN_OPEN");
   talk_->OnAccess({true, true, {}}, now_);
   sound_->Call("sound.volume", {{"talk", 0}}, now_);
-  talk_->Call("talk.start", "3", kAccount, now_);
+  talk_->Call("talk.start", "3", kAccount, "", now_);
   ExpectRefused("3", "MUTED");
   sound_->Call("sound.volume", {{"talk", 80}}, now_);
   sink_.ready = false;
-  talk_->Call("talk.start", "4", kAccount, now_);
+  talk_->Call("talk.start", "4", kAccount, "", now_);
   ExpectRefused("4", "NOT_READY");
   sink_.ready = true;
   sound_->OnDriverEmergency(true, 1, now_);
-  talk_->Call("talk.start", "5", kAccount, now_);
+  talk_->Call("talk.start", "5", kAccount, "", now_);
   ExpectRefused("5", "EMERGENCY");
   sound_->OnDriverEmergency(false, 0, now_);
   TalkControl no_gain(*sound_, 0, port_.Make());
   no_gain.OnAccess({true, true, {}}, now_);
-  no_gain.Call("talk.start", "6", kAccount, now_);
+  no_gain.Call("talk.start", "6", kAccount, "", now_);
   ExpectRefused("6", "NO_SPEAKER");
   EXPECT_TRUE(port_.seats.empty());
 }
 
 TEST_F(TalkTest, OneTalkAtATime) {
-  talk_->Call("talk.start", "1", kAccount, now_);
-  talk_->Call("talk.start", "2", "d-klmnopqrst", now_);
+  talk_->Call("talk.start", "1", kAccount, "", now_);
+  talk_->Call("talk.start", "2", "d-klmnopqrst", "", now_);
   ExpectRefused("2", "BUSY");
   talk_->OnSeat(Seat(), now_, wall_);
-  talk_->Call("talk.start", "3", kAccount, now_);
+  talk_->Call("talk.start", "3", kAccount, "", now_);
   ExpectRefused("3", "BUSY");
   EXPECT_EQ(port_.seats, std::vector<bool>{true});
 }
 
 TEST_F(TalkTest, WithoutThePlaceOfTheStreamServerNoTalk) {
   port_.seat_there = false;
-  talk_->Call("talk.start", "1", kAccount, now_);
+  talk_->Call("talk.start", "1", kAccount, "", now_);
   ExpectRefused("1", "NO_MEDIA_SERVER");
   EXPECT_FALSE(talk_->Busy());
   port_.seat_there = true;
-  talk_->Call("talk.start", "2", kAccount, now_);
+  talk_->Call("talk.start", "2", kAccount, "", now_);
   TalkSeatAnswer cellular;
   cellular.refused = "CELLULAR";
   cellular.message = "over the modem";
   talk_->OnSeat(cellular, now_, wall_);
   ExpectRefused("2", "CELLULAR");
   // No answer within kTalkSeatSeconds; one that comes later gives the place back.
-  talk_->Call("talk.start", "3", kAccount, now_);
+  talk_->Call("talk.start", "3", kAccount, "", now_);
   talk_->Tick(now_ + kTalkSeatSeconds);
   EXPECT_FALSE(port_.answers.count("3"));
   talk_->Tick(now_ + kTalkSeatSeconds + 0.1);
@@ -236,13 +262,13 @@ TEST_F(TalkTest, WithoutThePlaceOfTheStreamServerNoTalk) {
 }
 
 TEST_F(TalkTest, WhatChangedWhileThePlaceWasAskedForCounts) {
-  talk_->Call("talk.start", "1", kAccount, now_);
+  talk_->Call("talk.start", "1", kAccount, "", now_);
   sound_->OnDriverEmergency(true, 1, now_);
   talk_->OnSeat(Seat(), now_, wall_);
   ExpectRefused("1", "EMERGENCY");
   EXPECT_EQ(port_.seats, (std::vector<bool>{true, false}));
   sound_->OnDriverEmergency(false, 0, now_);
-  talk_->Call("talk.start", "2", kAccount, now_);
+  talk_->Call("talk.start", "2", kAccount, "", now_);
   talk_->OnAccess({true, false, {}}, now_);
   talk_->OnSeat(Seat(), now_, wall_);
   ExpectRefused("2", "LOGIN_OPEN");
@@ -280,7 +306,7 @@ TEST_F(TalkTest, InAnEmergencyTheTalkEndsWithIt) {
   EXPECT_EQ(port_.LastEnd(), "EMERGENCY");
   // Before the sender came, or whatever the player did: the tick ends it.
   sound_->OnDriverEmergency(false, 0, now_);
-  talk_->Call("talk.start", "9", kAccount, now_);
+  talk_->Call("talk.start", "9", kAccount, "", now_);
   talk_->OnSeat(Seat(5), now_, wall_);
   sound_->OnDriverEmergency(true, 1, now_);
   talk_->Tick(now_);
@@ -318,7 +344,7 @@ TEST_F(TalkTest, AnEndOfAnEarlierTalkIsNotTheEndOfThisOne) {
   const uint64_t first = port_.begun[0].id;
   PlayerEnded(TalkEnd::kLost);
   port_.begun.clear();
-  talk_->Call("talk.start", "2", kAccount, now_);
+  talk_->Call("talk.start", "2", kAccount, "", now_);
   talk_->OnSeat(Seat(2), now_, wall_);
   talk_->OnCameraTalk(2, "sending", now_);
   talk_->OnPlayerEnded(first, TalkEnd::kStopped);
@@ -333,11 +359,11 @@ TEST_F(TalkTest, TheSenderEndsTheTalkOrNeverCame) {
   Talking();
   talk_->OnCameraTalk(1, "over", now_);
   EXPECT_EQ(port_.LastEnd(), "CLOSED");
-  talk_->Call("talk.start", "2", kAccount, now_);
+  talk_->Call("talk.start", "2", kAccount, "", now_);
   talk_->OnSeat(Seat(2), now_, wall_);
   talk_->OnCameraTalk(2, "over", now_);
   EXPECT_EQ(port_.LastEnd(), "LOST");
-  talk_->Call("talk.start", "3", kAccount, now_);
+  talk_->Call("talk.start", "3", kAccount, "", now_);
   talk_->OnSeat(Seat(3), now_, wall_);
   talk_->Tick(now_ + kTalkSenderSeconds);
   EXPECT_TRUE(talk_->Busy());
@@ -345,7 +371,7 @@ TEST_F(TalkTest, TheSenderEndsTheTalkOrNeverCame) {
   EXPECT_EQ(port_.LastEnd(), "LOST");
   // A reader that does not start.
   port_.begin_works = false;
-  talk_->Call("talk.start", "4", kAccount, now_);
+  talk_->Call("talk.start", "4", kAccount, "", now_);
   talk_->OnSeat(Seat(4), now_, wall_);
   const int ended = port_.ended;
   talk_->OnCameraTalk(4, "sending", now_);
@@ -355,21 +381,21 @@ TEST_F(TalkTest, TheSenderEndsTheTalkOrNeverCame) {
 }
 
 TEST_F(TalkTest, OnlyTheAccountThatTalksStopsIt) {
-  talk_->Call("talk.stop", "0", kAccount, now_);
+  talk_->Call("talk.stop", "0", kAccount, "", now_);
   EXPECT_TRUE(port_.answers["0"].ok);
   Talking();
-  talk_->Call("talk.stop", "2", "d-klmnopqrst", now_);
+  talk_->Call("talk.stop", "2", "d-klmnopqrst", "", now_);
   EXPECT_TRUE(port_.answers["2"].ok);
   EXPECT_TRUE(talk_->Busy());
-  talk_->Call("talk.stop", "3", "", now_);
+  talk_->Call("talk.stop", "3", "", "", now_);
   EXPECT_TRUE(talk_->Busy());
-  talk_->Call("talk.stop", "4", kAccount, now_ + 2.04);
+  talk_->Call("talk.stop", "4", kAccount, "", now_ + 2.04);
   EXPECT_TRUE(port_.answers["4"].ok);
   EXPECT_EQ(port_.LastEnd(), "STOPPED");
   EXPECT_DOUBLE_EQ(port_.events.back()["seconds"].get<double>(), 2.0);
   // While the place is asked for.
-  talk_->Call("talk.start", "5", kAccount, now_);
-  talk_->Call("talk.stop", "6", kAccount, now_);
+  talk_->Call("talk.start", "5", kAccount, "", now_);
+  talk_->Call("talk.stop", "6", kAccount, "", now_);
   ExpectRefused("5", "NOT_READY");
   EXPECT_FALSE(talk_->Busy());
 }
@@ -386,7 +412,7 @@ TEST_F(TalkTest, TakenBackOpenedOrOfflineEndsTheTalk) {
   talk_->OnAccess({true, false, {}}, now_);
   EXPECT_EQ(port_.LastEnd(), "REVOKED");
   talk_->OnAccess({true, true, {}}, now_);
-  talk_->Call("talk.start", "7", kAccount, now_);
+  talk_->Call("talk.start", "7", kAccount, "", now_);
   talk_->OnSeat(Seat(7), now_, wall_);
   talk_->OnAccess({false, true, {}}, now_);
   EXPECT_EQ(port_.LastEnd(), "OFFLINE");

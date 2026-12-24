@@ -4,6 +4,8 @@
 # ended (over).
 # true: a new place; false: the place ends and its sender is put off the path.
 bool open
+# With open: url leads through the encrypted door of the mower.
+bool tls
 ---
 # Empty when there is a place; else NO_MEDIA_SERVER (no path for the talk, stream server down or no address) or
 # CELLULAR (online over the modem with live_cellular off), with a few words in message.

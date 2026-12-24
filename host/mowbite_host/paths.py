@@ -127,6 +127,10 @@ class Paths:
         self.login = p + "/userdata/mowbite-login/login.json"
         # Whether the login came on by itself once (login_default.py).
         self.login_default = p + "/userdata/mowbite-login/login-default.json"
+        # The encrypted door (door.py): its key and certificate (root only) and the host's copy of its program.
+        self.tls_key = p + "/userdata/mowbite-login/tls.key"
+        self.tls_cert = p + "/userdata/mowbite-login/tls.crt"
+        self.door_dir = p + "/userdata/mowbite-door"
         self.mosquitto_conf = p + "/etc/mosquitto/mosquitto.conf"
         self.mosquitto_unit = p + "/usr/lib/systemd/system/mosquitto.service"
         self.broker_files = p + "/etc/mosquitto/mowbite"

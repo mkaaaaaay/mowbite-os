@@ -233,7 +233,7 @@ class CameraNode : public rclcpp::Node {
             service_->CloseTalk();
             return;
           }
-          const TalkSeat seat = service_->OpenTalk();
+          const TalkSeat seat = service_->OpenTalk(request->tls);
           response->refused = seat.refused;
           response->message = seat.message;
           response->url = seat.url;

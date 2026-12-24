@@ -808,6 +808,18 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
     port of its own stays closed there; a method that must not run without someone at the mower belongs in `HomeOnly()`
     of the catalog.
   - **Test:** `host/test/test_remote.py`.
+- **Encrypted connection:** A door on port 8443 (`host/mowbite_host/door.py`, program `host/door`) takes TLS connections
+  at home and passes them on by path: `/mqtt` to the broker, `/camera/webrtc/` and `/camera/mjpeg/` to the pictures,
+  everything else to the app. Offered where `mowbite-host` keeps the broker of the mower.
+  - **Bundle:** `<os>/door/mowbite-door`, built by `host/door/compile.sh`. The host keeps a copy in
+    `/userdata/mowbite-door`, so an older OS does not take the door away. Never put it into the bundle of the host:
+    hosts refuse one with machine code.
+  - **Key:** `/userdata/mowbite-login/tls.key`, made once. Losing it means a new sign-in for every device, so keep that
+    folder over updates and leave it out of images that go to more than one mower.
+  - **Platform:** Needs systemd with `DynamicUser` and `LoadCredential`, and nothing else on ports 8443 and 9003. A new
+    service of the mower must not trust a caller because it comes from 127.0.0.1: that may be the door.
+  - **Not from away:** 8443 stays closed towards the tunnel and the modem.
+  - **Test:** `host/test/test_door.py` and `go test` in `host/door`.
 - **Login from the start:** An open mower turns its login on once by itself (`host/mowbite_host/login_default.py`): at
   rest, without an open job, once the first start and every update are confirmed. The owner then presses a key at the
   mower and sets the password; turned off later it stays off.

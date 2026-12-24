@@ -2,12 +2,12 @@
 # A bundle of MowBite OS for mowbite-host on the Tron from an arm64 image of docker/os.Dockerfile (a loaded image or
 # the .tar of docker save): <out dir>/mowbite-os-<revision>.tar.gz with <revision>/install, planner, app (when the
 # image has one, readable for mowbite-web), tools (the safety measurement for mowbite-measure), lpac (for the eSIM,
-# with its sources), tailscale (for the mower from away, with the licenses), revision, LICENSE (of this repo at the
-# commit; planner and app keep their own) and bundle.json (format 2). serial is the commit time of the image's commit
-# and base the rootfs version it needs, both read from this repo at that commit; from the image api and api_break (its
-# schema), planner_files_version (data_schema.json of mowbite_bridge), planner_interface (contract.json of its planner,
-# none without one) and bundled, what it brings of planner and app; platforms, the mowers it is for, from PLATFORMS
-# (names separated by spaces, tron without it).
+# with its sources), tailscale (for the mower from away, with the licenses), door (the encrypted door), revision,
+# LICENSE (of this repo at the commit; planner and app keep their own) and bundle.json (format 2). serial is the commit
+# time of the image's commit and base the rootfs version it needs, both read from this repo at that commit; from the
+# image api and api_break (its schema), planner_files_version (data_schema.json of mowbite_bridge), planner_interface
+# (contract.json of its planner, none without one) and bundled, what it brings of planner and app; platforms, the
+# mowers it is for, from PLATFORMS (names separated by spaces, tron without it).
 # Unsigned; the owner signs it with sign-bundle.sh.
 set -euo pipefail
 platforms=${PLATFORMS:-tron}
@@ -57,6 +57,8 @@ docker cp -q "$container:/opt/lpac" "$work/$revision/lpac"
 test -x "$work/$revision/lpac/bin/lpac" || { echo "$image has no lpac in /opt/lpac" >&2; exit 1; }
 docker cp -q "$container:/opt/tailscale" "$work/$revision/tailscale"
 test -x "$work/$revision/tailscale/tailscaled" || { echo "$image has no tailscaled in /opt/tailscale" >&2; exit 1; }
+docker cp -q "$container:/opt/door" "$work/$revision/door"
+test -x "$work/$revision/door/mowbite-door" || { echo "$image has no mowbite-door in /opt/door" >&2; exit 1; }
 docker cp -q "$container:/opt/runtime-packages.txt" "$work/runtime-packages.txt"
 printf '%s\n' "$base_packages" > "$work/base-packages.txt"
 printf '%s\n' "$commit" > "$work/$revision/revision"

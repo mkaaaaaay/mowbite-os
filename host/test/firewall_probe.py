@@ -242,6 +242,7 @@ def probes(ns):
     low, high = PORTS
     out = {
         "tcp in, service port": tcp_in(ns, "outside", socket.AF_INET, MOWER, 1883),
+        "tcp in, encrypted door": tcp_in(ns, "outside", socket.AF_INET, MOWER, 8443),
         "tcp in, high port": tcp_in(ns, "outside", socket.AF_INET, MOWER, 40000),
         "tcp in, ipv6": tcp_in(ns, "outside", socket.AF_INET6, MOWER6, 1883),
         "tcp out": tcp_out(ns),
@@ -310,7 +311,7 @@ def device_probes(ns):
 
 def tunnel_probes(ns, tcp, udp_ports):
     out = {f"tcp {port}": tcp_in(ns, "outside", socket.AF_INET, MOWER, port)
-           for port in (*tcp, 22, 53, 1883, 1884, 9001, 9997, 40000)}
+           for port in (*tcp, 22, 53, 1883, 1884, 8443, 9001, 9003, 9997, 40000)}
     out.update({f"tcp {port}, ipv6": tcp_in(ns, "outside", socket.AF_INET6, MOWER6, port) for port in tcp})
     out.update({f"udp {port}": udp(ns, "outside", 40001, "mower", MOWER, port)
                 for port in (*udp_ports, 53, 5353, 40000)})

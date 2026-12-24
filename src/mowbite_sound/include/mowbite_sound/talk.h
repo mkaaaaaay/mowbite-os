@@ -54,9 +54,9 @@ AppAccess ParseAppAccess(const std::string& text);
 
 // What the talk needs of the node.
 struct TalkPort {
-  // camera/talk_seat: a new place (true; its answer goes to OnSeat) or the end of the place (false); false when the
-  // service is not there.
-  std::function<bool(bool open)> seat;
+  // camera/talk_seat: a new place (true; its answer goes to OnSeat; tls: reached through the encrypted door) or the end
+  // of the place (false); false when the service is not there.
+  std::function<bool(bool open, bool tls)> seat;
   // mowbite_talk reads source with key, its samples go to the player at gain for at most max_s, the end of that talk
   // to OnPlayerEnded with id; false and why when it did not start.
   std::function<bool(const std::string& source, const std::string& key, double gain, double max_s, uint64_t id,
@@ -87,8 +87,9 @@ class TalkControl {
 
   static const std::vector<std::string>& Methods();
   // Answers talk.start (maybe later, once the seat is there) and talk.stop through the port; false for another method.
-  // now: steady s, wall: unix s.
-  bool Call(const std::string& method, const std::string& request_id, const std::string& account, double now);
+  // params: the JSON text of the call, empty for none; now: steady s, wall: unix s.
+  bool Call(const std::string& method, const std::string& request_id, const std::string& account,
+            const std::string& params, double now);
   void OnSeat(const TalkSeatAnswer& answer, double now, double wall);
   // camera/talk: the sender of place number came (sending) or the place ended (over).
   void OnCameraTalk(uint64_t number, const std::string& state, double now);

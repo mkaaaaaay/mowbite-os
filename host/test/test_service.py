@@ -2191,7 +2191,7 @@ class ArmedBrokerTest(CallsBase):
         self.auth = auth.Auth(self.paths, self.commands, at_rest=lambda: None, quiet=lambda: False,
                               info=lambda: {"name": None, "platform": "tron"},
                               read_topics=lambda: [service.HOST_STATUS, service.UPDATE_STATUS])
-        self.auth.files.ports = tuple(support.free_port() for _ in range(4))
+        self.auth.files.ports = tuple(support.free_port() for _ in range(5))
         internal, outer, *_ = self.auth.files.ports
         self.device_key = "devicekey"
         self.auth.login.state = "unset"

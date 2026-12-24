@@ -181,6 +181,26 @@ TEST_F(CameraServiceTest, GivesAWhepAddressForWebrtc) {
   EXPECT_EQ(outcome.result["protocol"], "webrtc");
 }
 
+TEST_F(CameraServiceTest, GivesAnAddressThroughTheEncryptedDoor) {
+  service_.OnCamera(ObstacleWithWebrtc());
+  const RpcOutcome mjpeg = Call("camera.stream", {{"id", "oa_left"}, {"protocol", "mjpeg"}, {"tls", true}});
+  ASSERT_TRUE(mjpeg.ok) << mjpeg.message;
+  EXPECT_EQ(mjpeg.result["url"], "https://198.51.100.20:8443/camera/mjpeg/camera/oa_left.mjpg?t=" + TokenOf(mjpeg));
+  // A viewer that changes over leaves the place of the url it had.
+  const RpcOutcome webrtc =
+      Call("camera.stream",
+           {{"id", "oa_left"}, {"protocol", "webrtc"}, {"tls", true}, {"replaces", mjpeg.result["url"]}});
+  ASSERT_TRUE(webrtc.ok) << webrtc.message;
+  EXPECT_EQ(webrtc.result["url"], "https://198.51.100.20:8443/camera/webrtc/oa_left/whep?t=" + TokenOf(webrtc));
+  EXPECT_EQ(View("oa_left", TokenOf(mjpeg), 1).status, 401);
+  EXPECT_EQ(Reader("oa_left", TokenOf(webrtc), "s1").status, 200);
+  const RpcOutcome open = Call("camera.stream", {{"id", "oa_left"}, {"protocol", "mjpeg"}, {"tls", false}});
+  EXPECT_EQ(open.result["url"], "http://198.51.100.20:8890/camera/oa_left.mjpg?t=" + TokenOf(open));
+  for (const Json& tls : {Json("yes"), Json(1), Json()}) {
+    EXPECT_EQ(Call("camera.stream", {{"id", "oa_left"}, {"tls", tls}}).code, mowbite_bridge::kInvalidParams);
+  }
+}
+
 TEST_F(CameraServiceTest, TakesTheHostOfTheParameterBeforeTheRoute) {
   ServiceConfig config;
   config.public_host = "mower.lan";
@@ -611,6 +631,12 @@ TEST_F(TalkSeatTest, GivesTheAppAWhipAddressAndTheReaderASourceWithAKey) {
   EXPECT_EQ(seat.key.size(), 32u);
   EXPECT_EQ(seat.number, 1u);
   EXPECT_NE(seat.url.substr(seat.url.find("t=") + 2), seat.key);
+}
+
+TEST_F(TalkSeatTest, TheTalkGoesThroughTheEncryptedDoorWhenAsked) {
+  const TalkSeat seat = service_.OpenTalk(true);
+  EXPECT_EQ(seat.url.rfind("https://198.51.100.20:8443/camera/webrtc/talk/whip?t=", 0), 0u) << seat.url;
+  EXPECT_EQ(Sender(seat, "s1").status, 200);
 }
 
 TEST_F(TalkSeatTest, OneSenderWithTheTokenAndNoSecond) {

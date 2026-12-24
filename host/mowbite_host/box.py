@@ -1,5 +1,6 @@
 """The box of a confirmed call and the MAC of a grant, both keyed by K of an SRP session, and the proof of the mower,
-keyed by the hash of a key the broker keeps.
+keyed by the hash of a key the broker keeps. Each of the two also vouches for the encrypted door of the mower: port and
+pin of its key, "0 -" for none.
 
 A call goes in with K_call, its answer comes back with K_result (HKDF-SHA256 of K, empty salt, 32 bytes each), so
 neither side ever seals with the other's key. Each box is nonce 12 | ChaCha20-Poly1305 of the JSON, the nonce random
@@ -94,3 +95,16 @@ def key_parts(line):
 def mower_proof(digest, mower_id, user, nonce):
     """That who answers knows the hash of the key of user and is the mower mower_id; the fields hold no spaces."""
     return b64(hmac.new(digest, f"{PREFIX}mower {mower_id} {user} {nonce}".encode(), hashlib.sha256).digest())
+
+
+def _door(tls):
+    return f"{tls['port']} {tls['pin']}" if tls else "0 -"
+
+
+def tls_mac(K, session, tls):
+    return b64(hmac.new(K, f"{PREFIX}tls {session} {_door(tls)}".encode(), hashlib.sha256).digest())
+
+
+def tls_proof(digest, mower_id, user, nonce, tls):
+    return b64(hmac.new(digest, f"{PREFIX}mower-tls {mower_id} {user} {nonce} {_door(tls)}".encode(),
+                        hashlib.sha256).digest())

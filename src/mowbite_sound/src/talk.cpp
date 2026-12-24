@@ -39,6 +39,16 @@ std::string MessageOf(const std::string& reason) {
   return reason;
 }
 
+// *tls of the params of talk.start, which needs none; false when it is neither true nor false.
+bool TlsOf(const std::string& params, bool* tls) {
+  const Json given = Json::parse(params, nullptr, false);
+  *tls = false;
+  if (!given.is_object() || !given.contains("tls")) return true;
+  if (!given["tls"].is_boolean()) return false;
+  *tls = given["tls"].get<bool>();
+  return true;
+}
+
 }  // namespace
 
 AppAccess ParseAppAccess(const std::string& text) {
@@ -70,12 +80,12 @@ void TalkControl::Refuse(const std::string& request_id, const std::string& reaso
 }
 
 bool TalkControl::Call(const std::string& method, const std::string& request_id, const std::string& account,
-                       double now) {
+                       const std::string& params, double now) {
   if (method == kStop) {
     // Only the account that talks ends its talk; without one it does nothing.
     if (!account.empty() && account == account_) {
       if (phase_ == Phase::kSeat) {
-        port_.seat(false);
+        port_.seat(false, false);
         Refuse(request_id_, "NOT_READY", "talk.stop came before the place for the talk");
         phase_ = Phase::kIdle;
         account_.clear();
@@ -91,6 +101,11 @@ bool TalkControl::Call(const std::string& method, const std::string& request_id,
     Refuse(request_id, "NOT_APP", "talk.start goes only over the branch of an account of the app");
     return true;
   }
+  bool tls = false;
+  if (!TlsOf(params, &tls)) {
+    port_.answer(request_id, mowbite_bridge::InvalidParams("tls is true or false"));
+    return true;
+  }
   if (phase_ != Phase::kIdle) {
     Refuse(request_id, "BUSY", "Someone talks over the mower already");
     return true;
@@ -104,7 +119,7 @@ bool TalkControl::Call(const std::string& method, const std::string& request_id,
   request_id_ = request_id;
   account_ = account;
   seat_deadline_ = now + kTalkSeatSeconds;
-  if (!port_.seat(true)) {
+  if (!port_.seat(true, tls)) {
     phase_ = Phase::kIdle;
     account_.clear();
     Refuse(request_id, "NO_MEDIA_SERVER", "The camera service of the stream server is not there");
@@ -126,7 +141,7 @@ std::string TalkControl::Refusal(double* gain) const {
 void TalkControl::OnSeat(const TalkSeatAnswer& answer, double now, double wall) {
   if (phase_ != Phase::kSeat) {
     // Too late: the call was answered already.
-    if (answer.refused.empty()) port_.seat(false);
+    if (answer.refused.empty()) port_.seat(false, false);
     return;
   }
   phase_ = Phase::kIdle;
@@ -138,7 +153,7 @@ void TalkControl::OnSeat(const TalkSeatAnswer& answer, double now, double wall) 
   // What may have changed while the place was asked for.
   const std::string refused = Refusal(&gain_);
   if (!refused.empty()) {
-    port_.seat(false);
+    port_.seat(false, false);
     Refuse(request_id_, refused, MessageOf(refused));
     account_.clear();
     return;
@@ -218,7 +233,7 @@ void TalkControl::Tick(double now) {
   }
   if (phase_ == Phase::kSeat && now > seat_deadline_) {
     phase_ = Phase::kIdle;
-    port_.seat(false);
+    port_.seat(false, false);
     Refuse(request_id_, "NO_MEDIA_SERVER", "camera/talk_seat gave no answer");
     account_.clear();
   }
@@ -244,7 +259,7 @@ void TalkControl::Status(double now) {
 void TalkControl::End(const std::string& reason, double now, const std::string& detail) {
   if (phase_ != Phase::kWaiting && phase_ != Phase::kTalking) return;
   if (phase_ == Phase::kTalking) port_.end();
-  port_.seat(false);
+  port_.seat(false, false);
   phase_ = Phase::kIdle;
   input_ended_ = -1;
   port_.log("Talk of " + account_ + " ended: " + reason + (detail.empty() ? "" : " (" + detail + ")"));

@@ -20,6 +20,11 @@ namespace mowbite_camera {
 
 using mowbite_bridge::RpcOutcome;
 
+// The encrypted door of the mower (host/mowbite_host/door.py, host/door) and its paths to the pictures and the talk.
+constexpr uint16_t kDoorPort = 8443;
+constexpr char kDoorMjpeg[] = "/camera/mjpeg";
+constexpr char kDoorWebrtc[] = "/camera/webrtc";
+
 struct ServiceConfig {
   uint16_t mjpeg_port = 8890;
   // Where the stream server takes WHEP.
@@ -119,8 +124,9 @@ class CameraService {
   void SetCellular(bool blocked);
   // Whether the stream server is up and takes the talk.
   void SetStreamUp(bool up);
-  // A new place for the talk of the app; an earlier one ends first (mowbite_sound asks only while none talks).
-  TalkSeat OpenTalk();
+  // A new place for the talk of the app; an earlier one ends first (mowbite_sound asks only while none talks). tls:
+  // its url leads through the encrypted door.
+  TalkSeat OpenTalk(bool tls = false);
   // The place of the talk ends and its sender is put off the path; nothing without one.
   void CloseTalk();
   // nullopt for a method of another node.
@@ -174,6 +180,8 @@ class CameraService {
 
  private:
   RpcOutcome Stream(const Json& params);
+  // The start of a url for the protocol on this host, up to the path; tls: through the encrypted door.
+  std::string Origin(const std::string& host, const std::string& protocol, bool tls) const;
   // The connections of the dropped places end.
   void End(const std::vector<Seat>& dropped);
   // The place of the talk ends, with news when there was one; kick: its sender is put off the path.

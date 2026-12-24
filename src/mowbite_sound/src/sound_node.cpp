@@ -465,9 +465,9 @@ class SoundNode : public rclcpp::Node {
 
   TalkPort TalkWays() {
     TalkPort port;
-    port.seat = [this](bool open) {
+    port.seat = [this](bool open, bool tls) {
       if (!seat_client_->service_is_ready()) return false;
-      SendSeat(open);
+      SendSeat(open, tls);
       return true;
     };
     port.begin = [this](const std::string& source, const std::string& key, double gain, double max_s, uint64_t id,
@@ -515,10 +515,11 @@ class SoundNode : public rclcpp::Node {
   }
 
   // camera/talk_seat; only the answer for a new place goes to the talk.
-  void SendSeat(bool open) {
+  void SendSeat(bool open, bool tls = false) {
     seat_client_->prune_pending_requests();
     auto request = std::make_shared<mowbite_msgs::srv::TalkSeat::Request>();
     request->open = open;
+    request->tls = tls;
     if (!open) {
       seat_client_->async_send_request(request);
       return;
@@ -551,7 +552,7 @@ class SoundNode : public rclcpp::Node {
   }
 
   void OnRequest(const mowbite_msgs::msg::RpcRequest& request) {
-    if (talk_ && talk_->Call(request.method, request.id, request.account, MonotonicSeconds())) return;
+    if (talk_ && talk_->Call(request.method, request.id, request.account, request.params, MonotonicSeconds())) return;
     // A method of another node, which answers it; its params (a map, say) are not parsed here.
     const auto& methods = service_.Offered();
     if (std::find(methods.begin(), methods.end(), request.method) == methods.end()) return;

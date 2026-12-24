@@ -2083,7 +2083,9 @@ const std::vector<Method>& Methods() {
        "(NOT_APP), in an emergency (EMERGENCY), while someone talks (BUSY), without a confirmed speaker "
        "(NO_SPEAKER), at talk 0 of sound.volume (MUTED), without the stream server (NO_MEDIA_SERVER), over the modem with "
        "live_cellular off (CELLULAR) and while the speaker does not answer (NOT_READY). The quiet time does not count",
-       NoParams(),
+       Open(Object("params", "None, or how the app reaches the mower; other keys are ignored",
+                   {Bool("tls", "url leads through the encrypted door of the mower, as in camera.stream", false)},
+                   false)),
        Object("result", "Where to send",
               {Text("url", "WHIP address with the token", true), Text("protocol", "Always whip", true, {"whip"}),
                Integer("seconds", "s, the longest talk", true),
@@ -2126,10 +2128,14 @@ const std::vector<Method>& Methods() {
                Text("replaces",
                     "The url of an earlier camera.stream whose picture the viewer leaves for this one: its place, "
                     "waiting or connected, is free first and its connection ends; an unknown one is ignored",
+                    false),
+               Bool("tls",
+                    "url leads through the encrypted door of the mower (field tls of mowbite/auth/status), for a "
+                    "client that is connected there",
                     false)}),
        Object("result", "The stream",
-              {Text("url", "http address with the token of this connection; its host is the IPv4 of the mower in the "
-                    "network of its default route"),
+              {Text("url", "http address with the token of this connection, https with tls; its host is the IPv4 of "
+                    "the mower in the network of its default route"),
                Text("protocol", "The protocol of url", true, {"mjpeg", "webrtc"}),
                UnixTime("expires", "The connection has to begin before this"),
                Bool("detections", "Whether the boxes of the camera AI are in the picture")}),

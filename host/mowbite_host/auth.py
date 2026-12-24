@@ -4,9 +4,10 @@ the broker when the login is armed or disarmed.
 
 The configuration never changes with the state: an internal listener on 127.0.0.1:1884 for the bridge and the host,
 each with a key of its own, the outer listeners 1883 and 9001, which allow everything anonymously while the login is
-open and only the anteroom once it is armed, and 9002 for away from home (login.remote_rights_file), which never allows
-more than rpc/remote and STOP. Accounts change by a reload (SIGHUP), which drops a client whose
-account is gone; arming and disarming restart the broker, which drops every connection.
+open and only the anteroom once it is armed, 9002 for away from home (login.remote_rights_file), which never allows more
+than rpc/remote and STOP, and 9003 on 127.0.0.1 behind the encrypted door (door.py), with the rights of 1883. With
+auth.tls_only 1883 and 9001 know no accounts: the anteroom and STOP stay. Accounts change by a reload (SIGHUP), which
+drops a client whose account is gone; arming and disarming restart the broker, which drops every connection.
 
 A mower whose broker still runs another configuration is migrated: the host writes this one and restarts the broker
 once the mower is at rest (at once when the list is armed), then starts again itself to connect internally.
@@ -20,7 +21,7 @@ import re
 import threading
 import time
 
-from mowbite_host import Refused, box, files, gesture, login
+from mowbite_host import Refused, box, door, files, gesture, login
 
 STATUS = "mowbite/auth/status"
 REQUEST = "mowbite/auth/request"
@@ -29,6 +30,12 @@ SESSION = "mowbite/auth/session/"
 # The same from away: only the listener 9002 allows them, and it does not allow the ones above.
 REMOTE_REQUEST = "mowbite/remote/auth/request"
 REMOTE_SESSION = "mowbite/remote/auth/session/"
+# And behind the encrypted door: only its listener allows them once the login is armed. While the login is open anyone
+# may write them, but then there are no accounts.
+TLS_REQUEST = "mowbite/tls/auth/request"
+TLS_SESSION = "mowbite/tls/auth/session/"
+WAYS = ((login.TLS, TLS_REQUEST, TLS_SESSION), (login.AWAY, REMOTE_REQUEST, REMOTE_SESSION),
+        (login.HOME, REQUEST, SESSION))
 # What the broker takes at most, so that nobody in the network fills its memory: bytes of a message (the bridge reads
 # requests up to 4 MB and answers with up to 1 MB) and connections of each outer listener. A larger message is dropped.
 MESSAGE_LIMIT = 16000000
@@ -38,7 +45,6 @@ CONFIRMED = "mowbite/host/confirmed"
 # Events of the login, sent on by the bridge as events of the OS.
 EVENT = "mowbite/host/event"
 CLIENT = re.compile(r"[A-Za-z0-9._-]{1,64}")
-SESSION_USER = re.compile(r"(?:d|ha)-[a-z0-9]{10}")
 INTERNAL_PORT = 1884
 REMOTE_PORT = 9002
 INTERNAL_USERS = ("bridge", "host")
@@ -124,8 +130,8 @@ class BrokerFiles:
         # Called after each file that changed.
         self.on_change = lambda: None
         self.folder = paths.broker_files
-        # internal, MQTT, WebSocket, WebSocket for away from home
-        self.ports = (INTERNAL_PORT, 1883, 9001, REMOTE_PORT)
+        # internal, MQTT, WebSocket, WebSocket for away from home, WebSocket behind the encrypted door
+        self.ports = (INTERNAL_PORT, 1883, 9001, REMOTE_PORT, door.BROKER_PORT)
 
     def path(self, name):
         return os.path.join(self.folder, name)
@@ -135,7 +141,7 @@ class BrokerFiles:
 
     def conf(self):
         f = self.folder
-        internal, mqtt, ws, remote = self.ports
+        internal, mqtt, ws, remote, tls = self.ports
         return ("# Broker of MowBite OS, written by mowbite-host at every start; changes here are lost.\n"
                 "# Internal listener for the bridge and the host; the outer ones anonymous only as far as the login\n"
                 "# allows. Nothing is kept over a restart.\n"
@@ -149,7 +155,9 @@ class BrokerFiles:
                 f"listener {ws}\nprotocol websockets\nmax_connections {OUTER_CONNECTIONS}\nallow_anonymous true\n"
                 f"password_file {f}/external.passwd\nacl_file {f}/external.acl\n\n"
                 f"listener {remote}\nprotocol websockets\nmax_connections {OUTER_CONNECTIONS}\nallow_anonymous true\n"
-                f"password_file {f}/external.passwd\nacl_file {f}/remote.acl\n")
+                f"password_file {f}/accounts.passwd\nacl_file {f}/remote.acl\n\n"
+                f"listener {tls} 127.0.0.1\nprotocol websockets\nmax_connections {OUTER_CONNECTIONS}\n"
+                f"allow_anonymous true\npassword_file {f}/accounts.passwd\nacl_file {f}/tls.acl\n")
 
     def _write(self, path, text, mode=0o640):
         old = files.read_text(path)
@@ -200,19 +208,24 @@ class BrokerFiles:
         except (IndexError, ValueError):
             return False
 
-    def external(self, state, accounts, read_topics):
-        """The files of the outer listeners for the state; True when one changed."""
+    def external(self, state, accounts, read_topics, tls_only=False):
+        """The files of the outer listeners for the state; True when one changed. tls_only: 1883 and 9001 without
+        accounts."""
         if state == "open":
-            passwd, acl = "", "# The login is open: anyone may do anything, as without a login.\ntopic readwrite #\n"
+            passwd = everyone = ""
+            acl = tls = "# The login is open: anyone may do anything, as without a login.\ntopic readwrite #\n"
         else:
-            passwd, acl = login.password_file(accounts), login.rights_file(accounts, read_topics)
+            everyone, tls = login.password_file(accounts), login.rights_file(accounts, read_topics, tls=True)
+            plain = [] if tls_only else accounts
+            passwd, acl = login.password_file(plain), login.rights_file(plain, read_topics)
         try:
             remote = login.remote_rights_file(state, accounts, read_topics)
         except ValueError as error:
             print(f"login: nothing is allowed from away: {error}", flush=True)
             remote = "# Nothing: the topics of the OS would let a client read requests of others.\n"
         changed = [self._write(self.path(name), text) for name, text in
-                   (("external.passwd", passwd), ("external.acl", acl), ("remote.acl", remote))]
+                   (("external.passwd", passwd), ("external.acl", acl), ("accounts.passwd", everyone),
+                    ("remote.acl", remote), ("tls.acl", tls))]
         return any(changed)
 
     def write_conf(self):
@@ -291,6 +304,7 @@ class Auth:
         self.files = BrokerFiles(paths, run)
         self.read_topics, self.play, self.clock = read_topics, play, clock
         self.quiet, self.speaker = quiet, speaker
+        self.door = door.Door(paths, run)
         self.publish = lambda topic, text, retain: False
         self.rpc = None
         self.os_ready = lambda since: True
@@ -311,7 +325,8 @@ class Auth:
         self._os_folder = None
         self._stops_of = (None, False)
         self.login = login.Login(paths.login, at_rest=at_rest, note=self._events.append,
-                                 apply_accounts=self._apply, info=info, clock=clock, armable=self.armable)
+                                 apply_accounts=self._apply, info=info, clock=clock, armable=self.armable,
+                                 tls=self.door.offer)
 
     # Start ---------------------------------------------------------------------------------------------------------
 
@@ -321,6 +336,7 @@ class Auth:
         if not self.files.available():
             self.mode = "none"
             return self.mode
+        self.door.prepare()
         self.host_key = new_key()
         self.files.internal(self.host_key)
         self._external(self.login.state, self.login.accounts())
@@ -341,12 +357,12 @@ class Auth:
     def subscriptions(self):
         if self.mode != "login":
             return []
-        return [(REQUEST, 1), (SESSION + "+", 1), (REMOTE_REQUEST, 1), (REMOTE_SESSION + "+", 1), (CLIENTS, 0),
+        return [*((topic, 1) for _, request, session in WAYS for topic in (request, session + "+")), (CLIENTS, 0),
                 (BRIDGE_STATUS, 0)]
 
     def _external(self, state, accounts):
         self._os_folder = os.path.realpath(self.paths.os.current)
-        return self.files.external(state, accounts, self.read_topics())
+        return self.files.external(state, accounts, self.read_topics(), self.login.tls_only())
 
     def _apply(self, accounts):
         if self.mode == "none":
@@ -359,18 +375,19 @@ class Auth:
     # Messages ------------------------------------------------------------------------------------------------------
 
     def routed(self, message):
-        """(user or None, request, from away) of a message on an auth topic, None for any other or one to drop. The
-        count of clients is taken on the way."""
+        """(user or None, request, way) of a message on an auth topic, None for any other or one to drop; way: HOME, TLS
+        or AWAY of login.py. The count of clients is taken in passing."""
         if self._counted(message):
             return None
         if self.mode != "login" or message.retained:
             return None
-        remote = message.topic.startswith((REMOTE_REQUEST, REMOTE_SESSION))
-        session = REMOTE_SESSION if remote else SESSION
-        if message.topic == (REMOTE_REQUEST if remote else REQUEST):
-            user = None
-        elif message.topic.startswith(session) and SESSION_USER.fullmatch(message.topic[len(session):]):
-            user = message.topic[len(session):]
+        for way, anteroom, session in WAYS:
+            if message.topic == anteroom:
+                user = None
+                break
+            if message.topic.startswith(session) and login.USER.fullmatch(message.topic[len(session):]):
+                user = message.topic[len(session):]
+                break
         else:
             return None
         try:
@@ -380,7 +397,7 @@ class Auth:
         if not isinstance(request, dict) or not isinstance(request.get("client"), str) \
                 or not CLIENT.fullmatch(request["client"]) or not isinstance(request.get("method"), str):
             return None
-        return user, request, remote
+        return user, request, way
 
     def _counted(self, message):
         try:
@@ -400,9 +417,9 @@ class Auth:
             return None
         return max(0, self._sys_clients - 1 - (1 if self._bridge_online else 0))
 
-    def handle(self, user, request, remote, host_call):
-        """Answers on the client's own topic; host_call(method, params) runs host.* of the service. remote: it came
-        from away, where the box takes no call the OS allows only at home."""
+    def handle(self, user, request, way, host_call):
+        """Answers on the client's own topic; host_call(method, params) runs host.* of the service. From away the box
+        takes no call the OS allows only at home."""
         params = request.get("params")
         params = {} if params is None else params
         try:
@@ -415,7 +432,7 @@ class Auth:
                 result = self.login.anteroom(method, params)
             else:
                 result = self.login.session(method, params, user,
-                                            call=lambda m, p, u: self._inside(host_call, m, p, u, remote))
+                                            call=lambda m, p, u: self._inside(host_call, m, p, u, way), way=way)
             reply = {"result": {**result, "now": int(self.clock())}}
         except login.AuthRefused as why:
             reply = {"error": self.login.error_of(why)}
@@ -424,6 +441,10 @@ class Auth:
                                "data": {"reason": "INTERNAL", "now": int(self.clock())}}}
         self.publish(RESPONSE + request["client"], json.dumps({"jsonrpc": "2.0", "id": request.get("id"), **reply}),
                      False)
+        if self.login.due():
+            # The caller of auth.rekey gets its answer before the broker drops it.
+            time.sleep(0.2)
+            self.login.settle()
         self._after()
 
     @staticmethod
@@ -435,8 +456,8 @@ class Auth:
                                     code=login.INVALID_PARAMS if why.reason == "INVALID" else -32600) from None
         return result if isinstance(result, dict) else {"result": result}
 
-    def _inside(self, host_call, method, params, user, remote):
-        if remote and method in (*CONFIRM_HOST, *APP_BOX_HOST, *IN_BOX_OS) and home_only(self.paths, method):
+    def _inside(self, host_call, method, params, user, way):
+        if way == login.AWAY and method in (*CONFIRM_HOST, *APP_BOX_HOST, *IN_BOX_OS) and home_only(self.paths, method):
             raise login.AuthRefused("HOME_ONLY", f"{method} goes only at home, in the network of the mower")
         if method in CONFIRM_HOST:
             return self._host(host_call, method, params)
@@ -481,12 +502,15 @@ class Auth:
         # A newer or older OS names other topics; the broker takes them without a restart of the host.
         if self._switching is None and not self._done \
                 and os.path.realpath(self.paths.os.current) != self._os_folder:
+            self.door.prepare()
             self._apply(self.login.accounts())
         while self._done:
             ok, why = self._done.pop(0)
             self._switching = None
             self.login.switched(ok, why)
             self._apply(self.login.accounts())
+        if self.mode == "login":
+            self.door.tick()
         self._after()
         self._beep()
 

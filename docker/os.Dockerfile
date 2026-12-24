@@ -62,12 +62,21 @@ ARG TARGETARCH
 COPY platform/tron/lpac /tmp/lpac
 RUN if [ "$TARGETARCH" = arm64 ]; then /tmp/lpac/compile.sh /opt/lpac; else mkdir /opt/lpac; fi
 
+# The Go of the programs below: a newer one closes what is found in its TLS and HTTP.
+FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm AS go
+
 # Tailscale for the mower from away (host/mowbite_host/remote.py): platform/tron/tailscale/compile.sh, cross-built on the
 # build machine. make-bundle.sh puts it into the bundle. Empty on amd64.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm AS tailscale
+FROM go AS tailscale
 ARG TARGETARCH
 COPY platform/tron/tailscale /tmp/tailscale
 RUN if [ "$TARGETARCH" = arm64 ]; then /tmp/tailscale/compile.sh /opt/tailscale; else mkdir /opt/tailscale; fi
+
+# The encrypted door of the mower (host/mowbite_host/door.py), in the same way.
+FROM go AS door
+ARG TARGETARCH
+COPY host/door /tmp/door
+RUN if [ "$TARGETARCH" = arm64 ]; then /tmp/door/compile.sh /opt/door; else mkdir /opt/door; fi
 
 # The folder with MowBite-web.zip, replaced by --build-context app=<folder>; empty without one.
 FROM scratch AS app
@@ -243,6 +252,7 @@ COPY --from=mpp /opt/mpp /ws/install/mpp
 COPY --from=mediamtx /opt/mediamtx /ws/install/mediamtx
 COPY --from=lpac /opt/lpac /opt/lpac
 COPY --from=tailscale /opt/tailscale /opt/tailscale
+COPY --from=door /opt/door /opt/door
 COPY --from=build /opt/mowbite_planner /opt/mowbite_planner
 COPY --from=build /ws/install /ws/install
 # The safety measurement runs on the image that drives (the driver's normal caps, no fast runs of M8).

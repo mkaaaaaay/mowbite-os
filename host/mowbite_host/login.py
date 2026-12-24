@@ -42,7 +42,11 @@ NAME_MAX = 64
 ID_LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789"
 ID_LENGTH = 10
 COMMIT = re.compile(r"[A-Za-z0-9_-]{43}")
-DEVICE_USER = re.compile(r"d-[a-z0-9]{10}")
+USER = re.compile(r"(?:d|ha)-[a-z0-9]{10}")
+# The ways a call comes in: the open listeners at home, the encrypted door, the tunnel.
+HOME, TLS, AWAY = "home", "tls", "away"
+# How a device checks the mower at the door (auth.link): the pin of its key, or only what a browser does.
+LINKS = ("pinned", "browser")
 SRP_PROFILE = {"group": "rfc5054-2048", "hash": "sha256"}
 INVALID_PARAMS = -32602
 NOT_FOUND = -32601
@@ -51,6 +55,8 @@ NOT_FOUND = -32601
 ANTEROOM_RIGHTS = ("topic read mowbite/auth/status", "topic write mowbite/auth/request", "topic write mowbite/stop")
 PATTERNS = ("pattern read mowbite/auth/response/%c", "pattern read mowbite/stop/response/%c",
             "pattern read rpc/response/%c", "pattern write mowbite/auth/session/%u")
+TLS_ANTEROOM = ("topic read mowbite/auth/status", "topic write mowbite/tls/auth/request", "topic write mowbite/stop")
+TLS_PATTERNS = (*PATTERNS[:-1], "pattern write mowbite/tls/auth/session/%u")
 DEVICE_WRITES = ("rpc/request", "action", "teleop")
 HA_WRITES = ("rpc/request", "action")
 # No topic a client may read may take in these: requests of others, which carry their client ids, and what only the
@@ -58,7 +64,8 @@ HA_WRITES = ("rpc/request", "action")
 UNREADABLE = ("rpc/request", "mowbite/auth/request", "mowbite/auth/session/x", "mowbite/stop",
               "mowbite/host/confirmed", "mowbite/host/event", "rpc/app/x/request", "rpc/app/x/response",
               "rpc/remote/x/request", "rpc/remote/x/response", "mowbite/host/remote/request",
-              "mowbite/remote/auth/request", "mowbite/remote/auth/session/x")
+              "mowbite/remote/auth/request", "mowbite/remote/auth/session/x", "mowbite/tls/auth/request",
+              "mowbite/tls/auth/session/x")
 # The listener for away from home (G103): the login has topics of its own there, so the host knows the way, and every
 # request goes over rpc/remote. No rpc/request, no action, no teleop.
 REMOTE_ANTEROOM = ("topic read mowbite/auth/status", "topic write mowbite/remote/auth/request",
@@ -171,15 +178,17 @@ def remote_rights_file(state, accounts, read_topics):
     return "\n".join(lines) + "\n"
 
 
-def rights_file(accounts, read_topics):
-    """The rights of the outer listeners: anonymous only the anteroom, d-* and ha-* the topics of read_topics. No
-    deny lines: in mosquitto a deny also stops writing."""
+def rights_file(accounts, read_topics, tls=False):
+    """The rights of the outer listeners at home: anonymous only the anteroom, d-* and ha-* the topics of read_topics.
+    tls: of the listener behind the encrypted door, the same but for the topics of the login, which are its own there,
+    so the host knows the way. No deny lines: in mosquitto a deny also stops writing."""
     _check_topics(read_topics)
+    anteroom, patterns = (TLS_ANTEROOM, TLS_PATTERNS) if tls else (ANTEROOM_RIGHTS, PATTERNS)
     lines = ["# Made by mowbite-host from its list of accounts at every start; changes here are lost.",
-             *ANTEROOM_RIGHTS, *PATTERNS]
+             *anteroom, *patterns]
     for account in accounts:
         writes = HA_WRITES if account["kind"] == "ha" else DEVICE_WRITES
-        lines += ["", f"user {user_of(account)}", *ANTEROOM_RIGHTS, "topic read rpc/response",
+        lines += ["", f"user {user_of(account)}", *anteroom, "topic read rpc/response",
                   *(f"topic read {t}" for t in read_topics), *(f"topic write {t}" for t in writes),
                   *app_rights(account)]
     return "\n".join(lines) + "\n"
@@ -188,10 +197,12 @@ def rights_file(accounts, read_topics):
 class Login:
     """path: the list (its folder root only); at_rest(): None at rest, else why not; note(event): an event to send;
     apply_accounts(accounts): the broker takes the list, raises when it did not; info(): name and platform for the
-    status; clock: unix s; armable(): None when the OS can run behind an armed broker, else why not."""
+    status; clock: unix s; armable(): None when the OS can run behind an armed broker, else why not; tls(): the
+    encrypted door of the mower {"port", "pin"}, None without one."""
 
-    def __init__(self, path, at_rest, note, apply_accounts, info, clock=time.time, armable=lambda: None):
-        self.path, self.at_rest, self.note, self.armable = path, at_rest, note, armable
+    def __init__(self, path, at_rest, note, apply_accounts, info, clock=time.time, armable=lambda: None,
+                 tls=lambda: None):
+        self.path, self.at_rest, self.note, self.armable, self.tls = path, at_rest, note, armable, tls
         self.apply_accounts, self.info, self.clock = apply_accounts, info, clock
         self.busy = None
         self.request = None
@@ -269,6 +280,11 @@ class Login:
         self.state = value["state"]
         self.password = value.get("password") if self.state == "set" else None
         self._accounts = [] if self.state == "open" else list(value.get("accounts", []))
+        self._tls_only = self.state == "set" and value.get("tls_only") is True
+
+    def tls_only(self):
+        """Accounts come in over the encrypted door only (and the tunnel); never on a mower without that door."""
+        return self._tls_only and self.tls() is not None
 
     def _save(self):
         folder = os.path.dirname(self.path)
@@ -276,7 +292,8 @@ class Login:
         os.chmod(folder, 0o700)
         files.write_new(self.path, json.dumps(
             {"schema": SCHEMA, "mower_id": self.mower_id, "state": self.state, "password": self.password,
-             "accounts": self._accounts, "decoy": self._decoy}, indent=1, sort_keys=True) + "\n", mode=0o600)
+             "accounts": self._accounts, "decoy": self._decoy, "tls_only": self._tls_only},
+            indent=1, sort_keys=True) + "\n", mode=0o600)
 
     def _apply(self):
         self._applied = False
@@ -291,7 +308,7 @@ class Login:
         listed = []
         for a in self._accounts:
             entry = {"id": a["id"], "kind": a["kind"], "name": a["name"], "created": a["created"],
-                     "last_seen": self._last_seen.get(user_of(a))}
+                     "last_seen": self._last_seen.get(user_of(a)), "link": a.get("link")}
             if self_user is not None:
                 entry["self"] = user_of(a) == self_user
             listed.append(entry)
@@ -336,6 +353,7 @@ class Login:
                 "window": dict(self.window) if self.window else None,
                 "closed": dict(closed) if closed else None,
                 "retry_at": retry[1] if retry and retry[1] > now else None, "failure": self.failure,
+                "tls": self.tls(), "tls_only": self.tls_only(),
                 "srp": dict(SRP_PROFILE), "t": int(now)}
 
     def tick(self):
@@ -353,11 +371,19 @@ class Login:
         for table in (self._starts, self._confirmations):
             for key in [k for k, v in table.items() if v["until"] <= now]:
                 del table[key]
-        if not self._applied:
-            try:
-                self._apply()
-            except Exception as error:  # noqa: BLE001 - tried again on the next tick
-                print(f"login: the broker did not take the list: {error}", flush=True)
+        self.settle()
+
+    def due(self):
+        """Whether the broker has not taken the list as it is now."""
+        return not self._applied
+
+    def settle(self):
+        if self._applied:
+            return
+        try:
+            self._apply()
+        except Exception as error:  # noqa: BLE001 - tried again on the next tick
+            print(f"login: the broker did not take the list: {error}", flush=True)
 
     def press(self, proof="button"):
         """A short press of the key (proof "button") or its stand-in on a mower without one ("console"): closes an
@@ -415,12 +441,12 @@ class Login:
         return call(params)
 
     def _mower_proof(self, params):
-        """Shows an app that this is its mower before it sends its key: at the address of the mower may be another
-        device by now. An account that is not there gets an answer of the same form. No throttle: a refusal costs as
-        much as the answer, a key of 32 random bytes cannot be guessed, and any device at home could hold up every
-        app."""
+        """Shows an app or Home Assistant that this is its mower before it sends its key: at the address of the mower
+        may be another device by now; and vouches for the encrypted door. An account that is not there gets an answer
+        of the same form. No throttle: a refusal costs as much as the answer, a random key cannot be guessed, and any
+        device at home could hold up every app."""
         user, nonce = params.get("user"), params.get("nonce")
-        if not isinstance(user, str) or not DEVICE_USER.fullmatch(user):
+        if not isinstance(user, str) or not USER.fullmatch(user):
             raise invalid("user")
         if not isinstance(nonce, str) or not COMMIT.fullmatch(nonce):
             raise invalid("nonce has to be b64 of 32 bytes")
@@ -429,7 +455,9 @@ class Login:
         account = self._account(user)
         if account is not None:
             rounds, salt, digest = box.key_parts(account["key_hash"])
-        return {"salt": box.b64(salt), "rounds": rounds, "proof": box.mower_proof(digest, self.mower_id, user, nonce)}
+        tls = self.tls()
+        return {"salt": box.b64(salt), "rounds": rounds, "proof": box.mower_proof(digest, self.mower_id, user, nonce),
+                "tls": tls, "tls_proof": box.tls_proof(digest, self.mower_id, user, nonce, tls)}
 
     def _request_window(self, params):
         commit = params.get("commit")
@@ -501,6 +529,7 @@ class Login:
                 self._drop(account)
         self._new_password(password)
         self.state = "set"
+        self._tls_only = False
         self._close("used", self.clock())
         self._save()
         self._apply()
@@ -570,7 +599,9 @@ class Login:
         self._seen(user_of(account))
         self._save()
         self._apply()
-        return {"m2": box.b64(m2), "user": user_of(account), "device_id": account["id"]}
+        tls = self.tls()
+        return {"m2": box.b64(m2), "user": user_of(account), "device_id": account["id"], "tls": tls,
+                "tls_mac": box.tls_mac(K, session, tls)}
 
     def _seen(self, user):
         """last_seen of the account: its sign-in or a call on its session topic, to the minute, until the host
@@ -579,15 +610,24 @@ class Login:
 
     # Signed in -----------------------------------------------------------------------------------------------------
 
-    def session(self, method, params, user, call=None):
-        """A call on the session topic of user; call(method, params, user) runs what a box holds besides auth.*."""
-        if self.state == "open" or self._account(user) is None:
+    def session(self, method, params, user, call=None, way=HOME):
+        """A call on the session topic of user; call(method, params, user) runs what a box holds besides auth.*; way:
+        HOME, TLS or AWAY."""
+        account = self._account(user)
+        if self.state == "open" or account is None:
             raise AuthRefused("AUTH_EXPIRED", "no such account")
         self._seen(user)
+        if way == HOME and account.get("link") is not None:
+            account["link"] = None
+            self._save()
+        if way == TLS and method == "auth.rekey":
+            return self._rekey(params, account)
+        if way == TLS and method == "auth.link":
+            return self._link(params, account)
         if method == "auth.devices":
             return {"devices": self._listed(user)}
         if method == "auth.logout":
-            self._drop(self._account(user))
+            self._drop(account)
             self._save()
             self._apply()
             return {}
@@ -601,10 +641,45 @@ class Login:
                 del self._confirmations[next(iter(self._confirmations))]
             return {"m2": box.b64(m2), "until": until}
         if method == "auth.confirmed":
-            return self._confirmed(params, user, call)
+            return self._confirmed(params, user, call, way)
         raise AuthRefused("INVALID", f'method "{method}" not found', code=NOT_FOUND)
 
-    def _confirmed(self, params, user, call):
+    def _rekey(self, params, account):
+        """A new key for the account of the caller, whose old one may have been read along before the door. It is on the
+        disk before the answer goes out; the broker takes it after that (settle), as it drops the caller then."""
+        key_hash = checked_key(params.get("key_hash"))
+        if key_hash != account["key_hash"]:
+            before, account["key_hash"] = account["key_hash"], key_hash
+            try:
+                self._save()
+            except OSError:
+                account["key_hash"] = before
+                raise
+            self._applied = False
+        return {}
+
+    def _link(self, params, account):
+        kind = params.get("kind")
+        if kind not in LINKS:
+            raise invalid("kind has to be pinned or browser")
+        if account.get("link") != kind:
+            account["link"] = kind
+            self._save()
+        return {}
+
+    def _set_tls_only(self, params, account, way):
+        """From a device that checks the key of the mower only: it reaches the mower afterwards for sure."""
+        on = params.get("on")
+        if not isinstance(on, bool):
+            raise invalid("on has to be true or false")
+        if way != TLS or account.get("link") != "pinned" or self.tls() is None:
+            raise AuthRefused("TLS_NEEDED", "only a device that checks the key of the mower over TLS may do this")
+        self._tls_only = on
+        self._save()
+        self._apply()
+        return self.status()
+
+    def _confirmed(self, params, user, call, way):
         session = params.get("session")
         held = self._confirmations.get(session) if isinstance(session, str) else None
         if held is None or held["user"] != user or held["until"] <= self.clock():
@@ -626,7 +701,7 @@ class Login:
             inner_params = inner.get("params") or {}
             if not isinstance(inner_params, dict):
                 raise invalid("params has to be an object")
-            answer = {"result": self._inside(inner["method"], inner_params, user, call)}
+            answer = {"result": self._inside(inner["method"], inner_params, user, call, way)}
         except AuthRefused as why:
             answer = {"error": self.error_of(why)}
         return {"box": box.seal(keys.result, "result", session, n, answer)}
@@ -635,7 +710,9 @@ class Login:
         return {"code": why.code, "message": str(why), "data": {**why.data, "reason": why.reason,
                                                                 "now": int(self.clock())}}
 
-    def _inside(self, method, params, user, call):
+    def _inside(self, method, params, user, call, way):
+        if method == "auth.tls_only":
+            return self._set_tls_only(params, self._account(user), way)
         if method == "auth.revoke":
             gone = next((a for a in self._accounts if a["id"] == params.get("id")), None)
             if gone is None:
@@ -687,7 +764,7 @@ class Login:
                 self.failure = {"reason": "ARMING_FAILED", "message": message, "t": int(self.clock())}
         elif doing == "disarming":
             if ok:
-                self.state, self.password, self._accounts = "open", None, []
+                self.state, self.password, self._accounts, self._tls_only = "open", None, [], False
                 self._starts.clear()
                 self._confirmations.clear()
                 self._buckets.clear()

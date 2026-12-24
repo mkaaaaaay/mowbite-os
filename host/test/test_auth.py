@@ -85,10 +85,12 @@ class Base(unittest.TestCase):
     def answers(self, client):
         return [json.loads(text) for topic, text, _ in self.sent if topic == auth.RESPONSE + client]
 
-    def ask(self, method, params=None, user=None, client="c1", host_call=None, remote=False):
+    def ask(self, method, params=None, user=None, client="c1", host_call=None, remote=False, tls=False):
         topic = auth.REQUEST if user is None else auth.SESSION + user
         if remote:
             topic = auth.REMOTE_REQUEST if user is None else auth.REMOTE_SESSION + user
+        if tls:
+            topic = auth.TLS_REQUEST if user is None else auth.TLS_SESSION + user
         request = {"jsonrpc": "2.0", "id": "7", "method": method, "params": params or {}, "client": client}
         routed = self.auth.routed(Message(topic, json.dumps(request).encode(), False))
         self.assertIsNotNone(routed)
@@ -111,10 +113,10 @@ class Files(Base):
     # configuration of the compose carrier names the same bounds.
     def test_conf_bounds_messages_and_outer_connections(self):
         conf = self.auth.files.conf()
-        common, inner, mqtt, ws, remote = conf.split("\nlistener ")
+        common, inner, mqtt, ws, remote, tls = conf.split("\nlistener ")
         self.assertIn(f"message_size_limit {auth.MESSAGE_LIMIT}\n", common)
         self.assertNotIn("max_connections", inner)
-        for outer in (mqtt, ws, remote):
+        for outer in (mqtt, ws, remote, tls):
             self.assertIn(f"max_connections {auth.OUTER_CONNECTIONS}\n", outer)
         with open(os.path.join(HERE, "..", "..", "docker", "mower", "mosquitto.conf")) as f:
             carrier = f.read()
@@ -124,7 +126,7 @@ class Files(Base):
     # Only the listener for away has the rights for away, and it has no other.
     def test_the_listener_for_away_has_rights_of_its_own(self):
         listeners = self.auth.files.conf().split("\nlistener ")[1:]
-        self.assertEqual([part.split()[0] for part in listeners], ["1884", "1883", "9001", "9002"])
+        self.assertEqual([part.split()[0] for part in listeners], ["1884", "1883", "9001", "9002", "9003"])
         self.assertIn(auth.REMOTE_PORT, remote.TCP)
         for part in listeners:
             self.assertEqual("remote.acl" in part, part.startswith("9002"), part)
@@ -184,7 +186,7 @@ class Files(Base):
 
     def test_files_are_not_world_readable(self):
         self.auth.prepare(at_rest=True)
-        for name in ("internal.passwd", "external.passwd", "external.acl", "remote.acl"):
+        for name in ("internal.passwd", "external.passwd", "external.acl", "accounts.passwd", "remote.acl", "tls.acl"):
             mode = os.stat(os.path.join(self.paths.broker_files, name)).st_mode & 0o777
             self.assertEqual(mode, 0o640, name)
         self.assertEqual(os.stat(self.paths.bridge_key).st_mode & 0o777, 0o640)
@@ -700,8 +702,8 @@ class BrokerBase(Base):
         super().setUp()
         import paho.mqtt.client as mqtt
         self.mqtt = mqtt
-        self.auth.files.ports = tuple(support.free_port() for _ in range(4))
-        self.internal, self.outer, _, self.remote = self.auth.files.ports
+        self.auth.files.ports = tuple(support.free_port() for _ in range(5))
+        self.internal, self.outer, _, self.remote, self.tls = self.auth.files.ports
         # mosquitto reads its files as the user mosquitto, after it gave up root.
         os.chmod(self.root, 0o755)
         self.process = None
@@ -738,7 +740,7 @@ class BrokerBase(Base):
         got = []
         state = {"rc": None, "gone": False}
         c = self.mqtt.Client(client_id=client_id or "t" + secrets.token_hex(4), protocol=self.mqtt.MQTTv311,
-                             transport="websockets" if port == self.remote else "tcp")
+                             transport="websockets" if port in (self.remote, self.tls) else "tcp")
         if user:
             c.username_pw_set(user, password)
         c.on_connect = lambda cl, u, f, rc: state.update(rc=rc)
@@ -850,12 +852,78 @@ class RealBroker(BrokerBase):
         _, _, state = self.connect(self.outer, "d-abcdefghij", "wrong")
         self.assertNotEqual(state["rc"], 0)
 
-    # What a client on the listener for away reads and writes of everything there is.
+    ACCOUNTS = ({"id": "abcdefghij", "kind": "device", "name": "P", "created": 0},
+                {"id": "klmnopqrst", "kind": "ha", "name": "H", "created": 0})
+
+    def keyed(self):
+        return [{**a, "key_hash": auth.key_line(a["id"])} for a in self.ACCOUNTS]
+
+    # Behind the encrypted door the same goes as on 1883, but for the topics of the login.
+    def test_the_door_has_the_rights_of_home(self):
+        self.arm(self.keyed())
+        bridge, bridge_got, _ = self.bridge()
+        reached = {}
+        for user, password in ((None, None), ("d-abcdefghij", "abcdefghij"), ("ha-klmnopqrst", "klmnopqrst")):
+            for port in (self.outer, self.tls):
+                client, got, state = self.connect(port, user, password, client_id="own")
+                self.assertEqual(state["rc"], 0, (user, port))
+                del bridge_got[:]
+                reached[port] = [set(t) for t in self.reach(client, got, bridge, bridge_got, "own")]
+                client.disconnect()
+            home, door = reached[self.outer], reached[self.tls]
+            for there, here in ((auth.REQUEST, auth.TLS_REQUEST),
+                                *((auth.SESSION + u, auth.TLS_SESSION + u) for u in ("d-abcdefghij", "ha-klmnopqrst"))):
+                self.assertEqual(there in home[1], here in door[1], (user, there))
+                self.assertFalse({here} & home[1] or {there} & door[1], (user, there))
+                home[1].discard(there)
+                door[1].discard(here)
+            self.assertEqual(home, door, user)
+            self.assertIn("mowbite/stop", door[1])
+            self.assertEqual("rpc/request" in door[1], user is not None)
+        _, _, state = self.connect(self.tls, "d-abcdefghij", "wrong")
+        self.assertNotEqual(state["rc"], 0)
+
+    # auth.tls_only: no account on the open listeners, whoever is there is dropped; STOP and the anteroom stay.
+    def test_only_encrypted(self):
+        accounts = self.keyed()
+        self.arm(accounts)
+        bridge, bridge_got, _ = self.bridge()
+        plain, _, before = self.connect(self.outer, "d-abcdefghij", "abcdefghij")
+        inside = [self.connect(port, "d-abcdefghij", "abcdefghij") for port in (self.tls, self.remote)]
+        self.assertTrue(self.auth.files.external("set", self.auth.login.accounts(), TOPICS, tls_only=True))
+        self.auth.files.reload()
+        time.sleep(0.5)
+        self.assertTrue(before["gone"])
+        for port, user in ((self.outer, "d-abcdefghij"), (self.outer, "ha-klmnopqrst")):
+            self.assertNotEqual(self.connect(port, user, user.partition("-")[2])[2]["rc"], 0)
+        for port in (self.tls, self.remote):
+            self.assertEqual(self.connect(port, "d-abcdefghij", "abcdefghij")[2]["rc"], 0)
+        self.assertEqual([state["gone"] for _, _, state in inside], [False, False])
+        anon, got, state = self.connect(self.outer, client_id="anon1",
+                                        subscribe=["mowbite/stop/response/anon1", auth.STATUS, "robot_state/json"])
+        self.assertEqual(state["rc"], 0)
+        for topic in ("mowbite/stop/response/anon1", auth.STATUS, "robot_state/json"):
+            self.publish(bridge, topic)
+        self.assertEqual({t for t, _ in got}, {"mowbite/stop/response/anon1", auth.STATUS})
+        for topic in ("mowbite/stop", auth.REQUEST, "rpc/request", auth.TLS_REQUEST):
+            self.publish(anon, topic, "from anon")
+        self.assertEqual({t for t, p in bridge_got if p == b"from anon"}, {"mowbite/stop", auth.REQUEST})
+
+    # Only the mower itself reaches the listener behind the door.
+    def test_the_listener_behind_the_door_is_local(self):
+        with open(self.paths.mosquitto_conf) as f:
+            conf = f.read()
+        self.assertIn(f"\nlistener {self.tls} 127.0.0.1\n", conf)
+        self.assertIn(f"\nlistener {self.internal} 127.0.0.1\n", conf)
+
+    # What a client on a listener reads and writes of everything there is.
     def reach(self, client, got, bridge, bridge_got, own):
         topics = [*TOPICS[:2], "sensors/imu", "rpc/request", "rpc/response", "action", "teleop", "mowbite/stop",
                   "mowbite/stop/response/" + own, "mowbite/stop/response/other", auth.STATUS, auth.REQUEST,
                   auth.SESSION + "d-abcdefghij", auth.RESPONSE + own, auth.RESPONSE + "other", auth.REMOTE_REQUEST,
                   auth.REMOTE_SESSION + "d-abcdefghij", auth.REMOTE_SESSION + "d-klmnopqrst", auth.CONFIRMED,
+                  auth.SESSION + "ha-klmnopqrst", auth.TLS_REQUEST, auth.TLS_SESSION + "d-abcdefghij",
+                  auth.TLS_SESSION + "ha-klmnopqrst",
                   auth.EVENT, "mowbite/host/status", "mowbite/host/remote/request"]
         for who in (own, "other", "d-abcdefghij", "d-klmnopqrst"):
             topics += [f"rpc/{way}/{who}/{end}" for way in ("remote", "app") for end in ("request", "response/x")]

@@ -116,12 +116,12 @@ class Base(unittest.TestCase):
         x = srp.password_x(password, box.unb64(start["salt"]), start["kdf"]["n"], 8, 1)
         return srp.PROFILE.client_session(x, self.a, box.unb64(start["b"]))
 
-    def begin(self, method="auth.start", user=None):
+    def begin(self, method="auth.start", user=None, way=login.HOME):
         self.a = srp.secret()
         A = b64(srp.PROFILE.pad(srp.PROFILE.public_a(self.a)))
         if user is None:
             return self.anteroom(method, {"a": A})
-        return self.login.session(method, {"a": A}, user)
+        return self.login.session(method, {"a": A}, user, way=way)
 
     def sign_in(self, name="Phone", password=PASSWORD, replace=None):
         start = self.begin()
@@ -136,10 +136,11 @@ class Base(unittest.TestCase):
         self.assertTrue(client.check_m2(box.unb64(result["m2"])))
         return result
 
-    def confirm(self, user):
-        start = self.begin("auth.confirm_start", user)
+    def confirm(self, user, way=login.HOME):
+        start = self.begin("auth.confirm_start", user, way)
         client = self.proof(start)
-        result = self.login.session("auth.confirm_finish", {"session": start["session"], "m1": b64(client.m1)}, user)
+        result = self.login.session("auth.confirm_finish", {"session": start["session"], "m1": b64(client.m1)}, user,
+                                    way=way)
         self.assertTrue(client.check_m2(box.unb64(result["m2"])))
         return start["session"], box.keys(client.K)
 
@@ -426,7 +427,7 @@ class MowerProof(Base):
 
     def holds(self, answer, user, key):
         """What the app does with the answer."""
-        self.assertEqual((sorted(answer), answer["rounds"]), (["proof", "rounds", "salt"], 1))
+        self.assertEqual((sorted(answer), answer["rounds"]), (["proof", "rounds", "salt", "tls", "tls_proof"], 1))
         salt = box.unb64(answer["salt"])
         self.assertEqual((len(salt), len(box.unb64(answer["proof"]))), (12, 32))
         digest = hashlib.pbkdf2_hmac("sha512", key, salt, 1)
@@ -448,7 +449,8 @@ class MowerProof(Base):
                 self.login.mower_id = vector["mower_id"]
                 self.login._accounts = [{"id": vector["user"][2:], "kind": "device", "name": "Phone", "created": 0,
                                          "key_hash": vector["key_hash"]}]
-                self.assertEqual(self.ask(vector["user"], vector["nonce"]),
+                answer = self.ask(vector["user"], vector["nonce"])
+                self.assertEqual({key: answer[key] for key in ("salt", "rounds", "proof")},
                                  {key: vector[key] for key in ("salt", "rounds", "proof")})
 
     def test_the_mower_knows_the_key_of_an_account(self):
@@ -499,8 +501,8 @@ class MowerProof(Base):
 
     def test_what_does_not_fit_is_refused(self):
         self.set()
-        for user in (None, 1, "", "bridge", "host", "ha-abcdefghij", "d-abc", "d-ABCDEFGHIJ", "d-abcdefghij x",
-                     "d-abcdefghij\n"):
+        for user in (None, 1, "", "bridge", "host", "ha-abc", "x-abcdefghij", "d-abc", "d-ABCDEFGHIJ",
+                     "d-abcdefghij x", "d-abcdefghij\n"):
             self.refused("INVALID", self.anteroom, "auth.mower_proof", {"user": user, "nonce": self.nonce})
         for nonce in (None, 1, "", "short", self.nonce + "=", self.nonce[:-1] + " ", self.nonce + "\n"):
             self.refused("INVALID", self.anteroom, "auth.mower_proof", {"user": "d-abcdefghij", "nonce": nonce})
@@ -917,6 +919,203 @@ class BrokerFiles(Base):
                        ["mowbite/+"], ["mowbite/host/#"], ["rpc/app/#"], ["rpc/app/+/response/#"]):
             with self.subTest(topics=topics):
                 self.assertRaises(ValueError, login.rights_file, [], topics)
+
+
+class Tls(Base):
+    """What the login says of the encrypted door, and what a device may do only there."""
+
+    TLS = {"port": 8443, "pin": "p" * 43}
+
+    def setUp(self):
+        self.door = dict(self.TLS)
+        super().setUp()
+
+    def make(self):
+        made = super().make()
+        made.tls = lambda: self.door
+        return made
+
+    def over(self, method, params, user, way=login.TLS):
+        return self.login.session(method, params, user, way=way)
+
+    def boxed(self, user, method, params, way=login.TLS):
+        session, keys = self.confirm(user, way)
+        sealed = box.seal(keys.call, "call", session, 1, {"method": method, "params": params})
+        answer = self.over("auth.confirmed", {"session": session, "n": 1, "box": sealed}, user, way)
+        return box.open_box(keys.result, "result", session, 1, answer["box"])
+
+    def listed(self, user):
+        return next(d for d in self.over("auth.devices", {}, user, login.AWAY)["devices"] if d["self"])
+
+    def pinned(self):
+        self.set()
+        user = self.sign_in()["user"]
+        self.over("auth.link", {"kind": "pinned"}, user)
+        return user
+
+    def test_the_vectors(self):
+        with open(os.path.join(HERE, "tls_vectors.json")) as f:
+            v = json.load(f)
+        K, tls = bytes.fromhex(v["K_hex"]), {"port": 8443, "pin": v["pin"]}
+        self.assertEqual(box.tls_mac(K, v["session"], tls), v["tls_mac"])
+        self.assertEqual(box.tls_mac(K, v["session"], None), v["tls_mac_none"])
+        line = key_line(v["device_key"].encode(), box.unb64(v["salt"]))
+        digest = box.key_parts(line)[2]
+        self.assertEqual(box.tls_proof(digest, v["mower_id"], v["user"], v["nonce"], tls), v["tls_proof"])
+        self.assertEqual(box.tls_proof(digest, v["mower_id"], v["user"], v["nonce"], None), v["tls_proof_none"])
+
+    def test_a_sign_in_vouches_for_the_door(self):
+        self.set()
+        for door in (dict(self.TLS), None):
+            self.door = door
+            start = self.begin()
+            client = self.proof(start)
+            grant = b64(json.dumps({"kind": "device", "name": "Phone", "key_hash": key_line(b"k")}).encode())
+            answer = self.anteroom("auth.finish", {"session": start["session"], "m1": b64(client.m1), "grant": grant,
+                                                   "mac": box.grant_mac(client.K, start["session"], grant)})
+            self.assertEqual((answer["tls"], self.login.status()["tls"]), (door, door))
+            said = f"mowbite-auth-1 tls {start['session']} " + (f"8443 {'p' * 43}" if door else "0 -")
+            self.assertEqual(answer["tls_mac"], b64(hmac.new(client.K, said.encode(), hashlib.sha256).digest()))
+
+    # Also for Home Assistant; an account that is not there is answered alike.
+    def test_the_proof_vouches_for_the_door(self):
+        self.set()
+        nonce, key = b64(secrets.token_bytes(32)), b"key"
+        for kind in ("device", "ha"):
+            user = login.user_of(self.login._add(kind, "One", key_line(key)))
+            other = user[:-10] + "abcdefghij"
+            for door in (dict(self.TLS), None):
+                self.door = door
+                for who, right in ((user, True), (other, False)):
+                    with self.subTest(who=who, door=door):
+                        answer = self.anteroom("auth.mower_proof", {"user": who, "nonce": nonce})
+                        self.assertEqual(sorted(answer), ["proof", "rounds", "salt", "tls", "tls_proof"])
+                        self.assertEqual(answer["tls"], door)
+                        digest = hashlib.pbkdf2_hmac("sha512", key, box.unb64(answer["salt"]), 1)
+                        said = (f"mowbite-auth-1 mower-tls {self.login.mower_id} {who} {nonce} " +
+                                (f"8443 {'p' * 43}" if door else "0 -"))
+                        self.assertEqual(answer["tls_proof"] ==
+                                         b64(hmac.new(digest, said.encode(), hashlib.sha256).digest()), right)
+
+    def test_a_new_key_is_on_the_disk_before_the_answer(self):
+        self.set()
+        user = self.sign_in()["user"]
+        given = []
+        self.login.apply_accounts = lambda accounts: given.append(accounts[0]["key_hash"])
+        new = key_line(b"new", b"another salt")
+        self.assertEqual(self.over("auth.rekey", {"key_hash": new}, user), {})
+        with open(self.path) as f:
+            self.assertEqual(json.load(f)["accounts"][0]["key_hash"], new)
+        # The broker takes it after the answer, once.
+        self.assertEqual((given, self.login.due()), ([], True))
+        self.login.settle()
+        self.assertEqual((given, self.login.due()), ([new], False))
+        # The answer was lost: the same again.
+        self.assertEqual(self.over("auth.rekey", {"key_hash": new}, user), {})
+        self.assertEqual((given, self.login.due()), ([new], False))
+        self.assertEqual(self.listed(user)["name"], "Phone")
+        self.assertEqual(self.login.status()["retry_at"], None)
+
+    def test_a_new_key_the_broker_did_not_take_comes_with_the_next_tick(self):
+        self.set()
+        user = self.sign_in()["user"]
+        self.world.broker_fails = True
+        self.over("auth.rekey", {"key_hash": key_line(b"new")}, user)
+        self.login.settle()
+        self.assertTrue(self.login.due())
+        self.world.broker_fails = False
+        self.login.tick()
+        self.assertFalse(self.login.due())
+
+    def test_a_new_key_that_cannot_be_kept_changes_nothing(self):
+        self.set()
+        user = self.sign_in()["user"]
+        was = self.login.accounts()
+        save, self.login._save = self.login._save, lambda: (_ for _ in ()).throw(OSError("full"))
+        with self.assertRaises(OSError):
+            self.over("auth.rekey", {"key_hash": key_line(b"new")}, user)
+        self.login._save = save
+        self.assertEqual((self.login.accounts(), self.login.due()), (was, False))
+
+    def test_a_new_key_only_over_the_door_and_for_the_own_account(self):
+        self.set()
+        user = self.sign_in()["user"]
+        was = self.login.accounts()
+        for way in (login.HOME, login.AWAY):
+            for method, params in (("auth.rekey", {"key_hash": key_line(b"new")}), ("auth.link", {"kind": "pinned"})):
+                self.assertEqual(self.refused("INVALID", self.over, method, params, user, way).code, login.NOT_FOUND)
+        for value in (None, "", "x", key_line(b"new") + "\n"):
+            self.refused("INVALID", self.over, "auth.rekey", {"key_hash": value}, user)
+        self.refused("AUTH_EXPIRED", self.over, "auth.rekey", {"key_hash": key_line(b"new")}, "d-abcdefghij")
+        self.assertEqual(self.login.accounts(), was)
+
+    # While the login is open anyone may write the topics of the door.
+    def test_nobody_has_an_account_while_the_login_is_open(self):
+        for method, params in (("auth.rekey", {"key_hash": key_line(b"new")}), ("auth.link", {"kind": "pinned"}),
+                               ("auth.devices", {})):
+            self.refused("AUTH_EXPIRED", self.over, method, params, "d-abcdefghij")
+
+    def test_how_a_device_checks_the_mower(self):
+        self.set()
+        user = self.sign_in()["user"]
+        self.assertIsNone(self.listed(user)["link"])
+        for kind in ("browser", "pinned"):
+            self.assertEqual(self.over("auth.link", {"kind": kind}, user), {})
+            self.assertEqual(self.listed(user)["link"], kind)
+        for kind in (None, "", "x", ["pinned"]):
+            self.refused("INVALID", self.over, "auth.link", {"kind": kind}, user)
+        self.login = self.make()
+        # The tunnel is no open connection; one at home is.
+        self.assertEqual(self.listed(user)["link"], "pinned")
+        self.over("auth.devices", {}, user)
+        self.assertEqual(self.listed(user)["link"], "pinned")
+        self.over("auth.devices", {}, user, login.HOME)
+        self.assertIsNone(self.listed(user)["link"])
+
+    def test_only_encrypted(self):
+        user = self.pinned()
+        answer = self.boxed(user, "auth.tls_only", {"on": True})
+        self.assertTrue(answer["result"]["tls_only"])
+        self.login = self.make()
+        self.assertTrue(self.login.tls_only())
+        # A mower whose door is gone takes its devices as before; back with the door.
+        self.door = None
+        self.assertEqual((self.login.tls_only(), self.login.status()["tls_only"]), (False, False))
+        self.door = dict(self.TLS)
+        self.assertTrue(self.login.tls_only())
+        self.assertFalse(self.boxed(user, "auth.tls_only", {"on": False})["result"]["tls_only"])
+
+    def test_only_encrypted_needs_a_device_that_checks_the_key(self):
+        self.set()
+        user = self.sign_in()["user"]
+        for link in (None, "browser"):
+            if link:
+                self.over("auth.link", {"kind": link}, user)
+            self.assertEqual(self.boxed(user, "auth.tls_only", {"on": True})["error"]["data"]["reason"], "TLS_NEEDED")
+        self.over("auth.link", {"kind": "pinned"}, user)
+        self.assertEqual(self.boxed(user, "auth.tls_only", {"on": True}, login.AWAY)["error"]["data"]["reason"],
+                         "TLS_NEEDED")
+        for on in (None, 1, "true"):
+            self.assertEqual(self.boxed(user, "auth.tls_only", {"on": on})["error"]["data"]["reason"], "INVALID")
+        # Not without the box.
+        self.assertEqual(self.refused("INVALID", self.over, "auth.tls_only", {"on": True}, user).code, login.NOT_FOUND)
+        self.assertFalse(self.login.tls_only())
+
+    def test_only_encrypted_ends_at_the_mower(self):
+        user = self.pinned()
+        self.assertTrue(self.boxed(user, "auth.tls_only", {"on": True})["result"]["tls_only"])
+        s = self.window()
+        self.anteroom("auth.set_password", self.password_params(s))
+        self.assertFalse(self.login.tls_only())
+        user = self.sign_in()["user"]
+        self.over("auth.link", {"kind": "pinned"}, user)
+        self.assertTrue(self.boxed(user, "auth.tls_only", {"on": True})["result"]["tls_only"])
+        self.assertEqual(self.boxed(user, "auth.disarm", {})["result"]["busy"], "disarming")
+        self.login.switched(True)
+        self.assertFalse(self.login.tls_only())
+        self.arm()
+        self.anteroom("auth.set_password", self.password_params(self.window_s))
+        self.assertFalse(self.login.tls_only())
 
 
 if __name__ == "__main__":

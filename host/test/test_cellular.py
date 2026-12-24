@@ -715,7 +715,7 @@ class Firewall(unittest.TestCase):
         wanted = {name: "open" if name in still_open else "silent" for name in result["held"]}
         wanted["tcp ack to a closed port"] = "refused"
         self.assertEqual(result["held"], wanted)
-        self.assertEqual(len(wanted), 25 if result["forwarding"] else 23)
+        self.assertEqual(len(wanted), 26 if result["forwarding"] else 24)
 
     def test_profile(self):
         text = cellular.connection_profile("usb0")
