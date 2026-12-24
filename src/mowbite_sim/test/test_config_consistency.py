@@ -146,6 +146,17 @@ def inside(polygon, x, y, slack):
     return hit
 
 
+class TestFiles(unittest.TestCase):
+    def test_every_test_is_one_of_the_build(self):
+        """The simulation suite of the week takes the tests of ctest, not the files."""
+        test = os.path.dirname(os.path.realpath(__file__))
+        with open(os.path.join(test, "..", "CMakeLists.txt")) as f:
+            build = f.read()
+        files = [os.path.basename(path) for path in glob.glob(os.path.join(test, "test_*.py"))]
+        self.assertGreater(len(files), 50)
+        self.assertEqual([name for name in sorted(files) if f"test/{name}" not in build], [])
+
+
 class ParameterFiles(unittest.TestCase):
     """What a node cannot read ends its start, the whole file with it."""
 
