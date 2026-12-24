@@ -34,10 +34,10 @@ LEAD = 240.0
 # The limit of the logic (kSunsetElevation).
 DARK = -0.833
 
-# The station of test_going_home.py. The sunset is up to 9 min away: the patch takes longer than that to mow (3 x 2.8 m
-# take 4.5 min).
-YARD = [(-0.5, -2.0), (8.5, -2.0), (8.5, 2.0), (-0.5, 2.0)]
-PATCH = [(0.8, -1.5), (8.1, -1.5), (8.1, 1.5), (0.8, 1.5)]
+# The station of test_going_home.py. The sunset is up to 9 min away: the patch takes longer than that to mow (22 m2 take
+# 7 min at 0.55 m/s).
+YARD = [(-0.5, -2.5), (11.5, -2.5), (11.5, 2.5), (-0.5, 2.5)]
+PATCH = [(0.8, -2.0), (11.1, -2.0), (11.1, 2.0), (0.8, 2.0)]
 DOCKED = [-1.0, 0.0, 0.0]
 GARDEN = {"frame": "utm", "areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                      "outline": [{"x": x, "y": y} for x, y in YARD]},
