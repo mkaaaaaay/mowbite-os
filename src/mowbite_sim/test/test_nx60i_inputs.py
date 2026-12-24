@@ -432,6 +432,8 @@ class TestNx60iInputs(unittest.TestCase):
         entry = p.step_when(lambda e: e["state"] != "running", 20.0, "board")
         self.assertEqual((entry or {}).get("state"), "ok", p.step("board"))
         self.assertEqual(p.step("stop")["state"], "ok")
+        # Stricter needs no STOP. The start after it knows none of those pressed for the checks before.
+        self.drives_after_a_restart(4, 20, platform)
         # Looser than the platform only right after STOP on the mower, a stop from the app is none.
         loose = {"tilt_limit": platform["tilt_limit"] + 2}
         self.assertTrue(p.set_emergency(True).success)
@@ -448,9 +450,7 @@ class TestNx60iInputs(unittest.TestCase):
         self.assertEqual(p.change("setup.answer", step="driving", values=loose)["error"]["data"]["reason"], "EMERGENCY")
         self.assertIn("result", p.rpc("emergency.reset"))
         self.assertTrue(p.wait(lambda: p.status.emergency_reason == 0, 10), p.status.emergency_reason)
-        self.drives_after_a_restart(4, loose["tilt_limit"], platform)
-        # Stricter needs none.
-        self.drives_after_a_restart(5, 20, platform)
+        self.drives_after_a_restart(5, loose["tilt_limit"], platform)
 
     def drives_after_a_restart(self, number, limit, platform):
         p = self.probe

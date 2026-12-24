@@ -95,7 +95,10 @@ class Probe(SimProbe):
         sim_since = last_time(RX)
         since, _ = self.started(lambda: self.act(START))
         assert self.event(since, "UNDOCKED", 40) is not None, self.events[since:]
-        return since, sim_since, self.truth()
+        # Read again after a second: the state file is up to 0.2 s old.
+        standing, states = self.standing()
+        assert standing, states
+        return since, sim_since, states[-1]
 
 
 class TestUndockRoof(unittest.TestCase):

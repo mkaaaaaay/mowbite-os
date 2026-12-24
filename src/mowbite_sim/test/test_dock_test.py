@@ -184,10 +184,14 @@ class TestDockTest(unittest.TestCase):
 
     def test_04_wrong_marker_size_caught_at_the_gate(self):
         p = self.probe
-        p.carry(ON_THE_LINE, marker_scale=1.3)
-        since = len(p.events)
-        p.test()
-        failed = self.failed(since, 120)
+        # The pose jumps with the wrong distance: now and then the line ends the leg before the gate.
+        for _ in range(4):
+            p.carry(ON_THE_LINE, marker_scale=1.3)
+            since = len(p.events)
+            p.test()
+            failed = self.failed(since, 120)
+            if "off the path" not in failed["message"]:
+                break
         self.assertIn("right size", failed["message"])
         self.assertFalse(p.truth()["dock_ok"])
         p.flags()
