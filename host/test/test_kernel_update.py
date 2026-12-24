@@ -292,22 +292,19 @@ class OfferTest(KernelBase):
             "id": "kernel", "name": "MowBite Kernel", "running": {"revision": K11, "date": None, "version": None},
             "available": {"revision": K12, "date": None, "min_app": None, "version": None, "blocked": None,
                           "from": "inbox", "news": False},
-            "previous": None, "installed_at": None, "crashes_since_install": 0, "auto": False, "slot": "boot",
-            "vendor_exit": True, "fallback": None, "restart": None,
+            "previous": None, "installed_at": None, "crashes_since_install": 0, "auto": False, "kind": "mowbite",
+            "slot": "boot", "vendor_exit": True, "fallback": None, "restart": None,
             "times": {key: limits[key] for key in ("expected_s", "guide_after_s", "battery_after_s", "check_s")}})
 
     def test_no_kernel_where_the_mower_takes_none(self):
-        def vendor_kernel():
-            self.write(self.paths.osrelease, VENDOR + "\n")
-
         def no_signer():
             self.write(self.paths.signers, f'mowbite namespaces="mowbite-os,mowbite-index" {self.public()}\n')
 
-        def vendor_in_boot():
-            self.tron.boot = VENDOR
+        def nothing_in_boot():
+            self.tron.boot = None
 
         for change in (lambda: os.remove(self.paths.kernel_write), lambda: os.chmod(self.paths.kernel_write, 0o644),
-                       vendor_kernel, no_signer, vendor_in_boot, lambda: os.remove(self.paths.device_tree),
+                       no_signer, nothing_in_boot, lambda: os.remove(self.paths.device_tree),
                        lambda: self.write(self.paths.env_files[-1], "MOWBITE_PLATFORM=nx60i\n"),
                        lambda: self.tron.refuse.update(status="IO")):
             self.setUp()
@@ -1357,7 +1354,7 @@ class CheckTest(KernelBase):
         self.restart()
         tool = self.updater
         good = dict(running=K12, boot=K11, selection={"release": K12, "left": 0, "confirmed": False})
-        for change in ({"running": K11}, {"boot": K12}, {"boot": None}, {"boot": VENDOR},
+        for change in ({"running": K11}, {"boot": K12}, {"boot": None},
                        {"selection": {"release": K12, "left": 3, "confirmed": True}}):
             self.tron.running, self.tron.boot, self.tron.selection = (
                 {**good, **change}[key] for key in ("running", "boot", "selection"))
@@ -2156,6 +2153,54 @@ class RealWriterTest(KernelBase):
         last = self.updater.join()
         self.assertEqual((last["result"], last["reason"]), ("refused", "BAD_BUNDLE"))
         self.assertEqual((self.tron.reboots, self.tron.selection(), self.recovery()), (0, None, vendor))
+
+
+class VendorTest(KernelBase):
+    """boot holds the kernel of the vendor: the first MowBite kernel comes over the app as well."""
+
+    def setUp(self):
+        super().setUp()
+        self.tron.boot = self.tron.running = VENDOR
+        self.write(self.paths.osrelease, VENDOR + "\n")
+        self.updater = self.host()
+
+    def test_every_mowbite_kernel_is_newer(self):
+        self.package("6.12.69-1-mowbite")
+        self.updater.check(fetch=True)
+        shown = self.shown()
+        self.assertEqual((shown["running"]["revision"], shown["kind"], shown["slot"], shown["previous"]),
+                         (VENDOR, "vendor", "boot", None))
+        self.assertEqual(shown["available"]["revision"], "6.12.69-1-mowbite")
+
+    def test_confirmed_and_back_again(self):
+        self.install()
+        self.restart()
+        self.assertEqual(self.settle()["result"], "installed")
+        shown = self.shown()
+        self.assertEqual((shown["kind"], shown["slot"], shown["previous"]["revision"]), ("mowbite", "recovery", VENDOR))
+        self.updater.rollback_kernel(confirm=True)
+        self.updater.join()
+        self.restart()
+        self.assertEqual((self.settle()["result"], self.tron.running), ("installed", VENDOR))
+        self.assertFalse(self.held() or self.updater.busy())
+
+    def test_a_kernel_that_is_not_healthy_goes_back_to_it(self):
+        self.install()
+        self.write(self.paths.uptime, f"{kernel.LIMITS['check_s'] + 1}.00 50.00\n")
+        self.restart(os_runs=False)
+        self.settle()
+        self.assertEqual((self.tron.reboots, self.tron.selection), (2, None))
+        self.restart()
+        self.assertEqual((self.settle()["reason"], self.tron.running), ("KERNEL_FELL_BACK", VENDOR))
+        self.assertFalse(self.held())
+
+    def test_not_while_the_first_installation_is_on_trial(self):
+        self.package(K12)
+        self.updater.check(fetch=True)
+        self.write(self.paths.trial, "")
+        with self.assertRaises(Refused) as refused:
+            self.updater.start_kernel(confirm=True)
+        self.assertEqual(refused.exception.reason, "BUSY")
 
 
 class OlderBaseTest(KernelBase):

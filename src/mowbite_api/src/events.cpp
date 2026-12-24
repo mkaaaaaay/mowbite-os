@@ -507,7 +507,7 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
          {"en",
           {"Wi-Fi extender paused",
            "The mower couldn't set up the protection for its Wi-Fi, so it stays off.",
-           "Restart the mower; if that doesn't help, make a support package."}}}}},
+           "Restart the mower; if that doesn't help, create a support package."}}}}},
       {"NO_BROKER",
        {"The broker of the mower has no port for away from home yet: it comes when the mower is at rest",
         {},
@@ -2662,7 +2662,7 @@ const std::vector<EventEntry>& Events() {
              Text("resume", "Always auto", true, {"auto"}),
              Object("cellular", "As host.cellular_get answers", CellularFields())}),
       Event("KERNEL_FELL_BACK", "host",
-            "Tron: a kernel the app selected did not stay and the fixed kernel of the installer runs again, once per "
+            "Tron: a kernel the app selected did not stay and the fixed kernel runs again, once per "
             "fall back and also outside an update; kernel.fallback of update.status keeps the same",
             {Text("reason", "Why: a fixed name in capitals", true),
              Text("release", "The kernel that fell back, as uname -r names it; empty when its name was lost", true),
@@ -3604,7 +3604,7 @@ std::vector<ReasonEntry> RemoteHeld() {
                      "Starte den Mäher neu. Hilft das nicht, erstelle ein Support-Paket."},
                     {"Remote access paused",
                      "The mower couldn't set up the protection for remote access, so it stays off.",
-                     "Restart the mower; if that doesn't help, make a support package."})};
+                     "Restart the mower; if that doesn't help, create a support package."})};
 }
 
 std::vector<ReasonEntry> UpdateRefusals() {
@@ -3923,7 +3923,7 @@ const std::vector<EventEntry>& Refusals() {
                                           {"Remote access doesn't start",
                                            "The remote access service isn't running. The mower tries again every "
                                            "minute.",
-                                           "If it stays, make a support package."}));
+                                           "If it stays, create a support package."}));
               return reasons;
             }(),
             "info", "auto"),

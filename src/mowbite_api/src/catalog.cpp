@@ -658,18 +658,19 @@ Field UpdateKernel() {
   const std::vector<std::string> slots = {"boot", "recovery"};
   return Nullable(Object(
       "kernel",
-      "The kernel of a Tron that takes kernels over the app: it runs a MowBite kernel, its rootfs trusts a signer for "
-      "kernels and brings their writer; null on every other mower. A row like one of components, revision being "
-      "the release of a kernel as uname -r tells it. boot keeps the fixed kernel the installer wrote; a kernel of "
-      "the app goes to recovery and is selected with one start, three once the host found it healthy, and the "
-      "mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the "
-      "switch to the result MowBite OS stays held over every restart and phase stays checking",
+      "The kernel of a Tron that takes kernels over the app, also with the kernel of the vendor in boot: its rootfs "
+      "trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, "
+      "revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel, of the vendor or the "
+      "installer; a kernel of the app goes to recovery and is selected with one start, three once the host found it "
+      "healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in "
+      "time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
       {Text("id", "Always kernel", true, {"kernel"}), Text("name", "Its name to show"),
        Revision("running", "The kernel that runs"), Available(),
        Revision("previous", "Where update.rollback goes: the fixed kernel; null while it runs"),
        Time("installed_at", "When the kernel of the app was confirmed, null on the fixed kernel"),
        Integer("crashes_since_install", "Crashes of the kernel since then"),
        Bool("auto", "Always false: update.set_auto never reaches the kernel, it is never installed by itself"),
+       Text("kind", "mowbite: a MowBite kernel runs, else vendor", false, {"mowbite", "vendor"}),
        Text("slot", "Where the kernel that runs came from: boot (the fixed kernel) or recovery (one of the app)", true,
             slots),
        Bool("vendor_exit",

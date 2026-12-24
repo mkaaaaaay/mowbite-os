@@ -154,12 +154,10 @@ def limits(paths):
     return dict(_limits(paths.kernel_update))
 
 
-# Whether this mower takes kernels over the app: a Tron (told by the caller) on a MowBite kernel whose rootfs trusts
-# a signer for mowbite-kernel and brings kernel-write. The first MowBite kernel stays with the installer.
+# Whether this mower takes kernels over the app: a Tron (told by the caller) whose rootfs trusts a signer for
+# mowbite-kernel and brings kernel-write, also with the kernel of the vendor in boot.
 def takes_updates(paths):
-    if kernel(paths)["kind"] != "mowbite" or not writes(paths):
-        return False
-    return bool(bundle.keys_for(files.read_text(paths.signers) or "", bundle.KERNEL))
+    return writes(paths) and bool(bundle.keys_for(files.read_text(paths.signers) or "", bundle.KERNEL))
 
 
 # Whether the rootfs that runs brings kernel-write.

@@ -148,6 +148,7 @@ class CompatTest(unittest.TestCase):
                               "NOT_CHARGING", "BATTERY_LOW"}, set(schema["x-reasons"]["UPDATE"]))
         self.assertIn("KERNEL_CONFIRM_NEEDED", schema["x-reasons"]["UPDATE_REFUSED"])
         self.assertEqual(sorted(status["kernel"]["properties"]["times"]["properties"]), sorted(kernel.TIMES))
+        self.assertEqual(status["kernel"]["properties"]["kind"]["enum"], sorted(kernel.KINDS))
         self.assertEqual(status["kernel_trial_hold"]["type"], "boolean")
         # Its base system the same way.
         self.assertEqual({"COUNT_EXHAUSTED", "UNHEALTHY"}, set(schema["x-reasons"]["BASE_FELL_BACK"]))

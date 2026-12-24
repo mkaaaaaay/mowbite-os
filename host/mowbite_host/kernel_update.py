@@ -1,7 +1,7 @@
 """The part of updater.Updater for the kernel of a Tron: offered beside the components as kernel of update.status,
 installed only on update.start with confirm, never by itself.
 
-boot keeps the fixed kernel of the installer; kernel-write puts the kernel of the app into recovery and selects it
+boot keeps the fixed kernel, of the vendor or the installer; kernel-write puts the kernel of the app into recovery and selects it
 with one start. The update: verifying (signature for mowbite-kernel, platform), unpacking (kernel-write stage),
 waiting_gate (MowBite OS idles on its charging contacts and charges, no mowing job is open, the battery holds
 battery_min, the hold is granted), switching (kernel-write recovery, then the restart), checking under the new kernel
@@ -28,7 +28,7 @@ import shutil
 import threading
 import time
 
-from mowbite_host import Aborted, Refused, bundle, command, compat, files, gate, installer, kernel
+from mowbite_host import Aborted, Refused, bundle, command, compat, files, gate, installer, kernel, trial
 
 KERNEL = bundle.KERNEL
 NAME = "MowBite Kernel"
@@ -131,17 +131,18 @@ class KernelUpdates:
             print(f"kernel: {why}", flush=True)
             return None
 
-    # What kernel-write told last when the app may offer kernels here: boot holds a MowBite kernel. Else None.
+    # What kernel-write told last when the app may offer kernels here: boot names a kernel to go back to. Else None.
     def _kernel_there(self):
         seen = self._kernel_look()
-        return seen if seen is not None and bundle.kernel_build(seen.get("boot")) is not None else None
+        return seen if seen is not None and seen.get("boot") else None
 
-    # The build the kernel of a bundle has to be newer than; no bundle is on a mower that takes none.
+    # The build the kernel of a bundle has to be newer than, 0 with the one of the vendor alone; no bundle is on a
+    # mower that takes none.
     def _kernel_serial(self):
         seen = self._kernel_there()
         if seen is None:
             return float("inf")
-        return max(bundle.kernel_build(seen.get("running")) or 0, bundle.kernel_build(seen["boot"]))
+        return max(bundle.kernel_build(seen.get(slot)) or 0 for slot in ("running", "boot"))
 
     # kernel of update.status, None where no kernel comes over the app.
     def _kernel_shown(self):
@@ -156,7 +157,8 @@ class KernelUpdates:
                 "available": self._available(KERNEL, self.platform()),
                 "previous": None if on_boot else self._info(seen["boot"], {}),
                 "installed_at": entry["installed_at"], "crashes_since_install": entry["crashes_since_install"],
-                "auto": False, "slot": kernel.slot(seen), "vendor_exit": seen.get("vendor_exit") is True,
+                "auto": False, "kind": kernel.kernel(self.paths)["kind"], "slot": kernel.slot(seen),
+                "vendor_exit": seen.get("vendor_exit") is True,
                 "fallback": fallback and {key: fallback.get(key) for key in ("reason", "release", "t")},
                 "times": {key: limits[key] for key in kernel.TIMES}, "restart": self._kernel_restart}
 
@@ -203,6 +205,8 @@ class KernelUpdates:
                 raise Refused("BUSY", "a kernel on trial of the installer waits in recovery")
             if os.path.lexists(self.paths.os.pending):
                 raise Refused("BUSY", "the switch of MowBite OS has not ended yet")
+            if trial.active(self.paths):
+                raise Refused("BUSY", "the first installation is still on trial")
             candidate = self._pick(KERNEL, revision)
             self._run("update", lambda: self._install_kernel(candidate, seen.get("running")))
 
@@ -876,15 +880,14 @@ class KernelUpdates:
         return False
 
     # The restart of a kernel on trial that is not healthy: only while kernel-write says that the kernel runs and is
-    # not confirmed, selected or not, and boot holds another MowBite kernel to go back to. The note tells the next
-    # start why. True: the mower restarts. False: it does not. None: the selection may still stand.
+    # not confirmed, selected or not, and boot holds another one to go back to. The note tells the next start why. True:
+    # the mower restarts. False: it does not. None: the selection may still stand.
     def _restart_unhealthy(self, release, line):
         seen = self._kernel_look(fresh=True)
         if seen is None:
             return None
         fixed = seen.get("boot")
-        if not (seen.get("running") == release and kernel.unconfirmed(seen, release)
-                and bundle.kernel_build(fixed) is not None):
+        if not (seen.get("running") == release and kernel.unconfirmed(seen, release) and fixed):
             return False
         # Taken back only with a restart to follow: without the hold the selection stays for the deadline.
         self._keep_hold()

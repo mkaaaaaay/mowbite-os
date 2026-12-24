@@ -7776,7 +7776,7 @@
     },
     "event.KERNEL_FELL_BACK": {
       "additionalProperties": false,
-      "description": "Tron: a kernel the app selected did not stay and the fixed kernel of the installer runs again, once per fall back and also outside an update; kernel.fallback of update.status keeps the same",
+      "description": "Tron: a kernel the app selected did not stay and the fixed kernel runs again, once per fall back and also outside an update; kernel.fallback of update.status keeps the same",
       "properties": {
         "id": {
           "description": "Random id of the event, 32 letters and digits",
@@ -23882,7 +23882,7 @@
         },
         "kernel": {
           "additionalProperties": false,
-          "description": "The kernel of a Tron that takes kernels over the app: it runs a MowBite kernel, its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel the installer wrote; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "description": "The kernel of a Tron that takes kernels over the app, also with the kernel of the vendor in boot: its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel, of the vendor or the installer; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
           "properties": {
             "auto": {
               "description": "Always false: update.set_auto never reaches the kernel, it is never installed by itself",
@@ -24036,6 +24036,14 @@
                 "null"
               ],
               "x-unit": "unix s"
+            },
+            "kind": {
+              "description": "mowbite: a MowBite kernel runs, else vendor",
+              "enum": [
+                "mowbite",
+                "vendor"
+              ],
+              "type": "string"
             },
             "name": {
               "description": "Its name to show",
@@ -25100,7 +25108,7 @@
         },
         "kernel": {
           "additionalProperties": false,
-          "description": "The kernel of a Tron that takes kernels over the app: it runs a MowBite kernel, its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel the installer wrote; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "description": "The kernel of a Tron that takes kernels over the app, also with the kernel of the vendor in boot: its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel, of the vendor or the installer; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
           "properties": {
             "auto": {
               "description": "Always false: update.set_auto never reaches the kernel, it is never installed by itself",
@@ -25254,6 +25262,14 @@
                 "null"
               ],
               "x-unit": "unix s"
+            },
+            "kind": {
+              "description": "mowbite: a MowBite kernel runs, else vendor",
+              "enum": [
+                "mowbite",
+                "vendor"
+              ],
+              "type": "string"
             },
             "name": {
               "description": "Its name to show",
@@ -26452,7 +26468,7 @@
         },
         "kernel": {
           "additionalProperties": false,
-          "description": "The kernel of a Tron that takes kernels over the app: it runs a MowBite kernel, its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel the installer wrote; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "description": "The kernel of a Tron that takes kernels over the app, also with the kernel of the vendor in boot: its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel, of the vendor or the installer; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
           "properties": {
             "auto": {
               "description": "Always false: update.set_auto never reaches the kernel, it is never installed by itself",
@@ -26606,6 +26622,14 @@
                 "null"
               ],
               "x-unit": "unix s"
+            },
+            "kind": {
+              "description": "mowbite: a MowBite kernel runs, else vendor",
+              "enum": [
+                "mowbite",
+                "vendor"
+              ],
+              "type": "string"
             },
             "name": {
               "description": "Its name to show",
@@ -27682,7 +27706,7 @@
         },
         "kernel": {
           "additionalProperties": false,
-          "description": "The kernel of a Tron that takes kernels over the app: it runs a MowBite kernel, its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel the installer wrote; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "description": "The kernel of a Tron that takes kernels over the app, also with the kernel of the vendor in boot: its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel, of the vendor or the installer; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
           "properties": {
             "auto": {
               "description": "Always false: update.set_auto never reaches the kernel, it is never installed by itself",
@@ -27836,6 +27860,14 @@
                 "null"
               ],
               "x-unit": "unix s"
+            },
+            "kind": {
+              "description": "mowbite: a MowBite kernel runs, else vendor",
+              "enum": [
+                "mowbite",
+                "vendor"
+              ],
+              "type": "string"
             },
             "name": {
               "description": "Its name to show",
@@ -28910,7 +28942,7 @@
         },
         "kernel": {
           "additionalProperties": false,
-          "description": "The kernel of a Tron that takes kernels over the app: it runs a MowBite kernel, its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel the installer wrote; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "description": "The kernel of a Tron that takes kernels over the app, also with the kernel of the vendor in boot: its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel, of the vendor or the installer; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
           "properties": {
             "auto": {
               "description": "Always false: update.set_auto never reaches the kernel, it is never installed by itself",
@@ -29064,6 +29096,14 @@
                 "null"
               ],
               "x-unit": "unix s"
+            },
+            "kind": {
+              "description": "mowbite: a MowBite kernel runs, else vendor",
+              "enum": [
+                "mowbite",
+                "vendor"
+              ],
+              "type": "string"
             },
             "name": {
               "description": "Its name to show",
@@ -30154,7 +30194,7 @@
         },
         "kernel": {
           "additionalProperties": false,
-          "description": "The kernel of a Tron that takes kernels over the app: it runs a MowBite kernel, its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel the installer wrote; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "description": "The kernel of a Tron that takes kernels over the app, also with the kernel of the vendor in boot: its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel, of the vendor or the installer; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
           "properties": {
             "auto": {
               "description": "Always false: update.set_auto never reaches the kernel, it is never installed by itself",
@@ -30308,6 +30348,14 @@
                 "null"
               ],
               "x-unit": "unix s"
+            },
+            "kind": {
+              "description": "mowbite: a MowBite kernel runs, else vendor",
+              "enum": [
+                "mowbite",
+                "vendor"
+              ],
+              "type": "string"
             },
             "name": {
               "description": "Its name to show",
@@ -31372,7 +31420,7 @@
         },
         "kernel": {
           "additionalProperties": false,
-          "description": "The kernel of a Tron that takes kernels over the app: it runs a MowBite kernel, its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel the installer wrote; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "description": "The kernel of a Tron that takes kernels over the app, also with the kernel of the vendor in boot: its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel, of the vendor or the installer; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
           "properties": {
             "auto": {
               "description": "Always false: update.set_auto never reaches the kernel, it is never installed by itself",
@@ -31526,6 +31574,14 @@
                 "null"
               ],
               "x-unit": "unix s"
+            },
+            "kind": {
+              "description": "mowbite: a MowBite kernel runs, else vendor",
+              "enum": [
+                "mowbite",
+                "vendor"
+              ],
+              "type": "string"
             },
             "name": {
               "description": "Its name to show",
@@ -37573,7 +37629,7 @@
             "name": "WLAN-Repeater pausiert"
           },
           "en": {
-            "fix": "Restart the mower; if that doesn't help, make a support package.",
+            "fix": "Restart the mower; if that doesn't help, create a support package.",
             "help": "The mower couldn't set up the protection for its Wi-Fi, so it stays off.",
             "name": "Wi-Fi extender paused"
           }
@@ -39681,7 +39737,7 @@
             "name": "Fernzugriff startet nicht"
           },
           "en": {
-            "fix": "If it stays, make a support package.",
+            "fix": "If it stays, create a support package.",
             "help": "The remote access service isn't running. The mower tries again every minute.",
             "name": "Remote access doesn't start"
           }
@@ -39738,7 +39794,7 @@
             "name": "Fernzugriff pausiert"
           },
           "en": {
-            "fix": "Restart the mower; if that doesn't help, make a support package.",
+            "fix": "Restart the mower; if that doesn't help, create a support package.",
             "help": "The mower couldn't set up the protection for remote access, so it stays off.",
             "name": "Remote access paused"
           }
@@ -43710,7 +43766,7 @@
             "name": "Fernzugriff pausiert"
           },
           "en": {
-            "fix": "Restart the mower; if that doesn't help, make a support package.",
+            "fix": "Restart the mower; if that doesn't help, create a support package.",
             "help": "The mower couldn't set up the protection for remote access, so it stays off.",
             "name": "Remote access paused"
           }
