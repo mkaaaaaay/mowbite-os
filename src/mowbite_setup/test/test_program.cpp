@@ -2244,6 +2244,39 @@ TEST(Program, AnUpdateThatHoldsTheMowerKeepsTheRestartBack) {
   EXPECT_EQ(bench.restarts, 1);
 }
 
+TEST(Program, TheFirmwareHoldKeepsTheRestartBackWithItsOwnReason) {
+  AssignBench bench;
+  mowbite_hold::FirmwareHold hold;
+  hold.closed = true;
+  hold.id = "a1";
+  bench.program.SetFirmwareHold(hold);
+  // The driver shows it as its hold too.
+  bench.hardware.hold = true;
+  bench.Run(0.2);
+  EXPECT_EQ(bench.Refused(bench.Start("assign")), "FIRMWARE_LOCKED");
+  // One that cannot be read has no id.
+  hold.id.clear();
+  hold.unreadable = true;
+  bench.program.SetFirmwareHold(hold);
+  EXPECT_EQ(bench.Refused(bench.Start("assign")), "FIRMWARE_LOCKED");
+  bench.program.SetFirmwareHold({});
+  bench.hardware.hold = false;
+  bench.Run(0.2);
+  ASSERT_EQ(bench.Refused(bench.Start("assign")), "");
+  bench.program.SetFirmwareHold(hold);
+  bench.Run(0.5);
+  EXPECT_EQ(bench.restarts, 0);
+  EXPECT_EQ(bench.StepState("assign")["blocked"][0]["reason"], "FIRMWARE_LOCKED");
+  for (const auto& group : {"SETUP_REFUSED", "SETUP_BLOCKED"}) {
+    const auto& reasons = mowbite_api::FindReasonGroup(group)->reasons;
+    EXPECT_TRUE(std::any_of(reasons.begin(), reasons.end(), [](const auto& r) { return r.code == "FIRMWARE_LOCKED"; }))
+        << group;
+  }
+  bench.program.SetFirmwareHold({});
+  bench.Run(0.2);
+  EXPECT_EQ(bench.restarts, 1);
+}
+
 TEST(Program, AssigningNeedsTheLevelsOfTheLines) {
   // A learning driver that does not know its lines yet: the lines are not taken as at rest.
   AssignBench bench;

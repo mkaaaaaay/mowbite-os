@@ -96,6 +96,16 @@ ReasonEntry Busy(const char* severity) {
                       "End the running step or wait until the mower stands."}));
 }
 
+// The firmware hold of mowbite-host.
+ReasonEntry FirmwareLocked() {
+  return Reason("FIRMWARE_LOCKED", "info", "user",
+                "The firmware of a board is not finished: no step moves or restarts the OS", {},
+                Both({"Firmware nicht fertig", "Die Firmware einer Platine ist noch nicht fertig geprüft.",
+                      "Öffne die Updates und schließe die Firmware dort ab."},
+                     {"Firmware not finished", "The firmware of a board has not been checked to the end yet.",
+                      "Open the updates and finish the firmware there."}));
+}
+
 // What keeps a step of kind drive from starting; the same in SETUP_REFUSED and SETUP_BLOCKED.
 std::vector<ReasonEntry> DriveBlocks() {
   return {Reason("NOT_OFFERED", "info", "user", "The driver does not offer what the step needs", {},
@@ -1889,11 +1899,7 @@ EventEntry SetupRefused() {
                         {"Still locked", "This step needs another step passed first.",
                          "Finish the step named first."})),
            Busy("info"),
-           refused("FIRMWARE_LOCKED", "The firmware of a board is not finished: no step moves or restarts the OS", {},
-                   Both({"Firmware nicht fertig", "Die Firmware einer Platine ist noch nicht fertig geprüft.",
-                         "Öffne die Updates und schließe die Firmware dort ab."},
-                        {"Firmware not finished", "The firmware of a board has not been checked to the end yet.",
-                         "Open the updates and finish the firmware there."})),
+           FirmwareLocked(),
            refused("CONFIRM_MISSING", "setup.start does not name every point of confirm[] of the step",
                    {List("missing", "The points that are missing", Type::kString, false)},
                    Both({"Bestätigung fehlt", "Vor dem Start müssen alle Punkte bestätigt sein.",
@@ -1992,7 +1998,7 @@ EventEntry SetupBlocked() {
           "The reasons of blocked[] of a step of setup.get and setup/json: what keeps it from going on right now; "
           "never an event",
           {Text("reason", "Why: a fixed name in capitals"), Text("message", "English text")},
-          {NotWritable("error"), DriverMissing("warning"), Busy("info"),
+          {NotWritable("error"), DriverMissing("warning"), Busy("info"), FirmwareLocked(),
            Reason("EMERGENCY", "info", "user", "An emergency is latched that the program does not release itself", {},
                   Both({"Notaus zurücksetzen", "Ein Notaus ist noch aktiv. Erst danach geht es weiter.",
                         "Hebe den Notaus in der App auf."},

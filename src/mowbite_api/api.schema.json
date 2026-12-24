@@ -41330,6 +41330,25 @@
           }
         }
       },
+      "FIRMWARE_LOCKED": {
+        "class": "cause",
+        "description": "The firmware of a board is not finished: no step moves or restarts the OS",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Öffne die Updates und schließe die Firmware dort ab.",
+            "help": "Die Firmware einer Platine ist noch nicht fertig geprüft.",
+            "name": "Firmware nicht fertig"
+          },
+          "en": {
+            "fix": "Open the updates and finish the firmware there.",
+            "help": "The firmware of a board has not been checked to the end yet.",
+            "name": "Firmware not finished"
+          }
+        }
+      },
       "FIRMWARE_OLDER": {
         "class": "cause",
         "description": "A board reports firmware older than every one the driver lists: update it with the vendor first, it is not measured",
