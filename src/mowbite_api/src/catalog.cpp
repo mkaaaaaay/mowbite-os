@@ -2308,7 +2308,8 @@ const std::vector<Method>& Methods() {
                      Nullable(Text("before", "What changed the map then, null for manual: a client (map.replace), the "
                                    "planner, a recording, the docking station, map.frame.confirm, map.backup.restore",
                                    true, {"app", "planner", "recording", "dock", "frame", "restore"})),
-                     Count("size", "B", "Size of its map/json text"), Integer("areas", "How many areas it has"),
+                     Count("size", "B", "Size of its map/json text"),
+                     Integer("areas", "How many areas it has, without the pictures on the map (decor with pin)"),
                      Integer("docking_stations", "How many docking stations it has"),
                      Text("sha256", "sha256 of its map/json text: the one of now is that map"),
                      Nullable(Object("datum", "The datum it was recorded in, null for unknown",

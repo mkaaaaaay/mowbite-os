@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <utility>
 
 #include "mowbite_hold/file_io.h"
@@ -82,6 +83,12 @@ std::optional<MapBackup> FromHeader(const std::string& line, const std::string& 
   } catch (const json::exception&) {
     return std::nullopt;
   }
+}
+
+// A picture that decorates the map, no area to the owner: a decor with pin.
+bool IsPicture(const Area& area) {
+  const auto pin = area.other_properties.find("pin");
+  return area.type == "decor" && pin != area.other_properties.end() && *pin == true;
 }
 
 }  // namespace
@@ -206,7 +213,7 @@ MapBackups::Result MapBackups::AddAutomatic(const std::string& text, const MapDa
 MapBackups::Result MapBackups::Add(const std::string& text, const MapData& map, MapBackup entry, std::string* error) {
   entry.size = text.size();
   entry.sha256 = Sha256Hex(text);
-  entry.areas = map.areas.size();
+  entry.areas = static_cast<size_t>(std::count_if(map.areas.begin(), map.areas.end(), std::not_fn(IsPicture)));
   entry.docking_stations = map.docking_stations.size();
   char number[24];
   std::snprintf(number, sizeof(number), "%06llu-", static_cast<unsigned long long>(next_));

@@ -525,9 +525,9 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "Der Mäher richtet den Zugang noch ein. Das macht er, sobald er in Ruhe ist.",
            "Nichts zu tun."}},
          {"en",
-          {"Remote access waiting",
-           "The mower is still setting up access. It does so once it is at rest.",
-           "Nothing to do."}}}}},
+          {"Remote access is waiting",
+           "The mower is still setting it up. This happens once it's idle.",
+           "You don't need to do anything."}}}}},
       {"NO_INTERNET",
        {"No page to sign in came within 20 s",
         {},
@@ -558,8 +558,8 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "Das System dieses Mähers kann den Fernzugriff nicht.",
            "Installiere das neueste Kernel-Update, falls es eins gibt."}},
          {"en",
-          {"Remote access not possible",
-           "The system of this mower can't do remote access.",
+          {"Remote access not available",
+           "This mower's system doesn't support remote access.",
            "Install the latest kernel update if there is one."}}}}},
       {"NO_MODULES",
        {"The modules of the selected kernel were not on the mower",
@@ -2065,7 +2065,7 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "Sieh nach, warum er stehen blieb, und starte das Mähen danach neu."}},
          {"en",
           {"Going home on its own",
-           "The mower stood in the garden and nobody came. It now drives to the dock with the blade off.",
+           "The mower sat in the garden and nobody came. It's now driving to the dock with the blade off.",
            "Check why it stopped, then start mowing again."}}}}},
       {"UNFINISHED",
        {"An update did not finish; the mower goes back to the revision before it first",
@@ -3708,8 +3708,8 @@ std::vector<ReasonEntry> RemoteHeld() {
                      "Der Mäher konnte den Schutz für den Fernzugriff nicht einrichten, deshalb bleibt er aus.",
                      "Starte den Mäher neu. Hilft das nicht, erstelle ein Support-Paket."},
                     {"Remote access paused",
-                     "The mower couldn't set up the protection for remote access, so it stays off.",
-                     "Restart the mower; if that doesn't help, create a support package."})};
+                     "The mower couldn't set up protection for remote access, so it stays off.",
+                     "Restart the mower. If that doesn't help, create a support package."})};
 }
 
 std::vector<ReasonEntry> UpdateRefusals() {
@@ -4144,10 +4144,10 @@ const std::vector<EventEntry>& Refusals() {
                                            "Der Dienst für den Fernzugriff läuft nicht. Der Mäher versucht es jede "
                                            "Minute noch einmal.",
                                            "Bleibt es dabei, erstelle ein Support-Paket."},
-                                          {"Remote access doesn't start",
+                                          {"Remote access won't start",
                                            "The remote access service isn't running. The mower tries again every "
                                            "minute.",
-                                           "If it stays, create a support package."}));
+                                           "If this continues, create a support package."}));
               return reasons;
             }(),
             "info", "auto"),

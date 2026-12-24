@@ -109,6 +109,20 @@ TEST_F(Backups, KeepsTheMapBeforeEachChangeWithWhatChangedIt) {
   EXPECT_EQ(List(), list);
 }
 
+TEST_F(Backups, PicturesOnTheMapCountAsNoAreas) {
+  json garden = Garden(10);
+  const auto add = [&](const std::string& id, const json& properties) {
+    garden["areas"].push_back({{"id", id}, {"properties", properties}, {"outline", garden["areas"][0]["outline"]}});
+  };
+  add("tree", {{"type", "decor"}, {"pin", true}});
+  add("pond", {{"type", "decor"}});
+  add("bed", {{"type", "decor"}, {"pin", false}});
+  add("path", {{"type", "nav"}, {"pin", true}});
+  ASSERT_TRUE(service_->ReplaceChecked(garden.dump(), "").ok);
+  Send(12);
+  EXPECT_EQ(List()[0]["areas"], 4);
+}
+
 TEST_F(Backups, AutomaticOnesMakeRoomThoseOfTheUserStay) {
   Send(10);
   const std::string mine = Call("map.backup.create", {{"name", "Vor dem Umbau"}}).result["id"];
