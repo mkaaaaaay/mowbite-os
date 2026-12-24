@@ -31,9 +31,11 @@ FOLLOW_EVERY = 1.0
 # How long its unit has to begin, and how many answers in a row may fail before the board counts as cut off.
 BEGIN_WAIT = 15.0
 LOST_TRIES = 30
-# How long the OS has to come up and tell of the boards after a flash, and then the owner for STOP (s).
+# How long the OS has to come up and tell of the boards after a flash, and then each step of the test (s).
 START_WAIT = 300.0
 TEST_WAIT = 180.0
+# For positions the mower may have to be carried outdoors first.
+POSITION_WAIT = 600.0
 # The errors of mcu_flash.py as reasons for the app; every other one is WRITE_FAILED.
 REASONS = {"NO_IMAGE": "NO_FIRMWARE", "BAD_IMAGE": "NO_FIRMWARE", "HALF_WRITTEN": "FIRMWARE_LOCKED",
            "UNKNOWN_LINE": "BOARD_SILENT", "NO_ANSWER": "BOARD_SILENT", "NO_VERSION": "BOARD_SILENT"}
@@ -60,15 +62,18 @@ class FirmwareUpdates:
         self.on_firmware = lambda state: None
         self._firmware_job = files.read_json(self.paths.firmware_pending)
         self._firmware_last = self.state.setdefault("firmware", None)
-        # {phase, percent, round, reason} while a job moves; the last answer of status and scan.
+        # {phase, percent, round, reason, ends_at} while a job moves; the last answer of status and scan.
         self._firmware_phase = None
         self._firmware_status = None
         self._firmware_offers = None
         # The state file of mcu_flash.py as it was when status was asked last.
         self._firmware_looked = None
-        # When the test began to wait, and when the OS first told of the boards (monotonic).
+        # When the test began to wait, and since when for which step once the OS told of the boards (monotonic).
         self._test_from = None
         self._test_seen = None
+        self._test_step = None
+        # The start of the step the app was told last.
+        self._test_told = None
         # Answers of status in a row that failed while the last one said running.
         self._firmware_lost = 0
 
@@ -112,8 +117,10 @@ class FirmwareUpdates:
                 os.makedirs(self.paths.var, mode=0o700, exist_ok=True)
                 files.write_json(self.paths.firmware_pending, job)
 
-    def _firmware_tell(self, phase=None, percent=None, round=None, reason=None):  # noqa: A002 - as the app names it
-        self._firmware_phase = phase and {"phase": phase, "percent": percent, "round": round, "reason": reason}
+    def _firmware_tell(self, phase=None, percent=None, round=None, reason=None,  # noqa: A002 - as the app names it
+                       ends_at=None):
+        self._firmware_phase = phase and {"phase": phase, "percent": percent, "round": round, "reason": reason,
+                                          "ends_at": ends_at}
         self.on_firmware(self.firmware())
 
     # The result of a flash for the app, and its event.
@@ -231,7 +238,7 @@ class FirmwareUpdates:
             if to is None:
                 if entry["running"] is None:
                     raise Refused("BOARD_SILENT", f"{board} does not tell its version")
-                raise Refused("NO_NEWER", f"{board} runs the newest firmware")
+                raise Refused("FIRMWARE_NEWEST", f"{board} runs the newest firmware")
             if not self._os_drives(board, to):
                 raise Refused("OS_TOO_OLD", f"the driver of MowBite OS does not know {board} {to}")
             before = {one["board"]: one["running"] for one in self.firmware()["boards"] if one["running"]}
@@ -390,7 +397,7 @@ class FirmwareUpdates:
         firmware_hold.close(self.paths, job["board"], job["to"])
         self._firmware_tell("starting")
         self._start_after_flash()
-        self._test_from, self._test_seen = time.monotonic(), None
+        self._test_from, self._test_seen, self._test_step = time.monotonic(), None, None
         self._firmware_note({**job, "stage": "test", "reason": None})
 
     def _start_after_flash(self):
@@ -461,7 +468,7 @@ class FirmwareUpdates:
             if not self._firmware_there():
                 raise Refused("UNSUPPORTED", "the boards of this mower take no firmware over the app")
             if not firmware_hold.closed(self.paths):
-                raise Refused("NOT_UPDATING", "no firmware waits for its test")
+                raise Refused("FIRMWARE_NOT_LOCKED", "no firmware waits for its test")
             if self.busy():
                 raise Refused("BUSY", "an update runs")
             status = self._mcu_status()
@@ -524,7 +531,7 @@ class FirmwareUpdates:
             # The OS cannot see a flash that was cut: the last word is that of mcu_flash.py.
             status = self._mcu_status()
             if status is None:
-                why, reason, waits = "mcu_flash.py does not answer", "INTERNAL", "wait"
+                why, reason, waits = "mcu_flash.py does not answer", "INTERNAL", "check"
             elif not status["intact"]:
                 why, reason, waits = "a board is not whole", "WRITE_FAILED", None
         if why is None:
@@ -533,18 +540,26 @@ class FirmwareUpdates:
             self._firmware_end(job, "done")
             self._firmware_tell()
             return
-        # Only once every board tells its version there is something for the owner to press.
-        if waits != "starting" and self._test_seen is None:
-            self._test_seen = now
-        late = now - self._test_from >= START_WAIT if self._test_seen is None else now - self._test_seen >= TEST_WAIT
+        # Only once every board tells its version there is something for the owner to press; each step has its time.
+        limit = POSITION_WAIT if reason == "NO_POSITION" else TEST_WAIT
+        if waits != "starting" and self._test_step != reason:
+            self._test_step, self._test_seen = reason, now
+        late = now - self._test_from >= START_WAIT if self._test_seen is None else now - self._test_seen >= limit
         if waits is None or late:
             print(f"firmware: {job['board']} is not proven: {why}", flush=True)
             self._firmware_note({**job, "stage": "locked", "reason": reason})
             self._firmware_end(job, "failed", reason)
             self._firmware_tell()
             return
-        if (self._firmware_phase or {}).get("phase") != waits:
-            self._firmware_tell(waits)
+        # What keeps the step from going on, for the app.
+        hint = "NO_POSITION" if reason == "NO_POSITION" else None
+        if waits == "stop_test" and proof.get("stop") == "waiting":
+            hint = "EMERGENCY"
+        shown = self._firmware_phase or {}
+        if (shown.get("phase"), shown.get("reason"), self._test_told) != (waits, hint, self._test_seen):
+            self._test_told = self._test_seen
+            ends_at = None if waits == "starting" else int(time.time() + self._test_seen + limit - now)
+            self._firmware_tell(waits, reason=hint, ends_at=ends_at)
 
     # What is missing of the proof: (text, the reason once its time is over, the phase it waits in, None when no waiting
     # mends it); three times None when it is whole. every: as in firmware_hold.py.
@@ -563,11 +578,11 @@ class FirmwareUpdates:
             if expected and boards[board] != expected:
                 return f"{board} tells {boards[board]}, not {expected}", "WRITE_FAILED", None
         if proof.get("source") not in SOURCES:
-            return f"the driver does not know the firmware: {proof.get('source')}", "WRITE_FAILED", "wait"
+            return f"the driver does not know the firmware: {proof.get('source')}", "WRITE_FAILED", "check"
         if (every or job["board"] != "rtk") and proof.get("stop") != "released":
             return "STOP was not pressed and released", "STOP_TEST", "stop_test"
         if (every or job["board"] == "rtk") and proof.get("positions") is not True:
-            return "the RTK board tells no positions", "BOARD_SILENT", "wait"
+            return "the RTK board tells no positions", "NO_POSITION", "check"
         if proof.get("link") is not True:
-            return f"the link has errors: {proof.get('link_fault')}", "WRITE_FAILED", "wait"
+            return f"the link has errors: {proof.get('link_fault')}", "WRITE_FAILED", "check"
         return None, None, None

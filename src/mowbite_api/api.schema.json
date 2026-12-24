@@ -7297,7 +7297,8 @@
             "INTERNAL",
             "NO_FIRMWARE",
             "STOP_TEST",
-            "WRITE_FAILED"
+            "WRITE_FAILED",
+            "NO_POSITION"
           ],
           "type": "string"
         },
@@ -12026,6 +12027,13 @@
                 "null"
               ]
             },
+            "ends_at": {
+              "description": "When the time of stop_test or check is over (unix s), null elsewhere",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "percent": {
               "description": "%, of phase write, null elsewhere",
               "type": [
@@ -12034,7 +12042,7 @@
               ]
             },
             "phase": {
-              "description": "gate (waits, reason says for what), stopping (MowBite OS stops), connect, write, verify, start, wait (the board), starting (MowBite OS starts and hears the boards), stop_test (the owner presses STOP on the mower once and releases it); wait also while the OS still watches the link after it",
+              "description": "gate (waits, reason says for what), stopping (MowBite OS stops), connect, write, verify, start, wait (the board), starting (MowBite OS starts and hears the boards), stop_test (the owner presses STOP on the mower once and releases it), check (the OS watches the link and the positions)",
               "enum": [
                 "gate",
                 "stopping",
@@ -12044,12 +12052,13 @@
                 "start",
                 "wait",
                 "starting",
-                "stop_test"
+                "stop_test",
+                "check"
               ],
               "type": "string"
             },
             "reason": {
-              "description": "With gate: a reason of FIRMWARE",
+              "description": "A reason of FIRMWARE: with gate what it waits for, with stop_test EMERGENCY while an emergency has to be reset before STOP counts, with check NO_POSITION while positions are missing",
               "type": [
                 "string",
                 "null"
@@ -12076,7 +12085,8 @@
             "phase",
             "percent",
             "round",
-            "reason"
+            "reason",
+            "ends_at"
           ],
           "type": [
             "object",
@@ -12154,7 +12164,7 @@
               ]
             },
             "reason": {
-              "description": "Why, a reason of FIRMWARE; STOP_TEST: firmware.stop_test is enough. null while a job runs or it is not known",
+              "description": "Why, a reason of FIRMWARE; with STOP_TEST and NO_POSITION firmware.stop_test is enough. null while a job runs or it is not known",
               "type": [
                 "string",
                 "null"
@@ -33128,11 +33138,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:133",
+  "$id": "urn:mowbite-os:api:134",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 133,
+  "x-api": 134,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -34099,7 +34109,7 @@
       "result": "#/$defs/firmware.get.result"
     },
     "firmware.stop_test": {
-      "description": "Tron only: begins the test of a written firmware once more, after its time (3 min for STOP) ran out. FIRMWARE_LOCKED while a board is not whole: firmware.update has to write it again; NOT_UPDATING when no firmware waits for its test",
+      "description": "Tron only: begins the test of a written firmware once more, after its time (3 min for STOP, 10 min for positions) ran out. FIRMWARE_LOCKED while a board is not whole: firmware.update has to write it again; FIRMWARE_NOT_LOCKED when no firmware waits for its test",
       "home_only": true,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
@@ -34107,7 +34117,7 @@
       "result": "#/$defs/firmware.stop_test.result"
     },
     "firmware.update": {
-      "description": "Tron only: writes the offered firmware of one board, only with confirm. It waits for the gate of a kernel update (on the contacts, charging, 50 %), stops MowBite OS, writes for about a minute and starts it again; it cannot be aborted from the write on. Then the mower stays locked until the new firmware has proven itself: every board tells its version, the link is clean for 60 s, and STOP was pressed and released once at the mower (not for rtk). While it is locked every start is refused with FIRMWARE_LOCKED. Refused right away with FIRMWARE_CONFIRM_NEEDED, NO_NEWER, NO_FIRMWARE, BOARD_SILENT, FIRMWARE_LOCKED (another board comes first), OS_TOO_OLD, BUSY or UNSUPPORTED",
+      "description": "Tron only: writes the offered firmware of one board, only with confirm. It waits for the gate of a kernel update (on the contacts, charging, 50 %), stops MowBite OS, writes for about a minute and starts it again; after the gate update.abort answers BUSY. Then the mower stays locked until the new firmware has proven itself: every board tells its version, the link is clean for 60 s, STOP was pressed and released once at the mower, and after rtk positions come instead of STOP; both where it was not clear which board was not whole. While it is locked every start is refused with FIRMWARE_LOCKED. Refused right away with FIRMWARE_CONFIRM_NEEDED, FIRMWARE_NEWEST, NO_FIRMWARE, BOARD_SILENT, FIRMWARE_LOCKED (another board comes first), OS_TOO_OLD, BUSY or UNSUPPORTED",
       "home_only": true,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
@@ -38164,6 +38174,25 @@
           }
         }
       },
+      "NO_POSITION": {
+        "class": "cause",
+        "description": "No position from the localization",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Trage den Mäher ins Freie, fahren darf er noch nicht. Ist die Zeit um, starte den Test noch einmal.",
+            "help": "Der Test der neuen Firmware braucht GPS-Positionen, und es kommen keine.",
+            "name": "Keine Position"
+          },
+          "en": {
+            "fix": "Carry the mower outdoors, it may not drive yet. If the time has run out, start the test again.",
+            "help": "The test of the new firmware needs GPS positions, and none are coming.",
+            "name": "No position"
+          }
+        }
+      },
       "OS_TOO_OLD": {
         "class": "cause",
         "description": "The bundle needs a newer OS than the one installed",
@@ -38336,6 +38365,25 @@
             "fix": "Update MowBite OS, then try again.",
             "help": "The file with the new firmware isn't on the mower or doesn't match.",
             "name": "Firmware not there"
+          }
+        }
+      },
+      "NO_POSITION": {
+        "class": "cause",
+        "description": "No position from the localization",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Trage den Mäher ins Freie, fahren darf er noch nicht. Ist die Zeit um, starte den Test noch einmal.",
+            "help": "Der Test der neuen Firmware braucht GPS-Positionen, und es kommen keine.",
+            "name": "Keine Position"
+          },
+          "en": {
+            "fix": "Carry the mower outdoors, it may not drive yet. If the time has run out, start the test again.",
+            "help": "The test of the new firmware needs GPS positions, and none are coming.",
+            "name": "No position"
           }
         }
       },
@@ -39612,14 +39660,14 @@
         "severity": "info",
         "texts": {
           "de": {
-            "fix": "Lösche eine alte Sicherung.",
-            "help": "Die Sicherungen von Hand belegen den ganzen Platz.",
+            "fix": "Lösche zuerst eine, die du nicht mehr brauchst.",
+            "help": "Deine eigenen Sicherungen belegen den ganzen Platz.",
             "name": "Kein Platz"
           },
           "en": {
-            "fix": "Delete an old backup.",
-            "help": "The backups made by hand take all the room.",
-            "name": "No room"
+            "fix": "Delete one you no longer need first.",
+            "help": "Your own backups take up all the space.",
+            "name": "No space left"
           }
         }
       },
@@ -39636,9 +39684,9 @@
             "name": "Anderer Bezugspunkt"
           },
           "en": {
-            "fix": "Choose a backup that fits.",
-            "help": "The backup belongs to another reference point and would lie in the wrong place.",
-            "name": "Other reference point"
+            "fix": "Choose a matching backup.",
+            "help": "The backup belongs to a different reference point and would be in the wrong place.",
+            "name": "Different reference point"
           }
         }
       },
@@ -39655,9 +39703,9 @@
             "name": "Sicherung nicht möglich"
           },
           "en": {
-            "fix": "Check the free storage of the mower, then try again.",
-            "help": "The current map couldn't be backed up, so it stays as it is.",
-            "name": "Backup not possible"
+            "fix": "Check the mower's free storage, then try again.",
+            "help": "The current map couldn't be backed up, so it stays unchanged.",
+            "name": "Backup failed"
           }
         }
       },
@@ -39766,12 +39814,12 @@
         "severity": "info",
         "texts": {
           "de": {
-            "fix": "Lade die Liste neu.",
+            "fix": "Wähle eine andere aus der Liste.",
             "help": "Diese Sicherung gibt es nicht mehr.",
             "name": "Sicherung fehlt"
           },
           "en": {
-            "fix": "Load the list again.",
+            "fix": "Choose a different one from the list.",
             "help": "This backup no longer exists.",
             "name": "Backup missing"
           }
@@ -40165,8 +40213,8 @@
           },
           "en": {
             "fix": "Wait a moment, then try again.",
-            "help": "The mower is getting a list already.",
-            "name": "Already asking"
+            "help": "The mower is already getting a list.",
+            "name": "Request already running"
           }
         }
       },
@@ -40178,14 +40226,14 @@
         "severity": "info",
         "texts": {
           "de": {
-            "fix": "Trage den Mountpoint von Hand ein. Er steht in den Unterlagen des Dienstes.",
+            "fix": "Gib den Mountpoint selbst ein. Er steht in den Zugangsdaten deines Anbieters.",
             "help": "Dieser Dienst zeigt seine Liste nur mit Anmeldung.",
             "name": "Liste nur mit Anmeldung"
           },
           "en": {
-            "fix": "Type the mountpoint in by hand. It is in the papers of the service.",
-            "help": "This service shows its list only with a login.",
-            "name": "List only with a login"
+            "fix": "Enter the mountpoint yourself. You'll find it in the login details from your provider.",
+            "help": "This service only shows its list with a login.",
+            "name": "List requires a login"
           }
         }
       },
@@ -40197,13 +40245,13 @@
         "severity": "info",
         "texts": {
           "de": {
-            "fix": "Trage den Mountpoint von Hand ein. Er steht in den Unterlagen des Dienstes.",
-            "help": "Dieser Dienst gibt keine Liste seiner Datenströme heraus.",
+            "fix": "Gib den Mountpoint selbst ein. Er steht in den Zugangsdaten deines Anbieters.",
+            "help": "Dieser Dienst gibt keine Liste seiner Mountpoints heraus.",
             "name": "Keine Liste"
           },
           "en": {
-            "fix": "Type the mountpoint in by hand. It is in the papers of the service.",
-            "help": "This service gives no list of its streams.",
+            "fix": "Enter the mountpoint yourself. You'll find it in the login details from your provider.",
+            "help": "This service doesn't offer a list of its mountpoints.",
             "name": "No list"
           }
         }
@@ -40216,13 +40264,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Prüfe Adresse und Port und ob der Mäher Internet hat.",
+            "fix": "Prüfe Host und Port und ob der Mäher Internet hat.",
             "help": "Der Korrekturdienst hat nicht rechtzeitig geantwortet.",
             "name": "Dienst nicht erreichbar"
           },
           "en": {
-            "fix": "Check address and port, and whether the mower has internet.",
-            "help": "The correction service did not answer in time.",
+            "fix": "Check the host and port, and whether the mower has internet.",
+            "help": "The correction service didn't respond in time.",
             "name": "Service not reachable"
           }
         }
@@ -44752,13 +44800,13 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Schreibe ihre Firmware noch einmal. Hilft das nicht, sichere das Protokoll für eine Meldung.",
-            "help": "Eine Platine des Mähers meldet ihre Firmware nicht.",
+            "fix": "Starte den Mäher neu. Hilft das nicht, sichere das Protokoll für eine Meldung.",
+            "help": "Diese Platine meldet ihre Firmware nicht, deshalb gibt es für sie kein Update.",
             "name": "Platine meldet sich nicht"
           },
           "en": {
-            "fix": "Write its firmware again. If that doesn't help, keep the log for a report.",
-            "help": "A board of the mower doesn't report its firmware.",
+            "fix": "Restart the mower. If that doesn't help, keep the log for a report.",
+            "help": "This board doesn't report its firmware, so there's no update for it.",
             "name": "Board not answering"
           }
         }
@@ -44876,6 +44924,44 @@
             "fix": "Open the updates and finish the firmware there.",
             "help": "The firmware of a board has not been checked to the end yet. The mower stays where it is until then.",
             "name": "Firmware not finished"
+          }
+        }
+      },
+      "FIRMWARE_NEWEST": {
+        "class": "cause",
+        "description": "The board runs the newest firmware this mower knows",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun.",
+            "help": "Diese Platine hat schon die neueste Firmware.",
+            "name": "Aktuell"
+          },
+          "en": {
+            "fix": "Nothing to do.",
+            "help": "This board already has the newest firmware.",
+            "name": "Up to date"
+          }
+        }
+      },
+      "FIRMWARE_NOT_LOCKED": {
+        "class": "cause",
+        "description": "No firmware waits for its test",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun.",
+            "help": "Gerade wartet keine Firmware auf ihren Test.",
+            "name": "Kein Test offen"
+          },
+          "en": {
+            "fix": "Nothing to do.",
+            "help": "No firmware is waiting for its test.",
+            "name": "No test open"
           }
         }
       },

@@ -264,18 +264,22 @@ std::vector<Field> FirmwareFields() {
                            Text("phase", "gate (waits, reason says for what), stopping (MowBite OS stops), connect, "
                                          "write, verify, start, wait (the board), starting (MowBite OS starts and "
                                          "hears the boards), stop_test (the owner presses STOP on the mower once and "
-                                         "releases it); wait also while the OS still watches the link after it",
+                                         "releases it), check (the OS watches the link and the positions)",
                                 true, {"gate", "stopping", "connect", "write", "verify", "start", "wait", "starting",
-                                       "stop_test"}),
+                                       "stop_test", "check"}),
                            Nullable(Integer("percent", "%, of phase write, null elsewhere", true)),
                            Nullable(Integer("round", "Which try of the write, null elsewhere", true)),
-                           Nullable(Text("reason", "With gate: a reason of FIRMWARE", true))})),
+                           Nullable(Text("reason", "A reason of FIRMWARE: with gate what it waits for, with stop_test "
+                                                   "EMERGENCY while an emergency has to be reset before STOP counts, "
+                                                   "with check NO_POSITION while positions are missing", true)),
+                           Nullable(Integer("ends_at", "When the time of stop_test or check is over (unix s), null "
+                                                       "elsewhere", true))})),
           Nullable(Object("locked", "The mower stays where it is until this is done, null when it may drive",
                           {Nullable(Text("board", "The board to finish: every other one is refused with "
                                                   "FIRMWARE_LOCKED. null: any may be the one, suggest a board with "
                                                   "running null", true)),
-                           Nullable(Text("reason", "Why, a reason of FIRMWARE; STOP_TEST: firmware.stop_test "
-                                                   "is enough. null while a job runs or it is not known", true))})),
+                           Nullable(Text("reason", "Why, a reason of FIRMWARE; with STOP_TEST and "
+                                                   "NO_POSITION firmware.stop_test is enough. null while a job runs or it is not known", true))})),
           Nullable(Object("last", "The last firmware.update, null for none",
                           {Nullable(Text("board", "The board", true)),
                            Nullable(Text("from", "The version before, null when it told none", true)),
@@ -2648,20 +2652,21 @@ const std::vector<Method>& Methods() {
        NoParams(), Object("result", "The firmware", FirmwareFields()), kHostOffered},
       {"firmware.update", "mowbite_host",
        "Tron only: writes the offered firmware of one board, only with confirm. It waits for the gate of a kernel "
-       "update (on the contacts, charging, 50 %), stops MowBite OS, writes for about a minute and starts it again; it "
-       "cannot be aborted from the write on. Then the mower stays locked until the new firmware has proven itself: every board "
-       "tells its version, the link is clean for 60 s, and STOP was pressed and released once at the mower (not for "
-       "rtk). While it is locked every start is refused with FIRMWARE_LOCKED. Refused right away with "
-       "FIRMWARE_CONFIRM_NEEDED, NO_NEWER, NO_FIRMWARE, BOARD_SILENT, FIRMWARE_LOCKED (another board comes first), "
-       "OS_TOO_OLD, BUSY or UNSUPPORTED",
+       "update (on the contacts, charging, 50 %), stops MowBite OS, writes for about a minute and starts it again; "
+       "after the gate update.abort answers BUSY. Then the mower stays locked until the new firmware has proven "
+       "itself: every board tells its version, the link is clean for 60 s, STOP was pressed and released once at the "
+       "mower, and after rtk positions come instead of STOP; both where it was not clear which board was not whole. "
+       "While it is locked every start is refused with FIRMWARE_LOCKED. Refused right away with "
+       "FIRMWARE_CONFIRM_NEEDED, FIRMWARE_NEWEST, NO_FIRMWARE, BOARD_SILENT, FIRMWARE_LOCKED (another board comes "
+       "first), OS_TOO_OLD, BUSY or UNSUPPORTED",
        Object("params", "Which board",
               {Text("board", "As in boards of firmware.get", true, {"rtk", "chassis", "cutter"}),
                Bool("confirm", "true: the owner saw that the mower stands meanwhile and must not lose power", true)}),
        Object("result", "Answered before it starts; the rest comes in mowbite/host/firmware", {}), kHostOffered},
       {"firmware.stop_test", "mowbite_host",
-       "Tron only: begins the test of a written firmware once more, after its time (3 min for STOP) ran out. "
-       "FIRMWARE_LOCKED while a board is not whole: firmware.update has to write it again; NOT_UPDATING when no "
-       "firmware waits for its test",
+       "Tron only: begins the test of a written firmware once more, after its time (3 min for STOP, 10 min for "
+       "positions) ran out. FIRMWARE_LOCKED while a board is not whole: firmware.update has to write it again; "
+       "FIRMWARE_NOT_LOCKED when no firmware waits for its test",
        NoParams(), Object("result", "Answered before the test", {}), kHostOffered},
   };
   return methods;

@@ -181,7 +181,7 @@ class FlashTest(FirmwareBase):
         self.prove(stop="free", link=False)
         self.assertEqual(self.due()["job"]["phase"], "stop_test")
         self.prove(link=False)
-        self.assertEqual(self.due()["job"]["phase"], "wait")
+        self.assertEqual(self.due()["job"]["phase"], "check")
         self.assertTrue(self.held())
         self.prove()
         shown = self.due()
@@ -355,6 +355,50 @@ class FlashTest(FirmwareBase):
         self.prove()
         self.due()
         self.assertFalse(self.held())
+
+    # Each step has its time, positions more than STOP: the mower may have to be carried outdoors first.
+    def test_missing_positions_have_a_reason_and_a_time_of_their_own(self):
+        self.write(self.paths.firmware_hold, "{")
+        self.updater.test_firmware()
+        began = self.updater._test_from
+        clock = began + firmware_update.TEST_WAIT - 1
+        real, firmware_update.time.monotonic = firmware_update.time.monotonic, lambda: clock
+        self.addCleanup(setattr, firmware_update.time, "monotonic", real)
+        self.prove(stop="free", positions=False)
+        self.updater.firmware_due()
+        job = self.updater.firmware()["job"]
+        self.assertEqual((job["phase"], job["reason"]), ("stop_test", None))
+        self.assertAlmostEqual(job["ends_at"], time.time() + firmware_update.TEST_WAIT, delta=2)
+        self.prove(positions=False)
+        self.updater.firmware_due()
+        job = self.updater.firmware()["job"]
+        self.assertEqual((job["phase"], job["reason"]), ("check", "NO_POSITION"))
+        self.assertAlmostEqual(job["ends_at"], time.time() + firmware_update.POSITION_WAIT, delta=2)
+        clock += firmware_update.POSITION_WAIT - 1
+        self.updater.firmware_due()
+        self.assertEqual(self.updater.firmware()["job"], job)
+        clock += 1
+        self.updater.firmware_due()
+        shown = self.updater.firmware()
+        self.assertEqual((shown["job"], shown["locked"]["reason"], shown["last"]["reason"]),
+                         (None, "NO_POSITION", "NO_POSITION"))
+        # The test alone is enough then.
+        self.updater.test_firmware()
+        self.prove()
+        self.updater.firmware_due()
+        self.assertFalse(self.held())
+
+    # STOP pressed too early leaves an emergency: STOP counts only after its reset.
+    def test_an_emergency_before_stop_is_told(self):
+        self.flash()
+        for stop, reason in (("waiting", "EMERGENCY"), ("free", None), ("pressed", None), ("waiting", "EMERGENCY")):
+            self.prove(stop=stop)
+            job = self.due()["job"]
+            self.assertEqual((job["phase"], job["reason"]), ("stop_test", reason))
+        self.prove(link=False)
+        job = self.due()["job"]
+        self.assertEqual((job["phase"], job["reason"]), ("check", None))
+        self.assertGreater(job["ends_at"], time.time())
 
     # The hold alone is left (the folder of the host was lost): the test proves any known firmware.
     def test_a_hold_without_its_job_can_be_tested(self):
@@ -534,7 +578,7 @@ class RefusedTest(FirmwareBase):
         update = self.updater.update_firmware
         self.refused("FIRMWARE_CONFIRM_NEEDED", update, "chassis")
         self.refused("INVALID", update, "wheel", True)
-        self.refused("NO_NEWER", update, "rtk", True)
+        self.refused("FIRMWARE_NEWEST", update, "rtk", True)
         self.boards.offers[0]["found"] = False
         self.refused("NO_FIRMWARE", update, "chassis", True)
         self.boards.versions["cutter"] = None
@@ -543,7 +587,7 @@ class RefusedTest(FirmwareBase):
         self.os_api(API - 1)
         self.boards.offers[0]["found"] = True
         self.refused("OS_TOO_OLD", update, "chassis", True)
-        self.refused("NOT_UPDATING", self.updater.test_firmware)
+        self.refused("FIRMWARE_NOT_LOCKED", self.updater.test_firmware)
         self.assertEqual(self.boards.flashed, [])
         self.assertFalse(self.held())
 
@@ -1052,11 +1096,11 @@ class ServiceTest(FirmwareBase):
         known = self.schema["x-reasons"]["UPDATE_REFUSED"]
         for method, params, reason in (
                 ("firmware.update", {"board": "chassis", "confirm": False}, "FIRMWARE_CONFIRM_NEEDED"),
-                ("firmware.update", {"board": "rtk", "confirm": True}, "NO_NEWER"),
+                ("firmware.update", {"board": "rtk", "confirm": True}, "FIRMWARE_NEWEST"),
                 ("firmware.update", {"board": "blade", "confirm": True}, "INVALID"),
                 ("firmware.update", {"board": "chassis"}, "FIRMWARE_CONFIRM_NEEDED"),
                 ("firmware.update", {"confirm": True}, "INVALID"),
-                ("firmware.stop_test", {}, "NOT_UPDATING")):
+                ("firmware.stop_test", {}, "FIRMWARE_NOT_LOCKED")):
             self.assertEqual(self.ask(method, params)["reason"], reason, (method, params))
             self.assertIn(reason, known)
         self.assertLessEqual({"NO_FIRMWARE", "BOARD_SILENT", "FIRMWARE_LOCKED", "OS_TOO_OLD", "BUSY", "UNSUPPORTED"},
