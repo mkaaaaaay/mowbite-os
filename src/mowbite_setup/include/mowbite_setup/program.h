@@ -477,6 +477,9 @@ class Program {
     double drive_began = 0;
     // Since when the logic is in SETUP while the drive is in kEnter, below 0: it is not.
     double setup_since = -1;
+    // The state the logic went to out of SETUP after kEnter, empty: none. It takes the same step again at once, so the
+    // step ends even if the logic is back in SETUP by the next tick.
+    std::string left_setup;
     double drive_wall = 0;
     double trigger = -1;
     // The trigger on the clock of the driver (hw/silence silent_from, the stamp of hw/status), below 0 for none.

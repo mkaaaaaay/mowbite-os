@@ -563,6 +563,10 @@ void Program::OnWorld(const World& world) {
     }
     docking_idle_since_ = -1;
   }
+  if (run_ && IsDrive(StepOf(*run_)) && world.state != "SETUP") {
+    run_->setup_since = -1;
+    if (run_->drive != Drive::kEnter) run_->left_setup = world.state;
+  }
   world_ = world;
 }
 

@@ -417,6 +417,11 @@ void Program::TickDrive(double now, double wall) {
     DriveFail("RELEASED", "No setup.keep for " + std::to_string(now - run.keep) + " s", json::object(), now, wall);
     return;
   }
+  if (!run.left_setup.empty()) {
+    DriveFail("LOGIC_REFUSED", "The logic ended SETUP during the step, it went to " + run.left_setup,
+              {{"mower_state", run.left_setup}}, now, wall);
+    return;
+  }
   const bool away = run.drive == Drive::kReturn;
   if (!away && !Fresh(hardware_at_, now, kNoData)) {
     DriveFail("NO_DATA", "No hw/status any more", {{"source", "hw/status"}}, now, wall);

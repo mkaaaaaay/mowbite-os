@@ -96,6 +96,15 @@ struct Mower {
     ++hardware.latch_count;
   }
 
+  // The logic leaves SETUP and takes the step again before the program ticks.
+  void LeaveSetup() {
+    World next;
+    for (const char* state : {"IDLE", "SETUP"}) {
+      next.state = state;
+      program.OnWorld(next);
+    }
+  }
+
   void Step() {
     now += kTick;
     if (fw) Board();
@@ -1119,20 +1128,57 @@ TEST(Motion, AStopNotPressedInTimeAsksWithTheWheelsStanding) {
 
 // mowbite_safety hears the end of an emergency a little later than the program: a zero before that arms nothing.
 TEST(Motion, TheZeroBeforeTheMoveOutlastsTheEndOfAnEmergency) {
-  for (const char* step : {"wheels", "no_command"}) {
-    Mower mower;
+  for (const char* step : {"wheels", "no_command", "ground"}) {
+    const bool ground = std::string(step) == "ground";
+    Mower mower(true, ground ? GroundList().c_str() : kList);
+    if (ground) mower.PutOnGround();
     mower.filter_lag = 0.2;
     mower.Latch(Bit("HIGH_LEVEL"));
     mower.Run(1);
     mower.hardware.emergency_reason = 0;
     mower.Step();
-    ASSERT_EQ(mower.Start(step), "");
+    ASSERT_EQ(mower.Start(step, ground ? json::array({"area_clear"}) : kConfirm), "");
     bool turned = false;
     for (const double end = mower.now + 2; mower.now < end && !turned;) {
       mower.Step();
       turned = mower.wheel_left != 0 || mower.wheel_right != 0;
     }
     EXPECT_TRUE(turned) << step;
+  }
+}
+
+// The logic back in SETUP between two ticks: the zero before the move begins anew.
+TEST(Motion, TheZeroBeforeTheMoveBeginsAnewWithSetup) {
+  Mower mower;
+  ASSERT_EQ(mower.Start("wheels"), "");
+  mower.Run(0.2);
+  ASSERT_EQ(mower.world, "SETUP");
+  mower.LeaveSetup();
+  for (const double end = mower.now + 0.28; mower.now < end;) {
+    mower.Step();
+    ASSERT_TRUE(mower.program.CommandNow());
+    ASSERT_EQ(mower.program.CommandNow()->linear, 0.0);
+  }
+  mower.Run(0.2);
+  EXPECT_GT(mower.program.CommandNow()->linear, 0.0);
+}
+
+// The logic ended the step, for instance by a short contact of the dock, and took it again with the next setup/motion:
+// neither wheels nor blade go on without a new start.
+TEST(Motion, AStepTheLogicEndedDoesNotGoOn) {
+  for (const char* step : {"wheels", "stop_moving", "no_command", "ground"}) {
+    const bool ground = std::string(step) == "ground";
+    Mower mower(true, ground ? GroundList().c_str() : kList);
+    if (ground) mower.PutOnGround();
+    ASSERT_EQ(mower.Start(step, ground ? json::array({"area_clear"}) : kConfirm), "");
+    for (const double end = mower.now + 2; mower.now < end && mower.wheel_right == 0;) mower.Step();
+    ASSERT_NE(mower.wheel_right, 0.0) << step;
+    mower.LeaveSetup();
+    const json end = mower.RunToEnd(0.1);
+    EXPECT_EQ(end["reason"], "LOGIC_REFUSED") << step << end.dump();
+    EXPECT_EQ(end["mower_state"], "IDLE") << step;
+    EXPECT_FALSE(mower.program.CommandNow()) << step;
+    EXPECT_FALSE(mower.program.MotionNow()) << step;
   }
 }
 
@@ -1478,6 +1524,18 @@ struct BladeMower : Mower {
 };
 
 }  // namespace
+
+TEST(Blade, AStepTheLogicEndedDoesNotGoOn) {
+  BladeMower mower;
+  ASSERT_EQ(mower.Start("blade", kBladeConfirm), "");
+  mower.Run(0.3);
+  ASSERT_TRUE(mower.program.MotionNow());
+  ASSERT_GT(mower.program.MotionNow()->blade, 0);
+  mower.LeaveSetup();
+  const json end = mower.RunToEnd(0.1);
+  EXPECT_EQ(end["reason"], "LOGIC_REFUSED") << end.dump();
+  EXPECT_FALSE(mower.program.MotionNow());
+}
 
 TEST(Blade, StopsItsBladeInSixWaysAndPasses) {
   BladeMower mower;
@@ -2164,6 +2222,14 @@ TEST(Firmware, EachRoundOfTheWheelsAsksWhichOneTurns) {
   const json end = mower.PassRun();
   ASSERT_TRUE(end.is_null()) << end.dump();
   EXPECT_EQ(mower.wheel_answers, 2);
+}
+
+// The openings release the emergency of the firmware right before the wheels turn.
+TEST(Firmware, TheRunPassesWithTheSafetyFilterBehind) {
+  FwMower mower;
+  mower.filter_lag = 0.2;
+  const json end = mower.PassRun();
+  ASSERT_TRUE(end.is_null()) << end.dump();
 }
 
 TEST(Firmware, ARunThatPassesWritesTheEntryAndRestarts) {
