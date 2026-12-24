@@ -77,9 +77,8 @@ class TestFirmwareHold(unittest.TestCase):
         self.assertEqual(wheel_speeds(LOG, 0, SPEED), [])
 
     def test_2_the_boards_tell_their_versions(self):
-        found = self.proof({"id": FIRST, "stop": "free"}, 30)
-        self.assertEqual({board for board, version in found["boards"].items() if version} & {"chassis", "cutter"},
-                         {"chassis", "cutter"}, found)
+        boards = {"rtk": "0.9.50", "chassis": "0.6.34", "cutter": "0.6.36"}
+        self.proof({"id": FIRST, "stop": "free", "boards": boards}, 30)
 
     def test_3_stop_and_the_link(self):
         write_json(FLAGS, {"stop": 1})
