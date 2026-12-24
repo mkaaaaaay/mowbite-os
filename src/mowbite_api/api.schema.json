@@ -30403,7 +30403,7 @@
     "docking.test": {
       "action": null,
       "actions": [],
-      "description": "Docks by the dock camera alone from where the mower stands in front of the station, without map or position (the reason TEST at DOCKING). Beside the start of the line, up to 0.3 m, it first drives away from the station, at most 0.3 m past that start, to steer onto the line, once per try",
+      "description": "Docks by the dock camera alone from where the mower stands in front of the station, without map or position (the reason TEST at DOCKING). From beside the line, up to 0.11 m by the marker and at least 0.6 m from the station, it first drives away from it, at most 0.3 m past the start of the line, to steer onto the line, once per try; farther beside it the marker would get out of sight on that way",
       "params": "#/$defs/docking.test.params",
       "refused": "DRIVE_REFUSED",
       "result": "#/$defs/docking.test.result"
@@ -31268,7 +31268,7 @@
       "result": "#/$defs/docking.start.result"
     },
     "docking.test": {
-      "description": "Docks by the dock camera alone from where the mower stands in front of the station, without map or position (the reason TEST at DOCKING). Beside the start of the line, up to 0.3 m, it first drives away from the station, at most 0.3 m past that start, to steer onto the line, once per try",
+      "description": "Docks by the dock camera alone from where the mower stands in front of the station, without map or position (the reason TEST at DOCKING). From beside the line, up to 0.11 m by the marker and at least 0.6 m from the station, it first drives away from it, at most 0.3 m past the start of the line, to steer onto the line, once per try; farther beside it the marker would get out of sight on that way",
       "home_only": true,
       "node": "mowbite_logic",
       "offered": "only where the platform has a dock marker",

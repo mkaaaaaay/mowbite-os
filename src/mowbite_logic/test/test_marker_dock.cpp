@@ -232,6 +232,38 @@ TEST(MarkerDocking, MapLegsStayAsTheyWere) {
   EXPECT_NEAR(docking.Contact().poses.front().x, -0.75, 1e-9);
 }
 
+// By the marker alone only from where it stays in the view of the camera, whatever the approach distance; else, with
+// the map to go back to, from as far beside the line as before. Always away from the station, askew at most 20 deg.
+TEST(MarkerDocking, RealignsAwayFromTheStation) {
+  const DockingSequence docking = StationDocking();
+  EXPECT_FALSE(docking.Realign(-0.8, 0.12, M_PI, true));
+  EXPECT_TRUE(docking.Realign(-0.8, 0.25, M_PI, false));
+  EXPECT_FALSE(docking.Realign(-0.8, 0.31, M_PI, false));
+  EXPECT_TRUE(docking.Realign(-0.61, 0.1, M_PI, true));
+  EXPECT_FALSE(docking.Realign(-0.59, 0.1, M_PI, true));
+  EXPECT_FALSE(docking.Realign(-0.61, 0.1, M_PI, false));
+  for (const double askew : {-1.0, 1.0}) {
+    EXPECT_TRUE(docking.Realign(-0.8, 0.1, M_PI + askew * Rad(19), true));
+    EXPECT_FALSE(docking.Realign(-0.8, 0.1, M_PI + askew * Rad(21), true));
+  }
+  EXPECT_FALSE(docking.Realign(-0.8, 0.1, 0.0, true));
+  DockConfig shorter;
+  shorter.approach_distance = 0.5;
+  const DockingSequence near = MarkerDocking(shorter, UndockConfig(), true, Tron());
+  EXPECT_FALSE(near.Realign(-0.5, 0.1, M_PI, true));
+  EXPECT_TRUE(near.Realign(-0.5, 0.1, M_PI, false));
+  for (const bool contacts_back : {true, false}) {
+    const auto leg = MarkerDocking(DockConfig(), UndockConfig(), contacts_back, Tron())
+                         .Realign(-0.8, 0.1, contacts_back ? M_PI : 0.0, true);
+    ASSERT_TRUE(leg);
+    EXPECT_NEAR(leg->poses.front().x, -0.8, 1e-9);
+    EXPECT_NEAR(leg->poses.back().x, -1.1, 1e-9);
+    // Forwards with the contacts at the back, backwards with them in front.
+    EXPECT_EQ(leg->reverse, !contacts_back);
+    EXPECT_NEAR(std::cos(leg->poses.back().heading), contacts_back ? -1.0 : 1.0, 1e-9);
+  }
+}
+
 // No guided part before the blind one where the gate lies within it.
 TEST(MarkerDocking, NoCloseLegWhereTheGateIsBlind) {
   MarkerConfig blind = Tron();

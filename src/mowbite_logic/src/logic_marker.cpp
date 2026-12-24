@@ -237,9 +237,10 @@ void DockingPart::NextMarkerTry(CoreAccess core) {
     }
     return;
   }
+  const double lateral = core.config().marker.cross_track / 2;
   if (docking_test_ && !marker_started_) {
-    const std::string problem =
-        TestStartProblem(marker_legs_, core.config().marker, p, core.config().marker.cross_track / 2);
+    if (test_run_ <= 1) test_start_along_ = std::max(marker_legs_.Along(p.x, p.y), 0.0);
+    const std::string problem = TestStartProblem(marker_legs_, core.config().marker, p, lateral);
     if (!problem.empty()) {
       if (RealignByMarker(core, p)) return;
       const Reason why = Reason("dock_failed", "Docking test refused: " + problem).With("cause", "TEST_START");
@@ -247,16 +248,21 @@ void DockingPart::NextMarkerTry(CoreAccess core) {
       CountDockingFailure(core, why, true);
       return;
     }
-    if (test_run_ <= 1) test_start_along_ = std::max(marker_legs_.Along(p.x, p.y), 0.0);
   }
   DockingLeg leg = marker_legs_.FirstLeg(p.x, p.y, p.heading);
+  // Stopped after the realign on the line behind its start: on from there.
+  if (leg.kind == DockingLeg::Kind::kApproach && realigned_) {
+    if (auto on = marker_legs_.LineAfterRealign(p.x, p.y, p.heading, lateral)) leg = std::move(*on);
+  }
   // Beside the start of the line, where the map may well say the mower is at it, or at it but more than half of the
-  // limit of the line beside it (the line would end at once): away from the station along the line and onto it.
-  const bool beside = leg.kind == DockingLeg::Kind::kLine &&
-                      std::abs(marker_legs_.Across(p.x, p.y)) > core.config().marker.cross_track / 2;
+  // limit of the line beside it (the line would end at once): away from the station along the line and onto it. In
+  // docking.test the check of the start above decides: what it lets pass at the start of the line is within the error
+  // of the direction of the marker, and a longer way along the line takes over more of that.
+  const bool beside = !docking_test_ && leg.kind == DockingLeg::Kind::kLine &&
+                      std::abs(marker_legs_.Across(p.x, p.y)) > lateral;
   if ((leg.kind == DockingLeg::Kind::kApproach || beside) && RealignByMarker(core, p)) return;
   // In the station frame there is no way over the areas: the try fails, and the next one goes to the approach point by
-  // the map. In docking.test the start check above refused it already.
+  // the map.
   if (leg.kind == DockingLeg::Kind::kApproach) {
     char text[240];
     std::snprintf(text, sizeof(text),
@@ -276,14 +282,14 @@ void DockingPart::NextMarkerTry(CoreAccess core) {
 
 bool DockingPart::RealignByMarker(CoreAccess core, const DockPoseSample& p) {
   if (realigned_) return false;
-  std::optional<DockingLeg> realign = marker_legs_.Realign(p.x, p.y, p.heading);
+  std::optional<DockingLeg> realign = marker_legs_.Realign(p.x, p.y, p.heading, docking_test_);
   if (!realign) return false;
   realigned_ = marker_started_ = true;
   docking_checked_ = false;
   char text[160];
   std::snprintf(text, sizeof(text),
-                "Docking: by the marker %.2f m beside the start of the line, back %.2f m along it to steer onto it",
-                std::abs(marker_legs_.Across(p.x, p.y)), marker_legs_.RealignBack());
+                "Docking: by the marker %.2f m beside the line, %.2f m away from the station to steer onto it",
+                std::abs(marker_legs_.Across(p.x, p.y)), marker_legs_.Along(p.x, p.y) + marker_legs_.RealignBack());
   core.Notify(text);
   SetDockingLeg(core, std::move(*realign));
   return true;

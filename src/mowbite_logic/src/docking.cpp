@@ -26,6 +26,11 @@ constexpr double kAtApproachHeading = 20.0 * M_PI / 180.0;
 // marker.
 constexpr double kRealignBack = 0.3;
 constexpr double kRealignRangeMargin = 0.1;
+// By the marker alone a realign begins at least kInViewDistance m from the station and at most kInViewAcross m beside
+// the line: steering onto it (approach_angle and approach_distance of the follower) turns the camera away from the
+// marker, which stays in its view (32 degrees either way, Tron) within these.
+constexpr double kInViewDistance = 0.6;
+constexpr double kInViewAcross = 0.11;
 
 double Normalize(double angle) {
   return std::atan2(std::sin(angle), std::cos(angle));
@@ -200,10 +205,12 @@ double DockingSequence::RealignBack() const {
   return std::min(kRealignBack, station_frame_->range - config_.approach_distance - kRealignRangeMargin);
 }
 
-std::optional<DockingLeg> DockingSequence::Realign(double x, double y, double heading) const {
+std::optional<DockingLeg> DockingSequence::Realign(double x, double y, double heading, bool in_view) const {
   const double back = RealignBack();
   const double along = Along(x, y);
-  if (back < 2 * kPoseSpacing || along < -back || along > kOutMin || std::abs(Across(x, y)) > kOnLineAcross ||
+  const double nearest = in_view ? config_.approach_distance - kInViewDistance : kOutMin;
+  const double across = in_view ? kInViewAcross : kOnLineAcross;
+  if (back < 2 * kPoseSpacing || along < -back || along > nearest + 1e-9 || std::abs(Across(x, y)) > across + 1e-9 ||
       std::abs(Normalize(heading - facing_)) > kOnLineAngle) {
     return std::nullopt;
   }
@@ -216,6 +223,15 @@ std::optional<DockingLeg> DockingSequence::Realign(double x, double y, double he
   // It starts beside the line, at most kOnLineAcross.
   leg.max_cross_track = std::max(leg.max_cross_track, kOnLineAcross);
   return leg;
+}
+
+std::optional<DockingLeg> DockingSequence::LineAfterRealign(double x, double y, double heading, double lateral) const {
+  const double along = Along(x, y);
+  if (along >= -kOutMin || along < -RealignBack() - kOutMin || std::abs(Across(x, y)) > lateral ||
+      std::abs(Normalize(heading - facing_)) >= kAtApproachHeading) {
+    return std::nullopt;
+  }
+  return Line(along);
 }
 
 bool DockingSequence::Split() const {

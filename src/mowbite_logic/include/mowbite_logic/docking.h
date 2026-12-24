@@ -140,9 +140,14 @@ class DockingSequence {
   DockingLeg Line(double from = 0.0) const;
   // In the station frame, from base_link at (x, y) facing heading beside the start of the line, where the line may
   // not begin: away from the station along the line to RealignBack() m before the approach point, steering onto it;
-  // none elsewhere or without room in the range of the marker.
-  std::optional<DockingLeg> Realign(double x, double y, double heading) const;
+  // none elsewhere or without room in the range of the marker. in_view: only from where the marker stays in the view of
+  // the camera on that way, also a little nearer to the station than the start of the line (from there the marker of
+  // the Tron gives no direction, only up to 0.8 m from the camera).
+  std::optional<DockingLeg> Realign(double x, double y, double heading, bool in_view) const;
   double RealignBack() const;
+  // Stopped behind the start of the line after a realign, at most lateral m beside the line and facing along it: the
+  // line from there; none elsewhere.
+  std::optional<DockingLeg> LineAfterRealign(double x, double y, double heading, double lateral) const;
   // From the gate: kClose where the contact stretch is split, else kContact.
   DockingLeg AfterGate() const;
   DockingLeg Close() const;

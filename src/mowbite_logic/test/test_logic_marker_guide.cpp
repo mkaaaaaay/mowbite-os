@@ -248,6 +248,11 @@ TEST(LogicMarkerGuide, BesideTheStartItBacksOffOntoTheLine) {
     EXPECT_TRUE(line.reverse);
     EXPECT_NEAR(line.max_cross_track, 0.10, 1e-9);
   }
+  // Also from farther beside it than docking.test, where the map is not sure enough to say no.
+  TestCore far = AtTheApproachPoint(Tron(), 0.12f);
+  far.OnDockMarker(Message(100.4, kMeasuring, true, false));
+  far.OnDockPose(ByMarker(100.5, -0.2, 0.2));
+  Take(far, DockingLeg::Kind::kRealign, LegFrame::kDock);
   // Within half of it the line at once.
   TestCore core = AtTheApproachPoint();
   core.OnDockMarker(Message(100.4, kMeasuring, true, false));

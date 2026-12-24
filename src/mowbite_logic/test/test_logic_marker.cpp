@@ -389,7 +389,7 @@ TEST(LogicMarker, BesideTheLineRefused) {
 
 // Put down a little beside the start of the line it steers onto it like docking.start, once per try.
 TEST(LogicMarker, BesideTheStartItSteersOntoTheLine) {
-  for (const double beside : {0.11, 0.25}) {
+  for (const double beside : {0.07, 0.11}) {
     TestCore core = Started();
     See(core, -0.8, beside);
     const DockingLeg realign = core.TakeDockingLeg().value_or(DockingLeg());
@@ -421,8 +421,80 @@ TEST(LogicMarker, BesideTheStartItSteersOntoTheLine) {
   EXPECT_NE(failed.details["message"].get<std::string>().find("neither on the line"), std::string::npos);
 }
 
+// The marker gives the Tron its direction only nearer to the station than the start of the line: from there it steers
+// onto the line as well, over the longer way.
+TEST(LogicMarker, NearerThanTheStartItSteersOntoTheLineToo) {
+  for (const auto& [x, beside] : {std::pair{-0.65, 0.1}, std::pair{-0.61, -0.06}}) {
+    TestCore core = Started();
+    See(core, x, beside);
+    const DockingLeg realign = core.TakeDockingLeg().value_or(DockingLeg());
+    ASSERT_EQ(realign.kind, DockingLeg::Kind::kRealign) << x;
+    EXPECT_FALSE(realign.reverse);
+    EXPECT_NEAR(realign.poses.front().x, x, 1e-9);
+    EXPECT_NEAR(realign.poses.back().x, -1.1, 1e-9);
+    for (const auto& pose : realign.poses) EXPECT_NEAR(pose.y, 0.0, 1e-9);
+    core.OnDockPose(Pose(102.0, -1.1));
+    core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+    Take(core, DockingLeg::Kind::kLine);
+  }
+  // Nearer still only straight in front of the station.
+  for (const double x : {-0.58, -0.5}) {
+    TestCore core = Started();
+    See(core, x, 0.1);
+    EXPECT_FALSE(core.TakeDockingLeg()) << x;
+    EXPECT_EQ(Failed(core).details["cause"], "TEST_START");
+  }
+}
+
+// What lies within the error of the direction of the marker begins the line where it stands: over the longer way of
+// steering onto it the mower would take over more of that error.
+TEST(LogicMarker, WithinTheErrorOfTheDirectionTheLineBeginsAtOnce) {
+  for (const auto& [beside, kind] :
+       {std::pair{0.07, DockingLeg::Kind::kLine}, std::pair{0.11, DockingLeg::Kind::kRealign}}) {
+    TestCore core = Started();
+    core.OnDockMarker(Message(100.4, kMeasuring, true, true));
+    DockPoseSample pose = Pose(100.5, -0.8, beside);
+    pose.heading_accuracy = 0.07f;
+    core.OnDockPose(pose);
+    const auto leg = core.TakeDockingLeg();
+    ASSERT_TRUE(leg);
+    EXPECT_EQ(leg->kind, kind) << beside;
+  }
+}
+
+// Stopped behind the start of the line after steering onto it: on along the line from there.
+TEST(LogicMarker, StoppedBehindTheStartOfTheLineItGoesOn) {
+  struct Case {
+    double x, beside;
+    bool on;
+  };
+  for (const Case& c : {Case{-1.02, 0.02, true}, Case{-1.02, 0.07, false}, Case{-1.25, 0.0, false}}) {
+    TestCore core = Started();
+    See(core, -0.8, 0.11);
+    EXPECT_TRUE(core.TakeDockingLeg());
+    core.OnDockPose(Pose(102.0, -1.1));
+    core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+    Take(core, DockingLeg::Kind::kLine);
+    core.OnDockPose(Pose(103.0, c.x, c.beside));
+    core.OnDockingLegEnded(LegEnd::kGps, Reason("POSITION_ACCURACY", "the pose is not good"));
+    for (int i = 0; i < 12; i++) {
+      core.OnDockPose(Pose(104.0 + i, c.x, c.beside));
+      core.OnTick(104.0 + i);
+    }
+    if (c.on) {
+      const DockingLeg line = Take(core, DockingLeg::Kind::kLine);
+      ASSERT_FALSE(line.poses.empty());
+      EXPECT_NEAR(line.poses.front().x, c.x, 1e-9);
+    } else {
+      EXPECT_FALSE(core.TakeDockingLeg()) << c.x << " " << c.beside;
+      EXPECT_FALSE(Failed(core).details.contains("cause"));
+    }
+  }
+}
+
+// Farther beside the marker would leave the view of the camera on the way onto the line.
 TEST(LogicMarker, TooFarBesideOrAskewItIsRefused) {
-  for (const auto& [y, heading] : {std::pair{0.35, M_PI}, std::pair{0.11, M_PI - 0.4}}) {
+  for (const auto& [y, heading] : {std::pair{0.13, M_PI}, std::pair{0.35, M_PI}, std::pair{0.11, M_PI - 0.4}}) {
     TestCore core = Started();
     See(core, -0.8, y, heading);
     EXPECT_FALSE(core.TakeDockingLeg());
@@ -684,6 +756,27 @@ TEST(LogicMarkerSeries, EveryRunMaySteerOntoTheLine) {
   DockFrom(core, 102.0);
   OutAndSeeBeside(core, 130.0, 0.11);
   steered(131.0);
+}
+
+// The next run begins where the first one did, also when that one steered onto the line: from the start of the line the
+// marker may give no direction.
+TEST(LogicMarkerSeries, AfterSteeringOntoTheLineTheNextRunBeginsAtTheSamePlace) {
+  TestCore core = Ready();
+  EXPECT_TRUE(Series(core, 2).accepted);
+  core.OnTick(100.0);
+  See(core, -0.65, 0.08);
+  const auto leg = core.TakeDockingLeg();
+  ASSERT_TRUE(leg);
+  ASSERT_EQ(leg->kind, DockingLeg::Kind::kRealign);
+  core.OnDockPose(Pose(101.0, -1.1));
+  core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  Take(core, DockingLeg::Kind::kLine);
+  DockFrom(core, 102.0);
+  EXPECT_TRUE(core.TakeChargeOff());
+  core.OnChargeOff(true, "");
+  const DockingLeg out = Take(core, DockingLeg::Kind::kOut);
+  ASSERT_FALSE(out.poses.empty());
+  EXPECT_NEAR(out.poses.back().x, -0.65, 0.02);
 }
 
 TEST(LogicMarkerSeries, TheFirstFailureEndsItWithoutAnotherTry) {
