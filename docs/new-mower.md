@@ -784,6 +784,9 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
     than 15 s counts as a dead unit), `state` (`up`, `held`, or `down`), a `reason` when `held` (`SETUP_AP`,
     `RADAR_CHANNEL`, `NO_UPLINK`, `AP_FAILED`, `HELPER_FAILED`, or `KEY_UNSUPPORTED`), and the connected client count
     with no other client details.
+  - **Driver:** With the `bcmdhd` driver (AP6256 and similar), load it with `disable_proptx=1` (Tron:
+    `/etc/modprobe.d/mowbite-wlan.conf`). Otherwise opening the access point turns on a transmit flow control that can
+    block all sending on the home Wi-Fi until the access point closes.
   - **Router check:** Nothing to do for the platform: while the access point is up, `mowbite-host` pings the router over
     `uplink_wifi` (`host/mowbite_host/router.py`). A silent router closes the access point, and the home Wi-Fi is
     connected again through NetworkManager while the mower is at rest.

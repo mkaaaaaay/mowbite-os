@@ -730,6 +730,11 @@ class TestFiles(unittest.TestCase):
         with open(TOOL) as f:
             self.assertIn("HELPER_STATE=${HOTSPOT_HELPER_STATE:-/run/mowbite-repeater/state.json}", f.read())
 
+    def test_the_wlan_driver_runs_without_its_flow_control(self):
+        with open(os.path.join(FILES, "etc", "modprobe.d", "mowbite-wlan.conf")) as f:
+            lines = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+        self.assertEqual(lines, ["options bcmdhd disable_proptx=1"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -66,6 +66,9 @@ test "$(stat_of /usr/lib/mowbite/kernel-write)" = "0755 0:0"; result "kernel-wri
 "$DEBUGFS" -c -R "cat /usr/lib/mowbite/tron-hwinit" "$IMG" 2>/dev/null \
     | grep -q '^FACTORY=/run/mowbite/stereo-factory-calibration$'
 result "tron-hwinit: copies the stereo factory calibration" $?
+"$DEBUGFS" -c -R "cat /etc/modprobe.d/mowbite-wlan.conf" "$IMG" 2>/dev/null \
+    | grep -qx 'options bcmdhd disable_proptx=1'
+result "WLAN driver without its flow control" $?
 # The hardware stays off until the setup: the defaults say so and the settings of the image change nothing.
 "$DEBUGFS" -c -R "cat /usr/lib/mowbite/os.defaults" "$IMG" 2>/dev/null | grep -qx 'MOWBITE_HARDWARE=false'
 result "os.defaults: MOWBITE_HARDWARE=false" $?
