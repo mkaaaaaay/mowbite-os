@@ -10,10 +10,18 @@
 # The base image of the installer: no vendor parts, keys or password, a reserved pack file (/var/lib/mowbite/pack,
 # 256 MiB, unpacked by mowbite-unpack on the first boot), <new .img>.json with the byte ranges it covers and <new .img>.zst,
 # the image as a release carries it.
+#   make-image.sh --update <base .tar> <out dir>
+# The same system as the package for the app (make-update.py), unsigned.
 # Prints no secrets; work files lie next to the image and are removed at the end.
 set -euo pipefail
 INSTALLER=
-if [ "${1:-}" = --installer ]; then
+UPDATE=
+if [ "${1:-}" = --update ]; then
+    INSTALLER=1
+    UPDATE=${3:?out dir}
+    test -d "$UPDATE"
+    set -- "${2:?base .tar of build-base.sh}" - - - "$UPDATE/unused.img"
+elif [ "${1:-}" = --installer ]; then
     INSTALLER=1
     set -- "${2:?base .tar of build-base.sh}" - - - "${3:?new .img}"
 fi
@@ -162,6 +170,10 @@ if [ -n "$INSTALLER" ]; then
     # SSH is off until the owner switches it on (host.ssh): the socket is not enabled, as after systemctl disable.
     tar -f "$work/all.tar" --delete ./etc/systemd/system/sockets.target.wants/ssh.socket \
         ./etc/systemd/system/ssh.service.requires/ssh.socket
+    if [ -n "$UPDATE" ]; then
+        python3 -I "$HERE/make-update.py" "$work/all.tar" "$UPDATE"
+        exit
+    fi
     # Filled with the mark instead of zeros: mke2fs leaves zero blocks out, the pack needs them all.
     mkdir -p "$work/k/var/lib/mowbite"
     python3 -I -B - "$HERE/files/usr/lib/mowbite/unpack" "$work/k/$PACK" "$PACK_LEN" <<'PY'

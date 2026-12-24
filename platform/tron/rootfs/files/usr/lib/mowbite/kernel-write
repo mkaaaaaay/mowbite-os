@@ -1,13 +1,15 @@
 #!/usr/bin/python3 -I
 """Kernel updates from the app on the Tron, run as root: the only writer of the recovery partition, and the starter
-that picks the kernel early in each start. boot holds the fixed MowBite kernel the installer put there and is never
-written here; recovery takes the kernel from the app. A selection on /userdata names it with the sha256 of its image
-and the starts it has left. Under the boot kernel, `start` counts one start down and then restarts into recovery,
-only while starts are left and recovery reads back to that sha256; otherwise the boot kernel stays. A new kernel has
-one start; `confirm` under it, once the host found it healthy, gives it TRIES. U-Boot does not fall back from a
-broken kernel, so boot, the kernel that always starts, is never part of an update. An install puts the vendor kernel
-back into boot; under that one `start` drops the selection, which is of the system before. A crash record of
-mowbite-crash goes over the restart into recovery in the state folder, for the first start that goes on.
+that picks the kernel early in each start. boot holds the fixed kernel, the vendor's or the MowBite one the installer
+put there, and is never written here; recovery takes the kernel from the app. A selection on /userdata names it with the
+sha256 of its image and the starts it has left. Under the boot kernel, `start` counts one start down and then restarts
+into recovery, only while starts are left and recovery reads back to that sha256; otherwise the boot kernel stays. A new
+kernel has one start; `confirm` under it, once the host found it healthy, gives it TRIES. U-Boot does not fall back from
+a broken kernel, so boot, the kernel that always starts, is never part of an update. An install puts the vendor kernel
+back into boot and writes the rootfs anew; under that kernel `start` drops a selection whose modules are not the ones
+stage put on this rootfs, as it is of the system before. The restart into recovery takes no start off a second base
+system (base_init.sh). A crash record of mowbite-crash goes over the restart into recovery in the state folder, for the
+first start that goes on.
 It trusts no caller: stage copies the kernel package (platform/tron/kernel/package.sh: kernel.json, boot.itb,
 modules.tar) and the signature beside it (<package>.sig) to its own place and reads nothing of it before that
 signature holds for mowbite-kernel. What comes out of the package has to be what its kernel.json names (size, sha256).
@@ -89,6 +91,10 @@ TRIAL_NOTE = "/etc/mowbite/kernel-trial.json"
 # The crash of the start before (mowbite-crash): MowBite OS holds for it.
 CRASH_RECORD = "/run/mowbite/crash"
 MODULES = "/usr/lib/modules"
+# In the modules stage put there: an install, which writes the rootfs anew, leaves none.
+FROM_APP = ".from-app"
+# "<id> <starts left> <trial|kept>" per line, the second base systems base_init.sh starts.
+BASE_SELECT = "/.partition/systems/select"
 RELEASE = re.compile(r"[0-9][0-9.]*-[0-9]+-mowbite")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 META_KEYS = {"schema", "platform", "release", "inputs", "boot_itb", "modules_tar", "approved"}
@@ -543,6 +549,8 @@ def install_modules(tar_path, release):
             with t.extractfile(m) as src, open(dest, "wb") as dst:
                 shutil.copyfileobj(src, dst, CHUNK)
             os.chmod(dest, 0o644)
+    with open(os.path.join(tmp, FROM_APP), "x"):
+        pass
     os.sync()
     shutil.rmtree(final, ignore_errors=True)
     os.rename(tmp, final)
@@ -769,12 +777,9 @@ def drop_staging():
 def _stage(package):
     if not ROOT and not os.path.ismount("/userdata"):
         raise Refused("DEVICE", "/userdata is not mounted")
-    now = running()
-    if not RELEASE.fullmatch(now):
-        raise Refused("NOT_MOWBITE_KERNEL", f"the running kernel {now} is no MowBite kernel: the installer brings it")
-    fixed_kernel = boot_release()
-    if not fixed_kernel or not RELEASE.fullmatch(fixed_kernel):
-        raise Refused("NOT_MOWBITE_KERNEL", f"boot holds {fixed_kernel}, no MowBite kernel: the installer brings it")
+    now, fixed_kernel = running(), boot_release()
+    if not fixed_kernel:
+        raise Refused("DEVICE", "boot names no kernel to come back to")
 
     drop_staging()
     os.makedirs(state_dir(), 0o700, exist_ok=True)
@@ -920,6 +925,26 @@ def trial_mark(now, sel, reason):
     return None
 
 
+def of_this_system(sel):
+    return os.path.lexists(p(f"{MODULES}/{sel['release']}/{FROM_APP}"))
+
+
+def give_back_start():
+    """This start goes on in recovery, where base_init.sh takes one off the second base system again. The starts of the
+    kernel bound how often."""
+    with contextlib.suppress(OSError):
+        with open(p("/proc/self/mountinfo")) as f:
+            root = [line.split()[3] for line in f if line.split()[4] == "/"][-1:]
+        name = root[0].removeprefix("/systems/") if root else ""
+        with open(p(BASE_SELECT)) as f:
+            rows = [line.split() for line in f]
+        for row in rows:
+            if len(row) == 3 and row[0] == name and row[1].isdigit():
+                row[1] = str(int(row[1]) + 1)
+                write_file(p(BASE_SELECT), "".join(" ".join(x) + "\n" for x in rows).encode())
+                break
+
+
 def start():
     """Early in each start, after mowbite-crash and before the host: under the boot kernel, one start of the selected
     kernel is counted down and the mower restarts into recovery; any doubt keeps the boot kernel."""
@@ -927,8 +952,10 @@ def start():
     try:
         check_state()
         if not RELEASE.fullmatch(now):
-            # The vendor kernel runs: an install put it back into boot, and a selection is of the system before it.
-            drop_select()
+            with contextlib.suppress(Refused):
+                sel = load_select()
+            if sel is None or not of_this_system(sel):
+                drop_select()
         sel = load_select()
         if sel is None:
             reason = "NO_SELECTION"
@@ -946,6 +973,7 @@ def start():
             save_crash()
             sel["left"] -= 1
             write_select(sel)
+            give_back_start()
             decision = "recovery"
     except Refused as e:
         reason = e.code
@@ -993,7 +1021,7 @@ def deadline():
         out["reason"] = "NOT_SELECTED"
     else:
         fixed_kernel = boot_release()
-        if not fixed_kernel or not RELEASE.fullmatch(fixed_kernel) or fixed_kernel == now:
+        if not fixed_kernel or fixed_kernel == now:
             out["reason"] = "BOOT_KERNEL"
         else:
             # What cannot be written, as on a full /userdata, does not keep the mower here: start counted this start.

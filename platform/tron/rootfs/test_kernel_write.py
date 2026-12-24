@@ -1256,6 +1256,7 @@ class KernelWrite(unittest.TestCase):
                 self.ok("cleanup")
                 change()
                 put(self.dev("mmcblk0p3"), self.vendor)
+                os.unlink(self.path("usr/lib/modules", NEW, kw.FROM_APP))
                 with open(self.path("etc/mowbite/kernel-trial.json"), "w") as f:
                     json.dump({"release": NEW}, f)
                 self.run_kernel("5.10.209")
@@ -1306,10 +1307,59 @@ class KernelWrite(unittest.TestCase):
         out = self.refused("NOT_APPROVED", "stage", self.package)
         self.assertIn("no update kept the board", out["message"])
 
-    def test_only_with_mowbite_kernels_running_and_in_boot(self):
-        before = self.flash()
+    def with_vendor_boot(self):
+        put(self.dev("mmcblk0p3"), self.vendor)
         self.run_kernel("5.10.209")
-        self.refused("NOT_MOWBITE_KERNEL", "stage", self.package)
+
+    def test_the_vendor_kernel_in_boot_starts_the_one_from_the_app(self):
+        self.with_vendor_boot()
+        before = self.flash()
+        self.ok("stage", self.package)
+        self.ok("recovery")
+        self.assertEqual({k: v for k, v in self.flash().items() if k != "mmcblk0p4"},
+                         {k: v for k, v in before.items() if k != "mmcblk0p4"})
+        self.assertEqual(self.start(), ("recovery", None, True))
+        self.run_kernel(NEW)
+        self.assertEqual(self.start(), ("selected", None, False))
+        self.assertTrue(os.path.exists(self.path("run/mowbite/kernel-trial")))
+        self.ok("confirm")
+        self.ok("cleanup")
+        self.run_kernel("5.10.209")
+        self.assertEqual(self.start(), ("recovery", None, True))
+        self.assertEqual(self.selection()["left"], 2)
+
+    def test_back_to_the_vendor_kernel_at_the_deadline(self):
+        self.with_vendor_boot()
+        self.ok("stage", self.package)
+        self.ok("recovery")
+        self.start()
+        self.run_kernel(NEW)
+        self.assertEqual(self.deadline(), ("boot", "DEADLINE", "boot"))
+        self.run_kernel("5.10.209")
+        self.assertEqual(self.start(), ("boot", "COUNT_EXHAUSTED", False))
+        self.assertFalse(os.path.exists(self.path("run/mowbite/kernel-trial")))
+        self.assertEqual(self.deadline(), (None, "NOT_SELECTED", None))
+
+    def test_the_restart_into_recovery_takes_no_start_off_the_base(self):
+        self.installed()
+        path = self.path(".partition/systems/select")
+        os.makedirs(os.path.dirname(path))
+        for root, runs, after in (("/systems/0123456789ab", OLD, "0123456789ab 1 trial\nfedcba987654 3 kept\n"),
+                                  ("/", OLD, "0123456789ab 0 trial\nfedcba987654 3 kept\n"),
+                                  ("/systems/0123456789ab", NEW, "0123456789ab 0 trial\nfedcba987654 3 kept\n")):
+            with self.subTest(root=root, runs=runs):
+                with open(path, "w") as f:
+                    f.write("0123456789ab 0 trial\nfedcba987654 3 kept\n")
+                os.makedirs(self.path("proc/self"), exist_ok=True)
+                with open(self.path("proc/self/mountinfo"), "w") as f:
+                    f.write(f"9 1 179:6 / /.partition rw - ext4 /dev/x rw\n1 1 179:6 {root} / rw - ext4 /dev/x rw\n")
+                self.select(left=3)
+                self.run_kernel(runs)
+                self.assertEqual(self.start()[0], "recovery" if runs == OLD else "selected")
+                self.assertEqual(read(path).decode(), after)
+
+    def test_a_kernel_here_already_is_not_staged(self):
+        before = self.flash()
         self.run_kernel(NEW)
         self.refused("SAME_KERNEL", "stage", self.package)
         self.run_kernel(OLD)
@@ -1320,8 +1370,8 @@ class KernelWrite(unittest.TestCase):
         self.run_kernel(OLD)
         self.assert_untouched(before)
         self.write_package()
-        put(self.dev("mmcblk0p3"), self.vendor[:256 << 10])
-        self.refused("NOT_MOWBITE_KERNEL", "stage", self.package)
+        put(self.dev("mmcblk0p3"), bytes(64))
+        self.refused("DEVICE", "stage", self.package)
 
     def test_partitions_only_at_their_factory_layout(self):
         for name, broken in (
