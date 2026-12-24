@@ -28,7 +28,7 @@ import shutil
 import threading
 import time
 
-from mowbite_host import Aborted, Refused, bundle, command, compat, files, gate, installer, kernel, trial
+from mowbite_host import Aborted, Refused, bundle, command, compat, files, gate, installer, kernel
 
 KERNEL = bundle.KERNEL
 NAME = "MowBite Kernel"
@@ -201,12 +201,7 @@ class KernelUpdates:
             seen = self._kernel_ready(confirm)
             if seen.get("running") not in (seen["boot"], kernel.selected(seen)):
                 raise Refused("BUSY", f"the kernel {seen.get('running')} runs on trial: start the mower again first")
-            if kernel.trial_open(self.paths, seen):
-                raise Refused("BUSY", "a kernel on trial of the installer waits in recovery")
-            if os.path.lexists(self.paths.os.pending):
-                raise Refused("BUSY", "the switch of MowBite OS has not ended yet")
-            if trial.active(self.paths):
-                raise Refused("BUSY", "the first installation is still on trial")
+            self._refuse_open_switches(seen)
             candidate = self._pick(KERNEL, revision)
             self._run("update", lambda: self._install_kernel(candidate, seen.get("running")))
 
@@ -290,7 +285,7 @@ class KernelUpdates:
 
     def _prepare_kernel(self, candidate):
         self._set_phase("verifying", component=KERNEL, revision=candidate["revision"])
-        self._check_kernel_os()
+        self._check_unfit(KERNEL, {})
         source = self.net if candidate.get("from") == "net" else self.inbox
         staged = source.stage(candidate, self._progress())
         bundle.check_platform(staged, self.platform())
@@ -321,17 +316,11 @@ class KernelUpdates:
                 undo()
                 self._release_hold()
 
-    # Refused under an OS whose hold does not last for a trial (compat.KERNEL_API).
-    def _check_kernel_os(self):
-        why = compat.reason(KERNEL, {}, self._running_meta())
-        if why:
-            raise Refused(why, compat.EXPLAIN[why])
-
     # The switch: the update is noted before anything is selected, so every later start of the host knows of it. The
     # hold with its owner shows that the OS that runs keeps it, whatever its files say.
     def _switch_kernel(self, op, release, before):
         if op == "install":
-            self._check_kernel_os()
+            self._check_unfit(KERNEL, {})
             if (files.read_json(self.paths.hold) or {}).get("owner") != compat.HOLD_OWNER:
                 raise Refused("OS_TOO_OLD", "the hold of MowBite OS names no owner")
         with self._lock:

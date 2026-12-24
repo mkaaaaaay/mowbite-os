@@ -22,7 +22,8 @@ import threading
 import time
 
 import mowbite_host
-from mowbite_host import Aborted, Refused, bundle, carrier as carriers, compat, files, gate, net, origin
+from mowbite_host import (Aborted, Refused, bundle, carrier as carriers, compat, files, gate, kernel, net, origin,
+                          trial)
 from mowbite_host.compat import app_suffices
 from mowbite_host.installer import HOLD_SECONDS, AppFiles, HostInstaller, Installer, WithPlanner, os_meta, skipped
 from mowbite_host.base_update import BASE, NAME as BASE_NAME, BaseUpdates
@@ -174,8 +175,8 @@ class Updater(KernelUpdates, BaseUpdates):
     # update.json: {auto, origin {channel, index_serial, last}, app_version, last, components {id: {serial,
     # installed_at, crashes_since_install, last_crash, blocked {revision: {reason, result?, t}}, attempts {revision: n},
     # auto_tried {revision, t}}}, no_space {free, t} | None, first, kernel {installed_at, crashes_since_install,
-    # crash_boot, blocked, fallback {reason, release, t, told} | None}, base {installed_at, blocked, last_t, fallback
-    # {reason, revision, t, told} | None}}; no_space: room in data_dir when an OS halted
+    # crash_boot, blocked, fallback {reason, release, t, told} | None}, base {confirmed {revision: t}, blocked, last_t,
+    # fallback {reason, revision, t, told} | None}}; no_space: room in data_dir when an OS halted
     # for the want of it in a switch; first: a first install from the inbox is under way.
     def _load(self):
         state = files.read_json(self.paths.state) or {}
@@ -296,8 +297,7 @@ class Updater(KernelUpdates, BaseUpdates):
         blocked = self._entry(component)["blocked"].get(best["revision"])
         if blocked is None:
             # Not kept: after an update of the OS it may fit.
-            why = (self._base_unfit(best) if component == BASE else
-                   compat.reason(component, best, self._running_meta()))
+            why = self._unfit(component, best)
             blocked = {"reason": why, "t": None} if why else None
         available = {"revision": best["revision"], "date": best.get("date", best["serial"]),
                      "min_app": best.get("min_app"), "version": best.get("version"), "blocked": blocked,
@@ -827,12 +827,30 @@ class Updater(KernelUpdates, BaseUpdates):
             # A full disk does not turn a switch that ended into a failed one.
             self._save_or_log()
 
+    # Why a bundle with this meta does not go with the installed OS or this host, None when it does.
+    def _unfit(self, component, meta):
+        if (meta.get("host") or 0) > self.serial_of("host"):
+            return "HOST_TOO_OLD"
+        return compat.reason(component, meta, self._running_meta())
+
+    def _check_unfit(self, component, meta):
+        why = self._unfit(component, meta)
+        if why:
+            raise Refused(why, compat.EXPLAIN[why])
+
+    # Nothing that starts the mower anew begins before the switches under way ended. kernels: what kernel-write tells.
+    def _refuse_open_switches(self, kernels):
+        if trial.active(self.paths):
+            raise Refused("BUSY", "the first installation is still on trial")
+        if kernel.trial_open(self.paths, kernels):
+            raise Refused("BUSY", "a kernel on trial of the installer waits in recovery")
+        if os.path.lexists(self.paths.os.pending):
+            raise Refused("BUSY", "the switch of MowBite OS has not ended yet")
+
     # Refused when the staged bundle does not go with the installed OS (not kept: another OS may take it) or with
     # this mower and its rootfs (blocked).
     def _check_fits(self, component, staged):
-        why = compat.reason(component, staged.meta, self._running_meta())
-        if why:
-            raise Refused(why, compat.EXPLAIN[why])
+        self._check_unfit(component, staged.meta)
         try:
             bundle.check_platform(staged, self.platform())
             bundle.check_base(staged, self.paths.base)

@@ -159,11 +159,8 @@ def names_in(path, component):
 
 # The index entry of a signed bundle.
 def entry_of(path, channel):
-    named = os.path.basename(path).split("-")[1:2]
-    read = {bundle.KERNEL: bundle.read_kernel_meta, bundle.BASE: bundle.read_base_meta}.get("".join(named),
-                                                                                         bundle.read_meta)
     try:
-        meta, _ = read(path)
+        meta, _ = bundle.read(path, origin.component_of(os.path.basename(path)))
         bundle.verify(path, path + ".sig", meta["component"], SIGNERS)
     except (Refused, KeyError) as why:
         raise Stop(f"{path}: {why}")

@@ -37,7 +37,7 @@ def sha256(path, size=None):
 
 
 # The component a bundle file names: mowbite-<component>-<revision>.tar.gz.
-def _component(name):
+def component_of(name):
     return name[len("mowbite-"):].split("-", 1)[0]
 
 
@@ -98,7 +98,7 @@ class Inbox:
         if key in self._read:
             return self._read[key]
         self.alive()
-        component = _component(name)
+        component = component_of(name)
         stage = self._stage(name)
         try:
             staged = bundle.stage(path, path + ".sig", component, stage, self.paths.signers)
@@ -127,7 +127,7 @@ class Inbox:
         found = []
         names = [name for name in sorted(os.listdir(self.folder))
                  if name.startswith("mowbite-") and name.endswith((".tar.gz", ".tar")) and
-                 _component(name) in bundle.MAX_BUNDLE and files.regular(os.path.join(self.folder, name))]
+                 component_of(name) in bundle.MAX_BUNDLE and files.regular(os.path.join(self.folder, name))]
         # Only bundles still in the inbox stay remembered.
         self._read = {key: value for key, value in self._read.items() if key[0] in names}
         for name in names:

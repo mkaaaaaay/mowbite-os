@@ -22,6 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, ".."), os.path.join(HERE, "../boot")]
 import support  # noqa: E402
 from mowbite_boot import OPT, VAR  # noqa: E402
+from mowbite_host import bundle  # noqa: E402
 from mowbite_host.paths import PLACES  # noqa: E402
 
 PROGRAMS = os.path.join(HERE, "../mowbite_host/programs")
@@ -173,6 +174,13 @@ class Mower(unittest.TestCase):
     def chosen(self, package=None):
         self.assertEqual(self.call("choose", self.staged(package)), {"id": self.id})
         return self.id
+
+
+class Limits(unittest.TestCase):
+    def test_the_host_and_base_write_take_the_same_packages(self):
+        self.assertEqual((bw.MAX_PACKAGE, bw.MAX_JSON, bw.MAX_SIGNATURE, tuple(bw.PACKAGE_FILES), bw.ID.pattern),
+                         (bundle.MAX_BUNDLE[bundle.BASE], bundle.MAX_JSON, bundle.MAX_SIGNATURE, bundle.BASE_FILES,
+                          bundle.BASE_ID.pattern))
 
 
 class Stage(Mower):

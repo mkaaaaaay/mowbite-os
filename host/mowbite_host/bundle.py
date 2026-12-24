@@ -151,8 +151,13 @@ def _copies(src, signature, stage_dir, limit, progress=None):
     return path
 
 
+# (meta, unpacked size) of a bundle of component.
+def read(path, component):
+    return {KERNEL: read_kernel_meta, BASE: read_base_meta}.get(component, read_meta)(path)
+
+
 def _checked(path, component):
-    meta, size = {KERNEL: read_kernel_meta, BASE: read_base_meta}.get(component, read_meta)(path)
+    meta, size = read(path, component)
     if meta["component"] != component:
         raise Refused("BAD_BUNDLE", f"the bundle is of {meta['component']}, not of {component}")
     return Bundle(path, meta, size)

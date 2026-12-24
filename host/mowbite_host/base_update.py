@@ -20,7 +20,7 @@ import os
 import threading
 import time
 
-from mowbite_host import Refused, base, bundle, compat, files, kernel, kernel_update, trial
+from mowbite_host import Refused, base, bundle, compat, files, kernel, kernel_update
 from mowbite_host.kernel_update import CONFIRM_UNTIL, RESTART_GRACE, Failed
 
 BASE = bundle.BASE
@@ -67,19 +67,19 @@ class BaseUpdates:
 
     # A step of base_write; what is there is asked anew after it.
     def _base_call(self, step, *args):
-        self._base_asked = False
-        return self.base_writer.call(step, *args)
+        try:
+            return self.base_writer.call(step, *args)
+        finally:
+            if step != "status":
+                self._base_asked = False
 
     # The same, for a step whose refusal changes nothing in what the host does next.
     def _base_try(self, step, *args):
         try:
-            return self.base_writer.call(step, *args)
+            return self._base_call(step, *args)
         except Refused as why:
             print(f"base: {why}", flush=True)
             return None
-        finally:
-            if step != "status":
-                self._base_asked = False
 
     # The status of base_write where the app may offer base systems. Else None.
     def _base_there(self):
@@ -119,17 +119,6 @@ class BaseUpdates:
                 "fallback": fallback and {key: fallback.get(key) for key in ("reason", "revision", "t")},
                 "times": dict(base.TIMES), "restart": self._base_restart}
 
-    # Why the base system meta does not go with this mower, None when it does.
-    def _base_unfit(self, meta):
-        if (meta.get("host") or 0) > self.serial_of("host"):
-            return "HOST_TOO_OLD"
-        return compat.reason(BASE, meta, self._running_meta())
-
-    def _check_base_fits(self, meta):
-        why = self._base_unfit(meta)
-        if why:
-            raise Refused(why, compat.EXPLAIN[why])
-
     def _base_note(self, record):
         with self._lock:
             self._base_waits = record
@@ -167,15 +156,11 @@ class BaseUpdates:
             raise Refused("UNSUPPORTED", "this mower takes no base system over the app")
         if self._base_on_trial():
             raise Refused("BUSY", "the base system that runs is on trial")
-        if trial.active(self.paths):
-            raise Refused("BUSY", "the first installation is still on trial")
-        selection = (self._kernel_look(fresh=True) or {}).get("selection")
+        kernels = self._kernel_look(fresh=True) or {}
+        selection = kernels.get("selection")
         if self._kernel_probe() or isinstance(selection, dict) and selection.get("confirmed") is False:
             raise Refused("BUSY", "a kernel is on trial")
-        if kernel.trial_open(self.paths, self._kernel_look() or {}):
-            raise Refused("BUSY", "a kernel on trial of the installer waits in recovery")
-        if os.path.lexists(self.paths.os.pending):
-            raise Refused("BUSY", "the switch of MowBite OS has not ended yet")
+        self._refuse_open_switches(kernels)
         if confirm is not True:
             raise Refused("BASE_CONFIRM_NEEDED", "a change of the base system restarts the mower: only with confirm")
         return seen
@@ -210,7 +195,7 @@ class BaseUpdates:
     # base_write copies the package itself and reads nothing of it before the signature holds.
     def _prepare_base(self, candidate):
         self._set_phase("verifying", component=BASE, revision=candidate["revision"])
-        self._check_base_fits(candidate)
+        self._check_unfit(BASE, candidate)
         self._check_abort()
         self._base_tidy.wait()
         self._set_phase("unpacking")
@@ -218,7 +203,7 @@ class BaseUpdates:
         if (staged.get("id"), staged.get("serial")) != (candidate["revision"], candidate["serial"]):
             raise Refused("BAD_BUNDLE", f"{candidate['path']} holds {staged.get('id')} serial {staged.get('serial')}, "
                                         f"not what the inbox named")
-        self._check_base_fits(staged)
+        self._check_unfit(BASE, staged)
         self._set_phase("waiting_gate")
 
     # The switch: noted before anything is selected, so every later start of the host knows of it.
