@@ -911,6 +911,13 @@ const std::vector<Field>& RobotState() {
       Switch("hardware", "1 while the driver of the platform reports, 0 without a platform or while it is silent"),
       Switch("blade_running",
              "1 while the blade may turn: commanded on, its motor reports any speed, or no telemetry tells otherwise"),
+      Text("rear_watch",
+           "Whether the mower looks where it goes backwards by itself, as out of a strip. watching: it waits until its "
+           "sensor behind sees, sounds BACKWARDS_START and stops for what it sees. off: it has one, but obstacle_mode "
+           "is below 2. none, or missing before api 132: it has none or it is not set up. With off and none it goes "
+           "blind: slowly and with the blade off, but it notices nothing until it bumps into it. Follows a change at "
+           "once",
+           true, {"watching", "off", "none"}),
       {"pose",
        Type::kObject,
        "",

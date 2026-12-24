@@ -43,6 +43,10 @@ int64 waiting_from
 int64 waiting_until
 # The run it waits to go on with, as run_id of logic/run; empty otherwise.
 string waiting_run
+# Whether the mower looks where it goes backwards by itself: watching, it waits for the sight of its watch sensors and
+# stops for what they see; off, it has them but obstacle_mode is below 2; none, it has none or they are not set up.
+# Blind with off and none.
+string rear_watch
 # The mower stands and drives in announced_left s: by itself (schedule, continue or home) or for a command from away
 # (remote), and the command it does then; empty and 0 otherwise.
 string announced_by

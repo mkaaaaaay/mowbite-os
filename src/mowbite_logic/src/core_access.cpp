@@ -393,9 +393,8 @@ std::optional<EscapeWay> FindWayOut(CoreFacts core, Reason* why, std::optional<E
     return std::nullopt;
   };
   if (count >= kEscapeTries) return failed("getting free did not help");
-  const ObstaclePart& obstacles = core.obstacle_part();
   // Backwards only with a watch sensor behind the mower that will see: never blind, as backing out may go.
-  const bool watch = !obstacles.watch().empty() && obstacles.Armed() && obstacles.WatchReason() != "NOT_SET_UP";
+  const bool watch = core.obstacle_part().Watches();
   for (const EscapeWay& way : why->ways) {
     if (way.metres == 0 || (way.metres < 0 && !watch)) continue;
     const DockPose end = AlongWay(here, way);

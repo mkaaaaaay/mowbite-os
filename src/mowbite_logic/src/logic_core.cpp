@@ -643,6 +643,7 @@ RobotStateData LogicCore::RobotState() const {
   s.rain_detected = hw_.telemetry_ok && hw_.rain;
   s.blade_running = !hw_.telemetry_ok || hw_.blade_may_turn;
   s.hardware = hw_.telemetry_ok;
+  s.rear_watch = obstacle_part_.RearWatch();
   if (hw_.battery_ok) {
     s.battery_percentage = std::clamp(static_cast<float>(hw_.battery_percentage) / 100.0f, 0.0f, 1.0f);
   }

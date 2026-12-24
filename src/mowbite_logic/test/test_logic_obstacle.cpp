@@ -834,6 +834,44 @@ TEST(ObstaclePart, BackwardsAThingRightAtTheBackWaitsThirtySeconds) {
   EXPECT_FALSE(part.Holding());
 }
 
+TEST(ObstaclePart, WhetherTheMowerLooksBehind) {
+  const auto blind = [](const char* reason) {
+    ObstacleSample sample = Seen({});
+    sample.watch_sight = false;
+    sample.watch_reason = reason;
+    sample.watch_source = "rear";
+    return sample;
+  };
+  // Without such a sensor, as the NX60i.
+  ObstaclePart none = Armed();
+  EXPECT_STREQ(none.RearWatch(), "none");
+  EXPECT_FALSE(none.Watches());
+  ObstaclePart part = Armed();
+  part.SetWatch("rear");
+  EXPECT_STREQ(part.RearWatch(), "watching");
+  for (const int mode : {0, 1}) {
+    part.SetMode(mode, 3);
+    EXPECT_STREQ(part.RearWatch(), "off") << mode;
+    EXPECT_FALSE(part.Watches());
+  }
+  part.SetMode(2, 3);
+  EXPECT_STREQ(part.RearWatch(), "watching");
+  // Dark or nobody asked: it waits for the sight.
+  part.OnStatus(blind("TOO_DARK"), 0, false);
+  EXPECT_STREQ(part.RearWatch(), "watching");
+  // Not set up it stays, also once nobody asks any more or the sensors are off.
+  part.OnStatus(blind("NOT_SET_UP"), 1, false);
+  EXPECT_STREQ(part.RearWatch(), "none");
+  EXPECT_FALSE(part.Watches());
+  part.OnStatus(blind("NO_SIGNAL"), 2, false);
+  EXPECT_STREQ(part.RearWatch(), "none");
+  part.SetMode(0, 3);
+  EXPECT_STREQ(part.RearWatch(), "none");
+  part.SetMode(2, 3);
+  part.OnStatus(Seen({}), 3, false);
+  EXPECT_STREQ(part.RearWatch(), "watching");
+}
+
 TEST(ObstaclePart, TheWatchSeesOnlyByAFreshStatus) {
   ObstaclePart part = Armed();
   part.SetWatch("rear");

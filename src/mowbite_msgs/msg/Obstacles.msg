@@ -5,6 +5,8 @@
 # A source of obstacle_watch_sources sends only while asked: every message on hw/rear_watch_request (std_msgs/Empty,
 # reliable, volatile) asks for the next REQUEST_HOLD_S of DockMarker.msg, and who wants it sends one every
 # REQUEST_PERIOD_S. While asked it sends at least 2 Hz and counts as without sight after WATCH_STALE_S without a message.
+# One that is not set up (NOT_SET_UP) says so unasked as well, at the same rate: the app tells it before the mower goes
+# backwards (rear_watch of RobotState.msg).
 float32 WATCH_STALE_S=1.25
 std_msgs/Header header
 # One of obstacle_sources of hw/capabilities, e.g. the camera id "stereo".

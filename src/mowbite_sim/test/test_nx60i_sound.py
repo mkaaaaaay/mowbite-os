@@ -181,6 +181,9 @@ class TestNx60iSound(unittest.TestCase):
         self.assertEqual((state["file_version"], state["sound_version"]), (SERVICES, SERVICES))
 
     def test_1_before_the_yes_nothing_reaches_the_board(self):
+        # It has nothing that looks behind it: the app tells so before a strip.
+        self.assertTrue(self.until(lambda: self.probe.robot and self.probe.robot.rear_watch == "none", 10),
+                        self.probe.robot)
         listed = self.ok("sound.list")
         self.assertEqual(listed["speaker"], "unset")
         # The sound can hear of the end of the emergency of the start after its methods are there.

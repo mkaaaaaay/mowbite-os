@@ -549,8 +549,7 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
 }
 
 bool MowingPart::BackwardsWatched(CoreFacts core) const {
-  const ObstaclePart& obstacles = core.obstacle_part();
-  return !obstacles.watch().empty() && obstacles.Armed() && obstacles.WatchReason() != "NOT_SET_UP";
+  return core.obstacle_part().Watches();
 }
 
 bool MowingPart::BackwardsReady(CoreAccess core, double now_s) {

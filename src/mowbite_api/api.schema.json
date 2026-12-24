@@ -18072,6 +18072,15 @@
           "description": "1 while the rain sensor reports rain",
           "type": "integer"
         },
+        "rear_watch": {
+          "description": "Whether the mower looks where it goes backwards by itself, as out of a strip. watching: it waits until its sensor behind sees, sounds BACKWARDS_START and stops for what it sees. off: it has one, but obstacle_mode is below 2. none, or missing before api 132: it has none or it is not set up. With off and none it goes blind: slowly and with the blade off, but it notices nothing until it bumps into it. Follows a change at once",
+          "enum": [
+            "watching",
+            "off",
+            "none"
+          ],
+          "type": "string"
+        },
         "retry": {
           "additionalProperties": false,
           "description": "Once the plan of the area is done, while current_path and current_path_index stay at its end: the piece of left_out mowed again now; null otherwise",
@@ -18181,6 +18190,7 @@
         "rain_detected",
         "hardware",
         "blade_running",
+        "rear_watch",
         "pose"
       ],
       "type": "object"
@@ -32724,11 +32734,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:131",
+  "$id": "urn:mowbite-os:api:132",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 131,
+  "x-api": 132,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {

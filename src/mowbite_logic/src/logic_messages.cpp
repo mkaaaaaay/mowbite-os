@@ -153,6 +153,7 @@ mowbite_msgs::msg::RobotState ToMessage(const RobotStateData& state) {
   msg.battery_percentage = state.battery_percentage;
   msg.emergency = state.emergency;
   msg.emergency_home_only = state.emergency_home_only;
+  msg.rear_watch = state.rear_watch;
   msg.emergency_reason = static_cast<uint32_t>(state.emergency_reason);
   msg.is_charging = state.is_charging;
   msg.rain_detected = state.rain_detected;

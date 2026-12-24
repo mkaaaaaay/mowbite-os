@@ -1060,7 +1060,8 @@ Before measuring lens calibration manually, check whether the camera module stor
 the module's EEPROM).
 
 **Narrow strips** (mown forward and exited in reverse): the blade is always off in reverse. A mower without a watch
-sensor backs out blind; before running the first strip, measure what stops it in reverse and how far it travels.
+sensor backs out blind; before running the first strip, measure what stops it in reverse and how far it travels. The
+app tells by `rear_watch` of `robot_state` which of the two it is.
 
 **Simulation:** Use `fake_obstacles` with a scene file; tests `test_obstacles.py`, `test_obstacle_stop.py`, and
 `test_obstacle_avoid.py`.

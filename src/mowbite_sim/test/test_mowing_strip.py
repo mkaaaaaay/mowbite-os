@@ -147,6 +147,7 @@ class TestMowingStrip(unittest.TestCase):
         p.call(p.set_pose, request)
         self.assertTrue(p.wait(lambda: p.pose is not None and p.pose.heading_valid
                                and p.pose.position_accuracy < 0.1, 30), "no good pose with a heading")
+        self.assertTrue(p.wait(lambda: p.robot is not None and p.robot.rear_watch == "watching", 10), p.robot)
         since, _ = p.started(lambda: p.act("mowing.start"))
         type(self).since = since
         self.assertIsNotNone(p.event(since, "AREA", 60, area_id="strip"), [e["type"] for e in p.events[since:]])

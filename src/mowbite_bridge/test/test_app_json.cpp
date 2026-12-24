@@ -65,6 +65,7 @@ TEST(RobotState, FieldsInTheOrderOfTheAppWithSwitchesAsNumbers) {
   s.current_state = "IDLE";
   s.emergency_reason = 4;
   s.emergency_home_only = true;
+  s.rear_watch = "watching";
   s.is_charging = true;
   s.x = 1.5;
   s.heading_valid = true;
@@ -74,7 +75,7 @@ TEST(RobotState, FieldsInTheOrderOfTheAppWithSwitchesAsNumbers) {
             R"("retry":null,"task_index":-1,)"
             R"("task_count":-1,"pause_reason":"","pause_kind":"","waiting":null,"announced":null,"emergency":0,)"
             R"("emergency_reason":4,"emergency_home_only":1,"is_charging":1,"rain_detected":0,"hardware":0,)"
-            R"("blade_running":1,)"
+            R"("blade_running":1,"rear_watch":"watching",)"
             R"("pose":{"x":1.5,"y":0.0,"heading":0.0,)"
             R"("pos_accuracy":0.0,"heading_accuracy":0.0,"heading_valid":1}})");
   s.announced = AnnouncedView{"remote", "mowing.start", 7};

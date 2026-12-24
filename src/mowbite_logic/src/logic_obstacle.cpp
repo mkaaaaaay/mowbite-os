@@ -231,6 +231,10 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
   // A status with a track that cannot be read sees nothing free.
   if (!std::all_of(sample.tracks.begin(), sample.tracks.end(), Finite)) last_.sight = last_.watch_sight = false;
   last_at_ = now_s;
+  // NO_SIGNAL is what a sensor nobody asks has as well.
+  if (last_.watch_sight || last_.watch_reason != "NO_SIGNAL") {
+    watch_missing_ = !last_.watch_sight && last_.watch_reason == "NOT_SET_UP";
+  }
   fresh_ = true;
   // A waived thing counts again once a sensor sees it; forgotten tracks are forgotten here too.
   for (auto it = waived_.begin(); it != waived_.end();) {

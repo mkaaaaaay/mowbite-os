@@ -4638,6 +4638,17 @@ TestCore AtTheEndOfTheStrip(std::function<void(TestCore&)> before = {}) {
 
 }  // namespace
 
+// What the app tells the user goes by the same as the path itself.
+TEST(LogicStrip, TheStateTellsWhetherThePathBackwardsIsWatched) {
+  EXPECT_EQ(AtTheEndOfTheStrip().RobotState().rear_watch, "none");
+  TestCore core = AtTheEndOfTheStrip(Watched);
+  EXPECT_EQ(core.RobotState().rear_watch, "watching");
+  EXPECT_EQ(core.NextJobStep(0.5).kind, JobStep::Kind::kNone);
+  core.OnObstacleStatus(Rear(false, "NOT_SET_UP"), 1.0);
+  EXPECT_EQ(core.RobotState().rear_watch, "none");
+  EXPECT_EQ(core.NextJobStep(1.0).kind, JobStep::Kind::kFollow);
+}
+
 TEST(LogicStrip, WithoutWatchSensorsThePathBackwardsGoesAtOnceWithTheBladeOff) {
   TestCore core = AtTheEndOfTheStrip();
   EXPECT_FALSE(core.BladeWanted());

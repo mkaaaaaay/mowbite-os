@@ -303,6 +303,8 @@ struct RobotStateData {
   std::optional<AnnouncedData> announced;
   // STOP or a lift was in this emergency: emergency.reset from away does not release it.
   bool emergency_home_only = false;
+  // ObstaclePart::RearWatch.
+  std::string rear_watch = "none";
 };
 
 // What a sensor value means, numbered as in mowbite_msgs/SensorSpec.

@@ -63,6 +63,7 @@ struct RobotStateView {
   bool emergency = false;
   long long emergency_reason = 0;
   bool emergency_home_only = false;
+  std::string rear_watch = "none";
   bool is_charging = false;
   bool rain_detected = false;
   bool hardware = false;

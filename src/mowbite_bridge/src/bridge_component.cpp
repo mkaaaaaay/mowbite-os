@@ -155,6 +155,7 @@ RobotStateView View(const msg::RobotState& m) {
   v.emergency = m.emergency;
   v.emergency_reason = m.emergency_reason;
   v.emergency_home_only = m.emergency_home_only;
+  if (!m.rear_watch.empty()) v.rear_watch = m.rear_watch;
   v.is_charging = m.is_charging;
   v.rain_detected = m.rain_detected;
   v.blade_running = m.blade_running;

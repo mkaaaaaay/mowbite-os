@@ -160,6 +160,7 @@ class ObstaclePart {
   }
   // The first of obstacle_watch_sources of hw/capabilities, empty without one: the sensors that look only while asked.
   void SetWatch(const std::string& source) {
+    if (source != watch_) watch_missing_ = false;
     watch_ = source;
   }
   const std::string& watch() const {
@@ -171,10 +172,20 @@ class ObstaclePart {
   }
   std::string WatchReason() const;
   std::string WatchSource() const;
-  // The watch sensors belong to the mower, are armed and do not see yet: a way backwards waits for them. One that is
-  // not set up is no sensor of this mower.
+  // The watch sensors belong to the mower and are armed: a way backwards goes only while they see. One that is not set
+  // up is no sensor of this mower.
+  bool Watches() const {
+    return !watch().empty() && Armed() && WatchReason() != "NOT_SET_UP";
+  }
+  // They do not see yet: a way backwards waits for them.
   bool WatchAwaited() const {
-    return !watch().empty() && Armed() && WatchReason() != "NOT_SET_UP" && !WatchSees();
+    return Watches() && !WatchSees();
+  }
+  // rear_watch of RobotState.msg. Asked for only now and then, a sensor that said it is not set up stays so until it
+  // sees or says why else it does not.
+  const char* RearWatch() const {
+    if (watch().empty() || watch_missing_) return "none";
+    return Watches() ? "watching" : "off";
   }
   // The sensors ahead have seen for s, in statuses without a gap.
   bool SeesFor(double s, double now_s) const {
@@ -304,6 +315,7 @@ class ObstaclePart {
 
   ObstacleConfig config_;
   std::string watch_;
+  bool watch_missing_ = false;
   bool reverse_ = false;
   bool living_only_ = false;
   int setting_ = 0;
