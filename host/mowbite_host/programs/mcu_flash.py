@@ -14,7 +14,7 @@ half in the state names the board that got the first byte and no end yet. It is 
 only with a flash of that board that ends with the board telling the new version; until then no other board is written
 and status says intact false: the mower must not drive. intact alone decides that, not how the last flash ended.
 A state that cannot be read may hide any board: half stays unsure until settle, or a flash and then the other boards,
-heard every version. unsure in status says that no board is named and settle may help.
+heard every version. unsure in status says that no board is named and settle may help, half names the board.
 Answer: the last line on stdout, JSON; exit 0 done, 1 refused or failed ({"error": CODE, "message": ...}), 2 usage.
 """
 import contextlib
@@ -256,7 +256,8 @@ def status():
             break
         time.sleep(0.05)
     out = {k: st[k] for k in NOTHING if k not in ("format", "half")}
-    out.update(phase=None, done=None, total=None, round=None, intact=st["half"] is None, unsure=st["half"] == UNKNOWN)
+    out.update(phase=None, done=None, total=None, round=None, intact=st["half"] is None, unsure=st["half"] == UNKNOWN,
+               half=st["half"] and st["half"]["board"])
     if after:
         out.update(progress, state="running")
     elif st["state"] == "running":

@@ -600,7 +600,7 @@ class Tests(unittest.TestCase):
         self.assertEqual((said["run"], said["state"], said["intact"]), (0, "idle", True))
         self.state(run="x", half={"board": "cutter", "address": 0, "unsure": False, "later": 1})
         said = mf.status()
-        self.assertEqual((said["run"], said["intact"], said["unsure"]), (0, False, False))
+        self.assertEqual((said["run"], said["intact"], said["unsure"], said["half"]), (0, False, False, "cutter"))
         self.refused("HALF_WRITTEN", self.ttyS9(), "chassis")
         self.flash(self.ttyS9(None), "cutter")
         self.assertTrue(mf.status()["intact"])
@@ -614,6 +614,7 @@ class Tests(unittest.TestCase):
                 self.state(half=half)
                 self.assertEqual(mf.load()["half"], mf.UNKNOWN)
                 self.assertEqual((mf.status()["intact"], mf.status()["unsure"]), (False, True))
+                self.assertIsNone(mf.status()["half"])
         for number in (0, 2, None, "1"):
             with self.subTest(format=number):
                 self.state(format=number)
@@ -645,6 +646,7 @@ class Tests(unittest.TestCase):
         self.assertFalse(os.path.exists(f"{self.root}{mf.RUN}/progress.json"))
         said = mf.status()
         self.assertEqual((said["state"], said["intact"], said["unsure"], said["error"]), ("idle", True, False, None))
+        self.assertIsNone(said["half"])
         # The next flash asks no other board.
         self.flash(self.ttyS9(), "cutter")
         self.assertTrue(mf.status()["intact"])

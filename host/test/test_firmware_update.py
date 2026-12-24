@@ -34,7 +34,7 @@ class FakeBoards:
                        {"board": "cutter", "series": None, "version": "0.6.41", "size": 1, "found": True}]
         self.state = {"state": "idle", "board": None, "from": None, "to": None, "phase": None, "done": None,
                       "total": None, "round": None, "error": None, "message": None, "intact": True, "seconds": None,
-                      "run": 0, "unsure": False}
+                      "run": 0, "unsure": False, "half": None}
         # What settle hears: a silent board, None for none; "port" when it is refused. Whether the OS ran meanwhile.
         self.silent, self.at_settle = None, []
         self.next = "done"
@@ -70,6 +70,9 @@ class FakeBoards:
         if self.next == "none":
             return 1, "", "no bus"
         self.flashed.append(board)
+        if self.state["half"] not in (None, board):
+            self.state.update(state="failed", board=board, error="HALF_WRITTEN", run=self.state["run"] + 1)
+            return 0, "", ""
         self.flash(board, self.next, self.at_begin[0]["to"])
         return 0, "", ""
 
@@ -79,18 +82,19 @@ class FakeBoards:
         self.state["from"] = self.versions[board]
         if how == "done":
             self.versions[board] = to
-            self.state.update(state="done", intact=True)
+            self.state.update(state="done", intact=True, unsure=False, half=None)
         elif how == "silent":
             self.versions[board] = None
-            self.state.update(state="failed", intact=False, error="NO_VERSION")
+            self.state.update(state="failed", intact=False, unsure=False, half=board, error="NO_VERSION")
         elif how == "cut":
             self.versions[board] = None
-            self.state.update(state="cut", intact=False)
+            self.state.update(state="cut", intact=False, unsure=False, half=board)
         elif how == "failed":
             self.state.update(state="failed", error="NO_ANSWER")
         elif how == "others":
             self.versions[board] = to
-            self.state.update(state="done", intact=False, message="cutter does not tell its version")
+            self.state.update(state="done", intact=False, unsure=True, half=None,
+                              message="cutter does not tell its version")
         self.test.write(self.test.paths.mcu_state, json.dumps(self.state))
         os.utime(self.test.paths.mcu_state, ns=(self.state["run"], self.state["run"]))
 
@@ -424,6 +428,48 @@ class SettleTest(FirmwareBase):
         self.due()
         self.assertFalse(self.held())
 
+    # Settled, but STOP was not pressed: a flash of the RTK board next does not take it off the list.
+    def test_the_rtk_board_does_not_spare_stop(self):
+        self.boards.offers.append({"board": "rtk", "series": None, "version": "0.9.57", "size": 1, "found": True})
+        for how in ("done", "failed", "none"):
+            with self.subTest(how=how):
+                self.settle()
+                self.prove(stop="waiting")
+                self.updater._firmware_note({**self.updater._firmware_job, "stage": "locked", "reason": "STOP_TEST"})
+                self.flash("rtk", how)
+                if how == "done":
+                    self.updater._firmware_note({**self.updater._firmware_job, "stage": "locked"})
+                else:
+                    self.assertEqual(self.updater.firmware()["locked"], {"board": None, "reason": "STOP_TEST"})
+                self.updater.test_firmware()
+                for lack in ({"stop": "waiting"}, {"positions": False}):
+                    self.prove(**lack)
+                    self.due()
+                    self.assertTrue(self.held(), lack)
+                self.prove()
+                self.due()
+                self.assertFalse(self.held())
+                self.boards.state.update(state="cut", intact=False, unsure=True)
+                self.updater._firmware_looked = None
+                self.updater._firmware_status = None
+                self.prove(None)
+                self.due()
+                self.boards.versions["rtk"] = "0.9.50"
+                self.prove(None)
+
+    # The RTK board is new, another one silent: flashing that one does not spare the positions.
+    def test_another_board_does_not_spare_the_positions(self):
+        self.boards.offers.append({"board": "rtk", "series": None, "version": "0.9.57", "size": 1, "found": True})
+        self.flash("rtk", "others")
+        self.assertEqual(self.updater.firmware()["locked"], {"board": None, "reason": "BOARD_SILENT"})
+        self.flash("cutter")
+        self.prove(positions=False)
+        self.due()
+        self.assertTrue(self.held())
+        self.prove()
+        self.due()
+        self.assertFalse(self.held())
+
     def test_not_while_something_else_is_open(self):
         self.write(self.paths.os.pending, "{}")
         self.refused("UNFINISHED", self.updater.test_firmware)
@@ -541,6 +587,83 @@ class HeldTest(FirmwareBase):
         self.assertEqual(self.boards.versions["rtk"], "0.9.58")
         self.prove(stop="waiting")
         self.due()
+        self.assertFalse(self.held())
+
+    # mcu_flash.py names the board that is not whole, not the last one it was asked for.
+    def test_the_hold_names_the_board_that_is_not_whole(self):
+        self.boards.flash("cutter", "cut")
+        self.write(self.paths.firmware_hold, "{")
+        self.due()
+        self.flash("chassis")
+        self.assertEqual(self.updater.firmware()["locked"], {"board": "cutter", "reason": "FIRMWARE_LOCKED"})
+        self.flash("cutter")
+        self.boards.versions["chassis"] = OLD
+        self.prove()
+        self.due()
+        self.assertFalse(self.held())
+
+    # Tried by hand while the hold stood for another board.
+    def test_a_hold_for_another_board_leaves_both(self):
+        self.flash(how="failed")
+        firmware_hold.close(self.paths, "chassis", NEW)
+        self.boards.flash("cutter", "cut")
+        self.due()
+        self.assertEqual(self.updater.firmware()["locked"]["board"], None)
+        self.flash("cutter")
+        self.prove(positions=False)
+        self.due()
+        self.assertTrue(self.held())
+        self.prove()
+        self.due()
+        self.assertFalse(self.held())
+
+    # A flash by hand said running, then nothing more is heard: that does not close every update for good.
+    def test_running_without_an_answer_ends(self):
+        self.boards.state["state"] = "running"
+        self.due()
+        self.assertTrue(self.updater.busy())
+        self.boards.mute = 10 ** 6
+        for _ in range(firmware_update.LOST_TRIES - 1):
+            self.updater.firmware_due()
+        self.assertTrue(self.updater.busy())
+        self.updater.firmware_due()
+        self.assertFalse(self.updater.busy())
+
+    # The host ends as soon as MowBite OS was to start: the next one starts it.
+    def test_a_host_that_ends_before_the_start(self):
+        class Ended(BaseException):
+            pass
+
+        def ends():
+            raise Ended
+        for how in ("done", "failed", "silent"):
+            with self.subTest(how=how):
+                tool = self.host()
+                tool._start_after_flash = ends
+                tool._begin = lambda name, work: work()
+                self.boards.next = how
+                with self.assertRaises(Ended):
+                    tool.update_firmware("chassis", True)
+                self.assertFalse(self.fake.running)
+                self.updater = self.host()
+                self.due()
+                self.assertTrue(self.fake.running)
+                self.assertEqual(self.held(), how != "failed")
+                self.boards.versions["chassis"] = OLD
+                self.boards.state.update(state="idle", intact=True, half=None)
+                firmware_hold.open_again(self.paths)
+                self.updater._firmware_note(None)
+                self.prove(None)
+
+    # systemd-run failed, but its unit is there: the hold does not go before it has ended.
+    def test_an_unit_that_begins_late_is_waited_for(self):
+        self.boards.next, self.boards.unit = "none", True
+        self.updater.update_firmware("chassis", True)
+        self.updater._worker.join(0.5)
+        self.assertTrue(self.updater._worker.is_alive())
+        self.assertTrue(self.held())
+        self.boards.unit = False
+        self.updater._worker.join()
         self.assertFalse(self.held())
 
     # The hold is there without a job, and writing once more does not work: the test asks for no version then.
