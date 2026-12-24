@@ -28,7 +28,7 @@ int Usage() {
                "  views, gaps, ends and raw counts per second in the order of time, method names while room is left\n"
                "mowbite_replay anonymize [--shift-days N] [--keep-raw] [--from-ns N] [--to-ns N] <run> <out_dir>\n"
                "  a copy of the run without its place: fixed latitude and longitude, wall clock moved by whole days\n"
-               "  (default -1001), boot ID replaced, raw streams zeroed unless kept; with --from-ns/--to-ns only the\n"
+               "  (default -1092), boot ID replaced, raw streams zeroed unless kept; with --from-ns/--to-ns only the\n"
                "  records of that time (monotonic ns) besides those of the journal\n"
                "mowbite_replay cut --from-ns N --to-ns N <run> <out_dir>\n"
                "  a copy of the run with only the records of that time besides those of the journal, as they are\n";

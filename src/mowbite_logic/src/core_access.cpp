@@ -84,6 +84,10 @@ bool CoreFacts::SunsetWanted() const {
   return read_->SunsetWanted();
 }
 
+const std::optional<double>& CoreFacts::SunsetDue() const {
+  return read_->home_.sunset_due();
+}
+
 bool CoreFacts::clock_safe() const {
   return read_->clock_safe_;
 }
@@ -523,7 +527,8 @@ std::optional<double> NextSunset(CoreFacts core, double now_s) {
   const double unix_s = now_s + core.clock_offset();
   for (const double day : {unix_s, unix_s + 86400.0}) {
     const mowbite_time::SunDay sun = mowbite_time::SunTimes(datum->first, datum->second, day);
-    if (sun.set && *sun.set > unix_s) return *sun.set - core.clock_offset();
+    // To the next full 5 minutes: with the second of the sunset the way home would tell the place of the mower.
+    if (sun.set && *sun.set > unix_s) return std::ceil(*sun.set / 300.0) * 300.0 - core.clock_offset();
   }
   return std::nullopt;
 }

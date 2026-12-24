@@ -597,6 +597,17 @@ TEST(ScheduleDeadline, NeverFromAPauseByHandAndContinueDropsTheEndThatCame) {
   EXPECT_FALSE(Find(core.TakeEvents(), "DOCKING"));
 }
 
+TEST(ScheduleDeadline, ContinueRightAfterTheEndMowsOn) {
+  ScheduleRun run = Plan();
+  run.end_in_s = 600;
+  TestCore core = MowingRun(run);
+  EXPECT_TRUE(core.Command("mowing.pause", json::object()).accepted);
+  core.OnTick(599.6);
+  EXPECT_TRUE(core.Command("mowing.continue", json::object()).accepted);
+  for (double t = 600.6; t < 700; ++t) core.OnTick(t);
+  EXPECT_TRUE(core.Mowing());
+}
+
 TEST(ScheduleDeadline, ContinueKeepsAnEndToCome) {
   ScheduleRun run = Plan();
   run.end_in_s = 600;
@@ -615,7 +626,7 @@ namespace {
 double SunsetAfter(double unix_s) {
   for (const double day : {unix_s, unix_s + 86400.0}) {
     const auto set = mowbite_time::SunTimes(kLat, kLon, day).set;
-    if (set && *set > unix_s) return *set;
+    if (set && *set > unix_s) return std::ceil(*set / 300) * 300;
   }
   return 0;
 }

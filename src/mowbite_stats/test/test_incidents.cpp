@@ -322,6 +322,48 @@ TEST_F(IncidentsTest, TheArchiveWithoutLocationHasNoRawBytesNoBootIdAndNoRealDat
   EXPECT_EQ(again, sha_none);
 }
 
+// The note of a mark is only in the archive with location, also when a copy of an earlier version is still there.
+TEST_F(IncidentsTest, TheArchiveWithoutLocationHasNoNote) {
+  auto journal = Open();
+  Feed(*journal, 0.3);
+  now_ = mowbite_journal::MonotonicNs();
+  Make();
+  const std::string note = "Beside Anna's bed";
+  const std::string id = Call("incidents.mark", {{"note", note}})["id"];
+  Feed(*journal, 0.2);
+  journal.reset();
+  Pass();
+  Pass();
+  std::string sha, again;
+  EXPECT_NE(Unpacked(Download(id, true, 65536, &sha), dir_ / "with").find(note), std::string::npos);
+  const std::string without = Unpacked(Download(id, false, 65536, &sha), dir_ / "without");
+  EXPECT_EQ(without.find("Anna"), std::string::npos);
+  EXPECT_NE(without.find("\"reason\": \"<hidden>\""), std::string::npos) << without;
+
+  incidents_.reset();
+  size_t copies = 0;
+  for (const auto& entry : fs::recursive_directory_iterator(dir_ / "incidents" / id)) {
+    if (entry.path().filename() != "manifest.json" || entry.path().parent_path().filename() == id) continue;
+    std::ofstream(entry.path(), std::ios::app) << note;
+    ++copies;
+  }
+  EXPECT_EQ(copies, 2u);
+  Make();
+  EXPECT_EQ(Unpacked(Download(id, false, 65536, &again), dir_ / "again").find("Anna"), std::string::npos);
+  EXPECT_EQ(again, sha);
+
+  // Nor the names of the files a broken timeline tells, which are dates.
+  const fs::path file = dir_ / "incidents" / id / "manifest.json";
+  json manifest = json::parse(std::ifstream(file));
+  manifest["robot"]["timeline_error"] = "/data/incidents/" + id + "/20261224T101112Z_logic_3/0001.mbj is broken";
+  std::ofstream(file) << manifest.dump(2);
+  incidents_.reset();
+  Make();
+  const std::string broken = Unpacked(Download(id, false, 65536, &again), dir_ / "broken");
+  EXPECT_NE(broken.find("\"timeline_error\": \"<hidden>\""), std::string::npos) << broken;
+  EXPECT_EQ(broken.find("20261224T"), std::string::npos);
+}
+
 size_t Count(const std::string& text, const std::string& what) {
   size_t n = 0;
   for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) ++n;

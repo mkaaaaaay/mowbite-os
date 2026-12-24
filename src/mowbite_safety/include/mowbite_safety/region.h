@@ -48,6 +48,10 @@ std::string CircleProblem(const Region& region, double x, double y, double radiu
 // obstacle would widen the region.
 std::optional<Region> ParseRegion(const std::string& map_json, std::string* error);
 
+// The text of map.json with only what ParseRegion reads: without the names and whatever else its areas and stations
+// carry. ParseRegion gives the same for it.
+std::string BareMap(const std::string& map_json);
+
 // The rectangle docking and undocking drive base_link in: behind m past the station, ahead m in front of it (the side
 // the mower leaves on), half_width m to each side of its line.
 Ring StationZone(const Station& station, double behind, double ahead, double half_width);

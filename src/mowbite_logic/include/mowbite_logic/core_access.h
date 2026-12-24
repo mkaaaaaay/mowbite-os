@@ -39,6 +39,8 @@ class CoreFacts {
   std::string InvalidRun(const ScheduleRun& run) const;
   Reason ScheduleProblem(const StartRequest& request, const ScheduleRun& run, double now_s) const;
   bool SunsetWanted() const;
+  // The deadline of the sunset of this run (monotonic s), empty when none is reckoned.
+  const std::optional<double>& SunsetDue() const;
   bool clock_safe() const;
   // An RTK fixed position came within the last kRtkFixAge s of the hardware status.
   bool RtkFixed() const;

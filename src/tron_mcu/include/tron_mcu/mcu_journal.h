@@ -174,10 +174,15 @@ struct mowbite_journal::CoreTraits<tron::McuControl> {
                           &tron::McuControl::SilenceLastSetpoint, &tron::McuControl::OnDisconnected,
                           &tron::McuControl::OnGuard, &tron::McuControl::OnDriveMotors);
 
-  // Every call with the wall clock, for a copy of a journal without its place (mowbite_replay anonymize): the date of
-  // a tick and of the heartbeat it sends.
+  // Every call with the wall clock or the hash of the device, for a copy of a journal without its place (mowbite_replay
+  // anonymize): the date of a tick and of the heartbeat it sends.
   template <typename A>
   static void Anonymize(A& a) {
+    a.Config([](const auto& o, tron::McuControlConfig& config) { config.device_hash = o.HideId(config.device_hash); });
+    a.template Args<&tron::McuControl::OnFirmwareMeasure>(
+        [](const auto& o, bool&, std::string&, std::string&, std::string& device_hash, uint32_t&, bool&, double&) {
+          device_hash = o.HideId(device_hash);
+        });
     a.template Args<&tron::McuControl::Tick>([](const auto& o, double&, tron::WallClock& wall) {
       int year = wall.year, month = wall.month, day = wall.day;
       o.ShiftDate(&year, &month, &day);

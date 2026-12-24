@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -16,13 +17,16 @@
 
 namespace mowbite_journal {
 
-// What a copy of a journal without its place gets instead: a fixed place, the wall clock moved by whole days, a boot ID
-// of zeros and, unless kept, raw streams as zeros of their size.
+// What a copy of a journal without its place gets instead: a fixed place, zeros for one in a text, the wall clock moved
+// by whole days, zeros for the IDs of the boot and of the device, kHidden for the texts someone typed (names of areas,
+// notes) and, unless kept, raw streams as zeros of their size.
 struct AnonymizeOptions {
+  static constexpr char kHidden[] = "<hidden>";
   double latitude = 52.0;
   double longitude = 9.0;
-  // Whole days keep the time of day, a multiple of 7 also the weekday the schedule works with.
-  int shift_days = -1001;
+  // Three times 52 weeks: the time of day, the weekday and nearly the day of the year stay, which the schedule, summer
+  // time and the sunset work with.
+  int shift_days = -1092;
   std::string boot_id = "00000000-0000-0000-0000-000000000000";
   // Raw streams (bytes on a port) may carry the wall clock in their frames.
   bool keep_raw = false;
@@ -36,14 +40,56 @@ struct AnonymizeOptions {
   std::string ShiftDates(const std::string& text) const;
   // A name that begins with YYYYMMDD (runs, incidents) with that date moved.
   std::string ShiftName(const std::string& name) const;
-  // The same in every string and key of the value, and numbers under one of unix_keys (unix s, above 0) moved; for
-  // json and ordered_json.
+  // A text someone typed; an empty one stays empty.
+  static std::string Hide(const std::string& text) { return text.empty() ? text : kHidden; }
+  // Who sent a command: the app, Home Assistant and the buttons stay, any other word may name a person. One the cores
+  // refuse becomes one they refuse, so that the copy replays the same.
+  static std::string HideClient(const std::string& client);
+  // The id of an area as it is; anything else than letters, digits, -, _ and : in its place may be a name.
+  static std::string HideNoId(const std::string& id);
+  static void HideNoIds(std::vector<std::string>* ids) {
+    for (auto& id : *ids) id = HideNoId(id);
+  }
+  // What names one device, as the hash of its serial number: zeros of the same length, the same in every copy.
+  static std::string HideId(const std::string& id) {
+    return std::string(id.size(), '0');
+  }
+  // Every place "<latitude>, <longitude>" with 7 decimals in the bytes becomes zeros of the same length, whatever holds
+  // the text.
+  static void HidePlaces(char* data, size_t size);
+  // Every text of the value that is no id hidden.
   template <typename Json>
-  void ShiftWallIn(Json* value, const std::vector<std::string>& unix_keys = {}) const {
+  static void HideNoIdsIn(Json* value) {
     if (value->is_string()) {
-      *value = ShiftDates(value->template get<std::string>());
+      *value = HideNoId(value->template get<std::string>());
+    } else if (value->is_structured()) {
+      for (auto& item : *value) HideNoIdsIn(&item);
+    }
+  }
+  // The texts in the object hidden but the ones under these names, for a value of someone else's program.
+  template <typename Json>
+  static void HideTextsBut(Json* object, const std::set<std::string>& names) {
+    if (object->is_string()) {
+      *object = Hide(object->template get<std::string>());
+    } else if (object->is_array()) {
+      for (auto& item : *object) HideTextsBut(&item, names);
+    } else if (object->is_object()) {
+      for (auto it = object->begin(); it != object->end(); ++it) {
+        if (!names.count(it.key())) HideTextsBut(&it.value(), names);
+      }
+    }
+  }
+  // Dates moved in every string and key of the value and in numbers under one of unix_keys (unix s, above 0), the texts
+  // under area_name and client and what is no id under area_id, area_ids and areas hidden, and the height of the sun,
+  // which tells the place, 0; for json and ordered_json.
+  template <typename Json>
+  void CleanIn(Json* value, const std::vector<std::string>& unix_keys = {}) const {
+    if (value->is_string()) {
+      std::string text = ShiftDates(value->template get<std::string>());
+      HidePlaces(text.data(), text.size());
+      *value = std::move(text);
     } else if (value->is_array()) {
-      for (auto& item : *value) ShiftWallIn(&item, unix_keys);
+      for (auto& item : *value) CleanIn(&item, unix_keys);
     } else if (value->is_object()) {
       Json moved = Json::object();
       for (auto it = value->begin(); it != value->end(); ++it) {
@@ -53,8 +99,15 @@ struct AnonymizeOptions {
           item = item.template get<int64_t>() + shift_s();
         } else if (wall && item.is_number_float() && item.template get<double>() > 0) {
           item = item.template get<double>() + static_cast<double>(shift_s());
+        } else if (it.key() == "area_name" && item.is_string()) {
+          item = Hide(item.template get<std::string>());
+        } else if (it.key() == "client" && item.is_string()) {
+          item = HideClient(item.template get<std::string>());
+        } else if (it.key() == "sun_elevation" && item.is_number()) {
+          item = 0.0;
         } else {
-          ShiftWallIn(&item, unix_keys);
+          if (it.key() == "area_id" || it.key() == "area_ids" || it.key() == "areas") HideNoIdsIn(&item);
+          CleanIn(&item, unix_keys);
         }
         moved[ShiftDates(it.key())] = std::move(item);
       }

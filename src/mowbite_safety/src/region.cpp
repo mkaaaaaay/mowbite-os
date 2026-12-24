@@ -53,6 +53,51 @@ bool Active(const json& properties, const std::string& where) {
   return properties["active"].get<bool>();
 }
 
+// A number or a flag; anything else becomes null, which is as wrong in their place.
+json Bare(const json& value) {
+  return value.is_number() || value.is_boolean() ? value : json();
+}
+
+// The types ParseRegion tells apart, any other is empty.
+json BareType(const json& type) {
+  if (!type.is_string()) return json();
+  return type == "mow" || type == "nav" || type == "obstacle" ? type : json("");
+}
+
+json BarePoint(const json& p) {
+  if (!p.is_object()) return json();
+  json out = json::object();
+  for (const char* key : {"x", "y"}) {
+    if (p.contains(key)) out[key] = Bare(p[key]);
+  }
+  return out;
+}
+
+// An area or a station with the keys ParseRegion reads.
+json BareEntry(const json& entry) {
+  if (!entry.is_object()) return json();
+  json out = json::object();
+  if (entry.contains("properties")) {
+    const json& properties = entry["properties"];
+    json& bare = out["properties"];
+    if (properties.is_object()) {
+      bare = json::object();
+      if (properties.contains("type")) bare["type"] = BareType(properties["type"]);
+      if (properties.contains("active")) bare["active"] = Bare(properties["active"]);
+    }
+  }
+  if (entry.contains("outline")) {
+    json& outline = out["outline"];
+    if (entry["outline"].is_array()) {
+      outline = json::array();
+      for (const json& p : entry["outline"]) outline.push_back(BarePoint(p));
+    }
+  }
+  if (entry.contains("position")) out["position"] = BarePoint(entry["position"]);
+  if (entry.contains("heading")) out["heading"] = Bare(entry["heading"]);
+  return out;
+}
+
 }  // namespace
 
 bool InsideRing(const Ring& ring, double x, double y) {
@@ -136,6 +181,21 @@ std::optional<Region> ParseRegion(const std::string& map_json, std::string* erro
   }
   if (error) error->clear();
   return region;
+}
+
+std::string BareMap(const std::string& map_json) {
+  const json j = json::parse(map_json, nullptr, false);
+  json bare = json::object();
+  if (!j.is_object()) return bare.dump();
+  for (const char* list : {"areas", "docking_stations"}) {
+    const auto entries = j.find(list);
+    if (entries == j.end()) continue;
+    json& out = bare[list];
+    if (!entries->is_array()) continue;
+    out = json::array();
+    for (const json& entry : *entries) out.push_back(BareEntry(entry));
+  }
+  return bare.dump();
 }
 
 double BodyRadius(double front, double rear, double width, const std::vector<Point2>& outline) {

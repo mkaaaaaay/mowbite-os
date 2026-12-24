@@ -722,9 +722,74 @@ TEST(Anonymize, MovesDatesByWholeDays) {
   options.ShiftDate(&year, &month, &day);
   EXPECT_EQ(std::vector<int>({year, month, day}), std::vector<int>({2023, 4, 6}));
   json value = {{"2026-06-15", {"10:00"}}, {"until", 1781510400}, {"t", 5}, {"at", "2026-06-15"}};
-  options.ShiftWallIn(&value, {"until"});
+  options.CleanIn(&value, {"until"});
   EXPECT_EQ(value, json({{"2023-09-18", {"10:00"}}, {"until", 1781510400 - 1001 * 86400}, {"t", 5},
                          {"at", "2023-09-18"}}));
+}
+
+TEST(Anonymize, HidesWhatSomeoneTyped) {
+  const AnonymizeOptions options;
+  const char* hidden = AnonymizeOptions::kHidden;
+  EXPECT_EQ(options.Hide("Behind the shed"), hidden);
+  EXPECT_EQ(options.Hide(""), "");
+  json value = {{"area_id", "a1"},
+                {"area_name", "Behind the shed"},
+                {"steps", {{{"client", "anna-phone"}}, {{"client", "app"}}, {{"client", "ha"}}, {{"client", ""}}}}};
+  options.CleanIn(&value);
+  EXPECT_EQ(value, json({{"area_id", "a1"},
+                         {"area_name", hidden},
+                         {"steps", {{{"client", "other"}}, {{"client", "app"}}, {{"client", "ha"}}, {{"client", ""}}}}}));
+  // One a core refuses stays one it refuses.
+  for (const char* refused : {"Anna", "anna schmidt", "1anna", "a-name-of-17-chars", "\xc3\xa4nna"}) {
+    EXPECT_EQ(options.HideClient(refused), hidden) << refused;
+  }
+  // A name where an id belongs, and the height of the sun, which tells the place.
+  value = {{"areas", {"a1", "Anna's roses"}},
+           {"tasks", {{{"area_id", "R\xc3\xb6schen"}}, {{"area_id", "Kq3_x-9"}}}},
+           {"sun_elevation", -7.123456789},
+           {"limit", -0.833}};
+  options.CleanIn(&value);
+  EXPECT_EQ(value, json({{"areas", {"a1", hidden}},
+                         {"tasks", {{{"area_id", hidden}}, {{"area_id", "Kq3_x-9"}}}},
+                         {"sun_elevation", 0.0},
+                         {"limit", -0.833}}));
+  json params = {{"tasks", {"a1"}}, {"note", "Anna's"}, {"more", {{"tasks", "x"}, {"by", {"Anna", 5}}}}, {"n", 3}};
+  options.HideTextsBut(&params, {"tasks"});
+  EXPECT_EQ(params, json({{"tasks", {"a1"}}, {"note", hidden}, {"more", {{"tasks", "x"}, {"by", {hidden, 5}}}},
+                          {"n", 3}}));
+}
+
+TEST(Anonymize, APlaceInATextBecomesZeros) {
+  const auto hidden = [](std::string text) {
+    AnonymizeOptions::HidePlaces(text.data(), text.size());
+    return text;
+  };
+  EXPECT_EQ(hidden("for the datum 51.1234567, 7.7654321, in use -33.1234567, -151.7654321 (3.20 m apart)"),
+            "for the datum 00.0000000, 0.0000000, in use 000.0000000, 0000.0000000 (3.20 m apart)");
+  for (const char* other : {"51.123456, 7.765432", "51.1234567", "51.1234567,", "51.1234567, x",
+                            "51.12345678, 7.7654321", "1.51.1234567, 7.7654321", "5151.1234567, 7.7654321", "", "-",
+                            "-, -", "2.50, 3.10"}) {
+    EXPECT_EQ(hidden(other), other);
+  }
+  // Also at the start of a text in CBOR, whose length may be the code of a digit, a minus or a point.
+  for (const char* place : {"51.1234567, 7.1234567", "5.1234567, -7.1234567", "-33.1234567, -151.1234567",
+                            "151.1234567, 7.1234567"}) {
+    for (size_t size = 26; size < 1100; ++size) {
+      const std::string text = place + std::string(size - std::strlen(place), ' ');
+      std::vector<uint8_t> cbor = json::to_cbor(json{{"message", text}, {"z", 1}});
+      AnonymizeOptions::HidePlaces(reinterpret_cast<char*>(cbor.data()), cbor.size());
+      const json back = json::from_cbor(cbor, true, false);
+      ASSERT_TRUE(back.is_object()) << size;
+      ASSERT_EQ(back["z"], 1);
+      ASSERT_EQ(back["message"].get<std::string>().size(), size);
+      ASSERT_EQ(back["message"].get<std::string>().find("1234567"), std::string::npos) << size << back;
+    }
+  }
+  EXPECT_EQ(hidden("max51.1234567, 7.7654321"), "max50.0000000, 0.0000000");
+  EXPECT_EQ(hidden("max5.1234567, 7.7654321"), "max0.0000000, 0.0000000");
+  json value = {{"why", "51.1234567, 7.7654321"}};
+  AnonymizeOptions().CleanIn(&value);
+  EXPECT_EQ(value["why"], "00.0000000, 0.0000000");
 }
 
 }  // namespace

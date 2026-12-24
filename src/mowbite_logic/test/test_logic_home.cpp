@@ -613,15 +613,16 @@ TEST(SilentPlanner, ARefusedPlanPausesAsBefore) {
 
 namespace {
 
-// Berlin, and 2026-11-12 12:00 UTC.
+// Near Berlin, where the sun sets 15 s before the full 5 minutes, and 2026-11-12 12:00 UTC.
 constexpr double kLat = 52.52;
-constexpr double kLon = 13.405;
+constexpr double kLon = 12.9;
 constexpr double kNoon = 1794484800.0;
 
+// The full 5 minutes after the next sunset: a way home at the second of the sunset would tell the place.
 double SunsetAfter(double unix_s) {
   for (const double day : {unix_s, unix_s + 86400.0}) {
     const auto set = mowbite_time::SunTimes(kLat, kLon, day).set;
-    if (set && *set > unix_s) return *set;
+    if (set && *set > unix_s) return std::ceil(*set / 300) * 300;
   }
   return 0;
 }
@@ -671,12 +672,22 @@ TEST(Sunset, TheFirstSunsetAfterTheStartSendsItHomeOnce) {
   const Event* docking = Find(events, "DOCKING");
   EXPECT_EQ(docking->details["reason"], "DARK");
   EXPECT_EQ(docking->details["severity"], "info");
-  EXPECT_NEAR(docking->details["sun_elevation"].get<double>(), mowbite_time::kSunsetElevation, 0.05);
+  EXPECT_LE(docking->details["sun_elevation"].get<double>(), mowbite_time::kSunsetElevation);
+  EXPECT_GT(docking->details["sun_elevation"].get<double>(), mowbite_time::kSunsetElevation - 1.3);
+  EXPECT_EQ(std::fmod(Before(0), 300), 0);
   EXPECT_DOUBLE_EQ(docking->details["limit"].get<double>(), mowbite_time::kSunsetElevation);
   EXPECT_EQ(Lines(core.TakeNotices(), "sunset"), 0);
 }
 
 TEST(Sunset, AStartInTheDarkMowsOnUntilTheNextEvening) {
+  // Also in the minutes between the sunset and the way home.
+  const double set = *mowbite_time::SunTimes(kLat, kLon, kNoon).set;
+  ASSERT_LT(set + 5, SunsetAfter(kNoon));
+  TestCore after = ReadyForTheSun(set + 1);
+  Start(after);
+  Hold(after, Healthy(), 0, 600);
+  EXPECT_TRUE(after.Mowing());
+
   const double start = Before(-3600);
   TestCore core = ReadyForTheSun(start);
   Start(core);
@@ -702,6 +713,42 @@ TEST(Sunset, APauseByHandOverTheSunsetThenContinueMowsOn) {
   Hold(core, Healthy(), 201, 400);
   EXPECT_EQ(core.RobotState().state, "MOWING");
   EXPECT_FALSE(Find(core.TakeEvents(), "DOCKING"));
+}
+
+// The logic looks once a second: the deadline may come between its last look and the continue.
+TEST(Sunset, AContinueRightAfterTheDeadlineMowsOn) {
+  const double start = Before(100);
+  TestCore core = ReadyForTheSun(start);
+  Start(core);
+  Hold(core, Healthy(), 0.6, 50.6);
+  ASSERT_EQ(core.OnAction("mowing.pause"), ActionResult::kDone);
+  Hold(core, Healthy(), 51.6, 99.6);
+  core.TakeEvents();
+  ASSERT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
+  Hold(core, Healthy(), 100.6, 200.6);
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+  EXPECT_FALSE(Find(core.TakeEvents(), "DOCKING"));
+  // The next evening counts again.
+  core.OnTick(SunsetAfter(start + 200) - start);
+  EXPECT_TRUE(Find(core.TakeEvents(), "DOCKING"));
+}
+
+// The deadline lies 15 s after the sunset: the next sunset is tomorrow's then, but this one is still to come.
+TEST(Sunset, AContinueBetweenTheSunsetAndTheDeadlineKeepsIt) {
+  TestCore core = ReadyForTheSun(Before(100));
+  Start(core);
+  Hold(core, Healthy(), 0, 88);
+  ASSERT_EQ(core.OnAction("mowing.pause"), ActionResult::kDone);
+  Hold(core, Healthy(), 89, 92);
+  ASSERT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
+  Hold(core, Healthy(), 93, 99);
+  EXPECT_TRUE(core.Mowing());
+  EXPECT_FALSE(Find(core.TakeEvents(), "DOCKING"));
+  core.OnTick(100);
+  const auto events = core.TakeEvents();
+  const Event* docking = Find(events, "DOCKING");
+  ASSERT_NE(docking, nullptr);
+  EXPECT_EQ(docking->details["reason"], "DARK");
 }
 
 TEST(Sunset, NothingWithTheSwitchOff) {

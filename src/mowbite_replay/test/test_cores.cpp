@@ -6,6 +6,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -375,7 +376,7 @@ std::vector<nlohmann::json> Exported(const std::string& run, const std::string& 
 }
 
 // The logic with its datum and clock, the schedule asking the weather at its place and the MCU sending a heartbeat:
-// the copy has none of the coordinates, the wall clock 1001 days earlier and reads and replays.
+// the copy has none of the coordinates, the wall clock 1092 days earlier and reads and replays.
 TEST_F(CoreReplay, AnonymizedCopyHasNoPlace) {
   using L = mowbite_logic::LogicCore;
   using S = mowbite_schedule::Scheduler;
@@ -418,9 +419,12 @@ TEST_F(CoreReplay, AnonymizedCopyHasNoPlace) {
     schedule.Call<&S::Tick>(facts);
     ASSERT_TRUE(schedule.Call<&S::TakeOutput>().weather);
 
-    Journaled<C> mcu(journal_.get(), tron::McuControlConfig{});
+    tron::McuControlConfig device;
+    device.device_hash = std::string(32, 'a') + std::string(32, 'b');
+    Journaled<C> mcu(journal_.get(), device);
     mcu.Call<&C::OnConnected>(0.0);
     mcu.Call<&C::OnFrame>();
+    mcu.Call<&C::OnFirmwareMeasure>(true, "1.2.3", "4.5.6", device.device_hash, 1u, true, 0.0);
     mcu.Call<&C::Tick>(0.0, tron::WallClock{2026, 6, 15, 8, 0, 0, 0});
     const uint16_t port = journal_->Define({{"name", "port.tx"}, {"kind", "raw"}});
     const uint8_t frame[4] = {0xA5, 26, 6, 15};
@@ -444,7 +448,9 @@ TEST_F(CoreReplay, AnonymizedCopyHasNoPlace) {
     EXPECT_EQ(after.find(DoubleBytes(value, false)), std::string::npos) << value;
     EXPECT_EQ(after.find(DoubleBytes(value, true)), std::string::npos) << value;
   }
-  for (const char* text : {"51.123456", "7.654321"}) {
+  EXPECT_NE(before.find("aabb"), std::string::npos);
+  // The hash of the device tells which copies are of one mower.
+  for (const char* text : {"51.123456", "7.654321", "aabb"}) {
     EXPECT_EQ(after.find(text), std::string::npos) << text;
   }
   EXPECT_NE(after.find(DoubleBytes(52.0, false)), std::string::npos);
@@ -453,12 +459,12 @@ TEST_F(CoreReplay, AnonymizedCopyHasNoPlace) {
   const auto head_before = FirstHead(runs[0]);
   const auto head_after = FirstHead(copy);
   for (const char* key : {"start_utc", "segment_start_utc", "run"}) {
-    EXPECT_EQ(DayOf(head_before.at(key)) - DayOf(head_after.at(key)), 1001) << key;
+    EXPECT_EQ(DayOf(head_before.at(key)) - DayOf(head_after.at(key)), 1092) << key;
   }
   EXPECT_EQ(head_after.at("boot_id"), "00000000-0000-0000-0000-000000000000");
   EXPECT_NE(head_before.at("boot_id"), head_after.at("boot_id"));
 
-  const int64_t shift = int64_t{1001} * 86400;
+  const int64_t shift = int64_t{1092} * 86400;
   const auto ticks = Exported(copy, "schedule", "Tick");
   ASSERT_EQ(ticks.size(), 1u);
   EXPECT_EQ(ticks[0]["args"][0]["wall"], wall - shift);
@@ -474,7 +480,7 @@ TEST_F(CoreReplay, AnonymizedCopyHasNoPlace) {
   ASSERT_EQ(mcu_ticks.size(), 1u);
   const auto& clock = mcu_ticks[0]["args"][1];
   EXPECT_EQ((std::vector<int>{clock["year"].get<int>(), clock["month"].get<int>(), clock["day"].get<int>()}),
-            (std::vector<int>{2023, 9, 18}));
+            (std::vector<int>{2023, 6, 19}));
   const auto port = Exported(copy, "port.tx", "bytes");
   ASSERT_EQ(port.size(), 1u);
   EXPECT_EQ(port[0]["hex"], "00000000");
@@ -482,11 +488,169 @@ TEST_F(CoreReplay, AnonymizedCopyHasNoPlace) {
   const auto report = mowbite_journal::CheckRuns(copy, mowbite_replay::Cores());
   EXPECT_NE(report.outcome, CheckOutcome::kError) << Text(report);
   EXPECT_EQ(Text(report).find("cannot"), std::string::npos) << Text(report);
-  EXPECT_NE(Text(report).find("mcu: bit-identical, 3 calls"), std::string::npos) << Text(report);
+  EXPECT_NE(Text(report).find("mcu: bit-identical, 4 calls"), std::string::npos) << Text(report);
   error.clear();
   const std::string timeline = mowbite_journal::Timeline({copy}, INT64_MIN, INT64_MAX, 1 << 20, &error);
   EXPECT_TRUE(error.empty()) << error;
   EXPECT_NE(timeline.find("\"method\":\"OnDatum\""), std::string::npos) << timeline;
+}
+
+// Names of areas, whatever else the map carries and who sent a command are not in the copy, and it replays the same.
+TEST_F(CoreReplay, AnonymizedCopyHasNoNames) {
+  using L = mowbite_logic::LogicCore;
+  using F = mowbite_safety::SafetyFilter;
+  const std::string map = R"({"areas": [{"id": "a1", "properties": {"type": "mow", "name": "Behind Anna", "k": "Anna"},
+      "outline": [{"x": 0, "y": 0}, {"x": 4, "y": 0}, {"x": 4, "y": 3}]}], "docking_stations": []})";
+  {
+    mowbite_logic::LogicConfig config;
+    config.id_seed = 7;
+    Journaled<L> logic(journal_.get(), config, {{"api", 6}});
+    logic.Call<&L::OnTick>(100.0);
+    logic.Call<&L::OnMowMap>(std::vector<mowbite_logic::JobArea>{{"a1", "Behind Anna", true, 5}},
+                             mowbite_logic::Reason());
+    logic.Call<&L::RestoreAlarm>(nlohmann::json{{"state", "moved"}, {"since", 1781510400}, {"reason", "CARRIED"}});
+    logic.Call<&L::TakeEffects>();
+    ASSERT_TRUE(logic.Call<&L::ClearAlarm>("anna-phone"));
+    logic.Call<&L::CalibrationStart>(std::vector<mowbite_logic::Reason>{}, "anna-tablet", 100.0);
+    logic.Call<&L::Command>("mowing.start", nlohmann::json{{"client", "anna-watch"}}, mowbite_logic::Reason());
+    logic.Call<&L::TakeEffects>();
+    // Refused ones: the client, and a name the command does not take.
+    for (const char* call : {"Command", "RemoteCommand"}) {
+      const nlohmann::json by = {{"client", "Anna Refused"}}, noted = {{"note", "Anna's roses"}};
+      for (const auto& params : {by, noted}) {
+        const auto outcome = call[0] == 'C' ? logic.Call<&L::Command>("mowing.start", params, mowbite_logic::Reason())
+                                            : logic.Call<&L::RemoteCommand>("mowing.start", params,
+                                                                            mowbite_logic::Reason());
+        ASSERT_FALSE(outcome.invalid.empty()) << call;
+      }
+    }
+    // Names where ids belong.
+    logic.Call<&L::Command>("mowing.start", nlohmann::json{{"areas", {"Anna's beds"}}}, mowbite_logic::Reason());
+    logic.Call<&L::Command>("mowing.start",
+                            nlohmann::json{{"tasks", {{{"area_id", "a1"}, {"name", "Anna's hedge"}}}}},
+                            mowbite_logic::Reason());
+    // Why the map does not fit names the place, and so does what is refused for it.
+    const std::string why = "The map was recorded for the datum 51.1234567, 7.7654321, the datum in use is "
+                            "51.1234999, 7.7654999 (4.40 m apart)";
+    logic.Call<&L::OnMapStatus>(mowbite_logic::MapDatum::kMismatch, why);
+    logic.Call<&L::OnMowMap>(std::vector<mowbite_logic::JobArea>{}, mowbite_logic::Reason("MAP_MISMATCH", why));
+    logic.Call<&L::Command>("mowing.start", nlohmann::json{{"client", "app"}}, mowbite_logic::Reason());
+    logic.Call<&L::RefuseStart>(mowbite_logic::Reason("MAP_MISMATCH", why));
+    logic.Call<&L::TakeEffects>();
+    Journaled<mowbite_schedule::Scheduler> schedule(journal_.get(), mowbite_schedule::SchedulerStart());
+    ASSERT_TRUE(schedule.Call<&mowbite_schedule::Scheduler::SetSchedule>(
+        nlohmann::json{{"plans", {{{"days", {1}}, {"time", "10:10"}, {"name", "Anna's plan"}}}}}, 1781510400));
+    ASSERT_FALSE(schedule.Call<&mowbite_schedule::Scheduler::SetSchedule>(
+        nlohmann::json{{"plans", {{{"days", {1}}, {"time", "10:10"}, {"areas", {"Anna's lawn"}}}}}}, 1781510400));
+    Journaled<F> safety(journal_.get(), mowbite_safety::SafetyConfig{});
+    safety.Call<&F::SetMap>(map);
+    safety.Call<&F::SetMapFits>(true);
+  }
+  journal_.reset();
+  const auto runs = mowbite_journal::ListRuns(dir_.string());
+  ASSERT_EQ(runs.size(), 1u);
+  const std::string copy = (dir_ / "copy").string();
+  std::string error;
+  const auto cores = mowbite_replay::Cores();
+  ASSERT_TRUE(mowbite_journal::AnonymizeRun(runs[0], copy, cores, mowbite_journal::AnonymizeOptions(), &error))
+      << error;
+  const std::string before = Unpacked(runs[0]);
+  const std::string after = Unpacked(copy);
+  for (const char* text : {"Behind Anna", "\"k\": \"Anna\"", "anna-phone", "anna-tablet", "anna-watch", "Anna Refused",
+                           "Anna's roses", "Anna's beds", "Anna's hedge", "Anna's plan", "Anna's lawn",
+                           "51.1234567, 7.7654321", "51.1234999", "7.7654999"}) {
+    EXPECT_NE(before.find(text), std::string::npos) << text;
+    EXPECT_EQ(after.find(text), std::string::npos) << text;
+  }
+  EXPECT_NE(after.find("a1"), std::string::npos);
+  EXPECT_NE(after.find(mowbite_journal::AnonymizeOptions::kHidden), std::string::npos);
+  const auto report = mowbite_journal::CheckRuns(copy, cores);
+  EXPECT_EQ(report.outcome, CheckOutcome::kSame) << Text(report);
+}
+
+// HideClient keeps what a command takes apart from what it refuses.
+TEST(LogicJournal, AHiddenClientIsTakenWhereTheNameWas) {
+  const std::regex taken(mowbite_api::kClientPattern);
+  for (const char* client : {"anna", "a", "anna-watch_2", "abcdefghijklmnop", "abcdefghijklmnopq", "Anna", "2anna",
+                             "-a", "anna schmidt", "anna\n", "<hidden>"}) {
+    const std::string hidden = mowbite_journal::AnonymizeOptions::HideClient(client);
+    EXPECT_EQ(std::regex_search(hidden, taken), std::regex_search(client, taken)) << client;
+    EXPECT_NE(hidden.find_first_of("<o"), std::string::npos) << client;
+  }
+}
+
+// The effects that name an area, who sent a command or the height of the sun, which tells the place.
+TEST(LogicJournal, TheCopyHidesWhatAnEffectTells) {
+  using L = mowbite_logic::LogicCore;
+  mowbite_logic::Event event;
+  event.type = "AREA_SKIPPED";
+  event.details = {{"area_id", "a1"}, {"area_name", "Behind Anna"}};
+  mowbite_logic::ObstacleNote note;
+  note.area_id = "a1";
+  note.area_name = "Behind Anna";
+  mowbite_journal::Out call;
+  call.PutU32(0);
+  mowbite_logic::Event dark;
+  dark.type = "DOCKING";
+  dark.details = {{"reason", "DARK"}, {"sun_elevation", -0.8412345}};
+  const mowbite_logic::AlignDone align{"docking.start", {{"client", "anna-watch"}}};
+  mowbite_journal::Write<std::vector<mowbite_logic::Effect>>(call, {event, note, dark, align});
+  using Methods = mowbite_journal::CoreTraits<L>::Methods;
+  constexpr size_t kIndex = mowbite_journal::detail::IndexOf<&L::TakeEffects>(Methods());
+  mowbite_journal::Out out;
+  ASSERT_TRUE(mowbite_journal::Anonymizer<L>::Get().Rewrite(kIndex, call.data(), call.size(),
+                                                           mowbite_journal::AnonymizeOptions(), &out));
+  mowbite_journal::In in(out.data(), out.size());
+  EXPECT_EQ(in.GetU32(), 0u);
+  const auto effects = mowbite_journal::Read<std::vector<mowbite_logic::Effect>>(in);
+  ASSERT_EQ(effects.size(), 4u);
+  EXPECT_EQ(std::get<mowbite_logic::Event>(effects[0]).details,
+            (mowbite_logic::json{{"area_id", "a1"}, {"area_name", "<hidden>"}}));
+  EXPECT_EQ(std::get<mowbite_logic::ObstacleNote>(effects[1]).area_name, "<hidden>");
+  EXPECT_EQ(std::get<mowbite_logic::ObstacleNote>(effects[1]).area_id, "a1");
+  EXPECT_EQ(std::get<mowbite_logic::Event>(effects[2]).details["sun_elevation"], 0.0);
+  EXPECT_EQ(std::get<mowbite_logic::AlignDone>(effects[3]).params, (mowbite_logic::json{{"client", "other"}}));
+}
+
+// The day of the year nearly stays: a plan in August still starts in summer time.
+TEST_F(CoreReplay, TheCopyOfAPlanInSummerReplaysTheSame) {
+  using S = mowbite_schedule::Scheduler;
+  constexpr char kBerlin[] = "CET-1CEST,M3.5.0,M10.5.0/3";
+  std::string reason;
+  const int64_t wall = mowbite_time::TimeZone::Parse(kBerlin, &reason)->ToUnix({2026, 8, 15}, 600);
+  {
+    mowbite_schedule::ScheduleFile file;
+    const nlohmann::json plan = {{"days", {1, 2, 3, 4, 5, 6, 7}}, {"time", "10:00"}};
+    ASSERT_FALSE(mowbite_schedule::ApplySchedule({{"enabled", 1}, {"tz", kBerlin}, {"plans", {plan}}}, true, 0, &file));
+    file.changed_at = wall - 36000;
+    Journaled<S> schedule(journal_.get(),
+                          mowbite_schedule::SchedulerStart{file, true, nullptr, nullptr, wall - 36000});
+    mowbite_schedule::Facts facts;
+    facts.clock_ok = facts.logic_fresh = facts.docked = true;
+    facts.state = "IDLE";
+    facts.battery = 100;
+    facts.latitude = 51.123456;
+    facts.longitude = 7.654321;
+    facts.areas = {{"a", true}};
+    bool started = false;
+    for (int i = -3; i < 5; ++i) {
+      facts.wall = wall + i;
+      facts.mono = 100.0 + i;
+      schedule.Call<&S::Tick>(facts);
+      started = started || schedule.Call<&S::TakeOutput>().start;
+    }
+    ASSERT_TRUE(started);
+  }
+  journal_.reset();
+  const auto runs = mowbite_journal::ListRuns(dir_.string());
+  ASSERT_EQ(runs.size(), 1u);
+  const std::string copy = (dir_ / "copy").string();
+  std::string error;
+  const auto cores = mowbite_replay::Cores();
+  ASSERT_TRUE(mowbite_journal::AnonymizeRun(runs[0], copy, cores, mowbite_journal::AnonymizeOptions(), &error))
+      << error;
+  const auto report = mowbite_journal::CheckRuns(copy, cores);
+  EXPECT_EQ(report.outcome, CheckOutcome::kSame) << Text(report);
 }
 
 }  // namespace

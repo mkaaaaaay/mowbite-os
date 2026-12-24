@@ -129,8 +129,12 @@ bool LogicCore::SunsetWanted() const {
 
 Reason LogicCore::DeadlineDue(double now_s) {
   auto& active = schedule_.run();
-  const auto& due = home_.sunset_due();
-  if (due && now_s >= *due) return DarkWhy(now_s);
+  // One that came between the look before and the continue is dropped as well.
+  if (home_.TakeResumed()) {
+    home_.DropPassed(now_s);
+    if (active && active->end_due && now_s >= *active->end_due) active->end_due.reset();
+  }
+  if (home_.SunsetPassed(now_s)) return DarkWhy(now_s);
   if (!active || !active->end_due || now_s < *active->end_due) return {};
   active->end_passed = true;
   return Reason("SCHEDULE", "the time of the plan is over").With("detail", "end");

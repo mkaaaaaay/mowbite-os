@@ -67,12 +67,14 @@ struct mowbite_journal::CoreTraits<mowbite_schedule::Scheduler> {
     a.Config([](const auto& o, SchedulerStart& start) {
       start.now += o.shift_s();
       if (start.file.changed_at > 0) start.file.changed_at += o.shift_s();
+      for (auto& plan : start.file.schedule.plans) o.HideNoIds(&plan.areas);
       if (start.file.schedule.pause) {
         Date& until = start.file.schedule.pause->until;
         o.ShiftDate(&until.year, &until.month, &until.day);
+        if (start.file.schedule.pause->areas) o.HideNoIds(&*start.file.schedule.pause->areas);
       }
-      o.ShiftWallIn(&start.state);
-      o.ShiftWallIn(&start.log, {"t"});
+      o.CleanIn(&start.state);
+      o.CleanIn(&start.log, {"t"});
     });
     a.template Args<&S::Tick>([](const auto& o, Facts& facts) {
       facts.wall += o.shift_s();
@@ -81,7 +83,7 @@ struct mowbite_journal::CoreTraits<mowbite_schedule::Scheduler> {
     });
     a.template Args<&S::OnStartAnswer>([](const auto& o, std::string& run_id, bool&, std::string&, json& value) {
       run_id = o.ShiftDates(run_id);
-      o.ShiftWallIn(&value);
+      o.CleanIn(&value);
     });
     a.template Args<&S::StartFailed>(
         [](const auto& o, std::string& run_id, std::string&) { run_id = o.ShiftDates(run_id); });
@@ -90,7 +92,9 @@ struct mowbite_journal::CoreTraits<mowbite_schedule::Scheduler> {
       status.run_id = o.ShiftDates(status.run_id);
     });
     a.template Args<&S::SetSchedule>([](const auto& o, json& change, int64_t& now) {
-      o.ShiftWallIn(&change);
+      // The names a schedule has texts under; one with another name is refused, and its text may be anything.
+      o.HideTextsBut(&change, {"tz", "time", "end", "until", "areas"});
+      o.CleanIn(&change);
       now += o.shift_s();
     });
     a.template Result<&S::TakeOutput>([](const auto& o, Output& out) {
@@ -98,8 +102,15 @@ struct mowbite_journal::CoreTraits<mowbite_schedule::Scheduler> {
         out.weather->latitude = o.latitude;
         out.weather->longitude = o.longitude;
       }
-      if (out.start) out.start->run_id = o.ShiftDates(out.start->run_id);
-      if (out.drop) out.drop->run_id = o.ShiftDates(out.drop->run_id);
+      if (out.start) {
+        out.start->run_id = o.ShiftDates(out.start->run_id);
+        o.HideNoIds(&out.start->area_ids);
+        o.HideNoIds(&out.start->pass_over);
+      }
+      if (out.drop) {
+        out.drop->run_id = o.ShiftDates(out.drop->run_id);
+        o.HideNoIds(&out.drop->area_ids);
+      }
     });
   }
 };

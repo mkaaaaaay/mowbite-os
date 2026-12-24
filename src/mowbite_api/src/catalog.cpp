@@ -1748,8 +1748,8 @@ const std::vector<Method>& Methods() {
        kSetupOffered},
       {"incidents.download", "mowbite_stats",
        "An incident as a tar archive in pieces of at most " + std::to_string(kIncidentChunkBytes) +
-           " bytes; without location the journal goes without place and with a shifted date; without full only the "
-           "window of the incident (replay window), a run that crashed with its last segments",
+           " bytes; without location the journal goes without place, names of areas and notes and with a shifted date; "
+           "without full only the window of the incident (replay window), a run that crashed with its last segments",
        Object("params", "The piece",
               {Client(), Text("id", "The incident"), Count("offset", "B", "Where the piece begins in the archive"),
                Whole("size", "B", 1, kIncidentChunkBytes, "Its size at most"),

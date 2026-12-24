@@ -2,6 +2,7 @@
 #define MOWBITE_LOGIC_GOING_HOME_PART_H
 
 #include <optional>
+#include <utility>
 
 #include "mowbite_logic/core_access.h"
 #include "mowbite_logic/home_watch.h"
@@ -21,12 +22,28 @@ class GoingHomePart {
   void StartOver() {
     home_.Reset();
     sunset_due_.reset();
-    sunset_try_ = sunset_tried_ = sunset_told_ = false;
+    sunset_try_ = sunset_tried_ = sunset_told_ = sunset_passed_ = resumed_ = false;
   }
-  // The user resumed: a deadline that came is dropped and the next one reckoned.
+  // Whether the deadline of the sunset is here.
+  bool SunsetPassed(double now_s) {
+    sunset_passed_ = sunset_due_ && now_s >= *sunset_due_;
+    return sunset_passed_;
+  }
+  // The user resumed: a deadline that came is dropped and the next one reckoned, one to come stays.
   void Resumed() {
+    if (std::exchange(sunset_passed_, false)) sunset_due_.reset();
+    sunset_try_ = resumed_ = true;
+  }
+  // The same for one that came since the look before.
+  void DropPassed(double now_s) {
+    if (!SunsetPassed(now_s)) return;
     sunset_due_.reset();
+    sunset_passed_ = false;
     sunset_try_ = true;
+  }
+  // Whether the user resumed since the last look at the deadlines, told once.
+  bool TakeResumed() {
+    return std::exchange(resumed_, false);
   }
   // A start, a clock or a datum: the deadline is reckoned again.
   void TryAgain() {
@@ -57,6 +74,8 @@ class GoingHomePart {
   bool sunset_try_ = false;
   bool sunset_tried_ = false;
   bool sunset_told_ = false;
+  bool sunset_passed_ = false;
+  bool resumed_ = false;
 };
 
 }  // namespace mowbite_logic

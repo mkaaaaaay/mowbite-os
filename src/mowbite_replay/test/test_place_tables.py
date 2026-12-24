@@ -1,7 +1,8 @@
 """Every journaled call that can carry a place stands in the Anonymize table of its core, so that a copy of a journal
 without its place (mowbite_replay anonymize) does not miss it. A call carries a place when a parameter is named like a
 coordinate, or a parameter, its result or the config has a struct with such a field, also nested, in a vector,
-optional or variant. C++ keeps no names of parameters and fields, so this reads the headers.
+optional or variant. C++ keeps no names of parameters and fields, so this reads the headers. The same holds for a text
+someone typed or that has one in it (TYPED).
 
 A json parameter or result cannot be judged by its type: such a call is either in the table or in JSON_WITHOUT_PLACE
 below, with the reason it carries no place.
@@ -15,6 +16,7 @@ import unittest
 
 SRC = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 GEO = {"lat", "latitude", "lon", "lng", "longitude"}
+TYPED = {"area_name", "client", "map_json", "note"}
 JSON_WITHOUT_PLACE = {
     # schedule.leftovers: enabled and min_m2 only.
     ("schedule", "SetLeftovers"),
@@ -102,8 +104,9 @@ def structs_and_aliases():
     return structs, aliases
 
 
-def geo_types(structs, aliases):
-    found = {name for name, fields in structs.items() if any(field in GEO for _, field in fields)}
+def types_with(structs, aliases, wanted):
+    """The structs and aliases with a field of that (type, name) in them, also nested."""
+    found = {name for name, fields in structs.items() if any(wanted(*field) for field in fields)}
     while True:
         more = {name for name, fields in structs.items()
                 if any(re.search(rf"\b{t}\b", ftype) for ftype, _ in fields for t in found)}
@@ -164,7 +167,10 @@ def mentions(text, types):
 class PlaceTables(unittest.TestCase):
     def setUp(self):
         structs, aliases = structs_and_aliases()
-        self.geo = geo_types(structs, aliases)
+        self.geo = types_with(structs, aliases, lambda ftype, field: field in GEO)
+        self.typed = types_with(structs, aliases, lambda ftype, field: field in TYPED and "string" in ftype)
+        # The name of an area is a field called name; other structs name files, keys and nodes that way.
+        self.typed.add("JobArea")
         self.cores = journals()
 
     def test_the_reading_finds_the_known_places(self):
@@ -172,6 +178,9 @@ class PlaceTables(unittest.TestCase):
         self.assertTrue({"Facts", "WeatherRequest", "Output"} <= self.geo, self.geo)
         logic = next(c for c in self.cores if c["name"] == "logic")
         self.assertEqual(declarations(logic)["OnDatum"][1], [("double", "latitude"), ("double", "longitude")])
+        self.assertIn(("std::string", "name"), structs_and_aliases()[0]["JobArea"])
+        self.assertIn("ObstacleNote", self.typed)
+        self.assertIn("Effect", self.typed)
 
     def test_every_call_with_a_place_is_in_the_table(self):
         missing = []
@@ -184,6 +193,10 @@ class PlaceTables(unittest.TestCase):
                     mentions(ptype, self.geo) for ptype, _ in params)
                 if place and method not in covered:
                     missing.append(f"{core['name']}: {method}")
+                typed = any(name in TYPED for _, name in params) or mentions(result, self.typed) or any(
+                    mentions(ptype, self.typed) for ptype, _ in params)
+                if typed and method not in covered:
+                    missing.append(f"{core['name']}: {method} has a text someone typed")
                 uses_json = mentions(result, {"json"}) or any(mentions(ptype, {"json"}) for ptype, _ in params)
                 if uses_json and method not in covered and (core["name"], method) not in JSON_WITHOUT_PLACE:
                     missing.append(f"{core['name']}: {method} takes or gives json: table or JSON_WITHOUT_PLACE")

@@ -1,6 +1,7 @@
 #ifndef MOWBITE_LOGIC_LOGIC_JOURNAL_H
 #define MOWBITE_LOGIC_LOGIC_JOURNAL_H
 
+#include <mowbite_api/catalog.h>
 #include <mowbite_journal/journaled.h>
 
 #include "mowbite_logic/logic_core.h"
@@ -281,10 +282,45 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
   template <typename O>
   static void AnonymizeReason(const O& o, mowbite_logic::Reason& why) {
     why.message = o.ShiftDates(why.message);
-    o.ShiftWallIn(&why.fields, kUnixKeys);
+    o.CleanIn(&why.fields, kUnixKeys);
   }
 
-  // Every call with a place or the wall clock, for a copy of a journal without its place (mowbite_replay anonymize).
+  // A text under a name the fields do not have may be anything, one under a name they have is a word or an id.
+  template <typename O>
+  static void HideUnknown(const O& o, const std::vector<mowbite_api::Field>& fields, mowbite_logic::json* value) {
+    if (value->is_array()) {
+      for (auto& item : *value) HideUnknown(o, fields, &item);
+    } else if (value->is_object()) {
+      for (auto it = value->begin(); it != value->end(); ++it) {
+        const auto field = std::find_if(fields.begin(), fields.end(),
+                                        [&it](const mowbite_api::Field& field) { return field.name == it.key(); });
+        if (field == fields.end()) {
+          o.HideTextsBut(&it.value(), {});
+        } else if (!field->fields.empty()) {
+          HideUnknown(o, field->fields, &it.value());
+        } else if (it.key() != "client") {
+          o.HideNoIdsIn(&it.value());
+        }
+      }
+    } else {
+      o.HideTextsBut(value, {});
+    }
+  }
+  template <typename O>
+  static void AnonymizeParams(const O& o, const std::string& name, mowbite_logic::json& params) {
+    const mowbite_api::Command* command = mowbite_api::FindCommand(name);
+    HideUnknown(o, command ? command->params : std::vector<mowbite_api::Field>(), &params);
+    o.CleanIn(&params, kUnixKeys);
+  }
+  // The refusal of a client names it: the one of the hidden client instead, as the replay gives it.
+  static void AnonymizeInvalid(const std::string& name, const mowbite_logic::json& params,
+                               mowbite_logic::CommandOutcome& outcome) {
+    const mowbite_api::Command* command = mowbite_api::FindCommand(name);
+    if (command && outcome.invalid_field == "client") outcome.invalid = CheckParams(*command, params, nullptr);
+  }
+
+  // Every call with a place, the wall clock or a text someone typed, for a copy of a journal without its place
+  // (mowbite_replay anonymize).
   template <typename A>
   static void Anonymize(A& a) {
     using mowbite_logic::Reason;
@@ -294,18 +330,22 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
     });
     a.template Args<&L::OnClock>(
         [](const auto& o, bool&, std::string&, double& unix_minus_mono_s) { unix_minus_mono_s += o.shift_s(); });
+    a.template Args<&L::OnMowMap>([](const auto& o, std::vector<mowbite_logic::JobArea>& areas, Reason&) {
+      for (auto& area : areas) area.name = o.Hide(area.name);
+    });
+    a.template Args<&L::ClearAlarm>([](const auto& o, std::string& client) { client = o.HideClient(client); });
     a.template Args<&L::SetHold>([](const auto& o, int64_t& until) {
       if (until > 0) until += o.shift_s();
     });
     a.template Args<&L::SetDataRollback>([](const auto& o, mowbite_logic::json& note) {
-      o.ShiftWallIn(&note, {"t", "backup_of"});
+      o.CleanIn(&note, {"t", "backup_of"});
     });
     a.template Args<&L::TellSetting>(
-        [](const auto& o, mowbite_logic::json& notice, bool&) { o.ShiftWallIn(&notice, {"t"}); });
+        [](const auto& o, mowbite_logic::json& notice, bool&) { o.CleanIn(&notice, {"t"}); });
     a.template Args<&L::RestoreDockingHistory>(
-        [](const auto& o, mowbite_logic::json& tries) { o.ShiftWallIn(&tries, {"t"}); });
+        [](const auto& o, mowbite_logic::json& tries) { o.CleanIn(&tries, {"t"}); });
     a.template Args<&L::RestoreAlarm>(
-        [](const auto& o, mowbite_logic::json& saved) { o.ShiftWallIn(&saved, {"since"}); });
+        [](const auto& o, mowbite_logic::json& saved) { o.CleanIn(&saved, {"since"}); });
     a.template Args<&L::RestoreDockLearner>([](const auto& o, mowbite_logic::json& saved) {
       if (!saved.is_object()) return;
       if (saved.contains("losses") && saved["losses"].is_array()) {
@@ -313,33 +353,37 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
           if (t.is_number_integer()) t = t.template get<int64_t>() + o.shift_s();
         }
       }
-      o.ShiftWallIn(&saved, {"contacts_told"});
+      o.CleanIn(&saved, {"contacts_told"});
     });
     a.template Args<&L::ReportRestart>([](const auto& o, mowbite_logic::RestartReport& report) {
       if (report.crashed_at > 0) report.crashed_at += o.shift_s();
     });
-    a.template Args<&L::Command>([](const auto& o, std::string&, mowbite_logic::json& params,
+    a.template Args<&L::Command>([](const auto& o, std::string& name, mowbite_logic::json& params,
                                     Reason& node_problem) {
-      o.ShiftWallIn(&params, kUnixKeys);
+      AnonymizeParams(o, name, params);
       AnonymizeReason(o, node_problem);
     });
-    a.template Result<&L::Command>([](const auto& o, mowbite_logic::CommandOutcome& outcome, std::string&,
-                                      mowbite_logic::json&, Reason&) {
+    a.template Result<&L::Command>([](const auto& o, mowbite_logic::CommandOutcome& outcome, std::string& name,
+                                      mowbite_logic::json& params, Reason&) {
       AnonymizeReason(o, outcome.why);
-      o.ShiftWallIn(&outcome.data, kUnixKeys);
+      o.CleanIn(&outcome.data, kUnixKeys);
+      AnonymizeInvalid(name, params, outcome);
     });
-    a.template Args<&L::RemoteCommand>([](const auto& o, std::string&, mowbite_logic::json& params,
+    a.template Args<&L::RemoteCommand>([](const auto& o, std::string& name, mowbite_logic::json& params,
                                           Reason& node_problem) {
-      o.ShiftWallIn(&params, kUnixKeys);
+      AnonymizeParams(o, name, params);
       AnonymizeReason(o, node_problem);
     });
-    a.template Result<&L::RemoteCommand>([](const auto& o, mowbite_logic::CommandOutcome& outcome, std::string&,
-                                            mowbite_logic::json&, Reason&) {
+    a.template Result<&L::RemoteCommand>([](const auto& o, mowbite_logic::CommandOutcome& outcome, std::string& name,
+                                            mowbite_logic::json& params, Reason&) {
       AnonymizeReason(o, outcome.why);
-      o.ShiftWallIn(&outcome.data, kUnixKeys);
+      o.CleanIn(&outcome.data, kUnixKeys);
+      AnonymizeInvalid(name, params, outcome);
     });
     a.template Args<&L::StartRun>([](const auto& o, mowbite_logic::ScheduleRun& run, Reason& node_problem, double&) {
       run.run_id = o.ShiftDates(run.run_id);
+      o.HideNoIds(&run.area_ids);
+      o.HideNoIds(&run.pass_over);
       AnonymizeReason(o, node_problem);
     });
     a.template Result<&L::StartRun>(
@@ -348,19 +392,23 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
         [](const auto& o, Reason& node_problem, double&) { AnonymizeReason(o, node_problem); });
     a.template Args<&L::UnattendedHome>(
         [](const auto& o, Reason& node_problem, double&) { AnonymizeReason(o, node_problem); });
-    a.template Args<&L::DropTasks>(
-        [](const auto& o, std::string& run_id, std::vector<std::string>&) { run_id = o.ShiftDates(run_id); });
+    a.template Args<&L::DropTasks>([](const auto& o, std::string& run_id, std::vector<std::string>& area_ids) {
+      run_id = o.ShiftDates(run_id);
+      o.HideNoIds(&area_ids);
+    });
     a.template Result<&L::DropTasks>(
         [](const auto& o, Reason& why, std::string&, std::vector<std::string>&) { AnonymizeReason(o, why); });
     a.template Result<&L::StartDrive>([](const auto& o, Reason& why, double&, double&) { AnonymizeReason(o, why); });
     a.template Result<&L::StartCalibration>([](const auto& o, Reason& why, double&) { AnonymizeReason(o, why); });
-    a.template Args<&L::CalibrationStart>([](const auto& o, std::vector<Reason>& problems, std::string&, double&) {
+    a.template Args<&L::CalibrationStart>([](const auto& o, std::vector<Reason>& problems, std::string& client,
+                                             double&) {
       for (auto& why : problems) AnonymizeReason(o, why);
+      client = o.HideClient(client);
     });
     a.template Result<&L::CalibrationStart>([](const auto& o, mowbite_logic::CommandOutcome& outcome,
                                                std::vector<Reason>&, std::string&, double&) {
       AnonymizeReason(o, outcome.why);
-      o.ShiftWallIn(&outcome.data, kUnixKeys);
+      o.CleanIn(&outcome.data, kUnixKeys);
     });
     a.template Result<&L::StartDocking>([](const auto& o, Reason& why) { AnonymizeReason(o, why); });
     a.template Result<&L::OnDockCheck>(
@@ -369,11 +417,15 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
     a.template Result<&L::TakeEffects>([](const auto& o, std::vector<mowbite_logic::Effect>& effects) {
       for (auto& effect : effects) {
         if (auto* event = std::get_if<mowbite_logic::Event>(&effect)) {
-          o.ShiftWallIn(&event->details, kUnixKeys);
+          o.CleanIn(&event->details, kUnixKeys);
         } else if (auto* run = std::get_if<mowbite_logic::RunChanged>(&effect)) {
           run->run_id = o.ShiftDates(run->run_id);
         } else if (auto* notice = std::get_if<mowbite_logic::Notice>(&effect)) {
           notice->line = o.ShiftDates(notice->line);
+        } else if (auto* note = std::get_if<mowbite_logic::ObstacleNote>(&effect)) {
+          note->area_name = o.Hide(note->area_name);
+        } else if (auto* align = std::get_if<mowbite_logic::AlignDone>(&effect)) {
+          AnonymizeParams(o, align->command, align->params);
         }
       }
     });

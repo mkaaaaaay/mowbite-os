@@ -2,6 +2,8 @@
 
 #include <cmath>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "mowbite_safety/region.h"
 
@@ -107,6 +109,64 @@ TEST(Region, MalformedEntriesGiveNoRegion) {
     std::string error;
     EXPECT_FALSE(ParseRegion(text, &error).has_value()) << text;
     EXPECT_NE(error, "") << text;
+  }
+}
+
+// A copy of a journal without its place holds the bare map: no text of the map, the same region or the same error.
+TEST(Region, TheBareMapHasNoTextAndGivesTheSame) {
+  const std::string point = R"({"x": 0, "y": 0, "note": "secret"})";
+  const std::string ring = R"("outline": [)" + point + R"(, {"x": 4, "y": 0}, {"x": 4, "y": 3}])";
+  const std::string named = R"("id": "secret", "note": "secret", )" + ring;
+  const std::string station = R"("name": "secret", "position": )" + point + R"(, "heading": 0.5)";
+  for (const std::string& map : {
+           std::string(kMap),
+           R"({"title": "secret", "areas": [{)" + named +
+               R"(, "properties": {"type": "mow", "name": "secret", "address": {"street": "secret"}}}],
+              "docking_stations": [{)" + station + R"(, "properties": {"name": "secret", "active": true}}]})",
+           R"({"areas": [{)" + named + R"(, "properties": {"type": "secret"}}]})",
+           R"({"areas": [{)" + named + R"(, "properties": {"type": ["secret"]}}]})",
+           R"({"areas": [{)" + named + R"(, "properties": {"type": "nav", "active": "secret"}}]})",
+           R"({"areas": [{)" + named + R"(, "properties": "secret"}]})",
+           std::string(R"({"areas": [{"outline": "secret", "properties": {"type": "mow"}}]})"),
+           std::string(R"({"areas": [{"outline": ["secret"], "properties": {"type": "mow"}}]})"),
+           std::string(R"({"areas": [{"outline": [{"x": "secret", "y": {"z": "secret"}}],
+                           "properties": {"type": "mow"}}]})"),
+           std::string(R"({"areas": ["secret"]})"),
+           std::string(R"({"areas": "secret"})"),
+           std::string(R"({"areas": [], "docking_stations": "secret"})"),
+           std::string(R"({"areas": [], "docking_stations": ["secret"]})"),
+           std::string(R"({"areas": [], "docking_stations": [{"position": "secret", "heading": 1}]})"),
+           std::string(R"({"areas": [], "docking_stations": [{"position": {"x": 1, "y": 2}, "heading": "secret"}]})"),
+           std::string(R"({"note": "secret"})"),
+           std::string(R"(["secret"])"),
+           std::string("secret"),
+           std::string(),
+       }) {
+    const std::string bare = mowbite_safety::BareMap(map);
+    EXPECT_EQ(bare.find("secret"), std::string::npos) << bare;
+    std::string error, bare_error;
+    const auto region = ParseRegion(map, &error);
+    const auto same = ParseRegion(bare, &bare_error);
+    EXPECT_EQ(bare_error, error) << map;
+    ASSERT_EQ(same.has_value(), region.has_value()) << map;
+    if (!region) continue;
+    const auto rings = [](const std::vector<Ring>& list) {
+      std::vector<std::pair<double, double>> points;
+      for (const Ring& one : list) {
+        for (const auto& p : one) points.emplace_back(p.x, p.y);
+        points.emplace_back(-1e9, -1e9);
+      }
+      return points;
+    };
+    EXPECT_EQ(rings(same->allowed), rings(region->allowed)) << map;
+    EXPECT_EQ(rings(same->obstacles), rings(region->obstacles)) << map;
+    EXPECT_EQ(rings(same->inactive), rings(region->inactive)) << map;
+    ASSERT_EQ(same->station.has_value(), region->station.has_value()) << map;
+    if (region->station) {
+      EXPECT_EQ(same->station->x, region->station->x);
+      EXPECT_EQ(same->station->y, region->station->y);
+      EXPECT_EQ(same->station->heading, region->station->heading);
+    }
   }
 }
 

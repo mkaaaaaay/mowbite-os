@@ -47,9 +47,10 @@ TEST(Continue, AfterChargingItGoesOnWithTheOpenJobUntilSunset) {
   ASSERT_TRUE(waiting);
   EXPECT_EQ(waiting->what, "charge");
   EXPECT_FALSE(waiting->from);
-  const auto sunset = mowbite_time::SunTimes(kLat, kLon, kMorning + 4 * 3600).set;
-  ASSERT_TRUE(sunset);
-  EXPECT_NEAR(static_cast<double>(waiting->until), *sunset - 600, 60);
+  const auto set = mowbite_time::SunTimes(kLat, kLon, kMorning + 4 * 3600).set;
+  ASSERT_TRUE(set);
+  const double sunset = std::ceil(*set / 300) * 300;
+  EXPECT_NEAR(static_cast<double>(waiting->until), sunset - 600, 1);
   // Full and the current gone.
   m.Charge();
   m.Run(12);
@@ -68,7 +69,7 @@ TEST(Continue, AfterChargingItGoesOnWithTheOpenJobUntilSunset) {
   // Home at sunset, also with dock_at_sunset off, and not out again.
   m.core.SetSunsetSettings(false);
   while (m.core.Mowing() && m.t < 14 * 3600) m.Run(60);
-  EXPECT_NEAR(m.t + kMorning, *sunset, 70);
+  EXPECT_NEAR(m.t + kMorning, sunset, 70);
   EXPECT_EQ(m.Of("DOCKING", "reason"), "DARK");
   EXPECT_FALSE(m.core.RobotState().waiting);
 }
@@ -219,7 +220,7 @@ TEST(Continue, NotAfterTheseWaysHome) {
 }
 
 TEST(Continue, ShortlyBeforeSunsetItStaysHome) {
-  const double sunset = *mowbite_time::SunTimes(kLat, kLon, kMorning + 4 * 3600).set;
+  const double sunset = std::ceil(*mowbite_time::SunTimes(kLat, kLon, kMorning + 4 * 3600).set / 300) * 300;
   Mower m(Mower::Config(1), sunset - 35 * kMinute);
   m.Mow(26);
   m.EmptyBattery();
@@ -565,6 +566,29 @@ TEST(Continue, WithoutAnEndOfThePlanTheSunsetEndsTheWait) {
     night.EmptyBattery();
     night.HomeAndDocked();
     EXPECT_EQ(night.core.RobotState().waiting.has_value(), end_in_s > 0);
+  }
+}
+
+// Home at sunset although it may start in the dark: nothing goes on by itself after the sunset, also not when another
+// reason sends it home between the sunset and the full 5 minutes.
+TEST(Continue, BetweenTheSunsetAndItsDeadlineAPlanInTheDarkDoesNotGoOnEither) {
+  const double sunset = *mowbite_time::SunTimes(kLat, kLon, kMorning + 4 * 3600).set;
+  const double deadline = std::ceil(sunset / 300) * 300;
+  ASSERT_GT(deadline - sunset, 100);
+  ScheduleRun plan;
+  plan.run_id = kPlanRun;
+  plan.dark_allowed = true;
+  plan.end_in_s = 4 * 3600;
+  for (const bool until_sunset : {true, false}) {
+    plan.until_sunset = until_sunset;
+    Mower m(Mower::Config(1), sunset - 30 * kMinute);
+    m.Mow(29, &plan);
+    m.Run(30 * kMinute + 5 - m.t);
+    m.EmptyBattery();
+    m.HomeAndDocked();
+    EXPECT_EQ(m.Of("DOCKING", "reason"), "BATTERY_LOW");
+    EXPECT_EQ(m.Of("DOCKING", "resume"), until_sunset ? "user" : "auto");
+    EXPECT_EQ(m.core.RobotState().waiting.has_value(), !until_sunset);
   }
 }
 

@@ -1,7 +1,8 @@
 """Going home at sunset in the simulation: the whole stack of sim.launch.py with the station of fake_tron and in the
 map, the datum chosen so that the sun sets a few minutes after the stack starts. No hand on the clock: the test waits
 for time/clock ok (the machine is synchronized), mowing starts before the sunset and goes on until it, then exactly
-one DOCKING with reason DARK, the height of the sun near its limit, and the mower docks.
+one DOCKING with reason DARK, the height of the sun near its limit, and the mower docks. The logic goes home at the
+full 5 minutes after the sunset, which here come right after it.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_sunset.py
 """
@@ -28,14 +29,15 @@ STATE, FLAGS, RX, DATA = sim_files(WORK)
 CONFIG = os.path.join(WORK, "sunset.yaml")
 START = "mowing.start"
 LAT = 52.0
-# s from the import of this file to the sunset: the start of the stack, the station and the way onto the patch.
+# s from the import of this file to the sunset at least: the start of the stack, the station and the way onto the patch.
 LEAD = 240.0
 # The limit of the logic (kSunsetElevation).
 DARK = -0.833
 
-# The yard, the patch and the station of test_going_home.py.
-YARD = [(-0.5, -2.0), (4.0, -2.0), (4.0, 2.0), (-0.5, 2.0)]
-PATCH = [(0.8, -1.5), (3.6, -1.5), (3.6, 1.5), (0.8, 1.5)]
+# The station of test_going_home.py. The sunset is up to 9 min away: the patch takes longer than that to mow (3 x 2.8 m
+# take 4.5 min).
+YARD = [(-0.5, -2.0), (8.5, -2.0), (8.5, 2.0), (-0.5, 2.0)]
+PATCH = [(0.8, -1.5), (8.1, -1.5), (8.1, 1.5), (0.8, 1.5)]
 DOCKED = [-1.0, 0.0, 0.0]
 GARDEN = {"frame": "utm", "areas": [{"id": "yard", "properties": {"type": "nav", "name": "Yard"},
                      "outline": [{"x": x, "y": y} for x, y in YARD]},
@@ -60,9 +62,9 @@ def longitude_for_sunset(latitude, at):
     return longitude
 
 
-SUNSET = time.time() + LEAD
-LON = longitude_for_sunset(LAT, SUNSET)
-SUNSET = sun(LAT, LON, SUNSET)["set"]
+SUNSET = math.ceil((time.time() + LEAD) / 300) * 300
+LON = longitude_for_sunset(LAT, SUNSET - 2)
+assert SUNSET - 60 < sun(LAT, LON, SUNSET)["set"] <= SUNSET
 
 with open(CONFIG, "w") as f:
     f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n    allow_blade: true\n"

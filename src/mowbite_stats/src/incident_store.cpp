@@ -234,14 +234,15 @@ json TriggerJson(const Trigger& trigger) {
   return out;
 }
 
-// The manifest of the copy without location: no log lines, boot ids, wall clock of triggers or event details; dates
-// in names and texts moved.
+// The manifest of the copy without location: no log lines, boot ids, wall clock of triggers, event details or notes;
+// dates in names and texts moved.
 json AnonymousManifest(json manifest, const mowbite_journal::AnonymizeOptions& options) {
   manifest.erase("log");
   manifest["window"].erase("boot_id");
   for (auto& trigger : manifest["triggers"]) {
     trigger.erase("utc");
     trigger.erase("detail");
+    if (trigger.value("kind", "") == "MARK") trigger["reason"] = options.Hide(trigger.value("reason", ""));
     if (trigger.contains("run")) trigger["run"] = options.ShiftName(trigger["run"].get<std::string>());
   }
   for (auto& run : manifest["runs"]) {
@@ -250,7 +251,11 @@ json AnonymousManifest(json manifest, const mowbite_journal::AnonymizeOptions& o
     run["name"] = options.ShiftName(run.value("name", ""));
   }
   manifest["id"] = options.ShiftName(manifest.value("id", ""));
-  options.ShiftWallIn(&manifest, {"created"});
+  // It names files by their dates.
+  if (manifest.contains("robot") && manifest["robot"].contains("timeline_error")) {
+    manifest["robot"]["timeline_error"] = options.Hide(manifest["robot"].value("timeline_error", ""));
+  }
+  options.CleanIn(&manifest, {"created"});
   manifest["location"] = false;
   return manifest;
 }
@@ -379,7 +384,9 @@ std::vector<StoredIncident> IncidentStore::Load() {
     if (!entry.is_directory()) continue;
     const std::string id = entry.path().filename().string();
     std::error_code ec;
+    // What a copy leaves out are the rules of the version that made it.
     for (const char* copy : {kAnonDir, kAnonWindowDir, kWindowDir}) {
+      fs::remove_all(entry.path() / copy, ec);
       fs::remove_all(entry.path() / (std::string(copy) + kWorkSuffix), ec);
     }
     std::optional<json> manifest = Manifest(id);

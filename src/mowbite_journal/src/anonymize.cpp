@@ -80,6 +80,10 @@ void PutCbor(std::vector<uint8_t>& out, const Record& record, const json& value)
   PutRecord(out, record, cbor.data(), cbor.size());
 }
 
+void HideFrom(size_t at, std::vector<uint8_t>* raw) {
+  AnonymizeOptions::HidePlaces(reinterpret_cast<char*>(raw->data() + at), raw->size() - at);
+}
+
 // A segment file of the records in raw, in blocks of about kBlockRaw.
 bool WriteSegment(const std::string& path, const std::vector<uint8_t>& raw, std::string* error) {
   std::ofstream file(path, std::ios::binary | std::ios::trunc);
@@ -141,6 +145,60 @@ void AnonymizeOptions::ShiftDate(int* year, int* month, int* day) const {
 
 std::string AnonymizeOptions::ShiftName(const std::string& name) const {
   return ShiftRunName(name, *this);
+}
+
+std::string AnonymizeOptions::HideClient(const std::string& client) {
+  if (client.empty() || client == "app" || client == "ha" || client == "button") return client;
+  // kClientPattern of mowbite_api.
+  const auto lower = [](char c) { return c >= 'a' && c <= 'z'; };
+  const bool taken = client.size() <= 16 && lower(client[0]) && std::all_of(client.begin(), client.end(), [&](char c) {
+    return lower(c) || (c >= '0' && c <= '9') || c == '_' || c == '-';
+  });
+  return taken ? "other" : kHidden;
+}
+
+std::string AnonymizeOptions::HideNoId(const std::string& id) {
+  const bool is_id = std::all_of(id.begin(), id.end(), [](unsigned char c) {
+    return c < 0x80 && (std::isalnum(c) || c == '-' || c == '_' || c == ':');
+  });
+  return is_id ? id : kHidden;
+}
+
+void AnonymizeOptions::HidePlaces(char* data, size_t size) {
+  const auto digit = [&](size_t at) { return at < size && data[at] >= '0' && data[at] <= '9'; };
+  // The end of a number with 7 decimals from at on, at itself for none.
+  const auto degrees = [&](size_t at) {
+    size_t end = at;
+    if (end < size && data[end] == '-') ++end;
+    const size_t whole = end;
+    while (digit(end) && end - whole < 3) ++end;
+    if (end == whole || end >= size || data[end] != '.') return at;
+    const size_t point = end++;
+    while (digit(end)) ++end;
+    return end - point == 8 ? end : at;
+  };
+  // The last byte of the length of a text in CBOR (0x78 n, 0x79 n n) may look like a part of its first number.
+  const auto length = [&](size_t at) {
+    return (at >= 1 && data[at - 1] == 0x78) || (at >= 2 && data[at - 2] == 0x79);
+  };
+  // The end of a place from at on, at itself for none.
+  const auto place = [&](size_t at) {
+    const size_t comma = degrees(at);
+    if (comma == at || comma + 2 >= size || data[comma] != ',' || data[comma + 1] != ' ') return at;
+    const size_t end = degrees(comma + 2);
+    return end == comma + 2 ? at : end;
+  };
+  for (size_t at = 0; at < size; ++at) {
+    if (!digit(at) && data[at] != '-') continue;
+    if (at > 0 && (digit(at - 1) || data[at - 1] == '.') && !length(at - 1)) continue;
+    if (length(at) && place(at + 1) != at + 1) continue;
+    const size_t end = place(at);
+    if (end == at) continue;
+    for (size_t i = at; i < end; ++i) {
+      if (digit(i) || data[i] == '-') data[i] = '0';
+    }
+    at = end - 1;
+  }
 }
 
 std::string AnonymizeOptions::ShiftDates(const std::string& text) const {
@@ -210,6 +268,7 @@ bool CopyRun(const std::string& run_dir, const std::string& out_dir, const Repla
         continue;
       }
       const AnonymizeOptions& options = *anonymize;
+      const size_t at = raw.size();
       try {
         if (record.stream == kJournalStream) {
           if (record.method == kHead) {
@@ -238,6 +297,7 @@ bool CopyRun(const std::string& run_dir, const std::string& out_dir, const Repla
           } else {
             PutRecord(raw, record, record.data, record.size);
           }
+          HideFrom(at, &raw);
           continue;
         }
         const auto found = streams.find(record.stream);
@@ -259,6 +319,8 @@ bool CopyRun(const std::string& run_dir, const std::string& out_dir, const Repla
         } else {
           PutRecord(raw, record, record.data, record.size);
         }
+        // A text of any call may tell a place, as the one why the map does not fit.
+        if (stream.kind != "raw") HideFrom(at, &raw);
       } catch (const std::exception& e) {
         *error = where + ": " + e.what();
         return false;

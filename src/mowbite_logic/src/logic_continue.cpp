@@ -78,7 +78,9 @@ bool ContinuePart::Begin(CoreAccess core, const std::vector<HomeReason>& due, Sc
                       mowbite_time::kSunsetElevation) {
       return no("the sun is down");
     }
-    if (const auto sunset = NextSunset(core, now_)) end = std::min(end, *sunset);
+    // The deadline of the run lies up to 5 minutes after the sunset, when the next sunset is already tomorrow's.
+    const auto sunset = core.SunsetDue() ? core.SunsetDue() : NextSunset(core, now_);
+    if (sunset) end = std::min(end, *sunset);
   }
   if (end - kContinueRest <= now_) return no("too little time left before the end");
   Wait wait;

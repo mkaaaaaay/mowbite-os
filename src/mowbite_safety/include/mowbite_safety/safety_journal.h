@@ -3,6 +3,7 @@
 
 #include <mowbite_journal/journaled.h>
 
+#include "mowbite_safety/region.h"
 #include "mowbite_safety/safety_filter.h"
 
 // The journal of the SafetyFilter (stream "safety"). A new field of a struct below needs its place in its line, the
@@ -76,6 +77,12 @@ struct mowbite_journal::CoreTraits<mowbite_safety::SafetyFilter> {
                           &F::OnRestartHold, &F::OnDockPose, &F::OnReleaseAnswer, &F::OnSetupMotion,
                           &F::OnSafetyLock, &F::SetBodyRadius, &F::OnRest, &F::OnLogicState,
                           &F::OnStop, &F::OnBlade, &F::SetRtkFloat);
+  // The map with its names, for a copy of a journal without its place (mowbite_replay anonymize).
+  template <typename A>
+  static void Anonymize(A& a) {
+    a.template Args<&F::SetMap>(
+        [](const auto&, std::string& map_json) { map_json = mowbite_safety::BareMap(map_json); });
+  }
   // The latched reason bits of S2.
   static uint32_t View(const F& core) {
     return core.Latched();

@@ -31526,7 +31526,7 @@
       "result": "#/$defs/incidents.delete.result"
     },
     "incidents.download": {
-      "description": "An incident as a tar archive in pieces of at most 262144 bytes; without location the journal goes without place and with a shifted date; without full only the window of the incident (replay window), a run that crashed with its last segments",
+      "description": "An incident as a tar archive in pieces of at most 262144 bytes; without location the journal goes without place, names of areas and notes and with a shifted date; without full only the window of the incident (replay window), a run that crashed with its last segments",
       "home_only": false,
       "node": "mowbite_stats",
       "offered": "",
