@@ -13,6 +13,7 @@ import glob
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -155,6 +156,23 @@ class TestFiles(unittest.TestCase):
         files = [os.path.basename(path) for path in glob.glob(os.path.join(test, "test_*.py"))]
         self.assertGreater(len(files), 50)
         self.assertEqual([name for name in sorted(files) if f"test/{name}" not in build], [])
+
+
+class Packages(unittest.TestCase):
+    def test_every_package_with_c_plus_plus_builds_without_fused_multiply_add(self):
+        """So the mower computes like the PC; header-only (INTERFACE) libraries compile nothing themselves."""
+        packages = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..")
+        compiled, missing = 0, []
+        for path in sorted(glob.glob(os.path.join(packages, "*", "CMakeLists.txt"))):
+            with open(path) as f:
+                build = f.read()
+            targets = re.findall(r"add_(?:library|executable)\(\S+\s+(\w+)", build)
+            if any(kind != "INTERFACE" for kind in targets):
+                compiled += 1
+                if "-ffp-contract=off" not in build:
+                    missing.append(os.path.basename(os.path.dirname(path)))
+        self.assertGreater(compiled, 20)
+        self.assertEqual(missing, [])
 
 
 class ParameterFiles(unittest.TestCase):
