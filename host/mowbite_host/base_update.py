@@ -66,9 +66,9 @@ class BaseUpdates:
         return seen
 
     # A step of base_write; what is there is asked anew after it.
-    def _base_call(self, step, *args):
+    def _base_call(self, step, *args, **how):
         try:
-            return self.base_writer.call(step, *args)
+            return self.base_writer.call(step, *args, **how)
         finally:
             if step != "status":
                 self._base_asked = False
@@ -199,7 +199,7 @@ class BaseUpdates:
         self._check_abort()
         self._base_tidy.wait()
         self._set_phase("unpacking")
-        staged = self._base_call("stage", candidate["path"])
+        staged = self._base_call("stage", candidate["path"], on_progress=self._progress())
         if (staged.get("id"), staged.get("serial")) != (candidate["revision"], candidate["serial"]):
             raise Refused("BAD_BUNDLE", f"{candidate['path']} holds {staged.get('id')} serial {staged.get('serial')}, "
                                         f"not what the inbox named")
@@ -366,14 +366,19 @@ class BaseUpdates:
             self._confirm_base_again(seen["running"])
 
     # The host ran for the stable time: this start of the system went well. MowBite OS counts for nothing here, it may
-    # be off or halted for days. Under the lock, so that no update chooses another system meanwhile.
+    # be off or halted for days. As work of its own, so that no update chooses another system meanwhile.
     def _confirm_base_again(self, revision):
         time.sleep(self.installer.health.stable)
         while True:
             with self._lock:
-                if not self.busy():
+                free = not self.busy()
+                self._working = self._working or free
+            if free:
+                try:
                     self._base_try("confirm", revision)
-                    return
+                finally:
+                    self._working = False
+                return
             if self._uptime() >= CONFIRM_UNTIL:
                 print("base: not confirmed again: an update runs", flush=True)
                 return

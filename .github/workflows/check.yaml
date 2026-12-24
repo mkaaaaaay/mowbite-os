@@ -99,7 +99,7 @@ jobs:
                    host/test/test_login_default.py \
                    host/test/test_components.py host/test/test_host_update.py host/test/test_service.py \
                    host/test/test_cellular.py host/test/test_hotspot.py host/test/test_repeater.py \
-                   host/test/test_router.py host/test/test_remote.py host/test/test_e2e.py \
+                   host/test/test_router.py host/test/test_remote.py host/test/test_command.py host/test/test_e2e.py \
                    web/test/test_web.py; do
             /usr/bin/python3 -I "$t"
           done

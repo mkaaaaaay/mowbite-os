@@ -180,11 +180,13 @@ class Writer:
     def argv(self, step, *args):
         return [self.paths.kernel_write, step, *args]
 
-    # The answer to step; Refused with its code as far as UPDATE names it, the code itself in code.
-    def call(self, step, *args):
+    # The answer to step; Refused with its code as far as UPDATE names it, the code itself in code. on_progress(done,
+    # total): for a step that tells how far it is, in lines {done, total} before its answer.
+    def call(self, step, *args, on_progress=None):
+        follow = {"on_line": lambda line: _tell(line, on_progress)} if on_progress else {}
         try:
             code, out, err = self.run(self.argv(step, *args),
-                                      timeout=STATUS_TIMEOUT if step == "status" else WRITER_TIMEOUT)
+                                      timeout=STATUS_TIMEOUT if step == "status" else WRITER_TIMEOUT, **follow)
         except OSError as error:
             code, out, err = 127, "", str(error)
         try:
@@ -199,6 +201,15 @@ class Writer:
                           f"{said.get('message') or err or 'no answer'}")
         refused.code = said.get("error")
         raise refused
+
+
+def _tell(line, on_progress):
+    try:
+        said = json.loads(line)
+    except ValueError:
+        return
+    if isinstance(said, dict) and isinstance(said.get("done"), int) and isinstance(said.get("total"), int):
+        on_progress(said["done"], said["total"])
 
 
 # The release the selection of kernel-write names, None without a readable one.

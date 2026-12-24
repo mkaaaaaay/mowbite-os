@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import support  # noqa: E402
 import test_base_write as real  # noqa: E402
-from mowbite_host import Refused, base, base_update, bundle, compat, files, kernel_update, ssh  # noqa: E402
+from mowbite_host import Refused, base, base_update, bundle, command, compat, files, kernel_update, ssh  # noqa: E402
 from test_kernel_update import K11, K12, VENDOR, FakeTron, KernelBase  # noqa: E402
 from test_updater import A  # noqa: E402
 
@@ -54,6 +54,7 @@ class FakeBase(FakeTron):
         why = why or (answer if isinstance(answer, str) else None) or self.late.get("base_" + step)
         if why:
             return 1, json.dumps({"error": why, "message": "refused in the test"}), ""
+        how.get("on_line", str)('{"done": 1, "total": 2}\n')
         return 0, '{"done": 1, "total": 2}\n' + json.dumps(answer or {}) + "\n", ""
 
     def _base_status(self):
@@ -428,6 +429,16 @@ class UpdateTest(BaseBase):
         self.assertEqual((shown["running"]["revision"], shown["installed_at"]), (B1, installed))
         self.assertIsNotNone(installed)
 
+    def test_how_far_the_unpacking_is(self):
+        seen, changed = [], self.updater._changed
+
+        def told():
+            seen.append((self.updater.status()["phase"], self.updater.status()["percent"]))
+            changed()
+        with mock.patch.object(self.updater, "_changed", told):
+            self.install_base()
+        self.assertIn(("unpacking", 50), seen)
+
     def test_a_refusal_of_the_writer_has_its_reason(self):
         for code, reason in (("SIGNATURE", "BAD_SIGNATURE"), ("SPACE", "UPDATE_NO_SPACE"), ("PACKAGE", "BAD_BUNDLE")):
             self.setUp()
@@ -602,6 +613,27 @@ class StartTest(BaseBase):
             self.rounds(lambda: self.tron.select == [(B1, TRIES, "kept")])
         self.assertIsNone(self.base_shown()["fallback"])
 
+    def test_confirming_again_blocks_nothing_but_another_update(self):
+        self.in_b1()
+        self.restart()
+        self.base_package(B2, serial=300)
+        self.updater.check(fetch=True)
+        real, seen = self.tron._base_confirm, []
+
+        def slow(name):
+            other = threading.Thread(target=lambda: seen.append(self.updater.status()["phase"]))
+            other.start()
+            other.join(2)
+            try:
+                self.updater.start_base(confirm=True)
+            except Refused as why:
+                seen.append(why.reason)
+            return real(name)
+        with mock.patch.object(self.tron, "_base_confirm", slow):
+            self.rounds(lambda: self.tron.select == [(B1, TRIES, "kept")])
+        self.assertEqual(seen, ["idle", "BUSY"])
+        self.rounds(lambda: not self.updater.busy())
+
     def test_an_update_waits_until_the_rest_of_the_last_one_is_gone(self):
         self.in_b1()
         self.restart()
@@ -746,10 +778,8 @@ class RealBase(FakeBase):
         if argv[0] != sys.executable:
             return FakeTron.__call__(self, argv, timeout, **how)
         self.calls.append("base_" + argv[3])
-        done = subprocess.run([sys.executable, "-I", "-B", "-c", self.RUN, os.path.join(real.PROGRAMS, "base_write.py"),
-                               *argv[3:]], env={**os.environ, "BASE_WRITE_ROOT": self.tree()}, capture_output=True,
-                              text=True, timeout=60)
-        return done.returncode, done.stdout, done.stderr
+        return command.run([sys.executable, "-I", "-B", "-c", self.RUN, os.path.join(real.PROGRAMS, "base_write.py"),
+                            *argv[3:]], timeout=60, env={**os.environ, "BASE_WRITE_ROOT": self.tree()}, **how)
 
     def selected(self):
         path = os.path.join(self.root, "systems/select")
