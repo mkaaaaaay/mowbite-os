@@ -109,10 +109,9 @@ jobs:
           # The app docker/os.Dockerfile pins came along.
           app=$(docker run --rm "$TAG" python3 -c \
             'import json; print(json.load(open("/opt/mowbite_app/app.json"))["version"])')
-          # The label the updater reads, as in docker/min_app and in its form.
+          # The label the updater reads, as in docker/min_app; docker/os.Dockerfile checks its form.
           min_app=$(docker image inspect --format '{{ index .Config.Labels "mowbite.min_app" }}' "$TAG")
-          if [ "$min_app" != "$(cat docker/min_app)" ] \
-             || ! printf '%s' "$min_app" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?'; then
+          if [ -z "$min_app" ] || [ "$min_app" != "$(cat docker/min_app)" ]; then
             echo "::error::label mowbite.min_app is '$min_app'"; exit 1
           fi
           docker image inspect --format '{{json .Config.Healthcheck}}' "$TAG" | grep -q mowbite_health
