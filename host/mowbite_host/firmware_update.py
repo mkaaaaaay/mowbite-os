@@ -162,7 +162,7 @@ class FirmwareUpdates:
         return {"board": firmware_hold.read(self.paths).get("board"), "reason": job.get("reason")}
 
     # The entry of scan to offer the board that runs running: a newer one, under the hold also the same once more. A
-    # silent board gets one only under the hold, and of several lines the one it ran last or that was on its way.
+    # silent board gets one only under the hold, and of several lines the one that was on its way or that it ran last.
     def _offer(self, board, running):
         there = [one for one in self._firmware_offers or [] if one.get("board") == board]
         again = firmware_hold.closed(self.paths) and self._firmware_may(board)
@@ -170,7 +170,7 @@ class FirmwareUpdates:
             there = [one for one in there if not one.get("series") or running.startswith(one["series"] + ".")]
         elif len(there) > 1:
             hold = firmware_hold.read(self.paths)
-            ran = (self.state.get("boards") or {}).get(board) or (hold.get("board") == board and hold.get("to"))
+            ran = hold.get("board") == board and hold.get("to") or (self.state.get("boards") or {}).get(board)
             there = [one for one in there if one.get("series") and str(ran).startswith(one["series"] + ".")]
         if len(there) != 1 or not again and (running is None or _number(there[0]["version"]) <= _number(running)):
             return None
@@ -377,7 +377,7 @@ class FirmwareUpdates:
                 board = status.get("half")
             else:
                 board = None if firmware_hold.every(self.paths) else job["board"]
-            firmware_hold.close(self.paths, board, job["to"] if board == job["board"] else None)
+            firmware_hold.close(self.paths, board, job["to"] if board == job["board"] else None, board != job["board"])
             # Whole and not written: which version the board has to tell is not known.
             after = {**job, "to": None if intact else job["to"], "stage": "locked", "reason": reason, "prior": None}
         self._start_after_flash()
@@ -443,15 +443,15 @@ class FirmwareUpdates:
                 # What it said last holds no longer: a running for good would close every update.
                 self._firmware_status = None
             return
-        self._firmware_looked = looked
         if not status["intact"]:
             half = status.get("half")
             if not firmware_hold.closed(self.paths):
                 print(f"firmware: {half or 'a board'} is not whole: the mower is held", flush=True)
-                firmware_hold.close(self.paths, half, status.get("to") if half == status.get("board") else None)
+                firmware_hold.close(self.paths, half, status.get("to") if half == status.get("board") else None, True)
             elif not (self._firmware_may(half) if half else firmware_hold.every(self.paths)):
                 # Another board than the hold names, or any: all have to be left to be written.
                 firmware_hold.close(self.paths, None, None)
+        self._firmware_looked = looked
         self._firmware_tell(**self._firmware_phase or {})
 
     # firmware.stop_test: the test once more, also for a hold whose job is lost; not while a board is not whole. When

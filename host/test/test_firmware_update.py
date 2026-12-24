@@ -683,6 +683,55 @@ class HeldTest(FirmwareBase):
         self.due()
         self.assertFalse(self.held())
 
+    # Another RTK board was built in: what was on its way counts before what the old one ran.
+    def test_what_was_on_its_way_comes_before_what_ran_last(self):
+        rtk = {"board": "rtk", "size": 1, "found": True}
+        self.boards.offers += [{**rtk, "series": "0.8", "version": "0.8.32"},
+                               {**rtk, "series": "0.9", "version": "0.9.57"}]
+        self.prove(None, rtk="0.8.32")
+        self.due()
+        firmware_hold.close(self.paths, "rtk", "0.9.57")
+        self.prove(rtk=None)
+        self.assertEqual(self.host().firmware()["boards"][0]["offered"], "0.9.57")
+
+    # The hold went over to the RTK board: that STOP was still open for the chassis board is not forgotten.
+    def test_another_half_written_board_asks_for_every_proof(self):
+        self.boards.offers.append({"board": "rtk", "series": None, "version": "0.9.57", "size": 1, "found": True})
+        self.flash()
+        self.boards.state.update(half="rtk", intact=False)
+        self.flash()
+        self.assertEqual(self.updater.firmware()["locked"], {"board": "rtk", "reason": "FIRMWARE_LOCKED"})
+        self.flash("rtk")
+        self.prove(stop="waiting")
+        self.due()
+        self.assertTrue(self.held())
+
+    # Cut by hand: what else was done to the boards is not known.
+    def test_a_board_cut_by_hand_asks_for_every_proof(self):
+        self.boards.offers.append({"board": "rtk", "series": None, "version": "0.9.57", "size": 1, "found": True})
+        self.boards.flash("rtk", "cut")
+        self.due()
+        self.flash("rtk")
+        self.prove(stop="waiting")
+        self.due()
+        self.assertTrue(self.held())
+
+    def test_a_full_disk_is_made_up_for(self):
+        self.flash(how="failed")
+        firmware_hold.close(self.paths, "chassis", NEW)
+        self.boards.flash("cutter", "cut")
+        close = firmware_hold.close
+
+        def full(*args):
+            raise OSError(28, "no space")
+        firmware_hold.close = full
+        try:
+            self.assertRaises(OSError, self.updater.firmware_due)
+        finally:
+            firmware_hold.close = close
+        self.due()
+        self.assertIsNone(firmware_hold.read(self.paths)["board"])
+
     # Tried by hand while the hold stood for another board.
     def test_a_hold_for_another_board_leaves_both(self):
         self.flash(how="failed")
