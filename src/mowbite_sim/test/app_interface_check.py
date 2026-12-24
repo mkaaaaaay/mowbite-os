@@ -904,6 +904,13 @@ if ntrip_write:
         setup_secret = TEST_ACCESS["password"].encode()
         check("the password of the NTRIP access is not in setup.get or setup/json",
               bool(r) and not any(setup_secret in text for text in setup_texts), point="B1 setup access")
+    # The list of a caster is never asked at the mower itself, not even where something listens.
+    r = rpc("ntrip.mountpoints", {"host": "localhost", "port": args.port}, "ntrip_list")
+    refusal = (r or {}).get("error") or {}
+    check("ntrip.mountpoints refuses the mower itself -32000", refusal.get("code") == -32000
+          and refusal.get("data") == {"event": "NTRIP_REFUSED", "reason": "UNREACHABLE", "severity": "warning",
+                                      "resume": "user", "message": refusal.get("message")}
+          and "mower itself" in refusal.get("message", ""), json.dumps(r))
     r = rpc("ntrip.set", {"host": "localhost", "port": 9, "mountpoint": "CHECK"}, "ntrip_move")
     check("ntrip.set keeps no login for another caster -32602", bool(r) and r.get("error", {}).get("code") == -32602,
           json.dumps(r and r.get("error")))

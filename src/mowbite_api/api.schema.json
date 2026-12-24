@@ -16841,6 +16841,112 @@
       ],
       "type": "object"
     },
+    "ntrip.mountpoints.params": {
+      "additionalProperties": false,
+      "description": "The params of ntrip.mountpoints: The caster",
+      "properties": {
+        "host": {
+          "description": "Host of the caster; not the mower itself",
+          "type": "string"
+        },
+        "port": {
+          "description": "Port, 2101 without one",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "host"
+      ],
+      "type": "object"
+    },
+    "ntrip.mountpoints.result": {
+      "additionalProperties": false,
+      "description": "The result of ntrip.mountpoints: What the caster offers",
+      "properties": {
+        "host": {
+          "description": "Host asked",
+          "type": "string"
+        },
+        "mountpoints": {
+          "description": "Those that fit: with nearest first, then by distance, then without one; empty when none fits",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "distance": {
+                "description": "From the mower to the station, left out with nearest and when one of the two places is unknown",
+                "type": "number",
+                "x-unit": "m"
+              },
+              "fee": {
+                "description": "It costs money",
+                "type": "boolean"
+              },
+              "format": {
+                "description": "Format as the caster names it, such as RTCM 3.2",
+                "type": "string"
+              },
+              "login": {
+                "description": "What it wants; the mower cannot use one with digest",
+                "enum": [
+                  "none",
+                  "basic",
+                  "digest"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "description": "Mountpoint for ntrip.set",
+                "type": "string"
+              },
+              "nearest": {
+                "description": "The caster computes the corrections for the place of the mower, or picks the station for it",
+                "type": "boolean"
+              },
+              "place": {
+                "description": "Place as the caster names it",
+                "type": "string"
+              },
+              "systems": {
+                "description": "Satellite systems as the caster names them, such as GPS+GLO+GAL",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "place",
+              "format",
+              "systems",
+              "nearest",
+              "login",
+              "fee"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "port": {
+          "description": "Port asked",
+          "type": "integer"
+        },
+        "skipped": {
+          "description": "How many of them are left out as they do not fit: other than RTCM 3, or a name ntrip.set would not take. More than mountpoints and skipped together: only the first 200 are here",
+          "type": "integer"
+        },
+        "total": {
+          "description": "How many streams the caster lists",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "host",
+        "port",
+        "total",
+        "skipped",
+        "mountpoints"
+      ],
+      "type": "object"
+    },
     "ntrip.set.params": {
       "additionalProperties": false,
       "description": "The params of ntrip.set: The access",
@@ -32607,11 +32713,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:128",
+  "$id": "urn:mowbite-os:api:129",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 128,
+  "x-api": 129,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -34104,6 +34210,14 @@
       "offered": "",
       "params": "#/$defs/ntrip.get.params",
       "result": "#/$defs/ntrip.get.result"
+    },
+    "ntrip.mountpoints": {
+      "description": "Asks a caster for the mountpoints it lists, without a login, at any time and over the way of the corrections. The answer comes within 20 s: wait longer than that. Nothing is stored, ntrip.set alone takes one of them; typing a name in stays possible, as not every caster gives a list. The answer tells about where the garden is: keep it out of support packages. -32000 with NTRIP_REFUSED in data: UNREACHABLE, NO_LIST, LOGIN, BUSY",
+      "home_only": false,
+      "node": "mowbite_ntrip",
+      "offered": "only with access_over_rpc",
+      "params": "#/$defs/ntrip.mountpoints.params",
+      "result": "#/$defs/ntrip.mountpoints.result"
     },
     "ntrip.set": {
       "description": "Stores the access in IDLE, all or nothing; a stored login stays only for the same host and port",
@@ -39050,6 +39164,84 @@
             "fix": "Restart the mower. If it stays, the storage is full or broken: keep the log for a report.",
             "help": "The storage of the mower cannot be written. Starting is blocked until writing works again.",
             "name": "Storage not writable"
+          }
+        }
+      }
+    },
+    "NTRIP_REFUSED": {
+      "BUSY": {
+        "class": "cause",
+        "description": "Another call is getting a list",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Warte einen Moment und versuche es dann noch einmal.",
+            "help": "Der Mäher holt gerade schon eine Liste.",
+            "name": "Abfrage läuft schon"
+          },
+          "en": {
+            "fix": "Wait a moment, then try again.",
+            "help": "The mower is getting a list already.",
+            "name": "Already asking"
+          }
+        }
+      },
+      "LOGIN": {
+        "class": "cause",
+        "description": "The caster gives its list only with a login",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Trage den Mountpoint von Hand ein. Er steht in den Unterlagen des Dienstes.",
+            "help": "Dieser Dienst zeigt seine Liste nur mit Anmeldung.",
+            "name": "Liste nur mit Anmeldung"
+          },
+          "en": {
+            "fix": "Type the mountpoint in by hand. It is in the papers of the service.",
+            "help": "This service shows its list only with a login.",
+            "name": "List only with a login"
+          }
+        }
+      },
+      "NO_LIST": {
+        "class": "cause",
+        "description": "What the caster sent is no list of mountpoints, or one over 2 MB",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Trage den Mountpoint von Hand ein. Er steht in den Unterlagen des Dienstes.",
+            "help": "Dieser Dienst gibt keine Liste seiner Datenströme heraus.",
+            "name": "Keine Liste"
+          },
+          "en": {
+            "fix": "Type the mountpoint in by hand. It is in the papers of the service.",
+            "help": "This service gives no list of its streams.",
+            "name": "No list"
+          }
+        }
+      },
+      "UNREACHABLE": {
+        "class": "cause",
+        "description": "No connection to the caster, or not the whole list within 20 s",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Prüfe Adresse und Port und ob der Mäher Internet hat.",
+            "help": "Der Korrekturdienst hat nicht rechtzeitig geantwortet.",
+            "name": "Dienst nicht erreichbar"
+          },
+          "en": {
+            "fix": "Check address and port, and whether the mower has internet.",
+            "help": "The correction service did not answer in time.",
+            "name": "Service not reachable"
           }
         }
       }

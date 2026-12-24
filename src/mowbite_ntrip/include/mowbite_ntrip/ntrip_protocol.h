@@ -15,14 +15,17 @@ std::string Base64(const std::string& text);
 // The GET request for the mountpoint: NTRIP 2.0 as HTTP/1.1, NTRIP 1.0 as HTTP/1.0; Basic auth only with a user.
 std::string BuildRequest(const NtripConfig& config);
 
-// Reads the caster's answer: the status line and headers, then the corrections, chunked or raw.
+// Reads the caster's answer: the status line and headers, then the corrections, chunked or raw. With table the list of
+// its mountpoints in their place.
 class ResponseReader {
  public:
+  explicit ResponseReader(bool table = false) : table_(table) {}
+
   enum class Result {
     kPending,       // header not complete yet
     kStreaming,     // 200: corrections follow
     kUnauthorized,  // 401 or 403: user or password refused, or the account not let in
-    kNoMountpoint,  // 404 or the source table instead of a stream
+    kNoMountpoint,  // 404 or the source table instead of a stream (without table)
     kError,         // any other answer, or one that makes no sense
   };
 
@@ -50,6 +53,7 @@ class ResponseReader {
   void FeedBody(const uint8_t* data, size_t size, std::vector<uint8_t>& body);
   void Fail(Result result, const std::string& line);
 
+  bool table_;
   Phase phase_ = Phase::kHeader;
   Result result_ = Result::kPending;
   std::string header_;

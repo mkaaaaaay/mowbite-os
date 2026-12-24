@@ -1,8 +1,8 @@
 """Corrections from a caster to the receiver: mowbite_ntrip against a test caster on 127.0.0.1 (NTRIP 2.0 chunked and
 1.0, a refused login, an outage), tron_gnss with the RTK board's handshake against fake_tron, whose receiver reports
 RTK fixed only while the board passes RTCM. Checks the fix, the age limit, the CORRECTIONS events, the sensors, the
-access over RPC (the test plays the bridge and the logic's logic/idle), SOURCE_CHANGED against the source used last and
-that user and password show up nowhere.
+access over RPC (the test plays the bridge and the logic's logic/idle), the list of the caster, SOURCE_CHANGED against
+the source used last and that user and password show up nowhere.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_ntrip.py
 """
@@ -41,6 +41,13 @@ SOURCE = os.path.join(WORK, "ntrip_source.json")
 USER = "rover.of.the.test"
 PASSWORD = "pw.of#the.test"
 WRONG = "not.the#pw"
+# The list of the test caster; the receiver stands near 52.0, 9.0.
+TABLE = ("CAS;caster.example;2101;Test;Test;0;XXX;0;0;0.0.0.0;0;\r\n"
+         "STR;FARAWAY;Farville;RTCM 3.2;1077(1);2;GPS+GLO;NET;XXX;53.00;9.00;0;0;Test;none;B;N;9600;\r\n"
+         "STR;NEXTDOOR;Neartown;RTCM 3.2;1077(1);2;GPS+GLO;NET;XXX;52.01;9.00;0;0;Test;none;N;N;9600;\r\n"
+         "STR;OLD;Neartown;RTCM 2.3;1(1);2;GPS;NET;XXX;52.01;9.00;0;0;Test;none;B;N;9600;\r\n"
+         "STR;NETWORK;Everywhere;RTCM 3.2;1077(1);2;GPS+GLO;NET;XXX;0.00;0.00;1;1;Test;none;B;Y;9600;\r\n"
+         "ENDSOURCETABLE\r\n")
 MAX_AGE = 5.0
 FIXED = GnssFix.RTK_FIXED
 FLOAT = GnssFix.RTK_FLOAT
@@ -48,7 +55,8 @@ FLOAT = GnssFix.RTK_FLOAT
 
 class Caster:
     """NTRIP caster for the test. Mountpoint V2 answers NTRIP 2.0 (chunked) and streams only after the first GGA, like a
-    VRS; V1 answers ICY 200 OK. Both want USER and PASSWORD. While down, every connection is closed at once."""
+    VRS; V1 answers ICY 200 OK. Both want USER and PASSWORD. Without a mountpoint it gives TABLE after table_delay s.
+    While down, every connection is closed at once."""
 
     def __init__(self):
         self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -58,6 +66,7 @@ class Caster:
         self.port = self.server.getsockname()[1]
         self.lock = threading.Lock()
         self.down = False
+        self.table_delay = 0.0
         # (time, mountpoint, version header, login ok) per connection, and the GGA lines received
         self.connections = []
         self.gga = []
@@ -92,6 +101,10 @@ class Caster:
                 self.requests.append(head.decode(errors="replace"))
                 down = self.down
             if down:
+                return
+            if not mount:
+                time.sleep(self.table_delay)
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: gnss/sourcetable\r\n\r\n" + TABLE.encode())
                 return
             if not login:
                 refusal = f'HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="{mount}"\r\n\r\n'
@@ -160,7 +173,8 @@ def generate_test_description():
     ntrip = Node(package="mowbite_ntrip", executable="mowbite_ntrip_node", output="screen",
                  parameters=[{"data_dir": WORK, "config_check": 1.0, "first_retry": 1.0, "max_retry": 4.0,
                               "rejected_retry": 8.0, "data_timeout": 3.0, "gga_interval": 2.0,
-                              "max_correction_age": MAX_AGE, "access_over_rpc": True}])
+                              "max_correction_age": MAX_AGE, "access_over_rpc": True,
+                              "list_own_address": True}])
     # The ptys have to exist before the driver looks for them.
     return launch.LaunchDescription([
         fake_tron(LINKS, "--flags", FLAGS, "--log", LOG, "--log-max-mb", "5"),
@@ -185,6 +199,7 @@ class Probe(SimProbe):
         self.pose = None
         self.sensors = {}
         self.statuses = []
+        self.error_data = {}
         self.node.create_subscription(NtripStatus, "gnss/ntrip_status", self._status, 10)
         self.node.create_subscription(GnssFix, "gps/absolute_pose", self._set("pose"), 10)
         self.node.create_subscription(MqttPublish, "bridge/publish", self._publish, 100)
@@ -210,11 +225,12 @@ class Probe(SimProbe):
     def _error(self, msg):
         """An error without data: the tests compare the whole of it."""
         with self.lock:
+            self.error_data[msg.id] = msg.data
             self.answers[msg.id] = {"error": {"code": msg.code, "message": msg.message}}
 
-    def rpc(self, method, params=None, raw=None, timeout=5.0):
+    def rpc(self, method, params=None, raw=None, timeout=5.0, rid=None):
         """What the node answers, as the bridge would pass it on: {"result": ...} or {"error": {code, message}}."""
-        return super().rpc(method, params, timeout, raw)
+        return super().rpc(method, params, timeout, raw, rid)
 
     def set_idle(self, idle):
         self.wait_for(lambda p: p.idle_pub.get_subscription_count() > 0)
@@ -364,7 +380,8 @@ class TestNtrip(unittest.TestCase):
     def test_6_access_over_rpc(self):
         p = self.probe
         self.assertTrue(p.wait_for(lambda p: p.methods.get("mowbite_ntrip"), 5), p.methods)
-        self.assertEqual(sorted(p.methods["mowbite_ntrip"]), ["ntrip.delete", "ntrip.get", "ntrip.set"])
+        self.assertEqual(sorted(p.methods["mowbite_ntrip"]),
+                         ["ntrip.delete", "ntrip.get", "ntrip.mountpoints", "ntrip.set"])
         self.assertEqual(p.rpc("ntrip.get"), {"result": {"configured": False}})
         login = {"host": "127.0.0.1", "port": CASTER.port, "mountpoint": "V2", "user": USER, "password": PASSWORD}
         # Changes only in IDLE, and not before the logic said it is; reading always.
@@ -439,7 +456,51 @@ class TestNtrip(unittest.TestCase):
         self.assertEqual(p.rpc("ntrip.get"), {"result": {"configured": False}})
         self.assertEqual(p.rpc("ntrip.delete"), {"result": {"configured": False}})
 
-    def test_7_access_data_appear_nowhere(self):
+    def test_7_the_list_of_the_caster_beside_the_corrections(self):
+        p = self.probe
+        write_access()
+        self.assertTrue(self.connected_with_frames(10), f"status: {p.status}")
+        # At any time, not only in IDLE.
+        p.set_idle(False)
+        CASTER.table_delay = 2.0
+        frames, asked = p.status.frames, {"host": "127.0.0.1", "port": CASTER.port}
+        answers = []
+        first = threading.Thread(target=lambda: answers.append(p.rpc("ntrip.mountpoints", asked)))
+        first.start()
+        self.assertTrue(p.wait_for(lambda p: any(not a[1] for a in CASTER.attempts()), 5), CASTER.attempts())
+        r = p.rpc("ntrip.mountpoints", asked, rid="second")
+        self.assertEqual(r and r.get("error", {}).get("code"), -32000, r)
+        self.assertEqual(json.loads(p.error_data["second"]), {
+            "event": "NTRIP_REFUSED", "reason": "BUSY", "message": r["error"]["message"], "severity": "info",
+            "resume": "user"})
+        first.join()
+        CASTER.table_delay = 0.0
+        result = (answers[0] or {}).get("result") or {}
+        self.assertEqual((result.get("host"), result.get("port"), result.get("total"), result.get("skipped")),
+                         ("127.0.0.1", CASTER.port, 4, 1), answers)
+        points = result["mountpoints"]
+        self.assertEqual([m["name"] for m in points], ["NETWORK", "NEXTDOOR", "FARAWAY"])
+        self.assertEqual(points[0], {"name": "NETWORK", "place": "Everywhere", "format": "RTCM 3.2",
+                                     "systems": "GPS+GLO", "nearest": True, "login": "basic", "fee": True})
+        self.assertLess(points[1]["distance"], 3000)
+        self.assertAlmostEqual(points[2]["distance"], 111200, delta=3000)
+        # The corrections went on, and the login stayed at home.
+        self.assertEqual(p.status.state, "connected")
+        self.assertGreater(p.status.frames, frames)
+        self.assertFalse([r for r in CASTER.requests if r.startswith("GET / ") and "uthorization" in r])
+        # A second time, and without a caster there.
+        self.assertEqual(p.rpc("ntrip.mountpoints", asked), {"result": result})
+        r = p.rpc("ntrip.mountpoints", {"host": "127.0.0.1", "port": 9}, rid="nobody")
+        self.assertEqual(r and r.get("error", {}).get("code"), -32000, r)
+        self.assertEqual(json.loads(p.error_data["nobody"])["reason"], "UNREACHABLE")
+        r = p.rpc("ntrip.mountpoints", {"port": 9})
+        self.assertEqual(r, {"error": {"code": -32602, "message": "host: missing"}})
+        # Where the garden is stays out of log and events.
+        with p.lock:
+            texts = list(p.logs) + [json.dumps(e) for e in p.events]
+        self.assertFalse([t for t in texts if "NEXTDOOR" in t or "Neartown" in t])
+
+    def test_8_access_data_appear_nowhere(self):
         p = self.probe
         with p.lock:
             texts = list(p.logs) + [json.dumps(e) for e in p.events] + [s.last_error for s in p.statuses]
@@ -450,7 +511,7 @@ class TestNtrip(unittest.TestCase):
         for secret in (USER, PASSWORD, WRONG, token):
             self.assertFalse([t for t in texts if secret in t], secret)
 
-    def test_8_one_source_changed_per_change(self):
+    def test_9_one_source_changed_per_change(self):
         p = self.probe
         # V2 first (none), V1 by hand, then over RPC V2, V1 and V2 after the refused login; switching off gave none.
         changes = [(e["previous_mountpoint"], e["mountpoint"]) for e in p.source_changes()]

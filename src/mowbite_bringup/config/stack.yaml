@@ -73,9 +73,9 @@ mowbite_ntrip:
     # Access in data_dir/ntrip.yaml (host, port, mountpoint, user, password, version), filled in by the user on the
     # mower, mode 600; template in mowbite_bringup/config/ntrip.yaml.example. Read every config_check s.
     config_check: 5.0
-    # ntrip.set and ntrip.delete (the access over RPC, only in IDLE); ntrip.get is always there. On: the password goes
-    # through rpc/request, which MQTT without a login lets anyone in the network read (G13, accepted for the home
-    # network like the password of host.ssh).
+    # ntrip.set and ntrip.delete (the access over RPC, only in IDLE) and ntrip.mountpoints (the list of a caster);
+    # ntrip.get is always there. On: the password goes through rpc/request, which MQTT without a login lets anyone in
+    # the network read (G13, accepted for the home network like the password of host.ssh).
     access_over_rpc: true
     connect_timeout: 10.0
     # After a failure the next attempt after first_retry s, doubled up to max_retry; after a refused login rejected_retry

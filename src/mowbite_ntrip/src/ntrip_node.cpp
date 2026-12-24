@@ -1,19 +1,17 @@
-#include <netdb.h>
 #include <poll.h>
 #include <mowbite_component/node_options.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
-#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
-#include <condition_variable>
 #include <cstring>
 #include <filesystem>
 #include <limits>
 #include <memory>
 #include <mowbite_bridge/event_builder.h>
+#include <mowbite_bridge/rpc_outcome.h>
 #include <mowbite_msgs/msg/mqtt_publish.hpp>
 #include <mowbite_msgs/msg/ntrip_status.hpp>
 #include <mowbite_msgs/msg/rpc_error.hpp>
@@ -32,20 +30,17 @@
 #include <std_msgs/msg/string.hpp>
 #include <thread>
 
+#include "mowbite_ntrip/caster_socket.h"
 #include "mowbite_ntrip/ntrip_access.h"
 #include "mowbite_ntrip/ntrip_client.h"
 #include "mowbite_ntrip/ntrip_config.h"
 #include "mowbite_ntrip/ntrip_source.h"
+#include "mowbite_ntrip/ntrip_table.h"
 #include "mowbite_watch/attach.h"
 
 namespace mowbite_ntrip {
 
 namespace {
-
-double MonotonicSeconds() {
-  using namespace std::chrono;
-  return duration<double>(steady_clock::now().time_since_epoch()).count();
-}
 
 rclcpp::QoS LatchedQos(size_t depth) {
   return rclcpp::QoS(rclcpp::KeepLast(depth)).reliable().transient_local();
@@ -53,108 +48,15 @@ rclcpp::QoS LatchedQos(size_t depth) {
 
 const char kStateSensor[] = "os_ntrip_state";
 
-// The longest single wait on the socket, so a shutdown is seen within it.
-constexpr int kPollStepMs = 100;
-
-// Polls fd for events until timeout_ms is over or running turns false; > 0 when ready.
-int PollWhile(int fd, short events, int timeout_ms, const std::atomic<bool>& running) {
-  const double end = MonotonicSeconds() + timeout_ms / 1000.0;
-  while (running) {
-    const int left = static_cast<int>((end - MonotonicSeconds()) * 1000.0);
-    if (left <= 0) return 0;
-    pollfd p{fd, events, 0};
-    const int ready = ::poll(&p, 1, std::min(left, kPollStepMs));
-    if (ready != 0) return ready;
-  }
-  return 0;
-}
-
-// Sends all of data within timeout_ms on a non-blocking socket, or gives up once running turns false.
-bool SendAll(int fd, const std::string& data, int timeout_ms, const std::atomic<bool>& running) {
-  size_t sent = 0;
-  const double end = MonotonicSeconds() + timeout_ms / 1000.0;
-  while (sent < data.size()) {
-    ssize_t n = ::send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
-    if (n > 0) {
-      sent += static_cast<size_t>(n);
-      continue;
-    }
-    if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) return false;
-    const int left = static_cast<int>((end - MonotonicSeconds()) * 1000.0);
-    if (left <= 0 || PollWhile(fd, POLLOUT, left, running) == 0) return false;
-  }
-  return true;
-}
-
 std::string SourceText(const CorrectionSource& source) {
   return source.host + ":" + std::to_string(source.port) + "/" + source.mountpoint;
 }
 
+// The code of a refusal with NTRIP_REFUSED in its data.
+constexpr int kRefused = -32000;
+
 // A whole frame within this many s counts as corrections coming in.
 constexpr double kReceivingWithinS = 5.0;
-
-// An address of the caster as getaddrinfo found it.
-struct Address {
-  std::string host;
-  int port = 0;
-  int family = 0;
-  int socktype = 0;
-  int protocol = 0;
-  sockaddr_storage addr{};
-  socklen_t len = 0;
-};
-
-Address AddressOf(const addrinfo& a) {
-  Address address;
-  address.family = a.ai_family;
-  address.socktype = a.ai_socktype;
-  address.protocol = a.ai_protocol;
-  address.len = std::min<socklen_t>(a.ai_addrlen, sizeof(address.addr));
-  std::memcpy(&address.addr, a.ai_addr, address.len);
-  return address;
-}
-
-// getaddrinfo has no time limit: it runs in a thread of its own, which frees what it found once nobody waits.
-struct Lookup {
-  std::mutex mutex;
-  std::condition_variable done_cv;
-  bool done = false;
-  bool abandoned = false;
-  int rc = EAI_AGAIN;
-  addrinfo* result = nullptr;
-};
-
-// The addresses of host:port within timeout_s, or rc != 0. The caller frees result.
-std::pair<int, addrinfo*> Resolve(const std::string& host, int port, double timeout_s,
-                                  const std::atomic<bool>& running) {
-  auto lookup = std::make_shared<Lookup>();
-  std::thread([lookup, host, port] {
-    addrinfo hints{};
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    addrinfo* result = nullptr;
-    const int rc = ::getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &result);
-    std::lock_guard<std::mutex> lock(lookup->mutex);
-    if (lookup->abandoned) {
-      if (rc == 0) ::freeaddrinfo(result);
-      return;
-    }
-    lookup->rc = rc;
-    lookup->result = result;
-    lookup->done = true;
-    lookup->done_cv.notify_all();
-  }).detach();
-  std::unique_lock<std::mutex> lock(lookup->mutex);
-  const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(timeout_s);
-  while (!lookup->done && running && std::chrono::steady_clock::now() < until) {
-    lookup->done_cv.wait_for(lock, std::chrono::milliseconds(100));
-  }
-  if (!lookup->done) {
-    lookup->abandoned = true;
-    return {EAI_AGAIN, nullptr};
-  }
-  return {lookup->rc, lookup->result};
-}
 
 }  // namespace
 
@@ -173,6 +75,7 @@ class NtripNode : public rclcpp::Node {
     connect_timeout_s_ = declare_parameter("connect_timeout", 10.0);
     config_check_s_ = declare_parameter("config_check", 5.0);
     access_over_rpc_ = declare_parameter("access_over_rpc", false);
+    list_own_address_ = declare_parameter("list_own_address", false);
 
     rtcm_pub_ = create_publisher<mowbite_msgs::msg::Rtcm>("gnss/rtcm", rclcpp::QoS(50).reliable());
     status_pub_ = create_publisher<mowbite_msgs::msg::NtripStatus>("gnss/ntrip_status", 10);
@@ -183,6 +86,7 @@ class NtripNode : public rclcpp::Node {
         "gnss/gga", 10, [this](std_msgs::msg::String::ConstSharedPtr msg) {
           std::lock_guard<std::mutex> lock(mutex_);
           client_.SetGga(msg->data);
+          gga_ = msg->data;
         });
 
     rpc_response_pub_ = create_publisher<mowbite_msgs::msg::RpcResponse>("bridge/rpc/response", 100);
@@ -228,6 +132,7 @@ class NtripNode : public rclcpp::Node {
   ~NtripNode() override {
     running_ = false;
     if (io_thread_.joinable()) io_thread_.join();
+    if (list_thread_.joinable()) list_thread_.join();
     CloseSocket();
   }
 
@@ -332,17 +237,21 @@ class NtripNode : public rclcpp::Node {
     client_.SetConfig(config, now);
   }
 
-  // ntrip.get, ntrip.set and ntrip.delete; the bridge hands every node all methods, the others answer theirs. The
-  // params of ntrip.set hold the password: they are never logged, and no answer carries user or password.
+  // The methods ntrip.*; the bridge hands every node all methods, the others answer theirs. The params of ntrip.set
+  // hold the password: they are never logged, and no answer carries user or password.
   void OnRpcRequest(const mowbite_msgs::msg::RpcRequest& request) {
     using mowbite_msgs::msg::RpcError;
     if (request.method == kGetMethod) {
       Answer(request.id, AccessSummary(ReadAccessFile(file_)));
       return;
     }
-    if (request.method != kSetMethod && request.method != kDeleteMethod) return;
+    if (request.method != kSetMethod && request.method != kDeleteMethod && request.method != kListMethod) return;
     if (!access_over_rpc_) {
       AnswerError(request.id, RpcError::ERROR_METHOD_NOT_FOUND, "Method \"" + request.method + "\" not found");
+      return;
+    }
+    if (request.method == kListMethod) {
+      if (const auto params = Params(request)) List(request.id, ParseTarget(*params));
       return;
     }
     // A rollback of the update would drop the change without a word.
@@ -367,15 +276,9 @@ class NtripNode : public rclcpp::Node {
       }
       RCLCPP_INFO(get_logger(), "ntrip.delete: access removed");
     } else {
-      nlohmann::ordered_json params;
-      if (!request.params.empty()) {
-        params = nlohmann::ordered_json::parse(request.params, nullptr, false);
-        if (params.is_discarded()) {
-          AnswerError(request.id, RpcError::ERROR_INVALID_PARAMS, "The parameters are not valid JSON");
-          return;
-        }
-      }
-      const AccessChange change = ChangeAccess(params, ReadAccessFile(file_).config);
+      const auto params = Params(request);
+      if (!params) return;
+      const AccessChange change = ChangeAccess(*params, ReadAccessFile(file_).config);
       if (!change.config) {
         AnswerError(request.id, RpcError::ERROR_INVALID_PARAMS, change.error);
         return;
@@ -390,6 +293,55 @@ class NtripNode : public rclcpp::Node {
     reload_now_ = true;
     // Read back from disk, so the answer shows what the client will use.
     Answer(request.id, AccessSummary(ReadAccessFile(file_)));
+  }
+
+  // The params, null without any; nullopt once refused as no JSON.
+  std::optional<nlohmann::ordered_json> Params(const mowbite_msgs::msg::RpcRequest& request) {
+    if (request.params.empty()) return nlohmann::ordered_json();
+    auto params = nlohmann::ordered_json::parse(request.params, nullptr, false);
+    if (!params.is_discarded()) return params;
+    AnswerError(request.id, mowbite_msgs::msg::RpcError::ERROR_INVALID_PARAMS, "The parameters are not valid JSON");
+    return std::nullopt;
+  }
+
+  // ntrip.mountpoints in a thread of its own, beside the corrections and over the same way. Neither what was asked nor
+  // the answer goes into the log: together they tell where the garden is.
+  void List(const std::string& id, const TableTarget& target) {
+    using mowbite_msgs::msg::RpcError;
+    if (!target.error.empty()) {
+      AnswerError(id, RpcError::ERROR_INVALID_PARAMS, target.error);
+      return;
+    }
+    if (listing_.exchange(true)) {
+      RefuseList(id, "BUSY", "A list is on its way already");
+      return;
+    }
+    if (list_thread_.joinable()) list_thread_.join();
+    std::string route, gga;
+    std::optional<Address> last_good;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      route = route_;
+      gga = gga_;
+      last_good = last_good_;
+    }
+    list_thread_ = std::thread([this, id, target, route, gga, last_good] {
+      const TableFetch fetch = FetchTable(target, route, last_good, kTableTimeout, list_own_address_, running_);
+      const auto table = fetch.text ? ParseTable(*fetch.text, PositionOf(gga)) : std::nullopt;
+      listing_ = false;
+      if (!running_) return;
+      if (table) {
+        Answer(id, TableAnswer(target, *table));
+      } else if (fetch.text) {
+        RefuseList(id, "NO_LIST", "The answer is no list of mountpoints");
+      } else {
+        RefuseList(id, fetch.reason, fetch.message);
+      }
+    });
+  }
+
+  void RefuseList(const std::string& id, const std::string& reason, const std::string& message) {
+    AnswerError(id, kRefused, message, mowbite_bridge::RefusalData("NTRIP_REFUSED", reason, message).dump());
   }
 
   void Answer(const std::string& id, const nlohmann::ordered_json& result) {
@@ -418,60 +370,22 @@ class NtripNode : public rclcpp::Node {
       request = client_.BeginAttempt(MonotonicSeconds());
     }
     std::string route;
+    std::optional<Address> last_good;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       route = route_;
+      last_good = last_good_;
     }
-    std::vector<Address> addresses;
-    const auto [rc, result] = Resolve(config.host, config.port, connect_timeout_s_, running_);
-    if (rc == 0) {
-      for (addrinfo* a = result; a; a = a->ai_next) addresses.push_back(AddressOf(*a));
-      ::freeaddrinfo(result);
-    } else if (last_good_ && last_good_->host == config.host && last_good_->port == config.port) {
-      // The name goes to the resolver of the system, which may take a WLAN that is down: the last good address.
-      addresses.push_back(*last_good_);
-    } else {
-      Failed(std::string("cannot resolve the host: ") + ::gai_strerror(rc));
-      return;
-    }
-    std::string error = "cannot connect";
-    for (const Address& a : addresses) {
-      if (fd_ >= 0 || !running_) break;
-      int fd = ::socket(a.family, a.socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, a.protocol);
-      if (fd < 0) continue;
-      // Over that interface or not at all: an unbound socket would take another way.
-      if (!route.empty() &&
-          ::setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, route.c_str(), static_cast<socklen_t>(route.size())) != 0) {
-        error = "cannot bind to " + route + ": " + std::strerror(errno);
-        ::close(fd);
-        continue;
-      }
-      if (::connect(fd, reinterpret_cast<const sockaddr*>(&a.addr), a.len) != 0 && errno != EINPROGRESS) {
-        error = std::string("connect: ") + std::strerror(errno);
-        ::close(fd);
-        continue;
-      }
-      int soerr = 0;
-      socklen_t len = sizeof(soerr);
-      if (PollWhile(fd, POLLOUT, static_cast<int>(connect_timeout_s_ * 1000), running_) <= 0) {
-        error = "connect: timeout";
-        ::close(fd);
-        continue;
-      }
-      ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &len);
-      if (soerr != 0) {
-        error = std::string("connect: ") + std::strerror(soerr);
-        ::close(fd);
-        continue;
-      }
-      fd_ = fd;
-      last_good_ = a;
-      last_good_->host = config.host;
-      last_good_->port = config.port;
-    }
+    std::string error;
+    const auto addresses = Resolve(config.host, config.port, connect_timeout_s_, running_, last_good, &error);
+    fd_ = OpenSocket(addresses, route, connect_timeout_s_, running_, &last_good, &error);
     if (fd_ < 0) {
       Failed(error);
       return;
+    }
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      last_good_ = last_good;
     }
     if (!SendAll(fd_, request, 5000, running_)) {
       Close(std::string("sending the request: ") + std::strerror(errno));
@@ -631,6 +545,8 @@ class NtripNode : public rclcpp::Node {
   double config_check_s_ = 5.0;
   // ntrip.set and ntrip.delete; off unless the configuration turns it on (stack.yaml).
   bool access_over_rpc_ = false;
+  // ntrip.mountpoints asks also at an address of the mower itself: only for tests.
+  bool list_own_address_ = false;
   // 1 while the logic is in IDLE, 0 otherwise, -1 until it said.
   std::atomic<int> idle_{-1};
   // until of logic/hold in unix s, 0 without a hold.
@@ -658,12 +574,16 @@ class NtripNode : public rclcpp::Node {
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr route_sub_;
   // The interface of host/route, empty for none (with mutex_).
   std::string route_;
-  // Only in the I/O thread: the address of the last connection, for when the name cannot be resolved.
+  // The last sentence of gnss/gga (with mutex_).
+  std::string gga_;
+  // The address of the last connection, for when the name cannot be resolved (with mutex_).
   std::optional<Address> last_good_;
   // What mowbite/host/corrections said last.
   std::optional<bool> receiving_sent_;
   std::atomic<bool> running_{true};
   std::thread io_thread_;
+  std::atomic<bool> listing_{false};
+  std::thread list_thread_;
   std::unique_ptr<mowbite_watch::Attached> watch_;
 };
 

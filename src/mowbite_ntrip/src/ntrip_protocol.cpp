@@ -91,8 +91,9 @@ ResponseReader::Result ResponseReader::ParseHeader(std::vector<uint8_t>& body) {
     return result_;
   }
   const std::string first = header_.substr(0, first_end);
-  // NTRIP 1.0: the corrections follow the status line directly.
-  if (StartsWith(first, "ICY 200")) {
+  // NTRIP 1.0: the corrections follow the status line directly. Of a table the header stays: no line of it is one of
+  // the table, and not every caster ends it.
+  if (StartsWith(first, table_ ? "SOURCETABLE 200" : "ICY 200")) {
     result_ = Result::kStreaming;
     phase_ = Phase::kRaw;
     const std::string rest = header_.substr(first_end + 2);
@@ -100,7 +101,7 @@ ResponseReader::Result ResponseReader::ParseHeader(std::vector<uint8_t>& body) {
     FeedBody(reinterpret_cast<const uint8_t*>(rest.data()), rest.size(), body);
     return result_;
   }
-  if (StartsWith(first, "SOURCETABLE")) {
+  if (!table_ && StartsWith(first, "SOURCETABLE")) {
     Fail(Result::kNoMountpoint, first);
     return result_;
   }
@@ -137,7 +138,7 @@ ResponseReader::Result ResponseReader::ParseHeader(std::vector<uint8_t>& body) {
     if (StartsWith(line, "content-type:") && line.find("gnss/sourcetable") != std::string::npos) source_table = true;
     pos = line_end + 2;
   }
-  if (source_table) {
+  if (source_table && !table_) {
     Fail(Result::kNoMountpoint, first);
     return result_;
   }

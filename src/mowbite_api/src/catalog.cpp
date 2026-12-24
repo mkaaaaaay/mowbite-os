@@ -2303,6 +2303,35 @@ const std::vector<Method>& Methods() {
        NtripAccess(), "only with access_over_rpc"},
       {"ntrip.delete", "mowbite_ntrip", "Removes the access in IDLE", NoParams(), NtripAccess(),
        "only with access_over_rpc"},
+      {"ntrip.mountpoints", "mowbite_ntrip",
+       "Asks a caster for the mountpoints it lists, without a login, at any time and over the way of the corrections. "
+       "The answer comes within 20 s: wait longer than that. Nothing is stored, ntrip.set alone takes one of them; "
+       "typing a name in stays possible, as not every caster gives a list. The answer tells about where the garden is: "
+       "keep it out of support packages. -32000 with NTRIP_REFUSED in data: UNREACHABLE, NO_LIST, LOGIN, BUSY",
+       Object("params", "The caster",
+              {Text("host", "Host of the caster; not the mower itself"),
+               Integer("port", "Port, 2101 without one", false)}),
+       Object("result", "What the caster offers",
+              {Text("host", "Host asked"), Integer("port", "Port asked"),
+               Integer("total", "How many streams the caster lists"),
+               Integer("skipped",
+                       "How many of them are left out as they do not fit: other than RTCM 3, or a name ntrip.set would "
+                       "not take. More than mountpoints and skipped together: only the first 200 are here"),
+               Rows("mountpoints",
+                    "Those that fit: with nearest first, then by distance, then without one; empty when none fits",
+                    {Text("name", "Mountpoint for ntrip.set"), Text("place", "Place as the caster names it"),
+                     Text("format", "Format as the caster names it, such as RTCM 3.2"),
+                     Text("systems", "Satellite systems as the caster names them, such as GPS+GLO+GAL"),
+                     Bool("nearest", "The caster computes the corrections for the place of the mower, or picks the "
+                                     "station for it"),
+                     Text("login", "What it wants; the mower cannot use one with digest", true,
+                          {"none", "basic", "digest"}),
+                     Bool("fee", "It costs money"),
+                     Number("distance", "m",
+                            "From the mower to the station, left out with nearest and when one of the two places is "
+                            "unknown",
+                            false)})}),
+       "only with access_over_rpc"},
       {"update.status", "mowbite_host",
        "What the updater does and what is there; the same retained on mowbite/update/status", UpdateParams({}),
        UpdateStatus(), kHostOffered},

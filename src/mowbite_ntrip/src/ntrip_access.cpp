@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <iterator>
 
+#include "mowbite_ntrip/ntrip_table.h"
+
 namespace mowbite_ntrip {
 
 namespace {
@@ -24,7 +26,7 @@ std::optional<int> Whole(const json& value, int min, int max) {
 
 std::vector<std::string> AccessMethods(bool write) {
   if (!write) return {kGetMethod};
-  return {kGetMethod, kSetMethod, kDeleteMethod};
+  return {kGetMethod, kSetMethod, kDeleteMethod, kListMethod};
 }
 
 json AccessSummary(const AccessFile& file) {
@@ -40,6 +42,30 @@ json AccessSummary(const AccessFile& file) {
     summary["error"] = file.error;
   }
   return summary;
+}
+
+TableTarget ParseTarget(const json& params) {
+  TableTarget target;
+  const auto refuse = [&target](const std::string& error) {
+    target.error = error;
+    return target;
+  };
+  if (!params.is_object()) return refuse("params: an object with host and port");
+  for (const auto& item : params.items()) {
+    // As in ntrip.set the name is not repeated; a login is not asked for.
+    if (item.key() != "host" && item.key() != "port") return refuse("unknown field; known are host and port");
+  }
+  if (!params.contains("host")) return refuse("host: missing");
+  if (!params["host"].is_string()) return refuse("host: not a text");
+  target.host = params["host"].get<std::string>();
+  const std::string problem = CheckValue("host", target.host);
+  if (!problem.empty()) return refuse("host: " + problem);
+  if (params.contains("port")) {
+    const auto port = Whole(params["port"], 1, 65535);
+    if (!port) return refuse("port: not a port number");
+    target.port = *port;
+  }
+  return target;
 }
 
 AccessChange ChangeAccess(const json& params, const std::optional<NtripConfig>& stored) {

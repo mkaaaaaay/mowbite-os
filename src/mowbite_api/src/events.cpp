@@ -3757,6 +3757,41 @@ std::vector<ReasonEntry> UpdateReasons() {
           R("BLOCKED", "info", "user")};
 }
 
+std::vector<ReasonEntry> NtripRefusals() {
+  // Texts of their own: the shared ones of these names mean something else.
+  const auto own = [](const char* code, const char* severity, const char* text) {
+    return ReasonEntry{code, severity, "user", text, {}};
+  };
+  return {WithTexts(own("UNREACHABLE", "warning", "No connection to the caster, or not the whole list within 20 s"),
+                    {{"de",
+                      {"Dienst nicht erreichbar", "Der Korrekturdienst hat nicht rechtzeitig geantwortet.",
+                       "Prüfe Adresse und Port und ob der Mäher Internet hat."}},
+                     {"en",
+                      {"Service not reachable", "The correction service did not answer in time.",
+                       "Check address and port, and whether the mower has internet."}}}),
+          WithTexts(own("NO_LIST", "info", "What the caster sent is no list of mountpoints, or one over 2 MB"),
+                    {{"de",
+                      {"Keine Liste", "Dieser Dienst gibt keine Liste seiner Datenströme heraus.",
+                       "Trage den Mountpoint von Hand ein. Er steht in den Unterlagen des Dienstes."}},
+                     {"en",
+                      {"No list", "This service gives no list of its streams.",
+                       "Type the mountpoint in by hand. It is in the papers of the service."}}}),
+          WithTexts(own("LOGIN", "info", "The caster gives its list only with a login"),
+                    {{"de",
+                      {"Liste nur mit Anmeldung", "Dieser Dienst zeigt seine Liste nur mit Anmeldung.",
+                       "Trage den Mountpoint von Hand ein. Er steht in den Unterlagen des Dienstes."}},
+                     {"en",
+                      {"List only with a login", "This service shows its list only with a login.",
+                       "Type the mountpoint in by hand. It is in the papers of the service."}}}),
+          WithTexts(own("BUSY", "info", "Another call is getting a list"),
+                    {{"de",
+                      {"Abfrage läuft schon", "Der Mäher holt gerade schon eine Liste.",
+                       "Warte einen Moment und versuche es dann noch einmal."}},
+                     {"en",
+                      {"Already asking", "The mower is getting a list already.",
+                       "Wait a moment, then try again."}}})};
+}
+
 std::vector<ReasonEntry> MapRefusals() {
   return {WithTexts(R("MAP_FRAME", "warning", "user"),
                     {{"de",
@@ -3839,6 +3874,8 @@ const std::vector<EventEntry>& Refusals() {
       Event("MAP_REFUSED", "answer",
             "map.replace, map.frame.confirm or map.backup.* was refused: the data of its -32000, never an event",
             Rated(true, {Text("event", "Always MAP_REFUSED", true)}), MapRefusals(), "info", "user"),
+      Event("NTRIP_REFUSED", "answer", "ntrip.mountpoints got no list: the data of its -32000, never an event",
+            Rated(true, {Text("event", "Always NTRIP_REFUSED", true)}), NtripRefusals(), "info", "user"),
       Event("SOUND_REFUSED", "answer", "A method sound.* was refused: the data of its -32600, never an event",
             Rated(true, {Text("event", "Always SOUND_REFUSED", true)}), SoundRefusals(), "info", "user"),
       Event("TALK_REFUSED", "answer", "talk.start was refused: the data of its -32600, never an event",

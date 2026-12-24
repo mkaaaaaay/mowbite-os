@@ -21,7 +21,8 @@ NtripConfig Stored() {
 
 TEST(NtripAccess, MethodsOnlyReadWithoutWriting) {
   EXPECT_EQ(AccessMethods(false), std::vector<std::string>({"ntrip.get"}));
-  EXPECT_EQ(AccessMethods(true), std::vector<std::string>({"ntrip.get", "ntrip.set", "ntrip.delete"}));
+  EXPECT_EQ(AccessMethods(true),
+            std::vector<std::string>({"ntrip.get", "ntrip.set", "ntrip.delete", "ntrip.mountpoints"}));
 }
 
 TEST(NtripAccess, SummaryWithoutUserAndPassword) {

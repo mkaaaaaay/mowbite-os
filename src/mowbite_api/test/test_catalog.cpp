@@ -437,7 +437,7 @@ TEST(Catalog, EveryReasonOfTheSources) {
 // MANUAL_MOWING_REFUSED, AUTH_REFUSED, OPENMOWER_REFUSED and the others are groups of answers only: rated like an event,
 // but never one.
 TEST(Catalog, RefusalsAreNoEvents) {
-  ASSERT_EQ(Refusals().size(), 19u);
+  ASSERT_EQ(Refusals().size(), 20u);
   const EventEntry& answers = Refusals().front();
   EXPECT_EQ(answers.type, "COMMAND_REFUSED");
   EXPECT_EQ(FindEvent("COMMAND_REFUSED"), nullptr);
@@ -729,7 +729,8 @@ TEST(Catalog, EveryMethodSaysWhetherItGoesFromAway) {
       "map.backup.list", "map.backup.restore", "map.frame.confirm", "map.replace", "mowing.abort",
       "mowing.continue", "mowing.pause", "mowing.plan", "mowing.reset_job", "mowing.skip_area", "mowing.skip_path",
       "mowing.start", "notify.get", "notify.log", "notify.push_add", "notify.push_remove", "notify.set",
-      "notify.sms_add", "notify.sms_remove", "notify.snooze", "notify.test", "ntrip.delete", "ntrip.get", "ntrip.set",
+      "notify.sms_add", "notify.sms_remove", "notify.snooze", "notify.test", "ntrip.delete", "ntrip.get",
+      "ntrip.mountpoints", "ntrip.set",
       "openmower.back", "openmower.status", "params.set", "position.history", "position.history.delete",
       "position.history.list", "recording.auto_points", "recording.discard", "recording.dock", "recording.exit",
       "recording.point", "recording.ring_start", "recording.ring_stop", "recording.save", "recording.start",

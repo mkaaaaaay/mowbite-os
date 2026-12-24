@@ -15,7 +15,7 @@ constexpr char kGetMethod[] = "ntrip.get";
 constexpr char kSetMethod[] = "ntrip.set";
 constexpr char kDeleteMethod[] = "ntrip.delete";
 
-// The methods to offer: ntrip.set and ntrip.delete only where writing is allowed (access_over_rpc).
+// The methods to offer: ntrip.get alone, the others only where writing is allowed (access_over_rpc).
 std::vector<std::string> AccessMethods(bool write);
 
 // The answer of ntrip.get and ntrip.set: host, port, mountpoint and version, of user and password only whether they

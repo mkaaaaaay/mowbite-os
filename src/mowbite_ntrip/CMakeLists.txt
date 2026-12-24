@@ -17,10 +17,10 @@ find_package(nlohmann_json REQUIRED)
 find_package(mowbite_bridge REQUIRED)
 find_package(mowbite_watch REQUIRED)
 
-# Access file and its RPC, the source used last, NTRIP protocol, RTCM frames and the client's states without ROS and
-# sockets, testable on any machine.
+# Access file and its RPC, the source used last, NTRIP protocol, RTCM frames, the client's states, the socket and the
+# list of a caster without ROS, testable on any machine.
 add_library(mowbite_ntrip_core STATIC src/rtcm.cpp src/ntrip_config.cpp src/ntrip_access.cpp src/ntrip_source.cpp
-  src/ntrip_protocol.cpp src/ntrip_client.cpp)
+  src/ntrip_protocol.cpp src/ntrip_client.cpp src/caster_socket.cpp src/ntrip_table.cpp)
 target_include_directories(mowbite_ntrip_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -51,7 +51,7 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   find_package(mowbite_api REQUIRED)
   ament_add_gtest(mowbite_ntrip_test test/test_rtcm.cpp test/test_ntrip_config.cpp test/test_ntrip_access.cpp
-    test/test_ntrip_source.cpp test/test_ntrip_protocol.cpp test/test_ntrip_client.cpp)
+    test/test_ntrip_source.cpp test/test_ntrip_protocol.cpp test/test_ntrip_client.cpp test/test_ntrip_table.cpp)
   target_link_libraries(mowbite_ntrip_test mowbite_ntrip_core mowbite_api::mowbite_api_core)
 endif()
 
