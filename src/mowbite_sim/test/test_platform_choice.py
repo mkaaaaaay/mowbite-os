@@ -17,6 +17,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 import launch
@@ -82,6 +83,16 @@ class Probe(SimProbe):
         """The answer of a method setup.* with the version of the state now."""
         return self.rpc(method, {**params, "version": self.state().get("version")}, 10) or {}
 
+    def choose(self, platform):
+        """setup.platform.set as an app does it: read again when the state moved on meanwhile, and asked again while the
+        setup node, just started, has not heard yet that the mower stands."""
+        for _ in range(50):
+            answer = self.setup("setup.platform.set", platform=platform)
+            if answer.get("error", {}).get("data", {}).get("reason") not in ("VERSION", "BUSY"):
+                break
+            time.sleep(0.2)
+        return answer
+
     def platforms(self):
         """The answer of setup.platforms, asked again until the setup node listens."""
         for _ in range(10):
@@ -138,7 +149,8 @@ class TestPlatformChoice(unittest.TestCase):
         self.assertEqual(p.setup("setup.platform.set", platform="yf500")["error"]["data"]["reason"],
                          "UNKNOWN_PLATFORM")
         since = len(p.events)
-        self.assertEqual(p.setup("setup.platform.set", platform="nx60i")["result"], {"restart": True})
+        answer = p.choose("nx60i")
+        self.assertEqual(answer.get("result"), {"restart": True}, answer)
         event = p.event(since, "SETUP", 10, what="platform")
         self.assertTrue(event, p.events[since:])
         self.assertEqual((event["platform"], event["from"]), ("nx60i", ""))
@@ -170,7 +182,8 @@ class TestPlatformChoice(unittest.TestCase):
             self.assertEqual(p.step("platform")["state"], "ok")
             # The wrong mower: another one, chosen while it stands, closes the lock until its summary passed.
             since = len(p.events)
-            self.assertEqual(p.setup("setup.platform.set", platform="tron")["result"], {"restart": True})
+            answer = p.choose("tron")
+            self.assertEqual(answer.get("result"), {"restart": True}, answer)
             event = p.event(since, "SETUP", 10, what="platform")
             self.assertTrue(event, p.events[since:])
             self.assertEqual((event["platform"], event["from"]), ("tron", "nx60i"))
