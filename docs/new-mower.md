@@ -550,13 +550,15 @@ Step categories:
   once),
   `imu`, `position`, `geometry`, `driving_values`, `done_when`, and `summary` (section 5). Setup automatically
   releases an emergency it triggered itself only if nothing else latched in between.
-- **`driving_values`:** Lets the owner set tilt limit, ramps, and braking stricter than `platform.yaml`, never looser
-  (`x-setup.driving_values`: strictest value `min`; the largest is the one of the platform). Offer it on a board that
-  goes into several mowers, ahead of every safety step: a change restarts the OS (the list needs `restart`), reopens
-  those steps, and locks autonomous driving. Leave out `deceleration` where `slope_speed` is below `max_linear`: there a
-  smaller value brakes later onto the slope cap. Looser values stay with the file kept by hand, which has the last word.
-  The start drops a value from `<platform>.setup.yaml` that is looser than the platform or incomplete
-  (`layers.driving`).
+- **`driving_values`:** Lets the owner set tilt limit, ramps, and braking between `min` and `max` of
+  `x-setup.driving_values`. Above `platform.yaml` it takes STOP pressed on the mower within 5 min before
+  (`STOP_NEEDED`). The largest tilt limit, 34 degrees, suits a driver that latches its own at 40: with a lower one do
+  not offer `tilt_limit` (`test_config_consistency.py`). Offer the step on a board that goes into several mowers, ahead
+  of every safety step: a change restarts the OS (the list needs `restart`), reopens those steps, and locks autonomous
+  driving. Leave out `deceleration` where `slope_speed` is below `max_linear`: there a smaller value brakes later onto
+  the slope cap. The file kept by hand has the last word. The start drops a value from `<platform>.setup.yaml` that is incomplete, or looser than the platform without
+  `loosened` in `setup.json` (`layers.driving`): a value given as the stricter one never becomes a looser one with an
+  update.
 - **`inputs_assign`:** For drivers whose input table is configurable (`inputs.learn`, `inputs.gpio_*`; names in
   `mowbite_api/setup.h`). Restarts the OS into learning mode, records one confirmed line per sensor, writes the table,
   and restarts again. With `restart: self`, the node shuts the container down cleanly so whatever runs the launch starts

@@ -2940,8 +2940,9 @@ Driving PlatformValues() {
 }
 
 struct DrivingBench : Bench {
-  explicit DrivingBench(Driving with = PlatformValues()) : Bench(kDrivingList), driving(std::move(with)) {
-    node = keeps_lock = true;
+  explicit DrivingBench(Driving with = PlatformValues(), const char* list = kDrivingList)
+      : Bench(list), driving(std::move(with)) {
+    node = keeps_lock = hardware.telemetry_ok = true;
     world.state = "IDLE";
     program.OnWorld(world);
     program.SetLayer(Layer(), {});
@@ -2973,8 +2974,12 @@ struct DrivingBench : Bench {
     Layer layer;
     ASSERT_TRUE(layer.Parse(layer_text, &why)) << why;
     program.SetLayer(layer, {});
+    json step = json::object();
+    if (!saved.empty()) step = json::parse(saved)["steps"].value("driving", json::object());
+    const json loosened = step.value("state", "") == "ok" ? step.value("loosened", json::array()) : json::array();
     for (auto& [id, value] : driving) {
-      if (!value.by_hand) value.now = Holds(layer, id, value.platform);
+      const bool loose = std::find(loosened.begin(), loosened.end(), json(id)) != loosened.end();
+      if (!value.by_hand) value.now = Holds(layer, id, value.platform, loose);
     }
     program.SetDriving(driving);
     program.OnWorld(world);
@@ -2983,10 +2988,17 @@ struct DrivingBench : Bench {
     Run(0.3);
   }
   // What the mower drives with after a start over the parameter file (layers.driving).
-  static double Holds(const Layer& layer, const std::string& id, double platform) {
+  static double Holds(const Layer& layer, const std::string& id, double platform, bool loose) {
     const auto& value = *mowbite_api::FindSetupName(mowbite_api::SetupDrivingValues(), id);
     const json written = layer.Get(value.node, value.key);
-    return written.is_number() && written.get<double>() <= platform ? written.get<double>() : platform;
+    const double most = loose ? std::max(value.max, platform) : platform;
+    return written.is_number() && written.get<double>() <= most ? written.get<double>() : platform;
+  }
+  // STOP on the mower pressed and let go, its emergency released.
+  void PressStop() {
+    Press(&Hardware::stop, 4, 0.1, 0.5);
+    hardware.emergency_reason = 0;
+    Run(0.3);
   }
   // The stop passed, the lock open.
   void PassStop() {
@@ -3019,14 +3031,15 @@ struct DrivingBench : Bench {
 
 }  // namespace
 
-TEST(Driving, TheInputsGoFromTheStrictestToThePlatform) {
+TEST(Driving, TheInputsGoFromTheStrictestToTheLoosest) {
   DrivingBench bench;
   ASSERT_EQ(bench.StepState("driving")["inputs"].size(), 5u);
   const json tilt = bench.Input("tilt_limit");
   EXPECT_EQ(tilt["type"], "number");
   EXPECT_EQ(tilt["unit"], "deg");
   EXPECT_EQ(tilt["min"], 15.0);
-  EXPECT_EQ(tilt["max"], 31.0);
+  EXPECT_EQ(tilt["max"], 34.0);
+  EXPECT_EQ(tilt["platform"], 31.0);
   EXPECT_EQ(tilt["value"], 31.0);
   EXPECT_EQ(tilt["by_hand"], false);
   EXPECT_FALSE(tilt["texts"]["de"]["name"].get<std::string>().empty());
@@ -3060,17 +3073,203 @@ TEST(Driving, AStricterValueIsWrittenAndRestartsOnce) {
   EXPECT_EQ(bench.layer_text, "");
 }
 
-TEST(Driving, NothingAboveThePlatformAndAllOrNone) {
+TEST(Driving, NothingOutsideOfTheLimitsAndAllOrNone) {
   DrivingBench bench;
-  for (const json& values : {json{{"tilt_limit", 31.1}}, json{{"tilt_limit", 14.9}}, json{{"tilt_limit", "20"}},
+  bench.PressStop();
+  for (const json& values : {json{{"tilt_limit", 34.1}}, json{{"tilt_limit", 14.9}}, json{{"tilt_limit", "20"}},
                              json{{"tilt_limit", nullptr}}, json{{"tilt_release", 10}}, json{{"speed", 0.2}},
-                             json{{"ramp_linear", 0.0}}, json{{"tilt_limit", 20}, {"ramp_linear", 0.6}}}) {
+                             json{{"ramp_linear", 0.0}}, json{{"tilt_limit", 20}, {"ramp_linear", 0.9}}}) {
     EXPECT_EQ(bench.Give(values), "INVALID_VALUE") << values.dump();
   }
   EXPECT_EQ(bench.Give(json::object()), "param values");
   EXPECT_EQ(bench.StepState("driving")["state"], "open");
   EXPECT_EQ(bench.restarts, 0);
   EXPECT_EQ(bench.layer_text, "");
+}
+
+TEST(Driving, ALooserValueNeedsStopPressedOnTheMower) {
+  DrivingBench bench;
+  EXPECT_EQ(bench.Give({{"tilt_limit", 33}}), "STOP_NEEDED");
+  // All or none: the stricter one beside it waits as well.
+  EXPECT_EQ(bench.Give({{"tilt_limit", 33}, {"ramp_linear", 0.3}}), "STOP_NEEDED");
+  EXPECT_EQ(bench.StepState("driving")["state"], "open");
+  EXPECT_EQ(bench.layer_text, "");
+  bench.PressStop();
+  ASSERT_EQ(bench.Give({{"tilt_limit", 33}, {"ramp_linear", 0.3}}), "");
+  EXPECT_EQ(bench.restarts, 1);
+  EXPECT_NE(bench.layer_text.find("    tilt_limit: 33.0\n    tilt_release: 28.0\n"), std::string::npos)
+      << bench.layer_text;
+  bench.Restart();
+  bench.PassBoard();
+  EXPECT_EQ(bench.restarts, 1);
+  EXPECT_EQ(bench.Input("tilt_limit")["value"], 33.0);
+  EXPECT_EQ(bench.Input("tilt_limit")["platform"], 31.0);
+  // As loose as it drives or less needs no STOP, more does.
+  ASSERT_EQ(bench.Give({{"tilt_limit", 33}}), "");
+  ASSERT_EQ(bench.Give({{"tilt_limit", 32}}), "");
+  bench.Restart();
+  EXPECT_EQ(bench.Input("tilt_limit")["value"], 32.0);
+  EXPECT_EQ(bench.Give({{"tilt_limit", 32.5}}), "STOP_NEEDED");
+  EXPECT_EQ(bench.Give({{"ramp_angular", 1.2}}), "STOP_NEEDED");
+  // Back to the platform the next looser value starts anew.
+  ASSERT_EQ(bench.Give({{"tilt_limit", 31}, {"ramp_linear", 0.5}}), "");
+  EXPECT_EQ(bench.layer_text, "");
+  EXPECT_EQ(bench.Give({{"tilt_limit", 32}}), "STOP_NEEDED");
+}
+
+TEST(Driving, AnotherMowerTakesNoneOfTheLoosenedValues) {
+  json list = json::parse(kDrivingList);
+  list["steps"].insert(list["steps"].begin(), json::parse(kModelList)["steps"][0]);
+  const std::string text = list.dump();
+  DrivingBench bench(PlatformValues(), text.c_str());
+  const auto choose = [&](const char* model) {
+    const std::string refused = bench.Refused(bench.program.Answer(
+        {{"step", "model"}, {"version", bench.program.version()}, {"values", {{"model", model}}}}, bench.now,
+        kWall + bench.now));
+    bench.Flush();
+    bench.Run(0.3);
+    bench.Restart(list);
+    bench.PassBoard();
+    return refused;
+  };
+  ASSERT_EQ(choose("a"), "");
+  bench.PressStop();
+  ASSERT_EQ(bench.Give({{"tilt_limit", 33}, {"ramp_linear", 0.3}}), "");
+  bench.Restart(list);
+  bench.PassBoard();
+  // The same mower again changes nothing.
+  ASSERT_EQ(choose("a"), "");
+  EXPECT_EQ(bench.Input("tilt_limit")["value"], 33.0);
+  ASSERT_EQ(choose("b"), "");
+  EXPECT_EQ(bench.Input("tilt_limit")["value"], 31.0);
+  EXPECT_EQ(bench.Input("ramp_linear")["value"], 0.3);
+  EXPECT_EQ(bench.Give({{"tilt_limit", 33}}), "STOP_NEEDED");
+}
+
+// The mower of the platform has no values of its own (profiles without parameters, layers.expanded).
+TEST(Driving, AMowerWithoutValuesOfItsOwnIsAnotherOneToo) {
+  json list = json::parse(kDrivingList);
+  list["steps"].insert(list["steps"].begin(), json::parse(kModelList)["steps"][0]);
+  list["steps"][0]["value_params"] = {{"a", json::object()}};
+  const std::string text = list.dump();
+  DrivingBench bench(PlatformValues(), text.c_str());
+  const auto choose = [&](const char* model) {
+    const std::string refused = bench.Refused(bench.program.Answer(
+        {{"step", "model"}, {"version", bench.program.version()}, {"values", {{"model", model}}}}, bench.now,
+        kWall + bench.now));
+    bench.Flush();
+    bench.Run(0.3);
+    return refused;
+  };
+  ASSERT_EQ(choose("a"), "");
+  bench.PressStop();
+  ASSERT_EQ(bench.Give({{"tilt_limit", 33}}), "");
+  bench.Restart(list);
+  bench.PassBoard();
+  bench.PassStop();
+  ASSERT_EQ(choose("own"), "");
+  EXPECT_EQ(bench.layer_text, "");
+  bench.ExpectClosed();
+}
+
+// Whatever the reason the start did not take a value: it is no answer any more, once, and what was checked is open.
+TEST(Driving, AValueTheStartDidNotTakeGoesBackToThePlatform) {
+  for (const double given : {33.0, 25.0}) {
+    for (const bool checked : {true, false}) {
+      DrivingBench bench;
+      bench.PressStop();
+      ASSERT_EQ(bench.Give({{"tilt_limit", given}, {"ramp_linear", 0.3}}), "");
+      bench.Restart();
+      if (checked) {
+        bench.PassBoard();
+        bench.PassStop();
+      }
+      ASSERT_EQ(bench.restarts, 1);
+      bench.driving["tilt_limit"].now = 31;
+      bench.program.SetDriving(bench.driving);
+      bench.Run(0.3);
+      EXPECT_EQ(bench.layer_text.find("tilt_limit"), std::string::npos) << bench.layer_text;
+      EXPECT_EQ(bench.saved.find("tilt_limit"), std::string::npos) << bench.saved;
+      EXPECT_EQ(bench.restarts, 2);
+      if (checked) bench.ExpectClosed();
+      bench.Restart();
+      bench.Run(1);
+      EXPECT_EQ(bench.restarts, 2);
+      EXPECT_EQ(bench.Input("tilt_limit")["value"], 31.0);
+      EXPECT_EQ(bench.Input("ramp_linear")["value"], 0.3);
+      if (checked) bench.ExpectClosed();
+    }
+  }
+}
+
+TEST(Driving, StopCountsOnceAndForFiveMinutes) {
+  DrivingBench bench;
+  bench.PressStop();
+  bench.Run(290);
+  ASSERT_EQ(bench.Give({{"tilt_limit", 32}}), "");
+  EXPECT_EQ(bench.Give({{"tilt_limit", 33}}), "STOP_NEEDED");
+  bench.PressStop();
+  bench.Run(301);
+  EXPECT_EQ(bench.Give({{"tilt_limit", 33}}), "STOP_NEEDED");
+  bench.PressStop();
+  // A refusal for another reason does not use it up.
+  EXPECT_EQ(bench.Give({{"tilt_limit", 35}}), "INVALID_VALUE");
+  bench.hardware.emergency_reason = 4;
+  bench.Run(0.2);
+  EXPECT_EQ(bench.Give({{"tilt_limit", 33}}), "EMERGENCY");
+  bench.hardware.emergency_reason = 0;
+  bench.Run(0.2);
+  ASSERT_EQ(bench.Give({{"tilt_limit", 33}}), "");
+}
+
+// Only a press the driver heard from free to pressed, in one run and without a gap.
+TEST(Driving, NothingButAPressOfStopCounts) {
+  DrivingBench bench;
+  // Lifted, hit, or stopped over the broker.
+  bench.Press(&Hardware::lift, 8, 0.1, 0.5);
+  bench.Press(&Hardware::bumper, 32, 0.1, 0.5);
+  bench.hardware.emergency_reason = 16777216 | 1;
+  bench.Run(0.3);
+  bench.hardware.emergency_reason = 0;
+  bench.Run(0.3);
+  EXPECT_EQ(bench.Give({{"tilt_limit", 33}}), "STOP_NEEDED");
+  // Held while the driver hears no inputs: false until it does, with the emergency of the board all along.
+  bench.hardware.emergency_reason = 4;
+  bench.Run(0.3);
+  bench.hardware.telemetry_ok = false;
+  bench.Run(0.3);
+  bench.hardware.telemetry_ok = true;
+  bench.Run(0.3);
+  bench.hardware.stop = true;
+  bench.Run(0.3);
+  bench.hardware.stop = false;
+  bench.Run(0.3);
+  bench.hardware.emergency_reason = 0;
+  bench.Run(0.3);
+  EXPECT_EQ(bench.Give({{"tilt_limit", 33}}), "STOP_NEEDED");
+  // Told as pressed from the first status of a driver on, after a silence of the board or of the driver.
+  const std::string source = bench.hardware.source;
+  bench.hardware.stop = true;
+  bench.hardware.source = "another start";
+  bench.Run(0.3);
+  bench.hardware.stop = false;
+  bench.hardware.source = source;
+  bench.hardware.telemetry_ok = false;
+  bench.Run(0.3);
+  bench.hardware.stop = bench.hardware.telemetry_ok = true;
+  bench.Run(0.3);
+  bench.hardware.stop = false;
+  bench.Run(0.3);
+  bench.driver = false;
+  bench.Run(2);
+  bench.hardware.stop = true;
+  bench.driver = true;
+  bench.Run(0.3);
+  bench.hardware.stop = false;
+  bench.Run(0.3);
+  EXPECT_EQ(bench.Give({{"tilt_limit", 33}}), "STOP_NEEDED");
+  bench.PressStop();
+  EXPECT_EQ(bench.Give({{"tilt_limit", 33}}), "");
 }
 
 TEST(Driving, OnlyInIdleWithoutAnEmergencyOrAHold) {
@@ -3102,6 +3301,10 @@ TEST(Driving, AnyChangeOpensTheSafetyStepsAndClosesTheLock) {
   EXPECT_EQ(bench.StepState("stop")["state"], "ok");
   ASSERT_EQ(bench.Give({{"turn_deceleration", 0.9}}), "");
   bench.ExpectClosed();
+  DrivingBench loose;
+  loose.PassStop();
+  ASSERT_EQ(loose.Give({{"tilt_limit", 33}}), "");
+  loose.ExpectClosed();
 }
 
 TEST(Driving, SkippedOrResetThePlatformHoldsAgain) {
@@ -3129,35 +3332,36 @@ TEST(Driving, SkippedOrResetThePlatformHoldsAgain) {
 
 // Whatever got to the disk before the power went: with another value the lock is closed and the stop open again.
 TEST(Driving, APowerCutAfterAnyWriteLeavesNoOldCheckWithANewValue) {
-  for (const bool looser : {false, true}) {
+  // Stricter, looser than the platform (PassStop pressed STOP), and back to the platform with setup.skip.
+  for (const double given : {20.0, 33.0, 0.0}) {
     int changed = 0;
     for (int writes = 0; writes < 8; ++writes) {
       DrivingBench bench;
-      if (looser) {
+      if (given == 0) {
         ASSERT_EQ(bench.Give({{"tilt_limit", 20}}), "");
         bench.Restart();
       }
       bench.PassStop();
       const double before = bench.driving["tilt_limit"].now;
       bench.writes_left = writes;
-      if (looser) {
+      if (given == 0) {
         bench.Skip();
         bench.Run(0.3);
       } else {
-        ASSERT_EQ(bench.Give({{"tilt_limit", 20}}), "");
+        ASSERT_EQ(bench.Give({{"tilt_limit", given}}), "");
       }
       // Twice: the first start may still have to write the values, the second one drives with them.
       bench.Restart();
       bench.Restart();
       if (bench.driving["tilt_limit"].now == before) {
-        EXPECT_EQ(bench.StepState("stop")["state"], "ok") << looser << writes;
+        EXPECT_EQ(bench.StepState("stop")["state"], "ok") << given << writes;
         continue;
       }
       ++changed;
-      EXPECT_EQ(bench.State()["safety"]["open"], false) << looser << writes;
-      EXPECT_EQ(bench.StepState("stop")["state"], "open") << looser << writes;
+      EXPECT_EQ(bench.State()["safety"]["open"], false) << given << writes;
+      EXPECT_EQ(bench.StepState("stop")["state"], "open") << given << writes;
     }
-    EXPECT_GE(changed, 5) << looser;
+    EXPECT_GE(changed, 5) << given;
   }
 }
 
@@ -3312,6 +3516,21 @@ TEST(Driving, APlatformThatComesDownToTheValueChangesNothing) {
   EXPECT_EQ(bench.restarts, 1);
   EXPECT_EQ(bench.StepState("stop")["state"], "ok");
   EXPECT_EQ(bench.State()["safety"]["open"], true);
+}
+
+// Given as the stricter one it never becomes a looser one; given with STOP it stays up to max.
+TEST(Driving, AnUpdateThatLowersThePlatformKeepsOnlyWhatWasLoosened) {
+  for (const bool loosened : {false, true}) {
+    DrivingBench bench;
+    if (loosened) bench.PressStop();
+    ASSERT_EQ(bench.Give({{"tilt_limit", loosened ? 32 : 30}}), "");
+    bench.driving["tilt_limit"].platform = 28;
+    bench.Restart();
+    EXPECT_EQ(bench.Input("tilt_limit")["value"], loosened ? 32.0 : 28.0);
+    EXPECT_EQ(bench.layer_text.find("tilt_limit: 32.0") != std::string::npos, loosened) << bench.layer_text;
+    EXPECT_EQ(bench.layer_text.find("tilt_limit: 30.0"), std::string::npos) << bench.layer_text;
+    EXPECT_EQ(bench.Give({{"tilt_limit", loosened ? 32 : 30}}), loosened ? "" : "STOP_NEEDED");
+  }
 }
 
 TEST(Driving, AnAnswerHoldsOnlyWhileItIsStricterAndNotSkipped) {

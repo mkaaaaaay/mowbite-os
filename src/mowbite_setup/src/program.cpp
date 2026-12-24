@@ -37,6 +37,8 @@ constexpr double kReleaseAfter = 10.0;
 constexpr double kAssignSettle = 0.3;
 // A restart asked for that no step waits for counts as lost after this time (s).
 constexpr double kRestartLost = 120.0;
+// How long STOP pressed on the mower lets the setup take a looser driving value (s).
+constexpr double kStopProof = 300.0;
 constexpr double kDegrees = 180.0 / M_PI;
 constexpr char kLayerNotWritten[] = "The parameter file of the setup program cannot be written";
 constexpr char kResetNotDone[] = "The parameter file of the setup program cannot be written: setup.reset is not done";
@@ -212,6 +214,11 @@ bool Program::Load(const std::string& text, double wall, std::string* why) {
       if (saved.contains("values") && saved["values"].is_array()) record.values = saved["values"];
       if (saved.contains("parts") && saved["parts"].is_array()) record.parts = saved["parts"];
       if (saved.contains("answers") && saved["answers"].is_object()) record.answers = saved["answers"];
+      if (saved.contains("loosened") && saved["loosened"].is_array()) {
+        for (const auto& id : saved["loosened"]) {
+          if (id.is_string()) record.loosened.insert(id.get<std::string>());
+        }
+      }
       if (saved.contains("assign")) record.assign = saved["assign"];
       if (saved.contains("applied")) record.applied = saved["applied"];
       if (saved.contains("rounds") && saved["rounds"].is_array()) record.rounds = saved["rounds"];
@@ -286,6 +293,7 @@ std::string Program::Text() const {
     const Record& record = records_.at(step.id);
     steps[step.id] = {{"state", record.state},   {"attempt", record.attempt}, {"result", record.result},
                       {"values", record.values}, {"parts", record.parts},     {"answers", record.answers}};
+    if (!record.loosened.empty()) steps[step.id]["loosened"] = record.loosened;
     if (!record.assign.is_null()) steps[step.id]["assign"] = record.assign;
     if (!record.applied.is_null()) steps[step.id]["applied"] = record.applied;
     if (!record.rounds.empty()) steps[step.id]["rounds"] = record.rounds;
@@ -360,6 +368,7 @@ void Program::WatchOwnLatch() {
 
 void Program::OnHardware(const Hardware& hardware, double now) {
   NoteDriverBack(hardware, now);
+  NoteStop(hardware, now);
   // latch: when the input of the part fell, between two ticks.
   const bool latch = run_ && !run_->opening && StepOf(*run_).check == "latch";
   const bool before = latch && Signal(StepOf(*run_).parts[run_->part].role);
@@ -381,6 +390,20 @@ void Program::OnHardware(const Hardware& hardware, double now) {
     if (Signal(group)) run_->inputs_seen.insert(group);
   }
   for (const auto& motor : hardware.motors_down) run_->motors_down.insert(motor);
+}
+
+void Program::NoteStop(const Hardware& hardware, double now) {
+  if (!Fresh(hardware_at_, now, kFresh) || hardware.source != hardware_.source) stop_free_ = false;
+  // While the emergency of STOP shows, stop can be false because the driver has not heard the inputs.
+  const bool shows = (hardware.emergency_reason & InputBits("stop")) != 0;
+  if (!hardware.telemetry_ok) {
+    stop_free_ = false;
+  } else if (!hardware.stop) {
+    stop_free_ = stop_free_ || !shows;
+  } else if (stop_free_) {
+    stop_free_ = false;
+    stop_pressed_at_ = now;
+  }
 }
 
 void Program::OnInputs(const std::vector<Line>& lines, bool learning, double stamp) {
@@ -1260,6 +1283,8 @@ std::optional<Refusal> Program::Answer(const json& params, double now, double wa
   if (!valid) return Refuse("INVALID_VALUE", name + " is no value " + step.id + " takes", {{"name", name}});
   Record& record = RecordOf(step);
   const json before = ChoiceParams();
+  // Loosened for the mower chosen before.
+  if (!step.value_params.empty() && record.answers.value(name, json()) != value) DropLoosened();
   ++record.attempt;
   record.answers = {{name, value}};
   Pass(step, 0, wall);
@@ -1267,11 +1292,35 @@ std::optional<Refusal> Program::Answer(const json& params, double now, double wa
   return std::nullopt;
 }
 
+void Program::DropLoosened() {
+  for (const Step& step : list_.steps) {
+    Record& record = RecordOf(step);
+    for (const std::string& id : record.loosened) record.answers.erase(id);
+    record.loosened.clear();
+  }
+}
+
+void Program::DropRefused() {
+  if (ValuesWait()) return;
+  const json wanted = MeasuredOf(ChoiceParams());
+  for (const auto& [id, has] : driving_) {
+    const auto& value = *mowbite_api::FindSetupName(mowbite_api::SetupDrivingValues(), id);
+    const json want = wanted.value(value.node, json::object()).value(value.key, json());
+    if (has.by_hand || !want.is_number() || std::abs(want.get<double>() - has.now) < 1e-6) continue;
+    for (const Step& step : list_.steps) {
+      if (step.check != "driving_values") continue;
+      RecordOf(step).answers.erase(id);
+      RecordOf(step).loosened.erase(id);
+    }
+    Changed();
+  }
+}
+
 std::pair<double, double> Program::DrivingRange(const std::string& id) const {
   const DrivingValue& has = driving_.at(id);
   if (has.by_hand) return {has.now, has.now};
-  const double min = mowbite_api::FindSetupName(mowbite_api::SetupDrivingValues(), id)->min;
-  return {std::min(min, has.platform), has.platform};
+  const auto& value = *mowbite_api::FindSetupName(mowbite_api::SetupDrivingValues(), id);
+  return {std::min(value.min, has.platform), std::max(value.max, has.platform)};
 }
 
 std::optional<Refusal> Program::AnswerDriving(const Step& step, const json& params, double now, double wall) {
@@ -1281,7 +1330,10 @@ std::optional<Refusal> Program::AnswerDriving(const Step& step, const json& para
   const json& values = params["values"];
   if (values.empty()) return BadParam("values", "values names no value");
   const auto& shown = step.lists.at("values");
-  json answers = RecordOf(step).state == "ok" ? RecordOf(step).answers : json::object();
+  const bool given = RecordOf(step).state == "ok";
+  json answers = given ? RecordOf(step).answers : json::object();
+  std::set<std::string> loosened = given ? RecordOf(step).loosened : std::set<std::string>();
+  std::string looser;
   for (const auto& item : values.items()) {
     const bool takes = driving_.count(item.key()) && item.value().is_number() &&
                        std::find(shown.begin(), shown.end(), item.key()) != shown.end();
@@ -1289,17 +1341,32 @@ std::optional<Refusal> Program::AnswerDriving(const Step& step, const json& para
     if (!takes || number < DrivingRange(item.key()).first || number > DrivingRange(item.key()).second) {
       return Refuse("INVALID_VALUE", item.key() + " is no value " + step.id + " takes", {{"name", item.key()}});
     }
-    // The value of the platform is no answer to keep: an update may make it looser.
-    if (number < driving_.at(item.key()).platform) {
+    // The value of the platform is no answer to keep: an update may make it looser. Nor is a looser one set by hand.
+    const DrivingValue& has = driving_.at(item.key());
+    const bool above = number > has.platform && !has.by_hand;
+    if (number < has.platform || above) {
       answers[item.key()] = number;
     } else {
       answers.erase(item.key());
     }
+    if (!above) {
+      loosened.erase(item.key());
+    } else if (loosened.insert(item.key()).second || number > has.now) {
+      looser = looser.empty() ? item.key() : looser;
+    }
   }
   if (auto refusal = RestartRefused(now)) return refusal;
+  if (!looser.empty()) {
+    if (stop_pressed_at_ < 0 || now - stop_pressed_at_ > kStopProof) {
+      return Refuse("STOP_NEEDED", looser + " above the value of the platform needs STOP pressed on the mower before",
+                    {{"name", looser}, {"within_s", static_cast<int>(kStopProof)}});
+    }
+    stop_pressed_at_ = -1;
+  }
   Record& record = RecordOf(step);
   ++record.attempt;
   record.answers = std::move(answers);
+  record.loosened = std::move(loosened);
   Pass(step, 0, wall);
   return std::nullopt;
 }
@@ -1342,7 +1409,8 @@ json Program::ChoiceParams() const {
       if (has == driving_.end() || has->second.by_hand || !given.is_number()) continue;
       const auto& value = *mowbite_api::FindSetupName(mowbite_api::SetupDrivingValues(), id);
       const double number = given.get<double>();
-      if (!(number >= DrivingRange(id).first && number <= has->second.platform)) continue;
+      const auto [least, most] = DrivingRange(id);
+      if (!(number >= least && number <= (record.loosened.count(id) ? most : has->second.platform))) continue;
       params[value.node][value.key] = number;
       if (!value.below_key.empty()) params[value.node][value.below_key] = number - value.below;
     }
@@ -1386,6 +1454,7 @@ Layer Program::WithChoices() const {
 void Program::TickChoiceParams(double now, double wall) {
   if (!layer_set_ || !writable_ || layer_dirty_ || layer_pending_) return;
   if (layer_failed_ >= 0 && now - layer_failed_ < kLayerRetry) return;
+  DropRefused();
   const json before = ChosenOf(layer_);
   Layer layer = WithChoices();
   const json after = ChosenOf(layer);
@@ -2456,7 +2525,8 @@ json Program::State(double now, const std::map<std::string, std::pair<std::strin
                           {"texts", mowbite_api::Texts(value.texts)},
                           {"unit", value.unit},
                           {"min", least},
-                          {"max", most}});
+                          {"max", most},
+                          {"platform", has->second.platform}});
       }
     }
     const bool asks = is_run && IsAssign(step) && run_->assign == Assign::kAsk;

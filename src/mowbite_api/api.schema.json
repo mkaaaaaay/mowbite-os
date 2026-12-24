@@ -19558,6 +19558,10 @@
                       "description": "Key in values; in a step inputs_assign accept and delay_<part>, see x-setup.accept and x-setup.delay; in a step wheels wheel, see x-setup.wheel",
                       "type": "string"
                     },
+                    "platform": {
+                      "description": "In a step driving_values: the value the mower comes with. Above it, and above value, setup.answer takes STOP pressed on the mower shortly before",
+                      "type": "number"
+                    },
                     "texts": {
                       "description": "name, help and fix by language (de, en)",
                       "type": "object"
@@ -32603,11 +32607,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:127",
+  "$id": "urn:mowbite-os:api:128",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 127,
+  "x-api": 128,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -40873,6 +40877,28 @@
           }
         }
       },
+      "STOP_NEEDED": {
+        "class": "cause",
+        "description": "A step driving_values: a value looser than the mower comes with, and STOP was not pressed on the mower within within_s before",
+        "fields": {
+          "name": "",
+          "within_s": ""
+        },
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Drücke STOP am Mäher, hebe den Notaus auf und speichere noch einmal. Kommt STOP nicht an, ordne zuerst die Sensoren zu.",
+            "help": "Lockerere Werte als ab Werk gehen nur, wenn du kurz vorher STOP am Mäher gedrückt hast.",
+            "name": "STOP am Mäher drücken"
+          },
+          "en": {
+            "fix": "Press STOP on the mower, release the emergency stop and save again. If STOP doesn't arrive, assign the sensors first.",
+            "help": "Values looser than the mower comes with need STOP pressed on the mower shortly before.",
+            "name": "Press STOP on the mower"
+          }
+        }
+      },
       "STORAGE_NOT_WRITABLE": {
         "class": "cause",
         "description": "setup.json in data_dir cannot be written",
@@ -45474,7 +45500,7 @@
       },
       "driving_values": {
         "auto": false,
-        "description": "How the mower drives, see driving_values: setup.answer takes one or more of its inputs, all or none, each from min, the strictest, to max, the value of the platform. Only in IDLE without an emergency. A change goes into the settings the program writes for the platform and the OS restarts; every safety step is open again and autonomous driving locked until they pass. value is what the mower drives with now",
+        "description": "How the mower drives, see driving_values: setup.answer takes one or more of its inputs, all or none, each from min, the strictest, to max, the loosest. Above platform, the value the mower comes with, it takes STOP pressed on the mower shortly before (else STOP_NEEDED). Only in IDLE without an emergency. A change goes into the settings the program writes for the platform and the OS restarts; every safety step is open again and autonomous driving locked until they pass. value is what the mower drives with now",
         "kind": "input",
         "params": {
           "values": {
@@ -45496,12 +45522,12 @@
         "texts": {
           "de": {
             "fix": "Ohne Änderung gelten die Werte ab Werk, überspringe den Schritt dann.",
-            "help": "Hier kannst du den Mäher vorsichtiger einstellen als ab Werk. Danach startet MowBite OS neu, und die Sicherheitsprüfungen sind noch einmal nötig.",
+            "help": "Hier kannst du den Mäher vorsichtiger oder lockerer einstellen als ab Werk. Für lockerere Werte drückst du vorher STOP am Mäher. Danach startet MowBite OS neu, und die Sicherheitsprüfungen sind noch einmal nötig.",
             "name": "Fahrverhalten"
           },
           "en": {
             "fix": "Without a change the values it comes with count, skip the step then.",
-            "help": "Set the mower more careful than it comes. MowBite OS restarts then, and the safety checks are needed once more.",
+            "help": "Set the mower more careful or looser than it comes. For looser values press STOP on the mower first. MowBite OS restarts then, and the safety checks are needed once more.",
             "name": "How it drives"
           }
         },
@@ -47293,17 +47319,18 @@
       "deceleration": {
         "description": "How hard the mower slows down ahead of a corner or the end of a path; a stop does not wait for it",
         "key": "deceleration",
+        "max": 1.0,
         "min": 0.3,
         "node": "mowbite_follower",
         "texts": {
           "de": {
             "fix": "",
-            "help": "So stark bremst er vor Ecken und am Ende einer Bahn. Kleiner heißt: Er bremst früher und sanfter. Ein Notstopp hält immer sofort an.",
+            "help": "So stark bremst er vor Ecken und am Ende einer Bahn. Kleiner heißt: Er bremst früher und sanfter. Größer heißt: Er bremst später und härter. Ein Notstopp hält immer sofort an.",
             "name": "Abbremsen"
           },
           "en": {
             "fix": "",
-            "help": "How hard it brakes ahead of corners and at the end of a path. Smaller means it brakes earlier and more gently. An emergency stop always stops at once.",
+            "help": "How hard it brakes ahead of corners and at the end of a path. Smaller means it brakes earlier and more gently, larger later and harder. An emergency stop always stops at once.",
             "name": "Slowing down"
           }
         },
@@ -47312,36 +47339,38 @@
       "ramp_angular": {
         "description": "How fast a turn gets faster at most; a stop does not wait for it",
         "key": "ramp_angular",
+        "max": 1.5,
         "min": 0.5,
         "node": "mowbite_safety",
         "texts": {
           "de": {
             "fix": "",
-            "help": "So schnell nimmt eine Drehung höchstens zu. Kleiner heißt: Er dreht sanfter an.",
+            "help": "So schnell nimmt eine Drehung höchstens zu. Kleiner heißt: Er dreht sanfter an. Größer heißt: Er dreht zügiger an und schont den Rasen weniger.",
             "name": "Andrehen"
           },
           "en": {
             "fix": "",
-            "help": "A turn grows at most this fast. Smaller means it starts to turn more gently.",
+            "help": "A turn grows at most this fast. Smaller means it starts to turn more gently. Larger means it starts faster and is harder on the lawn.",
             "name": "Starting to turn"
           }
         },
         "unit": "rad/s²"
       },
       "ramp_linear": {
-        "description": "How fast the mower gets faster at most; a stop does not wait for it",
+        "description": "How fast the mower gets faster at most, whoever drives it; a stop does not wait for it. Along a path the acceleration of the follower may be lower",
         "key": "ramp_linear",
+        "max": 0.8,
         "min": 0.2,
         "node": "mowbite_safety",
         "texts": {
           "de": {
             "fix": "",
-            "help": "So schnell nimmt das Tempo höchstens zu. Kleiner heißt: Er fährt sanfter an.",
+            "help": "So schnell nimmt das Tempo höchstens zu. Kleiner heißt: Er fährt sanfter an. Größer heißt: Er fährt zügiger an, und die Räder rutschen eher. Du merkst es vor allem, wenn du ihn von Hand fährst.",
             "name": "Anfahren"
           },
           "en": {
             "fix": "",
-            "help": "The speed grows at most this fast. Smaller means it sets off more gently.",
+            "help": "The speed grows at most this fast. Smaller means it sets off more gently. Larger means it sets off faster and the wheels slip more easily. You notice it most when you drive it by hand.",
             "name": "Speeding up"
           }
         },
@@ -47354,17 +47383,18 @@
         },
         "description": "The mower stops with TILT when it leans further than this",
         "key": "tilt_limit",
+        "max": 34.0,
         "min": 15.0,
         "node": "mowbite_safety",
         "texts": {
           "de": {
             "fix": "",
-            "help": "Neigt sich der Mäher weiter, hält er an. Kleiner heißt: Er hält an flacheren Hängen an.",
+            "help": "Neigt sich der Mäher weiter, hält er an. Kleiner heißt: Er hält schon an flacheren Hängen an. Größer heißt: Er fährt an steileren Hängen weiter und kippt dort eher um.",
             "name": "Kippgrenze"
           },
           "en": {
             "fix": "",
-            "help": "The mower stops when it leans further. Smaller means it stops on gentler slopes.",
+            "help": "The mower stops when it leans further. Smaller means it stops on gentler slopes. Larger means it goes on on steeper ones, where it tips over more easily.",
             "name": "Tilt limit"
           }
         },
@@ -47373,17 +47403,18 @@
       "turn_deceleration": {
         "description": "How hard a turn on the spot slows down ahead of its end",
         "key": "turn_deceleration",
+        "max": 1.5,
         "min": 0.5,
         "node": "mowbite_follower",
         "texts": {
           "de": {
             "fix": "",
-            "help": "So stark bremst er eine Drehung auf der Stelle ab. Kleiner heißt: Er bremst sie früher und sanfter ab.",
+            "help": "So stark bremst er eine Drehung auf der Stelle ab. Kleiner heißt: Er bremst sie früher und sanfter ab, größer: später und härter.",
             "name": "Drehung abbremsen"
           },
           "en": {
             "fix": "",
-            "help": "How hard it brakes a turn on the spot. Smaller means it brakes earlier and more gently.",
+            "help": "How hard it brakes a turn on the spot. Smaller means it brakes earlier and more gently, larger later and harder.",
             "name": "Slowing a turn"
           }
         },

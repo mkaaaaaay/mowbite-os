@@ -661,7 +661,8 @@ def launch_setup(context, platform, module, fixed):
     if any(isinstance(entry, DeclareLaunchArgument) and entry.name == "hardware" for entry in module.arguments()):
         setup["hardware"] = arg("hardware")
     try:
-        about, corrected = layers.driving(layers.driving_values(), files[:3], found, device)
+        loose = layers.loosened(os.path.join(data_dir, "setup.json"), setup["platform"]) if data_dir else ()
+        about, corrected = layers.driving(layers.driving_values(), files[:3], found, device, loose)
     except (OSError, ValueError) as error:
         return unreadable_parameters(error, logger)
     for node, values in corrected.items():

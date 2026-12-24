@@ -510,32 +510,41 @@ const SetupName& SetupDelay() {
 
 const std::vector<SetupDrivingValue>& SetupDrivingValues() {
   static const std::vector<SetupDrivingValue> values = {
-      {"tilt_limit", "mowbite_safety", "tilt_limit", "deg", 15,
+      {"tilt_limit", "mowbite_safety", "tilt_limit", "deg", 15, 34,
        "The mower stops with TILT when it leans further than this",
        Both({"Kippgrenze",
-             "Neigt sich der Mäher weiter, hält er an. Kleiner heißt: Er hält an flacheren Hängen an.", ""},
-            {"Tilt limit", "The mower stops when it leans further. Smaller means it stops on gentler slopes.", ""}),
+             "Neigt sich der Mäher weiter, hält er an. Kleiner heißt: Er hält schon an flacheren Hängen an. Größer "
+             "heißt: Er fährt an steileren Hängen weiter und kippt dort eher um.", ""},
+            {"Tilt limit", "The mower stops when it leans further. Smaller means it stops on gentler slopes. Larger "
+             "means it goes on on steeper ones, where it tips over more easily.", ""}),
        "tilt_release", 5},
-      {"ramp_linear", "mowbite_safety", "ramp_linear", "m/s²", 0.2,
-       "How fast the mower gets faster at most; a stop does not wait for it",
-       Both({"Anfahren", "So schnell nimmt das Tempo höchstens zu. Kleiner heißt: Er fährt sanfter an.", ""},
-            {"Speeding up", "The speed grows at most this fast. Smaller means it sets off more gently.", ""})},
-      {"ramp_angular", "mowbite_safety", "ramp_angular", "rad/s²", 0.5,
+      {"ramp_linear", "mowbite_safety", "ramp_linear", "m/s²", 0.2, 0.8,
+       "How fast the mower gets faster at most, whoever drives it; a stop does not wait for it. Along a path the "
+       "acceleration of the follower may be lower",
+       Both({"Anfahren", "So schnell nimmt das Tempo höchstens zu. Kleiner heißt: Er fährt sanfter an. Größer "
+             "heißt: Er fährt zügiger an, und die Räder rutschen eher. Du merkst es vor allem, wenn du ihn von Hand "
+             "fährst.", ""},
+            {"Speeding up", "The speed grows at most this fast. Smaller means it sets off more gently. Larger means "
+             "it sets off faster and the wheels slip more easily. You notice it most when you drive it by hand.",
+             ""})},
+      {"ramp_angular", "mowbite_safety", "ramp_angular", "rad/s²", 0.5, 1.5,
        "How fast a turn gets faster at most; a stop does not wait for it",
-       Both({"Andrehen", "So schnell nimmt eine Drehung höchstens zu. Kleiner heißt: Er dreht sanfter an.", ""},
-            {"Starting to turn", "A turn grows at most this fast. Smaller means it starts to turn more gently.", ""})},
-      {"deceleration", "mowbite_follower", "deceleration", "m/s²", 0.3,
+       Both({"Andrehen", "So schnell nimmt eine Drehung höchstens zu. Kleiner heißt: Er dreht sanfter an. Größer "
+             "heißt: Er dreht zügiger an und schont den Rasen weniger.", ""},
+            {"Starting to turn", "A turn grows at most this fast. Smaller means it starts to turn more gently. "
+             "Larger means it starts faster and is harder on the lawn.", ""})},
+      {"deceleration", "mowbite_follower", "deceleration", "m/s²", 0.3, 1.0,
        "How hard the mower slows down ahead of a corner or the end of a path; a stop does not wait for it",
        Both({"Abbremsen", "So stark bremst er vor Ecken und am Ende einer Bahn. Kleiner heißt: Er bremst früher und "
-             "sanfter. Ein Notstopp hält immer sofort an.", ""},
+             "sanfter. Größer heißt: Er bremst später und härter. Ein Notstopp hält immer sofort an.", ""},
             {"Slowing down", "How hard it brakes ahead of corners and at the end of a path. Smaller means it brakes "
-             "earlier and more gently. An emergency stop always stops at once.", ""})},
-      {"turn_deceleration", "mowbite_follower", "turn_deceleration", "rad/s²", 0.5,
+             "earlier and more gently, larger later and harder. An emergency stop always stops at once.", ""})},
+      {"turn_deceleration", "mowbite_follower", "turn_deceleration", "rad/s²", 0.5, 1.5,
        "How hard a turn on the spot slows down ahead of its end",
        Both({"Drehung abbremsen", "So stark bremst er eine Drehung auf der Stelle ab. Kleiner heißt: Er bremst sie "
-             "früher und sanfter ab.", ""},
+             "früher und sanfter ab, größer: später und härter.", ""},
             {"Slowing a turn", "How hard it brakes a turn on the spot. Smaller means it brakes earlier and more "
-             "gently.", ""})}};
+             "gently, larger later and harder.", ""})}};
   return values;
 }
 
@@ -704,7 +713,8 @@ const std::vector<SetupCheck>& SetupChecks() {
         Amount("min", "", -1e6, 1e6, 0, "The least it takes"), Amount("max", "", -1e6, 1e6, 0, "The most it takes")}},
       {"driving_values", "input", false, false,
        "How the mower drives, see driving_values: setup.answer takes one or more of its inputs, all or none, each "
-       "from min, the strictest, to max, the value of the platform. Only in IDLE without an emergency. A change goes "
+       "from min, the strictest, to max, the loosest. Above platform, the value the mower comes with, it takes STOP "
+       "pressed on the mower shortly before (else STOP_NEEDED). Only in IDLE without an emergency. A change goes "
        "into the settings the program writes for the platform and the OS restarts; every safety step is open again "
        "and autonomous driving locked until they pass. value is what the mower drives with now",
        {Words("values", "The inputs it shows, keys of driving_values; none for all of them",
@@ -712,12 +722,13 @@ const std::vector<SetupCheck>& SetupChecks() {
        {},
        {},
        Both({"Fahrverhalten",
-             "Hier kannst du den Mäher vorsichtiger einstellen als ab Werk. Danach startet MowBite OS neu, und die "
-             "Sicherheitsprüfungen sind noch einmal nötig.",
+             "Hier kannst du den Mäher vorsichtiger oder lockerer einstellen als ab Werk. Für lockerere Werte drückst "
+             "du vorher STOP am Mäher. Danach startet MowBite OS neu, und die Sicherheitsprüfungen sind noch einmal "
+             "nötig.",
              "Ohne Änderung gelten die Werte ab Werk, überspringe den Schritt dann."},
             {"How it drives",
-             "Set the mower more careful than it comes. MowBite OS restarts then, and the safety checks are needed "
-             "once more.",
+             "Set the mower more careful or looser than it comes. For looser values press STOP on the mower first. "
+             "MowBite OS restarts then, and the safety checks are needed once more.",
              "Without a change the values it comes with count, skip the step then."})},
       {"board", "measure", true, true,
        "The driver reports for time: status at its rate, firmware known and compatible, no errors on the link, no "
@@ -1249,7 +1260,8 @@ Json SetupCatalog() {
   Json driving = Json::object();
   for (const auto& value : SetupDrivingValues()) {
     driving[value.id] = {{"description", value.text}, {"node", value.node}, {"key", value.key},
-                         {"unit", value.unit},        {"min", value.min},   {"texts", Texts(value.texts)}};
+                         {"unit", value.unit},        {"min", value.min},   {"max", value.max},
+                         {"texts", Texts(value.texts)}};
     if (!value.below_key.empty()) driving[value.id]["along"] = {{"key", value.below_key}, {"below", value.below}};
   }
   Json checks = Json::object();
@@ -1396,6 +1408,8 @@ Field SetupState() {
                              "min and max are that value", false),
              Text("unit", "Unit of a number", false), Number("min", "", "Least number", false),
              Number("max", "", "Largest number", false),
+             Number("platform", "", "In a step driving_values: the value the mower comes with. Above it, and above "
+                                    "value, setup.answer takes STOP pressed on the mower shortly before", false),
              Rows("values", "Values of a choice", {Text("id", "The value"), TextsField()}, false),
              Bool("ask", "A question of the running step that waits for its answer: accept while ask of the step is "
                          "set, wheel while the part one_wheel of a step wheels turns one wheel, pressed while a "
@@ -1886,6 +1900,18 @@ EventEntry SetupRefused() {
                          "Wähle einen Wert aus dem angezeigten Bereich."},
                         {"Invalid value", "The value entered doesn't fit this step.",
                          "Pick a value from the range shown."})),
+           refused("STOP_NEEDED", "A step driving_values: a value looser than the mower comes with, and STOP was not "
+                                  "pressed on the mower within within_s before",
+                   {Text("name", "The first input it is about"),
+                    Integer("within_s", "How long a press of STOP counts, in seconds")},
+                   Both({"STOP am Mäher drücken",
+                         "Lockerere Werte als ab Werk gehen nur, wenn du kurz vorher STOP am Mäher gedrückt hast.",
+                         "Drücke STOP am Mäher, hebe den Notaus auf und speichere noch einmal. Kommt STOP nicht an, "
+                         "ordne zuerst die Sensoren zu."},
+                        {"Press STOP on the mower",
+                         "Values looser than the mower comes with need STOP pressed on the mower shortly before.",
+                         "Press STOP on the mower, release the emergency stop and save again. If STOP doesn't "
+                         "arrive, assign the sensors first."})),
            refused("WRONG_METHOD", "The step is not done with this method: see start and inputs of the step", {},
                    Both({"So nicht möglich", "Dieser Schritt wird auf andere Weise erledigt.",
                          "Öffne die Einrichtung neu und folge der Anzeige."},

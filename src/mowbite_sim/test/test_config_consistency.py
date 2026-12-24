@@ -206,6 +206,21 @@ class SetupProgram(unittest.TestCase):
                      for key in step.get("params", {}).get("keys", [])}
             self.assertLessEqual(asked & by_platform, settable, platform)
 
+    def test_the_loosest_tilt_limit_stays_below_the_one_of_the_driver(self):
+        """An IMU may sit up to 5 deg askew: mowbite_safety stops the mower first with that much added."""
+        drivers = {"nx60i": layers.parameters([os.path.join(XCORE, "config", "nx60i.yaml")], "xcore_driver")}
+        offers = []
+        for platform in layers.platforms():
+            steps = json.loads(layers.setup(platform)["steps"] or '{"steps": []}')["steps"]
+            if not any("tilt_limit" in (step.get("params", {}).get("values") or self.catalog["driving_values"])
+                       for step in steps if step["check"] == "driving_values"):
+                continue
+            offers.append(platform)
+            safety = layers.parameters(layers.files(platform), "mowbite_safety")
+            loosest = max(self.catalog["driving_values"]["tilt_limit"]["max"], safety["tilt_limit"])
+            self.assertLess(loosest + 5, drivers[platform]["tilt_limit"], platform)
+        self.assertEqual(offers, ["nx60i"])
+
     def test_a_smaller_deceleration_is_offered_only_where_it_is_the_stricter_one(self):
         """On a slope the follower brakes onto slope_speed at the deceleration: with a cap below max_linear a smaller
         value keeps the mower fast there for longer."""

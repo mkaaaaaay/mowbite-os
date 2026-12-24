@@ -305,7 +305,7 @@ class TestSetup(unittest.TestCase):
         self.assertEqual(sorted(now), sorted(json.loads(SETUP["driving"])))
         _, _, data = self.probe.refused("setup.answer", {
             "step": step, "version": self.probe.get()["version"], "values": {"tilt_limit": now["tilt_limit"] + 1}})
-        self.assertEqual(data["reason"], "INVALID_VALUE")
+        self.assertEqual(data["reason"], "STOP_NEEDED")
         entry = self.probe.do("setup.answer", step, values=now)
         self.assertEqual({value["name"]: value["value"] for value in entry["inputs"]}, now)
         self.assertFalse(os.path.exists(SETUP["layer"]))

@@ -91,7 +91,8 @@ def profiles(home):
 
 def expanded(steps, home):
     """The step list with the profiles (profiles()) in front of the values of a step with from: profiles, with their
-    texts in value_texts, their parameters in value_params and their required steps in value_required."""
+    texts in value_texts, their parameters in value_params, empty ones as well (a step with value_params is the choice
+    of the mower), and their required steps in value_required."""
     for step in steps.get("steps") or []:
         source = step.pop("from", None) if isinstance(step, dict) else None
         if source is None:
@@ -102,7 +103,7 @@ def expanded(steps, home):
         params = step.get("params") or {}
         step["params"] = {**params, "values": [value for value, *_ in choices] + (params.get("values") or [])}
         step["value_texts"] = {**{value: texts for value, texts, *_ in choices}, **(step.get("value_texts") or {})}
-        step["value_params"] = {value: parameters for value, _, parameters, _ in choices if parameters}
+        step["value_params"] = {value: parameters for value, _, parameters, _ in choices}
         step["value_required"] = {value: required for value, *_, required in choices if required}
     return steps
 
@@ -166,13 +167,29 @@ def driving_values():
         return json.load(f)["x-setup"]["driving_values"]
 
 
-def driving(catalog, files, found, device):
+def loosened(record, name):
+    """The ids of driving_values the owner set looser than the platform, with STOP pressed on the mower: loosened of
+    the steps that are ok in record, the setup.json of the setup program. None for a record that cannot be read or is
+    of another platform; name: the one its driver reports (platform of setup())."""
+    try:
+        with open(record) as f:
+            state = json.load(f)
+        if state["platform"] != name:
+            return set()
+        return {value for step in state["steps"].values() if step.get("state") == "ok"
+                for value in step.get("loosened", []) if isinstance(value, str)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
+
+
+def driving(catalog, files, found, device, loose=()):
     """How the mower drives, for each value of catalog (driving_values()): ({id: {platform, now, by_hand}} for the
     setup program, {node: {key: value}} to hand the nodes on top of all files). files are those of the platform, found
-    the file of the setup program and device the one kept by hand, empty for none. Only a stricter value than the one
-    of the platform holds from the file of the setup program, and none beside one kept by hand: any other key it has
-    of the value goes on top with the value of the platform. A key that goes along follows a stricter one kept by hand
-    that comes without it. ValueError for a file that is no parameter file."""
+    the file of the setup program and device the one kept by hand, empty for none. From the file of the setup program
+    holds only a stricter value than the one of the platform, for the ids of loose (loosened()) one up to max of the
+    catalog, and none beside one kept by hand: any other key it has of the value goes on top with the value of the
+    platform. A key that goes along follows a stricter one kept by hand that comes without it. ValueError for a file
+    that is no parameter file."""
     base = [sections(path) for path in files]
     setup = [sections(found)] if found else []
     hand = [sections(device)] if device else []
@@ -185,11 +202,12 @@ def driving(catalog, files, found, device):
             continue
         by_hand = any(key in kept for key in keys)
         given = [wrote[key] for key in keys if key in wrote]
-        strict = (len(given) == len(keys) and all(kind(entry) in (int, float) for entry in given)
-                  and value["min"] <= given[0] <= platform[keys[0]]
-                  and (not along or abs(given[0] - along["below"] - given[1]) < 1e-6))
+        most = max(value["max"], platform[keys[0]]) if name in loose else platform[keys[0]]
+        holds = (len(given) == len(keys) and all(kind(entry) in (int, float) for entry in given)
+                 and value["min"] <= given[0] <= most
+                 and (not along or abs(given[0] - along["below"] - given[1]) < 1e-6))
         back = {}
-        if given and (by_hand or not strict):
+        if given and (by_hand or not holds):
             back = {key: float(platform[key]) for key in keys if key in wrote and key not in kept}
         if along and keys[1] not in kept and kind(kept.get(keys[0])) in (int, float):
             follows = float(min(platform[keys[1]], kept[keys[0]] - along["below"]))
@@ -197,7 +215,7 @@ def driving(catalog, files, found, device):
                 back[keys[1]] = follows
         if back:
             corrected.setdefault(node, {}).update(back)
-        now = merged(base + (setup if strict and not by_hand else []) + hand, node)[keys[0]]
+        now = merged(base + (setup if holds and not by_hand else []) + hand, node)[keys[0]]
         about[name] = {"platform": platform[keys[0]], "now": now, "by_hand": by_hand}
     return about, corrected
 

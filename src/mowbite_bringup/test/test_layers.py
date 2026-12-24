@@ -5,6 +5,7 @@ start (stack.check_parameters), and so does a platform the image does not have.
 Run in a sourced workspace (the platforms are found by their entries in the ament index): python3 -m pytest
 /ws/src/mowbite_bringup/test/test_layers.py
 """
+import json
 import logging
 import os
 import sys
@@ -149,9 +150,9 @@ def test_the_file_kept_by_hand_overrules_the_setup_program(tmp_path):
         layers.shadowed(found, write(tmp_path / "broken.yaml", "driver: [1\n"))
 
 
-DRIVING = {"tilt_limit": {"node": "safety", "key": "tilt_limit", "min": 15,
+DRIVING = {"tilt_limit": {"node": "safety", "key": "tilt_limit", "min": 15, "max": 34,
                           "along": {"key": "tilt_release", "below": 5}},
-           "ramp": {"node": "safety", "key": "ramp", "min": 0.2}}
+           "ramp": {"node": "safety", "key": "ramp", "min": 0.2, "max": 0.8}}
 PLATFORM_DRIVING = "safety:\n  ros__parameters:\n    tilt_limit: 31.0\n    tilt_release: 26.0\n    ramp: 0.5\n"
 
 
@@ -200,6 +201,55 @@ def test_only_a_stricter_driving_value_holds_from_the_setup_program(tmp_path, fo
     assert gets["tilt_release"] < gets["tilt_limit"]
 
 
+@pytest.mark.parametrize("limit, loose, now", [
+    (33.0, {"tilt_limit"}, 33.0), (34.0, {"tilt_limit"}, 34.0), (20.0, {"tilt_limit"}, 20.0),
+    (34.1, {"tilt_limit"}, 31.0), (33.0, {"ramp"}, 31.0), (33.0, set(), 31.0),
+])
+def test_a_looser_value_holds_up_to_max_when_it_was_loosened(tmp_path, limit, loose, now):
+    platform = write(tmp_path / "platform.yaml", PLATFORM_DRIVING)
+    found = write(tmp_path / "mower.setup.yaml", "safety:\n  ros__parameters:\n"
+                  f"    tilt_limit: {limit}\n    tilt_release: {limit - 5}\n")
+    about, on_top = layers.driving(DRIVING, [platform], found, "", loose)
+    assert about["tilt_limit"] == {"platform": 31.0, "now": now, "by_hand": False}
+    assert on_top == ({} if now == limit else {"safety": {"tilt_limit": 31.0, "tilt_release": 26.0}})
+
+
+def test_a_platform_above_max_keeps_its_value(tmp_path):
+    platform = write(tmp_path / "platform.yaml", PLATFORM_DRIVING.replace("31.0", "36.0"))
+    found = write(tmp_path / "mower.setup.yaml", "safety:\n  ros__parameters:\n    tilt_limit: 35.0\n"
+                  "    tilt_release: 30.0\n")
+    for loose in (set(), {"tilt_limit"}):
+        assert layers.driving(DRIVING, [platform], found, "", loose)[0]["tilt_limit"]["now"] == 35.0
+
+
+@pytest.mark.parametrize("record, found", [
+    ({"platform": "yardforce_nx60i", "steps": {"driving": {"state": "ok", "loosened": ["tilt_limit", 3]}, "stop": {}}},
+     {"tilt_limit"}),
+    ({"platform": "yardforce_nx60i", "steps": {"driving": {"state": "skipped", "loosened": ["tilt_limit"]}}}, set()),
+    ({"platform": "airseekers_tron", "steps": {"driving": {"state": "ok", "loosened": ["tilt_limit"]}}}, set()),
+    ({"platform": "yardforce_nx60i", "steps": {"driving": {"state": "ok"}}}, set()),
+    ({"platform": "yardforce_nx60i", "steps": {"driving": {"state": "ok", "loosened": 3}}}, set()),
+    ({"platform": "yardforce_nx60i", "steps": []}, set()), ([], set()), ("{", set()), (None, set()),
+])
+def test_what_was_loosened_is_read_from_the_record_of_the_setup(tmp_path, record, found):
+    path = tmp_path / "setup.json"
+    if record is not None:
+        path.write_text(record if isinstance(record, str) else json.dumps(record))
+    assert layers.loosened(str(path), "yardforce_nx60i") == found
+
+
+# The record names the mower as its driver does, not as the argument platform.
+def test_a_loosened_value_holds_at_the_next_start(start, tmp_path):  # noqa: F811
+    write(tmp_path / "nx60i.setup.yaml", "mowbite_safety:\n  ros__parameters:\n    tilt_limit: 33.0\n"
+          "    tilt_release: 28.0\n")
+    assert str(tmp_path / "nx60i.setup.yaml") == layers.setup_file(str(tmp_path), "nx60i")
+    for steps, now in (({"driving": {"state": "ok", "loosened": ["tilt_limit"]}}, 33.0), ({}, 31.0)):
+        record = {"platform": layers.setup("nx60i")["platform"], "steps": steps}
+        (tmp_path / "setup.json").write_text(json.dumps(record))
+        program = next(k for k in start("nx60i").components if k["name"] == "mowbite_setup")["parameters"][-1]
+        assert json.loads(program["driving"].value)["tilt_limit"] == {"platform": 31.0, "now": now, "by_hand": False}
+
+
 def test_a_platform_without_the_driving_value_has_none(tmp_path):
     platform = write(tmp_path / "platform.yaml", "safety:\n  ros__parameters:\n    ramp: 0.5\n")
     about, on_top = layers.driving(DRIVING, [platform], "", "")
@@ -212,7 +262,7 @@ def test_the_driving_values_of_a_platform_leave_room_to_be_stricter(platform):
     about, on_top = layers.driving(catalog, layers.files(platform), "", "")
     assert set(about) == set(catalog) and on_top == {}
     for name, value in about.items():
-        assert catalog[name]["min"] < value["platform"] == value["now"], name
+        assert catalog[name]["min"] < value["platform"] == value["now"] < catalog[name]["max"], name
 
 
 def test_a_value_no_parameter_can_hold_makes_the_file_unreadable(tmp_path):
@@ -292,8 +342,9 @@ def test_a_step_from_profiles_offers_every_profile_and_another_mower(tmp_path):
     assert "from" not in step
     assert step["params"] == {"name": "model", "values": ["big", "plain", "own"]}
     assert step["value_texts"]["big"]["en"]["name"] == "Big" and step["value_texts"]["own"] == own
-    # Only a profile with values writes some.
-    assert step["value_params"] == {"big": {"mowbite_logic": {"geometry.robot_width": 0.6, "geometry.track": 0.4}}}
+    # A profile without values as well: the program takes the step for the choice of the mower.
+    assert step["value_params"] == {"big": {"mowbite_logic": {"geometry.robot_width": 0.6, "geometry.track": 0.4}},
+                                    "plain": {}}
     # Only a profile with steps it may not skip names some.
     assert step["value_required"] == {"big": ["calibration"]}
     assert layers.expanded({"steps": [{"id": "x", "from": "profiles", "params": {"values": ["own"]}}]},

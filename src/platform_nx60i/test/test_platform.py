@@ -92,4 +92,4 @@ def test_the_step_model_offers_the_nx60i_and_another_mower():
     model = next(step for step in steps if step["id"] == "model")
     assert model["params"]["values"] == ["nx60i", "own"]
     # The NX60i keeps the values of its platform files.
-    assert model["value_params"] == {}
+    assert model["value_params"] == {"nx60i": {}}

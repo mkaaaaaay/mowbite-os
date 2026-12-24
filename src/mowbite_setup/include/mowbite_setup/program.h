@@ -359,6 +359,9 @@ class Program {
     // open, waiting, ok or failed by part, as the last attempt left them.
     json parts = json::array();
     json answers = json::object();
+    // A step driving_values: the values given above the platform with STOP pressed. The start reads them as well
+    // (layers.loosened); without it a value holds up to the one of the platform, also after an update lowers that.
+    std::set<std::string> loosened;
     // A step inputs_assign under way: phase learn (the driver learns, part by part) or apply (the table is written),
     // and the line of every part taken so far. It outlives the restarts of the step.
     json assign;
@@ -635,7 +638,8 @@ class Program {
   // A step skipped before it was required is open again.
   void ReopenRequired();
   // What the answered choices with value_params and the answered driving_values write, {node: {key: value}}, a later
-  // step winning. A driving value above the one of the platform, and one the file kept by hand sets, is left out.
+  // step winning. A driving value above the one of the platform counts only as loosened (Record); one the file kept by
+  // hand sets is left out.
   json ChoiceParams() const;
   // The parameter file holds what ChoiceParams gives and nothing else of value_params and driving_values; after a
   // change the OS restarts with it. Also after an update that changed the values of an answer. Dimensions and driving
@@ -672,10 +676,16 @@ class Program {
   std::optional<Refusal> AssignRefused(double now) const;
   // What keeps an answer from being written and the OS from restarting with it; nothing when it can.
   std::optional<Refusal> RestartRefused(double now) const;
-  // One or more values of a step driving_values, all or none.
+  // One or more values of a step driving_values, all or none. One above the platform needs STOP pressed on the mower
+  // within kStopProof, unless the mower drives with as much already; a press counts once.
   std::optional<Refusal> AnswerDriving(const Step& step, const json& params, double now, double wall);
-  // What a step takes for this one of driving_: from the strictest to the one of the platform.
+  // What a step takes for this one of driving_: from the strictest to the loosest, the platform within.
   std::pair<double, double> DrivingRange(const std::string& id) const;
+  // The values given above the platform go back to it.
+  void DropLoosened();
+  // A value the mower does not drive with although it started with the file as wanted is no answer: the platform holds,
+  // and the safety steps open again.
+  void DropRefused();
   // The run of a step inputs_assign that waits for the driver after a restart, with every part taken (apply) or none.
   Run AssignRun(const Step& step, bool apply, double wall) const;
   // The delay the line of a part gets (ms): what setup.answer set for it, at most the one of the step list.
@@ -827,6 +837,7 @@ class Program {
   // The part of the running step that waits for its input took it: trigger, expected emergency and own latch.
   bool TakeTrigger(const Part& part, double now);
   void NoteTrigger(double now);
+  void NoteStop(const Hardware& hardware, double now);
   void EnterDrive(Drive drive, double now, double wall);
   void NextPass(double now, double wall);
   void DriveFail(const std::string& reason, const std::string& message, json fields, double now, double wall);
@@ -874,6 +885,10 @@ class Program {
 
   Hardware hardware_;
   double hardware_at_ = -1;
+  // STOP on the mower as the driver hears it: free since the last press, in one run of the driver without a gap; when
+  // it was pressed last, below 0 for never or used up.
+  bool stop_free_ = false;
+  double stop_pressed_at_ = -1;
   std::vector<Line> lines_;
   double inputs_stamp_ = 0;
   std::optional<OwnLatch> own_;

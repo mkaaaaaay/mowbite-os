@@ -5,8 +5,8 @@ writes the table into the parameter file of the program and restarts once more: 
 Each end of the launch is a stop in order (clean session, no note of a crash, no restart hold). A latch from above
 during learning waits for a release before the restart. The board stays held from learning until the user releases it;
 after that the steps of the inputs run against the new table, and the program itself releases the emergency each
-press brought. A stricter tilt limit given in the step driving reaches the safety filter with the next start and opens
-the steps of the inputs again.
+press brought. A looser tilt limit in the step driving waits for STOP pressed on the mower; it and a stricter one reach
+the safety filter with the next start and open the steps of the inputs again.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_nx60i_inputs.py
 """
@@ -423,7 +423,7 @@ class TestNx60iInputs(unittest.TestCase):
         self.assertEqual(p.robot.current_state, "IDLE")
         self.assertEqual(starts(), 3)
 
-    def test_7_a_stricter_tilt_limit_reaches_the_safety_filter(self):
+    def test_7_another_tilt_limit_reaches_the_safety_filter(self):
         p = self.probe
         platform = layers.parameters(layers.files("nx60i"), "mowbite_safety")
         self.assertEqual(p.safety(), [platform["tilt_limit"], platform["tilt_release"], platform["ramp_linear"]])
@@ -431,15 +431,37 @@ class TestNx60iInputs(unittest.TestCase):
         self.assertIn("result", p.change("setup.start", step="board"))
         entry = p.step_when(lambda e: e["state"] != "running", 20.0, "board")
         self.assertEqual((entry or {}).get("state"), "ok", p.step("board"))
-        looser = p.change("setup.answer", step="driving", values={"tilt_limit": platform["tilt_limit"] + 1})
-        self.assertEqual(looser["error"]["data"]["reason"], "INVALID_VALUE", looser)
         self.assertEqual(p.step("stop")["state"], "ok")
-        answer = p.change("setup.answer", step="driving", values={"tilt_limit": 20})
+        # Looser than the platform only right after STOP on the mower, a stop from the app is none.
+        loose = {"tilt_limit": platform["tilt_limit"] + 2}
+        self.assertTrue(p.set_emergency(True).success)
+        self.assertTrue(p.wait(lambda: p.status.emergency_reason != 0, 5))
+        self.assertIn("result", p.rpc("emergency.reset"))
+        self.assertTrue(p.wait(lambda: p.status.emergency_reason == 0, 10), p.status.emergency_reason)
+        refused = p.change("setup.answer", step="driving", values=loose)
+        self.assertEqual(refused["error"]["data"],
+                         {**refused["error"]["data"], "reason": "STOP_NEEDED", "name": "tilt_limit", "within_s": 300})
+        set_flags("stop")
+        self.assertTrue(p.wait(lambda: p.status.stop and p.status.emergency_reason != 0, 5), p.status)
+        set_flags()
+        self.assertTrue(p.wait(lambda: not p.status.stop, 5), p.status)
+        self.assertEqual(p.change("setup.answer", step="driving", values=loose)["error"]["data"]["reason"], "EMERGENCY")
+        self.assertIn("result", p.rpc("emergency.reset"))
+        self.assertTrue(p.wait(lambda: p.status.emergency_reason == 0, 10), p.status.emergency_reason)
+        self.drives_after_a_restart(4, loose["tilt_limit"], platform)
+        # Stricter needs none.
+        self.drives_after_a_restart(5, 20, platform)
+
+    def drives_after_a_restart(self, number, limit, platform):
+        p = self.probe
+        self.assertTrue(p.wait(lambda: p.robot.current_state == "IDLE", 60), p.robot)
+        self.assertTrue(p.wait(lambda: p.status.emergency_reason == 0, 10), p.status.emergency_reason)
+        answer = p.change("setup.answer", step="driving", values={"tilt_limit": limit})
         self.assertIn("result", answer, answer)
-        self.restarted(4)
-        self.assertEqual(p.safety(), [20.0, 15.0, platform["ramp_linear"]])
+        self.restarted(number)
+        self.assertEqual(p.safety(), [limit, limit - 5, platform["ramp_linear"]])
         values = {entry["name"]: entry["value"] for entry in p.step("driving")["inputs"]}
-        self.assertEqual((values["tilt_limit"], values["ramp_linear"]), (20.0, platform["ramp_linear"]))
+        self.assertEqual((values["tilt_limit"], values["ramp_linear"]), (limit, platform["ramp_linear"]))
         # What was checked with the other values counts no more; the table of the inputs stays.
         self.assertEqual((p.step("driving")["state"], p.step("stop")["state"]), ("ok", "open"))
         self.assertEqual(list(p.lines()), [line for _, line in WIRED.values()])
