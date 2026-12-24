@@ -406,7 +406,7 @@ TEST(BoardSound, RemovesAFileAndItsStagingFile) {
   EXPECT_EQ(rig.sound.state().last_code, "");
 }
 
-TEST(BoardSound, PlaySetsTheVolumeOnlyWhenItChanges) {
+TEST(BoardSound, EverySoundSetsItsVolume) {
   Rig rig;
   rig.board.files["/mb/a.mp3"] = {{1}, 7};
   rig.Run(0.5);
@@ -418,18 +418,18 @@ TEST(BoardSound, PlaySetsTheVolumeOnlyWhenItChanges) {
   rig.Run(0.1);
   ASSERT_EQ(rig.sound.Play("a.mp3", 70, true), sound_code::kOk);
   rig.Run(0.1);
-  EXPECT_EQ(rig.volumes, (std::vector<uint8_t>{40, 70}));
+  // The same one again too: a key of the cover may have turned the board down since.
+  EXPECT_EQ(rig.volumes, (std::vector<uint8_t>{40, 40, 70}));
   const auto plays = rig.Seen(kSoundService, sound::kFnPlayMp3);
   ASSERT_EQ(plays.size(), 3u);
   EXPECT_EQ(FakeBoard::Text(plays[0].params[0].value), "/mb/a.mp3");
   EXPECT_EQ(plays[0].params[1].value, Bytes{1});
   EXPECT_EQ(plays[1].params[1].value, Bytes{0});
-  // After a restart of the service the board may have another volume.
   rig.sound.SetServices(std::nullopt, std::nullopt, rig.now);
   rig.sound.SetServices(2, 2, rig.now);
   ASSERT_EQ(rig.sound.Play("a.mp3", 70, true), sound_code::kOk);
   rig.Run(0.5);
-  EXPECT_EQ(rig.volumes, (std::vector<uint8_t>{40, 70, 70}));
+  EXPECT_EQ(rig.volumes, (std::vector<uint8_t>{40, 40, 70, 70}));
 }
 
 TEST(BoardSound, ToneIsASequenceOfNotes) {

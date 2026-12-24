@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace xcore {
 
@@ -109,7 +110,6 @@ void BoardSound::SetServices(std::optional<uint32_t> file_version, std::optional
   file_call_ = 0;
   sound_call_ = 0;
   busy_count_ = 0;
-  board_volume_.reset();
   volume_due_.reset();
   dialect_ = file_version ? SoundDialectOf(*file_version) : std::nullopt;
   const bool available = dialect_ && sound_version && (*sound_version == 1 || *sound_version == 2);
@@ -263,7 +263,7 @@ std::optional<BoardSound::Call> BoardSound::Next(double now, bool standing) {
   if (!state_.available) return std::nullopt;
   if (sound_call_ == 0 && !sound_jobs_.empty()) {
     const SoundJob& job = sound_jobs_.front();
-    if (job.volume && job.volume != board_volume_) volume_due_ = job.volume;
+    if (job.volume) volume_due_ = job.volume;
     RpcCall call;
     call.function_id = job.function_id;
     call.params = job.params;
@@ -295,10 +295,7 @@ void BoardSound::OnQueued(uint16_t call_id, double now) {
 }
 
 std::optional<uint8_t> BoardSound::TakeVolume() {
-  if (!volume_due_) return std::nullopt;
-  board_volume_ = volume_due_;
-  volume_due_.reset();
-  return board_volume_;
+  return std::exchange(volume_due_, std::nullopt);
 }
 
 std::vector<std::string> BoardSound::TakeLog() {

@@ -119,7 +119,7 @@ class BoardSound {
   void OnQueued(uint16_t call_id, double now);
   // kRpcResult or kRpcFailed of one of the two services.
   void OnResult(const LinkEvent& event, double now);
-  // The main volume to send before the next call, when it differs from the one the board has.
+  // The main volume to send before the next call: every sound sets its own, the keys of a cover can have changed it.
   std::optional<uint8_t> TakeVolume();
   // What the board took of the definitions of FirmwareQuiet.
   void SetFirmwareSounds(const std::string& taken) {
@@ -176,7 +176,6 @@ class BoardSound {
   int busy_count_ = 0;
   uint32_t block_bytes_ = 0;
   std::deque<SoundJob> sound_jobs_;
-  std::optional<uint8_t> board_volume_;
   std::optional<uint8_t> volume_due_;
   std::vector<std::string> log_;
 };
