@@ -369,6 +369,7 @@ class FlashTest(FirmwareBase):
         job = self.updater.firmware()["job"]
         self.assertEqual((job["phase"], job["reason"]), ("stop_test", None))
         self.assertAlmostEqual(job["ends_at"], time.time() + firmware_update.TEST_WAIT, delta=2)
+        clock += 100
         self.prove(positions=False)
         self.updater.firmware_due()
         job = self.updater.firmware()["job"]
