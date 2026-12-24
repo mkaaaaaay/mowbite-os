@@ -60,6 +60,7 @@ SIGNERS = "/etc/mowbite/allowed_signers"
 SIGNER = re.compile(r'mowbite namespaces="([^"]*)" (ssh-ed25519 [A-Za-z0-9+/=]+)(?: .*)?')
 SYSTEMD = "usr/lib/systemd/systemd"
 INIT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "base_init.sh")
+INSTALLED = "usr/sbin/init"
 CONFIRMED = "/run/mowbite/base-confirmed"
 STATUS = "/run/mowbite/base.json"
 # A first installation or a kernel still on its trial: its way back needs the system that runs now.
@@ -69,6 +70,8 @@ FORBIDDEN = ("etc/mowbite/probezeit",)
 SHARED = ("opt/mowbite", "opt/mowbite-planner", "opt/mowbite-app", "opt/mowbite-host", "var/lib/mowbite",
           "var/lib/mowbite-host", "var/lib/mowbite-os", "var/lib/mowbite-vision", "usr/lib/modules",
           "etc/NetworkManager/system-connections", "etc/netplan")
+# In each second system: the folders base_init.sh mounts into it. A later host may share more than this one.
+SHARED_LIST = "usr/lib/mowbite/shared"
 # What the owner or the host changes while the mower runs, the same in every system that may start.
 SETTINGS = ("etc/hostname", "etc/localtime", "etc/timezone", "etc/mowbite/os.conf", "etc/mowbite/broker",
             "etc/mosquitto/mosquitto.conf", "etc/mosquitto/mowbite", "root/.ssh")
@@ -82,6 +85,7 @@ SSH_SWITCH = ("etc/systemd/system/sockets.target.wants/ssh.socket",
 # They own data in shared folders and on /userdata, so their numbers stay; systemd-sysusers adds their groups.
 USERS = ("mowbite", "mowbite-web")
 CAPABILITY = "security.capability"
+PASSWORD = "the password of root"
 
 
 class Refused(Exception):
@@ -96,11 +100,11 @@ def p(path):
 
 def partition():
     """Where the rootfs partition itself is: / of the installer's system, /.partition inside a second one."""
-    return p("/.partition") if os.path.isdir(p("/.partition/systems")) else ROOT
+    return p("/.partition") if os.path.isdir(p("/.partition/systems")) else p("/")
 
 
 def systems(*parts):
-    return os.path.join(partition() + "/systems", *parts)
+    return os.path.join(partition(), "systems", *parts)
 
 
 def running():
@@ -141,7 +145,7 @@ def read_state():
         st = {}
     except ValueError:
         raise Refused("STATE", "state.json cannot be read") from None
-    return {"fresh": st.get("fresh"), "trial": st.get("trial"), "kept": st.get("kept"), "last": st.get("last")}
+    return {"fresh": st.get("fresh"), "last": st.get("last")}
 
 
 def write_state(st):
@@ -163,6 +167,11 @@ def write_select(rows):
     write_file(systems("select"), "".join(f"{i} {n} {s}\n" for i, n, s in rows).encode())
 
 
+def selected(state):
+    """The id of the system that is selected as state (trial or kept), or None."""
+    return next((i for i, _, s in read_select() if s == state), None)
+
+
 def drop(path):
     """The folder path with all in it, never through a mount: a shared folder below it is the data of the mower."""
     path = os.path.realpath(path)
@@ -176,9 +185,10 @@ def drop(path):
         shutil.rmtree(path)
 
 
-def refuse_in_trial(st):
-    if st["trial"] is not None and st["trial"] == running():
-        raise Refused("TRIAL_RUNNING", f"{st['trial']} runs and is not confirmed")
+def refuse_in_trial():
+    trial = selected("trial")
+    if trial is not None and trial == running():
+        raise Refused("TRIAL_RUNNING", f"{trial} runs and is not confirmed")
 
 
 # --- the package --------------------------------------------------------------------------------------------------
@@ -307,29 +317,28 @@ def put(to, member, source, entry):
         os.setxattr(to, CAPABILITY, bytes.fromhex(cap), follow_symlinks=False)
 
 
-def unpack(package, tree):
-    """root.tar.gz of the package into the empty folder tree, entry by entry as in the list."""
-    with opened(package) as (t, _, entries):
-        want = set(entries)
-        done, said, total = 0, 0, sum(x[4] for x in entries.values())
-        with tarfile.open(fileobj=t.extractfile("root.tar.gz"), mode="r|gz") as root:
-            for m in root:
-                if m.name not in want:
-                    raise Refused("PACKAGE", f"{m.name} is not in the list, or twice in the package")
-                want.discard(m.name)
-                kind = "dir" if m.isdir() else "link" if m.issym() else "file" if m.isfile() else None
-                if kind != entries[m.name][0] or kind == "link" and m.linkname != entries[m.name][5]:
-                    raise Refused("PACKAGE", f"{m.name} is not of the kind in the list")
-                parent = posixpath.dirname(m.name)
-                if parent in want:
-                    raise Refused("PACKAGE", f"{m.name} comes before its folder")
-                put(os.path.join(tree, m.name), m, root.extractfile(m) if kind == "file" else None, entries[m.name])
-                done += entries[m.name][4]
-                if done - said >= total / 100:
-                    said = done
-                    print(json.dumps({"done": done, "total": total}), flush=True)
-        if want:
-            raise Refused("PACKAGE", f"{sorted(want)[0]} is missing in the package")
+def unpack(t, entries, tree):
+    """root.tar.gz of the package t into the empty folder tree, entry by entry as in the list."""
+    want = set(entries)
+    done, said, total = 0, 0, sum(x[4] for x in entries.values())
+    with tarfile.open(fileobj=t.extractfile("root.tar.gz"), mode="r|gz") as root:
+        for m in root:
+            if m.name not in want:
+                raise Refused("PACKAGE", f"{m.name} is not in the list, or twice in the package")
+            want.discard(m.name)
+            kind = "dir" if m.isdir() else "link" if m.issym() else "file" if m.isfile() else None
+            if kind != entries[m.name][0] or kind == "link" and m.linkname != entries[m.name][5]:
+                raise Refused("PACKAGE", f"{m.name} is not of the kind in the list")
+            parent = posixpath.dirname(m.name)
+            if parent in want:
+                raise Refused("PACKAGE", f"{m.name} comes before its folder")
+            put(os.path.join(tree, m.name), m, root.extractfile(m) if kind == "file" else None, entries[m.name])
+            done += entries[m.name][4]
+            if done - said >= total / 100:
+                said = done
+                print(json.dumps({"done": done, "total": total}), flush=True)
+    if want:
+        raise Refused("PACKAGE", f"{sorted(want)[0]} is missing in the package")
 
 
 def capability(path):
@@ -506,21 +515,23 @@ def different(source, tree, paths):
     """What of paths, the switch of SSH and the password of root is not the same in both systems."""
     owners = Owners(source, tree)
     out = [x for x in (*paths, *SSH_SWITCH) if not is_same(source, tree, x, owners)]
-    return out + ["the password of root"] * (password(source) != password(tree))
+    return out + [PASSWORD] * (password(source) != password(tree))
 
 
 def bring(source, tree, paths):
-    """paths, the switch of SSH and the password of root as they are in the system source into tree, then compared."""
-    owners = Owners(source, tree)
-    for path in different(source, tree, paths):
-        if path not in paths and path not in SSH_SWITCH:
+    """paths, the switch of SSH and the password of root as they are in the system source into tree, then compared.
+    Whether anything had to come over."""
+    owners, wanted = Owners(source, tree), different(source, tree, paths)
+    for path in wanted:
+        if path == PASSWORD:
             set_password(tree, password(source))
         elif os.path.lexists(os.path.join(source, path)):
             copy_own(os.path.join(source, path), os.path.join(tree, path), owners)
         else:
             remove(os.path.join(tree, path))
-    if left := different(source, tree, paths):
+    if wanted and (left := different(source, tree, paths)):
         raise Refused("OWN_MISSING", f"{left[0]} did not come over")
+    return bool(wanted)
 
 
 def move_in(source, tree):
@@ -539,7 +550,8 @@ def in_shared(path):
 
 
 def link_vendor(source, tree):
-    """The vendor parts as hard links: the same data, no space. source and tree lie on the same mount."""
+    """The vendor parts as hard links: the same data, no space. source, the first system, has all of them and lies on
+    the same mount as tree."""
     with open(os.path.join(tree, "usr/lib/mowbite/vendor-files")) as f:
         parts = [x for x in (line.split("#")[0].strip().strip("/") for line in f) if x]
 
@@ -551,45 +563,39 @@ def link_vendor(source, tree):
             os.chown(os.path.join(tree, path), info.st_uid, info.st_gid)
             os.chmod(os.path.join(tree, path), stat.S_IMODE(info.st_mode))
 
-    def link(path):
-        folder(posixpath.dirname(path))
-        if not os.path.lexists(os.path.join(tree, path)):
-            os.link(os.path.join(source, path), os.path.join(tree, path), follow_symlinks=False)
+    def take(path):
+        full = os.path.join(source, path)
+        if os.path.isdir(full) and not os.path.islink(full):
+            folder(path)
+            for name in os.listdir(full):
+                take(posixpath.join(path, name))
+        elif not os.path.lexists(os.path.join(tree, path)):
+            folder(posixpath.dirname(path))
+            os.link(full, os.path.join(tree, path), follow_symlinks=False)
 
     for part in parts:
-        top = os.path.join(source, part)
-        if in_shared(part) or not os.path.lexists(top):
-            continue
-        if os.path.islink(top) or not os.path.isdir(top):
-            link(part)
-            continue
-        folder(part)
-        for at, dirs, files in os.walk(top):
-            rel = os.path.relpath(at, source)
-            for name in dirs + files:
-                path = posixpath.join(rel, name)
-                full = os.path.join(at, name)
-                folder(path) if os.path.isdir(full) and not os.path.islink(full) else link(path)
+        if not in_shared(part) and os.path.lexists(os.path.join(source, part)):
+            take(part)
 
 
 def share(tree):
     """The folders both systems use: once on the partition, a place to mount them in tree."""
     for path in SHARED:
-        for root in (partition() or "/", tree):
+        for root in (partition(), tree):
             os.makedirs(os.path.join(root, path), exist_ok=True)
     os.makedirs(os.path.join(tree, ".partition"), exist_ok=True)
-    write_file(systems("shared"), "".join(x + "\n" for x in SHARED).encode())
+    write_file(os.path.join(tree, SHARED_LIST), "".join(x + "\n" for x in SHARED).encode())
 
 
 def install_init():
     """base_init.sh in the place of /sbin/init on the partition. The kernel takes /etc/init when it cannot be run."""
-    fallback = partition() + "/etc/init"
+    fallback = os.path.join(partition(), "etc/init")
     if not os.path.islink(fallback):
         os.symlink("../" + SYSTEMD, fallback)
         sync_dir(os.path.dirname(fallback))
     with open(INIT, "rb") as f:
         data = f.read()
-    path = partition() + "/usr/sbin/init"
+    path = os.path.join(partition(), INSTALLED)
     if os.path.islink(path) or sha256_file(path) != hashlib.sha256(data).hexdigest():
         write_file(path, data, 0o755)
 
@@ -599,12 +605,10 @@ def install_init():
 def settle():
     """A system whose starts are used up without a confirm is noted and no longer selected."""
     st, now, rows = read_state(), running(), read_select()
-    for name, left, _ in rows:
+    for name, left, state in rows:
         if left == 0 and name != now:
-            st["last"] = {"id": name, "reason": "UNCONFIRMED" if name == st["trial"] else "NOT_HEALTHY",
+            st["last"] = {"id": name, "reason": "UNCONFIRMED" if state == "trial" else "NOT_HEALTHY",
                           "t": int(time.time())}
-            st["trial"] = None if st["trial"] == name else st["trial"]
-            st["kept"] = None if st["kept"] == name else st["kept"]
             write_state(st)
     left = [x for x in rows if x[1] > 0 or x[0] == now]
     if left != rows:
@@ -632,17 +636,17 @@ def stage(package):
     if free.f_bavail * free.f_frsize < MAX_PACKAGE + SPARE:
         raise Refused("SPACE", "too little space for the package")
     copy_in(package, own, MAX_PACKAGE)
-    with opened(own) as (_, meta, entries):
+    with opened(own) as (t, meta, entries):
         free = os.statvfs(systems())
         if free.f_bavail * free.f_frsize < meta["space"] + SPARE or free.f_favail < 2 * len(entries):
             raise Refused("SPACE", f"{(meta['space'] + SPARE) >> 20} MiB have to be free")
         name = meta["id"]
-    if name in {running(), st["kept"], *(x[0] for x in read_select())}:
-        raise Refused("ALREADY", f"{name} runs or is selected")
-    drop(systems(name))
-    part = systems(name + ".part")
-    os.mkdir(part, 0o755)
-    unpack(own, part)
+        if name in {running(), *(x[0] for x in read_select())}:
+            raise Refused("ALREADY", f"{name} runs or is selected")
+        drop(systems(name))
+        part = systems(name + ".part")
+        os.mkdir(part, 0o755)
+        unpack(t, entries, part)
     os.sync()
     os.rename(part, systems(name))
     sync_dir(systems())
@@ -653,15 +657,15 @@ def stage(package):
 
 def choose(name):
     st = read_state()
-    refuse_in_trial(st)
-    if st["trial"] == name and (name, 1, "trial") in read_select():
+    refuse_in_trial()
+    if (name, 1, "trial") in read_select():
         return {"id": name}
     if st["fresh"] != name:
         raise Refused("NOT_STAGED", f"{name} is not freshly unpacked")
     for path in TRIALS:
         if os.path.lexists(p(path)):
             raise Refused("TRIAL_RUNNING", "the installation or the kernel of this mower is still on trial")
-    tree, now = systems(name), running()
+    tree = systems(name)
     with opened(systems("stage", "package.tar")) as (_, _, entries):
         wrong = compare(tree, entries)
     if wrong is not None:
@@ -669,12 +673,10 @@ def choose(name):
     st["fresh"] = None
     write_state(st)
     move_in(p("/"), tree)
-    link_vendor(systems(now) if now else partition() or "/", tree)
+    link_vendor(partition(), tree)
     share(tree)
     install_init()
     os.sync()
-    st["trial"] = name
-    write_state(st)
     write_select([(name, 1, "trial")] + [x for x in read_select() if x[2] == "kept"])
     return {"id": name}
 
@@ -682,15 +684,13 @@ def choose(name):
 def confirm(name):
     if running() != name:
         raise Refused("NOT_RUNNING", f"{name} does not run")
-    st = read_state()
-    st.update(kept=name, trial=None)
     write_select([(name, TRIES, "kept")])
-    write_state(st)
     os.makedirs(os.path.dirname(p(CONFIRMED)), exist_ok=True)
     write_file(p(CONFIRMED), b"")
-    with contextlib.suppress(Refused, OSError):
-        carry()
-    return {"id": name, "left": TRIES, "same": all_same()}
+    try:
+        return {"id": name, "left": TRIES, **carry()}
+    except (Refused, OSError):
+        return {"id": name, "left": TRIES, "same": False}
 
 
 def others():
@@ -700,9 +700,8 @@ def others():
 
 
 def carry():
-    for tree in others():
-        bring(p("/"), tree, SETTINGS)
-    os.sync()
+    if any([bring(p("/"), tree, SETTINGS) for tree in others()]):
+        os.sync()
     return {"same": True}
 
 
@@ -714,25 +713,21 @@ def all_same():
 
 
 def deselect():
-    rows, st = read_select(), read_state()
-    if running() and running() == st["kept"]:
+    rows = read_select()
+    if running() and running() == selected("kept"):
         carry()
     kept = [x for x in rows if x[2] == "kept"]
     if len(kept) == len(rows):
-        kept, st["kept"] = [], None
+        kept = []
     write_select(kept)
-    st["trial"] = None
-    write_state(st)
     return {"id": kept[0][0] if kept else None}
 
 
 def cleanup():
-    st = read_state()
-    refuse_in_trial(st)
-    keep = {running(), st["kept"], *(x[0] for x in read_select())}
+    refuse_in_trial()
+    keep = {running(), *(x[0] for x in read_select())}
     gone = [n for n in os.listdir(systems()) if ID.fullmatch(n.removesuffix(".part")) and n not in keep]
-    st["fresh"] = None
-    write_state(st)
+    write_state({**read_state(), "fresh": None})
     for name in gone + ["stage"]:
         drop(systems(name))
     return {"removed": sorted(gone)}
@@ -740,7 +735,7 @@ def cleanup():
 
 def guard_s():
     """After how many seconds of /proc/uptime base_init.sh ends a trial nobody confirmed."""
-    with open(INIT) as f:
+    with open(os.path.join(partition(), INSTALLED)) as f:
         return int(re.search(r"^GUARD_S=(\d+)$", f.read(), re.M)[1])
 
 
@@ -765,12 +760,12 @@ def back():
 
 def status():
     st, rows, free = read_state(), read_select(), os.statvfs(p("/"))
-    now = running()
+    now, trial = running(), selected("trial")
     first = next((x for x in rows if x[1] > 0), None)
     return {"running": now, **version(p("/")), "back": back(),
             "selected": first and {"id": first[0], "left": first[1], "state": first[2]},
-            "fresh": st["fresh"], "trial": st["trial"], "kept": st["kept"], "last": st["last"],
-            "probe_until_uptime": guard_s() if now and now == st["trial"] else None,
+            "fresh": st["fresh"], "trial": trial, "kept": selected("kept"), "last": st["last"],
+            "probe_until_uptime": guard_s() if now and now == trial else None,
             "free": free.f_bavail * free.f_frsize, "watchdog": os.path.exists(p("/dev/watchdog0"))}
 
 

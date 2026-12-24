@@ -4,7 +4,7 @@
 # whatever fails here, the next one starts, at the end systemd of the partition.
 #   /systems/<id>/    a whole system, entered with pivot_root; the partition is at /.partition in it
 #   /systems/select   "<id> <starts left> <trial|kept>" per line, one start is taken off on the disk before each start
-#   /systems/shared   the folders all systems use, one path per line
+#   usr/lib/mowbite/shared in it   the folders it uses together with the others, one path per line
 PATH=/usr/sbin:/usr/bin
 export PATH
 SYSTEMD=/usr/lib/systemd/systemd
@@ -38,7 +38,7 @@ prepare() {
     mount --bind "$1" "$1" && mount --make-private "$1" || return 1
     while read -r p; do
         mount --bind "/$p" "$1/$p" || { say "$p is not there"; return 1; }
-    done < $S/shared
+    done < "$1/usr/lib/mowbite/shared"
     for p in dev proc sys run; do
         ! mountpoint -q "/$p" || mount --rbind "/$p" "$1/$p" || return 1
     done

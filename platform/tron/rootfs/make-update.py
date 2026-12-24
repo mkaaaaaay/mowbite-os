@@ -22,6 +22,7 @@ LEFT_OUT = re.compile(r"etc/mowbite/probezeit|var/lib/mowbite/pack|lost\+found|(
 CAPABILITY = "SCHILY.xattr.security.capability"
 KINDS = {tarfile.DIRTYPE: "dir", tarfile.SYMTYPE: "link", tarfile.REGTYPE: "file", tarfile.AREGTYPE: "file",
          tarfile.LNKTYPE: "file"}
+TYPES = {"dir": tarfile.DIRTYPE, "link": tarfile.SYMTYPE, "file": tarfile.REGTYPE}
 
 
 def name_of(member):
@@ -62,7 +63,7 @@ def main(source, folder, host):
                 rows.append([name, kind, m.mode & 0o7777, m.uid, m.gid, len(data), what, cap])
                 space += -(-len(data) // 4096) * 4096 + (4096 if kind == "dir" else 0)
                 n = tarfile.TarInfo(name)
-                n.type = {"dir": tarfile.DIRTYPE, "link": tarfile.SYMTYPE, "file": tarfile.REGTYPE}[kind]
+                n.type = TYPES[kind]
                 n.mode, n.uid, n.gid, n.mtime, n.size = m.mode & 0o7777, m.uid, m.gid, int(m.mtime), len(data)
                 n.linkname = m.linkname if kind == "link" else ""
                 out.addfile(n, io.BytesIO(data))
@@ -70,22 +71,21 @@ def main(source, folder, host):
         listed = "".join(json.dumps(r) + "\n" for r in rows).encode()
         base = int(data_of(t, found, "usr/lib/mowbite/base"))
         serial = json.loads(data_of(t, found, "usr/lib/mowbite-host/bundle.json"))["serial"]
-        with open(root.name, "rb") as f:
-            named = {"size": os.path.getsize(root.name), "sha256": hashlib.file_digest(f, "sha256").hexdigest()}
+        root.seek(0)
+        named = {"size": os.path.getsize(root.name), "sha256": hashlib.file_digest(root, "sha256").hexdigest()}
+        root.seek(0)
         sha = hashlib.sha256(listed).hexdigest()
         meta = {"schema": 1, "platform": "tron", "base": base, "serial": serial, "host": int(host), "id": sha[:12],
                 "list": {"size": len(listed), "sha256": sha}, "root": named, "space": space}
+        head = json.dumps(meta, indent=1, sort_keys=True).encode()
         package = os.path.join(folder, f"mowbite-base-{sha[:12]}.tar")
-        with open(package, "xb") as f, tarfile.open(fileobj=f, mode="w", format=tarfile.USTAR_FORMAT) as out:
-            for name, data in (("base.json", json.dumps(meta, indent=1, sort_keys=True).encode()),
-                               ("files.list", listed)):
+        with tarfile.open(package, "x", format=tarfile.USTAR_FORMAT) as out:
+            for name, size, data in (("base.json", len(head), io.BytesIO(head)),
+                                     ("files.list", len(listed), io.BytesIO(listed)),
+                                     ("root.tar.gz", named["size"], root)):
                 n = tarfile.TarInfo(name)
-                n.size = len(data)
-                out.addfile(n, io.BytesIO(data))
-            n = tarfile.TarInfo("root.tar.gz")
-            n.size = named["size"]
-            with open(root.name, "rb") as r:
-                out.addfile(n, r)
+                n.size = size
+                out.addfile(n, data)
     print(f"{package}: base {base}, serial {serial}, host {host}, {len(rows)} entries, {space >> 20} MiB unpacked,"
           f" {os.path.getsize(package) >> 20} MiB")
 

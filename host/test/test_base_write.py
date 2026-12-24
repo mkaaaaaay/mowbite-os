@@ -4,6 +4,7 @@ with packages of platform/tron/rootfs/make-update.py.
   python3 -I host/test/test_base_write.py
 """
 import contextlib
+import importlib.machinery
 import importlib.util
 import io
 import json
@@ -18,11 +19,25 @@ from unittest import mock
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, ".."), os.path.join(HERE, "../boot")]
+import support  # noqa: E402
+from mowbite_boot import OPT, VAR  # noqa: E402
+from mowbite_host.paths import PLACES  # noqa: E402
+
 PROGRAMS = os.path.join(HERE, "../mowbite_host/programs")
 MAKE = os.path.join(HERE, "../../platform/tron/rootfs/make-update.py")
-_spec = importlib.util.spec_from_file_location("base_write", os.path.join(PROGRAMS, "base_write.py"))
-bw = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(bw)
+KERNEL_WRITE = os.path.join(HERE, "../../platform/tron/rootfs/files/usr/lib/mowbite/kernel-write")
+
+
+def program(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+bw = program("base_write", os.path.join(PROGRAMS, "base_write.py"))
+kw = program("kernel_write", KERNEL_WRITE)
 
 ME, MINE = os.getuid(), os.getgid()
 # The numbers of the mower and of the new system differ for mosquitto; the test user owns all files.
@@ -74,8 +89,7 @@ class Mower(unittest.TestCase):
     def setUpClass(cls):
         cls.shared = tempfile.mkdtemp()
         cls.addClassCleanup(shutil.rmtree, cls.shared)
-        cls.key = os.path.join(cls.shared, "key")
-        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", cls.key], check=True)
+        cls.key = support.keygen(os.path.join(cls.shared, "key"))
         cls.package = cls.build(NEW_FILES)
 
     @classmethod
@@ -98,17 +112,12 @@ class Mower(unittest.TestCase):
 
     @classmethod
     def sign(cls, package, namespace="mowbite-base"):
-        if os.path.exists(package + ".sig"):
-            os.unlink(package + ".sig")
-        subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", cls.key, "-n", namespace, package], check=True,
-                       stderr=subprocess.DEVNULL)
+        support.sign(package, cls.key, namespace)
 
     def setUp(self):
         self.root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.root)
         write(self.root, OLD_FILES)
-        with open(self.key + ".pub") as f:
-            self.public = f.read()
         self.signers("mowbite-os,mowbite-host")
         os.makedirs(os.path.join(self.root, "usr/sbin"))
         os.symlink("../lib/systemd/systemd", os.path.join(self.root, "usr/sbin/init"))
@@ -120,7 +129,7 @@ class Mower(unittest.TestCase):
 
     def signers(self, namespaces):
         write(self.root, {"etc/mowbite/allowed_signers":
-                          f"# keys\nmowbite namespaces=\"{namespaces}\" {self.public}"})
+                          f"# keys\nmowbite namespaces=\"{namespaces}\" {support.public(self.key)} test\n"})
 
     def runs(self, name, mounts=()):
         """The mount table while the system name runs (None: the one of the partition)."""
@@ -159,8 +168,8 @@ class Mower(unittest.TestCase):
         self.id = self.call("stage", package or self.package)["id"]
         return self.id
 
-    def chosen(self):
-        self.call("choose", self.staged())
+    def chosen(self, package=None):
+        self.assertEqual(self.call("choose", self.staged(package)), {"id": self.id})
         return self.id
 
 
@@ -312,7 +321,8 @@ class Choose(Mower):
 
     def test_shared_folders_and_vendor_parts(self):
         self.chosen()
-        self.assertEqual(read(self.root, "systems/shared").split(), list(bw.SHARED))
+        self.assertEqual(read(self.tree(bw.SHARED_LIST)).split(), list(bw.SHARED))
+        self.assertIn(f'done < "$1/{bw.SHARED_LIST}"', read(PROGRAMS, "base_init.sh"))
         for path in bw.SHARED:
             self.assertTrue(os.path.isdir(self.tree(path)), path)
             self.assertTrue(os.path.isdir(os.path.join(self.root, path)), path)
@@ -462,11 +472,32 @@ class After(Mower):
         self.call("confirm", self.id)
         self.call("cleanup")
 
+    def test_what_the_new_system_brings_itself_is_no_vendor_part(self):
+        self.chosen(self.build({**NEW_FILES, "usr/lib/librkaiq.so": "own\n"}))
+        self.assertEqual(read(self.tree("usr/lib/librkaiq.so")), "own\n")
+        self.assertEqual(read(self.tree("vendor/etc/firmware/wifi.bin")), "firmware\n")
+
+    def test_the_bundles_of_every_component_are_shared(self):
+        for folder in (OPT, VAR, *(folder for folder, _ in PLACES.values())):
+            self.assertTrue(bw.in_shared(folder.lstrip("/")), folder)
+
+    def test_kernel_write_gives_a_start_back_in_the_same_file(self):
+        self.chosen()
+        os.symlink(".", os.path.join(self.root, ".partition"))
+        self.runs(self.id)
+        bw.write_select([(self.id, 4, "kept")])
+        with mock.patch.object(kw, "ROOT", self.root):
+            kw.give_back_start()
+        self.assertEqual(bw.read_select(), [(self.id, 5, "kept")])
+        self.assertGreater(bw.TRIES, kw.TRIES)
+
     def test_the_end_of_a_trial(self):
         self.chosen()
         self.assertIsNone(self.call("status")["probe_until_uptime"])
         self.runs(self.id)
         self.assertEqual(self.call("status")["probe_until_uptime"], 1200)
+        write(self.root, {"usr/sbin/init": "#!/bin/sh\nGUARD_S=900\n"})
+        self.assertEqual(self.call("status")["probe_until_uptime"], 900)
         self.call("confirm", self.id)
         self.assertIsNone(self.call("status")["probe_until_uptime"])
 
@@ -544,6 +575,15 @@ class Carry(Mower):
         self.assertEqual(read(self.root, "etc/ssh/sshd_config"), "old\n")
         self.assertEqual(read(self.root, "etc/passwd"), OLD_FILES["etc/passwd"])
 
+    def test_carry_empties_the_disk_cache_only_after_a_change(self):
+        self.confirmed()
+        with mock.patch.object(bw.os, "sync") as sync:
+            self.call("carry")
+            sync.assert_not_called()
+            self.closed()
+            self.call("carry")
+            sync.assert_called_once()
+
     def test_nothing_goes_back_without_it(self):
         self.confirmed()
         self.closed()
@@ -567,7 +607,7 @@ class Carry(Mower):
         self.confirmed()
         first = self.tree()
         shutil.copy(os.path.join(self.root, "etc/mowbite/allowed_signers"), self.tree("etc/mowbite/allowed_signers"))
-        self.call("choose", self.staged(self.build({**NEW_FILES, "usr/bin/tool": "newer\n"})))
+        self.chosen(self.build({**NEW_FILES, "usr/bin/tool": "newer\n"}))
         write(self.root, {"systems/select": read(self.root, "systems/select").replace(" 1 trial", " 0 trial")})
         self.inside(self.id)
         self.assertEqual(self.call("status")["back"],
