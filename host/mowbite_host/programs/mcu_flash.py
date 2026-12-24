@@ -11,6 +11,7 @@ file, port or address; what goes where stands in IMAGES alone, and only bytes wi
 half in the state names the board that got the first byte and no end yet. It is on the disk before that byte and goes
 only with a flash of that board that ends with the board telling the new version; until then no other board is written
 and status says intact false: the mower must not drive. intact alone decides that, not how the last flash ended.
+A state that cannot be read may hide any board: half stays unsure until the others tell their versions after a flash.
 Answer: the last line on stdout, JSON; exit 0 done, 1 refused or failed ({"error": CODE, "message": ...}), 2 usage.
 """
 import contextlib
@@ -100,12 +101,13 @@ QUIET_S = 0.2
 # Blocks sent again in a round, and the same one in a row.
 MAX_AGAIN, MAX_SAME = 20, 5
 # No new round after this: with the wait for the start the whole flash stays below the 300 s its unit has to end.
-ROUNDS, LAST_ROUND_S = 3, 110.0
+ROUNDS, LAST_ROUND_S = 3, 100.0
 LOCK_WAIT_S = 2.0
 PROGRESS_S = 1.0
 
 NOTHING = {"run": 0, "state": "idle", "board": None, "from": None, "to": None, "error": None, "message": None,
            "seconds": None, "half": None}
+UNKNOWN = {"board": None, "address": None, "unsure": True}
 
 
 class Refused(Exception):
@@ -153,11 +155,13 @@ def load():
             st = json.load(f)
         if not isinstance(st, dict) or set(st) != set(NOTHING) or type(st["run"]) is not int:
             raise ValueError
+        if st["half"] is not None and (not isinstance(st["half"], dict) or set(st["half"]) != set(UNKNOWN)):
+            raise ValueError
         return st
     except FileNotFoundError:
         return dict(NOTHING)
     except ValueError:
-        return {**NOTHING, "state": "running", "half": {"board": None, "address": None}}
+        return {**NOTHING, "state": "running", "half": UNKNOWN}
 
 
 def save(st):
@@ -573,6 +577,22 @@ def start(link, image, progress):
     raise Refused("NO_VERSION", f"{image.board} tells no version after its start")
 
 
+def silent(link, board, open_port):
+    """A board other than board that does not tell its version, None when all do."""
+    for other, where in BOARDS.items():
+        if other == board:
+            continue
+        tells = None
+        if where.port == BOARDS[board].port:
+            tells = heard(link, other, VERSION_WAIT_S)
+        elif not users(p(where.port)):
+            with contextlib.suppress(OSError), contextlib.closing(open_port(p(where.port))) as port:
+                tells = heard(Link(port), other, VERSION_WAIT_S)
+        if not tells:
+            return other
+    return None
+
+
 def flash_board(st, board, version, open_port):
     """The whole way of one board; st goes to the disk before the first byte to its bootloader."""
     if board not in BOARDS:
@@ -590,7 +610,8 @@ def flash_board(st, board, version, open_port):
         st["from"] = heard(link, board, VERSION_WAIT_S)
         image = choose(board, version, st["from"], before)
         data = content(image)
-        st["to"], st["half"] = image.version, {"board": board, "address": image.address}
+        unsure = bool(before and before["unsure"])
+        st["to"], st["half"] = image.version, {"board": board, "address": image.address, "unsure": unsure}
         # From here on only a loss of power ends it early.
         for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(number, signal.SIG_IGN)
@@ -604,7 +625,10 @@ def flash_board(st, board, version, open_port):
                 st["half"] = before
             raise
         start(link, image, progress)
-        st["half"] = None
+        if unsure and (other := silent(link, board, open_port)):
+            st["half"], st["message"] = UNKNOWN, f"{other} does not tell its version and may be half written"
+        else:
+            st["half"] = None
     finally:
         port.close()
 

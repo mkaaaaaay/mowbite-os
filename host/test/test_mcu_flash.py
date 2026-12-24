@@ -217,17 +217,20 @@ class Tests(unittest.TestCase):
         with open(path, "wb") as f:
             f.write(data)
 
-    def flash(self, wire, *args):
-        opened = []
-
+    def flash(self, wire, *args, other=None):
+        """wire is the port of the board, other the one a flash may only listen on, None where it has no business."""
         def port(path):
-            opened.append(path)
-            return wire
+            if path == os.path.join(self.root, mf.BOARDS[args[0]].port[1:]):
+                return wire
+            self.assertIsNotNone(other, path)
+            if isinstance(other, OSError):
+                raise other
+            return other
         try:
             return mf.flash(*args, open_port=port)
         finally:
-            for path in opened:
-                self.assertEqual(path, os.path.join(self.root, mf.BOARDS[args[0]].port[1:]))
+            if isinstance(other, Wire):
+                self.assertEqual(other.requests, [])
 
     def refused(self, code, wire, *args):
         with self.assertRaises(mf.Refused) as caught:
@@ -494,7 +497,8 @@ class Tests(unittest.TestCase):
         a_round = (mf.CONNECT_TRIES * mf.CONNECT_EVERY_S + 2 * mf.SETTLE_S + mf.INFO_TRIES * mf.ANSWER_S
                    + size / mf.BLOCK_SIZE * 0.15 + mf.MAX_AGAIN * (mf.BLOCK_ANSWER_S + mf.QUIET_S)
                    + mf.CHECK_TRIES * mf.ANSWER_S)
-        longest = mf.LOCK_WAIT_S + mf.VERSION_WAIT_S + mf.LAST_ROUND_S + a_round + mf.START_WAIT_S
+        listens = len(mf.BOARDS) * mf.VERSION_WAIT_S
+        longest = mf.LOCK_WAIT_S + listens + mf.LAST_ROUND_S + a_round + mf.START_WAIT_S
         self.assertLess(longest, 290.0)
         wire = self.ttyS9()
         wire.units[0].bad = 9
@@ -545,18 +549,60 @@ class Tests(unittest.TestCase):
         synced = []
         with mock.patch.object(mf, "sync_dir", synced.append):
             self.flash(wire, "cutter")
-        self.assertEqual(seen[0], {"board": "cutter", "address": 0})
+        self.assertEqual(seen[0], {"board": "cutter", "address": 0, "unsure": False})
         # The new folder and each state.
         self.assertEqual(synced, [f"{self.root}/userdata"] + [f"{self.root}{mf.HOME}"] * 3)
 
     def test_a_state_that_cannot_be_read(self):
         self.flash(self.ttyS9(), "cutter")
-        for text in ("", "{", "[]", '{"run": 1}'):
+        half = {**mf.load(), "half": {"board": "cutter"}}
+        for text in ("", "{", "[]", '{"run": 1}', json.dumps(half)):
             self.put("userdata/mowbite-mcu/state.json", text.encode())
             said = mf.status()
             self.assertEqual((said["state"], said["board"], said["intact"]), ("cut", None, False))
-        self.flash(self.ttyS9(), "chassis")
+        self.flash(self.ttyS9(), "chassis", other=self.ttyS4())
         self.assertTrue(mf.status()["intact"])
+
+    def test_after_a_state_that_cannot_be_read_every_board_has_to_tell(self):
+        def lost():
+            self.put("userdata/mowbite-mcu/state.json", b"")
+        silent = (("chassis", self.ttyS9(), self.ttyS4(None)), ("chassis", self.ttyS9(), OSError(5, "gone")),
+                  ("cutter", self.ttyS9(chassis=None), self.ttyS4()), ("rtk", self.ttyS4(), self.ttyS9(chassis=None)),
+                  ("rtk", self.ttyS4(), self.ttyS9(None, None)))
+        os.makedirs(f"{self.root}{mf.HOME}")
+        for board, wire, other in silent:
+            with self.subTest(board, other=other):
+                lost()
+                self.flash(wire, board, other=other)
+                said = mf.status()
+                self.assertEqual((said["state"], said["error"], said["intact"]), ("done", None, False))
+                # Any board may follow, and with the last silent one back all is well.
+                self.flash(self.ttyS9(), "cutter", other=self.ttyS4())
+                self.assertTrue(mf.status()["intact"])
+        # Another program at the port of the other board.
+        lost()
+        with mock.patch.object(mf, "users", lambda path: {7} if path.endswith("ttyS4") else set()):
+            self.flash(self.ttyS9(), "cutter")
+        self.assertFalse(mf.status()["intact"])
+
+    def test_a_cut_after_a_state_that_cannot_be_read_forgets_no_board(self):
+        os.makedirs(f"{self.root}{mf.HOME}")
+        for ends in ("cut", "failed"):
+            with self.subTest(ends):
+                self.put("userdata/mowbite-mcu/state.json", b"")
+                wire = self.ttyS9()
+                if ends == "cut":
+                    wire.cut_at = 5
+                    with self.assertRaises(PowerCut):
+                        self.flash(wire, "cutter")
+                else:
+                    wire.units[0].stillborn = True
+                    self.refused("NO_VERSION", wire, "cutter")
+                self.refused("HALF_WRITTEN", self.ttyS9(), "chassis")
+                self.flash(self.ttyS9(None), "cutter", other=self.ttyS4(None))
+                self.assertFalse(mf.status()["intact"])
+                self.flash(self.ttyS9(), "cutter", other=self.ttyS4())
+                self.assertTrue(mf.status()["intact"])
 
     def test_a_port_that_goes(self):
         wire = self.ttyS9()
