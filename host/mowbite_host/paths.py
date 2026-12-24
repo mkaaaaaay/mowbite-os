@@ -94,6 +94,11 @@ class Paths:
         self.base_updates = p + "/userdata/mowbite-update/base-updates"
         self.base_pending = p + mowbite_boot.VAR + "/base.json"
         self.base_unhealthy = p + mowbite_boot.VAR + "/base-unhealthy.json"
+        # The firmware of the boards (firmware_update.py): the program that alone writes it, the state it keeps, and the
+        # job of the host.
+        self.mcu_flash = os.path.join(PACKAGE, "programs", "mcu_flash.py")
+        self.mcu_state = p + "/userdata/mowbite-mcu/state.json"
+        self.firmware_pending = p + mowbite_boot.VAR + "/firmware.json"
         # Profiles of NetworkManager; the host writes its WLAN profiles there as mowbite-wifi-*.nmconnection.
         self.nm_connections = p + "/etc/NetworkManager/system-connections"
         # The mobile modem (cellular.py): its pins, its settings and log (root only), the lock of its AT port, lpac.
@@ -144,6 +149,9 @@ class Paths:
         self.session = data + "/os-session.json"
         self.restart_hold = data + "/restart-hold.json"
         self.hold = data + "/hold.json"
+        # The firmware hold and what the OS saw of the boards for it (firmware_hold.py); the host writes the hold.
+        self.firmware_hold = data + "/firmware-hold.json"
+        self.firmware_proof = data + "/firmware-proof.json"
         self.data_switch = data + "/backup-switch.json"
         self.exit_note = data + "/container_exit.json"
         self.checkpoint = data + "/checkpoint.json"

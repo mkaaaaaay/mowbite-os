@@ -18,7 +18,7 @@ import shutil
 import stat
 import time
 
-from mowbite_host import Refused, carrier, compat, files, gate
+from mowbite_host import Refused, carrier, compat, files, firmware_hold, gate
 
 HEALTH_WAIT = 240.0
 # After the first healthy answer the OS has to stay healthy this long (rule M5 of the updater contract).
@@ -357,7 +357,35 @@ class Installer:
 
     # current -> revision, previous -> the one before. (True, line) when the OS came up healthy; else it goes back to
     # the one before and gives (False, why). An error on the way goes back as well and is raised after that.
+    # Whether revision is an OS that may not run now: it does not look at the firmware hold that stands.
+    def _blind(self, revision):
+        return (self.place.component == "os" and bool(revision)
+                and firmware_hold.refuses(self.paths, self.meta_of(revision)))
+
+    def refuse_blind(self, revision):
+        if self._blind(revision):
+            raise Refused("FIRMWARE_LOCKED", firmware_hold.BLIND)
+
+    # Instead of going back to before, which may not run now: the installation there is now stays, and the record of
+    # the switch ends. start: it is started when it does not run. One that may not run either stays off.
+    def _stay(self, before, start=True):
+        current = self.current()
+        if current != before:
+            files.set_link(self.place.previous, before)
+        self._clear_pending()
+        if current is None or self._blind(current):
+            if self.carrier.active():
+                self.carrier.stop()
+            line = f"{before} does not know the firmware hold that stands: the OS stays off"
+        else:
+            if start and not self.carrier.active():
+                self.carrier.start()
+            line = f"{before} does not know the firmware hold that stands: {current} stays"
+        log(line)
+        return line
+
     def switch(self, revision, on_started=lambda: None):
+        self.refuse_blind(revision)
         before = self.current()
         if before == revision:
             before = self.previous()
@@ -407,6 +435,8 @@ class Installer:
     # the OS again. A stop that fails does not keep current on the new one. What went wrong going back, None when the
     # one before came up healthy or there is none to start.
     def _back(self, before):
+        if self._blind(before):
+            return self._stay(before)
         try:
             self.carrier.stop()
         except Exception as error:  # noqa: BLE001 - going back goes on
@@ -446,11 +476,14 @@ class Installer:
             else:
                 return None
         was_active = self.carrier.active()
-        if was_active:
-            self.carrier.stop()
         before = pending.get("from")
         if not before or not os.path.isdir(self.place.of(before)):
             before = None
+        if self._blind(before):
+            self._stay(before, start=start_stopped and pending.get("ran") is True)
+            return pending
+        if was_active:
+            self.carrier.stop()
         self._set_current(before)
         # An OS that runs may have mowed since, and its map may have changed: that stays.
         self._tell_data_back(before, pending, "back" if was_active else "failed")

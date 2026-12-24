@@ -39,7 +39,8 @@ class Published:
         self.sent = []
 
     def __call__(self, topic, text, retain, correlation=None):
-        self.sent.append((topic, json.loads(text), retain, correlation))
+        # An empty message takes a retained one away.
+        self.sent.append((topic, json.loads(text) if text else None, retain, correlation))
         return True
 
     def last(self, topic):
@@ -430,7 +431,8 @@ class OsStateTest(HostBase):
                                              "stalled"})
         self.published.sent.clear()
         self.host.connected()
-        self.assertEqual([s[0] for s in self.published.sent], [service.HOST_STATUS, service.UPDATE_STATUS])
+        self.assertEqual([s[0] for s in self.published.sent], [service.HOST_STATUS, service.HOST_FIRMWARE,
+                                                                service.UPDATE_STATUS])
 
     # A disk that takes no writes: the step is logged once and the crash still counts, the host goes on.
     def test_failing_step_does_not_end_the_host(self):
@@ -2190,7 +2192,8 @@ class ArmedBrokerTest(CallsBase):
         self.commands.on(["systemctl"], systemctl)
         self.auth = auth.Auth(self.paths, self.commands, at_rest=lambda: None, quiet=lambda: False,
                               info=lambda: {"name": None, "platform": "tron"},
-                              read_topics=lambda: [service.HOST_STATUS, service.UPDATE_STATUS])
+                              read_topics=lambda: [service.HOST_STATUS, service.HOST_FIRMWARE,
+                                                                service.UPDATE_STATUS])
         self.auth.files.ports = tuple(support.free_port() for _ in range(5))
         internal, outer, *_ = self.auth.files.ports
         self.device_key = "devicekey"

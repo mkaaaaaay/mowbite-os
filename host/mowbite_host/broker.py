@@ -108,7 +108,7 @@ class Broker:
 # connection: (port, user, password) instead of the port of the environment and no login.
 def attach(where, name, subscriptions, other=lambda message: None, on_connect=lambda: None, will=None,
            connection=None):
-    from mowbite_host import probe
+    from mowbite_host import firmware_hold, probe
     env = where.env()
 
     def route(message):
@@ -130,5 +130,6 @@ def attach(where, name, subscriptions, other=lambda message: None, on_connect=la
                     login=login)
     rpc = probe.OsRpc(client)
     # As run-os: only false keeps the drivers off; read when judged, os.conf may change meanwhile.
-    check = probe.Probe(rpc, hardware=lambda: where.env().get("MOWBITE_HARDWARE") != "false")
+    check = probe.Probe(rpc, hardware=lambda: where.env().get("MOWBITE_HARDWARE") != "false",
+                        firmware_held=lambda: firmware_hold.closed(where))
     return client, rpc, check

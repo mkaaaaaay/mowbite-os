@@ -23,9 +23,10 @@ from mowbite_host.updater import BASE, KERNEL, NAMES
 SCHEMA = 1
 HOST_STATUS = "mowbite/host/status"
 UPDATE_STATUS = "mowbite/update/status"
-METHODS = ("host.confirm_start", "host.hardware", "host.kernel_probe", "host.restart_os", "host.ssh",
-           "host.usb_mode", "host.wifi_scan", "host.wifi_set", "update.abort", "update.check", "update.news",
-           "update.rollback", "update.set_auto", "update.set_channel", "update.start", "update.status")
+METHODS = ("firmware.get", "firmware.stop_test", "firmware.update", "host.confirm_start", "host.hardware",
+           "host.kernel_probe", "host.restart_os", "host.ssh", "host.usb_mode", "host.wifi_scan", "host.wifi_set",
+           "update.abort", "update.check", "update.news", "update.rollback", "update.set_auto", "update.set_channel",
+           "update.start", "update.status")
 # Only on a mower with a modem (modem.HARDWARE of its platform).
 CELLULAR_METHODS = ("host.cellular_get", "host.cellular_restart", "host.cellular_set", "host.esim_add",
                     "host.esim_delete", "host.esim_disable", "host.esim_enable", "host.esim_list", "host.esim_rename")
@@ -33,6 +34,8 @@ CELLULAR_METHODS = ("host.cellular_get", "host.cellular_restart", "host.cellular
 REMOTE_METHODS = ("host.remote_forget", "host.remote_get", "host.remote_login", "host.remote_set")
 # Retained: the answer of host.remote_get, the way to the mower from away.
 HOST_REMOTE = "mowbite/host/remote"
+# The firmware of the boards (firmware_update.py), retained; only where the mower takes firmware over the app.
+HOST_FIRMWARE = "mowbite/host/firmware"
 CELLULAR_KEYS = ("mode", "apn", "limit_mb", "ntrip") + cellular.SWITCHES
 # Retained for the camera: {"route": data over the modem now, "live_cellular": the owner allows the live picture there}.
 HOST_CELLULAR = "mowbite/host/cellular"
@@ -137,7 +140,7 @@ class Host:
         self.sms_gate = alerts.SmsGate(cellular.sms_send) if cellular else None
         self.hotspot = hotspot
         self.remote = remote
-        self._remote_text = None
+        self._remote_text = self._firmware_text = None
         self.methods = METHODS + (CELLULAR_METHODS if cellular else ()) + (REMOTE_METHODS if remote else ())
         self._setup_until = None
         self.requests = queue.Queue(maxsize=MAX_WAITING)
@@ -160,6 +163,9 @@ class Host:
             "update.news": lambda p: self.updater.news(_text(p, "component")),
             "update.set_auto": self._set_auto,
             "update.set_channel": self._set_channel,
+            "firmware.get": self._firmware_get,
+            "firmware.update": self._firmware_update,
+            "firmware.stop_test": self._firmware_stop_test,
             "host.restart_os": self._restart_os,
             "host.hardware": self._hardware,
             "host.confirm_start": self._confirm_start,
@@ -233,6 +239,7 @@ class Host:
             self._shown = shown
             self.publish(HOST_STATUS, json.dumps(self.host_status()), True)
         self._shown_remote()
+        self._step("firmware state", lambda: self.firmware_changed(self.updater.firmware()))
 
     # The way from away as it is now to the topic when it changed; the page for signing in never goes there.
     def _shown_remote(self, answer=None):
@@ -266,6 +273,13 @@ class Host:
             self._update_text = text
             self.publish(UPDATE_STATUS, text, True)
 
+    # state None: this mower takes none, a message kept from another time goes.
+    def firmware_changed(self, state):
+        text = "" if state is None else json.dumps(state)
+        if text != self._firmware_text:
+            self._firmware_text = text
+            self.publish(HOST_FIRMWARE, text, True)
+
     # After every connect: both statuses again, the broker may have lost them.
     def connected(self):
         if self._os is None:
@@ -273,8 +287,9 @@ class Host:
         self.publish(HOST_STATUS, json.dumps(self.host_status()), True)
         if self.auth is not None:
             self.auth.connected_again()
-        self._remote_text = None
+        self._remote_text = self._firmware_text = None
         self._shown_remote()
+        self._step("firmware state", lambda: self.firmware_changed(self.updater.firmware()))
         self.publish(UPDATE_STATUS, self._update_text or json.dumps(self.updater.status()), True)
 
     # From the thread of the broker client: requests for the host go to the queue of the main loop.
@@ -459,6 +474,21 @@ class Host:
         else:
             self.updater.rollback(component, revision, reset_jobs=reset)
 
+    def _firmware_get(self, params):
+        state = self.updater.firmware()
+        if state is None:
+            raise Refused("UNSUPPORTED", "the boards of this mower take no firmware over the app")
+        return state
+
+    # Both answer at once, the rest comes in mowbite/host/firmware.
+    def _firmware_update(self, params):
+        self.updater.update_firmware(_text(params, "board"), _flag(params, "confirm"))
+        return {}
+
+    def _firmware_stop_test(self, params):
+        self.updater.test_firmware()
+        return {}
+
     def _set_auto(self, params):
         auto = self.updater.state["auto"]
         enabled = params.get("enabled", auto["enabled"])
@@ -620,6 +650,7 @@ class Host:
 
     def run(self, alive=lambda: None, stop=lambda: False):
         self.updater.on_change = self.update_changed
+        self.updater.on_firmware = self.firmware_changed
         self.gesture.start()
         next_tick = time.monotonic() + TICK_EVERY
         next_check = time.monotonic()
@@ -642,6 +673,7 @@ class Host:
                 self._step("recover", self.updater.recover_due)
                 self._step("kernel", self.updater.kernel_due)
                 self._step("base", self.updater.base_due)
+                self._step("firmware", self.updater.firmware_due)
                 self._step("net", self.updater.poll)
                 self._step("first", self.updater.first_install)
                 self._step("trial", self._hold_trial)

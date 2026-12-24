@@ -220,6 +220,7 @@ class KernelUpdates:
             raise Refused("UNSUPPORTED", "this mower takes no kernel over the app")
         if self._kernel_probe():
             raise Refused("BUSY", "the kernel of the installer is on trial")
+        self._refuse_firmware_hold()
         if confirm is not True:
             raise Refused("KERNEL_CONFIRM_NEEDED", "a change of the kernel restarts the mower: only with confirm")
         return seen
@@ -232,7 +233,7 @@ class KernelUpdates:
 
     # Why the gate of an update that restarts the mower is closed before the hold, None when it is open: (reason, text)
     # or (reason, text, fields of the status).
-    def _restart_closed(self):
+    def _restart_closed(self, limit=None):
         state, _, started = self.carrier.show()
         if state not in ("active", "inactive", "failed"):
             return "BUSY", "MowBite OS is starting or stopping"
@@ -246,26 +247,32 @@ class KernelUpdates:
         power = self.power()
         if power is None:
             return "BUSY", "MowBite OS has not told the charge of the battery"
+        return self._power_closed(power, kernel.limits(self.paths)["battery_min"] if limit is None else limit)
+
+    @staticmethod
+    def _power_closed(power, limit):
         percent, charging = power
         if not charging:
             return "NOT_CHARGING", "the mower does not charge"
-        limit = kernel.limits(self.paths)["battery_min"]
         if percent < limit:
             return ("BATTERY_LOW", f"the battery has {percent:.0f} %, the update needs {limit} %",
                     {"battery_percentage": int(percent), "limit": limit})
         return None
 
     # Waits until the gate opens and MowBite OS granted its hold; Refused with the last reason when it stays closed.
-    def _wait_restart_gate(self):
+    # closed: another judge of the gate; tell(reason, at, fields): where its reason goes, the status without one.
+    def _wait_restart_gate(self, closed=None, tell=None):
+        closed = closed or (lambda: self._restart_closed() or self._ask_hold(True))
+        tell = tell or (lambda reason, at, fields: self._set_phase("waiting_gate", reason, at=at, **fields))
         deadline = time.monotonic() + self.gate_wait
         while True:
             self._check_abort()
-            why = self._restart_closed() or self._ask_hold(True)
+            why = closed()
             if why is None:
                 return
             fields = why[2] if len(why) > 2 and isinstance(why[2], dict) else {}
             at = why[2] if len(why) > 2 and not fields else None
-            self._set_phase("waiting_gate", why[0], at=at, **fields)
+            tell(why[0], at, fields)
             if time.monotonic() >= deadline:
                 raise Refused(why[0], f"the gate stayed closed: {why[1]}", **fields)
             self._gate_pause()

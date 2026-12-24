@@ -54,7 +54,7 @@ BRIDGE_STATUS = "mowbite/bridge/status"
 # Calls only in the box once a password is set: of the host itself and of the OS. notify.get goes both ways, outside
 # without the topic and the phones (the bridge holds them back); so does notify.test, whose address or number is
 # personal.
-CONFIRM_HOST = ("host.esim_add", "host.kernel_probe", "host.remote_forget", "host.remote_login",
+CONFIRM_HOST = ("firmware.update", "host.esim_add", "host.kernel_probe", "host.remote_forget", "host.remote_login",
                 "host.remote_set", "host.ssh", "host.usb_mode", "host.wifi_set")
 CONFIRM_OS = ("ntrip.set", "notify.set", "notify.push_add", "notify.push_remove", "notify.sms_add",
               "notify.sms_remove")

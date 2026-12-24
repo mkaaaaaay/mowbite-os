@@ -118,6 +118,25 @@ def before_hold(paths, active, still=False, recovering=False, contacts=True, no_
     return None
 
 
+# The same while the firmware hold stands (firmware_hold.py): it keeps the mower still by itself, and a board without a
+# program leaves an emergency nobody can release and no word of the contacts. So neither closes the gate; what is known
+# and speaks against the switch does. boards_heard: whether the boards tell what the session says of the contacts.
+def under_firmware_hold(paths, active, still=False, recovering=False, contacts=True, boards_heard=False):
+    if not recovering and unfinished(paths):
+        return "UNFINISHED", "an update did not finish: recover first"
+    session = session_of_this_boot(paths)
+    if os.path.exists(paths.crash) and session is None:
+        return "KERNEL_CRASH", "a kernel crash in this boot that MowBite OS has not judged yet: start it first"
+    if not active or still:
+        return None
+    why = unrest(session)
+    if why is not None and why.code != "EMERGENCY":
+        return why.code, why.why
+    if contacts and boards_heard and session.get("charging") is not True:
+        return "NO_DOCK_CONTACT", "the mower is not on its charging contacts"
+    return None
+
+
 # Whether the mower waits on the station to go on with its job by itself: an update of the automatic waits for the end
 # of it, one by hand ends it with its hold.
 def goes_on_later(paths):

@@ -22,11 +22,12 @@ import threading
 import time
 
 import mowbite_host
-from mowbite_host import (Aborted, Refused, bundle, carrier as carriers, compat, files, gate, kernel, net, origin,
-                          trial)
+from mowbite_host import (Aborted, Refused, bundle, carrier as carriers, compat, files, firmware_hold, gate, kernel,
+                          net, origin, trial)
 from mowbite_host.compat import app_suffices
 from mowbite_host.installer import HOLD_SECONDS, AppFiles, HostInstaller, Installer, WithPlanner, os_meta, skipped
 from mowbite_host.base_update import BASE, NAME as BASE_NAME, BaseUpdates
+from mowbite_host.firmware_update import FirmwareUpdates
 from mowbite_host.kernel_update import KERNEL, NAME as KERNEL_NAME, KernelUpdates
 
 COMPONENTS = {"os": "MowBite OS", "planner": "MowBite Planner", "app": "MowBite App", "host": "MowBite Host"}
@@ -111,7 +112,7 @@ class Restarting(Exception):
     """The host switched itself and ends; the new one gives the result."""
 
 
-class Updater(KernelUpdates, BaseUpdates):
+class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
     """os_rpc: request_hold(seconds) and release_hold() over the broker; the gate reads the files, the answer of
     request_hold (None without one) only tells why no hold came. on_change(status) after every change of the
     status. net: net.Net, None without bundles from the net."""
@@ -129,6 +130,8 @@ class Updater(KernelUpdates, BaseUpdates):
         # Ends this process after a switch of the host; whether the broker is connected, for its confirmation.
         self.restart_self = lambda: None
         self.connected = lambda: False
+        # Whether the boards tell the OS their inputs (probe.Probe.boards_heard).
+        self.boards_heard = lambda: False
         # Why the installation of component in folder cannot run behind the armed login, None when it can (auth.py).
         self.login_needs = lambda component, folder: None
         # Whether the health of a switch is judged over the broker (mowbite-host): then no OS switches without it.
@@ -163,6 +166,7 @@ class Updater(KernelUpdates, BaseUpdates):
         self.state = self._load()
         self._kernel_init()
         self._base_init()
+        self._firmware_init()
         # Taken up again by kernel_due and base_due; until the result nothing else begins.
         if self._kernel_waits is not None:
             self._phase = {**IDLE, "phase": "checking", "component": KERNEL,
@@ -445,7 +449,7 @@ class Updater(KernelUpdates, BaseUpdates):
 
     # Also while the update of a kernel or a base system waits for its result over a restart.
     def busy(self):
-        return self._working or self._waits_for_restart()
+        return self._working or self._waits_for_restart() or self.firmware_writing()
 
     def _waits_for_restart(self):
         return self._kernel_waits is not None or self._base_waits is not None
@@ -612,6 +616,8 @@ class Updater(KernelUpdates, BaseUpdates):
         with self._lock:
             if not self.busy():
                 raise Refused("NOT_UPDATING", "no update runs")
+            if self.firmware_writing():
+                raise Refused("BUSY", "the firmware of a board is being written")
             if self._phase["phase"] in ("switching", "checking"):
                 raise Refused("BUSY", "the switch has begun; its health check decides")
             self._abort.set()
@@ -638,7 +644,23 @@ class Updater(KernelUpdates, BaseUpdates):
             if component not in COMPONENTS:
                 raise Refused("INVALID", f"no component {component}")
             previous = self.installers[component].target_of(revision)
+            self._refuse_blind(component, previous)
             self._run("rollback", lambda: self._roll_back(component, previous, reset_jobs))
+
+    # Under the firmware hold neither an OS that does not look at it nor a host that would let such an OS come back.
+    def _refuse_blind(self, component, revision):
+        self.installers["os"].refuse_blind(revision if component == "os" else None)
+        if component != "host" or not firmware_hold.closed(self.paths):
+            return
+        place = self.paths.host
+        folder = place.of(revision) if revision else self.paths.host_seed
+        if not os.path.exists(os.path.join(folder, "mowbite_host", "firmware_hold.py")):
+            raise Refused("FIRMWARE_LOCKED", "the firmware of a board is not finished, and that host does not know it")
+
+    # Nothing that starts the mower anew while a board is not finished: only its firmware and MowBite OS go on.
+    def _refuse_firmware_hold(self):
+        if firmware_hold.closed(self.paths):
+            raise Refused("FIRMWARE_LOCKED", "the firmware of a board is not finished")
 
     def _check_abort(self):
         if self._abort.is_set():
@@ -646,6 +668,8 @@ class Updater(KernelUpdates, BaseUpdates):
 
     # gate.before_hold; with jobs an unfinished mowing job closes the gate as well.
     def _closed(self, jobs, active, still=False, recovering=False, contacts=True):
+        if firmware_hold.closed(self.paths):
+            return gate.under_firmware_hold(self.paths, active, still, recovering, contacts, self.boards_heard())
         no_os = not active and self.installer.current() is None
         why = gate.before_hold(self.paths, active, still, recovering, contacts, no_os)
         if why is None and jobs and gate.job_open(self.paths):
@@ -712,6 +736,9 @@ class Updater(KernelUpdates, BaseUpdates):
     # Asks the OS for its hold: None once hold.json shows it and the files still open the gate, else why not, with
     # the hold given back.
     def _ask_hold(self, jobs, recovering=False, contacts=True):
+        # It holds the mower by itself, and the OS grants none in the emergency of a silent board.
+        if firmware_hold.closed(self.paths):
+            return None
         asked = time.time()
         until = time.monotonic() + HOLD_WAIT
         self._holding = True
@@ -831,12 +858,14 @@ class Updater(KernelUpdates, BaseUpdates):
     def _unfit(self, component, meta):
         if (meta.get("host") or 0) > self.serial_of("host"):
             return "HOST_TOO_OLD"
+        if component == "os" and firmware_hold.refuses(self.paths, meta):
+            return "FIRMWARE_LOCKED"
         return compat.reason(component, meta, self._running_meta())
 
     def _check_unfit(self, component, meta):
         why = self._unfit(component, meta)
         if why:
-            raise Refused(why, compat.EXPLAIN[why])
+            raise Refused(why, firmware_hold.BLIND if why == "FIRMWARE_LOCKED" else compat.EXPLAIN[why])
 
     # Nothing that starts the mower anew begins before the switches under way ended. kernels: what kernel-write tells.
     def _refuse_open_switches(self, kernels):
@@ -954,6 +983,9 @@ class Updater(KernelUpdates, BaseUpdates):
                 self.state["no_space"] = None if block else {"free": self._data_free(), "t": int(time.time())}
             if ok:
                 self._finish("installed", None, line, component, revision)
+            elif component == "os" and installer.current() == revision:
+                # The one before may not run under the firmware hold.
+                self._finish("failed", "UNHEALTHY", line, component, revision)
             elif installer.current() or place.overlay:
                 self._finish("rolled_back", "UNHEALTHY", line, component, revision, block=block)
             else:
@@ -1115,8 +1147,10 @@ class Updater(KernelUpdates, BaseUpdates):
                 self._judged = None
             revision = pending.get("to") or None
             attempts = self._entry(component)["attempts"]
-            message = f"the switch to {revision} was cut off; back to {pending.get('from') or 'none'}"
-            blocked = bool(revision) and attempts.get(revision, 0) >= MAX_ATTEMPTS
+            stays = component == "os" and revision is not None and installer.current() == revision
+            message = (f"the switch to {revision} was cut off; "
+                       + ("it stays" if stays else f"back to {pending.get('from') or 'none'}"))
+            blocked = bool(revision) and not stays and attempts.get(revision, 0) >= MAX_ATTEMPTS
             if blocked:
                 attempts.pop(revision)
             self._finish("failed", "INTERRUPTED", message, component, revision, block=blocked)

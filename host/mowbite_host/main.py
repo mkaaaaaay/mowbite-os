@@ -144,7 +144,7 @@ def run():
     tool.restart_self = lambda: stopping.append(True)
     tool.connected = lambda: client.connected
     tool.judges_by_broker = True
-    tool.power = check.power
+    tool.power, tool.boards_heard = check.power, check.boards_heard
     tool.on_event = lambda event: client.publish(auth.EVENT, json.dumps(event), False)
     # A failure here (a full rootfs, a stop that was refused) is logged; the loop recovers again and host.* answers.
     for name, step in (("host_went_back", tool.host_went_back), ("recover", lambda: tool.recover(start_stopped=True)),

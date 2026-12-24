@@ -12,6 +12,8 @@ import re
 # From this api on a hold of the OS is renewed at any time and only its owner lets it go. Nothing less keeps the mower
 # still for as long as a kernel or a base system is on trial.
 KERNEL_API = 117
+# From this api on the OS looks at the firmware hold (firmware_hold.py).
+FIRMWARE_API = 133
 # The owner of the holds the host asks for.
 HOLD_OWNER = "host"
 
@@ -95,6 +97,11 @@ def planner_with_os(planner, os_meta):
 def kernel_with_os(_, os_meta):
     api = os_meta.get("api")
     return None if whole(api) and api >= KERNEL_API else "OS_TOO_OLD"
+
+
+def knows_firmware_hold(os_meta):
+    api = os_meta.get("api")
+    return whole(api) and api >= FIRMWARE_API
 
 
 CHECKS = {"app": app_with_os, "planner": planner_with_os, "kernel": kernel_with_os, "base": kernel_with_os}

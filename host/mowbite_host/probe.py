@@ -14,6 +14,8 @@ from mowbite_host import compat
 FAIL_BITS = (1 << 1) | (1 << 8) | (1 << 12)
 # Without hardware no driver starts and these stand always: they fail nothing then.
 DRIVER_BITS = (1 << 1) | (1 << 12)
+# A board does not tell its inputs: TIMEOUT_INPUTS, BOARD_NOT_HEARD.
+SILENT_BITS = (1 << 1) | (1 << 23)
 # robot_state older than this does not count, an answer later than this is none.
 STATE_FRESH = 5.0
 ANSWER_WAIT = 3.0
@@ -86,10 +88,12 @@ class OsRpc:
 class Probe:
     """Health over the broker for installer.Health: robot_state comes, rpc.methods answers with system.hold, system.info
     with the api the bundle names; settled() at the end of the stable time judges the bits, planner() the planner.
-    hardware() tells whether the OS starts its drivers (MOWBITE_HARDWARE)."""
+    hardware() tells whether the OS starts its drivers (MOWBITE_HARDWARE), firmware_held() whether the firmware hold
+    stands: a board without a program fails no switch."""
 
-    def __init__(self, rpc, api_of_running=lambda: None, hardware=lambda: True):
+    def __init__(self, rpc, api_of_running=lambda: None, hardware=lambda: True, firmware_held=lambda: False):
         self.rpc, self.api_of_running, self.hardware = rpc, api_of_running, hardware
+        self.firmware_held = firmware_held
         self._lock = threading.Lock()
         self._state = None
         self._state_t = None
@@ -118,6 +122,10 @@ class Probe:
         with self._lock:
             reason = (self._state or {}).get("emergency_reason")
         return reason if isinstance(reason, int) else 0
+
+    # Whether the boards tell their inputs, by a robot_state within STATE_FRESH s.
+    def boards_heard(self):
+        return self.hears() and not self.bits() & SILENT_BITS
 
     # (charge of the battery in %, whether it charges) of a robot_state within STATE_FRESH s; None without one or
     # without a level in it.
@@ -160,7 +168,7 @@ class Probe:
         return False, "planner.settings does not answer"
 
     def settled(self):
-        judged = FAIL_BITS if self.hardware() else FAIL_BITS & ~DRIVER_BITS
+        judged = FAIL_BITS if self.hardware() and not self.firmware_held() else FAIL_BITS & ~DRIVER_BITS
         new = self.bits() & judged & ~self._bits_before
         if new:
             names = [name for bit, name in ((1, "TIMEOUT_INPUTS"), (8, "SERVICE_NOT_READY"),

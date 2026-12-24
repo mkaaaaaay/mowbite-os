@@ -161,6 +161,7 @@ class BaseUpdates:
         if self._kernel_probe() or isinstance(selection, dict) and selection.get("confirmed") is False:
             raise Refused("BUSY", "a kernel is on trial")
         self._refuse_open_switches(kernels)
+        self._refuse_firmware_hold()
         if confirm is not True:
             raise Refused("BASE_CONFIRM_NEEDED", "a change of the base system restarts the mower: only with confirm")
         return seen
