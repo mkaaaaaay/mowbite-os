@@ -2211,6 +2211,76 @@ TEST(Firmware, TheFirstStepOfARunShowsTheRestartForTheBlade) {
   EXPECT_EQ(mower.StepState("fw_blade")["restart"], false);
 }
 
+// A run of the entry in the file fails and the file cannot be written; the next one would pass again.
+void FailUnwritten(FwMower& mower) {
+  mower.layer.Set("tron_mcu", "measured_firmware", json::array({kEntry}));
+  mower.program.SetLayer(mower.layer, {});
+  mower.program.SetMeasureForce(true);
+  mower.checksum_hz = 0.5;
+  mower.layer_ok = false;
+  ASSERT_EQ(mower.Start("fw_link", kLinkConfirm), "");
+  mower.RunToEnd(20);
+  mower.Run(1);
+  ASSERT_EQ(mower.Fw()["failed"], 1);
+  mower.checksum_hz = 0;
+}
+
+void Writable(FwMower& mower) {
+  mower.layer_ok = true;
+  mower.layer_text = "not written";
+  mower.Run(20);
+}
+
+TEST(Firmware, TheWithdrawalStaysDueOverTheRunsThatFollow) {
+  FwMower aborted("measured");
+  FailUnwritten(aborted);
+  for (int i = 0; i < 3; ++i) {
+    ASSERT_EQ(aborted.Start("fw_link", kLinkConfirm), "") << i;
+    aborted.Run(1);
+    ASSERT_FALSE(aborted.program.Abort(json::object(), aborted.now, kWall + aborted.now));
+    aborted.Run(0.5);
+  }
+  EXPECT_EQ(aborted.program.Export()["runs"][1]["result"], "aborted");
+  Writable(aborted);
+  EXPECT_EQ(aborted.layer_text, "");
+  EXPECT_EQ(aborted.restarts, 1);
+
+  FwMower before("measured");
+  FailUnwritten(before);
+  ASSERT_EQ(before.Start("fw_link", kLinkConfirm), "");
+  before.Run(1);
+  Layer disk;
+  disk.Set("tron_mcu", "measured_firmware", json::array({kEntry}));
+  FwMower after("measured", FwList(), disk, before.saved);
+  Writable(after);
+  EXPECT_EQ(after.layer_text, "");
+
+  FwMower once("measured");
+  FailUnwritten(once);
+  json end = once.PassRun();
+  ASSERT_TRUE(end.is_null()) << end.dump();
+  ASSERT_EQ(once.Start("fw_release", nullptr), "");
+  EXPECT_EQ(once.RunToEnd(2)["reason"], "RUN_AGAIN");
+  Writable(once);
+  EXPECT_EQ(once.Fw()["passed"], 1);
+  EXPECT_EQ(once.layer_text, "");
+}
+
+TEST(Firmware, EnoughPassedRunsEndTheWithdrawal) {
+  FwMower mower("measured");
+  FailUnwritten(mower);
+  for (int i = 0; i < 2; ++i) {
+    const json end = mower.PassRun();
+    ASSERT_TRUE(end.is_null()) << end.dump();
+    ASSERT_EQ(mower.Start("fw_release", nullptr), "");
+    mower.RunToEnd(2);
+  }
+  EXPECT_EQ(mower.Fw()["passed"], 2);
+  Writable(mower);
+  EXPECT_EQ(mower.layer_text, "not written");
+  EXPECT_EQ(mower.restarts, 0);
+}
+
 TEST(Firmware, ARealFailureNeedsTwoRunsAndTakesTheEntryBack) {
   FwMower mower("measured");
   mower.program.SetMeasureForce(true);

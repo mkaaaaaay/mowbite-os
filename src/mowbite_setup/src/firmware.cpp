@@ -258,6 +258,7 @@ void Program::EndMeasureRun(const std::string& result, const std::string& reason
     measure["failed"] = measure.value("failed", 0) + 1;
     const json entry = (*run)["entry"];
     if (Revoke(entry)) {
+      KeepRevoke(entry, true);
       events_.push_back({"SETUP", {{"what", "firmware_revoked"}, {"entry", entry}}});
       WantRestart();
     }
@@ -290,19 +291,26 @@ bool Program::Revoke(const json& entry) {
   return true;
 }
 
+void Program::KeepRevoke(const json& entry, bool due) {
+  json& measure = Measure();
+  json list = measure.value("revoke", json::array());
+  list.erase(std::remove(list.begin(), list.end(), entry), list.end());
+  if (due) list.push_back(entry);
+  measure["revoke"] = std::move(list);
+}
+
 void Program::RevokeFailed() {
-  const Step* step = FirmwareStep();
-  if (!step || !layer_set_) return;
-  const json list = layer_.Get(step->Word("node"), mowbite_api::kMeasuredFirmware);
-  if (!list.is_array()) return;
-  const json runs = MeasureRecord().value("runs", json::array());
-  for (const json& entry : list) {
-    const auto last = std::find_if(runs.rbegin(), runs.rend(),
-                                   [&entry](const json& run) { return run.value("entry", json()) == entry; });
-    if (last == runs.rend() || last->value("result", "") != "failed") continue;
-    if (Revoke(entry)) WantRestart();
+  if (!FirmwareStep() || !layer_set_) return;
+  const json due = MeasureRecord().value("revoke", json::array());
+  if (due.empty()) return;
+  bool listed = false;
+  for (const json& entry : due) listed = Revoke(entry) || listed;
+  if (listed) {
+    WantRestart();
     return;
   }
+  Measure()["revoke"] = json::array();
+  Changed();
 }
 
 // A step starts only with all its points confirmed: one that lists blade_removed had it confirmed.
@@ -782,6 +790,7 @@ void Program::BeginFirmware(const Step& step, double now, double wall) {
         {{"passed", passed}, {"needed", needed}}, wall);
     return;
   }
+  KeepRevoke(FirmwareEntry(), false);
   if (capabilities_.firmware_source != "none") {
     // Forced on listed or measured firmware: measured and kept for the export, nothing written.
     Pass(step, now, wall);

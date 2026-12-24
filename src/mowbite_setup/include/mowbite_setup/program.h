@@ -757,7 +757,9 @@ class Program {
   void EndMeasureRun(const std::string& result, const std::string& reason, double wall);
   // Takes the entry out of measured_firmware; true when it was there.
   bool Revoke(const json& entry);
-  // Takes out an entry whose last run failed: its withdrawal was not written, before this start perhaps.
+  // The withdrawals that are not on the disk yet are kept in the record: a run that failed adds one, enough passed runs
+  // take it out. RevokeFailed tries them again, after a restart too.
+  void KeepRevoke(const json& entry, bool due);
   void RevokeFailed();
   void TickOpening(double now, double wall);
   void BeginMeasured(double now, double wall);
