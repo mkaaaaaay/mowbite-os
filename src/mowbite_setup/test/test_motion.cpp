@@ -110,14 +110,16 @@ struct Mower {
       program.OnWorld(next);
     }
     const bool host = now >= silent_until && now >= gone_until;
-    if (hardware.emergency_reason != 0) armed = false;
+    if (hardware.emergency_reason != 0) emergency_seen = now;
+    const bool held = emergency_seen >= 0 && now - emergency_seen <= filter_lag;
+    if (held) armed = false;
     TurnBlade(motion, host);
     const auto command = program.CommandNow();
     if (command && motion) {
       EXPECT_LE(std::abs(command->linear) + std::abs(command->angular) * kTrack / 2, motion->max_linear + 1e-9);
       EXPECT_LE(std::abs(command->angular), motion->max_angular + 1e-9);
     }
-    if (command && host && world == "SETUP" && hardware.emergency_reason == 0) {
+    if (command && host && world == "SETUP" && !held) {
       const bool zero = command->linear == 0 && command->angular == 0;
       if (armed || zero) {
         armed = true;
@@ -557,6 +559,9 @@ struct Mower {
   std::string world = "IDLE";
   bool logic_takes = true;
   bool armed = true;
+  // How much later than the program mowbite_safety hears the end of an emergency, and when it stood last (s).
+  double filter_lag = 0;
+  double emergency_seen = -1;
   bool watchdog = true;
   bool swapped = false;
   bool keep = true;
@@ -1109,6 +1114,25 @@ TEST(Motion, AStopNotPressedInTimeAsksWithTheWheelsStanding) {
     EXPECT_EQ(mower.program.TakeLock().has_value(), std::string(answer) == "yes") << answer;
     mower.Run(0.1);
     EXPECT_FALSE(mower.program.CommandNow());
+  }
+}
+
+// mowbite_safety hears the end of an emergency a little later than the program: a zero before that arms nothing.
+TEST(Motion, TheZeroBeforeTheMoveOutlastsTheEndOfAnEmergency) {
+  for (const char* step : {"wheels", "no_command"}) {
+    Mower mower;
+    mower.filter_lag = 0.2;
+    mower.Latch(Bit("HIGH_LEVEL"));
+    mower.Run(1);
+    mower.hardware.emergency_reason = 0;
+    mower.Step();
+    ASSERT_EQ(mower.Start(step), "");
+    bool turned = false;
+    for (const double end = mower.now + 2; mower.now < end && !turned;) {
+      mower.Step();
+      turned = mower.wheel_left != 0 || mower.wheel_right != 0;
+    }
+    EXPECT_TRUE(turned) << step;
   }
 }
 

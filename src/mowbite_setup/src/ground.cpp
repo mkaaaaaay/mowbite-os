@@ -221,12 +221,7 @@ void Program::TickGround(double now, double wall) {
                                                        : Speed(step));
   switch (run.drive) {
     case Drive::kEnter:
-      if (world_.state == "SETUP") {
-        BeginGroundPart(now, wall);
-      } else if (elapsed > kEnterWait) {
-        DriveFail("LOGIC_REFUSED", "The logic did not take SETUP, it is in " + world_.state,
-                  {{"mower_state", world_.state}}, now, wall);
-      }
+      if (InSetup(now, wall)) BeginGroundPart(now, wall);
       return;
     case Drive::kRunUp: {
       if (press && TakeTrigger(part, now)) {

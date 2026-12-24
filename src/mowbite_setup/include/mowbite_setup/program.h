@@ -475,6 +475,8 @@ class Program {
     // return of the driver, the last setup.keep, the command, when the wheels began to move, a service asked for.
     Drive drive = Drive::kEnter;
     double drive_began = 0;
+    // Since when the logic is in SETUP while the drive is in kEnter, below 0: it is not.
+    double setup_since = -1;
     double drive_wall = 0;
     double trigger = -1;
     // The trigger on the clock of the driver (hw/silence silent_from, the stamp of hw/status), below 0 for none.
@@ -838,6 +840,8 @@ class Program {
   bool TakeTrigger(const Part& part, double now);
   void NoteTrigger(double now);
   void NoteStop(const Hardware& hardware, double now);
+  // kEnter of a step that turns the wheels: whether they may start now (kArmZero); fails the step without SETUP.
+  bool InSetup(double now, double wall);
   void EnterDrive(Drive drive, double now, double wall);
   void NextPass(double now, double wall);
   void DriveFail(const std::string& reason, const std::string& message, json fields, double now, double wall);

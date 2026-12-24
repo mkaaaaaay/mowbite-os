@@ -249,6 +249,20 @@ void Program::BeginDrive(double now, double wall) {
   EnterDrive(Drive::kEnter, now, wall);
 }
 
+bool Program::InSetup(double now, double wall) {
+  Run& run = *run_;
+  if (world_.state != "SETUP") {
+    run.setup_since = -1;
+    if (now - run.drive_began > kEnterWait) {
+      DriveFail("LOGIC_REFUSED", "The logic did not take SETUP, it is in " + world_.state,
+                {{"mower_state", world_.state}}, now, wall);
+    }
+    return false;
+  }
+  if (run.setup_since < 0) run.setup_since = now;
+  return now - run.setup_since >= kArmZero;
+}
+
 void Program::EnterDrive(Drive drive, double now, double wall) {
   Run& run = *run_;
   run.drive = drive;
@@ -471,12 +485,9 @@ void Program::TickDrive(double now, double wall) {
   const double speed = Speed(step);
   switch (run.drive) {
     case Drive::kEnter:
-      if (world_.state == "SETUP") {
+      if (InSetup(now, wall)) {
         if (!step.parts.empty()) run.part_states[run.part] = "waiting";
         EnterDrive(Drive::kRunUp, now, wall);
-      } else if (elapsed > kEnterWait) {
-        DriveFail("LOGIC_REFUSED", "The logic did not take SETUP, it is in " + world_.state,
-                  {{"mower_state", world_.state}}, now, wall);
       }
       return;
     case Drive::kRunUp:
@@ -730,12 +741,9 @@ void Program::TickWheels(double now, double wall) {
   const bool stood = Standing(now) && still_since_ >= run.drive_began;
   switch (run.drive) {
     case Drive::kEnter:
-      if (world_.state == "SETUP") {
+      if (InSetup(now, wall)) {
         run.part_states[run.part] = "waiting";
         EnterDrive(Drive::kRunUp, now, wall);
-      } else if (elapsed > kEnterWait) {
-        DriveFail("LOGIC_REFUSED", "The logic did not take SETUP, it is in " + world_.state,
-                  {{"mower_state", world_.state}}, now, wall);
       }
       return;
     case Drive::kRunUp:

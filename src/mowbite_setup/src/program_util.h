@@ -20,6 +20,9 @@ constexpr double kNoData = 3.0;
 // first command (s).
 constexpr double kEnterWait = 2.0;
 constexpr double kStartWait = 3.0;
+// Once the logic is in SETUP the zero of kEnter goes out this long before the wheels turn: a zero that comes before
+// mowbite_safety has seen the emergency end, or before the logic passes it, arms nothing (s).
+constexpr double kArmZero = 0.3;
 // The driver answers hw/silence and hw/end within this time (s).
 constexpr double kServiceWait = 2.0;
 // The emergency of the trigger stands within this time once the wheels or the blade have to stand still no longer (s).
