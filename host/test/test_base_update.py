@@ -1,11 +1,14 @@
 """Tests of base systems over the app (base_update.py): the gate, the hold over the restarts, confirm, the way back and
-what follows the owner into the other system, against a stand-in for base_write.py and base_init.sh.
+what follows the owner into the other system, against a stand-in for base_write.py and base_init.sh; RealWriterTest runs
+base_write.py itself with packages of make-update.py.
 
   python3 -I host/test/test_base_update.py
 """
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tarfile
 import threading
@@ -17,6 +20,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "boot"))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import support  # noqa: E402
+import test_base_write as real  # noqa: E402
 from mowbite_host import Refused, base, base_update, bundle, compat, files, kernel_update, ssh  # noqa: E402
 from test_kernel_update import K11, K12, VENDOR, FakeTron, KernelBase  # noqa: E402
 from test_updater import A  # noqa: E402
@@ -625,6 +630,159 @@ class CarryTest(BaseBase):
             with self.assertRaises(Refused):
                 call()
         self.assertEqual(len(told), 4)
+
+
+
+class RealBase(FakeBase):
+    """base_write.py on the folders root of a mower, and what base_init.sh does at a start."""
+
+    # Without the GB that stays free on a mower.
+    RUN = ("import importlib.util, sys; spec = importlib.util.spec_from_file_location('base_write', sys.argv[1]); "
+           "bw = importlib.util.module_from_spec(spec); spec.loader.exec_module(bw); bw.SPARE = 0; "
+           "sys.exit(bw.main(sys.argv[2:]))")
+
+    def __init__(self, root):
+        super().__init__()
+        self.root = root
+        self.runs()
+
+    def tree(self, *parts):
+        return os.path.join(self.root, *(("systems", self.system) if self.system else ()), *parts)
+
+    def runs(self):
+        at = f"/systems/{self.system}" if self.system else "/"
+        real.write(self.tree(), {"proc/self/mountinfo": f"1 1 179:6 {at} / rw - ext4 /dev/mmcblk0p6 rw\n"})
+
+    def __call__(self, argv, timeout=30, **how):
+        if argv[0] != sys.executable:
+            return FakeTron.__call__(self, argv, timeout, **how)
+        self.calls.append("base_" + argv[3])
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", self.RUN, os.path.join(real.PROGRAMS, "base_write.py"),
+                               *argv[3:]], env={**os.environ, "BASE_WRITE_ROOT": self.tree()}, capture_output=True,
+                              text=True, timeout=60)
+        return done.returncode, done.stdout, done.stderr
+
+    def selected(self):
+        path = os.path.join(self.root, "systems/select")
+        return [line.split() for line in real.read(path).splitlines()] if os.path.exists(path) else []
+
+    def restart(self):
+        FakeTron.restart(self)
+        rows, self.system = self.selected(), None
+        for row in rows:
+            if int(row[1]) > 0:
+                self.system, row[1] = row[0], str(int(row[1]) - 1)
+                break
+        if self.system:
+            real.write(self.root, {"systems/select": "".join(" ".join(row) + "\n" for row in rows)})
+            if not os.path.islink(self.tree(".partition")):
+                os.rmdir(self.tree(".partition"))
+                os.symlink(self.root, self.tree(".partition"))
+        self.runs()
+
+
+class RealWriterTest(BaseBase):
+    """The same ways with base_write.py in place of its stand-in."""
+
+    def setUp(self):
+        super().setUp()
+        self.mower = os.path.join(self.root, "mower")
+        self.signers = {"etc/mowbite/allowed_signers": f'mowbite namespaces="mowbite-host" {self.public()} test\n'}
+        real.write(self.mower, {**real.OLD_FILES, **self.signers})
+        os.makedirs(os.path.join(self.mower, "usr/sbin"))
+        os.symlink("../lib/systemd/systemd", os.path.join(self.mower, "usr/sbin/init"))
+        self.write(os.path.join(self.paths.host_seed, "bundle.json"),
+                   json.dumps({"format": 2, "component": "host", "revision": "5eed", "serial": 5000}))
+        boot, running = self.tron.boot, self.tron.running
+        self.tron = RealBase(self.mower)
+        self.tron.boot, self.tron.running = boot, running
+        self.updater = self.host()
+
+    def real_package(self, serial=2000):
+        folder = os.path.join(self.root, f"build-{serial}")
+        real.write(os.path.join(folder, "tree"), {**real.NEW_FILES, **self.signers, "usr/lib/mowbite-host/bundle.json":
+                                                  json.dumps({"serial": serial})})
+        with tarfile.open(os.path.join(folder, "all.tar"), "w", format=tarfile.PAX_FORMAT) as tar:
+            tar.add(os.path.join(folder, "tree"), ".")
+        done = subprocess.run([sys.executable, "-I", real.MAKE, os.path.join(folder, "all.tar"), folder, "900"],
+                              capture_output=True, text=True, check=True)
+        path = shutil.move(done.stdout.split(":")[0], self.paths.inbox)
+        support.sign(path, self.key, "mowbite-base")
+        return os.path.basename(path)[len("mowbite-base-"):-len(".tar")]
+
+    def install_real(self, serial=2000):
+        revision = self.real_package(serial)
+        self.updater.check(fetch=True)
+        self.assertEqual(self.base_shown()["available"]["revision"], revision)
+        self.updater.start_base(confirm=True)
+        self.updater.join()
+        self.assertEqual(self.tron.selected()[0], [revision, "1", "trial"])
+        return revision
+
+    def test_installed_confirmed_and_back_again(self):
+        self.updater.check(fetch=True)
+        shown = self.base_shown()
+        self.assertEqual((shown["running"]["revision"], shown["running"]["version"], shown["previous"]),
+                         (base.INSTALLER, "1", None))
+        revision = self.install_real()
+        self.assertTrue(self.updater.status()["base_trial_hold"])
+        self.restart()
+        self.assertEqual(self.tron.system, revision)
+        last = self.settle_base()
+        self.assertEqual((last["result"], last["revision"]), ("installed", revision))
+        self.assertEqual(self.tron.selected(), [[revision, str(real.bw.TRIES), "kept"]])
+        shown = self.base_shown()
+        self.assertEqual((shown["running"], shown["previous"]["revision"]),
+                         ({"revision": revision, "date": 2000, "version": "2"}, base.INSTALLER))
+        self.assertFalse(self.updater.status()["base_trial_hold"])
+        # What the owner closes in the new system is closed in the one before as well.
+        shadow = real.read(self.tron.tree("etc/shadow"))
+        real.write(self.tron.tree(), {"etc/shadow": shadow.replace("$6$old$hash", "$6$new$hash"),
+                                      "etc/hostname": "tron-8\n"})
+        self.updater.base_changed()
+        self.rounds(lambda: "$6$new$hash" in real.read(self.mower, "etc/shadow"))
+        self.rounds(lambda: real.read(self.mower, "etc/hostname") == "tron-8\n")
+        # Back by hand.
+        self.updater.rollback_base(confirm=True)
+        self.updater.join()
+        self.restart()
+        self.assertIsNone(self.tron.system)
+        self.assertEqual(self.settle_base()["result"], "installed")
+        self.assertEqual(self.base_shown()["running"]["revision"], base.INSTALLER)
+        self.assertFalse(self.held() or self.updater.busy())
+
+    def test_one_that_is_not_healthy_goes_back_and_is_told(self):
+        revision = self.install_real()
+        self.restart(os_runs=False)
+        self.write(self.paths.uptime, f"{base.TIMES['check_s'] + 1}.00 50.00\n")
+        self.settle_base()
+        self.assertEqual([row for row in self.tron.selected() if int(row[1])], [])
+        self.restart()
+        self.assertIsNone(self.tron.system)
+        last = self.settle_base()
+        self.assertEqual((last["result"], last["reason"], last["revision"]),
+                         ("rolled_back", "BASE_FELL_BACK", revision))
+        self.assertFalse(self.held())
+
+    def test_one_that_hung_is_told_by_the_writer(self):
+        revision = self.install_real()
+        # Its one start never reached the host; the battery came off.
+        self.tron.restart()
+        self.assertEqual(self.tron.system, revision)
+        self.restart()
+        self.assertIsNone(self.tron.system)
+        self.assertEqual(self.settle_base()["reason"], "BASE_FELL_BACK")
+
+    def test_the_next_one_from_a_confirmed_one(self):
+        first = self.install_real()
+        self.restart()
+        self.settle_base()
+        second = self.install_real(3000)
+        self.assertEqual(self.tron.selected(), [[second, "1", "trial"], [first, str(real.bw.TRIES), "kept"]])
+        self.restart()
+        self.assertEqual((self.settle_base()["result"], self.tron.system), ("installed", second))
+        self.assertEqual(self.base_shown()["running"]["revision"], second)
+        self.assertNotIn(first, os.listdir(os.path.join(self.mower, "systems")))
 
 
 if __name__ == "__main__":
