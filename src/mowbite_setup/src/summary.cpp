@@ -122,8 +122,8 @@ std::vector<Refusal> Program::SummaryProblems(double now) const {
     problems.push_back(Refuse("BUSY", "The OS restarts", {{"state", "RESTART"}}));
   } else if (world_.state != "IDLE") {
     problems.push_back(Refuse("BUSY", "The mower is not in IDLE", {{"state", world_.state}}));
-  } else if (hardware_.hold) {
-    problems.push_back(Refuse("BUSY", "An update holds the mower"));
+  } else if (auto held = HoldRefused()) {
+    problems.push_back(std::move(*held));
   } else if (learning_) {
     problems.push_back(Refuse("BUSY", "The driver learns its inputs"));
   }

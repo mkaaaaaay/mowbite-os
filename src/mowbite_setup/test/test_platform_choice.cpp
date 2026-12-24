@@ -178,6 +178,11 @@ TEST(PlatformChoice, TheRestartWaitsForAMowerAtRest) {
   ASSERT_TRUE(refusal);
   EXPECT_EQ(refusal->reason, "BUSY");
   bench.program.OnHardware(Hardware(), 2);
+  mowbite_hold::FirmwareHold hold;
+  hold.closed = true;
+  bench.program.SetFirmwareHold(hold);
+  EXPECT_FALSE(bench.program.TakePlatform(2));
+  bench.program.SetFirmwareHold({});
   EXPECT_EQ(bench.program.TakePlatform(2), "nx60i");
 }
 

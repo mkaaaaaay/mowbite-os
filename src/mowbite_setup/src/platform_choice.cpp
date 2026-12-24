@@ -82,7 +82,7 @@ std::optional<std::string> Program::TakePlatform(double now) {
   if (!choice_ || layer_dirty_ || layer_pending_ || settings_due_) return std::nullopt;
   if (choice_failed_ >= 0 && now - choice_failed_ < kLayerRetry) return std::nullopt;
   // The mower may have moved on since the choice: the restart asks for the same as the choice did.
-  if (!platform_.empty() && (hardware_.hold || world_.state != "IDLE")) return std::nullopt;
+  if (!platform_.empty() && (HoldRefused() || world_.state != "IDLE")) return std::nullopt;
   restart_wanted_ = false;
   restart_sent_ = now;
   return std::exchange(choice_, std::nullopt);

@@ -752,13 +752,14 @@ void Program::LayerWritten(bool written, double now, double wall) {
 bool Program::RestartAllowed(double now) const {
   // Without drivers there is no hw/status and nothing can move: the restart of the step hardware needs IDLE and the
   // restart hold released, as mowbite-host asks for.
+  if (HoldRefused()) return false;
   if (HardwareRestart() && !drivers_on_) return world_.state == "IDLE" && !world_.restart_held;
   const uint32_t reason = hardware_.emergency_reason;
   const bool learning = (reason & LearningBit()) != 0;
   uint32_t allowed = learning ? LearningBit() | LatchBit() : 0;
   // Firmware the driver does not let drive stays latched over any restart.
   if ((reason & FirmwareBit()) != 0) allowed |= FirmwareBit() | LatchBit();
-  return Fresh(hardware_at_, now, kFresh) && !hardware_.hold && world_.state == "IDLE" && (reason & ~allowed) == 0;
+  return Fresh(hardware_at_, now, kFresh) && world_.state == "IDLE" && (reason & ~allowed) == 0;
 }
 
 void Program::WantRestart() {

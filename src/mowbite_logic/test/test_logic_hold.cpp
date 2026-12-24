@@ -205,6 +205,15 @@ TEST(LogicHold, ContinueIsRefused) {
   EXPECT_FALSE(Enabled(core, "mowing.continue"));
   EXPECT_EQ(core.OnAction(kContinue), ActionResult::kRejected);
   ExpectHold(Find(core.TakeEvents(), "MOWING_REFUSED"), "MOWING_REFUSED");
+  // The firmware hold alone, before the driver shows it.
+  core.SetHold(0);
+  ASSERT_TRUE(Enabled(core, "mowing.continue"));
+  core.SetFirmwareHold(true);
+  EXPECT_FALSE(Enabled(core, "mowing.continue"));
+  EXPECT_EQ(core.OnAction(kContinue), ActionResult::kRejected);
+  const auto events = core.TakeEvents();
+  ASSERT_TRUE(Find(events, "MOWING_REFUSED"));
+  EXPECT_EQ(Find(events, "MOWING_REFUSED")->details["reason"], "FIRMWARE_LOCKED");
   // Stopping still works.
   EXPECT_EQ(core.OnAction(kAbort), ActionResult::kDone);
 }

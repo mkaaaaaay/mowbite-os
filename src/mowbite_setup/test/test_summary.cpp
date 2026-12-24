@@ -331,6 +331,12 @@ TEST(Summary, ADriverThatDoesNotTakeItLeavesTheLockClosed) {
 
 TEST(Summary, StoppedOrWithoutRestartItGivesTheFileBack) {
   Bench bench;
+  mowbite_hold::FirmwareHold hold;
+  hold.closed = true;
+  bench.program->SetFirmwareHold(hold);
+  EXPECT_EQ(bench.Blocked(), std::vector<std::string>{"FIRMWARE_LOCKED"});
+  EXPECT_EQ(bench.Start(), "FIRMWARE_LOCKED");
+  bench.program->SetFirmwareHold({});
   // An emergency after the start holds the restart back.
   ASSERT_EQ(bench.Start(), "");
   bench.hardware.emergency_reason = EmergencyBit("STOP");
