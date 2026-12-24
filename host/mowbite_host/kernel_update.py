@@ -1,9 +1,9 @@
 """The part of updater.Updater for the kernel of a Tron: offered beside the components as kernel of update.status,
 installed only on update.start with confirm, never by itself.
 
-boot keeps the fixed kernel, of the vendor or the installer; kernel-write puts the kernel of the app into recovery and selects it
-with one start. The update: verifying (signature for mowbite-kernel, platform), unpacking (kernel-write stage),
-waiting_gate (MowBite OS idles on its charging contacts and charges, no mowing job is open, the battery holds
+boot keeps the fixed kernel, of the vendor or the installer; kernel-write puts the kernel of the app into recovery and
+selects it with one start. The update: verifying (signature for mowbite-kernel, platform), unpacking (kernel-write
+stage), waiting_gate (MowBite OS idles on its charging contacts and charges, no mowing job is open, the battery holds
 battery_min, the hold is granted), switching (kernel-write recovery, then the restart), checking under the new kernel
 until the host confirmed it or the mower is back on the fixed one. A rollback deselects and restarts through the same
 gate; nothing is written for it.
@@ -397,10 +397,11 @@ class KernelUpdates:
             return str(error)
         return None if code == 0 else str(err or code)
 
-    # From mowbite-update recover, before MowBite OS starts: a kernel on trial without an update is taken up, and
-    # the OS starts held while an update waits. What fails here does not keep the recovery of the OS from running.
+    # From mowbite-update recover, before MowBite OS starts: a kernel or a base system on trial without an update is
+    # taken up, and the OS starts held while an update waits. What fails here does not keep the recovery of the OS from
+    # running.
     def kernel_at_boot(self):
-        for step in (lambda: self._kernel_adopt(self._kernel_look()), self.kernel_hold_at_boot):
+        for step in (lambda: self._kernel_adopt(self._kernel_look()), self._base_adopt, self.kernel_hold_at_boot):
             try:
                 step()
             except OSError as error:

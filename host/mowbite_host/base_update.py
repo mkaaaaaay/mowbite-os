@@ -5,11 +5,12 @@ the health are those of a kernel update (kernel_update.py); only one of the two 
 base_write.py puts the package beside the system that runs and selects it with one start (base.py). The update:
 verifying, unpacking (stage), waiting_gate, switching (choose, then the restart), checking in the new system until the
 host confirmed it or the mower is back in the system before. From the switch until the result the update waits in
-base.json beside update.json, and MowBite OS stays held.
+base.json beside update.json, and MowBite OS stays held. A switch that fails takes back only its own choice (withdraw):
+the system that runs stays the one that starts.
 
 A system on trial that is not healthy check_s after its start gets a note and a restart: its one start is used, so the
-system before starts. base_init.sh does the same without the host. A confirmed system is confirmed again at each healthy
-start, which gives it all its starts back.
+system before starts. base_init.sh does the same without the host. A confirmed system is confirmed again at each start
+the host lives through, which gives it all its starts back; whether MowBite OS runs says nothing about it.
 
 What the owner closes stays closed over every way back: base_changed() is called after each change of SSH, the password
 of root and the files of the broker, and carry brings them into every system that may still start, again and again until
@@ -45,11 +46,14 @@ class BaseUpdates:
         self._base_again = 0.0
         # Once per start of the host: base_write settled what the last starts left, and a fall back was looked for.
         self._base_settled = self._base_looked = not base.second_system(self.paths)
+        # Set while nothing of an earlier update is being cleaned up: an update waits for it before it unpacks.
+        self._base_tidy = threading.Event()
+        self._base_tidy.set()
         self._base_carry = False
         self._base_carry_at = 0.0
         self._base_carrier = None
-        # last_t: when base_write noted the last end of a system this host has told.
-        self.state["base"] = {"installed_at": None, "blocked": {}, "fallback": None, "last_t": None,
+        # confirmed: when, by revision; last_t: when base_write noted the last end of a system this host has told.
+        self.state["base"] = {"confirmed": {}, "blocked": {}, "fallback": None, "last_t": None,
                               **(self.state.get("base") or {})}
 
     def _base_look(self, fresh=False):
@@ -111,7 +115,7 @@ class BaseUpdates:
         return {"id": BASE, "name": NAME, "running": base.info(seen.get("running"), seen),
                 "available": self._available(BASE, self.platform()),
                 "previous": back and base.info(back.get("id"), back),
-                "installed_at": entry["installed_at"], "auto": False,
+                "installed_at": entry["confirmed"].get(base.revision(seen.get("running"))), "auto": False,
                 "fallback": fallback and {key: fallback.get(key) for key in ("reason", "revision", "t")},
                 "times": dict(base.TIMES), "restart": self._base_restart}
 
@@ -208,6 +212,7 @@ class BaseUpdates:
         self._set_phase("verifying", component=BASE, revision=candidate["revision"])
         self._check_base_fits(candidate)
         self._check_abort()
+        self._base_tidy.wait()
         self._set_phase("unpacking")
         staged = self._base_call("stage", candidate["path"])
         if (staged.get("id"), staged.get("serial")) != (candidate["revision"], candidate["serial"]):
@@ -241,7 +246,7 @@ class BaseUpdates:
         except Exception:
             # Selected without a restart to follow, the new system would start unwatched at the next one.
             if op == "install":
-                self._base_try("deselect")
+                self._base_try("withdraw")
             raise
 
     # Tells restart, sees to the hold and restarts the mower into system (new or before); False when it failed.
@@ -329,56 +334,76 @@ class BaseUpdates:
             self._base_at_start()
         self._base_tell()
 
+    # A system on trial with no update waiting for it (chosen by hand, or left by a switch that could not take it back)
+    # is judged like the one of an update. True when it is taken up now.
+    def _base_adopt(self):
+        if self._base_waits is not None or not base.second_system(self.paths):
+            return False
+        seen = self._base_look()
+        if not self._base_on_trial():
+            return False
+        self._base_note({"op": "install", "revision": seen["running"],
+                         "from": base.revision((seen.get("back") or {}).get("id")), "checks": [], "boot": "",
+                         "done": True})
+        print(f"base: {seen['running']} runs on trial with no update that waits for it", flush=True)
+        return True
+
+    # Whether base_write noted an end of a system that this host has not told yet.
+    def _base_ended_anew(self, seen):
+        last = seen.get("last")
+        return isinstance(last, dict) and last.get("t") != self.state["base"]["last_t"]
+
     def _base_at_start(self):
         seen = self._base_look()
         if seen is None:
             return
-        if self._base_on_trial():
-            # Chosen by hand: judged like the one of an update.
-            self._base_note({"op": "install", "revision": seen["running"], "from": base.INSTALLER, "checks": [],
-                             "boot": "", "done": True})
+        if self._base_adopt():
             self._keep_hold()
             self._changed()
             return
         last = seen.get("last")
-        if isinstance(last, dict) and last.get("t") != self.state["base"]["last_t"]:
+        if self._base_ended_anew(seen):
             reason = self._base_back(seen, last.get("id") or "")
             print(f"base: {last.get('id')} used up its starts, {reason}: {base.revision(seen.get('running'))} runs",
                   flush=True)
             self._changed()
-        if seen.get("fresh") is not None:
-            # What an update had unpacked when the power went at its gate: nothing goes on with it.
-            self._base_try("cleanup")
-        if seen.get("running") is not None and seen.get("kept") == seen["running"]:
-            threading.Thread(target=self._confirm_base_again, args=(seen["running"],), name="base-confirm",
-                             daemon=True).start()
+        self._base_tidy.clear()
+        threading.Thread(target=self._base_started, args=(seen,), name="base-start", daemon=True).start()
 
-    # A healthy start of a confirmed system gives it all its starts again. Under the lock, so that no update chooses
-    # another system meanwhile.
+    # Beside the main loop, a whole system may have to be removed: what earlier updates left goes, also what the power
+    # cut off while it was unpacked. Then a confirmed system gets all its starts again.
+    def _base_started(self, seen):
+        try:
+            self._base_try("cleanup")
+        finally:
+            self._base_tidy.set()
+        if seen.get("running") is not None and seen.get("kept") == seen["running"]:
+            self._confirm_base_again(seen["running"])
+
+    # The host ran for the stable time: this start of the system went well. MowBite OS counts for nothing here, it may
+    # be off or halted for days. Under the lock, so that no update chooses another system meanwhile.
     def _confirm_base_again(self, revision):
-        ok, line = self._healthy_since_restart(lambda: self._uptime() >= CONFIRM_UNTIL, needed=())
-        while ok:
+        time.sleep(self.installer.health.stable)
+        while True:
             with self._lock:
                 if not self.busy():
                     self._base_try("confirm", revision)
                     return
             if self._uptime() >= CONFIRM_UNTIL:
-                line = "an update runs"
-                break
+                print("base: not confirmed again: an update runs", flush=True)
+                return
             time.sleep(kernel_update.START_EVERY)
-        print(f"base: not confirmed again: {line}", flush=True)
 
     # The system revision did not stay: why (KERNEL_FALLBACK), kept as fallback of the status and for the event; what it
     # left goes, and the revision is not offered by itself again.
     def _base_back(self, seen, revision):
         noted = (files.read_json(self.paths.base_unhealthy) or {}).get("revision")
         reason = "UNHEALTHY" if noted == revision else "COUNT_EXHAUSTED"
-        self._base_try("cleanup")
         files.remove(self.paths.base_unhealthy)
         with self._lock:
             self.state["base"].update(
                 fallback={"reason": reason, "revision": revision, "t": int(time.time()), "told": False},
-                installed_at=None, last_t=(seen.get("last") or {}).get("t"))
+                last_t=(seen.get("last") or {}).get("t"))
             self._save_or_log()
         self._block(BASE, revision, "BASE_FELL_BACK", "rolled_back")
         return reason
@@ -415,14 +440,15 @@ class BaseUpdates:
             elif running == revision:
                 self._base_looked = True
                 leaving = self._judge_base(revision, waits.get("checks") or ())
-            elif waits.get("done") is not True and last.get("id") != revision:
+            elif waits.get("done") is not True and not (last.get("id") == revision and self._base_ended_anew(seen)):
                 # Cut off before the new system was selected: nothing fell back.
-                self._base_try("deselect")
+                self._base_try("withdraw")
                 self._base_try("cleanup")
                 self._finish("failed", "INTERRUPTED", f"the switch to {revision} was cut off", BASE, revision)
             else:
                 self._base_looked = True
                 reason = self._base_back(seen, revision)
+                self._base_try("cleanup")
                 self._finish("rolled_back", "BASE_FELL_BACK", f"{revision} did not stay, {reason}: {running} runs",
                              BASE, revision)
         except Refused as why:
@@ -480,7 +506,7 @@ class BaseUpdates:
                 return True
         if install:
             self._keep_hold()
-            self._base_try("deselect")
+            self._base_try("withdraw")
             self._base_try("cleanup")
         self._finish("failed", "INTERRUPTED", f"the restart for {revision} did not come" if done else
                      f"the switch to {revision} was cut off", BASE, revision)
@@ -493,8 +519,6 @@ class BaseUpdates:
             self._finish("failed", reason, f"{running} runs, not {target}", BASE, target)
             return
         self._base_try("cleanup")
-        with self._lock:
-            self.state["base"]["installed_at"] = None
         if left:
             self._block(BASE, left, "ROLLED_BACK_BY_HAND", "rolled_back")
         self._finish("installed", None, f"back in the base system {target}", BASE, target)
@@ -511,7 +535,10 @@ class BaseUpdates:
                 ok, line = False, str(why)
         if ok:
             with self._lock:
-                self.state["base"].update(installed_at=int(time.time()), fallback=None)
+                entry, before = self.state["base"], (self._base_waits or {}).get("from")
+                entry["confirmed"] = {**{key: t for key, t in entry["confirmed"].items() if key == before},
+                                      revision: int(time.time())}
+                entry["fallback"] = None
             self._finish("installed", None, line, BASE, revision)
             return False
         if self._base_on_trial() and self._base_send_back(revision, line):

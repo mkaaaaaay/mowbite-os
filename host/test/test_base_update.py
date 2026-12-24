@@ -102,12 +102,16 @@ class FakeBase(FakeTron):
         self.same = True
         return {"same": True}
 
+    def _base_withdraw(self):
+        if self.trial is not None and self.system == self.trial:
+            return "TRIAL_RUNNING"
+        self.select, self.trial = [x for x in self.select if x[2] == "kept"], None
+        return {"id": self.select[0][0] if self.select else None}
+
     def _base_deselect(self):
-        kept = [x for x in self.select if x[2] == "kept"]
-        if len(kept) == len(self.select):
-            kept, self.kept = [], None
-        self.select, self.trial = kept, None
-        return {"id": kept[0][0] if kept else None}
+        self.select = [x for x in self.select if x[2] == "kept" and x[0] != self.system]
+        self.trial, self.kept = None, self.select[0][0] if self.select else None
+        return {"id": self.kept}
 
     def _base_cleanup(self):
         keep = {None, self.system, self.kept, *(x[0] for x in self.select)}
@@ -390,6 +394,40 @@ class UpdateTest(BaseBase):
             self.assertEqual((last["reason"], self.tron.reboots), (reason, 0), step)
             self.assertFalse(self.held() or self.updater.busy() or self.tron.select)
 
+    def test_a_second_update_that_fails_leaves_the_confirmed_system_selected(self):
+        for step in ("base_stage", "base_choose"):
+            self.setUp()
+            self.in_b1()
+            self.tron.refuse[step] = "OWN_MISSING"
+            self.assertEqual(self.install_base(B2, serial=300)["reason"], "BASE_WRITE_FAILED", step)
+            self.assertEqual((self.tron.select, self.tron.reboots), ([(B1, TRIES, "kept")], 1), step)
+            self.restart()
+            self.assertEqual((self.tron.system, self.base_shown()["fallback"]), (B1, None), step)
+
+    def test_a_second_update_cut_off_leaves_the_confirmed_system_selected(self):
+        self.in_b1()
+        self.install_base(B2, serial=300)
+        # The power went while it was chosen.
+        self.tron.select, self.tron.trial = [(B1, TRIES, "kept")], None
+        files.write_json(self.paths.base_pending, {**files.read_json(self.paths.base_pending), "done": False})
+        self.restart()
+        self.assertEqual(self.settle_base()["reason"], "INTERRUPTED")
+        self.assertEqual((self.tron.system, [x[0] for x in self.tron.select]), (B1, [B1]))
+        self.assertFalse(self.held())
+
+    def test_a_second_update_that_falls_back_ends_in_the_confirmed_system(self):
+        self.in_b1()
+        installed = self.base_shown()["installed_at"]
+        self.install_base(B2, serial=300)
+        self.tron.restart()
+        self.assertEqual(self.tron.system, B2)
+        self.restart()
+        last = self.settle_base()
+        self.assertEqual((last["reason"], last["revision"], self.tron.system), ("BASE_FELL_BACK", B2, B1))
+        shown = self.base_shown()
+        self.assertEqual((shown["running"]["revision"], shown["installed_at"]), (B1, installed))
+        self.assertIsNotNone(installed)
+
     def test_a_refusal_of_the_writer_has_its_reason(self):
         for code, reason in (("SIGNATURE", "BAD_SIGNATURE"), ("SPACE", "UPDATE_NO_SPACE"), ("PACKAGE", "BAD_BUNDLE")):
             self.setUp()
@@ -411,6 +449,20 @@ class UpdateTest(BaseBase):
         self.assertEqual((last["result"], last["reason"]), ("failed", "INTERRUPTED"))
         self.assertIsNone(self.base_shown()["fallback"])
         self.assertIsNone(self.tron.fresh)
+
+    def test_an_end_told_before_speaks_for_no_later_update(self):
+        self.install_base()
+        self.tron.restart()
+        self.restart()
+        self.assertEqual(self.settle_base()["reason"], "BASE_FELL_BACK")
+        self.updater.check(fetch=True)
+        self.updater.start_base(revision=B1, confirm=True)
+        self.updater.join()
+        self.tron.select, self.tron.trial = [], None
+        files.write_json(self.paths.base_pending, {**files.read_json(self.paths.base_pending), "done": False})
+        self.restart()
+        last = self.settle_base()
+        self.assertEqual((last["result"], last["reason"]), ("failed", "INTERRUPTED"))
 
     def test_a_restart_that_does_not_come_is_asked_for_once_more(self):
         self.install_base()
@@ -438,7 +490,7 @@ class UpdateTest(BaseBase):
     def test_what_an_update_left_unpacked_goes(self):
         self.tron.fresh = B1
         self.settle_base()
-        self.assertIsNone(self.tron.fresh)
+        self.rounds(lambda: self.tron.fresh is None)
 
 
 class OneAtATimeTest(BaseBase):
@@ -542,6 +594,33 @@ class StartTest(BaseBase):
         self.rounds(lambda: self.tron.select == [(B1, TRIES, "kept")])
         self.assertFalse(self.held())
 
+    def test_the_starts_come_back_also_where_the_os_does_not_run(self):
+        self.in_b1()
+        for _ in range(TRIES + 1):
+            self.restart(os_runs=False)
+            self.assertEqual(self.tron.system, B1)
+            self.rounds(lambda: self.tron.select == [(B1, TRIES, "kept")])
+        self.assertIsNone(self.base_shown()["fallback"])
+
+    def test_an_update_waits_until_the_rest_of_the_last_one_is_gone(self):
+        self.in_b1()
+        self.restart()
+        gone, real = threading.Event(), self.tron._base_cleanup
+
+        def slow():
+            gone.wait(5)
+            return real()
+        with mock.patch.object(self.tron, "_base_cleanup", slow):
+            self.updater.base_due()
+            self.base_package(B2, serial=300)
+            self.updater.check(fetch=True)
+            self.updater.start_base(confirm=True)
+            time.sleep(0.1)
+            self.assertNotIn("base_stage", self.tron.calls[-3:])
+            gone.set()
+            self.updater.join()
+        self.assertEqual(self.tron.select[0], (B2, 1, "trial"))
+
     def test_a_confirmed_system_that_used_up_its_starts_is_told(self):
         self.in_b1()
         self.tron.select = [(B1, 0, "kept")]
@@ -553,11 +632,21 @@ class StartTest(BaseBase):
     def test_a_system_chosen_by_hand_is_judged_too(self):
         self.tron.systems[B3] = {"base": 12, "serial": 300}
         self.tron.trial, self.tron.select = B3, [(B3, 1, "trial")]
-        self.restart()
+        self.restart(os_runs=False)
+        # Taken up by mowbite-update recover: MowBite OS starts held.
+        self.assertTrue(self.held())
+        self.assertEqual(files.read_json(self.paths.base_pending)["revision"], B3)
+        self.fake.start()
         self.settle_base()
         self.rounds(lambda: self.tron.kept == B3)
         self.rounds(lambda: not self.updater.busy())
         self.assertFalse(self.held())
+
+
+    def test_recover_runs_before_the_os_while_an_update_waits(self):
+        pending = self.paths.base_pending[len(self.paths.prefix):]
+        with open(real.RECOVER) as f:
+            self.assertIn(f"ConditionPathExists=|{pending}\n", f.read())
 
 
 class CarryTest(BaseBase):
@@ -772,6 +861,33 @@ class RealWriterTest(BaseBase):
         self.restart()
         self.assertIsNone(self.tron.system)
         self.assertEqual(self.settle_base()["reason"], "BASE_FELL_BACK")
+
+    def test_a_next_one_that_is_refused_leaves_the_confirmed_one(self):
+        first = self.install_real()
+        self.restart()
+        self.settle_base()
+        self.rounds(lambda: not os.path.exists(os.path.join(self.mower, "systems/stage")))
+        # The new system has the number of the user of MowBite OS for another one.
+        with mock.patch.dict(real.NEW_FILES, {"etc/passwd": real.NEW_FILES["etc/passwd"]
+                                              + "other:x:989:989::/:/bin/false\n"}):
+            self.real_package(3000)
+        self.updater.check(fetch=True)
+        self.updater.start_base(confirm=True)
+        last = self.updater.join()
+        self.assertEqual((last["result"], last["reason"]), ("failed", "BASE_WRITE_FAILED"))
+        self.assertEqual(self.tron.selected(), [[first, str(real.bw.TRIES), "kept"]])
+        self.restart()
+        self.assertEqual((self.tron.system, self.base_shown()["running"]["revision"]), (first, first))
+
+    def test_what_was_cut_off_while_it_was_unpacked_goes_at_the_next_start(self):
+        self.install_real()
+        self.restart()
+        self.settle_base()
+        for name in ("0" * 12 + ".part", "stage"):
+            real.write(self.mower, {f"systems/{name}/x": "x"})
+        self.restart()
+        self.rounds(lambda: not [x for x in os.listdir(os.path.join(self.mower, "systems"))
+                                 if x == "stage" or x.endswith(".part")])
 
     def test_the_next_one_from_a_confirmed_one(self):
         first = self.install_real()
