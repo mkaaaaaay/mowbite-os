@@ -234,6 +234,34 @@ TEST(DockStart, ContactsInFrontFaceTheWayInAndUndockBackwards) {
   EXPECT_FALSE(Find(core.TakeEvents(), "MOWING_REFUSED"));
 }
 
+// The user put the contacts in front (robot.geometry.set): the core leaves and records like with the platform's value.
+TEST(DockStart, TheContactsOfTheDimensionsCount) {
+  TestCore core = Docked();
+  core.SetDockContactX(0.3);
+  StartChecking(core);
+  EXPECT_NEAR(core.TakeDockCheck().value_or(99), M_PI / 2, 1e-12);
+  TestCore none = Docked();
+  ASSERT_TRUE(none.CanDock());
+  none.SetDockContactX(0.0);
+  EXPECT_FALSE(none.CanDock());
+  for (const double x : {0.3, -0.3}) {
+    TestCore recording = Docked();
+    recording.SetDockContactX(x);
+    recording.OnHardwareStatus(Healthy(false));
+    recording.OnMapStatus(MapDatum::kMatch, "");
+    ASSERT_EQ(recording.OnAction("recording.start"), ActionResult::kDone);
+    recording.OnPose(PoseAt(-1.0, 1.0));
+    ASSERT_EQ(recording.OnAction("recording.dock"), ActionResult::kDone);
+    recording.TakeEvents();
+    recording.OnPose(PoseAt(-1.0, 2.0));
+    EXPECT_EQ(recording.OnAction("recording.dock"), ActionResult::kRejected);
+    const auto events = recording.TakeEvents();
+    const Event* refused = Find(events, "RECORDING_REFUSED");
+    ASSERT_TRUE(refused);
+    EXPECT_EQ(refused->details["message"].get<std::string>().find("backwards") != std::string::npos, x < 0);
+  }
+}
+
 TEST(DockStart, OffTheStationNoCheck) {
   TestCore core = Docked();
   core.OnHardwareStatus(Healthy(false));

@@ -110,6 +110,21 @@ const std::vector<SetupName>& SetupAcceptValues();
 // setup.answer takes it once the step is ok, a whole number of ms from 0 to delay_ms of the part.
 const SetupName& SetupDelay();
 constexpr char kSetupDelayPrefix[] = "delay_";
+// A value a step driving_values takes, in inputs[] of the step under its id: a parameter of a node, for every one of
+// them a smaller value is the stricter one. The user goes down from the value of the platform to min, never above it.
+struct SetupDrivingValue {
+  std::string id;
+  std::string node;
+  std::string key;
+  std::string unit;
+  double min = 0;
+  std::string text;
+  UserTexts texts = {};
+  // A second parameter of the node that goes along, always this much below; empty for none.
+  std::string below_key = {};
+  double below = 0;
+};
+const std::vector<SetupDrivingValue>& SetupDrivingValues();
 // How the OS restarts for a step that needs it: restart at the top of a step list.
 const std::vector<SetupName>& SetupRestarts();
 // The parts of a step wheels, always all of them in this order.

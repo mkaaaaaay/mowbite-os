@@ -345,6 +345,7 @@ Json BuildSchema(const Json& planner) {
     Json entry = {{"type", key.shape ? "shape" : key.points ? "points" : "number"},
                   {"unit", key.unit},
                   {"settable", key.settable},
+                  {"settable_by_platform", key.settable_by_platform},
                   {"calibrated", key.calibrated},
                   {"description", key.text}};
     if (!key.points && !key.shape) {

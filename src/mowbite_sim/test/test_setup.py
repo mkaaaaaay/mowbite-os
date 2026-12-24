@@ -49,6 +49,9 @@ LIST["steps"] = [step for step in LIST["steps"]
                  if step["check"] not in ("inputs_assign", "summary", "platform", "hardware") + DRIVE
                  and not step.get("firmware")]
 SETUP["steps"] = json.dumps(LIST) if LIST["steps"] else ""
+# As the start hands them on: the parameter file of the program and how the mower drives.
+SETUP["layer"] = os.path.join(WORK, "setup.yaml")
+SETUP["driving"] = json.dumps(layers.driving(layers.driving_values(), layers.files(PLATFORM), "", "")[0])
 STEPS = {step["id"]: step for step in LIST["steps"]}
 BOARD = next((step["id"] for step in LIST["steps"] if step["check"] == "board"), None)
 METHODS = ["setup.get", "setup.start", "setup.answer", "setup.skip", "setup.abort", "setup.keep", "setup.reset",
@@ -295,6 +298,17 @@ class TestSetup(unittest.TestCase):
     def do_number(self, step):
         name, value = param(step, "name", None), param(step, "min", 0)
         self.assertEqual(self.probe.do("setup.answer", step, values={name: value})["inputs"][0]["value"], value)
+
+    def do_driving_values(self, step):
+        # What the mower drives with already: nothing to write, no restart.
+        now = {value["name"]: value["value"] for value in self.probe.step(step)["inputs"]}
+        self.assertEqual(sorted(now), sorted(json.loads(SETUP["driving"])))
+        _, _, data = self.probe.refused("setup.answer", {
+            "step": step, "version": self.probe.get()["version"], "values": {"tilt_limit": now["tilt_limit"] + 1}})
+        self.assertEqual(data["reason"], "INVALID_VALUE")
+        entry = self.probe.do("setup.answer", step, values=now)
+        self.assertEqual({value["name"]: value["value"] for value in entry["inputs"]}, now)
+        self.assertFalse(os.path.exists(SETUP["layer"]))
 
     def do_confirm(self, step):
         points = [point["id"] for point in self.probe.step(step)["confirm"]]

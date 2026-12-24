@@ -1552,6 +1552,10 @@ TEST(Blade, TheFirstStartAllowsTheBladeAndRestartsNotTheStep) {
   EXPECT_GT(mower.program.version(), version);
   EXPECT_EQ(mower.StepState("blade")["attempt"], 0);
   EXPECT_EQ(mower.StepState("blade")["state"], "open");
+  // Only over the record.
+  EXPECT_FALSE(mower.program.TakeLayer());
+  ASSERT_TRUE(mower.program.TakeChanged());
+  EXPECT_FALSE(mower.program.TakeLayer(false));
   const auto text = mower.program.TakeLayer();
   ASSERT_TRUE(text);
   EXPECT_NE(text->find("allow_blade: true"), std::string::npos) << *text;
@@ -1597,6 +1601,7 @@ TEST(Blade, AllowBladeIsToldOnlyOnceWritten) {
     mower.Run(0.2);
     ASSERT_EQ(mower.Start("blade", kBladeConfirm), "");
     for (const Event& event : mower.program.TakeEvents()) EXPECT_NE(event.details.value("what", ""), "blade_allowed");
+    ASSERT_TRUE(mower.program.TakeChanged());
     ASSERT_TRUE(mower.program.TakeLayer());
     mower.program.LayerWritten(written, mower.now, kWall + mower.now);
     bool allowed = false;
@@ -1685,15 +1690,96 @@ TEST(Blade, AStepThatMovesWaitsForARestartThatIsAskedFor) {
   mower.Run(0.2);
   ASSERT_EQ(mower.Start("blade", kBladeConfirm), "");
   EXPECT_EQ(mower.Start("no_command"), "BUSY");
+  ASSERT_TRUE(mower.program.TakeChanged());
   ASSERT_TRUE(mower.program.TakeLayer());
   mower.program.LayerWritten(true, mower.now, kWall);
   mower.program.TakeChanged();
   ASSERT_TRUE(mower.program.TakeRestart(mower.now));
   EXPECT_EQ(mower.Start("no_command"), "BUSY");
-  // A restart that never comes does not block for good.
+  EXPECT_EQ(mower.Start("stop", nullptr), "BUSY");
+  // One that did not come is asked for again.
   mower.Run(121);
-  EXPECT_EQ(mower.Start("blade", kBladeConfirm), "BLADE_NOT_ALLOWED");
-  EXPECT_EQ(mower.Start("no_command"), "");
+  EXPECT_EQ(mower.Start("blade", kBladeConfirm), "BUSY");
+  EXPECT_TRUE(mower.program.TakeRestart(mower.now));
+}
+
+// The container started again between the parameter file and the restart: the driver still runs without allow_blade.
+TEST(Blade, AllowBladeOfAFileNewerThanTheStartStillRestarts) {
+  Mower mower(true, BladeList().c_str());
+  Layer layer;
+  layer.Set("tron_mcu", mowbite_api::kAllowBlade, true);
+  mower.Run(0.2);
+  mower.program.SetLayer(layer, {}, Layer());
+  mower.node = true;
+  const json blocked = mower.StepState("blade")["blocked"];
+  ASSERT_EQ(blocked.size(), 1u) << blocked.dump();
+  EXPECT_EQ(blocked[0]["reason"], "BUSY");
+  EXPECT_EQ(mower.Start("blade", kBladeConfirm), "BUSY");
+  EXPECT_EQ(mower.Start("no_command"), "BUSY");
+  EXPECT_EQ(mower.Start("stop", nullptr), "BUSY");
+  mower.Run(0.3);
+  EXPECT_EQ(mower.restarts, 1);
+}
+
+// Values of an answer the parameter file does not take: no step moves the wheels with the ones from before either.
+TEST(Motion, AStepWaitsForValuesThatCannotBeWritten) {
+  json list = json::parse(kList);
+  list["restart"] = "self";
+  const auto named = [](const char* name) { return json{{"de", {{"name", name}}}, {"en", {{"name", name}}}}; };
+  const json model = {{"id", "model"},
+                      {"stage", "device"},
+                      {"check", "choice"},
+                      {"params", {{"name", "model"}, {"values", {"a", "own"}}}},
+                      {"value_params", {{"a", {{"mowbite_logic", {{"battery_empty_voltage", 24.0}}}}}}},
+                      {"value_texts", {{"a", named("A")}, {"own", named("O")}}},
+                      {"texts", named("M")}};
+  list["steps"].insert(list["steps"].begin(), model);
+  Mower mower(true, list.dump().c_str());
+  mower.program.SetLayer(Layer(), {});
+  mower.node = true;
+  mower.layer_ok = false;
+  mower.Run(0.2);
+  const auto refusal = mower.program.Answer(
+      {{"step", "model"}, {"version", mower.program.version()}, {"values", {{"model", "a"}}}}, mower.now,
+      kWall + mower.now);
+  ASSERT_FALSE(refusal) << refusal->message;
+  EXPECT_EQ(mower.Start("no_command"), "BUSY");
+  mower.Run(0.3);
+  EXPECT_EQ(mower.StepState("no_command")["blocked"][0]["reason"], "STORAGE_NOT_WRITABLE");
+  EXPECT_EQ(mower.Start("no_command"), "STORAGE_NOT_WRITABLE");
+  mower.layer_ok = true;
+  mower.Run(6);
+  EXPECT_EQ(mower.restarts, 1);
+  EXPECT_EQ(mower.Start("no_command"), "BUSY");
+}
+
+// setup.reset takes allow_blade back: not told as allowed when it was not written yet, and the driver drops one it
+// runs with, or the blade would be gone with the restart of the next summary.
+TEST(Blade, AResetTakesAllowBladeBack) {
+  Mower asked(true, BladeList().c_str());
+  asked.program.SetLayer(Layer(), {});
+  asked.Run(0.2);
+  ASSERT_EQ(asked.Start("blade", kBladeConfirm), "");
+  ASSERT_FALSE(asked.program.Reset({{"version", asked.program.version()}}, kWall));
+  asked.node = true;
+  asked.setup_events.clear();
+  asked.Run(0.3);
+  for (const json& event : asked.setup_events) EXPECT_NE(event.value("what", ""), "blade_allowed");
+  EXPECT_EQ(asked.restarts, 0);
+
+  Mower allowed(true, BladeList().c_str());
+  Layer layer;
+  layer.Set("tron_mcu", mowbite_api::kAllowBlade, true);
+  allowed.program.SetLayer(layer, {});
+  allowed.capabilities.blade_allowed = true;
+  allowed.program.OnCapabilities(allowed.capabilities);
+  allowed.node = true;
+  allowed.Run(0.3);
+  EXPECT_EQ(allowed.restarts, 0);
+  ASSERT_FALSE(allowed.program.Reset({{"version", allowed.program.version()}}, kWall));
+  allowed.Run(0.3);
+  EXPECT_EQ(allowed.layer_text.find("allow_blade"), std::string::npos) << allowed.layer_text;
+  EXPECT_EQ(allowed.restarts, 1);
 }
 
 TEST(Blade, ABladeThatDoesNotComeUpFailsWithoutClosing) {
@@ -2197,6 +2283,48 @@ TEST(Firmware, OperatorErrorsRepeatAndOnlyTooManyEndTheRun) {
   EXPECT_EQ(mower.program.Export()["runs"][0]["reason"], "OPERATOR_ERRORS fw_link");
   EXPECT_EQ(mower.Fw()["failed"], 0);
   EXPECT_EQ(mower.Fw()["needed"], 1);
+}
+
+TEST(Firmware, AFailedRunTakesItsEntryAlsoWhenThatWriteFails) {
+  for (const bool started_again : {false, true}) {
+    FwMower mower("measured");
+    mower.layer.Set("tron_mcu", "measured_firmware", json::array({kEntry}));
+    mower.program.SetLayer(mower.layer, {});
+    mower.program.SetMeasureForce(true);
+    mower.checksum_hz = 0.5;
+    mower.layer_ok = false;
+    ASSERT_EQ(mower.Start("fw_link", kLinkConfirm), "");
+    mower.RunToEnd(20);
+    mower.Run(1);
+    ASSERT_EQ(mower.Fw()["failed"], 1);
+    EXPECT_EQ(mower.restarts, 0);
+    // The start after a write that never came knows it from the record.
+    if (started_again) mower.program.SetLayer(mower.layer, {});
+    mower.layer_ok = true;
+    mower.layer_text = "not written";
+    mower.Run(6);
+    EXPECT_EQ(mower.layer_text, "");
+    EXPECT_EQ(mower.restarts, 1);
+  }
+}
+
+// The driver drops the entry with a restart also when the parameter file took it back late.
+TEST(Firmware, AResetThatCannotBeWrittenAtOnceStillRestarts) {
+  FwMower mower("measured");
+  mower.layer.Set("tron_mcu", "measured_firmware", json::array({kEntry}));
+  mower.program.SetLayer(mower.layer, {});
+  mower.program.SetMeasureForce(true);
+  mower.layer_ok = false;
+  ASSERT_FALSE(mower.program.Reset({{"version", mower.program.version()}}, kWall + mower.now));
+  mower.Run(1);
+  EXPECT_EQ(mower.restarts, 0);
+  // What was to be reset still counts for the driver: no step starts.
+  EXPECT_EQ(mower.Start("fw_link", kLinkConfirm), "STORAGE_NOT_WRITABLE");
+  EXPECT_EQ(mower.StepState("fw_link")["blocked"][0]["reason"], "STORAGE_NOT_WRITABLE");
+  mower.layer_ok = true;
+  mower.Run(6);
+  EXPECT_EQ(mower.layer_text.find("measured_firmware"), std::string::npos) << mower.layer_text;
+  EXPECT_EQ(mower.restarts, 1);
 }
 
 TEST(Firmware, AResetTakesTheEntryAndEveryCount) {

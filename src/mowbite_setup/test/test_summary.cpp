@@ -278,6 +278,20 @@ TEST(Summary, ADateKeptByHandCountsAndResetLeavesTheLock) {
   EXPECT_EQ(bench.Safety()["open"], true);
 }
 
+// What allows driving and mowing leaves the file at once, also while the record cannot be written.
+TEST(Summary, AResetTakesTheSettingsOutWithoutTheRecord) {
+  Bench bench;
+  ASSERT_EQ(bench.Start(), "");
+  bench.Run(0.2);
+  bench.Boot();
+  ASSERT_FALSE(bench.Layered(mowbite_api::kSafetyDate).is_null());
+  ASSERT_FALSE(bench.program->Reset({{"version", bench.program->version()}}, kWall + bench.now));
+  bench.program->SetWritable(false);
+  const auto layer = bench.program->TakeLayer(false);
+  ASSERT_TRUE(layer);
+  EXPECT_EQ(layer->find(mowbite_api::kSafetyDate), std::string::npos) << *layer;
+}
+
 TEST(Summary, AnEmptyDateByHandIsNotApplied) {
   Bench bench(kPassed, {kDateKey});
   ASSERT_EQ(bench.Start(), "");
@@ -387,6 +401,18 @@ TEST(Summary, AFailedSafetyStepOpensItAgainAndResetClosesTheLock) {
   bench.Run(0.2);
   EXPECT_EQ(bench.Safety()["source"], "program");
   EXPECT_EQ(bench.Safety()["open"], false);
+}
+
+// The driver runs with another table of the inputs than the parameter file has: no date before the restart.
+TEST(Summary, WaitsForTheRestartOfAnotherTable) {
+  Bench bench;
+  Layer layer;
+  ASSERT_TRUE(layer.Set("tron_mcu", mowbite_api::kInputsDelays, json::array({10, 1000})));
+  bench.program->SetLayer(layer, {}, Layer());
+  EXPECT_EQ(bench.Blocked(), std::vector<std::string>{"BUSY"});
+  EXPECT_EQ(bench.Start(), "BUSY");
+  bench.Run(0.3);
+  EXPECT_EQ(bench.restarts, 1);
 }
 
 TEST(Summary, NoRestartBeforeTheLockIsWritten) {

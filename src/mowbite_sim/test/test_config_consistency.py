@@ -61,6 +61,13 @@ class ConfigConsistency(unittest.TestCase):
         self.assertGreater(safety["fence_margin"], follower["geofence_margin"])
         self.assertLess(safety["tilt_release"], safety["tilt_limit"])
 
+    def test_the_release_lies_as_far_below_the_tilt_limit_as_the_setup_writes_it(self):
+        # A platform with a wider gap would get a looser release from a stricter limit.
+        along = layers.driving_values()["tilt_limit"]["along"]
+        for platform in layers.platforms():
+            safety = layers.parameters(layers.files(platform), "mowbite_safety")
+            self.assertGreaterEqual(safety["tilt_release"], safety["tilt_limit"] - along["below"], platform)
+
     def test_every_planner_takes_a_drawn_line_for_the_centre_as_the_logic_does(self):
         # mowbite_logic HardEdge (mowing_plan.h) has the hard edges of the map by this default.
         for platform in layers.platforms():
@@ -184,6 +191,35 @@ class SetupProgram(unittest.TestCase):
             for step in json.loads(setup["steps"])["steps"]:
                 self.assertFalse(set(step.get("mark", [])) - set(parts) - self.DERIVED, (platform, step["id"]))
         self.assertEqual(with_list, ["nx60i", "tron"])
+
+    def test_a_dimension_only_some_platforms_let_the_user_set_is_settable_there(self):
+        with open(os.path.join(get_package_share_directory("mowbite_api"), "api.schema.json")) as f:
+            catalog = json.load(f)["x-geometry"]
+        by_platform = {name for name, key in catalog.items() if key.get("settable_by_platform")}
+        self.assertTrue(by_platform)
+        for platform in layers.platforms():
+            geometry = load(layers.geometry(platform))["mowbite_logic"]["ros__parameters"]["geometry"]
+            settable = set(geometry.get("settable", []))
+            self.assertLessEqual(settable, by_platform, platform)
+            steps = json.loads(layers.setup(platform)["steps"] or '{"steps": []}')["steps"]
+            asked = {key for step in steps if step["check"] == "geometry"
+                     for key in step.get("params", {}).get("keys", [])}
+            self.assertLessEqual(asked & by_platform, settable, platform)
+
+    def test_a_smaller_deceleration_is_offered_only_where_it_is_the_stricter_one(self):
+        """On a slope the follower brakes onto slope_speed at the deceleration: with a cap below max_linear a smaller
+        value keeps the mower fast there for longer."""
+        offers = []
+        for platform in layers.platforms():
+            steps = json.loads(layers.setup(platform)["steps"] or '{"steps": []}')["steps"]
+            values = [step.get("params", {}).get("values") or list(self.catalog["driving_values"])
+                      for step in steps if step["check"] == "driving_values"]
+            if not any("deceleration" in names for names in values):
+                continue
+            offers.append(platform)
+            follower = layers.parameters(layers.files(platform), "mowbite_follower")
+            self.assertTrue(follower["slope_speed"] == 0 or follower["slope_speed"] >= follower["max_linear"], platform)
+        self.assertEqual(offers, ["nx60i"])
 
     def test_the_outline_covers_the_shape_from_above(self):
         limits = self.catalog["limits"]

@@ -161,6 +161,10 @@ class MowingPlanner {
   Reason MapProblem() const;
   // The first active docking station of the map, none while the map is not readable.
   std::optional<DockPose> Dock() const;
+  // The map is known and has no docking station, not even an inactive one.
+  bool WithoutStation() const {
+    return map_readable_ && !station_;
+  }
   // The cutting height of the area (properties.mow_height_mm), none without one or for an unknown id.
   std::optional<double> MowHeight(const std::string& area_id) const;
   // The outline of the area where the user gave it the drive of a strip (properties.planner.drive); none for any
@@ -189,6 +193,8 @@ class MowingPlanner {
 
   std::vector<MapArea> map_;
   std::optional<DockPose> dock_;
+  // A docking station, active or not.
+  bool station_ = false;
   bool map_readable_ = false;
   bool map_fits_ = false;
   Reason map_reason_ = MapReason(MapDatum::kUnknown, "The map status is not known yet");

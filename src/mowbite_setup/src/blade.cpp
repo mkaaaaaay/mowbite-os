@@ -60,8 +60,8 @@ std::vector<Refusal> Program::BladeProblems(const Step& step) const {
     problems.push_back(Refuse("STORAGE_NOT_WRITABLE", "No data_dir for allow_blade", {{"file", "setup.yaml"}}));
     return problems;
   }
-  // The restart with allow_blade is asked for or under way: DriveProblems names it.
-  if (restart_wanted_ || restart_sent_ >= 0) return problems;
+  // The restart with allow_blade is due, asked for or under way: DriveProblems names it.
+  if (ValuesWait() || restart_wanted_ || restart_sent_ >= 0) return problems;
   const std::string& node = step.Word("node");
   const std::string key = node + "." + mowbite_api::kAllowBlade;
   // The program set it and the driver still says no: the file kept by hand or the driver itself overrules it.

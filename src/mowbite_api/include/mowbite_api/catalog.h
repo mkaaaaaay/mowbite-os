@@ -13,7 +13,7 @@ namespace mowbite_api {
 using Json = nlohmann::ordered_json;
 
 // The version of the app interface: one up for every change of the catalog, and only by adding (test_schema.cpp).
-constexpr int kApi = 123;
+constexpr int kApi = 124;
 
 // The break of the app interface: one up for a change that is not only adding (what counts: x-api-break in the
 // schema); an app goes with the OS of the same break whose api is at least the one it needs.
@@ -183,7 +183,7 @@ struct GeometryEntry {
   std::string name;
   // A list of points (robot_outline, dock_footprint), else a number.
   bool points = false;
-  // The user can set it; wheel_radius and dock_contact_x are the platform's alone.
+  // The user can set it on every platform.
   bool settable = true;
   // The range of a number in its unit; with relative, around the platform's value.
   double min = 0;
@@ -195,6 +195,8 @@ struct GeometryEntry {
   bool shape = false;
   // The calibration drive measures it and calibration.apply takes it.
   bool calibrated = false;
+  // Not settable, but a platform may let the user set it (its list geometry.settable).
+  bool settable_by_platform = false;
 };
 
 // A situation the OS may play a sound for (sound.*), names as in open_mower_ros #347.

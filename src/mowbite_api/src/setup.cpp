@@ -508,6 +508,37 @@ const SetupName& SetupDelay() {
   return delay;
 }
 
+const std::vector<SetupDrivingValue>& SetupDrivingValues() {
+  static const std::vector<SetupDrivingValue> values = {
+      {"tilt_limit", "mowbite_safety", "tilt_limit", "deg", 15,
+       "The mower stops with TILT when it leans further than this",
+       Both({"Kippgrenze",
+             "Neigt sich der Mäher weiter, hält er an. Kleiner heißt: Er hält an flacheren Hängen an.", ""},
+            {"Tilt limit", "The mower stops when it leans further. Smaller means it stops on gentler slopes.", ""}),
+       "tilt_release", 5},
+      {"ramp_linear", "mowbite_safety", "ramp_linear", "m/s²", 0.2,
+       "How fast the mower gets faster at most; a stop does not wait for it",
+       Both({"Anfahren", "So schnell nimmt das Tempo höchstens zu. Kleiner heißt: Er fährt sanfter an.", ""},
+            {"Speeding up", "The speed grows at most this fast. Smaller means it sets off more gently.", ""})},
+      {"ramp_angular", "mowbite_safety", "ramp_angular", "rad/s²", 0.5,
+       "How fast a turn gets faster at most; a stop does not wait for it",
+       Both({"Andrehen", "So schnell nimmt eine Drehung höchstens zu. Kleiner heißt: Er dreht sanfter an.", ""},
+            {"Starting to turn", "A turn grows at most this fast. Smaller means it starts to turn more gently.", ""})},
+      {"deceleration", "mowbite_follower", "deceleration", "m/s²", 0.3,
+       "How hard the mower slows down ahead of a corner or the end of a path; a stop does not wait for it",
+       Both({"Abbremsen", "So stark bremst er vor Ecken und am Ende einer Bahn. Kleiner heißt: Er bremst früher und "
+             "sanfter. Ein Notstopp hält immer sofort an.", ""},
+            {"Slowing down", "How hard it brakes ahead of corners and at the end of a path. Smaller means it brakes "
+             "earlier and more gently. An emergency stop always stops at once.", ""})},
+      {"turn_deceleration", "mowbite_follower", "turn_deceleration", "rad/s²", 0.5,
+       "How hard a turn on the spot slows down ahead of its end",
+       Both({"Drehung abbremsen", "So stark bremst er eine Drehung auf der Stelle ab. Kleiner heißt: Er bremst sie "
+             "früher und sanfter ab.", ""},
+            {"Slowing a turn", "How hard it brakes a turn on the spot. Smaller means it brakes earlier and more "
+             "gently.", ""})}};
+  return values;
+}
+
 const std::vector<SetupName>& SetupRestarts() {
   static const std::vector<SetupName> restarts = {
       {"self", "The OS ends in order and whatever runs it starts it again"},
@@ -671,6 +702,23 @@ const std::vector<SetupCheck>& SetupChecks() {
        "A number within min and max, given with setup.answer under the name of the input; kept in the record",
        {Word("name", "Name of the input in setup.answer", {}, true), Word("unit", "Its unit"),
         Amount("min", "", -1e6, 1e6, 0, "The least it takes"), Amount("max", "", -1e6, 1e6, 0, "The most it takes")}},
+      {"driving_values", "input", false, false,
+       "How the mower drives, see driving_values: setup.answer takes one or more of its inputs, all or none, each "
+       "from min, the strictest, to max, the value of the platform. Only in IDLE without an emergency. A change goes "
+       "into the settings the program writes for the platform and the OS restarts; every safety step is open again "
+       "and autonomous driving locked until they pass. value is what the mower drives with now",
+       {Words("values", "The inputs it shows, keys of driving_values; none for all of them",
+              Ids(SetupDrivingValues()))},
+       {},
+       {},
+       Both({"Fahrverhalten",
+             "Hier kannst du den Mäher vorsichtiger einstellen als ab Werk. Danach startet MowBite OS neu, und die "
+             "Sicherheitsprüfungen sind noch einmal nötig.",
+             "Ohne Änderung gelten die Werte ab Werk, überspringe den Schritt dann."},
+            {"How it drives",
+             "Set the mower more careful than it comes. MowBite OS restarts then, and the safety checks are needed "
+             "once more.",
+             "Without a change the values it comes with count, skip the step then."})},
       {"board", "measure", true, true,
        "The driver reports for time: status at its rate, firmware known and compatible, no errors on the link, no "
        "input switched, motor controllers ok, battery read, and with imu gravity within " +
@@ -1198,6 +1246,12 @@ Json SetupCatalog() {
                 {"texts", Texts(SetupDelay().texts)},
                 {"prefix", kSetupDelayPrefix},
                 {"unit", "ms"}};
+  Json driving = Json::object();
+  for (const auto& value : SetupDrivingValues()) {
+    driving[value.id] = {{"description", value.text}, {"node", value.node}, {"key", value.key},
+                         {"unit", value.unit},        {"min", value.min},   {"texts", Texts(value.texts)}};
+    if (!value.below_key.empty()) driving[value.id]["along"] = {{"key", value.below_key}, {"below", value.below}};
+  }
   Json checks = Json::object();
   for (const auto& check : SetupChecks()) {
     Json params = Json::object();
@@ -1235,7 +1289,8 @@ Json SetupCatalog() {
            "SETUP_STEP, the screen it opens), roles of the inputs (group, emergency of a press; a role is named as its "
            "flag in hw/status) and modes of a part, moves of a step imu, conditions of a step done_when with their "
            "screen, points to confirm, reasons to skip, the question of a step inputs_assign and the delays it takes "
-           "once it is ok, the ways to restart, the parts of a step wheels and its question, the parts of the steps "
+           "once it is ok, the values of a step driving_values (along: a second parameter that goes along, below "
+           "less), the ways to restart, the parts of a step wheels and its question, the parts of the steps "
            "ground and blade, the question pressed of a safety step that saw nothing (a check with safety closes the lock when "
            "it fails with a reason that has closes in x-reasons of SETUP_STEP), the question go_on after an emergency "
            "of a press that a step released itself, and the limits; texts by language "
@@ -1250,6 +1305,7 @@ Json SetupCatalog() {
           {"skip_reasons", named(SetupSkipReasons())},
           {"accept", accept},
           {"delay", delay},
+          {"driving_values", driving},
           {"restart", named(SetupRestarts())},
           {"wheel_parts", named(SetupWheelParts())},
           {"ground_parts", named(SetupGroundParts())},
@@ -1336,6 +1392,8 @@ Field SetupState() {
             {Text("name", "Key in values; in a step inputs_assign accept and delay_<part>, see x-setup.accept and "
                           "x-setup.delay; in a step wheels wheel, see x-setup.wheel"),
              Text("type", "choice or number", true, {"choice", "number"}),
+             Bool("by_hand", "In a step driving_values: the file kept by hand sets this value and has the last word, "
+                             "min and max are that value", false),
              Text("unit", "Unit of a number", false), Number("min", "", "Least number", false),
              Number("max", "", "Largest number", false),
              Rows("values", "Values of a choice", {Text("id", "The value"), TextsField()}, false),

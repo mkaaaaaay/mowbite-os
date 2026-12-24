@@ -331,6 +331,9 @@ class LogicCore {
   void SetBodyWidth(double width);
   // m the antenna adds to the circle of the alignment (mowbite_msgs::AlignBeyond), with SetTurningRadius.
   void SetAlignBeyond(double beyond);
+  // Where the charging contacts are (dock_contact_x of the dimensions), with SetTurningRadius; until then the value of
+  // the platform. Another side only without a docking station in the map (StationKeepsSide).
+  void SetDockContactX(double x);
   // rain_mode, rain_check_seconds and the temperatures of the blade motor of params.set, for the next run.
   void SetHomeSettings(int rain_mode, double rain_check_seconds, double motor_hot_temperature,
                        double motor_cold_temperature);

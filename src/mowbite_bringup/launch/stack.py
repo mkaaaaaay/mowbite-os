@@ -129,6 +129,17 @@ def settling(data_dir, logger):
     return [later] if data_dir else []
 
 
+# {text} of the parameter file of the setup program, empty text without one; "" when it cannot be read.
+def layer_text(found):
+    try:
+        if not found:
+            return json.dumps({"text": ""})
+        with open(found) as f:
+            return json.dumps({"text": f.read()})
+    except (OSError, ValueError):
+        return ""
+
+
 # The parameter files before any node starts (layers.py): None when they can be read and the platform set every value
 # stack.yaml leaves to it for these nodes, else the halt PLATFORM_CONFIG.
 def check_parameters(files, nodes, logger):
@@ -250,8 +261,12 @@ def update_path():
 
 
 # The nodes above the hardware contract, the same on every platform; files are the parameter files of the platform in
-# their order (later ones change single values), geometry its dimensions.
-def components(files, geometry, data_dir, mqtt_host, mqtt_port, journal, setup=None, choice=False):
+# their order (later ones change single values), geometry its dimensions, corrected {node: {key: value}} on top of the
+# files (layers.driving).
+def components(files, geometry, data_dir, mqtt_host, mqtt_port, journal, setup=None, choice=False, corrected=None):
+    def on_top(node):
+        return [corrected[node]] if corrected and node in corrected else []
+
     journal_dir = {"journal_dir": journal}
     version = {"software_version": migrate.revision()}
     localization = ComposableNode(
@@ -270,7 +285,7 @@ def components(files, geometry, data_dir, mqtt_host, mqtt_port, journal, setup=N
         parameters=[*files, {"data_dir": data_dir}])
     follower = ComposableNode(
         package="mowbite_follower", plugin="mowbite_follower::FollowerNode", name="mowbite_follower",
-        parameters=[*files, {"data_dir": data_dir}])
+        parameters=[*files, {"data_dir": data_dir}, *on_top("mowbite_follower")])
     # Corrections from <data_dir>/ntrip.yaml for the GNSS of the platform; without the file it only reports "off".
     ntrip = ComposableNode(
         package="mowbite_ntrip", plugin="mowbite_ntrip::NtripNode", name="mowbite_ntrip",
@@ -278,7 +293,7 @@ def components(files, geometry, data_dir, mqtt_host, mqtt_port, journal, setup=N
     # S2 between the logic and the driver, the only writer of hw/cmd_vel; it latches the restart hold of data_dir.
     safety = ComposableNode(
         package="mowbite_safety", plugin="mowbite_safety::SafetyNode", name="mowbite_safety",
-        parameters=[*files, {"data_dir": data_dir}, journal_dir])
+        parameters=[*files, {"data_dir": data_dir}, journal_dir, *on_top("mowbite_safety")])
     # The calibration drive: its program, recording and result; it moves only through the logic and S2.
     calibration = ComposableNode(
         package="mowbite_calibration", plugin="mowbite_calibration::CalibrationNode", name="mowbite_calibration",
@@ -301,14 +316,14 @@ def components(files, geometry, data_dir, mqtt_host, mqtt_port, journal, setup=N
         package="mowbite_obstacles", plugin="mowbite_obstacles::ObstaclesNode", name="mowbite_obstacles",
         parameters=[*files, {"data_dir": data_dir}])
     # The setup program of the platform (setup.*): its steps come from layers.setup, layer is the parameter file it
-    # writes for this mower, shadowed what the file kept by hand overrules of it, driver_restarts how often the start
-    # starts an ended driver again.
+    # writes for this mower, layer_started that file as the nodes start with it, shadowed what the file kept by hand
+    # overrules of it, driver_restarts how often the start starts an ended driver again.
     # platforms: the mowers of the image for the step platform, chosen the one the OS runs as, fixed whether the
     # installation set it; driver_ports the ports its nodes use (layers.driver_ports); hardware the launch argument of
     # a platform that has one (false: its drivers did not start).
-    setup = {"platform": "", "steps": "", "image_dir": "", "layer": "", "shadowed": "", "driver_restarts": "0",
-             "platforms": json.dumps(about_platforms()), "chosen": "", "fixed": "false", "driver_ports": "{}",
-             "hardware": "true", **(setup or {})}
+    setup = {"platform": "", "steps": "", "image_dir": "", "layer": "", "layer_started": "", "shadowed": "",
+             "driver_restarts": "0", "platforms": json.dumps(about_platforms()), "chosen": "", "fixed": "false",
+             "driver_ports": "{}", "hardware": "true", "driving": "{}", **(setup or {})}
     program = ComposableNode(
         package="mowbite_setup", plugin="mowbite_setup::SetupNode", name="mowbite_setup",
         parameters=[*files, {"data_dir": data_dir}, version,
@@ -607,6 +622,7 @@ def launch_setup(context, platform, module, fixed):
         return halt_actions(data_store.Halt("PLATFORM_CONFIG", f"The step list cannot be read: {error}.").line("-"),
                             logger)
     setup["layer"] = setup_file
+    setup["layer_started"] = layer_text(found)
     setup["shadowed"] = ",".join(shadowed_values(found, device, logger))
     setup["driver_restarts"] = str(module.DRIVER_RESTARTS)
     setup["chosen"] = platform
@@ -618,7 +634,16 @@ def launch_setup(context, platform, module, fixed):
     # A platform without the argument always starts its driver.
     if any(isinstance(entry, DeclareLaunchArgument) and entry.name == "hardware" for entry in module.arguments()):
         setup["hardware"] = arg("hardware")
-    nodes = components(files, arg("geometry"), data_dir, arg("mqtt_host"), arg("mqtt_port"), journal, setup)
+    try:
+        about, corrected = layers.driving(layers.driving_values(), files[:3], found, device)
+    except (OSError, ValueError) as error:
+        return unreadable_parameters(error, logger)
+    for node, values in corrected.items():
+        text = ", ".join(f"{key} {value:g}" for key, value in values.items())
+        logger.warning(f"{node} starts with {text}: what the parameter files say of it does not hold")
+    setup["driving"] = json.dumps(about)
+    nodes = components(files, arg("geometry"), data_dir, arg("mqtt_host"), arg("mqtt_port"), journal, setup,
+                       corrected=corrected)
     halt = check_parameters(files, checked_nodes(nodes, module), logger) or check_setup(setup, logger)
     if halt:
         return halt

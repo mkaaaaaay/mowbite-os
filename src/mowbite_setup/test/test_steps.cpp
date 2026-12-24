@@ -135,6 +135,14 @@ TEST(Steps, AGeometryStepWithoutKeysTakesAllTheUserSets) {
   EXPECT_EQ(std::find(keys.begin(), keys.end(), "robot_shape"), keys.end());
 }
 
+TEST(Steps, AGeometryStepMayNameAKeyOnlySomePlatformsLetTheUserSet) {
+  json list = List();
+  list["steps"][9]["params"]["keys"] = {"track", "wheel_radius"};
+  const auto parsed = ParseSteps(list, nullptr);
+  ASSERT_TRUE(parsed.has_value());
+  EXPECT_EQ(parsed->Find("dimensions")->lists.at("keys"), (std::vector<std::string>{"track", "wheel_radius"}));
+}
+
 TEST(Steps, WhatBreaksTheRulesIsNamed) {
   EXPECT_EQ(Problem("/catalog", 0), "catalog is no whole number from 1");
   EXPECT_EQ(Problem("/extra", 1), "the step list: extra is no field of it");
@@ -167,7 +175,7 @@ TEST(Steps, WhatBreaksTheRulesIsNamed) {
   EXPECT_EQ(Problem("/steps/3/skip_reasons/0", "bored"), "lift.skip_reasons: bored is not in the catalog");
   EXPECT_EQ(Problem("/steps/5/skip_reasons", json::array({"later"})), "raised: skip_reasons without skippable");
   EXPECT_EQ(Problem("/steps/8/params/max", 0.05), "length: min is not below max");
-  EXPECT_EQ(Problem("/steps/9/params/keys/0", "wheel_radius"), "dimensions: wheel_radius is no key the user sets");
+  EXPECT_EQ(Problem("/steps/9/params/keys/0", "robot_shape"), "dimensions: robot_shape is no key the user sets");
   EXPECT_EQ(Problem("/steps", json::array()), "steps is no list of steps");
 }
 
@@ -242,6 +250,29 @@ TEST(Steps, AChoiceWritesOnlyDimensionsBatteryAndCharge) {
   other["steps"][8]["value_params"] = json::object();
   EXPECT_FALSE(ParseSteps(other, &why).has_value());
   EXPECT_NE(why.find("go with choice only"), std::string::npos) << why;
+}
+
+TEST(Steps, TheDrivingValuesAreThoseOfTheInterfaceAndNeedARestart) {
+  json list = List();
+  list["steps"].push_back({{"id", "driving"}, {"stage", "dimensions"}, {"check", "driving_values"}});
+  std::string why;
+  EXPECT_FALSE(ParseSteps(list, &why).has_value());
+  EXPECT_NE(why.find("driving needs restart"), std::string::npos) << why;
+  list["restart"] = "self";
+  json& driving = list["steps"].back();
+  auto read = ParseSteps(list, &why);
+  ASSERT_TRUE(read.has_value()) << why;
+  std::vector<std::string> all;
+  for (const auto& value : mowbite_api::SetupDrivingValues()) all.push_back(value.id);
+  EXPECT_EQ(read->Find("driving")->lists.at("values"), all);
+  driving["params"] = {{"values", {"ramp_linear"}}};
+  read = ParseSteps(list, &why);
+  ASSERT_TRUE(read.has_value()) << why;
+  EXPECT_EQ(read->Find("driving")->lists.at("values"), std::vector<std::string>{"ramp_linear"});
+  for (const char* other : {"tilt_release", "max_linear"}) {
+    driving["params"] = {{"values", {other}}};
+    EXPECT_FALSE(ParseSteps(list, &why).has_value()) << other;
+  }
 }
 
 TEST(Steps, AValueOfAChoiceCanRequireSteps) {

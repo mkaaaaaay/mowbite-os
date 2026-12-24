@@ -749,6 +749,120 @@ TEST(GeometryShape, ABodyThatLeavesOutAPartIsToldNotRefused) {
   EXPECT_NEAR(change.outside_shape[0].by, 0.01, 1e-9);
 }
 
+// The Tron's dimensions on a platform that lets the user set the keys.
+Geometry Open(const json& keys = {"wheel_radius", "wheel_width", "dock_contact_x"}) {
+  json factory = TronValues();
+  factory["settable"] = keys;
+  return Geometry("tron", factory);
+}
+
+TEST(GeometryByPlatform, OnlyWhereThePlatformListsTheKey) {
+  Geometry geometry = Open({"wheel_radius"});
+  const json settings = geometry.Get()["settings"];
+  EXPECT_TRUE(settings["wheel_radius"]["settable"].get<bool>());
+  EXPECT_TRUE(settings["wheel_radius"]["confirmed"].is_null());
+  for (const char* name : {"wheel_width", "dock_contact_x", "dock_footprint", "robot_shape"}) {
+    EXPECT_FALSE(settings[name]["settable"].get<bool>()) << name;
+  }
+  ExpectRefused(geometry, Request(geometry, {{"wheel_width", 0.05}}), "NOT_SETTABLE", "wheel_width");
+  const GeometryChange change = geometry.Set(Request(geometry, {{"wheel_radius", 0.09}}), 1000.0);
+  ASSERT_TRUE(change.ok) << change.problem.message;
+  EXPECT_EQ(change.changed, std::vector<std::string>{"wheel_radius"});
+  EXPECT_DOUBLE_EQ(geometry.Value("wheel_radius"), 0.09);
+  EXPECT_EQ(geometry.Params()["stored"], json::array({"wheel_radius"}));
+  EXPECT_EQ(geometry.Params()["confirmed"], json::array({"wheel_radius"}));
+  // The rules hold as for the others: the range, and the wheels under the body.
+  ExpectRefused(geometry, Request(geometry, {{"wheel_radius", 0.6}}), "OUT_OF_RANGE", "wheel_radius");
+  ExpectRefused(geometry, Request(geometry, {{"wheel_radius", 0.4}}), "WHEELS_OUTSIDE", "robot_rear");
+}
+
+TEST(GeometryByPlatform, AListWithAnotherKeyStopsTheStart) {
+  for (const json& keys : {json{"track"}, json{"dock_footprint"}, json{"nothing"}, json{1}, json("wheel_radius")}) {
+    EXPECT_THROW(Open(keys), std::invalid_argument) << keys.dump();
+  }
+}
+
+// An older version refuses a file with a key it does not let the user set, and with it the calibrated ones.
+TEST(GeometryByPlatform, TheFileKeepsThemApartForAnOlderVersion) {
+  Geometry geometry = Open();
+  ASSERT_TRUE(geometry.Set(Request(geometry, {{"dock_contact_x", 0.35}, {"antenna_x", 0.1}}), 1000.0).ok);
+  const json file = json::parse(geometry.Text());
+  EXPECT_EQ(file["entries"], (json{{"antenna_x", 0.1}}));
+  EXPECT_EQ(file["confirmed"], (json{{"antenna_x", 1000.0}}));
+  EXPECT_EQ(file["by_platform"]["entries"], (json{{"dock_contact_x", 0.35}}));
+  EXPECT_EQ(file["by_platform"]["confirmed"], (json{{"dock_contact_x", 1000.0}}));
+  Geometry loaded = Open();
+  std::string why;
+  ASSERT_TRUE(loaded.Load(geometry.Text(), &why)) << why;
+  EXPECT_EQ(why, "");
+  EXPECT_EQ(loaded.Get(), geometry.Get());
+  EXPECT_FALSE(json::parse(Open().Text()).contains("by_platform"));
+}
+
+TEST(GeometryByPlatform, WhatDoesNotFitIsLeftOutAndTheRestHolds) {
+  Geometry geometry = Open();
+  ASSERT_TRUE(geometry.Set(Request(geometry, {{"wheel_radius", 0.09}, {"antenna_x", 0.1}}), 1000.0).ok);
+  // A platform that does not let the user set it any more.
+  Geometry closed = Tron();
+  std::string why;
+  ASSERT_TRUE(closed.Load(geometry.Text(), &why));
+  EXPECT_NE(why.find("wheel_radius"), std::string::npos) << why;
+  EXPECT_DOUBLE_EQ(closed.Value("wheel_radius"), Tron().Value("wheel_radius"));
+  EXPECT_DOUBLE_EQ(closed.Value("antenna_x"), 0.1);
+  EXPECT_EQ(closed.Params()["confirmed"], json::array({"antenna_x"}));
+  // A value the body does not cover any more.
+  json file = json::parse(geometry.Text());
+  file["by_platform"]["entries"]["wheel_radius"] = 0.4;
+  Geometry wide = Open();
+  ASSERT_TRUE(wide.Load(file.dump(), &why));
+  EXPECT_NE(why, "");
+  EXPECT_DOUBLE_EQ(wide.Value("wheel_radius"), Tron().Value("wheel_radius"));
+  EXPECT_DOUBLE_EQ(wide.Value("antenna_x"), 0.1);
+  // The contacts stay on their side whatever becomes of the wheels.
+  Geometry turned = Open();
+  ASSERT_TRUE(turned.Set(Request(turned, {{"dock_contact_x", 0.35}, {"wheel_width", 0.05}, {"wheel_radius", 0.09}}),
+                         1000.0).ok);
+  json both = json::parse(turned.Text());
+  both["by_platform"]["entries"]["wheel_radius"] = 0.4;
+  Geometry kept = Open();
+  ASSERT_TRUE(kept.Load(both.dump(), &why));
+  EXPECT_NE(why, "");
+  EXPECT_DOUBLE_EQ(kept.Value("dock_contact_x"), 0.35);
+  EXPECT_DOUBLE_EQ(kept.Value("wheel_width"), 0.05);
+  EXPECT_DOUBLE_EQ(kept.Value("wheel_radius"), Tron().Value("wheel_radius"));
+  EXPECT_EQ(kept.Params()["confirmed"], (json{"wheel_width", "dock_contact_x"}));
+  // What breaks a rule without them refuses the file as before.
+  file["entries"]["antenna_x"] = 0.5;
+  file["entries"]["robot_front"] = 0.3;
+  EXPECT_FALSE(Open().Load(file.dump(), &why));
+}
+
+TEST(GeometryByPlatform, TheContactsKeepTheirSideWhileThereMayBeAStation) {
+  Geometry before = Open();
+  ASSERT_LT(before.Value("dock_contact_x"), 0);
+  const auto problem = [&before](double x, bool without_station) {
+    Geometry after = before;
+    EXPECT_TRUE(after.Set(Request(after, {{"dock_contact_x", x}})).ok);
+    return StationKeepsSide(before, after, without_station);
+  };
+  for (const double x : {0.3, 0.0}) {
+    ASSERT_TRUE(problem(x, false)) << x;
+    EXPECT_EQ(problem(x, false)->reason, "STATION_RECORDED");
+    EXPECT_EQ(problem(x, false)->key, "dock_contact_x");
+    EXPECT_FALSE(problem(x, true)) << x;
+  }
+  EXPECT_FALSE(problem(-0.3, false));
+  // Back to the platform's value is a change of the side as well.
+  ASSERT_TRUE(before.Set(Request(before, {{"dock_contact_x", 0.3}})).ok);
+  Geometry reset = before;
+  ASSERT_TRUE(reset.Set(Request(reset, json::object(), {"dock_contact_x"})).ok);
+  EXPECT_TRUE(StationKeepsSide(before, reset, false));
+  // From the front to none.
+  Geometry none = before;
+  ASSERT_TRUE(none.Set(Request(none, {{"dock_contact_x", 0.0}})).ok);
+  EXPECT_TRUE(StationKeepsSide(before, none, false));
+}
+
 TEST(GeometryConfirmed, AKeySetOrConfirmedCarriesItsTime) {
   Geometry geometry = Tron();
   EXPECT_TRUE(geometry.Get()["settings"]["track"]["confirmed"].is_null());

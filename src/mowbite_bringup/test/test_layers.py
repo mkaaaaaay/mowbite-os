@@ -149,6 +149,72 @@ def test_the_file_kept_by_hand_overrules_the_setup_program(tmp_path):
         layers.shadowed(found, write(tmp_path / "broken.yaml", "driver: [1\n"))
 
 
+DRIVING = {"tilt_limit": {"node": "safety", "key": "tilt_limit", "min": 15,
+                          "along": {"key": "tilt_release", "below": 5}},
+           "ramp": {"node": "safety", "key": "ramp", "min": 0.2}}
+PLATFORM_DRIVING = "safety:\n  ros__parameters:\n    tilt_limit: 31.0\n    tilt_release: 26.0\n    ramp: 0.5\n"
+
+
+@pytest.mark.parametrize("found, device, tilt, ramp, corrected", [
+    ("", "", (31.0, False), (0.5, False), {}),
+    ("tilt_limit: 20.0\n    tilt_release: 15.0", "", (20.0, False), (0.5, False), {}),
+    ("ramp: 0.3", "", (31.0, False), (0.3, False), {}),
+    # Looser than the platform, too strict, no number, one without the other, or a release that does not fit.
+    ("tilt_limit: 32.0\n    tilt_release: 27.0", "", (31.0, False), (0.5, False),
+     {"tilt_limit": 31.0, "tilt_release": 26.0}),
+    ("tilt_limit: 14.0\n    tilt_release: 9.0", "", (31.0, False), (0.5, False),
+     {"tilt_limit": 31.0, "tilt_release": 26.0}),
+    ("ramp: 0.0", "", (31.0, False), (0.5, False), {"ramp": 0.5}),
+    ("ramp: true", "", (31.0, False), (0.5, False), {"ramp": 0.5}),
+    ("ramp: .nan", "", (31.0, False), (0.5, False), {"ramp": 0.5}),
+    ("tilt_limit: 20.0", "", (31.0, False), (0.5, False), {"tilt_limit": 31.0}),
+    ("tilt_limit: 20.0\n    tilt_release: 19.5", "", (31.0, False), (0.5, False),
+     {"tilt_limit": 31.0, "tilt_release": 26.0}),
+    # The file kept by hand has the last word over both keys of a value, also with one of them.
+    ("tilt_limit: 20.0\n    tilt_release: 15.0", "tilt_limit: 35.0", (35.0, True), (0.5, False),
+     {"tilt_release": 26.0}),
+    ("tilt_limit: 20.0\n    tilt_release: 15.0", "tilt_release: 24.0", (31.0, True), (0.5, False),
+     {"tilt_limit": 31.0}),
+    # A stricter limit by hand without its release: the safety filter would not start with the one of the platform.
+    ("tilt_limit: 20.0\n    tilt_release: 15.0", "tilt_limit: 22.0", (22.0, True), (0.5, False),
+     {"tilt_release": 17.0}),
+    ("", "tilt_limit: 22", (22, True), (0.5, False), {"tilt_release": 17.0}),
+    ("", "tilt_limit: 35.0", (35.0, True), (0.5, False), {}),
+    ("", "tilt_limit: 22.0\n    tilt_release: 20.0", (22.0, True), (0.5, False), {}),
+    ("ramp: 0.3", "ramp: 0.7", (31.0, False), (0.7, True), {}),
+])
+def test_only_a_stricter_driving_value_holds_from_the_setup_program(tmp_path, found, device, tilt, ramp, corrected):
+    platform = write(tmp_path / "platform.yaml", PLATFORM_DRIVING)
+    head = "safety:\n  ros__parameters:\n    "
+    found = write(tmp_path / "mower.setup.yaml", head + found + "\n") if found else ""
+    device = write(tmp_path / "mower.yaml", head + device + "\n") if device else ""
+    about, on_top = layers.driving(DRIVING, [platform], found, device)
+    assert on_top == ({"safety": corrected} if corrected else {})
+    assert (about["tilt_limit"]["now"], about["tilt_limit"]["by_hand"]) == tilt
+    assert (about["ramp"]["now"], about["ramp"]["by_hand"]) == ramp
+    assert (about["tilt_limit"]["platform"], about["ramp"]["platform"]) == (31.0, 0.5)
+    # What the program is told is what the node gets.
+    gets = {**layers.parameters([path for path in (platform, found, device) if path], "safety"),
+            **on_top.get("safety", {})}
+    assert (gets["tilt_limit"], gets["ramp"]) == (tilt[0], ramp[0])
+    assert gets["tilt_release"] < gets["tilt_limit"]
+
+
+def test_a_platform_without_the_driving_value_has_none(tmp_path):
+    platform = write(tmp_path / "platform.yaml", "safety:\n  ros__parameters:\n    ramp: 0.5\n")
+    about, on_top = layers.driving(DRIVING, [platform], "", "")
+    assert list(about) == ["ramp"] and on_top == {}
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_the_driving_values_of_a_platform_leave_room_to_be_stricter(platform):
+    catalog = layers.driving_values()
+    about, on_top = layers.driving(catalog, layers.files(platform), "", "")
+    assert set(about) == set(catalog) and on_top == {}
+    for name, value in about.items():
+        assert catalog[name]["min"] < value["platform"] == value["now"], name
+
+
 def test_a_value_no_parameter_can_hold_makes_the_file_unreadable(tmp_path):
     for text in ("x: [1, a]", "x: [1, 2.5]", "x:", "x: [1, null]"):
         with pytest.raises(ValueError, match="no value a parameter can hold"):

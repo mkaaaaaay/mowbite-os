@@ -270,7 +270,7 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::OnAppAction, &L::OnDockingTone, &L::SetDockingLearning, &L::OnStuckWays, &L::OnInactiveAreas, &L::OnWayLate,
       &L::OnTurnBack, &L::TellSetting, &L::SetContinueSettings, &L::SetScheduleReleased, &L::ContinueRun, &L::OnTouched,
       &L::UnattendedHome, &L::SetAlignBeyond, &L::OnLocalObstacles, &L::OnRestStop,
-      &L::RemoteCommand, &L::RestoreHomeOnly, &L::OnDockPoseStarted);
+      &L::RemoteCommand, &L::RestoreHomeOnly, &L::OnDockPoseStarted, &L::SetDockContactX);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};

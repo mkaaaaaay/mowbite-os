@@ -434,10 +434,13 @@ if args.target == "mowbite-os" and offers("robot.geometry.set") and offers("robo
     check("robot.geometry.get names the platform of system.info",
           answer.get("platform") == ((r or {}).get("result") or {}).get("platform"),
           f'{answer.get("platform")} / {((r or {}).get("result") or {}).get("platform")}')
-    fixed = ("wheel_radius", "wheel_width", "dock_contact_x", "dock_footprint", "robot_shape")
+    fixed = ("dock_footprint", "robot_shape")
+    # These the platform lets the user set, or not.
+    by_platform = ("wheel_radius", "wheel_width", "dock_contact_x")
     check("robot.geometry.get: only the platform sets " + ", ".join(fixed), all(
         settings.get(k, {}).get("settable") is False for k in fixed) and all(
-        settings.get(k, {}).get("settable") is True for k in GEOMETRY_KEYS if k not in fixed), "")
+        settings.get(k, {}).get("settable") is True for k in GEOMETRY_KEYS if k not in fixed + by_platform) and all(
+        isinstance(settings.get(k, {}).get("settable"), bool) for k in by_platform), "")
     p = json.loads(latest("params/json") or "{}")
     # The shape is for drawing only, the planner does not read it: it stays out of params/json.
     shown = {k: p.get("/mowbite_geometry/" + k) for k in GEOMETRY_KEYS if k != "robot_shape"}
@@ -870,8 +873,8 @@ if methods is not None and "robot.geometry.set" in methods:
     check("robot.geometry.set refuses a value out of the range -32602 OUT_OF_RANGE", bool(r) and
           r.get("error", {}).get("code") == -32602 and r["error"].get("data", {}).get("reason") == "OUT_OF_RANGE" and
           r["error"]["data"].get("key") == "robot_width", json.dumps(r and r.get("error")))
-    r = rpc("robot.geometry.set", {"version": version + 1, "settings": {"wheel_radius": 0.1}}, "geo_track")
-    check("robot.geometry.set refuses the wheel radius of the platform -32602 NOT_SETTABLE", bool(r) and
+    r = rpc("robot.geometry.set", {"version": version + 1, "settings": {"dock_footprint": []}}, "geo_track")
+    check("robot.geometry.set refuses the station of the platform -32602 NOT_SETTABLE", bool(r) and
           r.get("error", {}).get("code") == -32602 and r["error"].get("data", {}).get("reason") == "NOT_SETTABLE",
           json.dumps(r and r.get("error")))
     # Back to what it was: the user's own value, or the platform's.

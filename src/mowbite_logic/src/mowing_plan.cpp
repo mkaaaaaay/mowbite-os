@@ -239,11 +239,13 @@ std::vector<size_t> SimplifiedIndices(const std::vector<Point2>& points, double 
 void MowingPlanner::SetMap(const std::string& text) {
   map_.clear();
   dock_.reset();
+  station_ = false;
   map_readable_ = false;
   const json j = json::parse(text, nullptr, false);
   if (j.is_discarded() || !j.is_object() || !j.contains("areas") || !j["areas"].is_array()) return;
   try {
     if (j.contains("docking_stations") && j["docking_stations"].is_array()) {
+      station_ = !j["docking_stations"].empty();
       for (const auto& entry : j["docking_stations"]) {
         if (!entry.is_object() || !entry.contains("position") || !entry.contains("heading")) continue;
         const json properties =

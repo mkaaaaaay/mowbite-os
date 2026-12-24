@@ -1328,7 +1328,9 @@ const std::vector<Method>& Methods() {
        "the blade cuts (mower_width around blade_ahead and blade_offset) with OUTSIDE_BODY and key mower_width, max "
        "the widest cut that lies on the body there. Dimensions saved with such a blade by an older version stay, and "
        "every request that names a key of the blade or the body is refused so until the blade lies on the body. A "
-       "body that leaves out a part of robot_shape counts, and GEOMETRY_CHANGED warns with SHAPE_OUTSIDE",
+       "body that leaves out a part of robot_shape counts, and GEOMETRY_CHANGED warns with SHAPE_OUTSIDE. Keys of "
+       "x-geometry with settable_by_platform can be set where robot.geometry.get says settable. dock_contact_x keeps "
+       "its side while the map has a docking station (STATION_RECORDED: delete the station first, then record it anew)",
        Object("params", "The change",
               {Integer("version", "version of the last robot.geometry.get"),
                Object("settings", "Values by key of x-geometry", {}, false),
@@ -2841,10 +2843,13 @@ const std::vector<GeometryEntry>& GeometryKeys() {
       {"antenna_x", false, true, -0.6, 0.6, "m", false, "GNSS antenna ahead of the drive axle", false, true},
       {"antenna_y", false, true, -0.3, 0.3, "m", false, "GNSS antenna left of the middle", false, true},
       {"track", false, true, 0.15, 0.8, "m", false, "Distance between the wheels", false, true},
-      {"wheel_radius", false, false, 0.02, 0.5, "m", false, "Radius of the drive wheels"},
+      {"wheel_radius", false, false, 0.02, 0.5, "m", false, "Radius of the drive wheels", false,
+       false, true},
       {"wheel_width", false, false, 0.01, 0.3, "m", false,
-       "Width of the tread of the drive wheels; the body has to cover the wheels from above"},
-      {"dock_contact_x", false, false, -1.5, 1.5, "m", false, "Charging contacts ahead of the drive axle"},
+       "Width of the tread of the drive wheels; the body has to cover the wheels from above", false, false, true},
+      {"dock_contact_x", false, false, -1.5, 1.5, "m", false,
+       "Charging contacts ahead of the drive axle: above 0 the mower docks forwards, below 0 backwards, 0 for none",
+       false, false, true},
       {"dock_footprint", true, false, 0.0, 0.0, "m", false,
        "Footprint of the docking station as points [x, y] in base_link of the docked mower (x to its front, y left), "
        "each at most 1.5 m away; [] for a box behind the charging contacts"},

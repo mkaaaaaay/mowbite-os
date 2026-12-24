@@ -5,13 +5,15 @@ writes the table into the parameter file of the program and restarts once more: 
 Each end of the launch is a stop in order (clean session, no note of a crash, no restart hold). A latch from above
 during learning waits for a release before the restart. The board stays held from learning until the user releases it;
 after that the steps of the inputs run against the new table, and the program itself releases the emergency each
-press brought.
+press brought. A stricter tilt limit given in the step driving reaches the safety filter with the next start and opens
+the steps of the inputs again.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_nx60i_inputs.py
 """
 import json
 import os
 import random
+import re
 import shutil
 import sys
 import tempfile
@@ -26,9 +28,10 @@ from launch.actions import ExecuteProcess, TimerAction
 from mowbite_msgs.msg import (HardwareInputs, HardwareStatus, MqttPublish, RobotState, RpcError, RpcMethods,
                               RpcRequest, RpcResponse)
 from mowbite_msgs.srv import SetEmergency
+from rcl_interfaces.msg import Log
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from sim_common import (HISTORY, LATCHED, SimProbe, TestShutdown, fake_xcore, journal_dir, layers,  # noqa: E402,F401
+from sim_common import (HISTORY, LATCHED, ROSOUT, SimProbe, TestShutdown, fake_xcore, journal_dir, layers,  # noqa: E402,F401
                         loopback_group, sim_files, wait_until, write_json, xcore_config)
 
 WORK = tempfile.mkdtemp(prefix="mowbite_nx60i_inputs_")
@@ -124,6 +127,7 @@ class Probe(SimProbe):
         self.node.create_subscription(RpcMethods, "bridge/rpc/methods", self._methods, HISTORY)
         self.rpc_pub = self.node.create_publisher(RpcRequest, "bridge/rpc/request", 10)
         self.emergency = self.node.create_client(SetEmergency, "hw/emergency")
+        self.node.create_subscription(Log, "/rosout", self._log, ROSOUT)
         self.start()
 
     def forget(self):
@@ -131,6 +135,7 @@ class Probe(SimProbe):
         with self.lock:
             self.status = self.inputs = self.robot = None
             self.methods.clear()
+            self.logs.clear()
 
     def up(self, timeout=90.0):
         """Waits for the OS of this start: driver, logic and the setup program."""
@@ -165,6 +170,18 @@ class Probe(SimProbe):
             if data.get("reason") != "VERSION":
                 break
         return answer
+
+    def safety(self):
+        """tilt_limit, tilt_release and ramp_linear the safety filter of this start runs with, as it told them."""
+        text = re.compile(r"Tilt limit ([0-9.]+) deg .* release below ([0-9.]+) deg; .* at most ([0-9.]+) m/s2")
+
+        def told():
+            for line in self.logs:
+                match = text.match(line)
+                if match:
+                    return [float(value) for value in match.groups()]
+            return None
+        return self.wait(told, 10)
 
     def lines(self):
         return {line.name: line for line in self.inputs.inputs}
@@ -405,6 +422,28 @@ class TestNx60iInputs(unittest.TestCase):
         self.assertTrue(p.wait(lambda: p.status.emergency_reason == 0, 5), p.status.emergency_reason)
         self.assertEqual(p.robot.current_state, "IDLE")
         self.assertEqual(starts(), 3)
+
+    def test_7_a_stricter_tilt_limit_reaches_the_safety_filter(self):
+        p = self.probe
+        platform = layers.parameters(layers.files("nx60i"), "mowbite_safety")
+        self.assertEqual(p.safety(), [platform["tilt_limit"], platform["tilt_release"], platform["ramp_linear"]])
+        self.assertEqual(p.step("driving")["state"], "locked")
+        self.assertIn("result", p.change("setup.start", step="board"))
+        entry = p.step_when(lambda e: e["state"] != "running", 20.0, "board")
+        self.assertEqual((entry or {}).get("state"), "ok", p.step("board"))
+        looser = p.change("setup.answer", step="driving", values={"tilt_limit": platform["tilt_limit"] + 1})
+        self.assertEqual(looser["error"]["data"]["reason"], "INVALID_VALUE", looser)
+        self.assertEqual(p.step("stop")["state"], "ok")
+        answer = p.change("setup.answer", step="driving", values={"tilt_limit": 20})
+        self.assertIn("result", answer, answer)
+        self.restarted(4)
+        self.assertEqual(p.safety(), [20.0, 15.0, platform["ramp_linear"]])
+        values = {entry["name"]: entry["value"] for entry in p.step("driving")["inputs"]}
+        self.assertEqual((values["tilt_limit"], values["ramp_linear"]), (20.0, platform["ramp_linear"]))
+        # What was checked with the other values counts no more; the table of the inputs stays.
+        self.assertEqual((p.step("driving")["state"], p.step("stop")["state"]), ("ok", "open"))
+        self.assertEqual(list(p.lines()), [line for _, line in WIRED.values()])
+        self.assertTrue(p.wait(lambda: p.status.emergency_reason == 0, 10), p.status.emergency_reason)
 
 
 @launch_testing.post_shutdown_test()

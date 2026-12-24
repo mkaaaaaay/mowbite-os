@@ -1542,43 +1542,6 @@ void LogicNode::PublishRpcMethods() {
   rpc_methods_pub_->publish(methods);
 }
 
-// The dimensions of the platform (geometry.yaml of its package); the entries of the user follow.
-Geometry LogicNode::FactoryGeometry() {
-  json factory = json::object();
-  for (const auto& key : GeometryKeys()) {
-    if (key.type == GeometryType::kNumber) factory[key.name] = GeometryNumber(*this, key.name);
-  }
-  // The points of a parameter x0, y0, x1, y1, ...
-  const auto points_of = [this](const std::string& name) {
-    const std::vector<double> flat = declare_parameter(name, std::vector<double>());
-    if (flat.size() % 2 != 0) throw std::invalid_argument(name + " needs pairs of x and y");
-    json points = json::array();
-    for (size_t i = 0; i < flat.size(); i += 2) points.push_back(json::array({flat[i], flat[i + 1]}));
-    return points;
-  };
-  // The outline of the body and the footprint of the station, if the platform has them.
-  for (const char* key : {"robot_outline", "dock_footprint"}) {
-    json points = points_of(std::string("geometry.") + key);
-    if (!points.empty()) factory[key] = std::move(points);
-  }
-  // How the mower looks from above, for the app: the parts in their order, each with kind, points and closed.
-  json shape = json::array();
-  for (const std::string& id : declare_parameter("geometry.robot_shape.parts", std::vector<std::string>())) {
-    const std::string name = "geometry.robot_shape." + id;
-    shape.push_back({{"id", id},
-                     {"kind", declare_parameter(name + ".kind", std::string())},
-                     {"points", points_of(name + ".points")},
-                     {"closed", declare_parameter(name + ".closed", true)}});
-  }
-  if (!shape.empty()) factory["robot_shape"] = std::move(shape);
-  // The calibrated keys the calibration drive leaves as the platform has them.
-  const auto fixed = declare_parameter(std::string("geometry.") + kCalibrationFixed, std::vector<std::string>());
-  if (!fixed.empty()) factory[kCalibrationFixed] = fixed;
-  const std::string platform = declare_parameter("geometry.platform", std::string());
-  if (platform.empty()) throw std::invalid_argument("platform is missing in the geometry file of the platform");
-  return Geometry(platform, factory);
-}
-
 // properties.recorded_body of an area recorded now. Called with the mutex held.
 std::string LogicNode::RecordedBodyText() const {
   json body = geometry_.RecordedBody();
@@ -1662,6 +1625,12 @@ void LogicNode::OnGeometrySet(const mowbite_msgs::msg::RpcRequest& request) {
     if (RefuseGeometryNowLocked(request.id)) return;
     Geometry changed = geometry_;
     change = changed.Set(params, static_cast<double>(WallSeconds()));
+    if (change.ok) {
+      if (auto problem = StationKeepsSide(geometry_, changed, planner_.WithoutStation())) {
+        change.ok = false;
+        change.problem = std::move(*problem);
+      }
+    }
     if (!change.ok) {
       PublishGeometryRefusal(request.id, change);
       return;
@@ -1713,6 +1682,7 @@ void LogicNode::PublishGeometryRefusal(const std::string& id, const GeometryChan
 void LogicNode::TellBody() {
   core_.Call<&LogicCore::SetTurningRadius>(geometry_.TurningRadius());
   core_.Call<&LogicCore::SetBodyWidth>(geometry_.Value("robot_width"));
+  core_.Call<&LogicCore::SetDockContactX>(geometry_.Value("dock_contact_x"));
   core_.Call<&LogicCore::SetAlignBeyond>(
       mowbite_msgs::AlignBeyond(geometry_.Value("antenna_x"), geometry_.Value("antenna_y")));
 }

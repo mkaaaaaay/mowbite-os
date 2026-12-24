@@ -19482,6 +19482,10 @@
                       "description": "A question of the running step that waits for its answer: accept while ask of the step is set, wheel while the part one_wheel of a step wheels turns one wheel, pressed while a safety step saw nothing of the action of a part, go_on while a step stop_moving, ground or blade waits to move again after an emergency of a press that it released",
                       "type": "boolean"
                     },
+                    "by_hand": {
+                      "description": "In a step driving_values: the file kept by hand sets this value and has the last word, min and max are that value",
+                      "type": "boolean"
+                    },
                     "max": {
                       "description": "Largest number",
                       "type": "number"
@@ -30367,11 +30371,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:123",
+  "$id": "urn:mowbite-os:api:124",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 123,
+  "x-api": 124,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -30953,6 +30957,7 @@
       "min": -0.6,
       "relative": false,
       "settable": true,
+      "settable_by_platform": false,
       "type": "number",
       "unit": "m"
     },
@@ -30963,6 +30968,7 @@
       "min": -0.3,
       "relative": false,
       "settable": true,
+      "settable_by_platform": false,
       "type": "number",
       "unit": "m"
     },
@@ -30973,6 +30979,7 @@
       "min": -1.5,
       "relative": false,
       "settable": true,
+      "settable_by_platform": false,
       "type": "number",
       "unit": "m"
     },
@@ -30983,16 +30990,18 @@
       "min": -0.75,
       "relative": false,
       "settable": true,
+      "settable_by_platform": false,
       "type": "number",
       "unit": "m"
     },
     "dock_contact_x": {
       "calibrated": false,
-      "description": "Charging contacts ahead of the drive axle",
+      "description": "Charging contacts ahead of the drive axle: above 0 the mower docks forwards, below 0 backwards, 0 for none",
       "max": 1.5,
       "min": -1.5,
       "relative": false,
       "settable": false,
+      "settable_by_platform": true,
       "type": "number",
       "unit": "m"
     },
@@ -31000,6 +31009,7 @@
       "calibrated": false,
       "description": "Footprint of the docking station as points [x, y] in base_link of the docked mower (x to its front, y left), each at most 1.5 m away; [] for a box behind the charging contacts",
       "settable": false,
+      "settable_by_platform": false,
       "type": "points",
       "unit": "m"
     },
@@ -31010,6 +31020,7 @@
       "min": -0.087,
       "relative": true,
       "settable": true,
+      "settable_by_platform": false,
       "type": "number",
       "unit": "rad"
     },
@@ -31020,6 +31031,7 @@
       "min": -0.087,
       "relative": true,
       "settable": true,
+      "settable_by_platform": false,
       "type": "number",
       "unit": "rad"
     },
@@ -31030,6 +31042,7 @@
       "min": 0.05,
       "relative": false,
       "settable": true,
+      "settable_by_platform": false,
       "type": "number",
       "unit": "m"
     },
@@ -31040,6 +31053,7 @@
       "min": 0.0,
       "relative": false,
       "settable": true,
+      "settable_by_platform": false,
       "type": "number",
       "unit": "m"
     },
@@ -31047,6 +31061,7 @@
       "calibrated": false,
       "description": "Outline of the body as points [x, y] from the drive axle, each at most 1.5 m away",
       "settable": true,
+      "settable_by_platform": false,
       "type": "points",
       "unit": "m"
     },
@@ -31057,6 +31072,7 @@
       "min": 0.0,
       "relative": false,
       "settable": true,
+      "settable_by_platform": false,
       "type": "number",
       "unit": "m"
     },
@@ -31064,6 +31080,7 @@
       "calibrated": false,
       "description": "How the mower looks from above, for the app to draw: parts {id, kind, points [x, y], closed} in the order to draw them, at most 32 parts, 200 points a part and 1000 in all; kind as x-setup.shape_kinds; [] for a platform without one. Shown only: robot_outline stays the body the mower drives and plans with",
       "settable": false,
+      "settable_by_platform": false,
       "type": "shape",
       "unit": "m"
     },
@@ -31074,6 +31091,7 @@
       "min": 0.1,
       "relative": false,
       "settable": true,
+      "settable_by_platform": false,
       "type": "number",
       "unit": "m"
     },
@@ -31084,6 +31102,7 @@
       "min": 100.0,
       "relative": false,
       "settable": true,
+      "settable_by_platform": false,
       "type": "number",
       "unit": "1/m"
     },
@@ -31094,6 +31113,7 @@
       "min": 0.15,
       "relative": false,
       "settable": true,
+      "settable_by_platform": false,
       "type": "number",
       "unit": "m"
     },
@@ -31104,6 +31124,7 @@
       "min": 0.02,
       "relative": false,
       "settable": false,
+      "settable_by_platform": true,
       "type": "number",
       "unit": "m"
     },
@@ -31114,6 +31135,7 @@
       "min": 0.01,
       "relative": false,
       "settable": false,
+      "settable_by_platform": true,
       "type": "number",
       "unit": "m"
     }
@@ -31992,7 +32014,7 @@
       "result": "#/$defs/robot.geometry.get.result"
     },
     "robot.geometry.set": {
-      "description": "Changes dimensions in IDLE, all or nothing; GEOMETRY_CHANGED follows. A body that leaves out the drive wheels (track, wheel_width, wheel_radius) is refused with WHEELS_OUTSIDE, one that leaves out a part of the circle the blade cuts (mower_width around blade_ahead and blade_offset) with OUTSIDE_BODY and key mower_width, max the widest cut that lies on the body there. Dimensions saved with such a blade by an older version stay, and every request that names a key of the blade or the body is refused so until the blade lies on the body. A body that leaves out a part of robot_shape counts, and GEOMETRY_CHANGED warns with SHAPE_OUTSIDE",
+      "description": "Changes dimensions in IDLE, all or nothing; GEOMETRY_CHANGED follows. A body that leaves out the drive wheels (track, wheel_width, wheel_radius) is refused with WHEELS_OUTSIDE, one that leaves out a part of the circle the blade cuts (mower_width around blade_ahead and blade_offset) with OUTSIDE_BODY and key mower_width, max the widest cut that lies on the body there. Dimensions saved with such a blade by an older version stay, and every request that names a key of the blade or the body is refused so until the blade lies on the body. A body that leaves out a part of robot_shape counts, and GEOMETRY_CHANGED warns with SHAPE_OUTSIDE. Keys of x-geometry with settable_by_platform can be set where robot.geometry.get says settable. dock_contact_x keeps its side while the map has a docking station (STATION_RECORDED: delete the station first, then record it anew)",
       "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
@@ -43036,6 +43058,41 @@
           }
         }
       },
+      "driving_values": {
+        "auto": false,
+        "description": "How the mower drives, see driving_values: setup.answer takes one or more of its inputs, all or none, each from min, the strictest, to max, the value of the platform. Only in IDLE without an emergency. A change goes into the settings the program writes for the platform and the OS restarts; every safety step is open again and autonomous driving locked until they pass. value is what the mower drives with now",
+        "kind": "input",
+        "params": {
+          "values": {
+            "description": "The inputs it shows, keys of driving_values; none for all of them",
+            "required": false,
+            "type": "list",
+            "values": [
+              "tilt_limit",
+              "ramp_linear",
+              "ramp_angular",
+              "deceleration",
+              "turn_deceleration"
+            ]
+          }
+        },
+        "reasons": [],
+        "safety": false,
+        "start": false,
+        "texts": {
+          "de": {
+            "fix": "Ohne Änderung gelten die Werte ab Werk, überspringe den Schritt dann.",
+            "help": "Hier kannst du den Mäher vorsichtiger einstellen als ab Werk. Danach startet MowBite OS neu, und die Sicherheitsprüfungen sind noch einmal nötig.",
+            "name": "Fahrverhalten"
+          },
+          "en": {
+            "fix": "Without a change the values it comes with count, skip the step then.",
+            "help": "Set the mower more careful than it comes. MowBite OS restarts then, and the safety checks are needed once more.",
+            "name": "How it drives"
+          }
+        },
+        "values": {}
+      },
       "firmware": {
         "auto": false,
         "description": "Only with firmware, last of the stage: once every other step with firmware passed in this run, it holds the whole run to the bounds of the step link, then counts the run as passed. After a run that failed for real two runs in a row have to pass. Then, for firmware hw/capabilities names with firmware_source none, it writes the versions of boards in their order and the device_hash, joined by / (\"<version>/<version>/<device_hash>\"), into measured_firmware for node (parameter file of the program) and restarts the OS: after it hw/capabilities has to show firmware_source measured. With firmware_measure_force of the setup program and firmware listed it writes nothing. A run that fails for real takes the entry out again; setup.reset and setup.platform.set take it out with every count",
@@ -44817,7 +44874,108 @@
       },
       "unit": "ms"
     },
-    "description": "The setup program: stages in their order, the checks a step of setup/setup.yaml of a platform can be (kind, whether setup.start begins it, params with the bounds and defaults of the code, values, reasons of SETUP_STEP, the screen it opens), roles of the inputs (group, emergency of a press; a role is named as its flag in hw/status) and modes of a part, moves of a step imu, conditions of a step done_when with their screen, points to confirm, reasons to skip, the question of a step inputs_assign and the delays it takes once it is ok, the ways to restart, the parts of a step wheels and its question, the parts of the steps ground and blade, the question pressed of a safety step that saw nothing (a check with safety closes the lock when it fails with a reason that has closes in x-reasons of SETUP_STEP), the question go_on after an emergency of a press that a step released itself, and the limits; texts by language where the OS has them. The steps themselves come with setup.get",
+    "description": "The setup program: stages in their order, the checks a step of setup/setup.yaml of a platform can be (kind, whether setup.start begins it, params with the bounds and defaults of the code, values, reasons of SETUP_STEP, the screen it opens), roles of the inputs (group, emergency of a press; a role is named as its flag in hw/status) and modes of a part, moves of a step imu, conditions of a step done_when with their screen, points to confirm, reasons to skip, the question of a step inputs_assign and the delays it takes once it is ok, the values of a step driving_values (along: a second parameter that goes along, below less), the ways to restart, the parts of a step wheels and its question, the parts of the steps ground and blade, the question pressed of a safety step that saw nothing (a check with safety closes the lock when it fails with a reason that has closes in x-reasons of SETUP_STEP), the question go_on after an emergency of a press that a step released itself, and the limits; texts by language where the OS has them. The steps themselves come with setup.get",
+    "driving_values": {
+      "deceleration": {
+        "description": "How hard the mower slows down ahead of a corner or the end of a path; a stop does not wait for it",
+        "key": "deceleration",
+        "min": 0.3,
+        "node": "mowbite_follower",
+        "texts": {
+          "de": {
+            "fix": "",
+            "help": "So stark bremst er vor Ecken und am Ende einer Bahn. Kleiner heißt: Er bremst früher und sanfter. Ein Notstopp hält immer sofort an.",
+            "name": "Abbremsen"
+          },
+          "en": {
+            "fix": "",
+            "help": "How hard it brakes ahead of corners and at the end of a path. Smaller means it brakes earlier and more gently. An emergency stop always stops at once.",
+            "name": "Slowing down"
+          }
+        },
+        "unit": "m/s²"
+      },
+      "ramp_angular": {
+        "description": "How fast a turn gets faster at most; a stop does not wait for it",
+        "key": "ramp_angular",
+        "min": 0.5,
+        "node": "mowbite_safety",
+        "texts": {
+          "de": {
+            "fix": "",
+            "help": "So schnell nimmt eine Drehung höchstens zu. Kleiner heißt: Er dreht sanfter an.",
+            "name": "Andrehen"
+          },
+          "en": {
+            "fix": "",
+            "help": "A turn grows at most this fast. Smaller means it starts to turn more gently.",
+            "name": "Starting to turn"
+          }
+        },
+        "unit": "rad/s²"
+      },
+      "ramp_linear": {
+        "description": "How fast the mower gets faster at most; a stop does not wait for it",
+        "key": "ramp_linear",
+        "min": 0.2,
+        "node": "mowbite_safety",
+        "texts": {
+          "de": {
+            "fix": "",
+            "help": "So schnell nimmt das Tempo höchstens zu. Kleiner heißt: Er fährt sanfter an.",
+            "name": "Anfahren"
+          },
+          "en": {
+            "fix": "",
+            "help": "The speed grows at most this fast. Smaller means it sets off more gently.",
+            "name": "Speeding up"
+          }
+        },
+        "unit": "m/s²"
+      },
+      "tilt_limit": {
+        "along": {
+          "below": 5.0,
+          "key": "tilt_release"
+        },
+        "description": "The mower stops with TILT when it leans further than this",
+        "key": "tilt_limit",
+        "min": 15.0,
+        "node": "mowbite_safety",
+        "texts": {
+          "de": {
+            "fix": "",
+            "help": "Neigt sich der Mäher weiter, hält er an. Kleiner heißt: Er hält an flacheren Hängen an.",
+            "name": "Kippgrenze"
+          },
+          "en": {
+            "fix": "",
+            "help": "The mower stops when it leans further. Smaller means it stops on gentler slopes.",
+            "name": "Tilt limit"
+          }
+        },
+        "unit": "deg"
+      },
+      "turn_deceleration": {
+        "description": "How hard a turn on the spot slows down ahead of its end",
+        "key": "turn_deceleration",
+        "min": 0.5,
+        "node": "mowbite_follower",
+        "texts": {
+          "de": {
+            "fix": "",
+            "help": "So stark bremst er eine Drehung auf der Stelle ab. Kleiner heißt: Er bremst sie früher und sanfter ab.",
+            "name": "Drehung abbremsen"
+          },
+          "en": {
+            "fix": "",
+            "help": "How hard it brakes a turn on the spot. Smaller means it brakes earlier and more gently.",
+            "name": "Slowing a turn"
+          }
+        },
+        "unit": "rad/s²"
+      }
+    },
     "go_on": {
       "description": "Whether the step goes on after an emergency of a press that it released itself",
       "texts": {

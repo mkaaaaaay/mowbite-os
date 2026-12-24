@@ -198,6 +198,10 @@ class AreaRecorder {
   void SetMapWritable(bool writable, const Reason& reason);
   // The debounced contact with the docking station, which the point on the contacts needs.
   void SetDockContact(bool contact);
+  // RecorderConfig::dock_backwards, once the dimensions are loaded and after every change.
+  void SetDockBackwards(bool backwards) {
+    config_.dock_backwards = backwards;
+  }
 
   // The edit to send, once.
   std::optional<MapEdit> TakeMapEdit();

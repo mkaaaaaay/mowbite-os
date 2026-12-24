@@ -9,6 +9,7 @@
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,13 +26,14 @@ enum class GeometryType { kNumber, kPoints, kShape };
 struct GeometryKey {
   std::string name;
   GeometryType type;
-  // The user can set it; wheel_radius, wheel_width and dock_contact_x are the platform's alone.
+  // The user can set it on every platform; else, with by_platform, where the platform lists it (kSettable).
   bool settable;
   // The range of a number in its unit; with relative, around the platform's value.
   double min;
   double max;
   const char* unit = "m";
   bool relative = false;
+  bool by_platform = false;
 };
 
 // All keys in the order of the answers; robot_outline and dock_footprint are lists, robot_shape is a list of parts.
@@ -41,9 +43,12 @@ using Point = std::array<double, 2>;
 
 // The list of robot.geometry next to the keys: the calibrated keys the calibration drive leaves as they are.
 constexpr const char* kCalibrationFixed = "calibration_fixed";
+// The list of the platform's file: the keys with by_platform the user can set on it.
+constexpr const char* kSettable = "settable";
 
 // Why a request or a file was refused. reason: INVALID_REQUEST, VERSION, UNKNOWN_KEY, NOT_SETTABLE, INVALID_VALUE,
-// OUT_OF_RANGE, OUTSIDE_BODY or WHEELS_OUTSIDE (the body does not cover the drive wheels from above); key: what it is about, if one; data: more fields for the answer (min, max, version).
+// OUT_OF_RANGE, OUTSIDE_BODY, WHEELS_OUTSIDE (the body does not cover the drive wheels from above) or STATION_RECORDED
+// (StationKeepsSide); key: what it is about, if one; data: more fields for the answer (min, max, version).
 struct GeometryProblem {
   std::string reason;
   std::string key;
@@ -85,14 +90,18 @@ class Geometry {
  public:
   // The platform's values: {"robot_width": 0.47, ...} with every number key of GeometryKeys(), and optionally
   // "robot_outline" and "dock_footprint": [[x, y], ...], and "robot_shape": [{"id", "kind", "points": [[x, y], ...],
-  // "closed"}] within the limits of the interface, and "calibration_fixed": [key] of calibrated keys. Throws
-  // std::invalid_argument naming the problem if a number is missing, is none or the values break a rule.
+  // "closed"}] within the limits of the interface, "calibration_fixed": [key] of calibrated keys, and "settable": [key]
+  // of keys with by_platform. Throws std::invalid_argument naming the problem if a number is missing, is none or the
+  // values break a rule.
   Geometry(std::string platform, const json& factory);
 
   // The file written from Text(): {"version": N, "entries": {key: value}, "confirmed": {key: unix s},
   // "calibration_applied": {...}, "calibration_fixed": [key]}. False with the reason in why if it is no JSON object,
-  // has a key that is unknown or not settable, or its values break a rule; then nothing changes. A
-  // calibration_applied that is no object with a result_id counts as none. A file whose blade reaches out of the body
+  // has a key that is unknown or not settable, or its values break a rule; then nothing changes.
+  // "by_platform": {"entries", "confirmed"} holds the same of the keys this platform lets the user set, apart from the
+  // others so that an older version reads the file. They are left out, with the reason in why, where the platform does
+  // not let the user set one any more or the file breaks a rule only with them. A calibration_applied that is no object
+  // with a result_id counts as none. A file whose blade reaches out of the body
   // is taken as long as the cut is not wider than the body (BladeOutside): refusing it would drop every saved value,
   // the calibrated ones with it.
   bool Load(const std::string& text, std::string* why);
@@ -104,6 +113,10 @@ class Geometry {
   }
   const std::string& platform() const {
     return platform_;
+  }
+  // The user can set the key on this platform.
+  bool Settable(const GeometryKey& key) const {
+    return key.settable || by_platform_.count(key.name) != 0;
   }
   // A number key, as it counts now.
   double Value(const std::string& key) const;
@@ -191,6 +204,8 @@ class Geometry {
 
   std::string platform_;
   Values factory_;
+  // Keys with by_platform this platform lets the user set.
+  std::set<std::string> by_platform_;
   // The platform's alone.
   std::vector<ShapePart> shape_;
   Entries entries_;
@@ -200,6 +215,10 @@ class Geometry {
   Values now_;
   int version_ = 0;
 };
+
+// The side of the charging contacts says which way the mower drives onto its docking station: STATION_RECORDED where a
+// change puts them on another side, or takes them away, unless the map is known to have no station.
+std::optional<GeometryProblem> StationKeepsSide(const Geometry& before, const Geometry& after, bool without_station);
 
 }  // namespace mowbite_logic
 

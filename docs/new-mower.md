@@ -343,6 +343,10 @@ Optional keys:
 - `calibration_fixed`: calibration keys that the calibration drive leaves untouched because they are mechanically fixed
   (Tron: `antenna_y`). Any key the calibration drive does not measure aborts startup. Only lock values confirmed on the
   mower; once fixed, calibration will not measure them again.
+- `settable`: of `wheel_radius`, `wheel_width` and `dock_contact_x` those the user may set in the app
+  (`settable_by_platform` in `x-geometry`). For a board that goes into several mowers (NX60i: all three); leave it out
+  where the mower is fixed (Tron). The side of the contacts changes only while the map has no docking station
+  (`STATION_RECORDED`).
 - `robot_shape`: visual shape for the app (parts with `kind` from `x-setup.shape_kinds` in
   `src/mowbite_api/api.schema.json`, `points`, `closed`; at most 32 parts, 200 points each, 1000 points total, within
   1.5 m). Display only; every part must fit inside the bounding box or `robot_outline` (`test_config_consistency.py`).
@@ -544,8 +548,15 @@ Step categories:
   is 3.5 s; a part with `mode: short` must not stop when switched for less than `short_max`, one with
   `mode: short_stops` must: measure on the mower which holds, on the NX60i a lifted front switches both sensors at
   once),
-  `imu`, `position`, `geometry`, `done_when`, and `summary` (section 5). Setup automatically releases an emergency it
-  triggered itself only if nothing else latched in between.
+  `imu`, `position`, `geometry`, `driving_values`, `done_when`, and `summary` (section 5). Setup automatically
+  releases an emergency it triggered itself only if nothing else latched in between.
+- **`driving_values`:** Lets the owner set tilt limit, ramps, and braking stricter than `platform.yaml`, never looser
+  (`x-setup.driving_values`: strictest value `min`; the largest is the one of the platform). Offer it on a board that
+  goes into several mowers, ahead of every safety step: a change restarts the OS (the list needs `restart`), reopens
+  those steps, and locks autonomous driving. Leave out `deceleration` where `slope_speed` is below `max_linear`: there a
+  smaller value brakes later onto the slope cap. Looser values stay with the file kept by hand, which has the last word.
+  The start drops a value from `<platform>.setup.yaml` that is looser than the platform or incomplete
+  (`layers.driving`).
 - **`inputs_assign`:** For drivers whose input table is configurable (`inputs.learn`, `inputs.gpio_*`; names in
   `mowbite_api/setup.h`). Restarts the OS into learning mode, records one confirmed line per sensor, writes the table,
   and restarts again. With `restart: self`, the node shuts the container down cleanly so whatever runs the launch starts

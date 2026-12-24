@@ -822,6 +822,24 @@ TEST(MowingPlanDock, TheFirstActiveStationOfTheMap) {
   EXPECT_EQ(planner.MapProblem().code, "MAP_UNREADABLE");
 }
 
+// An inactive station counts: it may be switched on again.
+TEST(MowingPlanDock, WithoutStationOnlyWhereTheMapIsKnownToHaveNone) {
+  MowingPlanner planner;
+  EXPECT_FALSE(planner.WithoutStation());
+  planner.SetMap(R"({"areas": []})");
+  EXPECT_TRUE(planner.WithoutStation());
+  planner.SetMap(R"({"areas": [], "docking_stations": []})");
+  EXPECT_TRUE(planner.WithoutStation());
+  planner.SetMap(R"({"areas": [], "docking_stations": [
+    {"id": "old", "properties": {"active": false}, "position": {"x": 9, "y": 9}, "heading": 0.0}]})");
+  EXPECT_FALSE(planner.Dock());
+  EXPECT_FALSE(planner.WithoutStation());
+  planner.SetMap(R"({"areas": []})");
+  EXPECT_TRUE(planner.WithoutStation());
+  planner.SetMap("nothing to read");
+  EXPECT_FALSE(planner.WithoutStation());
+}
+
 TEST(MowingPlanPieces, AStretchBackwardsIsAPathOfItsOwnAndItsCutsStay) {
   // A lane in, the same lane backwards out as a transit, a transit and the next lane.
   CoverageAnswer answer = Route(100);

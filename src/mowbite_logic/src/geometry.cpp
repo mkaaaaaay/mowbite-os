@@ -19,7 +19,8 @@ const std::vector<GeometryKey>& GeometryKeys() {
     for (const auto& key : mowbite_api::GeometryKeys()) {
       const GeometryType type =
           key.shape ? GeometryType::kShape : key.points ? GeometryType::kPoints : GeometryType::kNumber;
-      out.push_back({key.name, type, key.settable, key.min, key.max, key.unit.c_str(), key.relative});
+      out.push_back({key.name, type, key.settable, key.min, key.max, key.unit.c_str(), key.relative,
+                     key.settable_by_platform});
     }
     return out;
   }();
@@ -315,6 +316,17 @@ Geometry::Geometry(std::string platform, const json& factory) : platform_(std::m
     if (!fixed) throw std::invalid_argument("The geometry of the platform: " + why);
     factory_.fixed = std::move(*fixed);
   }
+  if (factory.contains(kSettable)) {
+    if (!factory[kSettable].is_array()) throw std::invalid_argument(std::string(kSettable) + " must be a list of keys");
+    for (const auto& item : factory[kSettable]) {
+      const GeometryKey* key = item.is_string() ? FindKey(item.get<std::string>()) : nullptr;
+      if (!key || !key->by_platform) {
+        throw std::invalid_argument(std::string(kSettable) + ": " + item.dump() + " is no key a platform lets the "
+                                    "user set");
+      }
+      by_platform_.insert(key->name);
+    }
+  }
   if (auto problem = Check(factory_)) {
     throw std::invalid_argument("The geometry of the platform: " + problem->message);
   }
@@ -522,8 +534,44 @@ bool Geometry::Load(const std::string& text, std::string* why) {
     entries.fixed = ParseFixed(parsed[kCalibrationFixed], &problem);
     if (!entries.fixed) return fail(problem);
   }
+  // The keys the platform lets the user set.
+  std::map<std::string, double> own_entries;
+  std::map<std::string, double> own_confirmed;
+  std::string left_out;
+  const json own = parsed.value("by_platform", json::object());
+  for (const char* part : {"entries", "confirmed"}) {
+    if (!own.is_object() || !own.contains(part) || !own[part].is_object()) continue;
+    for (const auto& item : own[part].items()) {
+      const GeometryKey* key = FindKey(item.key());
+      if (!key || !key->by_platform || !Settable(*key) || !item.value().is_number()) {
+        left_out = item.key() + " is not the user's to set on this platform";
+      } else {
+        (part == std::string("entries") ? own_entries : own_confirmed)[item.key()] = item.value().get<double>();
+      }
+    }
+  }
+  // On top together, else each that fits: a wheel that does not fit any more must not turn the way onto the station
+  // round.
+  Entries with = entries;
+  for (const auto& [name, value] : own_entries) with.numbers[name] = value;
+  if (const auto problem = Check(Effective(with), Rules::kKeptBlade)) {
+    if (own_entries.empty() || Check(Effective(entries), Rules::kKeptBlade)) return fail(problem->message);
+    left_out = problem->message;
+    with = entries;
+    for (const auto& [name, value] : own_entries) {
+      Entries one = with;
+      one.numbers[name] = value;
+      if (Check(Effective(one), Rules::kKeptBlade)) {
+        own_confirmed.erase(name);
+      } else {
+        with = std::move(one);
+      }
+    }
+  }
+  entries = std::move(with);
+  confirmed.insert(own_confirmed.begin(), own_confirmed.end());
   const Values values = Effective(entries);
-  if (auto problem = Check(values, Rules::kKeptBlade)) return fail(problem->message);
+  if (why) *why = left_out;
   entries_ = std::move(entries);
   confirmed_ = std::move(confirmed);
   calibration_applied_ = std::move(applied);
@@ -534,18 +582,22 @@ bool Geometry::Load(const std::string& text, std::string* why) {
 
 std::string Geometry::Text() const {
   json entries = json::object();
+  json confirmed = json::object();
+  json own = json::object();
   for (const auto& key : GeometryKeys()) {
     if (key.type == GeometryType::kNumber) {
       const auto it = entries_.numbers.find(key.name);
-      if (it != entries_.numbers.end()) entries[key.name] = it->second;
+      if (it != entries_.numbers.end()) (key.by_platform ? own["entries"] : entries)[key.name] = it->second;
     } else if (key.settable && entries_.outline) {
       entries[key.name] = PointsJson(*entries_.outline);
     }
   }
+  for (const auto& [name, at] : confirmed_) (FindKey(name)->by_platform ? own["confirmed"] : confirmed)[name] = at;
   json file = json::object();
   file["version"] = version_;
   file["entries"] = std::move(entries);
-  if (!confirmed_.empty()) file["confirmed"] = confirmed_;
+  if (!confirmed.empty()) file["confirmed"] = std::move(confirmed);
+  if (!own.empty()) file["by_platform"] = std::move(own);
   if (!calibration_applied_.is_null()) file["calibration_applied"] = calibration_applied_;
   if (entries_.fixed) file[kCalibrationFixed] = *entries_.fixed;
   return file.dump(2) + "\n";
@@ -577,8 +629,8 @@ json Geometry::Get() const {
       entry["type"] = "points";
       entry["unit"] = "m";
     }
-    entry["settable"] = key.settable;
-    if (key.settable) {
+    entry["settable"] = Settable(key);
+    if (Settable(key)) {
       const auto it = confirmed_.find(key.name);
       entry["confirmed"] = it == confirmed_.end() ? json() : json(it->second);
     }
@@ -728,13 +780,13 @@ GeometryChange Geometry::Set(const json& request, double now) {
   }
 
   // The key must exist and be the user's to set.
-  const auto settable = [](const std::string& name, GeometryProblem* problem) -> const GeometryKey* {
+  const auto settable = [this](const std::string& name, GeometryProblem* problem) -> const GeometryKey* {
     const GeometryKey* key = FindKey(name);
     if (!key) {
       *problem = Problem("UNKNOWN_KEY", name, name + " is no key of the geometry");
       return nullptr;
     }
-    if (!key->settable) {
+    if (!Settable(*key)) {
       *problem = Problem("NOT_SETTABLE", name, name + " is set in the file of the platform, not here");
       return nullptr;
     }
@@ -824,6 +876,17 @@ GeometryChange Geometry::Set(const json& request, double now) {
   change.below_default = Below(factory_, now_);
   change.outside_shape = Outside(shape_, now_);
   return change;
+}
+
+std::optional<GeometryProblem> StationKeepsSide(const Geometry& before, const Geometry& after, bool without_station) {
+  const auto side = [](const Geometry& geometry) {
+    const double x = geometry.Value("dock_contact_x");
+    return x > 0 ? 1 : x < 0 ? -1 : 0;
+  };
+  if (without_station || side(before) == side(after)) return std::nullopt;
+  return Problem("STATION_RECORDED", "dock_contact_x",
+                 "The side of the charging contacts changes only while the map has no docking station: delete it "
+                 "first, then record it anew");
 }
 
 }  // namespace mowbite_logic

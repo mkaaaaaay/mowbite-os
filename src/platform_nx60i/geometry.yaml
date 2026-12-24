@@ -7,6 +7,8 @@ mowbite_logic:
   ros__parameters:
     geometry:
       platform: yardforce_nx60i
+      # The user may set these too: the board goes into other mowers as well.
+      settable: [wheel_radius, wheel_width, dock_contact_x]
       robot_width: 0.41
       robot_front: 0.43
       robot_rear: 0.18

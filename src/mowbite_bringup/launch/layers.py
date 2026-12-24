@@ -159,6 +159,49 @@ def shadowed(setup_path, device_path):
                    if key in merged(device, node)})
 
 
+def driving_values():
+    """x-setup.driving_values of the interface schema of the image: the values a step driving_values takes."""
+    from ament_index_python.packages import get_package_share_directory
+    with open(os.path.join(get_package_share_directory("mowbite_api"), "api.schema.json")) as f:
+        return json.load(f)["x-setup"]["driving_values"]
+
+
+def driving(catalog, files, found, device):
+    """How the mower drives, for each value of catalog (driving_values()): ({id: {platform, now, by_hand}} for the
+    setup program, {node: {key: value}} to hand the nodes on top of all files). files are those of the platform, found
+    the file of the setup program and device the one kept by hand, empty for none. Only a stricter value than the one
+    of the platform holds from the file of the setup program, and none beside one kept by hand: any other key it has
+    of the value goes on top with the value of the platform. A key that goes along follows a stricter one kept by hand
+    that comes without it. ValueError for a file that is no parameter file."""
+    base = [sections(path) for path in files]
+    setup = [sections(found)] if found else []
+    hand = [sections(device)] if device else []
+    about, corrected = {}, {}
+    for name, value in catalog.items():
+        node, along = value["node"], value.get("along")
+        keys = [value["key"]] + ([along["key"]] if along else [])
+        platform, wrote, kept = merged(base, node), merged(setup, node), merged(hand, node)
+        if not all(kind(platform.get(key)) in (int, float) for key in keys):
+            continue
+        by_hand = any(key in kept for key in keys)
+        given = [wrote[key] for key in keys if key in wrote]
+        strict = (len(given) == len(keys) and all(kind(entry) in (int, float) for entry in given)
+                  and value["min"] <= given[0] <= platform[keys[0]]
+                  and (not along or abs(given[0] - along["below"] - given[1]) < 1e-6))
+        back = {}
+        if given and (by_hand or not strict):
+            back = {key: float(platform[key]) for key in keys if key in wrote and key not in kept}
+        if along and keys[1] not in kept and kind(kept.get(keys[0])) in (int, float):
+            follows = float(min(platform[keys[1]], kept[keys[0]] - along["below"]))
+            if keys[1] in back or follows != platform[keys[1]]:
+                back[keys[1]] = follows
+        if back:
+            corrected.setdefault(node, {}).update(back)
+        now = merged(base + (setup if strict and not by_hand else []) + hand, node)[keys[0]]
+        about[name] = {"platform": platform[keys[0]], "now": now, "by_hand": by_hand}
+    return about, corrected
+
+
 def matches(section, node):
     """Whether a section of a parameter file holds for the node of this full name (no leading slash): its name, or
     with * for one part and ** for any number of parts of the name."""

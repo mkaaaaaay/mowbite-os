@@ -201,7 +201,18 @@ class Program {
   void OnInputs(const std::vector<Line>& lines, bool learning = false, double stamp = 0);
   // The parameter file of the program as it is on disk, and <node>.<parameter> of what the file kept by hand
   // overrules of it. Without this call the program has no place for the file.
-  void SetLayer(Layer layer, std::set<std::string> shadowed);
+  // started: the file as the launch read it, when it is not the same any more.
+  void SetLayer(Layer layer, std::set<std::string> shadowed, const std::optional<Layer>& started = std::nullopt);
+  // The values of driving_values by their id, from the start (mowbite_bringup layers.driving). A value without one is
+  // left alone.
+  struct DrivingValue {
+    // As the platform has it, and as the mower drives with it now.
+    double platform = 0;
+    double now = 0;
+    // The file kept by hand sets it.
+    bool by_hand = false;
+  };
+  void SetDriving(std::map<std::string, DrivingValue> driving);
   void OnCapabilities(const Capabilities& capabilities);
   // time/clock: whether the wall clock is safe for the date, and why not. Unsafe until the first call.
   void OnClock(bool ok, const std::string& reason);
@@ -316,8 +327,10 @@ class Program {
   std::vector<Event> TakeEvents();
   // A release to ask for now, once.
   std::optional<ReleaseRequest> TakeRelease();
-  // The parameter file to write now, once (empty: to remove); LayerWritten tells how it went.
-  std::optional<std::string> TakeLayer();
+  // The parameter file to write now, once (empty: to remove); LayerWritten tells how it went. New and changed values
+  // wait until the lock and the record (saved) are on the disk: the next start knows only from them that the safety
+  // steps count again. What only takes a permission back goes out at once.
+  std::optional<std::string> TakeLayer(bool saved = true);
   void LayerWritten(bool written, double now, double wall);
   // Whether to restart the OS now, once: a step asked for it, record, lock and parameter file are on disk, no step
   // moves the wheels or the blade, the mower stands in IDLE and no emergency is on but the one of learning.
@@ -618,15 +631,25 @@ class Program {
   bool Required(const Step& step) const;
   // A step skipped before it was required is open again.
   void ReopenRequired();
-  // What the answered choices with value_params write, {node: {key: value}}, a later step winning.
+  // What the answered choices with value_params and the answered driving_values write, {node: {key: value}}, a later
+  // step winning. A driving value above the one of the platform, and one the file kept by hand sets, is left out.
   json ChoiceParams() const;
-  // The parameter file holds what ChoiceParams gives and nothing else of value_params; after a change the OS restarts
-  // with it. Also after an update that changed the values of an answer. Dimensions that change in the file count as
-  // GeometryChanged.
+  // The parameter file holds what ChoiceParams gives and nothing else of value_params and driving_values; after a
+  // change the OS restarts with it. Also after an update that changed the values of an answer. Dimensions and driving
+  // values that change in the file count as GeometryChanged.
   void TickChoiceParams(double now, double wall);
-  // The dimensions changed, with an answer or in the parameter file: the safety steps and the summary count again,
-  // and an open lock closes.
+  // The parameter file with what ChoiceParams gives now.
+  Layer WithChoices() const;
+  // The mower still runs with other values than the parameter file and ChoiceParams give (StartedWith), whether they
+  // are in the file yet or not: no step measures or moves until the OS restarted.
+  bool ValuesWait() const;
+  // Why a step waits for that restart, none without ValuesWait.
+  std::optional<Refusal> WaitRefused() const;
+  // The dimensions or the driving values changed, with an answer or in the parameter file: the safety steps and the
+  // summary count again, and an open lock closes.
   void GeometryChanged(double wall);
+  // What the safety steps were passed with changes: an open lock closes.
+  void CloseMeasured(double wall);
   void TickAssign(double now, double wall);
   void EnterAssign(Assign stage, double now);
   void BeginAssignPart(double now, double wall);
@@ -642,6 +665,12 @@ class Program {
   std::optional<Refusal> AnswerDelays(const Step& step, const json& params, double now, double wall);
   // What keeps a step inputs_assign from writing for the driver and restarting it; nothing when it can.
   std::optional<Refusal> AssignRefused(double now) const;
+  // What keeps an answer from being written and the OS from restarting with it; nothing when it can.
+  std::optional<Refusal> RestartRefused(double now) const;
+  // One or more values of a step driving_values, all or none.
+  std::optional<Refusal> AnswerDriving(const Step& step, const json& params, double now, double wall);
+  // What a step takes for this one of driving_: from the strictest to the one of the platform.
+  std::pair<double, double> DrivingRange(const std::string& id) const;
   // The run of a step inputs_assign that waits for the driver after a restart, with every part taken (apply) or none.
   Run AssignRun(const Step& step, bool apply, double wall) const;
   // The delay the line of a part gets (ms): what setup.answer set for it, at most the one of the step list.
@@ -723,6 +752,8 @@ class Program {
   void EndMeasureRun(const std::string& result, const std::string& reason, double wall);
   // Takes the entry out of measured_firmware; true when it was there.
   bool Revoke(const json& entry);
+  // Takes out an entry whose last run failed: its withdrawal was not written, before this start perhaps.
+  void RevokeFailed();
   void TickOpening(double now, double wall);
   void BeginMeasured(double now, double wall);
   void TickClears(double now);
@@ -845,9 +876,11 @@ class Program {
   Layer layer_;
   // As the file is on disk: what layer_ goes back to when a write fails; when one did last (below 0: none).
   Layer layer_disk_;
+  json started_with_ = json::object();
   double layer_failed_ = -1;
   bool layer_set_ = false;
   std::set<std::string> shadowed_;
+  std::map<std::string, DrivingValue> driving_;
   // The file differs from layer_; it is with the node to be written.
   bool layer_dirty_ = false;
   bool layer_pending_ = false;

@@ -139,6 +139,7 @@ class SetupNode : public rclcpp::Node {
     const std::string image_dir = declare_parameter("image_dir", std::string());
     layer_path_ = declare_parameter("layer", std::string());
     const std::string shadowed = declare_parameter("shadowed", std::string());
+    const std::string layer_started = declare_parameter("layer_started", std::string());
     const std::string restarts = declare_parameter("driver_restarts", std::string("0"));
     driver_restarts_ = std::atoi(restarts.c_str());
     // The mowers of the image, the one the OS runs as (empty: the stage of the choice) and whether it is fixed.
@@ -203,7 +204,8 @@ class SetupNode : public rclcpp::Node {
         program_->SetSoftware(declare_parameter("software_version", std::string()));
         LoadRecord();
         LoadLock();
-        LoadLayer(shadowed);
+        LoadLayer(shadowed, layer_started);
+        LoadDriving(declare_parameter("driving", std::string("{}")));
         for (const auto& method : mowbite_api::Methods()) {
           if (method.node == methods.node_id) methods.methods.push_back(method.name);
         }
@@ -505,8 +507,9 @@ class SetupNode : public rclcpp::Node {
   }
 
   // The parameter file the program wrote for this mower, and what the file kept by hand overrules of it
-  // (<node>.<parameter>, with commas, from the start).
-  void LoadLayer(const std::string& shadowed) {
+  // (<node>.<parameter>, with commas, from the start). started: {text} of the file as the launch read it; after a crash
+  // the container loads again with what the launch had then.
+  void LoadLayer(const std::string& shadowed, const std::string& started) {
     if (layer_path_.empty()) return;
     Layer layer;
     std::string text, error;
@@ -526,7 +529,29 @@ class SetupNode : public rclcpp::Node {
       if (end > begin) names.insert(shadowed.substr(begin, end - begin));
       begin = end + 1;
     }
-    program_->SetLayer(std::move(layer), std::move(names));
+    std::optional<Layer> at_start;
+    const json told = json::parse(started, nullptr, false);
+    if (told.is_object() && told.contains("text") && told["text"].is_string()) {
+      at_start.emplace();
+      at_start->Parse(told["text"].get<std::string>(), &error);
+    }
+    program_->SetLayer(std::move(layer), std::move(names), at_start);
+  }
+
+  // {id: {platform, now, by_hand}} of driving_values, from the start.
+  void LoadDriving(const std::string& text) {
+    const json parsed = json::parse(text, nullptr, false);
+    if (!parsed.is_object()) return;
+    std::map<std::string, Program::DrivingValue> driving;
+    for (const auto& [id, value] : parsed.items()) {
+      if (!value.is_object() || !value.contains("platform") || !value["platform"].is_number() ||
+          !value.contains("now") || !value["now"].is_number()) {
+        continue;
+      }
+      driving[id] = {value["platform"].get<double>(), value["now"].get<double>(),
+                     value.contains("by_hand") && value["by_hand"] == json(true)};
+    }
+    program_->SetDriving(std::move(driving));
   }
 
   void OnParams(const std::string& text) {
@@ -573,15 +598,15 @@ class SetupNode : public rclcpp::Node {
     program_->SetWritable(written);
   }
 
-  // What the program has to tell after a change: the lock first, then the record and the events. Called with the
-  // mutex held.
+  // What the program has to tell after a change: the lock first, then the record, the parameter file and the events.
+  // Called with the mutex held.
   void Flush(double now) {
     WriteLock(now);
     if (program_->TakeChanged()) {
       state_due_ = true;
       Save(now);
     }
-    if (const auto layer = program_->TakeLayer()) {
+    if (const auto layer = program_->TakeLayer(!save_pending_)) {
       std::string error;
       const bool written = layer->empty() ? mowbite_hold::RemoveRecordFile(layer_path_, &error)
                                           : mowbite_hold::WriteFileSafely(layer_path_, *layer, &error);

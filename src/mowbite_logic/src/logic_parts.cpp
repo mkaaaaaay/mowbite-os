@@ -540,6 +540,11 @@ void LogicCore::SetTurningRadius(double radius) {
   align_.SetBodyRadius(radius);
 }
 
+void LogicCore::SetDockContactX(double x) {
+  config_.dock_contact_x = x;
+  recording_.recorder().SetDockBackwards(ContactsBack());
+}
+
 void LogicCore::SetAlignBeyond(double beyond) {
   align_.SetBeyond(beyond);
 }

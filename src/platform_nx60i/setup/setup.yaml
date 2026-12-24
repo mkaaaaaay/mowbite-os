@@ -1,9 +1,9 @@
 # The steps of the setup program of the NX60i (mowbite_setup, setup.*), in the order the app shows them. A step is one
 # of the checks of x-setup in the interface; params stay within the bounds given there. catalog goes up with every
 # change of the steps or of an image.
-catalog: 10
-# inputs_assign, blade, summary and an answer of model that changes values restart the OS: the launch ends and whatever
-# runs it starts it again.
+catalog: 11
+# inputs_assign, blade, summary and an answer of model or driving that changes values restart the OS: the launch ends
+# and whatever runs it starts it again.
 restart: self
 steps:
   - id: platform
@@ -70,6 +70,13 @@ steps:
     params: {time: 5}
     image: mower.svg
     symbol: board
+  # Ahead of every safety step: a change opens them again.
+  - id: driving
+    stage: device
+    check: driving_values
+    needs: [board]
+    skippable: true
+    skip_reasons: [later]
   # The delays are those of the table in nx60i.yaml of the driver: a lift sensor stops after 2.5 s, the bumper after
   # 0.5 s.
   - id: inputs_assign

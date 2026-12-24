@@ -81,14 +81,33 @@ struct Bench {
         if (map_answers) program.DatumAnswered(map_takes, map_takes ? "" : "disk full", now, kWall + now);
       }
       if (!node) continue;
-      // What the node does after a tick: the record, the parameter file, then a restart.
-      if (program.TakeChanged()) saved = program.Text();
-      if (const auto layer = program.TakeLayer()) {
-        if (layer_ok) layer_text = *layer;
-        program.LayerWritten(layer_ok, now, kWall + now);
-      }
+      Flush();
       if (program.TakeRestart(now)) ++restarts;
     }
+  }
+
+  // What the node writes after a call and after a tick: the lock, the record, then the parameter file.
+  void Flush() {
+    if (keeps_lock) {
+      if (const auto lock = program.TakeLock()) {
+        if (Write()) lock_text = lock->empty() ? std::nullopt : lock;
+        program.LockWritten(true);
+      }
+    }
+    if (program.TakeChanged()) {
+      if (Write()) saved = program.Text();
+    }
+    if (const auto layer = program.TakeLayer()) {
+      if (layer_ok && Write()) layer_text = *layer;
+      program.LayerWritten(layer_ok, now, kWall + now);
+    }
+  }
+  // Whether a write gets to the disk: none once the power went (writes_left 0).
+  bool Write() {
+    if (writes_left < 0) return true;
+    if (writes_left == 0) return false;
+    --writes_left;
+    return true;
   }
 
   json State() {
@@ -161,6 +180,10 @@ struct Bench {
   std::string saved;
   std::string layer_text;
   int restarts = 0;
+  // With keeps_lock also the lock, none for no file. writes_left: how many writes still get to the disk, all below 0.
+  bool keeps_lock = false;
+  std::optional<std::string> lock_text;
+  int writes_left = -1;
   Capabilities capabilities;
   ImuSample imu{0, 0, 9.81, 0};
   bool driver = true;
@@ -2004,6 +2027,26 @@ TEST(Program, ANewTableClosesALockThatIsOpen) {
   EXPECT_TRUE(mowbite_hold::ParseSafetyLock(*text)->causes.at(0).reset);
 }
 
+// Without the record on the disk the next start would take the checks of the inputs for ones of the new table.
+TEST(Program, TheTableOfTheInputsWaitsForTheRecord) {
+  AssignBench bench;
+  bench.keeps_lock = true;
+  bench.ToTheParts();
+  bench.TakeBothParts();
+  bench.Restart(false, AssignBench::Table());
+  ASSERT_EQ(bench.StepState("assign")["state"], "ok");
+  ASSERT_FALSE(bench.program.Answer({{"step", "assign"}, {"version", bench.program.version()},
+                                     {"values", {{"delay_lift_left", 1000}}}}, bench.now, kWall + bench.now));
+  EXPECT_FALSE(bench.program.TakeLayer(true));
+  if (const auto lock = bench.program.TakeLock()) bench.program.LockWritten(true);
+  ASSERT_TRUE(bench.program.TakeChanged());
+  EXPECT_FALSE(bench.program.TakeLayer(false));
+  EXPECT_FALSE(bench.program.TakeRestart(bench.now));
+  const auto layer = bench.program.TakeLayer(true);
+  ASSERT_TRUE(layer);
+  EXPECT_NE(layer->find("    inputs.gpio_delays_ms: [10, 1000]\n"), std::string::npos) << *layer;
+}
+
 TEST(Program, TheDelaysOfAFoundTableGetShorterOnly) {
   AssignBench bench;
   const auto delays = [&bench](json values) {
@@ -2104,6 +2147,76 @@ TEST(Program, TheDelaysOfAFoundTableGetShorterOnly) {
   bench.saved = record.dump();
   bench.Restart(false, table);
   EXPECT_EQ(bench.StepState("assign")["inputs"][2]["value"], 2500);
+}
+
+// A table of the inputs the driver does not run with yet, however its restart got lost: no input is checked with the
+// one from before, and the restart is asked for again.
+TEST(Program, NoInputIsCheckedWithTheTableFromBefore) {
+  struct DelayBench : AssignBench {
+    DelayBench() {
+      ToTheParts();
+      TakeBothParts();
+      Restart(false, Table());
+      EXPECT_EQ(StepState("assign")["state"], "ok");
+      EXPECT_EQ(restarts, 2);
+      old = layer_text;
+      const auto refusal = program.Answer({{"step", "assign"}, {"version", program.version()},
+                                           {"values", {{"delay_lift_left", 1000}}}}, now, kWall + now);
+      EXPECT_FALSE(refusal);
+    }
+    void ExpectWaits() {
+      EXPECT_EQ(StepState("stop")["blocked"][0]["reason"], "BUSY");
+      EXPECT_EQ(Refused(Start("stop")), "BUSY");
+    }
+    // The driver came back with the table of the file.
+    void ExpectChecksAgain() {
+      auto table = Table();
+      table[1].delay_ms = 1000;
+      Restart(false, table);
+      const int asked = restarts;
+      Run(130);
+      EXPECT_EQ(restarts, asked);
+      EXPECT_EQ(StepState("stop")["state"], "open");
+      EXPECT_EQ(Refused(Start("stop")), "");
+    }
+    std::string old;
+  };
+
+  DelayBench lost;
+  lost.Run(25);
+  EXPECT_EQ(lost.StepState("assign")["result"]["reason"], "RESTART_FAILED");
+  EXPECT_EQ(lost.restarts, 4);
+  lost.ExpectWaits();
+  lost.ExpectChecksAgain();
+
+  DelayBench stopped;
+  stopped.hardware.hold = true;
+  stopped.Run(1);
+  EXPECT_EQ(stopped.restarts, 2);
+  ASSERT_EQ(stopped.Refused(stopped.program.Abort(nullptr, stopped.now, kWall + stopped.now)), "");
+  stopped.ExpectWaits();
+  stopped.hardware.hold = false;
+  stopped.Run(1);
+  EXPECT_EQ(stopped.restarts, 3);
+  stopped.ExpectWaits();
+  stopped.ExpectChecksAgain();
+
+  // The container crashed before the restart: its nodes load again with what the launch read before.
+  DelayBench crashed;
+  crashed.hardware.hold = true;
+  crashed.Run(0.3);
+  crashed.Restart(false, AssignBench::Table());
+  Layer layer, started;
+  std::string why;
+  ASSERT_TRUE(layer.Parse(crashed.layer_text, &why)) << why;
+  ASSERT_TRUE(started.Parse(crashed.old, &why)) << why;
+  crashed.program.SetLayer(layer, {}, started);
+  crashed.hardware.hold = false;
+  crashed.Run(1);
+  EXPECT_EQ(crashed.restarts, 3);
+  crashed.Run(25);
+  crashed.ExpectWaits();
+  crashed.ExpectChecksAgain();
 }
 
 TEST(Program, AnUpdateThatHoldsTheMowerKeepsTheRestartBack) {
@@ -2600,7 +2713,7 @@ const char* const kModelList = R"({
 
 struct ModelBench : Bench {
   ModelBench() : Bench(kModelList) {
-    node = true;
+    node = keeps_lock = true;
     world.state = "IDLE";
     program.OnWorld(world);
     program.SetLayer(Layer(), {});
@@ -2618,6 +2731,7 @@ struct ModelBench : Bench {
     program = Program(*ParseSteps(list, nullptr), "tron");
     std::string why;
     ASSERT_TRUE(program.Load(saved, kWall + now, &why)) << why;
+    program.LoadLock(lock_text, kWall + now);
     Layer layer;
     ASSERT_TRUE(layer.Parse(layer_text, &why)) << why;
     program.SetLayer(layer, {});
@@ -2677,6 +2791,23 @@ TEST(Choice, TheParameterFileFollowsTheValuesOfTheList) {
   EXPECT_EQ(bench.layer_text, "");
 }
 
+// A dimension an update moved the limits of is one all the same: taking it out waits and needs the restart.
+TEST(Choice, ADimensionOutsideItsLimitsIsTakenOutLikeAnyOther) {
+  ModelBench bench;
+  ASSERT_EQ(bench.Choose("own"), "");
+  bench.layer_text = "mowbite_logic:\n  ros__parameters:\n    geometry.robot_width: 99.0\n";
+  Layer layer;
+  std::string why;
+  ASSERT_TRUE(layer.Parse(bench.layer_text, &why)) << why;
+  bench.program.SetLayer(layer, {});
+  bench.program.Tick(bench.now, kWall + bench.now);
+  EXPECT_FALSE(bench.program.TakeLayer(false));
+  EXPECT_EQ(bench.Refused(bench.Start("board")), "BUSY");
+  bench.Run(0.3);
+  EXPECT_EQ(bench.layer_text, "");
+  EXPECT_EQ(bench.restarts, 1);
+}
+
 TEST(Choice, NothingIsWrittenWhileTheFileCannotBe) {
   ModelBench bench;
   bench.layer_ok = false;
@@ -2691,6 +2822,7 @@ TEST(Choice, NothingIsWrittenWhileTheFileCannotBe) {
 TEST(Choice, OtherDimensionsCloseTheLockAndOpenTheSafetySteps) {
   ModelBench bench;
   ASSERT_EQ(bench.Choose("a"), "");
+  bench.Restart(json::parse(kModelList));
   bench.PassBoard();
   ASSERT_EQ(bench.Refused(bench.Start("stop")), "");
   bench.Run(0.2);
@@ -2719,6 +2851,7 @@ namespace {
 // Model a chosen, the stop passed, the lock open.
 void PassWithModelA(ModelBench* bench) {
   ASSERT_EQ(bench->Choose("a"), "");
+  bench->Restart(json::parse(kModelList));
   bench->PassBoard();
   ASSERT_EQ(bench->Refused(bench->Start("stop")), "");
   bench->Run(0.2);
@@ -2774,4 +2907,475 @@ TEST(Choice, DimensionsThatChangeWithoutAnAnswerCloseTheLockToo) {
     EXPECT_EQ(bench.Safety()["open"], true);
     EXPECT_EQ(bench.StepState("stop")["state"], "ok");
   }
+}
+
+namespace {
+
+const char* const kDrivingList = R"({
+  "catalog": 1,
+  "restart": "self",
+  "steps": [
+    {"id": "board", "stage": "device", "check": "board", "params": {"time": 2, "battery": 20}},
+    {"id": "driving", "stage": "device", "check": "driving_values", "needs": ["board"], "skippable": true},
+    {"id": "stop", "stage": "inputs", "check": "input", "params": {"role": "stop", "time": 10},
+     "parts": [{"id": "top"}]}
+  ]})";
+
+using Driving = std::map<std::string, Program::DrivingValue>;
+
+Driving PlatformValues() {
+  return {{"tilt_limit", {31, 31, false}},
+          {"ramp_linear", {0.5, 0.5, false}},
+          {"ramp_angular", {1.0, 1.0, false}},
+          {"deceleration", {0.8, 0.8, false}},
+          {"turn_deceleration", {1.0, 1.0, false}}};
+}
+
+struct DrivingBench : Bench {
+  explicit DrivingBench(Driving with = PlatformValues()) : Bench(kDrivingList), driving(std::move(with)) {
+    node = keeps_lock = true;
+    world.state = "IDLE";
+    program.OnWorld(world);
+    program.SetLayer(Layer(), {});
+    program.SetDriving(driving);
+    Run(0.2);
+    PassBoard();
+  }
+  // As the node takes a call: what it changed is written before the next tick.
+  std::string Give(const json& values) {
+    const std::string refused = Refused(
+        program.Answer({{"step", "driving"}, {"version", program.version()}, {"values", values}}, now, kWall + now));
+    Flush();
+    Run(0.3);
+    return refused;
+  }
+  void Skip() {
+    ASSERT_FALSE(program.Skip({{"step", "driving"}, {"version", program.version()}, {"reason", "later"}}, kWall + now));
+    Flush();
+  }
+  // The OS started again over the files as written; hw/capabilities comes only after the first ticks.
+  void Restart(const json& list = json::parse(kDrivingList)) {
+    writes_left = -1;
+    program = Program(*ParseSteps(list, nullptr), "tron");
+    std::string why;
+    if (!saved.empty()) {
+      ASSERT_TRUE(program.Load(saved, kWall + now, &why)) << why;
+    }
+    program.LoadLock(lock_text, kWall + now);
+    Layer layer;
+    ASSERT_TRUE(layer.Parse(layer_text, &why)) << why;
+    program.SetLayer(layer, {});
+    for (auto& [id, value] : driving) {
+      if (!value.by_hand) value.now = Holds(layer, id, value.platform);
+    }
+    program.SetDriving(driving);
+    program.OnWorld(world);
+    Run(0.3);
+    program.OnCapabilities(capabilities);
+    Run(0.3);
+  }
+  // What the mower drives with after a start over the parameter file (layers.driving).
+  static double Holds(const Layer& layer, const std::string& id, double platform) {
+    const auto& value = *mowbite_api::FindSetupName(mowbite_api::SetupDrivingValues(), id);
+    const json written = layer.Get(value.node, value.key);
+    return written.is_number() && written.get<double>() <= platform ? written.get<double>() : platform;
+  }
+  // The stop passed, the lock open.
+  void PassStop() {
+    ASSERT_EQ(Refused(Start("stop")), "");
+    Run(0.2);
+    Press(&Hardware::stop, 4, 0.1, 0.5);
+    hardware.emergency_reason = 0;
+    Run(0.3);
+    ASSERT_EQ(StepState("stop")["state"], "ok");
+    capabilities.safety_measurement_date = "2026-11-26";
+    program.OnCapabilities(capabilities);
+    ASSERT_EQ(State()["safety"]["open"], true);
+  }
+  void ExpectClosed() {
+    EXPECT_EQ(State()["safety"]["open"], false);
+    EXPECT_EQ(State()["safety"]["why"], "RESET");
+    EXPECT_EQ(StepState("stop")["state"], "open");
+  }
+  json Input(const std::string& name) {
+    const json step = StepState("driving");
+    for (const auto& input : step["inputs"]) {
+      if (input["name"] == name) return input;
+    }
+    return nullptr;
+  }
+
+  Driving driving;
+  World world;
+};
+
+}  // namespace
+
+TEST(Driving, TheInputsGoFromTheStrictestToThePlatform) {
+  DrivingBench bench;
+  ASSERT_EQ(bench.StepState("driving")["inputs"].size(), 5u);
+  const json tilt = bench.Input("tilt_limit");
+  EXPECT_EQ(tilt["type"], "number");
+  EXPECT_EQ(tilt["unit"], "deg");
+  EXPECT_EQ(tilt["min"], 15.0);
+  EXPECT_EQ(tilt["max"], 31.0);
+  EXPECT_EQ(tilt["value"], 31.0);
+  EXPECT_EQ(tilt["by_hand"], false);
+  EXPECT_FALSE(tilt["texts"]["de"]["name"].get<std::string>().empty());
+}
+
+TEST(Driving, AStricterValueIsWrittenAndRestartsOnce) {
+  DrivingBench bench;
+  ASSERT_EQ(bench.Give({{"tilt_limit", 20}, {"ramp_linear", 0.3}}), "");
+  EXPECT_EQ(bench.StepState("driving")["state"], "ok");
+  EXPECT_EQ(bench.restarts, 1);
+  // Always a number with a point: a node takes no whole number for a parameter of this kind.
+  EXPECT_EQ(bench.layer_text.substr(bench.layer_text.find("mowbite_safety")),
+            "mowbite_safety:\n  ros__parameters:\n    ramp_linear: 0.3\n    tilt_limit: 20.0\n"
+            "    tilt_release: 15.0\n");
+  // What the mower drives with is shown until it restarted.
+  EXPECT_EQ(bench.Input("tilt_limit")["value"], 31.0);
+  bench.Restart();
+  EXPECT_EQ(bench.restarts, 1);
+  EXPECT_EQ(bench.Input("tilt_limit")["value"], 20.0);
+  // The same value again changes nothing, another input keeps the ones before.
+  ASSERT_EQ(bench.Give({{"tilt_limit", 20}}), "");
+  EXPECT_EQ(bench.restarts, 1);
+  ASSERT_EQ(bench.Give({{"deceleration", 0.5}}), "");
+  EXPECT_EQ(bench.restarts, 2);
+  EXPECT_NE(bench.layer_text.find("    tilt_limit: 20.0\n"), std::string::npos) << bench.layer_text;
+  EXPECT_NE(bench.layer_text.find("mowbite_follower:\n  ros__parameters:\n    deceleration: 0.5\n"),
+            std::string::npos) << bench.layer_text;
+  // Back to the platform: nothing is left in the file.
+  ASSERT_EQ(bench.Give({{"tilt_limit", 31}, {"ramp_linear", 0.5}, {"deceleration", 0.8}}), "");
+  EXPECT_EQ(bench.restarts, 3);
+  EXPECT_EQ(bench.layer_text, "");
+}
+
+TEST(Driving, NothingAboveThePlatformAndAllOrNone) {
+  DrivingBench bench;
+  for (const json& values : {json{{"tilt_limit", 31.1}}, json{{"tilt_limit", 14.9}}, json{{"tilt_limit", "20"}},
+                             json{{"tilt_limit", nullptr}}, json{{"tilt_release", 10}}, json{{"speed", 0.2}},
+                             json{{"ramp_linear", 0.0}}, json{{"tilt_limit", 20}, {"ramp_linear", 0.6}}}) {
+    EXPECT_EQ(bench.Give(values), "INVALID_VALUE") << values.dump();
+  }
+  EXPECT_EQ(bench.Give(json::object()), "param values");
+  EXPECT_EQ(bench.StepState("driving")["state"], "open");
+  EXPECT_EQ(bench.restarts, 0);
+  EXPECT_EQ(bench.layer_text, "");
+}
+
+TEST(Driving, OnlyInIdleWithoutAnEmergencyOrAHold) {
+  DrivingBench bench;
+  bench.world.state = "MOWING";
+  bench.program.OnWorld(bench.world);
+  EXPECT_EQ(bench.Give({{"tilt_limit", 20}}), "BUSY");
+  bench.world.state = "IDLE";
+  bench.program.OnWorld(bench.world);
+  bench.hardware.hold = true;
+  bench.Run(0.2);
+  EXPECT_EQ(bench.Give({{"tilt_limit", 20}}), "BUSY");
+  bench.hardware.hold = false;
+  bench.hardware.emergency_reason = 4;
+  bench.Run(0.2);
+  EXPECT_EQ(bench.Give({{"tilt_limit", 20}}), "EMERGENCY");
+  bench.hardware.emergency_reason = 0;
+  bench.Run(0.2);
+  EXPECT_EQ(bench.StepState("driving")["state"], "open");
+  EXPECT_EQ(bench.Give({{"tilt_limit", 20}}), "");
+}
+
+TEST(Driving, AnyChangeOpensTheSafetyStepsAndClosesTheLock) {
+  DrivingBench bench;
+  bench.PassStop();
+  // The values the mower drives with already keep both.
+  ASSERT_EQ(bench.Give({{"tilt_limit", 31}}), "");
+  EXPECT_EQ(bench.State()["safety"]["open"], true);
+  EXPECT_EQ(bench.StepState("stop")["state"], "ok");
+  ASSERT_EQ(bench.Give({{"turn_deceleration", 0.9}}), "");
+  bench.ExpectClosed();
+}
+
+TEST(Driving, SkippedOrResetThePlatformHoldsAgain) {
+  for (const bool reset : {false, true}) {
+    DrivingBench bench;
+    ASSERT_EQ(bench.Give({{"tilt_limit", 20}}), "");
+    bench.Restart();
+    bench.PassStop();
+    ASSERT_EQ(bench.restarts, 1);
+    if (reset) {
+      ASSERT_FALSE(bench.program.Reset({{"version", bench.program.version()}}));
+      bench.Flush();
+    } else {
+      bench.Skip();
+    }
+    bench.Run(0.3);
+    EXPECT_EQ(bench.layer_text, "") << reset;
+    EXPECT_EQ(bench.restarts, 2) << reset;
+    bench.ExpectClosed();
+    bench.Restart();
+    EXPECT_EQ(bench.restarts, 2) << reset;
+    bench.ExpectClosed();
+  }
+}
+
+// Whatever got to the disk before the power went: with another value the lock is closed and the stop open again.
+TEST(Driving, APowerCutAfterAnyWriteLeavesNoOldCheckWithANewValue) {
+  for (const bool looser : {false, true}) {
+    int changed = 0;
+    for (int writes = 0; writes < 8; ++writes) {
+      DrivingBench bench;
+      if (looser) {
+        ASSERT_EQ(bench.Give({{"tilt_limit", 20}}), "");
+        bench.Restart();
+      }
+      bench.PassStop();
+      const double before = bench.driving["tilt_limit"].now;
+      bench.writes_left = writes;
+      if (looser) {
+        bench.Skip();
+        bench.Run(0.3);
+      } else {
+        ASSERT_EQ(bench.Give({{"tilt_limit", 20}}), "");
+      }
+      // Twice: the first start may still have to write the values, the second one drives with them.
+      bench.Restart();
+      bench.Restart();
+      if (bench.driving["tilt_limit"].now == before) {
+        EXPECT_EQ(bench.StepState("stop")["state"], "ok") << looser << writes;
+        continue;
+      }
+      ++changed;
+      EXPECT_EQ(bench.State()["safety"]["open"], false) << looser << writes;
+      EXPECT_EQ(bench.StepState("stop")["state"], "open") << looser << writes;
+    }
+    EXPECT_GE(changed, 5) << looser;
+  }
+}
+
+TEST(Driving, AValueTheStartDropsClosesTheLockBeforeTheDriverTellsItsDate) {
+  // The record is lost and the platform is looser than what the stop was checked with.
+  DrivingBench bench;
+  ASSERT_EQ(bench.Give({{"tilt_limit", 25}}), "");
+  bench.Restart();
+  bench.PassStop();
+  bench.saved.clear();
+  bench.Restart();
+  EXPECT_EQ(bench.layer_text, "");
+  bench.ExpectClosed();
+  bench.Restart();
+  bench.ExpectClosed();
+}
+
+TEST(Driving, TheParameterFileWaitsForTheLockAndTheRecord) {
+  DrivingBench bench;
+  bench.PassStop();
+  bench.keeps_lock = false;
+  ASSERT_EQ(bench.Give({{"tilt_limit", 20}}), "");
+  EXPECT_EQ(bench.layer_text, "");
+  ASSERT_TRUE(bench.program.TakeLock());
+  bench.program.LockWritten(false);
+  bench.Run(0.3);
+  EXPECT_EQ(bench.layer_text, "");
+  EXPECT_EQ(bench.restarts, 0);
+  bench.keeps_lock = true;
+  // Nor without the record.
+  bench.program.SetWritable(false);
+  bench.Run(0.3);
+  EXPECT_EQ(bench.layer_text, "");
+  bench.program.SetWritable(true);
+  bench.Run(0.3);
+  EXPECT_NE(bench.layer_text.find("tilt_limit: 20.0\n"), std::string::npos) << bench.layer_text;
+  EXPECT_EQ(bench.restarts, 1);
+}
+
+// A step that runs would pass with the values from before.
+TEST(Driving, NoValueChangesWhileAStepRuns) {
+  DrivingBench bench;
+  ASSERT_EQ(bench.Give({{"tilt_limit", 20}}), "");
+  bench.Restart();
+  ASSERT_EQ(bench.Refused(bench.Start("stop")), "");
+  bench.Run(0.2);
+  EXPECT_EQ(bench.Give({{"tilt_limit", 25}}), "BUSY");
+  EXPECT_EQ(bench.Refused(bench.program.Skip({{"step", "driving"}, {"version", bench.program.version()},
+                                              {"reason", "later"}}, kWall + bench.now)), "BUSY");
+  EXPECT_EQ(bench.StepState("driving")["state"], "ok");
+  EXPECT_EQ(bench.StepState("stop")["state"], "running");
+
+  ModelBench model;
+  ASSERT_EQ(model.Choose("b"), "");
+  model.Restart(json::parse(kModelList));
+  model.PassBoard();
+  ASSERT_EQ(model.Refused(model.Start("stop")), "");
+  model.Run(0.2);
+  EXPECT_EQ(model.Choose("own"), "BUSY");
+  EXPECT_EQ(model.StepState("model")["state"], "ok");
+  EXPECT_EQ(model.StepState("stop")["state"], "running");
+}
+
+// The file has the values, the mower still runs with the ones before: no step measures until the restart came, and a
+// reset or a restart that got lost does not drop it.
+TEST(Driving, TheRestartForWrittenValuesIsNotDropped) {
+  DrivingBench bench;
+  ASSERT_EQ(bench.Give({{"tilt_limit", 20}}), "");
+  bench.Restart();
+  ASSERT_EQ(bench.restarts, 1);
+  bench.hardware.emergency_reason = EmergencyBit("STOP") | EmergencyBit("LATCH");
+  bench.Run(0.2);
+  bench.Skip();
+  bench.Run(0.3);
+  EXPECT_EQ(bench.layer_text, "");
+  EXPECT_EQ(bench.restarts, 1);
+  ASSERT_FALSE(bench.program.Reset({{"version", bench.program.version()}}));
+  bench.Flush();
+  bench.Run(0.3);
+  EXPECT_EQ(bench.StepState("board")["blocked"][0]["reason"], "EMERGENCY");
+  EXPECT_EQ(bench.Refused(bench.Start("board")), "BUSY");
+  EXPECT_EQ(bench.restarts, 1);
+  bench.hardware.emergency_reason = 0;
+  bench.Run(0.3);
+  EXPECT_EQ(bench.restarts, 2);
+  EXPECT_EQ(bench.StepState("board")["blocked"][0]["reason"], "BUSY");
+  EXPECT_EQ(bench.Refused(bench.Start("board")), "BUSY");
+  bench.Run(125);
+  EXPECT_EQ(bench.restarts, 3);
+  bench.Restart();
+  EXPECT_EQ(bench.restarts, 3);
+  EXPECT_EQ(bench.Refused(bench.Start("board")), "");
+}
+
+// From the answer on, not only from the file on: between the two the mower still runs with the values from before.
+TEST(Driving, NoStepStartsRightAfterAnAnswer) {
+  DrivingBench bench;
+  ASSERT_FALSE(bench.program.Answer({{"step", "driving"}, {"version", bench.program.version()},
+                                     {"values", {{"tilt_limit", 20}}}}, bench.now, kWall + bench.now));
+  EXPECT_EQ(bench.Refused(bench.Start("stop")), "BUSY");
+}
+
+// The file cannot be written: no step starts between two tries, the reason says why, and the tries open and count
+// nothing again and again.
+TEST(Driving, AFileThatCannotBeWrittenIsNamedAndTriedQuietly) {
+  DrivingBench bench;
+  bench.PassStop();
+  bench.layer_ok = false;
+  ASSERT_EQ(bench.Give({{"tilt_limit", 20}}), "");
+  bench.ExpectClosed();
+  EXPECT_EQ(bench.StepState("stop")["blocked"][0]["reason"], "STORAGE_NOT_WRITABLE");
+  EXPECT_EQ(bench.Refused(bench.Start("stop")), "STORAGE_NOT_WRITABLE");
+  const int version = bench.program.version();
+  bench.Run(20);
+  EXPECT_EQ(bench.program.version(), version);
+  EXPECT_EQ(bench.Refused(bench.Start("stop")), "STORAGE_NOT_WRITABLE");
+  EXPECT_EQ(bench.restarts, 0);
+  bench.layer_ok = true;
+  bench.Run(6);
+  EXPECT_EQ(bench.restarts, 1);
+  bench.Restart();
+  EXPECT_EQ(bench.Refused(bench.Start("stop")), "");
+}
+
+// The container crashed between the file and the restart: its nodes load again with what the launch read before.
+TEST(Driving, AFileNewerThanTheStartStillNeedsTheRestart) {
+  DrivingBench bench;
+  ASSERT_EQ(bench.Give({{"tilt_limit", 20}}), "");
+  bench.Restart();
+  EXPECT_EQ(bench.restarts, 1);
+  Layer layer;
+  std::string why;
+  ASSERT_TRUE(layer.Parse(bench.layer_text, &why)) << why;
+  bench.program.SetLayer(layer, {}, Layer());
+  EXPECT_EQ(bench.Refused(bench.Start("stop")), "BUSY");
+  bench.Run(0.3);
+  EXPECT_EQ(bench.restarts, 2);
+  bench.Restart();
+  bench.Run(0.3);
+  EXPECT_EQ(bench.restarts, 2);
+  EXPECT_EQ(bench.Refused(bench.Start("stop")), "");
+}
+
+// An update brings the platform down to the value of the owner: the mower drives as before, nothing is asked again.
+TEST(Driving, APlatformThatComesDownToTheValueChangesNothing) {
+  DrivingBench bench;
+  ASSERT_EQ(bench.Give({{"tilt_limit", 25}}), "");
+  bench.Restart();
+  bench.PassStop();
+  bench.driving["tilt_limit"].platform = 25;
+  bench.Restart();
+  EXPECT_EQ(bench.restarts, 1);
+  EXPECT_EQ(bench.StepState("stop")["state"], "ok");
+  EXPECT_EQ(bench.State()["safety"]["open"], true);
+}
+
+TEST(Driving, AnAnswerHoldsOnlyWhileItIsStricterAndNotSkipped) {
+  DrivingBench bench;
+  ASSERT_EQ(bench.Give({{"tilt_limit", 25}}), "");
+  bench.Skip();
+  ASSERT_EQ(bench.Give({{"ramp_linear", 0.3}, {"ramp_angular", 1.0}}), "");
+  EXPECT_EQ(bench.layer_text.find("tilt"), std::string::npos) << bench.layer_text;
+  // The value of the platform is no limit of the owner once an update makes it looser.
+  bench.driving["ramp_angular"].platform = 1.2;
+  bench.Restart();
+  EXPECT_EQ(bench.layer_text.find("ramp_angular"), std::string::npos) << bench.layer_text;
+  EXPECT_NE(bench.layer_text.find("ramp_linear: 0.3\n"), std::string::npos) << bench.layer_text;
+}
+
+TEST(Driving, AnUpdateWithAStricterPlatformOrWithoutTheStepTakesTheValueOut) {
+  for (const bool gone : {false, true}) {
+    DrivingBench bench;
+    ASSERT_EQ(bench.Give({{"tilt_limit", 25}, {"ramp_linear", 0.3}}), "");
+    json list = json::parse(kDrivingList);
+    if (gone) {
+      list["steps"].erase(1);
+    } else {
+      bench.driving["tilt_limit"].platform = 24;
+    }
+    bench.Restart(list);
+    EXPECT_EQ(bench.restarts, 2) << gone;
+    EXPECT_EQ(bench.layer_text.find("tilt"), std::string::npos) << bench.layer_text;
+    EXPECT_EQ(bench.layer_text.find("ramp_linear") == std::string::npos, gone) << bench.layer_text;
+  }
+}
+
+TEST(Driving, AValueKeptByHandIsShownAndNotTaken) {
+  Driving driving = PlatformValues();
+  driving["tilt_limit"] = {31, 35, true};
+  DrivingBench bench(driving);
+  const json tilt = bench.Input("tilt_limit");
+  EXPECT_EQ(tilt["by_hand"], true);
+  EXPECT_EQ(tilt["value"], 35.0);
+  EXPECT_EQ(tilt["min"], 35.0);
+  EXPECT_EQ(tilt["max"], 35.0);
+  EXPECT_EQ(bench.Give({{"tilt_limit", 20}}), "INVALID_VALUE");
+  ASSERT_EQ(bench.Give({{"tilt_limit", 35}, {"ramp_linear", 0.3}}), "");
+  EXPECT_EQ(bench.layer_text.find("tilt"), std::string::npos) << bench.layer_text;
+  EXPECT_NE(bench.layer_text.find("ramp_linear: 0.3\n"), std::string::npos) << bench.layer_text;
+  // Set by hand after it was given here: it goes out of the file, also with the same value.
+  DrivingBench later;
+  ASSERT_EQ(later.Give({{"tilt_limit", 20}}), "");
+  later.driving["tilt_limit"] = {31, 20, true};
+  later.Restart();
+  EXPECT_EQ(later.layer_text, "");
+}
+
+TEST(Driving, AValueTheStartSaysNothingOfIsLeftAlone) {
+  DrivingBench bench;
+  ASSERT_EQ(bench.Give({{"tilt_limit", 20}}), "");
+  const std::string written = bench.layer_text;
+  bench.driving.clear();
+  bench.Restart();
+  EXPECT_EQ(bench.restarts, 1);
+  EXPECT_EQ(bench.layer_text, written);
+  EXPECT_TRUE(bench.StepState("driving")["inputs"].empty());
+  EXPECT_EQ(bench.Give({{"tilt_limit", 20}}), "INVALID_VALUE");
+}
+
+TEST(Driving, NothingIsKeptWhileTheFileCannotBeWritten) {
+  DrivingBench bench;
+  bench.layer_ok = false;
+  ASSERT_EQ(bench.Give({{"tilt_limit", 20}}), "");
+  EXPECT_EQ(bench.restarts, 0);
+  bench.layer_ok = true;
+  bench.Run(5.2);
+  EXPECT_EQ(bench.restarts, 1);
+  EXPECT_NE(bench.layer_text.find("tilt_limit: 20.0\n"), std::string::npos) << bench.layer_text;
 }

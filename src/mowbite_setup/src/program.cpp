@@ -40,21 +40,80 @@ constexpr double kLayerRetry = 5.0;
 // A restart asked for that no step waits for counts as lost after this time (s).
 constexpr double kRestartLost = 120.0;
 constexpr double kDegrees = 180.0 / M_PI;
+constexpr char kLayerNotWritten[] = "The parameter file of the setup program cannot be written";
+constexpr char kResetNotDone[] = "The parameter file of the setup program cannot be written: setup.reset is not done";
 
 // The dimensions among the parameters: the keys geometry.* of mowbite_logic.
 bool IsDimension(const std::string& node, const std::string& key) {
   return node == "mowbite_logic" && key.rfind("geometry.", 0) == 0;
 }
 
-// The dimensions of params of ChoiceParams.
-json GeometryOf(const json& params) {
+bool IsDriving(const std::string& node, const std::string& key) {
+  const auto& values = mowbite_api::SetupDrivingValues();
+  return std::any_of(values.begin(), values.end(), [&](const auto& value) {
+    return value.node == node && (value.key == key || value.below_key == key);
+  });
+}
+
+// What of params of ChoiceParams the safety measurement depends on: the dimensions and the driving values.
+json MeasuredOf(const json& params) {
   json out = json::object();
   for (const auto& node : params.items()) {
     for (const auto& item : node.value().items()) {
-      if (IsDimension(node.key(), item.key())) out[item.key()] = item.value();
+      if (IsDimension(node.key(), item.key()) || IsDriving(node.key(), item.key())) {
+        out[node.key()][item.key()] = item.value();
+      }
     }
   }
   return out;
+}
+
+// A value of value_params. A dimension counts also outside its limits: an update may have moved them.
+bool IsParam(const std::string& node, const std::string& key, const json& value) {
+  return MayWrite(node, key, value) || IsDimension(node, key);
+}
+
+// What of the parameter file TickChoiceParams writes.
+json ChosenOf(const Layer& layer) {
+  json out = json::object();
+  const json values = layer.Values();
+  for (const auto& node : values.items()) {
+    for (const auto& item : node.value().items()) {
+      if (IsParam(node.key(), item.key(), item.value()) || IsDriving(node.key(), item.key())) {
+        out[node.key()][item.key()] = item.value();
+      }
+    }
+  }
+  return out;
+}
+
+// What of the parameter file the mower has to be started with before a step counts: what TickChoiceParams writes, the
+// table of the inputs, the blade and the firmware. The date of the summary and the learning have their own restarts.
+json StartedWith(const Layer& layer) {
+  static const std::set<std::string> keys = {
+      mowbite_api::kInputsLines,  mowbite_api::kInputsActiveHigh, mowbite_api::kInputsReasons,
+      mowbite_api::kInputsDelays, mowbite_api::kInputsRoles,      mowbite_api::kAllowBlade,
+      mowbite_api::kMeasuredFirmware};
+  json out = ChosenOf(layer);
+  const json values = layer.Values();
+  for (const auto& node : values.items()) {
+    for (const auto& item : node.value().items()) {
+      if (keys.count(item.key())) out[node.key()][item.key()] = item.value();
+    }
+  }
+  return out;
+}
+
+// Whether after only lacks values of before that let the mower do more: the date, the blade, the firmware.
+bool OnlyWithdraws(const Layer& before, const Layer& after) {
+  if (ChosenOf(before) != ChosenOf(after)) return false;
+  const json was = before.Values(), values = after.Values();
+  for (const auto& node : values.items()) {
+    for (const auto& item : node.value().items()) {
+      if (was.value(node.key(), json::object()).value(item.key(), json()) != item.value()) return false;
+    }
+  }
+  return true;
 }
 
 constexpr const char* kStepEvent = "SETUP_STEP";
@@ -340,11 +399,16 @@ void Program::OnInputs(const std::vector<Line>& lines, bool learning, double sta
   NoteLevels();
 }
 
-void Program::SetLayer(Layer layer, std::set<std::string> shadowed) {
+void Program::SetLayer(Layer layer, std::set<std::string> shadowed, const std::optional<Layer>& started) {
+  started_with_ = StartedWith(started ? *started : layer);
   layer_disk_ = layer;
   layer_ = std::move(layer);
   shadowed_ = std::move(shadowed);
   layer_set_ = true;
+}
+
+void Program::SetDriving(std::map<std::string, DrivingValue> driving) {
+  driving_ = std::move(driving);
 }
 
 // Every hw/inputs counts for a step inputs_assign that watches: a line that left its level at rest, with the level
@@ -608,8 +672,22 @@ void Program::ForgetLearning(const Step& step) {
   layer_dirty_ = true;
 }
 
-std::optional<std::string> Program::TakeLayer() {
+bool Program::ValuesWait() const {
+  return layer_set_ && StartedWith(WithChoices()) != started_with_;
+}
+
+std::optional<Refusal> Program::WaitRefused() const {
+  if (!ValuesWait()) return std::nullopt;
+  if (layer_failed_ >= 0) return Refuse("STORAGE_NOT_WRITABLE", kLayerNotWritten);
+  return Refuse("BUSY", "The OS restarts", {{"state", "RESTART"}});
+}
+
+std::optional<std::string> Program::TakeLayer(bool saved) {
   if (!layer_dirty_) return std::nullopt;
+  // Over a lock and a record that are on the disk: should the power go in between, the next start knows only from them
+  // that the steps count again.
+  const bool waits = lock_due_ || changed_ || !saved || !writable_;
+  if (waits && !OnlyWithdraws(layer_disk_, layer_)) return std::nullopt;
   layer_dirty_ = false;
   layer_pending_ = true;
   return layer_.Text();
@@ -630,12 +708,11 @@ void Program::LayerWritten(bool written, double now, double wall) {
   layer_failed_ = now;
   restart_wanted_ = false;
   if (const Step* step = allow_step.empty() ? nullptr : list_.Find(allow_step)) {
-    End(*step, "open", "NOT_APPLIED", "The parameter file of the setup program cannot be written", json::object(),
-        wall);
+    End(*step, "open", "NOT_APPLIED", kLayerNotWritten, json::object(), wall);
   }
   const Step* running = run_ ? &StepOf(*run_) : nullptr;
   if (running && (IsAssign(*running) || IsSummary(*running) || IsHardware(*running) || running->check == "firmware")) {
-    Fail("NOT_APPLIED", "The parameter file of the setup program cannot be written", json::object(), now, wall);
+    Fail("NOT_APPLIED", kLayerNotWritten, json::object(), now, wall);
   }
 }
 
@@ -1021,6 +1098,7 @@ std::optional<Refusal> Program::Start(const json& params, double now, double wal
   const Step* found = nullptr;
   if (auto refusal = Common(params, &found)) return refusal;
   const Step& step = *found;
+  if (settings_due_ && layer_failed_ >= 0) return Refuse("STORAGE_NOT_WRITABLE", kResetNotDone);
   for (const auto& item : params.items()) {
     if (item.key() != "step" && item.key() != "version" && item.key() != "confirm") {
       return BadParam(item.key(), item.key() + " is no param of setup.start");
@@ -1055,6 +1133,9 @@ std::optional<Refusal> Program::Start(const json& params, double now, double wal
     return Refuse("BUSY", "The mower is in " + world_.state, {{"state", world_.state}});
   }
   if (step.kind == "measure" && learning_) return Refuse("BUSY", "The driver learns its inputs");
+  if (step.kind == "measure") {
+    if (auto refusal = WaitRefused()) return refusal;
+  }
   if (IsAssign(step)) {
     if (auto refusal = AssignRefused(now)) return refusal;
   }
@@ -1121,10 +1202,18 @@ std::optional<Refusal> Program::Start(const json& params, double now, double wal
 }
 
 std::optional<Refusal> Program::AssignRefused(double now) const {
-  if (!layer_set_) {
-    return Refuse("STORAGE_NOT_WRITABLE", "No data_dir for the table of the inputs", {{"file", "setup.yaml"}});
+  if (layer_set_ && !inputs_known_) {
+    return Refuse("DRIVER_MISSING", "The driver of the platform reports no status or no inputs");
   }
-  if (!Fresh(hardware_at_, now, kFresh) || !inputs_known_) {
+  return RestartRefused(now);
+}
+
+std::optional<Refusal> Program::RestartRefused(double now) const {
+  if (!layer_set_) {
+    return Refuse("STORAGE_NOT_WRITABLE", "No data_dir for the settings of the setup program",
+                  {{"file", "setup.yaml"}});
+  }
+  if (!Fresh(hardware_at_, now, kFresh)) {
     return Refuse("DRIVER_MISSING", "The driver of the platform reports no status or no inputs");
   }
   if (hardware_.hold) return Refuse("BUSY", "An update holds the mower", {{"state", "HOLD"}});
@@ -1147,8 +1236,12 @@ std::optional<Refusal> Program::Answer(const json& params, double now, double wa
     return RecordOf(step).state == "ok" ? AnswerDelays(step, params, now, wall) : AnswerAssign(step, params);
   }
   if (step.check == "wheels") return AnswerWheel(step, params);
+  if (step.check == "driving_values") return AnswerDriving(step, params, now, wall);
   if (step.check != "choice" && step.check != "number") {
     return Refuse("WRONG_METHOD", step.id + " takes no setup.answer");
+  }
+  if (run_ && !step.value_params.empty()) {
+    return Refuse("BUSY", StepOf(*run_).id + " is running", {{"step", StepOf(*run_).id}});
   }
   if (!NeedsMet(step)) return Refuse("LOCKED", step.id + " needs other steps first", {{"needs", step.needs}});
   const std::string& name = step.Word("name");
@@ -1171,7 +1264,44 @@ std::optional<Refusal> Program::Answer(const json& params, double now, double wa
   ++record.attempt;
   record.answers = {{name, value}};
   Pass(step, 0, wall);
-  if (!step.value_params.empty() && GeometryOf(before) != GeometryOf(ChoiceParams())) GeometryChanged(wall);
+  if (!step.value_params.empty() && MeasuredOf(before) != MeasuredOf(ChoiceParams())) GeometryChanged(wall);
+  return std::nullopt;
+}
+
+std::pair<double, double> Program::DrivingRange(const std::string& id) const {
+  const DrivingValue& has = driving_.at(id);
+  if (has.by_hand) return {has.now, has.now};
+  const double min = mowbite_api::FindSetupName(mowbite_api::SetupDrivingValues(), id)->min;
+  return {std::min(min, has.platform), has.platform};
+}
+
+std::optional<Refusal> Program::AnswerDriving(const Step& step, const json& params, double now, double wall) {
+  if (run_) return Refuse("BUSY", StepOf(*run_).id + " is running", {{"step", StepOf(*run_).id}});
+  if (!NeedsMet(step)) return Refuse("LOCKED", step.id + " needs other steps first", {{"needs", step.needs}});
+  if (!params.contains("values") || !params["values"].is_object()) return BadParam("values", "values is no object");
+  const json& values = params["values"];
+  if (values.empty()) return BadParam("values", "values names no value");
+  const auto& shown = step.lists.at("values");
+  json answers = RecordOf(step).state == "ok" ? RecordOf(step).answers : json::object();
+  for (const auto& item : values.items()) {
+    const bool takes = driving_.count(item.key()) && item.value().is_number() &&
+                       std::find(shown.begin(), shown.end(), item.key()) != shown.end();
+    const double number = takes ? item.value().get<double>() : 0;
+    if (!takes || number < DrivingRange(item.key()).first || number > DrivingRange(item.key()).second) {
+      return Refuse("INVALID_VALUE", item.key() + " is no value " + step.id + " takes", {{"name", item.key()}});
+    }
+    // The value of the platform is no answer to keep: an update may make it looser.
+    if (number < driving_.at(item.key()).platform) {
+      answers[item.key()] = number;
+    } else {
+      answers.erase(item.key());
+    }
+  }
+  if (auto refusal = RestartRefused(now)) return refusal;
+  Record& record = RecordOf(step);
+  ++record.attempt;
+  record.answers = std::move(answers);
+  Pass(step, 0, wall);
   return std::nullopt;
 }
 
@@ -1205,54 +1335,94 @@ json Program::ChoiceParams() const {
   for (const Step& step : list_.steps) {
     const std::string answer = ChoiceOf(step);
     if (!answer.empty() && step.value_params.contains(answer)) params.merge_patch(step.value_params[answer]);
+    const Record& record = records_.at(step.id);
+    if (step.check != "driving_values" || record.state != "ok") continue;
+    for (const std::string& id : step.lists.at("values")) {
+      const auto has = driving_.find(id);
+      const json given = record.answers.value(id, json());
+      if (has == driving_.end() || has->second.by_hand || !given.is_number()) continue;
+      const auto& value = *mowbite_api::FindSetupName(mowbite_api::SetupDrivingValues(), id);
+      const double number = given.get<double>();
+      if (!(number >= DrivingRange(id).first && number <= has->second.platform)) continue;
+      params[value.node][value.key] = number;
+      if (!value.below_key.empty()) params[value.node][value.below_key] = number - value.below;
+    }
   }
   return params;
 }
 
-void Program::TickChoiceParams(double now, double wall) {
-  if (!layer_set_ || !writable_ || layer_dirty_ || layer_pending_) return;
-  if (layer_failed_ >= 0 && now - layer_failed_ < kLayerRetry) return;
+Layer Program::WithChoices() const {
+  Layer layer = layer_;
   // The keys of value_params: those of the list, and those in the file an update took out of it (only value_params
   // writes what MayWrite allows).
   json keys = json::object();
   for (const Step& step : list_.steps) {
     for (const auto& value : step.value_params) keys.merge_patch(value);
   }
-  const json written = layer_.Values();
+  for (const auto& value : mowbite_api::SetupDrivingValues()) {
+    if (!driving_.count(value.id)) continue;
+    keys[value.node][value.key] = true;
+    if (!value.below_key.empty()) keys[value.node][value.below_key] = true;
+  }
+  const json written = layer.Values();
   for (const auto& node : written.items()) {
     for (const auto& param : node.value().items()) {
-      if (MayWrite(node.key(), param.key(), param.value())) keys[node.key()][param.key()] = true;
+      if (IsParam(node.key(), param.key(), param.value())) keys[node.key()][param.key()] = true;
     }
   }
   const json wanted = ChoiceParams();
-  bool changed = false;
-  bool dimensions = false;
   for (const auto& node : keys.items()) {
     for (const auto& param : node.value().items()) {
       const json want = wanted.value(node.key(), json::object()).value(param.key(), json());
-      if (layer_.Get(node.key(), param.key()) == want) continue;
       if (want.is_null()) {
-        layer_.Erase(node.key(), param.key());
+        layer.Erase(node.key(), param.key());
       } else {
-        layer_.Set(node.key(), param.key(), want);
+        layer.Set(node.key(), param.key(), want);
       }
-      changed = true;
-      if (IsDimension(node.key(), param.key())) dimensions = true;
     }
   }
-  // The mower runs with other dimensions after this restart, whatever changed them: an answer, a choice skipped or
-  // reset, a list of an update.
-  if (dimensions) GeometryChanged(wall);
-  if (changed) WantRestart();
+  return layer;
+}
+
+void Program::TickChoiceParams(double now, double wall) {
+  if (!layer_set_ || !writable_ || layer_dirty_ || layer_pending_) return;
+  if (layer_failed_ >= 0 && now - layer_failed_ < kLayerRetry) return;
+  const json before = ChosenOf(layer_);
+  Layer layer = WithChoices();
+  const json after = ChosenOf(layer);
+  // The mower runs with other dimensions or driving values after this restart, whatever changed them: an answer, a
+  // step skipped or reset, a list of an update.
+  if (MeasuredOf(after) != MeasuredOf(before)) GeometryChanged(wall);
+  if (after != before) {
+    layer_ = std::move(layer);
+    WantRestart();
+  } else if (ValuesWait() && !restart_wanted_ && restart_sent_ < 0) {
+    // The restart was dropped (a step that ended, setup.reset) or never came.
+    restart_wanted_ = true;
+  }
 }
 
 void Program::GeometryChanged(double wall) {
+  const size_t causes = lock_.causes.size();
+  bool opened = false;
   for (const Step& step : list_.steps) {
     const mowbite_api::SetupCheck* check = mowbite_api::FindSetupCheck(step.check);
-    if (check && check->safety && !step.firmware && RecordOf(step).state == "ok") RecordOf(step) = Record();
+    if (RecordOf(step).state != "ok") continue;
+    opened = opened || IsSummary(step);
+    if (!check || !check->safety || step.firmware) continue;
+    RecordOf(step) = Record();
+    opened = true;
   }
   ReopenSummary();
-  if (!capabilities_.safety_measurement_date.empty()) CloseWithReset(wall);
+  CloseMeasured(wall);
+  // On the disk before the new values are (TakeLayer): the next start knows only what the record says. A parameter file
+  // that cannot be written comes here with every try, with nothing left to open.
+  if (opened || lock_.causes.size() != causes) Changed();
+}
+
+// Until hw/capabilities came there may be a date: closed then as well.
+void Program::CloseMeasured(double wall) {
+  if (!capabilities_known_ || !capabilities_.safety_measurement_date.empty()) CloseWithReset(wall);
 }
 
 // accept yes takes the line ask names for its part, no leaves the part waiting for another one.
@@ -1336,7 +1506,10 @@ std::optional<Refusal> Program::Skip(const json& params, double wall) {
   if (auto refusal = Common(params, &found)) return refusal;
   const Step& step = *found;
   if (!step.skippable || Required(step)) return Refuse("NOT_SKIPPABLE", step.id + " cannot be skipped");
-  if (IsRun(step)) return Refuse("BUSY", step.id + " is running", {{"step", step.id}});
+  // Values that change under a running step would let it pass with the ones before.
+  if (IsRun(step) || (run_ && (step.check == "driving_values" || !step.value_params.empty()))) {
+    return Refuse("BUSY", StepOf(*run_).id + " is running", {{"step", StepOf(*run_).id}});
+  }
   if (!params.contains("reason") || !params["reason"].is_string()) return BadParam("reason", "reason is no text");
   const std::string reason = params["reason"].get<std::string>();
   const bool known = std::any_of(step.skip_reasons.begin(), step.skip_reasons.end(),
@@ -1379,18 +1552,15 @@ std::optional<Refusal> Program::Reset(const json& params, double wall) {
   }
   if (run_ && IsDrive(StepOf(*run_))) EndMotion(StepOf(*run_));
   restart_wanted_ = false;
+  restart_sent_ = -1;
   run_.reset();
   own_.reset();
   measure_left_ = 0;
   release_.reset();
-  const Step* firmware = FirmwareStep();
-  const bool measured = firmware && !layer_.Get(firmware->Word("node"), mowbite_api::kMeasuredFirmware).is_null();
   ResetSettings(wall);
   for (auto& [id, record] : records_) record = Record();
   run_link_ = LinkSum();
   link_ids_.clear();
-  // measured_firmware went out of the file: the driver drops it with the restart.
-  if (measured) WantRestart();
   MarkPlatform();
   MarkHardware();
   reached_.clear();
@@ -1479,8 +1649,9 @@ void Program::Tick(double now, double wall) {
     if (run_ && IsDrive(StepOf(*run_))) TickDrive(now, wall);
   }
   if (restart_sent_ >= 0 && !run_ && now - restart_sent_ > kRestartLost) restart_sent_ = -1;
-  if (settings_due_ && !layer_dirty_ && !layer_pending_ && now - layer_failed_ >= kLayerRetry) {
-    settings_due_ = EraseSettings();
+  if (!layer_dirty_ && !layer_pending_ && (layer_failed_ < 0 || now - layer_failed_ >= kLayerRetry)) {
+    if (settings_due_) settings_due_ = EraseSettings();
+    RevokeFailed();
   }
   TickLearning(now);
   TickChoiceParams(now, wall);
@@ -1888,7 +2059,7 @@ void Program::FinishAssign(double now, double wall) {
     if (other.check == "input") RecordOf(other) = Record();
   }
   ReopenSummary();
-  if (!capabilities_.safety_measurement_date.empty()) CloseWithReset(wall);
+  CloseMeasured(wall);
   record.assign["phase"] = "apply";
   EnterAssign(Assign::kRestart, now);
   WantRestart();
@@ -2084,7 +2255,7 @@ json Program::Blocked(const Step& step, double now) const {
   if (!writable_) add("STORAGE_NOT_WRITABLE", "setup.json cannot be written");
   if (!lock_writable_) add("STORAGE_NOT_WRITABLE", std::string(mowbite_hold::kSafetyLockFile) + " cannot be written");
   if (settings_due_ && layer_failed_ >= 0) {
-    add("STORAGE_NOT_WRITABLE", "The parameter file of the setup program cannot be written: setup.reset is not done");
+    add("STORAGE_NOT_WRITABLE", kResetNotDone);
   }
   // A step that asks pressed waits for the answer alone.
   if (IsRun(step) && run_->pressed_at >= 0) return blocked;
@@ -2176,6 +2347,15 @@ json Program::Blocked(const Step& step, double now) const {
   if (run_) add("BUSY", StepOf(*run_).id + " is running");
   if (!world_.state.empty() && world_.state != "IDLE") add("BUSY", "The mower is in " + world_.state);
   if (learning_ && !run_) add("BUSY", "The driver learns its inputs");
+  if (!run_ && step.kind == "measure" && ValuesWait()) {
+    if (layer_failed_ >= 0) {
+      add("STORAGE_NOT_WRITABLE", kLayerNotWritten);
+    } else if (hardware_.emergency_reason != 0) {
+      add("EMERGENCY", "An emergency stands, the OS restarts once it is released");
+    } else {
+      add("BUSY", "The OS restarts");
+    }
+  }
   if ((step.check == "board" || step.check == "input" || IsAssign(step)) && !Fresh(hardware_at_, now, kFresh)) {
     add("DRIVER_MISSING", "The driver of the platform reports no status");
   }
@@ -2257,6 +2437,24 @@ json Program::State(double now, const std::map<std::string, std::pair<std::strin
         input["max"] = step.Number("max");
       }
       inputs.push_back(std::move(input));
+    }
+    if (step.check == "driving_values") {
+      for (const std::string& id : step.lists.at("values")) {
+        const auto has = driving_.find(id);
+        if (has == driving_.end()) continue;
+        const auto& value = *mowbite_api::FindSetupName(mowbite_api::SetupDrivingValues(), id);
+        const auto [least, most] = DrivingRange(id);
+        inputs.push_back({{"name", id},
+                          {"type", "number"},
+                          {"by_hand", has->second.by_hand},
+                          {"ask", false},
+                          {"advanced", false},
+                          {"value", has->second.now},
+                          {"texts", mowbite_api::Texts(value.texts)},
+                          {"unit", value.unit},
+                          {"min", least},
+                          {"max", most}});
+      }
     }
     const bool asks = is_run && IsAssign(step) && run_->assign == Assign::kAsk;
     if (IsAssign(step)) {

@@ -290,6 +290,21 @@ bool Program::Revoke(const json& entry) {
   return true;
 }
 
+void Program::RevokeFailed() {
+  const Step* step = FirmwareStep();
+  if (!step || !layer_set_) return;
+  const json list = layer_.Get(step->Word("node"), mowbite_api::kMeasuredFirmware);
+  if (!list.is_array()) return;
+  const json runs = MeasureRecord().value("runs", json::array());
+  for (const json& entry : list) {
+    const auto last = std::find_if(runs.rbegin(), runs.rend(),
+                                   [&entry](const json& run) { return run.value("entry", json()) == entry; });
+    if (last == runs.rend() || last->value("result", "") != "failed") continue;
+    if (Revoke(entry)) WantRestart();
+    return;
+  }
+}
+
 // A step starts only with all its points confirmed: one that lists blade_removed had it confirmed.
 bool Program::BladeRemoved(const Step& step) {
   return std::any_of(step.confirm.begin(), step.confirm.end(),

@@ -185,7 +185,11 @@ std::vector<Refusal> Program::DriveProblems(const Step& step, double now) const 
   }
   if (learning_) problems.push_back(Refuse("BUSY", "The driver learns its inputs"));
   if (hardware_.hold) problems.push_back(Refuse("BUSY", "An update holds the mower", {{"state", "HOLD"}}));
-  if (restart_wanted_ || restart_sent_ >= 0) problems.push_back(Refuse("BUSY", "The OS restarts", {{"state", "RESTART"}}));
+  if (auto waits = WaitRefused()) {
+    problems.push_back(std::move(*waits));
+  } else if (restart_wanted_ || restart_sent_ >= 0) {
+    problems.push_back(Refuse("BUSY", "The OS restarts", {{"state", "RESTART"}}));
+  }
   if (!Fresh(hardware_at_, now, kFresh) || !Fresh(wheels_at_, now, kFresh)) {
     problems.push_back(Refuse("DRIVER_MISSING", "The driver of the platform reports no status or no wheel speeds"));
   } else {

@@ -205,6 +205,46 @@ void LogicNode::OnSettingsNoticeConfirm(const mowbite_msgs::msg::RpcRequest& req
   rpc_response_pub_->publish(msg);
 }
 
+// The dimensions of the platform (geometry.yaml of its package); the entries of the user follow.
+Geometry LogicNode::FactoryGeometry() {
+  json factory = json::object();
+  for (const auto& key : GeometryKeys()) {
+    if (key.type == GeometryType::kNumber) factory[key.name] = GeometryNumber(*this, key.name);
+  }
+  // The points of a parameter x0, y0, x1, y1, ...
+  const auto points_of = [this](const std::string& name) {
+    const std::vector<double> flat = declare_parameter(name, std::vector<double>());
+    if (flat.size() % 2 != 0) throw std::invalid_argument(name + " needs pairs of x and y");
+    json points = json::array();
+    for (size_t i = 0; i < flat.size(); i += 2) points.push_back(json::array({flat[i], flat[i + 1]}));
+    return points;
+  };
+  // The outline of the body and the footprint of the station, if the platform has them.
+  for (const char* key : {"robot_outline", "dock_footprint"}) {
+    json points = points_of(std::string("geometry.") + key);
+    if (!points.empty()) factory[key] = std::move(points);
+  }
+  // How the mower looks from above, for the app: the parts in their order, each with kind, points and closed.
+  json shape = json::array();
+  for (const std::string& id : declare_parameter("geometry.robot_shape.parts", std::vector<std::string>())) {
+    const std::string name = "geometry.robot_shape." + id;
+    shape.push_back({{"id", id},
+                     {"kind", declare_parameter(name + ".kind", std::string())},
+                     {"points", points_of(name + ".points")},
+                     {"closed", declare_parameter(name + ".closed", true)}});
+  }
+  if (!shape.empty()) factory["robot_shape"] = std::move(shape);
+  // The calibrated keys the calibration drive leaves as the platform has them.
+  const auto fixed = declare_parameter(std::string("geometry.") + kCalibrationFixed, std::vector<std::string>());
+  if (!fixed.empty()) factory[kCalibrationFixed] = fixed;
+  // The keys of the platform the user may set on it.
+  const auto settable = declare_parameter(std::string("geometry.") + kSettable, std::vector<std::string>());
+  if (!settable.empty()) factory[kSettable] = settable;
+  const std::string platform = declare_parameter("geometry.platform", std::string());
+  if (platform.empty()) throw std::invalid_argument("platform is missing in the geometry file of the platform");
+  return Geometry(platform, factory);
+}
+
 std::string LogicNode::GeometryPath() const {
   return data_dir_.empty() ? "" : data_dir_ + "/geometry.json";
 }
@@ -223,6 +263,7 @@ void LogicNode::LoadGeometryEntries() {
   std::string why;
   if (geometry_.Load(text.str(), &why)) {
     RCLCPP_INFO(get_logger(), "Dimensions of the mower from %s (version %d)", path.c_str(), geometry_.version());
+    if (!why.empty()) RCLCPP_WARN(get_logger(), "Left out of %s: %s", path.c_str(), why.c_str());
     if (const auto blade = geometry_.BladeOutside()) {
       RCLCPP_WARN(get_logger(), "%s: robot.geometry.set changes blade and body only once the blade lies on it",
                   blade->message.c_str());

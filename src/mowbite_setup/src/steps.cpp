@@ -416,6 +416,9 @@ Step ReadStep(const json& entry, const std::vector<Step>& before, size_t* stage_
   } else if (entry.contains("value_texts") || entry.contains("value_params") || entry.contains("value_required")) {
     throw Wrong(where + ": value_texts, value_params and value_required go with choice only");
   }
+  if (step.check == "driving_values" && step.lists["values"].empty()) {
+    for (const auto& value : mowbite_api::SetupDrivingValues()) step.lists["values"].push_back(value.id);
+  }
   if (step.check == "geometry") {
     auto& keys = step.lists["keys"];
     const auto& all = mowbite_api::GeometryKeys();
@@ -426,7 +429,10 @@ Step ReadStep(const json& entry, const std::vector<Step>& before, size_t* stage_
     }
     for (const auto& name : keys) {
       const auto key = std::find_if(all.begin(), all.end(), [&](const auto& entry) { return entry.name == name; });
-      if (key == all.end() || !key->settable) throw Wrong(where + ": " + name + " is no key the user sets");
+      // A key only some platforms let the user set: test_config_consistency.py holds the steps to geometry.settable.
+      if (key == all.end() || !(key->settable || key->settable_by_platform)) {
+        throw Wrong(where + ": " + name + " is no key the user sets");
+      }
     }
   }
   ReadParts(entry, where, &step);
@@ -580,7 +586,7 @@ std::optional<StepList> ParseSteps(const json& list, std::string* why) {
     for (const Step& step : out.steps) {
       const bool node = step.check == "inputs_assign" || step.check == "blade" || step.check == "summary" ||
                         step.check == "firmware";
-      if (!node && step.value_params.empty()) continue;
+      if (!node && step.value_params.empty() && step.check != "driving_values") continue;
       if (out.restart.empty()) throw Wrong(step.id + " needs restart at the top of the list");
       if (node && !Layer::IsNode(step.Word("node"))) throw Wrong(step.id + ": node is no name of a node");
     }

@@ -116,6 +116,8 @@ std::vector<Refusal> Program::SummaryProblems(double now) const {
   }
   if (run_) {
     problems.push_back(Refuse("BUSY", StepOf(*run_).id + " is running", {{"step", StepOf(*run_).id}}));
+  } else if (auto waits = WaitRefused()) {
+    problems.push_back(std::move(*waits));
   } else if (restart_wanted_ || restart_sent_ >= 0) {
     problems.push_back(Refuse("BUSY", "The OS restarts", {{"state", "RESTART"}}));
   } else if (world_.state != "IDLE") {
@@ -322,6 +324,7 @@ void Program::ResetSettings(double wall) {
   }
   const bool program = SafetySource() == "program" || (written.is_string() && !written.get<std::string>().empty());
   settings_due_ = EraseSettings();
+  allow_step_.clear();
   // A date of the file kept by hand: the lock stays as it is.
   if (!program) return;
   reset_date_ = capabilities_.safety_measurement_date.empty() ? written.get<std::string>()
