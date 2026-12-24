@@ -10,9 +10,8 @@ MowBite OS started again. The mower stays held until the OS has seen the new fir
 version, the link carries no errors, STOP was pressed and released once; for the RTK board positions come instead of
 STOP. Only then the host removes the hold. A flash that failed removes one it closed itself when the boards are whole.
 
-The job is kept in firmware.json over a restart of the host or the mower: {board, to, before {board: version}, own, all,
-run, stage, reason, prior, t}. all: any board may have been written, so it takes STOP and positions, whichever board
-comes last. stage write: mcu_flash.py is on its way; settle: it listens which boards are whole, after
+The job is kept in firmware.json over a restart of the host or the mower: {board, to, before {board: version}, own,
+run, stage, reason, prior, t}. stage write: mcu_flash.py is on its way; settle: it listens which boards are whole, after
 a state of it that could not be read; test: the OS judges the new firmware; locked: the hold stands for reason, until
 the same board is written again or the test is asked for again.
 """
@@ -163,7 +162,7 @@ class FirmwareUpdates:
         return {"board": firmware_hold.read(self.paths).get("board"), "reason": job.get("reason")}
 
     # The entry of scan to offer the board that runs running: a newer one, under the hold also the same once more. A
-    # silent board gets one only under the hold, and of several lines the one that was on its way or its successor.
+    # silent board gets one only under the hold, and of several lines the one it ran last or that was on its way.
     def _offer(self, board, running):
         there = [one for one in self._firmware_offers or [] if one.get("board") == board]
         again = firmware_hold.closed(self.paths) and self._firmware_may(board)
@@ -171,15 +170,22 @@ class FirmwareUpdates:
             there = [one for one in there if not one.get("series") or running.startswith(one["series"] + ".")]
         elif len(there) > 1:
             hold = firmware_hold.read(self.paths)
-            there = [one for one in there if hold.get("board") == board and one.get("series")
-                     and str(hold.get("to")).startswith(one["series"] + ".")]
+            ran = (self.state.get("boards") or {}).get(board) or (hold.get("board") == board and hold.get("to"))
+            there = [one for one in there if one.get("series") and str(ran).startswith(one["series"] + ".")]
         if len(there) != 1 or not again and (running is None or _number(there[0]["version"]) <= _number(running)):
             return None
         return there[0]
 
-    # Whether under the hold that stands any board may have been written, not only that of job.
-    def _any_board(self, job):
-        return firmware_hold.read(self.paths).get("board") is None or bool(job) and job.get("all") is True
+    # The last version each board told, over the time in which it tells none.
+    def _remember_boards(self):
+        told = firmware_hold.seen(self.paths).get("boards")
+        told = {board: version for board, version in told.items() if board in BOARDS and version
+                and isinstance(version, str)} if isinstance(told, dict) else {}
+        with self._lock:
+            known = self.state.get("boards") or {}
+            if {**known, **told} != known:
+                self.state["boards"] = {**known, **told}
+                self._save_or_log()
 
     # Whether the hold that stands, if any, leaves this board to be written.
     def _firmware_may(self, board):
@@ -251,8 +257,8 @@ class FirmwareUpdates:
 
     def _flash(self, board, to, before):
         prior = self._firmware_job
-        job = {"board": board, "to": to, "before": before, "own": False, "all": False, "run": None, "stage": "write",
-               "reason": None, "prior": None, "t": int(time.time())}
+        job = {"board": board, "to": to, "before": before, "own": False, "run": None, "stage": "write", "reason": None,
+               "prior": None, "t": int(time.time())}
         try:
             with self._lock:
                 self._firmware_job = {**job, "stage": "gate"}
@@ -262,13 +268,13 @@ class FirmwareUpdates:
             with self._lock:
                 self._check_abort()
                 job["own"] = not firmware_hold.closed(self.paths)
-                job["all"] = not job["own"] and self._any_board(prior)
                 if prior and not job["own"] and prior["stage"] != "write":
                     job["prior"] = {**prior, "prior": None}
-                job["run"] = (self._mcu_status() or {}).get("run")
+                status = self._mcu_status() or {}
+                job["run"] = status.get("run")
                 if job["run"] is None:
                     raise Refused("INTERNAL", "mcu_flash.py does not answer")
-                firmware_hold.close(self.paths, board, to)
+                firmware_hold.close(self.paths, board, to, status.get("unsure") is not False)
                 self._firmware_note(job)
         except (Refused, Aborted, OSError) as why:
             self._flash_not_begun(job, prior, why)
@@ -329,7 +335,7 @@ class FirmwareUpdates:
             self._firmware_status = None
         try:
             self._flash_ended(job, status)
-        except OSError as error:
+        except Exception as error:
             # A full disk: the hold from before the flash stands. The next start of the host looks at the flash again.
             print(f"firmware: {type(error).__name__}: {error}", flush=True)
             self._firmware_job = {**job, "stage": "locked", "reason": "INTERNAL"}
@@ -370,8 +376,8 @@ class FirmwareUpdates:
             if status and not intact:
                 board = status.get("half")
             else:
-                board = None if job.get("all") else job["board"]
-            firmware_hold.close(self.paths, board, job["to"] if board else None)
+                board = None if firmware_hold.every(self.paths) else job["board"]
+            firmware_hold.close(self.paths, board, job["to"] if board == job["board"] else None)
             # Whole and not written: which version the board has to tell is not known.
             after = {**job, "to": None if intact else job["to"], "stage": "locked", "reason": reason, "prior": None}
         self._start_after_flash()
@@ -404,6 +410,7 @@ class FirmwareUpdates:
             self.carrier.stop()
         if self._working:
             return
+        self._remember_boards()
         self._look_at_boards()
         job = self._firmware_job
         if job and job["stage"] != "write" and not firmware_hold.closed(self.paths):
@@ -442,8 +449,8 @@ class FirmwareUpdates:
             if not firmware_hold.closed(self.paths):
                 print(f"firmware: {half or 'a board'} is not whole: the mower is held", flush=True)
                 firmware_hold.close(self.paths, half, status.get("to") if half == status.get("board") else None)
-            elif half and not self._firmware_may(half):
-                # Another board than the hold names: both have to be left to be written.
+            elif not (self._firmware_may(half) if half else firmware_hold.every(self.paths)):
+                # Another board than the hold names, or any: all have to be left to be written.
                 firmware_hold.close(self.paths, None, None)
         self._firmware_tell(**self._firmware_phase or {})
 
@@ -464,7 +471,7 @@ class FirmwareUpdates:
             job = {"board": firmware_hold.read(self.paths).get("board"), "to": None, "before": {}, "own": True,
                    "run": None, "prior": None, "t": int(time.time())}
             if not unsure:
-                self._firmware_test({**(self._firmware_job or job), "all": self._any_board(self._firmware_job)})
+                self._firmware_test(self._firmware_job or job)
                 return
             state, _, started = self.carrier.show()
             if state not in ("active", "inactive", "failed"):
@@ -474,7 +481,7 @@ class FirmwareUpdates:
                 raise Refused(*why)
             # Any board may have been written, and with anything.
             firmware_hold.close(self.paths, None, None)
-            self._firmware_note({**job, "board": None, "all": True, "stage": "settle", "reason": None})
+            self._firmware_note({**job, "board": None, "stage": "settle", "reason": None})
             self._begin("firmware", self._settle)
 
     # Nothing is written: with MowBite OS stopped mcu_flash.py listens whether every board tells its version. Then the
@@ -488,8 +495,8 @@ class FirmwareUpdates:
             self._firmware_tell("connect")
             heard = self._mcu("settle")
             status = self._mcu_status()
-        except (Refused, OSError) as why:
-            print(f"firmware: the boards are not listened to: {why}", flush=True)
+        except Exception as why:
+            print(f"firmware: the boards are not listened to: {type(why).__name__}: {why}", flush=True)
         try:
             if heard and heard.get("intact") is True and status and status["intact"]:
                 self._firmware_test(job)
@@ -499,7 +506,8 @@ class FirmwareUpdates:
             job = {**job, "stage": "locked", "reason": reason}
             self._start_after_flash()
             self._firmware_note(job)
-        except OSError as error:
+        except Exception as error:
+            # Never again and again with MowBite OS stopped.
             print(f"firmware: {type(error).__name__}: {error}", flush=True)
             job = self._firmware_job = {**job, "stage": "locked", "reason": "INTERNAL"}
             self._start_after_flash()
@@ -511,7 +519,7 @@ class FirmwareUpdates:
         if self._test_from is None:
             self._test_from = now
         proof = firmware_hold.proof_of(self.paths, firmware_hold.read(self.paths).get("id"))
-        why, reason, waits = self._unproven(job, proof)
+        why, reason, waits = self._unproven(job, proof, firmware_hold.every(self.paths))
         if why is None:
             # The OS cannot see a flash that was cut: the last word is that of mcu_flash.py.
             status = self._mcu_status()
@@ -539,9 +547,9 @@ class FirmwareUpdates:
             self._firmware_tell(waits)
 
     # What is missing of the proof: (text, the reason once its time is over, the phase it waits in, None when no waiting
-    # mends it); three times None when it is whole.
+    # mends it); three times None when it is whole. every: as in firmware_hold.py.
     @staticmethod
-    def _unproven(job, proof):
+    def _unproven(job, proof, every):
         boards = proof.get("boards") if isinstance(proof.get("boards"), dict) else {}
         before = job.get("before") or {}
         # Others the driver tells of, like that of the battery, take no firmware here and may be silent.
@@ -556,11 +564,10 @@ class FirmwareUpdates:
                 return f"{board} tells {boards[board]}, not {expected}", "WRITE_FAILED", None
         if proof.get("source") not in SOURCES:
             return f"the driver does not know the firmware: {proof.get('source')}", "WRITE_FAILED", "wait"
-        every = job.get("all") is True or job["board"] is None
-        if (every or job["board"] == "rtk") and proof.get("positions") is not True:
-            return "the RTK board tells no positions", "BOARD_SILENT", "wait"
         if (every or job["board"] != "rtk") and proof.get("stop") != "released":
             return "STOP was not pressed and released", "STOP_TEST", "stop_test"
+        if (every or job["board"] == "rtk") and proof.get("positions") is not True:
+            return "the RTK board tells no positions", "BOARD_SILENT", "wait"
         if proof.get("link") is not True:
             return f"the link has errors: {proof.get('link_fault')}", "WRITE_FAILED", "wait"
         return None, None, None

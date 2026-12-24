@@ -23,7 +23,7 @@ def closed(paths):
     return os.path.lexists(paths.firmware_hold)
 
 
-# {id, board, to, since}, {} for one that cannot be read or is not there.
+# {id, board, to, every, since}, {} for one that cannot be read or is not there.
 def read(paths):
     hold = files.read_json(paths.firmware_hold)
     if not isinstance(hold, dict) or not isinstance(hold.get("id"), str) or not ID.fullmatch(hold["id"]):
@@ -31,11 +31,19 @@ def read(paths):
     return hold
 
 
+# Whether under the hold that stands any board may have been written, so that each has to prove itself: STOP and
+# positions, whichever board comes last. Also of one that cannot be read or names no board.
+def every(paths):
+    hold = read(paths)
+    return closed(paths) and (hold.get("board") is None or hold.get("every") is not False)
+
+
 # Closes it, or gives the one that stands a new id, so that no proof from before counts. board None: any may be the
-# one. The id.
-def close(paths, board, to):
+# one. every stays until the hold goes. The id.
+def close(paths, board, to, any_board=False):
     since = read(paths).get("since")
-    hold = {"id": secrets.token_hex(8), "board": board, "to": to, "since": since or int(time.time())}
+    hold = {"id": secrets.token_hex(8), "board": board, "to": to, "every": any_board or every(paths),
+            "since": since or int(time.time())}
     files.write_new(paths.firmware_hold, json.dumps(hold) + "\n")
     return hold["id"]
 

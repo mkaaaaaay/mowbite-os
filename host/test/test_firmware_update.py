@@ -281,7 +281,7 @@ class FlashTest(FirmwareBase):
     # What the OS saw does not tell of a board cut off since: the last word is that of mcu_flash.py.
     def test_the_hold_stays_while_a_board_is_not_whole(self):
         self.flash()
-        self.boards.state["intact"] = False
+        self.boards.state.update(intact=False, half="chassis")
         self.prove()
         self.due()
         self.assertTrue(self.held())
@@ -457,6 +457,58 @@ class SettleTest(FirmwareBase):
                 self.boards.versions["rtk"] = "0.9.50"
                 self.prove(None)
 
+    # The state became unreadable after the flash of the RTK board, or while the next one waited for its gate.
+    def test_doubt_beside_a_named_board_asks_for_every_proof(self):
+        self.boards.offers.append({"board": "rtk", "series": None, "version": "0.9.57", "size": 1, "found": True})
+        for looked in (True, False):
+            with self.subTest(looked=looked):
+                firmware_hold.open_again(self.paths)
+                self.updater._firmware_note(None)
+                if looked:
+                    firmware_hold.close(self.paths, "rtk", "0.9.57")
+                    self.updater._firmware_status = None
+                    self.due()
+                self.boards.state.update(state="cut", intact=False, unsure=True)
+                self.boards.versions["rtk"] = "0.9.50"
+                self.prove(None)
+                self.flash("rtk")
+                self.prove(stop="waiting")
+                self.due()
+                self.assertTrue(self.held())
+                self.prove()
+                self.due()
+                self.assertFalse(self.held())
+
+    # Settled by hand between two flashes; the second wrote nothing.
+    def test_what_was_open_before_a_flash_keeps_every_proof(self):
+        self.boards.offers.append({"board": "rtk", "series": None, "version": "0.9.57", "size": 1, "found": True})
+        self.flash("rtk", "others")
+        self.boards.state.update(state="idle", intact=True, unsure=False)
+        self.prove()
+        self.flash("cutter", "failed")
+        self.updater.test_firmware()
+        self.prove(stop="waiting")
+        self.due()
+        self.assertTrue(self.held())
+        self.prove()
+        self.due()
+        self.assertFalse(self.held())
+
+    def test_an_error_nobody_thought_of_does_not_repeat(self):
+        tell = self.updater._firmware_tell
+
+        def fails(phase=None, *args, **kwargs):
+            if phase == "starting":
+                raise ValueError("odd")
+            tell(phase, *args, **kwargs)
+        self.updater._firmware_tell = fails
+        self.settle()
+        for _ in range(3):
+            self.due()
+        self.assertEqual(self.boards.at_settle, [False])
+        self.assertTrue(self.fake.running)
+        self.assertTrue(self.held())
+
     # The RTK board is new, another one silent: flashing that one does not spare the positions.
     def test_another_board_does_not_spare_the_positions(self):
         self.boards.offers.append({"board": "rtk", "series": None, "version": "0.9.57", "size": 1, "found": True})
@@ -598,6 +650,35 @@ class HeldTest(FirmwareBase):
         self.assertEqual(self.updater.firmware()["locked"], {"board": "cutter", "reason": "FIRMWARE_LOCKED"})
         self.flash("cutter")
         self.boards.versions["chassis"] = OLD
+        self.prove()
+        self.due()
+        self.assertFalse(self.held())
+
+    # Two lines for the RTK board and nothing in the hold that tells which: the one it ran last.
+    def test_a_half_written_rtk_board_gets_its_line(self):
+        self.due()
+        rtk = {"board": "rtk", "size": 1, "found": True}
+        self.boards.offers += [{**rtk, "series": "0.8", "version": "0.8.32"},
+                               {**rtk, "series": "0.9", "version": "0.9.57"}]
+        self.updater = self.host()
+        self.boards.flash("rtk", "cut", "0.9.57")
+        firmware_hold.close(self.paths, "chassis", NEW)
+        self.prove()
+        self.due()
+        self.assertEqual(self.updater.firmware()["locked"]["board"], None)
+        self.assertEqual(self.updater.firmware()["boards"][0]["offered"], "0.9.57")
+        self.flash("rtk")
+        self.prove()
+        self.due()
+        self.assertFalse(self.held())
+
+    def test_an_unreadable_hold_asks_for_every_proof(self):
+        self.boards.offers.append({"board": "rtk", "series": None, "version": "0.9.57", "size": 1, "found": True})
+        self.write(self.paths.firmware_hold, "{")
+        self.flash("rtk")
+        self.prove(stop="waiting")
+        self.due()
+        self.assertTrue(self.held())
         self.prove()
         self.due()
         self.assertFalse(self.held())
