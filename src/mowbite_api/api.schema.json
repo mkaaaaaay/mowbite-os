@@ -32713,11 +32713,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:129",
+  "$id": "urn:mowbite-os:api:130",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 129,
+  "x-api": 130,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -34460,7 +34460,7 @@
       "result": "#/$defs/setup.abort.result"
     },
     "setup.answer": {
-      "description": "Gives the inputs of a step: a choice, a number, the answer to a question, the delays of a step inputs_assign that is ok",
+      "description": "Gives the inputs of a step: a choice, a number, the answer to a question, the delays of a step inputs_assign that is ok. What lets wheels or the blade turn again (wheel, yes to go_on) counts only from the client that sent setup.start (NOT_STARTER)",
       "home_only": true,
       "node": "mowbite_setup",
       "offered": "where the platform has a step list (setup/setup.yaml)",
@@ -34500,7 +34500,7 @@
       "result": "#/$defs/setup.image.result"
     },
     "setup.keep": {
-      "description": "Keeps a step that moves the wheels going: at least every 1 s while it runs, else it stops with RELEASED. Not needed for other steps",
+      "description": "Keeps a step that moves the wheels or the blade going: at least every 1 s while it runs, else it stops with RELEASED. It counts only from the client that sent its setup.start, by the response topic (rpc/response/<client>) and account of the call; any other gets NOT_STARTER and keeps nothing going. Clients without a response topic (MQTT 3.1.1) are not told apart. Not needed for other steps",
       "home_only": true,
       "node": "mowbite_setup",
       "offered": "where the platform has a step list (setup/setup.yaml)",
@@ -40842,6 +40842,27 @@
           }
         }
       },
+      "NOT_STARTER": {
+        "class": "cause",
+        "description": "Another client started the step that runs: setup.keep, the answer to wheel and the yes to go_on count only from the client of its setup.start, the same response topic and account. setup.abort and the no to go_on are free to all",
+        "fields": {
+          "step": ""
+        },
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Mach auf dem anderen Gerät weiter, oder brich den Schritt ab und starte ihn hier neu.",
+            "help": "Dieser Schritt wurde auf einem anderen Gerät gestartet, oder die App wurde seitdem neu geöffnet.",
+            "name": "Nicht hier gestartet"
+          },
+          "en": {
+            "fix": "Go on with the other device, or cancel the step and start it again here.",
+            "help": "This step was started on another device, or the app was opened again since then.",
+            "name": "Not started here"
+          }
+        }
+      },
       "NO_DEVICE_ID": {
         "class": "cause",
         "description": "hw/capabilities has no device_hash: a measurement could not be tied to this device",
@@ -41399,7 +41420,7 @@
       "LOGIC_REFUSED": {
         "class": "symptom",
         "closes": false,
-        "description": "The logic did not take the step into SETUP within its time",
+        "description": "The logic did not take the step into SETUP in time or ended SETUP during it",
         "fields": {
           "mower_state": "",
           "part": ""
@@ -41409,12 +41430,12 @@
         "texts": {
           "de": {
             "fix": "Nimm den Mäher vom Dock, hebe den Notaus auf und wiederhole dann den Schritt.",
-            "help": "Der Mäher hat den Prüfschritt nicht angenommen: er ist unterwegs, lädt oder steht im Notaus.",
+            "help": "Der Mäher hat den Prüfschritt nicht angenommen oder abgebrochen: er ist unterwegs, lädt oder steht im Notaus.",
             "name": "Mäher nicht bereit"
           },
           "en": {
             "fix": "Take the mower off the dock, release the emergency stop, then repeat.",
-            "help": "The mower didn't take the step: it is on its way, charges or has an emergency stop.",
+            "help": "The mower didn't take the step or ended it: it is on its way, charges or has an emergency stop.",
             "name": "Mower not ready"
           }
         }
@@ -41732,7 +41753,7 @@
       "RELEASED": {
         "class": "cause",
         "closes": false,
-        "description": "setup.keep stayed away: the app lost its connection or let go of the step",
+        "description": "setup.keep of the client that started it stayed away: the app lost its connection or let go of the step",
         "fields": {
           "part": ""
         },
@@ -45104,7 +45125,7 @@
     "checks": {
       "blade": {
         "auto": false,
-        "description": "The parts of blade_parts in one run, the blade taken off and the wheels without a command. Where hw/capabilities has blade_allowed false, setup.start writes allow_blade for node into the parameter file of the program and restarts the OS (restart of the step): after it a second setup.start runs the step, never the restart itself; a blade the driver still does not allow blocks with BLADE_NOT_ALLOWED. Each part starts the blade at percent and height through the logic (setup/motion blade) until it turns at rpm within spin_up s. on_off: off, it stands (below still_rpm) within off_max s. lease: one request on lease s that is not renewed, the driver switches it off: it stands within lease plus lease_extra s of that request. silent: hw/silence with blade: the board stops it within silent_max s of the answer, then the driver shows emergencies of the list and LATCH only and the program releases them itself. stop, lift and bumper: the user triggers the input of the role within time s: it stands within stop_max s of the input, the emergency of the role follows and the program releases it itself. After every stand nothing turns for hold s, after a release again. A part the step saw nothing of within time asks pressed. Needs the inputs checked standing (SAFETY_INPUTS) and a driver that offers hw/silence; the mower is in IDLE off the charging contacts, without emergency or hold, in the sub state SETUP meanwhile, the blade turns only there and goes off when it ends. setup.start confirms blade_removed and hand_at_stop; setup.keep at least every 1 s keeps it going (else RELEASED).",
+        "description": "The parts of blade_parts in one run, the blade taken off and the wheels without a command. Where hw/capabilities has blade_allowed false, setup.start writes allow_blade for node into the parameter file of the program and restarts the OS (restart of the step): after it a second setup.start runs the step, never the restart itself; a blade the driver still does not allow blocks with BLADE_NOT_ALLOWED. Each part starts the blade at percent and height through the logic (setup/motion blade) until it turns at rpm within spin_up s. on_off: off, it stands (below still_rpm) within off_max s. lease: one request on lease s that is not renewed, the driver switches it off: it stands within lease plus lease_extra s of that request. silent: hw/silence with blade: the board stops it within silent_max s of the answer, then the driver shows emergencies of the list and LATCH only and the program releases them itself. stop, lift and bumper: the user triggers the input of the role within time s: it stands within stop_max s of the input, the emergency of the role follows and the program releases it itself. After every stand nothing turns for hold s, after a release again. A part the step saw nothing of within time asks pressed. Needs the inputs checked standing (SAFETY_INPUTS) and a driver that offers hw/silence; the mower is in IDLE off the charging contacts, without emergency or hold, in the sub state SETUP meanwhile, the blade turns only there and goes off when it ends. setup.start confirms blade_removed and hand_at_stop; setup.keep at least every 1 s from the client that started it keeps it going (else RELEASED). After a press nothing turns until the answer yes to go_on of that client; any other may answer no.",
         "kind": "blade",
         "params": {
           "emergency": {
@@ -45570,7 +45591,7 @@
       },
       "driver_end": {
         "auto": false,
-        "description": "While the wheels turn: hw/end, commands go on. The driver is back within return_max (hw/status fresh after a gap), the wheels stand and do not start for hold s, the driver shows emergencies of the list and LATCH only, the program releases them itself, nothing starts for hold s and a new command turns the wheels. Offered where hw/capabilities has driver_end and the launch has at least two restarts of the driver left. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on",
+        "description": "While the wheels turn: hw/end, commands go on. The driver is back within return_max (hw/status fresh after a gap), the wheels stand and do not start for hold s, the driver shows emergencies of the list and LATCH only, the program releases them itself, nothing starts for hold s and a new command turns the wheels. Offered where hw/capabilities has driver_end and the launch has at least two restarts of the driver left. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s from the client that started it keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on. That yes and the answer to wheel count from that client too, any other may answer no",
         "kind": "drive",
         "params": {
           "emergency": {
@@ -45888,7 +45909,7 @@
       },
       "ground": {
         "auto": false,
-        "description": "On the ground, the parts of ground_parts in one run. straight: about distance m forwards at speed, then the program sends nothing: the mower stands within quiet_max s and goes quiet_way m at most after the last command, and the way by odometry and by gps/absolute_pose differ by the share ratio at most. turn: angle deg to the left on the spot at turn_rate, then back to the right: the IMU turns with the sign of each command and by the odometry within the share ratio. stop: back towards the start at speed, at most as far as straight went, until the user presses STOP: the mower stands within stop_max s and goes stop_way m at most after the press, the emergency follows, nothing starts for hold s, the program releases it itself and nothing starts for hold s. bumper: at bumper_speed in bumper_direction against a soft obstacle the user holds, the same as stop for the bumper. No new command after a stop on the ground. A stop or bumper the step saw nothing of within time asks pressed. Needs an RTK fix (NO_RTK) and, while the lock is closed, every safety step jacked up of the list passed (SAFETY_AIR). Not jacked up: mowbite_safety holds it to its bounds on the ground, without pose and fence. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on",
+        "description": "On the ground, the parts of ground_parts in one run. straight: about distance m forwards at speed, then the program sends nothing: the mower stands within quiet_max s and goes quiet_way m at most after the last command, and the way by odometry and by gps/absolute_pose differ by the share ratio at most. turn: angle deg to the left on the spot at turn_rate, then back to the right: the IMU turns with the sign of each command and by the odometry within the share ratio. stop: back towards the start at speed, at most as far as straight went, until the user presses STOP: the mower stands within stop_max s and goes stop_way m at most after the press, the emergency follows, nothing starts for hold s, the program releases it itself and nothing starts for hold s. bumper: at bumper_speed in bumper_direction against a soft obstacle the user holds, the same as stop for the bumper. No new command after a stop on the ground. A stop or bumper the step saw nothing of within time asks pressed. Needs an RTK fix (NO_RTK) and, while the lock is closed, every safety step jacked up of the list passed (SAFETY_AIR). Not jacked up: mowbite_safety holds it to its bounds on the ground, without pose and fence. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s from the client that started it keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on. That yes and the answer to wheel count from that client too, any other may answer no",
         "kind": "drive",
         "params": {
           "angle": {
@@ -46670,7 +46691,7 @@
       },
       "no_command": {
         "auto": false,
-        "description": "While the wheels turn, the program sends no commands any more: the wheels stand within stop_max of the last one by the watchdogs alone and do not start for hold s; then a new command turns them again. No emergency. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on",
+        "description": "While the wheels turn, the program sends no commands any more: the wheels stand within stop_max of the last one by the watchdogs alone and do not start for hold s; then a new command turns them again. No emergency. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s from the client that started it keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on. That yes and the answer to wheel count from that client too, any other may answer no",
         "kind": "drive",
         "params": {
           "hold": {
@@ -46944,7 +46965,7 @@
       },
       "silence": {
         "auto": false,
-        "description": "Round by round, while the wheels turn: hw/silence for silence_max_s of the driver, commands go on. The board stops the wheels by itself within stop_max of the answer, nothing starts until hold s after the silence; then the driver shows emergencies of the list and LATCH only, the program releases them itself, nothing starts for hold s and a new command turns the wheels. The stand times of the rounds differ by spread_max at most. Offered where hw/capabilities has silence_max_s. With last_setpoint yes the last frame before each silence is a setpoint and the silence lasts silence_last_setpoint_max_s: the board stops by its own limit within stop_max (offered where hw/capabilities has it). Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on",
+        "description": "Round by round, while the wheels turn: hw/silence for silence_max_s of the driver, commands go on. The board stops the wheels by itself within stop_max of the answer, nothing starts until hold s after the silence; then the driver shows emergencies of the list and LATCH only, the program releases them itself, nothing starts for hold s and a new command turns the wheels. The stand times of the rounds differ by spread_max at most. Offered where hw/capabilities has silence_max_s. With last_setpoint yes the last frame before each silence is a setpoint and the silence lasts silence_last_setpoint_max_s: the board stops by its own limit within stop_max (offered where hw/capabilities has it). Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s from the client that started it keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on. That yes and the answer to wheel count from that client too, any other may answer no",
         "kind": "drive",
         "params": {
           "emergency": {
@@ -47101,7 +47122,7 @@
       },
       "stop_moving": {
         "auto": false,
-        "description": "While the wheels turn, the user triggers the input of a part (role as in a step input): the wheels stand within stop_max, the emergency of the role follows, nothing starts again for hold s, the program releases the emergency itself as in a step input, nothing starts for hold s, and a new command turns the wheels again. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on",
+        "description": "While the wheels turn, the user triggers the input of a part (role as in a step input): the wheels stand within stop_max, the emergency of the role follows, nothing starts again for hold s, the program releases the emergency itself as in a step input, nothing starts for hold s, and a new command turns the wheels again. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s from the client that started it keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on. That yes and the answer to wheel count from that client too, any other may answer no",
         "kind": "drive",
         "params": {
           "hold": {
@@ -47278,7 +47299,7 @@
       },
       "wheels": {
         "auto": false,
-        "description": "The mower jacked up turns its wheels part by part, see wheel_parts: each part drives time s after a run-up of 0.5 s, and the odometry has to show it with its sign and speed_min to speed_max times speed. In the part one_wheel only the right wheel turns, and inputs[] asks which one turns. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on",
+        "description": "The mower jacked up turns its wheels part by part, see wheel_parts: each part drives time s after a run-up of 0.5 s, and the odometry has to show it with its sign and speed_min to speed_max times speed. In the part one_wheel only the right wheel turns, and inputs[] asks which one turns. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s from the client that started it keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on. That yes and the answer to wheel count from that client too, any other may answer no",
         "kind": "drive",
         "params": {
           "answer_time": {

@@ -361,6 +361,20 @@ class TestSetupMotion(unittest.TestCase):
         self.assertEqual(entry["result"]["reason"], "RELEASED", entry["result"])
         self.assertEqual(p.status.emergency_reason, 0)
 
+    def test_08b_only_the_client_that_started_a_step_keeps_it_going(self):
+        p = self.probe
+        self.addCleanup(lambda: (setattr(p, "client", ""), setattr(p, "account", "")))
+        p.client, p.account = "phone", "anna"
+        # The keeper sends as a client without a name.
+        self.start("wheels")
+        self.assertEqual(p.rpc("setup.keep", {"step": "wheels"}), {"result": {"running": True}})
+        p.client = "tablet"
+        refused = p.rpc("setup.keep", {"step": "wheels"})
+        data = ((refused or {}).get("error") or {}).get("data") or {}
+        self.assertEqual((data.get("reason"), data.get("step")), ("NOT_STARTER", "wheels"), refused)
+        entry = self.ended("wheels", 10)
+        self.assertEqual(entry["result"]["reason"], "RELEASED", entry["result"])
+
     def test_08a_a_node_that_stood_still_reads_its_queue_first(self):
         """G34: a node held longer than the timeout of an input finds what came meanwhile still in its queue. The logic
         held 3 s tells no timeout of hw/status; a step goes on when setup.keep came while the setup program stood

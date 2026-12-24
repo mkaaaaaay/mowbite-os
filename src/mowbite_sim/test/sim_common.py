@@ -893,6 +893,10 @@ class SimProbe:
         self.wait(lambda: self.action_pub.get_subscription_count() > 0)
         self.action_pub.publish(String(data=action))
 
+    # Who sends the commands, as the bridge tells it: the token of the response topic and the account.
+    client = ""
+    account = ""
+
     def _send(self, method, params, raw, rid):
         """Hands a command to the nodes as the bridge does (self.rpc_pub) once they listen: raw or params as JSON as
         its params, rid or a new id as its id; the id."""
@@ -902,7 +906,7 @@ class SimProbe:
                 self.rpc_count += 1
                 rid = f"{self.node.get_name()}-{self.rpc_count}"
         text = raw if raw is not None else ("" if params is None else json.dumps(params))
-        self.rpc_pub.publish(RpcRequest(method=method, params=text, id=rid))
+        self.rpc_pub.publish(RpcRequest(method=method, params=text, id=rid, client=self.client, account=self.account))
         return rid
 
     def rpc(self, method, params=None, timeout=10.0, raw=None, rid=None):

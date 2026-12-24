@@ -568,8 +568,9 @@ Step categories:
 - **`wheels` stage (mower jacked up):** `wheels`, `stop_moving`, `no_command`, `silence` (`stop_max` measured from the
   board: Tron stops 0.15 to 0.28 s after the last setpoint, xCore 1.0 s, so 1.5 s), and `driver_end` (offered only while
   at least two driver restarts remain under `DRIVER_RESTARTS`). Unlocks only after stop, lift, and bumper `input` steps
-  pass. Commands are capped at 0.1 m/s and 0.4 rad/s; the app calls `setup.keep` every second. If lifting the mower onto
-  blocks triggers its lift sensor, explain in `note` how to support it.
+  pass. Commands are capped at 0.1 m/s and 0.4 rad/s; the app that started the step calls `setup.keep` at least every
+  second, from any other client it is refused (`NOT_STARTER`). If lifting the mower onto blocks triggers its lift
+  sensor, explain in `note` how to support it.
 - **`ground`:** Straight drive, turn, stop, and bumper test on the lawn (`bumper_direction` indicates where the bumper
   sits). Requires an RTK fix and passed `wheels` steps; capped at 0.3 m/s and 0.4 rad/s.
 - **`blade`:** Run with the blade disc removed: on/off, lease expiry, silence with blade running, stop, lift, and

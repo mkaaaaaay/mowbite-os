@@ -207,9 +207,11 @@ std::string DriveRules() {
          "the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every "
          "step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The "
          "mower is in the sub state SETUP meanwhile. setup.keep at least every " +
-         Num(kSetupKeepTimeout) + " s keeps it going (else RELEASED), setup.abort and any emergency it did not ask "
-         "for stop it; a single move lasts " + Num(kSetupMoveTime) + " s at most; motion of the step names its bounds. "
-         "After an emergency of a press that the step released itself nothing moves until the answer yes to go_on";
+         Num(kSetupKeepTimeout) + " s from the client that started it keeps it going (else RELEASED), setup.abort and "
+         "any emergency it did not ask for stop it; a single move lasts " + Num(kSetupMoveTime) +
+         " s at most; motion of the step names its bounds. After an emergency of a press that the step released itself "
+         "nothing moves until the answer yes to go_on. That yes and the answer to wheel count from that client too, "
+         "any other may answer no";
 }
 
 SetupParam Speed() {
@@ -1022,7 +1024,8 @@ const std::vector<SetupCheck>& SetupChecks() {
        "(SAFETY_INPUTS) and a driver that offers hw/silence; the mower is in IDLE off the charging contacts, without "
        "emergency or hold, in the sub state SETUP meanwhile, the blade turns only there and goes off when it ends. "
        "setup.start confirms blade_removed and hand_at_stop; setup.keep at least every " +
-           Num(kSetupKeepTimeout) + " s keeps it going (else RELEASED).",
+           Num(kSetupKeepTimeout) + " s from the client that started it keeps it going (else RELEASED). After a press "
+           "nothing turns until the answer yes to go_on of that client; any other may answer no.",
        {Word("node", "The node of the driver allow_blade is written for", {}, true),
         Amount("percent", "%", 1, 100, 100, "Speed of the blade in percent of the driver"),
         Amount("height", "mm", 0, 120, 0, "Cutting height while it turns, 0 for the default of the driver"),
@@ -1704,16 +1707,18 @@ EventEntry SetupStepEvent() {
                        {"Board refused", "The driver of the board refused the check, for instance because the mower "
                                          "charges or the blade runs.",
                         "Take the mower off the dock, let the blade stand, then repeat."})),
-           failed("LOGIC_REFUSED", "The logic did not take the step into SETUP within its time",
+           failed("LOGIC_REFUSED", "The logic did not take the step into SETUP in time or ended SETUP during it",
                   {Text("mower_state", "current_state of the mower then", false), Part()},
                   Both({"Mäher nicht bereit",
-                        "Der Mäher hat den Prüfschritt nicht angenommen: er ist unterwegs, lädt oder steht im "
-                        "Notaus.",
+                        "Der Mäher hat den Prüfschritt nicht angenommen oder abgebrochen: er ist unterwegs, lädt "
+                        "oder steht im Notaus.",
                         "Nimm den Mäher vom Dock, hebe den Notaus auf und wiederhole dann den Schritt."},
                        {"Mower not ready",
-                        "The mower didn't take the step: it is on its way, charges or has an emergency stop.",
+                        "The mower didn't take the step or ended it: it is on its way, charges or has an emergency "
+                        "stop.",
                         "Take the mower off the dock, release the emergency stop, then repeat."})),
-           failed("RELEASED", "setup.keep stayed away: the app lost its connection or let go of the step", {Part()},
+           failed("RELEASED", "setup.keep of the client that started it stayed away: the app lost its connection or let "
+                              "go of the step", {Part()},
                   Both({"Verbindung verloren",
                         "Die App hat den Schritt nicht mehr begleitet, deshalb hat der Mäher angehalten.",
                         "Lass die App offen, prüfe die Verbindung und wiederhole dann den Schritt."},
@@ -1912,6 +1917,17 @@ EventEntry SetupRefused() {
                          "Values looser than the mower comes with need STOP pressed on the mower shortly before.",
                          "Press STOP on the mower, release the emergency stop and save again. If STOP doesn't "
                          "arrive, assign the sensors first."})),
+           refused("NOT_STARTER", "Another client started the step that runs: setup.keep, the answer to wheel and the "
+                                  "yes to go_on count only from the client of its setup.start, the same response "
+                                  "topic and account. setup.abort and the no to go_on are free to all",
+                   {Text("step", "The step that runs")},
+                   Both({"Nicht hier gestartet",
+                         "Dieser Schritt wurde auf einem anderen Gerät gestartet, oder die App wurde seitdem neu "
+                         "geöffnet.",
+                         "Mach auf dem anderen Gerät weiter, oder brich den Schritt ab und starte ihn hier neu."},
+                        {"Not started here",
+                         "This step was started on another device, or the app was opened again since then.",
+                         "Go on with the other device, or cancel the step and start it again here."})),
            refused("WRONG_METHOD", "The step is not done with this method: see start and inputs of the step", {},
                    Both({"So nicht möglich", "Dieser Schritt wird auf andere Weise erledigt.",
                          "Öffne die Einrichtung neu und folge der Anzeige."},

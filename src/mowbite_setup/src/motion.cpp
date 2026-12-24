@@ -679,7 +679,14 @@ void Program::TickGoOn(double now, double wall) {
   }
 }
 
-std::optional<Refusal> Program::AnswerGoOn(const Step& step, const json& params, double now, double wall) {
+std::optional<Refusal> Program::StarterRefused(const Caller& by) const {
+  if (by.client == run_->starter.client && by.account == run_->starter.account) return std::nullopt;
+  const std::string& step = StepOf(*run_).id;
+  return Refuse("NOT_STARTER", "Another client started " + step, {{"step", step}});
+}
+
+std::optional<Refusal> Program::AnswerGoOn(const Step& step, const json& params, double now, double wall,
+                                           const Caller& by) {
   const std::string& name = mowbite_api::SetupGoOn().id;
   const json none = json::object();
   const json& values = params.contains("values") && params["values"].is_object() ? params["values"] : none;
@@ -692,6 +699,7 @@ std::optional<Refusal> Program::AnswerGoOn(const Step& step, const json& params,
     Fail("STOPPED", "The answer to go_on was no", json::object(), now, wall);
     return std::nullopt;
   }
+  if (auto refusal = StarterRefused(by)) return refusal;
   // The answer shows the user as setup.keep does.
   run_->keep = now;
   if (IsGround(step)) {
@@ -872,7 +880,7 @@ void Program::OnEndAnswer(bool success, const std::string& code, double now, dou
   EnterDrive(Drive::kReturn, now, wall);
 }
 
-std::optional<Refusal> Program::AnswerWheel(const Step& step, const json& params) {
+std::optional<Refusal> Program::AnswerWheel(const Step& step, const json& params, double now, const Caller& by) {
   const std::string& name = mowbite_api::SetupWheelQuestion().id;
   if (!IsRun(step) || step.parts[run_->part].id != "one_wheel" ||
       (run_->drive != Drive::kMeasure && run_->drive != Drive::kAnswer) || !run_->answer.empty()) {
@@ -885,17 +893,23 @@ std::optional<Refusal> Program::AnswerWheel(const Step& step, const json& params
   if (!mowbite_api::FindSetupName(mowbite_api::SetupWheelValues(), answer)) {
     return Refuse("INVALID_VALUE", step.id + " takes " + name + " alone: left, right, both or none", {{"name", name}});
   }
+  // The next round turns the wheels again right after the answer, which shows the user as setup.keep does.
+  if (auto refusal = StarterRefused(by)) return refusal;
+  run_->keep = now;
   run_->answer = answer;
   Changed();
   return std::nullopt;
 }
 
-std::optional<Refusal> Program::Keep(const json& params, double now, json* result) {
+std::optional<Refusal> Program::Keep(const json& params, double now, json* result, const Caller& by) {
   if (!params.is_object() || !params.contains("step") || !params["step"].is_string()) {
     return BadParam("step", "step is missing or no text");
   }
   const bool running = run_ && StepOf(*run_).id == params["step"].get<std::string>();
-  if (running) run_->keep = now;
+  if (running && IsDrive(StepOf(*run_))) {
+    if (auto refusal = StarterRefused(by)) return refusal;
+    run_->keep = now;
+  }
   *result = {{"running", running}};
   return std::nullopt;
 }

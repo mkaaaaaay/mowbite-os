@@ -1630,7 +1630,8 @@ const std::vector<Method>& Methods() {
        SetupAnswer(), kSetupOffered},
       {"setup.answer", "mowbite_setup",
        "Gives the inputs of a step: a choice, a number, the answer to a question, the delays of a step inputs_assign "
-       "that is ok",
+       "that is ok. What lets wheels or the blade turn again (wheel, yes to go_on) counts only from the client that "
+       "sent setup.start (NOT_STARTER)",
        Object("params", "The answer",
               {SetupStep(), SetupVersion(), Object("values", "Values by name of inputs[] of the step")}),
        SetupAnswer(), kSetupOffered},
@@ -1647,9 +1648,12 @@ const std::vector<Method>& Methods() {
        Object("params", "The step", {Text("step", "The running step; none for whichever runs", false)}, false),
        SetupAnswer(), kSetupOffered},
       {"setup.keep", "mowbite_setup",
-       "Keeps a step that moves the wheels going: at least every " +
+       "Keeps a step that moves the wheels or the blade going: at least every " +
            std::to_string(static_cast<int>(kSetupKeepTimeout)) + " s" +
-           " while it runs, else it stops with RELEASED. Not needed for other steps",
+           " while it runs, else it stops with RELEASED. It counts only from the client that sent its setup.start, by "
+           "the response topic (rpc/response/<client>) and account of the call; any other gets NOT_STARTER and keeps "
+           "nothing going. Clients without a response topic (MQTT 3.1.1) are not told apart. Not needed for other "
+           "steps",
        Object("params", "The step", {SetupStep()}),
        Object("result", "Whether the step still runs", {Bool("running", "It runs; false once it ended")}),
        kSetupOffered},

@@ -193,7 +193,7 @@ struct Mower {
       kept_at = now;
       missed.push_back([this](double at) {
         json result;
-        program.Keep({{"step", running_step}}, at, &result);
+        program.Keep({{"step", running_step}}, at, &result, keeper);
       });
     }
     if (hangs) return;
@@ -284,9 +284,10 @@ struct Mower {
   }
 
   // setup.answer to go_on of the running step; the reason of its refusal, empty when taken.
-  std::string GoOn(const char* answer) {
+  std::string GoOn(const char* answer) { return GoOn(answer, starter); }
+  std::string GoOn(const char* answer, const Caller& by) {
     const json params = {{"step", running_step}, {"version", program.version()}, {"values", {{"go_on", answer}}}};
-    const auto refusal = program.Answer(params, now, kWall + now);
+    const auto refusal = program.Answer(params, now, kWall + now, by);
     return refusal ? refusal->reason : "";
   }
 
@@ -327,7 +328,7 @@ struct Mower {
     running_step = id;
     json params = {{"step", id}, {"version", program.version()}};
     if (!confirm.is_null()) params["confirm"] = confirm;
-    const auto refusal = program.Start(params, now, kWall + now);
+    const auto refusal = program.Start(params, now, kWall + now, starter);
     return refusal ? refusal->reason : "";
   }
 
@@ -340,7 +341,8 @@ struct Mower {
   }
 
   // Runs until the step asks which wheel turns, then answers.
-  bool AnswerWheel(const std::string& wheel, double seconds = 25) {
+  bool AnswerWheel(const std::string& wheel, double seconds = 25) { return AnswerWheel(wheel, seconds, starter); }
+  bool AnswerWheel(const std::string& wheel, double seconds, const Caller& by) {
     for (const double end = now + seconds; now < end;) {
       Step();
       const json step = StepState(wheels_step);
@@ -348,7 +350,9 @@ struct Mower {
         if (input["name"] != "wheel" || !input["ask"].get<bool>()) continue;
         Run(0.5);
         json params = {{"step", wheels_step}, {"version", program.version()}, {"values", {{"wheel", wheel}}}};
-        return !program.Answer(params, now, kWall + now);
+        const auto refusal = program.Answer(params, now, kWall + now, by);
+        answer_refused = refusal ? refusal->reason : "";
+        return !refusal;
       }
     }
     return false;
@@ -574,6 +578,11 @@ struct Mower {
   bool watchdog = true;
   bool swapped = false;
   bool keep = true;
+  // Who starts the steps and answers go_on, and who sends setup.keep.
+  Caller starter{"phone", "anna"};
+  Caller keeper = starter;
+  // The reason the last AnswerWheel was refused with, empty when taken.
+  std::string answer_refused;
   // The answer yes to go_on as soon as the step asks; go_ons counts the questions answered so.
   bool go_on = true;
   int go_ons = 0;
@@ -795,7 +804,7 @@ TEST(Motion, OneWheelStandsAfterItsTurnAndNoAnswerIsNotDone) {
   late.Run(20);
   EXPECT_TRUE(late.ends.empty());
   json params = {{"step", "wheels"}, {"version", late.program.version()}, {"values", {{"wheel", "right"}}}};
-  EXPECT_FALSE(late.program.Answer(params, late.now, kWall + late.now));
+  EXPECT_FALSE(late.program.Answer(params, late.now, kWall + late.now, late.starter));
   const json end = late.RunToEnd(10);
   EXPECT_EQ(end["state"], "ok") << end.dump();
   EXPECT_NEAR(ValueOf(late.StepState("wheels"), "one_wheel")["value"].get<double>(), 0.05, 0.005);
@@ -1098,6 +1107,59 @@ TEST(Motion, WithoutKeepOrLogicTheStepStops) {
   EXPECT_FALSE(aborted.program.CommandNow());
 }
 
+// setup.keep of any other client, or of the same one with another account or none, keeps nothing going.
+TEST(Motion, OnlyTheClientThatStartedAStepKeepsItGoing) {
+  const Caller phone{"phone", "anna"};
+  const Caller none;
+  const std::vector<std::pair<Caller, Caller>> others = {
+      {phone, {"tablet", "anna"}}, {phone, {"phone", "ben"}},     {phone, {"phone", ""}},
+      {phone, none},               {{"phone", ""}, {"tablet", ""}}, {{"phone", ""}, phone},
+      {{"phone", ""}, none},       {none, {"phone", ""}}};
+  for (const auto& [starter, other] : others) {
+    SCOPED_TRACE(starter.client + "/" + starter.account + " and " + other.client + "/" + other.account);
+    Mower mower;
+    mower.starter = mower.keeper = starter;
+    ASSERT_EQ(mower.Start("no_command"), "");
+    mower.Run(1);
+    json result;
+    const auto refusal = mower.program.Keep({{"step", "no_command"}}, mower.now, &result, other);
+    ASSERT_TRUE(refusal);
+    EXPECT_EQ(refusal->reason, "NOT_STARTER");
+    EXPECT_EQ(refusal->data["step"], "no_command");
+    // Beside the starter the other one ends nothing either.
+    ASSERT_TRUE(mower.program.running());
+    mower.keeper = other;
+    const double from = mower.now;
+    const json end = mower.RunToEnd(3);
+    ASSERT_FALSE(end.is_null());
+    EXPECT_EQ(end["reason"], "RELEASED") << end.dump();
+    EXPECT_LE(mower.now - from, mowbite_api::kSetupKeepTimeout + 0.1);
+    EXPECT_FALSE(mower.program.CommandNow());
+    // Once it ended nobody is refused.
+    EXPECT_FALSE(mower.program.Keep({{"step", "no_command"}}, mower.now, &result, other));
+    EXPECT_EQ(result["running"], false);
+  }
+
+  // The next start makes its caller the starter.
+  Mower again;
+  ASSERT_EQ(again.Start("no_command"), "");
+  again.Run(1);
+  ASSERT_FALSE(again.program.Abort(json::object(), again.now, kWall + again.now));
+  again.Run(3);
+  again.starter = {"tablet", "anna"};
+  ASSERT_EQ(again.Start("no_command"), "");
+  const json end = again.RunToEnd(3);
+  ASSERT_FALSE(end.is_null());
+  EXPECT_EQ(end["reason"], "RELEASED") << end.dump();
+
+  // A caller without a response topic starts and keeps as before.
+  Mower old;
+  old.starter = old.keeper = none;
+  ASSERT_EQ(old.Start("wheels"), "");
+  old.Run(3);
+  EXPECT_TRUE(old.program.running());
+}
+
 TEST(Motion, AStopNotPressedInTimeAsksWithTheWheelsStanding) {
   for (const char* answer : {"no", "yes"}) {
     Mower mower;
@@ -1346,6 +1408,36 @@ TEST(Ground, AfterAPressItStandsUntilTheAnswerToGoOn) {
   EXPECT_EQ(end["state"], "ok") << end.dump();
   EXPECT_EQ(mower.releases, 2);
   EXPECT_EQ(mower.go_ons, 0);
+}
+
+// yes of another client moves nothing and leaves the question to the one that started the step; its no ends it.
+TEST(Ground, OnlyTheClientThatStartedItLetsItGoOn) {
+  const Caller other{"tablet", "anna"};
+  for (const char* answer : {"yes", "no"}) {
+    Mower mower(true, GroundList().c_str());
+    mower.PutOnGround();
+    mower.go_on = false;
+    ASSERT_EQ(mower.Start("ground", json::array({"area_clear"})), "") << answer;
+    mower.PressOnGround(3, &Hardware::stop, Bit("STOP"));
+    ASSERT_TRUE(mower.RunToGoOn(10)) << answer;
+    EXPECT_EQ(mower.GoOn("yes", other), "NOT_STARTER");
+    EXPECT_TRUE(mower.StandsFor(2)) << answer;
+    ASSERT_TRUE(mower.program.AsksGoOn()) << answer;
+    EXPECT_EQ(mower.GoOnInput("ground")["ask"], true);
+    if (std::string(answer) == "no") {
+      ASSERT_EQ(mower.GoOn("no", other), "");
+      EXPECT_FALSE(mower.program.running());
+      mower.Run(0.1);
+      ASSERT_FALSE(mower.ends.empty());
+      EXPECT_EQ(mower.ends.back()["reason"], "STOPPED") << mower.ends.back().dump();
+      continue;
+    }
+    ASSERT_EQ(mower.GoOn("yes"), "");
+    mower.PressOnGround(4, &Hardware::bumper_left, Bit("COLLISION") | Bit("COLLISION_MULTIPLE"));
+    const json end = mower.RunToEnd(20);
+    ASSERT_FALSE(end.is_null());
+    EXPECT_EQ(end["state"], "ok") << end.dump();
+  }
 }
 
 // no, or no answer within kSetupPressedTime: the step is open again, nothing moved.
@@ -1611,6 +1703,9 @@ TEST(Blade, AfterAPressTheBladeTurnsAgainOnlyOnTheAnswerToGoOn) {
   ASSERT_TRUE(mower.program.running());
   EXPECT_EQ(mower.StepState("blade")["progress"]["n"], 4);
   mower.keep = true;
+  EXPECT_EQ(mower.GoOn("yes", {"tablet", "anna"}), "NOT_STARTER");
+  EXPECT_TRUE(mower.StandsFor(1));
+  EXPECT_LT(mower.rpm, 1);
   ASSERT_EQ(mower.GoOn("yes"), "");
   mower.go_on = true;
   mower.PressWhileBlade(5, &Hardware::lift, Bit("LIFT") | Bit("LIFT_MULTIPLE"));
@@ -2063,8 +2158,8 @@ struct FwMower : Mower {
     return RunToEnd(30);
   }
 
-  // Every step but fw_release; the first end that is not ok, or null.
-  json PassRun() {
+  // The steps before fw_wheels; the first end that is not ok, or null.
+  json UpToWheels() {
     const auto ok = [](const json& end) { return end.is_object() && end.value("state", "") == "ok"; };
     json end = Start("fw_link", kLinkConfirm) == "" ? RunToEnd(20) : json{{"start", "fw_link"}};
     if (!ok(end)) return end;
@@ -2076,6 +2171,14 @@ struct FwMower : Mower {
     if (!ok(end)) return end;
     end = PassLatch();
     if (!ok(end)) return end;
+    return nullptr;
+  }
+
+  // Every step but fw_release; the first end that is not ok, or null.
+  json PassRun() {
+    const auto ok = [](const json& end) { return end.is_object() && end.value("state", "") == "ok"; };
+    json end = UpToWheels();
+    if (!end.is_null()) return end;
     end = PassWheels();
     if (!ok(end)) return end;
     // The state of the logic follows the end of the step.
@@ -2299,6 +2402,28 @@ TEST(Firmware, TheFirstStepOfARunShowsTheRestartForTheBlade) {
   mower.Run(0.2);
   EXPECT_EQ(mower.StepState("fw_link")["restart"], false);
   EXPECT_EQ(mower.StepState("fw_blade")["restart"], false);
+}
+
+// With rounds left the answer to wheel turns the wheels again: only the one of the client that started the step does.
+TEST(Firmware, OnlyTheClientThatStartedItAnswersWhichWheelTurns) {
+  FwMower mower;
+  const json before = mower.UpToWheels();
+  ASSERT_TRUE(before.is_null()) << before.dump();
+  ASSERT_EQ(mower.Start("fw_wheels"), "");
+  ASSERT_FALSE(mower.AnswerWheel("right", 60, {"tablet", "anna"}));
+  EXPECT_EQ(mower.answer_refused, "NOT_STARTER");
+  // Once the wheel stands the question stays open without setup.keep, and no other answer turns it.
+  for (int i = 0; i < 30 && !mower.StandsFor(1);) ++i;
+  mower.keep = false;
+  EXPECT_TRUE(mower.StandsFor(3));
+  ASSERT_TRUE(mower.program.running());
+  ASSERT_FALSE(mower.AnswerWheel("right", 1, {"tablet", "anna"}));
+  EXPECT_TRUE(mower.StandsFor(2));
+  mower.keep = true;
+  ASSERT_TRUE(mower.AnswerWheel("right", 1)) << mower.answer_refused;
+  mower.Run(2);
+  EXPECT_TRUE(mower.program.running());
+  EXPECT_GT(std::abs(mower.setpoint.linear) + std::abs(mower.setpoint.angular), 0);
 }
 
 // A run of the entry in the file fails and the file cannot be written; the next one would pass again.

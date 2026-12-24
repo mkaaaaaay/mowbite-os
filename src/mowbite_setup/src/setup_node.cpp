@@ -991,12 +991,13 @@ class SetupNode : public rclcpp::Node {
       OnListen(request.id, params);
       return;
     }
+    const Caller by{request.client, request.account};
     if (request.method == "setup.keep") {
       json result;
       std::optional<Refusal> refused;
       {
         std::lock_guard<std::mutex> lock(mutex_);
-        refused = program_->Keep(params, MonotonicSeconds(), &result);
+        refused = program_->Keep(params, MonotonicSeconds(), &result, by);
       }
       if (refused) {
         ReplyRefusal(request.id, *refused);
@@ -1012,9 +1013,9 @@ class SetupNode : public rclcpp::Node {
       const double now = MonotonicSeconds();
       const double wall = WallSeconds();
       if (request.method == "setup.start") {
-        refusal = program_->Start(params, now, wall);
+        refusal = program_->Start(params, now, wall, by);
       } else if (request.method == "setup.answer") {
-        refusal = program_->Answer(params, now, wall);
+        refusal = program_->Answer(params, now, wall, by);
       } else if (request.method == "setup.skip") {
         refusal = program_->Skip(params, wall);
       } else if (request.method == "setup.abort") {

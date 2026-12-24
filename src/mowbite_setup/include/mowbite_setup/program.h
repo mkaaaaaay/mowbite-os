@@ -179,6 +179,12 @@ struct Refusal {
   std::string field;
 };
 
+// Who sent a call, as RpcRequest tells it. A client names itself: this keeps two apps apart and proves nobody's right.
+struct Caller {
+  std::string client;
+  std::string account;
+};
+
 struct Event {
   std::string type;
   json details;
@@ -269,14 +275,16 @@ class Program {
   void Tick(double now, double wall);
 
   // setup.*: the params as the call gave them. Nothing when done.
-  std::optional<Refusal> Start(const json& params, double now, double wall);
-  std::optional<Refusal> Answer(const json& params, double now, double wall);
+  // by: a step that moves goes on only with setup.keep, the answer to wheel and the yes to go_on of the caller that
+  // started it.
+  std::optional<Refusal> Start(const json& params, double now, double wall, const Caller& by = {});
+  std::optional<Refusal> Answer(const json& params, double now, double wall, const Caller& by = {});
   std::optional<Refusal> Skip(const json& params, double wall);
   std::optional<Refusal> Abort(const json& params, double now, double wall);
   // wall: when a lock the program opened closes with it.
   std::optional<Refusal> Reset(const json& params, double wall = 0);
   // setup.keep: keeps a step that moves the wheels going; result tells whether the step runs.
-  std::optional<Refusal> Keep(const json& params, double now, json* result);
+  std::optional<Refusal> Keep(const json& params, double now, json* result, const Caller& by = {});
 
   // platform_choice.cpp. The mowers of the image as setup.platforms lists them ([{name, texts, image}], image
   // the name of its drawing), the one the
@@ -495,6 +503,7 @@ class Program {
     std::string source;
     bool renewed = false;
     double keep = 0;
+    Caller starter;
     std::optional<Command> command;
     double move_began = -1;
     bool asked = false;
@@ -605,7 +614,9 @@ class Program {
   // that turns meanwhile fails it, any emergency ends it as everywhere.
   void AskGoOn(double now, double wall);
   void TickGoOn(double now, double wall);
-  std::optional<Refusal> AnswerGoOn(const Step& step, const json& params, double now, double wall);
+  std::optional<Refusal> AnswerGoOn(const Step& step, const json& params, double now, double wall, const Caller& by);
+  // NOT_STARTER unless by started the running step.
+  std::optional<Refusal> StarterRefused(const Caller& by) const;
   // Whether a step of this check can ask go_on.
   static bool CanGoOn(const Step& step);
   // Whether a step of this check can ask pressed.
@@ -857,7 +868,7 @@ class Program {
   bool Turning(double speed) const;
   double Speed(const Step& step) const;
   double TurnRate(const Step& step) const;
-  std::optional<Refusal> AnswerWheel(const Step& step, const json& params);
+  std::optional<Refusal> AnswerWheel(const Step& step, const json& params, double now, const Caller& by);
   json DriveValues(const Run& run, const Step& step, bool final) const;
   json MotionOf(const Step& step) const;
   // The position has the solution the step asks for.
