@@ -504,15 +504,20 @@ TEST(XcoreControl, WheelAgainstItsSetpointLatches) {
   EXPECT_FALSE(s.moving);
 }
 
+TEST(XcoreControl, TheBatteryLevelFollowsTheVoltage) {
+  EXPECT_NEAR(BatteryFraction(26.35, 24.5, 28.2), 0.5, 1e-9);
+  EXPECT_EQ(BatteryFraction(28.2, 24.5, 28.2), 1.0);
+  EXPECT_EQ(BatteryFraction(29.4, 24.5, 28.2), 1.0);
+  EXPECT_EQ(BatteryFraction(23.0, 24.5, 28.2), 0.0);
+}
+
 TEST(XcoreControl, BatteryAndOdometry) {
   Fixture f;
   EXPECT_FALSE(f.control.Status(0).battery.known);
   f.control.OnOutput(kPowerService, power::kOutBatteryVoltage, F32(26.5f), 0, 0);
-  f.control.OnOutput(kPowerService, power::kOutBatteryPercentage, F32(0.55f), 0, 0);
   auto s = f.control.Status(1);
   EXPECT_TRUE(s.battery.known);
   EXPECT_FLOAT_EQ(s.battery.voltage, 26.5f);
-  EXPECT_NEAR(s.battery.fraction, 0.55, 1e-6);
   EXPECT_FALSE(f.control.Status(6).battery.known);
   Writer w;
   w.U32(0);
@@ -2457,13 +2462,10 @@ TEST(XcoreControl, ValuesThatAreNoNumberAreNoValues) {
   f.control.OnOutput(kPowerService, power::kOutBatteryVoltage, F32(std::nanf("")), 0, 0.2);
   EXPECT_FALSE(f.control.Status(0.2).battery.known);
   f.control.OnOutput(kPowerService, power::kOutBatteryVoltage, F32(26.0f), 0, 0.3);
-  f.control.OnOutput(kPowerService, power::kOutBatteryPercentage, F32(0.5f), 0, 0.3);
-  f.control.OnOutput(kPowerService, power::kOutBatteryPercentage, F32(std::nanf("")), 0, 0.3);
   f.control.OnOutput(kPowerService, power::kOutChargeVoltage, F32(29.0f), 0, 0.3);
   f.control.OnOutput(kPowerService, power::kOutChargeVoltage, F32(std::nanf("")), 0, 0.4);
   const auto s = f.control.Status(0.4);
   EXPECT_EQ(s.battery.voltage, 26.0);
-  EXPECT_EQ(s.battery.fraction, 0.5);
   EXPECT_TRUE(s.dock_contact_raw);
 }
 

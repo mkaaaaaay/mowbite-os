@@ -2,6 +2,8 @@
 # Built from a clean tree that has src/ and tools/ at its top, e.g. for arm64 on the PC (qemu):
 #   docker buildx build --platform linux/arm64 --load --build-context planer=<clone of mowbite-planner> \
 #     --build-arg SOURCE_COMMIT=<commit> --build-arg MIN_APP=$(cat <tree>/docker/min_app) \
+#     --build-arg XCORE_FIRMWARE_MAJOR=1 \
+#     --build-arg XCORE_SERVICES="$(cat <tree>/src/xcore_driver/config/board_services)" \
 #     -f docker/os.Dockerfile -t local/mowbite-os:arm64-<commit> <tree>
 # The app comes from its release; --build-context app=<folder with MowBite-web.zip> takes that zip instead,
 # --build-arg APP_VERSION= builds without the app.
@@ -283,8 +285,16 @@ RUN --mount=type=bind,source=src/xcore_driver/config/nx60i.yaml,target=/tmp/nx60
     && if [ -z "$expected" ] || [ "$XCORE_FIRMWARE_MAJOR" != "$expected" ]; then \
       echo "XCORE_FIRMWARE_MAJOR '$XCORE_FIRMWARE_MAJOR' has to be expected_major_version of nx60i.yaml" >&2; exit 1; \
     fi
+# The services of the xCore board the driver needs, each with the versions it speaks: "<service>:<version>[,<version>]"
+# and so on (label mowbite.xcore.services, for the updater as well): config/board_services of the driver, checked here.
+ARG XCORE_SERVICES
+RUN --mount=type=bind,source=src/xcore_driver/config/board_services,target=/tmp/board_services \
+    if [ -z "$XCORE_SERVICES" ] || [ "$XCORE_SERVICES" != "$(cat /tmp/board_services)" ]; then \
+      echo "XCORE_SERVICES '$XCORE_SERVICES' has to be the line of config/board_services of xcore_driver" >&2; exit 1; \
+    fi
 LABEL org.opencontainers.image.title="mowbite-os" org.opencontainers.image.revision="$SOURCE_COMMIT" \
-      mowbite.min_app="$MIN_APP" mowbite.xcore.firmware.major="$XCORE_FIRMWARE_MAJOR"
+      mowbite.min_app="$MIN_APP" mowbite.xcore.firmware.major="$XCORE_FIRMWARE_MAJOR" \
+      mowbite.xcore.services="$XCORE_SERVICES"
 # Who wrote data_schema.json in data_dir; the version of system.info.
 ENV MOWBITE_OS_REVISION=$SOURCE_COMMIT
 # system.info.update_path: the image is updated as a whole by hand.

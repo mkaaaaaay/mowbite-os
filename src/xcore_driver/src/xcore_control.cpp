@@ -57,6 +57,10 @@ double CappedLimit(const char* name, double value, double cap) {
   return std::min(value, cap);
 }
 
+double BatteryFraction(double voltage, double empty, double full) {
+  return std::clamp((voltage - empty) / (full - empty), 0.0, 1.0);
+}
+
 void CheckControlConfig(const ControlConfig& c) {
   // Bounds: low < value or low <= value (open_low), value <= high or value < high (open_high).
   struct Range {
@@ -495,9 +499,6 @@ std::optional<WheelTwist> XcoreControl::OnOutput(uint16_t service_id, uint16_t c
           break;
         case power::kOutChargeCurrent:
           if (auto v = F32(value)) battery_.charge_current = *v;
-          break;
-        case power::kOutBatteryPercentage:
-          if (auto v = F32(value); v && std::isfinite(*v)) battery_.fraction = std::clamp<double>(*v, 0, 1);
           break;
         case power::kOutChargingStatus:
           battery_.charging_status = DecodeText(value);

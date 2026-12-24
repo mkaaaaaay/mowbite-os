@@ -1139,7 +1139,7 @@ class PublishTest(Base):
                 "runtime_packages": [], "platforms": ["tron"]}
         self.assertEqual(self.publish(self.key, self.bundle(R, meta=meta)).returncode, 0)
         labels = {"org.opencontainers.image.revision": R + "0" * 28, "mowbite.min_app": "1.4.0",
-                  "mowbite.xcore.firmware.major": "1"}
+                  "mowbite.xcore.firmware.major": "1", "mowbite.xcore.services": "MowerService:2,3"}
         if answer is None:
             answer = {f"linux/{arch}": {"architecture": arch, "os": "linux", "config": {"Labels": labels}}
                       for arch in ("amd64", "arm64")}
@@ -1197,8 +1197,9 @@ class PublishTest(Base):
         other = {**labels, "org.opencontainers.image.revision": "f" * 40}
         for why, answer in (("not from", {"linux/arm64": {**arm64, "config": {"Labels": other}}}),
                             ("linux/arm64", {"linux/amd64": {**arm64, "architecture": "amd64"}}),
-                            ("label", {**arm64, "config": {"Labels": {k: v for k, v in labels.items()
-                                                                      if k != "mowbite.xcore.firmware.major"}}}),
+                            *((f"label {label}", {**arm64, "config": {"Labels": {k: v for k, v in labels.items()
+                                                                                 if k != label}}})
+                              for label in labels if label.startswith("mowbite.")),
                             ("cannot be read", "x")):
             self.write(os.path.join(self.root, "docker.json"), json.dumps(answer))
             done = self.publish("--image", self.key, f"os-{R}", IMAGE, MODELS)

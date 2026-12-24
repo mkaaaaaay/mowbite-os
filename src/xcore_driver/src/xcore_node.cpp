@@ -554,8 +554,10 @@ class XcoreNode : public rclcpp::Node {
     }
     services[kImuService] = {{imu::kRegAxisRemap, axes}};
 
-    const double empty = declare_parameter("battery_empty_voltage", 0.0);
-    const double full = declare_parameter("battery_full_voltage", 0.0);
+    battery_empty_voltage_ = declare_parameter("battery_empty_voltage", 0.0);
+    battery_full_voltage_ = declare_parameter("battery_full_voltage", 0.0);
+    const double empty = battery_empty_voltage_;
+    const double full = battery_full_voltage_;
     // The first three as the logic has them (the start hands them over), the last the board's alone.
     const double low = declare_parameter("battery_critical_voltage", 0.0);
     const double high = declare_parameter("battery_critical_high_voltage", 0.0);
@@ -982,12 +984,12 @@ class XcoreNode : public rclcpp::Node {
     msg.blade_on = s.blade_on;
     msg.blade_off_reason = static_cast<uint8_t>(s.blade_off_reason);
     if (s.battery.known) {
-      // The percentage follows the voltage linearly between empty and full.
       msg.battery_source = HardwareStatus::BATTERY_SOURCE_ESTIMATE;
       msg.battery_voltage = static_cast<float>(s.battery.voltage);
       // Only the charge current is known: negative while charging, 0 otherwise.
       msg.battery_current = s.battery.charge_current > 0 ? static_cast<float>(-s.battery.charge_current) : 0.0f;
-      msg.battery_percentage = static_cast<uint8_t>(std::lround(s.battery.fraction * 100.0));
+      const double level = xcore::BatteryFraction(s.battery.voltage, battery_empty_voltage_, battery_full_voltage_);
+      msg.battery_percentage = static_cast<uint8_t>(std::lround(level * 100.0));
     }
     msg.blade_motor = MotorMessage(s.blade_motor);
     msg.left_motor = MotorMessage(s.left_motor);
@@ -1142,6 +1144,8 @@ class XcoreNode : public rclcpp::Node {
   double blade_lease_max_s_ = 0;
   double max_linear_speed_ = 0;
   double max_angular_speed_ = 0;
+  double battery_empty_voltage_ = 0;
+  double battery_full_voltage_ = 0;
   double failsafe_without_host_s_ = -1;
   double silence_max_s_ = 0;
   std::string safety_measurement_date_;

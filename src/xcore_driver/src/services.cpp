@@ -9,6 +9,12 @@ Channel C(uint16_t id, const char* name, const char* type) {
   return Channel{id, name, *ParseValueType(type)};  // NOLINT(bugprone-unchecked-optional-access)
 }
 
+// A later version of a service in which the driver relies on the same channels.
+ExpectedService SameChannels(ExpectedService s, uint32_t version) {
+  s.version = version;
+  return s;
+}
+
 }  // namespace
 
 const ExpectedService& ExpectedEmergency() {
@@ -20,8 +26,8 @@ const ExpectedService& ExpectedEmergency() {
   return s;
 }
 
-const ExpectedService& ExpectedDiffDrive() {
-  static const ExpectedService s{
+const ExpectedService& ExpectedDiffDrive(uint32_t version) {
+  static const ExpectedService v1{
       "DiffDriveService",
       1,
       {C(diff_drive::kInTwist, "twist", "double[6]")},
@@ -33,20 +39,22 @@ const ExpectedService& ExpectedDiffDrive() {
        C(diff_drive::kOutRightCurrent, "right esc current", "float"), C(diff_drive::kOutTicks, "ticks", "uint32_t[2]")},
       {C(diff_drive::kRegTicksPerMeter, "ticks per meter", "double"),
        C(diff_drive::kRegWheelDistance, "wheel distance", "double")}};
-  return s;
+  static const ExpectedService v2 = SameChannels(v1, 2);
+  return version == 1 ? v1 : v2;
 }
 
-const ExpectedService& ExpectedMower() {
-  static const ExpectedService s{"MowerService",
-                                 2,
-                                 {C(mower::kInSpeed, "speed", "float")},
-                                 {C(mower::kOutStatus, "status", "uint8_t"), C(mower::kOutRain, "rain", "uint8_t"),
-                                  C(mower::kOutRunning, "running", "uint8_t"),
-                                  C(mower::kOutEscTemperature, "esc temperature", "float"),
-                                  C(mower::kOutMotorTemperature, "motor temperature", "float"),
-                                  C(mower::kOutCurrent, "current", "float"), C(mower::kOutRpm, "rpm", "float")},
-                                 {}};
-  return s;
+const ExpectedService& ExpectedMower(uint32_t version) {
+  static const ExpectedService v2{"MowerService",
+                                  2,
+                                  {C(mower::kInSpeed, "speed", "float")},
+                                  {C(mower::kOutStatus, "status", "uint8_t"), C(mower::kOutRain, "rain", "uint8_t"),
+                                   C(mower::kOutRunning, "running", "uint8_t"),
+                                   C(mower::kOutEscTemperature, "esc temperature", "float"),
+                                   C(mower::kOutMotorTemperature, "motor temperature", "float"),
+                                   C(mower::kOutCurrent, "current", "float"), C(mower::kOutRpm, "rpm", "float")},
+                                  {}};
+  static const ExpectedService v3 = SameChannels(v2, 3);
+  return version == 2 ? v2 : v3;
 }
 
 const ExpectedService& ExpectedImu() {
@@ -66,8 +74,7 @@ const ExpectedService& ExpectedPower() {
       {C(power::kOutChargeVoltage, "charge voltage", "float"), C(power::kOutChargeCurrent, "charge current", "float"),
        C(power::kOutBatteryVoltage, "battery voltage", "float"),
        C(power::kOutChargingStatus, "charging status", "char[25]"),
-       C(power::kOutChargerEnabled, "charger enabled", "uint8_t"),
-       C(power::kOutBatteryPercentage, "battery percentage", "float")},
+       C(power::kOutChargerEnabled, "charger enabled", "uint8_t")},
       {C(power::kRegEmptyVoltage, "empty voltage", "float"), C(power::kRegFullVoltage, "full voltage", "float"),
        C(power::kRegCriticalLowVoltage, "critical low voltage", "float"),
        C(power::kRegCriticalHighVoltage, "critical high voltage", "float")}};
@@ -96,9 +103,10 @@ const ExpectedService& ExpectedInput() {
   return s;
 }
 
-const ExpectedService& ExpectedMeta() {
-  static const ExpectedService s{"MetaService", 1, {}, {}, {C(meta::kRegRobotFirmware, "robot firmware", "char[50]")}};
-  return s;
+const ExpectedService& ExpectedMeta(uint32_t version) {
+  static const ExpectedService v1{"MetaService", 1, {}, {}, {C(meta::kRegRobotFirmware, "robot firmware", "char[50]")}};
+  static const ExpectedService v2 = SameChannels(v1, 2);
+  return version == 1 ? v1 : v2;
 }
 
 const ExpectedService& ExpectedFile(uint32_t version) {
@@ -165,9 +173,9 @@ const ExpectedService* ExpectedFor(uint16_t service_id, uint32_t announced_versi
     case kEmergencyService:
       return &ExpectedEmergency();
     case kDiffDriveService:
-      return &ExpectedDiffDrive();
+      return &ExpectedDiffDrive(announced_version);
     case kMowerService:
-      return &ExpectedMower();
+      return &ExpectedMower(announced_version);
     case kImuService:
       return &ExpectedImu();
     case kPowerService:
@@ -177,7 +185,7 @@ const ExpectedService* ExpectedFor(uint16_t service_id, uint32_t announced_versi
     case kInputService:
       return &ExpectedInput();
     case kMetaService:
-      return &ExpectedMeta();
+      return &ExpectedMeta(announced_version);
     case kFileService:
       return &ExpectedFile(announced_version);
     case kSoundService:

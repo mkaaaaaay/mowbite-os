@@ -96,6 +96,10 @@ struct ControlConfig {
 // range: a NaN or a huge timeout, lease, tilt or wheel limit would switch its check off.
 void CheckControlConfig(const ControlConfig& config);
 
+// 0 to 1, linear from the empty to the full voltage. The percentage of the board means something else from version to
+// version of its firmware and can be missing.
+double BatteryFraction(double voltage, double empty, double full);
+
 // Lowers max_linear_speed and max_angular_speed to what the speed model reaches within max_duty: a wheel at most
 // ReachableWheelSpeed, driving straight or turning on the spot. The capabilities and the wheel checks use the result.
 void ApplyReachableSpeeds(ControlConfig& config);
@@ -187,8 +191,6 @@ struct Battery {
   double voltage = 0;
   double charge_voltage = 0;
   double charge_current = 0;
-  // 0-1 as the board reports it, linear between the empty and the full voltage.
-  double fraction = 0;
   std::string charging_status;
 };
 

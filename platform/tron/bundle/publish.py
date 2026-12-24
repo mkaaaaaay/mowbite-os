@@ -235,7 +235,7 @@ def check_image(image, revision):
     commit = labels.get("org.opencontainers.image.revision", "")
     if not commit.startswith(revision):
         raise Stop(f"{image} is built from {commit or 'an unknown commit'}, not from {revision}")
-    for label in ("mowbite.min_app", "mowbite.xcore.firmware.major"):
+    for label in ("mowbite.min_app", "mowbite.xcore.firmware.major", "mowbite.xcore.services"):
         if not labels.get(label):
             raise Stop(f"{image} has no label {label}")
 

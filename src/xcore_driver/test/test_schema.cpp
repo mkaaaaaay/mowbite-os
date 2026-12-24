@@ -1,5 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <fstream>
+#include <map>
+#include <sstream>
+
 #include "xcore_driver/input_config.h"
 #include "xcore_driver/schema.h"
 #include "xcore_driver/services.h"
@@ -42,14 +47,14 @@ TEST(Schema, AnnouncementRoundTrip) {
   a.service_id = kDiffDriveService;
   a.ip = "172.16.78.150";
   a.port = 51234;
-  a.description = ExpectedDiffDrive();
+  a.description = ExpectedDiffDrive(1);
   auto bytes = EncodeAnnouncement(a);
   auto parsed = ParseAnnouncement(bytes.data(), bytes.size());
   ASSERT_TRUE(parsed);
   EXPECT_EQ(parsed->service_id, kDiffDriveService);
   EXPECT_EQ(parsed->ip, "172.16.78.150");
   EXPECT_EQ(parsed->port, 51234);
-  EXPECT_TRUE(CheckDescription(ExpectedDiffDrive(), parsed->description).empty());
+  EXPECT_TRUE(CheckDescription(ExpectedDiffDrive(1), parsed->description).empty());
 }
 
 TEST(Schema, EnumTypesResolveToTheirBase) {
@@ -120,6 +125,75 @@ TEST(Schema, EveryClaimedServiceIsKnown) {
   }
   EXPECT_EQ(ExpectedFor(kHighLevelService), nullptr);
   EXPECT_EQ(ExpectedFor(kBmsService), nullptr);
+}
+
+// The status of a motor as DiffDriveService 2 and MowerService 3 announce it: named values instead of a plain byte.
+TEST(Services, NamedMotorStatusIsTheSameByte) {
+  const auto announced = [](const ExpectedService& s, uint32_t version, std::initializer_list<uint16_t> ids,
+                            const char* base) {
+    std::vector<Cbor> outputs;
+    for (const auto& c : s.outputs) {
+      const bool named = std::find(ids.begin(), ids.end(), c.id) != ids.end();
+      outputs.push_back(Cbor::Map({{Cbor::Text("id"), Cbor::Unsigned(c.id)},
+                                   {Cbor::Text("type"), Cbor::Text(named ? "EscStatus" : TypeText(c.type))}}));
+    }
+    ServiceDescription rest = s;
+    rest.outputs.clear();
+    Cbor desc = DescriptionToCbor(rest);
+    std::vector<std::pair<Cbor, Cbor>> fields = {
+        {Cbor::Text("type"), *desc.Find("type")},
+        {Cbor::Text("version"), Cbor::Unsigned(version)},
+        {Cbor::Text("inputs"), *desc.Find("inputs")},
+        {Cbor::Text("registers"), *desc.Find("registers")},
+        {Cbor::Text("outputs"), Cbor::Array(outputs)},
+        {Cbor::Text("enums"), Cbor::Array({Cbor::Map({{Cbor::Text("id"), Cbor::Text("EscStatus")},
+                                                      {Cbor::Text("base_type"), Cbor::Text(base)}})})}};
+    return ParseDescription(Cbor::Map(fields));
+  };
+  const auto drive =
+      announced(ExpectedDiffDrive(1), 2, {diff_drive::kOutLeftStatus, diff_drive::kOutRightStatus}, "uint8_t");
+  ASSERT_TRUE(drive);
+  EXPECT_TRUE(CheckDescription(*ExpectedFor(kDiffDriveService, 2), *drive).empty());
+  const auto mower = announced(ExpectedMower(2), 3, {mower::kOutStatus}, "uint8_t");
+  ASSERT_TRUE(mower);
+  EXPECT_TRUE(CheckDescription(*ExpectedFor(kMowerService, 3), *mower).empty());
+  // Values of another size are another service.
+  const auto wide = announced(ExpectedMower(2), 3, {mower::kOutStatus}, "uint16_t");
+  ASSERT_TRUE(wide);
+  EXPECT_FALSE(CheckDescription(*ExpectedFor(kMowerService, 3), *wide).empty());
+}
+
+// config/board_services, which the updater compares with the board before it stops OpenMower, names every service the
+// driver needs with just the versions it takes.
+TEST(Services, BoardServicesNamesWhatTheDriverTakes) {
+  std::ifstream file(BOARD_SERVICES);
+  std::string line;
+  ASSERT_TRUE(std::getline(file, line)) << BOARD_SERVICES;
+  std::map<std::string, std::string> named;
+  std::istringstream words(line);
+  for (std::string word; words >> word;) {
+    const auto colon = word.find(':');
+    ASSERT_NE(colon, std::string::npos) << word;
+    EXPECT_TRUE(named.emplace(word.substr(0, colon), word.substr(colon + 1)).second) << word;
+  }
+  std::string more;
+  EXPECT_FALSE(std::getline(file, more)) << "one line, it becomes a label";
+
+  std::map<std::string, std::string> taken;
+  for (uint16_t id = 0; id < 100; id++) {
+    // The mower drives without these two.
+    if (id == kFileService || id == kSoundService || !ExpectedFor(id)) continue;
+    std::string versions;
+    for (uint32_t version = 1; version < 100; version++) {
+      ServiceDescription announced = *ExpectedFor(id, version);
+      announced.version = version;
+      if (CheckDescription(*ExpectedFor(id, version), announced).empty()) {
+        versions += (versions.empty() ? "" : ",") + std::to_string(version);
+      }
+    }
+    taken[ExpectedFor(id)->type] = versions;
+  }
+  EXPECT_EQ(named, taken);
 }
 
 TEST(Services, FileAndSoundInBothVersions) {

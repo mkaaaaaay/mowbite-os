@@ -106,7 +106,7 @@ TEST(Link, ClaimsAnAnnouncedService) {
 
 TEST(Link, ConfiguresAServiceWithRegisters) {
   Harness h;
-  h.Announce(kDiffDriveService, ExpectedDiffDrive(), 0);
+  h.Announce(kDiffDriveService, ExpectedDiffDrive(1), 0);
   h.Tick(0);
   h.Receive(FromBoard(kDiffDriveService, MessageType::kClaim, kClaimAck), 0.1);
   EXPECT_EQ(h.link.State(kDiffDriveService), ServiceState::kConfiguring);
@@ -142,7 +142,7 @@ TEST(Link, ConfiguresAServiceWithRegisters) {
 
 TEST(Link, RunsAfterTheRequestsStop) {
   Harness h;
-  h.Announce(kDiffDriveService, ExpectedDiffDrive(), 0);
+  h.Announce(kDiffDriveService, ExpectedDiffDrive(1), 0);
   h.Tick(0);
   // The acknowledgement got lost, a request comes instead.
   h.Receive(FromBoard(kDiffDriveService, MessageType::kConfigurationRequest), 1.0);
@@ -159,8 +159,8 @@ TEST(Link, RunsAfterTheRequestsStop) {
 
 TEST(Link, RefusesServicesThatDoNotMatch) {
   Harness h;
-  ServiceDescription other = ExpectedDiffDrive();
-  other.version = 2;
+  ServiceDescription other = ExpectedDiffDrive(2);
+  other.version = 3;
   h.Announce(kDiffDriveService, other, 0);
   EXPECT_EQ(h.link.State(kDiffDriveService), ServiceState::kIncompatible);
   ASSERT_TRUE(h.Has(LinkEvent::Kind::kIncompatible, kDiffDriveService));
@@ -170,17 +170,27 @@ TEST(Link, RefusesServicesThatDoNotMatch) {
   h.Announce(kDiffDriveService, other, 1);
   EXPECT_TRUE(h.events.empty());
   // A register of another size than the configuration.
-  ServiceDescription narrow = ExpectedDiffDrive();
+  ServiceDescription narrow = ExpectedDiffDrive(1);
   narrow.registers[0].type = *ParseValueType("float");
   h.Announce(kDiffDriveService, narrow, 2);
   ASSERT_FALSE(h.events.empty());
   EXPECT_NE(h.events.back().text.find("register 0"), std::string::npos);
   // A fitting one is claimed.
-  h.Announce(kDiffDriveService, ExpectedDiffDrive(), 3);
+  h.Announce(kDiffDriveService, ExpectedDiffDrive(1), 3);
   EXPECT_EQ(h.link.State(kDiffDriveService), ServiceState::kClaiming);
   // Services not in the configuration are ignored.
-  h.Announce(kMowerService, ExpectedMower(), 3);
+  h.Announce(kMowerService, ExpectedMower(2), 3);
   EXPECT_EQ(h.link.State(kMowerService), ServiceState::kUnseen);
+}
+
+TEST(Link, ClaimsEveryVersionItKnows) {
+  for (uint32_t version : {1u, 2u}) {
+    Harness h;
+    ServiceDescription announced = ExpectedDiffDrive(1);
+    announced.version = version;
+    h.Announce(kDiffDriveService, announced, 0);
+    EXPECT_EQ(h.link.State(kDiffDriveService), ServiceState::kClaiming) << version;
+  }
 }
 
 TEST(Link, LosesASilentServiceAndClaimsItAgain) {
@@ -431,7 +441,7 @@ TEST(Link, ChargeRegistersNeedTheirFloatType) {
 
 TEST(Link, DataBeforeTheConfigurationDoNotMakeItRun) {
   Harness h;
-  h.Announce(kDiffDriveService, ExpectedDiffDrive(), 0);
+  h.Announce(kDiffDriveService, ExpectedDiffDrive(1), 0);
   h.Tick(0);
   h.Receive(FromBoard(kDiffDriveService, MessageType::kClaim, kClaimAck), 0.1);
   Writer ticks;
@@ -451,7 +461,7 @@ TEST(Link, DataBeforeTheConfigurationDoNotMakeItRun) {
 
 TEST(Link, AnAnnouncementNamesItsSender) {
   Harness h;
-  auto bytes = AnnouncementPacket(kDiffDriveService, ExpectedDiffDrive());
+  auto bytes = AnnouncementPacket(kDiffDriveService, ExpectedDiffDrive(1));
   h.link.OnAnnouncement(bytes.data(), bytes.size(), kBoard.ip + 1, 0, h.events);
   EXPECT_EQ(h.link.State(kDiffDriveService), ServiceState::kUnseen);
   h.link.OnAnnouncement(bytes.data(), bytes.size(), kBoard.ip, 0, h.events);

@@ -75,7 +75,6 @@ constexpr uint16_t kOutChargeCurrent = 1;
 constexpr uint16_t kOutBatteryVoltage = 2;
 constexpr uint16_t kOutChargingStatus = 3;
 constexpr uint16_t kOutChargerEnabled = 4;
-constexpr uint16_t kOutBatteryPercentage = 5;
 constexpr uint16_t kRegEmptyVoltage = 1;
 constexpr uint16_t kRegFullVoltage = 2;
 constexpr uint16_t kRegCriticalLowVoltage = 3;
@@ -172,19 +171,20 @@ constexpr uint16_t kMowerRpmLimit = 1u << 11;
 constexpr uint16_t kFirmwareIncompatible = 1u << 12;
 }  // namespace reason
 
-// The channels the driver relies on, per service it claims.
+// The channels the driver relies on, per service it claims. Of a service known in several versions the table of the
+// announced one; any version the driver does not know gets the newest table and so does not match. The versions of the
+// services it needs to drive are in config/board_services as well, for the updater.
 const ExpectedService& ExpectedEmergency();
-const ExpectedService& ExpectedDiffDrive();
-const ExpectedService& ExpectedMower();
+const ExpectedService& ExpectedDiffDrive(uint32_t version);
+const ExpectedService& ExpectedMower(uint32_t version);
 const ExpectedService& ExpectedImu();
 const ExpectedService& ExpectedPower();
 const ExpectedService& ExpectedGps();
 const ExpectedService& ExpectedInput();
-const ExpectedService& ExpectedMeta();
-// Version 1 or 2; any other version gets the table of version 2 and so does not match.
+const ExpectedService& ExpectedMeta(uint32_t version);
 const ExpectedService& ExpectedFile(uint32_t version);
 const ExpectedService& ExpectedSound(uint32_t version);
-// nullptr for a service the driver does not claim. The version picks the table of a service known in several.
+// nullptr for a service the driver does not claim.
 const ExpectedService* ExpectedFor(uint16_t service_id, uint32_t announced_version = 0);
 
 // A register the driver writes only when its configuration gives a value, with the type it needs; nullptr for others.
