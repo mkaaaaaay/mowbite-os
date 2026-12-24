@@ -487,7 +487,8 @@ void BridgeCore::Answer(const RpcCall& call, const Reply& to) {
   switch (methods_.Find(call.method)) {
     case Route::kLocal:
       if (call.method == kCatalogMethod) {
-        SendResult(to, call.id, ResultReplyOfJson(call.id, CatalogText()));
+        // The own text of this build, about a MB and far below what the broker takes: without the limit of a result.
+        SendReply(to, ResultReplyOfJson(call.id, CatalogText()));
         return;
       }
       try {
