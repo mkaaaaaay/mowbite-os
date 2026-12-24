@@ -360,8 +360,8 @@ class FlashTest(FirmwareBase):
     def test_missing_positions_have_a_reason_and_a_time_of_their_own(self):
         self.write(self.paths.firmware_hold, "{")
         self.updater.test_firmware()
-        began = self.updater._test_from
-        clock = began + firmware_update.TEST_WAIT - 1
+        # Whole seconds, so the sums below hit the limits exactly.
+        clock = int(self.updater._test_from) + firmware_update.TEST_WAIT - 1
         real, firmware_update.time.monotonic = firmware_update.time.monotonic, lambda: clock
         self.addCleanup(setattr, firmware_update.time, "monotonic", real)
         self.prove(stop="free", positions=False)
