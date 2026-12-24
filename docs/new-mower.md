@@ -716,22 +716,24 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
    (`unpack`). The line `kernel` after the empty mark of the reserved pack file says that a base image does so; without
    it the installer offers no kernel. Both sides test against the same sample, `platform/tron/rootfs/pack-with-kernel`:
    write it anew with the installer (`PACK_SAMPLE=<file> cargo test the_pack_with_a_kernel`) when the pack changes.
-6. Kernel updates from the app (optional; Tron: `/usr/lib/mowbite/kernel-write`): measure first what the bootloader
-   does with a broken kernel (the Tron's U-Boot hangs on a FIT with a wrong hash and never tries another partition).
-   Keep a fixed kernel that only the installer writes (Tron: boot) and put the app's kernel on a second partition
-   (Tron: recovery). One root helper is the only writer of it: it copies the signed package itself, reads nothing of it
-   before the signature holds, checks that signature again before the write and writes only the image of that package;
-   it checks the board and selects the kernel with one start only after the read back. Keep its state in a folder of
-   root beside the data of the OS (Tron: `/userdata/mowbite-kernel`), never inside it, where the user of the OS could
-   swap the folder, and let every step refuse a state that anyone but root may change; the starter then stays on the
-   fixed kernel. Early in each start the starter (`mowbite-kernel-start`) counts one start down and restarts into it;
-   any doubt stays on the fixed kernel. Under the vendor kernel it drops the selection: an install put that kernel
-   back, and the selection of the system before it may name the very kernel the installer brings on trial. The restart
-   into the selected kernel empties `/run`: order the starter after the crash record of step 4 and let it take the
-   record along, or nobody notices a crash of the kernel from the app. The record counts once, in the start that goes
-   on. The host confirms a healthy kernel (three starts). A timer (`mowbite-kernel-deadline`, 15 min) sends an
-   unconfirmed kernel back when the host never confirms, never while the fixed kernel runs. Print each decision before
-   asking for the restart, and let both units take SIGTERM as success: the restart ends them.
+6. Kernel updates from the app (optional; Tron: `/usr/lib/mowbite/kernel-write`): measure first what the bootloader does
+   with a broken kernel (the Tron's U-Boot hangs on a FIT with a wrong hash and never tries another partition). Keep a
+   fixed kernel, the vendor's or the one the installer wrote (Tron: boot), and put the app's kernel on a second
+   partition (Tron: recovery). One root helper is the only writer of it: it copies the signed package itself, reads
+   nothing of it before the signature holds, checks that signature again before the write and writes only the image of
+   that package; it checks the board and selects the kernel with one start only after the read back. Keep its state in a
+   folder of root beside the data of the OS (Tron: `/userdata/mowbite-kernel`), never inside it, where the user of the
+   OS could swap the folder, and let every step refuse a state that anyone but root may change; the starter then stays
+   on the fixed kernel. Early in each start the starter (`mowbite-kernel-start`) counts one start down and restarts into
+   it; any doubt stays on the fixed kernel. A selection counts under the vendor kernel only while the modules the helper
+   put on this very rootfs are there: an install puts the vendor kernel back and writes the rootfs anew, and the
+   selection of the system before it may name the very kernel the installer brings on trial. With a second base system
+   (4.8) the restart into the selected kernel hands back the start `base_init.sh` counted. The restart into the selected
+   kernel empties `/run`: order the starter after the crash record of step 4 and let it take the record along, or nobody
+   notices a crash of the kernel from the app. The record counts once, in the start that goes on. The host confirms a
+   healthy kernel (three starts). A timer (`mowbite-kernel-deadline`, 15 min) sends an unconfirmed kernel back when the
+   host never confirms, never while the fixed kernel runs. Print each decision before asking for the restart, and let
+   both units take SIGTERM as success: the restart ends them.
    `update.json` beside `checks.json` gives the host the battery minimum for a kernel update and the times the app
    shows around the restarts (`expected_s`, `guide_after_s`, `battery_after_s`, `check_s`), measured on the mower.
 7. The host offers kernels as `kernel` of `update.status` (`host/mowbite_host/kernel_update.py`) once the mower runs a
@@ -813,6 +815,26 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
 - **Owner SSH access:** Controlled via `host.ssh`, active only when `/etc/ssh/sshd_config.d/mowbite.conf` and
   `ssh.socket` are present. It needs a login with a password; when the login comes on or is turned off, SSH goes off and
   `passwd -l root` locks the password.
+
+### 4.8 Base system updates (optional)
+
+The base system (Ubuntu, units, configuration) comes with the installer. A new one can come through the app as a second
+system beside it (Tron), so that no mower needs a cable for it:
+
+- **Layout:** `/systems/<id>` on the rootfs partition holds a whole system. `base_init.sh` in the place of `/sbin/init`
+  of the partition starts the first one of `/systems/select` that has a start left, by `pivot_root`, else the system of
+  the partition. No partition is written, the first system stays as it is, and the kernel finds systemd at `/etc/init`
+  should that script ever fail to run.
+- **Writer:** `host/mowbite_host/programs/base_write.py` is part of the host bundle, so that it reaches mowers whose base
+  does not know it yet. It takes the package of `make-image.sh --update` (signed for `mowbite-base`), and checks every
+  file when it is unpacked and again before the system is chosen.
+- **What the mower keeps:** `SHARED` folders exist once and both systems mount them, `OWN` files are copied and compared,
+  and the users of the OS keep their numbers. Whatever a mower writes outside `/userdata` has to be in one of these
+  lists, or it is gone after the update.
+- **Trial:** One start. The host confirms a healthy system within 20 min of the start; without that `base_init.sh`
+  restarts the mower, also when systemd never came up, and the system before runs again.
+- **Never in a package:** The trial mark of the first installation (Tron: `/etc/mowbite/probezeit`). It would send a
+  mower without a cable into its loader.
 
 ---
 
