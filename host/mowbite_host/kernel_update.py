@@ -603,7 +603,10 @@ class KernelUpdates:
             # A note of this start about another selection, or one told in this boot already, tells nothing new.
             stale = decided and (kernel.selected(seen) not in (None, start.get("selected"))
                                  or (self.state["kernel"]["fallback"] or {}).get("boot") == self._boot())
-            if selection is not None and decided and not stale and start.get("reason") not in (None, "NO_SELECTION"):
+            if selection is not None and seen.get("vendor_exit") is True:
+                # The installer put the kernel of the vendor back into recovery: nothing fell back.
+                self._drop_staged("deselect")
+            elif selection is not None and decided and not stale and start.get("reason") not in (None, "NO_SELECTION"):
                 release = kernel.selected(seen) or start.get("selected") or ""
                 reason = self._kernel_back(seen, release)
                 print(f"kernel: {release or 'the selected kernel'} did not start, {reason}: the fixed kernel runs",
@@ -613,13 +616,14 @@ class KernelUpdates:
             threading.Thread(target=self._confirm_again, name="kernel-confirm", daemon=True).start()
 
     # What an update had staged when the power went at its gate: nothing goes on with it.
-    def _drop_staged(self):
+    def _drop_staged(self, *before):
         with self._lock:
             if self.busy():
                 return
             self._working = True
         try:
-            self._kernel_try("cleanup")
+            for step in (*before, "cleanup"):
+                self._kernel_try(step)
         finally:
             self._working = False
 

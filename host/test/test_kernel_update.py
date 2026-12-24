@@ -1549,6 +1549,7 @@ class CheckTest(KernelBase):
     def test_a_start_note_about_another_selection_tells_no_fall_back(self):
         self.tron.start = {"decision": "boot", "reason": "COUNT_EXHAUSTED", "running": K11, "selected": K12, "left": 0}
         self.tron.selection = {"release": K13, "left": 1, "confirmed": False}
+        self.tron.vendor_exit = False
         self.updater = self.host()
         self.updater.kernel_due()
         self.assertIsNone(self.shown()["fallback"])
@@ -1604,6 +1605,7 @@ class CheckTest(KernelBase):
 
     def test_a_fall_back_outside_an_update_is_told_once(self):
         self.tron.selection = {"release": K12, "left": 0, "confirmed": True}
+        self.tron.vendor_exit = False
         self.restart()
         self.settle()
         shown = self.shown()
@@ -2193,6 +2195,22 @@ class VendorTest(KernelBase):
         self.restart()
         self.assertEqual((self.settle()["reason"], self.tron.running), ("KERNEL_FELL_BACK", VENDOR))
         self.assertFalse(self.held())
+
+    def test_after_the_way_back_of_the_installer_it_is_offered_again(self):
+        self.install()
+        self.restart()
+        self.assertEqual(self.settle()["result"], "installed")
+        # The installer wrote boot and recovery from the backup; the selection on /userdata is still there.
+        self.tron.vendor_exit, self.tron.start_reason = True, "SHA_MISMATCH"
+        self.restart()
+        self.settle()
+        self.updater.check(fetch=True)
+        shown = self.shown()
+        self.assertEqual((shown["kind"], shown["slot"], shown["fallback"]), ("vendor", "boot", None))
+        self.assertEqual(shown["available"]["revision"], K12)
+        self.assertIsNone(self.tron.selection)
+        self.assertEqual(self.updater.state["kernel"]["blocked"], {})
+        self.assertFalse(self.held() or self.updater.busy())
 
     def test_not_while_the_first_installation_is_on_trial(self):
         self.package(K12)
