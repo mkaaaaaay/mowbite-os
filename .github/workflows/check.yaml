@@ -53,6 +53,7 @@ jobs:
             colcon build --packages-skip mowbite_sim --event-handlers console_direct+ \
               --cmake-args -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON 2>&1 | tee /out/build.txt
             test "${PIPESTATUS[0]}" -eq 0 || exit 1
+            . install/setup.bash
             colcon test --packages-skip mowbite_sim --return-code-on-test-failure > /out/test.txt 2>&1; rc=$?
             colcon test-result --verbose | tee /out/result.txt
             exit $rc'
@@ -88,6 +89,7 @@ jobs:
           docker run --rm -e SIMS -v "$PWD/src:/ws/src:ro" -v "$PWD/out:/out" mowbite-os-dev:jazzy bash -c '
             . /opt/ros/jazzy/setup.sh && . /opt/mowbite_planner/setup.sh && cd /ws
             colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release > /out/build.txt 2>&1 || { tail -80 /out/build.txt; exit 1; }
+            . install/setup.bash
             colcon test --packages-select mowbite_sim --return-code-on-test-failure --event-handlers console_direct+ \
               --ctest-args -R "^($SIMS)$" --output-on-failure > /out/test.txt 2>&1; rc=$?
             grep -E "Test +#|tests passed|tests failed" /out/test.txt | tee /out/result.txt
