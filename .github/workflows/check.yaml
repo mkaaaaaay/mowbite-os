@@ -148,7 +148,9 @@ jobs:
       - name: Start the simulation
         run: |
           docker compose -f docker/sim/compose.yaml up -d --build mosquitto mowbite_os
-          timeout 180 docker exec omtron-mowbite_os-1 mosquitto_sub -h 127.0.0.1 -t robot_state/json -C 1 > /dev/null
+          # The broker takes a moment before it listens, and mosquitto_sub gives up at once.
+          docker exec omtron-mowbite_os-1 timeout 180 bash -c \
+            'until mosquitto_sub -h 127.0.0.1 -t robot_state/json -C 1 > /dev/null 2>&1; do sleep 1; done'
 
       # On a freshly started simulation only: it checks the state since the start.
       - name: App interface check
