@@ -261,12 +261,10 @@ bool RearWatch::Poll(double now, ObstacleReport& report) {
     // What was there at the start and is gone now is no missing setup.
     if (!not_set_up_.empty()) Stop(std::exchange(not_set_up_, {}), now, true);
   }
-  if (!Asked(now)) {
-    if (asked_) Forget();
-    asked_ = false;
-    return false;
-  }
-  asked_ = true;
+  const bool asked = Asked(now);
+  if (asked_ && !asked) Forget();
+  asked_ = asked;
+  if (!asked && not_set_up_.empty()) return false;
   InferenceWorker::Result result;
   if (worker_ && busy_ && worker_->Take(result)) {
     busy_ = false;

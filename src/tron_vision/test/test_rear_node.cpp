@@ -593,31 +593,32 @@ TEST_F(RearNodeTest, LoopThatHangsEndsTheProcess) {
       ::testing::ExitedWithCode(mowbite_watch::kExitCode), "tron_rear_loop silent");
 }
 
-// Without a model the watch reports NOT_SET_UP while asked, at its rate, and nothing without a request; the marker
-// is not touched by it.
-TEST_F(RearNodeTest, TheWatchWithoutAModelSaysSoWhileAsked) {
+// Without a model the watch reports NOT_SET_UP at its rate, asked or not; the marker is not touched by it.
+TEST_F(RearNodeTest, TheWatchWithoutAModelSaysSo) {
   Rig rig;
   auto node = rig.Make();
   Spinner spinner;
   spinner.Add(node);
   spinner.Start();
-  std::this_thread::sleep_for(1500ms);
-  EXPECT_TRUE(spinner.ObstacleMessages().empty());
+  std::this_thread::sleep_for(2000ms);
+  const size_t unasked = spinner.ObstacleMessages().size();
+  EXPECT_GE(unasked, 4U);
+  EXPECT_LE(unasked, 9U);
   spinner.WatchFor(2000ms);
   const auto seen = spinner.ObstacleMessages();
-  ASSERT_GE(seen.size(), 6U);
-  EXPECT_LE(seen.size(), 11U);
+  ASSERT_GE(seen.size(), unasked + 6U);
+  EXPECT_LE(seen.size(), unasked + 11U);
   for (const auto& s : seen) {
     EXPECT_EQ(s.msg.source, "rear");
     EXPECT_FALSE(s.msg.sight);
     EXPECT_EQ(s.msg.reason, Obstacles::REASON_NOT_SET_UP);
     EXPECT_EQ(s.msg.header.frame_id, "base_link");
   }
-  // The request holds 3 s from the last one, then the messages end.
+  // The request holds 3 s from the last one; the messages go on after it.
   std::this_thread::sleep_for(3500ms);
   const size_t after = spinner.ObstacleMessages().size();
   std::this_thread::sleep_for(1000ms);
-  EXPECT_EQ(spinner.ObstacleMessages().size(), after);
+  EXPECT_GT(spinner.ObstacleMessages().size(), after);
   EXPECT_EQ(rig.device.ons.load(), 0);
   EXPECT_EQ(node->ExitCode(), 0);
 }

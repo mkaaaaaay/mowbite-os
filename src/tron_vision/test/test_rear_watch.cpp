@@ -171,23 +171,44 @@ TEST(RearWatch, WithCropTheViewIsTheMiddleOfTheImage) {
   EXPECT_LT(right, left);
 }
 
-TEST(RearWatch, NotSetUpOnlyWhileAskedAndAtTheRate) {
+TEST(RearWatch, NotSetUpAlsoUnaskedAtTheRate) {
   WatchRig rig;
   rig.config.not_set_up = "no lens";
   EXPECT_FALSE(rig.Watch().Load());
   EXPECT_FALSE(rig.Watch().Wanted(50.0));
   ObstacleReport report;
   rig.request_at = -1.0;
-  EXPECT_FALSE(rig.Watch().Poll(50.0, report));
+  ASSERT_TRUE(rig.Watch().Poll(49.0, report));
+  EXPECT_EQ(report.reason, SightReason::kNotSetUp);
+  EXPECT_EQ(report.detail, "no lens");
+  EXPECT_EQ(report.taken, 49.0);
+  EXPECT_FALSE(rig.Watch().Poll(49.2, report));
+  EXPECT_TRUE(rig.Watch().Poll(49.25, report));
   rig.request_at = 50.0;
   ASSERT_TRUE(rig.Watch().Poll(50.0, report));
   EXPECT_EQ(report.reason, SightReason::kNotSetUp);
   EXPECT_EQ(report.detail, "no lens");
   EXPECT_FALSE(rig.Watch().Poll(50.2, report));
   EXPECT_TRUE(rig.Watch().Poll(50.25, report));
-  // The request holds three seconds from its arrival.
+  // The request holds three seconds from its arrival; the reports go on after it.
   EXPECT_TRUE(rig.Watch().Poll(52.9, report));
-  EXPECT_FALSE(rig.Watch().Poll(53.0, report));
+  EXPECT_TRUE(rig.Watch().Poll(53.0, report));
+  EXPECT_FALSE(rig.Watch().Poll(53.2, report));
+  EXPECT_TRUE(rig.Watch().Poll(53.25, report));
+}
+
+// Any other reason is told only while asked: a model on its way or failed is no missing setup.
+TEST(RearWatch, OtherReasonsOnlyWhileAsked) {
+  WatchRig rig;
+  rig.config.kinds.animal = {"dog", "hedgehog"};
+  EXPECT_FALSE(rig.Watch().Load());
+  rig.request_at = -1.0;
+  ObstacleReport report;
+  for (double now = 50.0; now < 55.0; now += 0.1) EXPECT_FALSE(rig.Watch().Poll(now, report)) << now;
+  WatchRig ready;
+  ASSERT_TRUE(ready.Watch().Load());
+  ready.request_at = -1.0;
+  for (double now = 50.0; now < 55.0; now += 0.1) EXPECT_FALSE(ready.Watch().Poll(now, report)) << now;
 }
 
 TEST(RearWatch, WhatIsMissingOfTheModel) {

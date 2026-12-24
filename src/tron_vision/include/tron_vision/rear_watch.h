@@ -101,7 +101,8 @@ class RearWatch : public WatchSink {
   bool Wanted(double now) override;
   void OnFrame(const CapturedFrame& jpeg, double now) override;
   void OnCameraDown(DockReason reason, const std::string& detail) override;
-  // The next report while asked: after each analysis, and without sight once per 1 / rate.
+  // The next report while asked: after each analysis, and without sight once per 1 / rate. NOT_SET_UP goes out unasked
+  // too, so that the OS knows it before the first drive backwards.
   bool Poll(double now, ObstacleReport& report);
 
   const ObstacleStatus& Status() const {
