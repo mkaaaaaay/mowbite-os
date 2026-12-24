@@ -5,6 +5,7 @@ accounts and the box of confirmed calls, against a fake clock and a fake broker.
 """
 import base64
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -410,6 +411,112 @@ class Throttle(Base):
             self.login.tick()
         self.clock.t += 3600
         self.anteroom("auth.request_window", {"commit": new_secret()[1]})
+
+
+class MowerProof(Base):
+    """auth.mower_proof: an app sees that it is its mower before it sends its key."""
+
+    def setUp(self):
+        super().setUp()
+        self.nonce = b64(secrets.token_bytes(32))
+        self.key = secrets.token_bytes(32)
+
+    def ask(self, user, nonce=None):
+        return self.anteroom("auth.mower_proof", {"user": user, "nonce": nonce or self.nonce})
+
+    def holds(self, answer, user, key):
+        """What the app does with the answer."""
+        self.assertEqual((sorted(answer), answer["rounds"]), (["proof", "rounds", "salt"], 1))
+        salt = box.unb64(answer["salt"])
+        self.assertEqual((len(salt), len(box.unb64(answer["proof"]))), (12, 32))
+        digest = hashlib.pbkdf2_hmac("sha512", key, salt, 1)
+        said = f"mowbite-auth-1 mower {self.login.mower_id} {user} {self.nonce}"
+        return b64(hmac.new(digest, said.encode(), hashlib.sha256).digest()) == answer["proof"]
+
+    def device(self, kind="device"):
+        account = self.login._add(kind, "Phone", key_line(self.key))
+        self.login._save()
+        return account
+
+    def test_the_vectors(self):
+        with open(os.path.join(HERE, "mower_vectors.json")) as f:
+            vectors = json.load(f)["ok"]
+        self.set()
+        for vector in vectors:
+            with self.subTest(vector["name"]):
+                self.assertEqual(key_line(vector["key"].encode(), box.unb64(vector["salt"])), vector["key_hash"])
+                self.login.mower_id = vector["mower_id"]
+                self.login._accounts = [{"id": vector["user"][2:], "kind": "device", "name": "Phone", "created": 0,
+                                         "key_hash": vector["key_hash"]}]
+                self.assertEqual(self.ask(vector["user"], vector["nonce"]),
+                                 {key: vector[key] for key in ("salt", "rounds", "proof")})
+
+    def test_the_mower_knows_the_key_of_an_account(self):
+        self.set()
+        user = login.user_of(self.device())
+        self.assertTrue(self.holds(self.ask(user), user, self.key))
+        self.assertFalse(self.holds(self.ask(user), user, secrets.token_bytes(32)))
+        self.assertNotEqual(self.ask(user)["proof"], self.ask(user, b64(secrets.token_bytes(32)))["proof"])
+        # moving, with a window open and while the sign-in is throttled all the same
+        self.world.rest = "the mower is mowing"
+        self.login._buckets[""] = [login.TRIES, int(self.clock()) + 30]
+        self.assertTrue(self.holds(self.ask(user), user, self.key))
+        self.assertEqual(self.login._buckets[""][0], login.TRIES)
+
+    def test_an_account_that_is_not_there_is_answered_alike(self):
+        self.set()
+        ha, gone = self.device("ha"), self.device()
+        users = ["d-" + ha["id"], login.user_of(gone), "d-abcdefghij"]
+        was = self.ask(users[1])
+        self.login._drop(gone)
+        before = [self.ask(user) for user in users]
+        for user, answer in zip(users, before):
+            self.assertFalse(self.holds(answer, user, self.key))
+        self.assertNotEqual(before[1]["salt"], was["salt"])
+        self.assertEqual(len({answer["salt"] for answer in before}), 3)
+        # the salt stays over a restart, also in the other states of the login
+        self.login._save()
+        self.login = self.make()
+        self.assertEqual([self.ask(user) for user in users], before)
+        self.login.state = "open"
+        self.login._accounts = []
+        self.login._save()
+        self.login = self.make()
+        self.assertEqual([self.ask(user) for user in users], before)
+
+    def test_a_list_of_a_host_before_gets_its_secret_once(self):
+        self.set()
+        with open(self.path) as f:
+            value = json.load(f)
+        del value["decoy"]
+        with open(self.path, "w") as f:
+            json.dump(value, f)
+        self.login = self.make()
+        answer = self.ask("d-abcdefghij")
+        self.login = self.make()
+        self.assertEqual(self.ask("d-abcdefghij"), answer)
+        self.assertEqual(self.login.status()["state"], "set")
+
+    def test_what_does_not_fit_is_refused(self):
+        self.set()
+        for user in (None, 1, "", "bridge", "host", "ha-abcdefghij", "d-abc", "d-ABCDEFGHIJ", "d-abcdefghij x",
+                     "d-abcdefghij\n"):
+            self.refused("INVALID", self.anteroom, "auth.mower_proof", {"user": user, "nonce": self.nonce})
+        for nonce in (None, 1, "", "short", self.nonce + "=", self.nonce[:-1] + " ", self.nonce + "\n"):
+            self.refused("INVALID", self.anteroom, "auth.mower_proof", {"user": "d-abcdefghij", "nonce": nonce})
+
+    def test_no_other_device_can_use_it_up(self):
+        self.set()
+        for _ in range(2000):
+            self.ask("d-abcdefghij")
+        self.ask("d-abcdefghij")
+        self.sign_in()
+
+    def test_it_leaves_no_trace(self):
+        self.set()
+        events, status = len(self.world.events), self.login.status()
+        self.ask("d-abcdefghij")
+        self.assertEqual((len(self.world.events), self.login.status()), (events, status))
 
 
 class Arming(Base):

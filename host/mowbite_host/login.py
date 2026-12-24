@@ -42,6 +42,7 @@ NAME_MAX = 64
 ID_LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789"
 ID_LENGTH = 10
 COMMIT = re.compile(r"[A-Za-z0-9_-]{43}")
+DEVICE_USER = re.compile(r"d-[a-z0-9]{10}")
 SRP_PROFILE = {"group": "rfc5054-2048", "hash": "sha256"}
 INVALID_PARAMS = -32602
 NOT_FOUND = -32601
@@ -200,7 +201,7 @@ class Login:
         self.failure = None
         # Why the login has no password yet when the mower armed it by itself: update, setup, else None.
         self.why = None
-        # Times of the requests of the last hour.
+        # Times of the requests of the last hour and of the proofs of the last minute.
         self._asked = []
         # After two devices asked at once no request is taken until then, so a press cannot open the other's.
         self._conflict_until = 0
@@ -238,6 +239,11 @@ class Login:
             self._save()
             return
         self._take(value)
+        if value.get("decoy") != self._decoy:
+            try:
+                self._save()
+            except OSError as error:
+                print(f"login: the list cannot be written: {error}", flush=True)
 
     @staticmethod
     def _new_mower_id():
@@ -256,6 +262,10 @@ class Login:
 
     def _take(self, value):
         self.mower_id = value["mower_id"]
+        # What the proof for an unknown account is made from: the same over restarts, or it would tell which there are.
+        self._decoy = value.get("decoy")
+        if not isinstance(self._decoy, str) or not COMMIT.fullmatch(self._decoy):
+            self._decoy = box.b64(secrets.token_bytes(SECRET_BYTES))
         self.state = value["state"]
         self.password = value.get("password") if self.state == "set" else None
         self._accounts = [] if self.state == "open" else list(value.get("accounts", []))
@@ -266,7 +276,7 @@ class Login:
         os.chmod(folder, 0o700)
         files.write_new(self.path, json.dumps(
             {"schema": SCHEMA, "mower_id": self.mower_id, "state": self.state, "password": self.password,
-             "accounts": self._accounts}, indent=1, sort_keys=True) + "\n", mode=0o600)
+             "accounts": self._accounts, "decoy": self._decoy}, indent=1, sort_keys=True) + "\n", mode=0o600)
 
     def _apply(self):
         self._applied = False
@@ -399,10 +409,27 @@ class Login:
     def anteroom(self, method, params):
         call = {"auth.request_window": self._request_window, "auth.arm": self._arm,
                 "auth.set_password": self._set_password, "auth.start": lambda p: self._start(p, None),
-                "auth.finish": self._finish}.get(method)
+                "auth.finish": self._finish, "auth.mower_proof": self._mower_proof}.get(method)
         if call is None:
             raise AuthRefused("INVALID", f'method "{method}" not found', code=NOT_FOUND)
         return call(params)
+
+    def _mower_proof(self, params):
+        """Shows an app that this is its mower before it sends its key: at the address of the mower may be another
+        device by now. An account that is not there gets an answer of the same form. No throttle: a refusal costs as
+        much as the answer, a key of 32 random bytes cannot be guessed, and any device at home could hold up every
+        app."""
+        user, nonce = params.get("user"), params.get("nonce")
+        if not isinstance(user, str) or not DEVICE_USER.fullmatch(user):
+            raise invalid("user")
+        if not isinstance(nonce, str) or not COMMIT.fullmatch(nonce):
+            raise invalid("nonce has to be b64 of 32 bytes")
+        seed = hmac.new(self._decoy.encode(), user.encode(), hashlib.sha512).digest()
+        rounds, salt, digest = 1, hashlib.sha256(seed).digest()[:12], seed
+        account = self._account(user)
+        if account is not None:
+            rounds, salt, digest = box.key_parts(account["key_hash"])
+        return {"salt": box.b64(salt), "rounds": rounds, "proof": box.mower_proof(digest, self.mower_id, user, nonce)}
 
     def _request_window(self, params):
         commit = params.get("commit")

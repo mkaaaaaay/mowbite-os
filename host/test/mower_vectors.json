@@ -1,0 +1,27 @@
+{
+ "profile": "mowbite-auth-1 mower: key is the MQTT password of the account as text; hash = PBKDF2-HMAC-SHA512(key, salt 12 bytes, 1 round, 64 bytes); proof = b64(HMAC-SHA256(hash, 'mowbite-auth-1 mower <mower_id> <user> <nonce>')); salt, nonce and proof as base64url without padding. key_hash is the line the broker keeps.",
+ "ok": [
+  {
+   "name": "plain",
+   "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+   "key_hash": "$7$1$ZGVmZ2hpamtsbW5v$BLNJAa0KSzu6Nwb32/l7a6eT1zUBW/U6RoiGE6X6hjPeSiyHmmeLTRe/VNpwXUGcw/DBhbGYOYAE3mpfyhj5bw==",
+   "mower_id": "AbCdEfGhIjKlMnOpQrStUv",
+   "user": "d-abc123def4",
+   "nonce": "yMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5uc",
+   "salt": "ZGVmZ2hpamtsbW5v",
+   "rounds": 1,
+   "proof": "j1y8YxRsK7BF2V1HIjNhGbCK6VWE9OXQHxnl7lNr93g"
+  },
+  {
+   "name": "letters outside base64url in the line",
+   "key": "-__7__v_-__7__v_-__7__v_-__7__v_-__7__v_-_8",
+   "key_hash": "$7$1$+//++//++//++//+$7Zs2jixOM8Oej0mcko8SXuhXnedN8nvY72Gf0ozmCPVQ0Z4gkURW4yawjHoZ1ctCOkSGaShypL8AxycPmCgXRg==",
+   "mower_id": "_-_-_-_-_-_-_-_-_-_-_A",
+   "user": "d-0000000000",
+   "nonce": "__________________________________________8",
+   "salt": "-__--__--__--__-",
+   "rounds": 1,
+   "proof": "qCY3B83AmEywQD9Fab8S5tJLE79Uvhcv4gf_YJ97Gi0"
+  }
+ ]
+}

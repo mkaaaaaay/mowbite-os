@@ -1,4 +1,5 @@
-"""The box of a confirmed call and the MAC of a grant, both keyed by K of an SRP session.
+"""The box of a confirmed call and the MAC of a grant, both keyed by K of an SRP session, and the proof of the mower,
+keyed by the hash of a key the broker keeps.
 
 A call goes in with K_call, its answer comes back with K_result (HKDF-SHA256 of K, empty salt, 32 bytes each), so
 neither side ever seals with the other's key. Each box is nonce 12 | ChaCha20-Poly1305 of the JSON, the nonce random
@@ -81,3 +82,15 @@ def grant_ok(K, session, grant, mac):
 def check_key_hash(line):
     if not isinstance(line, str) or not KEY_HASH.fullmatch(line):
         raise Refused("key_hash")
+
+
+def key_parts(line):
+    """Rounds, salt and hash of a password line of the broker."""
+    check_key_hash(line)
+    _, _, rounds, salt, digest = line.split("$")
+    return int(rounds), base64.b64decode(salt), base64.b64decode(digest)
+
+
+def mower_proof(digest, mower_id, user, nonce):
+    """That who answers knows the hash of the key of user and is the mower mower_id; the fields hold no spaces."""
+    return b64(hmac.new(digest, f"{PREFIX}mower {mower_id} {user} {nonce}".encode(), hashlib.sha256).digest())
