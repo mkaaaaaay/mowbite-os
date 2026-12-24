@@ -1,7 +1,7 @@
 # Unit tests and a choice of the simulations natively on arm64 (the mowers) for every push to main and tron-bundle (the
 # source of the bundles); amd64 and the other simulations run on the build server before a merge. By hand
 # (workflow_dispatch on the branch) also the updater tests (platform/tron/bundle), the app interface check against the
-# simulation and after it the journal of that simulation, which has to replay bit-identically, and with all_sims every
+# simulation and after it the journal of that simulation, which has to replay bit-identically, and with sims=all every
 # simulation. os-image and measure-image only carry commits checked before.
 name: check
 
@@ -11,10 +11,10 @@ on:
     paths: ['src/**', 'platform/**', 'host/**', 'docker/**', '.github/**']
   workflow_dispatch:
     inputs:
-      all_sims:
-        description: Every simulation of the suite, spread over six runners, instead of the choice
-        type: boolean
-        default: false
+      sims:
+        description: "Simulations instead of the choice: names (regex), or all for every one, spread over six runners"
+        type: string
+        default: ''
 
 concurrency:
   group: check-${{ github.ref }}
@@ -79,11 +79,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(inputs.all_sims && '[0, 1, 2, 3, 4, 5]' || '["choice"]') }}
+        part: ${{ fromJSON(inputs.sims == 'all' && '[0, 1, 2, 3, 4, 5]' || '["choice"]') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     env:
       PART: ${{ matrix.part }}
+      WANTED: ${{ inputs.sims }}
       SIMS: test_config_consistency|test_sim_common|test_fake_tron|test_drive|test_undock|test_manual_mowing|test_safety_filter|test_driver_silence|test_watch_stall|test_stop_release|test_localization_quality|test_mowing|test_full_run_ideal|test_obstacle_stop|test_dock_marker|test_going_home|test_ntrip|test_nx60i_stack|test_setup_tron
     steps:
       - uses: actions/checkout@v7
@@ -97,6 +98,7 @@ jobs:
       - name: Build and run the simulations
         run: |
           mkdir -p out
+          SIMS=${WANTED:-$SIMS}
           docker run --rm -e SIMS -e PART -v "$PWD/src:/ws/src:ro" -v "$PWD/out:/out" mowbite-os-dev:jazzy bash -c '
             . /opt/ros/jazzy/setup.sh && . /opt/mowbite_planner/setup.sh && cd /ws
             colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release > /out/build.txt 2>&1 || { tail -80 /out/build.txt; exit 1; }
