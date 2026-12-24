@@ -1,0 +1,24 @@
+bcmdhd: a second for the key after the fourth message
+
+After a change to another band the chip at times does not have the key yet
+200 ms after the fourth message of the handshake, and the driver then cut a
+link that had just come up. It waits 1000 ms, as it does where it repeats
+that message itself (EAPOL_RESEND_M4).
+
+diff --git a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_iapsta.c b/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_iapsta.c
+--- a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_iapsta.c
++++ b/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_iapsta.c
+@@ -80,13 +80,8 @@
+ #define STA_DISCONNECT_RECONNECT_TIMEOUT	30000
+ #define STA_DISCONNECT_RECONNECT_MAX	3
+ #define STA_4WAY_TIMEOUT	1000
+-#ifdef EAPOL_RESEND_M4
+ #define STA_KEY_INSTALL_INTERVAL	50
+ #define STA_KEY_INSTALL_MAX	(STA_4WAY_TIMEOUT/STA_KEY_INSTALL_INTERVAL)
+-#else
+-#define STA_KEY_INSTALL_INTERVAL	50
+-#define STA_KEY_INSTALL_MAX	3
+-#endif
+ #define STA_EAPOL_TIMEOUT	100
+ #define STA_EMPTY_SCAN_MAX	6
+ #define AP_RESTART_TIMEOUT	1000

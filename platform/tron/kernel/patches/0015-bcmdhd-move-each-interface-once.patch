@@ -1,0 +1,58 @@
+bcmdhd: an interface moves to another channel once
+
+When wlan0 connects on another channel, the driver takes the access point
+down, looks again for interfaces on a wrong channel and calls itself. The
+chip at times still reports the old channel of the access point, and the
+calls ran until the kernel stack was full (panic). One call now moves each
+interface at most once.
+
+diff --git a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_iapsta.c b/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_iapsta.c
+--- a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_iapsta.c
++++ b/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_iapsta.c
+@@ -2116,9 +2116,10 @@
+ 	return cur_if->chan_info.chan;
+ }
+ 
++/* moved: bit per interface that has been moved, each one is at most once */
+ static struct wl_if_info *
+-wl_ext_move_other_channel(struct wl_apsta_params *apsta_params,
+-	struct wl_if_info *cur_if)
++wl_ext_move_other_channel_once(struct wl_apsta_params *apsta_params,
++	struct wl_if_info *cur_if, uint32 moved)
+ {
+ 	struct wl_if_info *tmp_if, *target_if=NULL;
+ 	uint16 tmp_chan, target_chan = 0;
+@@ -2133,7 +2134,8 @@
+ 	cur_prio = cur_if->prio;
+ 	for (i=0; i<MAX_IF_NUM; i++) {
+ 		tmp_if = &apsta_params->if_info[i];
+-		if (cur_if != tmp_if && wl_get_isam_status(tmp_if, IF_READY) &&
++		if (cur_if != tmp_if && !(moved & (1u << i)) &&
++				wl_get_isam_status(tmp_if, IF_READY) &&
+ 				tmp_if->prio >= max_prio && tmp_if->prio <= cur_prio) {
+ 			tmp_chan = wl_ext_get_vsdb_chan(apsta_params, cur_if, tmp_if);
+ 			if (tmp_chan) {
+@@ -2167,7 +2169,8 @@
+ 		wl_ext_move_other_dfs_channel(apsta_params, target_if);
+ 		if (apsta_params->csa == 0) {
+ 			wl_ext_if_down(apsta_params, target_if);
+-			wl_ext_move_other_channel(apsta_params, cur_if);
++			moved |= 1u << (target_if - apsta_params->if_info);
++			wl_ext_move_other_channel_once(apsta_params, cur_if, moved);
+ 			if (target_if->ifmode == IMESH_MODE) {
+ 				wl_ext_enable_iface(target_if->dev, target_if->ifname, 0, FALSE);
+ 			} else if (target_if->ifmode == IAP_MODE) {
+@@ -2181,6 +2184,13 @@
+ 	return target_if;
+ }
+ 
++static struct wl_if_info *
++wl_ext_move_other_channel(struct wl_apsta_params *apsta_params,
++	struct wl_if_info *cur_if)
++{
++	return wl_ext_move_other_channel_once(apsta_params, cur_if, 0);
++}
++
+ static bool
+ wl_ext_wait_other_enabling(struct wl_apsta_params *apsta_params,
+ 	struct wl_if_info *cur_if)
