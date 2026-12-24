@@ -869,6 +869,24 @@ system beside it (Tron), so that no mower needs a cable for it:
 
 ---
 
+### 4.9 Firmware of the boards (optional)
+
+A mower whose boards take their firmware over the port of the driver can bring it along. `programs/mcu_flash.py` of the
+host does it for the Tron:
+
+- **List:** `IMAGES` binds each firmware by its sha256 to one board, its port and its address. The bootloader takes any
+  file, so nothing else may name a target. Offer only a version the driver knows (`cutter_firmware`, `chassis_firmware` of
+  `platform.yaml`), else the mower stays locked after the update; the test compares the two. The files themselves are the
+  vendor's: they stay on the mower and never go into the repo or a bundle.
+- **One program per port:** the OS is stopped for a flash, and the program refuses a port that another one has open.
+- **Half written:** the state on the disk names the board before the first byte. Until the same flash went through and the
+  board told the new version, `intact` of `status` is false, no other board is written and the mower must not drive.
+- **Not to be ended:** it runs in a unit of its own, ignores signals from the first byte on and ends by itself in less
+  than 300 s. `status` is the only word about it, also after a loss of power.
+- **Test:** `host/test/test_mcu_flash.py`, a loss of power at each write among it. Measure on the mower: what the wheels,
+  the blade motor and STOP do while each board is in its bootloader, a loss of power in between, and first of all the way
+  back for a board that no longer starts.
+
 ## 5. Safety measurement
 
 Complete this before the mower ever drives autonomously. Place the mower on blocks with the wheels free, the blade disc
