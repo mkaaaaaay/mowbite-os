@@ -173,6 +173,12 @@ jobs:
             /usr/bin/python3 -I "$t"
           done
 
+      - name: The encrypted door under systemd
+        run: |
+          sudo systemctl stop mosquitto
+          sudo MOWBITE_SYSTEMD=1 MOWBITE_DOOR="$RUNNER_TEMP/door/built/mowbite-door" \
+            /usr/bin/python3 -I host/test/test_door.py Systemd
+
   app-check:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04-arm

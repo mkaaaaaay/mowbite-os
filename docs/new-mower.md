@@ -813,10 +813,11 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
   everything else to the app. Offered where `mowbite-host` keeps the broker of the mower.
   - **Bundle:** `<os>/door/mowbite-door`, built by `host/door/compile.sh`. The host keeps a copy in
     `/userdata/mowbite-door`, so an older OS does not take the door away. Never put it into the bundle of the host:
-    hosts refuse one with machine code.
+    hosts refuse one with machine code. A new program first shows on 127.0.0.1:9004 that it opens with the key of the
+    mower and reaches the broker; if it does not, or is silent on 8443 for a minute after that, the one before stays.
   - **Key:** `/userdata/mowbite-login/tls.key`, made once. Losing it means a new sign-in for every device, so keep that
     folder over updates and leave it out of images that go to more than one mower.
-  - **Platform:** Needs systemd with `DynamicUser` and `LoadCredential`, and nothing else on ports 8443 and 9003. A new
+  - **Platform:** Needs systemd with `DynamicUser` and `LoadCredential`, and nothing else on ports 8443, 9003 and 9004. A new
     service of the mower must not trust a caller because it comes from 127.0.0.1: that may be the door.
   - **Not from away:** 8443 stays closed towards the tunnel and the modem.
   - **Test:** `host/test/test_door.py` and `go test` in `host/door`.

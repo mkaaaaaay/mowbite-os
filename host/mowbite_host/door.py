@@ -3,7 +3,10 @@ the pictures and the app on 127.0.0.1. Its program is host/door, a unit of its o
 service and bound to it (BindsTo).
 
 The program comes with the bundle of the OS. The host runs a copy of its own, so that an OS from before the door leaves
-the mower with it: devices that came over TLS once never go back to an open connection by themselves.
+the mower with it: devices that came over TLS once never go back to an open connection by themselves. For the same
+reason a new program has to show first, on another port of 127.0.0.1 and in the same unit, that it opens with the key of
+the mower and reaches the broker, and the one before stays until the new one has answered on the port of the door. A
+mower whose first program shows nothing has no door.
 
 The key of the mower lies beside the list of the login, readable by root only; the unit gets it as a credential. Clients
 know the mower by pin, the hash of its public key, never by the certificate. It is made once and stays.
@@ -11,6 +14,10 @@ know the mower by pin, the hash of its public key, never by the certificate. It 
 import datetime
 import hashlib
 import os
+import socket
+import ssl
+import stat
+import threading
 import time
 
 from cryptography import x509
@@ -25,12 +32,22 @@ PORT = 8443
 BROKER_PORT = 9003
 UNIT = "mowbite-door.service"
 PROGRAM = "mowbite-door"
+# A new program shows what it can here, on 127.0.0.1 only.
+TRIAL_PORT = 9004
+TRIAL_UNIT = "mowbite-door-trial.service"
+TRIAL_S = 30.0
+# A door that does not answer for this long starts again, a new one goes for the one before.
+SILENT_S = 60.0
+LOOK_S = 5.0
 # <os>/door/mowbite-door in the bundle of the OS.
 FOLDER = "door"
 PROGRAM_MAX = 32 * 1024 * 1024
+KEY_MAX = 16 * 1024
 # What the unit takes at most; measured 11 MB with 20 clients and two pictures.
 MEMORY = "96M"
 TICK_S = 10.0
+# While a new program shows what it can.
+SOON_S = 2.0
 NAME = "MowBite"
 # Fixed, so the certificate holds on a mower whose clock is wrong.
 BEGIN, END = datetime.datetime(2026, 1, 1), datetime.datetime(2126, 1, 1)
@@ -54,16 +71,61 @@ def pin_of(public_key):
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).digest())
 
 
-class Door:
-    """paths: Paths; run: command.run; clock: tests give their own."""
+# What look() saw: the door open with the key of the mower (and the broker behind it), the door with no broker to pass
+# on to, or no door.
+OPEN, NO_BROKER, SHUT = "open", "no broker", "shut"
+UPGRADE = ("Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: mqtt\r\n"
+           "Sec-WebSocket-Key: bW93Yml0ZS1ob3N0LWxvb2s=\r\n")
 
-    def __init__(self, paths, run=command.run, clock=time.monotonic):
-        self.paths, self.run, self._clock = paths, run, clock
+
+def look(port, pin, through, broker=BROKER_PORT, timeout=LOOK_S):
+    """What a device finds on port of 127.0.0.1; through: up to the broker, else the door alone (426 on /mqtt)."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    until = time.monotonic() + timeout
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout) as raw, context.wrap_socket(raw) as c:
+            if pin_of(x509.load_der_x509_certificate(c.getpeercert(True)).public_key()) != pin:
+                return SHUT
+            c.sendall(f"GET /mqtt HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{UPGRADE if through else ''}\r\n".encode())
+            head = b""
+            while b"\r\n" not in head and len(head) < 1024:
+                c.settimeout(max(0.01, until - time.monotonic()))
+                part = c.recv(1024)
+                if not part:
+                    return SHUT
+                head += part
+    except (OSError, ValueError):
+        return SHUT
+    if head.startswith(b"HTTP/1.1 101 " if through else b"HTTP/1.1 426 "):
+        return OPEN
+    if through:
+        try:
+            socket.create_connection(("127.0.0.1", broker), timeout).close()
+        except OSError:
+            return NO_BROKER
+    return SHUT
+
+
+class Door:
+    """paths: Paths; run: command.run; clock and look: tests give their own.
+
+    Files of door_dir: PROGRAM in use; .new, the one of the OS until it has shown what it can on TRIAL_PORT; .before,
+    the one in use before until the new one was seen open on PORT."""
+
+    def __init__(self, paths, run=command.run, clock=time.monotonic, look=look):
+        self.paths, self.run, self._clock, self._look = paths, run, clock, look
         self.program = os.path.join(paths.door_dir, PROGRAM)
+        self.new, self.before = self.program + ".new", self.program + ".before"
         self._pin = None
-        # Whether the unit runs the program that lies there now.
-        self._current = False
-        self._looked = None
+        # Whether the unit runs the program that lies there now, and when it was last seen open.
+        self._runs = False
+        self._seen_open = None
+        self._trial_since = None
+        # Hash of the program that showed nothing: not again before the next start of the host.
+        self._refused = None
+        self._sights = {}
+        self._ticked = None
         self._said = None
 
     def _say(self, text):
@@ -77,26 +139,41 @@ class Door:
             self._take_program()
         except OSError as error:
             self._say(f"the program of the OS is not taken: {error}")
-        try:
-            self._pin = self._key() if os.access(self.program, os.X_OK) else None
-        except Exception as error:  # noqa: BLE001 - without a door the mower is reached as before
-            self._pin = None
-            self._say(f"no key: {type(error).__name__}: {error}")
+        self._ready()
+
+    def _ready(self):
+        """Whether there is a program and the key of the mower; a key that could not be read is tried again."""
+        if self._pin is None and (self._there(self.program) or self._there(self.new)):
+            try:
+                self._pin = self._key()
+            except Exception as error:  # noqa: BLE001 - without a door the mower is reached as before
+                self._say(f"no key: {type(error).__name__}: {error}")
+        return self._pin is not None
+
+    @staticmethod
+    def _there(program):
+        return os.access(program, os.X_OK)
 
     def offer(self):
-        """The field tls: {"port", "pin"}, None on a mower without the door. A door that is down for the moment is still
-        offered, so nobody takes the mower for one that never had it."""
-        return {"port": PORT, "pin": self._pin} if self._pin else None
+        """The field tls: {"port", "pin"}, None on a mower without a door that ever opened. One that is down for the
+        moment is still offered, so nobody takes the mower for one that never had it."""
+        return {"port": PORT, "pin": self._pin} if self._pin and self._there(self.program) else None
 
     def _take_program(self):
-        new = self._read(os.path.join(os.path.realpath(self.paths.os.current), FOLDER, PROGRAM))
-        if new is None or new == self._read(self.program):
+        """Lays the program of the OS down as the new one, unless it is the one in use or showed nothing."""
+        self._end_trial()
+        program = self._read(os.path.join(os.path.realpath(self.paths.os.current), FOLDER, PROGRAM))
+        if program is None or hashlib.sha256(program).digest() == self._refused or program == self._read(self.program):
+            files.remove(self.new)
             return
         os.makedirs(self.paths.door_dir, mode=0o755, exist_ok=True)
         os.chmod(self.paths.door_dir, 0o755)
-        files.write_new(self.program, new, mode=0o755)
-        os.chmod(self.program, 0o755)
-        self._current = False
+        self._write(self.new, program)
+
+    @staticmethod
+    def _write(path, program):
+        files.write_new(path, program, mode=0o755)
+        os.chmod(path, 0o755)
 
     @staticmethod
     def _read(path):
@@ -109,19 +186,10 @@ class Door:
         return data
 
     def _key(self):
-        """The pin of the key on the disk, which is made when there is none."""
-        text = files.read_text(self.paths.tls_key)
-        key = None
-        if text is not None:
-            try:
-                key = serialization.load_pem_private_key(text.encode(), password=None)
-            except ValueError:
-                key = None
-            if not isinstance(key, ec.EllipticCurvePrivateKey):
-                key = None
+        """The pin of the key on the disk. A new one is made only where there is none or the file holds none: every
+        device has to sign in again after it. A disk that does not give it raises OSError."""
+        key = self._read_key()
         if key is None:
-            if os.path.lexists(self.paths.tls_key):
-                self._say("the key cannot be read, a new one is made: every device has to sign in again")
             key = ec.generate_private_key(ec.SECP256R1())
             folder = os.path.dirname(self.paths.tls_key)
             os.makedirs(folder, mode=0o700, exist_ok=True)
@@ -130,11 +198,29 @@ class Door:
             files.write_new(self.paths.tls_key, key.private_bytes(
                 serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                 serialization.NoEncryption()).decode(), mode=0o600)
-            self._current = False
         if not self._fits(key):
             files.write_new(self.paths.tls_cert, certificate(key), mode=0o600)
-            self._current = False
         return pin_of(key.public_key())
+
+    def _read_key(self):
+        path = self.paths.tls_key
+        try:
+            there = os.lstat(path)
+        except FileNotFoundError:
+            return None
+        key = None
+        if stat.S_ISREG(there.st_mode):
+            with open(path, "rb") as f:
+                text = f.read(KEY_MAX + 1)
+            try:
+                key = serialization.load_pem_private_key(text, password=None) if len(text) <= KEY_MAX else None
+            except (ValueError, TypeError):
+                key = None
+        if isinstance(key, ec.EllipticCurvePrivateKey):
+            return key
+        os.replace(path, path + ".unusable")
+        self._say("the file of the key holds none, a new one is made: every device has to sign in again")
+        return None
 
     def _fits(self, key):
         try:
@@ -144,32 +230,114 @@ class Door:
             return False
 
     def tick(self):
-        """From the main loop while the broker has the listener: the unit runs, with the program and key of now."""
+        """From the main loop while the broker has the listener: the unit runs with the program and key of now, and a
+        new program shows what it can."""
         now = self._clock()
-        if self._pin is None or (self._looked is not None and now - self._looked < TICK_S):
+        every = SOON_S if self._there(self.new) or self._there(self.before) else TICK_S
+        if self._ticked is not None and now - self._ticked < every:
             return
-        self._looked = now
-        runs = self._call(["systemctl", "is-active", "--quiet", UNIT])[0] == 0
-        if runs and self._current:
+        self._ticked = now
+        if not self._ready():
             return
-        if runs:
-            # Of an earlier program or key, or of a host that ended without its unit.
-            self._call(["systemctl", "stop", UNIT], timeout=30)
-        code, err = self._call(self._unit_argv())
-        self._current = code == 0
-        self._say("open" if code == 0 else f"the unit does not start: {err or code}")
+        try:
+            if self._there(self.new):
+                self._try_new(now)
+            if self._there(self.program):
+                self._keep_open(now)
+        except Exception as error:  # noqa: BLE001 - the main loop goes on whatever the door does
+            self._say(f"{type(error).__name__}: {error}")
+
+    def _try_new(self, now):
+        if self._trial_since is None:
+            # A unit systemd does not take says nothing about the program either.
+            if self._start(TRIAL_UNIT, self.new, f"127.0.0.1:{TRIAL_PORT}"):
+                self._trial_since = now
+            return
+        seen = self._see(TRIAL_PORT, True)
+        if seen == NO_BROKER:
+            self._trial_since = now
+        if seen != OPEN and now - self._trial_since < TRIAL_S:
+            return
+        self._end_trial()
+        if seen == OPEN:
+            if self._there(self.program) and not self._there(self.before):
+                self._write(self.before, self._read(self.program))
+            os.replace(self.new, self.program)
+            files.sync_dir(self.paths.door_dir)
+            self._runs, self._seen_open = False, None
+            return
+        self._refuse(self.new)
+        files.remove(self.new)
+        self._say("the program of the OS does not open, " +
+                  ("the one before stays" if self._there(self.program) else "the mower has no encrypted door"))
+
+    def _refuse(self, program):
+        self._refused = hashlib.sha256(self._read(program) or b"").digest()
+
+    def _end_trial(self):
+        if self._trial_since is not None:
+            self._call(["systemctl", "stop", TRIAL_UNIT], timeout=30)
+        self._trial_since = None
+
+    def _keep_open(self, now):
+        if self._seen_open is None:
+            self._seen_open = now
+        on_trial = self._there(self.before)
+        # One that ends is started by systemd; one that is gone is not.
+        if not self._runs or self._call(["systemctl", "is-active", UNIT])[1] in ("inactive", "failed", "unknown"):
+            # stop first: an earlier program, or one of a host that ended without its unit.
+            self._runs, seen = self._start(UNIT, self.program, f":{PORT}"), None
+        else:
+            seen = self._see(PORT, on_trial)
+        if seen in (OPEN, NO_BROKER):
+            self._seen_open = now
+            self._say("open")
+            if seen == OPEN and on_trial:
+                files.remove(self.before)
+        elif now - self._seen_open >= SILENT_S:
+            self._runs, self._seen_open = False, None
+            if on_trial:
+                self._refuse(self.program)
+                os.replace(self.before, self.program)
+                files.sync_dir(self.paths.door_dir)
+                self._say("the new program does not answer, the one before is back")
+            else:
+                self._say("does not answer, it starts again")
+
+    def _see(self, port, through):
+        """What look() saw on port, None while it still looks: it may take LOOK_S, the main loop does not wait."""
+        if port not in self._sights:
+            got = []
+            thread = threading.Thread(target=lambda: got.append(self._look(port, self._pin, through)), daemon=True)
+            thread.start()
+            self._sights[port] = thread, got
+        thread, got = self._sights[port]
+        thread.join(0.2)
+        if thread.is_alive():
+            return None
+        del self._sights[port]
+        return got[0] if got else None
+
+    def _start(self, unit, program, listen):
+        """unit anew with program; whether systemd took it."""
+        self._sights.pop(PORT if unit == UNIT else TRIAL_PORT, None)
+        self._call(["systemctl", "stop", unit], timeout=30)
+        code, _, err = self._call(self._unit_argv(unit, program, listen))
+        if code:
+            self._say(f"{unit} does not start: {err or code}")
+        return code == 0
 
     def _call(self, argv, timeout=15):
         try:
-            code, _, err = self.run(argv, timeout=timeout)
+            code, out, err = self.run(argv, timeout=timeout)
         except OSError as error:
-            return 127, type(error).__name__
-        return code, err
+            return 127, "", type(error).__name__
+        return code, out.strip(), err
 
-    def _unit_argv(self):
+    def _unit_argv(self, unit, program, listen):
         properties = (
             "Description=The encrypted door of the mower", "BindsTo=mowbite-host.service", "After=mowbite-host.service",
-            "Restart=always", "RestartSec=2", "StartLimitIntervalSec=0",
+            "Restart=always", "RestartSec=2", "StartLimitIntervalSec=0", "TimeoutStopSec=3",
             "DynamicUser=yes", f"LoadCredential=cert:{self.paths.tls_cert}", f"LoadCredential=key:{self.paths.tls_key}",
             f"MemoryMax={MEMORY}", "MemorySwapMax=0", "CPUWeight=50", "Nice=5", "OOMScoreAdjust=300", "TasksMax=64",
             "LimitNOFILE=1024", "CapabilityBoundingSet=", "NoNewPrivileges=yes", "ProtectSystem=strict",
@@ -179,6 +347,6 @@ class Door:
             "LockPersonality=yes", "MemoryDenyWriteExecute=yes", "RestrictNamespaces=yes",
             "RestrictAddressFamilies=AF_INET AF_INET6", "SystemCallArchitectures=native",
             "SystemCallFilter=@system-service", "UMask=0077")
-        return ["systemd-run", "--quiet", "--collect", "--no-block", f"--unit={UNIT}",
+        return ["systemd-run", "--quiet", "--collect", "--no-block", f"--unit={unit}",
                 *(f"--property={entry}" for entry in properties), "--setenv=GOMEMLIMIT=64MiB",
-                self.program, f"-listen=:{PORT}", f"-mqtt=127.0.0.1:{BROKER_PORT}"]
+                program, f"-listen={listen}", f"-mqtt=127.0.0.1:{BROKER_PORT}"]

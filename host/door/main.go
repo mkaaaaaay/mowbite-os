@@ -38,9 +38,11 @@ var headerTime, bodyTime = 10 * time.Second, 10 * time.Second
 // backends: host:port of each service.
 type backends struct{ mqtt, webrtc, mjpeg, web string }
 
-// limited closes every connection over the limits at once.
+// limited closes every connection over the limits at once. free: those of this host take no place, so that mowbite-host
+// sees the door open however many others come.
 type limited struct {
 	net.Listener
+	free      func(host string) bool
 	all, each int
 	mu        sync.Mutex
 	open      int
@@ -51,6 +53,13 @@ func limit(l net.Listener, all, each int) *limited {
 	return &limited{Listener: l, all: all, each: each, from: map[string]int{}}
 }
 
+// guarded: l with the limits of the door.
+func guarded(l net.Listener) *limited {
+	made := limit(l, connections, perAddress)
+	made.free = loopback
+	return made
+}
+
 func (l *limited) Accept() (net.Conn, error) {
 	for {
 		c, err := l.Listener.Accept()
@@ -58,11 +67,18 @@ func (l *limited) Accept() (net.Conn, error) {
 			return nil, err
 		}
 		host, _, _ := net.SplitHostPort(c.RemoteAddr().String())
+		if l.free != nil && l.free(host) {
+			return &placed{Conn: c, leave: func() {}}, nil
+		}
 		if l.take(host) {
 			return &placed{Conn: c, leave: func() { l.leave(host) }}, nil
 		}
 		c.Close()
 	}
+}
+
+func loopback(host string) bool {
+	return net.ParseIP(host).IsLoopback()
 }
 
 func (l *limited) take(host string) bool {
@@ -212,7 +228,7 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("open on %s", l.Addr())
-	err = server(b, pair).ServeTLS(limit(l, connections, perAddress), "", "")
+	err = server(b, pair).ServeTLS(guarded(l), "", "")
 	log.Print(err)
 	os.Exit(1)
 }

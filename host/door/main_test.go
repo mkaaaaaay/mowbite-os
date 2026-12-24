@@ -264,6 +264,36 @@ func TestNoDeviceTakesAllPlaces(t *testing.T) {
 	}
 }
 
+// mowbite-host sees the door open however many others come.
+func TestThisHostTakesNoPlace(t *testing.T) {
+	for host, want := range map[string]bool{"127.0.0.1": true, "::1": true, "192.168.1.5": false, "fe80::1%eth0": false,
+		"": false} {
+		if loopback(host) != want {
+			t.Error(host)
+		}
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := guarded(l)
+	full.all = 1
+	full.take("192.168.1.5")
+	s := server(backends{}, selfSigned(t))
+	go s.ServeTLS(full, "", "")
+	t.Cleanup(func() { s.Close() })
+	for range 3 {
+		if err := dial(t, l.Addr().String()).Handshake(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	full.mu.Lock()
+	defer full.mu.Unlock()
+	if full.open != 1 {
+		t.Errorf("%d open", full.open)
+	}
+}
+
 func TestAPlaceIsFreeOnceOnly(t *testing.T) {
 	l := limit(nil, 5, 3)
 	l.take("a")
