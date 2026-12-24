@@ -23,6 +23,7 @@
             "enum": [
               "BUSY",
               "HOLD",
+              "FIRMWARE_LOCKED",
               "RAIN",
               "ON_DOCK",
               "STILL_STOPPING",
@@ -1202,6 +1203,12 @@
         },
         {
           "$ref": "#/$defs/event.BASE_FELL_BACK"
+        },
+        {
+          "$ref": "#/$defs/event.FIRMWARE_UPDATED"
+        },
+        {
+          "$ref": "#/$defs/event.FIRMWARE_FAILED"
         },
         {
           "$ref": "#/$defs/event.CELLULAR_LIMIT"
@@ -3164,6 +3171,7 @@
           "enum": [
             "BUSY",
             "HOLD",
+            "FIRMWARE_LOCKED",
             "ON_DOCK",
             "STILL_STOPPING",
             "EMERGENCY",
@@ -6866,6 +6874,7 @@
           "enum": [
             "BUSY",
             "HOLD",
+            "FIRMWARE_LOCKED",
             "ON_DOCK",
             "STILL_STOPPING",
             "ALREADY_THERE",
@@ -7264,6 +7273,129 @@
       ],
       "type": "object",
       "x-emitter": "logic"
+    },
+    "event.FIRMWARE_FAILED": {
+      "additionalProperties": false,
+      "description": "Tron: new firmware for a board did not get through; locked of firmware.get tells whether the mower stays",
+      "properties": {
+        "board": {
+          "description": "The board, as in firmware.get",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why: a fixed name in capitals",
+          "enum": [
+            "BOARD_SILENT",
+            "FIRMWARE_LOCKED",
+            "INTERNAL",
+            "NO_FIRMWARE",
+            "STOP_TEST",
+            "WRITE_FAILED"
+          ],
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always user",
+          "enum": [
+            "user"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always error",
+          "enum": [
+            "error"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "FIRMWARE_FAILED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "board",
+        "reason",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "host"
+    },
+    "event.FIRMWARE_UPDATED": {
+      "additionalProperties": false,
+      "description": "Tron: a board runs new firmware and has proven it, the mower may drive again",
+      "properties": {
+        "board": {
+          "description": "The board, as in firmware.get",
+          "type": "string"
+        },
+        "from": {
+          "description": "The version before, null when it told none",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "to": {
+          "description": "The version now, null when only the test was done again",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "const": "FIRMWARE_UPDATED",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "board",
+        "from",
+        "to",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "host"
     },
     "event.GEOMETRY_CHANGED": {
       "additionalProperties": false,
@@ -8248,6 +8380,7 @@
           "enum": [
             "BUSY",
             "HOLD",
+            "FIRMWARE_LOCKED",
             "RAIN",
             "ON_DOCK",
             "STILL_STOPPING",
@@ -9486,6 +9619,7 @@
             "POSITION_ACCURACY",
             "REVERSING",
             "HOLD",
+            "FIRMWARE_LOCKED",
             "STILL_SAVING",
             "EMERGENCY",
             "STORAGE_NOT_WRITABLE",
@@ -11671,6 +11805,8 @@
               "CELLULAR",
               "KERNEL_FELL_BACK",
               "BASE_FELL_BACK",
+              "FIRMWARE_UPDATED",
+              "FIRMWARE_FAILED",
               "CELLULAR_LIMIT",
               "REMOTE_ACCESS_ON",
               "REMOTE_ACCESS_EXPIRES",
@@ -11820,6 +11956,258 @@
         "type": "object"
       },
       "type": "array"
+    },
+    "firmware.get.params": {
+      "description": "The params of firmware.get: None",
+      "type": "object"
+    },
+    "firmware.get.result": {
+      "additionalProperties": false,
+      "description": "The result of firmware.get: The firmware",
+      "properties": {
+        "boards": {
+          "description": "Every board with firmware of its own",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "board": {
+                "description": "rtk (positioning), chassis (drive) or cutter (blade)",
+                "enum": [
+                  "rtk",
+                  "chassis",
+                  "cutter"
+                ],
+                "type": "string"
+              },
+              "missing": {
+                "description": "A newer version is known, but its file is not on the mower",
+                "type": "boolean"
+              },
+              "offered": {
+                "description": "The version firmware.update writes, null for none. While locked names the board, or none, also the same version once more",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "running": {
+                "description": "The version it told the OS last, null while it tells none",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "board",
+              "running",
+              "offered",
+              "missing"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "job": {
+          "additionalProperties": false,
+          "description": "The firmware on its way, null for none",
+          "properties": {
+            "board": {
+              "description": "The board, null when only the test runs and it is not known",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "percent": {
+              "description": "%, of phase write, null elsewhere",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "phase": {
+              "description": "gate (waits, reason says for what), stopping (MowBite OS stops), connect, write, verify, start, wait (the board), starting (MowBite OS starts and hears the boards), stop_test (the owner presses STOP on the mower once and releases it); wait also while the OS still watches the link after it",
+              "enum": [
+                "gate",
+                "stopping",
+                "connect",
+                "write",
+                "verify",
+                "start",
+                "wait",
+                "starting",
+                "stop_test"
+              ],
+              "type": "string"
+            },
+            "reason": {
+              "description": "With gate: a reason of FIRMWARE",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "round": {
+              "description": "Which try of the write, null elsewhere",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "to": {
+              "description": "The version, null when it is not known",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "board",
+            "to",
+            "phase",
+            "percent",
+            "round",
+            "reason"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "last": {
+          "additionalProperties": false,
+          "description": "The last firmware.update, null for none",
+          "properties": {
+            "board": {
+              "description": "The board",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "from": {
+              "description": "The version before, null when it told none",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "description": "A reason of FIRMWARE, null with done",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "result": {
+              "description": "refused: nothing was written",
+              "enum": [
+                "done",
+                "refused",
+                "failed"
+              ],
+              "type": "string"
+            },
+            "t": {
+              "description": "When (unix s)",
+              "type": "integer"
+            },
+            "to": {
+              "description": "The version",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "board",
+            "from",
+            "to",
+            "result",
+            "reason",
+            "t"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "locked": {
+          "additionalProperties": false,
+          "description": "The mower stays where it is until this is done, null when it may drive",
+          "properties": {
+            "board": {
+              "description": "The board to finish: every other one is refused with FIRMWARE_LOCKED. null: any may be the one, suggest a board with running null",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "description": "Why, a reason of FIRMWARE; STOP_TEST: firmware.stop_test is enough. null while a job runs or it is not known",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "board",
+            "reason"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "boards",
+        "job",
+        "locked",
+        "last"
+      ],
+      "type": "object"
+    },
+    "firmware.stop_test.params": {
+      "description": "The params of firmware.stop_test: None",
+      "type": "object"
+    },
+    "firmware.stop_test.result": {
+      "description": "The result of firmware.stop_test: Answered before the test",
+      "type": "object"
+    },
+    "firmware.update.params": {
+      "additionalProperties": false,
+      "description": "The params of firmware.update: Which board",
+      "properties": {
+        "board": {
+          "description": "As in boards of firmware.get",
+          "enum": [
+            "rtk",
+            "chassis",
+            "cutter"
+          ],
+          "type": "string"
+        },
+        "confirm": {
+          "description": "true: the owner saw that the mower stands meanwhile and must not lose power",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "board",
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "firmware.update.result": {
+      "description": "The result of firmware.update: Answered before it starts; the rest comes in mowbite/host/firmware",
+      "type": "object"
     },
     "host.cellular_get.params": {
       "description": "The params of host.cellular_get: None",
@@ -32734,11 +33122,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:132",
+  "$id": "urn:mowbite-os:api:133",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 132,
+  "x-api": 133,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -33695,6 +34083,30 @@
       "offered": "",
       "params": "#/$defs/events.history.list.params",
       "result": "#/$defs/events.history.list.result"
+    },
+    "firmware.get": {
+      "description": "Tron only: the firmware of the boards. mowbite/host/firmware shows the same, retained. UNSUPPORTED on other mowers, which do not have the topic either",
+      "home_only": true,
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online",
+      "params": "#/$defs/firmware.get.params",
+      "result": "#/$defs/firmware.get.result"
+    },
+    "firmware.stop_test": {
+      "description": "Tron only: begins the test of a written firmware once more, after its time (3 min for STOP) ran out. FIRMWARE_LOCKED while a board is not whole: firmware.update has to write it again; NOT_UPDATING when no firmware waits for its test",
+      "home_only": true,
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online",
+      "params": "#/$defs/firmware.stop_test.params",
+      "result": "#/$defs/firmware.stop_test.result"
+    },
+    "firmware.update": {
+      "description": "Tron only: writes the offered firmware of one board, only with confirm. It waits for the gate of a kernel update (on the contacts, charging, 50 %), stops MowBite OS, writes for about a minute and starts it again; it cannot be aborted from the write on. Then the mower stays locked until the new firmware has proven itself: every board tells its version, the link is clean for 60 s, and STOP was pressed and released once at the mower (not for rtk). While it is locked every start is refused with FIRMWARE_LOCKED. Refused right away with FIRMWARE_CONFIRM_NEEDED, NO_NEWER, NO_FIRMWARE, BOARD_SILENT, FIRMWARE_LOCKED (another board comes first), OS_TOO_OLD, BUSY or UNSUPPORTED",
+      "home_only": true,
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online",
+      "params": "#/$defs/firmware.update.params",
+      "result": "#/$defs/firmware.update.result"
     },
     "host.cellular_get": {
       "description": "The mobile connection: mode, state, network, signal, eSIM profile in use, data of the month and the job that runs. Event CELLULAR with the same object at each change of state, job, way of NTRIP or limit",
@@ -35547,6 +35959,25 @@
         "resume": "user",
         "severity": "error"
       },
+      "FIRMWARE_LOCKED": {
+        "class": "cause",
+        "description": "The firmware of a board is not finished: the mower stays until the board has proven it",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Öffne die Updates und schließe die Firmware dort ab.",
+            "help": "Die Firmware einer Platine ist noch nicht fertig geprüft. Bis dahin bleibt der Mäher stehen.",
+            "name": "Firmware nicht fertig"
+          },
+          "en": {
+            "fix": "Open the updates and finish the firmware there.",
+            "help": "The firmware of a board has not been checked to the end yet. The mower stays where it is until then.",
+            "name": "Firmware not finished"
+          }
+        }
+      },
       "GNSS_RATE": {
         "class": "cause",
         "description": "The GNSS reports too seldom",
@@ -37056,6 +37487,25 @@
         "resume": "user",
         "severity": "error"
       },
+      "FIRMWARE_LOCKED": {
+        "class": "cause",
+        "description": "The firmware of a board is not finished: the mower stays until the board has proven it",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Öffne die Updates und schließe die Firmware dort ab.",
+            "help": "Die Firmware einer Platine ist noch nicht fertig geprüft. Bis dahin bleibt der Mäher stehen.",
+            "name": "Firmware nicht fertig"
+          },
+          "en": {
+            "fix": "Open the updates and finish the firmware there.",
+            "help": "The firmware of a board has not been checked to the end yet. The mower stays where it is until then.",
+            "name": "Firmware not finished"
+          }
+        }
+      },
       "FOLLOWER_MISSING": {
         "class": "symptom",
         "description": "The path follower does not answer",
@@ -37453,6 +37903,473 @@
         },
         "resume": "user",
         "severity": "error"
+      }
+    },
+    "FIRMWARE": {
+      "ABORTED": {
+        "class": "cause",
+        "description": "Aborted before anything was written",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Starte es noch einmal, wenn du magst.",
+            "help": "Das Update der Firmware wurde vor dem Schreiben abgebrochen.",
+            "name": "Abgebrochen"
+          },
+          "en": {
+            "fix": "Start it again if you like.",
+            "help": "The firmware update was aborted before anything was written.",
+            "name": "Aborted"
+          }
+        }
+      },
+      "BATTERY_LOW": {
+        "class": "cause",
+        "description": "The battery is too low",
+        "fields": {
+          "battery_percentage": "%",
+          "limit": "%"
+        },
+        "resume": "auto",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun, der Mäher lädt weiter.",
+            "help": "Das Update wartet, bis der Akku genug geladen ist.",
+            "name": "Akku zu leer"
+          },
+          "en": {
+            "fix": "Nothing to do, the mower keeps charging.",
+            "help": "The update waits until the battery has charged enough.",
+            "name": "Battery too low"
+          }
+        }
+      },
+      "BOARD_SILENT": {
+        "class": "cause",
+        "description": "A board does not tell its version",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Schreibe ihre Firmware noch einmal. Hilft das nicht, sichere das Protokoll für eine Meldung.",
+            "help": "Eine Platine des Mähers meldet ihre Firmware nicht.",
+            "name": "Platine meldet sich nicht"
+          },
+          "en": {
+            "fix": "Write its firmware again. If that doesn't help, keep the log for a report.",
+            "help": "A board of the mower doesn't report its firmware.",
+            "name": "Board not answering"
+          }
+        }
+      },
+      "BUSY": {
+        "class": "cause",
+        "description": "The mower is busy with something else",
+        "fields": {
+          "state": ""
+        },
+        "resume": "auto",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun, oder beende die Arbeit.",
+            "help": "Das Update wartet, bis der Mäher im Leerlauf ist.",
+            "name": "Mäher arbeitet"
+          },
+          "en": {
+            "fix": "Nothing to do, or end the work.",
+            "help": "The update waits until the mower is idle.",
+            "name": "Mower working"
+          }
+        }
+      },
+      "EMERGENCY": {
+        "class": "cause",
+        "description": "An emergency stops the mower",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Prüfe den Mäher und seine Umgebung und setze dann den Notaus zurück.",
+            "help": "Das Update wartet, bis kein Notaus und keine Neustart-Sperre mehr aktiv ist.",
+            "name": "Notaus"
+          },
+          "en": {
+            "fix": "Check the mower and its surroundings, then reset the emergency.",
+            "help": "The update waits until no emergency and no restart lock is active.",
+            "name": "Emergency"
+          }
+        }
+      },
+      "FIRMWARE_LOCKED": {
+        "class": "cause",
+        "description": "The firmware of a board is not finished: the mower stays until the board has proven it",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Öffne die Updates und schließe die Firmware dort ab.",
+            "help": "Die Firmware einer Platine ist noch nicht fertig geprüft. Bis dahin bleibt der Mäher stehen.",
+            "name": "Firmware nicht fertig"
+          },
+          "en": {
+            "fix": "Open the updates and finish the firmware there.",
+            "help": "The firmware of a board has not been checked to the end yet. The mower stays where it is until then.",
+            "name": "Firmware not finished"
+          }
+        }
+      },
+      "INTERNAL": {
+        "class": "cause",
+        "description": "An error in the updater",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Versuche es erneut. Hilft das nicht, sichere das Protokoll für eine Meldung.",
+            "help": "Im Updater von MowBite OS ist ein Fehler aufgetreten.",
+            "name": "Fehler im Updater"
+          },
+          "en": {
+            "fix": "Try again. If that does not help, keep the log for a report.",
+            "help": "An error happened in the updater of MowBite OS.",
+            "name": "Error in the updater"
+          }
+        }
+      },
+      "JOB_OPEN": {
+        "class": "cause",
+        "description": "A mowing job is unfinished; the planner waits for its end unless reset_jobs, the kernel always",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Mähe den Auftrag zu Ende oder setze ihn zurück. Das Update des Planers kannst du auch mit Zurücksetzen der Aufträge starten.",
+            "help": "Das Update wartet, bis der begonnene Mähauftrag fertig oder zurückgesetzt ist.",
+            "name": "Auftrag offen"
+          },
+          "en": {
+            "fix": "Finish or reset the job. The planner update can also be started with resetting the jobs.",
+            "help": "The update waits until the started mowing job is finished or reset.",
+            "name": "Job open"
+          }
+        }
+      },
+      "KERNEL_CRASH": {
+        "class": "cause",
+        "description": "The kernel of the mower crashed; it holds the mower in every state",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Prüfe den Mäher und seine Umgebung und setze dann den Notaus zurück.",
+            "help": "Das Betriebssystem des Mähers ist abgestürzt und neu gestartet. Das Update wartet, bis der Notaus zurückgesetzt ist.",
+            "name": "Kernel-Absturz"
+          },
+          "en": {
+            "fix": "Check the mower and its surroundings, then reset the emergency.",
+            "help": "The operating system of the mower crashed and restarted. The update waits until the emergency is reset.",
+            "name": "Kernel crash"
+          }
+        }
+      },
+      "NOT_CHARGING": {
+        "class": "cause",
+        "description": "The mower does not charge",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Prüfe, ob die Ladestation Strom hat und der Mäher richtig auf den Kontakten steht.",
+            "help": "Das Update wartet, bis der Mäher lädt.",
+            "name": "Lädt nicht"
+          },
+          "en": {
+            "fix": "Check that the charging station has power and the mower sits properly on the contacts.",
+            "help": "The update waits until the mower charges.",
+            "name": "Not charging"
+          }
+        }
+      },
+      "NO_DOCK_CONTACT": {
+        "class": "cause",
+        "description": "No contact with the docking station",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Fahre den Mäher ins Dock.",
+            "help": "Das Update wartet, bis der Mäher auf den Ladekontakten steht.",
+            "name": "Nicht im Dock"
+          },
+          "en": {
+            "fix": "Drive the mower into the dock.",
+            "help": "The update waits until the mower stands on the charging contacts.",
+            "name": "Not in the dock"
+          }
+        }
+      },
+      "NO_FIRMWARE": {
+        "class": "cause",
+        "description": "The file of the firmware is not on the mower or is not the right one",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Aktualisiere MowBite OS und versuche es noch einmal.",
+            "help": "Die Datei mit der neuen Firmware liegt nicht auf dem Mäher oder passt nicht.",
+            "name": "Firmware nicht vorhanden"
+          },
+          "en": {
+            "fix": "Update MowBite OS, then try again.",
+            "help": "The file with the new firmware isn't on the mower or doesn't match.",
+            "name": "Firmware not there"
+          }
+        }
+      },
+      "NO_HOLD": {
+        "class": "cause",
+        "description": "MowBite OS did not hold the mower for the update",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun, das Update versucht es von selbst weiter.",
+            "help": "MowBite OS konnte den Mäher für das Update nicht anhalten, etwa weil gerade etwas startet.",
+            "name": "Mäher nicht angehalten"
+          },
+          "en": {
+            "fix": "Nothing to do, the update keeps trying automatically.",
+            "help": "MowBite OS couldn't pause the mower for the update, e.g. because something is starting.",
+            "name": "Mower not paused"
+          }
+        }
+      },
+      "OS_TOO_OLD": {
+        "class": "cause",
+        "description": "The bundle needs a newer OS than the one installed",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Aktualisiere zuerst MowBite OS.",
+            "help": "Dieses Update braucht ein neueres MowBite OS. Bis dahin wird es nicht angewendet.",
+            "name": "MowBite OS zu alt"
+          },
+          "en": {
+            "fix": "Update MowBite OS first.",
+            "help": "This update needs a newer MowBite OS. Until then, it won't be applied.",
+            "name": "MowBite OS too old"
+          }
+        }
+      },
+      "SCHEDULED_START": {
+        "class": "cause",
+        "description": "A plan of the schedule starts within 1800 s; MowBite OS grants no hold for an update until then",
+        "fields": {
+          "at": "unix s"
+        },
+        "resume": "auto",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Starte ein Update später erneut von Hand. Ein automatisches Update versucht es in der nächsten Nacht wieder.",
+            "help": "Ein Plan des Zeitplans startet in weniger als 30 Minuten. Das Update wartet höchstens 30 Minuten und endet dann.",
+            "name": "Geplanter Start"
+          },
+          "en": {
+            "fix": "Start an update by hand again later. An automatic update tries again the next night.",
+            "help": "A plan of the schedule starts in less than 30 minutes. The update waits at most 30 minutes, then it ends.",
+            "name": "Scheduled start"
+          }
+        }
+      },
+      "STOP_TEST": {
+        "class": "cause",
+        "description": "STOP was not pressed and released in time after new firmware",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Starte den Test in den Updates noch einmal, drücke dann STOP am Mäher und löse es wieder.",
+            "help": "Nach der neuen Firmware wurde STOP am Mäher nicht rechtzeitig gedrückt und wieder gelöst. Bis dahin bleibt der Mäher stehen.",
+            "name": "STOP-Test offen"
+          },
+          "en": {
+            "fix": "Start the test again in the updates, then press STOP on the mower and release it.",
+            "help": "After the new firmware, STOP on the mower wasn't pressed and released in time. The mower stays where it is until then.",
+            "name": "STOP test open"
+          }
+        }
+      },
+      "UNFINISHED": {
+        "class": "cause",
+        "description": "An update did not finish; the mower goes back to the revision before it first",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Warte kurz, der Mäher kehrt von selbst zur vorigen Version zurück.",
+            "help": "Ein früheres Update wurde nicht beendet.",
+            "name": "Update nicht beendet"
+          },
+          "en": {
+            "fix": "Wait a moment, the mower goes back to the version before automatically.",
+            "help": "An earlier update did not finish.",
+            "name": "Update not finished"
+          }
+        }
+      },
+      "WRITE_FAILED": {
+        "class": "cause",
+        "description": "The firmware did not get onto the board, or the board does not work with it as it should",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Schreibe sie noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "help": "Die Firmware wurde nicht richtig geschrieben, oder die Platine arbeitet damit nicht richtig.",
+            "name": "Firmware nicht geschrieben"
+          },
+          "en": {
+            "fix": "Write it again. If it stays so, keep the log for a report.",
+            "help": "The firmware wasn't written properly, or the board doesn't work properly with it.",
+            "name": "Firmware not written"
+          }
+        }
+      }
+    },
+    "FIRMWARE_FAILED": {
+      "BOARD_SILENT": {
+        "class": "cause",
+        "description": "A board does not tell its version",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Schreibe ihre Firmware noch einmal. Hilft das nicht, sichere das Protokoll für eine Meldung.",
+            "help": "Eine Platine des Mähers meldet ihre Firmware nicht.",
+            "name": "Platine meldet sich nicht"
+          },
+          "en": {
+            "fix": "Write its firmware again. If that doesn't help, keep the log for a report.",
+            "help": "A board of the mower doesn't report its firmware.",
+            "name": "Board not answering"
+          }
+        }
+      },
+      "FIRMWARE_LOCKED": {
+        "class": "cause",
+        "description": "The firmware of a board is not finished: the mower stays until the board has proven it",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Öffne die Updates und schließe die Firmware dort ab.",
+            "help": "Die Firmware einer Platine ist noch nicht fertig geprüft. Bis dahin bleibt der Mäher stehen.",
+            "name": "Firmware nicht fertig"
+          },
+          "en": {
+            "fix": "Open the updates and finish the firmware there.",
+            "help": "The firmware of a board has not been checked to the end yet. The mower stays where it is until then.",
+            "name": "Firmware not finished"
+          }
+        }
+      },
+      "INTERNAL": {
+        "class": "cause",
+        "description": "An error in the updater",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Versuche es erneut. Hilft das nicht, sichere das Protokoll für eine Meldung.",
+            "help": "Im Updater von MowBite OS ist ein Fehler aufgetreten.",
+            "name": "Fehler im Updater"
+          },
+          "en": {
+            "fix": "Try again. If that does not help, keep the log for a report.",
+            "help": "An error happened in the updater of MowBite OS.",
+            "name": "Error in the updater"
+          }
+        }
+      },
+      "NO_FIRMWARE": {
+        "class": "cause",
+        "description": "The file of the firmware is not on the mower or is not the right one",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Aktualisiere MowBite OS und versuche es noch einmal.",
+            "help": "Die Datei mit der neuen Firmware liegt nicht auf dem Mäher oder passt nicht.",
+            "name": "Firmware nicht vorhanden"
+          },
+          "en": {
+            "fix": "Update MowBite OS, then try again.",
+            "help": "The file with the new firmware isn't on the mower or doesn't match.",
+            "name": "Firmware not there"
+          }
+        }
+      },
+      "STOP_TEST": {
+        "class": "cause",
+        "description": "STOP was not pressed and released in time after new firmware",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Starte den Test in den Updates noch einmal, drücke dann STOP am Mäher und löse es wieder.",
+            "help": "Nach der neuen Firmware wurde STOP am Mäher nicht rechtzeitig gedrückt und wieder gelöst. Bis dahin bleibt der Mäher stehen.",
+            "name": "STOP-Test offen"
+          },
+          "en": {
+            "fix": "Start the test again in the updates, then press STOP on the mower and release it.",
+            "help": "After the new firmware, STOP on the mower wasn't pressed and released in time. The mower stays where it is until then.",
+            "name": "STOP test open"
+          }
+        }
+      },
+      "WRITE_FAILED": {
+        "class": "cause",
+        "description": "The firmware did not get onto the board, or the board does not work with it as it should",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Schreibe sie noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "help": "Die Firmware wurde nicht richtig geschrieben, oder die Platine arbeitet damit nicht richtig.",
+            "name": "Firmware nicht geschrieben"
+          },
+          "en": {
+            "fix": "Write it again. If it stays so, keep the log for a report.",
+            "help": "The firmware wasn't written properly, or the board doesn't work properly with it.",
+            "name": "Firmware not written"
+          }
+        }
       }
     },
     "GEOMETRY_CHANGED": {
@@ -38581,6 +39498,25 @@
         "resume": "user",
         "severity": "warning"
       },
+      "FIRMWARE_LOCKED": {
+        "class": "cause",
+        "description": "The firmware of a board is not finished: the mower stays until the board has proven it",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Öffne die Updates und schließe die Firmware dort ab.",
+            "help": "Die Firmware einer Platine ist noch nicht fertig geprüft. Bis dahin bleibt der Mäher stehen.",
+            "name": "Firmware nicht fertig"
+          },
+          "en": {
+            "fix": "Open the updates and finish the firmware there.",
+            "help": "The firmware of a board has not been checked to the end yet. The mower stays where it is until then.",
+            "name": "Firmware not finished"
+          }
+        }
+      },
       "HOLD": {
         "class": "cause",
         "description": "An update holds the mower: nothing starts until it is done",
@@ -38953,6 +39889,25 @@
         "fields": {},
         "resume": "user",
         "severity": "error"
+      },
+      "FIRMWARE_LOCKED": {
+        "class": "cause",
+        "description": "The firmware of a board is not finished: the mower stays until the board has proven it",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Öffne die Updates und schließe die Firmware dort ab.",
+            "help": "Die Firmware einer Platine ist noch nicht fertig geprüft. Bis dahin bleibt der Mäher stehen.",
+            "name": "Firmware nicht fertig"
+          },
+          "en": {
+            "fix": "Open the updates and finish the firmware there.",
+            "help": "The firmware of a board has not been checked to the end yet. The mower stays where it is until then.",
+            "name": "Firmware not finished"
+          }
+        }
       },
       "FOLLOWER_MISSING": {
         "class": "symptom",
@@ -39757,6 +40712,25 @@
         "fields": {},
         "resume": "user",
         "severity": "error"
+      },
+      "FIRMWARE_LOCKED": {
+        "class": "cause",
+        "description": "The firmware of a board is not finished: the mower stays until the board has proven it",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Öffne die Updates und schließe die Firmware dort ab.",
+            "help": "Die Firmware einer Platine ist noch nicht fertig geprüft. Bis dahin bleibt der Mäher stehen.",
+            "name": "Firmware nicht fertig"
+          },
+          "en": {
+            "fix": "Open the updates and finish the firmware there.",
+            "help": "The firmware of a board has not been checked to the end yet. The mower stays where it is until then.",
+            "name": "Firmware not finished"
+          }
+        }
       },
       "HOLD": {
         "class": "cause",
@@ -40740,6 +41714,25 @@
             "fix": "Release the emergency stop, then start the step.",
             "help": "This step restarts MowBite OS or turns the wheels. That takes a mower without an emergency stop.",
             "name": "Emergency stop is on"
+          }
+        }
+      },
+      "FIRMWARE_LOCKED": {
+        "class": "cause",
+        "description": "The firmware of a board is not finished: no step moves or restarts the OS",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Öffne die Updates und schließe die Firmware dort ab.",
+            "help": "Die Firmware einer Platine ist noch nicht fertig geprüft.",
+            "name": "Firmware nicht fertig"
+          },
+          "en": {
+            "fix": "Open the updates and finish the firmware there.",
+            "help": "The firmware of a board has not been checked to the end yet.",
+            "name": "Firmware not finished"
           }
         }
       },
@@ -43264,6 +44257,25 @@
           }
         }
       },
+      "FIRMWARE_LOCKED": {
+        "class": "cause",
+        "description": "The firmware of a board is not finished: the mower stays until the board has proven it",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Öffne die Updates und schließe die Firmware dort ab.",
+            "help": "Die Firmware einer Platine ist noch nicht fertig geprüft. Bis dahin bleibt der Mäher stehen.",
+            "name": "Firmware nicht fertig"
+          },
+          "en": {
+            "fix": "Open the updates and finish the firmware there.",
+            "help": "The firmware of a board has not been checked to the end yet. The mower stays where it is until then.",
+            "name": "Firmware not finished"
+          }
+        }
+      },
       "HOST_TOO_OLD": {
         "class": "cause",
         "description": "The bundle needs a newer mowbite-host than the one installed",
@@ -43707,6 +44719,25 @@
           }
         }
       },
+      "BOARD_SILENT": {
+        "class": "cause",
+        "description": "A board does not tell its version",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Schreibe ihre Firmware noch einmal. Hilft das nicht, sichere das Protokoll für eine Meldung.",
+            "help": "Eine Platine des Mähers meldet ihre Firmware nicht.",
+            "name": "Platine meldet sich nicht"
+          },
+          "en": {
+            "fix": "Write its firmware again. If that doesn't help, keep the log for a report.",
+            "help": "A board of the mower doesn't report its firmware.",
+            "name": "Board not answering"
+          }
+        }
+      },
       "BUSY": {
         "class": "cause",
         "description": "The mower is busy with something else",
@@ -43782,6 +44813,44 @@
             "fix": "Try again. If it stays, keep the log for a report.",
             "help": "The mower couldn't apply the setting.",
             "name": "Failed"
+          }
+        }
+      },
+      "FIRMWARE_CONFIRM_NEEDED": {
+        "class": "cause",
+        "description": "New firmware for a board only with confirm, which the dialog of the app sends",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Starte das Update der Firmware in der MowBite-App.",
+            "help": "Während die Firmware geschrieben wird, steht der Mäher. Das braucht eine Bestätigung in der App.",
+            "name": "Bestätigung fehlt"
+          },
+          "en": {
+            "fix": "Start the firmware update in the MowBite app.",
+            "help": "The mower stands while the firmware is written, so it needs a confirmation in the app.",
+            "name": "Confirmation missing"
+          }
+        }
+      },
+      "FIRMWARE_LOCKED": {
+        "class": "cause",
+        "description": "The firmware of a board is not finished: the mower stays until the board has proven it",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Öffne die Updates und schließe die Firmware dort ab.",
+            "help": "Die Firmware einer Platine ist noch nicht fertig geprüft. Bis dahin bleibt der Mäher stehen.",
+            "name": "Firmware nicht fertig"
+          },
+          "en": {
+            "fix": "Open the updates and finish the firmware there.",
+            "help": "The firmware of a board has not been checked to the end yet. The mower stays where it is until then.",
+            "name": "Firmware not finished"
           }
         }
       },
@@ -44034,6 +45103,25 @@
           }
         }
       },
+      "NO_FIRMWARE": {
+        "class": "cause",
+        "description": "The file of the firmware is not on the mower or is not the right one",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Aktualisiere MowBite OS und versuche es noch einmal.",
+            "help": "Die Datei mit der neuen Firmware liegt nicht auf dem Mäher oder passt nicht.",
+            "name": "Firmware nicht vorhanden"
+          },
+          "en": {
+            "fix": "Update MowBite OS, then try again.",
+            "help": "The file with the new firmware isn't on the mower or doesn't match.",
+            "name": "Firmware not there"
+          }
+        }
+      },
       "NO_HOLD": {
         "class": "symptom",
         "description": "MowBite OS did not hold the mower for the update",
@@ -44164,6 +45252,25 @@
             "fix": "Install the latest kernel update if there is one.",
             "help": "The system of this mower can't do remote access.",
             "name": "Remote access not possible"
+          }
+        }
+      },
+      "OS_TOO_OLD": {
+        "class": "cause",
+        "description": "The bundle needs a newer OS than the one installed",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Aktualisiere zuerst MowBite OS.",
+            "help": "Dieses Update braucht ein neueres MowBite OS. Bis dahin wird es nicht angewendet.",
+            "name": "MowBite OS zu alt"
+          },
+          "en": {
+            "fix": "Update MowBite OS first.",
+            "help": "This update needs a newer MowBite OS. Until then, it won't be applied.",
+            "name": "MowBite OS too old"
           }
         }
       },
@@ -48717,6 +49824,7 @@
     "version/json",
     "mowbite/bridge/status",
     "mowbite/hold",
+    "mowbite/host/firmware",
     "mowbite/host/remote",
     "mowbite/host/status",
     "mowbite/update/status",

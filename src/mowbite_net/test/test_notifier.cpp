@@ -249,6 +249,16 @@ TEST(Notifier, OnceEvents) {
   EXPECT_EQ(out[4].message, "Robi didn't start mowing: something new.");
 }
 
+TEST(Notifier, FirmwareThatFailed) {
+  Notifier n = Make();
+  n.OnEvent({{"type", "FIRMWARE_FAILED"}, {"board", "chassis"}, {"reason", "BOARD_SILENT"}}, 0);
+  n.OnEvent({{"type", "FIRMWARE_UPDATED"}, {"board", "chassis"}}, 0);
+  const std::vector<Push> out = n.Take();
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(out[0].title, "Firmware not finished");
+  EXPECT_NE(out[0].message.find("Board not answering"), std::string::npos) << out[0].message;
+}
+
 TEST(Notifier, DataLimitAt80AndAt100) {
   Notifier n = Make();
   n.OnEvent({{"type", "CELLULAR_LIMIT"}, {"percent", 80}, {"month", "2026-12"}, {"used_mb", 400}, {"limit_mb", 500}},

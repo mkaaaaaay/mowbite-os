@@ -249,6 +249,42 @@ std::vector<Field> RemoteFields() {
           Integer("port", "The MQTT port for away from home (WebSocket) at name and address", true)};
 }
 
+// mowbite/host/firmware and the answer of firmware.get.
+std::vector<Field> FirmwareFields() {
+  return {Rows("boards", "Every board with firmware of its own",
+               {Text("board", "rtk (positioning), chassis (drive) or cutter (blade)", true,
+                     {"rtk", "chassis", "cutter"}),
+                Nullable(Text("running", "The version it told the OS last, null while it tells none", true)),
+                Nullable(Text("offered", "The version firmware.update writes, null for none. While locked names the "
+                                         "board, or none, also the same version once more", true)),
+                Bool("missing", "A newer version is known, but its file is not on the mower", true)}),
+          Nullable(Object("job", "The firmware on its way, null for none",
+                          {Nullable(Text("board", "The board, null when only the test runs and it is not known", true)),
+                           Nullable(Text("to", "The version, null when it is not known", true)),
+                           Text("phase", "gate (waits, reason says for what), stopping (MowBite OS stops), connect, "
+                                         "write, verify, start, wait (the board), starting (MowBite OS starts and "
+                                         "hears the boards), stop_test (the owner presses STOP on the mower once and "
+                                         "releases it); wait also while the OS still watches the link after it",
+                                true, {"gate", "stopping", "connect", "write", "verify", "start", "wait", "starting",
+                                       "stop_test"}),
+                           Nullable(Integer("percent", "%, of phase write, null elsewhere", true)),
+                           Nullable(Integer("round", "Which try of the write, null elsewhere", true)),
+                           Nullable(Text("reason", "With gate: a reason of FIRMWARE", true))})),
+          Nullable(Object("locked", "The mower stays where it is until this is done, null when it may drive",
+                          {Nullable(Text("board", "The board to finish: every other one is refused with "
+                                                  "FIRMWARE_LOCKED. null: any may be the one, suggest a board with "
+                                                  "running null", true)),
+                           Nullable(Text("reason", "Why, a reason of FIRMWARE; STOP_TEST: firmware.stop_test "
+                                                   "is enough. null while a job runs or it is not known", true))})),
+          Nullable(Object("last", "The last firmware.update, null for none",
+                          {Nullable(Text("board", "The board", true)),
+                           Nullable(Text("from", "The version before, null when it told none", true)),
+                           Nullable(Text("to", "The version", true)),
+                           Text("result", "refused: nothing was written", true, {"done", "refused", "failed"}),
+                           Nullable(Text("reason", "A reason of FIRMWARE, null with done", true)),
+                           Integer("t", "When (unix s)", true)}))};
+}
+
 const char kCameraOffered[] = "with at least one camera";
 
 // openmower.*: on mowers with the MowBite Updater beside the OS (a compose stack), never on the Tron.
@@ -2606,6 +2642,27 @@ const std::vector<Method>& Methods() {
        "Signs the mower out, switches it off and deletes its key. Without the internet the account keeps the device "
        "until its owner deletes it there",
        NoParams(), Object("result", "As host.remote_get", RemoteFields()), kRemoteOffered},
+      {"firmware.get", "mowbite_host",
+       "Tron only: the firmware of the boards. mowbite/host/firmware shows the same, retained. UNSUPPORTED on other "
+       "mowers, which do not have the topic either",
+       NoParams(), Object("result", "The firmware", FirmwareFields()), kHostOffered},
+      {"firmware.update", "mowbite_host",
+       "Tron only: writes the offered firmware of one board, only with confirm. It waits for the gate of a kernel "
+       "update (on the contacts, charging, 50 %), stops MowBite OS, writes for about a minute and starts it again; it "
+       "cannot be aborted from the write on. Then the mower stays locked until the new firmware has proven itself: every board "
+       "tells its version, the link is clean for 60 s, and STOP was pressed and released once at the mower (not for "
+       "rtk). While it is locked every start is refused with FIRMWARE_LOCKED. Refused right away with "
+       "FIRMWARE_CONFIRM_NEEDED, NO_NEWER, NO_FIRMWARE, BOARD_SILENT, FIRMWARE_LOCKED (another board comes first), "
+       "OS_TOO_OLD, BUSY or UNSUPPORTED",
+       Object("params", "Which board",
+              {Text("board", "As in boards of firmware.get", true, {"rtk", "chassis", "cutter"}),
+               Bool("confirm", "true: the owner saw that the mower stands meanwhile and must not lose power", true)}),
+       Object("result", "Answered before it starts; the rest comes in mowbite/host/firmware", {}), kHostOffered},
+      {"firmware.stop_test", "mowbite_host",
+       "Tron only: begins the test of a written firmware once more, after its time (3 min for STOP) ran out. "
+       "FIRMWARE_LOCKED while a board is not whole: firmware.update has to write it again; NOT_UPDATING when no "
+       "firmware waits for its test",
+       NoParams(), Object("result", "Answered before the test", {}), kHostOffered},
   };
   return methods;
 }
@@ -2688,7 +2745,8 @@ const std::vector<SoundSituation>& SoundSituations() {
 
 bool HomeOnly(const std::string& method) {
   static const std::set<std::string> methods = {
-      "calibration.start", "docking.test",        "host.hotspot_set",       "host.ssh",
+      "calibration.start", "docking.test",        "firmware.get",          "firmware.stop_test",
+      "firmware.update",   "host.hotspot_set",    "host.ssh",
       "host.wifi_set",     "manual_mowing.alive", "manual_mowing.blade_on", "manual_mowing.start",
       "setup.answer",      "setup.keep",          "setup.platform.set",     "setup.ports.listen",
       "setup.reset",       "setup.skip",          "setup.start"};
@@ -2713,7 +2771,8 @@ const std::vector<std::string>& ReadableTopics() {
       "actions/json",           "capabilities/json",        "events/json",             "keep_out/json",
       "map/json",               "map_overlay/json",         "params/json",             "position/json",
       "robot_state/json",       "sensor_infos/json",        "sensors/#",               "setup/json",
-      "version/json",           "mowbite/bridge/status",    "mowbite/hold",            "mowbite/host/remote",
+      "version/json",           "mowbite/bridge/status",    "mowbite/hold",            "mowbite/host/firmware",
+      "mowbite/host/remote",
       "mowbite/host/status",    "mowbite/update/status",    "mowbite/planner/progress", "mowbite/schedule/ready",
       "mowbite/sound/talk"};
   return topics;

@@ -191,6 +191,15 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
           {"Blade off: end",
            "End, for example from Home Assistant, switched the blade off. The mower stays in manual mowing.",
            "Switch the blade on again to go on mowing."}}}}},
+      {"ABORTED",
+       {"Aborted before anything was written",
+        {},
+        {{"de",
+          {"Abgebrochen", "Das Update der Firmware wurde vor dem Schreiben abgebrochen.",
+           "Starte es noch einmal, wenn du magst."}},
+         {"en",
+          {"Aborted", "The firmware update was aborted before anything was written.",
+           "Start it again if you like."}}}}},
       {"ALIVE_TIMEOUT",
        {"No sign of the app within the lease of the blade",
         {},
@@ -1105,6 +1114,39 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
           {"Only at home", "This works only at home in the Wi-Fi, not from away.",
            "Connect to the mower at home. After an emergency look first why STOP was pressed or the mower was "
            "lifted."}}}}},
+      {"BOARD_SILENT",
+       {"A board does not tell its version",
+        {},
+        {{"de",
+          {"Platine meldet sich nicht",
+           "Eine Platine des Mähers meldet ihre Firmware nicht.",
+           "Schreibe ihre Firmware noch einmal. Hilft das nicht, sichere das Protokoll für eine Meldung."}},
+         {"en",
+          {"Board not answering",
+           "A board of the mower doesn't report its firmware.",
+           "Write its firmware again. If that doesn't help, keep the log for a report."}}}}},
+      {"FIRMWARE_CONFIRM_NEEDED",
+       {"New firmware for a board only with confirm, which the dialog of the app sends",
+        {},
+        {{"de",
+          {"Bestätigung fehlt",
+           "Während die Firmware geschrieben wird, steht der Mäher. Das braucht eine Bestätigung in der App.",
+           "Starte das Update der Firmware in der MowBite-App."}},
+         {"en",
+          {"Confirmation missing",
+           "The mower stands while the firmware is written, so it needs a confirmation in the app.",
+           "Start the firmware update in the MowBite app."}}}}},
+      {"FIRMWARE_LOCKED",
+       {"The firmware of a board is not finished: the mower stays until the board has proven it",
+        {},
+        {{"de",
+          {"Firmware nicht fertig",
+           "Die Firmware einer Platine ist noch nicht fertig geprüft. Bis dahin bleibt der Mäher stehen.",
+           "Öffne die Updates und schließe die Firmware dort ab."}},
+         {"en",
+          {"Firmware not finished",
+           "The firmware of a board has not been checked to the end yet. The mower stays where it is until then.",
+           "Open the updates and finish the firmware there."}}}}},
       {"HOLD",
        {"An update holds the mower: nothing starts until it is done",
         {Integer("until", "unix s", "When the hold of the logic ends; none for the hold of the driver")}}},
@@ -1307,6 +1349,41 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "No update is running that could be stopped.",
            "Nothing to do."}}}}},
       {"NO_ANSWER", {"No answer in time", {}}},
+      {"NO_FIRMWARE",
+       {"The file of the firmware is not on the mower or is not the right one",
+        {},
+        {{"de",
+          {"Firmware nicht vorhanden",
+           "Die Datei mit der neuen Firmware liegt nicht auf dem Mäher oder passt nicht.",
+           "Aktualisiere MowBite OS und versuche es noch einmal."}},
+         {"en",
+          {"Firmware not there",
+           "The file with the new firmware isn't on the mower or doesn't match.",
+           "Update MowBite OS, then try again."}}}}},
+      {"STOP_TEST",
+       {"STOP was not pressed and released in time after new firmware",
+        {},
+        {{"de",
+          {"STOP-Test offen",
+           "Nach der neuen Firmware wurde STOP am Mäher nicht rechtzeitig gedrückt und wieder gelöst. "
+           "Bis dahin bleibt der Mäher stehen.",
+           "Starte den Test in den Updates noch einmal, drücke dann STOP am Mäher und löse es wieder."}},
+         {"en",
+          {"STOP test open",
+           "After the new firmware, STOP on the mower wasn't pressed and released in time. "
+           "The mower stays where it is until then.",
+           "Start the test again in the updates, then press STOP on the mower and release it."}}}}},
+      {"WRITE_FAILED",
+       {"The firmware did not get onto the board, or the board does not work with it as it should",
+        {},
+        {{"de",
+          {"Firmware nicht geschrieben",
+           "Die Firmware wurde nicht richtig geschrieben, oder die Platine arbeitet damit nicht richtig.",
+           "Schreibe sie noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung."}},
+         {"en",
+          {"Firmware not written",
+           "The firmware wasn't written properly, or the board doesn't work properly with it.",
+           "Write it again. If it stays so, keep the log for a report."}}}}},
       {"NO_HOLD",
        {"MowBite OS did not hold the mower for the update",
         {},
@@ -2617,6 +2694,8 @@ std::vector<EventEntry> Classified(std::vector<EventEntry> entries) {
 
 }  // namespace
 
+std::vector<ReasonEntry> FirmwareFailures();
+
 const std::vector<EventEntry>& Events() {
   static const std::vector<EventEntry> events = Classified({
       Event("BOOTED", "bridge", "The OS started; sent again with the same id after the first connect"),
@@ -2675,6 +2754,18 @@ const std::vector<EventEntry>& Events() {
              Text("revision", "The base system that fell back, as revision in update.status", true),
              Text("severity", "Always warning", true, {"warning"}), Text("resume", "Always auto", true, {"auto"})},
             BaseFallbackReasons(), "warning", "auto"),
+      Event("FIRMWARE_UPDATED", "host", "Tron: a board runs new firmware and has proven it, the mower may drive again",
+            {Text("board", "The board, as in firmware.get", true),
+             Nullable(Text("from", "The version before, null when it told none", true)),
+             Nullable(Text("to", "The version now, null when only the test was done again", true)),
+             Text("severity", "Always info", true, {"info"}), Text("resume", "Always auto", true, {"auto"})},
+            {}, "info", "auto"),
+      Event("FIRMWARE_FAILED", "host",
+            "Tron: new firmware for a board did not get through; locked of firmware.get tells whether the mower stays",
+            {Text("board", "The board, as in firmware.get", true),
+             Text("reason", "Why: a fixed name in capitals", true),
+             Text("severity", "Always error", true, {"error"}), Text("resume", "Always user", true, {"user"})},
+            FirmwareFailures(), "error", "user"),
       Event("CELLULAR_LIMIT", "host",
             "The data of the month over the modem reached 80 % of limit_mb, or the limit itself (100 %): then they stop "
             "until the next month, so a push of it may only come over WLAN. Each once a month; pushes and SMS of it "
@@ -2724,6 +2815,7 @@ const std::vector<EventEntry>& Events() {
       Event("MOWING_REFUSED", "logic", "A start of mowing was refused", Rated(true),
             User({{"BUSY", "info"},
                   {"HOLD", "info"},
+                  {"FIRMWARE_LOCKED", "warning"},
                   {"RAIN", "info"},
                   {"ON_DOCK", "info"},
                   {"STILL_STOPPING", "info"},
@@ -2756,6 +2848,7 @@ const std::vector<EventEntry>& Events() {
       Event("DRIVE_REFUSED", "logic", "A drive (to a point or home) was refused", Rated(true),
             User({{"BUSY", "info"},
                   {"HOLD", "info"},
+                  {"FIRMWARE_LOCKED", "warning"},
                   {"ON_DOCK", "info"},
                   {"STILL_STOPPING", "info"},
                   {"ALREADY_THERE", "info"},
@@ -2787,6 +2880,7 @@ const std::vector<EventEntry>& Events() {
               std::vector<ReasonEntry> reasons = {R("POSITION_ACCURACY", "warning", "auto", {{"action", "point"}}),
                                                   R("REVERSING", "info", "auto")};
               for (auto& reason : User({{"HOLD", "info"},
+                                        {"FIRMWARE_LOCKED", "warning"},
                                         {"STILL_SAVING", "info"},
                                         {"EMERGENCY", "error"},
                                         {"STORAGE_NOT_WRITABLE", "error"},
@@ -2812,6 +2906,7 @@ const std::vector<EventEntry>& Events() {
       Event("CALIBRATION_REFUSED", "logic", "A start of the calibration drive was refused", Rated(true),
             CalibrationRefusals({{"BUSY", "info"},
                   {"HOLD", "info"},
+                  {"FIRMWARE_LOCKED", "warning"},
                   {"ON_DOCK", "info"},
                   {"STILL_STOPPING", "info"},
                   {"EMERGENCY", "error"},
@@ -3667,6 +3762,11 @@ std::vector<ReasonEntry> UpdateRefusals() {
           R("NO_PREVIOUS", "info", "user"),
           R("KERNEL_CONFIRM_NEEDED", "info", "user"),
           R("BASE_CONFIRM_NEEDED", "info", "user"),
+          R("FIRMWARE_CONFIRM_NEEDED", "info", "user"),
+          R("FIRMWARE_LOCKED", "error", "user"),
+          R("NO_FIRMWARE", "warning", "user"),
+          R("BOARD_SILENT", "error", "user"),
+          R("OS_TOO_OLD", "warning", "user"),
           R("BASE_STILL_NEEDED", "info", "user"),
           R("UNFINISHED", "warning", "user"),
           R("KERNEL_CRASH", "warning", "user"),
@@ -3747,6 +3847,7 @@ std::vector<ReasonEntry> UpdateReasons() {
           R("APP_API_BREAK", "error", "user"),
           R("OS_TOO_OLD", "warning", "user"),
           R("HOST_TOO_OLD", "warning", "user"),
+          R("FIRMWARE_LOCKED", "error", "user"),
           R("PLANNER_INTERFACE", "error", "user"),
           R("PLANNER_DATA", "error", "user"),
           R("UPDATE_NO_SPACE", "error", "user"),
@@ -3755,6 +3856,28 @@ std::vector<ReasonEntry> UpdateReasons() {
           R("INTERNAL", "error", "user"),
           R("ROLLED_BACK_BY_HAND", "info", "user"),
           R("BLOCKED", "info", "user")};
+}
+
+// Why firmware did not get onto a board, or the board did not prove it.
+std::vector<ReasonEntry> FirmwareFailures() {
+  std::vector<ReasonEntry> reasons;
+  for (const char* code : {"BOARD_SILENT", "FIRMWARE_LOCKED", "INTERNAL", "NO_FIRMWARE", "STOP_TEST", "WRITE_FAILED"}) {
+    reasons.push_back(R(code, "error", "user"));
+  }
+  return reasons;
+}
+
+// The same, and why its gate waits or it ended before the write.
+std::vector<ReasonEntry> FirmwareReasons() {
+  const std::set<std::string> gate = {"UNFINISHED",  "EMERGENCY",   "KERNEL_CRASH", "BUSY",
+                                      "NO_HOLD",     "JOB_OPEN",    "NOT_CHARGING", "NO_DOCK_CONTACT",
+                                      "BATTERY_LOW", "OS_TOO_OLD",  "SCHEDULED_START"};
+  std::vector<ReasonEntry> reasons = FirmwareFailures();
+  for (auto& reason : UpdateReasons()) {
+    if (gate.count(reason.code) != 0) reasons.push_back(std::move(reason));
+  }
+  reasons.push_back(R("ABORTED", "info", "user"));
+  return reasons;
 }
 
 std::vector<ReasonEntry> NtripRefusals() {
@@ -3854,6 +3977,7 @@ const std::vector<EventEntry>& Refusals() {
                   {"BUSY", "info"},
                   {"EMERGENCY", "warning"},
                   {"HOLD", "info"},
+                  {"FIRMWARE_LOCKED", "warning"},
                   {"STORAGE_NOT_WRITABLE", "error"},
                   {"NOT_MANUAL", "info"},
                   {"BLADE_HELD", "info"},
@@ -3929,6 +4053,9 @@ const std::vector<EventEntry>& Refusals() {
             "The reasons of update.status: reason in waiting_gate, last.reason and available.blocked.reason; never an "
             "event",
             {Text("reason", "Why: a fixed name in capitals", true)}, UpdateReasons(), "error", "user"),
+      Event("FIRMWARE", "host",
+            "The reasons of firmware.get: reason in job, locked and last; never an event",
+            {Text("reason", "Why: a fixed name in capitals", true)}, FirmwareReasons(), "error", "user"),
       Event("KERNEL_FALLBACK", "host",
             "The reasons of kernel.fallback.reason in update.status, the same as of the event KERNEL_FELL_BACK; never "
             "an event",

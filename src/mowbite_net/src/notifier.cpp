@@ -105,6 +105,9 @@ void Notifier::OnEvent(const json& event, double mono) {
              Say(lang, full ? "data_limit.full" : "data_limit", vars))) {
       out_.back().sms = Say(lang, full ? "data_limit.full.sms" : "data_limit.sms", vars);
     }
+  } else if (type == "FIRMWARE_FAILED") {
+    Once("nav_error", "firmware", "warning", Say(lang, "firmware.title"),
+         Say(lang, "firmware", {{"n", Name()}, {"reason", ReasonName(lang, type, reason, "")}}));
   } else if (type == "MOW_MOTOR_SPINUP_FAILED") {
     spinup_at_ = mono;
     // With emergency picked, its text says it.
