@@ -24,8 +24,8 @@ import time
 import unittest
 
 import rclpy
-from mowbite_msgs.msg import (DriveCommand, HardwareStatus, MqttPublish, RobotState, RpcError, RpcMethods, RpcRequest,
-                              RpcResponse)
+from mowbite_msgs.msg import (DockMarker, DriveCommand, HardwareStatus, MqttPublish, RobotState, RpcError, RpcMethods,
+                              RpcRequest, RpcResponse)
 from rcl_interfaces.msg import Log
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -255,6 +255,8 @@ class TestDockTest(unittest.TestCase):
         self.assertEqual(failed["detail"], "NO_SIGNAL", failed)
         self.assertEqual(p.sources_since(began), set())
         p.flags()
+        # The camera keeps its fault while anybody asks for the marker.
+        time.sleep(DockMarker.REQUEST_HOLD_S)
 
     def test_09_marker_yaw_off_by_4_deg_docks(self):
         # Measured on the Tron: the marker yaw errs by 3 to 4 deg at one place. On the line facing along it, the line of

@@ -242,10 +242,10 @@ class TestHomeDriveOn(unittest.TestCase):
         self.assertEqual(len(p.driven_on(lines)), 1)
         with p.lock:
             track = list(p.track[index:])
-        # Where it stood while the way was planned.
-        stood = next((a for a, b in zip(track, track[1:]) if math.hypot(b["x"] - a["x"], b["y"] - a["y"]) < 0.003),
-                     None)
-        self.assertIsNotNone(stood, track[:20])
+        # Where it was slowest while the way was planned: with the plan there at once it drives on before it stands.
+        early = [(a, b) for a, b in zip(track, track[1:]) if a["t"] <= track[0]["t"] + 1.0]
+        self.assertTrue(early, track[:20])
+        stood = min(early, key=lambda pair: math.hypot(pair[1]["x"] - pair[0]["x"], pair[1]["y"] - pair[0]["y"]))[0]
         self.assertTrue(near - NO_WAY_TO <= stood["x"] <= near + NO_WAY_FROM, stood)
         # Along the loop first, from there to the end of the drive-on less what the follower rounds off.
         on = [t for t in track if stood["x"] - (length - 0.15) <= t["x"] <= stood["x"] and t["y"] > NORTH - 0.3]
