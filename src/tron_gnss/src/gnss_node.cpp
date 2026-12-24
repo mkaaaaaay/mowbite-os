@@ -412,6 +412,10 @@ class GnssNode : public rclcpp::Node {
   }
 
   void OnBoardVersion(const std::string& version) {
+    {
+      std::lock_guard<std::mutex> lock(board_mutex_);
+      board_.OnVersion();
+    }
     if (version == board_version_) return;
     board_version_ = version;
     RCLCPP_INFO(get_logger(), "RTK board has firmware %s", version.c_str());

@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <string>
+#include <vector>
+
 #include "tron_gnss/board_link.h"
 #include "tron_gnss/gnss_tracker.h"
 
@@ -19,6 +22,52 @@ TEST_F(BoardTest, SilentWithoutRtcm) {
   EXPECT_EQ(board.Poll(0), "");
   EXPECT_EQ(board.Poll(100), "");
   EXPECT_FALSE(board.host_correction_age(100));
+}
+
+// Without RTCM too, as a board without NTRIP: three times 10 s apart from the first line on, then no more.
+TEST_F(BoardTest, AsksForTheVersionAtMostThreeTimes) {
+  const std::string ask = kBoardAskVersion;
+  board.OnPortOpened();
+  EXPECT_EQ(board.Poll(50), "");
+  board.OnHeard();
+  std::vector<double> asked;
+  for (int i = 0; i <= 1000; i++) {
+    const std::string out = board.Poll(100.0 + i * 0.1);
+    if (out.empty()) continue;
+    EXPECT_EQ(out, ask);
+    asked.push_back(i * 0.1);
+  }
+  ASSERT_EQ(asked.size(), 3u);
+  for (size_t i = 0; i < 3; i++) EXPECT_NEAR(asked[i], 10.0 * (i + 1), 0.11);
+  // A port opened anew starts over, with nothing before its first line.
+  board.OnPortOpened();
+  EXPECT_EQ(board.Poll(300), "");
+  EXPECT_EQ(board.Poll(320), "");
+  board.OnHeard();
+  EXPECT_EQ(board.Poll(321), "");
+  EXPECT_EQ(board.Poll(331.1), ask);
+}
+
+TEST_F(BoardTest, DoesNotAskABoardThatToldItsVersion) {
+  board.OnPortOpened();
+  board.OnHeard();
+  EXPECT_EQ(board.Poll(0), "");
+  board.OnVersion();
+  for (int i = 0; i <= 500; i++) EXPECT_EQ(board.Poll(i * 0.1), "");
+}
+
+TEST_F(BoardTest, AskingLeavesTheHandshakeAsItIs) {
+  board.OnPortOpened();
+  board.OnHeard();
+  board.OnRtcm(100, 0);
+  EXPECT_EQ(board.Poll(0), kOn);
+  board.OnBoardReport(true, 0.5);
+  board.OnRtcm(100, 9.0);
+  EXPECT_EQ(board.Poll(9.0), kOn);
+  board.OnRtcm(100, 10.0);
+  EXPECT_EQ(board.Poll(10.0), kBoardAskVersion);
+  EXPECT_EQ(board.Poll(13.0), kOn);
+  EXPECT_EQ(board.resets(), 0u);
 }
 
 TEST_F(BoardTest, FirstRtcmGivesOnWithoutResetAndIsHeldUntilOn) {
@@ -41,6 +90,7 @@ TEST_F(BoardTest, FirstRtcmGivesOnWithoutResetAndIsHeldUntilOn) {
 
 TEST_F(BoardTest, KeepAliveEveryFourSecondsWhileRtcmComes) {
   board.OnBoardReport(true, 0);
+  board.OnVersion();
   int ons = 0;
   for (int i = 0; i <= 200; i++) {
     const double now = i * 0.1;
@@ -53,6 +103,7 @@ TEST_F(BoardTest, KeepAliveEveryFourSecondsWhileRtcmComes) {
 
 TEST_F(BoardTest, KeepAliveStopsAfterTheWindowSoTheBoardReturnsToLora) {
   board.OnBoardReport(true, 0);
+  board.OnVersion();
   board.OnRtcm(50, 0);
   EXPECT_EQ(board.Poll(0), kOn);
   EXPECT_EQ(board.Poll(8.0), kOn);

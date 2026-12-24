@@ -1,7 +1,7 @@
 """tron_gnss against fake_tron, whose receiver reports RTK fixed without any RTCM from the host, as with a coupled LoRa
 base of another reference (G24). Without <data_dir>/ntrip.yaml such a fix counts; with it, only once the first NTRIP
 corrections went to the receiver. The test plays mowbite_ntrip: it writes the access file and sends RTCM on gnss/rtcm.
-The driver tells the firmware of the RTK board on gps/board_firmware, latched.
+The driver tells the firmware of the RTK board on gps/board_firmware, latched; the board tells it only when asked first.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_gnss_lora.py
 """
@@ -33,7 +33,7 @@ ACCESS = os.path.join(WORK, "ntrip.yaml")
 FIXED = GnssFix.RTK_FIXED
 FLOAT = GnssFix.RTK_FLOAT
 
-write_json(FLAGS, {})
+write_json(FLAGS, {"rtk_asked": 1})
 
 
 def generate_test_description():
@@ -130,11 +130,20 @@ class TestGnssLora(unittest.TestCase):
 
     def test_4_the_firmware_of_the_board_once_and_again_when_it_changes(self):
         p = self.probe
-        # The board told it seconds ago: only the latched message brings it.
+
+        def asked():
+            with open(LOG) as f:
+                return sum(json.loads(line).get("board") == "version_asked" for line in f)
+
+        self.assertTrue(p.wait(asked, 15), "never asked for the version")
+        # The board answered: only the latched message brings it.
         write_json(FLAGS, {"rtk_firmware": ""})
         time.sleep(1.0)
         p.listen_for_firmware()
         self.assertTrue(p.wait(lambda: p.firmware == ["0.9.50"], 3), p.firmware)
+        # Not asked again after the answer.
+        time.sleep(11.0)
+        self.assertEqual(asked(), 1)
         write_json(FLAGS, {"rtk_firmware": "000957"})
         self.assertTrue(p.wait(lambda: p.firmware == ["0.9.50", "0.9.57"], 10), p.firmware)
         # Told again every 5 s, published only when it differs.

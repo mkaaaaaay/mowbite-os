@@ -8,6 +8,9 @@ void BoardLink::OnPortOpened() {
   heard_ = false;
   active_ = false;
   pending_reset_ = false;
+  version_told_ = false;
+  version_asked_ = 0;
+  next_ask_.reset();
 }
 
 void BoardLink::OnBoardReport(bool on, double now) {
@@ -33,13 +36,22 @@ bool BoardLink::OnRtcm(size_t bytes, double now) {
   return true;
 }
 
+bool BoardLink::AskVersion(double now) {
+  if (!heard_ || version_told_ || version_asked_ >= config_.version_asks) return false;
+  const bool due = next_ask_ && now >= *next_ask_;
+  if (due) version_asked_++;
+  if (due || !next_ask_) next_ask_ = now + config_.version_wait_s;
+  return due;
+}
+
 std::string BoardLink::Poll(double now) {
+  std::string out;
+  if (AskVersion(now)) out += kBoardAskVersion;
   if (!heard_ || !wanted(now)) {
     active_ = false;
     pending_reset_ = false;
-    return {};
+    return out;
   }
-  std::string out;
   if (!active_) {
     active_ = true;
     next_on_ = now;

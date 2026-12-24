@@ -547,6 +547,11 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(board.fix(2.0), (1, None))
         self.assertEqual(board.resets, 1)
 
+    def test_asked_for_the_version(self):
+        board = ft.Board()
+        self.assertEqual(board.feed(0.0, b"$GNVER\r"), [])
+        self.assertEqual(board.feed(0.1, b"\n" + ft.BOARD_ON), [{"board": "version_asked"}, {"board": "on_command"}])
+
 
 class DockTest(unittest.TestCase):
     """The charging station: 1 m behind a mower at the origin facing east, it backs in going west."""
