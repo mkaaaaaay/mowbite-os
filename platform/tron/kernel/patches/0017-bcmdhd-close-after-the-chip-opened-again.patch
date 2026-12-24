@@ -1,11 +1,11 @@
 bcmdhd: the access point closes after the chip opened it again
 
 When wlan0 connects or roams while the access point is open, the chip opens
-the access point anew, mostly within 200 ms, at times after a second. A
-"bss down" before that is lost: the access point then takes no other name
-until the chip starts again, or keeps its old channel. The driver now waits
-for the chip before it closes the access point, at most 1.5 s after wlan0
-came up.
+the access point anew, mostly within 200 ms, at times after more than a
+second. A "bss down" before that is lost: the access point then takes no
+other name until the chip starts again, or keeps its old channel. The driver
+now waits for the chip before it closes the access point, at most 3 s after
+wlan0 came up.
 
 diff --git a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_cfgvif.c b/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_cfgvif.c
 --- a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_cfgvif.c
@@ -27,7 +27,7 @@ diff --git a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_iapsta.c b/driv
  #define STA_EAPOL_TIMEOUT	100
  #define STA_EMPTY_SCAN_MAX	6
  #define AP_RESTART_TIMEOUT	1000
-+#define AP_REOPEN_TIMEOUT	1500
++#define AP_REOPEN_TIMEOUT	3000
  #define AP_TXBCNFRM_TIMEOUT	10000
  #ifdef RXF0OVFL_REINIT_WAR
  #define RXF0OVFL_POLLING_TIMEOUT	1000
@@ -45,7 +45,7 @@ diff --git a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_iapsta.c b/driv
  
 +/*
 + * After wlan0 connects or roams the chip opens the access point anew, seen up
-+ * to 1.1 s later. Closed before that it hangs until the next start of the chip.
++ * to 1.4 s later. Closed before that it hangs until the next start of the chip.
 + * reopen_until: jiffies until which that is awaited, 0 when it is not.
 + */
 +static void
@@ -54,7 +54,7 @@ diff --git a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_iapsta.c b/driv
 +	struct wl_if_info *ap_if;
 +	int i;
 +
-+	for (i=0; i<MAX_IF_NUM; i++) {
++	for (i = 0; i < MAX_IF_NUM; i++) {
 +		ap_if = &apsta_params->if_info[i];
 +		if (ap_if->ifmode == IAP_MODE && wl_get_isam_status(ap_if, AP_CREATED))
 +			WRITE_ONCE(ap_if->reopen_until,

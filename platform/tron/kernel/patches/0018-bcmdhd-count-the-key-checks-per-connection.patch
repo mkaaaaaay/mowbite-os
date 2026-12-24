@@ -1,0 +1,18 @@
+bcmdhd: each connection gets the whole time for its key
+
+After the handshake the driver asks the chip every 50 ms whether the key is
+in place and gives the connection up after a second. The count of these
+questions was kept from one connection to the next, so after some of them a
+connection was given up after 0.2 s. The count now starts anew with each key.
+
+diff --git a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_iapsta.c b/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_iapsta.c
+--- a/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_iapsta.c
++++ b/drivers/net/wireless/rockchip_wlan/rkwifi/bcmdhd/wl_iapsta.c
+@@ -4236,6 +4236,7 @@ wl_ext_in4way_sync_sta(dhd_pub_t *dhd, struct wl_if_info *cur_if,
+ #ifdef KEY_INSTALL_CHECK
+ 			wl_ext_iovar_getint(dev, "wpa_auth", &wpa_auth);
+ 			if (wpa_auth != WPA_AUTH_DISABLED && wpa_auth != WPA_AUTH_PSK) {
++				cur_if->key_install_cnt = 0;
+ 				key_installed = wl_key_installed(cur_if);
+ 			}
+ #endif /* KEY_INSTALL_CHECK */
