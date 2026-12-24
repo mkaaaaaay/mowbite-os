@@ -220,8 +220,9 @@ Field RepeaterStatus() {
             {"off", "repeater"}),
        Text("state", "off, on (the access point is up) or held (wanted, but not up)", true, {"off", "on", "held"}),
        Nullable(Text("reason",
-                     "Why it is held, a reason of HOTSPOT; null while it starts. LOGIN with state off: the login was "
-                     "opened and switched it off")),
+                     "Why it is held, a reason of HOTSPOT; null while it starts. With state off why the mower "
+                     "switched it off, until it is switched on again: LOGIN, the login was opened; ROUTER_SILENT, the "
+                     "router went silent twice within a day")),
        Integer("devices", "Devices at the access point now; nothing else about them is kept")});
 }
 

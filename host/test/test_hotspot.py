@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "..", "boot"))
 sys.path.insert(0, HERE)
-from mowbite_host import Refused, hotspot, nftables, paths  # noqa: E402
+from mowbite_host import Refused, hotspot, nftables, paths, router  # noqa: E402
 from test_cellular import FakeNft  # noqa: E402
 
 CONF = "unit=mowbite-hotspot.service\niface=wlan1\nuplink_wifi=wlan0\n"
@@ -155,16 +155,36 @@ class Contract(unittest.TestCase):
     def test_every_reason_shown_is_one_of_the_interface(self):
         with open(os.path.join(HERE, "..", "..", "src", "mowbite_api", "api.schema.json")) as f:
             reasons = set(json.load(f)["x-reasons"]["HOTSPOT"])
-        self.assertEqual(reasons, {*hotspot.UNIT_REASONS, "LOGIN", "MOWING", "HOT", "NO_FIREWALL"})
+        self.assertEqual(reasons, {*hotspot.UNIT_REASONS, "LOGIN", "MOWING", "HOT", "NO_FIREWALL", "ROUTER_SILENT"})
+
+
+class Watch:
+    """router.Watch as the repeater sees it."""
+
+    def __init__(self):
+        self.silent, self.looks, self.closed = False, 0, 0
+
+    def look(self, now):
+        self.looks += 1
+        return self.silent
+
+    def close(self):
+        self.closed += 1
 
 
 class Run:
-    """systemctl as the host calls it."""
+    """systemctl and nmcli as the host calls them."""
 
     def __init__(self, events):
         self.events = events
+        self.uuid = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
 
     def __call__(self, argv, timeout=30, input=None, env=None):  # noqa: A002 - as command.run
+        if argv == ["nmcli", "-g", "GENERAL.CON-UUID", "device", "show", "wlan0"]:
+            return 0, self.uuid + "\n", ""
+        if argv[0] == "nmcli":
+            self.events.append(" ".join(argv))
+            return 0, "", ""
         assert argv[0] == "systemctl", argv
         self.events.append(" ".join(argv[1:]))
         return 0, "", ""
@@ -205,6 +225,7 @@ class Base(unittest.TestCase):
         self.events = []
         self.run = Run(self.events)
         self.table = Table(self.events, self.paths.hotspot_lease)
+        self.watch = Watch()
         self.login, self.rest, self.setup = "set", True, False
         self.now, self.boot = 1000.0, 50000.0
         # What the unit tells while it runs: (state, reason, devices), written anew as time goes on.
@@ -214,8 +235,8 @@ class Base(unittest.TestCase):
     def make(self):
         return hotspot.Hotspot(self.paths, hotspot.platform(self.paths), self.table,
                                login_state=lambda: self.login, at_rest=lambda: self.rest,
-                               setup_open=lambda: self.setup, run=self.run, clock=lambda: self.now,
-                               boot=lambda: self.boot)
+                               setup_open=lambda: self.setup, run=self.run, watch=self.watch,
+                               clock=lambda: self.now, boot=lambda: self.boot)
 
     def heat(self, degrees, zone=None):
         with open(os.path.join(zone or self.zone, "temp"), "w") as f:
@@ -403,6 +424,112 @@ class Switch(Base):
         self.later(5)
         self.spot.tick()
         self.assertEqual(self.shown()[0], "on")
+
+    def seconds(self, count):
+        """The seconds of the thread; a round every fifth, and at once when the router went silent."""
+        for second in range(1, count + 1):
+            self.later(1)
+            if self.spot.ask_router() or second % 5 == 0:
+                self.spot.tick()
+
+    CONNECT = "nmcli -w 0 connection up uuid 0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0 ifname wlan0"
+
+    def test_a_silent_router_takes_it_off_for_a_while(self):
+        self.switch_on()
+        self.watch.silent = True
+        del self.events[:]
+        self.seconds(1)
+        self.assertEqual(self.shown(), ("held", "ROUTER_SILENT", 0))
+        self.assertIsNone(self.lease())
+        self.assertEqual(self.events, ["rules off, lease there", "--no-block stop mowbite-hotspot.service"])
+        # still silent with the access point gone: the home WLAN is connected anew, once
+        self.seconds(int(hotspot.RECONNECT_S) + 60)
+        self.assertEqual(self.events.count(self.CONNECT), 1)
+        self.watch.silent = False
+        self.seconds(int(hotspot.LOCK_S - hotspot.RECONNECT_S) - 70)
+        self.assertEqual(self.shown(), ("held", "ROUTER_SILENT", 0))
+        self.seconds(15)
+        self.assertEqual(self.shown(), ("on", None, 2))
+        self.assertEqual(self.spot.status()["mode"], "repeater")
+
+    def test_a_router_that_answers_with_the_access_point_gone_needs_no_new_connection(self):
+        self.switch_on()
+        self.watch.silent = True
+        self.seconds(1)
+        self.watch.silent = False
+        self.seconds(60)
+        self.assertNotIn(self.CONNECT, self.events)
+
+    def test_the_home_wlan_is_connected_anew_only_at_rest(self):
+        self.switch_on()
+        self.watch.silent = True
+        self.seconds(1)
+        # a start between the silence and the new connection
+        self.rest = False
+        self.seconds(60)
+        self.assertNotIn(self.CONNECT, self.events)
+        self.rest = True
+        self.seconds(2)
+        self.assertEqual(self.events.count(self.CONNECT), 1)
+
+    def test_it_waits_for_a_router_that_stays_silent(self):
+        self.switch_on()
+        self.watch.silent = True
+        self.seconds(3 * int(hotspot.LOCK_S))
+        self.assertEqual(self.shown(), ("held", "ROUTER_SILENT", 0))
+        self.assertEqual(self.events.count(self.CONNECT), 1)
+        self.watch.silent = False
+        self.seconds(20)
+        self.assertEqual(self.shown(), ("on", None, 2))
+
+    def test_the_second_silence_within_a_day_switches_it_off(self):
+        self.switch_on()
+        self.watch.silent = True
+        self.seconds(1)
+        self.watch.silent = False
+        self.seconds(int(hotspot.LOCK_S) + 5)
+        self.assertEqual(self.shown()[0], "on")
+        self.watch.silent = True
+        self.seconds(1)
+        self.assertEqual(self.shown(), ("off", "ROUTER_SILENT", 0))
+        self.assertEqual(self.spot.status()["mode"], "off")
+        self.assertIsNone(self.lease())
+        # the mower itself still gets its own connection back
+        self.seconds(int(hotspot.RECONNECT_S))
+        self.assertEqual(self.events.count(self.CONNECT), 1)
+        self.watch.silent = False
+        self.seconds(int(hotspot.LOCK_S) + 5)
+        self.assertEqual(self.shown(), ("off", "ROUTER_SILENT", 0))
+        # a new service keeps it
+        self.assertEqual(self.make().status()["reason"], "ROUTER_SILENT")
+        # the owner switches it on again: the next silence is the first one
+        self.switch_on()
+        self.assertEqual(self.shown(), ("on", None, 2))
+        self.watch.silent = True
+        self.seconds(1)
+        self.assertEqual(self.shown(), ("held", "ROUTER_SILENT", 0))
+
+    def test_a_silence_a_day_later_is_the_first_one(self):
+        self.switch_on()
+        self.watch.silent = True
+        self.seconds(1)
+        self.watch.silent = False
+        self.later(hotspot.SILENT_AGAIN_S)
+        self.seconds(10)
+        self.assertEqual(self.shown()[0], "on")
+        self.watch.silent = True
+        self.seconds(1)
+        self.assertEqual(self.shown(), ("held", "ROUTER_SILENT", 0))
+
+    def test_the_router_is_asked_only_while_the_access_point_is_up(self):
+        self.seconds(10)
+        self.assertEqual(self.watch.looks, 0)
+        self.switch_on()
+        self.watch.silent, self.rest = True, False
+        self.spot.tick()
+        self.seconds(10)
+        self.assertEqual((self.watch.looks, self.shown()), (0, ("held", "MOWING", 0)))
+        self.assertGreater(self.watch.closed, 0)
 
     def test_an_opened_login_switches_it_off_for_good(self):
         self.switch_on()

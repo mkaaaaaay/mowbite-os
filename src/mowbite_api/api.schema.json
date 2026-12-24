@@ -12791,7 +12791,7 @@
           "type": "string"
         },
         "reason": {
-          "description": "Why it is held, a reason of HOTSPOT; null while it starts. LOGIN with state off: the login was opened and switched it off",
+          "description": "Why it is held, a reason of HOTSPOT; null while it starts. With state off why the mower switched it off, until it is switched on again: LOGIN, the login was opened; ROUTER_SILENT, the router went silent twice within a day",
           "type": [
             "string",
             "null"
@@ -12850,7 +12850,7 @@
           "type": "string"
         },
         "reason": {
-          "description": "Why it is held, a reason of HOTSPOT; null while it starts. LOGIN with state off: the login was opened and switched it off",
+          "description": "Why it is held, a reason of HOTSPOT; null while it starts. With state off why the mower switched it off, until it is switched on again: LOGIN, the login was opened; ROUTER_SILENT, the router went silent twice within a day",
           "type": [
             "string",
             "null"
@@ -30371,11 +30371,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:124",
+  "$id": "urn:mowbite-os:api:125",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 124,
+  "x-api": 125,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -35381,6 +35381,32 @@
             "name": "Wi-Fi extender paused"
           }
         }
+      },
+      "ROUTER_SILENT": {
+        "class": "cause",
+        "description": "The home WLAN is connected, but the router does not answer the mower: the repeater is off for 10 minutes and until it answers; the second time within a day it is switched off",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Er kommt nach 10 Minuten zurück, sobald der Router antwortet. Beim zweiten Mal an einem Tag bleibt er aus, bis du ihn wieder einschaltest.",
+            "help": "Der Mäher war mit deinem Heim-WLAN verbunden, bekam aber keine Antwort vom Router. Der Repeater ist aus, damit deine Geräte nicht ohne Internet am Mäher hängen.",
+            "name": "WLAN-Repeater aus: Router antwortet nicht"
+          },
+          "en": {
+            "fix": "It comes back after 10 minutes, once the router answers. The second time within a day it stays off until you switch it on again.",
+            "help": "The mower was connected to your home Wi-Fi but got no answer from the router. The extender is off so that your devices don't hang on the mower without internet.",
+            "name": "Wi-Fi extender off: router doesn't answer"
+          }
+        },
+        "when": [
+          {
+            "resume": "user",
+            "severity": "warning",
+            "state": "off"
+          }
+        ]
       },
       "SETUP_AP": {
         "class": "cause",

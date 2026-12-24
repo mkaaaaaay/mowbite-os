@@ -482,6 +482,7 @@ class System:
             "uplink_arp": self.open(uplink, ETH_P_ARP),
         }
         self.arp_out = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, 0)
+        self.arp_out.setblocking(False)
 
     @staticmethod
     def open(ifname, proto, program=None):

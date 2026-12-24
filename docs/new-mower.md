@@ -784,6 +784,9 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
     than 15 s counts as a dead unit), `state` (`up`, `held`, or `down`), a `reason` when `held` (`SETUP_AP`,
     `RADAR_CHANNEL`, `NO_UPLINK`, `AP_FAILED`, `HELPER_FAILED`, or `KEY_UNSUPPORTED`), and the connected client count
     with no other client details.
+  - **Router check:** Nothing to do for the platform: while the access point is up, `mowbite-host` pings the router over
+    `uplink_wifi` (`host/mowbite_host/router.py`). A silent router closes the access point, and the home Wi-Fi is
+    connected again through NetworkManager while the mower is at rest.
   - **Reference and test:** Tron uses `mowbite-hotspot.service` and `mowbite-repeater.service` (dedicated user with only
     `CAP_NET_RAW` and `CAP_NET_ADMIN`). Test: `host/test/test_hotspot.py`.
 - **Access from away:** A tunnel into the owner's Tailscale network (`host.remote_*`, `host/mowbite_host/remote.py`),

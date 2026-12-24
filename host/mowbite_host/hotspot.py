@@ -12,6 +12,10 @@ The mower comes first: no repeater without a login that has a password (a login 
 good), while the mower is not at rest, above a temperature of its processor or without the rules. Name and key of the
 home WLAN stay with the unit; nothing about the devices but their number is kept or shown.
 
+While the access point is up the router is asked (router.py): when it goes silent the devices would hang on a mower
+without a way out, so the repeater goes off for a while, at least until the router answers again: they go back to the
+home WLAN, and the mower connects anew. The second time within a day it stays off until the owner switches it on.
+
 One thread does the periodic work (run); set() and status() come from the main loop of the service.
 """
 import collections
@@ -21,7 +25,7 @@ import re
 import threading
 import time
 
-from mowbite_host import Refused, command, files, nftables
+from mowbite_host import Refused, command, files, nftables, router
 
 MODES = ("off", "repeater")
 # The lease is renewed and the rules and the unit are checked this often while the repeater is wanted; the lease
@@ -38,6 +42,12 @@ STATE_GRACE_S = 20.0
 # the interface it is tried again this often.
 LOCK_S = 600.0
 SETUP_RETRY_S = 60.0
+# After a silent router took the repeater off the access point gets this long to go before the home WLAN is connected
+# anew; a second silence within SILENT_AGAIN_S switches the repeater off.
+RECONNECT_S = 10.0
+SILENT_AGAIN_S = 86400.0
+# Why the service itself switches the mode off, until the owner sets it again.
+OFF_REASONS = ("LOGIN", "ROUTER_SILENT")
 # Until the measurements on the device give a value of a platform, a cautious one: the temperature in degrees Celsius
 # above which the repeater goes off. hotspot.conf may name another.
 HOT_C = 70
@@ -93,12 +103,14 @@ def temperature(paths):
 class Hotspot:
     """paths: Paths; platform: Platform; table: nftables.Table of the service; login_state(): "open", "unset" or "set"
     of the login, None while the broker does not run its configuration; at_rest(): the mower is at rest;
-    setup_open(): the setup WLAN is open on the interface; clock, boot: tests give their own."""
+    setup_open(): the setup WLAN is open on the interface; watch: router.Watch of the home WLAN; clock, boot: tests
+    give their own."""
 
     def __init__(self, paths, platform, table, login_state, at_rest, setup_open=lambda: False, run=command.run,
-                 clock=time.monotonic, boot=boottime):
+                 watch=None, clock=time.monotonic, boot=boottime):
         self.paths, self.platform, self.table = paths, platform, table
         self.login_state, self.at_rest, self.setup_open, self.command = login_state, at_rest, setup_open, run
+        self.watch = watch or router.Watch(paths, platform.uplink_wifi)
         self._clock, self._boot = clock, boot
         self.config = os.path.join(paths.hotspot_dir, "config.json")
         self._lock = threading.RLock()
@@ -108,8 +120,9 @@ class Hotspot:
         cfg = files.read_json(self.config) or {}
         # A mode of an older version (its own WLAN for guests) is off: the repeater is switched on anew.
         self._mode = cfg.get("mode") if cfg.get("mode") in MODES else "off"
-        # Why the service itself switched the mode off (LOGIN), until the owner sets it again.
-        self._off_reason = cfg.get("off_reason") if cfg.get("off_reason") == "LOGIN" and self._mode == "off" else None
+        self._off_reason = cfg.get("off_reason") if self._mode == "off" else None
+        if self._off_reason not in OFF_REASONS:
+            self._off_reason = None
         if set(cfg) - {"mode", "off_reason"}:
             self._save()
         # What the status shows: (state, reason, devices).
@@ -122,6 +135,9 @@ class Hotspot:
         self._closed_check = 0.0
         self._started_at = None
         self._locked = None
+        # When the router was found silent last, and when the home WLAN is to be connected anew for it.
+        self._silent_at = None
+        self._reconnect_at = None
         self._due = True
         self._said = None
 
@@ -147,8 +163,9 @@ class Hotspot:
                 raise Refused("LOGIN_OPEN", "the repeater needs the login of the mower with a password")
             self._mode = mode
             self._off_reason = None
-            # The owner asked: a time the repeater was kept off for ends.
+            # The owner asked: a time the repeater was kept off for ends, and a silent router is the first one again.
             self._locked = None
+            self._silent_at = None
             self._save()
             self._due = True
         self._wake.set()
@@ -180,7 +197,8 @@ class Hotspot:
                 due, self._due = self._due, False
             try:
                 # Between two ticks only what switches an open repeater off at once is looked at.
-                if due or now >= next_tick or (self._open and self._why_not(now, quick=True)):
+                if due or now >= next_tick or (self._open and self._why_not(now, quick=True)) \
+                        or self.ask_router():
                     next_tick = now + TICK_S
                     self.tick()
             except Exception as error:  # noqa: BLE001 - the service goes on; without a lease the repeater ends
@@ -225,6 +243,54 @@ class Hotspot:
             return "HOT", f"{hot:.0f} degrees Celsius"
         return None
 
+    def ask_router(self):
+        """Once a second: True when the router went silent under an open repeater, which goes off with the next tick."""
+        now, locked = self._clock(), self._locked
+        held = locked is not None and locked[0] == "ROUTER_SILENT"
+        if self._shown[0] != "on" and not held and self._reconnect_at is None:
+            self.watch.close()
+            return False
+        silent = self.watch.look(now)
+        if not silent:
+            self._reconnect_at = None
+        elif self._reconnect_at is not None and now >= self._reconnect_at and self.at_rest():
+            # Only at rest: others in the home WLAN may still reach a mower whose router is silent.
+            self._reconnect_at = None
+            self._reconnect()
+        if held and silent and locked[1] < now + 2 * TICK_S:
+            # Not up again to a router that is still silent: that would count as the second time.
+            self._lock_for("ROUTER_SILENT", 2 * TICK_S)
+        if self._shown[0] != "on" or not silent:
+            return False
+        again = self._silent_at is not None and now - self._silent_at < SILENT_AGAIN_S
+        self._silent_at = now
+        self._reconnect_at = now + RECONNECT_S
+        if again:
+            self._switch_off("ROUTER_SILENT")
+        else:
+            self._lock_for("ROUTER_SILENT", LOCK_S)
+        return True
+
+    # The home WLAN of the mower once more, as it is.
+    def _reconnect(self):
+        way = self.platform.uplink_wifi
+        self._say("the router is silent: the home WLAN is connected anew")
+        try:
+            code, out, err = self.command(["nmcli", "-g", "GENERAL.CON-UUID", "device", "show", way], timeout=15)
+            if code == 0 and out.strip():
+                code, _, err = self.command(["nmcli", "-w", "0", "connection", "up", "uuid", out.strip(),
+                                             "ifname", way], timeout=15)
+        except OSError as error:
+            code, err = 127, type(error).__name__
+        if code != 0:
+            self._say(f"the home WLAN was not connected anew: {err or code}")
+
+    def _switch_off(self, reason):
+        with self._lock:
+            if self._mode != "off":
+                self._mode, self._off_reason = "off", reason
+                self._save()
+
     def tick(self):
         """One round: the repeater stays or goes up when nothing speaks against it, else it goes or stays down."""
         now = self._clock()
@@ -237,9 +303,7 @@ class Hotspot:
         self._close(text)
         if reason == "LOGIN_OPENED":
             # Opening the login takes every account away: the owner switches the repeater on again behind a new one.
-            with self._lock:
-                self._mode, self._off_reason = "off", "LOGIN"
-                self._save()
+            self._switch_off("LOGIN")
         if self._mode == "off":
             self._show("off", self._off_reason)
         else:

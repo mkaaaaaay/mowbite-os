@@ -615,6 +615,22 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
           {"Blade switched off",
            "The blade was switched off.",
            "Nothing to do."}}}}},
+      {"ROUTER_SILENT",
+       {"The home WLAN is connected, but the router does not answer the mower: the repeater is off for 10 minutes and "
+        "until it answers; the second time within a day it is switched off",
+        {},
+        {{"de",
+          {"WLAN-Repeater aus: Router antwortet nicht",
+           "Der Mäher war mit deinem Heim-WLAN verbunden, bekam aber keine Antwort vom Router. Der Repeater ist aus, "
+           "damit deine Geräte nicht ohne Internet am Mäher hängen.",
+           "Er kommt nach 10 Minuten zurück, sobald der Router antwortet. Beim zweiten Mal an einem Tag bleibt er aus, "
+           "bis du ihn wieder einschaltest."}},
+         {"en",
+          {"Wi-Fi extender off: router doesn't answer",
+           "The mower was connected to your home Wi-Fi but got no answer from the router. The extender is off so that "
+           "your devices don't hang on the mower without internet.",
+           "It comes back after 10 minutes, once the router answers. The second time within a day it stays off until "
+           "you switch it on again."}}}}},
       {"SELECTION_DAMAGED",
        {"The note that selects the kernel could not be read",
         {},
@@ -3777,13 +3793,15 @@ const std::vector<EventEntry>& Refusals() {
                   {"PLATFORM_CONFIG", "error"}}),
             "error", "user"),
       Event("HOTSPOT", "host",
-            "The reason of repeater in mowbite/host/status while it is held, LOGIN also after the login was opened; "
-            "never an event",
+            "The reason of repeater in mowbite/host/status while it is held; LOGIN also after the login was opened, "
+            "ROUTER_SILENT also after the second silence within a day switched it off; state in when is the one of "
+            "repeater; never an event",
             {Text("reason", "Why: a fixed name in capitals", true)},
             {R("LOGIN", "info", "user"), R("MOWING", "info", "auto"), R("HOT", "warning", "auto"),
              R("NO_FIREWALL", "error", "auto"), R("SETUP_AP", "info", "auto"), R("NO_UPLINK", "info", "auto"),
              R("RADAR_CHANNEL", "info", "user"), R("AP_FAILED", "warning", "auto"),
-             R("HELPER_FAILED", "warning", "auto"), R("KEY_UNSUPPORTED", "info", "user")},
+             R("HELPER_FAILED", "warning", "auto"), R("KEY_UNSUPPORTED", "info", "user"),
+             R("ROUTER_SILENT", "warning", "user", {{"state", "off"}}), R("ROUTER_SILENT", "warning", "auto")},
             "info", "auto"),
       Event("REMOTE_ACCESS", "host",
             "The reason in mowbite/host/remote while the way from away is held or not available; never an event",

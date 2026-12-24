@@ -542,9 +542,15 @@ TEST(Catalog, RefusalsOfTheCameraUnlock) {
   EXPECT_EQ(NodeOf("camera.unlock"), "mowbite_camera");
 }
 
+// The repeater comes back by itself unless the second silence of the router switched it off.
+TEST(Catalog, ASilentRouterHoldsTheRepeaterOrSwitchesItOff) {
+  EXPECT_STREQ(RateReason("HOTSPOT", "ROUTER_SILENT", {{"state", "held"}}).resume, "auto");
+  EXPECT_STREQ(RateReason("HOTSPOT", "ROUTER_SILENT", {{"state", "off"}}).resume, "user");
+}
+
 // The reasons the repeater or the way from away is held tell the app in both languages what goes on and what helps.
 TEST(Catalog, ReasonsOfWhatIsHeld) {
-  for (const auto& [name, size] : {std::pair<const char*, size_t>{"HOTSPOT", 10}, {"REMOTE_ACCESS", 5}}) {
+  for (const auto& [name, size] : {std::pair<const char*, size_t>{"HOTSPOT", 12}, {"REMOTE_ACCESS", 5}}) {
     const EventEntry* group = FindReasonGroup(name);
     ASSERT_NE(group, nullptr) << name;
     ASSERT_EQ(group->reasons.size(), size) << name;
