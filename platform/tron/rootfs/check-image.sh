@@ -21,7 +21,8 @@ result() { if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi
 
 test "$(stat -c %s "$IMG")" -eq "$SIZE"; result "size $SIZE B" $?
 /usr/sbin/e2fsck -fn "$IMG" >"$WORK/e2fsck.txt" 2>&1; result "e2fsck clean" $?
-features() { /usr/sbin/dumpe2fs -h "$1" 2>/dev/null | sed -n 's/^Filesystem features: *//p'; }
+# needs_recovery is no feature of the file system: a rootfs read from a mower that ran has it.
+features() { /usr/sbin/dumpe2fs -h "$1" 2>/dev/null | sed -n 's/ needs_recovery//; s/^Filesystem features: *//p'; }
 test "$(features "$IMG")" = "$(features "$REF")"; result "ext4 features as the vendor rootfs" $?
 
 stat_of() { "$DEBUGFS" -c -R "stat $1" "$IMG" 2>/dev/null | sed -n 's/.*Mode: *\([0-7]*\).*/\1/p; s/^User: *\([0-9]*\) *Group: *\([0-9]*\).*/\1:\2/p' | paste -sd' '; }
@@ -222,8 +223,9 @@ sys.exit(not (m["component"] == "host" and isinstance(m["serial"], int) and m["s
     "$TREE/usr/lib/mowbite-host/bundle.json"
 result "seed of mowbite-host with its bundle.json" $?
 (cd "$TREE" && find usr/lib/mowbite-host) | while read -r p; do
-    if [ -d "$TREE/$p" ]; then want="0755 0:0"; else want="0644 0:0"; fi
-    test "$(stat_of "/$p")" = "$want" || echo "  mode or owner: /$p"
+    # Its programs are executable in the repo.
+    if [ -d "$TREE/$p" ] || [ -x "$HERE/../../../host/${p#usr/lib/mowbite-host/}" ]; then want=0755; else want=0644; fi
+    test "$(stat_of "/$p")" = "$want 0:0" || echo "  mode or owner: /$p"
 done > "$WORK/seed.modes"
 test ! -s "$WORK/seed.modes"; result "seed of mowbite-host 0755 and 0644, owned by root" $?
 cat "$WORK/seed.modes"
