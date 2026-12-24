@@ -16,7 +16,9 @@ before the system is chosen.
   base_write.py carry            what the owner sets (SETTINGS, SSH, the password of root) from the running system into
                                  every other one that may still start: going back never opens what was closed since.
                                  Call it after each change; status tells whether they are the same
-  base_write.py deselect         the next start is in the system before; from a confirmed one only once carry is done
+  base_write.py withdraw         takes back a choose: the system on trial starts no more, the confirmed one stays
+  base_write.py deselect         the way back: the next start is in the system before the one that runs (back of
+                                 status); from a confirmed one only once carry is done
   base_write.py cleanup          drop the package and every system but the running, the kept and the selected one;
                                  not while a trial runs
   base_write.py settle           early in each start: note a system whose trial nobody confirmed
@@ -62,19 +64,22 @@ SYSTEMD = "usr/lib/systemd/systemd"
 INIT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "base_init.sh")
 INSTALLED = "usr/sbin/init"
 CONFIRMED = "/run/mowbite/base-confirmed"
+# In a chosen system until it is confirmed: mowbite-update-recover lets MowBite OS start held.
+ON_TRIAL = "/etc/mowbite/base-trial"
 STATUS = "/run/mowbite/base.json"
 # A first installation or a kernel still on its trial: its way back needs the system that runs now.
 TRIALS = ("/etc/mowbite/probezeit", "/etc/mowbite/kernel-trial.json", "/run/mowbite/kernel-trial")
-# In a package it would send the mower into the loader after a few starts.
-FORBIDDEN = ("etc/mowbite/probezeit",)
+# In a package the one would send the mower into the loader after a few starts, the other hold it after each.
+FORBIDDEN = ("etc/mowbite/probezeit", ON_TRIAL.lstrip("/"))
 SHARED = ("opt/mowbite", "opt/mowbite-planner", "opt/mowbite-app", "opt/mowbite-host", "var/lib/mowbite",
           "var/lib/mowbite-host", "var/lib/mowbite-os", "var/lib/mowbite-vision", "usr/lib/modules",
           "etc/NetworkManager/system-connections", "etc/netplan")
 # In each second system: the folders base_init.sh mounts into it. A later host may share more than this one.
 SHARED_LIST = "usr/lib/mowbite/shared"
+KEYS = "root/.ssh"
 # What the owner or the host changes while the mower runs, the same in every system that may start.
 SETTINGS = ("etc/hostname", "etc/localtime", "etc/timezone", "etc/mowbite/os.conf", "etc/mowbite/broker",
-            "etc/mosquitto/mosquitto.conf", "etc/mosquitto/mowbite", "root/.ssh")
+            "etc/mosquitto/mosquitto.conf", "etc/mosquitto/mowbite", KEYS)
 OWN = SETTINGS + ("etc/machine-id", "etc/mowbite/install-id")
 # Changes at any time by itself: copied once, not compared.
 STATE = ("var/lib/NetworkManager", "var/lib/systemd/timesync")
@@ -86,6 +91,8 @@ SSH_SWITCH = ("etc/systemd/system/sockets.target.wants/ssh.socket",
 USERS = ("mowbite", "mowbite-web")
 CAPABILITY = "security.capability"
 PASSWORD = "the password of root"
+# Of a file whose owner has no name: root would make a key count that sshd refused before.
+NOBODY = 65534
 
 
 class Refused(Exception):
@@ -391,7 +398,7 @@ def numbers(root):
 
 
 class Owners:
-    """The owner of a file of one system by name in another one."""
+    """The owner of a file of one system by name in another one, NOBODY for a number without a name."""
 
     def __init__(self, source, target):
         self.source, self.target = numbers(source), numbers(target)
@@ -400,9 +407,9 @@ class Owners:
         out = []
         for which, number in ((0, info.st_uid), (1, info.st_gid)):
             name = next((n for n, x in self.source[which].items() if x == number), None)
-            if name not in self.target[which]:
-                raise Refused("OWN_MISSING", f"the new system has no owner {name or number}")
-            out.append(self.target[which][name])
+            if name is not None and name not in self.target[which]:
+                raise Refused("OWN_MISSING", f"the new system has no owner {name}")
+            out.append(NOBODY if name is None else self.target[which][name])
         return tuple(out)
 
 
@@ -457,6 +464,18 @@ def remove(path):
         os.unlink(path)
 
 
+def each(call, items):
+    """call(item) for every one of items; one that fails holds no other back, the first failure is raised at the end."""
+    failed = None
+    for item in items:
+        try:
+            call(item)
+        except (Refused, OSError) as e:
+            failed = failed or e
+    if failed:
+        raise failed
+
+
 def copy_own(source, target, owners):
     """source, a file, link or folder with all in it, as target with the same owners by name; each file and link takes
     the place of the one before whole or not at all."""
@@ -466,8 +485,7 @@ def copy_own(source, target, owners):
         for name in os.listdir(target):
             if not os.path.lexists(os.path.join(source, name)):
                 remove(os.path.join(target, name))
-        for name in os.listdir(source):
-            copy_own(os.path.join(source, name), os.path.join(target, name), owners)
+        each(lambda name: copy_own(os.path.join(source, name), os.path.join(target, name), owners), os.listdir(source))
         to = target
     else:
         os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -508,27 +526,39 @@ def is_same(source, tree, path, owners):
     a, b = os.path.join(source, path), os.path.join(tree, path)
     if not os.path.lexists(a) or not os.path.lexists(b):
         return os.path.lexists(a) == os.path.lexists(b)
-    return same(a, b, owners)
+    try:
+        return same(a, b, owners)
+    except Refused:
+        return False
 
 
 def different(source, tree, paths):
-    """What of paths, the switch of SSH and the password of root is not the same in both systems."""
+    """What of the password of root, the switch of SSH and paths is not the same in both systems."""
     owners = Owners(source, tree)
-    out = [x for x in (*paths, *SSH_SWITCH) if not is_same(source, tree, x, owners)]
-    return out + [PASSWORD] * (password(source) != password(tree))
+    out = [PASSWORD] * (password(source) != password(tree))
+    return out + [x for x in (*SSH_SWITCH, *paths) if not is_same(source, tree, x, owners)]
 
 
 def bring(source, tree, paths):
-    """paths, the switch of SSH and the password of root as they are in the system source into tree, then compared.
+    """The password of root, the switch of SSH and paths as they are in the system source into tree, then compared.
     Whether anything had to come over."""
     owners, wanted = Owners(source, tree), different(source, tree, paths)
-    for path in wanted:
+
+    def take(path):
         if path == PASSWORD:
             set_password(tree, password(source))
         elif os.path.lexists(os.path.join(source, path)):
-            copy_own(os.path.join(source, path), os.path.join(tree, path), owners)
+            try:
+                copy_own(os.path.join(source, path), os.path.join(tree, path), owners)
+            except (Refused, OSError):
+                # Rather no key than one the owner took back.
+                if path == KEYS:
+                    remove(os.path.join(tree, path))
+                raise
         else:
             remove(os.path.join(tree, path))
+
+    each(take, wanted)
     if wanted and (left := different(source, tree, paths)):
         raise Refused("OWN_MISSING", f"{left[0]} did not come over")
     return bool(wanted)
@@ -675,6 +705,7 @@ def choose(name):
     move_in(p("/"), tree)
     link_vendor(partition(), tree)
     share(tree)
+    write_file(os.path.join(tree, ON_TRIAL.lstrip("/")), b"")
     install_init()
     os.sync()
     write_select([(name, 1, "trial")] + [x for x in read_select() if x[2] == "kept"])
@@ -685,6 +716,7 @@ def confirm(name):
     if running() != name:
         raise Refused("NOT_RUNNING", f"{name} does not run")
     write_select([(name, TRIES, "kept")])
+    remove(p(ON_TRIAL))
     os.makedirs(os.path.dirname(p(CONFIRMED)), exist_ok=True)
     write_file(p(CONFIRMED), b"")
     try:
@@ -700,7 +732,13 @@ def others():
 
 
 def carry():
-    if any([bring(p("/"), tree, SETTINGS) for tree in others()]):
+    brought = []
+    try:
+        each(lambda tree: brought.append(bring(p("/"), tree, SETTINGS)), others())
+    except (Refused, OSError):
+        os.sync()
+        raise
+    if any(brought):
         os.sync()
     return {"same": True}
 
@@ -712,15 +750,22 @@ def all_same():
         return False
 
 
-def deselect():
+def withdraw():
+    refuse_in_trial()
     rows = read_select()
-    if running() and running() == selected("kept"):
+    left = [x for x in rows if x[2] != "trial"]
+    if left != rows:
+        write_select(left)
+    return {"id": left[0][0] if left else None}
+
+
+def deselect():
+    now, rows = running(), read_select()
+    if now and now == selected("kept"):
         carry()
-    kept = [x for x in rows if x[2] == "kept"]
-    if len(kept) == len(rows):
-        kept = []
-    write_select(kept)
-    return {"id": kept[0][0] if kept else None}
+    before = [x for x in rows if x[2] == "kept" and x[0] != now]
+    write_select(before)
+    return {"id": before[0][0] if before else None}
 
 
 def cleanup():
@@ -770,7 +815,8 @@ def status():
 
 
 CALLS = {"stage": (stage, 1), "choose": (choose, 1), "confirm": (confirm, 1), "carry": (carry, 0),
-         "deselect": (deselect, 0), "cleanup": (cleanup, 0), "settle": (settle, 0), "status": (status, 0)}
+         "withdraw": (withdraw, 0), "deselect": (deselect, 0), "cleanup": (cleanup, 0), "settle": (settle, 0),
+         "status": (status, 0)}
 
 
 @contextlib.contextmanager
@@ -801,7 +847,7 @@ def main(args):
             raise Refused("NOT_STAGED", "that is no id")
         if args[0] == "status":
             out = call()
-        elif not os.path.isdir(systems()) and args[0] not in ("stage", "settle"):
+        elif not os.path.isdir(systems()) and args[0] not in ("stage", "settle", "withdraw"):
             raise Refused("NOT_STAGED", "there is no second system")
         else:
             with locked():

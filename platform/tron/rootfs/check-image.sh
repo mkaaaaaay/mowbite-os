@@ -254,6 +254,10 @@ for d in $places; do
 done
 grep -qx 'ConditionPathExists=|/var/lib/mowbite-host/kernel.json' "$TREE/etc/systemd/system/mowbite-update-recover.service"
 result "mowbite-update-recover for a kernel update" $?
+for mark in /var/lib/mowbite-host/base.json /etc/mowbite/base-trial; do
+    grep -qx "ConditionPathExists=|$mark" "$TREE/etc/systemd/system/mowbite-update-recover.service"
+    result "mowbite-update-recover for a base system: $mark" $?
+done
 for mark in kernel-trial kernel-probe; do
     grep -qx "ConditionPathExists=|/run/mowbite/$mark" "$TREE/etc/systemd/system/mowbite-update-recover.service"
     result "mowbite-update-recover for a kernel on trial: $mark" $?

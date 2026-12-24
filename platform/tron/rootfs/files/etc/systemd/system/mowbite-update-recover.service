@@ -5,6 +5,9 @@ ConditionPathExists=|/opt/mowbite-planner/pending
 ConditionPathExists=|/opt/mowbite-app/pending
 # A kernel update waiting for its result: the OS starts held after every restart until then.
 ConditionPathExists=|/var/lib/mowbite-host/kernel.json
+# The same for a base system, and one on trial also without an update (chosen by hand).
+ConditionPathExists=|/var/lib/mowbite-host/base.json
+ConditionPathExists=|/etc/mowbite/base-trial
 # The kernel from the app on trial, also without a kernel update (selected by hand): the OS starts held.
 ConditionPathExists=|/run/mowbite/kernel-trial
 # The kernel of the installer in its trial start.

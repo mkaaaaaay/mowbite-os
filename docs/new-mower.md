@@ -841,7 +841,8 @@ system beside it (Tron), so that no mower needs a cable for it:
 - **Host:** `base` of `update.status` (`host/mowbite_host/base_update.py`) is there once the mark
   `/userdata/mowbite-update/base-updates` exists and a key of `allowed_signers` holds for `mowbite-host`; without the
   mark the app shows nothing and only the installer brings a base. An update starts only with `confirm`, through the
-  gate of a kernel update and never beside one, and `mowbite-update-recover` holds the OS until its result. `publish.py`
+  gate of a kernel update and never beside one. `mowbite-update-recover` holds the OS until its result: its unit runs
+  while `/var/lib/mowbite-host/base.json` or `/etc/mowbite/base-trial` (a system on trial) exists. `publish.py`
   takes the package as component `base`. A bundle or kernel that needs a newer base says so with `BASE_TOO_OLD`: raise
   that number only once every mower with an older base can get the new one without a cable.
 - **Test:** `host/test/test_base_write.py` (writer), `host/test/test_base_update.py` (host, also against the writer).

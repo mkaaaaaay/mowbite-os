@@ -26,7 +26,9 @@ from mowbite_host.paths import PLACES  # noqa: E402
 
 PROGRAMS = os.path.join(HERE, "../mowbite_host/programs")
 MAKE = os.path.join(HERE, "../../platform/tron/rootfs/make-update.py")
-KERNEL_WRITE = os.path.join(HERE, "../../platform/tron/rootfs/files/usr/lib/mowbite/kernel-write")
+FILES = os.path.join(HERE, "../../platform/tron/rootfs/files")
+KERNEL_WRITE = os.path.join(FILES, "usr/lib/mowbite/kernel-write")
+RECOVER = os.path.join(FILES, "etc/systemd/system/mowbite-update-recover.service")
 
 
 def program(name, path):
@@ -450,9 +452,44 @@ class After(Mower):
         self.assertEqual(read(self.root, "systems/select"), f"{second} 1 trial\n{first} 5 kept\n")
         self.call("cleanup")
         self.assertTrue(os.path.isdir(os.path.join(self.root, "systems", first)))
-        self.assertEqual(self.call("deselect"), {"id": first})
+        self.assertEqual(self.call("withdraw"), {"id": first})
+        self.assertEqual(read(self.root, "systems/select"), f"{first} 5 kept\n")
         self.assertEqual(self.call("cleanup")["removed"], [second])
+        # Taken back once more, also with nothing on trial, the confirmed one stays; only the way back leaves it.
+        self.assertEqual(self.call("withdraw"), {"id": first})
+        self.assertEqual(read(self.root, "systems/select"), f"{first} 5 kept\n")
         self.assertEqual(self.call("deselect"), {"id": None})
+        self.assertEqual(read(self.root, "systems/select"), "")
+
+    def test_the_way_back_goes_past_a_trial_that_never_started(self):
+        first = self.chosen()
+        self.runs(first)
+        self.call("confirm", first)
+        self.call("choose", self.staged(self.build({**NEW_FILES, "usr/bin/tool": "newer\n"})))
+        self.assertIsNone(self.call("status")["back"]["id"])
+        self.assertEqual(self.call("deselect"), {"id": None})
+
+    def test_withdraw_before_any_update_and_not_from_the_trial_itself(self):
+        self.assertEqual(self.call("withdraw"), {"id": None})
+        self.chosen()
+        self.assertEqual(self.call("withdraw"), {"id": None})
+        self.chosen()
+        self.runs(self.id)
+        self.refused("TRIAL_RUNNING", "withdraw")
+
+    def test_a_system_on_trial_has_its_mark_until_it_is_confirmed(self):
+        self.chosen()
+        self.assertTrue(os.path.exists(self.tree(bw.ON_TRIAL.lstrip("/"))))
+        self.assertFalse(os.path.lexists(self.root + bw.ON_TRIAL))
+        self.inside(self.id)
+        # The start that counts comes first: cut off in between, the next confirm takes the mark away.
+        with mock.patch.object(bw, "remove", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.call("confirm", self.id)
+        self.assertEqual(read(self.root, "systems/select"), f"{self.id} 5 kept\n")
+        self.call("confirm", self.id)
+        self.assertFalse(os.path.lexists(self.tree(bw.ON_TRIAL.lstrip("/"))))
+        with open(RECOVER) as f:
+            self.assertIn(f"ConditionPathExists=|{bw.ON_TRIAL}\n", f.read())
 
     def test_a_running_or_selected_system_is_not_unpacked_again(self):
         self.chosen()
@@ -602,6 +639,51 @@ class Carry(Mower):
         self.assertEqual(read(self.root, "systems/select"), f"{self.id} 5 kept\n")
         self.assertTrue(self.call("confirm", self.id)["same"])
         self.is_closed(self.root)
+
+    def test_a_file_that_cannot_come_over_holds_nothing_else_back(self):
+        self.confirmed()
+        self.closed()
+        write(self.tree(), {"root/.ssh/authorized_keys": "", "root/.ssh/other": "x\n"})
+        real = bw.copy_own
+
+        def broken(source, target, owners):
+            if source.endswith(("other", "etc/hostname")):
+                raise bw.Refused("OWN_MISSING", "the new system has no owner x")
+            real(source, target, owners)
+        with mock.patch.object(bw, "copy_own", broken):
+            self.refused("OWN_MISSING", "carry")
+            self.assertFalse(self.call("status")["back"]["same"])
+            self.refused("OWN_MISSING", "deselect")
+        self.assertIn("root:!$6$old$hash:20200:", read(self.root, "etc/shadow"))
+        self.assertFalse(os.path.lexists(os.path.join(self.root, self.SWITCH)))
+        self.assertEqual(read(self.root, "etc/mosquitto/mowbite/external.passwd"), "")
+        # The key taken back does not count there either.
+        self.assertFalse(os.path.lexists(os.path.join(self.root, "root/.ssh")))
+        self.assertEqual(self.call("carry"), {"same": True})
+        self.assertEqual(read(self.root, "root/.ssh/other"), "x\n")
+
+    def test_one_system_that_takes_nothing_holds_the_other_not_back(self):
+        self.confirmed()
+        real, seen = bw.bring, []
+
+        def broken(source, tree, paths):
+            seen.append(tree)
+            if len(seen) == 1:
+                raise OSError("disk")
+            return real(source, tree, paths)
+        with mock.patch.object(bw, "bring", broken), mock.patch.object(bw, "others", lambda: [self.root, self.root]):
+            self.closed()
+            self.assertEqual(self.call("carry")["error"], "FAILED")
+        self.is_closed(self.root)
+
+    def test_a_number_without_a_name_belongs_to_nobody(self):
+        owners = bw.Owners(self.root, self.root)
+        info = mock.Mock(st_uid=4711, st_gid=4712)
+        self.assertEqual(owners.of(info), (bw.NOBODY, bw.NOBODY))
+        self.assertEqual(owners.of(mock.Mock(st_uid=100, st_gid=103)), (100, 103))
+        del owners.target[0]["mosquitto"]
+        with self.assertRaises(bw.Refused):
+            owners.of(mock.Mock(st_uid=100, st_gid=103))
 
     def test_every_system_that_may_still_start_gets_it(self):
         self.confirmed()
