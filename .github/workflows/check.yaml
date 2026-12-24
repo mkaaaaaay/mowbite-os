@@ -1,8 +1,8 @@
 # Unit tests and a choice of the simulations natively on arm64 (the mowers) for every push to main and tron-bundle (the
 # source of the bundles); amd64 and the other simulations run on the build server before a merge. By hand
 # (workflow_dispatch on the branch) also the updater tests (platform/tron/bundle), the app interface check against the
-# simulation and after it the journal of that simulation, which has to replay bit-identically. os-image and
-# measure-image only carry commits checked before.
+# simulation and after it the journal of that simulation, which has to replay bit-identically, and with all_sims every
+# simulation. os-image and measure-image only carry commits checked before.
 name: check
 
 on:
@@ -10,6 +10,11 @@ on:
     branches: [main, tron-bundle]
     paths: ['src/**', 'platform/**', 'host/**', 'docker/**', '.github/**']
   workflow_dispatch:
+    inputs:
+      all_sims:
+        description: Every simulation of the suite, spread over six runners, instead of the choice
+        type: boolean
+        default: false
 
 concurrency:
   group: check-${{ github.ref }}
@@ -70,9 +75,14 @@ jobs:
 
   # Leaving the station, mowing, stopping and coming home, each journal replayed after it.
   sims:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.all_sims && '[0, 1, 2, 3, 4, 5]' || '["choice"]') }}
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 120
+    timeout-minutes: 180
     env:
+      PART: ${{ matrix.part }}
       SIMS: test_config_consistency|test_sim_common|test_fake_tron|test_drive|test_undock|test_manual_mowing|test_safety_filter|test_driver_silence|test_watch_stall|test_stop_release|test_localization_quality|test_mowing|test_full_run_ideal|test_obstacle_stop|test_dock_marker|test_going_home|test_ntrip|test_nx60i_stack|test_setup_tron
     steps:
       - uses: actions/checkout@v7
@@ -86,12 +96,18 @@ jobs:
       - name: Build and run the simulations
         run: |
           mkdir -p out
-          docker run --rm -e SIMS -v "$PWD/src:/ws/src:ro" -v "$PWD/out:/out" mowbite-os-dev:jazzy bash -c '
+          docker run --rm -e SIMS -e PART -v "$PWD/src:/ws/src:ro" -v "$PWD/out:/out" mowbite-os-dev:jazzy bash -c '
             . /opt/ros/jazzy/setup.sh && . /opt/mowbite_planner/setup.sh && cd /ws
             colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release > /out/build.txt 2>&1 || { tail -80 /out/build.txt; exit 1; }
             . install/setup.bash
+            if [ "$PART" != choice ]; then
+              SIMS=$(ctest --test-dir build/mowbite_sim -N | sed -n "s/^ *Test *#[0-9]*: \(test_[a-z0-9_]*\)$/\1/p" |
+                grep -v "_replay$\|_journal_clear$" | awk -v part="$PART" "NR % 6 == part" | paste -sd "|")
+            fi
+            echo "$SIMS" | tr "|" "\n" > /out/sims.txt
+            test -s /out/sims.txt || exit 1
             colcon test --packages-select mowbite_sim --return-code-on-test-failure --event-handlers console_direct+ \
-              --ctest-args -R "^($SIMS)$" --output-on-failure > /out/test.txt 2>&1; rc=$?
+              --ctest-args -R "^($SIMS)(_replay)?$" --output-on-failure > /out/test.txt 2>&1; rc=$?
             grep -E "Test +#|tests passed|tests failed" /out/test.txt | tee /out/result.txt
             [ $rc -eq 0 ] || tail -300 /out/test.txt
             exit $rc'
@@ -100,9 +116,18 @@ jobs:
         if: always()
         run: |
           {
-            echo "### simulations arm64"
+            echo "### simulations arm64, part $PART: $(wc -l < out/sims.txt 2>/dev/null || echo no) tests"
             sed 's/^/- /' out/result.txt 2>/dev/null || echo "- no test result"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Only simulated data, no garden.
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: sims-${{ matrix.part }}
+          path: out/test.txt
+          retention-days: 3
+          if-no-files-found: ignore
 
   updater-tests:
     if: github.event_name == 'workflow_dispatch'
