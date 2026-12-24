@@ -244,6 +244,31 @@ TEST(Nmea, BoardReports) {
   EXPECT_EQ(parser.malformed(), 1u);
 }
 
+// As the board of the Tron sends it: 000950 is 0.9.50.
+TEST(Nmea, BoardVersion) {
+  NmeaParser parser;
+  auto out = Parse(parser, "$GNVER,000950*68\r\n" + Sentence("GNVER,000832") + Sentence("GNVER,120305"));
+  ASSERT_EQ(out.size(), 3u);
+  for (const auto& message : out) EXPECT_EQ(message.type, NmeaMessage::Type::kBoardVersion);
+  EXPECT_EQ(out[0].board_version, "0.9.50");
+  EXPECT_EQ(out[1].board_version, "0.8.32");
+  EXPECT_EQ(out[2].board_version, "12.3.5");
+  EXPECT_EQ(parser.ignored(), 0u);
+}
+
+TEST(Nmea, OtherVersionTextsAreOnlyNamed) {
+  for (const std::string text : {"1.2.3", "00095", "0009500", "00095a", "-00950", "000000", ""}) {
+    NmeaParser parser;
+    EXPECT_TRUE(Parse(parser, Sentence("GNVER," + text)).empty()) << text;
+    ASSERT_EQ(parser.ignored_kinds().size(), 1u) << text;
+    EXPECT_EQ(parser.ignored_kinds()[0], "$GNVER (1 fields: " + text + ")");
+    EXPECT_EQ(parser.malformed(), 0u);
+  }
+  NmeaParser parser;
+  EXPECT_TRUE(Parse(parser, Sentence("GNVER,000950,1") + Sentence("GPVER,000950") + Sentence("GNVER")).empty());
+  EXPECT_EQ(parser.ignored(), 3u);
+}
+
 TEST(Nmea, SentenceIsKeptWithoutLineEnd) {
   NmeaParser parser;
   auto out = Parse(parser, "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n");

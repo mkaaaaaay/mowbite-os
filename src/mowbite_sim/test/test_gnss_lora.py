@@ -1,6 +1,7 @@
 """tron_gnss against fake_tron, whose receiver reports RTK fixed without any RTCM from the host, as with a coupled LoRa
 base of another reference (G24). Without <data_dir>/ntrip.yaml such a fix counts; with it, only once the first NTRIP
 corrections went to the receiver. The test plays mowbite_ntrip: it writes the access file and sends RTCM on gnss/rtcm.
+The driver tells the firmware of the RTK board on gps/board_firmware, latched.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_gnss_lora.py
 """
@@ -20,9 +21,10 @@ from launch_ros.actions import Node
 from mowbite_msgs.msg import GnssFix, Rtcm
 from rcl_interfaces.msg import Log
 from rclpy.qos import QoSProfile, ReliabilityPolicy
+from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from sim_common import SimProbe, fake_tron, rtcm_frame, sim_files, sim_links, write_json  # noqa: E402
+from sim_common import LATCHED, SimProbe, fake_tron, rtcm_frame, sim_files, sim_links, write_json  # noqa: E402
 
 WORK = tempfile.mkdtemp(prefix="mowbite_lora_")
 LINKS = sim_links(WORK)
@@ -50,6 +52,7 @@ class Probe(SimProbe):
         super().__init__("lora_probe")
         # (time, solution) of every pose.
         self.flags = []
+        self.firmware = []
         self.node.create_subscription(GnssFix, "gps/absolute_pose", self._pose, 10)
         self.node.create_subscription(Log, "/rosout", self._log, 100)
         self.rtcm_pub = self.node.create_publisher(Rtcm, "gnss/rtcm", QoSProfile(depth=50,
@@ -59,6 +62,13 @@ class Probe(SimProbe):
     def _pose(self, msg):
         with self.lock:
             self.flags.append((time.time(), msg.solution))
+
+    def _firmware(self, msg):
+        with self.lock:
+            self.firmware.append(msg.data)
+
+    def listen_for_firmware(self):
+        self.node.create_subscription(String, "gps/board_firmware", self._firmware, LATCHED)
 
     def _log(self, msg):
         if msg.name == "tron_gnss":
@@ -117,3 +127,16 @@ class TestGnssLora(unittest.TestCase):
         with open(LOG) as f:
             entries = [json.loads(line) for line in f]
         self.assertTrue(any("rtcm" in e for e in entries), "no RTCM reached the receiver")
+
+    def test_4_the_firmware_of_the_board_once_and_again_when_it_changes(self):
+        p = self.probe
+        # The board told it seconds ago: only the latched message brings it.
+        write_json(FLAGS, {"rtk_firmware": ""})
+        time.sleep(1.0)
+        p.listen_for_firmware()
+        self.assertTrue(p.wait(lambda: p.firmware == ["0.9.50"], 3), p.firmware)
+        write_json(FLAGS, {"rtk_firmware": "000957"})
+        self.assertTrue(p.wait(lambda: p.firmware == ["0.9.50", "0.9.57"], 10), p.firmware)
+        # Told again every 5 s, published only when it differs.
+        time.sleep(6.0)
+        self.assertEqual(p.firmware, ["0.9.50", "0.9.57"])

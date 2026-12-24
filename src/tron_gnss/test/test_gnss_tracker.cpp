@@ -431,6 +431,8 @@ TEST_F(TrackerTest, BoardReportGivesNoPose) {
   m.type = NmeaMessage::Type::kBoardRtk;
   m.board.on = true;
   EXPECT_FALSE(tracker.Update(m, 0));
+  m.type = NmeaMessage::Type::kBoardVersion;
+  EXPECT_FALSE(tracker.Update(m, 0));
 }
 
 // The motion vector from the RTK fixed positions at 10 Hz, as on the Tron; positions in m east and north of the datum.

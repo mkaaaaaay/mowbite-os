@@ -149,6 +149,14 @@ bool ParseGst(const std::vector<std::string>& f, GstData& out) {
   return true;
 }
 
+// Three numbers of two digits each, without leading zeros; all zero is no version.
+bool ParseVersion(const std::vector<std::string>& f, std::string& out) {
+  if (f.size() != 2 || f[1].size() != 6 || !AllDigits(f[1], 0, 6) || f[1] == "000000") return false;
+  out.clear();
+  for (size_t i = 0; i < 6; i += 2) out += (i > 0 ? "." : "") + std::to_string(*Whole(f[1].substr(i, 2), 2));
+  return true;
+}
+
 int HexValue(char c) {
   if (c >= '0' && c <= '9') return c - '0';
   if (c >= 'A' && c <= 'F') return c - 'A' + 10;
@@ -250,6 +258,9 @@ void NmeaParser::HandleLine(const std::string& line, std::vector<NmeaMessage>& o
     message.type = NmeaMessage::Type::kBoardRtk;
     ok = fields.size() >= 2 && (fields[1] == "ON" || fields[1] == "OFF");
     message.board.on = ok && fields[1] == "ON";
+  } else if (address == "GNVER" && ParseVersion(fields, message.board_version)) {
+    message.type = NmeaMessage::Type::kBoardVersion;
+    ok = true;
   } else {
     Ignore(fields);
     return;

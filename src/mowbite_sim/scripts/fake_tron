@@ -24,6 +24,7 @@ firmware) is read every 10 ms, every received sub packet goes to a JSON lines lo
 pose as JSON with the time.monotonic() it was taken (clock) and of the last step that moved it (moved); a thread
 of its own does all of this file work, so a slow disk never holds the ptys (Files). The GNSS pty also plays the RTK
 board in front of the receiver (Board).
+rtk_firmware is the version the RTK board tells by itself ("000950" for 0.9.50), empty for a board that does not.
 gnss_rtcm true makes the fix depend on the RTCM the board passes: RTK fixed with the real age while corrections are
 at most 120 s old, otherwise single without age.
 gnss_noise is the standard deviation (m) of the antenna position, new each fix; gnss_drift adds an error of that
@@ -585,6 +586,8 @@ BOARD_RESET = b"RTKRESET\r\n"
 # The board falls back to LoRa after this long without a byte from the host.
 BOARD_TIMEOUT = 6.0
 BOARD_REPORT_PERIOD = 1.0
+# The board tells its versions unasked, on the Tron within 5 s after each start of the driver.
+BOARD_VERSION_PERIOD = 5.0
 # The receiver keeps RTK fixed on corrections this old.
 RECEIVER_MAX_AGE = 120.0
 
@@ -936,7 +939,7 @@ def main():
     decoder = Decoder()
     board = Board()
     board_on = None
-    next_report = gnss_quiet_until = 0.0
+    next_report = next_version = gnss_quiet_until = 0.0
     pose = Pose(args.start[0], args.start[1], math.radians(args.start[2]))
     rng = random.Random(args.seed)
     noise_rng = random.Random(args.seed + 1)
@@ -1119,6 +1122,10 @@ def main():
                 board_on = board.on
                 next_report = now + BOARD_REPORT_PERIOD
                 send(gnss.fd, board.report())
+            if now >= next_version:
+                next_version = now + BOARD_VERSION_PERIOD
+                if version := flags.get("rtk_firmware", "000950"):
+                    send(gnss.fd, nmea(f"GNVER,{version}") + nmea("GHARDM,2,B039.00.09"))
             if now >= next_imu:
                 next_imu = now + IMU_PERIOD
                 if not flags.get("imu_off", 0):

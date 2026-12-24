@@ -114,7 +114,8 @@ std::optional<GnssPose> GnssTracker::Update(const NmeaMessage& message, double n
     case NmeaMessage::Type::kGst:
       SetGst(message.gst, now_s);
       return std::nullopt;
-    case NmeaMessage::Type::kBoardRtk: return std::nullopt;
+    case NmeaMessage::Type::kBoardRtk:
+    case NmeaMessage::Type::kBoardVersion: return std::nullopt;
     case NmeaMessage::Type::kGga: break;
   }
 

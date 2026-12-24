@@ -60,18 +60,21 @@ struct BoardRtkData {
 };
 
 struct NmeaMessage {
-  enum class Type { kGga, kRmc, kVtg, kGst, kBoardRtk } type = Type::kGga;
+  enum class Type { kGga, kRmc, kVtg, kGst, kBoardRtk, kBoardVersion } type = Type::kGga;
   GgaData gga;
   RmcData rmc;
   VtgData vtg;
   GstData gst;
   BoardRtkData board;
+  // $GNVER of the RTK board, which it tells unasked every few s: its firmware, 000950 as "0.9.50".
+  std::string board_version;
   // The sentence as received, without line end.
   std::string sentence;
 };
 
 // Splits a byte stream into lines, checks the checksum and decodes GGA, RMC, VTG and GST of any talker and the board's
-// RTK report. Other sentences are counted and dropped. Lines longer than kMaxLine are discarded up to their end.
+// RTK report and version. Other sentences are counted and dropped. Lines longer than kMaxLine are discarded up to their
+// end.
 class NmeaParser {
  public:
   static constexpr size_t kMaxLine = 256;

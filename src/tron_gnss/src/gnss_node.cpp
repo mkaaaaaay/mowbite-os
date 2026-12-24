@@ -52,8 +52,8 @@ constexpr size_t kMaxQueue = size_t{32} * 1024;
 
 }  // namespace
 
-// Reads NMEA from the receiver and publishes gps/absolute_pose and gnss/gga. Writes to the port only the RTK board's
-// handshake and the RTCM from gnss/rtcm, as the port's only writer.
+// Reads NMEA from the receiver and publishes gps/absolute_pose, gnss/gga and gps/board_firmware. Writes to the port
+// only the RTK board's handshake and the RTCM from gnss/rtcm, as the port's only writer.
 class GnssNode : public rclcpp::Node {
  public:
   explicit GnssNode(const rclcpp::NodeOptions& options)
@@ -98,6 +98,9 @@ class GnssNode : public rclcpp::Node {
     quality_pub_ = create_publisher<GnssQuality>("gps/quality", 10);
     datum_pub_ = create_publisher<sensor_msgs::msg::NavSatFix>(
         "gps/datum", rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local());
+    // The version of the RTK board as it tells it, never sent while it is unknown.
+    board_firmware_pub_ = create_publisher<std_msgs::msg::String>(
+        "gps/board_firmware", rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local());
     params_pub_ = create_publisher<std_msgs::msg::String>(
         "bridge/params", rclcpp::QoS(rclcpp::KeepLast(50)).reliable().transient_local());
     tracker_.emplace(config, std::nullopt);
@@ -329,6 +332,7 @@ class GnssNode : public rclcpp::Node {
         OnBoardReport(message.board.on, now);
         continue;
       }
+      if (message.type == tron::NmeaMessage::Type::kBoardVersion) OnBoardVersion(message.board_version);
       if (message.type == tron::NmeaMessage::Type::kGga) OnGga(message, now);
     }
     {
@@ -407,6 +411,15 @@ class GnssNode : public rclcpp::Node {
     }
   }
 
+  void OnBoardVersion(const std::string& version) {
+    if (version == board_version_) return;
+    board_version_ = version;
+    RCLCPP_INFO(get_logger(), "RTK board has firmware %s", version.c_str());
+    std_msgs::msg::String text;
+    text.data = version;
+    board_firmware_pub_->publish(text);
+  }
+
   // GGA with a position goes to the NTRIP client (VRS needs it) once a second; the age of the corrections to the sensor.
   void OnGga(const tron::NmeaMessage& message, double now) {
     const tron::GgaData& gga = message.gga;
@@ -477,6 +490,8 @@ class GnssNode : public rclcpp::Node {
   bool port_open_ = false;
   uint64_t queue_dropped_ = 0;
   double last_gga_published_ = -1e9;
+  // The last one published.
+  std::string board_version_;
   uint64_t reported_errors_ = 0;
   size_t reported_kinds_ = 0;
   uint64_t reported_stale_ = 0;
@@ -493,6 +508,7 @@ class GnssNode : public rclcpp::Node {
   rclcpp::Publisher<GnssFix>::SharedPtr pose_pub_;
   rclcpp::Publisher<GnssQuality>::SharedPtr quality_pub_;
   rclcpp::Publisher<sensor_msgs::msg::NavSatFix>::SharedPtr datum_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr board_firmware_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr params_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr gga_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::SensorSpec>::SharedPtr sensor_info_pub_;

@@ -59,6 +59,7 @@ Two rules apply throughout:
 | publishes | `gps/absolute_pose` | `mowbite_msgs/GnssFix` |
 | publishes | `gps/quality` | `mowbite_msgs/GnssQuality` |
 | publishes, latched | `gps/datum` | `sensor_msgs/NavSatFix` |
+| publishes, latched, optional | `gps/board_firmware` | `std_msgs/String` (version of a GNSS board with firmware of its own, as `0.9.50`; never sent while unknown) |
 | subscribes, latched | `map/datum` | `sensor_msgs/NavSatFix` |
 | publishes | `gnss/gga` | `std_msgs/String` (for the NTRIP caster) |
 | subscribes | `gnss/rtcm` | `mowbite_msgs/Rtcm` |

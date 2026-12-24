@@ -864,8 +864,8 @@ class ProcessTest(unittest.TestCase):
         before = self.state()
         lines = read_available(self.fds["gnss"], 0.6).decode().splitlines()
         self.assertTrue(lines and all(nmea_ok(l) for l in lines))
-        # Besides the receiver's sentences the board's report.
-        self.assertEqual({l[3:6] for l in lines} - {"RTK"}, {"GGA", "RMC", "VTG"})
+        # Besides the receiver's sentences the board's report and, every few s, its versions ($GNVER, $GHARDM).
+        self.assertEqual({l[3:6] for l in lines} - {"RTK", "VER", "ARD"}, {"GGA", "RMC", "VTG"})
         gga = [l for l in lines if l[3:6] == "GGA"][-1].split(",")
         lat = int(gga[2][:2]) + float(gga[2][2:]) / 60.0
         lon = int(gga[4][:3]) + float(gga[4][3:]) / 60.0
