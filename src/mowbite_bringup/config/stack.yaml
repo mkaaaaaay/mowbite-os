@@ -500,6 +500,8 @@ mowbite_planner:
     recorded_loop_margin: 0.03
     # Nobody listens to ~/coverage_path, so do not publish every plan.
     publish_path: false
+    # Processes of their own that plan, at nice 19; the plans are the same as with 0 (all in the node).
+    workers: 2
     # data_dir/planner: plans kept and maps before at most this many days and MB.
     keep_days: 60
     keep_mb: 50.0
