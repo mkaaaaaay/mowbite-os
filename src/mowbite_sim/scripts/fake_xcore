@@ -52,6 +52,9 @@ ROS_DISCONNECTED with the host's emergency messages and EMERGENCY with a stop, l
 each with the volume of its stored definition or 100 for a default of the firmware. Flags: file_busy (the file service
 answers busy), file_silent and sound_silent (no answer at all), file_write_ms. The state holds the flash, what played
 and the last calls of both services.
+--openmower 1.6 announces the services as the firmware v1.6.1 defines them (diff drive 2, mower 3, meta 2, file and
+sound 2) and gives no number for the battery percentage, as that firmware does without a fresh reading; not observed
+on a board.
 """
 import argparse
 import collections
@@ -240,6 +243,22 @@ SOUND_V2 = {"type": "SoundService", "version": 2, "inputs": [{"id": 0, "name": "
             "registers": [{"id": 0, "name": "Sound Definitions", "type": "blob"}],
             "functions": named("PlaySound", "PlayTone", "PlaySequence", "PlayMp3", "Stop"),
             "enums": [{"id": "SoundId", "base_type": "uint8_t"}]}
+
+# The later versions of the services in the firmware v1.6.1: named values for the status of the motors.
+ESC_ENUM = {"id": "EscStatus", "base_type": "uint8_t"}
+V1_6 = {DIFF_DRIVE: (2, ("Left ESC Status", "Right ESC Status")), MOWER: (3, ("Mower Status",)), META: (2, ())}
+
+
+def as_v1_6(sid, desc):
+    """The description of a service of the firmware v1.4.3 as v1.6.1 announces it."""
+    if sid not in V1_6:
+        return desc
+    version, named_status = V1_6[sid]
+    outputs = [{**c, "type": "EscStatus"} if c["name"] in named_status else c for c in desc.get("outputs", [])]
+    if sum(c["type"] == "EscStatus" for c in outputs) != len(named_status):
+        raise ValueError(f"service {sid} has no {named_status}")
+    return {**desc, "version": version, "outputs": outputs, "enums": [ESC_ENUM] if named_status else []}
+
 
 SOUNDS = {
     1: ("BOOT_PING", "BOOT_COMPLETE", "SUCCESS", "WARNING", "ERROR", "EMERGENCY", "LOW_BATTERY", "CHARGING_START",
@@ -566,6 +585,10 @@ class Board:
         self.grid = UtmGrid(*args.origin)
         self.files = files
         self.descriptions = {int(k): v for k, v in json.load(open(args.services))["services"].items()}
+        if args.openmower == "1.6":
+            self.descriptions = {sid: as_v1_6(sid, desc) for sid, desc in self.descriptions.items()}
+            args.firmware = "v1.6.1"
+            args.sound_services = min(args.sound_services * 2, 2)
         if args.sound_services == 0:
             self.descriptions.pop(FILE, None)
             self.descriptions.pop(SOUND, None)
@@ -1308,6 +1331,8 @@ class Board:
         else:
             status = "Done" if voltage >= full else "Not Charging"
         percent = max(0.0, min(1.0, (voltage - empty) / (full - empty)))
+        if self.args.openmower == "1.6":
+            percent = float("nan")
         self.output(POWER, [(3, status.encode()), (2, struct.pack("<f", voltage)),
                             (0, struct.pack("<f", charge_voltage)), (1, struct.pack("<f", charge_current)),
                             (4, b"\x01"), (5, struct.pack("<f", percent)), (9, struct.pack("<f", float("nan"))),
@@ -1427,6 +1452,8 @@ def main():
     parser.add_argument("--group", default="233.255.255.0")
     parser.add_argument("--group-port", type=int, default=4242)
     parser.add_argument("--firmware", default="v1.4.3")
+    parser.add_argument("--openmower", choices=("1.4", "1.6"), default="1.4",
+                        help="release whose services the board announces; 1.6 also sets --firmware")
     parser.add_argument("--carrier", choices=sorted(CARRIER_VARIANTS), default="yardforce",
                         help="carrier board: the variants of the firmware it takes by name")
     parser.add_argument("--major", type=int, default=1)

@@ -4,7 +4,7 @@ station: the mower has no way home. A start with the blade motor at motor_cold_t
 default temperature of fake_xcore lies below it; while mowing a hot blade motor pauses the run with MOTOR_HOT until
 the user resumes it (question 47 iii); a low battery ends the run, also from that pause, with BATTERY_LOW and IDLE
 where the mower stands, without DOCKING. rain_mode other than 0 without the rain sensor of hw/capabilities is told
-once in the log.
+once in the log. The board speaks the services of OpenMower 1.6; the battery level comes from the voltage.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_nx60i_going_home.py
 """
@@ -47,6 +47,8 @@ P = "/logic/"
 LAWN = [(-2.0, -2.5), (6.0, -2.5), (6.0, 2.5), (-2.0, 2.5)]
 # The NX60i: empty 24.5 V (the highest voltage of 20 s); motor_hot/cold_temperature 70/40 of the logic.
 EMPTY, LOW_WINDOW = 24.5, 20.0
+# The level at the 26.5 V of fake_xcore, linear from empty to full (28.2 V).
+LEVEL = 0.54
 MOTOR_COLD = 40.0
 
 with open(FLAGS, "w") as f:
@@ -60,7 +62,8 @@ with open(EXTRA, "w") as f:
 
 def generate_test_description():
     save_settings(DATA, dock_at_sunset=0)
-    board = fake_xcore(GROUP_PORT, "--origin", str(DATUM[0]), str(DATUM[1]), "--flags", FLAGS, "--state", STATE)
+    board = fake_xcore(GROUP_PORT, "--origin", str(DATUM[0]), str(DATUM[1]), "--flags", FLAGS, "--state", STATE,
+                       "--openmower", "1.6")
     stack = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(FindPackageShare("mowbite_bringup").find("mowbite_bringup"),
                                                    "launch", "nx60i.launch.py")),
@@ -128,6 +131,7 @@ class TestNx60iGoingHome(unittest.TestCase):
         self.assertEqual(caps.platform, "yardforce_nx60i")
         self.assertFalse(caps.rain_sensor)
         self.assertEqual(caps.safety_measurement_date, "simulation")
+        self.assertTrue(p.wait(lambda: abs(p.robot.battery_percentage - LEVEL) < 0.01, 10), p.robot)
         self.assertTrue(p.wait(lambda: p.status is not None and p.status.datum_state != MapStatus.DATUM_UNKNOWN, 30),
                         "no datum")
         request = ReplaceMap.Request()
