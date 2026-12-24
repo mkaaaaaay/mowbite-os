@@ -106,7 +106,8 @@ TEST(TalkLimiter, NothingGoesAboveTheLevelAndQuietPartsStay) {
 
 // --- Against the stream server, which runs only with MOWBITE_MEDIAMTX.
 
-constexpr int kPort = 18554;
+// Not one of test_stream_smoke of mowbite_camera, which may run at the same time.
+constexpr int kPort = 18557;
 
 int Connect() {
   const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
