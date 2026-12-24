@@ -31,7 +31,7 @@ PSK = "apfel baum\\2026"
 # numbers and semicolons as bytes, backslash escapes in the password. Connecting the home WLAN moves it to 2.4 GHz
 # when it is bound there and seen there (file seen24), or loses it (file no_return). A number in file busy fails that
 # many reads, a counter in file flaky fails every other read, a number in file empty_psk hands out that many empty
-# passwords of the home WLAN.
+# passwords of the home WLAN. A number in file late keeps wlan1 unavailable for that many reads.
 NMCLI = r'''#!/usr/bin/env python3
 import os, re, sys
 d = os.path.dirname(os.path.abspath(__file__))
@@ -66,6 +66,10 @@ if a[:2] == ["-t", "-g"] and a[3:] == ["device", "show", "wlan0"]:
     print("\n".join(uplink[f] for f in a[2].split(","))); sys.exit(0)
 if a == ["-t", "-g", "GENERAL.CONNECTION", "device", "show", "wlan1"]:
     print(read("active").strip()); sys.exit(0)
+if a == ["-t", "-g", "GENERAL.STATE", "device", "show", "wlan1"]:
+    late = int(read("late").strip() or 0)
+    write("late", str(max(late - 1, 0)))
+    print("20 (unavailable)" if late else "30 (disconnected)"); sys.exit(0)
 if a[:4] == ["-s", "-e", "no", "-g"] and a[5:] == ["connection", "show", "uuid", UUID]:
     empty = read("empty_psk").strip()
     blank = "802-11-wireless-security.psk" in a[4].split(",") and empty and int(empty) > 0
@@ -98,7 +102,7 @@ elif a[2:5] == ["connection", "up", "uuid"]:
     elif read("home_band").strip() == "bg" and os.path.exists(os.path.join(d, "seen24")):
         write("freq", "2437.0\n"); write("chan", "6\n")
 elif a[2:4] == ["connection", "up"]:
-    if os.path.exists(os.path.join(d, "fail_up")):
+    if os.path.exists(os.path.join(d, "fail_up")) or int(read("late").strip() or 0):
         sys.exit(4)
     write("active", a[4] + "\n")
 elif a[:2] == ["connection", "down"]:
@@ -451,6 +455,21 @@ class TestHeld(Case):
         time.sleep(1.5)
         self.assertEqual(self.calls().count(UP), 1)
         self.clock(1003)
+        self.wait_report("up")
+
+    def test_it_opens_once_the_interface_is_offered(self):
+        self.put("late", "3")
+        self.up()
+        self.assertEqual(self.calls().count(UP), 1)
+
+    def test_an_interface_never_offered_is_tried_again_later(self):
+        self.put("late", "1000")
+        self.lease(1030)
+        self.start()
+        self.wait_report("held", "AP_FAILED")
+        self.assertNotIn(UP, self.calls())
+        self.put("late", "0")
+        self.clock(1010)
         self.wait_report("up")
 
     def test_an_access_point_that_went_comes_back(self):

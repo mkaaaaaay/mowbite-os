@@ -43,6 +43,8 @@ BAND_WAIT_S=${HOTSPOT_BAND_WAIT_S:-60}
 MAX_LEASE_S=120
 # nmcli waits this long for the access point; the report must not get older than the host accepts (15 s).
 UP_WAIT_S=8
+# NetworkManager offers an interface it got back only a moment later; before that the profile fails at once.
+OFFER_WAIT_S=2
 # Failed reads of NetworkManager are tried again only this long into a poll. A poll whose reads fail keeps everything
 # as it is; the second one in a row goes on with what it has.
 READ_BUDGET_S=3
@@ -346,13 +348,24 @@ report() {
         && mv "$STATE.new" "$STATE"
 }
 
+# NetworkManager offers the interface: disconnected (30) or further.
+offered() {
+    local state end=$((SECONDS + OFFER_WAIT_S))
+    while :; do
+        state=$(nmcli -t -g GENERAL.STATE device show "$IFACE" 2>/dev/null)
+        [ "${state%% *}" -ge 30 ] 2>/dev/null && return 0
+        [ "$SECONDS" -lt "$end" ] || return 1
+        sleep 0.1
+    done
+}
+
 # Opens the access point for the home WLAN; sets fail to the reason when it does not.
 open_ap() {
     fail=HELPER_FAILED
     switches 1 || return 1
     fail=AP_FAILED
     profile || return 1
-    nmcli device set "$IFACE" managed yes >/dev/null 2>&1 \
+    nmcli device set "$IFACE" managed yes >/dev/null 2>&1 && offered \
         && nmcli -w "$UP_WAIT_S" connection up "$PROFILE" ifname "$IFACE" >/dev/null 2>&1 || return 1
     fail=HELPER_FAILED
     systemctl start "$HELPER" 2>/dev/null && systemctl -q is-active "$HELPER"
