@@ -25,7 +25,7 @@ TIMES = ("expected_s", "guide_after_s", "battery_after_s", "check_s")
 STARTER_REASONS = {"SHA_MISMATCH": "SHA_MISMATCH", "COUNT_EXHAUSTED": "COUNT_EXHAUSTED", "NO_MODULES": "NO_MODULES",
                    "SELECTION_DAMAGED": "SELECTION_DAMAGED", "NOT_BOOT_KERNEL": "NOT_BOOT_KERNEL",
                    "DEVICE": "STARTER_DEVICE", "IO": "STARTER_IO"}
-# A refusal of kernel-write as a reason of UPDATE; any other is KERNEL_WRITE_FAILED.
+# A refusal of kernel-write as a reason of UPDATE.
 WRITER_REASONS = {"PACKAGE": "BAD_BUNDLE", "SIGNATURE": "BAD_SIGNATURE", "SPACE": "UPDATE_NO_SPACE",
                   "NOT_APPROVED": bundle.PLATFORM_MISMATCH, "BUSY": "BUSY"}
 # kernel-write reads recovery back and unpacks modules: its longest step by far stays below this (s).
@@ -157,30 +157,35 @@ def limits(paths):
 # Whether this mower takes kernels over the app: a Tron (told by the caller) on a MowBite kernel whose rootfs trusts
 # a signer for mowbite-kernel and brings kernel-write. The first MowBite kernel stays with the installer.
 def takes_updates(paths):
-    if kernel(paths)["kind"] != "mowbite" or not os.access(paths.kernel_write, os.X_OK):
+    if kernel(paths)["kind"] != "mowbite" or not writes(paths):
         return False
-    signers = files.read_text(paths.signers) or ""
-    return any(bundle.namespace(bundle.KERNEL) in _namespaces(line) for line in signers.splitlines())
+    return bool(bundle.keys_for(files.read_text(paths.signers) or "", bundle.KERNEL))
 
 
-# The namespaces a line of allowed_signers holds for; none for a comment or a line without the option.
-def _namespaces(line):
-    if line.lstrip().startswith("#") or 'namespaces="' not in line:
-        return ()
-    return line.split('namespaces="', 1)[1].split('"', 1)[0].split(",")
+# Whether the rootfs that runs brings kernel-write.
+def writes(paths):
+    return os.access(paths.kernel_write, os.X_OK)
 
 
 class Writer:
     """kernel-write of the rootfs: one JSON line per call, exit 0 done, 1 refused {error, message}. Every answer but a
     refusal tells {running, boot, vendor_exit, state, selection, start}."""
 
+    name = "kernel-write"
+    # A refusal as a reason of UPDATE, and the one of every other.
+    reasons = WRITER_REASONS
+    failed = "KERNEL_WRITE_FAILED"
+
     def __init__(self, paths, run=command.run):
         self.paths, self.run = paths, run
 
-    # The answer of kernel-write <step>; Refused with its code as far as UPDATE names it, the code itself in code.
+    def argv(self, step, *args):
+        return [self.paths.kernel_write, step, *args]
+
+    # The answer to step; Refused with its code as far as UPDATE names it, the code itself in code.
     def call(self, step, *args):
         try:
-            code, out, err = self.run([self.paths.kernel_write, step, *args],
+            code, out, err = self.run(self.argv(step, *args),
                                       timeout=STATUS_TIMEOUT if step == "status" else WRITER_TIMEOUT)
         except OSError as error:
             code, out, err = 127, "", str(error)
@@ -191,8 +196,8 @@ class Writer:
         if code == 0 and isinstance(answer, dict) and "error" not in answer:
             return answer
         said = answer if isinstance(answer, dict) else {}
-        refused = Refused(WRITER_REASONS.get(said.get("error"), "KERNEL_WRITE_FAILED"),
-                          f"kernel-write {step}: {said.get('error') or f'exit code {code}'}: "
+        refused = Refused(self.reasons.get(said.get("error"), self.failed),
+                          f"{self.name} {step}: {said.get('error') or f'exit code {code}'}: "
                           f"{said.get('message') or err or 'no answer'}")
         refused.code = said.get("error")
         raise refused

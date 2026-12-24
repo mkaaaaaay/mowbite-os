@@ -1197,6 +1197,9 @@
           "$ref": "#/$defs/event.KERNEL_FELL_BACK"
         },
         {
+          "$ref": "#/$defs/event.BASE_FELL_BACK"
+        },
+        {
           "$ref": "#/$defs/event.CELLULAR_LIMIT"
         },
         {
@@ -2416,6 +2419,62 @@
       ],
       "type": "object",
       "x-emitter": "logic"
+    },
+    "event.BASE_FELL_BACK": {
+      "additionalProperties": false,
+      "description": "Tron: a base system the app installed did not stay and the one before runs again, once per fall back and also outside an update; base.fallback of update.status keeps the same",
+      "properties": {
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why: a fixed name in capitals",
+          "enum": [
+            "COUNT_EXHAUSTED",
+            "UNHEALTHY"
+          ],
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "revision": {
+          "description": "The base system that fell back, as revision in update.status",
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always warning",
+          "enum": [
+            "warning"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "BASE_FELL_BACK",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "reason",
+        "revision",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "host"
     },
     "event.BATTERY_LOW": {
       "additionalProperties": false,
@@ -11607,6 +11666,7 @@
               "AUTH_DISARMED",
               "CELLULAR",
               "KERNEL_FELL_BACK",
+              "BASE_FELL_BACK",
               "CELLULAR_LIMIT",
               "REMOTE_ACCESS_ON",
               "REMOTE_ACCESS_EXPIRES",
@@ -23213,6 +23273,308 @@
           ],
           "type": "object"
         },
+        "base": {
+          "additionalProperties": false,
+          "description": "The base system of a Tron that takes base systems over the app: the system under MowBite OS with its packages and services; null on every other mower. A row like one of components, revision being the id of its package, installer for the one the installer wrote. A new one goes beside the one that runs and is selected with one start; the mower goes back by itself when it does not start or is not healthy in time. Settings, map, WLAN and login are the same in both. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "properties": {
+            "auto": {
+              "description": "Always false: update.set_auto never reaches it, it is never installed by itself",
+              "type": "boolean"
+            },
+            "available": {
+              "additionalProperties": false,
+              "description": "The newest revision found that is newer than what runs, null without one",
+              "properties": {
+                "api": {
+                  "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "api_break": {
+                  "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blocked": {
+                  "additionalProperties": false,
+                  "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                  "properties": {
+                    "reason": {
+                      "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "How the attempt ended",
+                      "enum": [
+                        "rolled_back",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "t": {
+                      "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "x-unit": "unix s"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "t"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "date": {
+                  "description": "When it was built",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "from": {
+                  "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                  "enum": [
+                    "inbox",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "min_app": {
+                  "description": "The oldest app it works with",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "news": {
+                  "description": "Whether update.news has something to tell of it",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "The revision",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version",
+                "min_app",
+                "blocked"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "fallback": {
+              "additionalProperties": false,
+              "description": "The last time a base system did not stay and the one before took over, also outside an update; null without one and after the next update of it that is confirmed. The same went out as BASE_FELL_BACK",
+              "properties": {
+                "reason": {
+                  "description": "Why: a reason of BASE_FELL_BACK in x-reasons",
+                  "type": "string"
+                },
+                "revision": {
+                  "description": "The base system that fell back",
+                  "type": "string"
+                },
+                "t": {
+                  "description": "When the host found it, unix s",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "revision",
+                "t"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Always base",
+              "enum": [
+                "base"
+              ],
+              "type": "string"
+            },
+            "installed_at": {
+              "description": "When the one that runs was confirmed, null on the one of the installer",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "previous": {
+              "additionalProperties": false,
+              "description": "Where update.rollback goes: the one before while the new one is on trial, then the one of the installer; null while that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "restart": {
+              "additionalProperties": false,
+              "description": "Set and published just before each restart of its update or rollback, null in the first status after it and else. The broker is gone with the restart, so the app keeps it and counts from when it came",
+              "properties": {
+                "at": {
+                  "description": "When the mower restarts, unix s by its clock",
+                  "type": "integer"
+                },
+                "system": {
+                  "description": "What starts then: new, or before (the one it goes back to)",
+                  "enum": [
+                    "new",
+                    "before"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "system"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "running": {
+              "additionalProperties": false,
+              "description": "The base system that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "times": {
+              "additionalProperties": false,
+              "description": "Fixed values of the platform for the dialog and the wait of the app, in s",
+              "properties": {
+                "battery_after_s": {
+                  "description": "From when the app asks to take the battery off and put it on again, not before",
+                  "type": "integer"
+                },
+                "check_s": {
+                  "description": "How long after its start a new base system has to be healthy",
+                  "type": "integer"
+                },
+                "expected_s": {
+                  "description": "How long the restart into a base system takes until the mower answers again",
+                  "type": "integer"
+                },
+                "guide_after_s": {
+                  "description": "From when the app says that it takes longer and the mower goes back by itself",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected_s",
+                "guide_after_s",
+                "battery_after_s",
+                "check_s"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "running",
+            "available",
+            "previous",
+            "installed_at",
+            "auto",
+            "fallback",
+            "times",
+            "restart"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "base_trial_hold": {
+          "description": "The same as kernel_trial_hold for a base system that is not confirmed",
+          "type": "boolean"
+        },
         "battery_percentage": {
           "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
           "type": "integer"
@@ -23225,7 +23587,7 @@
           ]
         },
         "component": {
-          "description": "The component of the update that runs or kernel, null in idle",
+          "description": "The component of the update that runs, kernel or base, null in idle",
           "type": [
             "string",
             "null"
@@ -23848,11 +24210,11 @@
               "type": "integer"
             },
             "component": {
-              "description": "The component or kernel",
+              "description": "The component, kernel or base",
               "type": "string"
             },
             "limit": {
-              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %",
               "type": "integer"
             },
             "message": {
@@ -23907,7 +24269,7 @@
           ]
         },
         "limit": {
-          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %",
           "type": "integer"
         },
         "origin": {
@@ -24129,6 +24491,308 @@
           ],
           "type": "object"
         },
+        "base": {
+          "additionalProperties": false,
+          "description": "The base system of a Tron that takes base systems over the app: the system under MowBite OS with its packages and services; null on every other mower. A row like one of components, revision being the id of its package, installer for the one the installer wrote. A new one goes beside the one that runs and is selected with one start; the mower goes back by itself when it does not start or is not healthy in time. Settings, map, WLAN and login are the same in both. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "properties": {
+            "auto": {
+              "description": "Always false: update.set_auto never reaches it, it is never installed by itself",
+              "type": "boolean"
+            },
+            "available": {
+              "additionalProperties": false,
+              "description": "The newest revision found that is newer than what runs, null without one",
+              "properties": {
+                "api": {
+                  "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "api_break": {
+                  "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blocked": {
+                  "additionalProperties": false,
+                  "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                  "properties": {
+                    "reason": {
+                      "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "How the attempt ended",
+                      "enum": [
+                        "rolled_back",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "t": {
+                      "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "x-unit": "unix s"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "t"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "date": {
+                  "description": "When it was built",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "from": {
+                  "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                  "enum": [
+                    "inbox",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "min_app": {
+                  "description": "The oldest app it works with",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "news": {
+                  "description": "Whether update.news has something to tell of it",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "The revision",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version",
+                "min_app",
+                "blocked"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "fallback": {
+              "additionalProperties": false,
+              "description": "The last time a base system did not stay and the one before took over, also outside an update; null without one and after the next update of it that is confirmed. The same went out as BASE_FELL_BACK",
+              "properties": {
+                "reason": {
+                  "description": "Why: a reason of BASE_FELL_BACK in x-reasons",
+                  "type": "string"
+                },
+                "revision": {
+                  "description": "The base system that fell back",
+                  "type": "string"
+                },
+                "t": {
+                  "description": "When the host found it, unix s",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "revision",
+                "t"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Always base",
+              "enum": [
+                "base"
+              ],
+              "type": "string"
+            },
+            "installed_at": {
+              "description": "When the one that runs was confirmed, null on the one of the installer",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "previous": {
+              "additionalProperties": false,
+              "description": "Where update.rollback goes: the one before while the new one is on trial, then the one of the installer; null while that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "restart": {
+              "additionalProperties": false,
+              "description": "Set and published just before each restart of its update or rollback, null in the first status after it and else. The broker is gone with the restart, so the app keeps it and counts from when it came",
+              "properties": {
+                "at": {
+                  "description": "When the mower restarts, unix s by its clock",
+                  "type": "integer"
+                },
+                "system": {
+                  "description": "What starts then: new, or before (the one it goes back to)",
+                  "enum": [
+                    "new",
+                    "before"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "system"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "running": {
+              "additionalProperties": false,
+              "description": "The base system that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "times": {
+              "additionalProperties": false,
+              "description": "Fixed values of the platform for the dialog and the wait of the app, in s",
+              "properties": {
+                "battery_after_s": {
+                  "description": "From when the app asks to take the battery off and put it on again, not before",
+                  "type": "integer"
+                },
+                "check_s": {
+                  "description": "How long after its start a new base system has to be healthy",
+                  "type": "integer"
+                },
+                "expected_s": {
+                  "description": "How long the restart into a base system takes until the mower answers again",
+                  "type": "integer"
+                },
+                "guide_after_s": {
+                  "description": "From when the app says that it takes longer and the mower goes back by itself",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected_s",
+                "guide_after_s",
+                "battery_after_s",
+                "check_s"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "running",
+            "available",
+            "previous",
+            "installed_at",
+            "auto",
+            "fallback",
+            "times",
+            "restart"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "base_trial_hold": {
+          "description": "The same as kernel_trial_hold for a base system that is not confirmed",
+          "type": "boolean"
+        },
         "battery_percentage": {
           "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
           "type": "integer"
@@ -24141,7 +24805,7 @@
           ]
         },
         "component": {
-          "description": "The component of the update that runs or kernel, null in idle",
+          "description": "The component of the update that runs, kernel or base, null in idle",
           "type": [
             "string",
             "null"
@@ -24764,11 +25428,11 @@
               "type": "integer"
             },
             "component": {
-              "description": "The component or kernel",
+              "description": "The component, kernel or base",
               "type": "string"
             },
             "limit": {
-              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %",
               "type": "integer"
             },
             "message": {
@@ -24823,7 +25487,7 @@
           ]
         },
         "limit": {
-          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %",
           "type": "integer"
         },
         "origin": {
@@ -25114,18 +25778,19 @@
           "type": "string"
         },
         "component": {
-          "description": "The component, or kernel: the kernel of a Tron (kernel of update.status)",
+          "description": "The component, or kernel or base: the kernel or the base system of a Tron (kernel and base of update.status)",
           "enum": [
             "os",
             "planner",
             "app",
             "host",
-            "kernel"
+            "kernel",
+            "base"
           ],
           "type": "string"
         },
         "confirm": {
-          "description": "kernel only (nothing for the components): true from the dialog of the app that tells the restart of the mower; without it the kernel is refused with KERNEL_CONFIRM_NEEDED",
+          "description": "kernel and base only (nothing for the components): true from the dialog of the app that tells the restart of the mower; without it refused with KERNEL_CONFIRM_NEEDED or BASE_CONFIRM_NEEDED",
           "type": "boolean"
         },
         "reset_jobs": {
@@ -25133,7 +25798,7 @@
           "type": "boolean"
         },
         "revision": {
-          "description": "The revision of previous or before_previous of update.status, another is refused with UNKNOWN_REVISION; previous without. INVALID for the kernel",
+          "description": "The revision of previous or before_previous of update.status, another is refused with UNKNOWN_REVISION; previous without. INVALID for kernel and base",
           "type": "string"
         }
       },
@@ -25178,6 +25843,308 @@
           ],
           "type": "object"
         },
+        "base": {
+          "additionalProperties": false,
+          "description": "The base system of a Tron that takes base systems over the app: the system under MowBite OS with its packages and services; null on every other mower. A row like one of components, revision being the id of its package, installer for the one the installer wrote. A new one goes beside the one that runs and is selected with one start; the mower goes back by itself when it does not start or is not healthy in time. Settings, map, WLAN and login are the same in both. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "properties": {
+            "auto": {
+              "description": "Always false: update.set_auto never reaches it, it is never installed by itself",
+              "type": "boolean"
+            },
+            "available": {
+              "additionalProperties": false,
+              "description": "The newest revision found that is newer than what runs, null without one",
+              "properties": {
+                "api": {
+                  "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "api_break": {
+                  "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blocked": {
+                  "additionalProperties": false,
+                  "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                  "properties": {
+                    "reason": {
+                      "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "How the attempt ended",
+                      "enum": [
+                        "rolled_back",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "t": {
+                      "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "x-unit": "unix s"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "t"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "date": {
+                  "description": "When it was built",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "from": {
+                  "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                  "enum": [
+                    "inbox",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "min_app": {
+                  "description": "The oldest app it works with",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "news": {
+                  "description": "Whether update.news has something to tell of it",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "The revision",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version",
+                "min_app",
+                "blocked"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "fallback": {
+              "additionalProperties": false,
+              "description": "The last time a base system did not stay and the one before took over, also outside an update; null without one and after the next update of it that is confirmed. The same went out as BASE_FELL_BACK",
+              "properties": {
+                "reason": {
+                  "description": "Why: a reason of BASE_FELL_BACK in x-reasons",
+                  "type": "string"
+                },
+                "revision": {
+                  "description": "The base system that fell back",
+                  "type": "string"
+                },
+                "t": {
+                  "description": "When the host found it, unix s",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "revision",
+                "t"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Always base",
+              "enum": [
+                "base"
+              ],
+              "type": "string"
+            },
+            "installed_at": {
+              "description": "When the one that runs was confirmed, null on the one of the installer",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "previous": {
+              "additionalProperties": false,
+              "description": "Where update.rollback goes: the one before while the new one is on trial, then the one of the installer; null while that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "restart": {
+              "additionalProperties": false,
+              "description": "Set and published just before each restart of its update or rollback, null in the first status after it and else. The broker is gone with the restart, so the app keeps it and counts from when it came",
+              "properties": {
+                "at": {
+                  "description": "When the mower restarts, unix s by its clock",
+                  "type": "integer"
+                },
+                "system": {
+                  "description": "What starts then: new, or before (the one it goes back to)",
+                  "enum": [
+                    "new",
+                    "before"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "system"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "running": {
+              "additionalProperties": false,
+              "description": "The base system that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "times": {
+              "additionalProperties": false,
+              "description": "Fixed values of the platform for the dialog and the wait of the app, in s",
+              "properties": {
+                "battery_after_s": {
+                  "description": "From when the app asks to take the battery off and put it on again, not before",
+                  "type": "integer"
+                },
+                "check_s": {
+                  "description": "How long after its start a new base system has to be healthy",
+                  "type": "integer"
+                },
+                "expected_s": {
+                  "description": "How long the restart into a base system takes until the mower answers again",
+                  "type": "integer"
+                },
+                "guide_after_s": {
+                  "description": "From when the app says that it takes longer and the mower goes back by itself",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected_s",
+                "guide_after_s",
+                "battery_after_s",
+                "check_s"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "running",
+            "available",
+            "previous",
+            "installed_at",
+            "auto",
+            "fallback",
+            "times",
+            "restart"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "base_trial_hold": {
+          "description": "The same as kernel_trial_hold for a base system that is not confirmed",
+          "type": "boolean"
+        },
         "battery_percentage": {
           "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
           "type": "integer"
@@ -25190,7 +26157,7 @@
           ]
         },
         "component": {
-          "description": "The component of the update that runs or kernel, null in idle",
+          "description": "The component of the update that runs, kernel or base, null in idle",
           "type": [
             "string",
             "null"
@@ -25813,11 +26780,11 @@
               "type": "integer"
             },
             "component": {
-              "description": "The component or kernel",
+              "description": "The component, kernel or base",
               "type": "string"
             },
             "limit": {
-              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %",
               "type": "integer"
             },
             "message": {
@@ -25872,7 +26839,7 @@
           ]
         },
         "limit": {
-          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %",
           "type": "integer"
         },
         "origin": {
@@ -26106,6 +27073,308 @@
           ],
           "type": "object"
         },
+        "base": {
+          "additionalProperties": false,
+          "description": "The base system of a Tron that takes base systems over the app: the system under MowBite OS with its packages and services; null on every other mower. A row like one of components, revision being the id of its package, installer for the one the installer wrote. A new one goes beside the one that runs and is selected with one start; the mower goes back by itself when it does not start or is not healthy in time. Settings, map, WLAN and login are the same in both. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "properties": {
+            "auto": {
+              "description": "Always false: update.set_auto never reaches it, it is never installed by itself",
+              "type": "boolean"
+            },
+            "available": {
+              "additionalProperties": false,
+              "description": "The newest revision found that is newer than what runs, null without one",
+              "properties": {
+                "api": {
+                  "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "api_break": {
+                  "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blocked": {
+                  "additionalProperties": false,
+                  "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                  "properties": {
+                    "reason": {
+                      "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "How the attempt ended",
+                      "enum": [
+                        "rolled_back",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "t": {
+                      "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "x-unit": "unix s"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "t"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "date": {
+                  "description": "When it was built",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "from": {
+                  "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                  "enum": [
+                    "inbox",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "min_app": {
+                  "description": "The oldest app it works with",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "news": {
+                  "description": "Whether update.news has something to tell of it",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "The revision",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version",
+                "min_app",
+                "blocked"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "fallback": {
+              "additionalProperties": false,
+              "description": "The last time a base system did not stay and the one before took over, also outside an update; null without one and after the next update of it that is confirmed. The same went out as BASE_FELL_BACK",
+              "properties": {
+                "reason": {
+                  "description": "Why: a reason of BASE_FELL_BACK in x-reasons",
+                  "type": "string"
+                },
+                "revision": {
+                  "description": "The base system that fell back",
+                  "type": "string"
+                },
+                "t": {
+                  "description": "When the host found it, unix s",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "revision",
+                "t"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Always base",
+              "enum": [
+                "base"
+              ],
+              "type": "string"
+            },
+            "installed_at": {
+              "description": "When the one that runs was confirmed, null on the one of the installer",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "previous": {
+              "additionalProperties": false,
+              "description": "Where update.rollback goes: the one before while the new one is on trial, then the one of the installer; null while that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "restart": {
+              "additionalProperties": false,
+              "description": "Set and published just before each restart of its update or rollback, null in the first status after it and else. The broker is gone with the restart, so the app keeps it and counts from when it came",
+              "properties": {
+                "at": {
+                  "description": "When the mower restarts, unix s by its clock",
+                  "type": "integer"
+                },
+                "system": {
+                  "description": "What starts then: new, or before (the one it goes back to)",
+                  "enum": [
+                    "new",
+                    "before"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "system"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "running": {
+              "additionalProperties": false,
+              "description": "The base system that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "times": {
+              "additionalProperties": false,
+              "description": "Fixed values of the platform for the dialog and the wait of the app, in s",
+              "properties": {
+                "battery_after_s": {
+                  "description": "From when the app asks to take the battery off and put it on again, not before",
+                  "type": "integer"
+                },
+                "check_s": {
+                  "description": "How long after its start a new base system has to be healthy",
+                  "type": "integer"
+                },
+                "expected_s": {
+                  "description": "How long the restart into a base system takes until the mower answers again",
+                  "type": "integer"
+                },
+                "guide_after_s": {
+                  "description": "From when the app says that it takes longer and the mower goes back by itself",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected_s",
+                "guide_after_s",
+                "battery_after_s",
+                "check_s"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "running",
+            "available",
+            "previous",
+            "installed_at",
+            "auto",
+            "fallback",
+            "times",
+            "restart"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "base_trial_hold": {
+          "description": "The same as kernel_trial_hold for a base system that is not confirmed",
+          "type": "boolean"
+        },
         "battery_percentage": {
           "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
           "type": "integer"
@@ -26118,7 +27387,7 @@
           ]
         },
         "component": {
-          "description": "The component of the update that runs or kernel, null in idle",
+          "description": "The component of the update that runs, kernel or base, null in idle",
           "type": [
             "string",
             "null"
@@ -26741,11 +28010,11 @@
               "type": "integer"
             },
             "component": {
-              "description": "The component or kernel",
+              "description": "The component, kernel or base",
               "type": "string"
             },
             "limit": {
-              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %",
               "type": "integer"
             },
             "message": {
@@ -26800,7 +28069,7 @@
           ]
         },
         "limit": {
-          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %",
           "type": "integer"
         },
         "origin": {
@@ -27032,6 +28301,308 @@
           ],
           "type": "object"
         },
+        "base": {
+          "additionalProperties": false,
+          "description": "The base system of a Tron that takes base systems over the app: the system under MowBite OS with its packages and services; null on every other mower. A row like one of components, revision being the id of its package, installer for the one the installer wrote. A new one goes beside the one that runs and is selected with one start; the mower goes back by itself when it does not start or is not healthy in time. Settings, map, WLAN and login are the same in both. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "properties": {
+            "auto": {
+              "description": "Always false: update.set_auto never reaches it, it is never installed by itself",
+              "type": "boolean"
+            },
+            "available": {
+              "additionalProperties": false,
+              "description": "The newest revision found that is newer than what runs, null without one",
+              "properties": {
+                "api": {
+                  "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "api_break": {
+                  "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blocked": {
+                  "additionalProperties": false,
+                  "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                  "properties": {
+                    "reason": {
+                      "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "How the attempt ended",
+                      "enum": [
+                        "rolled_back",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "t": {
+                      "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "x-unit": "unix s"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "t"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "date": {
+                  "description": "When it was built",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "from": {
+                  "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                  "enum": [
+                    "inbox",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "min_app": {
+                  "description": "The oldest app it works with",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "news": {
+                  "description": "Whether update.news has something to tell of it",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "The revision",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version",
+                "min_app",
+                "blocked"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "fallback": {
+              "additionalProperties": false,
+              "description": "The last time a base system did not stay and the one before took over, also outside an update; null without one and after the next update of it that is confirmed. The same went out as BASE_FELL_BACK",
+              "properties": {
+                "reason": {
+                  "description": "Why: a reason of BASE_FELL_BACK in x-reasons",
+                  "type": "string"
+                },
+                "revision": {
+                  "description": "The base system that fell back",
+                  "type": "string"
+                },
+                "t": {
+                  "description": "When the host found it, unix s",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "revision",
+                "t"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Always base",
+              "enum": [
+                "base"
+              ],
+              "type": "string"
+            },
+            "installed_at": {
+              "description": "When the one that runs was confirmed, null on the one of the installer",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "previous": {
+              "additionalProperties": false,
+              "description": "Where update.rollback goes: the one before while the new one is on trial, then the one of the installer; null while that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "restart": {
+              "additionalProperties": false,
+              "description": "Set and published just before each restart of its update or rollback, null in the first status after it and else. The broker is gone with the restart, so the app keeps it and counts from when it came",
+              "properties": {
+                "at": {
+                  "description": "When the mower restarts, unix s by its clock",
+                  "type": "integer"
+                },
+                "system": {
+                  "description": "What starts then: new, or before (the one it goes back to)",
+                  "enum": [
+                    "new",
+                    "before"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "system"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "running": {
+              "additionalProperties": false,
+              "description": "The base system that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "times": {
+              "additionalProperties": false,
+              "description": "Fixed values of the platform for the dialog and the wait of the app, in s",
+              "properties": {
+                "battery_after_s": {
+                  "description": "From when the app asks to take the battery off and put it on again, not before",
+                  "type": "integer"
+                },
+                "check_s": {
+                  "description": "How long after its start a new base system has to be healthy",
+                  "type": "integer"
+                },
+                "expected_s": {
+                  "description": "How long the restart into a base system takes until the mower answers again",
+                  "type": "integer"
+                },
+                "guide_after_s": {
+                  "description": "From when the app says that it takes longer and the mower goes back by itself",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected_s",
+                "guide_after_s",
+                "battery_after_s",
+                "check_s"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "running",
+            "available",
+            "previous",
+            "installed_at",
+            "auto",
+            "fallback",
+            "times",
+            "restart"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "base_trial_hold": {
+          "description": "The same as kernel_trial_hold for a base system that is not confirmed",
+          "type": "boolean"
+        },
         "battery_percentage": {
           "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
           "type": "integer"
@@ -27044,7 +28615,7 @@
           ]
         },
         "component": {
-          "description": "The component of the update that runs or kernel, null in idle",
+          "description": "The component of the update that runs, kernel or base, null in idle",
           "type": [
             "string",
             "null"
@@ -27667,11 +29238,11 @@
               "type": "integer"
             },
             "component": {
-              "description": "The component or kernel",
+              "description": "The component, kernel or base",
               "type": "string"
             },
             "limit": {
-              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %",
               "type": "integer"
             },
             "message": {
@@ -27726,7 +29297,7 @@
           ]
         },
         "limit": {
-          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %",
           "type": "integer"
         },
         "origin": {
@@ -27909,18 +29480,19 @@
           "type": "string"
         },
         "component": {
-          "description": "The component, or kernel: the kernel of a Tron (kernel of update.status)",
+          "description": "The component, or kernel or base: the kernel or the base system of a Tron (kernel and base of update.status)",
           "enum": [
             "os",
             "planner",
             "app",
             "host",
-            "kernel"
+            "kernel",
+            "base"
           ],
           "type": "string"
         },
         "confirm": {
-          "description": "kernel only (nothing for the components): true from the dialog of the app that tells the restart of the mower; without it the kernel is refused with KERNEL_CONFIRM_NEEDED",
+          "description": "kernel and base only (nothing for the components): true from the dialog of the app that tells the restart of the mower; without it refused with KERNEL_CONFIRM_NEEDED or BASE_CONFIRM_NEEDED",
           "type": "boolean"
         },
         "reset_jobs": {
@@ -27973,6 +29545,308 @@
           ],
           "type": "object"
         },
+        "base": {
+          "additionalProperties": false,
+          "description": "The base system of a Tron that takes base systems over the app: the system under MowBite OS with its packages and services; null on every other mower. A row like one of components, revision being the id of its package, installer for the one the installer wrote. A new one goes beside the one that runs and is selected with one start; the mower goes back by itself when it does not start or is not healthy in time. Settings, map, WLAN and login are the same in both. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "properties": {
+            "auto": {
+              "description": "Always false: update.set_auto never reaches it, it is never installed by itself",
+              "type": "boolean"
+            },
+            "available": {
+              "additionalProperties": false,
+              "description": "The newest revision found that is newer than what runs, null without one",
+              "properties": {
+                "api": {
+                  "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "api_break": {
+                  "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blocked": {
+                  "additionalProperties": false,
+                  "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                  "properties": {
+                    "reason": {
+                      "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "How the attempt ended",
+                      "enum": [
+                        "rolled_back",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "t": {
+                      "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "x-unit": "unix s"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "t"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "date": {
+                  "description": "When it was built",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "from": {
+                  "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                  "enum": [
+                    "inbox",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "min_app": {
+                  "description": "The oldest app it works with",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "news": {
+                  "description": "Whether update.news has something to tell of it",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "The revision",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version",
+                "min_app",
+                "blocked"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "fallback": {
+              "additionalProperties": false,
+              "description": "The last time a base system did not stay and the one before took over, also outside an update; null without one and after the next update of it that is confirmed. The same went out as BASE_FELL_BACK",
+              "properties": {
+                "reason": {
+                  "description": "Why: a reason of BASE_FELL_BACK in x-reasons",
+                  "type": "string"
+                },
+                "revision": {
+                  "description": "The base system that fell back",
+                  "type": "string"
+                },
+                "t": {
+                  "description": "When the host found it, unix s",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "revision",
+                "t"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Always base",
+              "enum": [
+                "base"
+              ],
+              "type": "string"
+            },
+            "installed_at": {
+              "description": "When the one that runs was confirmed, null on the one of the installer",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "previous": {
+              "additionalProperties": false,
+              "description": "Where update.rollback goes: the one before while the new one is on trial, then the one of the installer; null while that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "restart": {
+              "additionalProperties": false,
+              "description": "Set and published just before each restart of its update or rollback, null in the first status after it and else. The broker is gone with the restart, so the app keeps it and counts from when it came",
+              "properties": {
+                "at": {
+                  "description": "When the mower restarts, unix s by its clock",
+                  "type": "integer"
+                },
+                "system": {
+                  "description": "What starts then: new, or before (the one it goes back to)",
+                  "enum": [
+                    "new",
+                    "before"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "system"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "running": {
+              "additionalProperties": false,
+              "description": "The base system that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "times": {
+              "additionalProperties": false,
+              "description": "Fixed values of the platform for the dialog and the wait of the app, in s",
+              "properties": {
+                "battery_after_s": {
+                  "description": "From when the app asks to take the battery off and put it on again, not before",
+                  "type": "integer"
+                },
+                "check_s": {
+                  "description": "How long after its start a new base system has to be healthy",
+                  "type": "integer"
+                },
+                "expected_s": {
+                  "description": "How long the restart into a base system takes until the mower answers again",
+                  "type": "integer"
+                },
+                "guide_after_s": {
+                  "description": "From when the app says that it takes longer and the mower goes back by itself",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected_s",
+                "guide_after_s",
+                "battery_after_s",
+                "check_s"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "running",
+            "available",
+            "previous",
+            "installed_at",
+            "auto",
+            "fallback",
+            "times",
+            "restart"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "base_trial_hold": {
+          "description": "The same as kernel_trial_hold for a base system that is not confirmed",
+          "type": "boolean"
+        },
         "battery_percentage": {
           "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
           "type": "integer"
@@ -27985,7 +29859,7 @@
           ]
         },
         "component": {
-          "description": "The component of the update that runs or kernel, null in idle",
+          "description": "The component of the update that runs, kernel or base, null in idle",
           "type": [
             "string",
             "null"
@@ -28608,11 +30482,11 @@
               "type": "integer"
             },
             "component": {
-              "description": "The component or kernel",
+              "description": "The component, kernel or base",
               "type": "string"
             },
             "limit": {
-              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %",
               "type": "integer"
             },
             "message": {
@@ -28667,7 +30541,7 @@
           ]
         },
         "limit": {
-          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %",
           "type": "integer"
         },
         "origin": {
@@ -28889,6 +30763,308 @@
           ],
           "type": "object"
         },
+        "base": {
+          "additionalProperties": false,
+          "description": "The base system of a Tron that takes base systems over the app: the system under MowBite OS with its packages and services; null on every other mower. A row like one of components, revision being the id of its package, installer for the one the installer wrote. A new one goes beside the one that runs and is selected with one start; the mower goes back by itself when it does not start or is not healthy in time. Settings, map, WLAN and login are the same in both. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "properties": {
+            "auto": {
+              "description": "Always false: update.set_auto never reaches it, it is never installed by itself",
+              "type": "boolean"
+            },
+            "available": {
+              "additionalProperties": false,
+              "description": "The newest revision found that is newer than what runs, null without one",
+              "properties": {
+                "api": {
+                  "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "api_break": {
+                  "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blocked": {
+                  "additionalProperties": false,
+                  "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                  "properties": {
+                    "reason": {
+                      "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "How the attempt ended",
+                      "enum": [
+                        "rolled_back",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "t": {
+                      "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "x-unit": "unix s"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "t"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "date": {
+                  "description": "When it was built",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "from": {
+                  "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                  "enum": [
+                    "inbox",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "min_app": {
+                  "description": "The oldest app it works with",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "news": {
+                  "description": "Whether update.news has something to tell of it",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "The revision",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version",
+                "min_app",
+                "blocked"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "fallback": {
+              "additionalProperties": false,
+              "description": "The last time a base system did not stay and the one before took over, also outside an update; null without one and after the next update of it that is confirmed. The same went out as BASE_FELL_BACK",
+              "properties": {
+                "reason": {
+                  "description": "Why: a reason of BASE_FELL_BACK in x-reasons",
+                  "type": "string"
+                },
+                "revision": {
+                  "description": "The base system that fell back",
+                  "type": "string"
+                },
+                "t": {
+                  "description": "When the host found it, unix s",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "revision",
+                "t"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Always base",
+              "enum": [
+                "base"
+              ],
+              "type": "string"
+            },
+            "installed_at": {
+              "description": "When the one that runs was confirmed, null on the one of the installer",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "previous": {
+              "additionalProperties": false,
+              "description": "Where update.rollback goes: the one before while the new one is on trial, then the one of the installer; null while that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "restart": {
+              "additionalProperties": false,
+              "description": "Set and published just before each restart of its update or rollback, null in the first status after it and else. The broker is gone with the restart, so the app keeps it and counts from when it came",
+              "properties": {
+                "at": {
+                  "description": "When the mower restarts, unix s by its clock",
+                  "type": "integer"
+                },
+                "system": {
+                  "description": "What starts then: new, or before (the one it goes back to)",
+                  "enum": [
+                    "new",
+                    "before"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "system"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "running": {
+              "additionalProperties": false,
+              "description": "The base system that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "times": {
+              "additionalProperties": false,
+              "description": "Fixed values of the platform for the dialog and the wait of the app, in s",
+              "properties": {
+                "battery_after_s": {
+                  "description": "From when the app asks to take the battery off and put it on again, not before",
+                  "type": "integer"
+                },
+                "check_s": {
+                  "description": "How long after its start a new base system has to be healthy",
+                  "type": "integer"
+                },
+                "expected_s": {
+                  "description": "How long the restart into a base system takes until the mower answers again",
+                  "type": "integer"
+                },
+                "guide_after_s": {
+                  "description": "From when the app says that it takes longer and the mower goes back by itself",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected_s",
+                "guide_after_s",
+                "battery_after_s",
+                "check_s"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "running",
+            "available",
+            "previous",
+            "installed_at",
+            "auto",
+            "fallback",
+            "times",
+            "restart"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "base_trial_hold": {
+          "description": "The same as kernel_trial_hold for a base system that is not confirmed",
+          "type": "boolean"
+        },
         "battery_percentage": {
           "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
           "type": "integer"
@@ -28901,7 +31077,7 @@
           ]
         },
         "component": {
-          "description": "The component of the update that runs or kernel, null in idle",
+          "description": "The component of the update that runs, kernel or base, null in idle",
           "type": [
             "string",
             "null"
@@ -29524,11 +31700,11 @@
               "type": "integer"
             },
             "component": {
-              "description": "The component or kernel",
+              "description": "The component, kernel or base",
               "type": "string"
             },
             "limit": {
-              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %",
               "type": "integer"
             },
             "message": {
@@ -29583,7 +31759,7 @@
           ]
         },
         "limit": {
-          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %",
+          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %",
           "type": "integer"
         },
         "origin": {
@@ -30371,11 +32547,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:125",
+  "$id": "urn:mowbite-os:api:126",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 125,
+  "x-api": 126,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -32414,7 +34590,7 @@
       "result": "#/$defs/update.news.result"
     },
     "update.rollback": {
-      "description": "Goes back to the previous installation through the same gate, planner and app without an own one before to the bundled one, the host to its seed in the rootfs; the revision left and every newer one skipped on the way are then not installed by themselves. The app sends revision whenever the component has before_previous in update.status, null included: without it a second call goes forward again. NO_PREVIOUS with no installation kept to go to, the seed of the host among them. kernel: only with confirm, through the gate of its update back to the fixed kernel with one restart (kernel.restart), nothing is written; NO_PREVIOUS while the fixed kernel runs",
+      "description": "Goes back to the previous installation through the same gate, planner and app without an own one before to the bundled one, the host to its seed in the rootfs; the revision left and every newer one skipped on the way are then not installed by themselves. The app sends revision whenever the component has before_previous in update.status, null included: without it a second call goes forward again. NO_PREVIOUS with no installation kept to go to, the seed of the host among them. kernel: only with confirm, through the gate of its update back to the fixed kernel with one restart (kernel.restart), nothing is written; NO_PREVIOUS while the fixed kernel runs. base: the same, back to previous of base; BASE_STILL_NEEDED while something installed or the kernel that runs needs the newer one",
       "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
@@ -32438,7 +34614,7 @@
       "result": "#/$defs/update.set_channel.result"
     },
     "update.start": {
-      "description": "Installs the newest available revision of the component or the one given, one update at a time; os and planner wait for the gate (IDLE on the charging contacts, the hold granted) for up to 30 min, the planner also for the end of the mowing job, the app and the host for none. The host starts itself anew and gives the result once the new one confirmed itself after 60 s, else it goes back. Refused (UPDATE_REFUSED) when none is there or one runs. kernel (a Tron with kernel in update.status): only with confirm; its gate asks besides for charging (NOT_CHARGING), the charge of battery_min of the platform (BATTERY_LOW with battery_percentage and limit) and no unfinished mowing job (JOB_OPEN). kernel.restart tells the restart; under the new kernel the host confirms it once the hardware checks of host.confirm_start are ok and MowBite OS is healthy, else the mower restarts into the fixed kernel after kernel.times.check_s and last ends rolled_back with KERNEL_FELL_BACK. A write that fails restarts nothing (KERNEL_WRITE_FAILED). BUSY while a kernel on trial of the installer waits in recovery",
+      "description": "Installs the newest available revision of the component or the one given, one update at a time; os and planner wait for the gate (IDLE on the charging contacts, the hold granted) for up to 30 min, the planner also for the end of the mowing job, the app and the host for none. The host starts itself anew and gives the result once the new one confirmed itself after 60 s, else it goes back. Refused (UPDATE_REFUSED) when none is there or one runs. kernel (a Tron with kernel in update.status): only with confirm; its gate asks besides for charging (NOT_CHARGING), the charge of battery_min of the platform (BATTERY_LOW with battery_percentage and limit) and no unfinished mowing job (JOB_OPEN). kernel.restart tells the restart; under the new kernel the host confirms it once the hardware checks of host.confirm_start are ok and MowBite OS is healthy, else the mower restarts into the fixed kernel after kernel.times.check_s and last ends rolled_back with KERNEL_FELL_BACK. A write that fails restarts nothing (KERNEL_WRITE_FAILED). BUSY while a kernel on trial of the installer waits in recovery. base (a Tron with base in update.status): the same with BASE_CONFIRM_NEEDED, base.restart, BASE_FELL_BACK and BASE_WRITE_FAILED; healthy means MowBite OS and those hardware checks that were ok before. Only one of kernel, base and the components at a time",
       "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
@@ -32882,6 +35058,46 @@
         "fields": {},
         "resume": "user",
         "severity": "warning"
+      }
+    },
+    "BASE_FELL_BACK": {
+      "COUNT_EXHAUSTED": {
+        "class": "symptom",
+        "description": "The selected kernel used up its starts without one the host found healthy",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Sichere das Protokoll für eine Meldung.",
+            "help": "Das neue Grundsystem ist nicht richtig gestartet, deshalb läuft wieder das bisherige.",
+            "name": "Grundsystem startete nicht"
+          },
+          "en": {
+            "fix": "Keep the log for a report.",
+            "help": "The new base system didn't start properly, so the previous one runs again.",
+            "name": "Base system didn't start"
+          }
+        }
+      },
+      "UNHEALTHY": {
+        "class": "symptom",
+        "description": "After the update the mower did not come up healthy: a component goes back, a kernel that ran confirmed before keeps running",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Sichere das Protokoll für eine Meldung.",
+            "help": "Mit dem neuen Grundsystem lief der Mäher nicht richtig, deshalb ist er zum bisherigen zurückgekehrt.",
+            "name": "Grundsystem lief nicht richtig"
+          },
+          "en": {
+            "fix": "Keep the log for a report.",
+            "help": "The mower didn't run properly with the new base system, so it went back to the previous one.",
+            "name": "Base system didn't run properly"
+          }
+        }
       }
     },
     "CALIBRATION_FAILED": {
@@ -35073,6 +37289,25 @@
       }
     },
     "HOST_OS": {
+      "BASE_TOO_OLD": {
+        "class": "cause",
+        "description": "The update needs a newer base system of the mower",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Setze MowBite OS in den Updates auf die vorherige Version zurück.",
+            "help": "Der Mäher ist zu einem älteren Grundsystem zurückgekehrt, für das dieses MowBite OS zu neu ist. Er fährt und mäht nicht.",
+            "name": "Grundsystem zu alt"
+          },
+          "en": {
+            "fix": "Take MowBite OS back to the previous version in the updates.",
+            "help": "The mower went back to an older base system, and this MowBite OS is too new for it. It doesn't drive or mow.",
+            "name": "Base system too old"
+          }
+        }
+      },
       "CRASH_LOOP": {
         "class": "symptom",
         "description": "MowBite OS crashed several times and stays off",
@@ -40575,6 +42810,25 @@
           }
         }
       },
+      "BASE_FELL_BACK": {
+        "class": "symptom",
+        "description": "The new base system did not stay, the mower runs the one before again; base.fallback tells why",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Der Grund steht beim Grundsystem in den Updates.",
+            "help": "Das neue Grundsystem lief nicht richtig, deshalb ist der Mäher zum bisherigen zurückgekehrt.",
+            "name": "Grundsystem zurückgesetzt"
+          },
+          "en": {
+            "fix": "The reason is shown with the base system in the updates.",
+            "help": "The new base system didn't run properly, so the mower went back to the previous one.",
+            "name": "Base system went back"
+          }
+        }
+      },
       "BASE_TOO_OLD": {
         "class": "cause",
         "description": "The update needs a newer base system of the mower",
@@ -40591,6 +42845,25 @@
             "fix": "Renew the base system of the mower first, then install the update.",
             "help": "This update needs a newer base system of the mower and is not installed automatically.",
             "name": "Base system too old"
+          }
+        }
+      },
+      "BASE_WRITE_FAILED": {
+        "class": "symptom",
+        "description": "The base system could not be written or selected: nothing changed, the mower does not restart",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Versuche es später noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "help": "Das neue Grundsystem konnte nicht gespeichert werden. Der Mäher läuft unverändert weiter.",
+            "name": "Grundsystem nicht geschrieben"
+          },
+          "en": {
+            "fix": "Try again later. If it stays so, keep the log for a report.",
+            "help": "The new base system couldn't be stored. The mower keeps running unchanged.",
+            "name": "Base system not written"
           }
         }
       },
@@ -40672,6 +42945,25 @@
             "fix": "Check the mower and its surroundings, then reset the emergency.",
             "help": "The update waits until no emergency and no restart lock is active.",
             "name": "Emergency"
+          }
+        }
+      },
+      "HOST_TOO_OLD": {
+        "class": "cause",
+        "description": "The bundle needs a newer mowbite-host than the one installed",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Aktualisiere zuerst MowBite Host.",
+            "help": "Dieses Update braucht einen neueren MowBite Host.",
+            "name": "MowBite Host zu alt"
+          },
+          "en": {
+            "fix": "Update MowBite Host first.",
+            "help": "This update needs a newer MowBite Host.",
+            "name": "MowBite Host too old"
           }
         }
       },
@@ -41059,6 +43351,44 @@
       }
     },
     "UPDATE_REFUSED": {
+      "BASE_CONFIRM_NEEDED": {
+        "class": "cause",
+        "description": "A change of the base system restarts the mower: only with confirm, which the dialog of the app sends",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Starte das Update des Grundsystems in der MowBite-App.",
+            "help": "Ein Update des Grundsystems startet den Mäher neu und braucht deshalb eine Bestätigung in der App.",
+            "name": "Bestätigung fehlt"
+          },
+          "en": {
+            "fix": "Start the update of the base system in the MowBite app.",
+            "help": "An update of the base system restarts the mower, so it needs a confirmation in the app.",
+            "name": "Confirmation missing"
+          }
+        }
+      },
+      "BASE_STILL_NEEDED": {
+        "class": "cause",
+        "description": "Something installed or the kernel that runs needs the base system that runs, so it cannot go back",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Setze zuerst dieses Update oder den Kernel zurück, dann das Grundsystem.",
+            "help": "Ein installiertes Update oder der laufende Kernel braucht das neuere Grundsystem.",
+            "name": "Grundsystem wird gebraucht"
+          },
+          "en": {
+            "fix": "Take back that update or the kernel first, then the base system.",
+            "help": "An installed update or the running kernel needs the newer base system.",
+            "name": "Base system still needed"
+          }
+        }
+      },
       "BUSY": {
         "class": "cause",
         "description": "The mower is busy with something else",

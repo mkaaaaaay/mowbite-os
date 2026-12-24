@@ -86,6 +86,14 @@ class Paths:
         self.kernel_pending = p + mowbite_boot.VAR + "/kernel.json"
         self.kernel_unhealthy = p + mowbite_boot.VAR + "/kernel-unhealthy.json"
         self.uptime = p + "/proc/uptime"
+        # Base systems over the app (base.py, base_update.py): the program that alone writes them, the folders of the
+        # systems as seen from the partition and from inside a second one, the mark that lets this mower take them,
+        # the update that waits for its result over the restarts and the note of a system the host sent back.
+        self.base_write = os.path.join(PACKAGE, "programs", "base_write.py")
+        self.systems = (p + "/systems", p + "/.partition/systems")
+        self.base_updates = p + "/userdata/mowbite-update/base-updates"
+        self.base_pending = p + mowbite_boot.VAR + "/base.json"
+        self.base_unhealthy = p + mowbite_boot.VAR + "/base-unhealthy.json"
         # Profiles of NetworkManager; the host writes its WLAN profiles there as mowbite-wifi-*.nmconnection.
         self.nm_connections = p + "/etc/NetworkManager/system-connections"
         # The mobile modem (cellular.py): its pins, its settings and log (root only), the lock of its AT port, lpac.

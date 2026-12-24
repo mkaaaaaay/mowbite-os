@@ -27,7 +27,7 @@ from mowbite_host import Refused, compat
 FORMAT = 2
 # The largest bundle of each component, checked before its signature.
 MAX_BUNDLE = {"os": 300 * 1024 * 1024, "planner": 20 * 1024 * 1024, "app": 50 * 1024 * 1024,
-              "host": 5 * 1024 * 1024, "kernel": 100 * 1024 * 1024}
+              "host": 5 * 1024 * 1024, "kernel": 100 * 1024 * 1024, "base": 600 * 1024 * 1024}
 # What a bundle of the component has to hold beside bundle.json.
 NEEDS = {"planner": "planner/local_setup.bash", "app": "app/index.html", "host": "mowbite_host/__init__.py"}
 MAX_SIGNATURE = 64 * 1024
@@ -39,7 +39,10 @@ KERNEL = "kernel"
 # The release of a MowBite kernel as uname -r tells it; its second part is the build number, raised with every build.
 KERNEL_RELEASE = re.compile(r"[0-9][0-9.]*-([0-9]+)-mowbite")
 KERNEL_FILES = ("boot.itb", "kernel.json", "modules.tar")
-MAX_KERNEL_JSON = 64 * 1024
+BASE = "base"
+BASE_FILES = ("base.json", "files.list", "root.tar.gz")
+BASE_ID = re.compile(r"[0-9a-f]{12}")
+MAX_JSON = 64 * 1024
 # The reason of a bundle built for other platforms than the one of this mower.
 PLATFORM_MISMATCH = "PLATFORM_MISMATCH"
 # The user that runs the OS; the libraries of a bundle are checked as this user.
@@ -88,7 +91,32 @@ def copy_in(src, dst, limit, progress=None):
             os.fsync(target.fileno())
 
 
+# [the end of each line of allowed_signers, from its key on, whose namespaces take in component].
+def keys_for(signers, component):
+    found = []
+    for line in signers.splitlines():
+        if line.lstrip().startswith("#") or 'namespaces="' not in line:
+            continue
+        spaces, _, key = line.split('namespaces="', 1)[1].partition('"')
+        if namespace(component) in spaces.split(","):
+            found.append(key.strip())
+    return found
+
+
+# signers for component. The lists out there do not name mowbite-base: a key for mowbite-host holds for it, both run as
+# root. The list made of them goes beside the copy in folder.
+def _signers_for(component, signers, folder):
+    if component != BASE:
+        return signers
+    path = os.path.join(folder, "signers")
+    with open(signers) as source, open(path, "w") as out:
+        for key in keys_for(source.read(), "host"):
+            out.write(f'{PRINCIPAL} namespaces="{namespace(BASE)}" {key}\n')
+    return path
+
+
 def verify(path, signature, component, signers):
+    signers = _signers_for(component, signers, os.path.dirname(path))
     with open(path, "rb") as data:
         result = run(["ssh-keygen", "-Y", "verify", "-f", signers, "-I", PRINCIPAL, "-n", namespace(component),
                       "-s", signature], stdin=data, text=False)
@@ -124,7 +152,7 @@ def _copies(src, signature, stage_dir, limit, progress=None):
 
 
 def _checked(path, component):
-    meta, size = read_kernel_meta(path) if component == KERNEL else read_meta(path)
+    meta, size = {KERNEL: read_kernel_meta, BASE: read_base_meta}.get(component, read_meta)(path)
     if meta["component"] != component:
         raise Refused("BAD_BUNDLE", f"the bundle is of {meta['component']}, not of {component}")
     return Bundle(path, meta, size)
@@ -214,7 +242,7 @@ def read_kernel_meta(path):
                     member.isfile() for member in members):
                 raise Refused("BAD_BUNDLE", f"a kernel package holds the files {', '.join(KERNEL_FILES)} only")
             sizes = {member.name: member.size for member in members}
-            if sizes["kernel.json"] > MAX_KERNEL_JSON:
+            if sizes["kernel.json"] > MAX_JSON:
                 raise Refused("BAD_BUNDLE", "kernel.json is too large")
             said = json.load(tar.extractfile("kernel.json"))
     except (tarfile.TarError, KeyError, OSError, ValueError, AttributeError) as error:
@@ -232,6 +260,29 @@ def read_kernel_meta(path):
     meta = {"format": FORMAT, "component": KERNEL, "revision": said["release"], "serial": build, "date": None,
             "platforms": [said["platform"]], "kernel": said}
     return meta, sum(sizes.values())
+
+
+# The same of a signed base system: its base.json. The files are checked by base_write.py, which alone writes them.
+def read_base_meta(path):
+    try:
+        with tarfile.open(path, "r:") as tar:
+            members = tar.getmembers()
+            if [member.name for member in members] != list(BASE_FILES) or not all(m.isfile() for m in members):
+                raise Refused("BAD_BUNDLE", f"a base system holds the files {', '.join(BASE_FILES)} only")
+            if members[0].size > MAX_JSON:
+                raise Refused("BAD_BUNDLE", "base.json is too large")
+            said = json.load(tar.extractfile(members[0]))
+    except (tarfile.TarError, OSError, ValueError) as error:
+        raise Refused("BAD_BUNDLE", f"the base system cannot be read: {error}")
+    if not isinstance(said, dict) or said.get("schema") != 1 or not _names([said.get("platform")]):
+        raise Refused("BAD_BUNDLE", "base.json is not of schema 1 or names no platform")
+    if not isinstance(said.get("id"), str) or not BASE_ID.fullmatch(said["id"]):
+        raise Refused("BAD_BUNDLE", f"id {said.get('id')!r} in base.json is no id")
+    if not all(compat.whole(said.get(key)) and said[key] > 0 for key in ("base", "serial", "host", "space")):
+        raise Refused("BAD_BUNDLE", "base, serial, host or space in base.json is no number above 0")
+    meta = {"format": FORMAT, "component": BASE, "revision": said["id"], "serial": said["serial"],
+            "version": str(said["base"]), "platforms": [said["platform"]], "host": said["host"]}
+    return meta, said["space"]
 
 
 # What bundle.json of the planner and the app has to name, and the file the component is used through.

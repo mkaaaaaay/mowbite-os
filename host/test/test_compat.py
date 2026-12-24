@@ -10,7 +10,7 @@ import unittest
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "boot"))
-from mowbite_host import bundle, compat, kernel, paths, service, updater  # noqa: E402
+from mowbite_host import base, bundle, compat, kernel, paths, service, updater  # noqa: E402
 
 OS = {"api": 15, "api_break": 1, "min_app": "1.5.0", "planner_interface": 2, "planner_files_version": 3,
       "bundled": {"app": {"revision": "aaaaaaa", "version": "1.5.0", "serial": 100},
@@ -118,15 +118,17 @@ class CompatTest(unittest.TestCase):
 
     def test_every_reason_has_its_text(self):
         reasons = {row[3] for row in FITS if row[3]}
-        self.assertEqual(reasons, set(compat.EXPLAIN))
+        # base_update.py compares the host.
+        self.assertEqual({*reasons, "HOST_TOO_OLD"}, set(compat.EXPLAIN))
 
     def test_tables_name_the_same_components(self):
         # The host is no place of the installer: mowbite_boot takes it back.
         self.assertEqual(set(updater.COMPONENTS), {*paths.PLACES, "host"})
-        self.assertEqual({*updater.COMPONENTS, updater.KERNEL}, set(bundle.MAX_BUNDLE))
+        self.assertEqual({*updater.COMPONENTS, updater.KERNEL, updater.BASE}, set(bundle.MAX_BUNDLE))
+        self.assertEqual({*updater.COMPONENTS, updater.KERNEL, updater.BASE}, set(updater.NAMES))
         self.assertEqual(sorted(updater.AUTO_ORDER), sorted(updater.COMPONENTS))
         overlays = {c for c, (_, overlay) in paths.PLACES.items() if overlay}
-        self.assertEqual({*overlays, updater.KERNEL}, set(compat.CHECKS))
+        self.assertEqual({*overlays, updater.KERNEL, updater.BASE}, set(compat.CHECKS))
 
     # The app learns the components and the reasons of the host from the catalog of the OS.
     def test_the_catalog_names_them(self):
@@ -134,7 +136,7 @@ class CompatTest(unittest.TestCase):
                                "api.schema.json")) as f:
             schema = json.load(f)
         enum = schema["$defs"]["update.start.params"]["properties"]["component"]["enum"]
-        self.assertEqual(enum, [*updater.COMPONENTS, updater.KERNEL])
+        self.assertEqual(enum, [*updater.COMPONENTS, updater.KERNEL, updater.BASE])
         status = schema["$defs"]["update.status.result"]["properties"]
         self.assertEqual(status["components"]["items"]["properties"]["id"]["enum"], list(updater.COMPONENTS))
         self.assertLessEqual(set(compat.EXPLAIN), set(schema["x-reasons"]["UPDATE"]))
@@ -147,6 +149,13 @@ class CompatTest(unittest.TestCase):
         self.assertIn("KERNEL_CONFIRM_NEEDED", schema["x-reasons"]["UPDATE_REFUSED"])
         self.assertEqual(sorted(status["kernel"]["properties"]["times"]["properties"]), sorted(kernel.TIMES))
         self.assertEqual(status["kernel_trial_hold"]["type"], "boolean")
+        # Its base system the same way.
+        self.assertEqual({"COUNT_EXHAUSTED", "UNHEALTHY"}, set(schema["x-reasons"]["BASE_FELL_BACK"]))
+        self.assertLessEqual({*base.Writer.reasons.values(), base.Writer.failed, "BASE_FELL_BACK", "HOST_TOO_OLD"},
+                             set(schema["x-reasons"]["UPDATE"]))
+        self.assertLessEqual({"BASE_CONFIRM_NEEDED", "BASE_STILL_NEEDED"}, set(schema["x-reasons"]["UPDATE_REFUSED"]))
+        self.assertEqual(sorted(status["base"]["properties"]["times"]["properties"]), sorted(base.TIMES))
+        self.assertEqual(status["base_trial_hold"]["type"], "boolean")
         # Every method the host answers, and every reason its own methods refuse with.
         self.assertLessEqual(set(service.METHODS), set(schema["x-methods"]))
         own = {"HOLD", "BUSY", "EMERGENCY", "INVALID", "INTERNAL", "UNFINISHED", "KERNEL_CRASH", "NO_HOLD",

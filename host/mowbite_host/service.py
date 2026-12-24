@@ -17,7 +17,7 @@ import time
 from mowbite_host import (Refused, alerts, cellular, command, files, gate, gesture, kernel, login_default, ssh, trial,
                           wifi)
 from mowbite_host.auth import APP_BOX_HOST
-from mowbite_host.updater import COMPONENTS, KERNEL
+from mowbite_host.updater import BASE, KERNEL, NAMES
 
 SCHEMA = 1
 HOST_STATUS = "mowbite/host/status"
@@ -95,8 +95,8 @@ def _flag(params, key):
 
 def _component(params):
     component = _text(params, "component")
-    if component not in COMPONENTS and component != KERNEL:
-        raise Invalid(f"component is one of {', '.join((*COMPONENTS, KERNEL))}")
+    if component not in NAMES:
+        raise Invalid(f"component is one of {', '.join(NAMES)}")
     return component
 
 
@@ -124,7 +124,7 @@ class Host:
         self.run_command = run
         self.wifi = wifi.Wifi(paths, run)
         self.gesture = gesture.Gesture(paths, run)
-        self.ssh = ssh.Ssh(paths, run)
+        self.ssh = ssh.Ssh(paths, run, on_change=updater.base_changed)
         # The login that comes on by itself, None where the host has no broker of its own.
         self.login_default = login_default.LoginDefault(
             paths, auth, self.ssh, updater, key=lambda: self.gesture.config is not None,
@@ -432,12 +432,14 @@ class Host:
             raise Invalid(f"host.cellular_set takes {', '.join(CELLULAR_KEYS)}, not {', '.join(sorted(unknown))}")
         return self.cellular.set(**params)
 
-    # The kernel only with confirm (KERNEL_CONFIRM_NEEDED), which the other components do not look at.
+    # The kernel and the base system only with confirm, which the other components do not look at.
     def _update_start(self, params):
         component, revision = _component(params), _text(params, "revision", required=False)
         reset, confirm = _reset_jobs(params), _flag(params, "confirm")
         if component == KERNEL:
             self.updater.start_kernel(revision, confirm)
+        elif component == BASE:
+            self.updater.start_base(revision, confirm)
         else:
             self.updater.start(component, revision, reset_jobs=reset)
 
@@ -448,6 +450,10 @@ class Host:
             if revision is not None:
                 raise Refused("INVALID", "the kernel goes back to the fixed one alone")
             self.updater.rollback_kernel(confirm)
+        elif component == BASE:
+            if revision is not None:
+                raise Refused("INVALID", "the base system goes back to the one before alone")
+            self.updater.rollback_base(confirm)
         else:
             self.updater.rollback(component, revision, reset_jobs=reset)
 
@@ -470,6 +476,7 @@ class Host:
             raise Invalid("on has to be true or false")
         self._may_restart(emergency_ok=on and not self._drivers_on())
         files.set_env(self.paths.env_files[-1], "MOWBITE_HARDWARE", "true" if on else "false")
+        self.updater.base_changed()
         return self._restart()
 
     def _may_restart(self, emergency_ok=False):
@@ -632,6 +639,7 @@ class Host:
                 self._step("look", self.look)
                 self._step("recover", self.updater.recover_due)
                 self._step("kernel", self.updater.kernel_due)
+                self._step("base", self.updater.base_due)
                 self._step("net", self.updater.poll)
                 self._step("first", self.updater.first_install)
                 self._step("trial", self._hold_trial)

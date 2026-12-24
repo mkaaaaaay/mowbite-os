@@ -2,9 +2,9 @@
 
 With a signed index.json (namespace mowbite-index; entries component, revision, serial, date, size, sha256, file and
 the fields of FIELDS its bundle.json has) only its entries count and each file has to match its entry; without one
-every mowbite-<component>-*.tar.gz with its .sig is read itself. Of each component the inbox keeps at most
-MAX_PER_COMPONENT bundles newer than what is installed, MAX_BYTES in all. A bundle of a component this host does not
-know is no candidate and stays where it is.
+every mowbite-<component>-*.tar.gz (.tar for a base system) with its .sig is read itself. Of each component the inbox
+keeps at most MAX_PER_COMPONENT bundles newer than what is installed, MAX_BYTES in all. A bundle of a component this
+host does not know is no candidate and stays where it is.
 """
 import hashlib
 import json
@@ -18,7 +18,7 @@ MAX_INDEX = 1024 * 1024
 MAX_PER_COMPONENT = 2
 MAX_BYTES = 1024 * 1024 * 1024
 # What a candidate carries of its bundle.json to tell before the install whether it goes with the OS.
-FIELDS = ("min_app", "version", "api", "api_break", "interface", "files_version", "platforms")
+FIELDS = ("min_app", "version", "api", "api_break", "interface", "files_version", "platforms", "host")
 
 
 # Of the whole file, or of its first size bytes (None when it ends before).
@@ -126,7 +126,7 @@ class Inbox:
                     if entry["component"] in bundle.MAX_BUNDLE and files.regular(entry["path"])]
         found = []
         names = [name for name in sorted(os.listdir(self.folder))
-                 if name.startswith("mowbite-") and name.endswith(".tar.gz") and
+                 if name.startswith("mowbite-") and name.endswith((".tar.gz", ".tar")) and
                  _component(name) in bundle.MAX_BUNDLE and files.regular(os.path.join(self.folder, name))]
         # Only bundles still in the inbox stay remembered.
         self._read = {key: value for key, value in self._read.items() if key[0] in names}

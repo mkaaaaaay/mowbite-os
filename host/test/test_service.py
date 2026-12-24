@@ -2099,6 +2099,9 @@ class BrokerTest(unittest.TestCase):
                 def remember_app(self, version):
                     pass
 
+                def base_changed(self):
+                    pass
+
             host = None
 
             def route(message):

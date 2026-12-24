@@ -150,6 +150,8 @@ class LoginDefault:
             return "an update runs"
         if self.updater.kernel_on_trial():
             return "a kernel runs on trial"
+        if self.updater.base_on_trial():
+            return "a base system runs on trial"
         if self.wifi_changes():
             return "a change of the WLAN is not confirmed yet"
         if self.monotonic() - self._installer < INSTALLER_S:

@@ -154,6 +154,7 @@ def run():
         except Exception as error:  # noqa: BLE001
             print(f"{name}: {type(error).__name__}: {error}", flush=True)
     tool.login_needs = login.target_refusal
+    login.files.on_change = tool.base_changed
     # One table of rules for the service: the modem, the repeater and the tunnel each hold their part of it.
     table = nftables.Table(always={nftables.TUNNEL: nftables.tunnel(remote.INTERFACE, remote.TCP, remote.UDP)})
     mobile = mobile_of(where, tool.platform(), client.publish, lambda: host.login_rest() is None, table)

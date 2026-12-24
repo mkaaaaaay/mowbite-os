@@ -543,29 +543,34 @@ Field Component(std::string name = "component") {
   return Text(std::move(name), "The component", true, kComponents);
 }
 
-// component of update.start and update.rollback: a component, or the kernel of a Tron beside them.
+// component of update.start and update.rollback: a component, or the kernel or base system of a Tron beside them.
 Field UpdateTarget() {
   std::vector<std::string> names = kComponents;
   names.push_back("kernel");
-  return Text("component", "The component, or kernel: the kernel of a Tron (kernel of update.status)", true,
-              std::move(names));
+  names.push_back("base");
+  return Text("component",
+              "The component, or kernel or base: the kernel or the base system of a Tron (kernel and base of "
+              "update.status)",
+              true, std::move(names));
 }
 
 // confirm of update.start and update.rollback.
-Field KernelConfirm() {
+Field RestartConfirm() {
   return Bool("confirm",
-              "kernel only (nothing for the components): true from the dialog of the app that tells the restart of "
-              "the mower; without it the kernel is refused with KERNEL_CONFIRM_NEEDED",
+              "kernel and base only (nothing for the components): true from the dialog of the app that tells the "
+              "restart of the mower; without it refused with KERNEL_CONFIRM_NEEDED or BASE_CONFIRM_NEEDED",
               false);
 }
 
-// The charge and what the update of a kernel asks for, beside the reason BATTERY_LOW at the gate and in last.
+// The charge and what the update of a kernel or a base system asks for, beside the reason BATTERY_LOW at the gate and
+// in last.
 Field GateCharge() {
   return Integer("battery_percentage", "Only with reason BATTERY_LOW: the charge of the battery, %", false);
 }
 
 Field GateLimit() {
-  return Integer("limit", "Only with reason BATTERY_LOW: the charge the update of a kernel asks for, %", false);
+  return Integer("limit",
+                 "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %", false);
 }
 
 // The automatic update: on or off and its window.
@@ -637,6 +642,17 @@ Field UpdateOrigin() {
       false);
 }
 
+// times of kernel and base in update.status; what: the one the mower restarts into.
+Field RestartTimes(const std::string& what) {
+  return Object("times", "Fixed values of the platform for the dialog and the wait of the app, in s",
+                {Integer("expected_s", "How long the restart into a " + what + " takes until the mower answers again"),
+                 Integer("guide_after_s",
+                         "From when the app says that it takes longer and the mower goes back by itself"),
+                 Integer("battery_after_s",
+                         "From when the app asks to take the battery off and put it on again, not before"),
+                 Integer("check_s", "How long after its start a new " + what + " has to be healthy")});
+}
+
 // kernel of update.status: the kernel of a Tron, beside the components and never one of them.
 Field UpdateKernel() {
   const std::vector<std::string> slots = {"boot", "recovery"};
@@ -666,13 +682,7 @@ Field UpdateKernel() {
                        {Text("reason", "Why: a reason of KERNEL_FALLBACK in x-reasons"),
                         Text("release", "The kernel that fell back, written like revision"),
                         Integer("t", "When the host found it, unix s")})),
-       Object("times", "Fixed values of the platform for the dialog and the wait of the app, in s",
-              {Integer("expected_s", "How long the restart into a kernel takes until the mower answers again"),
-               Integer("guide_after_s",
-                       "From when the app says that it takes longer and the mower goes back by itself"),
-               Integer("battery_after_s",
-                       "From when the app asks to take the battery off and put it on again, not before"),
-               Integer("check_s", "How long after its start a new kernel has to be healthy")}),
+       RestartTimes("kernel"),
        Nullable(Object("restart",
                        "Set and published just before each restart of a kernel update or rollback, null in the first "
                        "status after it and else. The broker is gone with the restart, so the app keeps it and counts "
@@ -683,13 +693,48 @@ Field UpdateKernel() {
       false));
 }
 
+// base of update.status: the system under MowBite OS of a Tron, beside the components and never one of them.
+Field UpdateBase() {
+  return Nullable(Object(
+      "base",
+      "The base system of a Tron that takes base systems over the app: the system under MowBite OS with its packages "
+      "and services; null on every other mower. A row like one of components, revision being the id of its package, "
+      "installer for the one the installer wrote. A new one goes beside the one that runs and is selected with one "
+      "start; the mower goes back by itself when it does not start or is not healthy in time. Settings, map, WLAN "
+      "and login are the same in both. From the switch to the result MowBite OS stays held over every restart and "
+      "phase stays checking",
+      {Text("id", "Always base", true, {"base"}), Text("name", "Its name to show"),
+       Revision("running", "The base system that runs"), Available(),
+       Revision("previous",
+                "Where update.rollback goes: the one before while the new one is on trial, then the one of the "
+                "installer; null while that runs"),
+       Time("installed_at", "When the one that runs was confirmed, null on the one of the installer"),
+       Bool("auto", "Always false: update.set_auto never reaches it, it is never installed by itself"),
+       Nullable(Object("fallback",
+                       "The last time a base system did not stay and the one before took over, also outside an "
+                       "update; null without one and after the next update of it that is confirmed. The same went out "
+                       "as BASE_FELL_BACK",
+                       {Text("reason", "Why: a reason of BASE_FELL_BACK in x-reasons"),
+                        Text("revision", "The base system that fell back"),
+                        Integer("t", "When the host found it, unix s")})),
+       RestartTimes("base system"),
+       Nullable(Object("restart",
+                       "Set and published just before each restart of its update or rollback, null in the first status "
+                       "after it and else. The broker is gone with the restart, so the app keeps it and counts from "
+                       "when it came",
+                       {Integer("at", "When the mower restarts, unix s by its clock"),
+                        Text("system", "What starts then: new, or before (the one it goes back to)", true,
+                             {"new", "before"})}))},
+      false));
+}
+
 // update.status, the same as retained on mowbite/update/status.
 Field UpdateStatus() {
   return Object(
       "result", "What the updater does, what runs and what is available, the last result",
       {Text("phase", "What it does now", true,
             {"idle", "verifying", "unpacking", "waiting_gate", "switching", "checking"}),
-       Nullable(Text("component", "The component of the update that runs or kernel, null in idle")),
+       Nullable(Text("component", "The component of the update that runs, kernel or base, null in idle")),
        Nullable(Text("revision", "The revision it installs or goes back to, null in idle")),
        Nullable(Text("reason", "Why the gate waits in waiting_gate: a reason of UPDATE in x-reasons")),
        GateCharge(), GateLimit(),
@@ -722,13 +767,16 @@ Field UpdateStatus() {
             "of the installer runs in its trial start. "
             "phase may be idle and kernel null meanwhile. Always false on every other mower",
             false),
+       UpdateBase(),
+       Bool("base_trial_hold",
+            "The same as kernel_trial_hold for a base system that is not confirmed", false),
        Object("auto", "The automatic update", Auto(true)), UpdateOrigin(),
        Nullable(Object(
            "last", "The result of the last update or rollback, null before the first",
            {Text("result", "How it ended", true, {"installed", "rolled_back", "refused", "aborted", "failed"}),
             Nullable(Text("reason", "Why: a reason of UPDATE in x-reasons, null when installed")),
             Text("message", "English text for the log"), Nullable(Text("revision", "The revision")),
-            Text("component", "The component or kernel"), Text("name", "Its name to show", false),
+            Text("component", "The component, kernel or base"), Text("name", "Its name to show", false),
             GateCharge(), GateLimit(), Integer("t", "When, unix s")}))});
 }
 
@@ -2268,10 +2316,12 @@ const std::vector<Method>& Methods() {
        "host confirms it once the hardware checks of host.confirm_start are ok and MowBite OS is healthy, else the "
        "mower restarts into the fixed kernel after kernel.times.check_s and last ends rolled_back with "
        "KERNEL_FELL_BACK. A write that fails restarts nothing (KERNEL_WRITE_FAILED). BUSY while a kernel on trial "
-       "of the installer waits in recovery",
+       "of the installer waits in recovery. base (a Tron with base in update.status): the same with "
+       "BASE_CONFIRM_NEEDED, base.restart, BASE_FELL_BACK and BASE_WRITE_FAILED; healthy means MowBite OS and those "
+       "hardware checks that were ok before. Only one of kernel, base and the components at a time",
        UpdateParams({UpdateTarget(),
                      Text("revision", "A revision of available or found by update.check; the newest without", false),
-                     ResetJobs(), KernelConfirm()},
+                     ResetJobs(), RestartConfirm()},
                     true),
        UpdateStatus(), kHostOffered},
       {"update.abort", "mowbite_host", "Stops the update before its switch; after it the health check decides",
@@ -2283,13 +2333,14 @@ const std::vector<Method>& Methods() {
        "update.status, null included: without it a second call goes forward again. "
        "NO_PREVIOUS with no installation kept to go to, the seed of the host among them. kernel: only with confirm, "
        "through the gate of its update back to the fixed kernel with one restart (kernel.restart), nothing is written; "
-       "NO_PREVIOUS while the fixed kernel runs",
+       "NO_PREVIOUS while the fixed kernel runs. base: the same, back to previous of base; BASE_STILL_NEEDED while "
+       "something installed or the kernel that runs needs the newer one",
        UpdateParams({UpdateTarget(),
                      Text("revision",
                           "The revision of previous or before_previous of update.status, another is refused with "
-                          "UNKNOWN_REVISION; previous without. INVALID for the kernel",
+                          "UNKNOWN_REVISION; previous without. INVALID for kernel and base",
                           false),
-                     ResetJobs(), KernelConfirm()},
+                     ResetJobs(), RestartConfirm()},
                     true),
        UpdateStatus(), kHostOffered},
       {"update.check", "mowbite_host",

@@ -12,7 +12,8 @@ time as well and ends; its result comes from the new one once it confirmed itsel
 when it went back. An own planner or app that
 does not go with the installed OS is not installed; one already installed is left aside (installer.settle).
 
-The kernel of a Tron is no component of the list: kernel of the status, with a way of its own (kernel_update.py).
+The kernel and the base system of a Tron are no components of the list: kernel and base of the status, each with a way
+of its own (kernel_update.py, base_update.py).
 """
 import os
 import re
@@ -24,9 +25,11 @@ import mowbite_host
 from mowbite_host import Aborted, Refused, bundle, carrier as carriers, compat, files, gate, net, origin
 from mowbite_host.compat import app_suffices
 from mowbite_host.installer import HOLD_SECONDS, AppFiles, HostInstaller, Installer, WithPlanner, os_meta, skipped
+from mowbite_host.base_update import BASE, NAME as BASE_NAME, BaseUpdates
 from mowbite_host.kernel_update import KERNEL, NAME as KERNEL_NAME, KernelUpdates
 
 COMPONENTS = {"os": "MowBite OS", "planner": "MowBite Planner", "app": "MowBite App", "host": "MowBite Host"}
+NAMES = {**COMPONENTS, KERNEL: KERNEL_NAME, BASE: BASE_NAME}
 # The order the automatic takes them in: a new host may be needed for the bundles after it.
 AUTO_ORDER = ("host", "app", "planner", "os")
 # What a mower without an OS takes from the inbox at once, and how often it looks.
@@ -107,7 +110,7 @@ class Restarting(Exception):
     """The host switched itself and ends; the new one gives the result."""
 
 
-class Updater(KernelUpdates):
+class Updater(KernelUpdates, BaseUpdates):
     """os_rpc: request_hold(seconds) and release_hold() over the broker; the gate reads the files, the answer of
     request_hold (None without one) only tells why no hold came. on_change(status) after every change of the
     status. net: net.Net, None without bundles from the net."""
@@ -158,16 +161,21 @@ class Updater(KernelUpdates):
         self.gate_wait = GATE_WAIT
         self.state = self._load()
         self._kernel_init()
+        self._base_init()
+        # Taken up again by kernel_due and base_due; until the result nothing else begins.
         if self._kernel_waits is not None:
-            # Taken up again by kernel_due; until its result nothing else begins.
             self._phase = {**IDLE, "phase": "checking", "component": KERNEL,
                            "revision": self._kernel_waits.get("release")}
+        elif self._base_waits is not None:
+            self._phase = {**IDLE, "phase": "checking", "component": BASE,
+                           "revision": self._base_waits.get("revision")}
         self._tell_os_channel()
 
     # update.json: {auto, origin {channel, index_serial, last}, app_version, last, components {id: {serial,
     # installed_at, crashes_since_install, last_crash, blocked {revision: {reason, result?, t}}, attempts {revision: n},
     # auto_tried {revision, t}}}, no_space {free, t} | None, first, kernel {installed_at, crashes_since_install,
-    # crash_boot, blocked, fallback {reason, release, t, told} | None}}; no_space: room in data_dir when an OS halted
+    # crash_boot, blocked, fallback {reason, release, t, told} | None}, base {installed_at, blocked, last_t, fallback
+    # {reason, revision, t, told} | None}}; no_space: room in data_dir when an OS halted
     # for the want of it in a switch; first: a first install from the inbox is under way.
     def _load(self):
         state = files.read_json(self.paths.state) or {}
@@ -194,7 +202,7 @@ class Updater(KernelUpdates):
         self.on_change(self.status())
 
     def _entry(self, component):
-        return self.state["kernel"] if component == KERNEL else self.state["components"][component]
+        return self.state[component] if component in (KERNEL, BASE) else self.state["components"][component]
 
     def _running_meta(self):
         return os_meta(self.paths)
@@ -229,6 +237,8 @@ class Updater(KernelUpdates):
     def serial_of(self, component):
         if component == KERNEL:
             return self._kernel_serial()
+        if component == BASE:
+            return self._base_serial()
         installer = self.installers[component]
         meta = installer.meta_of(installer.current()) or {}
         serial = compat.serial(meta) if meta.get("format") == bundle.FORMAT else 0
@@ -286,7 +296,8 @@ class Updater(KernelUpdates):
         blocked = self._entry(component)["blocked"].get(best["revision"])
         if blocked is None:
             # Not kept: after an update of the OS it may fit.
-            why = compat.reason(component, best, self._running_meta())
+            why = (self._base_unfit(best) if component == BASE else
+                   compat.reason(component, best, self._running_meta()))
             blocked = {"reason": why, "t": None} if why else None
         available = {"revision": best["revision"], "date": best.get("date", best["serial"]),
                      "min_app": best.get("min_app"), "version": best.get("version"), "blocked": blocked,
@@ -336,6 +347,7 @@ class Updater(KernelUpdates):
             origin = self.state["origin"]
             return {**self._phase, "components": components, "kernel": self._kernel_shown(),
                     "kernel_trial_hold": self._kernel_trial_hold(),
+                    "base": self._base_shown(), "base_trial_hold": self._base_trial_hold(),
                     "auto": dict(self.state["auto"]), "last": self.state["last"],
                     "origin": {"channel": origin["channel"], "url": net.INDEX_URL if self.net else None,
                                "downloading": bool(self.net and self.net.busy()),
@@ -374,7 +386,7 @@ class Updater(KernelUpdates):
         with self._lock:
             self.state["last"] = {"result": result, "reason": reason, "message": message[:500],
                                   "revision": revision, "component": component,
-                                  "name": COMPONENTS.get(component, KERNEL_NAME), "t": int(time.time()),
+                                  "name": NAMES[component], "t": int(time.time()),
                                   **(extra or {})}
             self._save_or_log()
         self._changed()
@@ -431,14 +443,18 @@ class Updater(KernelUpdates):
             self._worker.join()
         return self.state["last"]
 
-    # Also while a kernel update waits for its result over a restart.
+    # Also while the update of a kernel or a base system waits for its result over a restart.
     def busy(self):
-        return self._working or self._kernel_waits is not None
+        return self._working or self._waits_for_restart()
+
+    def _waits_for_restart(self):
+        return self._kernel_waits is not None or self._base_waits is not None
 
     # Reads the inbox and the net folder again; the candidates and both folders within their limits. fetch: also
     # asks the net for a newer index in the background, poll takes its result.
     def check(self, fetch=False):
         self._kernel_look(fresh=fetch)
+        self._base_look(fresh=fetch)
         candidates = []
         for name, source, read in (("inbox", self.inbox, self.inbox.candidates),
                                    ("net", self.net, lambda: self.net.candidates(self.state["origin"]["channel"]))):
@@ -450,10 +466,10 @@ class Updater(KernelUpdates):
                 print(f"{name}: {why}", flush=True)
                 found = []
             with self._lock:
-                # A kernel package on a mower that takes none stays where it is.
-                takes_kernel = self._kernel_there() is not None
-                candidates += source.prune([c for c in found if c["component"] != KERNEL or takes_kernel],
-                                           self.serial_of)
+                # A kernel or a base system on a mower that takes none stays where it is.
+                none = [name for name, there in ((KERNEL, self._kernel_there()), (BASE, self._base_there()))
+                        if there is None]
+                candidates += source.prune([c for c in found if c["component"] not in none], self.serial_of)
         with self._lock:
             self._candidates = candidates
         if fetch and self.net:
@@ -514,6 +530,7 @@ class Updater(KernelUpdates):
         try:
             if (files.read_env(conf) or {}).get("MOWBITE_OS_CHANNEL") != channel:
                 files.set_env(conf, "MOWBITE_OS_CHANNEL", channel)
+                self.base_changed()
         except OSError as e:
             print(f"channel for the OS: {e}", flush=True)
 
@@ -527,7 +544,7 @@ class Updater(KernelUpdates):
 
     # The candidate to install: the given revision, or the newest one that is newer than what runs.
     def _pick(self, component, revision):
-        if component not in COMPONENTS and component != KERNEL:
+        if component not in NAMES:
             raise Refused("INVALID", f"no component {component}")
         if revision is None:
             available = self._available(component, self.platform())
@@ -558,15 +575,15 @@ class Updater(KernelUpdates):
             raise
 
     # Idle only once the worker has given back its hold and ended: from then on another update can begin. A switch of
-    # the host stays checking, the new host gives the result; a kernel update that waits for its result keeps its
-    # phase as well.
+    # the host stays checking, the new host gives the result; the update of a kernel or a base system that waits for its
+    # result keeps its phase as well.
     def _work(self, work):
         try:
             work()
         finally:
             with self._lock:
                 restarting = ((self._phase["phase"] == "checking" and self._phase["component"] == "host")
-                              or self._kernel_waits is not None)
+                              or self._waits_for_restart())
                 if not restarting:
                     self._phase = dict(IDLE)
                 # An abort counts for this run only.
@@ -582,6 +599,8 @@ class Updater(KernelUpdates):
         with self._lock:
             if component == KERNEL:
                 raise Refused("KERNEL_CONFIRM_NEEDED", "a kernel is installed over the app only (start_kernel)")
+            if component == BASE:
+                raise Refused("BASE_CONFIRM_NEEDED", "a base system is installed over the app only (start_base)")
             candidate = self._pick(component, revision)
             blocked = self._entry(component)["blocked"].get(candidate["revision"])
             if blocked and not by_hand:
@@ -1068,8 +1087,8 @@ class Updater(KernelUpdates):
             try:
                 pending = installer.recover(start_stopped)
             finally:
-                # The hold of a kernel update that waits stays: its check gives it back.
-                if self._kernel_waits is None:
+                # The hold of the update of a kernel or a base system that waits stays: its check gives it back.
+                if not self._waits_for_restart():
                     self._release_hold()
             installer.prune()
             if pending is None:

@@ -485,6 +485,30 @@ def test_update_path_from_the_bundle_or_the_image(tmp_path, monkeypatch):
     assert stack.update_path() == "native"
 
 
+# A mower that went back to an older base system by itself: the OS says so and starts no node, before it touches
+# data_dir.
+@pytest.mark.parametrize("need, have, halts", [(13, "12\n", True), (12, "12\n", False), (None, "12\n", False),
+                                               (13, None, False), (13, "x", False)])
+def test_a_base_system_older_than_the_bundle_needs_halts(tmp_path, monkeypatch, need, have, halts):
+    import ament_index_python.packages as packages
+    tree = tmp_path / "rev"
+    (tree / "install" / "mowbite_bringup").mkdir(parents=True)
+    monkeypatch.setattr(packages, "get_package_prefix", lambda name: str(tree / "install" / name))
+    monkeypatch.setenv("MOWBITE_HALT_FILE", str(tmp_path / "halt"))
+    monkeypatch.setattr(stack.data_store, "prepare", lambda *_, **__: ("ok", None))
+    monkeypatch.setattr(stack.data_store, "image_schema", lambda: (2, {}))
+    monkeypatch.setattr(stack.check_base, "__defaults__", (str(tmp_path / "base"),))
+    assert stack.prepare_data_dir(str(tmp_path / "data"), logging.getLogger("test")) is None
+    (tree / "bundle.json").write_text(json.dumps({} if need is None else {"base": need}))
+    if have is not None:
+        (tmp_path / "base").write_text(have)
+    halted = stack.prepare_data_dir(str(tmp_path / "data"), logging.getLogger("test"))
+    assert (halted is not None) == halts
+    assert (tmp_path / "halt").exists() == halts
+    if halts:
+        assert "reason=BASE_TOO_OLD" in (tmp_path / "halt").read_text()
+
+
 # A plain `docker compose down` stops the whole stack: no service of a mower's compose file waits behind a profile.
 def test_compose_down_stops_every_service():
     files = glob.glob(os.path.join(SRC, "..", "docker", "mower", "*.compose.yaml"))

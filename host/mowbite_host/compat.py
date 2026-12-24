@@ -1,4 +1,5 @@
-"""Whether an installation of the planner, the app or a kernel goes with an OS: pure functions over their bundle.json.
+"""Whether an installation of the planner, the app, a kernel or a base system goes with an OS: pure functions over what
+their bundle says of itself.
 
 The OS names api, api_break, min_app, planner_interface, planner_files_version and what it brings along (bundled
 {app, planner: {revision, version, serial}}); the app names version and api {min, max, break}, the planner interface
@@ -8,7 +9,7 @@ fits.
 
 
 # From this api on a hold of the OS is renewed at any time and only its owner lets it go. Nothing less keeps the mower
-# still for as long as a kernel is on trial.
+# still for as long as a kernel or a base system is on trial.
 KERNEL_API = 117
 # The owner of the holds the host asks for.
 HOLD_OWNER = "host"
@@ -92,11 +93,12 @@ def kernel_with_os(_, os_meta):
     return None if whole(api) and api >= KERNEL_API else "OS_TOO_OLD"
 
 
-CHECKS = {"app": app_with_os, "planner": planner_with_os, "kernel": kernel_with_os}
+CHECKS = {"app": app_with_os, "planner": planner_with_os, "kernel": kernel_with_os, "base": kernel_with_os}
 # English text for the log, by reason.
 EXPLAIN = {"APP_TOO_OLD": "the app is too old for the OS that is installed",
            "APP_API_BREAK": "the app was built for another break of the api than the OS that is installed",
            "OS_TOO_OLD": "the OS that is installed is too old for it",
+           "HOST_TOO_OLD": "mowbite-host is too old for it",
            "PLANNER_INTERFACE": "the planner speaks another interface than the OS that is installed",
            "PLANNER_DATA": "the planner keeps its files in another version than the OS that is installed"}
 

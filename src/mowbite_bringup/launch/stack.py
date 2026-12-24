@@ -41,6 +41,8 @@ RESTART_NOTE = "setup_restart.json"
 DRIVER_EXIT_NOTE = "driver_exit.json"
 # In data_dir: the platform the setup program chose ({"platform", "t"}), read when MOWBITE_PLATFORM names none.
 PLATFORM_NOTE = "platform.json"
+# The number of the base system the mower runs, as mowbite-host reads it.
+BASE_FILE = "/usr/lib/mowbite/base"
 # The nodes beside the container, in their own processes.
 PLANNER = "mowbite_planner"
 NET = "mowbite_net"
@@ -88,7 +90,32 @@ def halt_actions(line, logger):
     return [OpaqueCoroutine(coroutine=halted)]
 
 
-# DDS and data_dir for this image before any node starts (data_store.py): None to go on, else the halt.
+# The bundle.json of a tree mowbite-host installed, None for the image and a workspace.
+def bundle_file():
+    from ament_index_python.packages import get_package_prefix
+    path = os.path.join(os.path.dirname(os.path.dirname(get_package_prefix("mowbite_bringup"))), "bundle.json")
+    return path if os.path.isfile(path) else None
+
+
+# The base system a native bundle needs. mowbite-host compares it before it installs one, but a mower may go back to an
+# older base system by itself; where one of the two says nothing the OS starts.
+def check_base(logger, base_file=BASE_FILE):
+    path = bundle_file()
+    if path is None:
+        return
+    try:
+        with open(path) as f:
+            need = int(json.load(f).get("base", 0))
+        with open(base_file) as f:
+            have = int(f.read())
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        logger.warning(f"The base system is not compared with the bundle: {error}")
+        return
+    if have < need:
+        raise data_store.Halt("BASE_TOO_OLD", f"This MowBite OS needs base system {need}, the mower runs {have}.")
+
+
+# DDS, the base system and data_dir for this image before any node starts (data_store.py): None to go on, else the halt.
 def prepare_data_dir(data_dir, logger, besides=()):
     try:
         os.remove(halt_file())
@@ -97,6 +124,7 @@ def prepare_data_dir(data_dir, logger, besides=()):
     schema = "-"
     try:
         check_dds(logger)
+        check_base(logger)
         if not data_dir:
             return None
         schema, _ = data_store.image_schema()
@@ -253,9 +281,7 @@ def shared_arguments(data_dir):
 # system.info.update_path: native for a bundle of mowbite-host (its tree holds bundle.json), compose for the image,
 # empty where neither says it.
 def update_path():
-    from ament_index_python.packages import get_package_prefix
-    tree = os.path.dirname(os.path.dirname(get_package_prefix("mowbite_bringup")))
-    if os.path.isfile(os.path.join(tree, "bundle.json")):
+    if bundle_file():
         return "native"
     return "compose" if os.environ.get("MOWBITE_UPDATE_PATH") == "compose" else ""
 

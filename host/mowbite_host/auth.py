@@ -121,6 +121,8 @@ class BrokerFiles:
 
     def __init__(self, paths, run):
         self.paths, self.run = paths, run
+        # Called after each file that changed.
+        self.on_change = lambda: None
         self.folder = paths.broker_files
         # internal, MQTT, WebSocket, WebSocket for away from home
         self.ports = (INTERNAL_PORT, 1883, 9001, REMOTE_PORT)
@@ -155,6 +157,7 @@ class BrokerFiles:
             return False
         files.write_new(path, text, mode=mode)
         self._group(path, "mosquitto")
+        self.on_change()
         return True
 
     @staticmethod
@@ -220,6 +223,7 @@ class BrokerFiles:
         os.makedirs(os.path.dirname(self.paths.broker_due), exist_ok=True)
         files.write_new(self.paths.broker_due, "")
         files.write_new(self.paths.mosquitto_conf, self.conf(), mode=0o644)
+        self.on_change()
         return True
 
     def reload(self):

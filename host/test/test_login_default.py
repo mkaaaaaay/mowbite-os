@@ -21,13 +21,16 @@ DAY = 24 * 3600
 class Updater:
     def __init__(self):
         self.state = {"first": False}
-        self.works = self.trial = self.kernel = False
+        self.works = self.trial = self.base = self.kernel = False
 
     def busy(self):
         return self.works
 
     def kernel_on_trial(self):
         return self.trial
+
+    def base_on_trial(self):
+        return self.base
 
     def installer_kernel_waits(self):
         return self.kernel
@@ -166,6 +169,7 @@ class ArmTest(Base):
                 "unfinished": lambda: file(self.paths.os.pending),
                 "host on trial": lambda: file(self.paths.host.pending),
                 "kernel on trial": lambda: flag(self.updater, "trial", True),
+                "base system on trial": lambda: flag(self.updater, "base", True),
                 "kernel of the installer": lambda: flag(self.updater, "kernel", True),
                 "no OS": lambda: flag(self, "os", "stopped"),
                 "not at rest": lambda: flag(self, "rest", "MowBite OS is MOWING"),

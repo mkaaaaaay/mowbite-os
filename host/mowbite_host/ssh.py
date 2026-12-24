@@ -23,10 +23,10 @@ def check_password(password):
 
 
 class Ssh:
-    """run: command.run."""
+    """run: command.run. on_change: called after each try to switch SSH or set its password, also one that failed."""
 
-    def __init__(self, paths, run):
-        self.paths, self.run = paths, run
+    def __init__(self, paths, run, on_change=lambda: None):
+        self.paths, self.run, self.on_change = paths, run, on_change
         self._enabled = None
         # "update" while the owner was not told that the login turned SSH off (login_default.py).
         self.turned_off = None
@@ -49,6 +49,12 @@ class Ssh:
         now = self.status()
         if now is None:
             return
+        try:
+            self._turn_off(now, sure)
+        finally:
+            self.on_change()
+
+    def _turn_off(self, now, sure):
         failed = None
         if now["enabled"] or sure:
             try:
@@ -68,6 +74,13 @@ class Ssh:
         if not isinstance(enabled, bool):
             raise Refused("INVALID", "enabled has to be true or false")
         password = params.get("password")
+        try:
+            self._set(enabled, password)
+        finally:
+            self.on_change()
+        return self.status()
+
+    def _set(self, enabled, password):
         if not enabled:
             if password is not None:
                 raise Refused("INVALID", "password only with enabled true")
@@ -79,7 +92,6 @@ class Ssh:
                 raise Refused("NO_PASSWORD", "root has no password yet: give one")
             self._systemctl("enable", "--now", SOCKET)
         self._enabled = self._is_enabled()
-        return self.status()
 
     def _is_enabled(self):
         try:

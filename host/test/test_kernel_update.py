@@ -2158,5 +2158,46 @@ class RealWriterTest(KernelBase):
         self.assertEqual((self.tron.reboots, self.tron.selection(), self.recovery()), (0, None, vendor))
 
 
+class OlderBaseTest(KernelBase):
+    """The mower went back to a base system without kernel-write."""
+
+    def without_writer(self):
+        os.remove(self.paths.kernel_write)
+        self.restart()
+
+    def test_an_update_that_waits_ends_under_the_kernel_in_boot(self):
+        self.install()
+        self.tron.selection = None
+        self.without_writer()
+        self.assertEqual(self.settle()["reason"], "KERNEL_WRITE_FAILED")
+        self.assertFalse(self.held() or self.updater.busy() or os.path.exists(self.paths.kernel_pending))
+
+    def test_a_confirmed_kernel_leaves_nothing_behind(self):
+        self.install()
+        self.restart()
+        self.assertEqual(self.settle()["result"], "installed")
+        self.tron.selection = None
+        self.without_writer()
+        self.settle()
+        self.assertFalse(self.held() or self.updater.busy())
+        self.assertIsNone(self.shown())
+
+    def test_a_kernel_nobody_can_confirm_holds_the_mower_only_until_its_deadline(self):
+        self.install()
+        self.without_writer()
+        self.assertEqual(self.tron.running, K12)
+        self.updater.kernel_due()
+        time.sleep(3 * kernel_update.START_WAIT)
+        self.assertTrue(self.held() and self.updater.busy())
+        self.write(self.paths.uptime, f"{kernel.LIMITS['battery_after_s']}.00 50.00\n")
+        self.assertEqual(self.updater.join()["reason"], "KERNEL_WRITE_FAILED")
+        self.assertFalse(self.held() or self.updater.busy())
+        # The mark of its starter is still there: the next host of this boot takes nothing up again.
+        self.updater = self.host()
+        self.updater.kernel_at_boot()
+        self.settle()
+        self.assertFalse(self.held() or self.updater.busy())
+
+
 if __name__ == "__main__":
     unittest.main()

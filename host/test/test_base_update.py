@@ -1,0 +1,631 @@
+"""Tests of base systems over the app (base_update.py): the gate, the hold over the restarts, confirm, the way back and
+what follows the owner into the other system, against a stand-in for base_write.py and base_init.sh.
+
+  python3 -I host/test/test_base_update.py
+"""
+import io
+import json
+import os
+import sys
+import tarfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "boot"))
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from mowbite_host import Refused, base, base_update, bundle, compat, files, kernel_update, ssh  # noqa: E402
+from test_kernel_update import K11, K12, VENDOR, FakeTron, KernelBase  # noqa: E402
+from test_updater import A  # noqa: E402
+
+B1, B2, B3 = "b1" * 6, "b2" * 6, "b3" * 6
+TRIES = 5
+
+
+class FakeBase(FakeTron):
+    """base_write as well: the systems by their id, None for the one of the partition; refuse and late as there, for the
+    steps of base_write with base_ before them."""
+
+    def __init__(self):
+        super().__init__()
+        self.systems = {None: {"base": 12, "serial": 100}}
+        self.system = None
+        self.select = []
+        self.fresh = self.trial = self.kept = self.last = None
+        self.same = True
+        self.uptimes = 0
+        self.carried = 0
+
+    def __call__(self, argv, timeout=30, **how):
+        if argv[0] != sys.executable:
+            return super().__call__(argv, timeout, **how)
+        step = argv[3]
+        self.calls.append("base_" + step)
+        why = self.refuse.get("base_" + step)
+        answer = None if why else getattr(self, "_base_" + step)(*argv[4:])
+        why = why or (answer if isinstance(answer, str) else None) or self.late.get("base_" + step)
+        if why:
+            return 1, json.dumps({"error": why, "message": "refused in the test"}), ""
+        return 0, '{"done": 1, "total": 2}\n' + json.dumps(answer or {}) + "\n", ""
+
+    def _base_status(self):
+        first = next((x for x in self.select if x[1] > 0), None)
+        back = None
+        if self.system is not None:
+            name = next((x[0] for x in self.select if x[2] == "kept" and x[1] > 0 and x[0] != self.system), None)
+            back = {"id": name, **self.systems[name], "same": self.same}
+        return {"running": self.system, **self.systems[self.system], "back": back,
+                "selected": first and {"id": first[0], "left": first[1], "state": first[2]}, "fresh": self.fresh,
+                "trial": self.trial, "kept": self.kept, "last": self.last}
+
+    def _base_settle(self):
+        for name, left, _ in list(self.select):
+            if left == 0 and name != self.system:
+                self.uptimes += 1
+                self.last = {"id": name, "reason": "UNCONFIRMED" if name == self.trial else "NOT_HEALTHY",
+                             "t": self.uptimes}
+                self.trial = None if self.trial == name else self.trial
+                self.kept = None if self.kept == name else self.kept
+        self.select = [x for x in self.select if x[1] > 0 or x[0] == self.system]
+        return {"last": self.last}
+
+    def _base_stage(self, package):
+        with tarfile.open(package) as tar:
+            meta = json.load(tar.extractfile("base.json"))
+        self.fresh = meta["id"]
+        self.systems[self.fresh] = {"base": meta["base"], "serial": meta["serial"]}
+        return {key: meta[key] for key in ("id", "base", "serial", "host")}
+
+    def _base_choose(self, name):
+        if self.fresh != name:
+            return "NOT_STAGED"
+        self.fresh, self.trial = None, name
+        self.select = [(name, 1, "trial")] + [x for x in self.select if x[2] == "kept"]
+        return {"id": name}
+
+    def _base_confirm(self, name):
+        if self.system != name:
+            return "NOT_RUNNING"
+        self.kept, self.trial, self.select = name, None, [(name, TRIES, "kept")]
+        return {"id": name, "left": TRIES, "same": self.same}
+
+    def _base_carry(self):
+        self.carried += 1
+        self.same = True
+        return {"same": True}
+
+    def _base_deselect(self):
+        kept = [x for x in self.select if x[2] == "kept"]
+        if len(kept) == len(self.select):
+            kept, self.kept = [], None
+        self.select, self.trial = kept, None
+        return {"id": kept[0][0] if kept else None}
+
+    def _base_cleanup(self):
+        keep = {None, self.system, self.kept, *(x[0] for x in self.select)}
+        self.systems = {name: what for name, what in self.systems.items() if name in keep}
+        self.fresh = None
+        return {"removed": []}
+
+    def restart(self):
+        super().restart()
+        self.system = None
+        for i, (name, left, state) in enumerate(self.select):
+            if left > 0:
+                self.select[i] = (name, left - 1, state)
+                self.system = name
+                break
+
+
+class BaseBase(KernelBase):
+    def setUp(self):
+        super().setUp()
+        self.tron = FakeBase()
+        # Every mower but the first has the kernel of the vendor.
+        self.tron.boot = self.tron.running = VENDOR
+        self.write(self.paths.osrelease, VENDOR + "\n")
+        self.write(self.paths.base_updates, "")
+        self.paths.base_write = os.path.join(self.root, "base_write.py")
+        self.write(self.paths.base_write, "")
+        os.makedirs(self.paths.systems[0])
+        self.write(os.path.join(self.paths.host_seed, "bundle.json"),
+                   json.dumps({"format": 2, "component": "host", "revision": "5eed", "serial": 50}))
+        self.updater = self.host()
+
+    def base_package(self, revision=B1, serial=200, namespace="mowbite-base", files_in=None, **said):
+        meta = {"schema": 1, "platform": "tron", "base": 12, "serial": serial, "host": 1, "id": revision,
+                "list": {"size": 1, "sha256": revision + "0" * 52}, "root": {"size": 1, "sha256": "0" * 64},
+                "space": 4096, **said}
+        path = os.path.join(self.paths.inbox, f"mowbite-base-{revision}.tar")
+        with tarfile.open(path, "w") as tar:
+            for name, data in (files_in or {"base.json": json.dumps(meta).encode(), "files.list": b"x",
+                                            "root.tar.gz": b"y"}).items():
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        self.sign(path, namespace)
+        return path
+
+    def base_shown(self):
+        return self.updater.status()["base"]
+
+    def install_base(self, revision=B1, **said):
+        self.base_package(revision, **said)
+        self.updater.check(fetch=True)
+        self.updater.start_base(confirm=True)
+        return self.updater.join()
+
+    # The main loop of the new host until its worker ended; the last result.
+    def settle_base(self):
+        self.updater.kernel_due()
+        self.updater.base_due()
+        last = self.updater.join()
+        self.updater.kernel_due()
+        self.updater.base_due()
+        return last
+
+    def rounds(self, done):
+        end = time.time() + 5
+        while not done() and time.time() < end:
+            self.updater.kernel_due()
+            self.updater.base_due()
+            time.sleep(0.02)
+        self.assertTrue(done())
+
+    # B1 installed and confirmed.
+    def in_b1(self):
+        self.install_base()
+        self.restart()
+        self.assertEqual(self.settle_base()["result"], "installed")
+        self.rounds(lambda: self.tron.carried > 0)
+
+    def refused(self, call, reason):
+        with self.assertRaises(Refused) as why:
+            call()
+        self.assertEqual(why.exception.reason, reason)
+
+
+class PackageTest(BaseBase):
+    def test_a_package_signed_for_the_base_with_a_key_of_the_host_is_a_bundle(self):
+        path = self.base_package()
+        staged = bundle.stage(path, path + ".sig", "base", os.path.join(self.root, "stage"), self.paths.signers)
+        self.assertEqual((staged.revision, staged.serial, staged.meta["version"], staged.meta["host"], staged.size),
+                         (B1, 200, "12", 1, 4096))
+        self.assertEqual(bundle.stage_any(path, path + ".sig", os.path.join(self.root, "any"),
+                                          self.paths.signers).meta["component"], "base")
+
+    def test_a_key_that_does_not_hold_for_the_host_holds_for_no_base_system(self):
+        self.write(self.paths.signers, f'mowbite namespaces="mowbite-os,mowbite-kernel" {self.public()}\n')
+        path = self.base_package()
+        with self.assertRaises(Refused) as why:
+            bundle.stage(path, path + ".sig", "base", os.path.join(self.root, "stage"), self.paths.signers)
+        self.assertEqual(why.exception.reason, "BAD_SIGNATURE")
+        self.updater.check(fetch=True)
+        self.assertIsNone(self.base_shown())
+
+    def test_a_package_signed_as_something_else_or_not_as_it_has_to_be_is_left_out(self):
+        for how in ({"namespace": "mowbite-host"}, {"namespace": "mowbite-kernel"}, {"id": "../x"}, {"serial": 0},
+                    {"space": "1"}, {"schema": 2}, {"files_in": {"base.json": b"{}"}}):
+            path = self.base_package(**how)
+            self.updater.check(fetch=True)
+            self.assertIsNone(self.base_shown()["available"], how)
+            os.remove(path)
+
+
+class OfferTest(BaseBase):
+    def test_the_base_system_is_a_field_of_its_own_never_a_component(self):
+        self.base_package()
+        self.updater.check(fetch=True)
+        status = self.updater.status()
+        self.assertEqual([c["id"] for c in status["components"]], ["os", "planner", "app", "host"])
+        self.assertEqual(status["base"], {
+            "id": "base", "name": "MowBite Base", "running": {"revision": "installer", "date": 100, "version": "12"},
+            "available": {"revision": B1, "date": 200, "min_app": None, "version": "12", "blocked": None,
+                          "from": "inbox", "news": False},
+            "previous": None, "installed_at": None, "auto": False, "fallback": None, "restart": None,
+            "times": base.TIMES})
+        self.assertIs(status["base_trial_hold"], False)
+
+    def test_none_where_the_mower_takes_none(self):
+        for change in (lambda: os.remove(self.paths.base_updates), lambda: os.remove(self.paths.base_write),
+                       lambda: os.remove(self.paths.device_tree), lambda: self.tron.refuse.update(base_status="STATE")):
+            self.setUp()
+            change()
+            path = self.base_package()
+            self.updater.check(fetch=True)
+            self.assertIsNone(self.base_shown())
+            self.refused(lambda: self.updater.start_base(confirm=True), "UNSUPPORTED")
+            self.refused(lambda: self.updater.rollback_base(confirm=True), "UNSUPPORTED")
+            self.assertTrue(os.path.exists(path))
+            self.tearDown()
+        self.setUp()
+
+    def test_a_host_or_an_os_too_old_blocks_it(self):
+        self.base_package(host=10 ** 10)
+        self.updater.check(fetch=True)
+        self.assertEqual(self.base_shown()["available"]["blocked"]["reason"], "HOST_TOO_OLD")
+        self.updater.start_base(confirm=True)
+        self.assertEqual(self.updater.join()["reason"], "HOST_TOO_OLD")
+        self.assertNotIn("base_stage", self.tron.calls)
+        self.base_package()
+        self.os_api(compat.KERNEL_API - 1)
+        self.updater.check(fetch=True)
+        self.assertEqual(self.base_shown()["available"]["blocked"]["reason"], "OS_TOO_OLD")
+
+    def test_only_a_newer_one_is_offered(self):
+        self.base_package(serial=100)
+        self.updater.check(fetch=True)
+        self.assertIsNone(self.base_shown()["available"])
+
+
+class UpdateTest(BaseBase):
+    def test_only_with_confirm_and_never_by_itself(self):
+        self.base_package()
+        self.updater.check(fetch=True)
+        self.refused(self.updater.start_base, "BASE_CONFIRM_NEEDED")
+        self.refused(lambda: self.updater.start("base"), "BASE_CONFIRM_NEEDED")
+        self.assertEqual(self.tron.reboots, 0)
+
+    def test_installed_held_until_confirmed(self):
+        self.install_base()
+        self.assertEqual(self.tron.reboots, 1)
+        self.assertEqual([c for c in self.tron.calls if c in ("base_stage", "base_choose")],
+                         ["base_stage", "base_choose"])
+        status = self.updater.status()
+        self.assertEqual((status["phase"], status["component"], status["revision"]), ("switching", "base", B1))
+        self.assertEqual(status["base"]["restart"]["system"], "new")
+        self.assertTrue(status["base_trial_hold"] and self.held() and self.updater.busy())
+        self.restart()
+        self.assertEqual(self.tron.system, B1)
+        self.assertTrue(self.held())
+        self.assertEqual(self.updater.status()["component"], "base")
+        last = self.settle_base()
+        self.assertEqual((last["result"], last["component"], last["revision"], last["name"]),
+                         ("installed", "base", B1, "MowBite Base"))
+        self.assertEqual((self.tron.kept, self.tron.trial, self.tron.select), (B1, None, [(B1, TRIES, "kept")]))
+        self.assertFalse(self.held() or self.updater.busy() or os.path.exists(self.paths.base_pending))
+        shown = self.base_shown()
+        self.assertEqual((shown["running"]["revision"], shown["previous"]["revision"]), (B1, "installer"))
+        self.assertIsNotNone(shown["installed_at"])
+        self.assertEqual(self.events, [])
+
+    def test_a_system_that_does_not_come_up_is_told_and_not_offered_again(self):
+        self.install_base()
+        self.tron.restart()
+        self.restart()
+        self.assertIsNone(self.tron.system)
+        last = self.settle_base()
+        self.assertEqual((last["result"], last["reason"]), ("rolled_back", "BASE_FELL_BACK"))
+        self.assertFalse(self.held())
+        shown = self.base_shown()
+        self.assertEqual((shown["fallback"]["reason"], shown["fallback"]["revision"]), ("COUNT_EXHAUSTED", B1))
+        self.assertEqual([(e["type"], e["reason"], e["revision"]) for e in self.events],
+                         [("BASE_FELL_BACK", "COUNT_EXHAUSTED", B1)])
+        self.base_package()
+        self.updater.check(fetch=True)
+        self.assertEqual(self.base_shown()["available"]["blocked"]["reason"], "BASE_FELL_BACK")
+        # Told once, also over the next starts of the host.
+        self.restart()
+        self.settle_base()
+        self.assertEqual(len(self.events), 1)
+
+    def test_a_system_that_is_not_healthy_in_time_goes_back(self):
+        self.install_base()
+        self.write(self.paths.uptime, f"{base.TIMES['check_s'] + 1}.00 50.00\n")
+        self.fake.down_after_start = True
+        self.restart(os_runs=False)
+        self.settle_base()
+        self.assertEqual(self.tron.reboots, 2)
+        self.assertEqual(self.updater.status()["base"]["restart"]["system"], "before")
+        self.assertNotIn("base_confirm", self.tron.calls)
+        self.write(self.paths.uptime, "90.00 50.00\n")
+        self.restart()
+        self.assertIsNone(self.tron.system)
+        self.assertEqual(self.settle_base()["reason"], "BASE_FELL_BACK")
+        self.assertEqual(self.base_shown()["fallback"]["reason"], "UNHEALTHY")
+        self.assertFalse(os.path.exists(self.paths.base_unhealthy))
+
+    def test_what_the_kernel_brought_up_before_has_to_come_up_and_nothing_else(self):
+        os.remove(self.paths.prefix + "/sys/wlan")
+        self.install_base()
+        self.assertEqual(files.read_json(self.paths.base_pending)["checks"], ["mcu"])
+        self.restart()
+        self.assertEqual(self.settle_base()["result"], "installed")
+        self.setUp()
+        self.install_base()
+        os.remove(self.paths.prefix + "/sys/mcu")
+        self.write(self.paths.uptime, f"{base.TIMES['check_s'] + 1}.00 50.00\n")
+        self.restart()
+        self.settle_base()
+        self.assertNotIn("base_confirm", self.tron.calls)
+        self.assertEqual(self.tron.reboots, 2)
+
+    def test_a_confirm_that_fails_goes_back(self):
+        self.install_base()
+        self.tron.refuse["base_confirm"] = "FAILED"
+        self.restart()
+        self.settle_base()
+        self.assertEqual(self.tron.reboots, 2)
+        self.assertTrue(self.held())
+
+    def test_the_hold_stays_while_a_system_on_trial_cannot_go_back(self):
+        self.install_base()
+        self.tron.refuse["base_confirm"] = "FAILED"
+        self.tron.reboot_code = 1
+        with mock.patch.object(kernel_update, "TRIAL_EVERY", 0.01):
+            self.restart()
+            self.assertEqual(self.settle_base()["reason"], "UNHEALTHY")
+            self.assertTrue(self.held() and self.updater.busy())
+            reboots = self.tron.reboots
+            self.tron.reboot_code = 0
+            self.rounds(lambda: self.tron.reboots > reboots)
+        self.restart()
+        self.assertEqual(self.settle_base()["reason"], "BASE_FELL_BACK")
+        self.assertFalse(self.held())
+
+    def test_a_writer_that_never_answers_holds_the_mower_only_as_long_as_it_may_be_a_trial(self):
+        self.install_base()
+        self.tron.refuse["base_status"] = "FAILED"
+        with mock.patch.object(kernel_update, "TRIAL_EVERY", 0.01):
+            self.restart()
+            self.assertEqual(self.settle_base()["reason"], "BASE_WRITE_FAILED")
+            self.assertTrue(self.held())
+            self.write(self.paths.uptime, f"{base.TIMES['battery_after_s'] + 1}.00 50.00\n")
+            self.rounds(lambda: not self.updater.busy())
+        self.assertFalse(self.held())
+
+    def test_a_switch_that_fails_restarts_nothing(self):
+        for step, reason in (("base_stage", "BASE_WRITE_FAILED"), ("base_choose", "BASE_WRITE_FAILED")):
+            self.setUp()
+            self.tron.refuse[step] = "OWN_MISSING"
+            last = self.install_base()
+            self.assertEqual((last["reason"], self.tron.reboots), (reason, 0), step)
+            self.assertFalse(self.held() or self.updater.busy() or self.tron.select)
+
+    def test_a_refusal_of_the_writer_has_its_reason(self):
+        for code, reason in (("SIGNATURE", "BAD_SIGNATURE"), ("SPACE", "UPDATE_NO_SPACE"), ("PACKAGE", "BAD_BUNDLE")):
+            self.setUp()
+            self.tron.refuse["base_stage"] = code
+            self.assertEqual(self.install_base()["reason"], reason)
+
+    def test_a_restart_that_fails_selects_nothing(self):
+        self.tron.reboot_code = 1
+        self.assertEqual(self.install_base()["reason"], "INTERNAL")
+        self.assertEqual((self.tron.select, self.tron.trial), ([], None))
+        self.assertFalse(self.held())
+
+    def test_a_power_cut_before_the_choice_fell_back_to_nothing(self):
+        self.install_base()
+        self.tron.select, self.tron.trial, self.tron.fresh = [], None, B1
+        files.write_json(self.paths.base_pending, {**files.read_json(self.paths.base_pending), "done": False})
+        self.restart()
+        last = self.settle_base()
+        self.assertEqual((last["result"], last["reason"]), ("failed", "INTERRUPTED"))
+        self.assertIsNone(self.base_shown()["fallback"])
+        self.assertIsNone(self.tron.fresh)
+
+    def test_a_restart_that_does_not_come_is_asked_for_once_more(self):
+        self.install_base()
+        self.updater = self.host()
+        self.settle_base()
+        self.assertEqual(self.tron.reboots, 2)
+        self.updater = self.host()
+        self.assertEqual(self.settle_base()["reason"], "INTERRUPTED")
+        self.assertEqual(self.tron.select, [])
+        self.assertFalse(self.held())
+
+    def test_a_host_that_starts_again_after_the_confirm_gives_the_result(self):
+        self.install_base()
+        self.restart()
+        self.tron._base_confirm(B1)
+        self.assertEqual(self.settle_base()["result"], "installed")
+        self.assertFalse(self.held())
+
+    def test_the_gate_is_the_one_of_a_kernel(self):
+        self.power = (30.0, True)
+        last = self.install_base()
+        self.assertEqual((last["reason"], last["limit"], self.tron.reboots), ("BATTERY_LOW", 50, 0))
+        self.assertIsNone(self.tron.fresh)
+
+    def test_what_an_update_left_unpacked_goes(self):
+        self.tron.fresh = B1
+        self.settle_base()
+        self.assertIsNone(self.tron.fresh)
+
+
+class OneAtATimeTest(BaseBase):
+    def test_no_base_system_while_a_kernel_or_the_installer_is_on_trial(self):
+        self.base_package()
+        self.updater.check(fetch=True)
+        self.write(self.paths.trial, "")
+        self.refused(lambda: self.updater.start_base(confirm=True), "BUSY")
+        os.remove(self.paths.trial)
+        self.write(self.paths.kernel_probe_mark, json.dumps({"release": VENDOR}))
+        self.refused(lambda: self.updater.start_base(confirm=True), "BUSY")
+        os.remove(self.paths.kernel_probe_mark)
+        self.tron.boot = self.tron.running = K11
+        self.write(self.paths.osrelease, K11 + "\n")
+        self.updater = self.host()
+        self.updater.check(fetch=True)
+        self.tron.selection = {"release": K12, "left": 1, "confirmed": False}
+        self.refused(lambda: self.updater.start_base(confirm=True), "BUSY")
+
+    def test_no_kernel_while_a_base_system_waits_and_none_is_judged(self):
+        self.tron.boot = self.tron.running = K11
+        self.write(self.paths.osrelease, K11 + "\n")
+        self.updater = self.host()
+        self.package(K12)
+        self.install_base()
+        self.restart()
+        self.updater.check(fetch=True)
+        self.refused(lambda: self.updater.start_kernel(confirm=True), "BUSY")
+        self.updater.kernel_due()
+        self.assertFalse(self.updater._kernel_looked)
+        self.assertEqual(self.settle_base()["result"], "installed")
+        self.assertTrue(self.updater._kernel_looked)
+
+    def test_another_one_only_once_the_first_is_confirmed(self):
+        self.in_b1()
+        self.assertIsNone(self.base_shown()["available"])
+        self.install_base(B2, serial=300)
+        self.assertEqual(self.tron.select, [(B2, 1, "trial"), (B1, TRIES, "kept")])
+        self.assertEqual(files.read_json(self.paths.base_pending)["from"], B1)
+        self.restart()
+        self.assertEqual(self.base_shown()["previous"]["revision"], B1)
+        self.assertEqual(self.settle_base()["result"], "installed")
+        # Confirmed it goes back to the system of the partition alone.
+        self.assertEqual(self.base_shown()["previous"]["revision"], "installer")
+
+
+class RollbackTest(BaseBase):
+    def test_back_to_the_system_before(self):
+        self.refused(lambda: self.updater.rollback_base(confirm=True), "NO_PREVIOUS")
+        self.in_b1()
+        self.refused(self.updater.rollback_base, "BASE_CONFIRM_NEEDED")
+        self.updater.rollback_base(confirm=True)
+        self.updater.join()
+        self.assertEqual(self.updater.status()["base"]["restart"]["system"], "before")
+        self.assertFalse(self.updater.status()["base_trial_hold"])
+        self.restart()
+        self.assertTrue(self.held())
+        last = self.settle_base()
+        self.assertEqual((last["result"], last["revision"]), ("installed", "installer"))
+        shown = self.base_shown()
+        self.assertEqual((shown["running"]["revision"], shown["installed_at"]), ("installer", None))
+        self.assertFalse(self.held())
+        self.assertEqual(self.events, [])
+        self.base_package()
+        self.updater.check(fetch=True)
+        self.assertEqual(self.base_shown()["available"]["blocked"]["reason"], "ROLLED_BACK_BY_HAND")
+
+    # deselect brings over what the owner closed, and refuses where that fails.
+    def test_no_way_back_that_opens_what_was_closed(self):
+        self.in_b1()
+        self.tron.refuse["base_deselect"] = "OWN_MISSING"
+        self.updater.rollback_base(confirm=True)
+        self.assertEqual(self.updater.join()["reason"], "BASE_WRITE_FAILED")
+        self.assertEqual((self.tron.reboots, self.tron.kept), (1, B1))
+        self.assertFalse(self.held())
+
+    def test_not_while_something_installed_needs_the_newer_one(self):
+        self.in_b1()
+        self.write(os.path.join(self.paths.os.of(A), "bundle.json"),
+                   json.dumps({"api": compat.KERNEL_API, "base": 13}))
+        self.refused(lambda: self.updater.rollback_base(confirm=True), "BASE_STILL_NEEDED")
+        self.os_api(compat.KERNEL_API)
+        self.tron.boot, self.tron.running = VENDOR, K12
+        self.tron.selection = {"release": K12, "left": 3, "confirmed": True}
+        self.write(self.paths.osrelease, K12 + "\n")
+        self.updater = self.host()
+        self.refused(lambda: self.updater.rollback_base(confirm=True), "BASE_STILL_NEEDED")
+        there = os.path.join(os.path.dirname(self.paths.systems[1]), base_update.KERNEL_WRITE)
+        self.write(there, "")
+        os.chmod(there, 0o755)
+        self.updater.rollback_base(confirm=True)
+        self.updater.join()
+        self.assertEqual(self.tron.kept, None)
+
+
+class StartTest(BaseBase):
+    def test_a_healthy_start_gives_a_confirmed_system_its_starts_back(self):
+        self.in_b1()
+        self.restart()
+        self.assertEqual(self.tron.select, [(B1, TRIES - 1, "kept")])
+        self.rounds(lambda: self.tron.select == [(B1, TRIES, "kept")])
+        self.assertFalse(self.held())
+
+    def test_a_confirmed_system_that_used_up_its_starts_is_told(self):
+        self.in_b1()
+        self.tron.select = [(B1, 0, "kept")]
+        self.restart()
+        self.settle_base()
+        self.assertEqual([(e["type"], e["revision"]) for e in self.events], [("BASE_FELL_BACK", B1)])
+        self.assertEqual(self.base_shown()["fallback"]["reason"], "COUNT_EXHAUSTED")
+
+    def test_a_system_chosen_by_hand_is_judged_too(self):
+        self.tron.systems[B3] = {"base": 12, "serial": 300}
+        self.tron.trial, self.tron.select = B3, [(B3, 1, "trial")]
+        self.restart()
+        self.settle_base()
+        self.rounds(lambda: self.tron.kept == B3)
+        self.rounds(lambda: not self.updater.busy())
+        self.assertFalse(self.held())
+
+
+class CarryTest(BaseBase):
+    def test_at_every_start_and_after_every_change(self):
+        self.in_b1()
+        self.restart()
+        done = self.tron.carried
+        self.rounds(lambda: self.tron.carried == done + 1)
+        self.updater.base_changed()
+        self.rounds(lambda: self.tron.carried == done + 2)
+        for _ in range(5):
+            self.updater.base_due()
+        self.assertEqual(self.tron.carried, done + 2)
+
+    def test_again_until_it_worked(self):
+        self.in_b1()
+        with mock.patch.object(base_update, "CARRY_AGAIN", 0.05):
+            self.tron.refuse["base_carry"] = "OWN_MISSING"
+            self.updater.base_changed()
+            tries = self.tron.calls.count("base_carry")
+            self.rounds(lambda: self.tron.calls.count("base_carry") >= tries + 2)
+            done = self.tron.carried
+            del self.tron.refuse["base_carry"]
+            self.rounds(lambda: self.tron.carried == done + 1)
+
+    def test_a_system_on_trial_brings_over_only_what_the_owner_changes(self):
+        self.install_base()
+        self.tron.refuse["base_confirm"] = "FAILED"
+        self.tron.reboot_code = 1
+        self.restart()
+        self.settle_base()
+        self.assertEqual(self.tron.carried, 0)
+        self.updater.base_changed()
+        self.rounds(lambda: self.tron.carried == 1)
+
+    def test_a_change_after_the_choice_is_in_the_new_system_before_it_starts(self):
+        class Changed(FakeBase):
+            def _base_choose(tron, name):
+                self.updater.base_changed()
+                return super()._base_choose(name)
+        self.tron.__class__ = Changed
+        self.install_base()
+        self.assertEqual((self.tron.reboots, self.tron.carried), (1, 1))
+        self.assertLess(self.tron.calls.index("base_choose"), self.tron.calls.index("base_carry"))
+        self.setUp()
+        self.tron.__class__ = Changed
+        self.tron.refuse["base_carry"] = "OWN_MISSING"
+        self.assertEqual(self.install_base()["reason"], "INTERNAL")
+        self.assertEqual((self.tron.reboots, self.tron.select), (0, []))
+        self.assertFalse(self.held())
+
+    def test_nothing_without_a_second_system(self):
+        os.rmdir(self.paths.systems[0])
+        self.updater = self.host()
+        self.updater.base_changed()
+        for _ in range(3):
+            self.updater.base_due()
+        self.assertEqual([c for c in self.tron.calls if c.startswith("base_")], [])
+
+    def test_ssh_tells_every_try_also_one_that_failed(self):
+        told = []
+        self.write(self.paths.sshd_mowbite, "")
+        self.write(self.paths.shadow, "root:$6$x:1::::::\n")
+        code = [0]
+        box = ssh.Ssh(self.paths, lambda argv, **_: (code[0], "enabled", "no"), on_change=lambda: told.append(1))
+        box.set({"enabled": True, "password": "long enough"})
+        box.turn_off()
+        code[0] = 1
+        for call in (lambda: box.set({"enabled": False}), lambda: box.turn_off(sure=True)):
+            with self.assertRaises(Refused):
+                call()
+        self.assertEqual(len(told), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()
