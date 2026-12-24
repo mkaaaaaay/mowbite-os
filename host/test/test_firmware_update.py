@@ -34,7 +34,9 @@ class FakeBoards:
                        {"board": "cutter", "series": None, "version": "0.6.41", "size": 1, "found": True}]
         self.state = {"state": "idle", "board": None, "from": None, "to": None, "phase": None, "done": None,
                       "total": None, "round": None, "error": None, "message": None, "intact": True, "seconds": None,
-                      "run": 0}
+                      "run": 0, "unsure": False}
+        # What settle hears: a silent board, None for none; "port" when it is refused. Whether the OS ran meanwhile.
+        self.silent, self.at_settle = None, []
         self.next = "done"
         # How many answers of status fail, and whether the unit runs meanwhile.
         self.mute, self.unit = 0, False
@@ -50,6 +52,13 @@ class FakeBoards:
         if argv[-1] == "status" and self.mute:
             self.mute -= 1
             return 1, "", "busy"
+        if argv[-1] == "settle":
+            self.at_settle.append(self.test.fake.running)
+            if self.silent == "port":
+                return 1, json.dumps({"error": "PORT_BUSY", "message": "in use"}) + "\n", ""
+            if self.silent is None:
+                self.state.update(state="idle", board=None, intact=True, unsure=False)
+            return 0, json.dumps({"intact": self.silent is None, "silent": self.silent}) + "\n", ""
         if self.test.paths.mcu_flash in argv:
             answer = {"scan": {"boards": self.offers}, "status": self.state}[argv[-1]]
             return 0, "a line before\n" + json.dumps(answer) + "\n", ""
@@ -354,6 +363,72 @@ class FlashTest(FirmwareBase):
         self.prove()
         self.due()
         self.assertFalse(self.held())
+
+
+# A state of mcu_flash.py that cannot be read holds the mower without a flash; firmware.stop_test finds the way out.
+class SettleTest(FirmwareBase):
+    def setUp(self):
+        super().setUp()
+        self.boards.state.update(state="cut", board=None, intact=False, unsure=True)
+        self.due()
+        self.assertEqual(self.updater.firmware()["locked"], {"board": None, "reason": None})
+        self.prove(None)
+
+    def settle(self, silent=None):
+        self.boards.silent = silent
+        self.updater.test_firmware()
+        self.updater._worker.join()
+        return self.updater.firmware()
+
+    def test_whole_boards_are_tested_like_new_ones(self):
+        before = firmware_hold.read(self.paths)["id"]
+        self.assertEqual(self.settle()["job"]["phase"], "starting")
+        self.assertEqual(self.boards.at_settle, [False])
+        self.assertTrue(self.held())
+        self.assertTrue(self.fake.running)
+        self.assertNotEqual(firmware_hold.read(self.paths)["id"], before)
+        # Any board may have been written: STOP and positions, both.
+        for lack in ({"stop": "free"}, {"positions": False}, {"link": False}, {"cutter": None}):
+            self.prove(**lack)
+            self.due()
+            self.assertTrue(self.held(), lack)
+        self.prove()
+        shown = self.due()
+        self.assertFalse(self.held())
+        self.assertEqual((shown["last"]["board"], shown["last"]["result"]), (None, "done"))
+
+    def test_a_silent_board_keeps_the_hold(self):
+        for silent, reason in (("rtk", "BOARD_SILENT"), ("port", "INTERNAL")):
+            shown = self.settle(silent)
+            self.assertEqual(shown["locked"], {"board": None, "reason": reason})
+            self.assertEqual((shown["job"], shown["last"]["reason"]), (None, reason))
+            self.assertTrue(self.fake.running)
+            self.due()
+            self.assertTrue(self.held())
+        self.settle()
+        self.prove()
+        self.due()
+        self.assertFalse(self.held())
+
+    # A host that starts anew in between goes on with it: MowBite OS is stopped.
+    def test_a_host_that_starts_meanwhile_settles_again(self):
+        self.updater._begin = lambda name, work: None
+        self.updater.test_firmware()
+        self.assertTrue(self.updater.firmware_writing())
+        self.fake.stop()
+        self.updater = self.host()
+        self.due()
+        self.assertEqual(self.boards.at_settle, [False])
+        self.assertTrue(self.fake.running)
+        self.prove()
+        self.due()
+        self.assertFalse(self.held())
+
+    def test_not_while_something_else_is_open(self):
+        self.write(self.paths.os.pending, "{}")
+        self.refused("UNFINISHED", self.updater.test_firmware)
+        self.assertEqual(self.boards.at_settle, [])
+        self.assertTrue(self.fake.running)
 
 
 class RefusedTest(FirmwareBase):

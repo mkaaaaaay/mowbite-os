@@ -7279,8 +7279,11 @@
       "description": "Tron: new firmware for a board did not get through; locked of firmware.get tells whether the mower stays",
       "properties": {
         "board": {
-          "description": "The board, as in firmware.get",
-          "type": "string"
+          "description": "The board, as in firmware.get, null when not known",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "id": {
           "description": "Random id of the event, 32 letters and digits",
@@ -7339,8 +7342,11 @@
       "description": "Tron: a board runs new firmware and has proven it, the mower may drive again",
       "properties": {
         "board": {
-          "description": "The board, as in firmware.get",
-          "type": "string"
+          "description": "The board, as in firmware.get, null when not known",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "from": {
           "description": "The version before, null when it told none",

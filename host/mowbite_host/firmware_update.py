@@ -11,8 +11,9 @@ version, the link carries no errors, STOP was pressed and released once; for the
 STOP. Only then the host removes the hold. A flash that failed removes one it closed itself when the boards are whole.
 
 The job is kept in firmware.json over a restart of the host or the mower: {board, to, before {board: version}, own,
-run, stage, reason, prior, t}. stage write: mcu_flash.py is on its way; test: the OS judges the new firmware; locked:
-the hold stands for reason, until the same board is written again or the test is asked for again.
+run, stage, reason, prior, t}. stage write: mcu_flash.py is on its way; settle: it listens which boards are whole, after
+a state of it that could not be read; test: the OS judges the new firmware; locked: the hold stands for reason, until
+the same board is written again or the test is asked for again.
 """
 import json
 import os
@@ -95,7 +96,7 @@ class FirmwareUpdates:
 
     def firmware_writing(self):
         job, status = self._firmware_job, self._firmware_status
-        return bool(job) and job.get("stage") == "write" or bool(status) and status.get("state") == "running"
+        return bool(job) and job.get("stage") in ("write", "settle") or bool(status) and status.get("state") == "running"
 
     def _firmware_note(self, job):
         with self._lock:
@@ -389,6 +390,8 @@ class FirmwareUpdates:
             self._firmware_tell()
         elif job and job["stage"] == "write":
             self._begin("firmware", self._follow_flash)
+        elif job and job["stage"] == "settle":
+            self._begin("firmware", self._settle)
         elif job and job["stage"] == "test":
             self._judge_firmware(job)
 
@@ -412,7 +415,8 @@ class FirmwareUpdates:
             firmware_hold.close(self.paths, status.get("board") if cut else None, status.get("to"))
         self._firmware_tell(**self._firmware_phase or {})
 
-    # firmware.stop_test: the test once more, also for a hold whose job is lost; not while a board is not whole.
+    # firmware.stop_test: the test once more, also for a hold whose job is lost; not while a board is not whole. When
+    # only a state of mcu_flash.py that could not be read speaks against it, that is settled first.
     def test_firmware(self):
         with self._lock:
             if not self._firmware_there():
@@ -422,12 +426,51 @@ class FirmwareUpdates:
             if self.busy():
                 raise Refused("BUSY", "an update runs")
             status = self._mcu_status()
-            if status is None or not status["intact"]:
+            unsure = status is not None and status.get("unsure") is True
+            if status is None or not status["intact"] and not unsure:
                 raise Refused("FIRMWARE_LOCKED", "a board is not whole: write its firmware again")
-            hold = firmware_hold.read(self.paths)
-            job = self._firmware_job or {"board": hold.get("board"), "to": None, "before": {}, "own": True, "run": None,
-                                         "prior": None, "t": int(time.time())}
-            self._firmware_test(job)
+            job = {"board": firmware_hold.read(self.paths).get("board"), "to": None, "before": {}, "own": True,
+                   "run": None, "prior": None, "t": int(time.time())}
+            if not unsure:
+                self._firmware_test(self._firmware_job or job)
+                return
+            state, _, started = self.carrier.show()
+            if state not in ("active", "inactive", "failed"):
+                raise Refused("BUSY", "MowBite OS is starting or stopping")
+            why = self._closed(False, state == "active", gate.off(self.paths, started) is not None, contacts=False)
+            if why:
+                raise Refused(*why)
+            # Any board may have been written, and with anything.
+            self._firmware_note({**job, "board": None, "stage": "settle", "reason": None})
+            self._begin("firmware", self._settle)
+
+    # Nothing is written: with MowBite OS stopped mcu_flash.py listens whether every board tells its version. Then the
+    # whole test, for a board nobody knows.
+    def _settle(self):
+        job = self._firmware_job
+        heard = status = None
+        try:
+            self._firmware_tell("stopping")
+            self.carrier.stop()
+            self._firmware_tell("connect")
+            heard = self._mcu("settle")
+            status = self._mcu_status()
+        except (Refused, OSError) as why:
+            print(f"firmware: the boards are not listened to: {why}", flush=True)
+        try:
+            if heard and heard.get("intact") is True and status and status["intact"]:
+                self._firmware_test(job)
+                return
+            reason = "BOARD_SILENT" if heard and heard.get("silent") else "INTERNAL"
+            print(f"firmware: not settled: {heard}", flush=True)
+            job = {**job, "stage": "locked", "reason": reason}
+            self._firmware_note(job)
+        except OSError as error:
+            print(f"firmware: {type(error).__name__}: {error}", flush=True)
+            job = self._firmware_job = {**job, "stage": "locked", "reason": "INTERNAL"}
+        self._firmware_end(job, "failed", job["reason"])
+        self._start_after_flash()
+        self._firmware_tell()
 
     def _judge_firmware(self, job):
         now = time.monotonic()
