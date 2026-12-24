@@ -34388,12 +34388,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Öffne die Karte und wähle bei jeder markierten Fläche, welche Lage stimmt.",
+            "fix": "Öffne die Karte und beantworte für jede ungeklärte Fläche und das Dock, wie sie entstanden sind.",
             "help": "Mit dem Update liegt die Karte jetzt genau auf dem Luftbild. Bei einigen Flächen ist nicht sicher, ob sie mit MowBite OS abgefahren oder gezeichnet bzw. von OpenMower übernommen wurden. Bis das geklärt ist, fährt der Mäher nicht von selbst.",
             "name": "Karte klären"
           },
           "en": {
-            "fix": "Open the map and choose for each marked area which place is right.",
+            "fix": "Open the map and answer how each remaining area and the dock were created.",
             "help": "With the update the map lies exactly on the aerial view. For some areas it isn't clear whether they were driven with MowBite OS, or drawn or taken over from OpenMower. Until that's settled the mower doesn't drive by itself.",
             "name": "Check the map"
           }
@@ -34674,12 +34674,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Öffne die Karte und wähle bei jeder markierten Fläche, welche Lage stimmt.",
+            "fix": "Öffne die Karte und beantworte für jede ungeklärte Fläche und das Dock, wie sie entstanden sind.",
             "help": "Mit dem Update liegt die Karte jetzt genau auf dem Luftbild. Bei einigen Flächen ist nicht sicher, ob sie mit MowBite OS abgefahren oder gezeichnet bzw. von OpenMower übernommen wurden. Bis das geklärt ist, fährt der Mäher nicht von selbst.",
             "name": "Karte klären"
           },
           "en": {
-            "fix": "Open the map and choose for each marked area which place is right.",
+            "fix": "Open the map and answer how each remaining area and the dock were created.",
             "help": "With the update the map lies exactly on the aerial view. For some areas it isn't clear whether they were driven with MowBite OS, or drawn or taken over from OpenMower. Until that's settled the mower doesn't drive by itself.",
             "name": "Check the map"
           }
@@ -36527,12 +36527,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Öffne die Karte und wähle bei jeder markierten Fläche, welche Lage stimmt.",
+            "fix": "Öffne die Karte und beantworte für jede ungeklärte Fläche und das Dock, wie sie entstanden sind.",
             "help": "Mit dem Update liegt die Karte jetzt genau auf dem Luftbild. Bei einigen Flächen ist nicht sicher, ob sie mit MowBite OS abgefahren oder gezeichnet bzw. von OpenMower übernommen wurden. Bis das geklärt ist, fährt der Mäher nicht von selbst.",
             "name": "Karte klären"
           },
           "en": {
-            "fix": "Open the map and choose for each marked area which place is right.",
+            "fix": "Open the map and answer how each remaining area and the dock were created.",
             "help": "With the update the map lies exactly on the aerial view. For some areas it isn't clear whether they were driven with MowBite OS, or drawn or taken over from OpenMower. Until that's settled the mower doesn't drive by itself.",
             "name": "Check the map"
           }
@@ -39756,12 +39756,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Öffne die Karte und wähle bei jeder markierten Fläche, welche Lage stimmt.",
+            "fix": "Öffne die Karte und beantworte für jede ungeklärte Fläche und das Dock, wie sie entstanden sind.",
             "help": "Mit dem Update liegt die Karte jetzt genau auf dem Luftbild. Bei einigen Flächen ist nicht sicher, ob sie mit MowBite OS abgefahren oder gezeichnet bzw. von OpenMower übernommen wurden. Bis das geklärt ist, fährt der Mäher nicht von selbst.",
             "name": "Karte klären"
           },
           "en": {
-            "fix": "Open the map and choose for each marked area which place is right.",
+            "fix": "Open the map and answer how each remaining area and the dock were created.",
             "help": "With the update the map lies exactly on the aerial view. For some areas it isn't clear whether they were driven with MowBite OS, or drawn or taken over from OpenMower. Until that's settled the mower doesn't drive by itself.",
             "name": "Check the map"
           }

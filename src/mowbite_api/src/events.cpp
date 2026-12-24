@@ -1149,13 +1149,13 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "Mit dem Update liegt die Karte jetzt genau auf dem Luftbild. Bei einigen Flächen ist nicht sicher, ob sie "
            "mit MowBite OS abgefahren oder gezeichnet bzw. von OpenMower übernommen wurden. Bis das geklärt ist, fährt "
            "der Mäher nicht von selbst.",
-           "Öffne die Karte und wähle bei jeder markierten Fläche, welche Lage stimmt."}},
+           "Öffne die Karte und beantworte für jede ungeklärte Fläche und das Dock, wie sie entstanden sind."}},
          {"en",
           {"Check the map",
            "With the update the map lies exactly on the aerial view. For some areas it isn't clear whether they were "
            "driven with MowBite OS, or drawn or taken over from OpenMower. Until that's settled the mower doesn't "
            "drive by itself.",
-           "Open the map and choose for each marked area which place is right."}}}}},
+           "Open the map and answer how each remaining area and the dock were created."}}}}},
       {"MAP_MISMATCH",
        {"The map does not fit the datum in use",
         {Text("datum_state", "unbound when the map has no recorded datum", false, {"unbound"})}}},
